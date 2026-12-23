@@ -115,7 +115,7 @@ fn editor<T: serde::Serialize + serde::de::DeserializeOwned>(
 struct Tools {
     slots: [Option<(settings::Settings, camera::Settings)>; 2],
     samples: VecDeque<[f32; 3]>,
-    gpu: Option<[f32; 5]>,
+    gpu: Option<[f32; crate::timing::NAMES.len()]>,
     debug: bool,
 }
 impl Tools {
@@ -138,21 +138,16 @@ impl Tools {
                 ));
                 if let Some(timer) = &r.timer {
                     if let Some(ms) = timer.sample() {
-                        self.gpu = Some([
-                            ms[0] + ms[1],
-                            ms[2],
-                            ms[5],
-                            ms[3],
-                            ms[6..].iter().sum::<f32>() + ms[4],
-                        ]);
+                        self.gpu = Some(ms);
                     }
                     if let Some(times) = self.gpu {
-                        for (label, v) in ["Sun", "Depth", "Occlusion", "Forward", "Tracks + FX"]
-                            .iter()
-                            .zip(times)
-                        {
-                            ui.monospace(format!("{label:14} {v:6.2} ms"));
-                        }
+                        ui.collapsing("GPU pass intervals (may overlap)", |ui| {
+                            for (label, v) in crate::timing::NAMES.iter().zip(times) {
+                                if v > 0. {
+                                    ui.monospace(format!("{label:16} {v:7.3} ms"));
+                                }
+                            }
+                        });
                     }
                 } else {
                     ui.label("GPU timestamps unavailable");

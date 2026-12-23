@@ -80,6 +80,16 @@ impl Ride {
         self.sim.step(&*self.hill);
     }
     pub fn advance(&mut self, dt: f64, input: InputFrame) -> Snapshot {
+        self.advance_observed(dt, input, || {})
+    }
+    // A no-op observer optimizes away in the interactive loop. The
+    // release benchmark times each tick including its event collection.
+    pub fn advance_observed(
+        &mut self,
+        dt: f64,
+        input: InputFrame,
+        mut after_tick: impl FnMut(),
+    ) -> Snapshot {
         self.remainder += dt.clamp(0., 0.05);
         let ticks = (self.remainder / TICK).floor() as usize;
         self.remainder -= ticks as f64 * TICK;
@@ -87,6 +97,7 @@ impl Ride {
         for _ in 0..ticks {
             self.step(input);
             events.extend_from_slice(&self.sim.snapshot().events);
+            after_tick();
         }
         let mut s = self
             .previous

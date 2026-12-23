@@ -15,13 +15,15 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut size = [1920, 1080];
     let mut out = None;
     let mut frames = 0usize;
-    let mut medium = false;
+    let mut tier = None;
     for pair in args.chunks(2) {
         match pair {
             [flag, n] if flag == "--frames" => {
                 frames = n.parse().map_err(|_| "expected frame count")?
             }
-            [flag, tier] if flag == "--tier" && tier == "medium" => medium = true,
+            [flag, value] if flag == "--tier" && matches!(value.as_str(), "high" | "medium") => {
+                tier = Some(value == "medium")
+            }
             [flag, value] if flag == "--out" => out = Some(std::path::Path::new(value)),
             [flag, value] if flag == "--size" => {
                 let (w, h) = value.split_once('x').ok_or("expected WxH")?;
@@ -39,7 +41,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = Renderer::new(&gpu, format);
     crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
-    renderer.cfg.medium |= medium;
+    renderer.cfg.medium = tier.unwrap_or(renderer.cfg.medium);
     let extent = Extent3d {
         width,
         height,
@@ -155,6 +157,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     for row in data.chunks_exact(stride as usize) {
         pixels.extend_from_slice(&row[..width as usize * 4]);
     }
+    drop(data);
+    buffer.unmap();
+    drop(buffer);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = std::fs::File::create(out.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
     let mut png = png::Encoder::new(std::io::BufWriter::new(file), width, height);
@@ -164,13 +169,22 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         .write_image_data(&pixels)
         .map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
+    drop(pixels);
     if frames > 0 {
         use std::{fmt::Write, time::Instant};
-        let mut csv = String::from("frame,sim_ms,clip_ms,frame_ms\n");
+        let mut csv = String::from("frame,sim_ms,clip_ms,frame_ms,ticks,worst_tick_us\n");
         let target = texture.create_view(&Default::default());
         for i in 0..frames + 30 {
             let t = Instant::now();
-            let s = ride.advance(1. / 60., Default::default());
+            let mut last = t;
+            let mut worst = 0.;
+            let mut ticks = 0;
+            let s = ride.advance_observed(1. / 60., Default::default(), || {
+                let now = Instant::now();
+                worst = f64::max(worst, (now - last).as_secs_f64() * 1e6);
+                ticks += 1;
+                last = now;
+            });
             let sim = t.elapsed().as_secs_f64() * 1000.;
             let view = camera.update(
                 &s,
@@ -184,7 +198,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             if i >= 30 {
                 writeln!(
                     csv,
-                    "{},{sim:.5},{:.5},{:.5}",
+                    "{},{sim:.5},{:.5},{:.5},{ticks},{worst:.4}",
                     i - 30,
                     renderer.fill_ms,
                     t.elapsed().as_secs_f64() * 1000.
