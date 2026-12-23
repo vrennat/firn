@@ -17,9 +17,11 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod crash;
 pub mod demo;
 pub mod input;
 pub mod math;
+pub mod ski;
 pub mod snapshot;
 pub mod snow;
 pub mod terrain;

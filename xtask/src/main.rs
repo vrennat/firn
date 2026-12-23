@@ -2,6 +2,8 @@
 
 mod capture;
 mod ci;
+mod terrain_fit;
+mod world;
 
 use std::process::ExitCode;
 
@@ -25,7 +27,9 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("ci") => ci::run(rest),
         Some("capture") => capture::run(rest),
-        _ => Err("commands: ci, capture".into()),
+        Some("terrain-fit") => terrain_fit::run(rest),
+        Some("world") => world::run(rest),
+        _ => Err("commands: ci, capture, terrain-fit, world".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

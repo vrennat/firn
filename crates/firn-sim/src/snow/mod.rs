@@ -1,5 +1,6 @@
 //! Snow: layers, contact mechanics and memory of what skis did to it.
 
+pub mod contact;
 pub mod layer;
 pub mod marks;
 pub mod profile;

@@ -1,0 +1,429 @@
+use firn_sim::{
+    crash::{CrashStart, CrashTuning, Ragdoll},
+    glam::{DQuat, DVec3},
+    math::{Pcg32, Pose},
+    ski::Body,
+    snapshot::SimEvent,
+    snow::{ContactProfile, SnowPreset, SnowTiles, Spray, SurfaceDesc},
+    terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain},
+    test_hill::{LANES, Plane, TestHill},
+};
+
+fn start(p: DVec3, q: DQuat, v: DVec3, spin: DVec3) -> CrashStart {
+    let body = |x, y, z, mass, r2| {
+        let d = q * DVec3::new(x, y, z);
+        Body {
+            pose: Pose::new(p + d, q),
+            velocity: v + spin.cross(d - q * DVec3::Y),
+            spin,
+            mass,
+            inertia: DVec3::splat(mass * r2),
+            centre: DVec3::ZERO,
+        }
+    };
+    CrashStart {
+        pelvis: body(0., 0.91, -0.12, 18., 0.024),
+        upper: body(0., 1.29, 0.02, 40., 0.09),
+        feet: [
+            body(0.18, 0., 0., 14.5, 0.08),
+            body(-0.18, 0., 0., 14.5, 0.08),
+        ],
+        attached: [true; 2],
+        seed: 726,
+    }
+}
+
+fn momentum(bodies: &[Body]) -> (f64, DVec3, DVec3) {
+    let mut p = DVec3::ZERO;
+    let mut l = DVec3::ZERO;
+    let mut m = 0.;
+    for b in bodies {
+        let q = b.pose.q;
+        p += b.velocity * b.mass;
+        l += b.com().cross(b.velocity * b.mass) + q * (b.inertia * (q.conjugate() * b.spin));
+        m += b.mass;
+    }
+    (m, p, l)
+}
+
+#[test]
+fn transfer_preserves_both_momenta() {
+    let mut s = start(
+        DVec3::new(19., 5., -4.),
+        DQuat::from_rotation_z(0.34),
+        DVec3::new(4., -5., 32.),
+        DVec3::new(2., 1., 3.),
+    );
+    s.upper.inertia = DVec3::new(2., 3., 5.);
+    s.feet[0].centre = DVec3::Y * 0.21;
+    s.feet[1].velocity.z -= 2.;
+    s.upper.spin.x += 3.;
+    let (mass, p, l) = momentum(&[s.upper, s.pelvis, s.feet[0], s.feet[1]]);
+    let rag = Ragdoll::from_skier(&s);
+    let (m, u, w) = momentum(rag.bodies());
+    assert_eq!(m, mass);
+    assert!((p - u).length() < 1e-9);
+    assert!((l - w).length() < 1e-8);
+}
+
+struct Field<'a> {
+    base: &'a dyn Terrain,
+    objects: Vec<Obstacle>,
+}
+impl Terrain for Field<'_> {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        self.base.surface(x, z)
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.base.profile(x, z, out)
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.base.appearance(x, z)
+    }
+    fn bounds(&self) -> Bounds {
+        self.base.bounds()
+    }
+    fn obstacles(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
+        self.base.obstacles(x, z, r, visit);
+        for o in &self.objects {
+            if (x - o.position.x).abs() < o.radius + r && (z - o.position.z).abs() < o.radius + r {
+                visit(o)
+            }
+        }
+    }
+}
+
+fn mass_error(r: &Ragdoll, tiles: &SnowTiles, spray: &Spray) -> f64 {
+    (tiles.net_mass() + spray.airborne_mass()).abs() / r.displaced_mass().max(1e-12)
+}
+
+fn trial(id: usize, hill: &TestHill) -> (usize, f64, bool) {
+    let mut rng = Pcg32::new(id as u64, 987);
+    let plane = Plane::preset(
+        if id.is_multiple_of(40) {
+            45.
+        } else if id.is_multiple_of(8) {
+            rng.range(22., 44.)
+        } else {
+            rng.range(0., 3.)
+        },
+        SnowPreset::ALL[id % 10],
+    );
+    let base: &dyn Terrain = if id % 10 == 9 && id % 100 != 89 {
+        hill
+    } else {
+        &plane
+    };
+    let x = LANES[(id / 10) % 8].centre() + rng.range(-4., 4.);
+    let z = rng.range(30., 510.);
+    let s = base.surface(x, z);
+    let q = DQuat::from_rotation_arc(DVec3::Y, s.normal());
+    let p = DVec3::new(x, s.height + rng.range(0.5, 12.), z);
+    let v = q * DQuat::from_rotation_y(rng.range(-0.55, 0.55)) * DVec3::Z * rng.range(0., 45.);
+    let mut input = start(
+        p,
+        q * DQuat::from_rotation_z(rng.range(-0.8, 0.8)),
+        v,
+        DVec3::new(rng.range(-9., 9.), rng.range(-4., 4.), rng.range(-5., 5.)),
+    );
+    input.seed = id as u64;
+    input.attached = [id % 6 != 1, id % 7 != 1];
+    let mut field = Field {
+        base,
+        objects: Vec::new(),
+    };
+    if id.is_multiple_of(3) {
+        for k in 0..6 {
+            let at = p + v * rng.range(0.25, 2.) + DVec3::X * rng.range(-1., 1.);
+            field.objects.push(Obstacle {
+                kind: if k % 2 == 0 {
+                    ObstacleKind::Tree
+                } else {
+                    ObstacleKind::Rock
+                },
+                position: DVec3::new(at.x, base.height(at.x, at.z), at.z),
+                radius: rng.range(0.09, 0.8),
+                height: 10.,
+                variant: 0,
+            });
+        }
+    }
+    let mut tiles = SnowTiles::new(96);
+    let mut spray = Spray::default();
+    let mut r = Ragdoll::from_skier(&input);
+    let mut previous = r.mechanical_energy();
+    let mut ticks = 0;
+    let dt = 0.001;
+    let mut releases = 0;
+    while !r.finished() {
+        r.step(&field, &mut tiles, &mut spray, dt, |e| {
+            if matches!(e, SimEvent::BindingRelease { .. }) {
+                releases += 1
+            }
+        });
+        ticks += 1;
+        let e = r.mechanical_energy() - r.motor_work();
+        assert!(
+            e.is_finite() && e <= previous + 1e-6 && e.abs() < 5e6,
+            "{id}@{ticks} {previous} -> {e}"
+        );
+        previous = e;
+        assert!(
+            r.limit_error() < 0.01,
+            "{id}@{ticks} error {}",
+            r.limit_error()
+        );
+        assert!(
+            r.bodies().iter().all(|b| b.pose.p.is_finite()
+                && b.pose.q.is_normalized()
+                && b.spin.is_finite()
+                && b.velocity.is_finite()),
+            "{id}@{ticks}"
+        );
+        assert!(ticks < 61000);
+    }
+    assert!(r.motor_work() <= r.time() * CrashTuning::default().motor_power + 1e-6);
+    let err = mass_error(&r, &tiles, &spray);
+    assert!(err < 1e-6, "{id} {err:e} ({} kg)", r.displaced_mass());
+    for p in [r.bodies()[3].pose.p, r.boot(0).p, r.boot(1).p] {
+        let mut profile = plane.profile.clone();
+        base.profile(p.x, p.z, &mut profile);
+        if profile.loading(0.).slope > 1e6 {
+            assert!(
+                p.y >= base.height(p.x, p.z) - 0.001,
+                "{id}@{ticks} buried {p:?}"
+            );
+        }
+    }
+    if !r.at_rest() {
+        let b = r.bodies()[0];
+        let up = base.surface(b.pose.p.x, b.pose.p.z).normal();
+        let slope = up.cross(DVec3::Y).length() / up.y;
+        let t = CrashTuning::default();
+        let mu = if base.appearance(b.pose.p.x, b.pose.p.z).dominant()
+            == firn_sim::snow::SurfaceKind::Ice
+        {
+            t.ice_friction
+        } else {
+            t.friction
+        };
+        assert!(
+            slope > mu && b.velocity.length() > 0.1,
+            "{id} timeout slope {slope} mu {mu} v {:?} skis {:?}",
+            b.velocity,
+            r.attached()
+        );
+    }
+    (releases, err, r.at_rest())
+}
+
+#[test]
+fn thousand_crashes() {
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        thread,
+        time::Instant,
+    };
+    let start = Instant::now();
+    let hill = TestHill::default();
+    let next = AtomicUsize::new(0);
+    let n = thread::available_parallelism().unwrap().get().min(10);
+    let data = thread::scope(|scope| {
+        let workers: Vec<_> = (0..n)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut data = Vec::new();
+                    loop {
+                        let id = next.fetch_add(1, Ordering::Relaxed);
+                        if id >= 1000 {
+                            break;
+                        }
+                        data.push(trial(id, &hill));
+                    }
+                    data
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(data.len(), 1000);
+    let releases: usize = data.iter().map(|x| x.0).sum();
+    assert!(releases > 0);
+    eprintln!(
+        "{n} threads, {:?}, {} asleep, {releases} releases, worst relative snow error {:e}",
+        start.elapsed(),
+        data.iter().filter(|x| x.2).count(),
+        data.iter().map(|x| x.1).fold(0., f64::max)
+    );
+}
+
+fn launch(side: f64) -> CrashStart {
+    start(
+        DVec3::Y * 0.42,
+        DQuat::from_rotation_z(0.18 * side) * DQuat::from_rotation_x(0.25),
+        DVec3::new(side, -1., 19.),
+        DVec3::new(5., 0.8 * side, -side),
+    )
+}
+
+#[test]
+fn mirror_and_replay() {
+    let plane = Plane::preset(0., SnowPreset::FirmGroomed);
+    let run = |side| {
+        let mut r = Ragdoll::from_skier(&launch(side));
+        let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+        let mut trace = Vec::new();
+        for _ in 0..1800 {
+            r.step(&plane, &mut tiles, &mut spray, 0.001, |_| {});
+            trace.push(*r.bodies());
+        }
+        (trace, tiles, spray)
+    };
+    let a = run(1.);
+    let replay = run(1.);
+    assert!(a == replay);
+    let bits = |b: &Body| {
+        (
+            b.pose.p.to_array().map(f64::to_bits),
+            b.pose.q.to_array().map(f64::to_bits),
+            b.velocity.to_array().map(f64::to_bits),
+            b.spin.to_array().map(f64::to_bits),
+        )
+    };
+    for (original, repeat) in a.0.iter().flatten().zip(replay.0.iter().flatten()) {
+        assert_eq!(bits(original), bits(repeat));
+    }
+    let b = run(-1.);
+    for (tick, (left, right)) in a.0.iter().zip(&b.0).enumerate() {
+        for (i, j) in [0, 1, 2, 3, 7, 8, 9, 4, 5, 6, 12, 13, 10, 11, 14, 16, 15]
+            .into_iter()
+            .enumerate()
+        {
+            let reflect = DVec3::new(-1., 1., 1.);
+            let delta = left[i].pose.p * reflect - right[j].pose.p;
+            assert!(delta.length() == 0., "{}ms {i} {delta:?}", tick);
+            assert!((left[i].spin * reflect + right[j].spin).length() < 1e-5);
+        }
+    }
+}
+
+#[test]
+fn slide_order_and_brake() {
+    let run = |surface| {
+        let mut input = launch(1.);
+        input.attached[0] = false;
+        let mut r = Ragdoll::from_skier(&input);
+        let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+        let ground = Plane::preset(0., surface);
+        let mut hit = false;
+        let mut thrown = 0.;
+        while !r.finished() {
+            r.step(&ground, &mut tiles, &mut spray, 0.001, |event| {
+                hit |= matches!(event, SimEvent::BodyImpact { .. })
+            });
+            for p in spray.drain_new() {
+                thrown += p.parcel.mass;
+            }
+            spray.step(&ground, &mut tiles, DVec3::ZERO, 0.001);
+        }
+        assert!(hit && r.at_rest());
+        assert!(r.bodies()[15].pose.p.z > 3.);
+        assert_eq!(r.bodies()[15].velocity, DVec3::ZERO);
+        assert!(mass_error(&r, &tiles, &spray) < 1e-6);
+        (r.bodies()[0].pose.p.z, thrown)
+    };
+    let (powder, cloud) = run(SnowPreset::ColdPowder);
+    let (groomed, dust) = run(SnowPreset::FirmGroomed);
+    let (ice, _) = run(SnowPreset::Ice);
+    assert!(
+        powder < groomed && groomed < ice,
+        "{powder} {groomed} {ice}"
+    );
+    assert!(cloud > dust && cloud > 0.);
+}
+
+#[test]
+fn impact_at_45_mps() {
+    for kind in [ObstacleKind::Tree, ObstacleKind::Rock] {
+        let base = Plane::preset(0., SnowPreset::Ice);
+        let field = Field {
+            base: &base,
+            objects: vec![Obstacle {
+                position: DVec3::new(0., 1.74, 3.),
+                kind,
+                radius: 0.11,
+                height: 3.,
+                variant: 0,
+            }],
+        };
+        let input = start(DVec3::Y * 0.5, DQuat::IDENTITY, DVec3::Z * 45., DVec3::ZERO);
+        let mut r = Ragdoll::from_skier(&input);
+        let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+        let mut fastest: f64 = 0.;
+        for _ in 0..40 {
+            r.step(&field, &mut tiles, &mut spray, 0.002, |e| {
+                if let SimEvent::ObstacleHit { rock, speed, .. } = e {
+                    assert_eq!(rock, kind == ObstacleKind::Rock);
+                    fastest = fastest.max(speed);
+                }
+            });
+        }
+        assert!(fastest > 30.);
+        assert!(r.bodies()[2].pose.p.z < 3.);
+    }
+}
+
+#[test]
+fn steep_ice_times_out_and_can_restart() {
+    let ground = Plane::preset(45., SnowPreset::Ice);
+    let q = DQuat::from_rotation_x(ground.slope);
+    let input = start(DVec3::Y, q, q * DVec3::Z * 22., DVec3::X * 4.);
+    let mut r = Ragdoll::from_skier(&input);
+    let mut tiles = SnowTiles::new(48);
+    let mut spray = Spray::default();
+    while !r.finished() {
+        r.step(&ground, &mut tiles, &mut spray, 0.002, |_| {});
+    }
+    assert!(!r.at_rest());
+    assert!(r.bodies()[0].velocity.z > 1.);
+    assert!((r.time() - CrashTuning::default().timeout).abs() < 0.003);
+    let mass = tiles.net_mass();
+    assert!(r.displaced_mass() > 0.);
+    // Reset at a saved pose even if still moving. Session snow stays put.
+    r = Ragdoll::from_skier(&input);
+    assert_eq!(r.time(), 0.);
+    assert!(!r.finished());
+    assert_eq!(r.attached(), [true, true]);
+    assert_eq!(tiles.net_mass(), mass);
+}
+
+#[test]
+fn binding_threshold_is_sustained() {
+    for rate in [500, 1000, 2000] {
+        let ground = Plane::preset(0., SnowPreset::FirmGroomed);
+        let mut r = Ragdoll::with_tuning(
+            &launch(1.),
+            CrashTuning {
+                twist_release: 0.,
+                lean_release: 0.,
+                ..CrashTuning::default()
+            },
+        );
+        let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+        let mut releases = [0; 2];
+        for _ in 0..rate {
+            r.step(&ground, &mut tiles, &mut spray, 1. / f64::from(rate), |e| {
+                if let SimEvent::BindingRelease { ski } = e {
+                    releases[ski] += 1;
+                }
+            });
+            if r.time() < 0.015 {
+                assert_eq!(releases, [0; 2]);
+            }
+        }
+        assert_eq!(releases, [1; 2]);
+    }
+}

@@ -1,0 +1,33 @@
+# Firn mountain
+
+Run `cargo xtask world` from the workspace root. Seed 27 is the designed and tested face. Other seeds keep the same stamps and vary the rock, erosion, forest and detail. The command writes the binary to `cache/world.bin` and maps, perspective views, a drop key and timings to `evidence/8/`.
+
+## Simulation and rendering
+
+1. Pass local or fetched bytes to `World::from_bytes`. The versioned cache stores bare ground, trail masks, drops, skyline and seed. Regenerating the other maps and obstacles on load keeps the download smaller. A cache error is recoverable. Regenerate with the world command.
+2. Call `apply_conditions` before spawning and after every weather change. The call rebuilds the grid from ground and updates drop heights and facing. Only occupied bins run weather columns. Native builds split the bins across up to six scoped workers. Wasm runs them serially. Both collect the results in bin order. Each occupied depth scale shares a tabulated profile across matching nodes.
+3. Use the same `Terrain::surface` for collision and mesh sampling. The NW corner is (0, 0), south is +Z, east is +X, and all positions are metres. `drop_points()` gives surface positions and downhill unit tangents. Tree bases and boulder centres stay anchored to ground across weather changes.
+4. `horizon` and `sun_visibility` take clockwise azimuth from north in radians. Solar elevation is radians above horizontal. The skyline samples 16 directions on an 8 m grid and interpolates between them. The 4 m `land` map uses eight compass directions, with signed wind exposure divided by 127 for the weather model.
+
+## Reading the previews
+
+The overview marks the piste in orange and the cat track in yellow. The contour interval is 20 m with heavier lines every 100 m. Numbers on both maps correspond to `drops.csv` and the six `drop-*.png` views. Each drop camera looks along the first suggested segment from 7 m above the snow so the crest and landing are visible. The valley camera is 3 m above the river bench. These are software previews with southeast sunlight, simplified trees and haze. The aerial view shows the bounds of the playable tile.
+
+The coloured lines on the contour map are hand-placed suggestions. Tests sample each line for uphill sections and separately let an unsteered point mass descend from each start. Neither test simulates steering through the trees.
+
+## Sculpting
+
+Parse `data/mountain.ron` with `Mountain::parse`, edit the ordered `stamps`, then use `generate_ground` and `World::from_ground`. Rebuild from the skeleton each time.
+
+- `crest` maps X to Z and `crown` maps X to ridge elevation. `face` maps distance down the face to elevation. `shoulder` maps Z to the elevation of the eastern bench.
+- The `lines` paths and `piste_path` are (X, Z) knots ordered by increasing Z in metres. Positive relief makes an arête and negative relief makes a basin.
+- `lines_of_descent` lists downstream waypoints in drop order. The first segment orients the launch shelf and camera. Line six follows the piste spline.
+- Stamp tuples give centre X and Z, half extents and relief in metres. For smoothing and flattening, the last field gives blend strength. For the cat track it gives downhill grade towards the east. The piste tuple gives nominal X, starting Z, half width, cut and fill extent from the centreline, and bank coefficient.
+
+## Elevation reference
+
+`cargo xtask terrain-fit` uses five equally weighted 1 km² windows. It records source dates, crop offsets in source pixels, licences, measurements, tolerances and selected parameters in `data/terrain_targets.ron`. The Swiss 0.5 m samples are averaged into 1 m pixels first. Both datasets then use the same 2 m grid and statistics. Download or verification failure produces built-in targets marked `unfitted`.
+
+With the `fit` feature, `real::RealTile::load(path, crop_origin, profile)` returns a playable `Terrain` with uniform snow. For example, use `cache/dem/USGS_one_meter_x27y419_CO_SanJuan_NF_2017.tif` and `[4506, 4506]`. The cached GeoTIFFs stay out of Git.
+
+[USGS 3DEP, public domain](https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e) and [© swisstopo, swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d) under the [swisstopo terms of use](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices).

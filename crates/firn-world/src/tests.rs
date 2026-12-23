@@ -1,0 +1,294 @@
+use super::*;
+use firn_sim::{
+    math::{Pcg32, TAU},
+    snow::{SnowPreset, SnowTuning, SurfaceKind},
+    weather::{BasePack, WeatherPreset},
+};
+use std::sync::OnceLock;
+
+fn world() -> &'static World {
+    static WORLD: OnceLock<World> = OnceLock::new();
+    WORLD.get_or_init(|| {
+        let mut w = World::generate(DEFAULT_SEED).unwrap();
+        w.apply_conditions(&winter(), &SnowTuning::default());
+        w
+    })
+}
+#[test]
+fn continuous_gradient_and_snow() {
+    let w = world();
+    let mut rng = Pcg32::new(4, 41);
+    let mut p = ContactProfile::default();
+    let e = 1e-5;
+    for i in 0..10000 {
+        let mut x = rng.range(2., 3198.);
+        let mut z = rng.range(2., 3198.);
+        if i % 2 == 0 {
+            x = x.round()
+        }
+        if i % 3 == 0 {
+            z = z.round()
+        }
+        if i < 4 {
+            x = if i % 2 == 0 { 0. } else { 3200. };
+            z = if i < 2 { 0. } else { 3200. };
+        }
+        let s = w.surface(x, z);
+        for (dx, dz, g) in [(e, 0., s.dhdx), (0., e, s.dhdz)] {
+            let a = w.surface(x - dx, z - dz);
+            let b = w.surface(x + dx, z + dz);
+            assert!(
+                ((b.height - a.height) / (2. * e) - g).abs() < 0.0001,
+                "{x},{z}"
+            );
+            assert!((a.normal() - b.normal()).length() < 0.0003, "seam {x},{z}");
+        }
+        w.profile(x, z, &mut p);
+        assert_eq!(p.surface, w.appearance(x, z));
+        assert!((p.depth - p.surface.depth as f64).abs() < 1e-5);
+    }
+    assert!((1..=1536).contains(&w.archetype_count()));
+    assert_eq!(w.appearance(2850., 100.).dominant(), SurfaceKind::Groomed);
+    let rock = w
+        .land
+        .iter()
+        .position(|m| m.slope.to_degrees() >= 55.)
+        .unwrap();
+    let x = (rock % M * 4) as f64;
+    let z = (rock / M * 4) as f64;
+    assert_eq!(w.appearance(x, z).dominant(), SurfaceKind::Rock);
+    assert_eq!(
+        w.height(x, z),
+        w.ground()[rock / M * 2 * N + rock % M * 2] as f64
+    );
+    assert!(w.horizon(800., 1460., 0.) > 0.2);
+    assert_eq!(w.horizon(800., 1460., 0.), w.horizon(800., 1460., TAU));
+}
+#[test]
+fn drainage_and_targets() {
+    let w = world();
+    let pit = [1., 1., 1., 1., 0., 1., 1., 1., 1.];
+    assert_eq!(generate::downstream(&pit, 3, 4).0, 4);
+    for j in 1..N - 1 {
+        for i in 1..N - 1 {
+            let k = j * N + i;
+            assert_ne!(generate::downstream(w.ground(), N, k).0, k, "pit {i} {j}");
+        }
+    }
+    let targets: stats::Targets = ron::from_str(TARGETS).unwrap();
+    let error = targets.error(w.statistics());
+    assert!(error.values().iter().all(|&v| v <= 1.), "{error:?}");
+    let min = w.ground().iter().copied().fold(f32::MAX, f32::min);
+    let max = w.ground().iter().copied().fold(f32::MIN, f32::max);
+    assert!((1100.0..1300.).contains(&(max - min)));
+}
+#[test]
+fn piste() {
+    let w = world();
+    let mut normal = 0;
+    let mut last: Option<(f64, f64)> = None;
+    let mut steep = 0f64;
+    let mut bins = [[0; 3]; 8];
+    for z in (100..=3180).step_by(4) {
+        let xs: Vec<_> = (2576..3200)
+            .step_by(4)
+            .filter(|&x| w.piste(x as f64, z as f64))
+            .collect();
+        assert!((8..=12).contains(&xs.len()), "piste width at {z}");
+        let x = (xs[0] + xs[xs.len() - 1]) as f64 * 0.5;
+        let p = w.surface(x, z as f64);
+        let angle = p.dhdx.hypot(p.dhdz).atan().to_degrees();
+        steep = steep.max(angle);
+        bins[z / 400][if angle < 10. {
+            0
+        } else if angle <= 28. {
+            1
+        } else {
+            2
+        }] += 1;
+        if (10.0..=28.).contains(&angle) {
+            normal += 1
+        }
+        if let Some((prev, y)) = last {
+            assert!(
+                (x - prev).abs() <= 4. && p.height < y,
+                "{x},{z} {prev},{y} {p:?}"
+            )
+        }
+        last = Some((x, p.height))
+    }
+    println!("{normal} of 771 samples, peak {steep}, {bins:?}");
+    assert!(normal > 690 && (28.0..35.).contains(&steep))
+}
+#[test]
+fn drop_lines() {
+    let w = world();
+    assert_eq!(w.drop_points().len(), 6);
+    let mut finishes = 0;
+    for d in w.drop_points() {
+        let mut p = d.position;
+        println!("{} {:?} {:?}", d.name, p, d.facing);
+        assert!(p.y > 2750. && d.facing.z > 0. && d.facing.y < 0.);
+        w.obstacles(p.x, p.z, 35., &mut |_| panic!("blocked drop"));
+        let mut v = DVec3::ZERO;
+        // Unsteered point constrained to the snow with quadratic drag.
+        for _ in 0..30000 {
+            let n = w.surface(p.x, p.z).normal();
+            v += 0.02 * (-9.81 * DVec3::Y - 0.005 * v.length() * v);
+            v -= n * v.dot(n);
+            p += v * 0.02;
+            assert!(w.bounds().contains(p.x, p.z), "{} left at {p:?}", d.name);
+            p.y = w.height(p.x, p.z);
+            if p.z >= 3000. && p.y < 1700. {
+                finishes += 1;
+                break;
+            }
+        }
+        println!("{} ended at {p:?}", d.name);
+    }
+    assert_eq!(finishes, 6)
+}
+#[test]
+fn placement() {
+    let w = world();
+    assert!(w.trees().len() > 1000 && w.rocks().len() > 100);
+    for o in w.trees().iter().chain(w.rocks()) {
+        assert!(!w.groomed(o.position.x, o.position.z));
+        assert_eq!(
+            w.side.mask[nearest(o.position.x, o.position.z)] & generate::CLEAR,
+            0
+        )
+    }
+    let mut rng = Pcg32::new(238, 67);
+    for _ in 0..200 {
+        let (x, z, r) = (
+            rng.range(-50., 3250.),
+            rng.range(-50., 3250.),
+            rng.range(0., 135.),
+        );
+        let mut got = vec![];
+        w.obstacles(x, z, r, &mut |o| got.push(*o));
+        let mut expected: Vec<_> = w
+            .trees()
+            .iter()
+            .chain(w.rocks())
+            .copied()
+            .filter(|o| (o.position.x - x).hypot(o.position.z - z) <= r + o.radius)
+            .collect();
+        got.sort_by_key(|o| o.variant);
+        expected.sort_by_key(|o| o.variant);
+        assert_eq!(got, expected)
+    }
+}
+#[test]
+fn deterministic_static_cache() {
+    let w = world();
+    let mut bytes = w.to_bytes();
+    assert!(World::generate(DEFAULT_SEED).unwrap().to_bytes() == bytes);
+    let loaded = World::from_bytes(&bytes).unwrap();
+    assert!(loaded.to_bytes() == bytes);
+    assert_eq!(w.trees(), loaded.trees());
+    assert_eq!(w.rocks(), loaded.rocks());
+    assert_eq!(w.land(3., 832.).flow, loaded.land(3., 832.).flow);
+    for n in [0, 9, 150, bytes.len() - 1] {
+        assert!(World::from_bytes(&bytes[..n]).is_err())
+    }
+    bytes[9999] ^= 1;
+    assert!(World::from_bytes(&bytes).is_err());
+    bytes[4] = 99;
+    assert!(World::from_bytes(&bytes).is_err())
+}
+
+#[test]
+fn named_pitches() {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    let mut passed = 0;
+    for stamp in m.stamps {
+        let (x, z, d, lo, hi) = match stamp {
+            Stamp::Bowl(x, z, _, d, _) => (x, z, d, 30., 40.),
+            Stamp::Couloir(x, z, _, d, _) => (x, z, d, 40., 50.),
+            _ => continue,
+        };
+        let chute = lo == 40.;
+        let point = |t: f64| {
+            let x = if chute {
+                x + 19. * (2.1 * t).sin() + 6. * (6. * t).sin()
+            } else {
+                x
+            };
+            let z = z + d * t;
+            (x, z, w.height(x, z))
+        };
+        let mut run = 0.;
+        let mut prev = point(-0.5);
+        let top = prev.2;
+        for i in -49..=0 {
+            let p = point(i as f64 * 0.01);
+            run += (p.0 - prev.0).hypot(p.1 - prev.1);
+            prev = p;
+        }
+        let angle = ((top - prev.2) / run).atan().to_degrees();
+        println!("pitch {x} {angle} in {lo}..{hi}");
+        if (lo..=hi).contains(&angle) {
+            passed += 1
+        }
+    }
+    assert_eq!(passed, 4);
+}
+
+fn winter() -> WeatherPreset {
+    WeatherPreset {
+        name: "Winter".into(),
+        summary: String::new(),
+        seed: 3,
+        base: vec![BasePack {
+            from_elevation: 0.,
+            layers: SnowPreset::SettledPowder.column(1.5).layers,
+        }],
+        hours: vec![],
+        reference_elevation: 2000.,
+        latitude: 46.,
+        day_of_year: 32,
+        run_hour: 12.,
+        falling_snow: 0.,
+        murk: 0.,
+    }
+}
+
+#[test]
+fn scheduling_preserves_snow() {
+    let mut w = World::from_bytes(&world().to_bytes()).unwrap();
+    w.apply_with_workers(&winter(), &SnowTuning::default(), 1);
+    let serial = std::mem::replace(&mut w.snow, snow::Snow::bare());
+    let grid = std::mem::take(&mut w.grid);
+    w.grid.resize(grid.len(), Sample::default());
+    w.apply_with_workers(&winter(), &SnowTuning::default(), 4);
+    assert!(w.snow == serial);
+    for (p, q) in w.grid.iter().zip(grid) {
+        assert_eq!(p.y.to_bits(), q.y.to_bits());
+        assert_eq!(p.amplitude.to_bits(), q.amplitude.to_bits())
+    }
+}
+
+#[test]
+fn suggested_lines_follow_the_fall_line() {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    for (i, d) in w.drop_points().iter().enumerate() {
+        let mut low = d.position.y;
+        let mut rise = 0.0_f64;
+        for (x, z) in m.route(i) {
+            let height = w.height(x, z);
+            low = low.min(height);
+            rise = rise.max(height - low);
+        }
+        println!("{} max rise {rise}", d.name);
+        // Allow short rollers. A sustained climb strands the skier.
+        assert!(
+            low < 1700. && rise < 4.,
+            "{} reaches {low} with a {rise} m climb",
+            d.name
+        );
+    }
+}
