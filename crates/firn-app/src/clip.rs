@@ -1,0 +1,309 @@
+//! Static rings. Grid centres snap to even texels, so the hole in a
+//! parent can occupy exactly four offsets. Only texture strips scroll.
+use crate::{
+    camera::View,
+    render::{bind, texture},
+};
+use firn_sim::{
+    snow::{CELL, SnowTiles},
+    terrain::Terrain,
+};
+use glam::{DVec2, IVec2, Vec3Swizzles, Vec4};
+use std::ops::Range;
+use wgpu::{util::DeviceExt, *};
+
+const N: i32 = 128;
+const R: i32 = 60;
+const LEVELS: usize = 10;
+const CACHE: i32 = 4096;
+pub struct Clip {
+    index: Buffer,
+    ranges: Vec<Range<u32>>,
+    rings: [usize; LEVELS],
+    centre: [Option<IVec2>; LEVELS],
+    base: Texture,
+    material: Texture,
+    deform: Texture,
+    memory: Texture,
+}
+#[derive(Clone, Copy)]
+struct Rect {
+    lo: IVec2,
+    hi: IVec2,
+}
+impl Rect {
+    fn square(lo: IVec2, n: i32) -> Self {
+        Self { lo, hi: lo + n }
+    }
+    fn intersect(self, b: Self) -> Self {
+        Self {
+            lo: self.lo.max(b.lo),
+            hi: self.hi.min(b.hi),
+        }
+    }
+    fn valid(self) -> bool {
+        self.lo.cmplt(self.hi).all()
+    }
+    // Split at torus seams before uploading contiguous rows.
+    fn split(self, mut f: impl FnMut(Self)) {
+        let mut z = self.lo.y;
+        while z < self.hi.y {
+            let end_z = (z + N - z.rem_euclid(N)).min(self.hi.y);
+            let mut x = self.lo.x;
+            while x < self.hi.x {
+                let end_x = (x + N - x.rem_euclid(N)).min(self.hi.x);
+                f(Self {
+                    lo: IVec2::new(x, z),
+                    hi: IVec2::new(end_x, end_z),
+                });
+                x = end_x;
+            }
+            z = end_z;
+        }
+    }
+    fn strips(self, old: Self, mut f: impl FnMut(Self)) {
+        let overlap = self.intersect(old);
+        if !overlap.valid() {
+            f(self);
+            return;
+        }
+        for r in [
+            Self {
+                lo: self.lo,
+                hi: IVec2::new(self.hi.x, overlap.lo.y),
+            },
+            Self {
+                lo: IVec2::new(self.lo.x, overlap.hi.y),
+                hi: self.hi,
+            },
+            Self {
+                lo: IVec2::new(self.lo.x, overlap.lo.y),
+                hi: IVec2::new(overlap.lo.x, overlap.hi.y),
+            },
+            Self {
+                lo: IVec2::new(overlap.hi.x, overlap.lo.y),
+                hi: IVec2::new(self.hi.x, overlap.hi.y),
+            },
+        ] {
+            if r.valid() {
+                f(r)
+            }
+        }
+    }
+}
+fn upload<T: bytemuck::Pod>(q: &Queue, t: &Texture, r: Rect, l: usize, data: &[T]) {
+    let size = r.hi - r.lo;
+    let origin = Origin3d {
+        x: r.lo.x.rem_euclid(t.width() as i32) as u32,
+        y: r.lo.y.rem_euclid(t.height() as i32) as u32,
+        z: l as u32,
+    };
+    q.write_texture(
+        TexelCopyTextureInfo {
+            origin,
+            ..t.as_image_copy()
+        },
+        bytemuck::cast_slice(data),
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x as u32 * size_of::<T>() as u32),
+            rows_per_image: None,
+        },
+        Extent3d {
+            width: size.x as u32,
+            height: size.y as u32,
+            depth_or_array_layers: 1,
+        },
+    );
+}
+impl Clip {
+    pub fn new(d: &Device) -> Self {
+        let mut indices = vec![];
+        let mut ranges = vec![];
+        for k in 0..5 {
+            let start = indices.len() as u32;
+            let hole = Rect::square(IVec2::new(k % 2, k / 2) - R / 2, R);
+            for z in -R..R {
+                for x in -R..R {
+                    let p = IVec2::new(x, z);
+                    if k != 4 && p.cmpge(hole.lo).all() && p.cmplt(hole.hi).all() {
+                        continue;
+                    }
+                    let i = ((z + R) * N + x + R) as u16;
+                    let j = i + N as u16;
+                    indices.extend([i, j, i + 1, i + 1, j, j + 1]);
+                }
+            }
+            ranges.push(start..indices.len() as u32);
+        }
+        let index = d.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("rings"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: BufferUsages::INDEX,
+        });
+        let make = |label, n, layers, fmt| {
+            texture(
+                d,
+                label,
+                n,
+                n,
+                layers,
+                fmt,
+                1,
+                TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            )
+        };
+        Self {
+            index,
+            ranges,
+            rings: [4; LEVELS],
+            centre: [None; LEVELS],
+            base: make(
+                "elevation and gradients",
+                128,
+                10,
+                TextureFormat::Rgba32Float,
+            ),
+            material: make("snow weights", 128, 20, TextureFormat::Rgba8Unorm),
+            deform: make("tracks", 128, 10, TextureFormat::Rgba32Float),
+            memory: make("valley tracks", CACHE as u32, 1, TextureFormat::R8Unorm),
+        }
+    }
+    pub fn group(&self, d: &Device, layout: &BindGroupLayout, frame: &Buffer) -> BindGroup {
+        let views = [&self.base, &self.material, &self.deform, &self.memory]
+            .map(|t| t.create_view(&Default::default()));
+        let mut items = vec![frame.as_entire_binding()];
+        items.extend(views.iter().map(BindingResource::TextureView));
+        bind(d, layout, &items)
+    }
+    fn fill(
+        &self,
+        q: &Queue,
+        hill: &dyn Terrain,
+        tiles: &SnowTiles,
+        l: usize,
+        r: Rect,
+        spacing: f64,
+        base: bool,
+    ) {
+        r.split(|r| {
+            let n = (r.hi - r.lo).element_product() as usize;
+            let mut ground = Vec::with_capacity(if base { n } else { 0 });
+            let mut weights = [Vec::new(), Vec::new()];
+            let mut snow = Vec::with_capacity(n);
+            for j in r.lo.y..r.hi.y {
+                for i in r.lo.x..r.hi.x {
+                    let x = i as f64 * spacing + 0.025;
+                    let z = j as f64 * spacing + 0.025;
+                    if base {
+                        let s = hill.surface(x, z);
+                        let a = hill.appearance(x, z);
+                        ground.push([s.height as f32, s.dhdx as f32, s.dhdz as f32, a.grain_mm]);
+                        for k in 0..2 {
+                            weights[k].push(std::array::from_fn::<_, 4, _>(|b| {
+                                (a.weights[k * 4 + b] * 255. + 0.5) as u8
+                            }));
+                        }
+                    }
+                    let mark = if l < 2 {
+                        let c = tiles.cell(x, z);
+                        [
+                            c.height_change(),
+                            c.scraped.max((c.packed * 80.).min(1.)),
+                            c.loose,
+                            c.packed,
+                        ]
+                    } else if l <= 4 {
+                        let (coverage, h) = tiles.tracks[usize::from(l >= 4)].sample(x, z);
+                        [h * coverage, coverage, 0., (-h * coverage).max(0.)]
+                    } else {
+                        [0.; 4]
+                    };
+                    snow.push(mark);
+                }
+            }
+            if base {
+                upload(q, &self.base, r, l, &ground);
+                for k in 0..2 {
+                    upload(q, &self.material, r, l * 2 + k, &weights[k]);
+                }
+            }
+            upload(q, &self.deform, r, l, &snow);
+        });
+    }
+    pub fn update(
+        &mut self,
+        q: &Queue,
+        hill: &dyn Terrain,
+        tiles: &mut SnowTiles,
+        view: View,
+    ) -> [Vec4; LEVELS] {
+        let dirty = tiles.drain_dirty();
+        // The 80 cm archive is sampled per fragment, independent of the
+        // vertex spacing. A run occupies at most one mountain (3276.8 m).
+        for key in &dirty {
+            let r = Rect::square(IVec2::new(key.x, key.z) * 4, 4);
+            let cells = std::array::from_fn::<_, 16, _>(|i| {
+                let p = (r.lo + IVec2::new(i as i32 % 4, i as i32 / 4)).as_dvec2() * 0.8 + 0.4;
+                let (c, h) = tiles.tracks[1].sample(p.x, p.y);
+                (255. * (c * 2.8).min(1.) * (0.45 + (-h * 12.).clamp(0., 0.55))) as u8
+            });
+            upload(q, &self.memory, r, 0, &cells);
+        }
+        let centre = (view.eye + view.direction * 2.8).xz();
+        let mut levels = [Vec4::ZERO; LEVELS];
+        for l in 0..LEVELS {
+            let spacing = CELL * (1 << l) as f64;
+            let c = ((centre - DVec2::splat(0.025)) / (spacing * 2.))
+                .floor()
+                .as_ivec2()
+                * 2;
+            let rect = Rect::square(c - N / 2, N);
+            let fill = |r| self.fill(q, hill, tiles, l, r, spacing, true);
+            if let Some(old) = self.centre[l] {
+                rect.strips(Rect::square(old - N / 2, N), fill);
+                if l <= 4 {
+                    for k in &dirty {
+                        let n = 64 >> l;
+                        let r = rect.intersect(Rect::square(IVec2::new(k.x, k.z) * n, n));
+                        if r.valid() {
+                            self.fill(q, hill, tiles, l, r, spacing, false);
+                        }
+                    }
+                }
+            } else {
+                fill(rect);
+            }
+            if l > 0 {
+                let offset = self.centre[l - 1].unwrap() / 2 - c;
+                self.rings[l] = (offset.x + 2 * offset.y) as usize;
+            }
+            self.centre[l] = Some(c);
+            levels[l] = Vec4::new(c.x as f32, c.y as f32, spacing as f32, 0.);
+        }
+        levels
+    }
+    pub fn draw(&self, p: &mut RenderPass) {
+        p.set_index_buffer(self.index.slice(..), IndexFormat::Uint16);
+        for (l, &k) in self.rings.iter().enumerate() {
+            p.draw_indexed(self.ranges[k].clone(), 0, l as u32..l as u32 + 1);
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wraps_negative_strips_once() {
+        let a = Rect::square(IVec2::new(-80, -1), N);
+        let b = Rect::square(a.lo + IVec2::new(-14, 3), N);
+        let mut total = 0;
+        a.strips(b, |r| {
+            r.split(|w| {
+                assert!(!w.intersect(b).valid());
+                total += (w.hi - w.lo).element_product();
+            })
+        });
+        assert_eq!(total, N * N - (N - 14) * (N - 3));
+    }
+}

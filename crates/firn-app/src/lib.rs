@@ -34,3 +34,4 @@ pub fn run() -> Result<(), String> {
 pub fn start() {
     shell::run(None).unwrap();
 }
+mod clip;
