@@ -286,7 +286,7 @@ impl RigidTransform {
     }
 
     #[inline]
-    pub fn mul(self, rhs: Self) -> Self {
+    pub fn compose(self, rhs: Self) -> Self {
         Self {
             p: self.p + self.q * rhs.p,
             q: (self.q * rhs.q).normalize(),
@@ -329,11 +329,7 @@ pub fn limb_frame(down_dir: DVec3, forward_hint: DVec3) -> DQuat {
     };
     let mut fwd = forward_hint - up * forward_hint.dot(up);
     if fwd.length_squared() < 1e-12 {
-        let fallback = if up.z.abs() < 0.9 {
-            DVec3::Z
-        } else {
-            DVec3::X
-        };
+        let fallback = if up.z.abs() < 0.9 { DVec3::Z } else { DVec3::X };
         fwd = fallback - up * fallback.dot(up);
     }
     let z = fwd.normalize();
@@ -421,8 +417,8 @@ impl Skeleton {
         for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
             let clav_p = DVec3::new(sign * 0.055, 1.505, -0.01);
             let shldr_p = DVec3::new(sign * 0.215, 1.50, -0.015);
-            let arm_dir = DVec3::new(sign * arm_out_angle.sin(), -arm_out_angle.cos(), 0.04)
-                .normalize();
+            let arm_dir =
+                DVec3::new(sign * arm_out_angle.sin(), -arm_out_angle.cos(), 0.04).normalize();
             let elbow_p = shldr_p + arm_dir * upper_arm_len;
             let fore_dir = (arm_dir + DVec3::new(0.0, 0.0, 0.08)).normalize();
             let hand_p = elbow_p + fore_dir * forearm_len;
@@ -529,7 +525,7 @@ impl Skeleton {
     #[inline]
     pub fn skin_matrix(&self, bone: Bone, world: RigidTransform, origin: DVec3) -> Mat4 {
         let rel = RigidTransform::new(world.p - origin, world.q);
-        rel.mul(self.inv_bind_rigid[bone.idx()]).to_mat4()
+        rel.compose(self.inv_bind_rigid[bone.idx()]).to_mat4()
     }
 
     /// Recovers a bone's world position from a `SkinPose`.
@@ -564,7 +560,7 @@ impl Skeleton {
     /// Local rigid transform of `child` in `parent`'s bind frame.
     #[inline]
     pub fn local_bind(&self, parent: Bone, child: Bone) -> RigidTransform {
-        self.inv_bind_rigid[parent.idx()].mul(self.bind[child.idx()])
+        self.inv_bind_rigid[parent.idx()].compose(self.bind[child.idx()])
     }
 }
 
@@ -575,8 +571,10 @@ mod tests {
     #[test]
     fn bone_count_and_height_are_valid() {
         let skel = Skeleton::default();
-        assert!(BONE_COUNT < MAX_BONES);
-        assert!(BONE_COUNT >= 45 && BONE_COUNT <= 60);
+        const {
+            assert!(BONE_COUNT < MAX_BONES);
+            assert!(BONE_COUNT >= 45 && BONE_COUNT <= 60);
+        }
         // Leg max reach matches SPEC section 8.2 (~0.90 m).
         let max_leg = skel.thigh_len + skel.shank_len;
         assert!(

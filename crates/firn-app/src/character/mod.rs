@@ -65,7 +65,8 @@ impl CharacterTuning {
     pub fn load_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let src = std::fs::read_to_string(path.as_ref())
             .map_err(|e| format!("failed to read {}: {e}", path.as_ref().display()))?;
-        Self::from_ron(&src).map_err(|e| format!("failed to parse {}: {e}", path.as_ref().display()))
+        Self::from_ron(&src)
+            .map_err(|e| format!("failed to parse {}: {e}", path.as_ref().display()))
     }
 
     /// Returns the selected outfit palette (falling back to the default).

@@ -7,10 +7,10 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::Path;
 
+use firn_app::character::CharacterTuning;
 use firn_app::character::animate::{AnimView, Animator};
 use firn_app::character::mesh::{build_character_mesh, default_ski_profile};
 use firn_app::character::skeleton::{BONE_COUNT, Bone};
-use firn_app::character::CharacterTuning;
 use firn_app::mesh::{SkinMesh, SkinPose};
 use firn_sim::demo::DemoSim;
 use firn_sim::math::{Pose, look_rotation};
@@ -173,28 +173,31 @@ fn shade_pixel(v: ShadedVert, eye: Vec3, snow_cling: f32) -> Vec3 {
     let n = v.normal.normalize_or_zero();
     let view_dir = (eye - v.pos).normalize_or_zero();
 
-    // Snow cling frost on upward/exposed clothing surfaces.
-    let cling_amt = (snow_cling * v.snow_mask * (0.35 + 0.65 * n.y.max(0.0))).clamp(0.0, 0.90);
-    let base_col = v.color.lerp(Vec3::new(0.86, 0.91, 0.97), cling_amt);
+    // Snow cling frost dusts upward-facing surfaces without washing out saturated sides.
+    let upward = ((n.y - 0.15) / 0.85).clamp(0.0, 1.0).powf(1.3);
+    let cling_amt = (snow_cling * v.snow_mask * (0.08 + 0.82 * upward)).clamp(0.0, 0.88);
+    let base_col = v.color.lerp(Vec3::new(0.88, 0.93, 0.99), cling_amt);
 
     let ndl = n.dot(sun_dir).max(0.0);
     let hemi = (n.y * 0.5 + 0.5).clamp(0.0, 1.0);
-    let ambient = bounce_col.lerp(sky_col, hemi) * 0.62;
+    let ambient = bounce_col.lerp(sky_col, hemi) * 0.56;
 
     let half_vec = (sun_dir + view_dir).normalize_or_zero();
     let ndh = n.dot(half_vec).max(0.0);
-    let shininess = 6.0 + v.gloss * 96.0;
-    let spec_strength = (0.04 + 0.55 * v.gloss) * (1.0 - 0.7 * cling_amt);
+    let shininess = 8.0 + v.gloss * 110.0;
+    let spec_strength = (0.04 + 0.65 * v.gloss) * (1.0 - 0.75 * cling_amt);
     let spec_tint = Vec3::ONE.lerp(base_col, v.metal);
     let spec = spec_tint * (ndh.powf(shininess) * spec_strength);
 
-    // Subtle sky reflection on glossy lenses/helmets/metal.
+    // Rich sky & horizon reflection on glossy goggles, helmet, and metal edges.
     let refl = (-view_dir).reflect(n);
-    let sky_refl_col = Vec3::new(0.35, 0.56, 0.90).lerp(Vec3::new(0.92, 0.96, 1.0), refl.y.clamp(0.0, 1.0));
-    let fresnel = (1.0 - n.dot(view_dir).max(0.0)).powf(3.0);
-    let env_refl = sky_refl_col * (v.gloss * v.gloss * (0.12 + 0.55 * fresnel + 0.35 * v.metal));
+    let horizon_band = (1.0 - refl.y.abs() * 2.2).clamp(0.0, 1.0);
+    let sky_refl_col = Vec3::new(0.20, 0.45, 0.88).lerp(Vec3::new(0.95, 0.98, 1.0), horizon_band)
+        * Vec3::ONE.lerp(base_col * 1.4, v.metal * 0.65);
+    let fresnel = (1.0 - n.dot(view_dir).max(0.0)).powf(2.4);
+    let env_refl = sky_refl_col * (v.gloss * v.gloss * (0.10 + 0.55 * fresnel + 0.42 * v.metal));
 
-    let diffuse = base_col * (1.0 - 0.55 * v.metal) * (ambient + sun_col * ndl * 0.85);
+    let diffuse = base_col * (1.0 - 0.50 * v.metal) * (ambient + sun_col * ndl * 0.90);
     diffuse + spec + env_refl
 }
 
@@ -210,7 +213,7 @@ fn rasterize_triangles(
     let wf = fb.w as f32;
     let hf = fb.h as f32;
 
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let va = verts[tri[0] as usize];
         let vb = verts[tri[1] as usize];
         let vc = verts[tri[2] as usize];
@@ -227,9 +230,21 @@ fn rasterize_triangles(
         let ndc_b = cb.truncate() / cb.w;
         let ndc_c = cc.truncate() / cc.w;
 
-        let sa = Vec3::new((ndc_a.x * 0.5 + 0.5) * wf, (0.5 - ndc_a.y * 0.5) * hf, ndc_a.z);
-        let sb = Vec3::new((ndc_b.x * 0.5 + 0.5) * wf, (0.5 - ndc_b.y * 0.5) * hf, ndc_b.z);
-        let sc = Vec3::new((ndc_c.x * 0.5 + 0.5) * wf, (0.5 - ndc_c.y * 0.5) * hf, ndc_c.z);
+        let sa = Vec3::new(
+            (ndc_a.x * 0.5 + 0.5) * wf,
+            (0.5 - ndc_a.y * 0.5) * hf,
+            ndc_a.z,
+        );
+        let sb = Vec3::new(
+            (ndc_b.x * 0.5 + 0.5) * wf,
+            (0.5 - ndc_b.y * 0.5) * hf,
+            ndc_b.z,
+        );
+        let sc = Vec3::new(
+            (ndc_c.x * 0.5 + 0.5) * wf,
+            (0.5 - ndc_c.y * 0.5) * hf,
+            ndc_c.z,
+        );
 
         // Screen-space area (note Y flipped down, so CCW world front face has area < 0).
         let area = (sb.x - sa.x) * (sc.y - sa.y) - (sb.y - sa.y) * (sc.x - sa.x);
@@ -411,15 +426,23 @@ fn make_pose_snapshot(
     };
 
     let stance_half = 0.155 + (powder_sink > 0.05) as i32 as f64 * 0.025;
-    let bend = 0.02 + edge.abs() * 0.09;
-    let nodes = fill_ski_nodes(bend, 0.08);
+    let bend = 0.015 + edge.abs() * 0.045;
+    let nodes = fill_ski_nodes(bend, 0.065);
     for i in 0..2 {
         let side = if i == 0 { 1.0 } else { -1.0 };
         // Slight inside-ski lead in a carve (authentic skiing technique!).
         let lead_z = if edge > 0.0 {
-            if i == 1 { 0.08 * edge.abs() } else { -0.04 * edge.abs() }
+            if i == 1 {
+                0.08 * edge.abs()
+            } else {
+                -0.04 * edge.abs()
+            }
         } else if edge < 0.0 {
-            if i == 0 { 0.08 * edge.abs() } else { -0.04 * edge.abs() }
+            if i == 0 {
+                0.08 * edge.abs()
+            } else {
+                -0.04 * edge.abs()
+            }
         } else {
             0.0
         };
@@ -430,9 +453,17 @@ fn make_pose_snapshot(
         ski.nodes = nodes;
         ski.attached = true;
         ski.edge_angle = edge;
-        ski.load = if airborne_h > 0.15 { 0.0 } else { 460.0 * (1.0 + edge.abs()) };
+        ski.load = if airborne_h > 0.15 {
+            0.0
+        } else {
+            460.0 * (1.0 + edge.abs())
+        };
         ski.sinkage = powder_sink;
-        ski.spray_rate = if powder_sink > 0.05 { 9.0 } else { 2.0 * edge.abs() };
+        ski.spray_rate = if powder_sink > 0.05 {
+            9.0
+        } else {
+            2.0 * edge.abs()
+        };
         ski.surface = if powder_sink > 0.05 {
             SurfaceKind::Powder
         } else {
@@ -544,7 +575,15 @@ fn main() {
             up: Vec3::Y,
             fov_y: 36.0f32.to_radians(),
         };
-        let panel = render_single(400, 400, &meshes[p_idx], &carve_preview_pose, &cam, g_rel_p, 0.0);
+        let panel = render_single(
+            400,
+            400,
+            &meshes[p_idx],
+            &carve_preview_pose,
+            &cam,
+            g_rel_p,
+            0.0,
+        );
         pal_sheet.blit_from(&panel, p_idx * 400, 0);
     }
     // Bottom row: 5 m behind chase view (left) and 40 m far silhouette view (right).
@@ -577,7 +616,15 @@ fn main() {
         up: Vec3::Y,
         fov_y: 40.0f32.to_radians(),
     };
-    let fb_cl = render_single(720, 720, mesh, &pose_cl, &cam_cl, -pose_cl.origin.y as f32, 0.0);
+    let fb_cl = render_single(
+        720,
+        720,
+        mesh,
+        &pose_cl,
+        &cam_cl,
+        -pose_cl.origin.y as f32,
+        0.0,
+    );
     fb_cl.save_png(&out_dir.join("carve_left_60.png"));
 
     // 4. Right carve 60 deg.
@@ -590,7 +637,15 @@ fn main() {
         up: Vec3::Y,
         fov_y: 40.0f32.to_radians(),
     };
-    let fb_cr = render_single(720, 720, mesh, &pose_cr, &cam_cr, -pose_cr.origin.y as f32, 0.0);
+    let fb_cr = render_single(
+        720,
+        720,
+        mesh,
+        &pose_cr,
+        &cam_cr,
+        -pose_cr.origin.y as f32,
+        0.0,
+    );
     fb_cr.save_png(&out_dir.join("carve_right_60.png"));
 
     // 5. Full aerodynamic tuck.
@@ -603,7 +658,15 @@ fn main() {
         up: Vec3::Y,
         fov_y: 38.0f32.to_radians(),
     };
-    let fb_tuck = render_single(720, 720, mesh, &pose_tuck, &cam_tuck, -pose_tuck.origin.y as f32, 0.0);
+    let fb_tuck = render_single(
+        720,
+        720,
+        mesh,
+        &pose_tuck,
+        &cam_tuck,
+        -pose_tuck.origin.y as f32,
+        0.0,
+    );
     fb_tuck.save_png(&out_dir.join("tuck.png"));
 
     // 6. Deep powder (sunk 0.20 m into powder, high wide hands, snow cling).
@@ -616,7 +679,15 @@ fn main() {
         up: Vec3::Y,
         fov_y: 40.0f32.to_radians(),
     };
-    let fb_pow = render_single(720, 720, mesh, &pose_pow, &cam_pow, -pose_pow.origin.y as f32, 0.0);
+    let fb_pow = render_single(
+        720,
+        720,
+        mesh,
+        &pose_pow,
+        &cam_pow,
+        -pose_pow.origin.y as f32,
+        0.0,
+    );
     fb_pow.save_png(&out_dir.join("powder.png"));
 
     // 7. Airborne off-balance pose.
@@ -629,7 +700,15 @@ fn main() {
         up: Vec3::Y,
         fov_y: 44.0f32.to_radians(),
     };
-    let fb_air = render_single(720, 720, mesh, &pose_air, &cam_air, -pose_air.origin.y as f32, 0.0);
+    let fb_air = render_single(
+        720,
+        720,
+        mesh,
+        &pose_air,
+        &cam_air,
+        -pose_air.origin.y as f32,
+        0.0,
+    );
     fb_air.save_png(&out_dir.join("air.png"));
 
     // 8. Pole plant captured live from DemoSim on TestHill!
@@ -639,6 +718,7 @@ fn main() {
     let ground_hill = |x: f64, z: f64| hill.height(x, z);
     let mut pose_pp = SkinPose::default();
     let mut snap_pp = Snapshot::default();
+    let mut planted_side = 0usize;
     let mut found_plant = false;
     for _ in 0..300 {
         for _ in 0..17 {
@@ -655,7 +735,8 @@ fn main() {
         );
         let d = anim_pp.diagnostics();
         if d.pole_planted[0] || d.pole_planted[1] {
-            // Advance 8 more frames to catch peak planted moment!
+            planted_side = if d.pole_planted[0] { 0 } else { 1 };
+            // Advance 8 frames (~0.13 s) to capture peak touchdown when the tip is pinned to snow!
             for _ in 0..8 {
                 for _ in 0..17 {
                     sim.step(&hill);
@@ -682,9 +763,10 @@ fn main() {
     let ground_rel_pp = (surf_pp.height - pose_pp.origin.y) as f32;
     let fwd_pp = (snap_pp.pelvis.q * DVec3::Z).as_vec3();
     let left_pp = (snap_pp.pelvis.q * DVec3::X).as_vec3();
+    let side_cam = if planted_side == 0 { 1.0 } else { -1.0 };
     let cam_pp = Camera {
-        eye: fwd_pp * 2.5 + left_pp * 1.9 + Vec3::new(0.0, 0.55, 0.0),
-        target: Vec3::new(0.0, -0.05, 0.0),
+        eye: fwd_pp * 2.4 + left_pp * (side_cam * 2.1) + Vec3::new(0.0, 0.55, 0.0),
+        target: Vec3::new(0.0, -0.10, 0.0),
         up: Vec3::Y,
         fov_y: 42.0f32.to_radians(),
     };
@@ -699,32 +781,81 @@ fn main() {
     );
     fb_pp.save_png(&out_dir.join("pole_plant.png"));
 
-    // 9. Ragdoll crash pose with one detached ski and heavy snow cling!
+    // 9. Ragdoll crash pose with anatomically connected joints, detached skis, and heavy snow cling!
     let mut anim_rag = Animator::new(&tuning);
     let mut snap_rag = make_pose_snapshot(10.0, 0.0, 0.0, 0.0, 0.8, 8.0, 0.0);
     settle_pose(&mut anim_rag, &snap_rag, 0.0, 10);
 
     snap_rag.mode = SkierMode::Crashed;
-    let body_rot = look_rotation(DVec3::new(0.85, 0.15, 0.50).normalize(), DVec3::new(-0.2, 0.9, 0.3).normalize())
-        * DQuat::from_rotation_x(1.35);
-    let pelvis_r = Pose::new(DVec3::new(0.0, 0.24, 0.0), body_rot);
+    let body_rot = look_rotation(
+        DVec3::new(0.85, 0.10, 0.50).normalize(),
+        DVec3::new(-0.15, 0.95, 0.25).normalize(),
+    ) * DQuat::from_rotation_x(1.42);
+    let pelvis_r = Pose::new(DVec3::new(0.0, 0.36, 0.0), body_rot);
+    let abd_r = Pose::new(
+        pelvis_r.point(DVec3::new(0.0, 0.14, 0.0)),
+        body_rot * DQuat::from_rotation_z(0.14),
+    );
+    let chest_r = Pose::new(
+        abd_r.point(DVec3::new(0.0, 0.26, 0.0)),
+        abd_r.q * DQuat::from_rotation_z(0.18),
+    );
+    let head_r = Pose::new(
+        chest_r.point(DVec3::new(0.0, 0.29, 0.02)),
+        chest_r.q * DQuat::from_rotation_y(-0.30) * DQuat::from_rotation_x(0.18),
+    );
+    let pack_r = Pose::new(chest_r.point(DVec3::new(0.0, -0.08, -0.16)), chest_r.q);
+
+    // Connected arms: pivot -> center = q * (0, -half_len, 0).
+    let shldr_l = chest_r.point(DVec3::new(0.215, 0.06, 0.0));
+    let uarm_l_q = chest_r.q * DQuat::from_rotation_z(1.35) * DQuat::from_rotation_x(-0.25);
+    let uarm_l_c = shldr_l + uarm_l_q * DVec3::new(0.0, -0.155, 0.0);
+    let elbow_l = shldr_l + uarm_l_q * DVec3::new(0.0, -0.31, 0.0);
+    let farm_l_q = uarm_l_q * DQuat::from_rotation_x(-0.55);
+    let farm_l_c = elbow_l + farm_l_q * DVec3::new(0.0, -0.14, 0.0);
+    let wrist_l = elbow_l + farm_l_q * DVec3::new(0.0, -0.28, 0.0);
+    let hand_l_c = wrist_l + farm_l_q * DVec3::new(0.0, -0.07, 0.0);
+
+    let shldr_r = chest_r.point(DVec3::new(-0.215, 0.06, 0.0));
+    let uarm_r_q = chest_r.q * DQuat::from_rotation_z(-1.15) * DQuat::from_rotation_x(-0.55);
+    let uarm_r_c = shldr_r + uarm_r_q * DVec3::new(0.0, -0.155, 0.0);
+    let elbow_r = shldr_r + uarm_r_q * DVec3::new(0.0, -0.31, 0.0);
+    let farm_r_q = uarm_r_q * DQuat::from_rotation_x(-0.85);
+    let farm_r_c = elbow_r + farm_r_q * DVec3::new(0.0, -0.14, 0.0);
+    let wrist_r = elbow_r + farm_r_q * DVec3::new(0.0, -0.28, 0.0);
+    let hand_r_c = wrist_r + farm_r_q * DVec3::new(0.0, -0.07, 0.0);
+
+    // Connected legs: hip -> thigh center -> knee -> shank center.
+    let hip_l = pelvis_r.point(DVec3::new(0.115, 0.0, 0.0));
+    let thigh_l_q = pelvis_r.q * DQuat::from_rotation_z(0.28) * DQuat::from_rotation_x(-0.35);
+    let thigh_l_c = hip_l + thigh_l_q * DVec3::new(0.0, -0.225, 0.0);
+    let knee_l = hip_l + thigh_l_q * DVec3::new(0.0, -0.45, 0.0);
+    let shank_l_q = thigh_l_q * DQuat::from_rotation_x(0.85);
+    let shank_l_c = knee_l + shank_l_q * DVec3::new(0.0, -0.225, 0.0);
+
+    let hip_r = pelvis_r.point(DVec3::new(-0.115, 0.0, 0.0));
+    let thigh_r_q = pelvis_r.q * DQuat::from_rotation_z(-0.22) * DQuat::from_rotation_x(-0.65);
+    let thigh_r_c = hip_r + thigh_r_q * DVec3::new(0.0, -0.225, 0.0);
+    let knee_r = hip_r + thigh_r_q * DVec3::new(0.0, -0.45, 0.0);
+    let shank_r_q = thigh_r_q * DQuat::from_rotation_x(1.05);
+    let shank_r_c = knee_r + shank_r_q * DVec3::new(0.0, -0.225, 0.0);
+
     let mut rag = [Pose::IDENTITY; RAGDOLL_BODIES];
     rag[RagdollBone::Pelvis as usize] = pelvis_r;
-    rag[RagdollBone::Abdomen as usize] = Pose::new(pelvis_r.point(DVec3::new(0.0, 0.16, 0.02)), body_rot * DQuat::from_rotation_z(0.18));
-    rag[RagdollBone::Chest as usize] = Pose::new(pelvis_r.point(DVec3::new(0.03, 0.38, 0.04)), body_rot * DQuat::from_rotation_z(0.32));
-    rag[RagdollBone::Head as usize] = Pose::new(pelvis_r.point(DVec3::new(0.08, 0.68, 0.06)), body_rot * DQuat::from_rotation_y(-0.35));
-    rag[RagdollBone::Pack as usize] = Pose::new(pelvis_r.point(DVec3::new(0.03, 0.34, -0.14)), body_rot * DQuat::from_rotation_z(0.32));
-    // Flung arms & sprawled legs.
-    rag[RagdollBone::UpperArmL as usize] = Pose::new(pelvis_r.point(DVec3::new(0.28, 0.44, 0.08)), body_rot * DQuat::from_rotation_z(1.2));
-    rag[RagdollBone::ForearmL as usize] = Pose::new(pelvis_r.point(DVec3::new(0.52, 0.48, 0.14)), body_rot * DQuat::from_rotation_z(1.6) * DQuat::from_rotation_x(-0.5));
-    rag[RagdollBone::HandL as usize] = Pose::new(pelvis_r.point(DVec3::new(0.68, 0.45, 0.22)), body_rot * DQuat::from_rotation_z(1.6));
-    rag[RagdollBone::UpperArmR as usize] = Pose::new(pelvis_r.point(DVec3::new(-0.26, 0.38, 0.12)), body_rot * DQuat::from_rotation_z(-1.0) * DQuat::from_rotation_x(-0.6));
-    rag[RagdollBone::ForearmR as usize] = Pose::new(pelvis_r.point(DVec3::new(-0.46, 0.26, 0.28)), body_rot * DQuat::from_rotation_z(-1.3) * DQuat::from_rotation_x(-1.1));
-    rag[RagdollBone::HandR as usize] = Pose::new(pelvis_r.point(DVec3::new(-0.56, 0.20, 0.42)), body_rot * DQuat::from_rotation_z(-1.3));
-    rag[RagdollBone::ThighL as usize] = Pose::new(pelvis_r.point(DVec3::new(0.16, -0.22, 0.06)), body_rot * DQuat::from_rotation_z(0.35) * DQuat::from_rotation_x(-0.35));
-    rag[RagdollBone::ShankL as usize] = Pose::new(pelvis_r.point(DVec3::new(0.28, -0.62, -0.08)), body_rot * DQuat::from_rotation_z(0.45) * DQuat::from_rotation_x(0.45));
-    rag[RagdollBone::ThighR as usize] = Pose::new(pelvis_r.point(DVec3::new(-0.18, -0.22, -0.02)), body_rot * DQuat::from_rotation_z(-0.25) * DQuat::from_rotation_x(-0.65));
-    rag[RagdollBone::ShankR as usize] = Pose::new(pelvis_r.point(DVec3::new(-0.28, -0.58, -0.24)), body_rot * DQuat::from_rotation_z(-0.20) * DQuat::from_rotation_x(0.30));
+    rag[RagdollBone::Abdomen as usize] = abd_r;
+    rag[RagdollBone::Chest as usize] = chest_r;
+    rag[RagdollBone::Head as usize] = head_r;
+    rag[RagdollBone::Pack as usize] = pack_r;
+    rag[RagdollBone::UpperArmL as usize] = Pose::new(uarm_l_c, uarm_l_q);
+    rag[RagdollBone::ForearmL as usize] = Pose::new(farm_l_c, farm_l_q);
+    rag[RagdollBone::HandL as usize] = Pose::new(hand_l_c, farm_l_q);
+    rag[RagdollBone::UpperArmR as usize] = Pose::new(uarm_r_c, uarm_r_q);
+    rag[RagdollBone::ForearmR as usize] = Pose::new(farm_r_c, farm_r_q);
+    rag[RagdollBone::HandR as usize] = Pose::new(hand_r_c, farm_r_q);
+    rag[RagdollBone::ThighL as usize] = Pose::new(thigh_l_c, thigh_l_q);
+    rag[RagdollBone::ShankL as usize] = Pose::new(shank_l_c, shank_l_q);
+    rag[RagdollBone::ThighR as usize] = Pose::new(thigh_r_c, thigh_r_q);
+    rag[RagdollBone::ShankR as usize] = Pose::new(shank_r_c, shank_r_q);
     snap_rag.ragdoll = rag;
     // Left ski detached and lying 1.1 m away!
     snap_rag.skis[0].attached = false;
@@ -735,18 +866,24 @@ fn main() {
 
     let pose_rag = settle_pose(&mut anim_rag, &snap_rag, 0.0, 35);
     let cam_rag = Camera {
-        eye: Vec3::new(1.9, 1.85, 2.5),
-        target: Vec3::new(0.05, -0.05, 0.0),
+        eye: Vec3::new(2.2, 1.35, 2.6),
+        target: Vec3::new(0.0, -0.05, 0.0),
         up: Vec3::Y,
         fov_y: 44.0f32.to_radians(),
     };
-    let fb_rag = render_single(720, 720, mesh, &pose_rag, &cam_rag, -pose_rag.origin.y as f32, 0.0);
+    let fb_rag = render_single(
+        720,
+        720,
+        mesh,
+        &pose_rag,
+        &cam_rag,
+        -pose_rag.origin.y as f32,
+        0.0,
+    );
     fb_rag.save_png(&out_dir.join("ragdoll.png"));
 
     // Sanity print of boot positions on neutral stance.
     let boot_l = skel.world_bone_position(Bone::BootL, base_pose.origin, &base_pose.bones);
     let boot_r = skel.world_bone_position(Bone::BootR, base_pose.origin, &base_pose.bones);
-    println!(
-        "Rendered all captures into evidence/7/ (boot_l={boot_l:.3}, boot_r={boot_r:.3})"
-    );
+    println!("Rendered all captures into evidence/7/ (boot_l={boot_l:.3}, boot_r={boot_r:.3})");
 }

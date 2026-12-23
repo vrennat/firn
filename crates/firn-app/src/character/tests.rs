@@ -10,16 +10,19 @@ use glam::{DQuat, DVec3, Mat3, Mat4};
 
 use crate::mesh::MAX_BONES;
 
+use super::CharacterTuning;
 use super::animate::{AnimView, Animator, hinge_bend_angle};
 use super::mesh::{build_character_mesh, default_ski_profile};
 use super::skeleton::{BONE_COUNT, Bone, Skeleton};
-use super::CharacterTuning;
 
 fn assert_rigid_matrix(m: Mat4, label: &str) {
     let cols = m.to_cols_array_2d();
     for c in 0..4 {
         for r in 0..4 {
-            assert!(cols[c][r].is_finite(), "{label}: non-finite entry ({r},{c})");
+            assert!(
+                cols[c][r].is_finite(),
+                "{label}: non-finite entry ({r},{c})"
+            );
         }
     }
     assert!(
@@ -52,8 +55,14 @@ fn assert_rigid_matrix(m: Mat4, label: &str) {
 #[test]
 fn data_character_ron_has_three_valid_palettes_and_meshes() {
     let tuning = CharacterTuning::default();
-    assert_eq!(tuning.palettes.len(), 3, "expected 3 outfit palettes in data/character.ron");
-    assert!(BONE_COUNT < MAX_BONES);
+    assert_eq!(
+        tuning.palettes.len(),
+        3,
+        "expected 3 outfit palettes in data/character.ron"
+    );
+    const {
+        assert!(BONE_COUNT < MAX_BONES);
+    }
 
     let skel = Skeleton::new(tuning.ski_half_length);
     let ski_profile = default_ski_profile();
@@ -277,20 +286,21 @@ fn springs_are_stable_and_framerate_independent_from_240hz_to_15hz() {
         let mut last_pose = None;
         for i in 0..steps {
             let t = i as f64 * dt;
-            let mut snap = Snapshot::default();
-            snap.tick = i as u64 + 1;
-            snap.time = t;
-            snap.mode = SkierMode::Skiing;
-            // Accelerating forward into a right turn.
             let speed = 5.0 + 10.0 * t;
-            snap.velocity = DVec3::new(-2.0 * (t * 2.0).sin(), 0.0, speed);
-            snap.pelvis = Pose::new(DVec3::new(0.0, 0.90, 0.0), DQuat::IDENTITY);
-            snap.upper = Pose::new(
-                DVec3::new(0.0, 1.30, 0.08),
-                DQuat::from_rotation_x(0.30),
-            );
-            snap.boots[0] = Pose::new(DVec3::new(0.15, 0.14, -0.03), DQuat::IDENTITY);
-            snap.boots[1] = Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY);
+            let mut snap = Snapshot {
+                tick: i as u64 + 1,
+                time: t,
+                mode: SkierMode::Skiing,
+                // Accelerating forward into a right turn.
+                velocity: DVec3::new(-2.0 * (t * 2.0).sin(), 0.0, speed),
+                pelvis: Pose::new(DVec3::new(0.0, 0.90, 0.0), DQuat::IDENTITY),
+                upper: Pose::new(DVec3::new(0.0, 1.30, 0.08), DQuat::from_rotation_x(0.30)),
+                boots: [
+                    Pose::new(DVec3::new(0.15, 0.14, -0.03), DQuat::IDENTITY),
+                    Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY),
+                ],
+                ..Snapshot::default()
+            };
             snap.skis[0].pose = Pose::new(DVec3::new(0.15, 0.0, 0.0), DQuat::IDENTITY);
             snap.skis[1].pose = Pose::new(DVec3::new(-0.15, 0.0, 0.0), DQuat::IDENTITY);
             snap.skis[0].attached = true;
@@ -346,14 +356,18 @@ fn ragdoll_blends_smoothly_and_detached_ski_moves_independently() {
     let mut anim = Animator::new(&tuning);
     let ground = |_x: f64, _z: f64| 0.0;
 
-    let mut snap = Snapshot::default();
-    snap.tick = 1;
-    snap.time = 0.016;
-    snap.mode = SkierMode::Skiing;
-    snap.pelvis = Pose::new(DVec3::new(0.0, 0.90, 0.0), DQuat::IDENTITY);
-    snap.upper = Pose::new(DVec3::new(0.0, 1.30, 0.06), DQuat::from_rotation_x(0.25));
-    snap.boots[0] = Pose::new(DVec3::new(0.15, 0.14, -0.03), DQuat::IDENTITY);
-    snap.boots[1] = Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY);
+    let mut snap = Snapshot {
+        tick: 1,
+        time: 0.016,
+        mode: SkierMode::Skiing,
+        pelvis: Pose::new(DVec3::new(0.0, 0.90, 0.0), DQuat::IDENTITY),
+        upper: Pose::new(DVec3::new(0.0, 1.30, 0.06), DQuat::from_rotation_x(0.25)),
+        boots: [
+            Pose::new(DVec3::new(0.15, 0.14, -0.03), DQuat::IDENTITY),
+            Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY),
+        ],
+        ..Snapshot::default()
+    };
     snap.skis[0].pose = Pose::new(DVec3::new(0.15, 0.0, 0.0), DQuat::IDENTITY);
     snap.skis[1].pose = Pose::new(DVec3::new(-0.15, 0.0, 0.0), DQuat::IDENTITY);
     snap.skis[0].attached = true;
@@ -375,10 +389,7 @@ fn ragdoll_blends_smoothly_and_detached_ski_moves_independently() {
     snap.mode = SkierMode::Crashed;
     snap.events.push(SimEvent::Crash { energy: 450.0 });
     snap.skis[0].attached = false;
-    snap.skis[0].pose = Pose::new(
-        DVec3::new(2.2, 0.02, 1.4),
-        DQuat::from_rotation_y(0.9),
-    );
+    snap.skis[0].pose = Pose::new(DVec3::new(2.2, 0.02, 1.4), DQuat::from_rotation_y(0.9));
     let tumble = DQuat::from_rotation_z(1.25) * DQuat::from_rotation_x(0.5);
     for i in 0..RAGDOLL_BODIES {
         snap.ragdoll[i] = Pose::new(DVec3::new(0.3, 0.35 + 0.05 * (i % 4) as f64, 0.2), tumble);
@@ -412,7 +423,10 @@ fn ragdoll_blends_smoothly_and_detached_ski_moves_independently() {
 
     // After 0.25 s (> 0.15 s blend), fully in ragdoll and detached ski is at (2.2, 0.02, 1.4).
     assert!((anim.diagnostics().ragdoll_weight - 1.0).abs() < 1e-6);
-    assert!(max_step < 0.20, "ragdoll blend popped by {max_step:.3} m in one frame");
+    assert!(
+        max_step < 0.20,
+        "ragdoll blend popped by {max_step:.3} m in one frame"
+    );
     let ski_l_center = skel.world_bone_position(Bone::SkiL3, last_pose.origin, &last_pose.bones);
     assert!((ski_l_center - snap.skis[0].pose.p).length() < 0.01);
 
@@ -442,11 +456,15 @@ fn snow_cling_rises_on_crash_and_powder_then_fades_over_20s() {
     let ground = |_x: f64, _z: f64| 0.0;
     let dt = 1.0 / 20.0;
 
-    let mut snap = Snapshot::default();
-    snap.pelvis = Pose::new(DVec3::new(0.0, 0.90, 0.0), DQuat::IDENTITY);
-    snap.upper = Pose::new(DVec3::new(0.0, 1.30, 0.05), DQuat::IDENTITY);
-    snap.boots[0] = Pose::new(DVec3::new(0.15, 0.14, -0.03), DQuat::IDENTITY);
-    snap.boots[1] = Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY);
+    let mut snap = Snapshot {
+        pelvis: Pose::new(DVec3::new(0.0, 0.90, 0.0), DQuat::IDENTITY),
+        upper: Pose::new(DVec3::new(0.0, 1.30, 0.05), DQuat::IDENTITY),
+        boots: [
+            Pose::new(DVec3::new(0.15, 0.14, -0.03), DQuat::IDENTITY),
+            Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY),
+        ],
+        ..Snapshot::default()
+    };
 
     // 1. Deep powder increases snow cling.
     snap.mode = SkierMode::Skiing;
@@ -468,7 +486,10 @@ fn snow_cling_rises_on_crash_and_powder_then_fades_over_20s() {
         );
     }
     let after_powder = anim.diagnostics().snow_cling;
-    assert!(after_powder > 0.25, "expected powder cling > 0.25, got {after_powder}");
+    assert!(
+        after_powder > 0.25,
+        "expected powder cling > 0.25, got {after_powder}"
+    );
 
     // 2. Crash drives snow cling near 1.0.
     snap.mode = SkierMode::Crashed;
@@ -487,7 +508,10 @@ fn snow_cling_rises_on_crash_and_powder_then_fades_over_20s() {
         snap.events.clear();
     }
     let after_crash = anim.diagnostics().snow_cling;
-    assert!(after_crash > 0.90, "expected crash cling > 0.90, got {after_crash}");
+    assert!(
+        after_crash > 0.90,
+        "expected crash cling > 0.90, got {after_crash}"
+    );
 
     // 3. Firm skiing fades snow cling back to ~0 over ~20 seconds.
     snap.mode = SkierMode::Skiing;
