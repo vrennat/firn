@@ -12,6 +12,7 @@
 //! Newton's method handles it, usually in two to four passes. Snow memory is
 //! written once, after the solve.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use glam::{DMat3, DQuat, DVec3};
@@ -362,6 +363,7 @@ pub struct Ski {
     pending_age: f64,
     pub report: SkiReport,
     samples: usize,
+    work: Box<Work>,
     /// Contact along the ski, tail to tip, for tests and graphs.
     pub trace: Vec<TracePoint>,
     pub record_trace: bool,
@@ -414,6 +416,7 @@ impl Ski {
             pending_age: 0.0,
             report: SkiReport::default(),
             samples: 0,
+            work: Box::new(Work::new()),
             trace: Vec::new(),
             record_trace: false,
         }
@@ -570,6 +573,7 @@ fn read_ground(
 }
 
 /// Contact forces and stiffness of one ski, in ski axes about the boot centre.
+#[derive(Clone, Debug)]
 struct Assembly {
     /// Force and torque.
     wrench: [f64; 6],
@@ -647,8 +651,8 @@ fn evaluate(
     snow: &SnowTuning,
     tuning: &SolverTuning,
     dt: f64,
-    out: &mut Assembly,
 ) {
+    let out = &mut ski.work.part;
     out.clear(ski.front.dofs().max(ski.back.dofs()));
     let mut law = StripLaw {
         r_u: snow.r_u,
@@ -1258,12 +1262,11 @@ pub fn step_body(
 ) -> usize {
     for ski in skis.iter_mut() {
         ski.samples = 0;
+        ski.work.total = Total::default();
     }
     let mut done = 0.0;
     let mut passes = 0;
     let mut h = dt;
-    // Work and loads seen over the whole tick, for the report.
-    let mut parts: Vec<Total> = skis.iter().map(|_| Total::default()).collect();
     while done < dt * (1.0 - 1.0e-9) {
         let last = h <= dt / 15.0;
         let (n, ok) = attempt(
@@ -1272,15 +1275,15 @@ pub fn step_body(
         passes += n;
         if ok {
             done += h;
-            for (ski, total) in skis.iter().zip(&mut parts) {
-                total.add(&ski.report, h / dt);
+            for ski in skis.iter_mut() {
+                ski.work.total.add(&ski.report, h / dt);
             }
         } else {
             h *= 0.5;
         }
     }
-    for (ski, total) in skis.iter_mut().zip(&parts) {
-        total.finish(&mut ski.report);
+    for ski in skis.iter_mut() {
+        ski.work.total.finish(&mut ski.report);
         ski.report.iterations = passes;
     }
     passes
@@ -1324,7 +1327,10 @@ impl Total {
 }
 
 /// Work space for one ski while a step is being solved.
+#[derive(Clone, Debug)]
 struct Work {
+    total: Total,
+    saved: (f64, f64),
     part: Assembly,
     /// Force left on each beam unknown.
     left: [[f64; MAX_DOF]; 2],
@@ -1360,8 +1366,10 @@ fn attempt(
         Pose::new(com + start.velocity * dt - q * start.centre, q)
     };
     let mut any = false;
-    let saved: Vec<(f64, f64)> = skis.iter().map(|s| (s.path, s.glide)).collect();
     for ski in skis.iter_mut() {
+        ski.work.saved = (ski.path, ski.glide);
+        ski.work.last = [[0.; MAX_DOF]; 2];
+        ski.work.best = [[0.; MAX_DOF]; 2];
         let from = start.pose.point(ski.mount.p);
         let pose = Pose::new(ahead.point(ski.mount.p), ahead.q * ski.mount.q);
         ski.path += (pose.p - from).dot(pose.forward());
@@ -1421,7 +1429,6 @@ fn attempt(
     let mut d = free;
     let mut best_d = d;
     let mut best = f64::INFINITY;
-    let mut work: Vec<Work> = skis.iter().map(|_| Work::new()).collect();
     let mut passes = 0;
     let mut last_step = [0.0; 6];
     // Work left along the last step, before it was taken. Zero on the first pass.
@@ -1450,11 +1457,10 @@ fn attempt(
         let mut beam_norm = 0.0;
         let mut slope = 0.0;
         let mut carried = 0.0;
-        for (ski, work) in skis.iter_mut().zip(&mut work) {
+        for ski in skis.iter_mut() {
             if ski.stations.is_empty() {
                 continue;
             }
-            let part = &mut work.part;
             let at = Pose::new(pose.point(ski.mount.p), pose.q * ski.mount.q);
             let m = DMat3::from_quat(at.q);
             let arm = at.p - (com + moved);
@@ -1472,7 +1478,9 @@ fn attempt(
                 ..frame
             };
             ski.samples += ski.stations.len();
-            evaluate(ski, &frame, &old, snow, tuning, dt, part);
+            evaluate(ski, &frame, &old, snow, tuning, dt);
+            let work = &mut *ski.work;
+            let part = &mut work.part;
             carried += ski.stations.iter().map(|s| s.force * s.weight).sum::<f64>();
 
             // Friction and ploughing along the ski, held by a bristle near zero
@@ -1544,7 +1552,8 @@ fn attempt(
         if norm < best {
             best = norm;
             best_d = d;
-            for (ski, work) in skis.iter().zip(&mut work) {
+            for ski in skis.iter_mut() {
+                let work = &mut *ski.work;
                 work.best = ski.bend;
             }
         }
@@ -1558,7 +1567,8 @@ fn attempt(
                 d[i] -= last_step[i] * (1.0 - keep);
                 last_step[i] *= keep;
             }
-            for (ski, work) in skis.iter_mut().zip(&mut work) {
+            for ski in skis.iter_mut() {
+                let work = &mut *ski.work;
                 for e in 0..2 {
                     for i in 0..MAX_DOF {
                         ski.bend[e][i] -= work.last[e][i] * (1.0 - keep);
@@ -1579,7 +1589,8 @@ fn attempt(
             }
             // Go back to the best answer and look at it once more.
             d = best_d;
-            for (ski, work) in skis.iter_mut().zip(&work) {
+            for ski in skis.iter_mut() {
+                let work = &*ski.work;
                 ski.bend = work.best;
             }
             last_look = true;
@@ -1593,7 +1604,8 @@ fn attempt(
         for i in 0..6 {
             a[i][i] += mass[i] / (dt * dt);
         }
-        for (ski, work) in skis.iter().zip(&mut work) {
+        for ski in skis.iter_mut() {
+            let work = &mut *ski.work;
             if ski.stations.is_empty() {
                 continue;
             }
@@ -1623,7 +1635,8 @@ fn attempt(
             last_slope += step[i] * full[i];
         }
         last_step = step;
-        for (ski, work) in skis.iter_mut().zip(&mut work) {
+        for ski in skis.iter_mut() {
+            let work = &mut *ski.work;
             if ski.stations.is_empty() {
                 continue;
             }
@@ -1652,7 +1665,8 @@ fn attempt(
     }
 
     if !(converged || force_accept) {
-        for (ski, (path, glide)) in skis.iter_mut().zip(saved) {
+        for ski in skis.iter_mut() {
+            let (path, glide) = ski.work.saved;
             ski.path = path;
             ski.glide = glide;
             ski.bend = ski.bend_start;
@@ -1718,6 +1732,7 @@ fn relax(ski: &mut Ski) {
 const COL: [usize; 5] = [1, 3, 5, 0, 4];
 
 /// One beam after elimination.
+#[derive(Clone, Debug)]
 struct Reduced {
     n: usize,
     matrix: Banded,
@@ -1822,6 +1837,8 @@ impl Reduced {
 impl Work {
     fn new() -> Self {
         Self {
+            total: Total::default(),
+            saved: (0., 0.),
             part: Assembly::new(),
             left: [[0.0; MAX_DOF]; 2],
             beams: [Reduced::new(), Reduced::new()],
@@ -2243,7 +2260,8 @@ mod tests {
         if let Some((e, i, v)) = bump {
             ski.bend[e][i] += v;
         }
-        evaluate(ski, &frame, &old, &sled.snow, &sled.solver, dt, out);
+        evaluate(ski, &frame, &old, &sled.snow, &sled.solver, dt);
+        core::mem::swap(out, &mut ski.work.part);
         ski.bend = saved;
     }
 
