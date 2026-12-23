@@ -102,6 +102,6 @@ fn peaks(ray:vec3f,background:vec3f)->vec3f{
  let cloud=v.xz/max(.02,v.y)*vec2f(1.5,3.)+frame.eye.xz*.0003;
  let field=noise(cloud)+.43*noise(cloud*2.9)+.17*noise(cloud*7.8);
  c=mix(c,vec3f(1.2,1.27,1.5),.87*smoothstep(.91,1.27,field)*smoothstep(.03,.24,v.y));
- c+=vec3f(1.,.79,.49)*(.72*pow(mu,9.)+3.*pow(mu,140.)+26.*smoothstep(.99956,.99973,mu));
+ c+=vec3f(1.,.79,.49)*(.44*pow(mu,9.)+.74*pow(mu,96.)+13.*smoothstep(.99956,.99973,mu));
  return vec4f(peaks(v,c),1);
 }

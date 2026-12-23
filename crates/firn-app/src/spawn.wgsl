@@ -20,7 +20,7 @@ fn random(k:u32)->f32{
  var p=vec3f(0);var velocity=vec3f(0.);
  var radius=.02;
  var alpha=.85;
- var haze=0.;
+ var haze=0.;var suspend=0.;
  if i<counts.x*counts.y{
  let seed=seeds[i/counts.y];
  let phase=random(k+83472u);
@@ -44,7 +44,7 @@ fn random(k:u32)->f32{
  let fade=(1.-smoothstep(.42,1.,t/life));
  radius=(.003+r.y*.013)*fade;
  if cloud{
- haze=1.;
+ haze=1.;suspend=cfg.wind.w*step(.45,powder);
  radius=(.095+min(.61,t)*(.44+r.x*.91))*loft;
  alpha=(.026+.173*powder)*fade;
  }
@@ -61,5 +61,5 @@ fn random(k:u32)->f32{
  }else{radius=.017+.024*r.y;}
  }
  alpha*=smoothstep(.45,1.9,length(p))*mix(1.,smoothstep(1.4,4.5,length(p)),haze);
- dust[i]=Dust(vec4f(p,radius),vec4f(alpha,haze,r.x,time),vec4f(velocity,0));
+ dust[i]=Dust(vec4f(p,radius),vec4f(alpha,haze,r.x,time),vec4f(velocity,suspend));
 }

@@ -88,8 +88,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         "vista" => Some(glam::DVec3::new(-15., 12.5, -37.)),
         "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
         "backlit-spray" => {
-            renderer.cfg.sun = [-0.22, 0.34, -1.];
-            Some(glam::DVec3::new(3.2, 0.1, 4.9))
+            renderer.cfg.sun = [-1.32, 0.47, -1.];
+            Some(glam::DVec3::new(4.3, 0.3, 4.7))
         }
         "powder-trench" => Some(glam::DVec3::new(2.15, 2.18, -4.3)),
         _ => None,

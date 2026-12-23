@@ -6,7 +6,7 @@ struct Sprite{
 }
 @vertex fn billboard(@builtin(vertex_index) i:u32,@builtin(instance_index) instance:u32)->Sprite{
  let d=dust[instance];
- if d.p.w<.00001{return Sprite(vec4f(-3,-3,0,1),vec2f(0),vec4f(0),vec3f(0));}
+ if d.velocity.w>.5||d.p.w<.00001{return Sprite(vec4f(-3,-3,0,1),vec2f(0),vec4f(0),vec3f(0));}
  let uv=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1))[i];
  let right=normalize(frame.inverse[0].xyz);
  let up=normalize(frame.inverse[1].xyz);

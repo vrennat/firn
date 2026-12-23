@@ -429,6 +429,8 @@ impl Renderer {
             frame.eye,
             hill.height(view.eye.x, view.eye.z) as f32,
             self.cfg,
+            (s.com - s.velocity.normalize_or_zero() * 4. - view.eye).as_vec3(),
+            frame.sun,
             self.timer.as_ref(),
         );
         self.post.run(

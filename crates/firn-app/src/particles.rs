@@ -13,6 +13,8 @@ const CAP: usize = 768;
 const COPIES: usize = 24;
 const WEATHER: usize = 8192;
 pub struct Particles {
+    powder: crate::powder::Powder,
+    suspend_until: f64,
     seeds: Buffer,
     output: Buffer,
     params: Buffer,
@@ -77,6 +79,8 @@ impl Particles {
             1,
         );
         Self {
+            powder: crate::powder::Powder::new(d, scene, light, &output),
+            suspend_until: 0.,
             seeds,
             output,
             params,
@@ -96,6 +100,9 @@ impl Particles {
             .enumerate()
             .map(|(index, thrown)| {
                 let p = thrown.parcel;
+                if p.density < 250. {
+                    self.suspend_until = time + 1.8;
+                }
                 let edge = thrown.edge;
                 // Demo turns can leave a gap of several metres between casts.
                 let before = if edge[0].distance(thrown.previous_edge[0]) > 0.25 + 60. * thrown.span
@@ -139,6 +146,8 @@ impl Particles {
         eye: Vec4,
         height: f32,
         c: Settings,
+        centre: Vec3,
+        sun: Vec4,
         timer: Option<&crate::timing::Timer>,
     ) {
         let copies = if c.medium { COPIES / 3 } else { COPIES };
@@ -150,6 +159,11 @@ impl Particles {
         if count == 0 {
             return;
         }
+        let volume = !c.medium
+            && c.volume
+            && self.suspend_until > eye.w as f64
+            && self.count > 0
+            && centre.length() < 50.;
         let data = [
             eye,
             Vec4::new(
@@ -158,7 +172,7 @@ impl Particles {
                 flakes as f32,
                 count as f32,
             ),
-            Vec3::new(c.wind, height, c.plume).extend(0.),
+            Vec3::new(c.wind, height, c.plume).extend(f32::from(volume)),
         ];
         g.queue
             .write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
@@ -170,6 +184,11 @@ impl Particles {
             pass.set_pipeline(&self.compute);
             pass.set_bind_group(0, &self.inputs, &[]);
             pass.dispatch_workgroups((count as u32).div_ceil(64), 1, 1);
+        }
+        if volume {
+            self.powder.draw(
+                g, enc, t, scene, light, centre, sun, self.count, copies, timer,
+            );
         }
         let group = bind(
             &g.device,

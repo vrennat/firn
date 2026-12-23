@@ -44,5 +44,6 @@ mod objects;
 mod panel;
 mod particles;
 mod post;
+mod powder;
 mod settings;
 mod timing;

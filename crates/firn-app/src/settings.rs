@@ -18,6 +18,7 @@ pub struct Settings {
     pub spindrift: f32,
     pub wind: f32,
     pub plume: f32,
+    pub volume: bool,
     pub medium: bool,
     pub particles: f32,
     pub era: bool,

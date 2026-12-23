@@ -7,7 +7,7 @@ pub struct Targets {
     pub msaa: TextureView,
     pub effects: TextureView,
     pub hdr: TextureView,
-    pyramid: Vec<TextureView>,
+    pub pyramid: Vec<TextureView>,
 }
 impl Targets {
     pub fn new(d: &Device, size: [u32; 2]) -> Self {
