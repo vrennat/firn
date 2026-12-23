@@ -8,7 +8,7 @@ use glam::{DQuat, DVec3};
 
 use crate::math::{PI, Pose, TAU, clamp, cos, look_rotation, sin};
 use crate::snapshot::{SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
-use crate::snow::{ContactProfile, Parcel, SnowTiles, Spray, SurfaceKind};
+use crate::snow::{ContactProfile, Marks, Parcel, SkiMark, SnowTiles, Spray, SurfaceKind, Thrown};
 use crate::terrain::Terrain;
 
 pub const TICK: f64 = 1.0e-3;
@@ -18,6 +18,8 @@ const PERIOD: f64 = 3.2;
 pub struct DemoSim {
     pub tiles: SnowTiles,
     pub spray: Spray,
+    pub marks: Marks,
+    edges: [[DVec3; 2]; 2],
     snapshot: Snapshot,
     start: DVec3,
     speed: f64,
@@ -31,6 +33,8 @@ impl DemoSim {
         Self {
             tiles: SnowTiles::default(),
             spray: Spray::default(),
+            marks: Marks::default(),
+            edges: [[DVec3::ZERO; 2]; 2],
             snapshot: Snapshot::default(),
             start: DVec3::new(x, 0.0, z),
             speed,
@@ -130,6 +134,23 @@ impl DemoSim {
 
     fn mark(&mut self, pose: &Pose, sink: f64, edge: f64, turn: f64, ski: usize) {
         let powder = self.profile.surface.weight(SurfaceKind::Powder) > 0.5;
+        // One 2 cm slice as the tail leaves it.
+        let step = self.speed * TICK / 0.02;
+        let at = self.snapshot.tick as f64 * step;
+        if at - crate::math::floor(at) < step {
+            let drop = 0.05 * sin(edge);
+            self.marks.push(SkiMark {
+                position: pose.point(DVec3::new(0.0, 0.0, -0.6)),
+                along: pose.forward(),
+                across: pose.left(),
+                half_width: 0.05,
+                length: 0.02,
+                depth: [(sink - drop) as f32, (sink + drop) as f32],
+                slip: (0.6 * turn) as f32,
+                pressure: 6.0e4,
+                ski: ski as u8,
+            });
+        }
         let half = if powder { 0.06 } else { 0.03 };
         for i in -4..=4 {
             let along = f64::from(i) * 0.05;
@@ -144,7 +165,17 @@ impl DemoSim {
         if self.snapshot.tick % 8 == ski as u64 * 4 && turn.abs() > 0.25 {
             let out = -edge.signum();
             let k = f64::from((self.snapshot.tick / 8 % 7) as u32) / 7.0;
-            self.spray.throw(Parcel {
+            let edge_line = [
+                pose.point(DVec3::new(0.05 * -out, 0.0, 0.5)),
+                pose.point(DVec3::new(0.05 * -out, 0.0, -0.5)),
+            ];
+            let previous_edge = if self.edges[ski][0] == DVec3::ZERO {
+                edge_line
+            } else {
+                self.edges[ski]
+            };
+            self.edges[ski] = edge_line;
+            let parcel = Parcel {
                 position: pose.point(DVec3::new(0.05 * -out, 0.02, 0.4 * k)),
                 velocity: pose.forward() * self.speed * 0.6
                     + pose.left() * out * (2.0 + 3.0 * k)
@@ -152,6 +183,12 @@ impl DemoSim {
                 mass: 0.02 * turn.abs(),
                 density: f64::from(self.profile.surface.density),
                 age: 0.0,
+            };
+            self.spray.throw(Thrown {
+                parcel,
+                edge: edge_line,
+                previous_edge,
+                span: 8.0 * TICK,
             });
         }
     }

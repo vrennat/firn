@@ -23,22 +23,37 @@ pub struct Parcel {
     pub age: f64,
 }
 
+/// A parcel at the moment it leaves the ski, for drawing. The snow really comes
+/// off along a line and over a short time, so a drawn sheet of spray should
+/// spread its particles over both. `parcel.mass` sets how much snow to draw.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Thrown {
+    pub parcel: Parcel,
+    /// The edge the snow comes off, end to end, now.
+    pub edge: [DVec3; 2],
+    /// The same edge when the previous parcel left, so the sheet has no gaps.
+    pub previous_edge: [DVec3; 2],
+    /// Seconds between the two.
+    pub span: f64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Spray {
     pub parcels: Vec<Parcel>,
     /// Parcels thrown since the last [`Spray::drain_new`], for drawing.
-    new: Vec<Parcel>,
+    new: Vec<Thrown>,
 }
 
 impl Spray {
     /// Adds a parcel. When full, the snow joins the nearest-in-age parcel so no
     /// mass is lost.
-    pub fn throw(&mut self, parcel: Parcel) {
+    pub fn throw(&mut self, thrown: Thrown) {
+        let parcel = thrown.parcel;
         if parcel.mass <= 0.0 {
             return;
         }
         if self.new.len() < 4096 {
-            self.new.push(parcel);
+            self.new.push(thrown);
         }
         if self.parcels.len() < MAX_PARCELS {
             self.parcels.push(parcel);
@@ -81,7 +96,7 @@ impl Spray {
         self.parcels.iter().map(|p| p.mass).sum()
     }
 
-    pub fn drain_new(&mut self) -> Vec<Parcel> {
+    pub fn drain_new(&mut self) -> Vec<Thrown> {
         core::mem::take(&mut self.new)
     }
 }

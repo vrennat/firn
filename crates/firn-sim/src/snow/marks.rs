@@ -1,0 +1,56 @@
+//! Exact ski marks for drawing.
+//!
+//! Tiles are 5 cm, which is right for physics but too coarse to show a carved
+//! groove a few millimetres wide. Each time a ski presses a slice of snow it
+//! also reports the slice at full precision. The renderer draws these into a
+//! fine map near the camera. Nothing in the simulation reads them back.
+
+use alloc::vec::Vec;
+
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
+
+/// Groomer rib spacing, m. Shared by drawing and sound.
+pub const CORDUROY_SPACING: f64 = 0.025;
+
+/// Marks kept when nobody collects them.
+const MAX_MARKS: usize = 16_384;
+
+/// One slice of ski base pressed into the snow. A slice covers `length` along
+/// the ski and the full base width across it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SkiMark {
+    /// Middle of the ski base, world.
+    pub position: DVec3,
+    /// Unit vectors in world space: along the ski, and across the base to the left.
+    pub along: DVec3,
+    pub across: DVec3,
+    pub half_width: f32,
+    pub length: f32,
+    /// Depth of the left and right edges below the undisturbed surface, m.
+    /// Negative when that edge is clear of the snow.
+    pub depth: [f32; 2],
+    /// Sideways slip, + left, m/s. Above about 0.5 the ski scrapes, not carves.
+    pub slip: f32,
+    /// Pressure on the base, Pa. High pressure polishes the groove.
+    pub pressure: f32,
+    pub ski: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Marks {
+    list: Vec<SkiMark>,
+}
+
+impl Marks {
+    pub fn push(&mut self, mark: SkiMark) {
+        if self.list.len() < MAX_MARKS {
+            self.list.push(mark);
+        }
+    }
+
+    /// Marks since the last call, oldest first. The renderer calls this once a frame.
+    pub fn drain(&mut self) -> Vec<SkiMark> {
+        core::mem::take(&mut self.list)
+    }
+}
