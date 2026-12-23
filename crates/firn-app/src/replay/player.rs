@@ -1,0 +1,496 @@
+//! Replay playback controller, smooth bounded camera motion, free-orbit mode,
+//! and plain-function controls for the game shell.
+
+use firn_sim::math::{clamp, cos, sin};
+use firn_sim::snapshot::Snapshot;
+use firn_sim::terrain::Terrain;
+use glam::{DQuat, DVec3};
+
+use super::buffer::{ReplayClip, snapshot_anchor};
+use super::config::ReplayConfig;
+use super::director::{
+    Director, ShotKind, ShotPlan, handheld_offset, horizontal_travel, safe_look_rotation,
+    skier_chest_world,
+};
+
+/// Per-frame output returned by [`ReplayPlayer::step`] for rendering and post-processing.
+#[derive(Clone, Debug)]
+pub struct ReplayFrame {
+    /// Current playback timestamp on the clip timeline, s.
+    pub replay_time: f64,
+    /// Effective playback speed (`0.0` when paused, `< 1.0` in slow motion).
+    pub playback_speed: f64,
+    /// Camera world position, m.
+    pub camera_position: DVec3,
+    /// Camera orientation (`+Z` forward, `+Y` up, `+X` left).
+    pub camera_orientation: DQuat,
+    /// Vertical field of view, radians.
+    pub fov_y_rad: f32,
+    /// Focus plane distance for depth of field, m.
+    pub focus_distance: f32,
+    /// Lens aperture (f-stop).
+    pub aperture: f32,
+    /// True on the first frame or across any shot cut / scrub jump so temporal effects reset.
+    pub cut: bool,
+    /// Active planned shot index.
+    pub shot_index: usize,
+    /// Active shot kind (or current director shot while in free orbit).
+    pub shot_kind: ShotKind,
+    /// True when the player has taken manual free-orbit control.
+    pub free_orbit: bool,
+    /// Interpolated skier/ragdoll snapshot at `replay_time`.
+    pub snapshot: Snapshot,
+    /// False once [`exit_to_skiing`] has been called.
+    pub active: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FreeOrbitState {
+    enabled: bool,
+    yaw: f64,
+    pitch: f64,
+    distance: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CameraKinematics {
+    initialized: bool,
+    pos: DVec3,
+    vel: DVec3,
+    rot: DQuat,
+    fov_y_rad: f64,
+    focus_distance: f32,
+}
+
+impl Default for CameraKinematics {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            pos: DVec3::ZERO,
+            vel: DVec3::ZERO,
+            rot: DQuat::IDENTITY,
+            fov_y_rad: 45.0f64.to_radians(),
+            focus_distance: 5.0,
+        }
+    }
+}
+
+/// Stateful replay player owned by the game shell while watching a replay.
+#[derive(Clone, Debug)]
+pub struct ReplayPlayer {
+    config: ReplayConfig,
+    director: Director,
+    clip: ReplayClip,
+    plan: ShotPlan,
+    replay_time: f64,
+    real_clock: f64,
+    paused: bool,
+    /// Optional user slow-motion override (`None` = use director's automatic slow-mo ramp).
+    manual_speed: Option<f64>,
+    reduced_motion: bool,
+    active: bool,
+    pending_cut: bool,
+    last_shot_index: usize,
+    orbit: FreeOrbitState,
+    kinematics: CameraKinematics,
+}
+
+impl ReplayPlayer {
+    /// Plans a cinematic replay over `clip` and starts playing from the beginning.
+    pub fn new(clip: ReplayClip, terrain: &dyn Terrain, config: ReplayConfig) -> Self {
+        let director = Director::new(config.director.clone());
+        let plan = director.plan(&clip, terrain);
+        let start = clip.start_time();
+        let orbit = FreeOrbitState {
+            enabled: false,
+            yaw: 0.65,
+            pitch: 0.25,
+            distance: config.free_orbit.default_distance_m,
+        };
+        Self {
+            config,
+            director,
+            clip,
+            plan,
+            replay_time: start,
+            real_clock: 0.0,
+            paused: false,
+            manual_speed: None,
+            reduced_motion: false,
+            active: true,
+            pending_cut: true,
+            last_shot_index: 0,
+            orbit,
+            kinematics: CameraKinematics::default(),
+        }
+    }
+
+    pub fn clip(&self) -> &ReplayClip {
+        &self.clip
+    }
+
+    pub fn plan(&self) -> &ShotPlan {
+        &self.plan
+    }
+
+    pub fn replay_time(&self) -> f64 {
+        self.replay_time
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub fn is_free_orbit(&self) -> bool {
+        self.orbit.enabled
+    }
+
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced_motion
+    }
+
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.reduced_motion = enabled;
+    }
+
+    /// Advances playback by `real_dt` seconds and produces the next [`ReplayFrame`].
+    pub fn step(&mut self, real_dt: f64, terrain: &dyn Terrain) -> Option<ReplayFrame> {
+        if self.clip.is_empty() {
+            return None;
+        }
+        let dt = real_dt.clamp(0.0, 0.1);
+        self.real_clock += dt;
+
+        let auto_speed = self.plan.speed_at(self.replay_time);
+        let playback_speed = if self.paused || !self.active {
+            0.0
+        } else {
+            self.manual_speed.unwrap_or(auto_speed)
+        };
+
+        let start = self.clip.start_time();
+        let end = self.clip.end_time();
+        if playback_speed > 0.0 && dt > 0.0 {
+            self.replay_time += dt * playback_speed;
+            if self.replay_time > end {
+                // Loop cleanly back to the start with an explicit cut flag.
+                self.replay_time = start;
+                self.pending_cut = true;
+            }
+        }
+        self.replay_time = clamp(self.replay_time, start, end);
+
+        let sampled = self.clip.sample_snapshot(self.replay_time)?;
+        let shot_index = self.plan.shot_index_at(self.replay_time);
+        let shot = self.plan.shots.get(shot_index)?.clone();
+        let shot_kind = shot.kind;
+
+        let mut cut = self.pending_cut || sampled.crossed_cut;
+        if !self.orbit.enabled && shot_index != self.last_shot_index {
+            cut = true;
+        }
+        self.pending_cut = false;
+        self.last_shot_index = shot_index;
+
+        let (cam_pos, cam_rot, fov_y_rad, focus_distance, aperture) = if self.orbit.enabled {
+            self.evaluate_free_orbit(&sampled.snapshot, terrain)
+        } else {
+            let ideal = self.director.evaluate_ideal_camera(
+                &shot,
+                self.replay_time,
+                &sampled.snapshot,
+                terrain,
+            );
+            let min_clear = self.director.clearance_for(shot_kind);
+            self.advance_kinematics(ideal, dt, cut, min_clear, terrain)
+        };
+
+        // Add subtle organic handheld breathing (strictly off when reduced_motion is set or in free orbit).
+        let (final_pos, final_rot) = if self.orbit.enabled || self.reduced_motion {
+            (cam_pos, cam_rot)
+        } else {
+            let dc = &self.config.director;
+            let (h_pos_local, h_rot) = handheld_offset(
+                self.real_clock,
+                dc.handheld_pos_m,
+                dc.handheld_rot_rad,
+                dc.handheld_freq_hz,
+                self.reduced_motion,
+            );
+            let mut p = cam_pos + cam_rot * h_pos_local;
+            let min_clear = self.director.clearance_for(shot_kind);
+            p.y = p.y.max(terrain.height(p.x, p.z) + min_clear);
+            (p, (cam_rot * h_rot).normalize())
+        };
+
+        Some(ReplayFrame {
+            replay_time: self.replay_time,
+            playback_speed,
+            camera_position: final_pos,
+            camera_orientation: final_rot,
+            fov_y_rad: fov_y_rad as f32,
+            focus_distance,
+            aperture,
+            cut,
+            shot_index,
+            shot_kind,
+            free_orbit: self.orbit.enabled,
+            snapshot: sampled.snapshot,
+            active: self.active,
+        })
+    }
+
+    fn advance_kinematics(
+        &mut self,
+        ideal: super::director::IdealCamera,
+        dt: f64,
+        cut: bool,
+        min_clear: f64,
+        terrain: &dyn Terrain,
+    ) -> (DVec3, DQuat, f64, f32, f32) {
+        if cut || !self.kinematics.initialized || dt <= 1e-6 {
+            self.kinematics = CameraKinematics {
+                initialized: true,
+                pos: ideal.position,
+                vel: DVec3::ZERO,
+                rot: ideal.orientation,
+                fov_y_rad: ideal.fov_y_rad,
+                focus_distance: ideal.focus_distance,
+            };
+            return (
+                ideal.position,
+                ideal.orientation,
+                ideal.fov_y_rad,
+                ideal.focus_distance,
+                ideal.aperture,
+            );
+        }
+
+        let dc = &self.config.director;
+
+        // Critically-damped spring target with strict acceleration and speed caps.
+        let kp = 36.0;
+        let kd = 12.0;
+        let err = ideal.position - self.kinematics.pos;
+        let mut accel = err * kp - self.kinematics.vel * kd;
+        let accel_mag = accel.length();
+        if accel_mag > dc.max_camera_accel_ms2 {
+            accel *= dc.max_camera_accel_ms2 / accel_mag;
+        }
+        let mut new_vel = self.kinematics.vel + accel * dt;
+        let speed = new_vel.length();
+        if speed > dc.max_camera_speed_ms {
+            new_vel *= dc.max_camera_speed_ms / speed;
+        }
+        let mut new_pos = self.kinematics.pos + new_vel * dt;
+        // Never allow damped overshoot to dip into terrain.
+        let floor_y = terrain.height(new_pos.x, new_pos.z) + min_clear;
+        if new_pos.y < floor_y {
+            new_pos.y = floor_y;
+            if new_vel.y < 0.0 {
+                new_vel.y = 0.0;
+            }
+        }
+
+        // Bounded angular turn rate toward ideal orientation.
+        let dot = self.kinematics.rot.dot(ideal.orientation);
+        let target_q = if dot < 0.0 {
+            -ideal.orientation
+        } else {
+            ideal.orientation
+        };
+        let angle = 2.0 * clamp(self.kinematics.rot.dot(target_q), -1.0, 1.0).acos();
+        let max_step_angle = dc.max_turn_rate_rad_s * dt;
+        let new_rot = if angle <= max_step_angle || angle < 1e-6 {
+            target_q
+        } else {
+            self.kinematics.rot.slerp(target_q, max_step_angle / angle)
+        };
+
+        let fov_alpha = 1.0 - (-8.0 * dt).exp();
+        let new_fov = self.kinematics.fov_y_rad + (ideal.fov_y_rad - self.kinematics.fov_y_rad) * fov_alpha;
+        let focus_alpha = (1.0 - (-10.0 * dt).exp()) as f32;
+        let new_focus =
+            self.kinematics.focus_distance + (ideal.focus_distance - self.kinematics.focus_distance) * focus_alpha;
+
+        self.kinematics.pos = new_pos;
+        self.kinematics.vel = new_vel;
+        self.kinematics.rot = new_rot.normalize();
+        self.kinematics.fov_y_rad = new_fov;
+        self.kinematics.focus_distance = new_focus;
+
+        (
+            self.kinematics.pos,
+            self.kinematics.rot,
+            self.kinematics.fov_y_rad,
+            self.kinematics.focus_distance,
+            ideal.aperture,
+        )
+    }
+
+    fn evaluate_free_orbit(
+        &self,
+        snap: &Snapshot,
+        terrain: &dyn Terrain,
+    ) -> (DVec3, DQuat, f64, f32, f32) {
+        let target = skier_chest_world(snap);
+        let travel = horizontal_travel(snap);
+        let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
+        let c_p = cos(self.orbit.pitch);
+        let offset = (travel * cos(self.orbit.yaw) + left * sin(self.orbit.yaw))
+            * (self.orbit.distance * c_p)
+            + DVec3::Y * (self.orbit.distance * sin(self.orbit.pitch));
+        let mut pos = target + offset;
+        let min_y = terrain.height(pos.x, pos.z) + self.config.director.min_ground_clearance_m;
+        if pos.y < min_y {
+            pos.y = min_y;
+        }
+        let rot = safe_look_rotation(target - pos, DVec3::Y);
+        let focus = (target - pos).length().clamp(0.4, 250.0) as f32;
+        let fov = f64::from(self.config.free_orbit.fov_y_deg).to_radians();
+        (pos, rot, fov, focus, self.config.free_orbit.aperture)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Plain-function player controls for the app shell
+// ---------------------------------------------------------------------------
+
+/// Resumes replay playback.
+pub fn play(player: &mut ReplayPlayer) {
+    player.paused = false;
+}
+
+/// Pauses replay playback at the current frame.
+pub fn pause(player: &mut ReplayPlayer) {
+    player.paused = true;
+}
+
+/// Toggles between play and pause.
+pub fn toggle_pause(player: &mut ReplayPlayer) {
+    player.paused = !player.paused;
+}
+
+/// Scrubs directly to an absolute `replay_time` (clamped to clip bounds) and marks a cut.
+pub fn scrub(player: &mut ReplayPlayer, replay_time: f64) {
+    let start = player.clip.start_time();
+    let end = player.clip.end_time();
+    player.replay_time = clamp(replay_time, start, end);
+    player.pending_cut = true;
+}
+
+/// Scrubs relatively by `delta_s` seconds (positive forward, negative backward).
+pub fn scrub_delta(player: &mut ReplayPlayer, delta_s: f64) {
+    scrub(player, player.replay_time + delta_s);
+}
+
+/// Sets a manual slow-motion (or fast-forward) playback scale, or `None` to restore the
+/// director's automatic slow-motion ramps.
+pub fn set_slow_motion(player: &mut ReplayPlayer, scale: Option<f64>) {
+    player.manual_speed = scale.map(|s| clamp(s, 0.05, 4.0));
+}
+
+/// Toggles manual slow-motion (`config.director.slow_mo_scale`) on and off.
+pub fn toggle_slow_motion(player: &mut ReplayPlayer) {
+    if player.manual_speed.is_some() {
+        player.manual_speed = None;
+    } else {
+        player.manual_speed = Some(player.config.director.slow_mo_scale);
+    }
+}
+
+/// Jumps to the start of the next planned shot (wrapping around to shot 0).
+pub fn next_shot(player: &mut ReplayPlayer) {
+    if player.plan.shots.is_empty() {
+        return;
+    }
+    let cur = player.plan.shot_index_at(player.replay_time);
+    let next = (cur + 1) % player.plan.shots.len();
+    player.replay_time = player.plan.shots[next].start_time;
+    player.pending_cut = true;
+}
+
+/// Jumps to the start of the previous planned shot (or restarts current shot if > 0.6 s in).
+pub fn prev_shot(player: &mut ReplayPlayer) {
+    if player.plan.shots.is_empty() {
+        return;
+    }
+    let cur = player.plan.shot_index_at(player.replay_time);
+    let cur_start = player.plan.shots[cur].start_time;
+    let target_idx = if player.replay_time - cur_start > 0.6 {
+        cur
+    } else if cur == 0 {
+        player.plan.shots.len() - 1
+    } else {
+        cur - 1
+    };
+    player.replay_time = player.plan.shots[target_idx].start_time;
+    player.pending_cut = true;
+}
+
+/// Enters manual free-orbit camera mode centered on the skier.
+pub fn enter_free_orbit(player: &mut ReplayPlayer) {
+    if !player.orbit.enabled {
+        // Initialize orbit yaw/pitch/distance from current camera offset for a seamless handoff.
+        if let Some(frame) = player.clip.sample_snapshot(player.replay_time)
+            && player.kinematics.initialized
+        {
+            let target = snapshot_anchor(&frame.snapshot);
+            let offset = player.kinematics.pos - target;
+            let dist = offset.length();
+            if dist > 0.5 {
+                let travel = horizontal_travel(&frame.snapshot);
+                let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
+                player.orbit.distance = clamp(
+                    dist,
+                    player.config.free_orbit.min_distance_m,
+                    player.config.free_orbit.max_distance_m,
+                );
+                player.orbit.pitch = clamp(
+                    (offset.y / dist).asin(),
+                    player.config.free_orbit.min_pitch_rad,
+                    player.config.free_orbit.max_pitch_rad,
+                );
+                player.orbit.yaw = offset.dot(left).atan2(offset.dot(travel));
+            }
+        }
+        player.orbit.enabled = true;
+    }
+}
+
+/// Exits manual free-orbit mode back to the director's planned cameras.
+pub fn exit_free_orbit(player: &mut ReplayPlayer) {
+    if player.orbit.enabled {
+        player.orbit.enabled = false;
+        player.pending_cut = true;
+    }
+}
+
+/// Applies yaw (rad), pitch (rad), and distance zoom (m) deltas in free-orbit mode.
+pub fn orbit_camera(player: &mut ReplayPlayer, yaw_delta: f64, pitch_delta: f64, zoom_delta: f64) {
+    if !player.orbit.enabled {
+        enter_free_orbit(player);
+    }
+    let fc = &player.config.free_orbit;
+    player.orbit.yaw += yaw_delta;
+    player.orbit.pitch = clamp(
+        player.orbit.pitch + pitch_delta,
+        fc.min_pitch_rad,
+        fc.max_pitch_rad,
+    );
+    player.orbit.distance = clamp(
+        player.orbit.distance + zoom_delta,
+        fc.min_distance_m,
+        fc.max_distance_m,
+    );
+}
+
+/// Signals exit from replay mode back to live skiing.
+pub fn back_to_skiing(player: &mut ReplayPlayer) {
+    player.active = false;
+    player.paused = true;
+}
