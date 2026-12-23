@@ -159,7 +159,7 @@ pub fn pelvis_soft_drop(
     };
 
     let min_r = 0.05;
-    let max_r = max_leg_len * 0.992;
+    let max_r = max_leg_len * 0.996;
 
     let mut drop = 0.0f64;
     let mut allowed = [max_r; 2];

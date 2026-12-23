@@ -2,8 +2,15 @@
 // All colours are linear RGB.
 (
     ski_half_length: 0.88,
-    leg_soft_ratio: 0.94,
+    leg_soft_ratio: 0.978,
     arm_soft_ratio: 0.92,
+    cruise_leg_ratio: 0.958,
+    bump_hip_roll_gain: 0.85,
+    torso_lag_omega: 14.0,
+    landing_compress_depth: 0.36,
+    landing_omega: 5.8,
+    landing_zeta: 1.06,
+    turn_glance_rad: 0.30,
     knee_turn_drive: 0.34,
     look_ahead_secs: 1.0,
     head_smooth_tau: 0.08,

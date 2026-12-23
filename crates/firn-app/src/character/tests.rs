@@ -551,3 +551,483 @@ fn snow_cling_rises_on_crash_and_powder_then_fades_over_20s() {
     let at_21s = anim.diagnostics().snow_cling;
     assert!(at_21s < 0.02, "expected cling faded by 21 s, got {at_21s}");
 }
+
+#[test]
+fn cruising_stance_is_tall_relaxed_and_within_25_to_40_deg_knee_bend() {
+    let tuning = CharacterTuning::default();
+    let mut anim = Animator::new(&tuning);
+    let ground = |_x: f64, _z: f64| 0.0;
+    let dt = 1.0 / 60.0;
+
+    // Straight relaxed cruising snapshot (matching DemoSim's pelvis height of 0.88 m).
+    let mut snap = Snapshot {
+        tick: 1,
+        time: 0.0,
+        mode: SkierMode::Skiing,
+        velocity: DVec3::new(0.0, 0.0, 14.0),
+        pelvis: Pose::new(DVec3::new(0.0, 0.88, -0.06), DQuat::IDENTITY),
+        upper: Pose::new(DVec3::new(0.0, 1.28, 0.04), DQuat::from_rotation_x(0.30)),
+        boots: [
+            Pose::new(DVec3::new(0.15, 0.14, -0.03), DQuat::IDENTITY),
+            Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY),
+        ],
+        ..Snapshot::default()
+    };
+    snap.skis[0].pose = Pose::new(DVec3::new(0.15, 0.0, 0.0), DQuat::IDENTITY);
+    snap.skis[1].pose = Pose::new(DVec3::new(-0.15, 0.0, 0.0), DQuat::IDENTITY);
+    snap.skis[0].attached = true;
+    snap.skis[1].attached = true;
+
+    let mut pose = anim.update(
+        &snap,
+        &AnimView {
+            look_ahead: None,
+            ground: &ground,
+            dt,
+        },
+    );
+    for _ in 0..90 {
+        snap.tick += 1;
+        snap.time += dt;
+        pose = anim.update(
+            &snap,
+            &AnimView {
+                look_ahead: None,
+                ground: &ground,
+                dt,
+            },
+        );
+    }
+
+    let skel = anim.skeleton();
+    for (side, (b_th, b_sh)) in [(Bone::ThighL, Bone::ShankL), (Bone::ThighR, Bone::ShankR)]
+        .iter()
+        .enumerate()
+    {
+        let q_th = skel.world_bone_rotation(*b_th, &pose.bones);
+        let q_sh = skel.world_bone_rotation(*b_sh, &pose.bones);
+        let knee_deg = hinge_bend_angle(q_th, q_sh).to_degrees();
+        assert!(
+            (25.0..=40.0).contains(&knee_deg),
+            "cruising knee {side} should be tall athletic 25..40 deg, got {knee_deg:.2} deg"
+        );
+    }
+
+    // Torso stays upright and athletic (not hunched into a squat).
+    let chest_up = skel.world_bone_rotation(Bone::Spine3, &pose.bones) * DVec3::Y;
+    let torso_lean_deg = chest_up.dot(DVec3::Y).clamp(-1.0, 1.0).acos().to_degrees();
+    assert!(
+        torso_lean_deg < 25.0,
+        "cruising torso lean should stay upright (<25 deg), got {torso_lean_deg:.2} deg"
+    );
+}
+
+#[test]
+fn bumpy_boot_height_8cm_drives_visible_knee_hip_travel_and_upper_lag() {
+    let tuning = CharacterTuning::default();
+    let ground = |_x: f64, _z: f64| 0.0;
+    let dt = 1.0 / 60.0;
+
+    // --- Part A: Asymmetric +/- 8 cm bump on left boot only (independent leg & hip hike) ---
+    let mut anim_a = Animator::new(&tuning);
+    let mut left_knee_min = f64::INFINITY;
+    let mut left_knee_max = 0.0f64;
+    let mut right_knee_min = f64::INFINITY;
+    let mut right_knee_max = 0.0f64;
+    let mut hip_roll_min = f64::INFINITY;
+    let mut hip_roll_max = f64::NEG_INFINITY;
+    let mut hip_flex_min = f64::INFINITY;
+    let mut hip_flex_max = 0.0f64;
+
+    for i in 0..180 {
+        let t = i as f64 * dt;
+        // Settle for 0.6 s, then apply +/- 8 cm sinusoidal bump on left boot at 1.8 Hz.
+        let bump_l = if t > 0.6 {
+            0.08 * ((t - 0.6) * 1.8 * core::f64::consts::TAU).sin()
+        } else {
+            0.0
+        };
+        let mut snap = Snapshot {
+            tick: i as u64 + 1,
+            time: t,
+            mode: SkierMode::Skiing,
+            velocity: DVec3::new(0.0, 0.0, 14.0),
+            pelvis: Pose::new(DVec3::new(0.0, 0.88, -0.06), DQuat::IDENTITY),
+            upper: Pose::new(DVec3::new(0.0, 1.28, 0.04), DQuat::from_rotation_x(0.28)),
+            boots: [
+                Pose::new(DVec3::new(0.15, 0.14 + bump_l, -0.03), DQuat::IDENTITY),
+                Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY),
+            ],
+            ..Snapshot::default()
+        };
+        snap.skis[0].pose = Pose::new(DVec3::new(0.15, bump_l, 0.0), DQuat::IDENTITY);
+        snap.skis[1].pose = Pose::new(DVec3::new(-0.15, 0.0, 0.0), DQuat::IDENTITY);
+        snap.skis[0].attached = true;
+        snap.skis[1].attached = true;
+
+        let pose = anim_a.update(
+            &snap,
+            &AnimView {
+                look_ahead: None,
+                ground: &ground,
+                dt,
+            },
+        );
+        let skel = anim_a.skeleton();
+        // Foot lock holds within 1 mm even over steep bumps.
+        for (side, bone) in [(0usize, Bone::BootL), (1usize, Bone::BootR)] {
+            let bp = skel.world_bone_position(bone, pose.origin, &pose.bones);
+            assert!((bp - snap.boots[side].p).length() < 0.001);
+        }
+
+        if t >= 0.7 {
+            let q_pel = skel.world_bone_rotation(Bone::Pelvis, &pose.bones);
+            let q_thl = skel.world_bone_rotation(Bone::ThighL, &pose.bones);
+            let q_shl = skel.world_bone_rotation(Bone::ShankL, &pose.bones);
+            let q_thr = skel.world_bone_rotation(Bone::ThighR, &pose.bones);
+            let q_shr = skel.world_bone_rotation(Bone::ShankR, &pose.bones);
+
+            let kl = hinge_bend_angle(q_thl, q_shl).to_degrees();
+            let kr = hinge_bend_angle(q_thr, q_shr).to_degrees();
+            let hl = hinge_bend_angle(q_pel, q_thl).to_degrees();
+            let roll = (q_pel * DVec3::X).y.asin();
+
+            left_knee_min = left_knee_min.min(kl);
+            left_knee_max = left_knee_max.max(kl);
+            right_knee_min = right_knee_min.min(kr);
+            right_knee_max = right_knee_max.max(kr);
+            hip_flex_min = hip_flex_min.min(hl);
+            hip_flex_max = hip_flex_max.max(hl);
+            hip_roll_min = hip_roll_min.min(roll);
+            hip_roll_max = hip_roll_max.max(roll);
+        }
+    }
+
+    let left_knee_travel = left_knee_max - left_knee_min;
+    let right_knee_travel = right_knee_max - right_knee_min;
+    let hip_flex_travel = hip_flex_max - hip_flex_min;
+    let hip_roll_travel = hip_roll_max - hip_roll_min;
+
+    assert!(
+        left_knee_travel >= 24.0,
+        "left knee must visibly travel >=24 deg over +/-8 cm bump, got {left_knee_travel:.2} deg"
+    );
+    assert!(
+        hip_flex_travel >= 12.0,
+        "left hip flexion must visibly travel >=12 deg over +/-8 cm bump, got {hip_flex_travel:.2} deg"
+    );
+    assert!(
+        hip_roll_travel >= 0.06,
+        "pelvis hip-hike roll must visibly tilt >=0.06 rad on asymmetric bumps, got {hip_roll_travel:.3} rad"
+    );
+    assert!(
+        right_knee_travel < left_knee_travel * 0.60,
+        "legs should articulate independently (left={left_knee_travel:.1} deg, right={right_knee_travel:.1} deg)"
+    );
+
+    // --- Part B: Symmetric +/- 8 cm bumps verify torso/head natural lag & hip vertical travel ---
+    let mut anim_b = Animator::new(&tuning);
+    let mut hip_y_min = f64::INFINITY;
+    let mut hip_y_max = f64::NEG_INFINITY;
+    let mut peak_bump_frame = 0usize;
+    let mut peak_bump_val = f64::NEG_INFINITY;
+    let mut peak_chest_lag_frame = 0usize;
+    let mut peak_chest_pitch = f64::NEG_INFINITY;
+
+    for i in 0..160 {
+        let t = i as f64 * dt;
+        // Single smooth +8 cm bump pulse starting at t = 0.6 s.
+        let bump = if t > 0.6 && t < 1.1 {
+            0.08 * ((t - 0.6) / 0.5 * core::f64::consts::PI).sin()
+        } else {
+            0.0
+        };
+        let mut snap = Snapshot {
+            tick: i as u64 + 1,
+            time: t,
+            mode: SkierMode::Skiing,
+            velocity: DVec3::new(0.0, 0.0, 14.0),
+            pelvis: Pose::new(DVec3::new(0.0, 0.88, -0.06), DQuat::IDENTITY),
+            upper: Pose::new(DVec3::new(0.0, 1.28, 0.04), DQuat::from_rotation_x(0.28)),
+            boots: [
+                Pose::new(DVec3::new(0.15, 0.14 + bump, -0.03), DQuat::IDENTITY),
+                Pose::new(DVec3::new(-0.15, 0.14 + bump, -0.03), DQuat::IDENTITY),
+            ],
+            ..Snapshot::default()
+        };
+        snap.skis[0].pose = Pose::new(DVec3::new(0.15, bump, 0.0), DQuat::IDENTITY);
+        snap.skis[1].pose = Pose::new(DVec3::new(-0.15, bump, 0.0), DQuat::IDENTITY);
+        snap.skis[0].attached = true;
+        snap.skis[1].attached = true;
+
+        let pose = anim_b.update(
+            &snap,
+            &AnimView {
+                look_ahead: None,
+                ground: &ground,
+                dt,
+            },
+        );
+        if t >= 0.6 {
+            let skel = anim_b.skeleton();
+            let pel_y = skel
+                .world_bone_position(Bone::Pelvis, pose.origin, &pose.bones)
+                .y;
+            let boot_y = snap.boots[0].p.y;
+            let hip_above_boot = pel_y - boot_y;
+            hip_y_min = hip_y_min.min(hip_above_boot);
+            hip_y_max = hip_y_max.max(hip_above_boot);
+
+            if bump > peak_bump_val {
+                peak_bump_val = bump;
+                peak_bump_frame = i;
+            }
+            let chest_fwd = skel.world_bone_rotation(Bone::Spine3, &pose.bones) * DVec3::Z;
+            let chest_pitch = (-chest_fwd.y).asin();
+            if chest_pitch > peak_chest_pitch {
+                peak_chest_pitch = chest_pitch;
+                peak_chest_lag_frame = i;
+            }
+        }
+    }
+
+    let hip_vert_travel = hip_y_max - hip_y_min;
+    assert!(
+        hip_vert_travel >= 0.055,
+        "hip-to-boot vertical travel over 8 cm bump should be >=5.5 cm, got {:.3} m",
+        hip_vert_travel
+    );
+    assert!(
+        peak_chest_lag_frame > peak_bump_frame,
+        "torso pitch should lag behind boot bump peak (bump={peak_bump_frame}, chest={peak_chest_lag_frame})"
+    );
+}
+
+#[test]
+fn ordinary_landing_compresses_deep_and_recovers_without_oscillation() {
+    let tuning = CharacterTuning::default();
+    let mut anim = Animator::new(&tuning);
+    let ground = |_x: f64, _z: f64| 0.0;
+    let dt = 1.0 / 60.0;
+
+    let make_snap = |tick: u64, time: f64, mode: SkierMode| {
+        let mut snap = Snapshot {
+            tick,
+            time,
+            mode,
+            velocity: DVec3::new(
+                0.0,
+                if mode == SkierMode::Airborne {
+                    -4.0
+                } else {
+                    0.0
+                },
+                15.0,
+            ),
+            pelvis: Pose::new(DVec3::new(0.0, 0.88, -0.06), DQuat::IDENTITY),
+            upper: Pose::new(DVec3::new(0.0, 1.28, 0.04), DQuat::from_rotation_x(0.28)),
+            boots: [
+                Pose::new(DVec3::new(0.15, 0.14, -0.03), DQuat::IDENTITY),
+                Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY),
+            ],
+            ..Snapshot::default()
+        };
+        snap.skis[0].pose = Pose::new(DVec3::new(0.15, 0.0, 0.0), DQuat::IDENTITY);
+        snap.skis[1].pose = Pose::new(DVec3::new(-0.15, 0.0, 0.0), DQuat::IDENTITY);
+        snap.skis[0].attached = true;
+        snap.skis[1].attached = true;
+        snap
+    };
+
+    // Settle in cruising first to record exact baseline pelvis height.
+    let mut tick = 0u64;
+    let mut baseline_pelvis_y = 0.0;
+    for _ in 0..80 {
+        tick += 1;
+        let snap = make_snap(tick, tick as f64 * dt, SkierMode::Skiing);
+        let pose = anim.update(
+            &snap,
+            &AnimView {
+                look_ahead: None,
+                ground: &ground,
+                dt,
+            },
+        );
+        baseline_pelvis_y = anim
+            .skeleton()
+            .world_bone_position(Bone::Pelvis, pose.origin, &pose.bones)
+            .y;
+    }
+
+    // Brief airborne phase, then ordinary landing at 4.0 m/s vertical speed.
+    for _ in 0..10 {
+        tick += 1;
+        let snap = make_snap(tick, tick as f64 * dt, SkierMode::Airborne);
+        anim.update(
+            &snap,
+            &AnimView {
+                look_ahead: None,
+                ground: &ground,
+                dt,
+            },
+        );
+    }
+
+    let mut pelvis_ys = Vec::with_capacity(110);
+    let mut max_knee_deg = 0.0f64;
+    for k in 0..110 {
+        tick += 1;
+        let mut snap = make_snap(tick, tick as f64 * dt, SkierMode::Skiing);
+        if k == 0 {
+            snap.events.push(SimEvent::Landing { speed: 4.0 });
+        }
+        let pose = anim.update(
+            &snap,
+            &AnimView {
+                look_ahead: None,
+                ground: &ground,
+                dt,
+            },
+        );
+        let skel = anim.skeleton();
+        let py = skel
+            .world_bone_position(Bone::Pelvis, pose.origin, &pose.bones)
+            .y;
+        pelvis_ys.push(py);
+        let q_th = skel.world_bone_rotation(Bone::ThighL, &pose.bones);
+        let q_sh = skel.world_bone_rotation(Bone::ShankL, &pose.bones);
+        max_knee_deg = max_knee_deg.max(hinge_bend_angle(q_th, q_sh).to_degrees());
+    }
+
+    let min_pelvis_y = pelvis_ys.iter().copied().fold(f64::INFINITY, f64::min);
+    let drop = baseline_pelvis_y - min_pelvis_y;
+    assert!(
+        drop >= 0.16,
+        "ordinary landing must compress deep (>=0.16 m drop), got {drop:.3} m"
+    );
+    assert!(
+        max_knee_deg >= 70.0,
+        "ordinary landing must flex knees deeply (>=70 deg), got {max_knee_deg:.1} deg"
+    );
+
+    // Recovery back to tall cruising height without overshooting or bouncing.
+    let end_y = *pelvis_ys.last().unwrap();
+    assert!(
+        (end_y - baseline_pelvis_y).abs() < 0.02,
+        "landing did not recover smoothly to cruising height (end={end_y:.3}, base={baseline_pelvis_y:.3})"
+    );
+    let max_overshoot = pelvis_ys
+        .iter()
+        .map(|&y| y - baseline_pelvis_y)
+        .fold(0.0f64, f64::max);
+    assert!(
+        max_overshoot < 0.01,
+        "landing bounced above cruising height by {max_overshoot:.4} m"
+    );
+
+    // Count direction reversals after touchdown (ignoring micro-shake / < 0.02 m/s noise):
+    // exactly 1 reversal (down into compression, then monotonically back up to cruising).
+    let mut reversals = 0usize;
+    let mut last_dir = 0i32;
+    for w in pelvis_ys.windows(2) {
+        let vel = (w[1] - w[0]) / dt;
+        let dir = if vel < -0.04 {
+            -1
+        } else if vel > 0.04 {
+            1
+        } else {
+            0
+        };
+        if dir != 0 {
+            if last_dir != 0 && dir != last_dir {
+                reversals += 1;
+            }
+            last_dir = dir;
+        }
+    }
+    assert_eq!(
+        reversals, 1,
+        "expected exactly 1 direction reversal (compress -> recover, no bounce), got {reversals}"
+    );
+}
+
+#[test]
+fn personality_head_glances_into_next_turn_and_shakes_off_big_landing() {
+    let tuning = CharacterTuning::default();
+    let mut anim = Animator::new(&tuning);
+    let ground = |_x: f64, _z: f64| 0.0;
+    let dt = 1.0 / 60.0;
+
+    // 1. Finishing a right turn (edge_target dropping from +0.6 toward 0):
+    // head should glance LEFT (+yaw) toward the upcoming turn.
+    let mut snap = Snapshot {
+        tick: 1,
+        time: 0.0,
+        mode: SkierMode::Skiing,
+        velocity: DVec3::new(0.0, 0.0, 14.0),
+        pelvis: Pose::new(DVec3::new(0.0, 0.88, -0.06), DQuat::IDENTITY),
+        upper: Pose::new(DVec3::new(0.0, 1.28, 0.04), DQuat::from_rotation_x(0.25)),
+        boots: [
+            Pose::new(DVec3::new(0.15, 0.14, -0.03), DQuat::IDENTITY),
+            Pose::new(DVec3::new(-0.15, 0.14, -0.03), DQuat::IDENTITY),
+        ],
+        ..Snapshot::default()
+    };
+    snap.skis[0].attached = true;
+    snap.skis[1].attached = true;
+
+    let mut max_left_glance = 0.0f64;
+    for i in 0..35 {
+        snap.tick = i + 1;
+        snap.time = i as f64 * dt;
+        snap.control.edge_target = (0.70 - i as f64 * 0.025).max(0.05);
+        anim.update(
+            &snap,
+            &AnimView {
+                look_ahead: None,
+                ground: &ground,
+                dt,
+            },
+        );
+        max_left_glance = max_left_glance.max(anim.diagnostics().glance_yaw);
+    }
+    assert!(
+        max_left_glance > 0.12,
+        "expected head to glance left (+yaw) into upcoming turn, got {max_left_glance:.3} rad"
+    );
+
+    // 2. Big landing (speed = 7.5 m/s) triggers post-recovery shake-off.
+    snap.tick += 1;
+    snap.time += dt;
+    snap.events.push(SimEvent::Landing { speed: 7.5 });
+    anim.update(
+        &snap,
+        &AnimView {
+            look_ahead: None,
+            ground: &ground,
+            dt,
+        },
+    );
+    snap.events.clear();
+
+    let mut saw_shakeoff = false;
+    for _ in 0..80 {
+        snap.tick += 1;
+        snap.time += dt;
+        anim.update(
+            &snap,
+            &AnimView {
+                look_ahead: None,
+                ground: &ground,
+                dt,
+            },
+        );
+        if anim.diagnostics().shakeoff_active {
+            saw_shakeoff = true;
+        }
+    }
+    assert!(
+        saw_shakeoff,
+        "expected big landing to trigger post-landing shake-off"
+    );
+}

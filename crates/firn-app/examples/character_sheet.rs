@@ -882,8 +882,84 @@ fn main() {
     );
     fb_rag.save_png(&out_dir.join("ragdoll.png"));
 
-    // Sanity print of boot positions on neutral stance.
+    // 10. Deep landing compression vs uneven +/-8 cm bump absorption side-by-side!
+    let mut anim_land = Animator::new(&tuning);
+    let land_base = make_pose_snapshot(0.0, 0.0, 0.0, 0.0, 0.1, 15.0, 0.0);
+    settle_pose(&mut anim_land, &land_base, 0.0, 60);
+    let mut land_snap = land_base.clone();
+    land_snap
+        .events
+        .push(firn_sim::snapshot::SimEvent::Landing { speed: 5.5 });
+    let ground_zero = |_x: f64, _z: f64| 0.0;
+    let mut pose_land = SkinPose::default();
+    for k in 0..10 {
+        land_snap.tick += 1;
+        land_snap.time += 1.0 / 60.0;
+        if k > 0 {
+            land_snap.events.clear();
+        }
+        pose_land = anim_land.update(
+            &land_snap,
+            &AnimView {
+                look_ahead: None,
+                ground: &ground_zero,
+                dt: 1.0 / 60.0,
+            },
+        );
+    }
+    let cam_land = Camera {
+        eye: Vec3::new(2.3, 0.35, 2.2),
+        target: Vec3::new(0.0, -0.05, 0.0),
+        up: Vec3::Y,
+        fov_y: 40.0f32.to_radians(),
+    };
+    let fb_land = render_single(
+        600,
+        600,
+        mesh,
+        &pose_land,
+        &cam_land,
+        -pose_land.origin.y as f32,
+        0.0,
+    );
+
+    // Uneven bump: left ski pushed +8 cm up, right ski dropped -6 cm down!
+    let mut anim_bump = Animator::new(&tuning);
+    settle_pose(&mut anim_bump, &land_base, 0.0, 60);
+    let mut bump_snap = land_base.clone();
+    bump_snap.boots[0].p.y += 0.08;
+    bump_snap.skis[0].pose.p.y += 0.08;
+    bump_snap.boots[1].p.y -= 0.06;
+    bump_snap.skis[1].pose.p.y -= 0.06;
+    let pose_bump = settle_pose(&mut anim_bump, &bump_snap, 0.0, 8);
+    let cam_bump = Camera {
+        eye: Vec3::new(0.3, 0.35, 3.0),
+        target: Vec3::new(0.0, 0.05, 0.0),
+        up: Vec3::Y,
+        fov_y: 40.0f32.to_radians(),
+    };
+    let fb_bump = render_single(
+        600,
+        600,
+        mesh,
+        &pose_bump,
+        &cam_bump,
+        -pose_bump.origin.y as f32,
+        0.0,
+    );
+
+    let mut suspension_sheet = Framebuffer::new(1200, 600);
+    suspension_sheet.blit_from(&fb_land, 0, 0);
+    suspension_sheet.blit_from(&fb_bump, 600, 0);
+    suspension_sheet.save_png(&out_dir.join("landing_and_bumps.png"));
+
+    // Sanity print of boot positions and cruising knee angle.
     let boot_l = skel.world_bone_position(Bone::BootL, base_pose.origin, &base_pose.bones);
     let boot_r = skel.world_bone_position(Bone::BootR, base_pose.origin, &base_pose.bones);
-    println!("Rendered all captures into evidence/7/ (boot_l={boot_l:.3}, boot_r={boot_r:.3})");
+    let q_th = skel.world_bone_rotation(Bone::ThighL, &base_pose.bones);
+    let q_sh = skel.world_bone_rotation(Bone::ShankL, &base_pose.bones);
+    let cruise_knee = firn_app::character::animate::hinge_bend_angle(q_th, q_sh).to_degrees();
+    println!(
+        "Rendered all captures into evidence/7/ (cruise_knee={cruise_knee:.1} deg, boot_l={boot_l:.3}, boot_r={boot_r:.3})"
+    );
 }
