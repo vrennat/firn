@@ -1,0 +1,100 @@
+//! What the simulation and the renderer ask of a mountain.
+
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
+
+use crate::snow::{ContactProfile, SurfaceDesc};
+
+/// Undisturbed snow surface at a point. Tracks are stored separately, in
+/// [`crate::snow::SnowTiles`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SurfacePoint {
+    /// Height of the snow surface, m.
+    pub height: f64,
+    /// Height change per metre along world X.
+    pub dhdx: f64,
+    /// Height change per metre along world Z.
+    pub dhdz: f64,
+}
+
+impl SurfacePoint {
+    /// Upward unit normal.
+    #[inline]
+    pub fn normal(&self) -> DVec3 {
+        DVec3::new(-self.dhdx, 1.0, -self.dhdz).normalize()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ObstacleKind {
+    Tree,
+    Rock,
+}
+
+/// Something solid. Trees are vertical cylinders, rocks are spheres.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Obstacle {
+    pub kind: ObstacleKind,
+    /// Base of a trunk, or centre of a rock.
+    pub position: DVec3,
+    /// Trunk or rock radius, m.
+    pub radius: f64,
+    /// Tree height, m. Unused for rocks.
+    pub height: f64,
+    /// Seed for the drawn shape.
+    pub variant: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bounds {
+    pub min_x: f64,
+    pub min_z: f64,
+    pub max_x: f64,
+    pub max_z: f64,
+}
+
+impl Bounds {
+    pub fn contains(&self, x: f64, z: f64) -> bool {
+        x >= self.min_x && x <= self.max_x && z >= self.min_z && z <= self.max_z
+    }
+}
+
+/// A mountain. Implemented by the generated world and by the test hill.
+///
+/// `surface` must be continuous with a continuous gradient, because the ski
+/// feels every crease. It is called tens of thousands of times a second.
+pub trait Terrain {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint;
+
+    fn height(&self, x: f64, z: f64) -> f64 {
+        self.surface(x, z).height
+    }
+
+    /// Mechanical properties of the undisturbed snow at a point, blended from
+    /// neighbouring map nodes. Written in place so nothing is allocated.
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile);
+
+    /// Appearance only. Cheaper than [`Terrain::profile`].
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc;
+
+    /// Calls `visit` for each obstacle whose footprint is within `radius`.
+    fn obstacles(&self, x: f64, z: f64, radius: f64, visit: &mut dyn FnMut(&Obstacle));
+
+    fn bounds(&self) -> Bounds;
+}
+
+/// What the weather model needs to know about a place.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SiteParams {
+    /// m above sea level.
+    pub elevation: f64,
+    /// Radians from horizontal.
+    pub slope: f64,
+    /// Compass bearing the slope faces, radians. 0 is north, PI/2 is east.
+    pub aspect: f64,
+    /// Wind exposure for the preset's main wind. -1 is a loaded lee slope,
+    /// 0 is neutral, +1 is a scoured windward ridge.
+    pub exposure: f64,
+    /// Share of the sky covered by trees, 0 to 1.
+    pub canopy: f64,
+}

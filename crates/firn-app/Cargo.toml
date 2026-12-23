@@ -1,0 +1,41 @@
+[package]
+name = "firn-app"
+description = "Firn: a freeride skiing game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+firn-sim.workspace = true
+firn-world.workspace = true
+glam = { workspace = true, features = ["std"] }
+serde.workspace = true
+ron.workspace = true
+log.workspace = true
+bytemuck.workspace = true
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+egui = { version = "0.38.1", default-features = false, features = ["default_fonts", "bytemuck"] }
+egui-wgpu = { version = "0.38.1", default-features = false, features = ["winit"] }
+egui-winit = { version = "0.38.1", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "metal"] }
+pollster = "1.0.3"
+png.workspace = true
+gilrs = "0.11.2"
+cpal = "0.18.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "webgpu", "fragile-send-sync-non-atomic-wasm"] }
+cpal = { version = "0.18.2", features = ["wasm-bindgen"] }
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Storage", "Performance", "Gamepad", "GamepadButton", "Navigator", "Location"] }
+
+[lints]
+workspace = true

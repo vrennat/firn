@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/firn-sim", "crates/firn-world", "crates/firn-app", "xtask"]
+default-members = ["crates/firn-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+firn-sim = { path = "crates/firn-sim" }
+firn-world = { path = "crates/firn-world" }
+glam = { version = "0.34.4", default-features = false, features = ["libm", "float-types", "integer-types", "serde", "bytemuck"] }
+libm = "0.2.16"
+serde = { version = "1.0.230", default-features = false, features = ["derive", "alloc"] }
+ron = { version = "0.12.3", default-features = false, features = ["std", "integer128"] }
+log = "0.4.35"
+png = "0.18.1"
+tiff = "0.11.3"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+type_complexity = "allow"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# The simulation tests run millions of ticks, so tests are optimised too.
+[profile.test]
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = "line-tables-only"

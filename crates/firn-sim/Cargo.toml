@@ -1,0 +1,15 @@
+[package]
+name = "firn-sim"
+description = "Headless snow, ski and skier simulation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+libm.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

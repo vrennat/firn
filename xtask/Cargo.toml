@@ -1,0 +1,17 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+firn-sim.workspace = true
+firn-world = { workspace = true, features = ["fit"] }
+glam.workspace = true
+serde.workspace = true
+ron.workspace = true
+png.workspace = true
+
+[lints]
+workspace = true

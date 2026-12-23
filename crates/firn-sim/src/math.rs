@@ -1,0 +1,186 @@
+//! Scalar maths from `libm`, poses, and the project's random generator.
+
+use glam::{DQuat, DVec3};
+use serde::{Deserialize, Serialize};
+
+pub use libm::{
+    acos, asin, atan, atan2, cbrt, ceil, cos, exp, fabs, floor, fmax, fmin, log as ln, pow, sin,
+    sqrt, tan, tanh,
+};
+
+pub const PI: f64 = core::f64::consts::PI;
+pub const TAU: f64 = core::f64::consts::TAU;
+/// Standard gravity, m/s².
+pub const G: f64 = 9.81;
+
+#[inline]
+pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+#[inline]
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+/// 0 below `a`, 1 above `b`, smooth between.
+#[inline]
+pub fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
+    let t = clamp((x - a) / (b - a), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Wraps an angle to `(-PI, PI]`.
+#[inline]
+pub fn wrap_angle(a: f64) -> f64 {
+    let mut a = a - floor(a / TAU) * TAU;
+    if a > PI {
+        a -= TAU;
+    }
+    a
+}
+
+/// Position and orientation.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pose {
+    pub p: DVec3,
+    pub q: DQuat,
+}
+
+impl Default for Pose {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Pose {
+    pub const IDENTITY: Self = Self {
+        p: DVec3::ZERO,
+        q: DQuat::IDENTITY,
+    };
+
+    pub fn new(p: DVec3, q: DQuat) -> Self {
+        Self { p, q }
+    }
+
+    /// Body point to world point.
+    #[inline]
+    pub fn point(&self, local: DVec3) -> DVec3 {
+        self.p + self.q * local
+    }
+
+    /// World point to body point.
+    #[inline]
+    pub fn inv_point(&self, world: DVec3) -> DVec3 {
+        self.q.conjugate() * (world - self.p)
+    }
+
+    #[inline]
+    pub fn left(&self) -> DVec3 {
+        self.q * DVec3::X
+    }
+    #[inline]
+    pub fn up(&self) -> DVec3 {
+        self.q * DVec3::Y
+    }
+    #[inline]
+    pub fn forward(&self) -> DVec3 {
+        self.q * DVec3::Z
+    }
+
+    /// Interpolates for drawing.
+    pub fn mix(&self, other: &Self, t: f64) -> Self {
+        Self {
+            p: self.p.lerp(other.p, t),
+            q: self.q.slerp(other.q, t),
+        }
+    }
+}
+
+/// Rotation whose forward is `forward` and whose up is as close to `up` as possible.
+pub fn look_rotation(forward: DVec3, up: DVec3) -> DQuat {
+    let z = forward.normalize();
+    let x = up.cross(z).normalize();
+    let y = z.cross(x);
+    DQuat::from_mat3(&glam::DMat3::from_cols(x, y, z))
+}
+
+/// PCG32 (XSH-RR). Small, fast and the same everywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pcg32 {
+    state: u64,
+    inc: u64,
+}
+
+impl Pcg32 {
+    pub fn new(seed: u64, stream: u64) -> Self {
+        let mut rng = Self {
+            state: 0,
+            inc: (stream << 1) | 1,
+        };
+        rng.next_u32();
+        rng.state = rng.state.wrapping_add(seed);
+        rng.next_u32();
+        rng
+    }
+
+    pub fn next_u32(&mut self) -> u32 {
+        let old = self.state;
+        self.state = old
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(self.inc);
+        let xorshifted = (((old >> 18) ^ old) >> 27) as u32;
+        xorshifted.rotate_right((old >> 59) as u32)
+    }
+
+    /// Uniform in `[0, 1)`.
+    pub fn unit(&mut self) -> f64 {
+        f64::from(self.next_u32()) * (1.0 / 4_294_967_296.0)
+    }
+
+    /// Uniform in `[lo, hi)`.
+    pub fn range(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * self.unit()
+    }
+
+    /// Standard normal (Box-Muller, one value per call).
+    pub fn normal(&mut self) -> f64 {
+        let u = 1.0 - self.unit();
+        let v = self.unit();
+        sqrt(-2.0 * ln(u)) * cos(TAU * v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn look_rotation_matches_axes() {
+        let f = DVec3::new(0.3, -0.4, 0.8).normalize();
+        let pose = Pose::new(DVec3::ZERO, look_rotation(f, DVec3::Y));
+        assert!((pose.forward() - f).length() < 1e-12);
+        assert!(pose.up().dot(DVec3::Y) > 0.8);
+        // +X is left: up cross forward.
+        assert!((pose.up().cross(pose.forward()) - pose.left()).length() < 1e-12);
+    }
+
+    #[test]
+    fn pcg_is_stable() {
+        let mut rng = Pcg32::new(42, 54);
+        assert_eq!(rng.next_u32(), 0xa15c_02b7);
+        assert_eq!(rng.next_u32(), 0x7b47_f409);
+    }
+
+    #[test]
+    fn angles_wrap() {
+        assert!((wrap_angle(3.0 * PI) - PI).abs() < 1e-12);
+        assert!((wrap_angle(-0.5) + 0.5).abs() < 1e-12);
+    }
+}
