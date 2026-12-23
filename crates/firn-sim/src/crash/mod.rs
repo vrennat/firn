@@ -1,0 +1,189 @@
+//! Active ragdoll. The caller owns snow and spray across falls and restarts.
+//! Body indices 0..15 match RagdollBone, followed by the left and right ski.
+use crate::math::{G, Pcg32, Pose};
+use crate::ski::Body;
+use crate::snapshot::{RAGDOLL_BODIES, SimEvent, SkierMode, Snapshot};
+use crate::snow::ContactProfile;
+use glam::{DQuat, DVec3};
+use serde::{Deserialize, Serialize};
+
+mod rig;
+use rig::Joint;
+
+const SKI: usize = RAGDOLL_BODIES;
+const N: usize = SKI + 2;
+const SHANK: [usize; 2] = [11, 13];
+const ANKLE: DVec3 = DVec3::new(0., 0.14, -0.03);
+
+/// Foot pose origins are on the ski base, including for an open binding.
+#[derive(Clone, Copy, Debug)]
+pub struct CrashStart {
+    pub upper: Body,
+    pub pelvis: Body,
+    pub feet: [Body; 2],
+    pub attached: [bool; 2],
+    pub seed: u64,
+}
+
+/// Angles in radians. Ball limits are [swing half angle, twist half angle].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CrashTuning {
+    pub masses: [f64; N],
+    pub radii: [f64; SKI],
+    pub spine: [f64; 2],
+    pub neck: [f64; 2],
+    pub shoulder: [f64; 2],
+    pub wrist: [f64; 2],
+    pub hip: [f64; 2],
+    pub ankle: [f64; 2],
+    pub knee: f64,
+    pub elbow: f64,
+    pub motor_stiffness: f64,
+    pub motor_damping: f64,
+    pub motor_torque: f64,
+    pub motor_power: f64,
+    pub limp_speed: f64,
+    pub limp_seconds: f64,
+    pub twist_release: f64,
+    pub lean_release: f64,
+    pub release_seconds: f64,
+    pub friction: f64,
+    pub ice_friction: f64,
+    pub brake: f64,
+    pub edge_grip: f64,
+    pub plough: f64,
+    pub air_drag: f64,
+    pub impact_speed: f64,
+    pub sleep_speed: f64,
+    pub sleep_seconds: f64,
+    pub timeout: f64,
+}
+
+impl Default for CrashTuning {
+    fn default() -> Self {
+        Self {
+            masses: [
+                13., 9., 14., 5., 2.5, 1.5, 0.5, 2.5, 1.5, 0.5, 9., 6., 9., 6., 3., 2., 2.,
+            ],
+            radii: [
+                0.145, 0.135, 0.16, 0.12, 0.07, 0.06, 0.055, 0.07, 0.06, 0.055, 0.095, 0.085,
+                0.095, 0.085, 0.10,
+            ],
+            spine: [0.46, 0.40],
+            neck: [0.78, 1.15],
+            shoulder: [1.85, 1.15],
+            wrist: [0.54, 0.45],
+            hip: [1.37, 0.72],
+            ankle: [0.46, 0.26],
+            knee: 2.45,
+            elbow: 2.52,
+            motor_stiffness: 12.,
+            motor_damping: 1.25,
+            motor_torque: 9.,
+            motor_power: 90.,
+            limp_speed: 7.,
+            limp_seconds: 0.45,
+            twist_release: 70.,
+            lean_release: 280.,
+            release_seconds: 0.015,
+            friction: 0.36,
+            ice_friction: 0.095,
+            brake: 0.55,
+            edge_grip: 0.72,
+            plough: 0.75,
+            air_drag: 0.005,
+            impact_speed: 2.5,
+            sleep_speed: 0.18,
+            sleep_seconds: 0.28,
+            timeout: 60.,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Ragdoll {
+    bodies: [Body; N],
+    attached: [bool; 2],
+    joints: [Joint; N - 1],
+    order: [usize; N],
+    tune: CrashTuning,
+    rng: Pcg32,
+    profile: ContactProfile,
+    elapsed: f64,
+    quiet: f64,
+    limp: f64,
+    overload: [f64; 2],
+    work: f64,
+    displaced: f64,
+}
+
+impl Ragdoll {
+    pub fn from_skier(start: &CrashStart) -> Self {
+        Self::with_tuning(start, CrashTuning::default())
+    }
+
+    pub fn bodies(&self) -> &[Body; N] {
+        &self.bodies
+    }
+    pub fn attached(&self) -> [bool; 2] {
+        self.attached
+    }
+    pub fn time(&self) -> f64 {
+        self.elapsed
+    }
+    pub fn motor_work(&self) -> f64 {
+        self.work
+    }
+    pub fn displaced_mass(&self) -> f64 {
+        self.displaced
+    }
+    pub fn mechanical_energy(&self) -> f64 {
+        self.bodies
+            .iter()
+            .map(|b| b.kinetic() + G * b.mass * b.pose.p.y)
+            .sum()
+    }
+
+    pub fn boot(&self, side: usize) -> Pose {
+        let shank = self.bodies[SHANK[side]].pose;
+        let q = if self.attached[side] {
+            self.bodies[SKI + side].pose.q
+        } else {
+            shank.q
+        };
+        Pose::new(shank.point(-DVec3::Y * 0.215), q)
+    }
+
+    /// Fill only crash-owned fields. Time, tick and event collection belong to the caller.
+    pub fn write_snapshot(&self, out: &mut Snapshot) {
+        out.mode = SkierMode::Crashed;
+        out.ragdoll = core::array::from_fn(|i| self.bodies[i].pose);
+        out.pelvis = out.ragdoll[0];
+        out.upper = out.ragdoll[2];
+        let mut mass = 0.;
+        out.com = DVec3::ZERO;
+        out.velocity = DVec3::ZERO;
+        for b in &self.bodies[..SKI] {
+            mass += b.mass;
+            out.com += b.pose.p * b.mass;
+            out.velocity += b.velocity * b.mass;
+        }
+        out.com /= mass;
+        out.velocity /= mass;
+        for side in 0..2 {
+            out.boots[side] = self.boot(side);
+            let ski = &mut out.skis[side];
+            ski.pose = self.bodies[SKI + side].pose;
+            ski.attached = self.attached[side];
+            for (k, node) in ski.nodes.iter_mut().enumerate() {
+                node.s = (k as f64 - 8.) * 0.11;
+                node.height = rocker(node.s);
+                node.twist = 0.;
+            }
+        }
+    }
+}
+fn rocker(s: f64) -> f64 {
+    (s.abs() - 0.68).max(0.) * if s > 0. { 0.42 } else { 0.14 }
+}
