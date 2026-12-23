@@ -220,7 +220,7 @@ impl Renderer {
             vp,
             inverse: vp.inverse(),
             eye: view.eye.as_vec3().extend(s.time as f32),
-            sun: Vec4::new(-0.8, 0.38, 0.46, 0.).normalize(),
+            sun: Vec4::new(-0.88, 0.34, 0.32, 0.).normalize(),
             levels,
         };
         g.queue

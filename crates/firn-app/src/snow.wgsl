@@ -29,16 +29,92 @@ fn mark(p:vec2i,l:i32)->vec4f{return textureLoad(tracks,p&vec2i(127),l,0);}
  let coarse=min(9,l+1);
  let next=textureLoad(base,parent&vec2i(127),coarse,0);
  let data=mix(here,next,morph);
- let cut=mix(mark(cell,l),mark(parent,coarse),morph);
- let grad=vec2f(mark(cell+vec2i(1,0),l).x-mark(cell-vec2i(1,0),l).x,mark(cell+vec2i(0,1),l).x-mark(cell-vec2i(0,1),l).x);
- let slope=data.yz+grad*(0.5/origin.z)*(1.-morph);
+ let m=mark(cell,l);
+ let east=mark(cell+vec2i(1,0),l); let west=mark(cell-vec2i(1,0),l);
+ let north=mark(cell-vec2i(0,1),l); let south=mark(cell+vec2i(0,1),l);
+ let ne=mark(cell+vec2i(1,1),l); let nw=mark(cell+vec2i(-1,1),l);
+ let se=mark(cell+vec2i(1,-1),l); let sw=mark(cell-vec2i(1,1),l);
+ let average=(4.*m+2.*(east+west+north+south)+ne+nw+se+sw)/16.;
+ let rim=max(0.,average.w-m.w)*0.43;
+ let fine=select(m,mix(m,average,0.87)+vec4f(rim,0.,rim,0.),l==0);
+ let cut=mix(fine,mark(parent,coarse),morph);
+ let grad=vec2f(2.*(east.x-west.x)+ne.x+se.x-nw.x-sw.x,2.*(south.x-north.x)+ne.x+nw.x-se.x-sw.x);
+ let slope=data.yz+grad*(0.125/origin.z)*(1.-morph);
  let xz=mix(vec2f(cell),vec2f(parent*2),morph)*origin.z+0.025;
  let p=vec3f(xz.x,data.x+cut.x,xz.y)-frame.eye.xyz;
  return Tile(frame.vp*vec4f(p,1),p,normalize(vec3f(-slope.x,1,-slope.y)),textureLoad(material,uv,l*2,0),textureLoad(material,uv,l*2+1,0),cut);
 }
+fn hash(p:vec2f)->f32{
+ var q=fract(vec3f(p.xyx)*vec3f(.1031,.1030,.0973));
+ q+=dot(q,q.yzx+33.33);
+ return fract((q.x+q.y)*q.z);
+}
+fn noise(p:vec2f)->f32{
+ let i=floor(p);
+ let f=fract(p);
+ let u=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2f(1,0)),u.x),mix(hash(i+vec2f(0,1)),hash(i+1.),u.x),u.y);
+}
+// Anchor crystals in metres. Fade adjacent sizes by projected footprint,
+// and gate each reflection by the viewer's angle to a random facet.
+fn crystals(p:vec2f,v:vec3f,scale:f32,density:f32)->f32{
+ let q=p*scale;
+ let tile=floor(q);
+ let h=hash(tile);
+ let d=abs(fract(q)-.18-.64*vec2f(hash(tile+31.),hash(tile-58.)));
+ let size=max(fwidth(q),vec2f(.0001));
+ let r=d/size;
+ let shape=exp(-dot(r,r)*1.6)+.38*exp(-min(r.x,r.y)*2.5-max(r.x,r.y)*.32);
+ let angle=dot(v,vec3f(h-.5,.42,hash(tile-35.)-.5));
+ let glow=smoothstep(.78,1.,cos(angle*26.+h*96.));
+ return shape*glow*step(1.-density,h)*(1.-smoothstep(.072,.26,max(size.x,size.y)));
+}
+fn history(p:vec2f)->f32{
+ let uv=p/.8-.5;
+ let i=vec2i(floor(uv));
+ let f=fract(uv);
+ let mask=vec2i(4095);
+ return mix(mix(textureLoad(archive,i&mask,0).x,textureLoad(archive,(i+vec2i(1,0))&mask,0).x,f.x),
+ mix(textureLoad(archive,(i+vec2i(0,1))&mask,0).x,textureLoad(archive,(i+1)&mask,0).x,f.x),f.y);
+}
 @fragment fn snow(t:Tile)->@location(0) vec4f{
  let w=t.p+frame.eye.xyz;
- let path=textureLoad(archive,vec2i(floor(w.xz/0.8))&vec2i(4095),0).r;
- let a=mix(t.cut.y,path,smoothstep(12.,32.,length(t.p)));
- return vec4f(vec3f(0.2,0.5,0.9)+dot(t.normal,frame.sun.xyz)*0.7-0.35*a-0.2*t.a.w-0.1*t.b.x,1);
+ let p=w.xz;
+ let dist=length(t.p);
+ let v=-t.p/dist;
+ let sun=frame.sun.xyz;
+ let track=mix(t.cut.y,history(p),smoothstep(9.,23.,dist));
+ let powder=t.a.x;
+ let cord=t.a.y;
+ let wind=t.a.z;
+ let ice=t.a.w;
+ let crust=t.b.x;
+ let wet=t.b.y;
+ let hoar=t.b.z;
+ let rock=t.b.w;
+ let drift=noise(p*.57)+.45*noise(p*1.41+17.);
+ let grain=vec2f(noise(p*28.+drift),noise(p*37.-drift))-.5;
+ let fine=1.-smoothstep(.012,.055,length(fwidth(p)));
+ let lines=p.x*123.+drift*.6;
+ let ribs=sin(lines)*cord*(1.-smoothstep(1.,3.5,fwidth(lines)));
+ let ripple=sin(p.y*15.+drift*6.)*wind;
+ let bump=(grain*(.16+.22*crust+.24*rock)+vec2f(.15*ribs,.18*ripple))*fine
+   +vec2f(noise(p*4.),noise(p*3.4+4.))*(.06+.05*powder+.13*ice)-.04;
+ let n=normalize(t.normal+vec3f(bump.x,0,bump.y)*(1.-track*.8));
+ let wrapped=saturate((dot(n,sun)+.16)/1.16);
+ let cavity=saturate(track*.72+t.cut.w*4.);
+ let glow=smoothstep(.04,.82,wrapped)*(1.-.88*cavity);
+ let sky=vec3f(.032,.157,.55)*(.75+.24*n.y);
+ let light=vec3f(.87,.72,.45)*glow;
+ let tint=vec3f(.89,.972,1.)-ice*vec3f(.61,.37,.09)-wet*vec3f(.19,.18,.14)-rock*vec3f(.81,.90,.93);
+ let fresnel=pow(1.-saturate(dot(n,v)),4.);
+ let gloss=ice+.45*crust+track*.58+.12*cord;
+ let shine=pow(saturate(dot(n,normalize(v+sun))),mix(24.,155.,saturate(gloss)));
+ let crystal=saturate(.07+.16*powder+.36*hoar+.08*crust+.04*ice)*(1.-wet)*(1.-rock);
+ let sparkle=crystals(p,v,10.,crystal)+crystals(p.yx+8.,v,2.9,crystal)*1.5+crystals(p,v,.8,crystal);
+ var color=tint*(sky+light)*(1.+.105*(drift-.7)+.038*grain.x*fine+.035*ribs)*(1.-.34*cavity);
+ color+=vec3f(.38,.77,1.)*fresnel*(.1+gloss*.6)+shine*(.14+gloss*2.);
+ color+=vec3f(.7,.91,1.)*min(.28,t.cut.z*13.);
+ color+=vec3f(1.,.96,.83)*sparkle*24.*glow;
+ return vec4f(color,1);
 }
