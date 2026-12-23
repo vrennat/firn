@@ -2,6 +2,7 @@
 use crate::mesh::*;
 use firn_sim::math::Pcg32;
 use glam::Vec3;
+pub const RADII: [f32; 3] = [0.117, 0.145, 0.093];
 fn tri(m: &mut PropMesh, a: Vec3, b: Vec3, c: Vec3, color: [f32; 4]) {
     let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
     for v in [a, b, c] {
@@ -45,14 +46,14 @@ fn bough(
 ) {
     let side = Vec3::Y.cross(dir);
     let row = |t: f32, scale: f32| {
-        let center = r * dir * t + Vec3::Y * (y + r * (0.58 - 0.42 * t - 0.21 * t * t));
+        let center = r * dir * t + Vec3::Y * (y + r * (0.24 - 0.15 * t - 0.29 * t * t));
         let w = width * scale;
-        let h = (r * 0.21 + 0.011) * scale;
+        let h = (r * 0.117 + 0.005) * scale;
         [
             (-1., 0.),
-            (-0.68, 0.78),
+            (-0.68, 0.62),
             (0., 1.),
-            (0.68, 0.78),
+            (0.68, 0.62),
             (1., 0.),
             (0.65, -0.62),
             (0., -1.1),
@@ -61,11 +62,15 @@ fn bough(
         .map(|(u, v)| center + side * (u * w) + Vec3::Y * (v * h))
     };
     let mut prev = row(-0.09, 0.);
-    for (t, k) in [(0.42, 1.), (0.8, 0.78), (0.95, 0.45), (1., 0.)] {
+    for (t, k) in [(0.42, 1.), (0.8, 0.62), (0.91, 0.51), (1., 0.)] {
         let curr = row(t, k);
         for j in 0..8 {
             let i = (j + 1) % 8;
-            let color = if j < 4 && !bare { ice } else { pine };
+            let color = if j < 4 && !bare && (t < 0.9 || j == 1 || j == 2) {
+                ice
+            } else {
+                pine
+            };
             if t != 0.42 {
                 tri(m, prev[j], curr[j], prev[i], color);
             }
@@ -89,7 +94,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
         ring(&mut m, seed, n, [0.89, h * 0.46], [0.55, h * 0.91], ice);
         ring(&mut m, seed, n, [0.55, h * 0.91], [0., h], ice);
     } else {
-        let width = [0.18, 0.243, 0.138][shape];
+        let width = RADII[shape];
         if lod == 3 {
             use crate::impostors::{HEIGHT, WIDTH};
             let x = Vec3::X * WIDTH * 0.5;
@@ -102,42 +107,65 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                 &mut m,
                 seed,
                 6,
-                [0.022, -0.13],
-                [0.009, 0.93],
+                [0.015, -0.13],
+                [0.003, 0.985],
                 [0.13, 0.06, 0.045, 0.],
             );
-            let layers = [8, 6, 4][lod] + shape;
+            // Use exactly the same whorls and broken twigs at each LOD.
+            // Simplify the cross section, never the outline of the crown.
+            let layers = [17, 15, 19][shape];
             let mut rng = Pcg32::new(seed, 85);
             for i in 0..layers {
                 let t = i as f32 / layers as f32;
-                let y = 0.167 + t * 0.78;
-                let r = width * (1. - t * 0.80) * rng.range(0.88, 1.08) as f32;
-                let seed = seed + i as u64;
-                let top = (y + 1.66 / layers as f32).min(1.);
-                if lod == 0 {
-                    let count = 9 - i / 3;
-                    for j in 0..count {
-                        let phi =
-                            j as f32 * std::f32::consts::TAU / count as f32 + seed as f32 * 2.4;
-                        let dir = Vec3::new(phi.cos(), 0., phi.sin());
-                        bough(
-                            &mut m,
-                            dir,
-                            y + r * rng.range(-0.13, 0.11) as f32,
-                            r * rng.range(0.82, 1.21) as f32,
-                            r * 3.05 / count as f32,
-                            ice,
-                            pine,
-                            rng.unit() < 0.14,
-                        );
+                let y = 0.13 + t * 0.845;
+                let r = width
+                    * (1. - 0.87 * t.powf([1.18, 0.89, 1.67][shape]))
+                    * rng.range(0.85, 1.10) as f32;
+                let count = 8 - i / 5;
+                for j in 0..count {
+                    let phi = j as f32 * std::f32::consts::TAU / count as f32
+                        + i as f32 * 2.4
+                        + rng.range(-0.18, 0.18) as f32;
+                    let dir = Vec3::new(phi.cos(), 0., phi.sin());
+                    let y = y + r * rng.range(-0.23, 0.23) as f32;
+                    let r = r * rng.range(0.74, 1.13) as f32;
+                    let w = r * rng.range(0.21, 0.35) as f32;
+                    let bare = rng.unit() < 0.21;
+                    if lod == 0 {
+                        bough(&mut m, dir, y, r, w, ice, pine, bare);
+                        // Drooping lateral shoots leave a notched fringe below the cap.
+                        for sign in [-1., 1.] {
+                            let side = dir.cross(Vec3::Y) * sign;
+                            let root = Vec3::Y * y + dir * r * 0.32;
+                            let tip = root + dir * r * 0.4 + side * w * 1.31 - Vec3::Y * r * 0.32;
+                            let shoulder = root + side * w + dir * r * 0.16;
+                            let end = root + dir * r * 0.52;
+                            tri(&mut m, root, tip, shoulder, pine);
+                            tri(&mut m, shoulder, tip, end, pine);
+                        }
+                    } else {
+                        let side = dir.cross(Vec3::Y) * w;
+                        let root = Vec3::Y * (y + 0.29 * r);
+                        let mid = Vec3::Y * y + dir * r * 0.52;
+                        let tip = Vec3::Y * (y - 0.21 * r) + dir * r;
+                        let cap = if bare { pine } else { ice };
+                        tri(&mut m, root, mid + side, tip, cap);
+                        tri(&mut m, root, tip, mid - side, cap);
+                        let low = mid - Vec3::Y * (r * 0.22);
+                        tri(&mut m, mid + side, low, tip, pine);
+                        tri(&mut m, mid - side, tip, low, pine);
                     }
-                    ring(&mut m, seed, n, [r * 0.65, y + 0.012], [0., top], pine);
-                } else {
-                    ring(&mut m, seed, n, [r, y], [r * 0.89, y + 0.036], pine);
-                    ring(&mut m, seed, n, [r * 0.89, y + 0.036], [0., top], ice);
                 }
+                ring(
+                    &mut m,
+                    seed + i as u64,
+                    n,
+                    [r * 0.46, y - r * 0.08],
+                    [0., (y + 0.112).min(1.)],
+                    pine,
+                );
             }
-            ring(&mut m, seed, 6, [0.034, 0.87], [0., 1.], ice);
+            ring(&mut m, seed, 5, [0.009, 0.94], [0., 1.], ice);
         }
     }
     m

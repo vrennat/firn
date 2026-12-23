@@ -157,14 +157,13 @@ impl Objects {
                 // Fade a whole crown if the camera-to-rider segment enters it.
                 let arm = (pose.origin - eye).as_vec3() * glam::Vec3::new(1., 0., 1.);
                 let gap = p - arm * (p.dot(arm) / arm.length_squared().max(0.01)).clamp(0., 1.);
-                ((gap.x.hypot(gap.z) - scale * [0.18, 0.243, 0.138][shape] - 0.95) / 0.68)
-                    .clamp(0., 1.)
+                ((gap.x.hypot(gap.z) - scale * models::RADII[shape] - 0.95) / 0.68).clamp(0., 1.)
             } else {
                 1.
             };
             let fade = near * ((850. - dist) / 100.).clamp(0., 1.);
             let mut low = 0.;
-            for (k, edge) in [31., 90., 235., 1200.].into_iter().enumerate() {
+            for (k, edge) in [22., 49., 95., 1200.].into_iter().enumerate() {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
                 if high > low {
                     let yaw = (o.variant % 8192) as f32 * 2.4;

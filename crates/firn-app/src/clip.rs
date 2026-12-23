@@ -198,6 +198,21 @@ impl Clip {
         spacing: f64,
         base: bool,
     ) {
+        // Tree wells belong to the static surface. Query once per incoming
+        // strip, and taper before the grid can no longer resolve the bowl.
+        let mut wells = Vec::new();
+        if base && l <= 4 {
+            let mid = (r.lo + r.hi).as_dvec2() * spacing * 0.5;
+            let radius = (r.hi - r.lo).as_dvec2().length() * spacing * 0.5 + 2.;
+            hill.obstacles(mid.x, mid.y, radius, &mut |o| {
+                if o.kind == firn_sim::terrain::ObstacleKind::Tree {
+                    wells.push((
+                        DVec2::new(o.position.x, o.position.z),
+                        (o.height * 0.108).clamp(0.42, 1.8),
+                    ));
+                }
+            });
+        }
         r.split(|r| {
             let n = (r.hi - r.lo).element_product() as usize;
             let mut ground = Vec::with_capacity(if base { n } else { 0 });
@@ -216,6 +231,17 @@ impl Clip {
                             let at = |x, z| crate::range::surface(hill, x, z).height;
                             s.dhdx = (at(x + d, z) - at(x - d, z)) / (2. * d);
                             s.dhdz = (at(x, z + d) - at(x, z - d)) / (2. * d);
+                        }
+                        for &(center, radius) in &wells {
+                            let offset = DVec2::new(x, z) - center;
+                            let u = 1. - offset.length_squared() / (radius * radius);
+                            if u > 0. {
+                                let depth = 0.38 * (radius - spacing).max(0.);
+                                s.height -= depth * u * u;
+                                let grad = offset * (4. * depth * u / (radius * radius));
+                                s.dhdx += grad.x;
+                                s.dhdz += grad.y;
+                            }
                         }
                         let a = hill.appearance(x, z);
                         ground.push([
