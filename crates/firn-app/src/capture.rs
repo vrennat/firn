@@ -108,38 +108,10 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             52.
         };
     }
+    let target = texture.create_view(&Default::default());
     renderer.timer = crate::timing::Timer::new(&gpu.device);
-    renderer.draw(
-        &gpu,
-        &texture.create_view(&Default::default()),
-        size,
-        &mut ride,
-        &s,
-        view,
-    );
-    let stride = (width * 4).next_multiple_of(256);
-    let buffer = gpu.device.create_buffer(&BufferDescriptor {
-        label: None,
-        size: u64::from(stride) * u64::from(height),
-        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    enc.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: None,
-            },
-        },
-        extent,
-    );
-    gpu.queue.submit([enc.finish()]);
-    buffer.map_async(MapMode::Read, .., |r| r.unwrap());
-    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+    renderer.draw(&gpu, &target, size, &mut ride, &s, view);
+    let cold = read_pixels(&gpu, &texture, extent);
     if let Some(t) = &mut renderer.timer {
         t.resolve_ready(&gpu);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();
@@ -152,14 +124,16 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     } else {
         eprintln!("GPU timestamps unavailable");
     }
-    let data = buffer.get_mapped_range(..).unwrap();
-    let mut pixels = Vec::new();
-    for row in data.chunks_exact(stride as usize) {
-        pixels.extend_from_slice(&row[..width as usize * 4]);
+
+    // Metal can round silhouette channels by one code value.
+    renderer.camera_cut();
+    renderer.draw(&gpu, &target, size, &mut ride, &s, view);
+    let pixels = read_pixels(&gpu, &texture, extent);
+    if let Some(delta) = pixels.iter().zip(cold).map(|(a, b)| a.abs_diff(b)).max()
+        && delta > 1
+    {
+        eprintln!("Frozen draws differed by up to {delta} code values");
     }
-    drop(data);
-    buffer.unmap();
-    drop(buffer);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = std::fs::File::create(out.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
     let mut png = png::Encoder::new(std::io::BufWriter::new(file), width, height);
@@ -210,4 +184,40 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {
+    let Extent3d { width, height, .. } = extent;
+    let stride = (width * 4).next_multiple_of(256);
+    let buffer = gpu.device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: u64::from(stride) * u64::from(height),
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: None,
+            },
+        },
+        extent,
+    );
+    gpu.queue.submit([enc.finish()]);
+    buffer.map_async(MapMode::Read, .., |r| r.unwrap());
+    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+    let data = buffer.get_mapped_range(..).unwrap();
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for row in data.chunks_exact(stride as usize) {
+        pixels.extend_from_slice(&row[..width as usize * 4]);
+    }
+    drop(data);
+    buffer.unmap();
+    drop(buffer);
+    pixels
 }

@@ -296,6 +296,11 @@ impl Renderer {
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn camera_cut(&mut self) {
+        self.history = None;
+    }
+
     pub fn draw(
         &mut self,
         g: &Gpu,
