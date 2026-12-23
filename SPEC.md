@@ -36,6 +36,8 @@ autonomous agent run can build the whole game from it.
 | Build | One autonomous run should be able to build the whole game from this spec | 2026-12-23 |
 | Skier | Real bones and IK | 2026-12-23 |
 | Technique | Use every modern game technique that makes it look and feel better | 2026-12-23 |
+| Borrowed from the Downhill review | Keep fine ski tracks, volumetric powder, steadied camera with low sun, visibly flexing legs. Add cinematic replays, a bigger backdrop (river-eroded far ranges) and controller rumble on Mac | 2026-12-23 |
+| Steering directness | Undecided until vrennat has playtested. Keep the snow in charge of turning for now | 2026-12-23 |
 
 Two of these pull against each other, so here is how the agent read them:
 

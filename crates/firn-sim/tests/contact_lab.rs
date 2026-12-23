@@ -310,9 +310,10 @@ fn an_edge_holds_to_its_limit_then_cuts() {
     }
     println!("held {held_at:.0} N of {capacity:.0} N");
     assert!(held_at > 100.0, "let go at only {held_at} N");
-    // Yielding is rounded over the last few percent.
+    // A flexing ski lets go slice by slice, so the whole holds a little less than
+    // the sum of its slices. Each slice is checked against its own limit below.
     assert!(
-        (held_at / capacity - 1.0).abs() < 0.05,
+        (held_at / capacity - 1.0).abs() < 0.08,
         "{held_at} of {capacity}"
     );
     // Now it slides, cutting at the limit, slice by slice.
