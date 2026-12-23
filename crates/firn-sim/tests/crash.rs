@@ -153,7 +153,7 @@ fn trial(id: usize, hill: &TestHill) -> (usize, f64, bool) {
     let mut r = Ragdoll::from_skier(&input);
     let mut previous = r.mechanical_energy();
     let mut ticks = 0;
-    let dt = 0.002;
+    let dt = 0.001;
     let mut releases = 0;
     while !r.finished() {
         r.step(&field, &mut tiles, &mut spray, dt, |e| {
@@ -180,7 +180,7 @@ fn trial(id: usize, hill: &TestHill) -> (usize, f64, bool) {
                 && b.velocity.is_finite()),
             "{id}@{ticks}"
         );
-        assert!(ticks < 31000);
+        assert!(ticks < 61000);
     }
     assert!(r.motor_work() <= r.time() * CrashTuning::default().motor_power + 1e-6);
     let err = mass_error(&r, &tiles, &spray);
@@ -283,7 +283,19 @@ fn mirror_and_replay() {
         (trace, tiles, spray)
     };
     let a = run(1.);
-    assert_eq!(a, run(1.));
+    let replay = run(1.);
+    assert!(a == replay);
+    let bits = |b: &Body| {
+        (
+            b.pose.p.to_array().map(f64::to_bits),
+            b.pose.q.to_array().map(f64::to_bits),
+            b.velocity.to_array().map(f64::to_bits),
+            b.spin.to_array().map(f64::to_bits),
+        )
+    };
+    for (original, repeat) in a.0.iter().flatten().zip(replay.0.iter().flatten()) {
+        assert_eq!(bits(original), bits(repeat));
+    }
     let b = run(-1.);
     for (tick, (left, right)) in a.0.iter().zip(&b.0).enumerate() {
         for (i, j) in [0, 1, 2, 3, 7, 8, 9, 4, 5, 6, 12, 13, 10, 11, 14, 16, 15]

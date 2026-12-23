@@ -374,3 +374,41 @@ impl Ragdoll {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overload_clock_resets_and_only_trips_once() {
+        let body = Body {
+            pose: Pose::IDENTITY,
+            velocity: DVec3::ZERO,
+            spin: DVec3::ZERO,
+            mass: 1.,
+            inertia: DVec3::ONE,
+            centre: DVec3::ZERO,
+        };
+        let start = CrashStart {
+            pelvis: body,
+            upper: body,
+            feet: [body; 2],
+            attached: [true; 2],
+            seed: 0,
+        };
+        for (axis, threshold) in [(DVec3::Y, 70.), (-DVec3::X, 280.)] {
+            let mut rag = Ragdoll::from_skier(&start);
+            let mut trip = |load| rag.binding(0, axis * load, DVec3::ZERO, 0.001);
+            for _ in 0..14 {
+                assert!(!trip(threshold + 1.));
+            }
+            assert!(!trip(threshold));
+            for _ in 0..14 {
+                assert!(!trip(threshold + 1.));
+            }
+            assert!(trip(threshold + 1.));
+            assert!(!trip(threshold + 1.));
+            assert_eq!(rag.attached(), [false, true]);
+        }
+    }
+}
