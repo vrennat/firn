@@ -1144,22 +1144,31 @@ fn evaluate(
             r[4][5] += kx[2] * s;
         } else {
             let e = usize::from(st.part) - 1;
-            let a = st.it.at;
-            // The banded solver is symmetric. The two off-diagonals differ only
-            // when the wall has failed.
+            // Each unknown bends or twists, never both. Assemble the
+            // symmetric band without multiplying the structural zeros.
             let cross = 0.5 * (ky[2] + kr[1]);
-            for i in 0..6 {
-                let (wi, ti) = (st.it.w[i], st.it.t[i]);
-                out.nodal[e][a + i] += wi * fy + ti * mr;
-                let into = wi * ky[0] + ti * kr[0];
-                out.side[e][a + i][0] += into;
-                out.side[e][a + i][1] += into * s;
-                let back = wi * kx[1] + ti * kx[2];
-                out.side_out[e][a + i][0] += back;
-                out.side_out[e][a + i][1] += back * s;
-                let (cw, ct) = (ky[1] * wi + cross * ti, cross * wi + kr[2] * ti);
+            let range = st.it.at..st.it.at + BAND;
+            let band = &mut out.band[e][range.clone()];
+            let nodal = &mut out.nodal[e][range.clone()];
+            let side = &mut out.side[e][range.clone()];
+            let back = &mut out.side_out[e][range];
+            let [w0, w1, _, w3, w4, _] = st.it.w;
+            let [_, _, t2, _, _, t5] = st.it.t;
+            let weights = [w0, w1, t2, w3, w4, t5];
+            for i in 0..BAND {
+                let twist = i % DOF == 2;
+                let w = weights[i];
+                nodal[i] += w * if twist { mr } else { fy };
+                let into = w * if twist { kr[0] } else { ky[0] };
+                side[i][0] += into;
+                side[i][1] += into * s;
+                let from = w * if twist { kx[2] } else { kx[1] };
+                back[i][0] += from;
+                back[i][1] += from * s;
+                let cw = w * if twist { cross } else { ky[1] };
+                let ct = w * if twist { kr[2] } else { cross };
                 for j in 0..=i {
-                    out.band[e][a + i][i - j] += cw * st.it.w[j] + ct * st.it.t[j];
+                    band[i][i - j] += weights[j] * if j % DOF == 2 { ct } else { cw };
                 }
             }
         }
