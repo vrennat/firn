@@ -1,5 +1,6 @@
 //! Project commands. Run with `cargo xtask <command>` (SPEC section 4.4).
 
+mod capture;
 mod ci;
 mod terrain_fit;
 mod world;
@@ -25,9 +26,10 @@ fn main() -> ExitCode {
     let rest = args.get(1..).unwrap_or_default();
     let result = match args.first().map(String::as_str) {
         Some("ci") => ci::run(rest),
+        Some("capture") => capture::run(rest),
         Some("terrain-fit") => terrain_fit::run(rest),
         Some("world") => world::run(rest),
-        _ => Err("commands: ci, terrain-fit, world".into()),
+        _ => Err("commands: ci, capture, terrain-fit, world".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

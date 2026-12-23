@@ -1,0 +1,187 @@
+@group(0) @binding(1) var base: texture_2d_array<f32>;
+@group(0) @binding(2) var material: texture_2d_array<f32>;
+@group(0) @binding(3) var tracks: texture_2d_array<f32>;
+@group(0) @binding(4) var archive: texture_2d<f32>;
+@group(0) @binding(5) var imprints: texture_2d<f32>;
+@group(0) @binding(6) var bilinear: sampler;
+
+fn detail(p: vec2f) -> vec4f {
+    let d = textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0);
+    let depth = d.x * d.x * .38;
+    let rim = d.y * .037 * (1. - smoothstep(.0, .01, depth));
+    return vec4f(rim - depth, d.z, rim, depth);
+}
+
+fn weight(p: vec2f) -> f32 {
+    let r = abs(p - frame.grooves.xy);
+    return (1. - smoothstep(15., 18.9, max(r.x, r.y))) * textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0).w;
+}
+
+struct Tile {
+    @invariant @builtin(position) pos: vec4f,
+    @location(0) p: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) a: vec4f,
+    @location(3) b: vec4f,
+    @location(4) cut: vec4f,
+    @location(5) grain: f32,
+}
+
+fn mark(p: vec2i, l: i32) -> vec4f {
+    return textureLoad(tracks, p&vec2i(127), l, 0);
+}
+
+@vertex fn land(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> Tile {
+    let l = i32(layer);
+    let origin = frame.levels[l];
+    let local = vec2i(vec2u(i%128u, i / 128u)) - 60;
+    let edge = max(abs(local.x), abs(local.y));
+    let morph = select(smoothstep(45., 59., f32(edge)), 0., l == 9);
+    let cell = vec2i(origin.xy) + local;
+    let parent = cell>>vec2u(1);
+    let uv = cell&vec2i(127);
+    let here = textureLoad(base, uv, l, 0);
+    let coarse = min(9, l + 1);
+    let next = textureLoad(base, parent&vec2i(127), coarse, 0);
+    let data = mix(here, next, morph);
+    let m = mark(cell, l);
+    let east = mark(cell + vec2i(1, 0), l);
+    let west = mark(cell - vec2i(1, 0), l);
+    let north = mark(cell - vec2i(0, 1), l);
+    let south = mark(cell + vec2i(0, 1), l);
+    let ne = mark(cell + vec2i(1, 1), l);
+    let nw = mark(cell + vec2i(-1, 1), l);
+    let se = mark(cell + vec2i(1, -1), l);
+    let sw = mark(cell - vec2i(1, 1), l);
+    let average = (4. * m + 2. * (east + west + north + south) + ne + nw + se + sw) / 16.;
+    let rim = max(0., average.w - m.w) * 0.43;
+    let fine = select(m, mix(m, average, 0.87) + vec4f(rim, 0., rim, 0.), l == 0);
+    let cut = mix(fine, mark(parent, coarse), morph);
+    let grad = vec2f(2. * (east.x - west.x) + ne.x + se.x - nw.x - sw.x, 2. * (south.x - north.x) + ne.x + nw.x - se.x - sw.x);
+    var slope = data.yz + grad * (0.125 / origin.z) * (1. - morph);
+    if l == 1 && frame.effects.w > .5 && edge < 28 {
+        let c = cell * 2;
+        slope = data.yz + 10. * vec2f(mark(c + vec2i(1, 0), 0).x - mark(c - vec2i(1, 0), 0).x, mark(c + vec2i(0, 1), 0).x - mark(c - vec2i(0, 1), 0).x);
+    }
+    let xz = mix(vec2f(cell), vec2f(parent * 2), morph) * origin.z + 0.025;
+    let localCut = detail(xz);
+    let blend = weight(xz);
+    // A two-centimetre carve aliases badly on a 5–20 cm vertex grid.
+    // Band-limit displacement alone. The fragment normal, gloss and
+    // cavity keep the entire 12.5 mm profile, including on Medium.
+    var displacement=0.;
+    if blend>0. {
+        // Match the parent footprint exactly on the outer seam.
+        let spacing=origin.z*(1.+morph);
+        let u=vec2f(spacing*.52,0.);
+        let crossCut=detail(xz+u)+detail(xz-u)+detail(xz+u.yx)+detail(xz-u.yx);
+        let corners=detail(xz+u+u.yx)+detail(xz+u-u.yx)+detail(xz-u+u.yx)+detail(xz-u-u.yx);
+        let avg=(localCut*4.+crossCut*2.+corners)/16.;
+        let broad=smoothstep(.010,.037,avg.w);
+        displacement=mix(.07,.73,broad)*avg.x*min(1.,.060/spacing);
+    }
+    let height = mix(cut.x, displacement, blend);
+    let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
+    let skirt=select(0.,150.*smoothstep(49.,59.,f32(edge)),l==9);
+    let p = vec3f(xz.x - frame.eye.x, altitude + height-skirt, xz.y - frame.eye.z);
+    slope = mix(slope, data.yz, blend);
+    return Tile(frame.vp * vec4f(p, 1), p, normalize(vec3f(-slope.x, 1, -slope.y)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), cut, data.w);
+}
+
+// Anchor crystals in metres. Fade adjacent sizes by projected footprint,
+// and gate each reflection by the viewer's angle to a random facet.
+fn crystals(p: vec2f, v: vec3f, scale: f32, density: f32, radius: f32) -> f32 {
+    let q = p * scale;
+    let tile = floor(q);
+    let h = hash(tile);
+    let size = max(fwidth(q), vec2f(.0001));
+    let dx = dpdx(q);
+    let dy = dpdy(q);
+    let signed = fract(q) - .18 - .64 * vec2f(hash(tile + 31.), hash(tile - 58.));
+    let r = abs(vec2f(dot(signed, vec2f(dy.y, -dy.x)), dot(signed, vec2f(-dx.y, dx.x)))) / max(.00000001, abs(dx.x * dy.y - dx.y * dy.x));
+    let shape = exp(-dot(r, r) * 1.6 / (radius * radius)) + .32 * smoothstep(.976,1.,h) * exp(-min(r.x, r.y) * 2.5 - max(r.x, r.y) * .32);
+    let angle = dot(v, vec3f(h - .5, .42, hash(tile - 35.) - .5));
+    let glow = smoothstep(.78, 1., cos(angle * 26. + h * 96.));
+    return shape * glow * step(1. - density, h) * (1. - smoothstep(.072, .26, max(size.x, size.y)));
+}
+
+fn history(p: vec2f) -> f32 {
+    let uv = p / .8 - .5;
+    let i = vec2i(floor(uv));
+    let f = fract(uv);
+    let mask = vec2i(4095);
+    return mix(mix(textureLoad(archive, i&mask, 0).x, textureLoad(archive, (i + vec2i(1, 0))&mask, 0).x, f.x),
+    mix(textureLoad(archive, (i + vec2i(0, 1))&mask, 0).x, textureLoad(archive, (i + 1)&mask, 0).x, f.x), f.y);
+}
+
+@fragment fn snow(t: Tile) -> @location(0) vec4f {
+    let w = t.p + frame.eye.xyz;
+    let p = w.xz;
+    let dist = length(t.p);
+    let v = -t.p / dist;
+    let sun = frame.sun.xyz;
+    let blend = weight(p);
+    let cut = mix(t.cut, detail(p), blend);
+    let track = mix(cut.y, history(p), smoothstep(14., 28., dist) * (1. - blend));
+    let dx = vec2f(frame.grooves.w, 0);
+    let dz = dx.yx;
+    let slope = vec2f(detail(p + dx).x - detail(p - dx).x, detail(p + dz).x - detail(p - dz).x) * blend / (2. * dx.x);
+    let wall = detail(p + normalize(sun.xz) * .033).x - cut.x;
+    let shade = 1. - blend * smoothstep(.003, .023, wall - .033 * sun.y);
+    let powder = t.a.x;
+    let cord = t.a.y;
+    let wind = t.a.z;
+    let ice = t.a.w;
+    let crust = t.b.x;
+    let wet = t.b.y;
+    let hoar = t.b.z;
+    let rock = max(t.b.w,1.-smoothstep(.58,.79,t.normal.y+.105*(noise(p*1.14)-.5)));
+    let drift = noise(p * .57) + .45 * noise(p * 1.41 + 17.);
+    let grains=p*vec2f(68.-wind*36.,76.+24.*wind);
+    let grain = vec2f(noise(grains+drift), noise(grains.yx*1.19-drift))-.5;
+    let fine = 1. - smoothstep(.005, .025, length(fwidth(p)));
+    // Project last frame's pixel travel onto the local rib phase. The
+    // rib footprint is the sum of spatial and shutter-time footprints.
+    let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
+    let clip = frame.vp * vec4f(t.p, 1.);
+    let old = frame.previous * clip;
+    let viewport = frame.groom.w * vec2f(length(frame.inverse[0].xyz) / length(frame.inverse[1].xyz), 1.);
+    let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
+    let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * .52;
+    let ribs = sin(lines) * cord * (1. - smoothstep(.65, 3.12, fwidth(lines) + shutter)) * (1. - track);
+    let ripple = sin(p.y * 15. + drift * 6.) * wind;
+    let bump = (grain * (.057+.043*powder+.096*crust+.12*rock) + frame.groom.xy * (.093 * ribs) + vec2f(0., .18 * ripple)) * fine
+    + (vec2f(noise(p * 2.1), noise(p * 2.4 + 4.))-.5) * (.044 + .028 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
+    let n = normalize(t.normal - vec3f(slope.x, 0., slope.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
+    let wrapped = saturate((dot(n, sun) + .16) / 1.16);
+    let cavity = saturate(track * .96 + cut.w * 4.);
+    let lit = sunlight(t.p, n) * shade;
+    let glow = lit * smoothstep(.03, .66, wrapped) * (1. - .88 * cavity);
+    let bounce=dot(n,vec3f(.46,.77,-.43));
+    let sky = frame.ambient.rgb * (.49 + .28 * n.y + .34*bounce + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
+    let light = frame.direct.rgb * glow;
+    let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
+    let fresnel = pow(1. - saturate(dot(n, v)), 4.);
+    let gloss = ice + .45 * crust + track * .58 + .12 * cord;
+    let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
+    let crystal = saturate(.07 + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
+    let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
+    let sparkle = crystals(p, v, 10., crystal, radius) + crystals(p.yx + 8., v, 2.9, crystal, radius) * 1.5 + crystals(p, v, .8, crystal, radius);
+    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs) * (1. - .34 * cavity);
+    color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
+    color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
+    color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
+    let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
+    // Project the fractured rock across cliff faces in metres.
+    if rock>.01{
+        let q=vec2f(w.x+.64*w.z,w.y+.24*w.x);
+        let fold=noise(q*.32)+.47*noise(q*1.51)+.22*noise(q*5.6);
+        let ledge=smoothstep(.72,.87,fold+.16*sin(q.y*4.+fold*5.));
+        let stone=mix(vec3f(.027,.045,.081),vec3f(.215,.174,.162),fold*.79);
+        color=mix(color,(stone+ledge*.12)*(sky*1.75+light),rock);
+    }
+    var haze=air(t.p,color);
+    if dist>180.{haze=mix(haze,rangeAir(t.p,color),smoothstep(180.,510.,dist));}
+    let shaded=haze * (1. - etched * vec3f(.72, .5, .22));
+    return vec4f(shaded, 1);
+}

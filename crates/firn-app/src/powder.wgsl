@@ -1,0 +1,68 @@
+// One workgroup per parcel. Integer accumulation makes overlapping splats
+// independent of workgroup order. A unit density is 4096 counts per voxel.
+struct Grid {
+    origin: vec4f,
+    sun: vec4f
+}
+
+struct Dust {
+    p: vec4f,
+    info: vec4f,
+    velocity: vec4f
+}
+
+@group(0) @binding(0) var<uniform> grid: Grid;
+@group(0) @binding(1) var<storage, read_write> cells: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read> particles: array<Dust>;
+@group(0) @binding(3) var lit: texture_storage_3d<rgba8unorm, write>;
+
+const size = vec3i(112, 64, 144);
+fn index(p: vec3i) -> i32 {
+    return p.x + size.x * (p.y + size.y * p.z);
+}
+
+fn inside(p: vec3i) -> bool {
+    return all(p >= vec3i(0)) && all(p < size);
+}
+
+@compute @workgroup_size(64)
+fn splat(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) thread: u32) {
+    let d = particles[id.x * u32(grid.origin.w)];
+    if d.velocity.w == 0. || d.info.x < .001 {
+        return;
+    }
+    let centre = (d.p.xyz - grid.origin.xyz) * 8.;
+    let r = clamp(d.p.w * 10., 1.7, 10.);
+    let width = i32(ceil(r)) * 2;
+    let start = vec3i(floor(centre)) - width / 2;
+    for (var i = i32(thread); i < width * width * width; i += 64) {
+        let p = start + vec3i(i%width, (i / width)%width, i / (width * width));
+        if !inside(p) {
+            continue;
+        }
+        let delta = (vec3f(p) + .5 - centre) / r;
+        let kernel = saturate(1. - dot(delta, delta));
+        if kernel > 0. {
+            let density = d.info.x * kernel * kernel * 1.74 / r;
+            atomicAdd(&cells[index(p)], u32(4096. * density));
+        }
+    }
+}
+
+// Integrate the sunward density once per cell, including the empty
+// cells underneath the plume where the snow or the jacket catches shade.
+@compute @workgroup_size(4, 4, 4)
+fn illuminate(@builtin(global_invocation_id) id: vec3u) {
+    let p = vec3i(id);
+    var optical = 0.;
+    for (var i = 0; i < 9; i++) {
+        let q = p + vec3i(round(grid.sun.xyz * (f32(i) * 2. + 1.)));
+        if inside(q) {
+            optical += f32(atomicLoad(&cells[index(q)]));
+        }
+    }
+    let fog = f32(atomicLoad(&cells[index(p)])) / 4096.;
+    let margin = min(p, size - p - 1);
+    let edge = saturate(f32(min(min(margin.x, margin.y), margin.z)) * .18);
+    textureStore(lit, p, vec4f((1. - exp(-fog)) * edge, (1. - exp(-optical / 2048.)) * edge, 0., 0.));
+}

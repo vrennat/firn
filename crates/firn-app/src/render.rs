@@ -1,0 +1,506 @@
+use crate::{camera::View, ride::Ride};
+use firn_sim::snapshot::Snapshot;
+use wgpu::*;
+
+pub struct Gpu {
+    pub adapter: Adapter,
+    pub device: Device,
+    pub queue: Queue,
+}
+impl Gpu {
+    pub async fn new(instance: &Instance, surface: Option<&Surface<'_>>) -> Self {
+        let adapter = instance
+            .request_adapter(&RequestAdapterOptions {
+                compatible_surface: surface,
+                ..Default::default()
+            })
+            .await
+            .expect("WebGPU adapter");
+        let (device, queue) = adapter
+            .request_device(&DeviceDescriptor {
+                required_features: if cfg!(target_arch = "wasm32") {
+                    Features::empty()
+                } else {
+                    adapter.features() & Features::TIMESTAMP_QUERY
+                },
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        Self {
+            adapter,
+            device,
+            queue,
+        }
+    }
+}
+use crate::clip::Clip;
+use glam::{Mat4, Vec4};
+pub fn texture(
+    d: &Device,
+    label: &str,
+    width: u32,
+    height: u32,
+    layers: u32,
+    format: TextureFormat,
+    samples: u32,
+    usage: TextureUsages,
+) -> Texture {
+    d.create_texture(&TextureDescriptor {
+        label: Some(label),
+        size: Extent3d {
+            width,
+            height,
+            depth_or_array_layers: layers,
+        },
+        dimension: TextureDimension::D2,
+        format,
+        usage,
+        mip_level_count: 1,
+        sample_count: samples,
+        view_formats: &[],
+    })
+}
+pub fn buffer(d: &Device, size: usize, usage: BufferUsages) -> Buffer {
+    d.create_buffer(&BufferDescriptor {
+        label: None,
+        size: size as u64,
+        usage: usage | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+pub fn bind(d: &Device, layout: &BindGroupLayout, items: &[BindingResource]) -> BindGroup {
+    let entries: Vec<_> = items
+        .iter()
+        .enumerate()
+        .map(|(i, b)| BindGroupEntry {
+            binding: i as u32,
+            resource: b.clone(),
+        })
+        .collect();
+    d.create_bind_group(&BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &entries,
+    })
+}
+pub fn shader(d: &Device, source: &str) -> ShaderModule {
+    d.create_shader_module(ShaderModuleDescriptor {
+        label: None,
+        source: ShaderSource::Wgsl(source.into()),
+    })
+}
+pub fn pipeline(
+    d: &Device,
+    module: &ShaderModule,
+    layout: Option<&PipelineLayout>,
+    vs: &str,
+    fs: Option<(&str, ColorTargetState)>,
+    buffers: &[Option<VertexBufferLayout>],
+    depth: Option<(CompareFunction, bool)>,
+    count: u32,
+) -> RenderPipeline {
+    let targets = [fs.as_ref().map(|(_, state)| state.clone())];
+    d.create_render_pipeline(&RenderPipelineDescriptor {
+        label: Some(vs),
+        layout,
+        vertex: VertexState {
+            module,
+            entry_point: Some(vs),
+            compilation_options: Default::default(),
+            buffers,
+        },
+        primitive: Default::default(),
+        multisample: MultisampleState {
+            count,
+            ..Default::default()
+        },
+        depth_stencil: depth.map(|(cmp, write)| DepthStencilState {
+            format: TextureFormat::Depth32Float,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(cmp),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        fragment: fs.map(|(entry, _)| FragmentState {
+            module,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets: if entry == "mask" { &[] } else { &targets },
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+pub fn attachment<'a>(
+    view: &'a TextureView,
+    resolve_target: Option<&'a TextureView>,
+    load: LoadOp<Color>,
+) -> Option<RenderPassColorAttachment<'a>> {
+    Some(RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target,
+        ops: Operations {
+            load,
+            store: if resolve_target.is_some() {
+                StoreOp::Discard
+            } else {
+                StoreOp::Store
+            },
+        },
+    })
+}
+pub fn depth_view(
+    view: &TextureView,
+    load: LoadOp<f32>,
+) -> Option<RenderPassDepthStencilAttachment<'_>> {
+    Some(RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(Operations {
+            load,
+            store: StoreOp::Store,
+        }),
+        stencil_ops: None,
+    })
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Frame {
+    vp: Mat4,
+    inverse: Mat4,
+    eye: Vec4,
+    sun: Vec4,
+    levels: [Vec4; 10],
+    lights: [Mat4; 2],
+    baked: Vec4,
+    direct: Vec4,
+    ambient: Vec4,
+    effects: Vec4,
+    grooves: Vec4,
+    groom: Vec4,
+    previous: Mat4,
+    sky: [Vec4; 32],
+}
+use crate::{light::*, post::*, settings::Settings};
+pub struct Renderer {
+    animator: crate::character::Animator,
+    pose: crate::mesh::SkinPose,
+    pose_time: Option<f64>,
+    pub timer: Option<crate::timing::Timer>,
+    objects: crate::objects::Objects,
+    pub particles: crate::particles::Particles,
+    terrain: RenderPipeline,
+    ranges: crate::range::Range,
+    sky: RenderPipeline,
+    caster: RenderPipeline,
+    clip: Clip,
+    grooves: crate::grooves::Grooves,
+    frames: [Buffer; 3],
+    groups: [BindGroup; 3],
+    pub light: Light,
+    pub cfg: Settings,
+    post: Post,
+    effects: Effects,
+    history: Option<(Mat4, glam::DVec3)>,
+    prepass: RenderPipeline,
+    targets: Option<Targets>,
+    pub fill_ms: f64,
+    sky_lut: (f32, [Vec4; 32]),
+}
+impl Renderer {
+    pub fn new(g: &Gpu, format: TextureFormat) -> Self {
+        let d = &g.device;
+        let module = shader(
+            d,
+            concat!(include_str!("light.wgsl"), include_str!("snow.wgsl")),
+        );
+        let light = Light::new(d);
+        let scene = layout(
+            d,
+            &[
+                uniform(),
+                tex(true, false),
+                tex(true, false),
+                tex(true, false),
+                tex(false, false),
+                BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                BindingType::Sampler(SamplerBindingType::Filtering),
+            ],
+        );
+        let forward = stages(d, &[&scene, &light.layout]);
+        let depth = stages(d, &[&scene]);
+        let terrain = pipeline(
+            d,
+            &module,
+            Some(&forward),
+            "land",
+            Some(("snow", HDR.into())),
+            &[],
+            Some((CompareFunction::GreaterEqual, false)),
+            4,
+        );
+        let sky = pipeline(
+            d,
+            &module,
+            Some(&forward),
+            "dome",
+            Some(("sky", HDR.into())),
+            &[],
+            Some((CompareFunction::GreaterEqual, false)),
+            4,
+        );
+        let prepass = pipeline(
+            d,
+            &module,
+            Some(&depth),
+            "land",
+            None,
+            &[],
+            Some((CompareFunction::Greater, true)),
+            4,
+        );
+        let caster = pipeline(
+            d,
+            &module,
+            Some(&depth),
+            "land",
+            None,
+            &[],
+            Some((CompareFunction::Greater, true)),
+            1,
+        );
+        let frames = std::array::from_fn(|_| buffer(d, size_of::<Frame>(), BufferUsages::UNIFORM));
+        let clip = Clip::new(d);
+        let grooves = crate::grooves::Grooves::new(d);
+        let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &grooves));
+        let tuning = crate::character::CharacterTuning::default();
+        let animator = crate::character::Animator::new(&tuning);
+        let mesh = crate::character::build_character_mesh(
+            animator.skeleton(),
+            &tuning.active_palette(),
+            &crate::character::default_ski_profile(),
+        );
+        Self {
+            animator,
+            pose: Default::default(),
+            pose_time: None,
+            timer: None,
+            particles: crate::particles::Particles::new(d, &scene, &light),
+            objects: crate::objects::Objects::new(g, &scene, &light, &mesh),
+            terrain,
+            ranges: crate::range::Range::new(d, &forward),
+            sky,
+            caster,
+            clip,
+            grooves,
+            frames,
+            groups,
+            cfg: Settings::default(),
+            post: Post::new(d, format),
+            effects: Effects::new(d, &scene, &light),
+            history: None,
+            light,
+            prepass,
+            targets: None,
+            fill_ms: 0.,
+            sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn camera_cut(&mut self) {
+        self.history = None;
+    }
+
+    pub fn animate(&mut self, s: &Snapshot, hill: &dyn firn_sim::terrain::Terrain) {
+        if self.pose_time == Some(s.time) {
+            return;
+        }
+        let dt = self
+            .pose_time
+            .replace(s.time)
+            .map_or(1. / 60., |last| (s.time - last).clamp(0., 0.05));
+        self.pose = self.animator.update(
+            s,
+            &crate::character::AnimView {
+                ground: &|x, z| hill.height(x, z),
+                look_ahead: None,
+                dt,
+            },
+        );
+    }
+    pub fn draw(
+        &mut self,
+        g: &Gpu,
+        target: &TextureView,
+        size: [u32; 2],
+        ride: &mut Ride,
+        s: &Snapshot,
+        view: View,
+    ) {
+        let scale = if self.cfg.era {
+            (540. / size[1] as f32).min(1.)
+        } else {
+            self.cfg.scale.clamp(0.4, 1.)
+        };
+        let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
+        let [w, h] = size;
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        let grooves = self
+            .grooves
+            .stamp(g, &mut enc, s.com, ride.marks(), self.timer.as_ref());
+        let tangent = ride.hill.tangent(s.com.z);
+        let groom = Vec4::new(
+            tangent.y as f32,
+            -tangent.x as f32,
+            firn_sim::snow::CORDUROY_SPACING as f32,
+            h as f32,
+        );
+        let sun = glam::Vec3::from(self.cfg.sun)
+            .try_normalize()
+            .filter(|v| v.y.abs() < 0.99999)
+            .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
+        self.ranges.prepare(g, &ride.hill, sun, &mut self.light);
+        let (hill, tiles, spray, extras) = ride.snow();
+        self.particles.emit(&g.queue, spray, s.time);
+        self.animate(s, hill);
+        self.objects
+            .update(g, view.eye, view.direction, hill, extras, &self.pose);
+        let start = crate::shell::now();
+        let levels = self
+            .clip
+            .update(&g.queue, hill, tiles, view, self.cfg.medium);
+        self.fill_ms = (crate::shell::now() - start) * 1000.;
+        let vp = view.matrix(w as f32 / h as f32);
+        let lights = Light::matrices(sun, view.eye.as_vec3());
+        let previous = self.history.map_or(Mat4::IDENTITY, |(m, eye)| {
+            m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
+        });
+        self.history = Some((vp, view.eye));
+        if self.sky_lut.0 != sun.y {
+            self.sky_lut = (sun.y, skylight(sun.y));
+        }
+        let sky = self.sky_lut.1;
+        let skylight = sky[21].truncate();
+        let storm = self.cfg.storm.clamp(0., 1.);
+        let ambient = glam::Vec3::from(self.cfg.ambient)
+            * (0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25));
+        let mut frame = Frame {
+            sky,
+            groom,
+            previous,
+            vp,
+            inverse: vp.inverse(),
+            eye: view.eye.as_vec3().extend(s.time as f32),
+            sun: sun.extend(storm),
+            levels,
+            lights,
+            grooves,
+            baked: self.light.bounds,
+            effects: Vec4::new(
+                self.cfg.ao,
+                self.cfg.contact,
+                self.cfg.shafts,
+                f32::from(self.cfg.medium),
+            ),
+            direct: (glam::Vec3::from(self.cfg.direct) * (1. - storm * 0.93))
+                .extend(self.cfg.sparkle * (1. - storm)),
+            ambient: ambient
+                .lerp(glam::Vec3::new(0.39, 0.49, 0.7), storm)
+                .extend(self.cfg.fog * (1. + storm * 6.)),
+        };
+        for (buf, matrix) in self.frames.iter().zip([vp, lights[0], lights[1]]) {
+            frame.vp = matrix;
+            g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
+        }
+        if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            self.targets = Some(Targets::new(&g.device, size));
+        }
+        let t = self.targets.as_ref().unwrap();
+
+        for i in 0..2 {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(i as u32)),
+                depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.caster);
+            pass.set_bind_group(0, &self.groups[i + 1], &[]);
+            self.clip.draw(&mut pass);
+            self.objects
+                .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
+        }
+        {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(2)),
+                depth_stencil_attachment: depth_view(&t.depth, LoadOp::Clear(0.)),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.prepass);
+            pass.set_bind_group(0, &self.groups[0], &[]);
+            self.clip.draw(&mut pass);
+            self.objects
+                .draw(&mut pass, 1, &self.groups[0], &self.light);
+        }
+        self.effects.run(
+            &g.device,
+            &mut enc,
+            t,
+            &self.groups[0],
+            &self.light,
+            self.timer.as_ref(),
+        );
+        {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(3)),
+                color_attachments: &[attachment(
+                    &t.msaa,
+                    Some(&t.hdr),
+                    LoadOp::Clear(Color::BLACK),
+                )],
+                depth_stencil_attachment: depth_view(&t.depth, LoadOp::Load),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.terrain);
+            pass.set_bind_group(0, &self.groups[0], &[]);
+            pass.set_bind_group(1, &self.light.group, &[]);
+            self.clip.draw(&mut pass);
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
+            self.ranges.draw(&mut pass);
+            self.objects
+                .draw(&mut pass, 2, &self.groups[0], &self.light);
+        }
+        self.particles.run(
+            g,
+            &mut enc,
+            t,
+            &self.groups[0],
+            &self.light,
+            frame.eye,
+            hill.height(view.eye.x, view.eye.z) as f32,
+            self.cfg,
+            (s.com - s.velocity.normalize_or_zero() * 4. - view.eye).as_vec3(),
+            frame.sun,
+            self.timer.as_ref(),
+        );
+        self.post.run(
+            g,
+            &mut enc,
+            t,
+            target,
+            self.cfg,
+            previous,
+            vp * sun.extend(0.),
+            self.timer.as_ref(),
+        );
+        g.queue.submit([enc.finish()]);
+        if let Some(t) = &mut self.timer {
+            t.finish(g);
+        }
+    }
+}

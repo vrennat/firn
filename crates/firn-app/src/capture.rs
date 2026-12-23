@@ -1,0 +1,305 @@
+use crate::{
+    camera::Camera,
+    render::{Gpu, Renderer},
+    ride::Ride,
+};
+use firn_sim::test_hill::Lane;
+use wgpu::*;
+pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
+    let mut size = [1920, 1080];
+    let mut out = None;
+    let mut frames = 0usize;
+    let mut tier = None;
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, n] if flag == "--frames" => {
+                frames = n.parse().map_err(|_| "expected frame count")?
+            }
+            [flag, value] if flag == "--tier" && matches!(value.as_str(), "high" | "medium") => {
+                tier = Some(value == "medium")
+            }
+            [flag, value] if flag == "--out" => out = Some(std::path::Path::new(value)),
+            [flag, value] if flag == "--size" => {
+                let (w, h) = value.split_once('x').ok_or("expected WxH")?;
+                size = [w, h].map(|s| s.parse::<u32>().unwrap_or_default());
+            }
+            _ => return Err("bad capture options".into()),
+        }
+    }
+    let out = out.ok_or("missing --out")?;
+    if size.iter().any(|n| !(1..=8192).contains(n)) {
+        return Err("invalid size".into());
+    }
+    let [width, height] = size;
+    let gpu = Gpu::new(&Instance::default(), None).await;
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = Renderer::new(&gpu, format);
+    crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
+    renderer.cfg.medium = tier.unwrap_or(renderer.cfg.medium);
+    let extent = Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = gpu.device.create_texture(&TextureDescriptor {
+        label: None,
+        size: extent,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        mip_level_count: 1,
+        sample_count: 1,
+        view_formats: &[],
+    });
+    let mut ride = match name {
+        "groomed-carve" | "sled" | "vista" => Ride::new(Lane::Groomed),
+        "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
+        "ice" => Ride::new(Lane::Ice),
+        "couloir" => Ride::mountain(1, Some((893., 530.)))?,
+        "forest" => Ride::mountain(0, Some((1831., 2301.)))?,
+        "piste" => Ride::mountain(5, Some((2850., 1080.)))?,
+        "backlit-spray" => Ride::mountain(3, Some((1505., 2990.)))?,
+        "character" => Ride::mountain(5, None)?,
+        "powder" => Ride::mountain(3, Some((1280., 1770.)))?,
+        "summit-north" | "summit-east" | "summit-south" | "summit-west" => Ride::mountain(2, None)?,
+        "valley" | "valley-north" | "valley-south" | "valley-east" | "valley-west" => {
+            Ride::mountain(3, Some((1580., 3020.)))?
+        }
+        _ => {
+            let i = name
+                .strip_prefix("drop-")
+                .and_then(|d| d.parse::<usize>().ok())
+                .filter(|i| (1..=6).contains(i))
+                .ok_or("unknown scene")?;
+            Ride::mountain(i - 1, None)?
+        }
+    };
+    let mut camera = Camera::default();
+    crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
+    let mut s = ride.advance(0., Default::default());
+    let mut view = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
+    for _ in 0..if name == "far-tracks" {
+        1536
+    } else if name.starts_with("drop-") {
+        60
+    } else if name == "powder-trench" {
+        165
+    } else {
+        192
+    } {
+        s = ride.advance(1. / 60., Default::default());
+        renderer.animate(&s, &*ride.hill);
+        renderer.particles.emit(&gpu.queue, ride.snow().2, s.time);
+        view = camera.update(
+            &s,
+            &*ride.hill,
+            1. / 60.,
+            Default::default(),
+            Default::default(),
+        );
+    }
+    let mut at = s.com;
+    if name == "far-tracks" {
+        at = glam::DVec3::new(60., ride.hill.height(60., 191.), 191.);
+    }
+    if name == "vista" {
+        at = glam::DVec3::new(-7., ride.hill.height(-7., 138.) + 5., 138.);
+    }
+    use glam::DVec3;
+    if let Some((location @ ("summit" | "valley"), direction)) = name.split_once('-') {
+        let (x, z, height, pitch) = if location == "summit" {
+            (1140., 433., 28., -0.22)
+        } else {
+            (1580., 3020., 5., 0.064)
+        };
+        view.eye = DVec3::new(x, ride.hill.height(x, z) + height, z);
+        let axis = match direction {
+            "north" => -DVec3::Z,
+            "east" => DVec3::X,
+            "west" => -DVec3::X,
+            _ => DVec3::Z,
+        };
+        view.direction = (axis + DVec3::Y * pitch).normalize();
+        view.roll = 0.;
+        view.fov = 62.;
+    }
+    if let Some(number) = name.strip_prefix("drop-") {
+        let crate::ride::Hill::Mountain(m) = &ride.hill else {
+            unreachable!()
+        };
+        let i = number.parse::<usize>().unwrap() - 1;
+        let launch = &m.0.drop_points()[i];
+        view.eye = launch.position + DVec3::Y * 4.8;
+        view.direction = DVec3::new([0.34, 0.04, -0.04, -0.24, 0., 0.13][i], -0.39, 1.).normalize();
+        view.fov = 60.;
+        view.roll = 0.;
+    }
+    let offset = match name {
+        "character" => Some(DVec3::new(-1.49, 0.22, 2.06)),
+        "powder" => Some(DVec3::new(1.5, 2.6, -4.4)),
+        "valley" => Some(DVec3::new(0., 3., -32.)),
+        "vista" => Some(glam::DVec3::new(-15., 8.5, -37.)),
+        "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
+        "backlit-spray" => {
+            renderer.cfg.sun = [0.104, 0.253, 1.];
+            Some(glam::DVec3::new(0.89, 0.40, -4.7))
+        }
+        "powder-trench" => Some(glam::DVec3::new(2.15, 2.18, -4.3)),
+        _ => None,
+    };
+    if let Some(offset) = offset {
+        view.eye = at + offset;
+        view.direction = (-offset).normalize();
+        view.roll = 0.;
+        view.fov = if name == "character" {
+            44.
+        } else if name == "far-tracks" {
+            27.
+        } else if name == "vista" {
+            61.
+        } else {
+            52.
+        };
+    }
+    let target = texture.create_view(&Default::default());
+    renderer.timer = crate::timing::Timer::new(&gpu.device);
+    renderer.draw(&gpu, &target, size, &mut ride, &s, view);
+    let cold = read_pixels(&gpu, &texture, extent);
+    if let Some(t) = &mut renderer.timer {
+        t.resolve_ready(&gpu);
+        gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+    }
+    if let Some(ms) = renderer.timer.take().and_then(|t| t.sample()) {
+        eprintln!("GPU pass intervals can overlap, {name} at {width}x{height} (ms)");
+        for (label, duration) in crate::timing::NAMES.iter().zip(ms) {
+            eprintln!("  {label:16} {duration:.5}");
+        }
+    } else {
+        eprintln!("GPU timestamps unavailable");
+    }
+
+    // Metal can round silhouette channels by one code value.
+    renderer.camera_cut();
+    renderer.draw(&gpu, &target, size, &mut ride, &s, view);
+    let pixels = read_pixels(&gpu, &texture, extent);
+    let mut worst = 0;
+    let mut changed = 0;
+    for (a, b) in pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(cold.as_chunks::<4>().0)
+    {
+        let delta = (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap();
+        worst = worst.max(delta);
+        changed += usize::from(delta > 1);
+    }
+    if changed > 0 {
+        eprintln!(
+            "Frozen draws differed by more than one code value at {changed} pixels, maximum {worst}"
+        );
+    }
+    drop(cold);
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let file = std::fs::File::create(out.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
+    let mut png = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    png.set_color(png::ColorType::Rgba);
+    let mut writer = png.write_header().map_err(|e| e.to_string())?;
+    writer
+        .write_image_data(&pixels)
+        .map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    drop(pixels);
+    if frames > 0 {
+        use std::{fmt::Write, time::Instant};
+        let mut csv = String::from("frame,sim_ms,clip_ms,frame_ms,ticks,worst_tick_us\n");
+        let target = texture.create_view(&Default::default());
+        // Collect raw timestamp samples separately from the wall-time
+        // series. Resolving queries requires an extra GPU round trip.
+        let mut passes = crate::timing::NAMES.join(",") + "\n";
+        for i in 0..frames + 30 {
+            if (6..30).contains(&i) {
+                renderer.timer = crate::timing::Timer::new(&gpu.device);
+            }
+            let t = Instant::now();
+            let mut last = t;
+            let mut worst = 0.;
+            let mut ticks = 0;
+            let s = ride.advance_observed(1. / 60., Default::default(), || {
+                let now = Instant::now();
+                worst = f64::max(worst, (now - last).as_secs_f64() * 1e6);
+                ticks += 1;
+                last = now;
+            });
+            let sim = t.elapsed().as_secs_f64() * 1000.;
+            let view = camera.update(
+                &s,
+                &*ride.hill,
+                1. / 60.,
+                Default::default(),
+                Default::default(),
+            );
+            renderer.draw(&gpu, &target, size, &mut ride, &s, view);
+            gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+            if let Some(mut timer) = renderer.timer.take() {
+                timer.resolve_ready(&gpu);
+                gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+                if let Some(ms) = timer.sample() {
+                    passes += &ms.map(|v| format!("{v:.6}")).join(",");
+                    passes.push('\n');
+                }
+            }
+            if i >= 30 {
+                writeln!(
+                    csv,
+                    "{},{sim:.5},{:.5},{:.5},{ticks},{worst:.4}",
+                    i - 30,
+                    renderer.fill_ms,
+                    t.elapsed().as_secs_f64() * 1000.
+                )
+                .unwrap();
+            }
+        }
+        std::fs::write(out.join(format!("{name}-{width}x{height}-gpu.csv")), passes)
+            .map_err(|e| e.to_string())?;
+        std::fs::write(out.join(format!("{name}-{width}x{height}.csv")), csv)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {
+    let Extent3d { width, height, .. } = extent;
+    let stride = (width * 4).next_multiple_of(256);
+    let buffer = gpu.device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: u64::from(stride) * u64::from(height),
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: None,
+            },
+        },
+        extent,
+    );
+    gpu.queue.submit([enc.finish()]);
+    buffer.map_async(MapMode::Read, .., |r| r.unwrap());
+    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+    let data = buffer.get_mapped_range(..).unwrap();
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for row in data.chunks_exact(stride as usize) {
+        pixels.extend_from_slice(&row[..width as usize * 4]);
+    }
+    drop(data);
+    buffer.unmap();
+    drop(buffer);
+    pixels
+}
