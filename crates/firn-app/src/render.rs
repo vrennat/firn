@@ -180,6 +180,7 @@ struct Frame {
     grooves: Vec4,
     groom: Vec4,
     previous: Mat4,
+    sky: [Vec4; 32],
 }
 use crate::{light::*, post::*, settings::Settings};
 pub struct Renderer {
@@ -201,6 +202,7 @@ pub struct Renderer {
     prepass: RenderPipeline,
     targets: Option<Targets>,
     pub fill_ms: f64,
+    sky_lut: (f32, [Vec4; 32]),
 }
 impl Renderer {
     pub fn new(g: &Gpu, format: TextureFormat) -> Self {
@@ -291,6 +293,7 @@ impl Renderer {
             prepass,
             targets: None,
             fill_ms: 0.,
+            sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
         }
     }
     pub fn draw(
@@ -339,13 +342,22 @@ impl Renderer {
             m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
         });
         self.history = Some((vp, view.eye));
+        if self.sky_lut.0 != sun.y {
+            self.sky_lut = (sun.y, skylight(sun.y));
+        }
+        let sky = self.sky_lut.1;
+        let skylight = sky[21].truncate();
+        let storm = self.cfg.storm.clamp(0., 1.);
+        let ambient = glam::Vec3::from(self.cfg.ambient)
+            * (0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25));
         let mut frame = Frame {
+            sky,
             groom,
             previous,
             vp,
             inverse: vp.inverse(),
             eye: view.eye.as_vec3().extend(s.time as f32),
-            sun: sun.extend(0.),
+            sun: sun.extend(storm),
             levels,
             lights,
             grooves,
@@ -356,8 +368,11 @@ impl Renderer {
                 self.cfg.shafts,
                 f32::from(self.cfg.medium),
             ),
-            direct: glam::Vec3::from(self.cfg.direct).extend(self.cfg.sparkle),
-            ambient: glam::Vec3::from(self.cfg.ambient).extend(self.cfg.fog),
+            direct: (glam::Vec3::from(self.cfg.direct) * (1. - storm * 0.93))
+                .extend(self.cfg.sparkle * (1. - storm)),
+            ambient: ambient
+                .lerp(glam::Vec3::new(0.39, 0.49, 0.7), storm)
+                .extend(self.cfg.fog * (1. + storm * 6.)),
         };
         for (buf, matrix) in self.frames.iter().zip([vp, lights[0], lights[1]]) {
             frame.vp = matrix;

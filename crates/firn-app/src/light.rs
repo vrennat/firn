@@ -141,3 +141,27 @@ impl Light {
         })
     }
 }
+
+/// Single scattering through exponential layers, with a quadratic
+/// curvature term along the view ray. Sample densely near the horizon.
+pub fn skylight(elevation: f32) -> [Vec4; 32] {
+    let rayleigh = Vec3::new(0.0058, 0.0135, 0.0331);
+    let aerosol = Vec3::splat(0.004);
+    std::array::from_fn(|i| {
+        let y = (i as f32 / 31.).powi(2);
+        let step = (45. / (y + 0.055)) / 32.;
+        let mut optical = Vec3::ZERO;
+        let mut sky = Vec3::ZERO;
+        for j in 0..32 {
+            let d = (j as f32 + 0.5) * step;
+            let h = d * y + d * d * (1. - y * y) / (2. * 6371.);
+            let molecular = rayleigh * (-h / 8.).exp();
+            let dust = aerosol * (-h / 1.2).exp();
+            let cell = (molecular + dust) * step;
+            let light = (molecular * 8. + dust * 1.2) / elevation.max(0.045);
+            sky += (-light - optical - cell * 0.5).exp() * cell;
+            optical += cell;
+        }
+        sky.extend(0.)
+    })
+}

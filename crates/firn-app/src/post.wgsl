@@ -5,6 +5,18 @@ struct Options { bloom:vec4f, film:vec4f, output:vec4f,sun:vec4f,previous:mat4x4
 @group(0) @binding(3) var glow:texture_2d<f32>;
 @group(0) @binding(4) var effects:texture_2d<f32>;
 @group(0) @binding(5) var depth:texture_depth_multisampled_2d;
+// Compact the HDR gamut to a unit cube. Bake only when grading
+// controls change, using half floats so dark blues survive interpolation.
+@group(0) @binding(6) var film:texture_3d<f32>;
+@group(0) @binding(7) var cube:texture_storage_3d<rgba16float,write>;
+@compute @workgroup_size(4,4,4) fn develop(@builtin(global_invocation_id) id:vec3u){
+ let u=vec3f(id)/31.;
+ var c=u/max(1.-u,vec3f(.002));
+ c=mix(vec3f(dot(c,vec3f(.23,.68,.09))),c,cfg.film.y);
+ c=pow(max(c,vec3f(0)),vec3f(clamp(cfg.film.z,.1,3.)));
+ c=c*(1.+.29*c)/(.94+.71*c+.29*c*c);
+ textureStore(cube,vec3i(id),vec4f(c,1));
+}
 struct Quad{@builtin(position) p:vec4f,@location(0) uv:vec2f}
 @vertex fn screen(@builtin(vertex_index) i:u32)->Quad{
  let st=vec2f(f32(i&1u),f32(i>>1u))*2.;
@@ -54,9 +66,8 @@ fn blur(p:vec2f,r:f32)->vec3f{
  c+=cfg.bloom.y*b+rays*cfg.bloom.z;
  let d=q.uv-.5;
  c*=cfg.film.x*(1.-cfg.film.w*dot(d,d));
- c=mix(vec3f(dot(c,vec3f(.23,.68,.09))),c,cfg.film.y);
- c=pow(max(c,vec3f(0)),vec3f(cfg.film.z));
- c=c*(1.+.29*c)/(.94+.71*c+.29*c*c);
+ c=max(c,vec3f(0.));
+ c=textureSampleLevel(film,linear,(31.*c/(1.+c)+.5)/32.,0).xyz;
  if cfg.output.w>.5{
  let xy=vec2u(texel)&vec2u(3);
  let threshold=array<f32,16>(0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5)[xy.y*4u+xy.x]/16.;

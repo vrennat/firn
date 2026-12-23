@@ -58,7 +58,7 @@ struct Paint{@location(0) color:vec4f,@builtin(sample_mask) samples:u32}
  let shine=pow(saturate(dot(n,normalize(sun+v))),38.)*t.surface.x;
  let stuck=saturate(t.surface.z*(.42+n.y+.4*noise((t.p+frame.eye.xyz).xz*22.)));
  let dye=mix(pigment,vec3f(.94,.98,1.),stuck);
- let col=dye*(vec3f(.135,.246,.57)+frame.direct.rgb*1.5*diffuse*light+t.surface.w)+
+ let col=dye*(mix(vec3f(.135,.246,.57),frame.ambient.rgb,frame.sun.w)+frame.direct.rgb*1.5*diffuse*light+t.surface.w)+
  vec3f(1.,.87,.66)*light*shine*(1.+t.surface.y)+vec3f(.3,.53,1.)*rim*(.18+t.surface.x);
  return Paint(vec4f(air(t.p,col),1),coverage(t));
 }

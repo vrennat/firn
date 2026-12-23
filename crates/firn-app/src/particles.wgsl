@@ -1,11 +1,24 @@
 struct Dust{p:vec4f,info:vec4f,velocity:vec4f}
 @group(2) @binding(0) var<storage,read> dust:array<Dust>;
 @group(2) @binding(1) var depth:texture_depth_multisampled_2d;
+@group(0) @binding(1) var terrain:texture_2d_array<f32>;
 struct Sprite{
  @builtin(position) pos:vec4f,@location(0) uv:vec2f,@location(1) info:vec4f,@location(2) light:vec3f,
 }
 @vertex fn billboard(@builtin(vertex_index) i:u32,@builtin(instance_index) instance:u32)->Sprite{
- let d=dust[instance];
+ var d=dust[instance];
+ if d.velocity.w<0.{
+  // Wind-blown veils ride the slope and thicken over convex ridges.
+  let l=3;
+  let level=frame.levels[l];
+  let uv=vec2i(round((frame.eye.xz+d.p.xz-.025)/level.z));
+  let h=textureLoad(terrain,uv&vec2i(127),l,0);
+  let behind=textureLoad(terrain,(uv-vec2i(3,0))&vec2i(127),l,0);
+  let ahead=textureLoad(terrain,(uv+vec2i(3,0))&vec2i(127),l,0);
+  let ridge=saturate((2.*h.x-behind.x-ahead.x)*5.);
+  d.p.y=h.x+level.w+.19+d.info.z*1.2;
+  d.info.x*=.46+ridge*2.3;
+ }
  if d.velocity.w>.5||d.p.w<.00001{return Sprite(vec4f(-3,-3,0,1),vec2f(0),vec4f(0),vec3f(0));}
  let uv=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1))[i];
  let right=normalize(frame.inverse[0].xyz);

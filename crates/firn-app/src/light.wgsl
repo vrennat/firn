@@ -1,5 +1,5 @@
 struct Frame {
- vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>, lights: array<mat4x4f,2>, baked:vec4f, direct:vec4f, ambient:vec4f, effects:vec4f, grooves:vec4f,groom:vec4f,previous:mat4x4f
+ vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>, lights: array<mat4x4f,2>, baked:vec4f, direct:vec4f, ambient:vec4f, effects:vec4f, grooves:vec4f,groom:vec4f,previous:mat4x4f,sky:array<vec4f,32>
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 fn hash(p:vec2f)->f32{
@@ -109,10 +109,14 @@ fn peaks(ray:vec3f,background:vec3f)->vec3f{
  let mu=saturate(dot(v,frame.sun.xyz));
  let haze=exp(-max(v.y,0.)*14.2);
  let zenith=vec3f(.004,.024,.375);
- var c=mix(zenith,vec3f(.42,.87,1.35),haze);
+ let u=31.*sqrt(saturate(v.y));
+ let idx=min(30u,u32(u));
+ let scatter=mix(frame.sky[idx].xyz,frame.sky[idx+1u].xyz,u-f32(idx));
+ let rayleigh=scatter*(.75+.75*mu*mu)*vec3f(.36,.81,2.6);
+ var c=mix(mix(zenith,vec3f(.42,.87,1.35),haze),rayleigh,.24);
  let cloud=v.xz/max(.02,v.y)*vec2f(1.5,3.)+frame.eye.xz*.0003;
  let field=noise(cloud)+.43*noise(cloud*2.9)+.17*noise(cloud*7.8);
  c=mix(c,vec3f(1.2,1.27,1.5),.87*smoothstep(.91,1.27,field)*smoothstep(.03,.24,v.y));
  c+=vec3f(1.,.79,.49)*(.44*pow(mu,9.)+.74*pow(mu,96.)+13.*smoothstep(.99956,.99973,mu));
- return vec4f(peaks(v,c),1);
+ return vec4f(mix(peaks(v,c),vec3f(.39,.5,.73),frame.sun.w),1);
 }

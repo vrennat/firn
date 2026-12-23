@@ -48,6 +48,10 @@ pub struct Post {
     down: RenderPipeline,
     up: RenderPipeline,
     grade: RenderPipeline,
+    film: TextureView,
+    develop: ComputePipeline,
+    bake: BindGroup,
+    last: [f32; 2],
     params: Buffer,
     sampler: Sampler,
     srgb: bool,
@@ -67,12 +71,55 @@ impl Post {
             color: add,
             alpha: add,
         });
+        let params = buffer(d, 128, BufferUsages::UNIFORM);
+        let film = d
+            .create_texture(&TextureDescriptor {
+                label: Some("film curve"),
+                size: Extent3d {
+                    width: 32,
+                    height: 32,
+                    depth_or_array_layers: 32,
+                },
+                dimension: TextureDimension::D3,
+                format: HDR,
+                mip_level_count: 1,
+                sample_count: 1,
+                usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let develop = d.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("grade LUT"),
+            layout: None,
+            module: &m,
+            entry_point: Some("develop"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bake = d.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &develop.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: params.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 7,
+                    resource: BindingResource::TextureView(&film),
+                },
+            ],
+        });
         Self {
+            film,
+            develop,
+            bake,
+            last: [f32::NAN; 2],
             bright: stage("bright", HDR.into()),
             down: stage("down", HDR.into()),
             up: stage("up", up),
             grade: stage("grade", fmt.into()),
-            params: buffer(d, 128, BufferUsages::UNIFORM),
+            params,
             sampler: d.create_sampler(&SamplerDescriptor {
                 min_filter: FilterMode::Linear,
                 mag_filter: FilterMode::Linear,
@@ -82,7 +129,7 @@ impl Post {
         }
     }
     pub fn run(
-        &self,
+        &mut self,
         g: &Gpu,
         enc: &mut CommandEncoder,
         t: &Targets,
@@ -116,6 +163,17 @@ impl Post {
         );
         g.queue
             .write_buffer(&self.params, 64, bytemuck::bytes_of(&previous));
+        let controls = [c.saturation, c.contrast];
+        if self.last != controls {
+            let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
+                timestamp_writes: timer.and_then(|t| t.compute(22)),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.develop);
+            pass.set_bind_group(0, &self.bake, &[]);
+            pass.dispatch_workgroups(8, 8, 8);
+            self.last = controls;
+        }
         let mut slot = 8;
         let mut apply = |pipe: &RenderPipeline,
                          source: &TextureView,
@@ -131,6 +189,7 @@ impl Post {
                 entries.push(BindingResource::TextureView(view));
                 entries.push(BindingResource::TextureView(&t.effects));
                 entries.push(BindingResource::TextureView(&t.depth));
+                entries.push(BindingResource::TextureView(&self.film));
             }
             let group = bind(&g.device, &pipe.get_bind_group_layout(0), &entries);
             let load = if add {

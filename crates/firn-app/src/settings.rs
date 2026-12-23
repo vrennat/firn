@@ -15,6 +15,7 @@ pub struct Settings {
     pub contrast: f32,
     pub vignette: f32,
     pub snowfall: f32,
+    pub storm: f32,
     pub spindrift: f32,
     pub wind: f32,
     pub plume: f32,

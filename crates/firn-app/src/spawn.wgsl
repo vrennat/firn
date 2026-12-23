@@ -55,7 +55,7 @@ fn random(k:u32)->f32{
  let flow=vec3f(wind*sin(r.x+1.)+.43*cos(time+r.y*20.),-1.8-r.y,1.);
  p=(fract(r+(flow*time-cfg.eye.xyz)/32.)-.5)*32.;
  if cloud{
- p.y=cfg.wind.y-cfg.eye.y+.19+1.2*r.x;
+ p.y=cfg.wind.y-cfg.eye.y+.19+1.2*r.x;suspend=-1.;
  radius=.44+r.y;haze=1.;alpha=.065;
  p.x+=wind*fract(time*.27+r.y);
  }else{radius=.017+.024*r.y;}
