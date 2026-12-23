@@ -183,8 +183,18 @@ fn mix_separates_left_and_right_skis_and_events() {
     let mut out_safe = HapticFrame::ZERO;
     let mut out_warn = HapticFrame::ZERO;
     for _ in 0..12 {
-        out_safe = mix_safe.step(&snap_with_skis(s_safe, s_safe, 15.0), 1.0 / 60.0, &cfg, Some(1.0));
-        out_warn = mix_warn.step(&snap_with_skis(s_warn, s_warn, 15.0), 1.0 / 60.0, &cfg, Some(1.0));
+        out_safe = mix_safe.step(
+            &snap_with_skis(s_safe, s_safe, 15.0),
+            1.0 / 60.0,
+            &cfg,
+            Some(1.0),
+        );
+        out_warn = mix_warn.step(
+            &snap_with_skis(s_warn, s_warn, 15.0),
+            1.0 / 60.0,
+            &cfg,
+            Some(1.0),
+        );
     }
     assert!(
         out_warn.left.high > out_safe.left.high + 0.15,

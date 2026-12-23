@@ -223,8 +223,7 @@ impl ShotPlan {
     }
 
     pub fn speed_at(&self, replay_time: f64) -> f64 {
-        self.slow_mo
-            .map_or(1.0, |ramp| ramp.speed_at(replay_time))
+        self.slow_mo.map_or(1.0, |ramp| ramp.speed_at(replay_time))
     }
 }
 
@@ -273,31 +272,34 @@ impl Director {
         // Select the single best slow-motion peak moment.
         let slow_mo = self.plan_slow_mo(&highlights, start, end, total_dur);
 
-        // Plan each shot in sequence while strictly maintaining the 180-degree line of action.
+        // Plan each shot in sequence while strictly maintaining the 180-degree line of action
+        // and encouraging filmic shot variety across the edit.
         let mut shots = Vec::with_capacity(windows.len());
+        let mut used_kinds: Vec<ShotKind> = Vec::with_capacity(windows.len());
         let mut current_side = highlights
             .first()
             .map(|h| h.preferred_side)
             .filter(|&s| s != CameraSide::Center)
             .unwrap_or(CameraSide::Left);
-        let mut last_kind: Option<ShotKind> = None;
 
         for (idx, (t0, t1, seg_id, maybe_hl)) in windows.into_iter().enumerate() {
+            let contains_slow_mo = slow_mo.is_some_and(|r| r.peak_time >= t0 && r.peak_time <= t1);
             let shot = self.choose_shot(
                 idx,
                 t0,
                 t1,
                 seg_id,
                 maybe_hl,
+                contains_slow_mo,
                 current_side,
-                last_kind,
+                &used_kinds,
                 clip,
                 terrain,
             );
             if shot.exit_side != CameraSide::Center {
                 current_side = shot.exit_side;
             }
-            last_kind = Some(shot.kind);
+            used_kinds.push(shot.kind);
             shots.push(shot);
         }
 
@@ -337,7 +339,9 @@ impl Director {
             let thrown_mass: f64 = clip
                 .spray
                 .iter()
-                .filter(|sp| sp.segment_id == frame.segment_id && (sp.record_time - t).abs() <= 0.15)
+                .filter(|sp| {
+                    sp.segment_id == frame.segment_id && (sp.record_time - t).abs() <= 0.15
+                })
                 .map(|sp| sp.thrown.parcel.mass)
                 .sum();
 
@@ -589,7 +593,11 @@ impl Director {
         let hold_half = 0.5 * self.config.slow_mo_hold_s.min(total_dur * 0.25);
         let ramp_in = self.config.slow_mo_ramp_in_s.max(0.15);
         let ramp_out = self.config.slow_mo_ramp_out_s.max(0.15);
-        let peak_t = clamp(peak.time, start + ramp_in + hold_half, end - ramp_out - hold_half);
+        let peak_t = clamp(
+            peak.time,
+            start + ramp_in + hold_half,
+            end - ramp_out - hold_half,
+        );
         if peak_t <= start || peak_t >= end {
             return None;
         }
@@ -610,8 +618,9 @@ impl Director {
         t1: f64,
         segment_id: u32,
         highlight: Option<Highlight>,
+        contains_slow_mo: bool,
         current_side: CameraSide,
-        last_kind: Option<ShotKind>,
+        used_kinds: &[ShotKind],
         clip: &ReplayClip,
         terrain: &dyn Terrain,
     ) -> PlannedShot {
@@ -626,13 +635,13 @@ impl Director {
                 ShotKind::SprayInLens,
                 ShotKind::LowTracksidePan,
                 ShotKind::SkiTip,
-                ShotKind::LongLensFollow,
                 ShotKind::HelicopterOrbit,
+                ShotKind::LongLensFollow,
             ],
             Some(HighlightKind::ClosePass) => vec![
                 ShotKind::Helmet,
                 ShotKind::LowTracksidePan,
-                ShotKind::LongLensFollow,
+                ShotKind::SkiTip,
                 ShotKind::HelicopterOrbit,
             ],
             Some(HighlightKind::Crash) => vec![
@@ -644,8 +653,8 @@ impl Director {
                 ShotKind::LowTracksidePan,
                 ShotKind::SkiTip,
                 ShotKind::LongLensFollow,
-                ShotKind::SprayInLens,
                 ShotKind::HelicopterOrbit,
+                ShotKind::SprayInLens,
             ],
             _ => vec![
                 ShotKind::LongLensFollow,
@@ -656,32 +665,69 @@ impl Director {
             ],
         };
 
-        // Ensure opening shot establishes scale or dynamic trackside motion, and rotate variety.
+        // Never waste the hero slow-motion peak on Helmet POV; showcase the skier and spray.
+        if contains_slow_mo {
+            preferred_kinds.retain(|&k| k != ShotKind::Helmet);
+            preferred_kinds.insert(0, ShotKind::SprayInLens);
+            preferred_kinds.insert(1, ShotKind::LowTracksidePan);
+            preferred_kinds.insert(2, ShotKind::SkiTip);
+        }
+
+        // Opening shot establishes mountain scale or telephoto action; ensure rich palette coverage.
         if index == 0 && !matches!(highlight.map(|h| h.kind), Some(HighlightKind::Crash)) {
             preferred_kinds.insert(0, ShotKind::LongLensFollow);
             preferred_kinds.insert(1, ShotKind::HelicopterOrbit);
         }
-        // Avoid repeating the same shot kind consecutively when alternatives exist.
-        if let Some(prev) = last_kind {
-            preferred_kinds.sort_by_key(|&k| usize::from(k == prev));
-        }
-        // Always keep SkiTip, LongLensFollow, HelicopterOrbit and Helmet as unobstructed fallbacks.
+        // Always consider the full cinematic palette so variety scoring can select fresh angles.
         for fallback in [
-            ShotKind::SkiTip,
-            ShotKind::LongLensFollow,
             ShotKind::HelicopterOrbit,
+            ShotKind::SkiTip,
+            ShotKind::LowTracksidePan,
+            ShotKind::SprayInLens,
+            ShotKind::LongLensFollow,
             ShotKind::Helmet,
         ] {
+            if contains_slow_mo && fallback == ShotKind::Helmet {
+                continue;
+            }
             if !preferred_kinds.contains(&fallback) {
                 preferred_kinds.push(fallback);
             }
         }
 
+        let last_kind = used_kinds.last().copied();
         let mut best_clean: Option<(f64, PlannedShot)> = None;
         let mut best_fallback: Option<(f64, PlannedShot)> = None;
 
         for (kind_rank, &kind) in preferred_kinds.iter().enumerate() {
-            let kind_bonus = 6.0 - kind_rank as f64 * 1.1;
+            let times_used = used_kinds.iter().filter(|&&k| k == kind).count() as f64;
+            let repeat_penalty = if last_kind == Some(kind) { 8.0 } else { 0.0 };
+            let variety_bonus = if times_used == 0.0 {
+                3.2
+            } else {
+                -3.6 * times_used
+            };
+            // Gentle editorial rhythm: favour a wide/aerial breather around mid-clip.
+            let breather_bonus =
+                if index >= 2 && kind == ShotKind::HelicopterOrbit && times_used == 0.0 {
+                    2.4
+                } else {
+                    0.0
+                };
+            // Hero slow-mo bonus for dramatic close-action exterior angles.
+            let slow_mo_bonus = if contains_slow_mo
+                && matches!(
+                    kind,
+                    ShotKind::SprayInLens | ShotKind::LowTracksidePan | ShotKind::LandingFromBelow
+                ) {
+                3.0
+            } else {
+                0.0
+            };
+            let kind_bonus =
+                5.0 - kind_rank as f64 * 0.75 + variety_bonus + breather_bonus + slow_mo_bonus
+                    - repeat_penalty;
+
             let candidates = self.build_candidates(
                 index,
                 kind,
@@ -709,48 +755,44 @@ impl Director {
                     }
                 }
             }
-            // Stop early only once we have a high-scoring clean LOS-verified shot.
-            if let Some((s, _)) = best_clean
-                && s > 7.5
-                && kind_rank >= 1
-            {
-                break;
-            }
         }
 
-        best_clean.or(best_fallback).map(|(_, s)| s).unwrap_or_else(|| {
-            // Guaranteed safe fallback: elevated helicopter follow strictly above terrain.
-            let mid = 0.5 * (t0 + t1);
-            let anchor = clip
-                .sample_snapshot(mid)
-                .map_or(DVec3::ZERO, |f| snapshot_anchor(&f.snapshot));
-            let params = ShotParams {
-                anchor_time: mid,
-                anchor_pos: anchor,
-                lateral_m: 14.0,
-                ahead_m: 6.0,
-                height_m: 14.0,
-                fov_y_rad: 44.0f64.to_radians(),
-                aperture: ShotKind::HelicopterOrbit.aperture(),
-                orbit_start_rad: current_side.sign() * 0.9,
-                orbit_sweep_rad: 0.35 * current_side.sign(),
-                track_slide_ms: 0.0,
-                ski_index: 0,
-            };
-            PlannedShot {
-                index,
-                start_time: t0,
-                end_time: t1,
-                segment_id,
-                kind: ShotKind::HelicopterOrbit,
-                entry_side: current_side,
-                exit_side: current_side,
-                highlight: highlight.map(|h| h.kind),
-                params,
-                verified_ground_clearance_m: 10.0,
-                verified_los: true,
-            }
-        })
+        best_clean
+            .or(best_fallback)
+            .map(|(_, s)| s)
+            .unwrap_or_else(|| {
+                // Guaranteed safe fallback: elevated helicopter follow strictly above terrain.
+                let mid = 0.5 * (t0 + t1);
+                let anchor = clip
+                    .sample_snapshot(mid)
+                    .map_or(DVec3::ZERO, |f| snapshot_anchor(&f.snapshot));
+                let params = ShotParams {
+                    anchor_time: mid,
+                    anchor_pos: anchor,
+                    lateral_m: 14.0,
+                    ahead_m: 6.0,
+                    height_m: 14.0,
+                    fov_y_rad: 44.0f64.to_radians(),
+                    aperture: ShotKind::HelicopterOrbit.aperture(),
+                    orbit_start_rad: current_side.sign() * 0.9,
+                    orbit_sweep_rad: 0.35 * current_side.sign(),
+                    track_slide_ms: 0.0,
+                    ski_index: 0,
+                };
+                PlannedShot {
+                    index,
+                    start_time: t0,
+                    end_time: t1,
+                    segment_id,
+                    kind: ShotKind::HelicopterOrbit,
+                    entry_side: current_side,
+                    exit_side: current_side,
+                    highlight: highlight.map(|h| h.kind),
+                    params,
+                    verified_ground_clearance_m: 10.0,
+                    verified_los: true,
+                }
+            })
     }
 
     fn build_candidates(
@@ -810,7 +852,7 @@ impl Director {
                             aperture: kind.aperture(),
                             orbit_start_rad: 0.0,
                             orbit_sweep_rad: 0.0,
-                            track_slide_ms: 0.9,
+                            track_slide_ms: 2.8,
                             ski_index: 0,
                         },
                         verified_ground_clearance_m: 0.0,
@@ -847,7 +889,7 @@ impl Director {
                             aperture: kind.aperture(),
                             orbit_start_rad: 0.0,
                             orbit_sweep_rad: 0.0,
-                            track_slide_ms: 0.6,
+                            track_slide_ms: 2.2,
                             ski_index: 0,
                         },
                         verified_ground_clearance_m: 0.0,
@@ -931,14 +973,16 @@ impl Director {
             ShotKind::HelicopterOrbit => {
                 // Sweeping elevated aerial orbit; stays on current_side or crosses cleanly if sweeping past 0.
                 let s = side_sign;
+                // Sweeping low-altitude aerial orbit: keeps mountain horizon + S-tracks in frame
+                // while retaining high-canopy fallbacks for dense tree glades.
                 for &(radius, h_off, start_az, sweep_az, fov_deg) in &[
-                    (15.0_f64, 10.5_f64, s * 0.95, -s * 0.55, 42.0_f64),
-                    (18.0, 13.0, s * 1.15, -s * 0.65, 40.0),
-                    (13.0, 8.5, s * 0.85, s * 0.45, 45.0),
-                    (21.0, 16.0, s * 1.05, -s * 0.50, 38.0),
+                    (11.0_f64, 4.2_f64, s * 0.70, -s * 0.55, 36.0_f64),
+                    (12.5, 5.0, s * 0.90, -s * 0.65, 34.0),
+                    (10.5, 3.8, s * 0.60, s * 0.45, 38.0),
+                    (14.5, 6.8, s * 1.05, -s * 0.55, 32.0),
                     // High canopy-clearing aerial angle for dense tree glades.
-                    (10.5, 20.0, s * 0.70, -s * 0.35, 44.0),
-                    (8.5, 24.0, s * 0.50, -s * 0.25, 46.0),
+                    (10.5, 20.0, s * 0.70, -s * 0.35, 36.0),
+                    (8.5, 24.0, s * 0.50, -s * 0.25, 38.0),
                 ] {
                     let end_az = start_az + sweep_az;
                     let exit_side = if sin(end_az) >= 0.0 {
@@ -976,11 +1020,15 @@ impl Director {
             ShotKind::SkiTip => {
                 // Mounted off the front-side of the outside ski looking back at ski tip + leaning skier.
                 if anchor_snap.mode == SkierMode::Skiing {
-                    let preferred_ski = if current_side == CameraSide::Left { 0 } else { 1 };
+                    let preferred_ski = if current_side == CameraSide::Left {
+                        0
+                    } else {
+                        1
+                    };
                     for &(ski_idx, ahead, lat, h_off, fov_deg) in &[
-                        (preferred_ski, 1.35_f64, 0.52_f64, 0.46_f64, 66.0_f64),
-                        (preferred_ski, 1.55, 0.65, 0.58, 64.0),
-                        (1 - preferred_ski, 1.35, 0.52, 0.48, 66.0),
+                        (preferred_ski, 2.25_f64, 0.88_f64, 0.56_f64, 68.0_f64),
+                        (preferred_ski, 2.55, 1.05, 0.68, 64.0),
+                        (1 - preferred_ski, 2.25, 0.88, 0.56, 68.0),
                     ] {
                         out.push(PlannedShot {
                             index,
@@ -1113,10 +1161,11 @@ impl Director {
                             ShotKind::SprayInLens => 0.42,
                             ShotKind::LowTracksidePan | ShotKind::LandingFromBelow => 0.34,
                             ShotKind::LongLensFollow => 0.28,
-                            ShotKind::HelicopterOrbit => 0.16,
+                            ShotKind::HelicopterOrbit => 0.24,
                             ShotKind::Helmet => 0.20,
                         };
-                        let size_fit = 1.0 - ((screen_h - ideal_h).abs() / ideal_h.max(0.15)).min(1.0);
+                        let size_fit =
+                            1.0 - ((screen_h - ideal_h).abs() / ideal_h.max(0.15)).min(1.0);
                         let center_fit = 1.0 - 0.5 * (nx * nx + ny * ny).sqrt();
                         framing_score += 2.0 + 2.5 * size_fit + 1.5 * center_fit;
                     } else if nx.abs() <= 0.92 && ny.abs() <= 0.92 {
@@ -1191,18 +1240,19 @@ impl Director {
         let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
         let min_clear = self.clearance_for(shot.kind);
 
-        // Lead room: aim slightly ahead along velocity so the skier travels into open frame.
+        // Lead room: aim ahead horizontally along velocity while damping vertical drop
+        // so steep downhill faces never shove the skier into the top edge of the frame.
         let speed = snap.velocity.length();
         let lead_mag = (speed * self.config.lead_time_s).min(self.config.max_lead_m);
-        let lead_dir = if speed > 0.5 {
+        let raw_lead = if speed > 0.5 {
             snap.velocity / speed
         } else {
             travel
         };
-        let mut target = chest + lead_dir * (lead_mag * 0.45);
+        let lead_vec = DVec3::new(raw_lead.x, raw_lead.y * 0.18, raw_lead.z);
         let mut fov_y = p.fov_y_rad;
 
-        let cam_pos = match shot.kind {
+        let (cam_pos, target) = match shot.kind {
             ShotKind::LowTracksidePan | ShotKind::SprayInLens | ShotKind::LandingFromBelow => {
                 // Planted tripod with gentle dolly slide along travel for parallax.
                 let dt_anchor = replay_time - p.anchor_time;
@@ -1210,20 +1260,28 @@ impl Director {
                 let mut pos = p.anchor_pos + slide;
                 let g = terrain.height(pos.x, pos.z);
                 pos.y = pos.y.max(g + min_clear);
-                // Keep landing/trackside lead tight when close to the lens so skier never clips frame.
+                // Smooth optical zoom keeps the skier hero-sized on approach & exit,
+                // opening wide as they rip past the lens.
                 let dist = (skier_pos - pos).length();
-                let close_lead = clamp((dist - 2.5) / 8.0, 0.15, 0.65);
-                target = chest + lead_dir * (lead_mag * close_lead);
-                pos
+                let zoom_t = clamp((dist - 4.5) / 16.0, 0.0, 1.0);
+                let tele_fov = 18.0f64.to_radians();
+                fov_y = lerp(p.fov_y_rad, tele_fov, zoom_t * 0.72);
+                let close_lead = clamp((dist - 2.5) / 10.0, 0.10, 0.45);
+                let target = chest + lead_vec * (lead_mag * close_lead);
+                (pos, target)
             }
             ShotKind::LongLensFollow => {
                 // Smoothly moves alongside/ahead of the skier on the established side.
                 let s = shot.entry_side.sign();
-                let mut pos =
-                    skier_pos + left * (s * p.lateral_m) + travel * p.ahead_m + DVec3::Y * p.height_m;
+                let mut pos = skier_pos
+                    + left * (s * p.lateral_m)
+                    + travel * p.ahead_m
+                    + DVec3::Y * p.height_m;
                 let g = terrain.height(pos.x, pos.z);
                 pos.y = pos.y.max(g + p.height_m.max(min_clear));
-                pos
+                // Keep vertical aim centered on skier chest on steep faces.
+                let target = chest + lead_vec * (lead_mag * 0.28);
+                (pos, target)
             }
             ShotKind::HelicopterOrbit => {
                 // Smooth sweeping aerial arc around the skier.
@@ -1231,9 +1289,9 @@ impl Director {
                 let offset = travel * cos(az) * p.lateral_m + left * sin(az) * p.lateral_m;
                 let mut pos = skier_pos + offset + DVec3::Y * p.height_m;
                 let g = terrain.height(pos.x, pos.z);
-                pos.y = pos.y.max(g + p.height_m.max(min_clear));
-                target = skier_pos + lead_dir * (lead_mag * 0.65);
-                pos
+                pos.y = pos.y.max(g + (p.height_m * 0.65).max(min_clear));
+                let target = skier_pos + lead_vec * (lead_mag * 0.40) + DVec3::Y * 0.25;
+                (pos, target)
             }
             ShotKind::SkiTip => {
                 let ski = &snap.skis[p.ski_index.min(1)];
@@ -1246,22 +1304,23 @@ impl Director {
                     + DVec3::Y * p.height_m;
                 let g = terrain.height(pos.x, pos.z);
                 pos.y = pos.y.max(g + min_clear);
-                // Frame both the flexing shovel and the leaning skier torso.
-                target = ski.pose.p.lerp(chest, 0.62);
-                pos
+                // Frame both the flexing ski shovels and the skier's full torso + helmet cleanly.
+                let target = ski.pose.p.lerp(chest, 0.56) + DVec3::Y * 0.08;
+                (pos, target)
             }
             ShotKind::Helmet => {
                 let head_base = snap.upper.point(DVec3::new(0.0, p.height_m, p.ahead_m));
                 let g = terrain.height(head_base.x, head_base.z);
                 let pos = DVec3::new(head_base.x, head_base.y.max(g + min_clear), head_base.z);
-                // Horizon-stabilised look along velocity / slope fall line.
-                let look_dir = if speed > 1.0 {
-                    (snap.velocity.normalize() * 0.8 + snap.upper.forward() * 0.2).normalize()
+                // Pitch slightly down into the fall line so ski tips and slope relief stay visible.
+                let base_dir = if speed > 1.0 {
+                    (snap.velocity.normalize() * 0.78 + snap.upper.forward() * 0.22).normalize()
                 } else {
                     snap.upper.forward().normalize_or(travel)
                 };
-                target = pos + look_dir * 12.0;
-                pos
+                let look_dir = (base_dir - DVec3::Y * 0.22).normalize();
+                let target = pos + look_dir * 12.0;
+                (pos, target)
             }
         };
 
@@ -1333,11 +1392,7 @@ pub fn skier_chest_world(snap: &Snapshot) -> DVec3 {
 /// Safe `look_rotation` that guards against near-parallel forward and up vectors.
 pub fn safe_look_rotation(forward: DVec3, up: DVec3) -> DQuat {
     let z = forward.normalize_or(DVec3::Z);
-    let u = if z.dot(up).abs() > 0.98 {
-        DVec3::X
-    } else {
-        up
-    };
+    let u = if z.dot(up).abs() > 0.98 { DVec3::X } else { up };
     look_rotation(z, u)
 }
 

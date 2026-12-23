@@ -198,22 +198,21 @@ fn director_enforces_shot_rules_on_test_hill() {
         assert!(
             shot.verified_los,
             "shot {} ({:?}) failed LOS verification",
-            shot.index,
-            shot.kind
+            shot.index, shot.kind
         );
     }
 
     // 2. 180-degree rule: no hard cut across travel axis.
     let mut established_side: Option<CameraSide> = None;
     for shot in &plan.shots {
-        if shot.entry_side != CameraSide::Center {
-            if let Some(prev_side) = established_side {
-                assert_eq!(
-                    shot.entry_side, prev_side,
-                    "180-degree violation at cut into shot {} ({:?}): {:?} -> {:?}",
-                    shot.index, shot.kind, prev_side, shot.entry_side
-                );
-            }
+        if shot.entry_side != CameraSide::Center
+            && let Some(prev_side) = established_side
+        {
+            assert_eq!(
+                shot.entry_side, prev_side,
+                "180-degree violation at cut into shot {} ({:?}): {:?} -> {:?}",
+                shot.index, shot.kind, prev_side, shot.entry_side
+            );
         }
         if shot.exit_side != CameraSide::Center {
             established_side = Some(shot.exit_side);
@@ -322,7 +321,7 @@ fn director_detects_close_passes_and_avoids_dense_trees_and_rocks() {
         for &offset in &[-4.8, -1.8, 11.4, 14.8] {
             let x = cx + offset;
             let y = base.height(x, z);
-            let rock = (i + (offset > 0.0) as usize) % 4 == 0;
+            let rock = (i + (offset > 0.0) as usize).is_multiple_of(4);
             obstacles.push(Obstacle {
                 kind: if rock {
                     ObstacleKind::Rock
@@ -358,7 +357,11 @@ fn director_detects_close_passes_and_avoids_dense_trees_and_rocks() {
     );
 
     for shot in &plan.shots {
-        assert!(shot.verified_los, "shot {:?} must keep clear LOS", shot.kind);
+        assert!(
+            shot.verified_los,
+            "shot {:?} must keep clear LOS",
+            shot.kind
+        );
         let mid = 0.5 * (shot.start_time + shot.end_time);
         let snap = clip.sample_snapshot(mid).unwrap().snapshot;
         let cam = director.evaluate_ideal_camera(shot, mid, &snap, &forest);

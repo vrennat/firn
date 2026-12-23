@@ -23,7 +23,7 @@ use firn_sim::demo::DemoSim;
 use firn_sim::snow::{SnowTuning, SurfaceKind};
 use firn_sim::terrain::{Obstacle, ObstacleKind, Terrain};
 use firn_sim::test_hill::{Lane, TestHill};
-use firn_sim::weather::WeatherPreset;
+use firn_sim::weather::presets;
 use firn_world::{DEFAULT_SEED, World};
 use glam::{DQuat, DVec3, Mat3, Mat4, Vec3, Vec4};
 
@@ -61,7 +61,10 @@ impl Framebuffer {
             let mut c = zenith.lerp(horizon, t);
             // Subtle warm atmospheric haze when facing toward the low sun.
             let sun_amt = fwd.dot(sun_dir).clamp(0.0, 1.0).powi(3);
-            c = c.lerp(Vec3::new(1.05, 0.92, 0.72), sun_amt * 0.28 * (1.0 - v * 0.6));
+            c = c.lerp(
+                Vec3::new(1.05, 0.92, 0.72),
+                sun_amt * 0.28 * (1.0 - v * 0.6),
+            );
             for x in 0..self.w {
                 let idx = y * self.w + x;
                 self.color[idx] = c.to_array();
@@ -206,7 +209,13 @@ fn shade(v: ShadedVert, eye: Vec3) -> [f32; 3] {
     (v.color * (ambient + sun_col * ndl * 0.92) + spec).to_array()
 }
 
-fn rasterize(fb: &mut Framebuffer, verts: &[ShadedVert], indices: &[u32], cam: &CamMatrix, double_sided: bool) {
+fn rasterize(
+    fb: &mut Framebuffer,
+    verts: &[ShadedVert],
+    indices: &[u32],
+    cam: &CamMatrix,
+    double_sided: bool,
+) {
     let wf = fb.w as f32;
     let hf = fb.h as f32;
     for tri in indices.as_chunks::<3>().0 {
@@ -341,7 +350,14 @@ fn render_obstacles(fb: &mut Framebuffer, cam: &CamMatrix, terrain: &dyn Terrain
                 // Pine tree: brown trunk + 2 tiered dark-evergreen cones.
                 let r = (o.radius as f32).max(0.20);
                 let h = (o.height as f32).clamp(4.0, 14.0);
-                push_cone(&mut verts, &mut indices, p, r * 1.1, h * 0.32, Vec3::new(0.28, 0.19, 0.12));
+                push_cone(
+                    &mut verts,
+                    &mut indices,
+                    p,
+                    r * 1.1,
+                    h * 0.32,
+                    Vec3::new(0.28, 0.19, 0.12),
+                );
                 push_cone(
                     &mut verts,
                     &mut indices,
@@ -361,7 +377,13 @@ fn render_obstacles(fb: &mut Framebuffer, cam: &CamMatrix, terrain: &dyn Terrain
             }
             ObstacleKind::Rock => {
                 let r = (o.radius as f32).max(0.45);
-                push_octahedron(&mut verts, &mut indices, p + Vec3::Y * (r * 0.25), r, Vec3::new(0.38, 0.42, 0.48));
+                push_octahedron(
+                    &mut verts,
+                    &mut indices,
+                    p + Vec3::Y * (r * 0.25),
+                    r,
+                    Vec3::new(0.38, 0.42, 0.48),
+                );
             }
         }
     }
@@ -370,7 +392,14 @@ fn render_obstacles(fb: &mut Framebuffer, cam: &CamMatrix, terrain: &dyn Terrain
     }
 }
 
-fn push_cone(verts: &mut Vec<ShadedVert>, indices: &mut Vec<u32>, base: Vec3, radius: f32, height: f32, col: Vec3) {
+fn push_cone(
+    verts: &mut Vec<ShadedVert>,
+    indices: &mut Vec<u32>,
+    base: Vec3,
+    radius: f32,
+    height: f32,
+    col: Vec3,
+) {
     let segs = 6usize;
     let apex_idx = verts.len() as u32;
     let apex = base + Vec3::Y * height;
@@ -399,7 +428,13 @@ fn push_cone(verts: &mut Vec<ShadedVert>, indices: &mut Vec<u32>, base: Vec3, ra
     }
 }
 
-fn push_octahedron(verts: &mut Vec<ShadedVert>, indices: &mut Vec<u32>, center: Vec3, r: f32, col: Vec3) {
+fn push_octahedron(
+    verts: &mut Vec<ShadedVert>,
+    indices: &mut Vec<u32>,
+    center: Vec3,
+    r: f32,
+    col: Vec3,
+) {
     let base = verts.len() as u32;
     let pts = [
         Vec3::new(0.0, r * 0.85, 0.0),
@@ -459,7 +494,8 @@ fn render_tracks_and_spray(
         let across = m.across.as_vec3().normalize_or_zero() * (m.half_width.max(0.08) * 1.3);
         let base = verts.len() as u32;
         let depth = (m.depth[0].max(m.depth[1])).clamp(0.0, 0.35);
-        let shade_col = Vec3::new(0.46, 0.60, 0.80).lerp(Vec3::new(0.32, 0.45, 0.68), (depth * 3.0).min(1.0));
+        let shade_col =
+            Vec3::new(0.46, 0.60, 0.80).lerp(Vec3::new(0.32, 0.45, 0.68), (depth * 3.0).min(1.0));
         for pt in [
             center - along - across,
             center - along + across,
@@ -483,8 +519,12 @@ fn render_tracks_and_spray(
     let spray_items = clip.spray_in((frame.replay_time - 0.65).max(0.0), frame.replay_time, seg);
     verts.clear();
     indices.clear();
-    let right = (frame.camera_orientation * -DVec3::X).as_vec3().normalize_or_zero();
-    let up = (frame.camera_orientation * DVec3::Y).as_vec3().normalize_or_zero();
+    let right = (frame.camera_orientation * -DVec3::X)
+        .as_vec3()
+        .normalize_or_zero();
+    let up = (frame.camera_orientation * DVec3::Y)
+        .as_vec3()
+        .normalize_or_zero();
     for sp in spray_items {
         let age = (frame.replay_time - sp.record_time).max(0.0);
         let p = sp.thrown.parcel;
@@ -494,18 +534,29 @@ fn render_tracks_and_spray(
             continue;
         }
         let c = (pos_w - origin).as_vec3();
-        let rad = (0.09 + 0.32 * age as f32 + (p.mass as f32).sqrt() * 0.45).clamp(0.09, 0.42);
-        let base = verts.len() as u32;
-        let snow_col = Vec3::new(0.96, 0.98, 1.04);
-        for pt in [c - right * rad, c + up * rad, c + right * rad, c - up * rad] {
-            verts.push(ShadedVert {
-                pos: pt,
-                normal: Vec3::Y,
-                color: snow_col,
-                gloss: 0.15,
-            });
+        let rad = (0.12 + 0.36 * age as f32 + (p.mass as f32).sqrt() * 0.50).clamp(0.12, 0.52);
+        // Spawn a 3-puff sheet along the throwing edge so spray plumes read vividly.
+        let edge_span = (sp.thrown.edge[1] - sp.thrown.edge[0]).as_vec3() * 0.45;
+        for &k in &[-0.6f32, 0.0, 0.6] {
+            let puff_c = c + edge_span * k + Vec3::Y * (0.06 * k.abs());
+            let r = rad * (1.0 - 0.18 * k.abs());
+            let base = verts.len() as u32;
+            let snow_col = Vec3::new(0.97, 0.99, 1.06);
+            for pt in [
+                puff_c - right * r,
+                puff_c + up * r,
+                puff_c + right * r,
+                puff_c - up * r,
+            ] {
+                verts.push(ShadedVert {
+                    pos: pt,
+                    normal: Vec3::Y,
+                    color: snow_col,
+                    gloss: 0.15,
+                });
+            }
+            indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         }
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
     if !indices.is_empty() {
         rasterize(fb, &verts, &indices, cam, true);
@@ -658,12 +709,11 @@ fn build_contact_sheet(
     let mut rule_180_ok = true;
 
     for (row, shot) in plan.shots.iter().enumerate() {
-        if shot.entry_side != CameraSide::Center {
-            if let Some(ps) = prev_side
-                && ps != shot.entry_side
-            {
-                rule_180_ok = false;
-            }
+        if shot.entry_side != CameraSide::Center
+            && let Some(ps) = prev_side
+            && ps != shot.entry_side
+        {
+            rule_180_ok = false;
         }
         if shot.exit_side != CameraSide::Center {
             prev_side = Some(shot.exit_side);
@@ -704,7 +754,11 @@ fn build_contact_sheet(
                 ndc_samples.push(format!("({nx:+.2},{ny:+.2},d={dist:.1}m)"));
             }
             let panel = render_panel(&frame, clip, terrain, mesh, tuning, row);
-            sheet.blit_from(&panel, PAD + col * (PANEL_W + PAD), PAD + row * (PANEL_H + PAD));
+            sheet.blit_from(
+                &panel,
+                PAD + col * (PANEL_W + PAD),
+                PAD + row * (PANEL_H + PAD),
+            );
         }
 
         let _ = writeln!(
@@ -728,7 +782,14 @@ fn build_contact_sheet(
     sheet.save_png(out_png);
 }
 
-fn record_run(terrain: &dyn Terrain, start_x: f64, start_z: f64, speed: f64, seconds: f64, cfg: &ReplayConfig) -> ReplayClip {
+fn record_run(
+    terrain: &dyn Terrain,
+    start_x: f64,
+    start_z: f64,
+    speed: f64,
+    seconds: f64,
+    cfg: &ReplayConfig,
+) -> ReplayClip {
     let mut sim = DemoSim::new(start_x, start_z, speed);
     let mut buf = ReplayBuffer::new(cfg);
     let ticks = (seconds * 1000.0) as usize;
@@ -767,11 +828,16 @@ fn main() {
         &mut summary,
     );
 
-    // 2. Real mountain (firn_world) with Bluebird Powder weather preset.
+    // 2. Real mountain (firn_world) with Bluebird Powder weather preset:
+    //    (a) High-alpine drop point (steep sculpted relief)
+    //    (b) Lower treed glade/piste descent (real pine trees & boulders for obstacle/LOS stress!)
     let mut world = World::generate(DEFAULT_SEED).expect("generate world");
-    let preset = WeatherPreset::bluebird_powder();
+    let preset = presets()
+        .into_iter()
+        .next()
+        .expect("bluebird powder preset");
     world.apply_conditions(&preset, &SnowTuning::default());
-    // Pick a scenic high-mountain drop point that descends cleanly down the face.
+
     let drop = &world.drop_points()[0];
     let mountain_clip = record_run(
         &world,
@@ -782,13 +848,56 @@ fn main() {
         &cfg,
     );
     build_contact_sheet(
-        &format!("Mountain ({})", drop.name),
+        &format!("Mountain Alpine ({})", drop.name),
         &mountain_clip,
         &world,
         &cfg,
         &mesh,
         &tuning,
         &out_dir.join("mountain_strip.png"),
+        &mut summary,
+    );
+
+    // Find a scenic lower-mountain glade line with real pine trees & rocks flanking the skier.
+    let mut best_glade = (1600.0_f64, 2100.0_f64);
+    let mut best_tree_score = 0usize;
+    for t in world.trees().iter().step_by(37) {
+        let sx = t.position.x + 12.0;
+        let sz = t.position.z - 20.0;
+        if sx < 120.0 || sx > 3050.0 || sz < 1200.0 || sz > 2500.0 {
+            continue;
+        }
+        // Count nearby flanking trees along the 180 m corridor while keeping centerline clear.
+        let mut flank = 0usize;
+        let mut center_blocked = false;
+        for step_k in 0..8 {
+            let cz = sz + step_k as f64 * 24.0;
+            world.obstacles(sx + 4.5, cz, 22.0, &mut |o| {
+                let dx = o.position.x - (sx + 4.5);
+                if dx.abs() < 6.0 {
+                    center_blocked = true;
+                } else {
+                    flank += 1;
+                }
+            });
+        }
+        if !center_blocked && flank > best_tree_score {
+            best_tree_score = flank;
+            best_glade = (sx, sz);
+        }
+    }
+    let glade_clip = record_run(&world, best_glade.0, best_glade.1, 14.5, 16.0, &cfg);
+    build_contact_sheet(
+        &format!(
+            "Mountain Glades (x={:.0}, z={:.0}, trees={best_tree_score})",
+            best_glade.0, best_glade.1
+        ),
+        &glade_clip,
+        &world,
+        &cfg,
+        &mesh,
+        &tuning,
+        &out_dir.join("mountain_trees_strip.png"),
         &mut summary,
     );
 
@@ -800,47 +909,129 @@ fn main() {
 /// Minimal 5x7 uppercase ASCII bitmap font for crisp contact-sheet strip overlays.
 fn glyph_5x7(ch: char) -> [u8; 7] {
     match ch.to_ascii_uppercase() {
-        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
-        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
-        'D' => [0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100],
-        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
-        'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
-        'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
-        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100],
-        'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
-        'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
-        'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
-        'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
-        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
-        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
-        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
-        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
-        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
-        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
-        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
-        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
-        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
-        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
-        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
-        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
-        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-        '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
-        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
-        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b11100],
-        '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
-        '=' => [0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000],
-        '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
-        ':' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000],
-        '/' => [0b00001, 0b00010, 0b00100, 0b00100, 0b01000, 0b10000, 0b00000],
+        'A' => [
+            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        'B' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
+        ],
+        'C' => [
+            0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
+        ],
+        'D' => [
+            0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100,
+        ],
+        'E' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+        ],
+        'F' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        'G' => [
+            0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110,
+        ],
+        'H' => [
+            0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        'I' => [
+            0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        'J' => [
+            0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100,
+        ],
+        'K' => [
+            0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
+        ],
+        'L' => [
+            0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
+        ],
+        'M' => [
+            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
+        ],
+        'N' => [
+            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+        ],
+        'O' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'P' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        'Q' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
+        ],
+        'R' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+        ],
+        'S' => [
+            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        'T' => [
+            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        'U' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'V' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+        ],
+        'W' => [
+            0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001,
+        ],
+        'X' => [
+            0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
+        ],
+        'Y' => [
+            0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        'Z' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
+        ],
+        '0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        '1' => [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        '2' => [
+            0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
+        ],
+        '3' => [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        '4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        '5' => [
+            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
+        ],
+        '6' => [
+            0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        '7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        '8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        '9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b11100,
+        ],
+        '.' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100,
+        ],
+        '=' => [
+            0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000,
+        ],
+        '-' => [
+            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
+        ],
+        ':' => [
+            0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000,
+        ],
+        '/' => [
+            0b00001, 0b00010, 0b00100, 0b00100, 0b01000, 0b10000, 0b00000,
+        ],
         _ => [0; 7],
     }
 }

@@ -206,7 +206,17 @@ impl ReplayPlayer {
                 terrain,
             );
             let min_clear = self.director.clearance_for(shot_kind);
-            self.advance_kinematics(ideal, dt, cut, min_clear, terrain)
+            let cut_vel = match shot_kind {
+                ShotKind::LongLensFollow
+                | ShotKind::HelicopterOrbit
+                | ShotKind::SkiTip
+                | ShotKind::Helmet => sampled.snapshot.velocity * playback_speed,
+                ShotKind::LowTracksidePan | ShotKind::SprayInLens | ShotKind::LandingFromBelow => {
+                    horizontal_travel(&sampled.snapshot)
+                        * (shot.params.track_slide_ms * playback_speed)
+                }
+            };
+            self.advance_kinematics(ideal, dt, cut, cut_vel, min_clear, terrain)
         };
 
         // Add subtle organic handheld breathing (strictly off when reduced_motion is set or in free orbit).
@@ -249,14 +259,21 @@ impl ReplayPlayer {
         ideal: super::director::IdealCamera,
         dt: f64,
         cut: bool,
+        cut_vel: DVec3,
         min_clear: f64,
         terrain: &dyn Terrain,
     ) -> (DVec3, DQuat, f64, f32, f32) {
         if cut || !self.kinematics.initialized || dt <= 1e-6 {
+            let max_v = self.config.director.max_camera_speed_ms;
+            let init_vel = if cut_vel.length() > max_v {
+                cut_vel.normalize() * max_v
+            } else {
+                cut_vel
+            };
             self.kinematics = CameraKinematics {
                 initialized: true,
                 pos: ideal.position,
-                vel: DVec3::ZERO,
+                vel: init_vel,
                 rot: ideal.orientation,
                 fov_y_rad: ideal.fov_y_rad,
                 focus_distance: ideal.focus_distance,
@@ -272,10 +289,14 @@ impl ReplayPlayer {
 
         let dc = &self.config.director;
 
-        // Critically-damped spring target with strict acceleration and speed caps.
-        let kp = 36.0;
-        let kd = 12.0;
-        let err = ideal.position - self.kinematics.pos;
+        // Critically-damped spring toward ideal position with strict acceleration and speed caps.
+        let kp = 28.0;
+        let kd = 10.6;
+        let mut target_pos = ideal.position;
+        let ideal_floor = terrain.height(target_pos.x, target_pos.z) + min_clear + 0.04;
+        target_pos.y = target_pos.y.max(ideal_floor);
+
+        let err = target_pos - self.kinematics.pos;
         let mut accel = err * kp - self.kinematics.vel * kd;
         let accel_mag = accel.length();
         if accel_mag > dc.max_camera_accel_ms2 {
@@ -287,13 +308,11 @@ impl ReplayPlayer {
             new_vel *= dc.max_camera_speed_ms / speed;
         }
         let mut new_pos = self.kinematics.pos + new_vel * dt;
-        // Never allow damped overshoot to dip into terrain.
+        // Never allow damped overshoot to dip into terrain; keep velocity synced to actual motion.
         let floor_y = terrain.height(new_pos.x, new_pos.z) + min_clear;
         if new_pos.y < floor_y {
             new_pos.y = floor_y;
-            if new_vel.y < 0.0 {
-                new_vel.y = 0.0;
-            }
+            new_vel = (new_pos - self.kinematics.pos) / dt;
         }
 
         // Bounded angular turn rate toward ideal orientation.
@@ -312,10 +331,11 @@ impl ReplayPlayer {
         };
 
         let fov_alpha = 1.0 - (-8.0 * dt).exp();
-        let new_fov = self.kinematics.fov_y_rad + (ideal.fov_y_rad - self.kinematics.fov_y_rad) * fov_alpha;
+        let new_fov =
+            self.kinematics.fov_y_rad + (ideal.fov_y_rad - self.kinematics.fov_y_rad) * fov_alpha;
         let focus_alpha = (1.0 - (-10.0 * dt).exp()) as f32;
-        let new_focus =
-            self.kinematics.focus_distance + (ideal.focus_distance - self.kinematics.focus_distance) * focus_alpha;
+        let new_focus = self.kinematics.focus_distance
+            + (ideal.focus_distance - self.kinematics.focus_distance) * focus_alpha;
 
         self.kinematics.pos = new_pos;
         self.kinematics.vel = new_vel;

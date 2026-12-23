@@ -250,7 +250,8 @@ impl HapticMix {
                     .clamp(0.15, 1.5);
                     let mag = (s / (1.0 + 0.3 * s)).clamp(0.0, 1.0);
                     let (wl, wr) = lateral_weights(snap, position);
-                    let low = config.impacts.obstacle_low_gain * mag * if rock { 0.85 } else { 1.0 };
+                    let low =
+                        config.impacts.obstacle_low_gain * mag * if rock { 0.85 } else { 1.0 };
                     let high =
                         config.impacts.obstacle_high_gain * mag * if rock { 1.0 } else { 0.65 };
                     self.impact_pulses[0].trigger(low * wl, high * wl, config.impacts.obstacle_ms);
@@ -390,7 +391,9 @@ impl HapticMix {
         if load < 15.0 {
             return SideRumble::ZERO;
         }
-        let side_force = finite_or_zero(ski.side_force as f32).abs().clamp(0.0, 8000.0);
+        let side_force = finite_or_zero(ski.side_force as f32)
+            .abs()
+            .clamp(0.0, 8000.0);
         let slip_speed = finite_or_zero(ski.slip_speed as f32).abs().clamp(0.0, 60.0);
         let sinkage = finite_or_zero(ski.sinkage as f32).clamp(0.0, 2.0);
         let grip = finite_or_zero(ski.grip_used as f32).clamp(0.0, 1.5);

@@ -504,13 +504,14 @@ fn build_rig(device_haptics: &AnyObject) -> Option<EngineRig> {
         )
     };
 
-    if localities.containsObject(left_loc) && localities.containsObject(right_loc) {
-        if let (Some(left), Some(right)) = (
+    if localities.containsObject(left_loc)
+        && localities.containsObject(right_loc)
+        && let (Some(left), Some(right)) = (
             HandleEngine::create(device_haptics, left_loc),
             HandleEngine::create(device_haptics, right_loc),
-        ) {
-            return Some(EngineRig::Stereo { left, right });
-        }
+        )
+    {
+        return Some(EngineRig::Stereo { left, right });
     }
 
     HandleEngine::create(device_haptics, default_loc).map(|engine| EngineRig::Mono { engine })

@@ -196,10 +196,7 @@ impl<T: Default + Clone> FixedRing<T> {
     }
 
     fn iter(&self) -> FixedRingIter<'_, T> {
-        FixedRingIter {
-            ring: self,
-            pos: 0,
-        }
+        FixedRingIter { ring: self, pos: 0 }
     }
 }
 
@@ -274,7 +271,9 @@ impl ReplayBuffer {
         let duration_s = config.duration_s.max(1.0);
         let sample_hz = config.sample_hz.clamp(15, 240);
         let sample_dt = 1.0 / f64::from(sample_hz);
-        let cap = config.hard_memory_cap_bytes.max(size_of::<SnapshotSlot>() * 4);
+        let cap = config
+            .hard_memory_cap_bytes
+            .max(size_of::<SnapshotSlot>() * 4);
 
         let snap_sz = size_of::<SnapshotSlot>();
         let event_sz = size_of::<TimedEvent>();

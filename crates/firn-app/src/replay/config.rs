@@ -128,8 +128,8 @@ impl Default for DirectorConfig {
     fn default() -> Self {
         Self {
             min_shot_duration_s: 1.2,
-            target_shot_duration_s: 3.0,
-            max_shot_duration_s: 4.8,
+            target_shot_duration_s: 2.6,
+            max_shot_duration_s: 3.6,
             slow_mo_scale: 0.30,
             slow_mo_hold_s: 0.85,
             slow_mo_ramp_in_s: 0.35,
