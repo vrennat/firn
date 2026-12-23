@@ -18,6 +18,7 @@ pub struct Sled {
     pub spray: Spray,
     pub snow: SnowTuning,
     pub solver: SolverTuning,
+    edge: f64,
 }
 
 impl Sled {
@@ -52,6 +53,7 @@ impl Sled {
             spray: Spray::default(),
             snow,
             solver,
+            edge: edge.to_radians(),
         }
     }
 
@@ -61,8 +63,8 @@ impl Sled {
         let n = s.normal();
         let forward = (heading - n * heading.dot(n)).normalize();
         self.body.pose = Pose::new(DVec3::new(x, s.height, z), look_rotation(forward, n));
-        // Lift until the lower edges just touch.
-        let drop = self.skis[0].shape.waist * 0.5 * libm::fabs((self.skis[0].mount.q * DVec3::X).y);
+        // Lift until the lowest edges just touch.
+        let drop = self.skis[0].shape.edge_drop(self.edge);
         self.body.pose.p += n * drop;
         self.body.velocity = forward * speed;
         self.body.spin = DVec3::ZERO;

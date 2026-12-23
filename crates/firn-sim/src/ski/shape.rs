@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::math::{clamp, fabs, pow, sqrt};
 
-/// Half the rigid length under the boot and binding, m.
-pub const CLAMP: f64 = 0.15;
+/// Half the rigid length under the boot, m. Bindings let the ski flex almost
+/// freely under the boot, so this is much shorter than the boot sole. A longer
+/// rigid patch would bridge over the groove and leave no pressure underfoot.
+pub const CLAMP: f64 = 0.05;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkiPreset {
@@ -208,6 +210,18 @@ impl SkiShape {
         let t = clamp((fabs(s) - CLAMP) / (end - CLAMP), 0.0, 1.0);
         let k = 1.0 - t * t;
         k * sqrt(k)
+    }
+
+    /// How far the lowest edge sits below the boot when the ski is tilted by
+    /// `edge` radians, m.
+    pub fn edge_drop(&self, edge: f64) -> f64 {
+        let (sin, cos) = (fabs(crate::math::sin(edge)), crate::math::cos(edge));
+        (0..=100)
+            .map(|i| {
+                let s = self.tail() + self.length * f64::from(i) / 100.0;
+                self.half_width(s) * sin - self.base(s) * cos
+            })
+            .fold(0.0, crate::math::fmax)
     }
 
     /// Base area, m².

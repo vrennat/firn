@@ -24,7 +24,7 @@ use crate::snow::contact::{Ground, StripLaw, strip};
 use crate::snow::{CELL, ContactProfile, Parcel, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
 
-const TRACE: bool = false;
+const TRACE: bool = true;
 extern crate std;
 /// Slices remembered per ski. At 2 cm that is about 5 m of groove.
 const RING: usize = 256;
@@ -47,6 +47,8 @@ pub struct SolverTuning {
     pub elastic: bool,
     /// Distance the edge can shift before it slides, as a share of its depth.
     pub bristle: f64,
+    /// How gradually snow yields, as a share of its strength.
+    pub corner: f64,
 }
 
 impl Default for SolverTuning {
@@ -59,6 +61,7 @@ impl Default for SolverTuning {
             tolerance: 2.0e-8,
             elastic: false,
             bristle: 0.1,
+            corner: 0.06,
         }
     }
 }
@@ -169,6 +172,7 @@ struct Station {
     side_axis: DVec3,
     grip: f64,
     grip_stiff: f64,
+    edge_at: DVec3,
     slipping: bool,
     failed: bool,
     lateral: f64,
@@ -489,6 +493,24 @@ impl Assembly {
     }
 }
 
+/// Smaller of two values with the corner rounded over a width `h`, and the
+/// share of each side in the slope. Sharp corners make Newton's method cycle.
+#[inline]
+fn round_min(a: f64, b: f64, h: f64) -> (f64, f64, f64) {
+    let gap = b - a;
+    if gap >= h {
+        (a, 1.0, 0.0)
+    } else if gap <= -h {
+        (b, 0.0, 1.0)
+    } else {
+        let u = h - fabs(gap);
+        let low = fmin(a, b) - u * u / (4.0 * h);
+        // Slope share moves evenly from one side to the other.
+        let wa = 0.5 + 0.5 * gap / h;
+        (low, wa, 1.0 - wa)
+    }
+}
+
 struct Frame {
     x: DVec3,
     y: DVec3,
@@ -641,31 +663,40 @@ fn evaluate(
 
         // Unloading follows the stiff line from the last yield.
         let mut loading = true;
+        let mut fresh_share = 1.0;
         let (mut force, mut roll) = (f, m);
         let deep_load = profile.loading(fmax(deep, 0.0));
         if slice.loaded && !tuning.elastic {
             let at = centre + across * slice.offset;
             let away = (at - slice.anchor).dot(slice.anchor_normal);
             let trial = slice.force - slice.stiffness * away;
-            if trial < f {
-                loading = false;
-                force = fmax(trial, 0.0);
-                roll = force * slice.offset;
-                let stiff = if trial > 0.0 { slice.stiffness } else { 0.0 };
-                let o = slice.offset;
-                df = [
-                    stiff * slice.anchor_normal.dot(frame.x),
-                    stiff * slice.anchor_normal.dot(frame.y),
-                    stiff * o,
-                ];
-                dm = [df[0] * o, df[1] * o, df[2] * o];
+            let (low, wa, wb) = round_min(trial, f, tuning.corner * f);
+            loading = trial > f;
+            fresh_share = wb;
+            // Round the corner where the ski lifts off as well.
+            let (below, _, gone) = round_min(-low, 0.0, tuning.corner * f);
+            let touch = 1.0 - gone;
+            let o = slice.offset;
+            force = -below;
+            roll = force * (wa * o + wb * offset);
+            let stiff = touch * wa * slice.stiffness;
+            let wb = touch * wb;
+            let el = [
+                stiff * slice.anchor_normal.dot(frame.x),
+                stiff * slice.anchor_normal.dot(frame.y),
+                stiff * o,
+            ];
+            for i in 0..3 {
+                df[i] = wb * df[i] + el[i];
+                dm[i] = wb * dm[i] + el[i] * o;
             }
         }
 
         // Rate hardening and inertia of snow being pressed for the first time.
         let r = centre - frame.origin;
         let v = frame.velocity + frame.spin.cross(r);
-        if loading && fresh > 0.0 {
+        if fresh_share > 0.0 && fresh > 0.0 {
+            let fresh = fresh * fresh_share;
             let closing = -v.dot(normal);
             if closing > 0.0 {
                 let rho = deep_load.rho;
@@ -740,8 +771,13 @@ fn evaluate(
         let out_of = high_face + rub;
         let reach = clamp(tuning.bristle * e, 1.0e-4, 3.0e-3);
         let kt = (into + out_of) / reach;
+        // The sideways hold belongs to the edge, not the middle of the ski. As a
+        // slice passes from the wide shovel to the narrow waist, the edge moves
+        // across the snow. That is what makes a sidecut ski turn. A flat ski has
+        // no working edge, so fade to the middle.
+        let edge_at = centre - across * (sign * st.half * clamp(fabs(lean) / 0.1, 0.0, 1.0));
         let shift = if slice.loaded {
-            (centre - slice.grip_anchor).dot(across)
+            (edge_at - slice.grip_anchor).dot(across)
         } else {
             0.0
         };
@@ -757,13 +793,15 @@ fn evaluate(
             (out_of, -into, grip < 0.0)
         };
         let mut dg = [kt * across.dot(frame.x), kt * across.dot(frame.y), 0.0];
-        if grip > most || grip < least {
-            grip = clamp(grip, least, most);
-            st.slipping = true;
-            let s = if grip > 0.0 { 1.0 } else { -1.0 };
+        let s = if grip >= 0.0 { 1.0 } else { -1.0 };
+        let limit = if grip >= 0.0 { most } else { -least };
+        let (held, stick, slide) = round_min(s * grip, limit, tuning.corner * (most - least));
+        if slide > 0.0 {
+            st.slipping = s * grip > limit;
+            grip = s * fmax(held, 0.0);
             let wall = if deep_limit { deep_face_rate } else { 0.0 };
             for i in 0..3 {
-                dg[i] = s * (wall * de[i] + mu * df[i]);
+                dg[i] = stick * dg[i] + slide * s * (wall * de[i] + mu * df[i]);
             }
             dg[0] += 0.002 * kt;
         }
@@ -789,14 +827,21 @@ fn evaluate(
         let mut dir_f = normal;
         let mut dir_g = across;
         let mut dw = [0.0; 3];
-        if fabs(side) > wall {
-            let s = if side > 0.0 { 1.0 } else { -1.0 };
-            total += lateral_axis * (s * wall - side);
-            st.failed = true;
-            dir_f -= lateral_axis * normal.dot(lateral_axis);
-            dir_g -= lateral_axis * across.dot(lateral_axis);
+        // The wall's correction acts at the edge, so it also changes the roll.
+        let mut fix = 0.0;
+        let reach_up = offset * lateral_axis.dot(up);
+        let s = if side >= 0.0 { 1.0 } else { -1.0 };
+        let (carried, free_share, wall_share) =
+            round_min(s * side, wall, tuning.corner * wall.max(1.0));
+        if wall_share > 0.0 {
+            fix = s * fmax(carried, 0.0) - side;
+            total += lateral_axis * fix;
+            st.failed = s * side > wall;
+            let lost = 1.0 - free_share;
+            dir_f -= lateral_axis * (normal.dot(lateral_axis) * lost);
+            dir_g -= lateral_axis * (across.dot(lateral_axis) * lost);
             for i in 0..3 {
-                dw[i] = s * (held * wall_rate * de[i] + mu * df[i]);
+                dw[i] = wall_share * s * (held * wall_rate * de[i] + mu * df[i]);
             }
         }
 
@@ -808,6 +853,7 @@ fn evaluate(
         st.stiffness = k;
         st.grip = grip;
         st.grip_stiff = kt;
+        st.edge_at = edge_at;
         st.lateral = total.dot(lateral_axis);
         st.capacity = wall;
         st.slip = slip;
@@ -820,7 +866,7 @@ fn evaluate(
             total.dot(frame.y) * q,
             total.dot(frame.z) * q,
         );
-        let mr = roll * q;
+        let mr = (roll + reach_up * fix) * q;
         out.wrench[0] += fx;
         out.wrench[1] += fy;
         out.wrench[2] += fz;
@@ -841,7 +887,17 @@ fn evaluate(
         };
         let kx = row(fdx, gdx, wdx);
         let ky = row(fdy, gdy, wdy);
-        let kr = [dm[0] * q, dm[1] * q, dm[2] * q];
+        let mut kr = [dm[0] * q, dm[1] * q, dm[2] * q];
+        if wall_share > 0.0 {
+            let lost = 1.0 - free_share;
+            let (fl, gl) = (
+                normal.dot(lateral_axis) * lost,
+                across.dot(lateral_axis) * lost,
+            );
+            for i in 0..3 {
+                kr[i] += reach_up * (dw[i] - fl * df[i] - gl * dg[i]) * q;
+            }
+        }
         let s = st.s;
         let r = &mut out.rigid;
         r[0][0] += kx[0];
@@ -947,7 +1003,10 @@ fn to_array(a: DVec3, b: DVec3) -> [f64; 6] {
 }
 
 /// Steps one body and its skis. Returns the number of Newton passes.
-#[allow(clippy::too_many_lines)]
+///
+/// A step that does not converge (a hard landing, usually) is thrown away and
+/// taken again as two half steps. Nothing touches the snow until a step is
+/// accepted, so a retry leaves no trace.
 pub fn step_body(
     body: &mut Body,
     skis: &mut [Ski],
@@ -959,6 +1018,85 @@ pub fn step_body(
     tuning: &SolverTuning,
     dt: f64,
 ) -> usize {
+    let mut done = 0.0;
+    let mut passes = 0;
+    let mut h = dt;
+    // Work and loads seen over the whole tick, for the report.
+    let mut parts: Vec<Total> = skis.iter().map(|_| Total::default()).collect();
+    while done < dt * (1.0 - 1.0e-9) {
+        let last = h <= dt / 15.0;
+        let (n, ok) = attempt(
+            body, skis, load, terrain, tiles, spray, snow, tuning, h, last,
+        );
+        passes += n;
+        if ok {
+            done += h;
+            for (ski, total) in skis.iter().zip(&mut parts) {
+                total.add(&ski.report, h / dt);
+            }
+        } else {
+            h *= 0.5;
+        }
+    }
+    for (ski, total) in skis.iter_mut().zip(&parts) {
+        total.finish(&mut ski.report);
+        ski.report.iterations = passes;
+    }
+    passes
+}
+
+/// Averages forces over substeps.
+#[derive(Clone, Copy, Debug, Default)]
+struct Total {
+    force: DVec3,
+    torque: DVec3,
+    load: f64,
+    side: f64,
+    drag: f64,
+    side_shear: f64,
+    spray: f64,
+    broke: bool,
+}
+
+impl Total {
+    fn add(&mut self, r: &SkiReport, w: f64) {
+        self.force += r.force * w;
+        self.torque += r.torque * w;
+        self.load += r.load * w;
+        self.side += r.side * w;
+        self.drag += r.drag * w;
+        self.side_shear += r.side_shear * w;
+        self.spray += r.spray_rate * w;
+        self.broke |= r.crust_broke;
+    }
+
+    fn finish(&self, r: &mut SkiReport) {
+        r.force = self.force;
+        r.torque = self.torque;
+        r.load = self.load;
+        r.side = self.side;
+        r.drag = self.drag;
+        r.side_shear = self.side_shear;
+        r.spray_rate = self.spray;
+        r.crust_broke = self.broke;
+    }
+}
+
+/// One implicit step. Returns the passes used and whether it was accepted.
+/// `force_accept` takes the best answer found, for the smallest substep.
+#[allow(clippy::too_many_lines)]
+fn attempt(
+    body: &mut Body,
+    skis: &mut [Ski],
+    load: &ExternalLoad,
+    terrain: &dyn Terrain,
+    tiles: &mut SnowTiles,
+    spray: &mut Spray,
+    snow: &SnowTuning,
+    tuning: &SolverTuning,
+    dt: f64,
+    force_accept: bool,
+) -> (usize, bool) {
     let start = *body;
     let com = start.com();
     let to_body = start.pose.q.conjugate();
@@ -982,6 +1120,7 @@ pub fn step_body(
     let mut d = free;
 
     let mut any = false;
+    let saved: Vec<(f64, [[f64; MAX_DOF]; 2])> = skis.iter().map(|s| (s.path, s.bend)).collect();
     for ski in skis.iter_mut() {
         let pose = Pose::new(start.pose.point(ski.mount.p), start.pose.q * ski.mount.q);
         let v = start.velocity_at(pose.p);
@@ -1014,6 +1153,7 @@ pub fn step_body(
     let mut last_bend: Vec<[[f64; MAX_DOF]; 2]> = skis.iter().map(|s| s.bend).collect();
     let mut last_norm = f64::INFINITY;
     let mut halvings = 0;
+    let mut converged = true;
     loop {
         // Residual and stiffness in body axes about the centre of mass.
         let mut res = [0.0; 6];
@@ -1191,9 +1331,21 @@ pub fn step_body(
         }
         // Backtrack when a pass makes things worse.
         if TRACE {
-            std::eprintln!("  pass {passes} norm {norm:.3e} last {last_norm:.3e}");
+            let (l, f, sl): (usize, usize, usize) = skis
+                .iter()
+                .flat_map(|s| s.stations.iter())
+                .fold((0, 0, 0), |a, s| {
+                    (
+                        a.0 + usize::from(s.loading && s.force > 0.0),
+                        a.1 + usize::from(s.failed),
+                        a.2 + usize::from(s.slipping),
+                    )
+                });
+            std::eprintln!(
+                "  dt {dt:.1e} pass {passes} norm {norm:.3e} last {last_norm:.3e} loading {l} failed {f} slipping {sl}"
+            );
         }
-        if norm > 1.5 * last_norm && halvings < 3 && passes < tuning.max_iterations {
+        if norm > 1.02 * last_norm && halvings < 3 && passes < tuning.max_iterations {
             halvings += 1;
             for i in 0..6 {
                 last_step[i] *= 0.5;
@@ -1214,6 +1366,13 @@ pub fn step_body(
         last_norm = norm;
         halvings = 0;
         if passes >= tuning.max_iterations {
+            // Close enough to accept: a couple of newtons, or half a percent.
+            let carried: f64 = skis
+                .iter()
+                .flat_map(|s| s.stations.iter())
+                .map(|s| s.force * s.weight)
+                .sum();
+            converged = norm < 2.0 + 0.005 * carried;
             break;
         }
 
@@ -1257,6 +1416,14 @@ pub fn step_body(
         }
     }
 
+    if !(converged || force_accept) {
+        for (ski, (path, bend)) in skis.iter_mut().zip(saved) {
+            ski.path = path;
+            ski.bend = bend;
+        }
+        return (passes, false);
+    }
+
     let moved = start.pose.q * DVec3::new(d[0], d[1], d[2]);
     let turned = DVec3::new(d[3], d[4], d[5]);
     let q = rotate(start.pose.q, turned);
@@ -1266,9 +1433,8 @@ pub fn step_body(
 
     for ski in skis.iter_mut() {
         commit(ski, body, tiles, spray, snow, tuning, dt);
-        ski.report.iterations = passes;
     }
-    passes
+    (passes, true)
 }
 
 /// A ski in the air springs back to its own shape.
@@ -1429,7 +1595,7 @@ fn commit(
             slice.anchor_normal = st.normal;
         }
         if !slice.loaded || st.slipping || st.failed || st.loading {
-            slice.grip_anchor = st.centre + st.side_axis * (st.grip / fmax(st.grip_stiff, 1.0e-9));
+            slice.grip_anchor = st.edge_at + st.side_axis * (st.grip / fmax(st.grip_stiff, 1.0e-9));
         }
         slice.loaded = true;
 
@@ -1731,5 +1897,55 @@ mod tests {
             }
         }
         assert!(worst < 0.10, "worst error {worst}");
+    }
+
+    #[test]
+    fn beam_stiffness_matches_finite_differences() {
+        let plane = Plane::preset(0.0, SnowPreset::FirmGroomed);
+        let mut sled = Sled::new(
+            &SkiShape::preset(SkiPreset::Carver),
+            90.0,
+            45.0,
+            SnowTuning::default(),
+            SolverTuning::default(),
+        );
+        sled.place(&plane, 0.0, 0.0, DVec3::Z, 8.0);
+        for _ in 0..600 {
+            sled.step(&plane, 1.0e-3);
+        }
+        let (mut base, mut other) = (Assembly::new(), Assembly::new());
+        wrench(&mut sled, &[0.0; 6], None, &mut base);
+        let mut worst: f64 = 0.0;
+        for e in 0..2 {
+            let n = sled.skis[0].front.dofs();
+            for i in DOF..n {
+                let h = if i % DOF == 0 { 1.0e-9 } else { 1.0e-8 };
+                wrench(&mut sled, &[0.0; 6], Some((e, i, h)), &mut other);
+                for j in i.saturating_sub(BAND - 1).max(DOF)..=i {
+                    let k = base.band[e][i][i - j];
+                    let fd = -(other.nodal[e][j] - base.nodal[e][j]) / h;
+                    let scale = sqrt(fabs(base.band[e][i][0] * base.band[e][j][0])) + 1.0e3;
+                    let err = fabs(fd - k) / scale;
+                    if err > 0.08 {
+                        println!("beam {e} [{j},{i}] fd {fd:.3e} model {k:.3e} err {err:.2}");
+                    }
+                    worst = fmax(worst, err);
+                }
+            }
+        }
+        for st in sled.skis[0].stations.iter().step_by(3) {
+            println!(
+                "s {:.3} F {:.0} load {} fail {} slip {} grip {:.0} depth {:.2} {:.2}",
+                st.s,
+                st.force,
+                st.loading,
+                st.failed,
+                st.slipping,
+                st.grip,
+                st.depth[0] * 1e3,
+                st.depth[1] * 1e3
+            );
+        }
+        assert!(worst < 0.1, "worst error {worst}");
     }
 }
