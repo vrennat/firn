@@ -174,14 +174,14 @@ impl Mountain {
                 let shelf = curve(&self.shoulder, z, false);
                 let blend = ease(2250., bench - 40., x + 0.23 * warp);
                 let east = shelf
-                    + 0.12 * (x - bench)
+                    + 0.086 * (x - bench)
                     + 37.
                         * noise(seed ^ 5, x / 221., z / 293.)
                         * ease(10., 210., (x - bench).abs());
                 let y = lerp(base + relief, east, blend)
                     + rough
                         * (1. - 0.38 * blend)
-                        * (0.18 + 0.82 * ease(0., 128., (x - bench).abs()))
+                        * (0.15 + 0.85 * ease(0., 150., (x - bench).abs()))
                     - edge;
                 // The river drains west. A low opposite bank closes the valley.
                 let river = 3060. + 42. * sin(x / 345.) + 31. * noise(seed, x / 280., 3.);
@@ -273,6 +273,7 @@ impl Mountain {
         for &stamp in &self.stamps {
             self.stamp(stamp, &mut h, &mut mask, seed)
         }
+        fracture_rock(&mut h, seed, r);
         drain(&mut h, N);
         Mountainside {
             ground: h,
@@ -362,9 +363,11 @@ impl Mountain {
                     Bowl(..) => {
                         // Sweep a graded floor around a curved headwall. The end
                         // moraine breaks into two banks at the spillway.
-                        let skew = 0.1 * sin(v * 3. + cx) + 0.044 * noise(seed, z / 106., cx);
+                        let skew = 0.15 * sin(v * 3. + cx) + 0.048 * noise(seed, z / 126., cx);
+                        let scour = noise(seed ^ 67, x / 120., z / 191.)
+                            + 0.3 * noise(seed, x / 41., z / 54.);
                         let side = (u - skew).abs();
-                        let arc = v - 0.39 * side * side;
+                        let arc = v - (0.28 + 0.095 * cos(cx) + 0.08 * u) * side * side;
                         let depth = arc * l;
                         let bank = side.powi(2) * a * 1.07;
                         let wall = 0.58 * (-depth - 0.48 * l).max(0.).powi(2) / (0.56 * l);
@@ -373,11 +376,12 @@ impl Mountain {
                             * ease(0.22, 0., (arc - 0.77).abs())
                             * ease(0.06, 0.37, (u + 0.18).abs());
                         let bed = target - 1.23 * a - 0.674 * depth + wall + toe + bank + moraine;
-                        let rim = 0.76 * side.powi(2) + (-arc).max(0.).powi(2);
+                        let rim =
+                            (0.92 * side.powi(2) + (-arc).max(0.).powi(2)) * (1. + 0.18 * scour);
                         let weight = ease(1.22, 0.55, rim) * ease(1.25, 0.38, arc);
                         let lip =
-                            a * 0.38 * ease(0.23, 0., (rim - 0.94).abs()) * ease(0.52, -0.45, arc);
-                        y = lerp(y, bed, weight * 0.91) + lip;
+                            a * 0.28 * ease(0.23, 0., (rim - 0.94).abs()) * ease(0.52, -0.45, arc);
+                        y = lerp(y, bed, weight * (0.91 - 0.19 * ease(0.33, 0.95, rim))) + lip;
                     }
                     Lower(..) => y -= a * fade,
                     Raise(..) | Roller(..) => y += a * fade,
@@ -444,18 +448,22 @@ impl Mountain {
                     }
                     Spines(..) => {
                         let t = (v + 1.) * 0.5;
-                        let drift = 13. * sin(v * 4.) + 7. * noise(seed, x / 100., z / 125.);
+                        let drift = 16. * sin(v * 4.)
+                            + 17. * noise(seed, x / 119., z / 165.)
+                            + 5. * noise(seed ^ 77, x / 40., z / 78.);
                         let mut crest = 0f64;
                         for k in -4..=4 {
                             let b = k as f64;
                             let mid = (b * 46. + 12. * sin(4.9 * b)) * (1. - 0.62 * t)
                                 + drift
                                 + 18. * sin(2.5 * t + b);
-                            let split = ease(0.81, 0.14, t + 0.17 * cos(b * 3.));
+                            let split = ease(0.73, 0.28, t + 0.21 * cos(b * 3.));
+                            let branch = 0.85 + 0.15 * sin(b * 2.3);
+                            let mid = mid + 9. * sin(6. * t + 1.7 * b);
                             let rib = |d: f64| (1. - d.abs() / 26.).max(0.).powi(3);
                             crest = crest
-                                .max((0.82 + 0.18 * cos(b * 4. + t * 6.)) * rib(dx - mid))
-                                .max(0.69 * split * rib(dx - mid - 24. * split));
+                                .max((branch * (0.80 + 0.2 * cos(b * 4. + t * 6.))) * rib(dx - mid))
+                                .max(0.88 * split * rib(dx - mid - 36. * split));
                         }
                         y += a * crest * ease(1., 0.64, v.abs()) * ease(1., 0.73, u.abs());
                     }
@@ -498,6 +506,32 @@ impl Mountain {
                     mask[j / 2 * M + i / 2] |= flags;
                 }
             }
+        }
+    }
+}
+
+// Break up the exposed crags after cutting the cirques. Measure the broad
+// incline over eight metres so little ripples cannot nucleate new cliffs.
+fn fracture_rock(h: &mut [f32], seed: u64, r: Relief) {
+    let bed = h.to_vec();
+    for j in 2..N - 2 {
+        for i in 2..N - 2 {
+            let k = j * N + i;
+            let dx = bed[k + 2] - bed[k - 2];
+            let dz = bed[k + 2 * N] - bed[k - 2 * N];
+            let amount = ease(0.84, 1.32, dx.hypot(dz) as f64 / 8.);
+            if amount == 0. {
+                continue;
+            }
+            let (x, z, y) = ((2 * i) as f64, (2 * j) as f64, bed[k] as f64);
+            let fault = noise(seed ^ 36, (x - 0.24 * z) / 30., (z + 0.37 * x) / 37.);
+            let strata = (y - 0.22 * x + 7. * fault) / 8.;
+            let block = noise(seed ^ 43, (0.74 * x + 0.68 * z) / 6., strata);
+            let fluting = noise(seed ^ 145, (x + 9. * fault) / 10., z / 45.);
+            h[k] += (amount
+                * r.detail
+                * (0.85 * block + 1.12 * fluting + 0.48 * noise(seed ^ 2, x / 3.6, z / 4.)))
+                as f32;
         }
     }
 }

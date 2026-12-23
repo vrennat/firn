@@ -122,21 +122,21 @@ fn build(seed: u64) -> Result<()> {
         vista(
             &w,
             &mesh,
-            p + DVec3::Y * 5.,
-            look - DVec3::Y * 0.58,
+            p + DVec3::Y * 7.,
+            look - DVec3::Y * if i == 5 { 0.38 } else { 0.69 },
             795.,
             &format!("drop-{}", i + 1),
         )?;
     }
     println!("{names}");
     fs::write("evidence/8/drops.csv", names)?;
-    let valley = DVec3::new(1550., w.height(1550., 3060.) + 4., 3060.);
+    let valley = DVec3::new(1570., w.height(1570., 3120.) + 3., 3120.);
     vista(
         &w,
         &mesh,
         valley,
-        DVec3::new(-0.025, 0.31, -1.),
-        1050.,
+        DVec3::new(-0.025, 0.32, -1.),
+        1200.,
         "valley",
     )?;
     let eye = DVec3::new(-740., 4450., 4550.);
@@ -145,7 +145,7 @@ fn build(seed: u64) -> Result<()> {
         &mesh,
         eye,
         DVec3::new(1550., 2240., 1330.) - eye,
-        1150.,
+        1060.,
         "aerial",
     )
 }
@@ -315,11 +315,11 @@ fn mesh(w: &World) -> Vec<Vertex> {
             let light = n.dot(sun).max(0.) * w.sun_visibility(x, z, 121f64.to_radians(), 0.48);
             let rock = n.y < 0.643 || w.appearance(x, z).depth < 0.015;
             let color = if rock {
-                Vec3::new(44., 48., 63.) + Vec3::new(129., 107., 87.) * light
+                Vec3::new(44., 48., 63.) + Vec3::new(91., 82., 75.) * light
             } else {
-                let base = Vec3::new(94., 132., 184.) + Vec3::new(155., 118., 68.) * light;
+                let base = Vec3::new(81., 118., 169.) + Vec3::new(175., 135., 84.) * light;
                 if w.groomed(x, z) {
-                    base * Vec3::new(0.88, 0.97, 1.)
+                    base * Vec3::new(0.95, 0.985, 1.)
                 } else {
                     base
                 }
