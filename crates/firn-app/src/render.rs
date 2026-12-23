@@ -119,7 +119,7 @@ pub fn pipeline(
             module,
             entry_point: Some(entry),
             compilation_options: Default::default(),
-            targets: &targets,
+            targets: if entry == "mask" { &[] } else { &targets },
         }),
         multiview_mask: None,
         cache: None,
@@ -172,6 +172,7 @@ struct Frame {
 }
 use crate::{light::*, post::*, settings::Settings};
 pub struct Renderer {
+    objects: crate::objects::Objects,
     terrain: RenderPipeline,
     sky: RenderPipeline,
     caster: RenderPipeline,
@@ -249,6 +250,7 @@ impl Renderer {
         let clip = Clip::new(d);
         let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i]));
         Self {
+            objects: crate::objects::Objects::new(d, &scene, &light, &crate::models::mannequin()),
             terrain,
             sky,
             caster,
@@ -273,8 +275,10 @@ impl Renderer {
         view: View,
     ) {
         let [w, h] = size;
-        let (hill, tiles, spray) = ride.snow();
+        let (hill, tiles, spray, extras) = ride.snow();
         spray.drain_new();
+        self.objects
+            .update(g, view.eye, hill, extras, &crate::models::pose(s));
         let start = crate::shell::now();
         let levels = self.clip.update(&g.queue, hill, tiles, view);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
@@ -312,6 +316,8 @@ impl Renderer {
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
             self.clip.draw(&mut pass);
+            self.objects
+                .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
         }
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -321,6 +327,8 @@ impl Renderer {
             pass.set_pipeline(&self.prepass);
             pass.set_bind_group(0, &self.groups[0], &[]);
             self.clip.draw(&mut pass);
+            self.objects
+                .draw(&mut pass, 1, &self.groups[0], &self.light);
         }
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -338,6 +346,8 @@ impl Renderer {
             self.clip.draw(&mut pass);
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
+            self.objects
+                .draw(&mut pass, 2, &self.groups[0], &self.light);
         }
         self.post.run(g, &mut enc, t, target, self.cfg);
         g.queue.submit([enc.finish()]);

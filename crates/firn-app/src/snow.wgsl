@@ -104,5 +104,6 @@ fn history(p:vec2f)->f32{
  color+=vec3f(.38,.77,1.)*fresnel*(.1+gloss*.6)+lit*shine*(.14+gloss*2.);
  color+=vec3f(.7,.91,1.)*min(.28,t.cut.z*13.);
  color+=vec3f(1.,.96,.83)*sparkle*frame.direct.w*glow;
- return vec4f(air(t.p,color),1);
+ let etched=smoothstep(17.,60.,dist)*smoothstep(.01,.43,track);
+ return vec4f(air(t.p,color)*(1.-etched*vec3f(.72,.5,.22)),1);
 }

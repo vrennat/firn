@@ -2,14 +2,17 @@
 use firn_sim::{
     demo::{DemoSim, TICK},
     input::InputFrame,
+    math::Pcg32,
     snapshot::Snapshot,
     snow::{SnowTiles, Spray},
     terrain::Terrain,
+    terrain::{Obstacle, ObstacleKind},
     test_hill::{Lane, TestHill},
 };
 
 pub struct Ride {
     pub hill: Box<dyn Terrain>,
+    pub backdrop: Vec<Obstacle>,
     sim: DemoSim,
     previous: Snapshot,
     remainder: f64,
@@ -18,17 +21,53 @@ pub struct Ride {
 impl Ride {
     pub fn new(lane: Lane) -> Self {
         let hill = TestHill::default();
-        let mut sim = DemoSim::new(lane.centre() - 5., 40., 14.);
+        let mut sim = DemoSim::new(
+            if lane == Lane::Groomed {
+                1.8
+            } else {
+                lane.centre() - 5.
+            },
+            40.,
+            14.,
+        );
         sim.step(&hill);
+        // Decorative treeline beyond the fixture's skiable lanes.
+        let mut rng = Pcg32::new(397, 73);
+        let mut backdrop = vec![];
+        for _ in 0..1840 {
+            let z = rng.range(0., 560.);
+            let x = rng.range(-158., -21.) + 7. * (z * 0.11).sin();
+            if (x * 0.06).cos() + (z * 0.12).sin() < -0.47 {
+                continue;
+            }
+            let rock = rng.unit() < 0.09;
+            backdrop.push(Obstacle {
+                kind: if rock {
+                    ObstacleKind::Rock
+                } else {
+                    ObstacleKind::Tree
+                },
+                position: glam::DVec3::new(x, hill.height(x, z), z),
+                height: rng.range(4., 16.),
+                variant: rng.next_u32(),
+                radius: rng.range(0.9, 2.5),
+            });
+        }
         Self {
+            backdrop,
             hill: Box::new(hill),
             previous: sim.snapshot().clone(),
             sim,
             remainder: 0.,
         }
     }
-    pub fn snow(&mut self) -> (&dyn Terrain, &mut SnowTiles, &mut Spray) {
-        (&*self.hill, &mut self.sim.tiles, &mut self.sim.spray)
+    pub fn snow(&mut self) -> (&dyn Terrain, &mut SnowTiles, &mut Spray, &[Obstacle]) {
+        (
+            &*self.hill,
+            &mut self.sim.tiles,
+            &mut self.sim.spray,
+            &self.backdrop,
+        )
     }
     fn step(&mut self, _input: InputFrame) {
         self.previous.clone_from(self.sim.snapshot());

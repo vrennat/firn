@@ -52,7 +52,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut camera = Camera::default();
     let mut s = ride.advance(0., Default::default());
     let mut view = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
-    for _ in 0..192 {
+    for _ in 0..if name == "far-tracks" { 1536 } else { 192 } {
         s = ride.advance(1. / 60., Default::default());
         view = camera.update(
             &s,
@@ -62,10 +62,16 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             Default::default(),
         );
     }
-    let at = s.com;
+    let mut at = s.com;
+    if name == "far-tracks" {
+        at = glam::DVec3::new(60., ride.hill.height(60., 191.), 191.);
+    }
+    if name == "vista" {
+        at = glam::DVec3::new(-7., ride.hill.height(-7., 138.) + 5., 138.);
+    }
     let offset = match name {
-        "vista" => Some(glam::DVec3::new(-21., 2., -12.)),
-        "far-tracks" => Some(glam::DVec3::new(422., 280., 0.)),
+        "vista" => Some(glam::DVec3::new(-15., 12.5, -37.)),
+        "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
         "backlit-spray" => {
             renderer.cfg.sun = [0.18, 0.19, -1.];
             Some(glam::DVec3::new(0.7, -0.3, 5.4))
@@ -77,7 +83,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.eye = at + offset;
         view.direction = (-offset).normalize();
         view.roll = 0.;
-        view.fov = 52.;
+        view.fov = if name == "far-tracks" { 27. } else { 52. };
     }
     renderer.draw(
         &gpu,
