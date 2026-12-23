@@ -1,13 +1,41 @@
 //! Optional pass counters. Never stall the render thread for a readback.
 use crate::render::Gpu;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU32, Ordering},
+};
 use wgpu::*;
+const N: usize = 18;
+#[cfg(not(target_arch = "wasm32"))]
+pub const NAMES: [&str; N] = [
+    "near shadow",
+    "far shadow",
+    "prepass",
+    "forward",
+    "grooves",
+    "ambient + shafts",
+    "spawn",
+    "spray",
+    "bright",
+    "down 1",
+    "down 2",
+    "down 3",
+    "down 4",
+    "up 4",
+    "up 3",
+    "up 2",
+    "up 1",
+    "grade",
+];
 pub struct Timer {
+    active: std::cell::Cell<u32>,
     queries: QuerySet,
     resolve: Buffer,
     read: Buffer,
-    result: Arc<Mutex<Option<[f32; 5]>>>,
+    result: Arc<Mutex<Option<[f32; N]>>>,
     waiting: bool,
+    mapping: bool,
+    ready: Arc<AtomicU32>,
 }
 impl Timer {
     #[cfg(not(target_arch = "wasm32"))]
@@ -18,12 +46,12 @@ impl Timer {
         let queries = d.create_query_set(&QuerySetDescriptor {
             label: Some("pass durations"),
             ty: QueryType::Timestamp,
-            count: 10,
+            count: N as u32 * 2,
         });
         let make = |usage| {
             d.create_buffer(&BufferDescriptor {
                 label: None,
-                size: 80,
+                size: N as u64 * 16,
                 usage,
                 mapped_at_creation: false,
             })
@@ -34,53 +62,87 @@ impl Timer {
             read: make(BufferUsages::MAP_READ | BufferUsages::COPY_DST),
             result: Default::default(),
             waiting: false,
+            mapping: false,
+            ready: Default::default(),
+            active: Default::default(),
         })
     }
     pub fn writes(&self, slot: u32) -> Option<RenderPassTimestampWrites<'_>> {
-        (!self.waiting).then_some(RenderPassTimestampWrites {
+        if self.waiting {
+            return None;
+        }
+        self.active.set(self.active.get() | (1 << slot));
+        Some(RenderPassTimestampWrites {
             query_set: &self.queries,
             beginning_of_pass_write_index: Some(slot * 2),
             end_of_pass_write_index: Some(slot * 2 + 1),
         })
     }
-    pub fn finish(&mut self, g: &Gpu, enc: &mut CommandEncoder) {
-        if self.waiting {
+    pub fn compute(&self, slot: u32) -> Option<ComputePassTimestampWrites<'_>> {
+        let w = self.writes(slot)?;
+        Some(ComputePassTimestampWrites {
+            query_set: w.query_set,
+            beginning_of_pass_write_index: w.beginning_of_pass_write_index,
+            end_of_pass_write_index: w.end_of_pass_write_index,
+        })
+    }
+    pub fn finish(&mut self, g: &Gpu) {
+        if self.mapping {
             let _ = g.device.poll(PollType::Poll);
             self.waiting = self.result.lock().unwrap().is_none();
+            self.mapping = self.waiting;
             return;
         }
-        enc.resolve_query_set(&self.queries, 0..10, &self.resolve, 0);
-        enc.copy_buffer_to_buffer(&self.resolve, 0, &self.read, 0, 80);
+        if !self.waiting {
+            let active = self.active.take();
+            let ready = self.ready.clone();
+            // Metal can return a zero endpoint for the final pass when
+            // resolving in the same submission. Wait for completion via
+            // callback so F1 never blocks the render thread.
+            g.queue
+                .on_submitted_work_done(move || ready.store(active, Ordering::Release));
+            self.waiting = true;
+        }
+        let _ = g.device.poll(PollType::Poll);
+        self.resolve_ready(g);
+    }
+    pub fn resolve_ready(&mut self, g: &Gpu) {
+        let active = self.ready.swap(0, Ordering::Acquire);
+        if active == 0 {
+            return;
+        }
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        enc.resolve_query_set(&self.queries, 0..N as u32 * 2, &self.resolve, 0);
+        enc.copy_buffer_to_buffer(&self.resolve, 0, &self.read, 0, N as u64 * 16);
         let read = self.read.clone();
         let result = self.result.clone();
         let scale = g.queue.get_timestamp_period() * 1e-6;
         let previous = result.lock().unwrap().take();
         enc.map_buffer_on_submit(&self.read, MapMode::Read, .., move |ok| {
-            let mut ms = [0.; 5];
+            let mut ms = [0.; N];
             if ok.is_ok() {
                 if let Ok(view) = read.get_mapped_range(..) {
                     let ns: &[u64] = bytemuck::cast_slice(&view);
-                    // Cascades, depth, intervening occlusion, forward, particles + post.
-                    for (i, (a, b)) in [(0, 3), (4, 5), (5, 6), (6, 7), (7, 9)]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        ms[i] = ns[b].saturating_sub(ns[a]) as f32 * scale;
+                    for (i, pair) in ns.chunks_exact(2).enumerate() {
+                        if active & (1 << i) != 0 {
+                            ms[i] = pair[1].saturating_sub(pair[0]) as f32 * scale;
+                        }
                     }
                 }
                 read.unmap();
             }
             if let Some(prev) = previous {
-                for i in 0..5 {
+                for i in 0..N {
                     ms[i] = ms[i] * 0.18 + prev[i] * 0.82;
                 }
             }
             *result.lock().unwrap() = Some(ms);
         });
-        self.waiting = true;
+        g.queue.submit([enc.finish()]);
+        self.mapping = true;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn sample(&self) -> Option<[f32; 5]> {
+    pub fn sample(&self) -> Option<[f32; N]> {
         *self.result.lock().unwrap()
     }
 }

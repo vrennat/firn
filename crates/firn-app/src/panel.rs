@@ -138,10 +138,16 @@ impl Tools {
                 ));
                 if let Some(timer) = &r.timer {
                     if let Some(ms) = timer.sample() {
-                        self.gpu = Some(ms);
+                        self.gpu = Some([
+                            ms[0] + ms[1],
+                            ms[2],
+                            ms[5],
+                            ms[3],
+                            ms[6..].iter().sum::<f32>() + ms[4],
+                        ]);
                     }
                     if let Some(times) = self.gpu {
-                        for (label, v) in ["Sun", "Depth", "Occlusion", "Forward", "Spray + post"]
+                        for (label, v) in ["Sun", "Depth", "Occlusion", "Forward", "Tracks + FX"]
                             .iter()
                             .zip(times)
                         {

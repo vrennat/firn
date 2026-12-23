@@ -125,6 +125,7 @@ impl Grooves {
         enc: &mut CommandEncoder,
         skier: DVec3,
         marks: Vec<SkiMark>,
+        timer: Option<&crate::timing::Timer>,
     ) -> Vec4 {
         let centre = (skier.xz() * RATE).round().as_ivec2();
         let origin = centre - N / 2;
@@ -205,6 +206,7 @@ impl Grooves {
                 g.queue.write_buffer(&self.instances, 0, bytes);
             }
             let mut p = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: timer.and_then(|t| t.writes(4)),
                 color_attachments: &[attachment(
                     &self.view,
                     None,

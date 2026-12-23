@@ -116,6 +116,7 @@ impl Post {
         );
         g.queue
             .write_buffer(&self.params, 64, bytemuck::bytes_of(&previous));
+        let mut slot = 8;
         let mut apply = |pipe: &RenderPipeline,
                          source: &TextureView,
                          dest: &TextureView,
@@ -138,17 +139,14 @@ impl Post {
                 LoadOp::Clear(Color::BLACK)
             };
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                timestamp_writes: if extra.is_some() {
-                    timer.and_then(|t| t.writes(4))
-                } else {
-                    None
-                },
+                timestamp_writes: timer.and_then(|t| t.writes(slot)),
                 color_attachments: &[attachment(dest, None, load)],
                 ..Default::default()
             });
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
+            slot += 1;
         };
         let chain = &t.pyramid;
         apply(&self.bright, &t.hdr, &chain[0], false, None);
@@ -196,6 +194,7 @@ impl Effects {
         t: &Targets,
         scene: &BindGroup,
         light: &crate::light::Light,
+        timer: Option<&crate::timing::Timer>,
     ) {
         let z = bind(
             d,
@@ -203,6 +202,7 @@ impl Effects {
             &[BindingResource::TextureView(&t.depth)],
         );
         let mut p = enc.begin_render_pass(&RenderPassDescriptor {
+            timestamp_writes: timer.and_then(|t| t.writes(5)),
             color_attachments: &[attachment(&t.effects, None, LoadOp::Clear(Color::BLACK))],
             ..Default::default()
         });

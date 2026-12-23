@@ -100,6 +100,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.roll = 0.;
         view.fov = if name == "far-tracks" { 27. } else { 52. };
     }
+    renderer.timer = crate::timing::Timer::new(&gpu.device);
     renderer.draw(
         &gpu,
         &texture.create_view(&Default::default()),
@@ -131,6 +132,18 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     gpu.queue.submit([enc.finish()]);
     buffer.map_async(MapMode::Read, .., |r| r.unwrap());
     gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+    if let Some(t) = &mut renderer.timer {
+        t.resolve_ready(&gpu);
+        gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+    }
+    if let Some(ms) = renderer.timer.take().and_then(|t| t.sample()) {
+        eprintln!("GPU pass intervals can overlap, {name} at {width}x{height} (ms)");
+        for (label, duration) in crate::timing::NAMES.iter().zip(ms) {
+            eprintln!("  {label:16} {duration:.5}");
+        }
+    } else {
+        eprintln!("GPU timestamps unavailable");
+    }
     let data = buffer.get_mapped_range(..).unwrap();
     let mut pixels = Vec::new();
     for row in data.chunks_exact(stride as usize) {

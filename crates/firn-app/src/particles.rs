@@ -139,6 +139,7 @@ impl Particles {
         eye: Vec4,
         height: f32,
         c: Settings,
+        timer: Option<&crate::timing::Timer>,
     ) {
         let copies = if c.medium { COPIES / 3 } else { COPIES };
         let copies = ((copies as f32 * c.particles.clamp(0.2, 1.)).round() as usize).max(2);
@@ -162,7 +163,10 @@ impl Particles {
         g.queue
             .write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
         {
-            let mut pass = enc.begin_compute_pass(&ComputePassDescriptor::default());
+            let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
+                timestamp_writes: timer.and_then(|t| t.compute(6)),
+                ..Default::default()
+            });
             pass.set_pipeline(&self.compute);
             pass.set_bind_group(0, &self.inputs, &[]);
             pass.dispatch_workgroups((count as u32).div_ceil(64), 1, 1);
@@ -176,6 +180,7 @@ impl Particles {
             ],
         );
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+            timestamp_writes: timer.and_then(|t| t.writes(7)),
             color_attachments: &[attachment(&t.hdr, None, LoadOp::Load)],
             ..Default::default()
         });

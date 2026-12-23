@@ -310,7 +310,9 @@ impl Renderer {
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
-        let grooves = self.grooves.stamp(g, &mut enc, s.com, ride.marks());
+        let grooves = self
+            .grooves
+            .stamp(g, &mut enc, s.com, ride.marks(), self.timer.as_ref());
         let tangent = (ride.groomer_direction)(s.com.x, s.com.z).normalize_or_zero();
         let groom = Vec4::new(
             tangent.y as f32,
@@ -390,8 +392,14 @@ impl Renderer {
             self.objects
                 .draw(&mut pass, 1, &self.groups[0], &self.light);
         }
-        self.effects
-            .run(&g.device, &mut enc, t, &self.groups[0], &self.light);
+        self.effects.run(
+            &g.device,
+            &mut enc,
+            t,
+            &self.groups[0],
+            &self.light,
+            self.timer.as_ref(),
+        );
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(3)),
@@ -421,6 +429,7 @@ impl Renderer {
             frame.eye,
             hill.height(view.eye.x, view.eye.z) as f32,
             self.cfg,
+            self.timer.as_ref(),
         );
         self.post.run(
             g,
@@ -432,9 +441,9 @@ impl Renderer {
             vp * sun.extend(0.),
             self.timer.as_ref(),
         );
-        if let Some(t) = &mut self.timer {
-            t.finish(g, &mut enc);
-        }
         g.queue.submit([enc.finish()]);
+        if let Some(t) = &mut self.timer {
+            t.finish(g);
+        }
     }
 }
