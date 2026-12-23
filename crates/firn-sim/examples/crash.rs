@@ -64,7 +64,7 @@ fn main() {
             if k % 100 == 0 && k <= 1100 {
                 let mut snap = Snapshot::default();
                 rag.write_snapshot(&mut snap);
-                frames.push(snap);
+                frames.push((snap, spray.parcels.clone()));
             }
             if k % 500 == 0 || k < 500 && k % 100 == 0 || rag.finished() {
                 let b = rag.bodies();
@@ -112,22 +112,22 @@ fn main() {
 }
 
 #[cfg(crash_png)]
-fn strip(frames: &[Snapshot], top: bool) {
+fn strip(frames: &[(Snapshot, Vec<firn_sim::snow::Parcel>)], top: bool) {
     use std::{fs, io::BufWriter};
-    const W: usize = 1680;
+    const W: usize = 2016;
     const H: usize = 600;
     let mut rgb = vec![255u8; W * H * 3];
-    for (k, s) in frames.iter().enumerate() {
-        let (x0, y0) = ((k % 12 * 140) as i32, (k / 12 * 200) as i32);
+    for (k, (s, parcels)) in frames.iter().enumerate() {
+        let (x0, y0) = ((k % 12 * 168) as i32, (k / 12 * 200) as i32);
         let mut pixel = |x: i32, y: i32, c: [u8; 3]| {
-            if (0..139).contains(&x) && (0..199).contains(&y) {
+            if (0..167).contains(&x) && (0..199).contains(&y) {
                 let j = ((y0 + y) as usize * W + (x0 + x) as usize) * 3;
                 rgb[j..j + 3].copy_from_slice(&c);
             }
         };
-        let scale = 56.;
+        let scale = 50.;
         for y in 0..199 {
-            for x in 0..139 {
+            for x in 0..167 {
                 pixel(
                     x,
                     y,
@@ -141,7 +141,7 @@ fn strip(frames: &[Snapshot], top: bool) {
         }
         let project = |p: DVec3| {
             (
-                (70. + scale * (p.z - s.pelvis.p.z)) as i32,
+                (84. + scale * (p.z - s.pelvis.p.z)) as i32,
                 if top {
                     (100. - scale * (p.x - s.pelvis.p.x)) as i32
                 } else {
@@ -149,6 +149,14 @@ fn strip(frames: &[Snapshot], top: bool) {
                 },
             )
         };
+        for p in parcels {
+            let (x, y) = project(p.position);
+            pixel(x, y, [255; 3]);
+            if p.mass > 0.002 {
+                pixel(x + 1, y, [255; 3]);
+                pixel(x, y + 1, [255; 3]);
+            }
+        }
         let mut line = |a: DVec3, b: DVec3, r: i32, c: [u8; 3]| {
             let (x, y) = project(a);
             let (u, v) = project(b);
@@ -176,7 +184,11 @@ fn strip(frames: &[Snapshot], top: bool) {
                 ski.point(-DVec3::Z * 0.88),
                 ski.point(DVec3::Z * 0.88),
                 1,
-                [0, 131, 141],
+                if s.skis[side].attached {
+                    [0, 131, 141]
+                } else {
+                    [127, 68, 163]
+                },
             );
             let knee = body[leg].point(-DVec3::Y * 0.215);
             line(body[0].p, knee, 5, tone);

@@ -100,9 +100,9 @@ fn mass_error(r: &Ragdoll, tiles: &SnowTiles, spray: &Spray) -> f64 {
 fn trial(id: usize, hill: &TestHill) -> (usize, f64, bool) {
     let mut rng = Pcg32::new(id as u64, 987);
     let plane = Plane::preset(
-        if id % 40 == 0 {
+        if id.is_multiple_of(40) {
             45.
-        } else if id % 8 == 0 {
+        } else if id.is_multiple_of(8) {
             rng.range(22., 44.)
         } else {
             rng.range(0., 3.)
@@ -132,7 +132,7 @@ fn trial(id: usize, hill: &TestHill) -> (usize, f64, bool) {
         base,
         objects: Vec::new(),
     };
-    if id % 3 == 0 {
+    if id.is_multiple_of(3) {
         for k in 0..6 {
             let at = p + v * rng.range(0.25, 2.) + DVec3::X * rng.range(-1., 1.);
             field.objects.push(Obstacle {
@@ -361,5 +361,57 @@ fn impact_at_45_mps() {
         }
         assert!(fastest > 30.);
         assert!(r.bodies()[2].pose.p.z < 3.);
+    }
+}
+
+#[test]
+fn steep_ice_times_out_and_can_restart() {
+    let ground = Plane::preset(45., SnowPreset::Ice);
+    let q = DQuat::from_rotation_x(ground.slope);
+    let input = start(DVec3::Y, q, q * DVec3::Z * 22., DVec3::X * 4.);
+    let mut r = Ragdoll::from_skier(&input);
+    let mut tiles = SnowTiles::new(48);
+    let mut spray = Spray::default();
+    while !r.finished() {
+        r.step(&ground, &mut tiles, &mut spray, 0.002, |_| {});
+    }
+    assert!(!r.at_rest());
+    assert!(r.bodies()[0].velocity.z > 1.);
+    assert!((r.time() - CrashTuning::default().timeout).abs() < 0.003);
+    let mass = tiles.net_mass();
+    assert!(r.displaced_mass() > 0.);
+    // Reset at a saved pose even if still moving. Session snow stays put.
+    r = Ragdoll::from_skier(&input);
+    assert_eq!(r.time(), 0.);
+    assert!(!r.finished());
+    assert_eq!(r.attached(), [true, true]);
+    assert_eq!(tiles.net_mass(), mass);
+}
+
+#[test]
+fn binding_threshold_is_sustained() {
+    for rate in [500, 1000, 2000] {
+        let ground = Plane::preset(0., SnowPreset::FirmGroomed);
+        let mut r = Ragdoll::with_tuning(
+            &launch(1.),
+            CrashTuning {
+                twist_release: 0.,
+                lean_release: 0.,
+                ..CrashTuning::default()
+            },
+        );
+        let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+        let mut releases = [0; 2];
+        for _ in 0..rate {
+            r.step(&ground, &mut tiles, &mut spray, 1. / f64::from(rate), |e| {
+                if let SimEvent::BindingRelease { ski } = e {
+                    releases[ski] += 1;
+                }
+            });
+            if r.time() < 0.015 {
+                assert_eq!(releases, [0; 2]);
+            }
+        }
+        assert_eq!(releases, [1; 2]);
     }
 }

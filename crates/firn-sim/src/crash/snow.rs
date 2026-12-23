@@ -17,6 +17,7 @@ struct Print {
     rho: f64,
     broken: bool,
     firm: bool,
+    mu: f64,
 }
 
 #[derive(Default)]
@@ -156,10 +157,11 @@ impl Contacts {
         let point_v = b.velocity + b.spin.cross(arm);
         let slip = point_v - n * point_v.dot(n);
         let speed = slip.length();
+        let mut mu = 0.;
         if speed > 1e-10 {
             let dir = slip / speed;
             let ice = f64::from(p.surface.weight(SurfaceKind::Ice));
-            let mu = if ski {
+            mu = if ski {
                 let left = b.pose.left();
                 let edge = left.dot(n).abs() * left.dot(dir).abs();
                 p.mu + t.edge_grip * edge + if free { t.brake } else { 0. }
@@ -192,6 +194,7 @@ impl Contacts {
         }
         let print = Print {
             body: i,
+            mu,
             local,
             from,
             n,
@@ -200,7 +203,7 @@ impl Contacts {
             speed: closing + speed * 0.12,
             rho: load.rho,
             broken,
-            firm: p.loading(0.).slope > 1e6 || (crust && !broken),
+            firm: p.loading(0.).slope > t.firm_stiffness || (crust && !broken),
         };
         let index = usize::from(ski);
         let k = self.counts[index];
@@ -233,15 +236,28 @@ impl Contacts {
             let hard = print.firm
                 || (depth > 0.04 && {
                     terrain.profile(end.x, end.z, &mut rag.profile);
-                    rag.profile.loading(0.).slope > 1e6
+                    rag.profile.loading(0.).slope > rag.tune.firm_stiffness
                 });
-            let max_d = if hard { 0.003 } else { 0.48 };
+            let max_d = if hard {
+                rag.tune.firm_sink
+            } else {
+                rag.tune.soft_sink
+            };
             if depth > max_d {
                 // An anchor may have pulled a resting contact back into the
                 // floor. Cancel its inward speed at the corrected surface.
                 let arm = end - b.pose.p - print.n * print.radius;
                 let closing = -(b.velocity + b.spin.cross(arm)).dot(print.n);
-                impulse(b, arm, print.n, closing, f64::INFINITY);
+                let j = impulse(b, arm, print.n, closing, f64::INFINITY);
+                let v = b.velocity + b.spin.cross(arm);
+                let slip = v - print.n * v.dot(print.n);
+                impulse(
+                    b,
+                    arm,
+                    -slip.normalize_or_zero(),
+                    slip.length(),
+                    j * print.mu,
+                );
                 b.pose.p.y += (depth - max_d) / print.n.y;
             }
             let d = depth.max(print.depth.min(max_d)).min(max_d);
@@ -320,14 +336,17 @@ impl Print {
             });
         }
         if airborne > 0. {
-            let kick = (0.35 * self.speed).min(8.);
+            // Ejected snow carries tangential momentum. The incoming
+            // normal component has already been stopped by the snowpack.
+            let carry = (travel - self.n * travel.dot(self.n)) * (t.spray_carry / h);
+            let kick = (t.spray_lift * self.speed).min(t.spray_max_speed);
             spray.throw(Thrown {
                 edge: [end - span, end + span],
                 previous_edge: [self.from - span, self.from + span],
                 span: h,
                 parcel: Parcel {
                     position: end + self.n * (d - self.radius + 0.03),
-                    velocity: travel * (0.32 / h) + kick * (self.n + side * rng.range(-1., 1.)),
+                    velocity: carry + kick * (self.n + side * rng.range(-1., 1.)),
                     mass: airborne,
                     density: self.rho,
                     age: 0.,

@@ -37,44 +37,39 @@ fn joint(parent: usize, a: DVec3, b: DVec3, limit: Limit, pitch: f64, strength: 
 
 fn skeleton(t: &CrashTuning) -> [Joint; N - 1] {
     let y = DVec3::Y;
-    let spine = ball(0.12, t.spine);
-    let mut j = [joint(0, y * 0.09, -y * 0.095, spine, 0.42, 2.0); N - 1];
-    j[1] = joint(1, y * 0.095, -y * 0.12, spine, 0.36, 2.0);
-    j[2] = joint(2, y * 0.14, -y * 0.11, ball(0., t.neck), 0.43, 0.65);
+    let [spine, shoulder_centre, hip, ankle] = t.neutral_pitch;
+    let spine = ball(spine, t.spine);
+    let motor = |parent, a, b, limit, k: usize| {
+        joint(parent, a, b, limit, t.tuck_pitch[k], t.motor_gain[k])
+    };
+    let mut j = [motor(0, y * 0.09, -y * 0.095, spine, 0); N - 1];
+    j[1] = motor(1, y * 0.095, -y * 0.12, spine, 1);
+    j[2] = motor(2, y * 0.14, -y * 0.11, ball(0., t.neck), 2);
     j[13] = joint(2, -DVec3::Z * 0.19, DVec3::ZERO, ball(0., [0., 0.]), 0., 0.);
     for (i, side) in [1., -1.].into_iter().enumerate() {
         let arm = 4 + 3 * i;
         let leg = 10 + 2 * i;
-        let mut shoulder = joint(
+        let mut shoulder = motor(
             2,
             DVec3::new(side * 0.205, 0.095, 0.),
             y * 0.155,
-            ball(-0.76, t.shoulder),
-            -0.83,
-            0.65,
+            ball(shoulder_centre, t.shoulder),
+            3,
         );
-        shoulder.target *= DQuat::from_rotation_y(-side * 0.32);
+        shoulder.target *= DQuat::from_rotation_y(-side * t.shoulder_turn);
         j[arm - 1] = shoulder;
-        j[arm] = joint(
-            arm,
-            -y * 0.155,
-            y * 0.135,
-            Limit::Hinge(-t.elbow),
-            -1.95,
-            0.42,
-        );
-        j[arm + 1] = joint(arm + 1, -y * 0.135, y * 0.07, ball(0., t.wrist), -0.1, 0.08);
-        j[leg - 1] = joint(
+        j[arm] = motor(arm, -y * 0.155, y * 0.135, Limit::Hinge(-t.elbow), 4);
+        j[arm + 1] = motor(arm + 1, -y * 0.135, y * 0.07, ball(0., t.wrist), 5);
+        j[leg - 1] = motor(
             0,
             DVec3::new(side * 0.105, -0.035, 0.),
             y * 0.215,
-            ball(-0.68, t.hip),
-            -1.28,
-            1.4,
+            ball(hip, t.hip),
+            6,
         );
-        j[leg - 1].target *= DQuat::from_rotation_z(side * 0.16);
-        j[leg] = joint(leg, -y * 0.215, y * 0.215, Limit::Hinge(t.knee), 1.68, 1.3);
-        j[SKI + i - 1] = joint(leg + 1, -y * 0.215, ANKLE, ball(-0.26, t.ankle), -0.25, 1.);
+        j[leg - 1].target *= DQuat::from_rotation_z(side * t.hip_splay);
+        j[leg] = motor(leg, -y * 0.215, y * 0.215, Limit::Hinge(t.knee), 7);
+        j[SKI + i - 1] = motor(leg + 1, -y * 0.215, ANKLE, ball(ankle, t.ankle), 8);
     }
     j
 }
