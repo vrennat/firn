@@ -584,6 +584,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 name = "firn-app"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
  "bytemuck",
  "cpal",
  "egui",
@@ -594,6 +595,8 @@ dependencies = [
  "gilrs",
  "glam",
  "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "png",
  "pollster",
  "ron",
