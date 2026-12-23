@@ -10,25 +10,7 @@ fn world() -> &'static World {
     static WORLD: OnceLock<World> = OnceLock::new();
     WORLD.get_or_init(|| {
         let mut w = World::generate(DEFAULT_SEED).unwrap();
-        w.apply_conditions(
-            &WeatherPreset {
-                name: "Winter".into(),
-                summary: String::new(),
-                seed: 3,
-                base: vec![BasePack {
-                    from_elevation: 0.,
-                    layers: SnowPreset::SettledPowder.column(1.5).layers,
-                }],
-                hours: vec![],
-                reference_elevation: 2000.,
-                latitude: 46.,
-                day_of_year: 32,
-                run_hour: 12.,
-                falling_snow: 0.,
-                murk: 0.,
-            },
-            &SnowTuning::default(),
-        );
+        w.apply_conditions(&winter(), &SnowTuning::default());
         w
     })
 }
@@ -253,4 +235,38 @@ fn named_pitches() {
         }
     }
     assert_eq!(passed, 4);
+}
+
+fn winter() -> WeatherPreset {
+    WeatherPreset {
+        name: "Winter".into(),
+        summary: String::new(),
+        seed: 3,
+        base: vec![BasePack {
+            from_elevation: 0.,
+            layers: SnowPreset::SettledPowder.column(1.5).layers,
+        }],
+        hours: vec![],
+        reference_elevation: 2000.,
+        latitude: 46.,
+        day_of_year: 32,
+        run_hour: 12.,
+        falling_snow: 0.,
+        murk: 0.,
+    }
+}
+
+#[test]
+fn scheduling_preserves_snow() {
+    let mut w = World::from_bytes(&world().to_bytes()).unwrap();
+    w.apply_with_workers(&winter(), &SnowTuning::default(), 1);
+    let serial = std::mem::replace(&mut w.snow, snow::Snow::bare());
+    let grid = std::mem::take(&mut w.grid);
+    w.grid.resize(grid.len(), Sample::default());
+    w.apply_with_workers(&winter(), &SnowTuning::default(), 4);
+    assert!(w.snow == serial);
+    for (p, q) in w.grid.iter().zip(grid) {
+        assert_eq!(p.y.to_bits(), q.y.to_bits());
+        assert_eq!(p.amplitude.to_bits(), q.amplitude.to_bits())
+    }
 }

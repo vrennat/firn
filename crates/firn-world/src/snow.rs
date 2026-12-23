@@ -9,7 +9,7 @@ const COUNT: usize = 8 * 8 * 4 * 3 * 2;
 const SCALES: usize = 21;
 const ROCK: u8 = 8;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 struct Node {
     id: u16,
     scale: u8,
@@ -20,6 +20,7 @@ impl Node {
         (self.id as usize * 2 + (self.flags & GROOM) as usize) * SCALES + self.scale as usize
     }
 }
+#[derive(PartialEq)]
 pub(crate) struct Snow {
     nodes: Vec<Node>,
     profiles: Vec<ContactProfile>,
@@ -42,11 +43,82 @@ impl Snow {
         weights(x, z, 4., M).map(|(k, w)| (&self.profiles[self.lookup[self.nodes[k].key()]], w))
     }
 }
+// Discover all occupied scales before running weather. Each job has exclusive
+// output storage. Reduce in bin order, independent of thread scheduling.
+#[derive(Default)]
+struct Job {
+    site: Option<SiteParams>,
+    scales: [u32; 2],
+    profiles: Vec<(usize, ContactProfile)>,
+}
+
+fn solve(jobs: &mut [Job], preset: &WeatherPreset, tuning: &SnowTuning) {
+    for job in jobs {
+        let Some(site) = job.site else { continue };
+        let column = weather::build_column(preset, &site).0;
+        for (groom, scales) in job.scales.into_iter().enumerate() {
+            if scales == 0 {
+                continue;
+            }
+            let groomed;
+            let source = if groom == 1 {
+                groomed = weather::groom(&column, preset);
+                &groomed
+            } else {
+                &column
+            };
+            for scale in 1..SCALES {
+                if scales & (1 << scale) == 0 {
+                    continue;
+                }
+                let mut pack = source.clone();
+                for layer in &mut pack.layers {
+                    layer.mass *= scale as f64 / 16.
+                }
+                job.profiles.push((
+                    groom * SCALES + scale,
+                    ContactProfile::from_column(&pack, tuning),
+                ))
+            }
+        }
+    }
+}
+
+fn schedule(jobs: &mut [Job], preset: &WeatherPreset, tuning: &SnowTuning, workers: usize) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if workers > 1 {
+        let size = jobs.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            for chunk in jobs.chunks_mut(size) {
+                scope.spawn(move || solve(chunk, preset, tuning));
+            }
+        });
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = workers;
+    solve(jobs, preset, tuning)
+}
+
 impl World {
     pub fn archetype_count(&self) -> usize {
         self.snow.archetypes
     }
     pub fn apply_conditions(&mut self, preset: &WeatherPreset, tuning: &SnowTuning) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(6);
+        #[cfg(target_arch = "wasm32")]
+        let workers = 1;
+        self.apply_with_workers(preset, tuning, workers)
+    }
+    pub(super) fn apply_with_workers(
+        &mut self,
+        preset: &WeatherPreset,
+        tuning: &SnowTuning,
+        workers: usize,
+    ) {
         let mut snow = Snow::bare();
         snow.lookup = vec![0; COUNT * 2 * SCALES];
         let (mut east, mut north) = (0., 0.);
@@ -61,7 +133,7 @@ impl World {
             high = high.max(y)
         }
         let band = ((high - low) / 8.).max(0.01);
-        let mut columns: Vec<Option<SnowColumn>> = vec![None; COUNT * 2];
+        let mut jobs: Vec<Job> = (0..COUNT).map(|_| Job::default()).collect();
         let mut relief = Vec::with_capacity(M * M);
         for (k, m) in self.land.iter().enumerate() {
             let elevation = self.side.ground[k / M * 2 * N + k % M * 2];
@@ -88,31 +160,30 @@ impl World {
                 flags: if scale == 0 { ROCK } else { groom },
             };
             snow.nodes[k] = node;
-            let key = node.key();
-            if scale > 0 && snow.lookup[key] == 0 {
-                if columns[2 * id].is_none() {
-                    let site = SiteParams {
-                        elevation: low as f64 + band as f64 * (e as f64 + 0.5),
-                        aspect: a as f64 * TAU / 8.,
-                        slope: [7.5_f64, 22.5, 37.5, 50.][s].to_radians(),
-                        exposure: (w as f64 - 1.) * 0.7,
-                        canopy: c as f64 * 0.7,
-                    };
-                    columns[2 * id] = Some(weather::build_column(preset, &site).0);
-                    snow.archetypes += 1;
-                }
-                if groom != 0 && columns[2 * id + 1].is_none() {
-                    columns[2 * id + 1] =
-                        Some(weather::groom(columns[2 * id].as_ref().unwrap(), preset));
-                }
-                let mut pack = columns[2 * id + groom as usize].clone().unwrap();
-                for layer in &mut pack.layers {
-                    layer.mass *= scale as f64 / 16.;
-                }
-                snow.lookup[key] = snow.profiles.len();
-                snow.profiles
-                    .push(ContactProfile::from_column(&pack, tuning))
+            if scale > 0 {
+                let job = &mut jobs[id];
+                job.scales[groom as usize] |= 1 << scale;
+                job.site.get_or_insert_with(|| SiteParams {
+                    elevation: low as f64 + band as f64 * (e as f64 + 0.5),
+                    aspect: a as f64 * TAU / 8.,
+                    slope: [7.5_f64, 22.5, 37.5, 50.][s].to_radians(),
+                    exposure: (w as f64 - 1.) * 0.7,
+                    canopy: c as f64 * 0.7,
+                });
             }
+        }
+        schedule(&mut jobs, preset, tuning, workers);
+        for (id, job) in jobs.into_iter().enumerate() {
+            snow.archetypes += usize::from(job.site.is_some());
+            for (key, profile) in job.profiles {
+                snow.lookup[id * 2 * SCALES + key] = snow.profiles.len();
+                snow.profiles.push(profile);
+            }
+        }
+        for (k, node) in snow.nodes.iter().enumerate() {
+            let key = node.key();
+            let wind = self.land[k].exposure[dir] as f64 / 127.;
+            let groom = node.flags & GROOM;
             let p = &snow.profiles[snow.lookup[key]];
             let ripple = if p.depth <= 0. {
                 0.
