@@ -20,6 +20,7 @@ extern crate std;
 pub mod demo;
 pub mod input;
 pub mod math;
+pub mod ski;
 pub mod snapshot;
 pub mod snow;
 pub mod terrain;

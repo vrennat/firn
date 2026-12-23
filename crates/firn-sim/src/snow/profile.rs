@@ -43,7 +43,7 @@ pub struct SnowTuning {
     pub c_rate: f64,
     /// Multiplies `rho * vn^2`.
     pub inertia: f64,
-    /// Strength of the snow against the side of the ski, as a share of shear.
+    /// Most that the snow beside the ski can push back, as a share of shear strength.
     pub side_grip: f64,
     /// Deep, compressible snow resists sideways with a passive wedge that is
     /// larger than the ski. Multiplies shear strength of loose snow.
@@ -101,7 +101,7 @@ impl Default for SnowTuning {
             cut_speed: 0.4,
             c_rate: 3.0,
             inertia: 1.0,
-            side_grip: 0.5,
+            side_grip: 1.0,
             wedge: 3.0,
             crust_k: 5.0e9,
             crust_shear: 4.0e5,
