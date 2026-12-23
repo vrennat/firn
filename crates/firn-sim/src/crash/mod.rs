@@ -8,6 +8,7 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 mod joints;
+mod obstacles;
 mod rig;
 mod snow;
 use rig::Joint;
@@ -208,4 +209,136 @@ impl Ragdoll {
 }
 fn rocker(s: f64) -> f64 {
     (s.abs() - 0.68).max(0.) * if s > 0. { 0.42 } else { 0.14 }
+}
+
+impl Ragdoll {
+    pub fn at_rest(&self) -> bool {
+        self.quiet >= self.tune.sleep_seconds
+    }
+    pub fn finished(&self) -> bool {
+        self.at_rest() || self.elapsed >= self.tune.timeout
+    }
+
+    /// Step in seconds. The caller advances Spray once per world tick.
+    /// Drop this value on restart. No snow state is owned by the rig.
+    pub fn step(
+        &mut self,
+        terrain: &dyn crate::terrain::Terrain,
+        tiles: &mut crate::snow::SnowTiles,
+        spray: &mut crate::snow::Spray,
+        dt: f64,
+        mut event: impl FnMut(SimEvent),
+    ) {
+        if !dt.is_finite() || dt <= 0. || self.finished() {
+            return;
+        }
+        if self.elapsed == 0. {
+            event(SimEvent::Crash {
+                energy: self.bodies.iter().map(Body::kinetic).sum(),
+            });
+        }
+        let steps = crate::math::ceil(dt / 0.002) as usize;
+        let h = dt / steps as f64;
+        for _ in 0..steps {
+            if self.finished() {
+                break;
+            }
+            let old = self.bodies;
+            let work = self.work;
+            self.elapsed += h;
+            self.limp = (self.limp - h).max(0.);
+            for b in &mut self.bodies {
+                b.velocity.y -= G * h;
+                b.velocity /= 1. + h * self.tune.air_drag * b.velocity.length();
+            }
+            self.motors(h);
+            let contacts = self.contacts(terrain, tiles, h);
+            if contacts.peak > self.tune.impact_speed {
+                event(SimEvent::BodyImpact {
+                    position: contacts.point,
+                    speed: contacts.peak,
+                });
+                if contacts.peak > self.tune.limp_speed {
+                    self.limp = self.tune.limp_seconds;
+                }
+            }
+            let joint = self.solve(h);
+            let hit = self.obstacles(terrain, &old, &mut event, h);
+            contacts.commit(self, terrain, tiles, spray, h);
+            self.limit_energy(&old, self.work - work);
+            for i in 0..2 {
+                let q = self.bodies[SKI + i].pose.q.conjugate();
+                let external = q * (contacts.torque[i] + hit[i]);
+                let constraint = q * joint[i];
+                if self.binding(i, external, constraint, h) {
+                    event(SimEvent::BindingRelease { ski: i });
+                }
+            }
+            let speed = self.bodies.iter().map(|b| b.kinetic()).sum::<f64>() * 2.
+                / self.tune.masses.iter().sum::<f64>();
+            if speed < self.tune.sleep_speed * self.tune.sleep_speed {
+                self.quiet += h;
+                if self.at_rest() {
+                    for b in &mut self.bodies {
+                        b.velocity = DVec3::ZERO;
+                        b.spin = DVec3::ZERO;
+                    }
+                }
+            } else {
+                self.quiet = 0.;
+            }
+        }
+    }
+
+    fn binding(&mut self, i: usize, external: DVec3, constraint: DVec3, h: f64) -> bool {
+        if !self.attached[i] {
+            return false;
+        }
+        let over =
+            |v: DVec3| v.y.abs() > self.tune.twist_release || v.x.abs() > self.tune.lean_release;
+        if over(external) || over(constraint) {
+            self.overload[i] += h;
+        } else {
+            self.overload[i] = 0.;
+        }
+        if self.overload[i] + 1e-12 >= self.tune.release_seconds {
+            self.attached[i] = false;
+            return true;
+        }
+        false
+    }
+
+    // Split corrections and finite XPBD iteration can do spurious work.
+    // Budget by connected component so a loose ski cannot power the skier.
+    fn limit_energy(&mut self, old: &[Body; N], work: f64) {
+        let mut available = [work, 0., 0.];
+        let mut kinetic = [0.; 3];
+        let group = |i| {
+            if i < SKI || self.attached[i - SKI] {
+                0
+            } else {
+                i - SKI + 1
+            }
+        };
+        for i in self.order {
+            let b = self.bodies[i];
+            let g = group(i);
+            available[g] += old[i].kinetic() + b.mass * G * (old[i].pose.p.y - b.pose.p.y);
+            kinetic[g] += b.kinetic();
+        }
+        for (i, b) in self.bodies.iter_mut().enumerate() {
+            let g = group(i);
+            if kinetic[g] > available[g] {
+                if available[g] < 0. {
+                    b.pose = old[i].pose;
+                    b.velocity = DVec3::ZERO;
+                    b.spin = DVec3::ZERO;
+                } else {
+                    let factor = crate::math::sqrt(available[g] / kinetic[g]);
+                    b.velocity *= factor;
+                    b.spin *= factor;
+                }
+            }
+        }
+    }
 }
