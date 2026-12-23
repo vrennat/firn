@@ -1,44 +1,53 @@
 struct Slice {
- @builtin(position) pos:vec4f,
- @location(0) local:vec2f, @location(1) axis:vec2f,
- @location(2) across:vec4f,@location(3) contact:vec4f,@location(4) window:vec2f,
+    @builtin(position) pos: vec4f,
+    @location(0) local: vec2f,
+    @location(1) axis: vec2f,
+    @location(2) across: vec4f,
+    @location(3) contact: vec4f,
+    @location(4) window: vec2f,
 }
-@vertex fn stamp(@builtin(vertex_index) i:u32,@location(0) path:vec4f,@location(1) across:vec4f,
- @location(2) profile:vec4f,@location(3) relative:vec4f)->Slice{
- let uv=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1))[i];
- let local=uv*(abs(path.zw)*.5+across.z+.11);
- let clip=(path.xy+local/across.w)*vec2f(2,-2)+vec2f(-1,1);
- return Slice(vec4f(clip,0,1),local,path.zw,across,profile,relative.xy+local);
+
+@vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
+@location(2) profile: vec4f, @location(3) relative: vec4f) -> Slice {
+    let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
+    let local = uv * (abs(path.zw) * .5 + across.z + .11);
+    let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
+    return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local);
 }
+
 // Maximum blending unions overlapping slices. Separate positive and
 // negative lobes keep a later cut from inheriting a bright raised rim.
-@fragment fn imprint(s:Slice)->@location(0) vec4f{
- if any(abs(s.window)>=vec2f(s.across.w*.5)){discard;}
- let width=s.across.z;
- let across=s.across.xy;
- let along=vec2f(-across.y,across.x);
- let u=clamp(dot(s.local,along)/max(.001,dot(s.axis,along)),-.5,.5);
- let q=s.local-s.axis*u;
- let x=dot(q,across);
- let y=dot(q,along);
- let deep=max(s.contact.x,s.contact.y);
- if deep<=0.{discard;}
- let side=select(-1.,1.,s.contact.x>s.contact.y);
- let tilt=mix(s.contact.y,s.contact.x,saturate(.5+.5*x/width));
- let soft=smoothstep(.026,.078,.5*(s.contact.x+s.contact.y));
- let skid=smoothstep(.48,1.5,abs(s.contact.z));
- let base=width+skid*.048;
- let edge=width*side*.86;
- let carve=1.-smoothstep(.003,.021,abs(x-edge));
- let scraped=1.-smoothstep(base*.68,base+.013,abs(x));
- let channel=1.-smoothstep(width*.58,width+.055,abs(x));
- let track=mix(mix(carve,scraped,skid),channel,soft);
- let blend=1.-smoothstep(.004,.021,abs(y));
- let depth=mix(min(deep,.014)*(.42+.58*saturate(tilt/deep)),max(0.,tilt),soft)*track;
- let outside=side*x;
- let rimX=mix(mix(width+.014,base+.022,skid),width+.062,soft);
- let rim=1.-smoothstep(.0,mix(.024,.056,soft),abs(outside-rimX));
- let polish=saturate(.28+s.contact.w/110000.+skid*.27);
- let mask=(1.-smoothstep(base+.053,base+.105,abs(x)))*blend;
- return vec4f(sqrt(depth/.38)*blend,rim*blend*min(1.,deep*7.),track*polish*blend,mask);
+@fragment fn imprint(s: Slice) -> @location(0) vec4f {
+    if any(abs(s.window) >= vec2f(s.across.w * .5)) {
+        discard;
+    }
+    let width = s.across.z;
+    let across = s.across.xy;
+    let along = vec2f(-across.y, across.x);
+    let u = clamp(dot(s.local, along) / max(.001, dot(s.axis, along)), -.5, .5);
+    let q = s.local - s.axis * u;
+    let x = dot(q, across);
+    let y = dot(q, along);
+    let deep = max(s.contact.x, s.contact.y);
+    if deep <= 0. {
+        discard;
+    }
+    let side = select(-1., 1., s.contact.x>s.contact.y);
+    let tilt = mix(s.contact.y, s.contact.x, saturate(.5 + .5 * x / width));
+    let soft = smoothstep(.026, .078, .5 * (s.contact.x + s.contact.y));
+    let skid = smoothstep(.48, 1.5, abs(s.contact.z));
+    let base = width + skid * .048;
+    let edge = width * side * .86;
+    let carve = 1. - smoothstep(.003, .021, abs(x - edge));
+    let scraped = 1. - smoothstep(base * .68, base + .013, abs(x));
+    let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
+    let track = mix(mix(carve, scraped, skid), channel, soft);
+    let blend = 1. - smoothstep(.004, .021, abs(y));
+    let depth = mix(min(deep, .014) * (.42 + .58 * saturate(tilt / deep)), max(0., tilt), soft) * track;
+    let outside = side * x;
+    let rimX = mix(mix(width + .014, base + .022, skid), width + .062, soft);
+    let rim = 1. - smoothstep(.0, mix(.024, .056, soft), abs(outside - rimX));
+    let polish = saturate(.28 + s.contact.w / 110000. + skid * .27);
+    let mask = (1. - smoothstep(base + .053, base + .105, abs(x))) * blend;
+    return vec4f(sqrt(depth / .38) * blend, rim * blend * min(1., deep * 7.), track * polish * blend, mask);
 }

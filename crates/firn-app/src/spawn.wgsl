@@ -1,65 +1,97 @@
-struct Config{eye:vec4f,counts:vec4f,wind:vec4f}
-struct Seed{a:vec4f,b:vec4f,lastA:vec4f,lastB:vec4f,v:vec4f}
-struct Dust{p:vec4f,info:vec4f,velocity:vec4f}
-@group(0) @binding(0) var<uniform> cfg:Config;
-@group(0) @binding(1) var<storage,read> seeds:array<Seed>;
-@group(0) @binding(2) var<storage,read_write> dust:array<Dust>;
-fn random(k:u32)->f32{
- var x=k*747796405u+2891336453u;
- x=((x>>((x>>28u)+4u))^x)*277803737u;
- return f32((x>>22u)^x)*2.3283064e-10;
+struct Config {
+    eye: vec4f,
+    counts: vec4f,
+    wind: vec4f
 }
-@compute @workgroup_size(64) fn spawn(@builtin(global_invocation_id) id:vec3u){
- let i=id.x;
- let counts=vec4u(cfg.counts);
- if i>=counts.w{return;}
- let time=cfg.eye.w;
- let k=select(i/counts.y*24u+i%counts.y,18432u+i-counts.x*counts.y,i>=counts.x*counts.y);
- let r=vec3f(random(k*3u),random(k*3u+1u),random(k*3u+2u));
- let wind=cfg.wind.x;
- var p=vec3f(0);var velocity=vec3f(0.);
- var radius=.02;
- var alpha=.85;
- var haze=0.;var suspend=0.;
- if i<counts.x*counts.y{
- let seed=seeds[i/counts.y];
- let phase=random(k+83472u);
- let t=time-seed.a.w+(1.-phase)*seed.lastA.w;
- let along=random(k+458u);
- let root=mix(mix(seed.lastA.xyz,seed.lastB.xyz,along),mix(seed.a.xyz,seed.b.xyz,along),phase);
- let mass=saturate(sqrt(seed.b.w*50.));
- let powder=saturate(1.-seed.v.w/450.);
- let cloud=i%counts.y==0u;
- let life=select(.41+.59*r.z,.50+powder*1.23,cloud);
- if t>=life||t<0.||random(k+9472u)>mass{dust[i]=Dust(vec4f(0),vec4f(0),vec4f(0));return;}
- let loft=cfg.wind.z*(.29+powder*.87);
- let spread=(r-.5)*vec3f(3.,5.,3.)*loft;
- let tau=select(.54,.37,cloud);
- let drag=tau*(1.-exp(-t/tau));
- let vel=seed.v.xyz+vec3f(0.,select(0.,.52,cloud),0.)+spread+vec3f(0.,loft*1.47,0.);
- p=root-cfg.eye.xyz+vel*drag;
- velocity=vel*exp(-t/tau)-vec3f(0.,10.8*t,0.);
- p.y+=.094-select(5.4,.54,cloud)*t*t;
- p.x+=wind*(t-drag);
- let fade=(1.-smoothstep(.42,1.,t/life));
- radius=(.003+r.y*.013)*fade;
- if cloud{
- haze=1.;suspend=cfg.wind.w*step(.45,powder);
- radius=(.095+min(.61,t)*(.44+r.x*.91))*loft;
- alpha=(.026+.173*powder)*fade;
- }
- radius*=.56+.44*mass;
- alpha*=mass;
- }else{
- let cloud=i>=counts.x*counts.y+counts.z;
- let flow=vec3f(wind*sin(r.x+1.)+.43*cos(time+r.y*20.),-1.8-r.y,1.);
- p=(fract(r+(flow*time-cfg.eye.xyz)/32.)-.5)*32.;
- if cloud{
- p.y=cfg.wind.y-cfg.eye.y+.19+1.2*r.x;suspend=-1.;
- radius=.44+r.y;haze=1.;alpha=.065;
- p.x+=wind*fract(time*.27+r.y);
- }else{radius=.017+.024*r.y;}
- }
- alpha*=smoothstep(.45,1.9,length(p))*mix(1.,smoothstep(1.4,4.5,length(p)),haze);
- dust[i]=Dust(vec4f(p,radius),vec4f(alpha,haze,r.x,time),vec4f(velocity,suspend));
+
+struct Seed {
+    a: vec4f,
+    b: vec4f,
+    lastA: vec4f,
+    lastB: vec4f,
+    v: vec4f
+}
+
+struct Dust {
+    p: vec4f,
+    info: vec4f,
+    velocity: vec4f
+}
+
+@group(0) @binding(0) var<uniform> cfg: Config;
+@group(0) @binding(1) var<storage, read> seeds: array<Seed>;
+@group(0) @binding(2) var<storage, read_write> dust: array<Dust>;
+
+fn random(k: u32) -> f32 {
+    var x = k * 747796405u + 2891336453u;
+    x = ((x>>((x>>28u) + 4u))^x) * 277803737u;
+    return f32((x>>22u)^x) * 2.3283064e-10;
+}
+
+@compute @workgroup_size(64) fn spawn(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    let counts = vec4u(cfg.counts);
+    if i >= counts.w {
+        return;
+    }
+    let time = cfg.eye.w;
+    let k = select(i / counts.y * 24u + i%counts.y, 18432u + i - counts.x * counts.y, i >= counts.x * counts.y);
+    let r = vec3f(random(k * 3u), random(k * 3u + 1u), random(k * 3u + 2u));
+    let wind = cfg.wind.x;
+    var p = vec3f(0);
+    var velocity = vec3f(0.);
+    var radius = .02;
+    var alpha = .85;
+    var haze = 0.;
+    var suspend = 0.;
+    if i<counts.x * counts.y {
+        let seed = seeds[i / counts.y];
+        let phase = random(k + 83472u);
+        let t = time - seed.a.w + (1. - phase) * seed.lastA.w;
+        let along = random(k + 458u);
+        let root = mix(mix(seed.lastA.xyz, seed.lastB.xyz, along), mix(seed.a.xyz, seed.b.xyz, along), phase);
+        let mass = saturate(sqrt(seed.b.w * 50.));
+        let powder = saturate(1. - seed.v.w / 450.);
+        let cloud = i%counts.y == 0u;
+        let life = select(.41 + .59 * r.z, .50 + powder * 1.23, cloud);
+        if t >= life || t < 0. || random(k + 9472u)>mass {
+            dust[i] = Dust(vec4f(0), vec4f(0), vec4f(0));
+            return;
+        }
+        let loft = cfg.wind.z * (.29 + powder * .87);
+        let spread = (r - .5) * vec3f(3., 5., 3.) * loft;
+        let tau = select(.54, .37, cloud);
+        let drag = tau * (1. - exp(-t / tau));
+        let vel = seed.v.xyz + vec3f(0., select(0., .52, cloud), 0.) + spread + vec3f(0., loft * 1.47, 0.);
+        p = root - cfg.eye.xyz + vel * drag;
+        velocity = vel * exp(-t / tau) - vec3f(0., 10.8 * t, 0.);
+        p.y += .094 - select(5.4, .54, cloud) * t * t;
+        p.x += wind * (t - drag);
+        let fade = (1. - smoothstep(.42, 1., t / life));
+        radius = (.003 + r.y * .013) * fade;
+        if cloud {
+            haze = 1.;
+            suspend = cfg.wind.w * step(.45, powder);
+            radius = (.095 + min(.61, t) * (.44 + r.x * .91)) * loft;
+            alpha = (.026 + .173 * powder) * fade;
+        }
+        radius *= .56 + .44 * mass;
+        alpha *= mass;
+    } else {
+        let cloud = i >= counts.x * counts.y + counts.z;
+        let flow = vec3f(wind * sin(r.x + 1.) + .43 * cos(time + r.y * 20.), -1.8 - r.y, 1.);
+        p = (fract(r + (flow * time - cfg.eye.xyz) / 32.) - .5) * 32.;
+        if cloud {
+            p.y = cfg.wind.y - cfg.eye.y + .19 + 1.2 * r.x;
+            suspend = -1.;
+            radius = .44 + r.y;
+            haze = 1.;
+            alpha = .065;
+            p.x += wind * fract(time * .27 + r.y);
+        } else {
+            radius = .017 + .024 * r.y;
+        }
+    }
+    alpha *= smoothstep(.45, 1.9, length(p)) * mix(1., smoothstep(1.4, 4.5, length(p)), haze);
+    dust[i] = Dust(vec4f(p, radius), vec4f(alpha, haze, r.x, time), vec4f(velocity, suspend));
 }
