@@ -1,0 +1,302 @@
+//! Rounded limb contacts and two rails per ski. Read the previous track
+//! throughout a substep, and only then write the swept prints.
+use super::*;
+use crate::math::{ceil, lerp};
+use crate::snow::{CELL, Parcel, SnowTiles, Spray, SurfaceKind, Thrown};
+use crate::terrain::Terrain;
+
+#[derive(Clone, Copy, Default)]
+struct Print {
+    body: usize,
+    local: DVec3,
+    from: DVec3,
+    n: DVec3,
+    depth: f64,
+    radius: f64,
+    speed: f64,
+    rho: f64,
+    broken: bool,
+    firm: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Contacts {
+    prints: [Print; 32],
+    skis: [Print; 20],
+    counts: [usize; 2],
+    pub peak: f64,
+    pub point: DVec3,
+    pub torque: [DVec3; 2],
+}
+
+pub(super) fn impulse(b: &mut Body, r: DVec3, axis: DVec3, speed: f64, bound: f64) -> f64 {
+    let arm = r.cross(axis);
+    let inv = b.mass.recip() + arm.length_squared() / b.inertia.x;
+    let j = (speed.max(0.) / inv).min(bound);
+    b.velocity += axis * (j / b.mass);
+    b.spin += arm * (j / b.inertia.x);
+    j
+}
+
+pub(super) fn segment(i: usize) -> (DVec3, DVec3) {
+    let y = DVec3::Y;
+    match i {
+        4 | 7 => (-y * 0.11, y * 0.11),
+        5 | 8 => (-y * 0.09, y * 0.09),
+        10 | 12 => (-y * 0.145, y * 0.145),
+        11 | 13 => (-y * 0.215, y * 0.14),
+        0 | 2 => (-DVec3::X * 0.063, DVec3::X * 0.063),
+        15 | 16 => (-DVec3::Z * 0.88, DVec3::Z * 0.88),
+        _ => (DVec3::ZERO, DVec3::ZERO),
+    }
+}
+
+impl Ragdoll {
+    pub(super) fn contacts(
+        &mut self,
+        terrain: &dyn Terrain,
+        tiles: &SnowTiles,
+        h: f64,
+    ) -> Contacts {
+        let mut c = Contacts::default();
+        for i in self.order {
+            let free = !self.linked(i);
+            let b = &mut self.bodies[i];
+            let (a, z) = segment(i);
+            let (r, count) = if i < SKI {
+                (self.tune.radii[i], if a == z { 1 } else { 2 })
+            } else {
+                (0.01, 10)
+            };
+            for k in 0..count {
+                let local = if i < SKI {
+                    if k == 0 { a } else { z }
+                } else {
+                    let s = (k / 2) as f64 * 0.44 - 0.88;
+                    DVec3::new(
+                        if (k + i) % 2 == 0 { 0.05 } else { -0.05 },
+                        r + rocker(s),
+                        s,
+                    )
+                };
+                c.sample(
+                    terrain,
+                    tiles,
+                    &mut self.profile,
+                    &self.tune,
+                    h,
+                    i,
+                    b,
+                    local,
+                    r,
+                    free,
+                );
+            }
+        }
+        c
+    }
+}
+
+impl Contacts {
+    fn sample(
+        &mut self,
+        terrain: &dyn Terrain,
+        tiles: &SnowTiles,
+        p: &mut ContactProfile,
+        t: &CrashTuning,
+        h: f64,
+        i: usize,
+        b: &mut Body,
+        local: DVec3,
+        r: f64,
+        free: bool,
+    ) {
+        let from = b.pose.point(local);
+        let end = from + b.velocity_at(from) * h;
+        let ground = terrain.surface(end.x, end.z);
+        let n = ground.normal();
+        let d = (ground.height - end.y) * n.y + r;
+        if d < -0.12 {
+            return;
+        }
+        let cell = tiles.cell(end.x, end.z);
+        let pack = f64::from(cell.packed);
+        let debris = f64::from(cell.loose);
+        if d + debris < 0. {
+            return;
+        }
+        terrain.profile(end.x, end.z, p);
+        let arm = from - b.pose.p - n * r;
+        let v = b.velocity + b.spin.cross(arm);
+        let closing = (-n.dot(v)).max(0.);
+        let load = p.loading(d.max(pack));
+        let crust = p.crust_break > 0. && !cell.broken;
+        let broken = crust && p.crust_k * d > p.crust_break;
+        let static_p = if crust && !broken {
+            p.crust_k * d
+        } else {
+            (load.p - load.slope * t.unloading * (pack - d).max(0.)).max(0.)
+        };
+        let loose_p = (t.debris_k * (d - pack + debris).clamp(0., debris)).min(2e4);
+        let fresh = (d - pack + debris).max(0.);
+        let dynamic = if fresh > 0. {
+            load.rho * closing * (t.rate + t.inertia * closing)
+        } else {
+            0.
+        };
+        let ski = i >= SKI;
+        let area = if ski { 0.018 } else { 2.4 * r * r };
+        let pressure = static_p + loose_p + dynamic;
+        let j = impulse(b, arm, n, closing, pressure * area * h);
+        let mut reaction = n * j;
+        let point_v = b.velocity + b.spin.cross(arm);
+        let slip = point_v - n * point_v.dot(n);
+        let speed = slip.length();
+        if speed > 1e-10 {
+            let dir = slip / speed;
+            let ice = f64::from(p.surface.weight(SurfaceKind::Ice));
+            let mu = if ski {
+                let left = b.pose.left();
+                let edge = left.dot(n).abs() * left.dot(dir).abs();
+                p.mu + t.edge_grip * edge + if free { t.brake } else { 0. }
+            } else {
+                lerp(t.friction, t.ice_friction, ice)
+            };
+            // Frontal area immersed in undisturbed snow. A ski presents
+            // much less area moving lengthwise than when broadside.
+            let width = if ski {
+                0.02 + 0.16 * b.pose.left().dot(dir).abs()
+            } else {
+                2. * r
+            };
+            let plough = t.plough * width * fresh.min(2. * r) * load.rho * speed * speed;
+            reaction -= dir * impulse(b, arm, -dir, speed, mu * j + plough * h);
+        }
+        if ski {
+            self.torque[i - SKI] += (arm - b.pose.q * ANKLE).cross(reaction) / h;
+        } else if j > 0. && closing > self.peak {
+            self.peak = closing;
+            self.point = from - n * r;
+        }
+        let print = Print {
+            body: i,
+            local,
+            from,
+            n,
+            depth: d,
+            radius: r,
+            speed: closing + speed * 0.12,
+            rho: load.rho,
+            broken,
+            firm: p.loading(0.).slope > 1e6 || (crust && !broken),
+        };
+        let index = usize::from(ski);
+        let k = self.counts[index];
+        if ski {
+            self.skis[k] = print;
+        } else {
+            self.prints[k] = print;
+        }
+        self.counts[index] += 1;
+    }
+
+    pub fn commit(
+        &self,
+        rag: &mut Ragdoll,
+        terrain: &dyn Terrain,
+        tiles: &mut SnowTiles,
+        spray: &mut Spray,
+        h: f64,
+    ) {
+        for print in self.prints[..self.counts[0]]
+            .iter()
+            .chain(&self.skis[..self.counts[1]])
+        {
+            let b = &mut rag.bodies[print.body];
+            let end = b.pose.point(print.local);
+            let depth = (terrain.height(end.x, end.z) - end.y) * print.n.y + print.radius;
+            // Split position correction: penetration left after the joints
+            // transmitted the impact must not become a restitution impulse.
+            let max_d = if print.firm { 0.003 } else { 0.48 };
+            if depth > max_d {
+                b.pose.p.y += (depth - max_d) / print.n.y;
+            }
+            let d = depth.max(print.depth.min(max_d)).min(max_d);
+            if d > 0. {
+                rag.displaced += print.mark(end, d, tiles, spray, &mut rag.rng, &rag.tune, h);
+            }
+        }
+    }
+}
+
+impl Print {
+    fn mark(
+        &self,
+        end: DVec3,
+        d: f64,
+        tiles: &mut SnowTiles,
+        spray: &mut Spray,
+        rng: &mut Pcg32,
+        t: &CrashTuning,
+        h: f64,
+    ) -> f64 {
+        let travel = end - self.from;
+        let side = self.n.cross(travel).normalize_or(DVec3::X);
+        let span = side * self.radius.max(CELL);
+        let steps = (ceil(travel.length() / CELL) as usize).max(1);
+        let mut moved = 0.;
+        for k in 1..=steps {
+            let p = self.from + travel * (k as f64 / steps as f64);
+            let width = if self.radius > 0.08 { 1 } else { 0 };
+            for offset in -width..=width {
+                let q = p + side * (CELL * f64::from(offset));
+                let depth = if offset == 0 { d } else { 0.8 * d };
+                if tiles.cell(q.x, q.z).packed >= depth as f32 && !self.broken {
+                    continue;
+                }
+                tiles.edit(q.x, q.z, |cell| {
+                    let fresh = (depth - f64::from(cell.packed)).max(0.);
+                    let share = lerp(t.displace_min, t.displace_max, (self.speed / 8.).min(1.));
+                    let mass = fresh * self.rho * share;
+                    cell.broken |= self.broken;
+                    cell.packed = cell.packed.max(depth as f32);
+                    cell.loose = (cell.loose - fresh as f32).max(0.);
+                    cell.scraped = cell.scraped.max(share as f32);
+                    cell.mass -= mass as f32;
+                    moved += mass * CELL * CELL;
+                });
+            }
+        }
+        if moved <= 0. {
+            return 0.;
+        }
+        let airborne = if moved > t.spray_min {
+            moved * (0.08 * self.speed).min(0.8)
+        } else {
+            0.
+        };
+        let per_area = (moved - airborne) * 0.5 / (CELL * CELL);
+        for p in [end - span, end + span] {
+            tiles.edit(p.x, p.z, |cell| {
+                cell.loose += (per_area / t.debris_density) as f32;
+                cell.mass += per_area as f32;
+            });
+        }
+        if airborne > 0. {
+            let kick = (0.35 * self.speed).min(8.);
+            spray.throw(Thrown {
+                edge: [end - span, end + span],
+                previous_edge: [self.from - span, self.from + span],
+                span: h,
+                parcel: Parcel {
+                    position: end + self.n * (d - self.radius + 0.03),
+                    velocity: travel * (0.32 / h) + kick * (self.n + side * rng.range(-1., 1.)),
+                    mass: airborne,
+                    density: self.rho,
+                    age: 0.,
+                },
+            });
+        }
+        moved
+    }
+}

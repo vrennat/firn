@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 mod joints;
 mod rig;
+mod snow;
 use rig::Joint;
 
 const SKI: usize = RAGDOLL_BODIES;
@@ -56,6 +57,14 @@ pub struct CrashTuning {
     pub brake: f64,
     pub edge_grip: f64,
     pub plough: f64,
+    pub rate: f64,
+    pub inertia: f64,
+    pub unloading: f64,
+    pub debris_k: f64,
+    pub debris_density: f64,
+    pub displace_min: f64,
+    pub displace_max: f64,
+    pub spray_min: f64,
     pub air_drag: f64,
     pub impact_speed: f64,
     pub sleep_speed: f64,
@@ -97,6 +106,14 @@ impl Default for CrashTuning {
             brake: 0.55,
             edge_grip: 0.72,
             plough: 0.75,
+            rate: 3.,
+            inertia: 1.,
+            unloading: 15.,
+            debris_k: 6e4,
+            debris_density: 220.,
+            displace_min: 0.15,
+            displace_max: 0.6,
+            spray_min: 0.0005,
             air_drag: 0.005,
             impact_speed: 2.5,
             sleep_speed: 0.18,
