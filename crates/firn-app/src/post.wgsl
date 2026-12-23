@@ -11,7 +11,7 @@ struct Options { bloom:vec4f, film:vec4f, output:vec4f,sun:vec4f,previous:mat4x4
 @group(0) @binding(7) var cube:texture_storage_3d<rgba16float,write>;
 @compute @workgroup_size(4,4,4) fn develop(@builtin(global_invocation_id) id:vec3u){
  let u=vec3f(id)/31.;
- var c=u/max(1.-u,vec3f(.002));
+ var c=u/max(1.-u,vec3f(.02));
  c=mix(vec3f(dot(c,vec3f(.23,.68,.09))),c,cfg.film.y);
  c=pow(max(c,vec3f(0)),vec3f(clamp(cfg.film.z,.1,3.)));
  c=c*(1.+.29*c)/(.94+.71*c+.29*c*c);
