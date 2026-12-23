@@ -361,6 +361,7 @@ pub struct Ski {
     wrench: [DVec3; 2],
     pending_age: f64,
     pub report: SkiReport,
+    samples: usize,
     /// Contact along the ski, tail to tip, for tests and graphs.
     pub trace: Vec<TracePoint>,
     pub record_trace: bool,
@@ -412,6 +413,7 @@ impl Ski {
             wrench: [DVec3::ZERO; 2],
             pending_age: 0.0,
             report: SkiReport::default(),
+            samples: 0,
             trace: Vec::new(),
             record_trace: false,
         }
@@ -427,6 +429,11 @@ impl Ski {
         self.glide = 0.0;
         self.hold = Hold::default();
         self.report = SkiReport::default();
+    }
+
+    /// Station evaluations in the last body step, including rejected attempts.
+    pub fn samples(&self) -> usize {
+        self.samples
     }
 
     /// Snow lifted but not yet thrown, kg. Part of the conserved total.
@@ -1249,6 +1256,9 @@ pub fn step_body(
     tuning: &SolverTuning,
     dt: f64,
 ) -> usize {
+    for ski in skis.iter_mut() {
+        ski.samples = 0;
+    }
     let mut done = 0.0;
     let mut passes = 0;
     let mut h = dt;
@@ -1461,6 +1471,7 @@ fn attempt(
                 spin: start.spin,
                 ..frame
             };
+            ski.samples += ski.stations.len();
             evaluate(ski, &frame, &old, snow, tuning, dt, part);
             carried += ski.stations.iter().map(|s| s.force * s.weight).sum::<f64>();
 
