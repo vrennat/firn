@@ -88,7 +88,7 @@ impl Ragdoll {
             0.16, 0.12, 0.18, 0.12, 0.155, 0.135, 0.07, 0.155, 0.135, 0.07, 0.215, 0.215, 0.215,
             0.215, 0.17, 0.88, 0.88,
         ];
-        let mut bodies = core::array::from_fn(|i| {
+        let mut bodies: [Body; N] = core::array::from_fn(|i| {
             let m = tune.masses[i];
             let r = tune.radii.get(i).copied().unwrap_or(0.05);
             Body {
@@ -138,7 +138,7 @@ impl Ragdoll {
             b.spin = source.spin;
             b.velocity = source.velocity_at(b.pose.p);
         }
-        match_momentum(&mut bodies, &[s.upper, s.pelvis, s.feet[0], s.feet[1]]);
+
         // Reflect traversal too: a sequential solver otherwise always favours the left limb.
         let mut order = core::array::from_fn(|i| i);
         if s.pelvis.velocity.x < 0. || (s.pelvis.velocity.x == 0. && s.pelvis.spin.z < 0.) {
@@ -146,6 +146,17 @@ impl Ragdoll {
                 order.swap(a, b);
             }
         }
+        let mut ordered = order.map(|i| bodies[i]);
+        match_momentum(
+            &mut ordered,
+            &[
+                s.upper,
+                s.pelvis,
+                s.feet[order[15] - 15],
+                s.feet[order[16] - 15],
+            ],
+        );
+        let bodies = order.map(|i| ordered[i]);
         Self {
             bodies,
             joints,

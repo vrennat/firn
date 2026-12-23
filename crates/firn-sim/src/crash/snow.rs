@@ -70,7 +70,11 @@ impl Ragdoll {
             };
             for k in 0..count {
                 let local = if i < SKI {
-                    if k == 0 { a } else { z }
+                    if (k == 0) ^ (a.x != 0. && self.order[4] != 4) {
+                        a
+                    } else {
+                        z
+                    }
                 } else {
                     let s = (k / 2) as f64 * 0.44 - 0.88;
                     DVec3::new(
@@ -161,6 +165,7 @@ impl Contacts {
                 p.mu + t.edge_grip * edge + if free { t.brake } else { 0. }
             } else {
                 lerp(t.friction, t.ice_friction, ice)
+                    * (1. + t.static_gain * (1. - speed / t.grip_speed).max(0.))
             };
             // Frontal area immersed in undisturbed snow. A ski presents
             // much less area moving lengthwise than when broadside.
@@ -171,6 +176,13 @@ impl Contacts {
             };
             let plough = t.plough * width * fresh.min(2. * r) * load.rho * speed * speed;
             reaction -= dir * impulse(b, arm, -dir, speed, mu * j + plough * h);
+        }
+        if free {
+            // A pair of brake arms resists rolling about the ski axis too.
+            let spin = b.spin.length();
+            if spin > 0. {
+                b.spin *= (1. - t.brake_arm * j / (b.inertia.x * spin)).max(0.);
+            }
         }
         if ski {
             self.torque[i - SKI] += (arm - b.pose.q * ANKLE).cross(reaction) / h;
@@ -217,13 +229,33 @@ impl Contacts {
             let depth = (terrain.height(end.x, end.z) - end.y) * print.n.y + print.radius;
             // Split position correction: penetration left after the joints
             // transmitted the impact must not become a restitution impulse.
-            let max_d = if print.firm { 0.003 } else { 0.48 };
+            // The solved point can cross a powder/firm seam after prediction.
+            let hard = print.firm
+                || (depth > 0.04 && {
+                    terrain.profile(end.x, end.z, &mut rag.profile);
+                    rag.profile.loading(0.).slope > 1e6
+                });
+            let max_d = if hard { 0.003 } else { 0.48 };
             if depth > max_d {
+                // An anchor may have pulled a resting contact back into the
+                // floor. Cancel its inward speed at the corrected surface.
+                let arm = end - b.pose.p - print.n * print.radius;
+                let closing = -(b.velocity + b.spin.cross(arm)).dot(print.n);
+                impulse(b, arm, print.n, closing, f64::INFINITY);
                 b.pose.p.y += (depth - max_d) / print.n.y;
             }
             let d = depth.max(print.depth.min(max_d)).min(max_d);
             if d > 0. {
-                rag.displaced += print.mark(end, d, tiles, spray, &mut rag.rng, &rag.tune, h);
+                rag.displaced += print.mark(
+                    end,
+                    d,
+                    rag.order[4] != 4,
+                    tiles,
+                    spray,
+                    &mut rag.rng,
+                    &rag.tune,
+                    h,
+                );
             }
         }
     }
@@ -234,6 +266,7 @@ impl Print {
         &self,
         end: DVec3,
         d: f64,
+        mirrored: bool,
         tiles: &mut SnowTiles,
         spray: &mut Spray,
         rng: &mut Pcg32,
@@ -241,7 +274,7 @@ impl Print {
         h: f64,
     ) -> f64 {
         let travel = end - self.from;
-        let side = self.n.cross(travel).normalize_or(DVec3::X);
+        let side = self.n.cross(travel).normalize_or(DVec3::X) * if mirrored { -1. } else { 1. };
         let span = side * self.radius.max(CELL);
         let steps = (ceil(travel.length() / CELL) as usize).max(1);
         let mut moved = 0.;
@@ -257,7 +290,9 @@ impl Print {
                 tiles.edit(q.x, q.z, |cell| {
                     let fresh = (depth - f64::from(cell.packed)).max(0.);
                     let share = lerp(t.displace_min, t.displace_max, (self.speed / 8.).min(1.));
-                    let mass = fresh * self.rho * share;
+                    // Fixed-point transfers keep repeated sub-gram edits
+                    // representable in the f32 tile ledger.
+                    let mass = crate::math::floor(fresh * self.rho * share * 4096.) / 4096.;
                     cell.broken |= self.broken;
                     cell.packed = cell.packed.max(depth as f32);
                     cell.loose = (cell.loose - fresh as f32).max(0.);
@@ -271,7 +306,9 @@ impl Print {
             return 0.;
         }
         let airborne = if moved > t.spray_min {
-            moved * (0.08 * self.speed).min(0.8)
+            crate::math::floor(moved / (CELL * CELL) * 4096. * (0.08 * self.speed).min(0.8)) / 4096.
+                * CELL
+                * CELL
         } else {
             0.
         };
