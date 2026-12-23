@@ -10,12 +10,52 @@ use firn_sim::{
     test_hill::{Lane, TestHill},
 };
 
+use firn_world::{Mountain, World};
+
+pub enum Hill {
+    Fixture(TestHill),
+    Mountain(Box<(World, Mountain)>),
+}
+impl std::ops::Deref for Hill {
+    type Target = dyn Terrain;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Fixture(h) => h,
+            Self::Mountain(w) => &w.0,
+        }
+    }
+}
+impl Hill {
+    pub fn tangent(&self, z: f64) -> glam::DVec2 {
+        match self {
+            Self::Fixture(_) => glam::DVec2::Y,
+            Self::Mountain(w) => {
+                glam::DVec2::new(w.1.piste_x(z + 1.) - w.1.piste_x(z - 1.), 2.).normalize()
+            }
+        }
+    }
+}
+
+enum Driver {
+    Demo(DemoSim),
+}
+impl Driver {
+    fn snapshot(&self) -> &Snapshot {
+        match self {
+            Self::Demo(d) => d.snapshot(),
+        }
+    }
+    fn step(&mut self, hill: &dyn Terrain, _input: InputFrame) {
+        match self {
+            Self::Demo(d) => d.step(hill),
+        }
+    }
+}
+
 pub struct Ride {
-    pub hill: Box<dyn Terrain>,
-    /// Map node tangent (XZ). Test Hill's lanes run along the fall line.
-    pub groomer_direction: fn(f64, f64) -> glam::DVec2,
+    pub hill: Hill,
     pub backdrop: Vec<Obstacle>,
-    sim: DemoSim,
+    sim: Driver,
     previous: Snapshot,
     remainder: f64,
 }
@@ -56,28 +96,53 @@ impl Ride {
             });
         }
         Self {
-            groomer_direction: |_, _| glam::DVec2::Y,
             backdrop,
-            hill: Box::new(hill),
+            hill: Hill::Fixture(hill),
             previous: sim.snapshot().clone(),
-            sim,
+            sim: Driver::Demo(sim),
             remainder: 0.,
         }
     }
+    pub fn mountain(drop: usize, start: Option<(f64, f64)>) -> Result<Self, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let cached = std::fs::read("cache/world.bin")
+            .ok()
+            .and_then(|data| World::from_bytes(&data).ok());
+        #[cfg(target_arch = "wasm32")]
+        let cached = None::<World>;
+        let mut world = match cached {
+            Some(w) => w,
+            None => World::generate(firn_world::DEFAULT_SEED)?,
+        };
+        world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+        let p = world
+            .drop_points()
+            .get(drop)
+            .ok_or("invalid drop")?
+            .position;
+        let (x, z) = start.unwrap_or((p.x, p.z));
+        let mut sim = DemoSim::new(x, z, 14.);
+        sim.step(&world);
+        Ok(Self {
+            hill: Hill::Mountain(Box::new((world, Mountain::parse(firn_world::MOUNTAIN)?))),
+            backdrop: vec![],
+            previous: sim.snapshot().clone(),
+            sim: Driver::Demo(sim),
+            remainder: 0.,
+        })
+    }
     pub fn marks(&mut self) -> Vec<firn_sim::snow::SkiMark> {
-        self.sim.marks.drain()
+        match &mut self.sim {
+            Driver::Demo(d) => d.marks.drain(),
+        }
     }
     pub fn snow(&mut self) -> (&dyn Terrain, &mut SnowTiles, &mut Spray, &[Obstacle]) {
-        (
-            &*self.hill,
-            &mut self.sim.tiles,
-            &mut self.sim.spray,
-            &self.backdrop,
-        )
+        let Driver::Demo(d) = &mut self.sim;
+        (&*self.hill, &mut d.tiles, &mut d.spray, &self.backdrop)
     }
-    fn step(&mut self, _input: InputFrame) {
+    fn step(&mut self, input: InputFrame) {
         self.previous.clone_from(self.sim.snapshot());
-        self.sim.step(&*self.hill);
+        self.sim.step(&*self.hill, input);
     }
     pub fn advance(&mut self, dt: f64, input: InputFrame) -> Snapshot {
         self.advance_observed(dt, input, || {})

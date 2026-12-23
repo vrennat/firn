@@ -6,12 +6,6 @@ use crate::{
 use firn_sim::test_hill::Lane;
 use wgpu::*;
 pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
-    let lane = match name {
-        "groomed-carve" | "sled" | "vista" => Lane::Groomed,
-        "powder-trench" | "backlit-spray" | "far-tracks" => Lane::Powder,
-        "ice" => Lane::Ice,
-        _ => return Err("unknown scene".into()),
-    };
     let mut size = [1920, 1080];
     let mut out = None;
     let mut frames = 0usize;
@@ -57,7 +51,25 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         sample_count: 1,
         view_formats: &[],
     });
-    let mut ride = Ride::new(lane);
+    let mut ride = match name {
+        "groomed-carve" | "sled" | "vista" => Ride::new(Lane::Groomed),
+        "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
+        "ice" => Ride::new(Lane::Ice),
+        "couloir" => Ride::mountain(1, Some((893., 530.)))?,
+        "forest" => Ride::mountain(0, Some((1370., 2060.)))?,
+        "piste" => Ride::mountain(5, Some((2850., 1080.)))?,
+        "character" | "backlit-spray" | "powder" => Ride::mountain(3, Some((1560., 560.)))?,
+        "summit-north" | "summit-east" | "summit-south" | "summit-west" => Ride::mountain(2, None)?,
+        "valley" => Ride::mountain(3, Some((1580., 3020.)))?,
+        _ => {
+            let i = name
+                .strip_prefix("drop-")
+                .and_then(|d| d.parse::<usize>().ok())
+                .filter(|i| (1..=6).contains(i))
+                .ok_or("unknown scene")?;
+            Ride::mountain(i - 1, None)?
+        }
+    };
     let mut camera = Camera::default();
     crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
     let mut s = ride.advance(0., Default::default());
@@ -70,6 +82,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         192
     } {
         s = ride.advance(1. / 60., Default::default());
+        renderer.animate(&s, &*ride.hill);
         renderer.particles.emit(&gpu.queue, ride.snow().2, s.time);
         view = camera.update(
             &s,
@@ -86,7 +99,29 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "vista" {
         at = glam::DVec3::new(-7., ride.hill.height(-7., 138.) + 5., 138.);
     }
+    use glam::DVec3;
+    if let Some(direction) = name.strip_prefix("summit-") {
+        view.eye = DVec3::new(1140., ride.hill.height(1140., 433.) + 28., 433.);
+        let axis = match direction {
+            "north" => -DVec3::Z,
+            "east" => DVec3::X,
+            "west" => -DVec3::X,
+            _ => DVec3::Z,
+        };
+        view.direction = (axis - DVec3::Y * 0.22).normalize();
+        view.roll = 0.;
+        view.fov = 62.;
+    }
+    if name.starts_with("drop-") {
+        view.eye = s.com + DVec3::new(-3., 9., -12.);
+        view.direction = DVec3::new(0.1, -0.39, 1.).normalize();
+        view.fov = 60.;
+        view.roll = 0.;
+    }
     let offset = match name {
+        "character" => Some(DVec3::new(-1.35, 0.2, 1.9)),
+        "powder" => Some(DVec3::new(2., 2.98, -4.4)),
+        "valley" => Some(DVec3::new(0., 2., -10.)),
         "vista" => Some(glam::DVec3::new(-15., 8.5, -37.)),
         "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
         "backlit-spray" => {
@@ -100,7 +135,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.eye = at + offset;
         view.direction = (-offset).normalize();
         view.roll = 0.;
-        view.fov = if name == "far-tracks" {
+        view.fov = if name == "character" {
+            44.
+        } else if name == "far-tracks" {
             27.
         } else if name == "vista" {
             61.

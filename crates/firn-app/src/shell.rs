@@ -59,6 +59,7 @@ impl Budget {
     }
 }
 struct Game {
+    audio: Option<crate::audio::AudioEngine>,
     #[cfg(not(target_arch = "wasm32"))]
     panel: Option<crate::panel::Panel>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -78,7 +79,7 @@ struct Game {
     budget: Budget,
 }
 impl Game {
-    async fn new(window: Arc<Window>) -> Self {
+    async fn new(window: Arc<Window>, drop: Option<usize>) -> Self {
         let instance = wgpu::Instance::default();
         let surface = instance.create_surface(window.clone()).unwrap();
         let gpu = Gpu::new(&instance, Some(&surface)).await;
@@ -96,6 +97,10 @@ impl Game {
         }
         surface.configure(&gpu.device, &cfg);
         let renderer = Renderer::new(&gpu, cfg.format);
+        let ride = match drop {
+            Some(i) => Ride::mountain(i, None).expect("embedded mountain"),
+            None => Ride::new(Lane::Groomed),
+        };
         window.request_redraw();
         Self {
             #[cfg(not(target_arch = "wasm32"))]
@@ -107,7 +112,8 @@ impl Game {
             cfg,
             gpu,
             renderer,
-            ride: Ride::new(Lane::Groomed),
+            ride,
+            audio: None,
             camera: Camera::default(),
             input: Controls::new(),
             previous: now(),
@@ -127,6 +133,16 @@ impl Game {
             });
         } else {
             self.renderer.timer = None;
+        }
+    }
+    fn unlock(&mut self) {
+        if self.audio.is_none() {
+            let mut engine = crate::audio::AudioEngine::new(
+                crate::audio::AudioConfig::from_ron(crate::audio::config::DEFAULT_AUDIO_RON)
+                    .unwrap_or_default(),
+            );
+            engine.unlock();
+            self.audio = Some(engine);
         }
     }
     fn resize(&mut self) {
@@ -155,6 +171,14 @@ impl Game {
         self.budget.adapt(dt, &mut self.renderer.cfg);
         self.previous = time;
         let (input, look) = self.input.sample();
+        if input != Default::default() || look != glam::DVec2::ZERO {
+            self.unlock();
+        }
+        let dt = if self.audio.as_ref().is_some_and(|a| a.is_paused()) {
+            0.
+        } else {
+            dt
+        };
         let s = self.ride.advance(
             dt,
             if self.camera.mode == crate::camera::Mode::Scout {
@@ -164,6 +188,22 @@ impl Game {
             },
         );
         let view = self.camera.update(&s, &*self.ride.hill, dt, input, look);
+        if let Some(engine) = &mut self.audio {
+            let mut trees = 0;
+            self.ride.hill.obstacles(s.com.x, s.com.z, 18., &mut |o| {
+                trees += i32::from(o.kind == firn_sim::terrain::ObstacleKind::Tree)
+            });
+            let env = crate::audio::Ambience {
+                wind_speed: self.renderer.cfg.wind,
+                murk: self.renderer.cfg.storm,
+                altitude: ((s.com.y as f32 - 1640.) / 1280.).clamp(0., 1.),
+                trees_nearby: (trees as f32 / 24.).min(1.),
+            };
+            let forward = s.upper.forward();
+            let yaw = (forward.x * view.direction.z - forward.z * view.direction.x)
+                .atan2(forward.x * view.direction.x + forward.z * view.direction.z);
+            engine.update(&s, env, yaw as f32);
+        }
         let target = frame.texture.create_view(&Default::default());
         self.renderer.draw(
             &self.gpu,
@@ -193,6 +233,7 @@ impl Game {
     }
 }
 struct App {
+    drop: Option<usize>,
     game: Rc<RefCell<Option<Game>>>,
     smoke: Option<f64>,
     started: bool,
@@ -223,8 +264,9 @@ impl ApplicationHandler for App {
         let slot = self.game.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let smoke = self.smoke.is_some();
+        let drop = self.drop;
         let init = async move {
-            let game = Game::new(window).await;
+            let game = Game::new(window, drop).await;
             #[cfg(not(target_arch = "wasm32"))]
             let game = {
                 let mut game = game;
@@ -247,6 +289,16 @@ impl ApplicationHandler for App {
         }
         let mut guard = self.game.borrow_mut();
         let Some(g) = guard.as_mut() else { return };
+        if matches!(
+            &event,
+            WindowEvent::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                ..
+            } | WindowEvent::Touch(_)
+        ) || matches!(&event, WindowEvent::KeyboardInput{event,..} if event.state.is_pressed())
+        {
+            g.unlock();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let WindowEvent::KeyboardInput { event, .. } = &event
             && event.physical_key == PhysicalKey::Code(KeyCode::F1)
@@ -278,6 +330,18 @@ impl ApplicationHandler for App {
                     if event.state.is_pressed() {
                         if g.input.keys.insert(key) {
                             match key {
+                                KeyCode::KeyP => {
+                                    let a = g.audio.as_mut().unwrap();
+                                    a.set_paused(!a.is_paused());
+                                }
+                                KeyCode::Minus | KeyCode::Equal => {
+                                    let a = g.audio.as_mut().unwrap();
+                                    a.set_master_volume(
+                                        (a.volumes().master
+                                            + if key == KeyCode::Minus { -0.1 } else { 0.1 })
+                                        .clamp(0., 1.),
+                                    );
+                                }
                                 KeyCode::Escape => el.exit(),
                                 KeyCode::KeyC => g.camera.cycle(),
                                 _ => {}
@@ -292,9 +356,10 @@ impl ApplicationHandler for App {
         }
     }
 }
-pub fn run(smoke: Option<f64>) -> Result<(), String> {
+pub fn run(smoke: Option<f64>, drop: Option<usize>) -> Result<(), String> {
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let app = App {
+        drop,
         game: Default::default(),
         smoke,
         started: false,

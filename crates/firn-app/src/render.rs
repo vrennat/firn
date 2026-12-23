@@ -184,6 +184,9 @@ struct Frame {
 }
 use crate::{light::*, post::*, settings::Settings};
 pub struct Renderer {
+    animator: crate::character::Animator,
+    pose: crate::mesh::SkinPose,
+    pose_time: Option<f64>,
     pub timer: Option<crate::timing::Timer>,
     objects: crate::objects::Objects,
     pub particles: crate::particles::Particles,
@@ -274,10 +277,20 @@ impl Renderer {
         let clip = Clip::new(d);
         let grooves = crate::grooves::Grooves::new(d);
         let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &grooves));
+        let tuning = crate::character::CharacterTuning::default();
+        let animator = crate::character::Animator::new(&tuning);
+        let mesh = crate::character::build_character_mesh(
+            animator.skeleton(),
+            &tuning.active_palette(),
+            &crate::character::default_ski_profile(),
+        );
         Self {
+            animator,
+            pose: Default::default(),
+            pose_time: None,
             timer: None,
             particles: crate::particles::Particles::new(d, &scene, &light),
-            objects: crate::objects::Objects::new(g, &scene, &light, &crate::models::mannequin()),
+            objects: crate::objects::Objects::new(g, &scene, &light, &mesh),
             terrain,
             sky,
             caster,
@@ -301,6 +314,23 @@ impl Renderer {
         self.history = None;
     }
 
+    pub fn animate(&mut self, s: &Snapshot, hill: &dyn firn_sim::terrain::Terrain) {
+        if self.pose_time == Some(s.time) {
+            return;
+        }
+        let dt = self
+            .pose_time
+            .replace(s.time)
+            .map_or(1. / 60., |last| (s.time - last).clamp(0., 0.05));
+        self.pose = self.animator.update(
+            s,
+            &crate::character::AnimView {
+                ground: &|x, z| hill.height(x, z),
+                look_ahead: None,
+                dt,
+            },
+        );
+    }
     pub fn draw(
         &mut self,
         g: &Gpu,
@@ -321,7 +351,7 @@ impl Renderer {
         let grooves = self
             .grooves
             .stamp(g, &mut enc, s.com, ride.marks(), self.timer.as_ref());
-        let tangent = (ride.groomer_direction)(s.com.x, s.com.z).normalize_or_zero();
+        let tangent = ride.hill.tangent(s.com.z);
         let groom = Vec4::new(
             tangent.y as f32,
             -tangent.x as f32,
@@ -330,8 +360,8 @@ impl Renderer {
         );
         let (hill, tiles, spray, extras) = ride.snow();
         self.particles.emit(&g.queue, spray, s.time);
-        self.objects
-            .update(g, view.eye, hill, extras, &crate::models::pose(s));
+        self.animate(s, hill);
+        self.objects.update(g, view.eye, hill, extras, &self.pose);
         let start = crate::shell::now();
         let levels = self
             .clip
