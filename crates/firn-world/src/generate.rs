@@ -128,8 +128,8 @@ impl Mountain {
                 .collect();
             for i in 0..C {
                 let x = i as f64 * 8.;
-                let warp = 105. * noise(seed, x / 340., z / 381.)
-                    + 24. * noise(seed ^ 15, x / 97., z / 145.);
+                let warp = 75. * noise(seed, x / 340., z / 381.)
+                    + 13. * noise(seed ^ 15, x / 97., z / 145.);
                 let u = x + warp * ease(70., 430., z);
                 let mut ridges = 0.;
                 for &(mid, width, amp) in &lines {
@@ -145,9 +145,9 @@ impl Mountain {
                     detail += amp * (0.35 - n.abs() + n * 0.56);
                     (a, b) = (1.74 * a - 1.02 * b, 1.02 * a + 1.74 * b);
                 }
-                let scale = ease(3180., 800., z) * ease(0., 365., z);
+                let scale = ease(3180., 800., z) * (0.32 + 0.68 * ease(80., 435., z));
                 let relief = r.ridge * ridges * scale
-                    + detail * r.detail * (0.14 + 0.86 * scale) * (0.65 + slope);
+                    + detail * r.detail * (0.07 + 0.93 * scale) * (0.43 + 0.58 * slope);
                 h.push((lerp(face, shelf, blend) + relief * (1. - 0.78 * blend)) as f32)
             }
         }
@@ -162,7 +162,7 @@ impl Mountain {
             let z = j as f64 * 2.;
             let i0 = (j / 4).min(C - 2);
             let v = j as f64 / 4. - i0 as f64;
-            let scale = 0.12 + ease(3020., 900., z) * ease(60., 300., z);
+            let scale = 0.08 + ease(3180., 1280., z) * ease(75., 300., z);
             for i in 0..N {
                 let x = i as f64 * 2.;
                 let k = (i / 4).min(C - 2);
@@ -204,8 +204,14 @@ impl Mountain {
                 }
                 y += r.detail
                     * scale
-                    * (0.44 * noise(seed ^ 29, (x + 12. * warp) / 7., z / 10.)
-                        + 0.14
+                    * (0.64 * noise(seed ^ 45, (x + 22. * warp) / 17., (z + 12. * warp) / 24.)
+                        + 0.43
+                            * noise(
+                                seed ^ 29,
+                                (0.88 * x + 0.48 * z + 12. * warp) / 7.,
+                                (0.88 * z - 0.48 * x) / 10.,
+                            )
+                        + 0.18
                             * noise(seed ^ 6, (0.8 * x + 0.6 * z) / 3., (0.8 * z - 0.6 * x) / 4.));
                 h.push(y as f32)
             }
@@ -245,22 +251,46 @@ impl Mountain {
         let range =
             |c: f64, d: f64| ((c - d) * 0.5) as usize..=(((c + d) * 0.5) as usize).min(N - 1);
         let target = curve(&self.face, cz, false);
+        let mut track = Vec::new();
+        if cat {
+            // Locate a gently descending contour, then round off tight hairpins.
+            for i in 0..N {
+                let elev = target - a * (i as f64 * 2. - cx);
+                let mut z = cz;
+                for j in range(cz, 420.) {
+                    if (h[j * N + i] as f64) <= elev {
+                        z = (j * 2) as f64;
+                        break;
+                    }
+                }
+                track.push(z)
+            }
+            for _ in 0..3 {
+                let raw = track.clone();
+                for (i, p) in track.iter_mut().enumerate() {
+                    let section = &raw[i.saturating_sub(10)..(i + 11).min(N)];
+                    *p = section.iter().sum::<f64>() / section.len() as f64;
+                }
+            }
+        }
         for j in range(
             cz,
             if piste {
                 3200.
             } else if cat {
-                w * a.abs() + 40.
+                520.
             } else {
-                l + 24.
+                1.4 * l + 24.
             },
         ) {
             let z = j as f64 * 2.;
             let dz = z - cz;
             let v = dz / l;
             let shelf = curve(&self.shoulder, z, false);
-            let turn = sin(TAU * v);
-            let tangent = a * TAU / l * cos(TAU * v);
+            let phase = TAU * v + 0.58 * sin(3.6 * v);
+            let turn = 0.81 * sin(phase) + 0.19 * sin(2.8 * v);
+            let tangent =
+                a / l * (0.81 * cos(phase) * (TAU + 2.088 * cos(3.6 * v)) + 0.532 * cos(2.8 * v));
             for i in range(cx, if piste { a.abs() + 105. } else { w + 40. }) {
                 let x = i as f64 * 2.;
                 let dx = x - cx;
@@ -270,7 +300,13 @@ impl Mountain {
                 let mut flags = 0;
                 let fade = (1. - u * u - v * v).max(0.).powi(2);
                 match stamp {
-                    Bowl(..) | Lower(..) => y -= a * fade,
+                    Bowl(..) => {
+                        // Parabolic cirque floor. Leave some of the eroded bed
+                        // visible, particularly around the side walls.
+                        let floor=target - 1.4*a + a*1.9*u*u -0.66*dz + 0.00021*dz*dz;
+                        y=lerp(y,floor,0.84*ease(1.,0.22,u.abs())*ease(1.,0.53,v.abs()))
+                    }
+                    Lower(..) => y -= a * fade,
                     Raise(..) | Roller(..) => y += a * fade,
                     Flatten(..) => y = lerp(y, target, fade * a),
                     Smooth(..) if fade > 0. => {
@@ -288,9 +324,10 @@ impl Mountain {
                     Smooth(..) => (),
                     Couloir(..) => {
                         let d = (dx - 19. * sin(2.1 * v) - 6. * sin(6. * v)) / w;
-                        let throat = ease(1., 0.24, d.abs()) * ease(1., 0.52, v.abs());
+                        let throat = ease(1., 0.24, d.abs()) * ease(1.32, 0.37, v.abs());
                         // Steepen the entrance and feather out into a broad fan.
-                        y -= a * throat * (1.1 + 1.45 * v);
+                        let incision=0.04+1.28*ease(-0.65,0.16,v);
+                        y -= a * throat * incision;
                         if d.abs() < 1.2 && v.abs() < 1. {
                             flags = CLEAR
                         }
@@ -305,8 +342,13 @@ impl Mountain {
                             * ease(l, 9., lip)
                     }
                     Spines(..) => {
-                        let f = dx / (47. + 12. * v) + 0.42 * sin(4. * v) + 0.11 * sin(9. * v + u);
+                        let f = dx / (47. + 12. * v)
+                            + 0.42 * sin(4. * v)
+                            + 0.11 * sin(9. * v + u)
+                            + 0.31 * noise(seed, x / 97., z / 114.);
+                        let strength = 0.8 + 0.37 * noise(seed ^ 10, x / 48., z / 158.);
                         y += a
+                            * strength
                             * ease(1., 0.48, u.abs())
                             * ease(1., 0.5, v.abs())
                             * (0.5 - (0.5 + 0.5 * cos(TAU * f)).sqrt())
@@ -324,14 +366,12 @@ impl Mountain {
                             * (0.75 + 0.35 * noise(seed, p, q))
                     }
                     CatTrack(..) => {
-                        let d = dz - a * dx;
-                        // Cut a bench across the fall line, preserving the local contour.
-                        let mid = ((z - d) * 0.5).round().clamp(0., (N - 1) as f64) as usize;
-                        let centre = h[mid * N + i] as f64;
+                        let d = z - track[i];
+                        let centre = target - a * dx;
                         y = lerp(
                             y,
                             centre - 0.025 * d,
-                            ease(1., 0.92, u.abs()) * ease(l + 10., l, d.abs()),
+                            ease(1., 0.92, u.abs()) * ease(l + 32., l, d.abs()),
                         );
                         if u.abs() < 1. && d.abs() < l + 5. {
                             flags = CLEAR;
@@ -344,7 +384,7 @@ impl Mountain {
                         let offset = dx - a * turn;
                         let d = offset / (1. + tangent * tangent).sqrt();
                         let mut grade = shelf
-                            + offset * (0.37 * tangent / (1. + tangent * tangent) + 0.075 * turn);
+                            + offset * (-0.37 * tangent / (1. + tangent * tangent) + 0.075 * turn);
                         for mid in [610., 699., 1690., 1748., 2460.] {
                             grade += 1.32 * ease(25., 0., (z - mid).abs());
                         }
@@ -368,7 +408,7 @@ impl Mountain {
 
 pub(crate) fn downstream(h: &[f32], n: usize, i: usize) -> (usize, f32) {
     let mut best = (i, 0.);
-    if i < n || i >= n * (n - 1) || i % n == 0 || i % n == n - 1 {
+    if i < n || i >= n * (n - 1) || i.is_multiple_of(n) || i % n == n - 1 {
         return best;
     }
     for base in [i - n, i, i + n] {
@@ -408,7 +448,7 @@ fn erode(h: &mut [f32]) {
             if i == j {
                 continue;
             }
-            let cut = (0.014 * water[i].sqrt()).min(0.14) * dy;
+            let cut = (0.005 * water[i].sqrt()).min(0.066) * dy;
             let slip = 0.22 * (dy - 6.4).max(0.);
             next[i] -= cut + slip;
             next[j] += slip + cut * 0.16;
@@ -432,7 +472,7 @@ fn drain(h: &mut [f32], n: usize) {
         }
     };
     for i in 0..h.len() {
-        if i < n || i >= n * (n - 1) || i % n == 0 || i % n == n - 1 {
+        if i < n || i >= n * (n - 1) || i.is_multiple_of(n) || i % n == n - 1 {
             q.push((key(h[i]), i));
             seen[i] = true
         }

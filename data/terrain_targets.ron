@@ -93,8 +93,8 @@
         curvature: 0.07578394999894894,
     ),
     fit: (
-        detail: 1.78,
+        detail: 2.4,
         ridge: 0.86,
-        rock: 4.0,
+        rock: 8.0,
     ),
 )

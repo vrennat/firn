@@ -1,4 +1,4 @@
-//! Tensor Catmull-Rom. Boundary samples repeat the outer row/column.
+//! Tensor Catmull-Rom. Mirror the edge so clamping outside stays C1.
 use firn_sim::terrain::SurfacePoint;
 
 #[inline(always)]
@@ -20,7 +20,7 @@ pub(crate) fn sample(grid: &[Sample], n: usize, x: f64, z: f64) -> SurfacePoint 
         let u = (p * 0.5).clamp(0., (n - 1) as f64);
         let i = (u as usize).min(n - 2);
         (
-            [i.saturating_sub(1), i, i + 1, (i + 2).min(n - 1)],
+            [i.abs_diff(1), i, i + 1, if i + 2 == n { i } else { i + 2 }],
             u - i as f64,
         )
     };

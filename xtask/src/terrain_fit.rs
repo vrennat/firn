@@ -163,8 +163,8 @@ fn fit() -> Result<()> {
         },
     };
     let mut best = f64::INFINITY;
-    for detail in [1., 1.26, 1.52, 1.78] {
-        for (ridge, rock) in [(0.86, 4.), (1., 6.), (1.2, 8.)] {
+    for detail in [1.45, 1.78, 2.1, 2.4] {
+        for (ridge, rock) in [(0.86, 4.), (0.86, 8.), (1., 6.), (1.2, 8.)] {
             let params = Relief {
                 detail,
                 ridge,

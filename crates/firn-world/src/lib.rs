@@ -160,7 +160,12 @@ impl Terrain for World {
         }
     }
     fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
-        SurfaceDesc::blend(&self.snow.parts(x, z).map(|(p, w)| (&p.surface, w as f32)))
+        let parts = self.snow.parts(x, z);
+        if parts.iter().all(|q| std::ptr::eq(q.0, parts[0].0)) {
+            parts[0].0.surface
+        } else {
+            SurfaceDesc::blend(&parts.map(|(p, w)| (&p.surface, w as f32)))
+        }
     }
     fn bounds(&self) -> Bounds {
         Bounds {
@@ -174,3 +179,6 @@ impl Terrain for World {
         self.placement.visit(x, z, r, visit)
     }
 }
+
+#[cfg(test)]
+mod tests;
