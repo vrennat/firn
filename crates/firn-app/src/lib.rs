@@ -68,5 +68,6 @@ mod panel;
 mod particles;
 mod post;
 mod powder;
+mod range;
 mod settings;
 mod timing;

@@ -1,0 +1,294 @@
+//! Fixed, world-space terrain outside the moving clipmap. The dense centre
+//! overlaps its outer ring. Spacing grows gradually toward the horizon.
+use crate::{light::Light, post::HDR, render::*, ride::Hill};
+use firn_sim::terrain::{SurfacePoint, Terrain};
+use glam::{Vec2, Vec3, Vec4};
+use wgpu::{util::DeviceExt, *};
+
+fn ease(x: f32) -> f32 {
+    let t = x.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+fn noise(p: Vec2) -> f32 {
+    let cell = p.floor().as_ivec2();
+    let sample = |x: i32, z: i32| {
+        let mut k = ((cell.x + x) as u32).wrapping_mul(0x9e3779b9)
+            ^ ((cell.y + z) as u32).wrapping_mul(0x86d516e5);
+        k = (k ^ (k >> 16)).wrapping_mul(0x7feb352d);
+        k = (k ^ (k >> 15)).wrapping_mul(0x846ca68b);
+        (k ^ (k >> 16)) as f32 * (2. / u32::MAX as f32) - 1.
+    };
+    let f = p - p.floor();
+    let row = |j| sample(0, j) * (1. - ease(f.x)) + sample(1, j) * ease(f.x);
+    row(0) * (1. - ease(f.y)) + row(1) * ease(f.y)
+}
+
+// Let the crest continue off both shoulders. Warp the boundary coordinate
+// as it recedes to avoid stretching one row of the tile into a plateau.
+fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
+    let p = Vec2::new(x as f32, z as f32);
+    let outside = p - p.clamp(Vec2::ZERO, Vec2::splat(3200.));
+    let d = outside.length();
+    let q = p + Vec2::new(outside.y, outside.x) * noise(p / 740.) * 0.52;
+    let y = h.height(q.x as f64, q.y as f64) as f32;
+    let relief =
+        noise(p / 543.) * 140. + noise(p / 211.) * 51. + noise(p / 83.) * 14. + noise(p / 31.) * 5.;
+    let a = ease(d / 2200.);
+    (y * (1. - a)
+        + (1520. + relief) * a
+        + ease(d / 340.) * (relief * 0.73 + (y - 1640.).clamp(0., 800.) * 0.14)) as f64
+}
+pub fn surface(h: &dyn Terrain, x: f64, z: f64) -> SurfacePoint {
+    let b = h.bounds();
+    if b.max_x != 3200. || b.contains(x, z) {
+        return h.surface(x, z);
+    }
+    let y = apron(h, x, z);
+    SurfacePoint {
+        height: y,
+        dhdx: (apron(h, x + 1., z) - y),
+        dhdz: (apron(h, x, z + 1.) - y),
+    }
+}
+
+fn relief(p: Vec2) -> f32 {
+    let warp = Vec2::new(noise(p / 4300.), noise(p / 3800. + 73.)) * 1480.;
+    let q = p + warp;
+    let d = q.length();
+    let belt = |r: f32, width: f32| (1. - ((d - r) / width).abs()).max(0.);
+    let mass =
+        1650. * belt(6700., 3300.) + 2920. * belt(14200., 6100.) + 4100. * belt(28600., 11300.);
+    let hero = (1. - (q - Vec2::new(-2750., 10800.)).length() / 5020.).max(0.);
+    let mut coord = q / 3200.;
+    let mut ridge = 0.;
+    let mut amp = 1.;
+    let mut weight = 1.;
+    for _ in 0..6 {
+        let n = 1. - noise(coord).abs();
+        ridge += amp * (n * n - 0.41) * weight;
+        weight = (n * 1.55).min(1.);
+        coord = Vec2::new(
+            1.73 * coord.x + 1.14 * coord.y,
+            1.73 * coord.y - 1.14 * coord.x,
+        ) + 13.;
+        amp *= 0.51;
+    }
+    1530.
+        + mass * (0.70 + noise(q / 2550. + 13.) * 0.37)
+        + hero * 3210.
+        + ridge * (410. + mass * 0.48 + hero * 1050.)
+}
+
+// Steepest descent gives a drainage forest. Accumulate area upstream to
+// downstream, then solve implicit stream power with the new bed downstream.
+fn erode(h: &mut [f32], axis: &[f32]) {
+    let n = axis.len();
+    let mut order: Vec<_> = (0..h.len()).collect();
+    order.sort_unstable_by(|&a, &b| h[a].total_cmp(&h[b]));
+    let mut area = vec![0f32; h.len()];
+    let mut next = vec![None; h.len()];
+    for &i in order.iter().rev() {
+        let (x, z) = (i % n, i / n);
+        if x == 0 || z == 0 || x + 1 == n || z + 1 == n {
+            continue;
+        }
+        let mut best = 0.;
+        for r in z - 1..=z + 1 {
+            for c in x - 1..=x + 1 {
+                let j = r * n + c;
+                if h[j] >= h[i] {
+                    continue;
+                }
+                let l = Vec2::new(axis[c] - axis[x], axis[r] - axis[z]).length();
+                let slope = (h[i] - h[j]) / l;
+                if slope > best {
+                    best = slope;
+                    next[i] = Some((j, l));
+                }
+            }
+        }
+        area[i] += (axis[x + 1] - axis[x]) * (axis[z + 1] - axis[z]);
+        if let Some((j, _)) = next[i] {
+            area[j] += area[i];
+        }
+    }
+    for i in order {
+        if let Some((j, l)) = next[i] {
+            let r = Vec2::new(axis[i % n], axis[i / n]).length();
+            let k = 0.57 * area[i].sqrt() / l * ease((r - 3700.) / 1600.);
+            h[i] = (h[i] + k * h[j]) / (1. + k);
+        }
+    }
+}
+fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
+    let real = matches!(hill, Hill::Mountain(_));
+    let center = if real {
+        Vec2::splat(1600.)
+    } else {
+        Vec2::new(140., 280.)
+    };
+    let mut half = vec![0f32];
+    let mut step = 16f32;
+    while *half.last().unwrap() < 40000. {
+        let v = half.last().unwrap() + step;
+        half.push(v);
+        if v > 2300. {
+            step = (step * 1.035).min(290.);
+        }
+    }
+    let axis: Vec<_> = half
+        .iter()
+        .skip(1)
+        .rev()
+        .map(|x| -x)
+        .chain(half.iter().copied())
+        .collect();
+    let n = axis.len();
+    let mut h = Vec::with_capacity(n * n);
+    for &z in &axis {
+        for &x in &axis {
+            let p = Vec2::new(x, z);
+            let q = p + center;
+            let t = ease((p.length() - 3350.) / 1850.);
+            let y = if t >= 1. {
+                0.
+            } else if real {
+                apron(&**hill, q.x as f64, q.y as f64) as f32
+            } else {
+                hill.height(q.x as f64, q.y as f64) as f32 + 1870.
+            };
+            h.push(y * (1. - t) + t * relief(p) - if real { 0. } else { 1870. });
+        }
+    }
+    erode(&mut h, &axis);
+    let mut vertices = Vec::with_capacity(h.len());
+    let mut indices = Vec::with_capacity(6 * n * n);
+    let key = Vec2::new(sun.x, sun.z).normalize_or_zero();
+    for i in 0..h.len() {
+        let (x, z) = (i % n, i / n);
+        let (l, r) = (x.saturating_sub(1), (x + 1).min(n - 1));
+        let (a, b) = (z.saturating_sub(1), (z + 1).min(n - 1));
+        let dx = (h[z * n + r] - h[z * n + l]) / (axis[r] - axis[l]);
+        let dz = (h[b * n + x] - h[a * n + x]) / (axis[b] - axis[a]);
+        let p = Vec2::new(axis[x], axis[z]);
+        let mut horizon = 0f32;
+        let mut d = ((axis[r] - axis[l]).max(axis[b] - axis[a])) * 0.8;
+        while d < 4200. {
+            let q = p + key * d;
+            let j = axis.partition_point(|v| *v < q.x).clamp(1, n - 1);
+            let k = axis.partition_point(|v| *v < q.y).clamp(1, n - 1);
+            let u = ((q.x - axis[j - 1]) / (axis[j] - axis[j - 1])).clamp(0., 1.);
+            let v = ((q.y - axis[k - 1]) / (axis[k] - axis[k - 1])).clamp(0., 1.);
+            let row = |z: usize| h[z * n + j - 1] * (1. - u) + h[z * n + j] * u;
+            horizon = horizon.max((row(k - 1) * (1. - v) + row(k) * v - h[i]) / d);
+            d *= 1.55;
+        }
+        let q = p + center;
+        vertices.push([q.x, h[i], q.y, -dx, 1., -dz, horizon]);
+        if x + 1 < n && z + 1 < n {
+            let a = i as u32;
+            let b = a + n as u32;
+            indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+        }
+    }
+    (vertices, indices)
+}
+
+pub struct Range {
+    pipe: RenderPipeline,
+    mesh: Option<(Buffer, Buffer, u32)>,
+    sun: Vec3,
+}
+impl Range {
+    pub fn new(d: &Device, layout: &PipelineLayout) -> Self {
+        let module = shader(
+            d,
+            concat!(include_str!("light.wgsl"), include_str!("range.wgsl")),
+        );
+        let pipe = pipeline(
+            d,
+            &module,
+            Some(layout),
+            "massif",
+            Some(("alpine", HDR.into())),
+            &[Some(VertexBufferLayout {
+                array_stride: 28,
+                step_mode: VertexStepMode::Vertex,
+                attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32],
+            })],
+            Some((CompareFunction::Greater, true)),
+            4,
+        );
+        Self {
+            pipe,
+            mesh: None,
+            sun: Vec3::ZERO,
+        }
+    }
+    pub fn prepare(&mut self, g: &Gpu, hill: &Hill, sun: Vec3, light: &mut Light) {
+        if self.mesh.is_some() && self.sun == sun {
+            return;
+        }
+        self.sun = sun;
+        let (v, i) = grid(hill, sun);
+        let upload = |contents, usage| {
+            g.device.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("high country"),
+                contents,
+                usage,
+            })
+        };
+        self.mesh = Some((
+            upload(bytemuck::cast_slice(&v), BufferUsages::VERTEX),
+            upload(bytemuck::cast_slice(&i), BufferUsages::INDEX),
+            i.len() as u32,
+        ));
+        if let Hill::Mountain(w) = hill {
+            const N: u32 = 401;
+            let azimuth = sun.x.atan2(-sun.z) as f64;
+            let elevation = sun.y.asin() as f64;
+            let mut data = Vec::with_capacity((N * N) as usize);
+            for i in 0..N * N {
+                let x = f64::from(i % N) * 8.;
+                let z = f64::from(i / N) * 8.;
+                let visible = w.0.sun_visibility(x, z, azimuth, elevation);
+                data.push([
+                    ((1. - visible) * 255.) as u8,
+                    (w.0.land(x, z).tree_density * 255.) as u8,
+                ]);
+            }
+            let t = texture(
+                &g.device,
+                "terrain horizon",
+                N,
+                N,
+                1,
+                TextureFormat::Rg8Unorm,
+                1,
+                TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+            );
+            g.queue.write_texture(
+                t.as_image_copy(),
+                bytemuck::cast_slice(&data),
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(N * 2),
+                    rows_per_image: None,
+                },
+                t.size(),
+            );
+            light.baked(
+                &g.device,
+                &t.create_view(&Default::default()),
+                Vec4::new(0., 0., 1. / 3200., 1. / 3200.),
+            );
+        }
+    }
+    pub fn draw(&self, p: &mut RenderPass) {
+        let (v, i, n) = self.mesh.as_ref().unwrap();
+        p.set_pipeline(&self.pipe);
+        p.set_vertex_buffer(0, v.slice(..));
+        p.set_index_buffer(i.slice(..), IndexFormat::Uint32);
+        p.draw_indexed(0..*n, 0, 0..1);
+    }
+}

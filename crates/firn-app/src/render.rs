@@ -191,6 +191,7 @@ pub struct Renderer {
     objects: crate::objects::Objects,
     pub particles: crate::particles::Particles,
     terrain: RenderPipeline,
+    ranges: crate::range::Range,
     sky: RenderPipeline,
     caster: RenderPipeline,
     clip: Clip,
@@ -292,6 +293,7 @@ impl Renderer {
             particles: crate::particles::Particles::new(d, &scene, &light),
             objects: crate::objects::Objects::new(g, &scene, &light, &mesh),
             terrain,
+            ranges: crate::range::Range::new(d, &forward),
             sky,
             caster,
             clip,
@@ -358,6 +360,11 @@ impl Renderer {
             firn_sim::snow::CORDUROY_SPACING as f32,
             h as f32,
         );
+        let sun = glam::Vec3::from(self.cfg.sun)
+            .try_normalize()
+            .filter(|v| v.y.abs() < 0.99999)
+            .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
+        self.ranges.prepare(g, &ride.hill, sun, &mut self.light);
         let (hill, tiles, spray, extras) = ride.snow();
         self.particles.emit(&g.queue, spray, s.time);
         self.animate(s, hill);
@@ -368,10 +375,6 @@ impl Renderer {
             .update(&g.queue, hill, tiles, view, self.cfg.medium);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
         let vp = view.matrix(w as f32 / h as f32);
-        let sun = glam::Vec3::from(self.cfg.sun)
-            .try_normalize()
-            .filter(|v| v.y.abs() < 0.99999)
-            .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         let lights = Light::matrices(sun, view.eye.as_vec3());
         let previous = self.history.map_or(Mat4::IDENTITY, |(m, eye)| {
             m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
@@ -467,6 +470,7 @@ impl Renderer {
             self.clip.draw(&mut pass);
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
+            self.ranges.draw(&mut pass);
             self.objects
                 .draw(&mut pass, 2, &self.groups[0], &self.light);
         }

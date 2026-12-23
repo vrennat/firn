@@ -68,7 +68,8 @@ fn mark(p: vec2i, l: i32) -> vec4f {
     let blend = weight(xz);
     let height = mix(cut.x, localCut.x, blend);
     let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
-    let p = vec3f(xz.x - frame.eye.x, altitude + height, xz.y - frame.eye.z);
+    let skirt=select(0.,150.*smoothstep(49.,59.,f32(edge)),l==9);
+    let p = vec3f(xz.x - frame.eye.x, altitude + height-skirt, xz.y - frame.eye.z);
     slope = mix(slope, data.yz, blend);
     return Tile(frame.vp * vec4f(p, 1), p, normalize(vec3f(-slope.x, 1, -slope.y)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), cut, data.w);
 }
@@ -120,7 +121,7 @@ fn history(p: vec2f) -> f32 {
     let crust = t.b.x;
     let wet = t.b.y;
     let hoar = t.b.z;
-    let rock = t.b.w;
+    let rock = max(t.b.w,1.-smoothstep(.58,.79,t.normal.y+.105*(noise(p*1.14)-.5)));
     let drift = noise(p * .57) + .45 * noise(p * 1.41 + 17.);
     let grain = vec2f(noise(p * 28. + drift), noise(p * 37. - drift)) - .5;
     let fine = 1. - smoothstep(.012, .055, length(fwidth(p)));
@@ -155,10 +156,6 @@ fn history(p: vec2f) -> f32 {
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow;
     let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
-    var shaded = air(t.p, color) * (1. - etched * vec3f(.72, .5, .22));
-    if dist > 535. && v.y < .42 {
-        let valley = mix(peaks(-v, vec3f(.42, .87, 1.35)), vec3f(.39, .5, .73), frame.sun.w);
-        shaded = mix(shaded, valley, smoothstep(535., 1060., dist) * (1. - smoothstep(.24, .42, v.y)));
-    }
+    let shaded = rangeAir(t.p, color) * (1. - etched * vec3f(.72, .5, .22));
     return vec4f(shaded, 1);
 }

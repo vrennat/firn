@@ -208,7 +208,7 @@ impl Clip {
                     let x = i as f64 * spacing + 0.025;
                     let z = j as f64 * spacing + 0.025;
                     if base {
-                        let s = hill.surface(x, z);
+                        let s = crate::range::surface(hill, x, z);
                         let a = hill.appearance(x, z);
                         ground.push([
                             (s.height - self.datum[l]) as f32,

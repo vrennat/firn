@@ -34,9 +34,33 @@ fn noise(p: vec2f) -> f32 {
 @group(1) @binding(1) var comparison: sampler_comparison;
 @group(1) @binding(2) var horizon: texture_2d<f32>;
 
-fn terrainLight(p: vec3f) -> f32 {
-    let uv = (p.xz + frame.eye.xz - frame.baked.xy) * frame.baked.zw;
-    return 1. - textureLoad(horizon, vec2i(uv * vec2f(textureDimensions(horizon))), 0).r;
+fn terrainMap(p:vec3f)->vec2f{
+    let uv=(p.xz+frame.eye.xz-frame.baked.xy)*frame.baked.zw;
+    let xy=uv*(vec2f(textureDimensions(horizon))-1.);
+    let i=vec2i(floor(xy));
+    let t=fract(xy);
+    let a=mix(textureLoad(horizon,i,0).rg,textureLoad(horizon,i+vec2i(1,0),0).rg,t.x);
+    let b=mix(textureLoad(horizon,i+vec2i(0,1),0).rg,textureLoad(horizon,i+1,0).rg,t.x);
+    return mix(a,b,t.y);
+}
+fn terrainLight(p:vec3f)->f32{return 1.-terrainMap(p).x;}
+
+fn rangeAir(p:vec3f,base:vec3f)->vec3f{
+    let d=length(p);
+    let w=p+frame.eye.xyz;
+    let altitude=w.y+select(1870.,0.,frame.baked.z>0.);
+    let field=noise(w.xz*.0037);
+    let woods=noise(w.xz*.103)*.47+noise(w.xz*.017)*.33+field*.2;
+    let edge=max(abs(w.x-1600.),abs(w.z-1600.));
+    let tree=mix(terrainMap(p).y,.5,smoothstep(1520.,1810.,edge));
+    let forest=(1.-smoothstep(2050.,2410.,altitude+field*210.))*smoothstep(.19,.63,woods+tree*.48)*smoothstep(450.,810.,d);
+    let c=mix(base,vec3f(.024,.081,.127)*(.3+woods*1.4)+base*.18,forest);
+    let scatter=pow(saturate(dot(normalize(p),frame.sun.xyz)),8.);
+    let valley=1.-smoothstep(1450.,2730.,altitude+field*128.);
+    let blue=mix(vec3f(.084,.26,.65),vec3f(.4,.68,1.),smoothstep(2000.,32000.,d));
+    let mist=mix(blue,vec3f(.41,.657,.985),valley*.72)+vec3f(.84,.61,.36)*scatter;
+    let optical=(.000043*d+(.27+valley*.76)*smoothstep(0.,4000.,d)+valley*.52*smoothstep(2000.,12000.,d))*frame.ambient.w/.00043;
+    return mix(c,mist,1.-exp(-optical));
 }
 
 fn sunlight(p: vec3f, n: vec3f) -> f32 {
@@ -70,66 +94,6 @@ struct Screen {
     return Screen(p, (frame.inverse * p).xyz);
 }
 
-// Angular ridgelines, with ravines running down from each summit.
-fn ridge(a: f32) -> f32 {
-    let p = vec2f(a, 1.2);
-    return .11 - abs(fract(a) - .5) * .32 + .05 * noise(p * 4.) + .022 * noise(p * 13.) + .011 * noise(p * 38.) + .005 * noise(p * 101.);
-}
-
-fn peaks(ray: vec3f, background: vec3f) -> vec3f {
-    // Intersect nested mountain belts fixed in world space. The nearer
-    // foothills move faster than the high summits as the camera traverses.
-    let eye = frame.eye.xyz - vec3f(140., 172., 280.);
-    let horizontal = ray.xz / max(.0001, length(ray.xz));
-    let along = dot(eye.xz, horizontal);
-    var c = background;
-    for (var k = 0; k < 3; k++) {
-        let depth = f32(k);
-        let radius = array<f32, 3>(10500., 5200., 2950.)[k];
-        let t = sqrt(max(1., along * along + radius * radius - dot(eye.xz, eye.xz))) - along;
-        let hit = eye.xz + horizontal * t;
-        let y = (eye.y + ray.y * t / max(.001, length(ray.xz))) / radius;
-        let a = atan2(hit.x, hit.y) / 6.2831853;
-        let initial = a * (7. + 4. * depth) + 13.4 * depth;
-        let block = hit / radius * (1.9 + depth);
-        let u = initial + .26 * noise(block) + .09 * noise(block * 3.1);
-        let h = ridge(u) - depth * .059 - .064;
-        if y<h {
-            let delta = h - y;
-            let side = fract(u) - .5;
-            let baseY = y + depth * .059 + .064;
-            // Fan spurs out from the summit, using successively finer folds.
-            let spurs = side / (.52 + 2.6 * (.22 - baseY)) + .27 * baseY;
-            let q = vec2f(spurs + u - side, baseY);
-            let fine = noise(q * 102.) + .46 * noise(q * 251.);
-            let fold = abs(fract(spurs * 6. + .25 * noise(q * 22.) + .06 * fine) - .5);
-            let slope = side + .82 * (fold - .25) + .14 * noise(q * 30.) - .08;
-            let face = smoothstep(-.045, .025, slope + .12 * dot(horizontal, frame.sun.xz));
-            let frost = 1. - smoothstep(.125, .146, delta + fold * .12 - .049 * fine + .04 * noise(q * 18.));
-            let rock = mix(vec3f(.017, .035, .15), vec3f(.265, .299, .48), face);
-            let snow = mix(vec3f(.115, .27, .63), vec3f(1.5, 1.22, 1.), face);
-            c = mix(mix(rock, snow, frost), vec3f(.25, .53, .95), clamp(.60 - .20 * depth + delta * 2.8, .0, .96));
-        }
-    }
-    // Tree-covered foothills at the base of the cirque.
-    let uv = horizontal * 7. + eye.xz * .0033;
-    let h = -.19 + .144 * noise(uv) + .041 * noise(uv * 3.) + .015 * noise(uv * 7.) + .004 * noise(uv * 81.);
-    let rel = ray.y + eye.y * .00048;
-    let roll = noise(uv * 4. + rel * 17.);
-    let fold = noise(uv * 21. + rel * 44.);
-    let canopy = noise(uv * 190. + rel * 181.);
-    let belt = vec3f(.045, .16, .33) + vec3f(.2, .23, .38) * (roll * .44 + .26 * fold + .18 * canopy);
-    let clearings = smoothstep(.44, .66, roll + .23 * fold + .08 * canopy);
-    let skirt = mix(belt, vec3f(.26, .46, .8), clearings * .78);
-    let far = mix(c, skirt, 1. - smoothstep(h - .002, h, rel));
-    // A closer forested ridge, kept separate from the sharp glacier faces.
-    let foot = horizontal * 4.2 + eye.xz * .004;
-    let crest = -.258 + .133 * noise(foot) + .042 * noise(foot * 4.) + .004 * noise(foot * 93.);
-    let trees = noise(foot * 300. + rel * 190.) * .25 + noise(foot * 23. + rel * 41.) * .34 + noise(foot * 3. + rel * 13.) * .41;
-    let forest = mix(vec3f(.027, .105, .24), vec3f(.27, .46, .74), smoothstep(.12, .88, trees));
-    return mix(far, forest, (1. - smoothstep(crest - .002, crest, rel)) * smoothstep(-.47, -.26, rel));
-}
-
 @fragment fn sky(s: Screen) -> @location(0) vec4f {
     let v = normalize(s.ray);
     let mu = saturate(dot(v, frame.sun.xyz));
@@ -144,5 +108,5 @@ fn peaks(ray: vec3f, background: vec3f) -> vec3f {
     let field = noise(cloud) + .43 * noise(cloud * 2.9) + .17 * noise(cloud * 7.8);
     c = mix(c, vec3f(1.2, 1.27, 1.5), .87 * smoothstep(.91, 1.27, field) * smoothstep(.03, .24, v.y));
     c += vec3f(1., .79, .49) * (.44 * pow(mu, 9.) + .74 * pow(mu, 96.) + 13. * smoothstep(.99956, .99973, mu));
-    return vec4f(mix(peaks(v, c), vec3f(.39, .5, .73), frame.sun.w), 1);
+    return vec4f(mix(c, vec3f(.39, .5, .73), frame.sun.w), 1);
 }
