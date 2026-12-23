@@ -51,29 +51,33 @@ fn random(k: u32) -> f32 {
         let along = random(k + 458u);
         let root = mix(mix(seed.lastA.xyz, seed.lastB.xyz, along), mix(seed.a.xyz, seed.b.xyz, along), phase);
         let mass = saturate(sqrt(seed.b.w * 50.));
-        let powder = saturate(1. - seed.v.w / 450.);
+        let powder = 1. - smoothstep(110., 315., seed.v.w);
         let cloud = i%counts.y == 0u;
         let life = select(.41 + .59 * r.z, .50 + powder * 1.23, cloud);
         if t >= life || t < 0. || random(k + 9472u)>mass {
             dust[i] = Dust(vec4f(0), vec4f(0), vec4f(0));
             return;
         }
-        let loft = cfg.wind.z * (.29 + powder * .87);
-        let spread = (r - .5) * vec3f(3., 5., 3.) * loft;
+        let loft = cfg.wind.z * (.16 + powder * 1.02);
+        let spread = (r - .5) * vec3f(4.1, 3.4, 2.4) * loft;
         let tau = select(.54, .37, cloud);
         let drag = tau * (1. - exp(-t / tau));
-        let vel = seed.v.xyz + vec3f(0., select(0., .52, cloud), 0.) + spread + vec3f(0., loft * 1.47, 0.);
+        var vel = seed.v.xyz + spread;
+        // Dense granular snow skips low. In powder, the turbulent wake
+        // carries fines above the ballistic fan, even from a buried edge.
+        vel.y = mix(min(1.05, .24*vel.y), vel.y, powder) + loft * select(1.36, 1.47, cloud);
         p = root - cfg.eye.xyz + vel * drag;
         velocity = vel * exp(-t / tau) - vec3f(0., 10.8 * t, 0.);
-        p.y += .094 - select(5.4, .54, cloud) * t * t;
+        p.y += .064 + powder * .062 - select(5.4, .54, cloud) * t * t;
         p.x += wind * (t - drag);
         let fade = (1. - smoothstep(.42, 1., t / life));
-        radius = (.003 + r.y * .013) * fade;
+        radius = (.0022 + r.y * .0041) * fade;
+        alpha = (.34 + .42*r.x) * (1.-powder*.38) * fade;
         if cloud {
             haze = 1.;
             suspend = cfg.wind.w * step(.45, powder);
-            radius = (.095 + min(.61, t) * (.44 + r.x * .91)) * loft;
-            alpha = (.026 + .173 * powder) * fade;
+            radius = (.154 + min(.57, t) * (.49 + r.x * .87)) * loft;
+            alpha = (.018 + .26 * powder) * fade;
         }
         radius *= .56 + .44 * mass;
         alpha *= mass;
@@ -92,6 +96,6 @@ fn random(k: u32) -> f32 {
             radius = .017 + .024 * r.y;
         }
     }
-    alpha *= smoothstep(.45, 1.9, length(p)) * mix(1., smoothstep(1.4, 4.5, length(p)), haze);
+    alpha *= smoothstep(.45, 1.9, length(p)) * mix(1., smoothstep(1.5, 4.3, length(p)), haze);
     dust[i] = Dust(vec4f(p, radius), vec4f(alpha, haze, r.x, time), vec4f(velocity, suspend));
 }
