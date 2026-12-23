@@ -178,3 +178,44 @@ impl Ragdoll {
         torque
     }
 }
+
+impl Ragdoll {
+    /// Keep knees, boots and hands from passing straight through one another.
+    /// A closing-speed constraint is dissipative even at the first overlap.
+    pub(super) fn separate(&mut self, h: f64) {
+        for (a, b, y) in [
+            (10, 12, -0.16),
+            (11, 13, -0.215),
+            (6, 9, 0.),
+            (6, 3, 0.),
+            (9, 3, 0.),
+            (5, 2, 0.),
+            (8, 2, 0.),
+        ] {
+            let gap = self.tune.radii[a] + self.tune.radii[b];
+            let [a, b] = self
+                .bodies
+                .get_disjoint_mut([self.order[a], self.order[b]])
+                .unwrap();
+            let x = a.pose.point(DVec3::Y * y);
+            let z = b.pose.point(DVec3::Y * y);
+            let n = (z - x).normalize_or_zero();
+            let p = (x + z) * 0.5;
+            let speed = (a.velocity_at(p) - b.velocity_at(p)).dot(n);
+            if speed <= 0. || speed * h + gap < (z - x).length() {
+                continue;
+            }
+            let ra = (p - a.pose.p).cross(n);
+            let rb = (p - b.pose.p).cross(n);
+            let j = speed
+                / (a.mass.recip()
+                    + b.mass.recip()
+                    + ra.length_squared() / a.inertia.x
+                    + rb.length_squared() / b.inertia.x);
+            a.velocity -= n * (j / a.mass);
+            b.velocity += n * (j / b.mass);
+            a.spin -= ra * (j / a.inertia.x);
+            b.spin += rb * (j / b.inertia.x);
+        }
+    }
+}

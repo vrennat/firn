@@ -93,12 +93,12 @@ impl Default for CrashTuning {
             ankle: [0.46, 0.26],
             knee: 2.45,
             elbow: 2.52,
-            motor_stiffness: 12.,
-            motor_damping: 1.25,
-            motor_torque: 9.,
+            motor_stiffness: 20.,
+            motor_damping: 2.1,
+            motor_torque: 16.,
             motor_power: 90.,
             limp_speed: 7.,
-            limp_seconds: 0.45,
+            limp_seconds: 0.32,
             twist_release: 70.,
             lean_release: 280.,
             release_seconds: 0.015,
@@ -262,6 +262,7 @@ impl Ragdoll {
                     self.limp = self.tune.limp_seconds;
                 }
             }
+            self.separate(h);
             let joint = self.solve(h);
             let hit = self.obstacles(terrain, &old, &mut event, h);
             contacts.commit(self, terrain, tiles, spray, h);
