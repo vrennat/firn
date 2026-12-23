@@ -1,3 +1,6 @@
-fn main() {
-    println!("firn: the app shell arrives in stage 3");
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> Result<(), String> {
+    firn_app::run()
 }
+#[cfg(target_arch = "wasm32")]
+fn main() {}

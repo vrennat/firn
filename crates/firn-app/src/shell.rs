@@ -1,0 +1,210 @@
+use crate::{
+    camera::Camera,
+    controls::Controls,
+    render::{Gpu, Renderer},
+    ride::Ride,
+};
+use firn_sim::test_hill::Lane;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+use wgpu::CurrentSurfaceTexture as Frame;
+use winit::{
+    application::ApplicationHandler,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{Window, WindowId},
+};
+
+pub fn now() -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        BASE.get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_secs_f64()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window().unwrap().performance().unwrap().now() * 0.001
+    }
+}
+
+struct Game {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    cfg: wgpu::SurfaceConfiguration,
+    gpu: Gpu,
+    renderer: Renderer,
+    ride: Ride,
+    camera: Camera,
+    input: Controls,
+    previous: f64,
+    start: f64,
+}
+impl Game {
+    async fn new(window: Arc<Window>) -> Self {
+        let instance = wgpu::Instance::default();
+        let surface = instance.create_surface(window.clone()).unwrap();
+        let gpu = Gpu::new(&instance, Some(&surface)).await;
+        let size = window.inner_size();
+        let mut cfg = surface
+            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
+            .unwrap();
+        if let Some(fmt) = surface
+            .get_capabilities(&gpu.adapter)
+            .formats
+            .into_iter()
+            .find(|f| f.is_srgb())
+        {
+            cfg.format = fmt;
+        }
+        surface.configure(&gpu.device, &cfg);
+        let renderer = Renderer::new(&gpu, cfg.format);
+        window.request_redraw();
+        Self {
+            window,
+            surface,
+            cfg,
+            gpu,
+            renderer,
+            ride: Ride::new(Lane::Groomed),
+            camera: Camera::default(),
+            input: Controls::new(),
+            previous: now(),
+            start: now(),
+        }
+    }
+    fn resize(&mut self) {
+        let size = self.window.inner_size();
+        self.cfg.width = size.width.max(1);
+        self.cfg.height = size.height.max(1);
+        self.surface.configure(&self.gpu.device, &self.cfg);
+    }
+    fn draw(&mut self) {
+        self.window.request_redraw();
+        let frame = match self.surface.get_current_texture() {
+            Frame::Success(f) | Frame::Suboptimal(f) => f,
+            Frame::Lost | Frame::Outdated => {
+                self.resize();
+                return;
+            }
+            _ => return,
+        };
+        let time = now();
+        let dt = time - self.previous;
+        self.previous = time;
+        let (input, look) = self.input.sample();
+        let s = self.ride.advance(
+            dt,
+            if self.camera.mode == crate::camera::Mode::Scout {
+                Default::default()
+            } else {
+                input
+            },
+        );
+        let view = self.camera.update(&s, &*self.ride.hill, dt, input, look);
+        let target = frame.texture.create_view(&Default::default());
+        self.renderer.draw(
+            &self.gpu,
+            &target,
+            [self.cfg.width, self.cfg.height],
+            &mut self.ride,
+            &s,
+            view,
+        );
+        self.window.pre_present_notify();
+        self.gpu.queue.present(frame);
+    }
+}
+struct App {
+    game: Rc<RefCell<Option<Game>>>,
+    smoke: Option<f64>,
+    started: bool,
+}
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.started {
+            return;
+        }
+        self.started = true;
+        let attrs = Window::default_attributes()
+            .with_title("Firn")
+            .with_inner_size(winit::dpi::LogicalSize::new(1100, 700));
+        #[cfg(target_arch = "wasm32")]
+        let attrs = {
+            use wasm_bindgen::JsCast;
+            use winit::platform::web::WindowAttributesExtWebSys;
+            let canvas = web_sys::window()
+                .unwrap()
+                .document()
+                .unwrap()
+                .query_selector("canvas")
+                .unwrap()
+                .map(|e| e.dyn_into().unwrap());
+            attrs.with_append(canvas.is_none()).with_canvas(canvas)
+        };
+        let window = Arc::new(el.create_window(attrs).unwrap());
+        let slot = self.game.clone();
+        let init = async move {
+            let game = Game::new(window).await;
+            *slot.borrow_mut() = Some(game);
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        pollster::block_on(init);
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(init);
+    }
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::CloseRequested) {
+            el.exit();
+            return;
+        }
+        let mut guard = self.game.borrow_mut();
+        let Some(g) = guard.as_mut() else { return };
+        match event {
+            WindowEvent::RedrawRequested => {
+                g.draw();
+                if self.smoke.is_some_and(|s| now() - g.start >= s) {
+                    el.exit();
+                }
+            }
+            WindowEvent::Resized(_) => g.resize(),
+            WindowEvent::Focused(false) => g.input.keys.clear(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(key) = event.physical_key {
+                    if event.state.is_pressed() {
+                        if g.input.keys.insert(key) {
+                            match key {
+                                KeyCode::Escape => el.exit(),
+                                KeyCode::KeyC => g.camera.cycle(),
+                                _ => {}
+                            }
+                        }
+                    } else {
+                        g.input.keys.remove(&key);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+pub fn run(smoke: Option<f64>) -> Result<(), String> {
+    let el = EventLoop::new().map_err(|e| e.to_string())?;
+    let app = App {
+        game: Default::default(),
+        smoke,
+        started: false,
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut app = app;
+        el.run_app(&mut app).map_err(|e| e.to_string())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        use winit::platform::web::EventLoopExtWebSys;
+        el.spawn_app(app);
+        Ok(())
+    }
+}

@@ -1,0 +1,109 @@
+use crate::{
+    camera::Camera,
+    render::{Gpu, Renderer},
+    ride::Ride,
+};
+use firn_sim::test_hill::Lane;
+use wgpu::*;
+pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
+    let lane = match name {
+        "groomed-carve" | "sled" | "vista" => Lane::Groomed,
+        "powder-trench" | "backlit-spray" | "far-tracks" => Lane::Powder,
+        "ice" => Lane::Ice,
+        _ => return Err("unknown scene".into()),
+    };
+    let mut size = [1920, 1080];
+    let mut out = None;
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, value] if flag == "--out" => out = Some(std::path::Path::new(value)),
+            [flag, value] if flag == "--size" => {
+                let (w, h) = value.split_once('x').ok_or("expected WxH")?;
+                size = [w, h].map(|s| s.parse::<u32>().unwrap_or_default());
+            }
+            _ => return Err("bad capture options".into()),
+        }
+    }
+    let out = out.ok_or("missing --out")?;
+    if size.iter().any(|n| !(1..=8192).contains(n)) {
+        return Err("invalid size".into());
+    }
+    let [width, height] = size;
+    let gpu = Gpu::new(&Instance::default(), None).await;
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = Renderer::new(&gpu, format);
+    let extent = Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = gpu.device.create_texture(&TextureDescriptor {
+        label: None,
+        size: extent,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        mip_level_count: 1,
+        sample_count: 1,
+        view_formats: &[],
+    });
+    let mut ride = Ride::new(lane);
+    let mut camera = Camera::default();
+    let mut s = ride.advance(0., Default::default());
+    let mut view = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
+    for _ in 0..192 {
+        s = ride.advance(1. / 60., Default::default());
+        view = camera.update(
+            &s,
+            &*ride.hill,
+            1. / 60.,
+            Default::default(),
+            Default::default(),
+        );
+    }
+    renderer.draw(
+        &gpu,
+        &texture.create_view(&Default::default()),
+        size,
+        &mut ride,
+        &s,
+        view,
+    );
+    let stride = (width * 4).next_multiple_of(256);
+    let buffer = gpu.device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: u64::from(stride) * u64::from(height),
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: None,
+            },
+        },
+        extent,
+    );
+    gpu.queue.submit([enc.finish()]);
+    buffer.map_async(MapMode::Read, .., |r| r.unwrap());
+    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+    let data = buffer.get_mapped_range(..).unwrap();
+    let mut pixels = Vec::new();
+    for row in data.chunks_exact(stride as usize) {
+        pixels.extend_from_slice(&row[..width as usize * 4]);
+    }
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let file = std::fs::File::create(out.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
+    let mut png = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    png.set_color(png::ColorType::Rgba);
+    let mut writer = png.write_header().map_err(|e| e.to_string())?;
+    writer
+        .write_image_data(&pixels)
+        .map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())
+}

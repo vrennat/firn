@@ -1,5 +1,6 @@
 //! Project commands. Run with `cargo xtask <command>` (SPEC section 4.4).
 
+mod capture;
 mod ci;
 
 use std::process::ExitCode;
@@ -23,7 +24,8 @@ fn main() -> ExitCode {
     let rest = args.get(1..).unwrap_or_default();
     let result = match args.first().map(String::as_str) {
         Some("ci") => ci::run(rest),
-        _ => Err("commands: ci".into()),
+        Some("capture") => capture::run(rest),
+        _ => Err("commands: ci, capture".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
