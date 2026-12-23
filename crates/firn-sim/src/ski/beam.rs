@@ -184,7 +184,8 @@ pub fn factor(m: &mut Banded, skip: usize, n: usize) {
     }
 }
 
-/// Solves with a matrix from [`factor`].
+/// Solves with a matrix from [`factor`]. The plain version of [`solve_many`].
+#[cfg(test)]
 pub fn solve(m: &Banded, skip: usize, n: usize, x: &mut [f64; MAX_DOF]) {
     for i in skip..n {
         for k in 1..BAND {
@@ -200,6 +201,35 @@ pub fn solve(m: &Banded, skip: usize, n: usize, x: &mut [f64; MAX_DOF]) {
         for k in 1..BAND {
             if i >= skip + k {
                 x[i - k] -= m[i][k] * x[i];
+            }
+        }
+    }
+}
+
+/// Solves six right-hand sides at once.
+pub fn solve_many(m: &Banded, skip: usize, n: usize, x: &mut [[f64; 6]; MAX_DOF]) {
+    for i in skip..n {
+        let mut row = x[i];
+        for k in 1..BAND.min(i - skip + 1) {
+            let v = m[i][k];
+            for c in 0..6 {
+                row[c] -= v * x[i - k][c];
+            }
+        }
+        x[i] = row;
+    }
+    for i in skip..n {
+        let d = 1.0 / m[i][0];
+        for c in 0..6 {
+            x[i][c] *= d;
+        }
+    }
+    for i in (skip..n).rev() {
+        let row = x[i];
+        for k in 1..BAND.min(i - skip + 1) {
+            let v = m[i][k];
+            for c in 0..6 {
+                x[i - k][c] -= v * row[c];
             }
         }
     }

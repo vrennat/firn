@@ -8,4 +8,6 @@ pub mod solver;
 
 pub use shape::{SkiPreset, SkiShape};
 pub use sled::Sled;
-pub use solver::{Body, ExternalLoad, Ski, SkiReport, SolverTuning, TracePoint, step_body};
+pub use solver::{
+    Body, ExternalLoad, Ski, SkiReport, SolverTuning, TracePoint, free_flight, step_body,
+};

@@ -15,6 +15,8 @@ pub const TABLE_DEPTH: f64 = 2.5;
 
 /// Stiffness of bare ground and rock, Pa per metre.
 const GROUND_K: f64 = 2.0e10;
+/// Thickest slab used to work out how a column compresses, m.
+const SLAB: f64 = 0.05;
 /// Steepest pressure rise in locked snow, Pa/m.
 const LOCKED_SLOPE: f64 = 2.0e7;
 const GROUND_SHEAR: f64 = 2.0e6;
@@ -57,6 +59,11 @@ pub struct SnowTuning {
     /// load along the ski. Pa per metre of sag.
     pub crust_give: f64,
     pub crust_shear: f64,
+    /// A crust carries a load over its contact plus this much, m. It breaks when
+    /// the pressure over that whole width passes `crust_break`.
+    pub crust_spread: f64,
+    /// Sideways hold of an unbroken crust, as a share of the load on it.
+    pub crust_hold: f64,
     /// Breaking pressure of a 2 cm, fully bonded crust, Pa.
     pub crust_break: f64,
     /// Glide friction: cold packed, cold new, wet slush, and extra per °C below -10.
@@ -114,6 +121,8 @@ impl Default for SnowTuning {
             crust_k: 5.0e9,
             crust_give: 1.5e7,
             crust_shear: 4.0e5,
+            crust_spread: 0.05,
+            crust_hold: 0.3,
             crust_break: 4.0e4,
             mu_packed: 0.03,
             mu_new: 0.05,
@@ -361,15 +370,21 @@ impl ContactProfile {
             layers[0].mass = top.thickness() * 250.0;
         }
 
-        // Share of the pressure bulb in each layer, so splitting a layer in two
-        // does not change the answer.
-        let mut parts: Vec<(Mech, f64, f64, f64)> = Vec::with_capacity(layers.len() + 1);
+        // Share of the pressure bulb in each slab. Slabs are thin because snow
+        // locks from the top down, and so that splitting a layer in two does not
+        // change the answer.
+        let mut parts: Vec<(Mech, f64, f64, f64)> = Vec::with_capacity(64);
         let mut z = 0.0;
         for layer in &layers {
-            let h = layer.thickness();
-            let share = exp(-z / t.pressure_reach) - exp(-(z + h) / t.pressure_reach);
-            parts.push((mech(layer, t), share, z, layer.density));
-            z += h;
+            let count = fmax(libm::ceil(layer.thickness() / SLAB), 1.0);
+            let h = layer.thickness() / count;
+            let mut m = mech(layer, t);
+            m.lock /= count;
+            for _ in 0..count as usize {
+                let share = exp(-z / t.pressure_reach) - exp(-(z + h) / t.pressure_reach);
+                parts.push((m, share, z, layer.density));
+                z += h;
+            }
         }
         let ground = Mech {
             k: GROUND_K,
@@ -458,16 +473,17 @@ impl ContactProfile {
         for i in 0..=TABLE_N {
             self.k[i] = exp(self.ln_k[i]);
         }
-        let mut w = 0.0;
-        self.work[0] = 0.5 * self.k[0];
-        for i in 1..=TABLE_N {
-            let (a, b) = (table_depth(i - 1), table_depth(i));
-            // Secant stiffness is linear across the step, so P is quadratic: Simpson is exact enough.
-            let mid = 0.5 * (a + b);
-            let p_mid = self.loading_kp(mid).0;
-            w += (b - a) / 6.0 * (self.k[i - 1] * a + 4.0 * p_mid + self.k[i] * b);
-            self.work[i] = w / (b * b);
+        // `work[i]` is the constant that joins step `i` to the one before.
+        let mut total = 0.0;
+        for i in 0..TABLE_N {
+            let (a, b) = (table_depth(i), table_depth(i + 1));
+            let dk = self.k[i + 1] - self.k[i];
+            let part =
+                |d: f64, u: f64| d * d * (0.5 * (self.k[i] - dk * i as f64) + dk * u * 4.0 / 9.0);
+            self.work[i] = total - part(a, i as f64);
+            total = self.work[i] + part(b, (i + 1) as f64);
         }
+        self.work[TABLE_N] = total;
     }
 
     #[inline]
@@ -502,7 +518,9 @@ impl ContactProfile {
         Loading {
             p: k * d,
             slope: k + dk * u * 0.25,
-            work: lerp(self.work[i], self.work[i + 1], f) * d * d,
+            // The exact integral of `p`: with `x = u / N`, `d = D x^4` and
+            // `k = a + b x`, the work is `d^2 (a / 2 + 4 b x / 9)` plus a constant.
+            work: self.work[i] + d * d * (0.5 * (self.k[i] - dk * i as f64) + dk * u * 4.0 / 9.0),
             shear: lerp(self.shear[i], self.shear[i + 1], f) * d,
             rho: lerp(self.rho[i], self.rho[i + 1], f),
         }

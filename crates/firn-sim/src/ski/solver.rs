@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use glam::{DMat3, DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
-use super::beam::{BAND, Banded, Beam, DOF, Interp, MAX_DOF, factor, multiply, solve};
+use super::beam::{BAND, Banded, Beam, DOF, Interp, MAX_DOF, factor, multiply, solve_many};
 use super::shape::{CLAMP, SkiShape};
 use crate::math::{G, Pose, clamp, exp, fabs, fmax, fmin, sqrt};
 use crate::snow::contact::{Ground, StripLaw, strip};
@@ -148,6 +148,10 @@ struct Slice {
     stamped_at: DVec3,
     stamped_depth: f64,
     stamped_s: f64,
+    /// Snow over the top sheet when the ski first met this slice, m. A ski that
+    /// comes in under the surface has snow above it. One that rode over the top
+    /// and sank leaves an open trench.
+    cover: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -163,6 +167,8 @@ struct Station {
     s: f64,
     weight: f64,
     half: f64,
+    /// How fast `half` grows toward the tip.
+    taper: f64,
     base: f64,
     slope: f64,
     thick: f64,
@@ -173,6 +179,9 @@ struct Station {
     centre: DVec3,
     depth: [f64; 2],
     force: f64,
+    /// The part of `force` the snow would keep if the ski stopped, and where.
+    rest: f64,
+    rest_offset: f64,
     loading: bool,
     fresh: f64,
     contact_width: f64,
@@ -181,6 +190,8 @@ struct Station {
     normal: DVec3,
     side_axis: DVec3,
     grip: f64,
+    /// Stretch of the bristle that is not momentum, N/m.
+    grip_rest: f64,
     grip_stiff: f64,
     edge_at: DVec3,
     edge_part: f64,
@@ -190,6 +201,7 @@ struct Station {
     capacity: f64,
     slip: f64,
     rho: f64,
+    mu: f64,
     crust_breaks: bool,
     /// Work spent pressing a square metre here from the surface down, J/m².
     pressed: f64,
@@ -279,6 +291,9 @@ pub struct SkiReport {
     pub crust_broke: bool,
     pub contact: bool,
     pub iterations: usize,
+    /// Force the last solve left out of balance, N. Near zero unless a hit was
+    /// too hard to solve even in the smallest step.
+    pub unbalanced: f64,
     /// Height of the snow over the top of the shovel, m. Positive when buried.
     pub shovel_burial: f64,
 }
@@ -304,6 +319,7 @@ pub struct TracePoint {
 #[derive(Clone, Copy, Debug, Default)]
 struct ShapeSample {
     half: f64,
+    taper: f64,
     base: f64,
     slope: f64,
     thick: f64,
@@ -327,14 +343,22 @@ pub struct Ski {
     stations: Vec<Station>,
     /// Distance travelled along the ski, m.
     path: f64,
-    /// Longitudinal friction bristle, m.
+    /// Longitudinal friction bristle, m, and its trial value.
     glide: f64,
+    stretch: f64,
     /// Resistance to sliding along the ski.
     hold: Hold,
     front_profile: ContactProfile,
     back_profile: ContactProfile,
-    /// Snow waiting to be thrown, kg, front and back.
+    /// Snow waiting to be thrown, kg, front and back, and its density times mass.
     pending: [f64; 2],
+    pending_density: [f64; 2],
+    /// Bend at the start of the step being solved.
+    bend_start: [[f64; MAX_DOF]; 2],
+    /// Slices replaced by the step being solved, so it can be undone.
+    undo: Vec<(usize, Slice)>,
+    /// Snow force and torque about the boot centre, world, from the last solve.
+    wrench: [DVec3; 2],
     pending_age: f64,
     pub report: SkiReport,
     /// Contact along the ski, tail to tip, for tests and graphs.
@@ -350,8 +374,10 @@ impl Ski {
             .map(|i| {
                 let s = shape.tail() + f64::from(i) * table_step;
                 let (base, slope) = shape.base_and_slope(s);
+                let h = 1.0e-4;
                 ShapeSample {
                     half: shape.half_width(s),
+                    taper: (shape.half_width(s + h) - shape.half_width(s - h)) / (2.0 * h),
                     base,
                     slope,
                     thick: shape.thickness(s),
@@ -375,10 +401,15 @@ impl Ski {
             stations: Vec::with_capacity(RING),
             path: 0.0,
             glide: 0.0,
+            stretch: 0.0,
             hold: Hold::default(),
             front_profile: ContactProfile::default(),
             back_profile: ContactProfile::default(),
             pending: [0.0; 2],
+            pending_density: [0.0; 2],
+            bend_start: [[0.0; MAX_DOF]; 2],
+            undo: Vec::with_capacity(RING),
+            wrench: [DVec3::ZERO; 2],
             pending_age: 0.0,
             report: SkiReport::default(),
             trace: Vec::new(),
@@ -394,6 +425,7 @@ impl Ski {
         self.bend = [[0.0; MAX_DOF]; 2];
         self.bend_rate = [[0.0; MAX_DOF]; 2];
         self.glide = 0.0;
+        self.hold = Hold::default();
         self.report = SkiReport::default();
     }
 
@@ -430,6 +462,7 @@ impl Ski {
         let (a, b) = (self.table[i], self.table[i + 1]);
         ShapeSample {
             half: a.half + (b.half - a.half) * t,
+            taper: a.taper + (b.taper - a.taper) * t,
             base: a.base + (b.base - a.base) * t,
             slope: a.slope + (b.slope - a.slope) * t,
             thick: a.thick + (b.thick - a.thick) * t,
@@ -447,7 +480,8 @@ impl Ski {
     ) {
         self.stations.clear();
         let (tail, tip) = (self.shape.tail(), self.shape.tip());
-        let ds = tuning.slice;
+        // Every slice under the ski needs its own place in the ring.
+        let ds = fmax(tuning.slice, self.shape.length / (RING - 8) as f64);
         let first = libm::ceil((self.path + tail) / ds) as i64;
         let last = libm::floor((self.path + tip) / ds) as i64;
         for index in first..=last {
@@ -461,6 +495,7 @@ impl Ski {
                     * clamp((s - tail) / ds + 0.5, 0.0, 1.0)
                     * clamp((tip - s) / ds + 0.5, 0.0, 1.0),
                 half: shape.half,
+                taper: shape.taper,
                 base: shape.base,
                 slope: shape.slope,
                 thick: shape.thick,
@@ -477,17 +512,21 @@ impl Ski {
             let centre = pose.point(DVec3::new(0.0, height, s));
             let slice = &mut self.slices[st.slot];
             if slice.index != index {
+                self.undo.push((st.slot, *slice));
                 *slice = Slice {
                     index,
                     stamped_s: s,
                     ..Slice::default()
                 };
                 read_ground(slice, centre, pose.left(), st.half, terrain, tiles, t);
+                let top = centre + pose.up() * st.thick;
+                slice.cover = fmax((slice.origin - top).dot(slice.normal), 0.0);
             } else {
                 // Sliding sideways brings new snow under the slice.
                 let off = centre - slice.origin;
                 let moved = off - slice.normal * off.dot(slice.normal);
                 if moved.length_squared() > 0.03 * 0.03 {
+                    self.undo.push((st.slot, *slice));
                     read_ground(slice, centre, pose.left(), st.half, terrain, tiles, t);
                     slice.loaded = false;
                 }
@@ -609,21 +648,24 @@ fn evaluate(
         debris_k: snow.debris_k,
         crust: None,
     };
-    let mu = ski.back_profile.mu;
     for st in &mut ski.stations {
         let slice = &ski.slices[st.slot];
-        let (w, dw, twist) = match st.part {
-            0 => (0.0, 0.0, 0.0),
+        // Deflection, slope, twist, and how fast deflection and twist change.
+        let (w, dw, twist, w_rate, twist_rate) = match st.part {
+            0 => (0.0, 0.0, 0.0, 0.0, 0.0),
             p => {
                 let q = &ski.bend[usize::from(p) - 1];
-                let (mut w, mut dw, mut t) = (0.0, 0.0, 0.0);
+                let q0 = &ski.bend_start[usize::from(p) - 1];
+                let (mut w, mut dw, mut t, mut w0, mut t0) = (0.0, 0.0, 0.0, 0.0, 0.0);
                 for i in 0..6 {
-                    let v = q[st.it.at + i];
+                    let (v, v0) = (q[st.it.at + i], q0[st.it.at + i]);
                     w += st.it.w[i] * v;
                     dw += st.it.dw[i] * v;
                     t += st.it.t[i] * v;
+                    w0 += st.it.w[i] * v0;
+                    t0 += st.it.t[i] * v0;
                 }
-                (w, dw, t)
+                (w, dw, t, (w - w0) / dt, (t - t0) / dt)
             }
         };
         let height = st.base + w;
@@ -649,9 +691,11 @@ fn evaluate(
         st.normal = normal;
         st.side_axis = across;
         st.force = 0.0;
+        st.rest = 0.0;
         st.loading = false;
         st.fresh = 0.0;
         st.grip = 0.0;
+        st.grip_rest = 0.0;
         st.slipping = false;
         st.failed = false;
         st.lateral = 0.0;
@@ -672,6 +716,8 @@ fn evaluate(
         } else {
             &ski.back_profile
         };
+        let mu = profile.mu;
+        st.mu = mu;
 
         // First loading, strip by strip from the deep edge.
         let right_deep = depth_right >= depth_left;
@@ -699,8 +745,9 @@ fn evaluate(
                     loose: g.loose,
                 }
             };
+            // Another strip may still reach a berm.
             if d0 <= fmin(0.0, g.pack - g.loose) {
-                break;
+                continue;
             }
             let load = strip(profile, &law, g, d0, d0 - step, width);
             let start = width * j as f64;
@@ -718,7 +765,7 @@ fn evaluate(
             continue;
         }
         if let Some((_, limit)) = law.crust {
-            let most = limit * fmax(fresh, 0.05);
+            let most = limit * (fresh + snow.crust_spread);
             if f > most {
                 let r = most / f;
                 f = most;
@@ -740,7 +787,11 @@ fn evaluate(
 
         let r = centre - frame.origin;
         let v = frame.velocity + frame.spin.cross(r);
-        let closing = -v.dot(normal);
+        // Speed into the snow at the middle of the base, and how much faster a
+        // point to the left of it comes down.
+        let lift = normal.dot(frame.y);
+        let sinking = -v.dot(normal) - w_rate * lift;
+        let rolling = -frame.spin.cross(across).dot(normal) - twist_rate * lift * face;
         let facing = [normal.dot(frame.x), normal.dot(frame.y)];
 
         // Unloading follows the stiff line from the last yield.
@@ -757,7 +808,8 @@ fn evaluate(
             let away = (at - slice.anchor).dot(slice.anchor_normal);
             // Pressed snow is a poor spring: it loses energy as it flexes.
             let loss = fmin(snow.damping * slice.stiffness, tuning.most_damping);
-            let trial = slice.force - slice.stiffness * away + loss * closing;
+            let trial =
+                slice.force - slice.stiffness * away + loss * (sinking + rolling * slice.offset);
             let (low, wa, wb) = round_min(trial, f, tuning.corner * f);
             loading = trial > f;
             fresh_share = wb;
@@ -786,7 +838,11 @@ fn evaluate(
             }
         }
 
+        st.rest = force;
+        st.rest_offset = if force > 0.0 { roll / force } else { offset };
+
         // Rate hardening and inertia of snow being pressed for the first time.
+        let closing = sinking + rolling * offset;
         if fresh_share > 0.0 && fresh > 0.0 {
             let fresh = fresh * fresh_share;
             if closing > 0.0 {
@@ -814,9 +870,9 @@ fn evaluate(
 
         // Snow over the top sheet pushes the ski down when it dives.
         let mut lid = 0.0;
-        let over = mid - st.thick - height.min(0.0);
-        if over > 0.0 && st.part == 1 {
-            let rising = -closing;
+        let over = fmin(mid - st.thick * up.dot(n), slice.cover);
+        if over > 0.0 {
+            let rising = -sinking;
             if rising > 0.0 {
                 let top = profile.loading(over);
                 let engage = fmin(rising / 0.3, 1.0);
@@ -921,9 +977,11 @@ fn evaluate(
             }
             dg[0] += 0.002 * kt;
         }
+        st.grip_rest = grip;
         // Snow pushed aside has weight.
         let plough = snow.inertia * rho * (if slip * lean > 0.0 { high } else { e }) * fabs(slip);
-        grip -= plough * v.dot(across);
+        let momentum = plough * v.dot(across);
+        grip -= momentum;
         dg[0] += plough / dt;
 
         // The wall can carry only so much.
@@ -935,7 +993,7 @@ fn evaluate(
             + snow.inertia * rho * e * slip * slip
             + rub
             + if law.crust.is_some() {
-                0.3 * force
+                snow.crust_hold * force
             } else {
                 0.0
             };
@@ -960,6 +1018,13 @@ fn evaluate(
                 dw[i] = wall_share * s * (held * wall_rate * de[i] + mu * df[i]);
             }
         }
+
+        // The edge follows the ski's sidecut, so the groove wall is not quite
+        // parallel to the ski: it also pushes along it. Without this the wall
+        // could do work for free as the edge moves across the ski.
+        let kept = if side == 0.0 { 1.0 } else { 1.0 + fix / side };
+        let along_edge = part * st.taper * st.grip_rest * kept;
+        total += frame.z * along_edge;
 
         // Snow already pressed by an earlier pass costs nothing to press again.
         let before = slice.ground[STRIPS / 2].pack;
@@ -992,12 +1057,14 @@ fn evaluate(
             total.dot(frame.y) * q,
             total.dot(frame.z) * q,
         );
-        let mr = (roll + reach_up * fix) * q;
+        // The force acts `offset` across the base from its middle.
+        let (ox, oy) = (offset * across.dot(frame.x), offset * across.dot(frame.y));
+        let mr = ox * fy - oy * fx;
         out.wrench[0] += fx;
         out.wrench[1] += fy;
         out.wrench[2] += fz;
-        out.wrench[3] += height * fz - st.s * fy;
-        out.wrench[4] += st.s * fx;
+        out.wrench[3] += (height + oy) * fz - st.s * fy;
+        out.wrench[4] += st.s * fx - ox * fz;
         out.wrench[5] += mr - height * fx;
 
         // Stiffness: rows (sideways, up, roll), columns the same motions.
@@ -1083,18 +1150,12 @@ fn evaluate(
             }
         }
     }
-    ski.hold = hold(&ski.stations, mu, &frame.velocity, frame.z, snow);
+    ski.hold = hold(&ski.stations, &frame.velocity, frame.z, snow);
 }
 
 /// Adds up friction and ploughing along the ski.
-fn hold(
-    stations: &[Station],
-    mu: f64,
-    velocity: &DVec3,
-    forward: DVec3,
-    snow: &SnowTuning,
-) -> Hold {
-    let friction = mu * stations.iter().map(|s| s.force * s.weight).sum::<f64>();
+fn hold(stations: &[Station], velocity: &DVec3, forward: DVec3, snow: &SnowTuning) -> Hold {
+    let friction: f64 = stations.iter().map(|s| s.mu * s.force * s.weight).sum();
     let along = velocity.dot(forward);
     let mut out = Hold::default();
     let mut add = |i: usize, st: &Station, wider: f64| {
@@ -1252,6 +1313,16 @@ impl Total {
     }
 }
 
+/// Work space for one ski while a step is being solved.
+struct Work {
+    part: Assembly,
+    /// Force left on each beam unknown.
+    left: [[f64; MAX_DOF]; 2],
+    beams: [Reduced; 2],
+    last: [[f64; MAX_DOF]; 2],
+    best: [[f64; MAX_DOF]; 2],
+}
+
 /// One implicit step. Returns the passes used and whether it was accepted.
 /// `force_accept` takes the best answer found, for the smallest substep.
 #[allow(clippy::too_many_lines)]
@@ -1272,31 +1343,24 @@ fn attempt(
     let to_body = start.pose.q.conjugate();
     // Predicted motion with no change in velocity, body axes.
     let free = to_array(to_body * start.velocity * dt, to_body * start.spin * dt);
-    let w = to_body * start.spin;
-    let gyro = -w.cross(start.inertia * w);
-    let push = to_body * (load.force - DVec3::Y * G * start.mass);
-    let twist = to_body * load.torque + gyro;
-    let applied = to_array(push, twist);
-    let mass = [
-        start.mass,
-        start.mass,
-        start.mass,
-        start.inertia.x,
-        start.inertia.y,
-        start.inertia.z,
-    ];
 
-    // Start from free flight under the applied load, or last tick's motion.
-    let mut d = free;
-
+    // Where the skis will be if nothing changes. Snow is sampled there.
+    let ahead = {
+        let q = rotate(start.pose.q, to_body * start.spin * dt);
+        Pose::new(com + start.velocity * dt - q * start.centre, q)
+    };
     let mut any = false;
-    let saved: Vec<(f64, [[f64; MAX_DOF]; 2])> = skis.iter().map(|s| (s.path, s.bend)).collect();
+    let saved: Vec<(f64, f64)> = skis.iter().map(|s| (s.path, s.glide)).collect();
     for ski in skis.iter_mut() {
-        let pose = Pose::new(start.pose.point(ski.mount.p), start.pose.q * ski.mount.q);
-        let v = start.velocity_at(pose.p);
-        ski.path += v.dot(pose.forward()) * dt;
+        let from = start.pose.point(ski.mount.p);
+        let pose = Pose::new(ahead.point(ski.mount.p), ahead.q * ski.mount.q);
+        ski.path += (pose.p - from).dot(pose.forward());
         ski.report = SkiReport::default();
         ski.stations.clear();
+        ski.undo.clear();
+        ski.hold = Hold::default();
+        ski.wrench = [DVec3::ZERO; 2];
+        ski.bend_start = ski.bend;
         let mut near = false;
         for s in [ski.shape.tail(), 0.0, ski.shape.tip()] {
             let p = pose.point(DVec3::new(0.0, 0.0, s));
@@ -1321,47 +1385,66 @@ fn attempt(
             relax(ski);
         }
     }
+    let braced = load.stiffness.iter().flatten().any(|k| *k != 0.0);
+    if !any && !braced {
+        free_flight(body, load.force, load.torque, dt);
+        return (0, true);
+    }
 
-    let mut parts: Vec<Assembly> = skis.iter().map(|_| Assembly::new()).collect();
+    let mass = [
+        start.mass,
+        start.mass,
+        start.mass,
+        start.inertia.x,
+        start.inertia.y,
+        start.inertia.z,
+    ];
+    // Gyroscopic torque at the middle of the step.
+    let w = to_body * start.spin;
+    let turn = |w: DVec3| -w.cross(start.inertia * w);
+    let gyro = turn(w + turn(w) / start.inertia * (0.5 * dt));
+    let push = to_body * (load.force - DVec3::Y * G * start.mass);
+    let twist = to_body * load.torque + gyro;
+    let applied = to_array(push, twist);
+
+    // Start from last tick's motion.
+    let mut d = free;
+    let mut best_d = d;
+    let mut best = f64::INFINITY;
+    let mut work: Vec<Work> = skis.iter().map(|_| Work::new()).collect();
     let mut passes = 0;
     let mut last_step = [0.0; 6];
-    let mut last_bend: Vec<[[f64; MAX_DOF]; 2]> =
-        skis.iter().map(|_| [[0.0; MAX_DOF]; 2]).collect();
     // Work left along the last step, before it was taken. Zero on the first pass.
     let mut last_slope = 0.0;
     let mut cuts = 0;
+    let mut last_look = false;
     let mut converged = true;
+    let mut unbalanced = 0.0;
+    // Everything but inertia, body axes at the start of the step.
+    let mut acting;
     loop {
-        // Residual and stiffness in body axes about the centre of mass.
-        let mut res = [0.0; 6];
-        let mut a = [[0.0; 6]; 6];
+        acting = applied;
         for i in 0..6 {
-            res[i] = applied[i] - mass[i] * (d[i] - free[i]) / (dt * dt);
             for j in 0..6 {
-                res[i] -= load.stiffness[i][j] * (d[j] - free[j]);
-                a[i][j] = load.stiffness[i][j];
+                acting[i] -= load.stiffness[i][j] * (d[j] - free[j]);
             }
-            a[i][i] += mass[i] / (dt * dt);
         }
         let moved = start.pose.q * DVec3::new(d[0], d[1], d[2]);
         let turned = DVec3::new(d[3], d[4], d[5]);
+        let turn = DMat3::from_quat(DQuat::from_scaled_axis(turned));
         let q = rotate(start.pose.q, turned);
         let pose = Pose::new(com + moved - q * start.centre, q);
         let velocity = moved / dt;
         let spin = start.pose.q * (turned / dt);
 
         let mut beam_norm = 0.0;
-        let mut full = res;
         let mut slope = 0.0;
         let mut carried = 0.0;
-        let mut reduced: Vec<[Reduced; 2]> = Vec::with_capacity(skis.len());
-        for (index, ((ski, part), (_, before))) in
-            skis.iter_mut().zip(&mut parts).zip(&saved).enumerate()
-        {
+        for (ski, work) in skis.iter_mut().zip(&mut work) {
             if ski.stations.is_empty() {
-                reduced.push([Reduced::empty(), Reduced::empty()]);
                 continue;
             }
+            let part = &mut work.part;
             let at = Pose::new(pose.point(ski.mount.p), pose.q * ski.mount.q);
             let m = DMat3::from_quat(at.q);
             let arm = at.p - (com + moved);
@@ -1379,158 +1462,80 @@ fn attempt(
                 ..frame
             };
             evaluate(ski, &frame, &old, snow, tuning, dt, part);
+            carried += ski.stations.iter().map(|s| s.force * s.weight).sum::<f64>();
 
             // Friction and ploughing along the ski, held by a bristle near zero
             // speed.
-            carried += ski.stations.iter().map(|s| s.force * s.weight).sum::<f64>();
             let along = old.velocity.dot(frame.z);
-            let (drag, turn) = ski.hold.pull(ski.glide + along * dt, along);
+            ski.stretch = ski.glide + along * dt;
+            let (drag, dip) = ski.hold.pull(ski.stretch, along);
             part.wrench[2] += drag;
-            part.wrench[3] += turn;
+            part.wrench[3] += dip;
             // Slipping friction has no stiffness; holding friction does.
             if ski.hold.holds(drag) {
                 part.rigid[2][2] += HOLD_C / dt;
             }
 
-            // Eliminate the beams: K_bb q = f_b, coupled to the boot.
-            let mut pair = [Reduced::empty(), Reduced::empty()];
+            let p = &part.wrench;
+            let (f, t) = (DVec3::new(p[0], p[1], p[2]), DVec3::new(p[3], p[4], p[5]));
+            ski.wrench = [m * f, m * t];
+            // Boot axes to body axes about the centre of mass. They have turned
+            // by `turned` since the start of the step.
+            let fix = turn * DMat3::from_quat(ski.mount.q);
+            let f = fix * f;
+            let t = fix * t + (turn * (ski.mount.p - start.centre)).cross(f);
+            for (total, v) in acting.iter_mut().zip(to_array(f, t)) {
+                *total += v;
+            }
+
+            // The ski's own weight resists fast bending, and the laminate damps
+            // it. Both are relative to the boot: the ski's mass as a whole is
+            // part of the foot.
+            let damp = tuning.ski_damping / dt;
             for e in 0..2 {
                 let beam = if e == 0 { &ski.front } else { &ski.back };
                 let n = beam.dofs();
-                let r = &mut pair[e];
+                let mut bent = [0.0; MAX_DOF];
+                for i in 0..n {
+                    let change = ski.bend[e][i] - ski.bend_start[e][i];
+                    bent[i] = ski.bend[e][i] + damp * change;
+                }
                 let mut elastic = [0.0; MAX_DOF];
-                multiply(&beam.stiffness, n, &ski.bend[e], &mut elastic);
-                for i in 0..n {
-                    for j in 0..BAND {
-                        r.matrix[i][j] = beam.stiffness[i][j] + part.band[e][i][j];
-                    }
-                }
-                // Contact stiffness times rigid motion: beam rows, boot columns.
-                let mut cols = [[0.0; MAX_DOF]; 5];
-                for (c, col) in cols.iter_mut().enumerate() {
-                    if c < 3 {
-                        let mut x = [0.0; MAX_DOF];
-                        for (i, v) in x.iter_mut().enumerate().take(n) {
-                            *v = node_motion(beam, i)[c];
-                        }
-                        multiply(&part.band[e], n, &x, col);
-                    } else {
-                        for i in 0..n {
-                            col[i] = part.side[e][i][c - 3];
-                        }
-                    }
-                }
-                // Contact on the boot rows: T^T K T, and T^T times the side terms.
-                const COL: [usize; 5] = [1, 3, 5, 0, 4];
-                for i in 0..n {
-                    let t = node_motion(beam, i);
-                    for (c, col) in cols.iter().enumerate() {
-                        let v = col[i];
-                        if v != 0.0 {
-                            part.rigid[1][COL[c]] += t[0] * v;
-                            part.rigid[3][COL[c]] += t[1] * v;
-                            part.rigid[5][COL[c]] += t[2] * v;
-                        }
-                    }
-                    // Sideways rows feel the boot's own motion through the beam shape.
-                    for c in 0..3 {
-                        part.rigid[0][COL[c]] += part.side_out[e][i][0] * t[c];
-                        part.rigid[4][COL[c]] += part.side_out[e][i][1] * t[c];
-                    }
-                }
-                // The ski's own weight resists fast bending, and the laminate
-                // damps it. Both are relative to the boot: the ski's mass as a
-                // whole is part of the foot.
-                let damp = tuning.ski_damping / dt;
-                let mut lost = [0.0; MAX_DOF];
-                let mut change = ski.bend[e];
-                for i in 0..n {
-                    change[i] -= before[e][i];
-                    r.matrix[i][0] += beam.mass[i] / (dt * dt);
-                    for j in 0..BAND {
-                        r.matrix[i][j] += damp * beam.stiffness[i][j];
-                    }
-                }
-                multiply(&beam.stiffness, n, &change, &mut lost);
+                multiply(&beam.stiffness, n, &bent, &mut elastic);
+                let left = &mut work.left[e];
                 for i in DOF..n {
-                    let inertia = beam.mass[i] * (change[i] / dt - ski.bend_rate[e][i]) / dt;
-                    r.residual[i] = part.nodal[e][i] - elastic[i] - inertia - damp * lost[i];
-                }
-                for i in DOF..n {
-                    slope += last_bend[index][e][i] * r.residual[i];
-                }
-                beam_norm += (DOF..n)
-                    .map(|i| {
-                        let scale = if i % DOF == 0 { 1.0 } else { 4.0 };
-                        let v = r.residual[i] * scale;
-                        v * v
-                    })
-                    .sum::<f64>();
-                factor(&mut r.matrix, DOF, n);
-                r.answer = r.residual;
-                solve(&r.matrix, DOF, n, &mut r.answer);
-                for c in 0..5 {
-                    r.gain[c] = cols[c];
-                    solve(&r.matrix, DOF, n, &mut r.gain[c]);
-                }
-                // Schur complement. The boot feels the beam only through contact
-                // motion: rows T^T K (columns of the same band product).
-                for (line, row) in [1, 3, 5, 0, 4].into_iter().enumerate() {
-                    let left = |i: usize| {
-                        if line < 3 {
-                            cols[line][i]
-                        } else {
-                            part.side_out[e][i][line - 3]
-                        }
-                    };
-                    for c in 0..5 {
-                        let v: f64 = (DOF..n).map(|i| left(i) * r.gain[c][i]).sum();
-                        part.rigid[row][COL[c]] -= v;
-                    }
-                    let v: f64 = (DOF..n).map(|i| left(i) * r.answer[i]).sum();
-                    r.back[line] = v;
-                }
-                r.n = n;
-            }
-
-            // Boot axes to body axes about the centre of mass.
-            let rot = DMat3::from_quat(ski.mount.q);
-            let lever = ski.mount.p - start.centre;
-            let mut wrench = part.wrench;
-            for r in &pair {
-                wrench[1] -= r.back[0];
-                wrench[3] -= r.back[1];
-                wrench[5] -= r.back[2];
-                wrench[0] -= r.back[3];
-                wrench[4] -= r.back[4];
-            }
-            // Contact axes have turned by `turned` since the start of the tick.
-            let fix = DMat3::from_quat(DQuat::from_scaled_axis(turned)) * rot;
-            for (total, w) in [(&mut res, &wrench), (&mut full, &part.wrench)] {
-                let f = fix * DVec3::new(w[0], w[1], w[2]);
-                let t = fix * DVec3::new(w[3], w[4], w[5]) + lever.cross(f);
-                for (i, v) in to_array(f, t).iter().enumerate() {
-                    total[i] += v;
+                    let change = ski.bend[e][i] - ski.bend_start[e][i];
+                    let inertia = beam.mass[i] * (change / dt - ski.bend_rate[e][i]) / dt;
+                    let v = part.nodal[e][i] - elastic[i] - inertia;
+                    left[i] = v;
+                    slope += work.last[e][i] * v;
+                    let scaled = if i % DOF == 0 { v } else { 4.0 * v };
+                    beam_norm += scaled * scaled;
                 }
             }
-            add_congruent(&mut a, &part.rigid, &rot, lever);
-            reduced.push(pair);
         }
 
+        let mut full = acting;
+        for i in 0..6 {
+            full[i] -= mass[i] * (d[i] - free[i]) / (dt * dt);
+        }
         let norm = sqrt(
             full[..3].iter().map(|r| r * r).sum::<f64>()
                 + full[3..].iter().map(|r| 16.0 * r * r).sum::<f64>()
                 + beam_norm,
         );
-        if !any {
-            for i in 0..6 {
-                d[i] += res[i] / a[i][i];
-            }
+        // Converged when the forces balance to a small share of the load.
+        let scale = carried + 100.0;
+        if last_look || norm < tuning.balance * scale && passes > tuning.min_iterations {
+            unbalanced = norm;
             break;
         }
-        // Converged when the forces balance to a small share of the load.
-        if norm < tuning.balance * (carried + 100.0) && passes > tuning.min_iterations {
-            break;
+        if norm < best {
+            best = norm;
+            best_d = d;
+            for (ski, work) in skis.iter().zip(&mut work) {
+                work.best = ski.bend;
+            }
         }
         // The last step overshot if following it further back would release
         // energy. Go back to where the slope along it crosses zero.
@@ -1542,11 +1547,11 @@ fn attempt(
                 d[i] -= last_step[i] * (1.0 - keep);
                 last_step[i] *= keep;
             }
-            for (ski, last) in skis.iter_mut().zip(&mut last_bend) {
+            for (ski, work) in skis.iter_mut().zip(&mut work) {
                 for e in 0..2 {
                     for i in 0..MAX_DOF {
-                        ski.bend[e][i] -= last[e][i] * (1.0 - keep);
-                        last[e][i] *= keep;
+                        ski.bend[e][i] -= work.last[e][i] * (1.0 - keep);
+                        work.last[e][i] *= keep;
                     }
                 }
             }
@@ -1557,11 +1562,49 @@ fn attempt(
         cuts = 0;
         if passes >= tuning.max_iterations {
             // Good enough to keep if what is left would hardly be felt.
-            converged = norm < 0.01 * (carried + 100.0);
-            break;
+            converged = best < 0.01 * scale;
+            if !converged && !force_accept {
+                break;
+            }
+            // Go back to the best answer and look at it once more.
+            d = best_d;
+            for (ski, work) in skis.iter_mut().zip(&work) {
+                ski.bend = work.best;
+            }
+            last_look = true;
+            continue;
         }
 
-        let mut step = res;
+        // Newton step. Eliminate the beams, solve for the boot, then put the
+        // beams back.
+        let mut a = load.stiffness;
+        let mut step = full;
+        for i in 0..6 {
+            a[i][i] += mass[i] / (dt * dt);
+        }
+        for (ski, work) in skis.iter().zip(&mut work) {
+            if ski.stations.is_empty() {
+                continue;
+            }
+            let mut back = [0.0; 5];
+            for e in 0..2 {
+                let beam = if e == 0 { &ski.front } else { &ski.back };
+                let r = &mut work.beams[e];
+                r.eliminate(beam, e, &mut work.part, &work.left[e], tuning, dt);
+                for (sum, v) in back.iter_mut().zip(r.back) {
+                    *sum += v;
+                }
+            }
+            let rot = DMat3::from_quat(ski.mount.q);
+            let lever = ski.mount.p - start.centre;
+            let fix = turn * rot;
+            let f = fix * DVec3::new(back[3], back[0], 0.0);
+            let t = fix * DVec3::new(back[1], back[4], back[2]) + (turn * lever).cross(f);
+            for (total, v) in step.iter_mut().zip(to_array(f, t)) {
+                *total -= v;
+            }
+            add_congruent(&mut a, &work.part.rigid, &rot, lever);
+        }
         solve6(&mut a, &mut step);
         last_slope = 0.0;
         for i in 0..6 {
@@ -1569,7 +1612,7 @@ fn attempt(
             last_slope += step[i] * full[i];
         }
         last_step = step;
-        for ((ski, pair), last) in skis.iter_mut().zip(&reduced).zip(&mut last_bend) {
+        for (ski, work) in skis.iter_mut().zip(&mut work) {
             if ski.stations.is_empty() {
                 continue;
             }
@@ -1581,15 +1624,16 @@ fn attempt(
             let turn = back * turn;
             let boot = [move_.y, turn.x, turn.z, move_.x, turn.y];
             for e in 0..2 {
-                let r = &pair[e];
+                let r = &work.beams[e];
                 for i in DOF..r.n {
-                    let mut v = r.answer[i];
+                    let row = &r.gain[i];
+                    let mut v = row[5];
                     for c in 0..5 {
-                        v -= r.gain[c][i] * boot[c];
+                        v -= row[c] * boot[c];
                     }
                     ski.bend[e][i] += v;
-                    last[e][i] = v;
-                    last_slope += v * r.residual[i];
+                    work.last[e][i] = v;
+                    last_slope += v * work.left[e][i];
                 }
             }
         }
@@ -1597,60 +1641,181 @@ fn attempt(
     }
 
     if !(converged || force_accept) {
-        for (ski, (path, bend)) in skis.iter_mut().zip(saved) {
+        for (ski, (path, glide)) in skis.iter_mut().zip(saved) {
             ski.path = path;
-            ski.bend = bend;
+            ski.glide = glide;
+            ski.bend = ski.bend_start;
+            while let Some((slot, slice)) = ski.undo.pop() {
+                ski.slices[slot] = slice;
+            }
         }
         return (passes, false);
     }
 
+    // Positions come from the solve. Velocities come from the forces it found,
+    // so what the snow is reported to do is exactly what it did.
     let moved = start.pose.q * DVec3::new(d[0], d[1], d[2]);
-    let turned = DVec3::new(d[3], d[4], d[5]);
-    let q = rotate(start.pose.q, turned);
+    let q = rotate(start.pose.q, DVec3::new(d[3], d[4], d[5]));
     body.pose = Pose::new(com + moved - q * start.centre, q);
-    body.velocity = moved / dt;
-    body.spin = start.pose.q * (turned / dt);
+    let pushed = DVec3::new(acting[0], acting[1], acting[2]) / start.mass;
+    let spun = DVec3::new(acting[3], acting[4], acting[5]) / start.inertia;
+    body.velocity = start.velocity + start.pose.q * pushed * dt;
+    body.spin = start.spin + start.pose.q * spun * dt;
 
-    for (ski, (_, before)) in skis.iter_mut().zip(&saved) {
+    for ski in skis.iter_mut() {
         for e in 0..2 {
             for i in 0..MAX_DOF {
-                ski.bend_rate[e][i] = (ski.bend[e][i] - before[e][i]) / dt;
+                ski.bend_rate[e][i] = (ski.bend[e][i] - ski.bend_start[e][i]) / dt;
             }
         }
         commit(ski, body, tiles, spray, snow, tuning, dt);
+        ski.report.unbalanced = unbalanced;
     }
     (passes, true)
 }
 
+/// Moves a body that touches nothing. Angular momentum changes only by the
+/// torque, and spin follows from it at the new orientation, so a tumbling body
+/// neither gains nor loses energy.
+pub fn free_flight(b: &mut Body, force: DVec3, torque: DVec3, dt: f64) {
+    let com = b.com();
+    b.velocity += (force / b.mass - DVec3::Y * G) * dt;
+    let q = b.pose.q;
+    let momentum = q * (b.inertia * (q.conjugate() * b.spin)) + torque * dt;
+    let spin_at = |q: DQuat| q * (q.conjugate() * momentum / b.inertia);
+    let turn = |spin: DVec3, dt: f64| (DQuat::from_scaled_axis(spin * dt) * q).normalize();
+    let mut half = turn(spin_at(q), 0.5 * dt);
+    half = turn(spin_at(half), 0.5 * dt);
+    b.pose.q = turn(spin_at(half), dt);
+    b.spin = spin_at(b.pose.q);
+    b.pose.p = com + b.velocity * dt - b.pose.q * b.centre;
+}
+
 /// A ski in the air springs back to its own shape.
 fn relax(ski: &mut Ski) {
-    for e in &mut ski.bend {
-        for v in e.iter_mut() {
+    for (bend, rate) in ski.bend.iter_mut().zip(&mut ski.bend_rate) {
+        for v in bend.iter_mut() {
             *v *= 0.97;
         }
+        *rate = [0.0; MAX_DOF];
     }
     ski.glide = 0.0;
 }
+
+/// Contact terms that couple a beam to the boot: up, pitch, roll, sideways and
+/// yaw, as places in the boot's six motions.
+const COL: [usize; 5] = [1, 3, 5, 0, 4];
 
 /// One beam after elimination.
 struct Reduced {
     n: usize,
     matrix: Banded,
-    residual: [f64; MAX_DOF],
-    answer: [f64; MAX_DOF],
-    gain: [[f64; MAX_DOF]; 5],
+    /// Beam motion per unit of each boot motion, then the answer with the boot
+    /// held still.
+    gain: [[f64; 6]; MAX_DOF],
     back: [f64; 5],
 }
 
 impl Reduced {
-    fn empty() -> Self {
+    fn new() -> Self {
         Self {
             n: 0,
             matrix: [[0.0; BAND]; MAX_DOF],
-            residual: [0.0; MAX_DOF],
-            answer: [0.0; MAX_DOF],
-            gain: [[0.0; MAX_DOF]; 5],
+            gain: [[0.0; 6]; MAX_DOF],
             back: [0.0; 5],
+        }
+    }
+
+    /// Solves `K_bb q = f_b` for the beam in terms of the boot, and takes its
+    /// share out of the boot's stiffness.
+    fn eliminate(
+        &mut self,
+        beam: &Beam,
+        e: usize,
+        part: &mut Assembly,
+        left: &[f64; MAX_DOF],
+        tuning: &SolverTuning,
+        dt: f64,
+    ) {
+        let n = beam.dofs();
+        self.n = n;
+        let elastic = 1.0 + tuning.ski_damping / dt;
+        for i in 0..n {
+            for j in 0..BAND {
+                self.matrix[i][j] = elastic * beam.stiffness[i][j] + part.band[e][i][j];
+            }
+            self.matrix[i][0] += beam.mass[i] / (dt * dt);
+        }
+        // Contact stiffness times rigid motion: beam rows, boot columns.
+        let mut cols = [[0.0; 6]; MAX_DOF];
+        for i in 0..n {
+            let here = node_motion(beam, i);
+            for c in 0..3 {
+                cols[i][c] += part.band[e][i][0] * here[c];
+            }
+            for j in 1..BAND.min(i + 1) {
+                let v = part.band[e][i][j];
+                let there = node_motion(beam, i - j);
+                for c in 0..3 {
+                    cols[i][c] += v * there[c];
+                    cols[i - j][c] += v * here[c];
+                }
+            }
+            cols[i][3] = part.side[e][i][0];
+            cols[i][4] = part.side[e][i][1];
+            cols[i][5] = left[i];
+        }
+        // Contact on the boot rows: T^T K T, and T^T times the side terms.
+        for i in 0..n {
+            let t = node_motion(beam, i);
+            for c in 0..5 {
+                let v = cols[i][c];
+                part.rigid[1][COL[c]] += t[0] * v;
+                part.rigid[3][COL[c]] += t[1] * v;
+                part.rigid[5][COL[c]] += t[2] * v;
+            }
+            // Sideways rows feel the boot's own motion through the beam shape.
+            for c in 0..3 {
+                part.rigid[0][COL[c]] += part.side_out[e][i][0] * t[c];
+                part.rigid[4][COL[c]] += part.side_out[e][i][1] * t[c];
+            }
+        }
+        factor(&mut self.matrix, DOF, n);
+        self.gain = cols;
+        solve_many(&self.matrix, DOF, n, &mut self.gain);
+        // Schur complement. The boot feels the beam only through contact.
+        let mut sums = [[0.0; 6]; 5];
+        for i in DOF..n {
+            let row = [
+                cols[i][0],
+                cols[i][1],
+                cols[i][2],
+                part.side_out[e][i][0],
+                part.side_out[e][i][1],
+            ];
+            for (sum, l) in sums.iter_mut().zip(row) {
+                for c in 0..6 {
+                    sum[c] += l * self.gain[i][c];
+                }
+            }
+        }
+        for (line, sum) in sums.iter().enumerate() {
+            for c in 0..5 {
+                part.rigid[COL[line]][COL[c]] -= sum[c];
+            }
+            self.back[line] = sum[5];
+        }
+    }
+}
+
+impl Work {
+    fn new() -> Self {
+        Self {
+            part: Assembly::new(),
+            left: [[0.0; MAX_DOF]; 2],
+            beams: [Reduced::new(), Reduced::new()],
+            last: [[0.0; MAX_DOF]; 2],
+            best: [[0.0; MAX_DOF]; 2],
         }
     }
 }
@@ -1766,24 +1931,30 @@ fn commit(
         if st.crust_breaks {
             slice.crust_broken = true;
             report.crust_broke = true;
+            // The break lasts even if the slice leaves no other mark.
+            for side in [-0.6, 0.0, 0.6] {
+                let p = st.centre + st.side_axis * (side * st.half);
+                tiles.edit(p.x, p.z, |c| c.broken = true);
+            }
         }
 
         // Plastic memory moves only when the snow yields.
-        let at = st.centre + st.side_axis * st.offset;
+        let at = st.centre + st.side_axis * st.rest_offset;
         let fresh = !slice.loaded || slice.anchor_normal.dot(st.normal) <= 0.7;
         if st.loading || st.failed || fresh {
-            slice.force = st.force;
+            slice.force = st.rest;
             slice.stiffness = clamp(
                 snow.r_u * st.stiffness,
                 1.0,
                 fmax(tuning.ski_give, st.stiffness),
             );
-            slice.offset = st.offset;
+            slice.offset = st.rest_offset;
             slice.anchor = at;
             slice.anchor_normal = st.normal;
         }
         if fresh || st.slipping || st.failed || st.loading {
-            slice.grip_anchor = st.edge_at + st.side_axis * (st.grip / fmax(st.grip_stiff, 1.0e-9));
+            slice.grip_anchor =
+                st.edge_at + st.side_axis * (st.grip_rest / fmax(st.grip_stiff, 1.0e-9));
             slice.grip_part = st.edge_part;
         }
         slice.loaded = true;
@@ -1794,36 +1965,26 @@ fn commit(
         let deeper = deep > slice.stamped_depth + fmax(0.002, 0.1 * slice.stamped_depth);
         if !tuning.elastic && (passed || deeper || shifted > 0.02 * 0.02 && fabs(st.slip) > 0.3) {
             let side = usize::from(st.s < 0.0);
-            lifted[side] += stamp(slice, st, tiles, snow);
+            let mass = stamp(slice, st, tiles, snow);
+            lifted[side] += mass;
+            ski.pending_density[side] += mass * st.rho;
             slice.stamped_at = st.centre;
             slice.stamped_depth = deep;
             slice.stamped_s = st.s;
         }
     }
 
-    // Totals. Force comes from the momentum the solve produced per slice.
     let n = normal_sum.normalize_or(DVec3::Y);
     let lateral = n.cross(pose.forward()).normalize_or(pose.left());
-    let mut force = DVec3::ZERO;
-    let mut torque = DVec3::ZERO;
-    for st in &ski.stations {
-        if st.touches() {
-            let f = slice_force(st, &ski.slices[st.slot], &pose) * st.weight;
-            force += f;
-            torque += (st.centre + st.side_axis * st.offset - pose.p).cross(f);
-        }
-    }
-    let stretch = ski.glide + along * dt;
-    let (drag, _) = ski.hold.pull(stretch, along);
+    let [force, torque] = ski.wrench;
     ski.glide = clamp(
-        stretch,
+        ski.stretch,
         -ski.hold.limit[1] / HOLD_K,
         ski.hold.limit[0] / HOLD_K,
     );
     if fabs(along) > 0.5 {
         ski.glide = 0.0;
     }
-    force += pose.forward() * drag;
     report.force = force;
     report.torque = torque;
     report.load = force.dot(n);
@@ -1854,13 +2015,6 @@ fn commit(
         &mut report,
     );
     ski.report = report;
-}
-
-/// Force on a slice per metre, world, from its stored results.
-fn slice_force(st: &Station, slice: &Slice, pose: &Pose) -> DVec3 {
-    let lateral = slice.normal.cross(pose.forward()).normalize_or(pose.left());
-    let raw = st.normal * st.force + st.side_axis * st.grip;
-    raw + lateral * (st.lateral - raw.dot(lateral))
 }
 
 /// Presses a slice into the tiles. Returns the mass of snow moved aside, kg.
@@ -1936,25 +2090,33 @@ fn throw(
     ski.pending_age = 0.0;
     let speed = velocity.length();
     let slip = report.slip_speed;
-    let rho = f64::from(ski.front_profile.surface.density);
-    for (i, mass) in ski.pending.iter_mut().enumerate() {
-        if *mass < 1.0e-5 {
+    // Snow leaves on the side the ski slides toward. An edged ski faces the
+    // outside of the turn and pushes snow that way. A flat one sheds both ways.
+    let to_left = clamp(
+        0.5 + 0.5 * clamp(slip / 0.4, -1.0, 1.0) + 3.0 * report.edge_angle,
+        0.0,
+        1.0,
+    );
+    for i in 0..2 {
+        let whole = ski.pending[i];
+        if whole < 1.0e-5 {
             continue;
         }
-        // Snow leaves on the side the ski is sliding toward, else off the low edge.
-        let side = if fabs(slip) > 0.4 {
-            slip.signum()
-        } else if report.edge_angle > 0.0 {
-            1.0
-        } else {
-            -1.0
-        };
-        let s = if i == 0 { 0.35 } else { -0.30 };
-        let at =
-            pose.point(DVec3::new(0.0, 0.03, s)) + lateral * side * (0.5 * ski.shape.waist + 0.05);
-        if speed < 2.5 {
-            tiles.deposit(at.x, at.z, *mass, 0.08, 200.0);
-        } else {
+        let rho = ski.pending_density[i] / whole;
+        ski.pending[i] = 0.0;
+        ski.pending_density[i] = 0.0;
+        for (side, share) in [(1.0, to_left), (-1.0, 1.0 - to_left)] {
+            let mass = whole * share;
+            if mass <= 0.0 {
+                continue;
+            }
+            let s = if i == 0 { 0.35 } else { -0.30 };
+            let at = pose.point(DVec3::new(0.0, 0.03, s))
+                + lateral * side * (0.5 * ski.shape.waist + 0.05);
+            if speed < 2.5 {
+                tiles.deposit(at.x, at.z, mass, 0.08, 200.0);
+                continue;
+            }
             let out = 0.8 + 0.55 * fabs(slip) + 0.10 * speed;
             let up = 0.6 + 0.16 * speed + 0.25 * fabs(slip);
             let edge = [
@@ -1965,7 +2127,7 @@ fn throw(
                 parcel: Parcel {
                     position: at,
                     velocity: velocity * 0.55 + lateral * side * out + DVec3::Y * up,
-                    mass: *mass,
+                    mass,
                     density: rho,
                     age: 0.0,
                 },
@@ -1974,7 +2136,6 @@ fn throw(
                 span: 0.014,
             });
         }
-        *mass = 0.0;
     }
 }
 
@@ -1985,6 +2146,58 @@ mod tests {
     use crate::snow::SnowPreset;
     use crate::test_hill::Plane;
     use std::println;
+
+    /// Rejecting a step must leave no trace in the snow's memory. A ski crosses
+    /// old tracks at 40 m/s, so every step meets new slices.
+    #[test]
+    fn a_rejected_step_leaves_no_trace() {
+        let plane = Plane::preset(0.0, SnowPreset::FirmGroomed);
+        let snow = SnowTuning::default();
+        let good = SolverTuning::default();
+        let hopeless = SolverTuning {
+            max_iterations: 0,
+            balance: 0.0,
+            ..good.clone()
+        };
+        let run = |fail: bool| {
+            let shape = crate::ski::SkiShape::preset(SkiPreset::Carver);
+            let mut s = Sled::new(&shape, 90.0, 12.0, snow.clone(), good.clone());
+            s.place(&plane, 0.0, 0.0, DVec3::Z, 40.0);
+            for k in (-40..200).step_by(3) {
+                for j in -10..10 {
+                    s.tiles
+                        .edit(f64::from(j) * 0.05 + 0.02, f64::from(k) * 0.05, |c| {
+                            c.packed = 0.01;
+                        });
+                }
+            }
+            for _ in 0..30 {
+                s.step(&plane, 1.0e-3);
+            }
+            let mut go = |t: &SolverTuning, dt: f64| {
+                attempt(
+                    &mut s.body,
+                    &mut s.skis,
+                    &ExternalLoad::default(),
+                    &plane,
+                    &mut s.tiles,
+                    &mut s.spray,
+                    &snow,
+                    t,
+                    dt,
+                    false,
+                )
+                .1
+            };
+            if fail {
+                assert!(!go(&hopeless, 1.0e-3), "the first try must be rejected");
+            }
+            assert!(go(&good, 0.5e-3));
+            assert!(go(&good, 0.5e-3));
+            (s.body, s.skis[0].slices.clone(), s.skis[0].report)
+        };
+        assert!(run(true) == run(false));
+    }
 
     /// Wrench on the boot for a boot moved by `d` and beams moved by `q`.
     fn wrench(
