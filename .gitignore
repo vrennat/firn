@@ -1,0 +1,9 @@
+target/
+.tools/
+dist/
+/evidence/*
+!/evidence/index.md
+/cache/
+*.log
+.DS_Store
+.env*

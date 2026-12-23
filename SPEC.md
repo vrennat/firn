@@ -1,0 +1,1149 @@
+# Firn: spec draft 2 (2026-12-23)
+
+"Firn" (old, dense snow) is a working name.
+
+A freeride skiing game in Rust, built around snow and ski physics. It has an
+early-2000s console look, produced by a modern renderer. It is a personal tech
+playground: quality over deadlines, and the snow simulation is its own reward.
+
+Draft 2 replaces draft 1 (kept as `SPEC-draft-1.md`). It folds in two reviews
+(GPT Astra and Gemini Carbon, 2026-12-23) and is written so that one long
+autonomous agent run can build the whole game from it.
+
+## How to read this
+
+- Section 1 is vrennat's. Everything else is the agent's proposal.
+- **Must** marks the contract. The stage tests in section 16 are part of it.
+- **Starting design** may change during the build if the tests still pass. Each
+  change gets a line in the build log.
+- Numbers are starting values chosen by the agent unless a source is named.
+  Section 20 says how far each source was checked.
+
+## 1. Decisions (vrennat)
+
+| Area | Decision | Date |
+| --- | --- | --- |
+| Core loop | Big-mountain freeride. No score: pick a line and ski it. | 2026-12-23 |
+| Snow priorities | Deep powder, and carving on groomers and ice | 2026-12-23 |
+| Feel | Honest physics with balance help | 2026-12-23 |
+| Controls | Gamepad first: one stick plus triggers | 2026-12-23 |
+| Look | GameCube/PS2: smooth terrain, bloom, sparkling snow | 2026-12-23 |
+| Terrain | Generated then sculpted; generator informed by real mountain data | 2026-12-23 |
+| Conditions | Weather builds a layered snowpack that differs by slope and aspect | 2026-12-23 |
+| Crashes | Ragdoll that craters the snow, can lose skis, quick restart | 2026-12-23 |
+| Platforms | Mac first; Steam, web and mobile are of interest | 2026-12-23 |
+| Prototype goal | Turning feels great | 2026-12-23 |
+| Build | One autonomous run should be able to build the whole game from this spec | 2026-12-23 |
+| Skier | Real bones and IK | 2026-12-23 |
+| Technique | Use every modern game technique that makes it look and feel better | 2026-12-23 |
+
+Two of these pull against each other, so here is how the agent read them:
+
+- **Look and technique.** The art direction stays early-2000s: chunky shapes,
+  saturated colour, heavy bloom, sparkle. The technology is current. If that
+  reading is wrong, only section 12.1 changes.
+- **Original work.** The era is a reference for mood and technique. The game
+  uses no names, characters, art, music, levels or logos from existing games.
+
+## 2. What one autonomous run can and cannot deliver
+
+**The strongest objection to a one-run build: an agent cannot feel a turn.** It
+can prove that the physics is stable, conserves mass, converges, and that a
+scripted skier can carve, skid, stop and float. It cannot tell whether a turn
+is satisfying. "Turning feels great" stays vrennat's call.
+
+The spec handles that in three ways:
+
+1. Every stage has machine-checkable tests, so the run never waits on a person.
+2. Every feel-relevant number lives in a data file with a live tuning panel and
+   an A/B switch.
+3. Section 17 lists the hands-on checks for vrennat after the run. They do not
+   block the run.
+
+Other limits:
+
+- **Art and sound are procedural.** The run cannot commission a modelled
+  character or recorded audio. Meshes, textures and sounds are generated in
+  code. They can be replaced later.
+- **Not in this run:** Steam packaging, phone builds, touch controls, music.
+- **The run is long.** It will span many context windows. The stages are
+  ordered so that each one ends with a working, committed build.
+
+## 3. Definition of done
+
+The run is finished when all of these hold:
+
+1. `cargo run -p firn-app --release` starts the game on the Mac with a gamepad
+   or keyboard.
+2. One mountain, about 3.2 km square with about 1,200 m of vertical, has a
+   groomed piste, bowls, couloirs, cliff bands, spines, glades and pillows.
+3. Four weather presets and a custom one build visibly and mechanically
+   different snow on different aspects.
+4. Two flexing skis leave grooves and trenches that later contact feels.
+   Carving, skidding, powder float, ice and breakable crust all come from one
+   contact model.
+5. The skier is a skinned, boned character driven by IK from the physics, and
+   becomes an active ragdoll in a crash. Bindings can release.
+6. The renderer, camera, audio and haptics in sections 12 and 13 are in place.
+7. Drop points, a session pin, a look back at your tracks, and a replay work.
+8. The same game runs in a WebGPU browser from a `wasm32` build.
+9. `cargo xtask ci` is green, and the evidence folder holds the captures and
+   measurements each stage asks for.
+10. `docs/build-log.md` lists every deviation, every unverified item and the
+    hands-on checks left for vrennat.
+
+## 4. Build protocol
+
+### 4.1 Run permissions (need vrennat's go before the run starts)
+
+| Action | Scope |
+| --- | --- |
+| Create a local Git repository | the Firn checkout, branch `build/v1` after a first commit of the spec |
+| Commit locally at the end of each stage | Conventional commits. No push. |
+| Install build tools inside the repository | `cargo install --root .tools --locked` for `cargo-deny` and `wasm-bindgen-cli`. Nothing global. |
+| Download public data | Crates from crates.io; elevation tiles named in section 11.3 |
+| Open a window briefly | One windowed smoke test per stage that needs it |
+
+The run does not create remote repositories, push, deploy, publish, spend
+money, install anything globally, or touch files outside the Firn checkout
+and its caches. Start the session inside the Firn checkout.
+
+Checked on this Mac on 2026-12-23: `rustc` 1.100.1, targets
+`aarch64-apple-darwin` and `wasm32-unknown-unknown`, `node` and `bun` present.
+`cargo-deny` and `wasm-bindgen` are missing.
+
+### 4.2 Rules for the run
+
+1. **Do not stop to ask.** Make the call, write one line in the build log with
+   the reason, and continue. vrennat's decisions in section 1 are the only fixed
+   points.
+2. **Tests are the contract.** A stage is done when its exit tests pass and
+   `cargo xtask ci` is green.
+3. **Never weaken a test silently.** Changing a threshold is a deviation. Log
+   the old value, the new value and the measurement that justified it.
+4. **No cheating the tests.** No special cases keyed on scenario names. No
+   scripted turning, velocity rotation or hidden steering. The robot skier
+   (section 8.7) uses the same input struct as the player.
+5. **Three attempts.** If a test still fails after three different approaches,
+   mark the stage partial in the log, say what was tried, and move on.
+6. **Tune data, not code.** Snow, ski and controller parameters live in
+   separate files. When a skier test fails, check the sled (no controller)
+   first to see whether physics or controller is at fault. Do not bend snow
+   physics to hide a controller problem.
+7. **Flag every new dependency and every `unsafe` block** in the build log.
+   Section 5.3 lists the dependencies already allowed.
+8. **Report measurements with sample size and spread.**
+9. **Independent review.** After stages 2 and 5, ask a different model to
+   review the contact code if the harness offers one. Share code and tests,
+   not conclusions.
+
+### 4.3 Build log and evidence
+
+`docs/build-log.md` is the single running record. It starts with a status
+table (stage, state, commit) and one "next action" line, so a resumed session
+knows where it is. Below that: deviations, unverified items, added
+dependencies, `unsafe` blocks.
+
+`evidence/<stage>/` holds captures (PNG) and metrics (CSV plus a short
+summary). It is ignored by Git. `evidence/index.md` lists what is there.
+
+### 4.4 Commands
+
+| Command | Does |
+| --- | --- |
+| `cargo xtask ci` | Format check, `clippy -D warnings`, tests, `cargo deny check`, `wasm32` build |
+| `cargo xtask scenarios [name]` | Runs headless scenarios and writes metrics |
+| `cargo xtask capture <scenario>` | Renders chosen frames off screen to PNG |
+| `cargo xtask bench` | Runs the performance protocol in section 15 |
+| `cargo xtask terrain-fit` | Downloads elevation tiles and fits generator targets |
+| `cargo xtask world` | Generates and caches the mountain |
+| `cargo xtask web` | Builds the browser bundle into `dist/` |
+
+A `.github/workflows/ci.yml` calls `cargo xtask ci`, so CI runs if vrennat ever
+pushes the repository.
+
+### 4.5 If something has to be cut
+
+Cut in this order: era filter, sculpt editor, attract mode, first-person
+camera, lens flare, ambient occlusion, hand drag, Mac rumble, surface hoar,
+custom conditions, cinematic replay cameras.
+
+Never cut: groove memory, the equilibrium ski solve, the two-legged skier, mass
+conservation, the boned and IK-driven character, or any test.
+
+## 5. Architecture
+
+Custom engine. No Bevy and no third-party physics library: the rigid-body
+core is small and needs custom snow contact anyway (section 8.1).
+
+### 5.1 Crates
+
+| Crate | Job | Depends on |
+| --- | --- | --- |
+| `firn-sim` | Snow, weather, skis, skier, ragdoll, robot skiers, replay. `#![no_std]` with `alloc`, `#![forbid(unsafe_code)]`. No rendering, OS, clock or threads. | `glam`, `libm`, `serde` |
+| `firn-world` | Mountain generator, sculpt stamps, derived maps, tree and rock placement, elevation-data fitting | `firn-sim`, `serde`, `ron`; `tiff` for the fitting tool only |
+| `firn-app` | Window, renderer, character animation, camera, audio, input, haptics, menus, tuning tools | all of the above plus section 5.3 |
+| `xtask` | The commands in section 4.4 | workspace crates, `png` |
+
+Three crates and a task runner, because world generation is an offline
+pipeline with its own data dependency, and the simulation must stay headless.
+Rendering, animation and audio stay as modules inside `firn-app` until one
+needs to be shared.
+
+Traits appear only where two implementations exist: `Haptics` (per platform),
+`Storage` (files or browser storage) and `Clock` (real or fixed for capture).
+The elastic and plastic snow laws are an enum switch, kept for the comparison
+test in stage 2.
+
+### 5.2 Simulation tick
+
+Each fixed tick does this, in order:
+
+1. Read the tick-stamped input.
+2. Compute actuator targets and bounded forces (controller and assist).
+3. Solve ski deformation and snow contact together.
+4. Integrate skier and ski motion.
+5. Commit snow changes once. Solver iterations never compact the same snow
+   twice.
+6. Publish diagnostics and a render snapshot.
+
+The app runs ticks from an accumulator, interpolates between the last two
+snapshots for drawing, and caps catch-up after a pause.
+
+### 5.3 Allowed dependencies
+
+Use the newest stable release at build time, pin it in `Cargo.lock`, and
+record the versions in the build log. Turn on only the features needed.
+
+| Dependency | Use |
+| --- | --- |
+| `glam` (with `libm`) | Vectors and quaternions |
+| `libm` | Portable maths functions in the simulation |
+| `serde`, `ron` | Data files and tunables |
+| `wgpu` | Renderer (Metal on Mac, WebGPU in browsers) |
+| `winit` | Window and events |
+| `gilrs` | Gamepad input |
+| `egui`, `egui-wgpu`, `egui-winit` | Menus, HUD, tuning panels |
+| `cpal` | Audio output; `wasm-bindgen` feature on the web |
+| `bytemuck` | Safe casts for GPU buffers |
+| `log` | Logging facade, with a small built-in logger |
+| `pollster` | Blocking on device creation on native |
+| `wasm-bindgen`, `web-sys`, `wasm-bindgen-futures` | Browser build only |
+| `png` | Capture tool only |
+| `tiff` | Elevation fitting tool only |
+
+Written in the project, with no crate: noise, the PCG random generator, the
+rigid-body solver, IK, audio synthesis, mesh generation.
+
+### 5.4 Determinism and numerics rules
+
+- Simulation state uses `f64`. World positions span kilometres and edge
+  penetration is under a millimetre, which `f32` cannot hold.
+- `firn-sim` is `no_std`, so `sin`, `exp` and the like must come from `libm`.
+  That removes the platform maths library as a source of drift.
+- No hash-map iteration, wall clock, threads or unseeded randomness in the
+  simulation.
+- **Must:** the same build on the same platform replays a recorded input
+  bit-for-bit.
+- **Goal:** native and `wasm32` replays match bit-for-bit. Measure it in
+  stage 12 and report the result. If they differ, compare with tolerances.
+- Units are SI. Y is up. Snow temperature is in °C.
+
+### 5.5 Data files
+
+All tunables load from `data/*.ron` and reload when the file changes (checked
+once a second). Separate files hold snow mechanics, ski presets, skier and
+controller, camera, audio, rendering, weather presets and the mountain
+description.
+
+## 6. Snow
+
+One snow model with three stores: an immutable mountain snowpack, mutable
+contact tiles, and a short groove record under each ski.
+
+### 6.1 Layer state
+
+| Field | Unit | Note |
+| --- | --- | --- |
+| Mass | kg per m² of map area | The conserved quantity |
+| Density | kg/m³ | Thickness is mass ÷ density, measured vertically |
+| Temperature | °C | At most 0 |
+| Liquid water | Mass fraction | 0 to about 0.15 |
+| Grain type | Enum | New, Decomposing, Rounded, WindPacked, Faceted, DepthHoar, SurfaceHoar, MeltForm, Crust, Ice, Groomed |
+| Grain size | mm | |
+| Bond | 0 to 1 | How sintered the grains are |
+| Age | hours | |
+
+A column holds at most 24 layers. Similar neighbours merge. Crust and surface
+hoar layers are kept even when thin.
+
+### 6.2 Weather
+
+Weather runs before a run starts and never during it. A preset is a base
+snowpack for each elevation band plus an hourly history of air temperature,
+precipitation, wind, cloud and humidity. The model steps every 15 minutes.
+
+Processes, each a starting design:
+
+| Process | Effect |
+| --- | --- |
+| Snowfall | Adds a layer. Density depends on air temperature and wind. |
+| Settlement | Overburden and warmth densify layers over time |
+| Heat flow | Conduction between layers; conductivity rises with density |
+| Surface energy | Sunlight by slope, aspect and terrain shading; long-wave loss under clear sky; air exchange by wind |
+| Melt and refreeze | Tracked by heat content. Meltwater percolates down and refreezes into crust or ice. |
+| Rounding | Bond rises with time and warmth |
+| Faceting | A steep temperature gradient (over about 10 °C per metre) grows weak, sugary grains |
+| Surface hoar | Clear, calm, cold nights grow a thin feathery layer on sheltered open slopes |
+| Wind | Strips exposed slopes and loads lee slopes with dense, bonded wind-packed snow |
+| Rain | Wets the surface; a later freeze makes ice |
+
+Forcing varies by elevation (colder and snowier higher up), by slope and
+aspect (sun), and by wind exposure.
+
+### 6.3 Mountain snowpack
+
+Draft 1 stored layered columns on a 2 m grid, which both reviewers put near
+1 GB for a mountain this size. Instead:
+
+- Weather runs on about 1,500 **archetypes**: bins of elevation (8), aspect
+  (8), slope (4), wind exposure (3) and canopy (2).
+- Each archetype yields a layered column and a precomputed **contact
+  profile**: a sinkage table, properties by depth, and surface descriptors for
+  shading, sound and friction.
+- A 4 m map over the mountain stores, per node, an archetype id, a depth scale
+  (hollows fill, convex ground is scoured) and an override (groomed, bare
+  rock). That is about 4 bytes × 640,000 nodes.
+- A query blends the four surrounding nodes, so snow never changes in a step.
+- Snow thins from 45° and is gone by 55°, which exposes rock.
+
+The mountain snowpack does not change during a run.
+
+### 6.4 Mechanical properties
+
+Hardness and grip are independent of density. A layer's state maps to:
+
+| Parameter | Meaning |
+| --- | --- |
+| `k` | Foundation modulus: pressure per metre of local penetration |
+| `rho_lock` | Density at which the layer stops compacting |
+| `n` | Hardening exponent |
+| `r_u` | Unloading stiffness as a multiple of loading stiffness |
+| `S_f` | Shear strength: caps the sideways load the snow can carry |
+| `c_cut` | Cutting resistance after the snow has failed, as a fraction of `S_f` |
+| `c_rate` | Rate hardening: extra pressure per m/s of closing speed |
+| `p_break` | Crust only: pressure at which it breaks |
+
+Starting presets (1 N/mm³ = 10⁹ Pa/m):
+
+| Surface | Density kg/m³ | `k` N/mm³ | `S_f` N/mm² | Holds an edge to about |
+| --- | --- | --- | --- | --- |
+| Cold new powder | 70 | 0.000008 | 0.001 | n/a: the base banks |
+| Settled powder | 150 | 0.00006 | 0.004 | n/a: the base banks |
+| Wind-packed | 300 | 0.01 | 0.05 | 41° |
+| Soft groomed | 400 | 0.04 | 0.15 | 63° |
+| Firm groomed | 480 | 0.15 | 0.25 | 56° |
+| Hardpack | 540 | 0.6 | 0.30 | 28° |
+| Boilerplate ice | 600 | 20 | 1.0 | 10° |
+| Frozen crust | 450 | 5 | 0.40 | 6° |
+| Thawed corn | 450 | 0.03 | 0.10 | 50° |
+| Slush | 500 | 0.005 | 0.02 | 16° |
+
+The last column is the agent's estimate from the contact law in section 6.5:
+`tan(angle) = 2 * L * S_f^2 / (k * N)`, for an 87 kg skier (`N` = 853 N) on
+one ski with `L` = 1.5 m of edge. It is how the presets were chosen: groomed
+snow and corn carve, hardpack lets go when pushed, and boilerplate barely
+holds. It also shows why hardness and shear strength must be separate
+numbers.
+
+Hardness values from wind-packed to hardpack, and shear strengths up to
+frozen crust, sit inside the ranges Astra quoted from Mössner's field
+measurements on groomed slopes (hardness 0.04 to 90 N/mm³; shear strength
+0.04 to 0.30 N/mm², 0.40 on race slopes). The ice shear strength and the
+powder rows are the agent's estimates. Powder is set so that a standing skier
+on the all-mountain ski sinks about 16 cm in 40 cm of new snow.
+
+Worked check for firm snow: 853 N on 1.5 m of edge at 45° on firm groomed
+snow gives a penetration of about 2.8 mm.
+
+### 6.5 Contact law
+
+**Must:** lift, drag, sinking and pitch all come from one pressure model. There
+is no separate float, plow-drag or sink-resistance term.
+
+**Normal pressure.** Each point on the ski has a penetration `d` below the
+undisturbed surface and a closing speed `vn` into the snow.
+
+- A column's layers compress in series at one pressure. For layer `i` with
+  thickness `h`, compression `x` and lock strain `e = 1 - rho / rho_lock`:
+  `p = k * x / (1 - x / (e * h))^n`. Summing `x` over layers gives the static
+  curve `P(d)`, tabulated once per contact profile.
+- A crust layer does not compress until `p` exceeds `p_break`. Then the cell is
+  flagged broken and behaves as loose debris.
+- Each location remembers its deepest penetration `d_max`.
+  - New loading (`d >= d_max`): `p = P(d)`.
+  - Unloading or reloading (`d < d_max`):
+    `p = max(0, P(d_max) - k_u * (d_max - d))`, where `k_u = r_u * P'(d_max)`
+    and `r_u` starts at 15. The snow springs back about one fifteenth of the
+    way and keeps the rest.
+- Moving into the snow adds `c_rate * vn + rho * vn^2`. The first term stands
+  in for rate hardening and trapped air, and is what makes a ski float higher
+  at speed. It is a tuning parameter.
+- Pressure acts along the local surface normal of the ski. A tilted base
+  therefore pushes sideways as well as up, which is where turning force comes
+  from. Drag from tilted surfaces falls out of the same rule.
+- If the top of the ski is under the snow, the snow above presses down on it.
+  That is what makes tips dive.
+
+**Shear limit.** The snow can carry only so much sideways load. An engaged
+edge sits at depth `e` below the undisturbed surface. That depth includes the
+groove already cut, which is the point of section 6.6. Per metre of ski, the
+part of the snow force that lies along the snow surface and across the ski is
+capped at `S_f * e`.
+
+| Regime | Behaviour |
+| --- | --- |
+| Holding | Below the cap. The pressure law supplies the force as the tilted base presses on the groove wall. No extra grip term is added. |
+| Yielding | The cap is reached. The groove wall fails, and that location's memory is cleared as its snow is removed. |
+| Cutting | The ski slides sideways, shaving snow at `c_cut * S_f * e` plus the momentum of the shaved snow. Shaved mass becomes spray. |
+
+In deep soft snow `e` is large and the base banks against the snow, so the
+cap is rarely the limit.
+
+**Friction.** A table gives the glide coefficient from surface temperature,
+liquid water, grain type and speed: about 0.03 on cold packed snow, 0.05 on
+cold new snow, up to 0.12 in slush, and higher again in extreme cold. Astra
+quoted a measured range of 0.023 to 0.139. Near zero speed, friction holds
+like a stiff spring up to its limit, so a resting ski does not creep. There is
+no meltwater-film simulation.
+
+**Elastic switch.** A purely elastic law (no `d_max`) stays in the code for the
+stage 2 comparison only.
+
+### 6.6 Remembering deformation
+
+| Store | Resolution | Lifetime | Holds |
+| --- | --- | --- | --- |
+| Groove record | 5 mm sideways, 0.1 mm deep, a sample every 2 cm of travel | A few ski lengths | The cut each edge leaves on firm snow, so the tail rides in the shovel's groove |
+| Contact tiles | 5 cm cells, 64 × 64 per tile | The session | Height change, mass change, compaction, flags (crust broken, scraped, debris) |
+| Track memory | 20 cm and 80 cm | The session | Coverage and mean depth, so old lines still show from far away |
+
+Starting design for the groove record: a ring buffer of samples per edge,
+queried by the stations behind. A fine scrolling grid under each ski is an
+acceptable alternative if it meets the same resolution.
+
+Rules, all **must**:
+
+- **Mass.** Compaction lowers the surface and keeps the mass in place.
+  Displacement moves mass to neighbouring cells as a berm, or into spray
+  parcels. The total over tiles, airborne parcels and an "out of range" tally
+  stays constant.
+- **Berms are material.** Deposited snow is a soft debris layer, so crossing a
+  berm is felt.
+- **Second pass.** Snow that was compressed to `d_max` is firm below that
+  depth. Skiing your own track sinks less and runs faster.
+- **No gaps.** Deformation is swept from each station's previous position to
+  its current one, so a fast ski leaves a continuous track.
+- **Eviction.** Tiles are created on demand and evicted least-recently-used
+  into track memory. Reloading a region restores the coarse track.
+
+Displaced share starts at 15% when running straight and rises to 60% when the
+ski ploughs sideways.
+
+### 6.7 Spray parcels
+
+The simulation carries up to 512 parcels of thrown snow. Each has mass and
+flies with gravity and drag. On landing it adds mass to a tile. The many
+particles drawn on screen (section 12.6) are spawned from these and carry no
+mass.
+
+## 7. Ski
+
+### 7.1 Geometry and stiffness
+
+A ski is defined by continuous functions along its length: width (sidecut and
+taper), base profile (camber, rocker, tip and tail rise), bending stiffness and
+torsional stiffness. The drawn ski mesh is generated from the same functions.
+
+| Preset | Length | Waist | Sidecut radius | Profile |
+| --- | --- | --- | --- | --- |
+| Carver | 170 cm | 68 mm | 14 m | Full camber, stiff in torsion |
+| All-mountain | 180 cm | 96 mm | 18 m | Tip rocker, camber underfoot |
+| Powder | 186 cm | 115 mm | 24 m | Rocker at both ends, tapered |
+
+Bending stiffness starts near 300 N·m² under the boot and falls toward the
+ends. These are rough values, to be set from the pressure-distribution test.
+The player picks a preset before dropping in.
+
+### 7.2 Equilibrium solve
+
+Draft 1 simulated each ski segment as a moving mass. Both reviewers showed
+that is unstable on hard snow at any affordable rate. Instead:
+
+- The boot, binding and middle of the ski form one rigid body.
+- The forebody and afterbody are beams clamped at the binding: 8 structural
+  elements each, bending and twisting.
+- Each tick solves for the deflection and twist at which beam forces balance
+  snow forces. A few damped Newton iterations on a banded system, warm-started
+  from the last tick, are enough.
+- The summed force and torque go to the ski body. The contact stiffness from
+  the solve is used to integrate that body semi-implicitly.
+
+**Contact stations.** 96 per ski, about 2 cm apart. Each integrates pressure
+across the base width against the local snow line and evaluates both edges
+explicitly. Structural elements and contact stations are separate counts.
+
+Ski vibration is not simulated. Chatter should emerge from stick-slip at the
+edge with leg compliance. Vibration modes can be added later if it does not.
+
+## 8. Skier
+
+### 8.1 Rigid-body core
+
+One small position-based solver (XPBD with small substeps) lives in
+`firn-sim`. It provides bodies, joints with limits, and compliant motors with
+targets. Two rigs use it: the skiing model and the ragdoll.
+
+### 8.2 Skiing model
+
+Starting design: four bodies and two actuated legs.
+
+| Body | Mass | Stands for |
+| --- | --- | --- |
+| Upper | 40 kg | Torso, head, arms |
+| Pelvis | 18 kg | Hips and part of the thighs |
+| Left foot | 14.5 kg | Lower leg, boot, binding, ski |
+| Right foot | 14.5 kg | The same |
+
+Each leg is a six-axis actuator between hip and boot:
+
+| Axis | Does | Starting limit |
+| --- | --- | --- |
+| Length | Extend and absorb | 0.50 to 0.90 m, 2,200 N |
+| Hip sideways swing | Inclination and stance width | |
+| Hip fore-aft swing | Fore-aft stance | |
+| Leg rotation | Steering and pivoting | 60 N·m |
+| Knee angulation | Edge angle beyond body lean | ±15° |
+| Boot forward flex | Passes fore-aft pressure to the ski | Stiff spring |
+
+The joint between pelvis and upper body gives hip angulation, counter-rotation
+and forward bend. Every actuator has a stiffness, damping, force limit and
+rate limit. Twisting the legs one way turns the upper body the other way,
+because the torque is internal.
+
+**Must:** the skier can raise edge angle without moving the whole body the same
+distance inside the turn, load each ski independently, and release the old
+outside ski before committing to the new one.
+
+Hip and forearm contact shapes stay active while skiing, so a hand can drag in
+a deep carve.
+
+### 8.3 Controls
+
+Scheme A is the default. Both are selectable in settings and both are built.
+
+| Input | Scheme A | Scheme B |
+| --- | --- | --- |
+| Stick left-right | Turn commitment: edge angle, lean and steering | The same |
+| Stick up-down | Fore-aft stance | The same |
+| Right trigger | Extend legs and build pressure | Crouch; quick release pops |
+| Left trigger | Shorten legs and unload | Adds leg rotation for drifts and slashes |
+| A | Pole push when nearly stopped | The same |
+| X (hold) | Restart at pin | The same |
+| Y | Set pin | The same |
+| Right stick | Camera | The same |
+
+In scheme A, carving and skidding are not separate modes. Steering torque is
+always applied. A loaded, edged ski resists it and carves. An unloaded or flat
+ski pivots. So a hockey stop is: left trigger to unload, full stick to pivot,
+right trigger to set the edges.
+
+Keyboard: A/D turn, W/S stance, Space extend, Shift flex.
+
+### 8.4 Balance controller and assist
+
+The controller turns inputs into actuator targets:
+
+1. Stick deflection sets a wanted edge angle, up to 70°.
+2. From speed and the turn the skis should produce, it estimates the lean that
+   balances the turn, and corrects it from the measured forces.
+3. Lean supplies as much edge angle as balance allows. Angulation supplies the
+   rest, within its limit. At low speed that caps the edge angle, as it does
+   on real snow.
+4. Leg lengths keep both skis on the snow across the slope and absorb terrain
+   seen a short distance ahead.
+5. Load shifts to the outside ski on firm snow and evens out in deep snow.
+
+Assist is one setting:
+
+| Level | What helps |
+| --- | --- |
+| 0 Raw | The stick commands lean directly. No balance feedback. |
+| 1 Skilled legs (default) | Full controller. Internal joint forces only, within human limits. |
+| 2 Training wheels | Adds a bounded righting torque on the pelvis. Logged whenever it acts. |
+
+**Must, at every level:** no force on the centre of mass, no yaw torque from
+outside, no editing of velocity, no prescribed turn radius. Saturation and
+assist work are logged.
+
+### 8.5 Air and drag
+
+Drag is `0.5 * rho_air * CdA * v^2` with `CdA` starting at 0.65 m² upright and
+0.25 m² in a tuck, and air density set by altitude. Worked check: an 87 kg
+skier on a 35° slope, with friction 0.03 and air at 1.0 kg/m³, reaches about
+38 m/s upright and 61 m/s tucked.
+
+In the air the controller uses limb motion to line the skis up with the
+landing. It has limited authority.
+
+### 8.6 Crashes
+
+- **Binding release.** A ski releases when twist or forward-lean torque at the
+  boot stays above a threshold for about 15 ms. Starting thresholds are 70 N·m
+  and 280 N·m. They are stand-ins for a mid release setting and should be
+  checked against a binding standard before being called real.
+- **Fall.** Torso or head load on the snow, a body angle past recovery, or a
+  hard hit on a tree or rock starts a crash.
+- **Ragdoll.** Fifteen bodies with human joint limits take over from the
+  current pose and velocities. Weak motors pull toward a protective tuck, and
+  go limp after a hard hit. Each body presses into the snow with the same
+  contact law, so it leaves craters and throws spray.
+- **Skis.** A released ski is a free body that slides away on the same snow.
+- **Restart.** Hold X at any time: return to the last stable spot, or to the
+  pin. Tracks and craters stay.
+
+### 8.7 Robot skiers
+
+`firn-sim` includes scripted pilots that produce the same input struct as a
+gamepad: hold an edge, link turns, follow a line, hockey stop, straight-line,
+and seeded random input. They drive the tests, the benchmarks, world
+validation and the title-screen attract mode.
+
+## 9. Step rate and stability
+
+- Start at 1,000 ticks a second. At 30 m/s that is 3 cm of travel a tick. The
+  budget at 60 frames a second is about 240 µs a tick.
+- Run the convergence tests at 500, 1,000 and 2,000. Keep the lowest rate that
+  passes.
+- Four standing regression tests (from Astra): passive contact never creates
+  energy; a resting ski settles without chatter or creep; mirrored inputs give
+  mirrored paths; halving the step changes steady results by under 2% and
+  peak forces by under 5%.
+
+## 10. Character
+
+### 10.1 Skeleton
+
+About 50 bones: pelvis, three spine bones, neck, head, collar, upper arm,
+forearm and hand on each side, thigh, shank and boot on each side, six bones
+along each ski so the ski visibly flexes, two poles, and spring bones for the
+jacket hem, hood and scarf.
+
+### 10.2 Mesh
+
+Generated in code at start-up: cross-section rings lofted along the bones,
+with up to four bone weights per vertex blended across joints. About 3,000 to
+6,000 triangles, chunky and readable. Helmet and goggles avoid modelling a
+face. Outfits are bold colour blocks, with three palettes. Skis, boots,
+bindings and poles are generated too. The loader boundary is kept simple so a
+modelled character can replace this later.
+
+### 10.3 Animation, every frame
+
+1. Take pelvis, upper body, boot poses, ski shapes and controller state from
+   the interpolated snapshot.
+2. **Legs:** two-bone IK from hip to ankle. The boot bone sits exactly on the
+   physics boot. Knees point into the turn. A soft limit near full extension
+   stops knee pop. If a leg cannot reach, the pelvis drops the least distance
+   that lets both reach.
+3. **Spine:** spread the pelvis-to-upper-body rotation across the spine bones.
+4. **Head:** look where the skier will be in about a second, within neck
+   limits.
+5. **Arms and poles:** two-bone IK to hand targets. A pole plant fires just
+   before an edge change; the tip stays pinned to the snow while planted.
+   Hands go forward in a tuck, wide in powder, and flail in proportion to how
+   hard the controller is working.
+6. **Layers:** tuck with speed, micro-shake from contact forces.
+7. **Spring bones** trail and settle.
+8. **Ragdoll:** bones follow the ragdoll bodies, blended in over 0.15 s.
+
+Snow clings to clothes after a crash and fades. Goggles reflect the sky.
+
+## 11. World
+
+### 11.1 Shape
+
+One mountain face about 3.2 km square with about 1,200 m of vertical:
+
+- A summit ridge with six drop points.
+- Open bowls at 30 to 40°, couloirs at 40 to 50°, cliff bands with drops of 3
+  to 10 m and ways through, a field of spines, pillows in the trees, glades.
+- One groomed piste from top to bottom with rollers, banked turns and a steep
+  pitch.
+- A cat track, aprons below the steeps, and a valley runout.
+
+A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
+rollover to 38°, a compression, a banked gully, moguls, a powder field over a
+firm base, an ice strip, a crust field, a seam between groomed and powder,
+and a 3 m drop. It is used by tests from stage 1 and stays in the game.
+
+### 11.2 Generator
+
+`firn-world` builds the mountain from a seed and a description file:
+
+1. **Skeleton:** ridge and valley lines with heights give the large shape.
+2. **Fractal detail** with domain warping, scaled by elevation and slope.
+3. **Erosion:** water and talus erosion on a coarse grid. Drainage stays
+   continuous, so there are no closed pits.
+4. **Rock bands:** resistant layers form cliff steps.
+5. **Sculpt stamps:** an ordered list of bowl, couloir, cliff band, spines,
+   roller, wind lip, pillows, piste, cat track, flatten, raise, lower and
+   smooth. Stamps are data, applied without destroying what is under them.
+6. **Derived maps:** slope, aspect, curvature, wind exposure in eight
+   directions, horizon, flow, tree density, rock exposure.
+7. **Placement:** trees and boulders by density map; drop points.
+8. **Validation:** statistics against the fitted targets, and robot skiers
+   that must complete a line from every drop point.
+9. **Cache** to disk. The browser build loads a prebuilt world file.
+
+The ground is a 2 m height grid plus deterministic fine detail. The physics
+and the renderer call the same function.
+
+"Sculpted" is delivered as the stamp list and a small in-app editor: pick a
+stamp, place it on the terrain, adjust, save. vrennat does the real sculpting
+afterwards.
+
+### 11.3 Real mountain data
+
+`cargo xtask terrain-fit` downloads a few 1 m bare-earth tiles of alpine
+terrain and measures slope distribution, roughness by scale, cliff fraction,
+gully spacing and curvature. It writes the targets, with tile ids, source and
+licence, to `data/terrain_targets.ron`. A search then fits the generator
+parameters to those targets.
+
+- Sources: USGS 3DEP 1 m (US public domain) and swisstopo swissALTI3D (open
+  with attribution). Confirm coverage and licence at download time.
+- Not Copernicus GLO-30: it is 30 m and includes treetops.
+- Tiles are cached outside Git.
+- One cropped real tile can be loaded as a test level, to sanity-check scale
+  before trusting the generator.
+- If the download fails, use built-in targets marked `unfitted`, log it, and
+  continue.
+
+### 11.4 Trees and rocks
+
+Three conifer shapes and several boulders, generated in code, faceted and
+snow-capped. Trunks are collision cylinders. Rock shows where snow is thin,
+and skiing on it grinds, slows and usually crashes.
+
+## 12. Rendering
+
+### 12.1 Art direction
+
+- **Shape:** smooth rolling snow; faceted, chunky props and character.
+- **Colour:** cobalt and cyan shadows on snow, warm near-white highlights, a
+  deep gradient sky, bright primary outfits.
+- **Light:** hard sun, long shadows, big soft bloom, star-shaped sparkles, lens
+  flare into the sun.
+- **Texture:** painted, low-frequency and procedural. Nothing photographic.
+- **Interface:** slanted panels, bright gradient bars, big type, snappy
+  transitions.
+
+### 12.2 Frame
+
+1. Shadow maps.
+2. Depth pre-pass.
+3. Ambient occlusion at half resolution.
+4. Main pass: HDR, forward shading, 4× MSAA.
+5. Particles, with soft depth fade.
+6. Post: motion blur, fog and light shafts, bloom, lens flare, tone map and
+   colour grade.
+7. Interface.
+
+### 12.3 Terrain and tracks
+
+- **Geometry clipmaps:** nested grids centred on the camera, displaced in the
+  vertex shader, morphing between levels. The finest level has 5 cm spacing.
+  No mesh is rebuilt on the CPU when snow deforms.
+- Each level reads a scrolling height and material texture, updated in strips
+  as the camera moves and where tiles changed.
+- Coarser levels read track memory, so a line stays visible from across the
+  valley.
+- Height textures are read with explicit texel loads, since 32-bit float
+  textures are not filterable in core WebGPU.
+
+### 12.4 Snow shading
+
+| Effect | Technique |
+| --- | --- |
+| Soft, deep look | Wrapped diffuse with a blue subsurface tint in shadow |
+| Sparkle | View-dependent hashed glints, stable with distance. Density and size follow grain type: most on surface hoar and cold new snow, none when wet. |
+| Surface type | Roughness, tint and detail normal per snow type: matte powder, striped corduroy, glossy blue ice, rippled wind-pack, dull wet snow |
+| Tracks | Normals from the deformed height; cavity darkening; glossier where compacted; short screen-space contact shadows on rims |
+| Weather | The contact profile's surface descriptors drive all of the above |
+
+### 12.5 Light, sky and air
+
+- One sun, fixed for a run. Terrain shadows are baked once from the horizon
+  map. Two shadow cascades near the camera cover the skier, trees and tracks.
+- A physically based sky lookup, graded toward saturation, with a cloud layer
+  and distant ranges. Ambient light comes from the sky.
+- Height fog with sun scatter. Light shafts are marched through the baked
+  terrain shadow.
+- Storm days: flat light, falling snow, wind-blown spindrift on ridges.
+
+### 12.6 Particles
+
+Compute-shader particles for spray, powder clouds, falling snow and spindrift.
+They are lit, shadowed, soft against depth, and glow when backlit. Powder
+clouds linger and billow.
+
+### 12.7 Character, trees and post
+
+- GPU skinning. Trees and rocks are instanced with three detail levels, then
+  impostors, with dithered cross-fades. Trees near the camera fade out.
+- Bloom from a downsample chain; lens flare from the bright pass; camera
+  motion blur from depth; tone map and grade from a lookup.
+- **Era filter** (off by default): low internal resolution with sharp
+  upscaling and ordered dither.
+
+### 12.8 Tiers
+
+| Tier | Default on | Differences |
+| --- | --- | --- |
+| High | Mac native | Everything above |
+| Medium | Browser | 10 cm finest clipmap with 5 cm normals, a third of the particles, cheaper occlusion and shafts |
+| Low | Reserved for phones | Not built in this run |
+
+The browser build uses WebGPU only, with core features.
+
+## 13. Camera, sound and touch
+
+### 13.1 Camera
+
+- **Chase (default):** follows the direction of travel, not ski yaw, so stops
+  and slashes stay in frame. Pitches with the slope so a rollover never hides
+  what is below. Damped springs, slight roll into turns, wider view with
+  speed, compression on landings, trauma-based shake on impacts.
+- Also: close chase, first-person, scout (free flight at a drop point),
+  look-back (frames the face and your line), replay.
+
+### 13.2 Sound
+
+All synthesised, no samples, 48 kHz stereo through `cpal`. The audio thread
+reads parameter snapshots from the simulation.
+
+| Voice | Driven by |
+| --- | --- |
+| Edge on firm snow | Edge force, slip speed, hardness: clean hiss when carving, harsh scrape and chatter when skidding on ice |
+| Glide | Speed and snow type |
+| Powder | Sinkage and speed: soft low rush |
+| Wind | Airspeed, with head direction in stereo |
+| Impacts | Landings, pole plants, tree hits, crashes |
+| Ambient | Weather and altitude |
+
+A limiter sits on the output. The browser starts audio on the first input.
+There is no music.
+
+### 13.3 Haptics
+
+Low-frequency rumble follows compression and powder load. High-frequency
+rumble follows edge slip and chatter. Landings thump.
+
+`gilrs` drives rumble on Windows and Linux, and the browser Gamepad API drives
+it on the web. The `gilrs` feature tables found on 2026-12-23 list no rumble
+on macOS. So Mac rumble needs Apple's GameController framework, which means an
+extra dependency and `unsafe`. Attempt it last. If it is not clean, ship the
+Mac build without rumble and log it.
+
+## 14. Game shell
+
+- **Flow:** title, mountain overview (pick drop point, conditions, ski and time
+  of day), drop in, ski. Pause offers resume, restart, change drop, settings
+  and quit.
+- **Pin:** Y sets it where you stand. Holding X returns to it. An option clears
+  all tracks for fresh snow.
+- **Look back and replay:** frame the face with your line on it; replay the
+  last run from recorded poses with a few camera angles. An optional overlay
+  colours the line by speed, load or slip.
+- **Conditions:**
+
+| Preset | Story |
+| --- | --- |
+| Bluebird powder | Three cold storm days, then a clear calm night and a sunny morning |
+| Spring corn | An old settled pack with daily melt and freeze; sunny aspects soften, shaded ones stay hard |
+| Storm day | Snowing, flat light, strong wind: scoured ridges and deep lee drifts |
+| Boilerplate | Rain, then a hard freeze: ice on the piste, breakable crust off it |
+| Custom | Seed and sliders |
+
+- **Settings:** assist level, control scheme, camera, graphics tier, volumes,
+  rumble strength, HUD (off, or speed and slope angle).
+- **Tuning tools** (native builds): force and pressure graphs for each ski,
+  live parameter editing, two parameter slots with a one-button swap from the
+  same starting state, and input recording.
+- Settings and pins are saved per user; in the browser, in local storage.
+
+## 15. Performance
+
+Reference machine: MacBook Pro, Apple M2 Max, 32 GB, built-in 3024 × 1964
+display.
+
+| Measure | Budget |
+| --- | --- |
+| Simulation per frame at 60 fps, native | 4 ms at p95 |
+| Frame time, native, High | 16.6 ms at p95 at the default render scale |
+| Frame time, Chrome on the same Mac, Medium, 1080p | 16.6 ms at p95 |
+| Simulation per frame in the browser | 6 ms at p95 |
+| Native memory | 1.5 GB |
+| Browser heap | 1 GB |
+| Start to title | 5 s |
+| World from cache | 5 s |
+
+Protocol: release build, four recorded descents (fast carve, deep powder,
+repeated tracks, crossing tile boundaries), at least 30 runs each after
+warm-up. Report p50, p95, p99, the worst tick, allocations in the tick, peak
+memory and the spread between runs.
+
+## 16. Stages
+
+Sim, app and world work can run in parallel once stage 0 fixes the shared
+types:
+
+- Sim track: 1 → 2 → 4 → 5 → 10
+- App track: 3 → 6 → 7 → 11
+- World track: 8 → 9
+- Last: 12
+
+Thresholds below are starting values. See rule 3 in section 4.2.
+
+### Stage 0: workspace and contracts
+
+Repository, crates, `xtask`, `cargo-deny` configuration, CI file, shared types
+(units, terrain query, snow column, ski preset, input frame, snapshot,
+tunables).
+
+Exit: `cargo xtask ci` is green, including a `wasm32` build of `firn-sim`.
+
+### Stage 1: contact laboratory (headless)
+
+Layer mechanics, contact profiles, the pressure law with memory, edge shear,
+friction, groove record, contact tiles, spray parcels, Test Hill.
+
+Exit:
+
+| Test | Passes when |
+| --- | --- |
+| Glide | A block on a slope accelerates as `g (sin b - mu cos b)` within 1% |
+| Sinkage | A loaded plate sinks to the depth the curve predicts within 1%, for every preset, and never past the lock limit |
+| Load cycle | Residual depth matches `r_u` within 2%; reloading follows the unloading line, then rejoins the first curve |
+| Energy | 10,000 random load cycles never return more work than they took |
+| Rest | A resting ski moves under 1 mm/s after settling, and an edged ski across a 20° firm slope slips under 1 cm in 10 s |
+| Mass | After compaction, displacement and spray, total mass is unchanged to 1 part in 10⁶ |
+| Iterations | Snow state is identical whether the solver takes 1 or 8 iterations |
+| Shear | An edged plate holds below `S_f * e * L` within 2%, yields above, and cuts at the configured force |
+| Crust | Below `p_break` it sinks under 5 mm; above, it breaks and stays broken |
+| Mirror | A mirrored set-up gives a mirrored result |
+
+### Stage 2: flexing ski and the sled
+
+The equilibrium beam solve, contact stations, and a rigid sled holding two
+skis at a fixed edge angle.
+
+Exit:
+
+| Test | Passes when |
+| --- | --- |
+| Beam | Tip deflection and twist of a uniform cantilever match the textbook formulas within 1% |
+| Pressure | On flat firm snow a cambered ski loads tip and tail first, and the middle takes more as load rises |
+| Sled turn | On soft and firm groomed snow with groove memory on, the path is a stable arc whose radius falls steadily from 20° to 60° of edge. Report radius against sidecut radius × cos(edge angle); from 45° up it should be within 25%. |
+| Groove | With memory on, afterbody penetration stays above 80% of the penetration under peak load |
+| Elastic comparison | Run the same sled with the elastic law and report the difference in path and afterbody grip |
+| Washout | Raising speed past the edge capacity gives a smooth slide, not a snap |
+| Convergence | 1,000 against 2,000 ticks a second, 16 against 32 elements, and 96 against 192 stations each change steady radius by under 2% |
+| Ice soak | 10,000 ticks on the hardest preset with no growing oscillation |
+| Cost | Two skis solve in under 120 µs a tick at the median |
+
+If the open 2006 Mössner paper gives the sled's dimensions, use them. If not,
+use a representative sled and say so.
+
+### Stage 3: app shell
+
+Window, fixed-step loop with interpolation, gamepad and keyboard, debug
+drawing, tuning panel with graphs, off-screen capture.
+
+Exit: a capture shows the sled on Test Hill; a 10-second windowed smoke test
+exits cleanly; the sled can be driven by hand.
+
+### Stage 4: skier on firm snow
+
+Rigid-body core, the skiing model, controller and assist, both control
+schemes, drag, chase camera, first audio voices, haptics trait.
+
+Exit, at assist level 1 unless stated:
+
+| Test | Passes when |
+| --- | --- |
+| Straight run | Terminal speed on 20° firm snow is within 5% of the hand calculation |
+| Traverse | Across a 25° slope at 8 m/s, drops under 1 m in 50 m |
+| Sideslip and arrest | Flattening the skis starts a slip above 1 m/s within a second; re-edging stops it within 2 m |
+| Linked carves | Ten turns in a row on 15 to 20° with slip angle under 3° mid-turn |
+| Skidded turns | Holds 12 m/s or less down a 30° slope |
+| Hockey stop | From 20 m/s on 20° firm snow, stops within 35 m without a highside |
+| Edge change | Completes in 0.3 to 0.8 s with visible unloading in the force trace |
+| Grip order | Across firm presets, the edge angle at which a carve lets go ranks as the estimate in section 6.4 predicts |
+| Assist | Levels 0 and 1 apply zero external force or torque; level 2 stays within its bound; saturation is logged |
+| Soak | Twenty seeds of 10 minutes of random input: no invalid numbers, speed stays under 80 m/s |
+| Mirror | Mirrored inputs stay within 1 mm over 5 s |
+| Response | A stick step changes edge angle within 50 ms and reaches 90% in 250 to 400 ms |
+
+### Stage 5: powder and mixed snow
+
+Deep-snow contact, rocker and taper, tip dive, crud, breakable crust, spray.
+
+Exit:
+
+| Test | Passes when |
+| --- | --- |
+| Standing | In 50 cm of cold powder the skier settles to 15 to 35 cm within 2 s, without bouncing |
+| Float | Steady sinkage at 15 m/s is at least 25% less than at 5 m/s |
+| Pitch | Tips ride 1 to 6° above tails at speed |
+| Tip dive | Forward stance below 6 m/s in deep snow submerges the shovels; correcting within 0.5 s recovers |
+| Width | The powder ski sinks at least 20% less than the carver |
+| Firm base | Sinkage never exceeds new-snow depth by more than 2 cm; in 15 cm of new snow the base carries over 30% of the load |
+| Powder turns | Eight linked turns on 30° in 40 cm; edge shear supplies under 20% of the sideways force |
+| Own track | A second pass sinks at least 40% less and is faster at the same point |
+| Seam | Powder to groomed at 15 m/s without a crash and with a continuous force trace |
+| Crust | Breaks at the configured pressure; gliding straight survives |
+| Sweeps | Speed, width, rocker, mass, stance and depth sweeps saved; more mass sinks more, more width and more speed sink less |
+| Budget | The simulation budget in section 15 holds on the deep-powder descent |
+
+### Stage 6: terrain and snow rendering
+
+Clipmaps, height and material textures, snow shading, visible tracks, track
+memory, particles, shadows, sky, fog, bloom, tone map, MSAA.
+
+Exit: captures show sparkle, blue shadows, a carved groove pair, a powder
+trench with rims, a backlit spray plume, and a line visible from 500 m. The
+frame budget holds. Deforming snow triggers no mesh rebuild.
+
+### Stage 7: character
+
+Skeleton, generated mesh, skinning, IK, pole plants, head look, layers, spring
+bones, flexing skis, snow cling.
+
+Exit:
+
+| Test | Passes when |
+| --- | --- |
+| Foot lock | Boot bones sit within 1 mm of the physics boots over a recorded run |
+| Limits | No joint leaves its limits |
+| Continuity | No knee or elbow snap: joint angular acceleration stays under its bound |
+| IK units | Reach, pole direction and full-extension cases pass |
+| Captures | Turntable, both carve directions at 60°, tuck, powder, air, pole plant |
+
+### Stage 8: world
+
+Generator, erosion, stamps, derived maps, placement, fitting tool, cache,
+sculpt editor.
+
+Exit: generator statistics sit within tolerance of the fitted targets (or the
+log says `unfitted`); no closed pits; robot skiers finish a line from every
+drop point; captures from each drop point and from the valley.
+
+### Stage 9: snowpack and weather
+
+Layer evolution, archetypes, presets, mapping to mechanics and appearance,
+conditions menu.
+
+Exit:
+
+| Test | Passes when |
+| --- | --- |
+| Mass | Layer mass equals snowfall minus melt and wind transfer to 1 part in 10⁹ |
+| Heat | Heat accounting closes within 1% |
+| Settlement | New snow densifies steadily over two days |
+| Aspect | After a warm sunny day and a clear night, the sunny aspect has a crust and the shaded one is still cold and dry |
+| Wind | Lee slopes are deeper than windward ones and topped with wind-packed snow |
+| Hoar | A clear calm night grows surface hoar on sheltered open slopes only |
+| Rain | Rain then frost leaves an ice or crust layer |
+| Felt | A robot skier's speed and sinkage differ measurably between two aspects of one slope |
+| Seen | Captures of two aspects differ |
+
+### Stage 10: crashes
+
+Ragdoll, binding release, body-snow contact, tree and rock collision, restart.
+
+Exit: 1,000 random crashes with no invalid numbers and bounded energy; every
+ragdoll comes to rest; crater mass is conserved; a released ski slides and
+stops; restart works from any state.
+
+### Stage 11: game shell and feel
+
+Menus, drop points, pin, look-back, replay, camera polish, full audio mix,
+haptics, settings, tiers, the remaining post effects, falling snow.
+
+Exit: a scripted input run goes title → conditions → drop → ski → crash →
+restart → pin → return → quit without error, with a capture at each step.
+
+### Stage 12: browser build and hardening
+
+Browser bundle, WebGPU smoke test, native-against-browser determinism
+measurement, full performance protocol, soak tests, README, final build log.
+
+Exit: every item in section 3. Before serving the bundle locally, check that
+the port is free. If no browser tool is available, log the browser test as
+unverified.
+
+## 17. Hands-on checks for vrennat (after the run)
+
+These do not block the run. The run prepares a tuning sheet that names the
+parameters behind each one.
+
+| Check | Try |
+| --- | --- |
+| Carving | A long carve, tighten it, release early, drift, recover grip, link the other way |
+| Ice | The same on Boilerplate. Is the difference right? |
+| Powder | Bluebird powder on the powder ski: float, slash, tip dive and recovery |
+| Assist | Levels 0, 1 and 2. Is 1 forgiving without feeling steered? |
+| Triggers | Scheme A against scheme B |
+| Camera | Speed sense, steep rollovers, landings |
+| Sound and rumble | Can you hear and feel grip going away before it goes? |
+| Look | Does it read as the era, and is the snow the star? |
+| "Another run" | After ten minutes, do you want one? |
+
+The A/B slots in the tuning tools are there for blind comparisons from the
+same starting state.
+
+## 18. Out of scope
+
+Avalanches and sluff (the layer data leaves room), scoring, tricks,
+multiplayer, online features, music, Steam packaging, phone builds, touch
+controls, a modelled character, recorded audio, weather that changes during a
+run, photo mode.
+
+## 19. Open questions
+
+None blocks the run.
+
+1. A real day on snow to tune against: which skis, which conditions?
+2. Minimum phone and browser targets, when those matter.
+3. Whether to commission a modelled character and recorded sound later.
+
+## 20. Sources and how far they were checked
+
+| Source | Used for | Status |
+| --- | --- | --- |
+| Mössner et al., Scand. J. Med. Sci. Sports 24(3), 2014: hypoplastic against elastic ski-snow contact | Groove memory | Abstract checked by the agent on 2026-12-23. A sledge on skis, turns of 67 m and 42 m. Largest path error 0.44 m and 0.14 m with the plastic law, 0.6 m and 7.5 m with the elastic one. Two runs. |
+| Mössner et al., J. Glaciology, 2013: mechanical properties of snow | Hardness and shear ranges | Search summary confirms force proportional to displaced volume. The ranges are as Astra quoted them. |
+| Mössner et al., 2006: ski-snow contact for a carved turn | Sled set-up, equations | Cited by Astra with an open PDF. Not read by the agent. |
+| Heinrich et al.: beam model with quasi-static contact | Equilibrium ski solve | Cited by both reviewers. Not checked. |
+| Wolfsperger et al., 2021: gliding friction | Friction range | Cited by Astra. Not checked. |
+| Wu et al.: snow compaction and ski lift | Rate hardening, float | Cited by Astra. Not checked. |
+| Komissarov; Lieu and Mote | Cutting after failure | Cited by Astra. Not checked. |
+| Colbeck | Friction against wetness | Cited by Carbon. Not checked. |
+| A slalom study of six national-team skiers | Sidecut formula only holds above about 45° | Cited by Astra. Not checked. |
+| SNOWPACK and Crocus | Layered snowpack structure | Cited by both. Not checked. |
+| `gilrs` feature tables | No rumble on macOS | Older tables checked; the newest row was not visible. |
+| `cpal` documentation | Web audio through the `wasm-bindgen` feature | Checked. The lower-latency worklet backend needs nightly Rust, so it is not used. |
+
+Check the original papers before relying on any proposed constant.
