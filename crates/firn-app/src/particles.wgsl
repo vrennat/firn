@@ -1,4 +1,4 @@
-struct Dust{p:vec4f,info:vec4f}
+struct Dust{p:vec4f,info:vec4f,velocity:vec4f}
 @group(2) @binding(0) var<storage,read> dust:array<Dust>;
 @group(2) @binding(1) var depth:texture_depth_multisampled_2d;
 struct Sprite{
@@ -10,7 +10,12 @@ struct Sprite{
  let uv=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1))[i];
  let right=normalize(frame.inverse[0].xyz);
  let up=normalize(frame.inverse[1].xyz);
- let p=d.p.xyz+d.p.w*(right*uv.x+up*uv.y);
+ let flow=vec2f(dot(d.velocity.xyz,right),dot(d.velocity.xyz,up));
+ let dir=normalize(flow+vec2f(.00001,0));
+ let axis=dir.x*right+dir.y*up;
+ let across=dir.y*right-dir.x*up;
+ let stretch=min(.026,length(flow)*.0022)*(1.-d.info.y);
+ let p=d.p.xyz+(d.p.w+stretch)*axis*uv.x+d.p.w*across*uv.y;
  let lit=sunlight(d.p.xyz,vec3f(0,1,0));
  let back=pow(saturate(dot(normalize(d.p.xyz),frame.sun.xyz)),5.);
  let color=frame.ambient.xyz*1.38+(lit*.69+back*mix(1.48,.48,d.info.y))*frame.direct.xyz;

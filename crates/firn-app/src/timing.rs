@@ -10,6 +10,7 @@ pub struct Timer {
     waiting: bool,
 }
 impl Timer {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(d: &Device) -> Option<Self> {
         if !d.features().contains(Features::TIMESTAMP_QUERY) {
             return None;

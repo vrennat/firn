@@ -1,6 +1,6 @@
 struct Config{eye:vec4f,counts:vec4f,wind:vec4f}
-struct Seed{p:vec4f,v:vec4f}
-struct Dust{p:vec4f,info:vec4f}
+struct Seed{a:vec4f,b:vec4f,lastA:vec4f,lastB:vec4f,v:vec4f}
+struct Dust{p:vec4f,info:vec4f,velocity:vec4f}
 @group(0) @binding(0) var<uniform> cfg:Config;
 @group(0) @binding(1) var<storage,read> seeds:array<Seed>;
 @group(0) @binding(2) var<storage,read_write> dust:array<Dust>;
@@ -16,23 +16,28 @@ fn random(k:u32)->f32{
  let time=cfg.eye.w;
  let r=vec3f(random(i*3u),random(i*3u+1u),random(i*3u+2u));
  let wind=cfg.wind.x;
- var p=vec3f(0);
+ var p=vec3f(0);var velocity=vec3f(0.);
  var radius=.02;
  var alpha=.85;
  var haze=0.;
  if i<counts.x*counts.y{
  let seed=seeds[i/counts.y];
- let t=time-seed.p.w;
+ let phase=random(i+83472u);
+ let t=time-seed.a.w+(1.-phase)*seed.lastA.w;
+ let along=random(i+458u);
+ let root=mix(mix(seed.lastA.xyz,seed.lastB.xyz,along),mix(seed.a.xyz,seed.b.xyz,along),phase);
+ let mass=saturate(sqrt(seed.b.w*50.));
  let powder=saturate(1.-seed.v.w/450.);
- let cloud=i%24u==0u;
+ let cloud=i%counts.y==0u;
  let life=select(.41+.59*r.z,.50+powder*1.23,cloud);
- if t>=life||t<0.{dust[i]=Dust(vec4f(0),vec4f(0));return;}
+ if t>=life||t<0.||random(i+9472u)>mass{dust[i]=Dust(vec4f(0),vec4f(0),vec4f(0));return;}
  let loft=cfg.wind.z*(.29+powder*.87);
  let spread=(r-.5)*vec3f(3.,5.,3.)*loft;
  let tau=select(.54,.37,cloud);
  let drag=tau*(1.-exp(-t/tau));
  let vel=seed.v.xyz+vec3f(0.,select(0.,.52,cloud),0.)+spread+vec3f(0.,loft*1.47,0.);
- p=seed.p.xyz-cfg.eye.xyz+vel*drag;
+ p=root-cfg.eye.xyz+vel*drag;
+ velocity=vel*exp(-t/tau)-vec3f(0.,10.8*t,0.);
  p.y+=.094-select(5.4,.54,cloud)*t*t;
  p.x+=wind*(t-drag);
  let fade=(1.-smoothstep(.42,1.,t/life));
@@ -42,6 +47,8 @@ fn random(k:u32)->f32{
  radius=(.095+min(.61,t)*(.44+r.x*.91))*loft;
  alpha=(.026+.173*powder)*fade;
  }
+ radius*=.56+.44*mass;
+ alpha*=mass;
  }else{
  let cloud=i>=counts.x*counts.y+counts.z;
  let flow=vec3f(wind*sin(r.x+1.)+.43*cos(time+r.y*20.),-1.8-r.y,1.);
@@ -53,5 +60,5 @@ fn random(k:u32)->f32{
  }else{radius=.017+.024*r.y;}
  }
  alpha*=smoothstep(.45,1.9,length(p))*mix(1.,smoothstep(1.4,4.5,length(p)),haze);
- dust[i]=Dust(vec4f(p,radius),vec4f(alpha,haze,r.x,time));
+ dust[i]=Dust(vec4f(p,radius),vec4f(alpha,haze,r.x,time),vec4f(velocity,0));
 }

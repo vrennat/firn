@@ -24,8 +24,8 @@ pub struct Particles {
 }
 impl Particles {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
-        let seeds = buffer(d, CAP * 32, BufferUsages::STORAGE);
-        let output = buffer(d, (CAP * COPIES + WEATHER) * 32, BufferUsages::STORAGE);
+        let seeds = buffer(d, CAP * 80, BufferUsages::STORAGE);
+        let output = buffer(d, (CAP * COPIES + WEATHER) * 48, BufferUsages::STORAGE);
         let params = buffer(d, 48, BufferUsages::UNIFORM);
         let module = shader(d, include_str!("spawn.wgsl"));
         let compute = d.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -90,11 +90,26 @@ impl Particles {
     pub fn emit(&mut self, q: &Queue, spray: &mut Spray, time: f64) {
         let new = spray.drain_new();
         let start = new.len().saturating_sub(CAP);
+        let data_len = new.len() - start;
         let data: Vec<_> = new[start..]
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(index, thrown)| {
+                let p = thrown.parcel;
+                let edge = thrown.edge;
+                // Demo turns can leave a gap of several metres between casts.
+                let before = if edge[0].distance(thrown.previous_edge[0]) > 0.25 + 60. * thrown.span
+                {
+                    edge
+                } else {
+                    thrown.previous_edge
+                };
+                let lag = (data_len - index - 1) as f64 * thrown.span * 0.5;
                 [
-                    p.position.as_vec3().extend(time as f32),
+                    edge[0].as_vec3().extend((time - lag.min(0.05)) as f32),
+                    edge[1].as_vec3().extend(p.mass as f32),
+                    before[0].as_vec3().extend(thrown.span as f32),
+                    before[1].as_vec3().extend(0.),
                     p.velocity.as_vec3().extend(p.density as f32),
                 ]
             })
@@ -105,7 +120,7 @@ impl Particles {
         let split = data.len().min(CAP - self.cursor);
         q.write_buffer(
             &self.seeds,
-            (self.cursor * 32) as u64,
+            (self.cursor * 80) as u64,
             bytemuck::cast_slice(&data[..split]),
         );
         if split < data.len() {
