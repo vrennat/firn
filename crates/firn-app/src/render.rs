@@ -173,6 +173,7 @@ struct Frame {
 use crate::{light::*, post::*, settings::Settings};
 pub struct Renderer {
     objects: crate::objects::Objects,
+    pub particles: crate::particles::Particles,
     terrain: RenderPipeline,
     sky: RenderPipeline,
     caster: RenderPipeline,
@@ -250,6 +251,7 @@ impl Renderer {
         let clip = Clip::new(d);
         let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i]));
         Self {
+            particles: crate::particles::Particles::new(d, &scene, &light),
             objects: crate::objects::Objects::new(d, &scene, &light, &crate::models::mannequin()),
             terrain,
             sky,
@@ -276,7 +278,7 @@ impl Renderer {
     ) {
         let [w, h] = size;
         let (hill, tiles, spray, extras) = ride.snow();
-        spray.drain_new();
+        self.particles.emit(&g.queue, spray, s.time);
         self.objects
             .update(g, view.eye, hill, extras, &crate::models::pose(s));
         let start = crate::shell::now();
@@ -349,6 +351,16 @@ impl Renderer {
             self.objects
                 .draw(&mut pass, 2, &self.groups[0], &self.light);
         }
+        self.particles.run(
+            g,
+            &mut enc,
+            t,
+            &self.groups[0],
+            &self.light,
+            frame.eye,
+            hill.height(view.eye.x, view.eye.z) as f32,
+            self.cfg,
+        );
         self.post.run(g, &mut enc, t, target, self.cfg);
         g.queue.submit([enc.finish()]);
     }

@@ -38,5 +38,6 @@ mod clip;
 pub mod light;
 mod models;
 mod objects;
+mod particles;
 mod post;
 mod settings;

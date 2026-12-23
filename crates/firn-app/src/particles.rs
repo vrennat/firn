@@ -1,0 +1,172 @@
+//! Age is measured from each parcel's simulation time. Evaluating drag
+//! analytically also lets still captures skip drawing the warm-up frames.
+use crate::{
+    light::*,
+    post::{HDR, Targets},
+    render::*,
+    settings::Settings,
+};
+use firn_sim::snow::Spray;
+use glam::{Vec3, Vec4};
+use wgpu::*;
+const CAP: usize = 768;
+const COPIES: usize = 24;
+const WEATHER: usize = 8192;
+pub struct Particles {
+    seeds: Buffer,
+    output: Buffer,
+    params: Buffer,
+    compute: ComputePipeline,
+    inputs: BindGroup,
+    draw: RenderPipeline,
+    cursor: usize,
+    count: usize,
+}
+impl Particles {
+    pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
+        let seeds = buffer(d, CAP * 32, BufferUsages::STORAGE);
+        let output = buffer(d, (CAP * COPIES + WEATHER) * 32, BufferUsages::STORAGE);
+        let params = buffer(d, 48, BufferUsages::UNIFORM);
+        let module = shader(d, include_str!("spawn.wgsl"));
+        let compute = d.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("snow transport"),
+            layout: None,
+            module: &module,
+            entry_point: None,
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let inputs = bind(
+            d,
+            &compute.get_bind_group_layout(0),
+            &[
+                params.as_entire_binding(),
+                seeds.as_entire_binding(),
+                output.as_entire_binding(),
+            ],
+        );
+        let resources = layout(
+            d,
+            &[
+                BindingType::Buffer {
+                    ty: BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                BindingType::Texture {
+                    sample_type: TextureSampleType::Depth,
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: true,
+                },
+            ],
+        );
+        let module = shader(
+            d,
+            concat!(include_str!("light.wgsl"), include_str!("particles.wgsl")),
+        );
+        let mut target = ColorTargetState::from(HDR);
+        target.blend = Some(BlendState::ALPHA_BLENDING);
+        let draw = pipeline(
+            d,
+            &module,
+            Some(&stages(d, &[scene, &light.layout, &resources])),
+            "billboard",
+            Some(("mist", target)),
+            &[],
+            None,
+            1,
+        );
+        Self {
+            seeds,
+            output,
+            params,
+            compute,
+            inputs,
+            draw,
+            cursor: 0,
+            count: 0,
+        }
+    }
+    pub fn emit(&mut self, q: &Queue, spray: &mut Spray, time: f64) {
+        let new = spray.drain_new();
+        let start = new.len().saturating_sub(CAP);
+        let data: Vec<_> = new[start..]
+            .iter()
+            .map(|p| {
+                [
+                    p.position.as_vec3().extend(time as f32),
+                    p.velocity.as_vec3().extend(p.density as f32),
+                ]
+            })
+            .collect();
+        if data.is_empty() {
+            return;
+        }
+        let split = data.len().min(CAP - self.cursor);
+        q.write_buffer(
+            &self.seeds,
+            (self.cursor * 32) as u64,
+            bytemuck::cast_slice(&data[..split]),
+        );
+        if split < data.len() {
+            q.write_buffer(&self.seeds, 0, bytemuck::cast_slice(&data[split..]));
+        }
+        self.cursor = (self.cursor + data.len()) % CAP;
+        self.count = (self.count + data.len()).min(CAP);
+    }
+    pub fn run(
+        &self,
+        g: &Gpu,
+        enc: &mut CommandEncoder,
+        t: &Targets,
+        scene: &BindGroup,
+        light: &Light,
+        eye: Vec4,
+        height: f32,
+        c: Settings,
+    ) {
+        let copies = if c.medium { COPIES / 3 } else { COPIES };
+        let flakes = (WEATHER as f32 * c.snowfall.clamp(0., 1.)) as usize * copies / COPIES;
+        let drift =
+            ((WEATHER - flakes) as f32 * c.spindrift.clamp(0., 1.)) as usize * copies / COPIES;
+        let count = self.count * copies + flakes + drift;
+        if count == 0 {
+            return;
+        }
+        let data = [
+            eye,
+            Vec4::new(
+                self.count as f32,
+                copies as f32,
+                flakes as f32,
+                count as f32,
+            ),
+            Vec3::new(c.wind, height, c.plume).extend(0.),
+        ];
+        g.queue
+            .write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
+        {
+            let mut pass = enc.begin_compute_pass(&ComputePassDescriptor::default());
+            pass.set_pipeline(&self.compute);
+            pass.set_bind_group(0, &self.inputs, &[]);
+            pass.dispatch_workgroups((count as u32).div_ceil(64), 1, 1);
+        }
+        let group = bind(
+            &g.device,
+            &self.draw.get_bind_group_layout(2),
+            &[
+                self.output.as_entire_binding(),
+                BindingResource::TextureView(&t.depth),
+            ],
+        );
+        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[attachment(&t.hdr, None, LoadOp::Load)],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.draw);
+        pass.set_bind_group(0, scene, &[]);
+        pass.set_bind_group(1, &light.group, &[]);
+        pass.set_bind_group(2, &group, &[]);
+        pass.draw(0..6, 0..count as u32);
+    }
+}

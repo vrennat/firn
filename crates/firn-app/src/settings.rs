@@ -14,6 +14,11 @@ pub struct Settings {
     pub saturation: f32,
     pub contrast: f32,
     pub vignette: f32,
+    pub snowfall: f32,
+    pub spindrift: f32,
+    pub wind: f32,
+    pub plume: f32,
+    pub medium: bool,
 }
 impl Default for Settings {
     fn default() -> Self {

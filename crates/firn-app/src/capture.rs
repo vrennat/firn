@@ -52,8 +52,15 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut camera = Camera::default();
     let mut s = ride.advance(0., Default::default());
     let mut view = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
-    for _ in 0..if name == "far-tracks" { 1536 } else { 192 } {
+    for _ in 0..if name == "far-tracks" {
+        1536
+    } else if name == "powder-trench" {
+        165
+    } else {
+        192
+    } {
         s = ride.advance(1. / 60., Default::default());
+        renderer.particles.emit(&gpu.queue, ride.snow().2, s.time);
         view = camera.update(
             &s,
             &*ride.hill,
@@ -73,10 +80,10 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         "vista" => Some(glam::DVec3::new(-15., 12.5, -37.)),
         "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
         "backlit-spray" => {
-            renderer.cfg.sun = [0.18, 0.19, -1.];
-            Some(glam::DVec3::new(0.7, -0.3, 5.4))
+            renderer.cfg.sun = [-0.22, 0.34, -1.];
+            Some(glam::DVec3::new(3.2, 0.1, 4.9))
         }
-        "powder-trench" => Some(glam::DVec3::new(0.85, 0.96, -5.)),
+        "powder-trench" => Some(glam::DVec3::new(2.15, 2.18, -4.3)),
         _ => None,
     };
     if let Some(offset) = offset {
