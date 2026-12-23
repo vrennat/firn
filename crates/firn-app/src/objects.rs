@@ -37,6 +37,8 @@ struct Rig {
     bones: [Mat4; MAX_BONES],
 }
 pub struct Objects {
+    fringe: Vec<firn_sim::terrain::Obstacle>,
+    fringe_cell: Option<glam::IVec2>,
     skin: Mesh,
     rig: Buffer,
     pose: BindGroup,
@@ -111,6 +113,8 @@ impl Objects {
             })
             .collect();
         Self {
+            fringe: Vec::new(),
+            fringe_cell: None,
             skin: Mesh::new(d, &skin.vertices, &skin.indices),
             rig,
             pose,
@@ -128,6 +132,7 @@ impl Objects {
         &mut self,
         g: &Gpu,
         eye: DVec3,
+        direction: DVec3,
         hill: &dyn Terrain,
         extras: &[firn_sim::terrain::Obstacle],
         pose: &SkinPose,
@@ -145,14 +150,20 @@ impl Objects {
             let scale = if tree { o.height } else { o.radius } as f32;
             let shape = o.variant as usize % 3 + if tree { 0 } else { 3 };
             let dist = p.length();
+            if dist > 210. && p.dot(direction.as_vec3()) < -scale {
+                return;
+            }
             let near = if tree {
-                ((p.x.hypot(p.z) - 0.6) / 1.7).clamp(0., 1.)
+                // Fade a whole crown if the camera-to-rider segment enters it.
+                let arm = (pose.origin - eye).as_vec3() * glam::Vec3::new(1., 0., 1.);
+                let gap = p - arm * (p.dot(arm) / arm.length_squared().max(0.01)).clamp(0., 1.);
+                ((gap.x.hypot(gap.z) - scale * [0.18, 0.243, 0.138][shape]) / 1.3).clamp(0., 1.)
             } else {
                 1.
             };
             let fade = near * ((850. - dist) / 100.).clamp(0., 1.);
             let mut low = 0.;
-            for (k, edge) in [57., 124., 285., 1200.].into_iter().enumerate() {
+            for (k, edge) in [31., 90., 235., 1200.].into_iter().enumerate() {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
                 if high > low {
                     let yaw = (o.variant % 8192) as f32 * 2.4;
@@ -165,13 +176,25 @@ impl Objects {
                     batches[shape * 4 + k].push([
                         p.extend(scale),
                         Vec4::new(a.cos(), a.sin(), low, high),
-                        Vec4::new(layer, 0., 0., 0.),
+                        Vec4::new(
+                            layer,
+                            f32::from(tree),
+                            f32::from(tree && o.variant.is_multiple_of(13)),
+                            yaw,
+                        ),
                     ]);
                 }
                 low = high;
             }
         };
         hill.obstacles(eye.x, eye.z, 850., &mut add);
+        let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
+        if self.fringe_cell != Some(cell) {
+            self.fringe_cell = Some(cell);
+            self.fringe.clear();
+            crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
+        }
+        self.fringe.iter().for_each(&mut add);
         extras.iter().for_each(add);
         let mut data = Vec::new();
         self.batches.clear();

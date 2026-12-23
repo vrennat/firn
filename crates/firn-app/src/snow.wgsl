@@ -168,6 +168,14 @@ fn history(p: vec2f) -> f32 {
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
+    // Project the fractured rock across cliff faces in metres.
+    if rock>.01{
+        let q=vec2f(w.x+.64*w.z,w.y+.24*w.x);
+        let fold=noise(q*.32)+.47*noise(q*1.51)+.22*noise(q*5.6);
+        let ledge=smoothstep(.72,.87,fold+.16*sin(q.y*4.+fold*5.));
+        let stone=mix(vec3f(.027,.045,.081),vec3f(.215,.174,.162),fold*.79);
+        color=mix(color,(stone+ledge*.12)*(sky*1.75+light),rock);
+    }
     var haze=air(t.p,color);
     if dist>180.{haze=mix(haze,rangeAir(t.p,color),smoothstep(180.,510.,dist));}
     let shaded=haze * (1. - etched * vec3f(.72, .5, .22));

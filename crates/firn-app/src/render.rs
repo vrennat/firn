@@ -368,7 +368,8 @@ impl Renderer {
         let (hill, tiles, spray, extras) = ride.snow();
         self.particles.emit(&g.queue, spray, s.time);
         self.animate(s, hill);
-        self.objects.update(g, view.eye, hill, extras, &self.pose);
+        self.objects
+            .update(g, view.eye, view.direction, hill, extras, &self.pose);
         let start = crate::shell::now();
         let levels = self
             .clip

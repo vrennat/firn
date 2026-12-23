@@ -34,8 +34,11 @@ fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
     let relief =
         noise(p / 543.) * 140. + noise(p / 211.) * 51. + noise(p / 83.) * 14. + noise(p / 31.) * 5.;
     let a = ease(d / 2200.);
+    let foothills = ease(d / 230.) * (55. + noise(p / 270.) * 87. + noise(p / 109.) * 22.);
+
     (y * (1. - a)
         + (1520. + relief) * a
+        + foothills
         + ease(d / 340.) * (relief * 0.73 + (y - 1640.).clamp(0., 800.) * 0.14)) as f64
 }
 pub fn surface(h: &dyn Terrain, x: f64, z: f64) -> SurfacePoint {
@@ -309,5 +312,55 @@ impl Range {
         p.set_vertex_buffer(0, v.slice(..));
         p.set_index_buffer(i.slice(..), IndexFormat::Uint32);
         p.draw_indexed(0..*n, 0, 0..1);
+    }
+}
+
+// Sparse stands beyond the simulation boundary cover the continuation
+// of the valley floor. A spatial query keeps this independent of map area.
+pub fn fringe(
+    cell: glam::IVec2,
+    h: &dyn Terrain,
+    visit: &mut dyn FnMut(&firn_sim::terrain::Obstacle),
+) {
+    use firn_sim::{
+        math::Pcg32,
+        terrain::{Obstacle, ObstacleKind},
+    };
+    if h.bounds().max_x != 3200. {
+        return;
+    }
+    let c = cell.as_vec2() * 64. + 32.;
+    if (c - 1600.).abs().max_element() < 700. {
+        return;
+    }
+
+    for j in cell.y - 15..=cell.y + 15 {
+        for i in cell.x - 15..=cell.x + 15 {
+            if (0..50).contains(&i) && (0..50).contains(&j) {
+                continue;
+            }
+            let origin = Vec2::new(i as f32, j as f32) * 64.;
+            if (origin + 32.).distance(c) > 950. {
+                continue;
+            }
+            let mut r = Pcg32::new((i as u64).wrapping_mul(97831) ^ (j as u64), 51);
+            let count = (55. * ease(noise(origin / 177.) + 0.45)) as u32;
+            for _ in 0..count {
+                let x = origin.x as f64 + r.range(0., 64.);
+                let z = origin.y as f64 + r.range(0., 64.);
+                let height = r.range(3., 18.);
+                let variant = r.next_u32();
+                let y = apron(h, x, z);
+                if y < 2200. {
+                    visit(&Obstacle {
+                        kind: ObstacleKind::Tree,
+                        position: glam::DVec3::new(x, y - 1., z),
+                        height,
+                        radius: 0.25,
+                        variant,
+                    });
+                }
+            }
+        }
     }
 }
