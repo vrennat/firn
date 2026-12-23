@@ -19,6 +19,7 @@ pub struct Settings {
     pub wind: f32,
     pub plume: f32,
     pub medium: bool,
+    pub particles: f32,
     pub era: bool,
     pub dynamic: bool,
     pub scale: f32,

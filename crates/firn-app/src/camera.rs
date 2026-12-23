@@ -18,6 +18,9 @@ pub struct Settings {
     shake: f64,
     compression: f64,
     flight_speed: f64,
+    height_response: f64,
+    inside: f64,
+    clearance: f64,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -66,6 +69,9 @@ pub struct Camera {
     trauma: f64,
     landing: f64,
     ready: bool,
+    height: f64,
+    boom: f64,
+    side: f64,
 }
 impl Camera {
     pub fn cycle(&mut self) {
@@ -108,11 +114,24 @@ impl Camera {
         } else {
             s.pelvis.forward()
         };
-        let p = s.com;
-        let ahead = p + heading.normalize_or_zero() * 4.;
-        let n = terrain.surface(ahead.x, ahead.z).normal();
+        let mut p = s.com;
         let yaw = heading.x.atan2(heading.z);
-        let pitch = (-(yaw.sin() * n.x + yaw.cos() * n.z)).atan2(n.y);
+        // A chord across several bumps gives the fall line without chasing
+        // individual mogul normals. Predict descent before filtering height.
+        let ground =
+            |offset: f64| terrain.height(p.x + yaw.sin() * offset, p.z + yaw.cos() * offset);
+        let grade = (ground(5.) - ground(-2.)) / 7.;
+        let pitch = grade.atan();
+        if !self.ready {
+            self.height = p.y;
+            self.boom = 1.;
+            self.side = 0.;
+        }
+        self.height += speed * pitch.sin() * dt;
+        self.height += (p.y - self.height) * (1. - (-dt * c.height_response).exp());
+        self.height = self.height.clamp(p.y - 0.46, p.y + 0.46);
+        p.y = self.height;
+        self.side += (-c.inside * s.control.edge_target - self.side) * (1. - (-dt * 7.).exp());
         let scout = self.mode == Mode::Scout;
         if scout {
             self.angles += DVec2::new(-look.x, look.y) * dt * 1.9;
@@ -162,6 +181,37 @@ impl Camera {
                 target = eye + f;
             }
         }
+        if matches!(self.mode, Mode::Chase | Mode::Close | Mode::Back) {
+            eye += q * DVec3::X * self.side;
+            let arm = eye - p;
+            let mut reach = 1.0_f64;
+            // Start easing before a trunk reaches the line of sight, retract
+            // quickly on approach, and extend more slowly after passing it.
+            terrain.obstacles(p.x, p.z, arm.length() + 3., &mut |o| {
+                let v = o.position - p;
+                let t = ((v.x * arm.x + v.z * arm.z) / (arm.x * arm.x + arm.z * arm.z).max(0.001))
+                    .clamp(0., 1.);
+                let gap = v - arm * t;
+                if gap.y > o.radius + c.clearance || gap.y < -o.height - o.radius - c.clearance {
+                    return;
+                }
+                let r = gap.x.hypot(gap.z) - o.radius;
+                let f = firn_sim::math::smoothstep(c.clearance, c.clearance + 1.5, r);
+                reach = reach.min((t - 0.18).max(0.34) * (1. - f) + f);
+            });
+            for k in 1..=12 {
+                let t = k as f64 / 12.;
+                let point = p + arm * t;
+                let gap = point.y - terrain.height(point.x, point.z);
+                if gap < c.clearance {
+                    reach = reach.min((t - 0.1).max(0.34));
+                }
+            }
+            self.boom +=
+                (reach - self.boom) * (1. - (-dt * if reach < self.boom { 25. } else { 4. }).exp());
+            eye = p + arm * self.boom;
+            target = p + (target - p) * self.boom;
+        }
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + 0.28);
         self.free = eye;
         eye += jitter * DVec3::new((113. * s.time).sin(), (87. * s.time).sin(), 0.);
@@ -174,6 +224,36 @@ impl Camera {
                 c.roll * s.control.edge_target + jitter * (69. * s.time).sin()
             },
             fov: (c.fov + c.widen * (speed / 32.).min(1.)).clamp(25., 115.),
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ride::Ride;
+    use firn_sim::test_hill::Lane;
+    #[test]
+    fn chase_keeps_head_and_centre_in_safe_area_at_sixty_hz() {
+        for lane in [Lane::Groomed, Lane::Moguls] {
+            let mut ride = Ride::new(lane);
+            let mut camera = Camera::default();
+            let dt = 1. / 60.;
+            let mut worst = 0_f32;
+            for _ in 0..1440 {
+                let s = ride.advance(dt, InputFrame::default());
+                let v = camera.update(&s, &*ride.hill, dt, InputFrame::default(), DVec2::ZERO);
+                for p in [s.com, s.upper.point(DVec3::Y * 0.54)] {
+                    let clip = v.matrix(16. / 9.) * (p - v.eye).as_vec3().extend(1.);
+                    let ndc = clip.x.abs().max(clip.y.abs()) / clip.w;
+                    worst = worst.max(ndc);
+                    assert!(
+                        clip.w > 0.06 && ndc < 0.8,
+                        "{lane:?} tick {} {clip:?}",
+                        s.tick
+                    );
+                }
+            }
+            eprintln!("{lane:?} largest absolute NDC {worst}");
         }
     }
 }

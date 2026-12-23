@@ -141,6 +141,7 @@ impl Particles {
         c: Settings,
     ) {
         let copies = if c.medium { COPIES / 3 } else { COPIES };
+        let copies = ((copies as f32 * c.particles.clamp(0.2, 1.)).round() as usize).max(2);
         let flakes = (WEATHER as f32 * c.snowfall.clamp(0., 1.)) as usize * copies / COPIES;
         let drift =
             ((WEATHER - flakes) as f32 * c.spindrift.clamp(0., 1.)) as usize * copies / COPIES;

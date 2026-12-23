@@ -14,7 +14,8 @@ fn random(k:u32)->f32{
  let counts=vec4u(cfg.counts);
  if i>=counts.w{return;}
  let time=cfg.eye.w;
- let r=vec3f(random(i*3u),random(i*3u+1u),random(i*3u+2u));
+ let k=select(i/counts.y*24u+i%counts.y,18432u+i-counts.x*counts.y,i>=counts.x*counts.y);
+ let r=vec3f(random(k*3u),random(k*3u+1u),random(k*3u+2u));
  let wind=cfg.wind.x;
  var p=vec3f(0);var velocity=vec3f(0.);
  var radius=.02;
@@ -22,15 +23,15 @@ fn random(k:u32)->f32{
  var haze=0.;
  if i<counts.x*counts.y{
  let seed=seeds[i/counts.y];
- let phase=random(i+83472u);
+ let phase=random(k+83472u);
  let t=time-seed.a.w+(1.-phase)*seed.lastA.w;
- let along=random(i+458u);
+ let along=random(k+458u);
  let root=mix(mix(seed.lastA.xyz,seed.lastB.xyz,along),mix(seed.a.xyz,seed.b.xyz,along),phase);
  let mass=saturate(sqrt(seed.b.w*50.));
  let powder=saturate(1.-seed.v.w/450.);
  let cloud=i%counts.y==0u;
  let life=select(.41+.59*r.z,.50+powder*1.23,cloud);
- if t>=life||t<0.||random(i+9472u)>mass{dust[i]=Dust(vec4f(0),vec4f(0),vec4f(0));return;}
+ if t>=life||t<0.||random(k+9472u)>mass{dust[i]=Dust(vec4f(0),vec4f(0),vec4f(0));return;}
  let loft=cfg.wind.z*(.29+powder*.87);
  let spread=(r-.5)*vec3f(3.,5.,3.)*loft;
  let tau=select(.54,.37,cloud);

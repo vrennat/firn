@@ -29,6 +29,35 @@ pub fn now() -> f64 {
     }
 }
 
+#[derive(Default)]
+struct Budget {
+    late: u8,
+    steady: u16,
+}
+impl Budget {
+    fn adapt(&mut self, dt: f64, c: &mut crate::settings::Settings) {
+        if !c.dynamic || c.era {
+            return;
+        }
+        if dt > 0.0185 {
+            self.steady = 0;
+            self.late += 1;
+            if self.late >= 4 {
+                c.scale = (c.scale * 0.85).max(c.scale.min(0.5625));
+                c.particles = (c.particles * 0.68).max(0.25);
+                self.late = 0;
+            }
+        } else {
+            self.late = self.late.saturating_sub(1);
+            self.steady += 1;
+            if self.steady >= 150 {
+                c.scale = (c.scale + 0.03125).min(1.);
+                c.particles = (c.particles + 0.0625).min(1.);
+                self.steady = 0;
+            }
+        }
+    }
+}
 struct Game {
     #[cfg(not(target_arch = "wasm32"))]
     panel: Option<crate::panel::Panel>,
@@ -46,7 +75,7 @@ struct Game {
     start: f64,
     reload: [crate::settings::Reload; 2],
     check: f64,
-    budget: [f64; 2],
+    budget: Budget,
 }
 impl Game {
     async fn new(window: Arc<Window>) -> Self {
@@ -85,7 +114,7 @@ impl Game {
             start: now(),
             reload: Default::default(),
             check: 0.,
-            budget: [0.; 2],
+            budget: Budget::default(),
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -123,20 +152,7 @@ impl Game {
             self.reload[1].update("camera.ron", &mut self.camera.cfg);
         }
         let dt = time - self.previous;
-        self.budget[0] += dt;
-        self.budget[1] += 1.;
-        if self.budget[1] >= 48. {
-            let mean = self.budget[0] / self.budget[1];
-            self.budget = [0.; 2];
-            let cfg = &mut self.renderer.cfg;
-            if cfg.dynamic && !cfg.era {
-                if mean > 0.0185 {
-                    cfg.scale = (cfg.scale - 0.0625).max(0.5625);
-                } else if mean < 0.015 {
-                    cfg.scale = (cfg.scale + 0.0625).min(1.);
-                }
-            }
-        }
+        self.budget.adapt(dt, &mut self.renderer.cfg);
         self.previous = time;
         let (input, look) = self.input.sample();
         let s = self.ride.advance(
@@ -293,5 +309,28 @@ pub fn run(smoke: Option<f64>) -> Result<(), String> {
         use winit::platform::web::EventLoopExtWebSys;
         el.spawn_app(app);
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn quality_is_quick_to_shed_and_slow_to_return() {
+        let mut c = crate::settings::Settings::default();
+        let mut b = Budget::default();
+        for _ in 0..4 {
+            b.adapt(0.023, &mut c);
+        }
+        assert!(c.scale < 0.9 && c.particles < 0.8);
+        let low = c;
+        for _ in 0..149 {
+            b.adapt(0.016, &mut c);
+        }
+        assert_eq!(c.particles, low.particles);
+        assert_eq!(c.scale, low.scale);
+        b.adapt(0.016, &mut c);
+        assert!(
+            c.particles > low.particles && c.particles < 1. && c.scale > low.scale && c.scale < 1.
+        );
     }
 }
