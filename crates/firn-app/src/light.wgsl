@@ -88,16 +88,27 @@ fn peaks(ray:vec3f,background:vec3f)->vec3f{
  }
  // Tree-covered foothills at the base of the cirque.
  let uv=horizontal*7.+eye.xz*.0033;
- let h=-.16+.15*noise(uv)+.034*noise(uv*3.)+.015*noise(uv*7.)+.003*noise(uv*81.);
+ let h=-.19+.144*noise(uv)+.041*noise(uv*3.)+.015*noise(uv*7.)+.004*noise(uv*81.);
  let rel=ray.y+eye.y*.00048;
- let skirt=vec3f(.07,.245,.5)+vec3f(.19,.23,.31)*noise(uv*2.+rel*15.);
- return mix(c,skirt,1.-smoothstep(h-.002,h,rel));
+ let roll=noise(uv*4.+rel*17.);
+ let fold=noise(uv*21.+rel*44.);
+ let canopy=noise(uv*190.+rel*181.);
+ let belt=vec3f(.045,.16,.33)+vec3f(.2,.23,.38)*(roll*.44+.26*fold+.18*canopy);
+ let clearings=smoothstep(.44,.66,roll+.23*fold+.08*canopy);
+ let skirt=mix(belt,vec3f(.26,.46,.8),clearings*.78);
+ let far=mix(c,skirt,1.-smoothstep(h-.002,h,rel));
+ // A closer forested ridge, kept separate from the sharp glacier faces.
+ let foot=horizontal*4.2+eye.xz*.004;
+ let crest=-.258+.133*noise(foot)+.042*noise(foot*4.)+.004*noise(foot*93.);
+ let trees=noise(foot*300.+rel*190.)*.25+noise(foot*23.+rel*41.)*.34+noise(foot*3.+rel*13.)*.41;
+ let forest=mix(vec3f(.027,.105,.24),vec3f(.27,.46,.74),smoothstep(.12,.88,trees));
+ return mix(far,forest,(1.-smoothstep(crest-.002,crest,rel))*smoothstep(-.47,-.26,rel));
 }
 @fragment fn sky(s:Screen)->@location(0) vec4f{
  let v=normalize(s.ray);
  let mu=saturate(dot(v,frame.sun.xyz));
- let haze=exp(-max(v.y,0.)*9.8);
- let zenith=vec3f(.005,.036,.395);
+ let haze=exp(-max(v.y,0.)*14.2);
+ let zenith=vec3f(.004,.024,.375);
  var c=mix(zenith,vec3f(.42,.87,1.35),haze);
  let cloud=v.xz/max(.02,v.y)*vec2f(1.5,3.)+frame.eye.xz*.0003;
  let field=noise(cloud)+.43*noise(cloud*2.9)+.17*noise(cloud*7.8);

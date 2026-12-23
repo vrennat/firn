@@ -141,9 +141,9 @@ fn history(p:vec2f)->f32{
  color+=vec3f(1.,.96,.83)*sparkle*frame.direct.w*glow;
  let etched=smoothstep(17.,60.,dist)*smoothstep(.01,.43,track);
  var shaded=air(t.p,color)*(1.-etched*vec3f(.72,.5,.22));
- if dist>690.&&v.y<.42 {
+ if dist>535.&&v.y<.42 {
   let valley=peaks(-v,vec3f(.42,.87,1.35));
-  shaded=mix(shaded,valley,smoothstep(690.,1390.,dist)*(1.-smoothstep(.24,.42,v.y)));
+  shaded=mix(shaded,valley,smoothstep(535.,1060.,dist)*(1.-smoothstep(.24,.42,v.y)));
  }
  return vec4f(shaded,1);
 }

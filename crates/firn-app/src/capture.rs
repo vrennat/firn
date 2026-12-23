@@ -85,7 +85,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         at = glam::DVec3::new(-7., ride.hill.height(-7., 138.) + 5., 138.);
     }
     let offset = match name {
-        "vista" => Some(glam::DVec3::new(-15., 12.5, -37.)),
+        "vista" => Some(glam::DVec3::new(-15., 8.5, -37.)),
         "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
         "backlit-spray" => {
             renderer.cfg.sun = [-1.32, 0.47, -1.];
@@ -98,7 +98,13 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.eye = at + offset;
         view.direction = (-offset).normalize();
         view.roll = 0.;
-        view.fov = if name == "far-tracks" { 27. } else { 52. };
+        view.fov = if name == "far-tracks" {
+            27.
+        } else if name == "vista" {
+            61.
+        } else {
+            52.
+        };
     }
     renderer.timer = crate::timing::Timer::new(&gpu.device);
     renderer.draw(

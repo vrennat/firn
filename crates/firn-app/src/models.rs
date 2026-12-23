@@ -32,6 +32,36 @@ fn ring(m: &mut PropMesh, seed: u64, n: usize, low: [f32; 2], high: [f32; 2], co
         }
     }
 }
+// A drooping branch carries a wedge of snow. The leading third
+// bends under the load and exposes a strip of dark needles below it.
+fn bough(
+    m: &mut PropMesh,
+    dir: Vec3,
+    height: f32,
+    radius: f32,
+    tip: f32,
+    pine: [f32; 4],
+    ice: [f32; 4],
+) {
+    let out = dir * radius;
+    let side = out.cross(Vec3::Y) * 0.38;
+    let root = Vec3::Y * height;
+    let nose = root + out;
+    let peak = Vec3::Y * tip;
+    let a = nose - out * 0.32 - side;
+    let b = nose - out * 0.32 + side;
+    let fold = nose + Vec3::Y * 0.035 - out * 0.11;
+    let lower = nose - Vec3::Y * 0.024 - out * 0.035;
+    let heel = root - Vec3::Y * 0.029;
+    tri(m, a, peak, fold, ice);
+    tri(m, b, fold, peak, ice);
+    tri(m, a, fold, nose, ice);
+    tri(m, b, nose, fold, ice);
+    tri(m, a, nose, lower, pine);
+    tri(m, b, lower, nose, pine);
+    tri(m, a, lower, heel, pine);
+    tri(m, b, heel, lower, pine);
+}
 pub fn prop(shape: usize, lod: usize) -> PropMesh {
     let mut m = PropMesh::default();
     let n = [10, 7, 5, 4][lod];
@@ -62,17 +92,36 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                 [0.014, 0.6],
                 [0.13, 0.06, 0.045, 0.],
             );
-            let layers = [8, 5, 3][lod] + shape;
+            let layers = [7, 5, 4][lod] + shape;
+            let mut rng = Pcg32::new(seed, 85);
             for i in 0..layers {
                 let t = i as f32 / layers as f32;
                 let y = 0.075 + t * 0.85;
-                let r = width * (1. - t * 0.8);
+                let r = width * (1. - t * 0.8) * (0.91 + 0.13 * (i as f32 * 3.8).sin());
                 let tip = if i + 1 == layers {
                     1.
                 } else {
                     y + (1.7 / layers as f32).min(0.34)
                 };
                 let seed = seed + i as u64;
+                if lod < 2 && i + 1 < layers {
+                    let count = if lod == 0 { 8 } else { 5 };
+                    for j in 0..count {
+                        let phi = j as f32 * std::f32::consts::TAU / count as f32 + seed as f32;
+                        let dir = Vec3::new(phi.cos(), 0., phi.sin());
+                        let len = r * rng.range(0.88, 1.35) as f32;
+                        bough(
+                            &mut m,
+                            dir,
+                            y + r * rng.range(-0.22, 0.22) as f32,
+                            len,
+                            tip - 0.04,
+                            pine,
+                            ice,
+                        );
+                    }
+                }
+                let r = r * if lod < 2 { 0.88 } else { 1. };
                 ring(&mut m, seed, n, [r, y], [0., tip], pine);
                 ring(
                     &mut m,
