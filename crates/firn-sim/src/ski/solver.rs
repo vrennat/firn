@@ -176,6 +176,8 @@ struct Station {
     /// 0 is the middle, 1 the front beam, 2 the back beam.
     part: u8,
     it: Interp,
+    start: (f64, f64),
+    loose: f64,
     // Results of the last evaluation.
     centre: DVec3,
     depth: [f64; 2],
@@ -456,8 +458,7 @@ impl Ski {
             (&self.back, &self.bend[1])
         };
         let it = beam.interp(s);
-        let dot = |c: &[f64; 6]| (0..6).map(|i| c[i] * q[it.at + i]).sum::<f64>();
-        (base + dot(&it.w), dot(&it.t))
+        (base + it.bend(q), it.twist(q))
     }
 
     #[inline]
@@ -518,7 +519,11 @@ impl Ski {
                 st.part = 2;
                 st.it = self.back.interp(s);
             }
-            let (height, _) = self.deflection(s);
+            if st.part != 0 {
+                let q = &self.bend[usize::from(st.part) - 1];
+                st.start = (st.it.bend(q), st.it.twist(q));
+            }
+            let height = shape.base + st.start.0;
             let centre = pose.point(DVec3::new(0.0, height, s));
             let slice = &mut self.slices[st.slot];
             if slice.index != index {
@@ -541,6 +546,10 @@ impl Ski {
                     slice.loaded = false;
                 }
             }
+            st.loose = slice
+                .ground
+                .iter()
+                .fold(0.0, |a, g| fmax(a, g.loose - g.pack));
             self.stations.push(st);
         }
     }
@@ -666,17 +675,15 @@ fn evaluate(
             0 => (0.0, 0.0, 0.0, 0.0, 0.0),
             p => {
                 let q = &ski.bend[usize::from(p) - 1];
-                let q0 = &ski.bend_start[usize::from(p) - 1];
-                let (mut w, mut dw, mut t, mut w0, mut t0) = (0.0, 0.0, 0.0, 0.0, 0.0);
-                for i in 0..6 {
-                    let (v, v0) = (q[st.it.at + i], q0[st.it.at + i]);
-                    w += st.it.w[i] * v;
-                    dw += st.it.dw[i] * v;
-                    t += st.it.t[i] * v;
-                    w0 += st.it.w[i] * v0;
-                    t0 += st.it.t[i] * v0;
-                }
-                (w, dw, t, (w - w0) / dt, (t - t0) / dt)
+                let w = st.it.bend(q);
+                let t = st.it.twist(q);
+                (
+                    w,
+                    st.it.slope(q),
+                    t,
+                    (w - st.start.0) / dt,
+                    (t - st.start.1) / dt,
+                )
             }
         };
         let height = st.base + w;
@@ -715,11 +722,7 @@ fn evaluate(
         st.pressed = 0.0;
         st.height = height;
         let deep = fmax(depth_left, depth_right);
-        let loose = slice
-            .ground
-            .iter()
-            .fold(0.0, |a: f64, g| fmax(a, g.loose - g.pack));
-        if deep <= -loose && deep <= 0.0 {
+        if deep <= -st.loose {
             continue;
         }
         let profile = if st.s >= 0.0 {

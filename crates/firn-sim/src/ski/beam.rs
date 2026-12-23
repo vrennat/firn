@@ -48,6 +48,30 @@ pub struct Interp {
     pub t: [f64; 6],
 }
 
+impl Interp {
+    // Only the first two unknowns of each node bend. The third twists.
+    #[inline]
+    fn bending(&self, q: &[f64; MAX_DOF], weights: &[f64; 6]) -> f64 {
+        let v = &q[self.at..self.at + 6];
+        weights[0] * v[0] + weights[1] * v[1] + weights[3] * v[3] + weights[4] * v[4]
+    }
+
+    #[inline]
+    pub(super) fn bend(&self, q: &[f64; MAX_DOF]) -> f64 {
+        self.bending(q, &self.w)
+    }
+
+    #[inline]
+    pub(super) fn slope(&self, q: &[f64; MAX_DOF]) -> f64 {
+        self.bending(q, &self.dw)
+    }
+
+    #[inline]
+    pub(super) fn twist(&self, q: &[f64; MAX_DOF]) -> f64 {
+        self.t[2] * q[self.at + 2] + self.t[5] * q[self.at + 5]
+    }
+}
+
 impl Beam {
     pub fn new(shape: &SkiShape, front: bool, n: usize) -> Self {
         let n = n.min(MAX_NODES - 1);
