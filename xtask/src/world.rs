@@ -144,8 +144,8 @@ fn build(seed: u64) -> Result<()> {
         &w,
         &mesh,
         eye,
-        DVec3::new(1550., 2240., 1330.) - eye,
-        1060.,
+        DVec3::new(1510., 2110., 1480.) - eye,
+        1190.,
         "aerial",
     )
 }
@@ -307,12 +307,25 @@ struct Vertex {
 }
 fn mesh(w: &World) -> Vec<Vertex> {
     let sun = Vec3::new(0.76, 0.46, 0.46).normalize();
+    // Project the narrow conifer shadows into the lighting grid.
+    let mut shade = vec![1f32; N * N];
+    for tree in w.trees() {
+        let length = (tree.height * 0.84) as i32;
+        for t in 0..length {
+            let x = (tree.position.x * 0.5 - t as f64).round() as i32;
+            let z = (tree.position.z * 0.5 - t as f64 * 0.61).round() as i32;
+            if (0..N as i32).contains(&x) && (0..N as i32).contains(&z) {
+                shade[z as usize * N + x as usize] = 0.25 + 0.64 * t as f32 / length as f32;
+            }
+        }
+    }
     (0..N * N)
         .map(|i| {
             let (x, z) = ((i % N * 2) as f64, (i / N * 2) as f64);
             let s = w.surface(x, z);
             let n = s.normal().as_vec3();
-            let light = n.dot(sun).max(0.) * w.sun_visibility(x, z, 121f64.to_radians(), 0.48);
+            let light =
+                shade[i] * n.dot(sun).max(0.) * w.sun_visibility(x, z, 121f64.to_radians(), 0.48);
             let rock = n.y < 0.643 || w.appearance(x, z).depth < 0.015;
             let color = if rock {
                 Vec3::new(44., 48., 63.) + Vec3::new(91., 82., 75.) * light
@@ -393,7 +406,15 @@ fn vista(w: &World, mesh: &[Vertex], eye: DVec3, dir: DVec3, focal: f32, name: &
                 HEIGHT as f32 * 0.5 - focal * v.dot(up) / d,
                 d.recip(),
             ),
-            color: color.lerp(fog, haze / (haze + 7800.)),
+            color: {
+                // Valley mist thickens close to the river below the drops.
+                let mist = if eye.y > 2500. && eye.y < 3400. {
+                    firn_sim::math::smoothstep(2180., 1590., p.y as f64) as f32
+                } else {
+                    0.
+                };
+                color.lerp(fog, 1. - (1. - mist) * 7800. / (haze + 7800.))
+            },
         }
     };
     let mut img = Frame {
@@ -424,8 +445,15 @@ fn vista(w: &World, mesh: &[Vertex], eye: DVec3, dir: DVec3, focal: f32, name: &
         let base = tree.position.as_vec3() + Vec3::Y * 1.6;
         let height = tree.height as f32;
         let width = right * height * 0.185;
-        let dark = Vec3::new(17., 42., 54.);
+        let dark = Vec3::new(17., 42., 54.) * (0.78 + (tree.variant % 53) as f32 * 0.009);
         let tip = project(base + Vec3::Y * height, dark * 1.42);
+        let cap = base + Vec3::Y * height * 0.8;
+        let white = Vec3::new(211., 225., 243.);
+        img.triangle(
+            project(cap - width * 0.23, white * 0.8),
+            project(base + Vec3::Y * height * 1.02, white),
+            project(cap + width * 0.23, white),
+        );
         img.triangle(
             project(base - width, dark),
             tip,

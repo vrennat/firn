@@ -174,8 +174,8 @@ impl Mountain {
                 let shelf = curve(&self.shoulder, z, false);
                 let blend = ease(2250., bench - 40., x + 0.23 * warp);
                 let east = shelf
-                    + 0.086 * (x - bench)
-                    + 37.
+                    + 0.065 * (x - bench)
+                    + 21.
                         * noise(seed ^ 5, x / 221., z / 293.)
                         * ease(10., 210., (x - bench).abs());
                 let y = lerp(base + relief, east, blend)
@@ -192,7 +192,7 @@ impl Mountain {
                 h.push(lerp(
                     y,
                     bench_height,
-                    ease(2770., river, z) * ease(26., 202., (x - bench).abs()),
+                    ease(2730., river, z) * ease(46., 311., (x - bench).abs()),
                 ) as f32)
             }
         }
@@ -274,6 +274,24 @@ impl Mountain {
             self.stamp(stamp, &mut h, &mut mask, seed)
         }
         fracture_rock(&mut h, seed, r);
+        // A small snow shelf behind each rollover gives room to set
+        // edges before the pitch breaks away. Preserve the piste grade.
+        for ((_, x, z), route) in self.drops.iter().zip(&self.lines_of_descent) {
+            if mask[crate::nearest(*x, *z)] & TRAIL != 0 {
+                continue;
+            }
+            let (dx, dz) = (route[0].0 - x, route[0].1 - z);
+            let length = dx.hypot(dz);
+            let base = h[(*z as usize / 2) * N + *x as usize / 2] as f64;
+            for j in ((z - 18.) / 2.) as usize..=(((z + 18.) / 2.) as usize).min(N - 1) {
+                for i in ((x - 18.) / 2.) as usize..=(((x + 18.) / 2.) as usize).min(N - 1) {
+                    let (u, v) = (i as f64 * 2. - x, j as f64 * 2. - z);
+                    let roll = base - 0.46 * (u * dx + v * dz) / length;
+                    let k = j * N + i;
+                    h[k] = lerp(h[k] as f64, roll, ease(17., 5., u.hypot(v))) as f32;
+                }
+            }
+        }
         drain(&mut h, N);
         Mountainside {
             ground: h,
@@ -475,7 +493,7 @@ impl Mountain {
                         y = lerp(
                             y,
                             centre - 0.025 * d,
-                            ease(1., 0.92, u.abs()) * ease(l + 16., l, d.abs()),
+                            ease(1., 0.92, u.abs()) * ease(l + 22., l, d.abs()),
                         );
                         if u.abs() < 1. && d.abs() < l + 5. {
                             flags = CLEAR;
