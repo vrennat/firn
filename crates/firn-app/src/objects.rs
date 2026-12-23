@@ -147,7 +147,7 @@ impl Objects {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
                 if high > low {
                     let a = if k == 3 && tree {
-                        p.x.atan2(p.z) * -1.
+                        -p.x.atan2(p.z)
                     } else {
                         o.variant as f32 * 2.4
                     };

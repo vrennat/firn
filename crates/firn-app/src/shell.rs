@@ -30,6 +30,10 @@ pub fn now() -> f64 {
 }
 
 struct Game {
+    #[cfg(not(target_arch = "wasm32"))]
+    panel: Option<crate::panel::Panel>,
+    #[cfg(not(target_arch = "wasm32"))]
+    tuning: bool,
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     cfg: wgpu::SurfaceConfiguration,
@@ -65,6 +69,10 @@ impl Game {
         let renderer = Renderer::new(&gpu, cfg.format);
         window.request_redraw();
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            panel: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            tuning: false,
             window,
             surface,
             cfg,
@@ -78,6 +86,18 @@ impl Game {
             reload: Default::default(),
             check: 0.,
             budget: [0.; 2],
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn toggle_panel(&mut self) {
+        self.tuning = !self.tuning;
+        if self.tuning {
+            self.renderer.timer = crate::timing::Timer::new(&self.gpu.device);
+            self.panel.get_or_insert_with(|| {
+                crate::panel::Panel::new(&self.gpu, &self.window, self.cfg.format)
+            });
+        } else {
+            self.renderer.timer = None;
         }
     }
     fn resize(&mut self) {
@@ -137,6 +157,21 @@ impl Game {
             &s,
             view,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tuning
+            && let Some(panel) = &mut self.panel
+        {
+            panel.draw(
+                &self.gpu,
+                &self.window,
+                &target,
+                &mut self.renderer,
+                &mut self.camera.cfg,
+                &s,
+                view,
+                dt,
+            );
+        }
         self.window.pre_present_notify();
         self.gpu.queue.present(frame);
     }
@@ -170,8 +205,18 @@ impl ApplicationHandler for App {
         };
         let window = Arc::new(el.create_window(attrs).unwrap());
         let slot = self.game.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let smoke = self.smoke.is_some();
         let init = async move {
             let game = Game::new(window).await;
+            #[cfg(not(target_arch = "wasm32"))]
+            let game = {
+                let mut game = game;
+                if smoke {
+                    game.toggle_panel();
+                }
+                game
+            };
             *slot.borrow_mut() = Some(game);
         };
         #[cfg(not(target_arch = "wasm32"))]
@@ -186,6 +231,23 @@ impl ApplicationHandler for App {
         }
         let mut guard = self.game.borrow_mut();
         let Some(g) = guard.as_mut() else { return };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let WindowEvent::KeyboardInput { event, .. } = &event
+            && event.physical_key == PhysicalKey::Code(KeyCode::F1)
+            && event.state.is_pressed()
+            && !event.repeat
+        {
+            g.toggle_panel();
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if g.tuning
+            && let Some(panel) = &mut g.panel
+            && panel.event(&g.window, &event)
+            && matches!(&event,WindowEvent::KeyboardInput{event,..} if event.state.is_pressed())
+        {
+            return;
+        }
         match event {
             WindowEvent::RedrawRequested => {
                 g.draw();

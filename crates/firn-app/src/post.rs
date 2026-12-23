@@ -90,6 +90,7 @@ impl Post {
         c: Settings,
         previous: glam::Mat4,
         sun: glam::Vec4,
+        timer: Option<&crate::timing::Timer>,
     ) {
         g.queue.write_buffer(
             &self.params,
@@ -137,6 +138,11 @@ impl Post {
                 LoadOp::Clear(Color::BLACK)
             };
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: if extra.is_some() {
+                    timer.and_then(|t| t.writes(4))
+                } else {
+                    None
+                },
                 color_attachments: &[attachment(dest, None, load)],
                 ..Default::default()
             });

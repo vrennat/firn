@@ -38,6 +38,9 @@ mod clip;
 pub mod light;
 mod models;
 mod objects;
+#[cfg(not(target_arch = "wasm32"))]
+mod panel;
 mod particles;
 mod post;
 mod settings;
+mod timing;

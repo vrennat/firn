@@ -17,7 +17,14 @@ impl Gpu {
             .await
             .expect("WebGPU adapter");
         let (device, queue) = adapter
-            .request_device(&DeviceDescriptor::default())
+            .request_device(&DeviceDescriptor {
+                required_features: if cfg!(target_arch = "wasm32") {
+                    Features::empty()
+                } else {
+                    adapter.features() & Features::TIMESTAMP_QUERY
+                },
+                ..Default::default()
+            })
             .await
             .unwrap();
         Self {
@@ -173,6 +180,7 @@ struct Frame {
 }
 use crate::{light::*, post::*, settings::Settings};
 pub struct Renderer {
+    pub timer: Option<crate::timing::Timer>,
     objects: crate::objects::Objects,
     pub particles: crate::particles::Particles,
     terrain: RenderPipeline,
@@ -254,6 +262,7 @@ impl Renderer {
         let clip = Clip::new(d);
         let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i]));
         Self {
+            timer: None,
             particles: crate::particles::Particles::new(d, &scene, &light),
             objects: crate::objects::Objects::new(d, &scene, &light, &crate::models::mannequin()),
             terrain,
@@ -331,6 +340,7 @@ impl Renderer {
         let mut enc = g.device.create_command_encoder(&Default::default());
         for i in 0..2 {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(i as u32)),
                 depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
                 ..Default::default()
             });
@@ -342,6 +352,7 @@ impl Renderer {
         }
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(2)),
                 depth_stencil_attachment: depth_view(&t.depth, LoadOp::Clear(0.)),
                 ..Default::default()
             });
@@ -355,6 +366,7 @@ impl Renderer {
             .run(&g.device, &mut enc, t, &self.groups[0], &self.light);
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(3)),
                 color_attachments: &[attachment(
                     &t.msaa,
                     Some(&t.hdr),
@@ -394,7 +406,11 @@ impl Renderer {
             self.cfg,
             previous,
             vp * sun.extend(0.),
+            self.timer.as_ref(),
         );
+        if let Some(t) = &mut self.timer {
+            t.finish(g, &mut enc);
+        }
         g.queue.submit([enc.finish()]);
     }
 }
