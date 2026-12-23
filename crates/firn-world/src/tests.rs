@@ -270,3 +270,25 @@ fn scheduling_preserves_snow() {
         assert_eq!(p.amplitude.to_bits(), q.amplitude.to_bits())
     }
 }
+
+#[test]
+fn suggested_lines_follow_the_fall_line() {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    for (i, d) in w.drop_points().iter().enumerate() {
+        let mut low = d.position.y;
+        let mut rise = 0.0_f64;
+        for (x, z) in m.route(i) {
+            let height = w.height(x, z);
+            low = low.min(height);
+            rise = rise.max(height - low);
+        }
+        println!("{} max rise {rise}", d.name);
+        // Allow short rollers. A sustained climb strands the skier.
+        assert!(
+            low < 1700. && rise < 4.,
+            "{} reaches {low} with a {rise} m climb",
+            d.name
+        );
+    }
+}

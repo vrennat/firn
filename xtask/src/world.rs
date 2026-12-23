@@ -1,5 +1,5 @@
 use firn_sim::{
-    snow::{SnowPreset, SnowTuning},
+    snow::{SnowPreset, SnowTuning, SurfaceKind},
     terrain::Terrain,
     weather::{BasePack, WeatherPreset},
 };
@@ -59,7 +59,7 @@ fn build(seed: u64) -> Result<()> {
             "Seed {seed}, elevation {min:.1} to {max:.1} m, {} trees and {} rocks.\n\
          Orange marks the piste and yellow marks the cat track. Drop numbers match drops.csv.\n\
          Slope bands in degrees are blue below 15, green 15–25, yellow 25–35, orange 35–45, red 45–55 and purple above 55.\n\
-         Contours every 20 m, heavier lines at 100 m. Coloured routes are suggestions. Each timing row covers a disk read and decode or one million snow surface queries.\n\
+         Contours every 20 m, heavier lines at 100 m. Coloured routes are suggestions. Each timing row covers a disk read and decode, a snow rebuild or one million snow surface queries.\n\
          Unfitted = {}. Ground measurements {stats:?}\nFractions of allowed errors {:?}\n",
             w.trees().len(),
             w.rocks().len(),
@@ -68,27 +68,32 @@ fn build(seed: u64) -> Result<()> {
         ),
     )?;
     maps(&w, min, max, &mountain)?;
-    let t = Instant::now();
-    w.apply_conditions(
-        &WeatherPreset {
-            name: "Winter".into(),
-            summary: String::new(),
-            seed,
-            base: vec![BasePack {
-                from_elevation: 0.,
-                layers: SnowPreset::SettledPowder.column(1.5).layers,
-            }],
-            hours: vec![],
-            reference_elevation: 2000.,
-            latitude: 46.,
-            day_of_year: 32,
-            run_hour: 12.,
-            falling_snow: 0.,
-            murk: 0.,
-        },
-        &SnowTuning::default(),
-    );
-    println!("{} archetypes in {:?}", w.archetype_count(), t.elapsed());
+    let winter = WeatherPreset {
+        name: "Winter".into(),
+        summary: String::new(),
+        seed,
+        base: vec![BasePack {
+            from_elevation: 0.,
+            layers: SnowPreset::SettledPowder.column(1.5).layers,
+        }],
+        hours: vec![],
+        reference_elevation: 2000.,
+        latitude: 46.,
+        day_of_year: 32,
+        run_hour: 12.,
+        falling_snow: 0.,
+        murk: 0.,
+    };
+    let tuning = SnowTuning::default();
+    for run in 1..=5 {
+        let t = Instant::now();
+        w.apply_conditions(&winter, &tuning);
+        metrics += &format!(
+            "conditions_ms,{run},{}\n",
+            t.elapsed().as_secs_f64() * 1000.
+        );
+    }
+    println!("{} archetypes", w.archetype_count());
     for run in 1..=10 {
         let t = Instant::now();
         for i in 0..1_000_000 {
@@ -144,8 +149,8 @@ fn build(seed: u64) -> Result<()> {
         &w,
         &mesh,
         eye,
-        DVec3::new(1510., 2110., 1480.) - eye,
-        1190.,
+        DVec3::new(1510., 1540., 1610.) - eye,
+        970.,
         "aerial",
     )
 }
@@ -224,8 +229,7 @@ fn maps(w: &World, low: f32, high: f32, mountain: &Mountain) -> Result<()> {
             });
         }
     }
-    for (idx, d) in w.drop_points().iter().enumerate() {
-        let mut prev = (d.position.x, d.position.z);
+    for idx in 0..w.drop_points().len() {
         let color = [
             [0, 106, 178],
             [217, 68, 32],
@@ -234,30 +238,20 @@ fn maps(w: &World, low: f32, high: f32, mountain: &Mountain) -> Result<()> {
             [187, 32, 99],
             [236, 105, 9],
         ][idx];
-        for &(x, z) in &mountain.lines_of_descent[idx] {
-            let steps = (prev.0 - x).hypot(prev.1 - z).ceil() as usize;
-            for k in 0..steps {
-                let t = k as f64 / steps as f64;
-                let mut px = prev.0 + (x - prev.0) * t;
-                let pz = prev.1 + (z - prev.1) * t;
-                if idx == 5 {
-                    px = mountain.piste_x(pz)
-                }
-                for j in -3i32..=3 {
-                    for i in -3i32..=3 {
-                        if i * i + j * j > 9 {
-                            continue;
-                        }
-                        let u = (px * 0.5) as i32 + i;
-                        let v = (pz * 0.5) as i32 + j;
-                        if (0..N as i32).contains(&u) && (0..N as i32).contains(&v) {
-                            let offset = (v as usize * N + u as usize) * 3;
-                            contour[offset..offset + 3].copy_from_slice(&color)
-                        }
+        for (px, pz) in mountain.route(idx) {
+            for j in -3i32..=3 {
+                for i in -3i32..=3 {
+                    if i * i + j * j > 9 {
+                        continue;
+                    }
+                    let u = (px * 0.5) as i32 + i;
+                    let v = (pz * 0.5) as i32 + j;
+                    if (0..N as i32).contains(&u) && (0..N as i32).contains(&v) {
+                        let offset = (v as usize * N + u as usize) * 3;
+                        contour[offset..offset + 3].copy_from_slice(&color)
                     }
                 }
             }
-            prev = (x, z);
         }
     }
     let digits = [
@@ -326,16 +320,20 @@ fn mesh(w: &World) -> Vec<Vertex> {
             let n = s.normal().as_vec3();
             let light =
                 shade[i] * n.dot(sun).max(0.) * w.sun_visibility(x, z, 121f64.to_radians(), 0.48);
-            let rock = n.y < 0.643 || w.appearance(x, z).depth < 0.015;
+            let appearance = w.appearance(x, z);
+            let rock = n.y < 0.643 || appearance.depth < 0.015;
             let color = if rock {
-                Vec3::new(44., 48., 63.) + Vec3::new(91., 82., 75.) * light
+                // Sky fill on shadowed facets preserves the relief of the slot walls.
+                let sky = (n.y + 0.45 * n.z).clamp(0., 1.);
+                Vec3::new(26., 31., 42.)
+                    + Vec3::new(43., 49., 64.) * sky
+                    + Vec3::new(99., 87., 76.) * light
             } else {
                 let base = Vec3::new(81., 118., 169.) + Vec3::new(175., 135., 84.) * light;
-                if w.groomed(x, z) {
-                    base * Vec3::new(0.95, 0.985, 1.)
-                } else {
-                    base
-                }
+                base * Vec3::ONE.lerp(
+                    Vec3::new(0.85, 0.925, 0.99),
+                    appearance.weight(SurfaceKind::Groomed),
+                )
             };
             Vertex {
                 p: Vec3::new(x as f32, s.height as f32, z as f32),

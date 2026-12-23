@@ -105,7 +105,17 @@ impl Mountain {
         if !valid(&m.crest, false)
             || !valid(&m.crown, false)
             || !valid(&m.piste_path, true)
-            || m.lines_of_descent.iter().any(Vec::is_empty)
+            || m.lines_of_descent
+                .iter()
+                .zip(&m.drops)
+                .any(|(path, (_, _, z))| {
+                    path.is_empty()
+                        || path[0].1 <= *z
+                        || path.windows(2).any(|w| w[1].1 <= w[0].1)
+                        || path
+                            .iter()
+                            .any(|(x, z)| !(0.0..=3200.).contains(x) || !(0.0..=3200.).contains(z))
+                })
             || !valid(&m.face, false)
             || !valid(&m.shoulder, false)
             || m.lines
@@ -124,6 +134,31 @@ impl Mountain {
     }
     pub fn piste_x(&self, z: f64) -> f64 {
         curve(&self.piste_path, z, true)
+    }
+    /// Sample a suggested line in map order at roughly metre intervals.
+    /// The groomed route follows the exact bench between its waypoints.
+    pub fn route(&self, index: usize) -> impl Iterator<Item = (f64, f64)> + '_ {
+        let (_, x, z) = self.drops[index];
+        let mut prev = (x, z);
+        self.lines_of_descent[index]
+            .iter()
+            .flat_map(move |&(x, z)| {
+                let (a, b) = prev;
+                prev = (x, z);
+                let steps = (x - a).hypot(z - b).ceil() as usize;
+                (1..=steps).map(move |k| {
+                    let t = k as f64 / steps as f64;
+                    let pz = lerp(b, z, t);
+                    (
+                        if index == 5 {
+                            self.piste_x(pz)
+                        } else {
+                            lerp(a, x, t)
+                        },
+                        pz,
+                    )
+                })
+            })
     }
     fn skeleton(&self, seed: u64, r: Relief) -> Vec<f32> {
         let mut h = Vec::with_capacity(C * C);
