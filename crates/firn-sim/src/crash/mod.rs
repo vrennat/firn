@@ -7,6 +7,7 @@ use crate::snow::ContactProfile;
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
+mod joints;
 mod rig;
 use rig::Joint;
 
@@ -29,6 +30,8 @@ pub struct CrashStart {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CrashTuning {
+    pub compliance: f64,
+    pub iterations: usize,
     pub masses: [f64; N],
     pub radii: [f64; SKI],
     pub spine: [f64; 2],
@@ -63,6 +66,8 @@ pub struct CrashTuning {
 impl Default for CrashTuning {
     fn default() -> Self {
         Self {
+            compliance: 2e-9,
+            iterations: 3,
             masses: [
                 13., 9., 14., 5., 2.5, 1.5, 0.5, 2.5, 1.5, 0.5, 9., 6., 9., 6., 3., 2., 2.,
             ],
