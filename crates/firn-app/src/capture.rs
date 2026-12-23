@@ -56,9 +56,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
         "ice" => Ride::new(Lane::Ice),
         "couloir" => Ride::mountain(1, Some((893., 530.)))?,
-        "forest" => Ride::mountain(0, Some((1823., 2310.)))?,
+        "forest" => Ride::mountain(0, Some((1826., 2310.)))?,
         "piste" => Ride::mountain(5, Some((2850., 1080.)))?,
-        "backlit-spray" => Ride::mountain(3, Some((1510., 2810.)))?,
+        "backlit-spray" => Ride::mountain(3, Some((1580., 2960.)))?,
         "character" => Ride::mountain(5, None)?,
         "powder" => Ride::mountain(3, Some((1280., 1770.)))?,
         "summit-north" | "summit-east" | "summit-south" | "summit-west" => Ride::mountain(2, None)?,
@@ -116,11 +116,11 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.roll = 0.;
         view.fov = 62.;
     }
-    if name.starts_with("drop-") {
+    if let Some(number) = name.strip_prefix("drop-") {
         let crate::ride::Hill::Mountain(m) = &ride.hill else {
             unreachable!()
         };
-        let i = name[5..].parse::<usize>().unwrap() - 1;
+        let i = number.parse::<usize>().unwrap() - 1;
         let launch = &m.0.drop_points()[i];
         view.eye = launch.position + DVec3::Y * 4.8;
         view.direction = DVec3::new([0.34, 0.04, -0.04, -0.24, 0., 0.13][i], -0.39, 1.).normalize();
@@ -134,8 +134,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         "vista" => Some(glam::DVec3::new(-15., 8.5, -37.)),
         "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
         "backlit-spray" => {
-            renderer.cfg.sun = [0.07, 0.246, 1.];
-            Some(glam::DVec3::new(0.42, 0.28, -4.3))
+            renderer.cfg.sun = [-0.035, 0.234, 1.];
+            Some(glam::DVec3::new(1.26, 0.49, -4.4))
         }
         "powder-trench" => Some(glam::DVec3::new(2.15, 2.18, -4.3)),
         _ => None,
@@ -175,11 +175,24 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     renderer.camera_cut();
     renderer.draw(&gpu, &target, size, &mut ride, &s, view);
     let pixels = read_pixels(&gpu, &texture, extent);
-    if let Some(delta) = pixels.iter().zip(cold).map(|(a, b)| a.abs_diff(b)).max()
-        && delta > 1
+    let mut worst = 0;
+    let mut changed = 0;
+    for (a, b) in pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(cold.as_chunks::<4>().0)
     {
-        eprintln!("Frozen draws differed by up to {delta} code values");
+        let delta = (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap();
+        worst = worst.max(delta);
+        changed += usize::from(delta > 1);
     }
+    if changed > 0 {
+        eprintln!(
+            "Frozen draws differed by more than one code value at {changed} pixels, maximum {worst}"
+        );
+    }
+    drop(cold);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = std::fs::File::create(out.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
     let mut png = png::Encoder::new(std::io::BufWriter::new(file), width, height);
