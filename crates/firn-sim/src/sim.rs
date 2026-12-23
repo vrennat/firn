@@ -1,0 +1,564 @@
+//! The whole simulation behind one small interface: input in, snapshot out.
+
+use alloc::vec::Vec;
+
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
+
+use crate::crash::{CrashStart, Ragdoll};
+use crate::input::{Buttons, ControlScheme, InputFrame};
+use crate::math::{Pose, clamp, fabs, fmax, sqrt};
+use crate::ski::{Ski, SkiPreset, SkiShape, SolverTuning};
+use crate::skier::{Assist, Scene, Skier, SkierTuning};
+use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
+use crate::snow::{Marks, SkiMark, SnowTiles, SnowTuning, Spray};
+use crate::terrain::Terrain;
+
+/// Seconds per tick.
+pub const TICK: f64 = 1.0e-3;
+
+/// Choices made in the menus. All but `ski` may change during a run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    pub ski: SkiPreset,
+    pub scheme: ControlScheme,
+    pub assist: Assist,
+    /// World wind, m/s.
+    pub wind: DVec3,
+    /// Seeds the crash motors. Nothing else is random.
+    pub seed: u64,
+}
+
+/// A place to stand, and how fast to be going.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Spawn {
+    pub x: f64,
+    pub z: f64,
+    /// Direction the skis point. The slope tilts it.
+    pub heading: DVec3,
+    pub speed: f64,
+}
+
+/// When a fall starts and a binding opens (SPEC section 8.6).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FallTuning {
+    /// Lowest pelvis and head heights above the snow, m.
+    pub hip_height: f64,
+    pub head_height: f64,
+    /// Twist and forward-lean torque that opens a binding, N·m, and how long
+    /// they must last, s.
+    pub twist: f64,
+    pub lean: f64,
+    pub time: f64,
+    /// Size of a body part when it meets a tree or a rock, m.
+    pub girth: f64,
+    /// Slower than this, a skier pushes off a tree instead of falling, m/s.
+    pub bump: f64,
+    /// Seconds the restart button is held.
+    pub hold: f64,
+    /// Pole push: force, N, its length, s, and the fastest speed it works at, m/s.
+    pub pole: [f64; 3],
+}
+
+impl Default for FallTuning {
+    fn default() -> Self {
+        Self {
+            hip_height: 0.16,
+            head_height: 0.30,
+            twist: 110.0,
+            lean: 280.0,
+            time: 0.015,
+            girth: 0.20,
+            bump: 1.5,
+            hold: 0.35,
+            pole: [170.0, 0.45, 5.0],
+        }
+    }
+}
+
+/// What one ski has reported to the renderer so far.
+#[derive(Clone, Copy, Debug, Default)]
+struct MarkState {
+    tail: Option<DVec3>,
+    swept: DVec3,
+}
+
+#[derive(Clone, Debug)]
+pub struct Sim {
+    pub tiles: SnowTiles,
+    pub spray: Spray,
+    pub marks: Marks,
+    pub setup: Setup,
+    pub falls: FallTuning,
+    pub snow: SnowTuning,
+    pub solver: SolverTuning,
+    pub skier: Skier,
+    fall: Option<Ragdoll>,
+    snapshot: Snapshot,
+    pin: Option<Spawn>,
+    /// Good places to restart, newest last.
+    stable: [Spawn; 4],
+    /// Seconds each binding has been overloaded in twist and in lean.
+    strain: [f64; 2],
+    air: f64,
+    held: f64,
+    poling: f64,
+    last_buttons: Buttons,
+    turning_right: Option<bool>,
+    trail: [MarkState; 2],
+}
+
+impl Sim {
+    pub fn new(terrain: &dyn Terrain, spawn: Spawn, setup: Setup) -> Self {
+        Self::with_tuning(terrain, spawn, setup, SkierTuning::default())
+    }
+
+    pub fn with_tuning(
+        terrain: &dyn Terrain,
+        spawn: Spawn,
+        setup: Setup,
+        tune: SkierTuning,
+    ) -> Self {
+        let solver = SolverTuning::default();
+        let mut sim = Self {
+            tiles: SnowTiles::default(),
+            spray: Spray::default(),
+            marks: Marks::default(),
+            setup,
+            falls: FallTuning::default(),
+            snow: SnowTuning::default(),
+            skier: Skier::new(&SkiShape::preset(setup.ski), tune, &solver),
+            solver,
+            fall: None,
+            snapshot: Snapshot::default(),
+            pin: None,
+            stable: [spawn; 4],
+            strain: [0.0; 2],
+            air: 0.0,
+            held: 0.0,
+            poling: 0.0,
+            last_buttons: Buttons::default(),
+            turning_right: None,
+            trail: [MarkState::default(); 2],
+        };
+        sim.stand(terrain, spawn);
+        sim.publish(terrain);
+        sim
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    pub fn pin(&self) -> Option<Spawn> {
+        self.pin
+    }
+
+    pub fn set_pin(&mut self, pin: Option<Spawn>) {
+        self.pin = pin;
+    }
+
+    /// The crash in progress, for tests and debug drawing.
+    pub fn fall(&self) -> Option<&Ragdoll> {
+        self.fall.as_ref()
+    }
+
+    /// Where the skier is now, as a place to come back to.
+    pub fn here(&self) -> Spawn {
+        let s = &self.snapshot;
+        let flat = DVec3::new(s.velocity.x, 0.0, s.velocity.z);
+        let ski = self.skier.feet[0].pose.forward() + self.skier.feet[1].pose.forward();
+        let ski = DVec3::new(ski.x, 0.0, ski.z).normalize_or(DVec3::Z);
+        let foot = (s.boots[0].p + s.boots[1].p) * 0.5;
+        Spawn {
+            x: foot.x,
+            z: foot.z,
+            heading: if flat.length() > 2.0 {
+                flat.normalize()
+            } else {
+                ski
+            },
+            speed: 0.0,
+        }
+    }
+
+    /// Starts again somewhere. Tracks, craters and flying snow stay.
+    pub fn restart(&mut self, terrain: &dyn Terrain, spawn: Spawn) {
+        self.stable = [spawn; 4];
+        self.stand(terrain, spawn);
+        self.publish(terrain);
+        self.snapshot.events.push(SimEvent::Restart);
+    }
+
+    /// Fresh snow everywhere.
+    pub fn clear_tracks(&mut self) {
+        self.tiles.clear();
+        self.spray = Spray::default();
+        self.marks = Marks::default();
+        for ski in &mut self.skier.skis {
+            ski.reset();
+        }
+    }
+
+    fn stand(&mut self, terrain: &dyn Terrain, spawn: Spawn) {
+        let heading = DVec3::new(spawn.heading.x, 0.0, spawn.heading.z).normalize_or(DVec3::Z);
+        self.skier
+            .place(terrain, spawn.x, spawn.z, heading, spawn.speed);
+        self.fall = None;
+        self.strain = [0.0; 2];
+        self.air = 0.0;
+        self.held = 0.0;
+        self.poling = 0.0;
+        self.turning_right = None;
+        self.trail = [MarkState::default(); 2];
+    }
+
+    /// Advances one millisecond.
+    pub fn step(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
+        self.snapshot.events.clear();
+        self.snapshot.tick += 1;
+        self.snapshot.time = self.snapshot.tick as f64 * TICK;
+        let pressed = |b: Buttons, old: Buttons| input.buttons.has(b) && !old.has(b);
+        let old = core::mem::replace(&mut self.last_buttons, input.buttons);
+
+        if pressed(Buttons::SET_PIN, old) && self.fall.is_none() {
+            self.pin = Some(self.here());
+        }
+        if input.buttons.has(Buttons::RESTART) {
+            let before = self.held;
+            self.held += TICK;
+            if before < self.falls.hold && self.held >= self.falls.hold {
+                let to = self.pin.unwrap_or(self.stable[0]);
+                self.restart(terrain, to);
+                // Holding on does not restart again.
+                self.held = self.falls.hold;
+                return;
+            }
+        } else {
+            self.held = 0.0;
+        }
+
+        if let Some(fall) = &mut self.fall {
+            let events = &mut self.snapshot.events;
+            fall.step(terrain, &mut self.tiles, &mut self.spray, TICK, |e| {
+                events.push(e);
+            });
+        } else {
+            self.ski(terrain, input, pressed(Buttons::POLE_PUSH, old));
+        }
+        self.spray
+            .step(terrain, &mut self.tiles, self.setup.wind, TICK);
+        self.publish(terrain);
+    }
+
+    fn ski(&mut self, terrain: &dyn Terrain, input: &InputFrame, push: bool) {
+        let [force, length, fastest] = self.falls.pole;
+        let speed = self.skier.velocity().length();
+        if push && self.poling <= 0.0 && speed < fastest && self.air < 0.05 {
+            self.poling = length;
+            self.snapshot.events.push(SimEvent::PolePush);
+        }
+        self.skier.poles = DVec3::ZERO;
+        if self.poling > 0.0 {
+            self.poling -= TICK;
+            let sense = &self.skier.control.sense;
+            let fade = 1.0 - clamp(speed / fastest, 0.0, 1.0);
+            self.skier.poles = sense.heading * (force * sqrt(fade));
+        }
+        let mut scene = Scene {
+            terrain,
+            tiles: &mut self.tiles,
+            spray: &mut self.spray,
+            marks: &mut self.marks,
+            snow: &self.snow,
+            solver: &self.solver,
+            wind: self.setup.wind,
+        };
+        self.skier.step(
+            input,
+            self.setup.scheme,
+            self.setup.assist,
+            &mut scene,
+            TICK,
+        );
+        for i in 0..2 {
+            self.mark(terrain, i);
+        }
+        self.notice(terrain);
+    }
+
+    /// Raises events and decides whether the skier has fallen.
+    fn notice(&mut self, terrain: &dyn Terrain) {
+        let s = &self.skier;
+        let events = &mut self.snapshot.events;
+        let touching = s.skis.iter().any(|k| k.report.load > 20.0);
+        let n = s.control.sense.normal;
+        let v = s.velocity();
+        if touching {
+            if self.air > 0.12 {
+                events.push(SimEvent::Landing {
+                    speed: fmax(-self.snapshot.velocity.dot(n), 0.0),
+                });
+            }
+            self.air = 0.0;
+        } else {
+            let before = self.air;
+            self.air += TICK;
+            if before < 0.12 && self.air >= 0.12 {
+                events.push(SimEvent::Takeoff);
+            }
+        }
+        for (i, ski) in s.skis.iter().enumerate() {
+            if ski.report.crust_broke {
+                events.push(SimEvent::CrustBreak { ski: i });
+            }
+        }
+        let edge = s.control.edge;
+        if fabs(edge) > 0.06 {
+            let right = edge > 0.0;
+            if self.turning_right.is_some_and(|r| r != right) {
+                events.push(SimEvent::EdgeChange { right });
+            }
+            self.turning_right = Some(right);
+        }
+
+        // Bindings.
+        let mut attached = [true; 2];
+        for i in 0..2 {
+            let pose = &s.feet[i].pose;
+            let torque = s.skis[i].report.torque;
+            let strain = fmax(
+                fabs(torque.dot(pose.up())) / self.falls.twist,
+                fabs(torque.dot(pose.left())) / self.falls.lean,
+            );
+            self.strain[i] = if strain > 1.0 {
+                self.strain[i] + TICK
+            } else {
+                0.0
+            };
+            if self.strain[i] > self.falls.time {
+                attached[i] = false;
+                events.push(SimEvent::BindingRelease { ski: i });
+            }
+        }
+
+        // Body on the snow, or into something solid.
+        let head = s.upper.pose.point(DVec3::new(0.0, 0.36, 0.04));
+        let above = |p: DVec3| {
+            let g = terrain.surface(p.x, p.z);
+            (p.y - g.height) * g.normal().y
+        };
+        let mut fell = attached != [true; 2]
+            || above(s.pelvis.pose.p) < self.falls.hip_height
+            || above(head) < self.falls.head_height
+            || s.control.sense.lean.abs() > 1.35;
+        let parts = [
+            s.pelvis.pose.p,
+            s.upper.pose.p,
+            head,
+            s.feet[0].pose.p,
+            s.feet[1].pose.p,
+        ];
+        let girth = self.falls.girth;
+        let fast = v.length() > self.falls.bump;
+        if fast {
+            let at = s.pelvis.pose.p;
+            terrain.obstacles(at.x, at.z, 3.0, &mut |o| {
+                let hit = parts.iter().any(|p| match o.kind {
+                    crate::terrain::ObstacleKind::Tree => {
+                        let d = DVec3::new(p.x - o.position.x, 0.0, p.z - o.position.z);
+                        d.length() < o.radius + girth && p.y < o.position.y + o.height
+                    }
+                    crate::terrain::ObstacleKind::Rock => {
+                        p.distance(o.position) < o.radius + girth * 0.5
+                    }
+                });
+                fell |= hit;
+            });
+        }
+        if fell {
+            self.fall = Some(Ragdoll::from_skier(&CrashStart {
+                upper: s.upper,
+                pelvis: s.pelvis,
+                feet: s.feet,
+                attached,
+                seed: self.setup.seed ^ self.snapshot.tick,
+            }));
+            return;
+        }
+        if self.snapshot.tick.is_multiple_of(700)
+            && touching
+            && s.control.sense.lean.abs() < 0.6
+            && s.control.effort < 0.95
+        {
+            let here = self.here();
+            self.stable.rotate_left(1);
+            self.stable[3] = here;
+        }
+    }
+
+    /// Reports the snow slices a ski has just finished with.
+    fn mark(&mut self, terrain: &dyn Terrain, i: usize) {
+        let ski = &self.skier.skis[i];
+        let pose = self.skier.feet[i].pose;
+        let trail = &mut self.trail[i];
+        if !ski.report.contact {
+            trail.tail = None;
+            return;
+        }
+        // The back of the running length leaves the final groove. A skidding
+        // ski also wipes the snow it slides over, all along its length.
+        let tail = -ski.shape.rise_from_tail * 0.96;
+        let at = pose.point(DVec3::new(0.0, 0.0, tail));
+        let Some(last) = trail.tail else {
+            trail.tail = Some(at);
+            trail.swept = pose.p;
+            return;
+        };
+        let moved = (at - last).length();
+        let slide = fabs((pose.p - trail.swept).dot(pose.left()));
+        if slide > 0.03 {
+            trail.swept = pose.p;
+            let (a, b) = (tail, ski.shape.rise_from_tip);
+            let parts = 10;
+            let step = (b - a) / f64::from(parts);
+            for k in 0..parts {
+                let s = a + (f64::from(k) + 0.5) * step;
+                self.marks.push(slice(ski, &pose, terrain, s, step, i));
+            }
+        } else if moved > 0.02 {
+            self.marks
+                .push(slice(ski, &pose, terrain, tail, moved.min(0.08), i));
+        } else {
+            return;
+        }
+        trail.tail = Some(at);
+    }
+
+    fn publish(&mut self, terrain: &dyn Terrain) {
+        let out = &mut self.snapshot;
+        if let Some(fall) = &self.fall {
+            fall.write_snapshot(out);
+            for ski in &mut out.skis {
+                ski.load = 0.0;
+                ski.side_force = 0.0;
+                ski.spray_rate = 0.0;
+                ski.grip_used = 0.0;
+                ski.slip_speed = 0.0;
+            }
+            return;
+        }
+        let s = &self.skier;
+        let c = &s.control;
+        out.mode = if self.air > 0.12 {
+            SkierMode::Airborne
+        } else {
+            SkierMode::Skiing
+        };
+        out.pelvis = s.pelvis.pose;
+        out.upper = s.upper.pose;
+        out.com = s.com();
+        out.velocity = s.velocity();
+        let [low, _, high] = s.tune.leg;
+        for i in 0..2 {
+            let (foot, ski) = (&s.feet[i], &s.skis[i]);
+            out.boots[i] = Pose::new(s.ankle(i), foot.pose.q);
+            let r = &ski.report;
+            let k = &mut out.skis[i];
+            k.pose = foot.pose;
+            k.attached = true;
+            for (j, node) in k.nodes.iter_mut().enumerate() {
+                let at = ski.shape.tail() + ski.shape.length * j as f64 / (SKI_NODES - 1) as f64;
+                let (height, twist) = ski.deflection(at);
+                *node = SkiNode {
+                    s: at,
+                    height,
+                    twist,
+                };
+            }
+            k.edge_angle = c.sense.edge[i];
+            k.load = r.load;
+            k.side_force = r.side;
+            k.slip_speed = r.slip_speed;
+            k.slip_angle = crate::math::atan2(r.slip_speed, fmax(fabs(r.forward_speed), 0.3));
+            k.sinkage = r.depth_mid;
+            k.grip_used = r.grip_used;
+            k.spray_rate = r.spray_rate;
+            // The surface changes slowly, and nothing in the simulation reads it.
+            if out.tick % 8 == i as u64 * 4 || out.tick == 0 {
+                let look = terrain.appearance(foot.pose.p.x, foot.pose.p.z);
+                k.surface = look.dominant();
+                k.hardness = f64::from(look.hardness);
+            }
+            let length = (s.hip(i) - s.ankle(i)).length();
+            out.control.leg_extension[i] = clamp((length - low) / (high - low), 0.0, 1.0);
+        }
+        out.control = ControlSnap {
+            edge_target: c.edge,
+            stance: c.stance,
+            effort: c.effort,
+            tuck: s.tuck,
+            assist_power: s.outside.assist_power,
+            ..out.control
+        };
+    }
+}
+
+/// One slice of the ski base against the undisturbed surface.
+fn slice(ski: &Ski, pose: &Pose, terrain: &dyn Terrain, s: f64, length: f64, i: usize) -> SkiMark {
+    let (height, twist) = ski.deflection(s);
+    let half = ski.shape.half_width(s);
+    let middle = pose.point(DVec3::new(0.0, height, s));
+    let across = pose.q * DVec3::new(1.0, twist, 0.0).normalize();
+    let depth = [1.0, -1.0].map(|side| {
+        let p = middle + across * (side * half);
+        let g = terrain.surface(p.x, p.z);
+        ((g.height - p.y) * g.normal().y) as f32
+    });
+    let r = &ski.report;
+    SkiMark {
+        position: middle,
+        along: pose.forward(),
+        across,
+        half_width: half as f32,
+        length: length as f32,
+        depth,
+        slip: r.slip_speed as f32,
+        pressure: (r.load / (ski.shape.area() * 0.7)) as f32,
+        ski: i as u8,
+    }
+}
+
+/// Input recorded tick by tick. Running it again gives the same run.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Recording {
+    pub setup: Setup,
+    pub spawn: Spawn,
+    /// Each input and how many ticks it lasted.
+    runs: Vec<(InputFrame, u32)>,
+}
+
+impl Recording {
+    pub fn new(spawn: Spawn, setup: Setup) -> Self {
+        Self {
+            setup,
+            spawn,
+            runs: Vec::new(),
+        }
+    }
+
+    pub fn push(&mut self, input: InputFrame) {
+        match self.runs.last_mut() {
+            Some((last, n)) if *last == input && *n < u32::MAX => *n += 1,
+            _ => self.runs.push((input, 1)),
+        }
+    }
+
+    pub fn ticks(&self) -> impl Iterator<Item = InputFrame> + '_ {
+        self.runs
+            .iter()
+            .flat_map(|(f, n)| core::iter::repeat_n(*f, *n as usize))
+    }
+}

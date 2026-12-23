@@ -95,8 +95,8 @@ pub struct Controller {
     last_crouch: f64,
     last_feet: DVec3,
     started: bool,
-    /// Ticks in which some joint was at its limit.
-    pub saturated: u64,
+    /// Largest share of any joint limit in use last tick, 1 when saturated.
+    pub effort: f64,
 }
 
 fn ease(dt: f64, time: f64) -> f64 {

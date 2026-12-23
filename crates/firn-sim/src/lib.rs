@@ -21,6 +21,7 @@ pub mod crash;
 pub mod demo;
 pub mod input;
 pub mod math;
+pub mod sim;
 pub mod ski;
 pub mod skier;
 pub mod snapshot;

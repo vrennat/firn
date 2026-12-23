@@ -75,6 +75,8 @@ pub struct Skier {
     /// What the controller asked of the muscles this tick.
     pub drive: Drive,
     pub outside: Outside,
+    /// Push of the poles against the snow, N. Set by the caller each tick.
+    pub poles: DVec3,
     /// 0 upright, 1 tucked.
     pub tuck: f64,
 }
@@ -105,6 +107,7 @@ impl Skier {
             legs: [Leg::default(); 2],
             drive: Drive::default(),
             outside: Outside::default(),
+            poles: DVec3::ZERO,
             tuck: 0.0,
         }
     }
@@ -182,6 +185,7 @@ impl Skier {
         self.control = Controller::default();
         self.legs = [Leg::default(); 2];
         self.outside = Outside::default();
+        self.poles = DVec3::ZERO;
     }
 
     /// One tick.
@@ -206,6 +210,7 @@ impl Skier {
             on_pelvis.1 += leg.hip_torque + (self.hip(i) - self.pelvis.com()).cross(leg.force);
             self.legs[i] = leg;
         }
+        self.control.effort = fmax(self.legs[0].effort, self.legs[1].effort);
 
         // Waist: a stiff ball joint and a muscle torque.
         let joint = [
@@ -254,7 +259,12 @@ impl Skier {
                 dt,
             );
         }
-        free_flight(&mut self.upper, on_upper.0 + drag, on_upper.1, dt);
+        free_flight(
+            &mut self.upper,
+            on_upper.0 + drag + self.poles,
+            on_upper.1,
+            dt,
+        );
         free_flight(
             &mut self.pelvis,
             on_pelvis.0,
