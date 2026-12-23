@@ -56,11 +56,11 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
         "ice" => Ride::new(Lane::Ice),
         "couloir" => Ride::mountain(1, Some((893., 530.)))?,
-        "forest" => Ride::mountain(0, Some((1820., 2310.)))?,
+        "forest" => Ride::mountain(0, Some((1823., 2310.)))?,
         "piste" => Ride::mountain(5, Some((2850., 1080.)))?,
-        "backlit-spray" => Ride::mountain(3, Some((1570., 3020.)))?,
+        "backlit-spray" => Ride::mountain(3, Some((1510., 2810.)))?,
         "character" => Ride::mountain(5, None)?,
-        "powder" => Ride::mountain(3, Some((1560., 560.)))?,
+        "powder" => Ride::mountain(3, Some((1280., 1770.)))?,
         "summit-north" | "summit-east" | "summit-south" | "summit-west" => Ride::mountain(2, None)?,
         "valley" => Ride::mountain(3, Some((1580., 3020.)))?,
         _ => {
@@ -78,6 +78,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut view = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
     for _ in 0..if name == "far-tracks" {
         1536
+    } else if name.starts_with("drop-") {
+        60
     } else if name == "powder-trench" {
         165
     } else {
@@ -115,20 +117,25 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.fov = 62.;
     }
     if name.starts_with("drop-") {
-        view.eye = s.com + DVec3::new(-3., 9., -12.);
-        view.direction = DVec3::new(0.1, -0.30, 1.).normalize();
+        let crate::ride::Hill::Mountain(m) = &ride.hill else {
+            unreachable!()
+        };
+        let i = name[5..].parse::<usize>().unwrap() - 1;
+        let launch = &m.0.drop_points()[i];
+        view.eye = launch.position + DVec3::Y * 4.8;
+        view.direction = DVec3::new([0.34, 0.04, -0.04, -0.24, 0., 0.13][i], -0.39, 1.).normalize();
         view.fov = 60.;
         view.roll = 0.;
     }
     let offset = match name {
         "character" => Some(DVec3::new(-1.35, 0.2, 1.9)),
-        "powder" => Some(DVec3::new(2., 2.98, -4.4)),
-        "valley" => Some(DVec3::new(0., 4., -31.)),
+        "powder" => Some(DVec3::new(1.5, 2.6, -4.4)),
+        "valley" => Some(DVec3::new(0., 2., -28.)),
         "vista" => Some(glam::DVec3::new(-15., 8.5, -37.)),
         "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
         "backlit-spray" => {
             renderer.cfg.sun = [0.07, 0.246, 1.];
-            Some(glam::DVec3::new(0.53, 0.34, -4.6))
+            Some(glam::DVec3::new(0.42, 0.28, -4.3))
         }
         "powder-trench" => Some(glam::DVec3::new(2.15, 2.18, -4.3)),
         _ => None,
@@ -187,7 +194,13 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         use std::{fmt::Write, time::Instant};
         let mut csv = String::from("frame,sim_ms,clip_ms,frame_ms,ticks,worst_tick_us\n");
         let target = texture.create_view(&Default::default());
+        // Collect raw timestamp samples separately from the wall-time
+        // series. Resolving queries requires an extra GPU round trip.
+        let mut passes = crate::timing::NAMES.join(",") + "\n";
         for i in 0..frames + 30 {
+            if (6..30).contains(&i) {
+                renderer.timer = crate::timing::Timer::new(&gpu.device);
+            }
             let t = Instant::now();
             let mut last = t;
             let mut worst = 0.;
@@ -208,6 +221,14 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             );
             renderer.draw(&gpu, &target, size, &mut ride, &s, view);
             gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+            if let Some(mut timer) = renderer.timer.take() {
+                timer.resolve_ready(&gpu);
+                gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+                if let Some(ms) = timer.sample() {
+                    passes += &ms.map(|v| format!("{v:.6}")).join(",");
+                    passes.push('\n');
+                }
+            }
             if i >= 30 {
                 writeln!(
                     csv,
@@ -219,6 +240,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
                 .unwrap();
             }
         }
+        std::fs::write(out.join(format!("{name}-{width}x{height}-gpu.csv")), passes)
+            .map_err(|e| e.to_string())?;
         std::fs::write(out.join(format!("{name}-{width}x{height}.csv")), csv)
             .map_err(|e| e.to_string())?;
     }

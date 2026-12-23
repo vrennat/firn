@@ -208,7 +208,15 @@ impl Clip {
                     let x = i as f64 * spacing + 0.025;
                     let z = j as f64 * spacing + 0.025;
                     if base {
-                        let s = crate::range::surface(hill, x, z);
+                        let mut s = crate::range::surface(hill, x, z);
+                        // Low-pass the centimetre-scale periodic relief at
+                        // coarse LODs so distant slopes do not acquire stripes.
+                        if l >= 5 {
+                            let d = spacing * 0.42;
+                            let at = |x, z| crate::range::surface(hill, x, z).height;
+                            s.dhdx = (at(x + d, z) - at(x - d, z)) / (2. * d);
+                            s.dhdz = (at(x, z + d) - at(x, z - d)) / (2. * d);
+                        }
                         let a = hill.appearance(x, z);
                         ground.push([
                             (s.height - self.datum[l]) as f32,

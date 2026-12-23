@@ -34,12 +34,12 @@ fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
     let relief =
         noise(p / 543.) * 140. + noise(p / 211.) * 51. + noise(p / 83.) * 14. + noise(p / 31.) * 5.;
     let a = ease(d / 2200.);
-    let foothills = ease(d / 230.) * (55. + noise(p / 270.) * 87. + noise(p / 109.) * 22.);
+    let foothills = ease(d / 530.) * (20. + noise(p / 270.) * 87. + noise(p / 109.) * 22.);
 
     (y * (1. - a)
         + (1520. + relief) * a
         + foothills
-        + ease(d / 340.) * (relief * 0.73 + (y - 1640.).clamp(0., 800.) * 0.14)) as f64
+        + ease(d / 610.) * (relief * 0.73 + (y - 1640.).clamp(0., 800.) * 0.14)) as f64
 }
 pub fn surface(h: &dyn Terrain, x: f64, z: f64) -> SurfacePoint {
     let b = h.bounds();
