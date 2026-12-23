@@ -70,8 +70,10 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
         if w.z>3290. && frame.baked.z>0. {
             let x=w.x-1480.;
             let river=w.z-3810.-148.*sin(x*.003)-54.*sin(x*.0067);
-            let bank=abs(river)-33.-230.*smoothstep(0.,1.,1.-abs(x/1720.))+26.*(stands-.5);
-            let ice=mix(vec3f(.035,.30,.46),vec3f(.52,.83,.96),.24*field+smoothstep(-95.,9.,bank)*.76);
+            let bank=abs(river)-33.-230.*smoothstep(0.,1.,1.-abs(x/1720.))+103.*(stands-.5)+55.*(noise(q*.011)-.5)+11.*(tuft-.5);
+            let scud=noise(w.xz*vec2f(.003,.034)+stands*1.4);
+            let frost=.16*field+.31*scud+.42*smoothstep(-120.,9.,bank);
+            let ice=mix(vec3f(.023,.168,.29),vec3f(.66,.88,.98),frost);
             c=mix(c,ice,(1.-smoothstep(-3.,8.,bank))*smoothstep(385.,740.,d)*(1.-smoothstep(1580.,1700.,abs(x))));
         }
     }
