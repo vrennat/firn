@@ -45,21 +45,41 @@ fn terrainMap(p:vec3f)->vec2f{
 }
 fn terrainLight(p:vec3f)->f32{return 1.-terrainMap(p).x;}
 
-fn rangeAir(p:vec3f,base:vec3f)->vec3f{
+fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
     let d=length(p);
     let w=p+frame.eye.xyz;
     let altitude=w.y+select(1870.,0.,frame.baked.z>0.);
-    let field=noise(w.xz*.0037);
-    let woods=noise(w.xz*.103)*.47+noise(w.xz*.017)*.33+field*.2;
-    let edge=max(abs(w.x-1600.),abs(w.z-1600.));
-    let tree=mix(terrainMap(p).y,.5,smoothstep(1520.,1810.,edge));
-    let forest=(1.-smoothstep(2050.,2410.,altitude+field*210.))*smoothstep(.26,.58,woods+tree*.57)*smoothstep(450.,810.,d);
-    let c=mix(base,vec3f(.024,.081,.127)*(.3+woods*1.4)+base*.09,forest);
+    // Rotate every octave so clearings have no shared grid axes.
+    let q=mat2x2f(.8,.6,-.6,.8)*w.xz;
+    let field=noise(q*.0026);
+    var c=base;
+    if altitude<2470. && d>385. {
+        let tuft=noise(w.xz*.183);
+        let stands=field*.52+.28*noise(w.xz*.008+field)+.14*noise(q*.029)+.06*tuft;
+        let edge=max(abs(w.x-1600.),abs(w.z-1600.));
+        let habitat=mix(terrainMap(p).y,.65,smoothstep(1450.,1800.,edge));
+        let run=abs(w.x-2800.-94.*sin(w.z*.005)-49.*sin(w.z*.011));
+        let piste=smoothstep(28.,54.,run+tuft*13.);
+        let density=stands+.21*habitat+.15*n.y+.13*n.x;
+        let limit=1.-smoothstep(2010.,2350.,altitude+230.*(field-.5)+tuft*65.);
+        let forest=limit*smoothstep(.54,.72,density)*piste*smoothstep(385.,780.,d);
+        let aspect=saturate(dot(n,normalize(vec3f(-.78,.53,.35))));
+        let snow=.024+.11*tuft*tuft+.055*noise(q*.073);
+        let canopy=(vec3f(.024,.068,.092)+snow*vec3f(.68,.84,1.))*(.32+aspect*1.24)+base*.046;
+        c=mix(c,canopy,forest);
+        if w.z>3290. && frame.baked.z>0. {
+            let x=w.x-1480.;
+            let river=w.z-3810.-148.*sin(x*.003)-54.*sin(x*.0067);
+            let bank=abs(river)-33.-230.*smoothstep(0.,1.,1.-abs(x/1720.))+26.*(stands-.5);
+            let ice=mix(vec3f(.035,.30,.46),vec3f(.52,.83,.96),.24*field+smoothstep(-95.,9.,bank)*.76);
+            c=mix(c,ice,(1.-smoothstep(-3.,8.,bank))*smoothstep(385.,740.,d)*(1.-smoothstep(1580.,1700.,abs(x))));
+        }
+    }
     let scatter=pow(saturate(dot(normalize(p),frame.sun.xyz)),8.);
     let valley=1.-smoothstep(1450.,2730.,altitude+field*128.);
     let blue=mix(vec3f(.084,.26,.65),vec3f(.4,.68,1.),smoothstep(2000.,32000.,d));
     let mist=mix(blue,vec3f(.41,.657,.985),valley*.72)+vec3f(.84,.61,.36)*scatter;
-    let optical=(.000043*d+(.23+valley*.58)*smoothstep(0.,4000.,d)+valley*.52*smoothstep(2000.,12000.,d))*frame.ambient.w/.00043;
+    let optical=(.000043*d+(.23+valley*.41)*smoothstep(0.,4000.,d)+valley*.39*smoothstep(2000.,12000.,d))*frame.ambient.w/.00043;
     return mix(c,mist,1.-exp(-optical));
 }
 

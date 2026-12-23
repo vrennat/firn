@@ -44,10 +44,30 @@ fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
     let a = ease(d / 2200.);
     let foothills = ease(d / 530.) * (20. + noise(p / 270.) * 87. + noise(p / 109.) * 22.);
 
-    (y * (1. - a)
+    // Rib the foothills with branching spurs. Keep one broad, flat
+    // glacial trough below the southern boundary for the frozen lake.
+    let warp = noise(p / 310.) * 85. + noise(p / 90.) * 19.;
+    let ribs = (1. - noise((p + warp) / 196.).abs()).powi(3) * 107.
+        + (1. - noise((p + warp * 0.33) / 91.).abs()).powi(2) * 34.;
+    let land = y * (1. - a)
         + (1520. + relief) * a
         + foothills
-        + ease(d / 610.) * (relief * 0.73 + (y - 1640.).clamp(0., 800.) * 0.14)) as f64
+        + ease(d / 610.) * (relief * 0.73 + (y - 1640.).clamp(0., 800.) * 0.14)
+        + ease(d / 620.) * ribs;
+    if z < 3200. {
+        return land as f64;
+    }
+    let bank = shore(p);
+    let amount = ease((p.y - 3200.) / 128.) * ease((520. - bank) / 460.);
+    let bed = 1598. + bank.max(0.) * 0.12;
+    (land + (bed - land) * amount) as f64
+}
+
+fn shore(p: Vec2) -> f32 {
+    let x = p.x - 1480.;
+    let river = p.y - 3810. - 148. * (x * 0.003).sin() - 54. * (x * 0.0067).sin();
+    let radius = 33. + 230. * ease(1. - (x / 1720.).abs());
+    river.abs() - radius
 }
 pub fn surface(h: &dyn Terrain, x: f64, z: f64) -> SurfacePoint {
     let b = h.bounds();
@@ -359,7 +379,7 @@ pub fn fringe(
                 let height = r.range(3., 18.);
                 let variant = r.next_u32();
                 let y = apron(h, x, z);
-                if y < 2200. {
+                if y < 2200. && shore(Vec2::new(x as f32, z as f32)) > 32. {
                     visit(&Obstacle {
                         kind: ObstacleKind::Tree,
                         position: glam::DVec3::new(x, y - 1., z),

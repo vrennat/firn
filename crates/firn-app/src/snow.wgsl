@@ -181,7 +181,7 @@ fn history(p: vec2f) -> f32 {
         color=mix(color,(stone+ledge*.12)*(sky*1.75+light),rock);
     }
     var haze=air(t.p,color);
-    if dist>180.{haze=mix(haze,rangeAir(t.p,color),smoothstep(180.,510.,dist));}
+    if dist>180.{haze=mix(haze,rangeAir(t.p,color,n),smoothstep(180.,510.,dist));}
     let shaded=haze * (1. - etched * vec3f(.72, .5, .22));
     return vec4f(shaded, 1);
 }

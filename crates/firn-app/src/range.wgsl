@@ -26,5 +26,5 @@ struct Summit {
     let shadow=mix(vec3f(.045,.077,.171),vec3f(.148,.29,.59),cover);
     let face=mix(vec3f(.22,.19,.205),vec3f(1.03,1.,.97),cover);
     let c=shadow+face*sun*diffuse*frame.direct.rgb;
-    return vec4f(rangeAir(s.p,c),1.);
+    return vec4f(rangeAir(s.p,c,n),1.);
 }
