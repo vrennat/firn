@@ -22,6 +22,7 @@ pub struct Clip {
     rings: [usize; LEVELS],
     first: usize,
     centre: [Option<IVec2>; LEVELS],
+    datum: [f64; LEVELS],
     base: Texture,
     material: Texture,
     deform: Texture,
@@ -160,6 +161,7 @@ impl Clip {
             rings: [4; LEVELS],
             first: 0,
             centre: [None; LEVELS],
+            datum: [0.; LEVELS],
             base: make(
                 "elevation and gradients",
                 128,
@@ -208,7 +210,12 @@ impl Clip {
                     if base {
                         let s = hill.surface(x, z);
                         let a = hill.appearance(x, z);
-                        ground.push([s.height as f32, s.dhdx as f32, s.dhdz as f32, a.grain_mm]);
+                        ground.push([
+                            (s.height - self.datum[l]) as f32,
+                            s.dhdx as f32,
+                            s.dhdz as f32,
+                            a.grain_mm,
+                        ]);
                         for k in 0..2 {
                             weights[k].push(std::array::from_fn::<_, 4, _>(|b| {
                                 (a.weights[k * 4 + b] * 255. + 0.5) as u8
@@ -271,6 +278,11 @@ impl Clip {
                 .as_ivec2()
                 * 2;
             let rect = Rect::square(c - N / 2, N);
+            // Retain the same datum across strip updates. Subtract
+            // the camera altitude in f64 before uploading the offset.
+            if self.centre[l].is_none() {
+                self.datum[l] = hill.height(centre.x, centre.y).round();
+            }
             let fill = |r| self.fill(q, hill, tiles, l, r, spacing, true);
             if let Some(old) = self.centre[l] {
                 rect.strips(Rect::square(old - N / 2, N), fill);
@@ -291,7 +303,12 @@ impl Clip {
                 self.rings[l] = (offset.x + 2 * offset.y) as usize;
             }
             self.centre[l] = Some(c);
-            levels[l] = Vec4::new(c.x as f32, c.y as f32, spacing as f32, 0.);
+            levels[l] = Vec4::new(
+                c.x as f32,
+                c.y as f32,
+                spacing as f32,
+                (self.datum[l] - view.eye.y) as f32,
+            );
         }
         levels
     }

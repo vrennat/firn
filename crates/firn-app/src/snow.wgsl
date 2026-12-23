@@ -56,7 +56,8 @@ fn mark(p:vec2i,l:i32)->vec4f{return textureLoad(tracks,p&vec2i(127),l,0);}
  let localCut=detail(xz);
  let blend=weight(xz);
  let height=mix(cut.x,localCut.x,blend);
- let p=vec3f(xz.x,data.x+height,xz.y)-frame.eye.xyz;
+ let altitude=mix(here.x+origin.w,next.x+frame.levels[coarse].w,morph);
+ let p=vec3f(xz.x-frame.eye.x,altitude+height,xz.y-frame.eye.z);
  slope=mix(slope,data.yz,blend);
  return Tile(frame.vp*vec4f(p,1),p,normalize(vec3f(-slope.x,1,-slope.y)),textureLoad(material,uv,l*2,0),textureLoad(material,uv,l*2+1,0),cut);
 }
