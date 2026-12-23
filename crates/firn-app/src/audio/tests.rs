@@ -1,0 +1,790 @@
+//! Offline DSP, voice-character, channel, and engine tests.
+
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
+use std::thread;
+
+use firn_sim::glam::DVec3;
+use firn_sim::math::Pcg32;
+use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
+use firn_sim::snow::SurfaceKind;
+
+use crate::audio::channel::{EventRing, StateTripleBuffer};
+use crate::audio::config::{AudioConfig, DEFAULT_AUDIO_RON};
+use crate::audio::engine::AudioEngine;
+use crate::audio::params::{Ambience, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound};
+use crate::audio::synth::{DEFAULT_SAMPLE_RATE, Synth};
+
+const SR: f32 = DEFAULT_SAMPLE_RATE;
+
+/// Computes power spectrum via direct DFT over `mono` (power-of-two FFT for speed).
+fn radix2_fft(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    debug_assert!(n.is_power_of_two() && im.len() == n);
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while (j & bit) != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2usize;
+    while len <= n {
+        let ang = -TAU / len as f32;
+        let wlen_r = ang.cos();
+        let wlen_i = ang.sin();
+        let half = len / 2;
+        for i in (0..n).step_by(len) {
+            let (mut wr, mut wi) = (1.0f32, 0.0f32);
+            for k in 0..half {
+                let ur = re[i + k];
+                let ui = im[i + k];
+                let vr = re[i + k + half] * wr - im[i + k + half] * wi;
+                let vi = re[i + k + half] * wi + im[i + k + half] * wr;
+                re[i + k] = ur + vr;
+                im[i + k] = ui + vi;
+                re[i + k + half] = ur - vr;
+                im[i + k + half] = ui - vi;
+                let nwr = wr * wlen_r - wi * wlen_i;
+                wi = wr * wlen_i + wi * wlen_r;
+                wr = nwr;
+            }
+        }
+        len <<= 1;
+    }
+}
+
+/// Average magnitude-weighted spectral centroid (Hz) over overlapping Hann windows.
+fn spectral_centroid_hz(stereo: &[f32], sample_rate: f32) -> f32 {
+    let frames = stereo.len() / 2;
+    let win = 2048usize;
+    if frames < win {
+        return 0.0;
+    }
+    let hop = 1024usize;
+    let mut re = vec![0.0f32; win];
+    let mut im = vec![0.0f32; win];
+    let mut mag_acc = vec![0.0f64; win / 2];
+    let mut count = 0usize;
+
+    let mut pos = 0usize;
+    while pos + win <= frames {
+        for i in 0..win {
+            let w = 0.5 * (1.0 - (TAU * i as f32 / (win - 1) as f32).cos());
+            let m = 0.5 * (stereo[(pos + i) * 2] + stereo[(pos + i) * 2 + 1]);
+            re[i] = m * w;
+            im[i] = 0.0;
+        }
+        radix2_fft(&mut re, &mut im);
+        for k in 1..(win / 2) {
+            mag_acc[k] += f64::from((re[k] * re[k] + im[k] * im[k]).sqrt());
+        }
+        count += 1;
+        pos += hop;
+    }
+    if count == 0 {
+        return 0.0;
+    }
+    let bin_hz = f64::from(sample_rate) / win as f64;
+    let mut num = 0.0f64;
+    let mut den = 0.0f64;
+    for (k, &m) in mag_acc.iter().enumerate().skip(1) {
+        num += (k as f64 * bin_hz) * m;
+        den += m;
+    }
+    if den > 1e-12 { (num / den) as f32 } else { 0.0 }
+}
+
+/// Ratio of envelope modulation power in `[lo_hz, hi_hz]` to DC+AC envelope power.
+fn modulation_band_energy(stereo: &[f32], sample_rate: f32, lo_hz: f32, hi_hz: f32) -> (f32, f32) {
+    let frames = stereo.len() / 2;
+    // Decimate rectified envelope to 1000 Hz (48-sample boxcar at 48 kHz).
+    let decim = (sample_rate / 1000.0).round().max(1.0) as usize;
+    let env_rate = sample_rate / decim as f32;
+    let env_len = (frames / decim).min(2048);
+    let n = env_len.next_power_of_two() / 2;
+    if n < 64 {
+        return (0.0, 0.0);
+    }
+
+    let mut env = vec![0.0f32; n];
+    for i in 0..n {
+        let mut acc = 0.0f32;
+        for d in 0..decim {
+            let idx = (i * decim + d) * 2;
+            acc += 0.5 * (stereo[idx].abs() + stereo[idx + 1].abs());
+        }
+        env[i] = acc / decim as f32;
+    }
+    let mean = env.iter().sum::<f32>() / n as f32;
+    let mut re = vec![0.0f32; n];
+    let mut im = vec![0.0f32; n];
+    for i in 0..n {
+        let w = 0.5 * (1.0 - (TAU * i as f32 / (n - 1) as f32).cos());
+        re[i] = (env[i] - mean) * w;
+    }
+    radix2_fft(&mut re, &mut im);
+
+    let bin_hz = env_rate / n as f32;
+    let mut band_power = 0.0f32;
+    let mut total_ac_power = 0.0f32;
+    for k in 1..(n / 2) {
+        let f = k as f32 * bin_hz;
+        let p = re[k] * re[k] + im[k] * im[k];
+        total_ac_power += p;
+        if f >= lo_hz && f <= hi_hz {
+            band_power += p;
+        }
+    }
+    let dc_norm = (mean * mean * n as f32 * n as f32).max(1e-12);
+    let mod_index = band_power / dc_norm;
+    let band_share = if total_ac_power > 1e-12 {
+        band_power / total_ac_power
+    } else {
+        0.0
+    };
+    (mod_index, band_share)
+}
+
+fn rms_range(stereo: &[f32], start_frame: usize, end_frame: usize) -> f32 {
+    let mut sum = 0.0f64;
+    let count = (end_frame - start_frame) * 2;
+    for &s in &stereo[start_frame * 2..end_frame * 2] {
+        sum += f64::from(s) * f64::from(s);
+    }
+    (sum / count.max(1) as f64).sqrt() as f32
+}
+
+fn make_carve_state(
+    surface: SurfaceKind,
+    hardness: f32,
+    speed: f32,
+    slip_speed: f32,
+    grip_used: f32,
+) -> SoundState {
+    let ski = |pan: f32| SkiSoundState {
+        attached: true,
+        speed,
+        load: 650.0,
+        side_force: 520.0,
+        slip_speed,
+        slip_angle: (slip_speed / speed.max(1.0)).atan(),
+        edge_angle: 0.72,
+        sinkage: if surface == SurfaceKind::Powder {
+            0.25
+        } else {
+            0.004
+        },
+        grip_used,
+        spray_rate: 4.0,
+        hardness,
+        surface,
+        pan,
+    };
+    SoundState {
+        airborne: false,
+        crashed: false,
+        speed,
+        airspeed: speed,
+        wind_azimuth: 0.0,
+        head_yaw: 0.0,
+        skis: [ski(-0.4), ski(0.4)],
+        ambience: Ambience::default(),
+        volumes: MixVolumes {
+            master: 1.0,
+            snow: 1.0,
+            wind: 0.0,
+            ambience: 0.0,
+            ui: 1.0,
+            paused: false,
+        },
+    }
+}
+
+#[test]
+fn config_parses_default_ron_and_partial_overrides() {
+    let cfg = AudioConfig::from_ron(DEFAULT_AUDIO_RON).expect("data/audio.ron must parse");
+    assert!(cfg.master_gain > 0.0 && cfg.master_gain <= 1.5);
+    assert!(cfg.master.limiter_ceiling <= 0.98);
+
+    let partial = AudioConfig::from_ron("AudioConfig(master_gain: 0.5)").expect("partial RON");
+    assert!((partial.master_gain - 0.5).abs() < 1e-6);
+    assert!((partial.edge.carve_gain - AudioConfig::default().edge.carve_gain).abs() < 1e-6);
+}
+
+#[test]
+fn sixty_seconds_random_parameters_no_nan_denormal_or_clip() {
+    let cfg = AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap();
+    let mut synth = Synth::new(SR, cfg);
+    let mut rng = Pcg32::new(0x5EED_CAFE, 99);
+
+    let block_frames = 480usize; // 10 ms blocks -> 6000 blocks = 60.0 s
+    let mut buf = vec![0.0f32; block_frames * 2];
+    let mut max_peak = 0.0f32;
+    let mut subnormal_count = 0usize;
+
+    for block in 0..6000 {
+        // Inject extreme and random states every 10 ms, plus occasional NaN/Inf.
+        let mut st = SoundState {
+            airborne: rng.unit() < 0.12,
+            crashed: rng.unit() < 0.05,
+            speed: rng.range(0.0, 55.0) as f32,
+            airspeed: rng.range(0.0, 65.0) as f32,
+            wind_azimuth: rng.range(-PI as f64, PI as f64) as f32,
+            head_yaw: rng.range(-PI as f64, PI as f64) as f32,
+            skis: std::array::from_fn(|i| {
+                let kind = SurfaceKind::ALL[(rng.next_u32() as usize) % SurfaceKind::ALL.len()];
+                SkiSoundState {
+                    attached: rng.unit() > 0.1,
+                    speed: rng.range(0.0, 50.0) as f32,
+                    load: rng.range(0.0, 3200.0) as f32,
+                    side_force: rng.range(0.0, 2600.0) as f32,
+                    slip_speed: rng.range(0.0, 18.0) as f32,
+                    slip_angle: rng.range(0.0, 1.5) as f32,
+                    edge_angle: rng.range(0.0, 1.4) as f32,
+                    sinkage: rng.range(0.0, 0.5) as f32,
+                    grip_used: rng.range(0.0, 1.2) as f32,
+                    spray_rate: rng.range(0.0, 40.0) as f32,
+                    hardness: rng.range(0.0, 1.0) as f32,
+                    surface: kind,
+                    pan: if i == 0 { -0.5 } else { 0.5 },
+                }
+            }),
+            ambience: Ambience {
+                wind_speed: rng.range(0.0, 25.0) as f32,
+                murk: rng.range(0.0, 1.0) as f32,
+                altitude: rng.range(0.0, 1.0) as f32,
+                trees_nearby: rng.range(0.0, 1.0) as f32,
+            },
+            volumes: MixVolumes {
+                master: rng.range(0.6, 1.4) as f32,
+                snow: rng.range(0.5, 1.4) as f32,
+                wind: rng.range(0.5, 1.4) as f32,
+                ambience: rng.range(0.5, 1.4) as f32,
+                ui: 1.0,
+                paused: rng.unit() < 0.03,
+            },
+        };
+        if block % 500 == 123 {
+            // Confirm sanitization handles invalid floats without ever poisoning DSP.
+            st.speed = f32::NAN;
+            st.skis[0].load = f32::INFINITY;
+            st.wind_azimuth = f32::NEG_INFINITY;
+        }
+        synth.set_state(st);
+
+        if block % 25 == 0 {
+            let ev = match (block / 25) % 9 {
+                0 => SoundEvent::Landing {
+                    speed: 14.0,
+                    softness: rng.unit() as f32,
+                },
+                1 => SoundEvent::PolePush,
+                2 => SoundEvent::BindingRelease {
+                    ski: (block % 2) as u8,
+                },
+                3 => SoundEvent::ObstacleHit {
+                    speed: 18.0,
+                    rock: (block / 25) % 2 == 0,
+                    pan: 0.4,
+                },
+                4 => SoundEvent::Crash { energy: 12_000.0 },
+                5 => SoundEvent::BodyImpact {
+                    speed: 11.0,
+                    softness: 0.5,
+                    pan: -0.3,
+                },
+                6 => SoundEvent::CrustBreak {
+                    ski: 0,
+                    load: 1200.0,
+                },
+                7 => SoundEvent::EdgeChange {
+                    right: true,
+                    load: 900.0,
+                },
+                _ => SoundEvent::Ui(UiSound::Drop),
+            };
+            synth.push_event(ev);
+        }
+
+        synth.render(&mut buf);
+        for &s in &buf {
+            assert!(s.is_finite(), "non-finite sample {s} at block {block}");
+            let a = s.abs();
+            if a > max_peak {
+                max_peak = a;
+            }
+            if s != 0.0 && a < f32::MIN_POSITIVE {
+                subnormal_count += 1;
+            }
+        }
+    }
+
+    assert!(
+        max_peak <= 0.98,
+        "peak exceeded limiter ceiling 0.98: {max_peak}"
+    );
+    assert!(
+        max_peak > 0.1,
+        "synth output unexpectedly silent: {max_peak}"
+    );
+    assert_eq!(
+        subnormal_count, 0,
+        "detected {subnormal_count} subnormal outputs"
+    );
+}
+
+#[test]
+fn extreme_overload_never_exceeds_0_98() {
+    let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+    let mut st = make_carve_state(SurfaceKind::Ice, 1.0, 45.0, 15.0, 1.0);
+    st.volumes = MixVolumes {
+        master: 2.0,
+        snow: 2.0,
+        wind: 2.0,
+        ambience: 2.0,
+        ui: 2.0,
+        paused: false,
+    };
+    synth.set_state(st);
+    for _ in 0..8 {
+        synth.push_event(SoundEvent::Crash { energy: 40_000.0 });
+        synth.push_event(SoundEvent::Landing {
+            speed: 30.0,
+            softness: 0.0,
+        });
+        synth.push_event(SoundEvent::ObstacleHit {
+            speed: 35.0,
+            rock: true,
+            pan: 0.0,
+        });
+        synth.play_ui(UiSound::Drop);
+    }
+
+    let mut buf = vec![0.0f32; 48_000 * 2];
+    synth.render(&mut buf);
+    let peak = buf.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    assert!(peak <= 0.98, "overload peak {peak} > 0.98");
+    assert!(peak > 0.5, "overload peak unexpectedly low: {peak}");
+}
+
+#[test]
+fn parameter_steps_produce_no_discontinuity_clicks() {
+    let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+    let mut buf = vec![0.0f32; 256 * 2];
+    let mut prev_l = 0.0f32;
+    let mut prev_r = 0.0f32;
+    let mut max_jump = 0.0f32;
+    let mut max_loc = (0usize, 0usize, 0usize);
+
+    let steps = [
+        SoundState::default(),
+        make_carve_state(SurfaceKind::Groomed, 0.55, 22.0, 0.5, 0.6),
+        make_carve_state(SurfaceKind::Ice, 1.0, 28.0, 4.5, 0.95),
+        make_carve_state(SurfaceKind::Powder, 0.08, 18.0, 1.0, 0.2),
+        {
+            let mut s = make_carve_state(SurfaceKind::Groomed, 0.55, 25.0, 0.5, 0.5);
+            s.airborne = true;
+            s.volumes.wind = 1.0;
+            s
+        },
+        {
+            let mut s = make_carve_state(SurfaceKind::Groomed, 0.55, 25.0, 0.5, 0.5);
+            s.volumes.paused = true;
+            s
+        },
+        SoundState::default(),
+    ];
+
+    for (si, step) in steps.into_iter().enumerate() {
+        synth.set_state(step);
+        for bi in 0..8 {
+            synth.render(&mut buf);
+            for f in 0..256 {
+                let l = buf[f * 2];
+                let r = buf[f * 2 + 1];
+                let dl = (l - prev_l).abs();
+                let dr = (r - prev_r).abs();
+                let d = dl.max(dr);
+                if d > max_jump {
+                    max_jump = d;
+                    max_loc = (si, bi, f);
+                }
+                prev_l = l;
+                prev_r = r;
+            }
+        }
+    }
+
+    assert!(
+        max_jump < 0.35,
+        "sample-to-sample jump {max_jump} at (step={}, block={}, frame={}) exceeded smooth bound 0.35 on parameter steps",
+        max_loc.0,
+        max_loc.1,
+        max_loc.2
+    );
+}
+
+#[test]
+fn silence_decays_to_true_zero() {
+    let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+    let mut loud = make_carve_state(SurfaceKind::Ice, 0.95, 24.0, 3.0, 0.9);
+    loud.volumes.wind = 1.0;
+    loud.volumes.ambience = 1.0;
+    loud.ambience = Ambience {
+        wind_speed: 12.0,
+        murk: 0.8,
+        altitude: 0.9,
+        trees_nearby: 0.7,
+    };
+    synth.set_state(loud);
+    synth.push_event(SoundEvent::Landing {
+        speed: 10.0,
+        softness: 0.5,
+    });
+    synth.play_ui(UiSound::Drop);
+
+    let mut warmup = vec![0.0f32; 24_000 * 2];
+    synth.render(&mut warmup);
+    assert!(rms_range(&warmup, 0, 24_000) > 0.02);
+
+    // Switch to complete silence and render 1.5 s.
+    synth.set_state(SoundState::default());
+    let mut tail = vec![0.0f32; (SR as usize * 3 / 2) * 2];
+    synth.render(&mut tail);
+
+    let check_start = tail.len() - 2048;
+    let max_tail = tail[check_start..]
+        .iter()
+        .fold(0.0f32, |m, &x| m.max(x.abs()));
+    assert_eq!(
+        max_tail, 0.0,
+        "silence did not decay to true zero (max residual {max_tail:e})"
+    );
+}
+
+#[test]
+fn spectral_centroid_rises_with_carve_speed() {
+    let measure = |speed: f32| -> f32 {
+        let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+        let st = make_carve_state(SurfaceKind::Groomed, 0.6, speed, 0.2, 0.45);
+        synth.set_state(st);
+        let mut buf = vec![0.0f32; 48_000 * 2];
+        synth.render(&mut buf);
+        // Skip first 0.15 s of fade-in.
+        spectral_centroid_hz(&buf[7200 * 2..], SR)
+    };
+
+    let c_slow = measure(6.0);
+    let c_mid = measure(15.0);
+    let c_fast = measure(26.0);
+    assert!(
+        c_mid > c_slow + 300.0 && c_fast > c_mid + 300.0,
+        "expected spectral centroid to rise with carve speed: 6m/s={c_slow:.1}Hz, 15m/s={c_mid:.1}Hz, 26m/s={c_fast:.1}Hz"
+    );
+}
+
+#[test]
+fn ice_scrape_has_more_15_to_60_hz_modulation_than_groomed() {
+    let render_case = |surface: SurfaceKind, hardness: f32, slip: f32, grip: f32| -> Vec<f32> {
+        let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+        let st = make_carve_state(surface, hardness, 16.0, slip, grip);
+        synth.set_state(st);
+        let mut buf = vec![0.0f32; (SR as usize * 2) * 2];
+        synth.render(&mut buf);
+        buf[12_000 * 2..].to_vec()
+    };
+
+    let ice = render_case(SurfaceKind::Ice, 0.98, 3.0, 0.9);
+    let groomed = render_case(SurfaceKind::Groomed, 0.55, 0.3, 0.45);
+
+    let (ice_mod, ice_share) = modulation_band_energy(&ice, SR, 15.0, 60.0);
+    let (groomed_mod, groomed_share) = modulation_band_energy(&groomed, SR, 15.0, 60.0);
+
+    assert!(
+        ice_mod > groomed_mod * 4.0 && ice_share > groomed_share * 1.8,
+        "expected ice chatter to dominate 15..60 Hz modulation: ice=({ice_mod:.4}, share={ice_share:.3}) vs groomed=({groomed_mod:.4}, share={groomed_share:.3})"
+    );
+}
+
+#[test]
+fn airborne_drops_snow_voices_by_30_db_within_100_ms() {
+    let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+    let ground_state = make_carve_state(SurfaceKind::Groomed, 0.65, 20.0, 1.2, 0.7);
+    synth.set_state(ground_state);
+
+    let mut ground_buf = vec![0.0f32; 16_000 * 2];
+    synth.render(&mut ground_buf);
+    let rms_ground = rms_range(&ground_buf, 8_000, 16_000);
+    assert!(rms_ground > 0.03, "ground snow RMS too low: {rms_ground}");
+
+    // Become airborne (keeping ski fields populated to verify the gate itself cuts snow!).
+    let mut air_state = ground_state;
+    air_state.airborne = true;
+    synth.set_state(air_state);
+
+    let mut air_buf = vec![0.0f32; 9_600 * 2]; // 200 ms
+    synth.render(&mut air_buf);
+
+    // Measure window 60..100 ms (2880..4800 frames).
+    let rms_air_60_100 = rms_range(&air_buf, 2880, 4800);
+    let drop_db = 20.0 * (rms_air_60_100.max(1e-9) / rms_ground).log10();
+    assert!(
+        drop_db <= -30.0,
+        "airborne snow drop was only {drop_db:.1} dB in 60..100 ms (need <= -30 dB)"
+    );
+}
+
+#[test]
+fn grip_warning_flutter_activates_above_0_75() {
+    let render = |grip: f32| -> Vec<f32> {
+        let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+        let st = make_carve_state(SurfaceKind::Groomed, 0.6, 18.0, 0.4, grip);
+        synth.set_state(st);
+        let mut buf = vec![0.0f32; (SR as usize * 3 / 2) * 2];
+        synth.render(&mut buf);
+        buf[12_000 * 2..].to_vec()
+    };
+
+    let low_grip = render(0.5);
+    let high_grip = render(0.94);
+    let (m_low, _) = modulation_band_energy(&low_grip, SR, 20.0, 45.0);
+    let (m_high, _) = modulation_band_energy(&high_grip, SR, 20.0, 45.0);
+    assert!(
+        m_high > m_low * 2.5,
+        "expected edge flutter above grip 0.75: low={m_low:.5}, high={m_high:.5}"
+    );
+}
+
+#[test]
+fn stereo_wind_pans_with_head_azimuth() {
+    let measure_lr = |azimuth: f32| -> (f32, f32) {
+        let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+        let st = SoundState {
+            airborne: true,
+            airspeed: 26.0,
+            wind_azimuth: azimuth,
+            volumes: MixVolumes {
+                wind: 1.0,
+                snow: 0.0,
+                ambience: 0.0,
+                ..MixVolumes::default()
+            },
+            ..SoundState::default()
+        };
+        synth.set_state(st);
+        let mut buf = vec![0.0f32; 48_000 * 2];
+        synth.render(&mut buf);
+        let mut l2 = 0.0f64;
+        let mut r2 = 0.0f64;
+        for f in 8000..48_000 {
+            l2 += f64::from(buf[f * 2]).powi(2);
+            r2 += f64::from(buf[f * 2 + 1]).powi(2);
+        }
+        ((l2 / 40_000.0).sqrt() as f32, (r2 / 40_000.0).sqrt() as f32)
+    };
+
+    let (l_right, r_right) = measure_lr(FRAC_PI_2);
+    let (l_left, r_left) = measure_lr(-FRAC_PI_2);
+    assert!(
+        r_right > l_right * 1.4,
+        "right crosswind should be louder in right ear: L={l_right:.4} R={r_right:.4}"
+    );
+    assert!(
+        l_left > r_left * 1.4,
+        "left crosswind should be louder in left ear: L={l_left:.4} R={r_left:.4}"
+    );
+}
+
+#[test]
+fn powder_is_deeper_and_darker_than_groomed() {
+    let render = |surface: SurfaceKind, hardness: f32| -> f32 {
+        let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+        let st = make_carve_state(surface, hardness, 16.0, 0.3, 0.5);
+        synth.set_state(st);
+        let mut buf = vec![0.0f32; 48_000 * 2];
+        synth.render(&mut buf);
+        spectral_centroid_hz(&buf[7200 * 2..], SR)
+    };
+
+    let c_powder = render(SurfaceKind::Powder, 0.05);
+    let c_groomed = render(SurfaceKind::Groomed, 0.6);
+    assert!(
+        c_powder < c_groomed * 0.45,
+        "expected powder to sound much deeper than groomed: powder={c_powder:.1}Hz vs groomed={c_groomed:.1}Hz"
+    );
+}
+
+#[test]
+fn lock_free_channels_roundtrip_and_multithread() {
+    let tb = Arc::new(StateTripleBuffer::default());
+    let ring = Arc::new(EventRing::new());
+
+    let tb_c = Arc::clone(&tb);
+    let ring_c = Arc::clone(&ring);
+
+    let consumer = thread::spawn(move || {
+        let mut read_idx = 1usize;
+        let mut last_speed = -1.0f32;
+        let mut states_seen = 0usize;
+        let mut events_seen = 0usize;
+        for _ in 0..200_000 {
+            if let Some(st) = tb_c.fetch(&mut read_idx) {
+                assert!(
+                    st.speed >= last_speed,
+                    "triple buffer returned stale state: {} < {}",
+                    st.speed,
+                    last_speed
+                );
+                last_speed = st.speed;
+                states_seen += 1;
+            }
+            while let Some(_ev) = ring_c.pop() {
+                events_seen += 1;
+            }
+            if last_speed >= 99.0 && events_seen >= 32 {
+                break;
+            }
+        }
+        (states_seen, events_seen)
+    });
+
+    let mut write_idx = 0usize;
+    for i in 0..100 {
+        let st = SoundState {
+            speed: i as f32,
+            ..SoundState::default()
+        };
+        tb.publish(&mut write_idx, &st);
+        if i < 40 {
+            let _ = ring.push(SoundEvent::Ui(UiSound::Move));
+        }
+    }
+
+    let (states_seen, events_seen) = consumer.join().unwrap();
+    assert!(states_seen >= 1);
+    assert!(events_seen >= 1);
+}
+
+#[test]
+fn corduroy_purr_tracks_speed_over_0_025_m_spacing() {
+    let measure_band_ratio = |surface: SurfaceKind, speed: f32, target_hz: f32| -> f32 {
+        let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+        // Straight flat glide (zero edge angle, zero slip) so glide + corduroy dominate.
+        let ski = |pan: f32| SkiSoundState {
+            attached: true,
+            speed,
+            load: 450.0,
+            side_force: 0.0,
+            slip_speed: 0.0,
+            slip_angle: 0.0,
+            edge_angle: 0.0,
+            sinkage: 0.002,
+            grip_used: 0.0,
+            spray_rate: 0.0,
+            hardness: 0.55,
+            surface,
+            pan,
+        };
+        let st = SoundState {
+            airborne: false,
+            crashed: false,
+            speed,
+            airspeed: speed,
+            wind_azimuth: 0.0,
+            head_yaw: 0.0,
+            skis: [ski(-0.35), ski(0.35)],
+            ambience: Ambience::default(),
+            volumes: MixVolumes {
+                master: 1.0,
+                snow: 1.0,
+                wind: 0.0,
+                ambience: 0.0,
+                ui: 1.0,
+                paused: false,
+            },
+        };
+        synth.set_state(st);
+        let mut buf = vec![0.0f32; 48_000 * 2];
+        synth.render(&mut buf);
+
+        let win = 4096usize;
+        let mut re = vec![0.0f32; win];
+        let mut im = vec![0.0f32; win];
+        let mut band = 0.0f64;
+        let mut total = 0.0f64;
+        let bin_hz = SR / win as f32;
+        for start in (8000..48_000 - win).step_by(2048) {
+            for i in 0..win {
+                let w = 0.5 * (1.0 - (TAU * i as f32 / (win - 1) as f32).cos());
+                re[i] = 0.5 * (buf[(start + i) * 2] + buf[(start + i) * 2 + 1]) * w;
+                im[i] = 0.0;
+            }
+            radix2_fft(&mut re, &mut im);
+            for k in 1..(win / 2) {
+                let f = k as f32 * bin_hz;
+                let p = f64::from(re[k]) * f64::from(re[k]) + f64::from(im[k]) * f64::from(im[k]);
+                total += p;
+                if (f - target_hz).abs() <= 45.0 {
+                    band += p;
+                }
+            }
+        }
+        if total > 1e-12 {
+            (band / total) as f32
+        } else {
+            0.0
+        }
+    };
+
+    // At 10 m/s, 10.0 / 0.025 = 400 Hz.
+    let groomed_400 = measure_band_ratio(SurfaceKind::Groomed, 10.0, 400.0);
+    let ice_400 = measure_band_ratio(SurfaceKind::Ice, 10.0, 400.0);
+    assert!(
+        groomed_400 > ice_400 * 1.5,
+        "expected corduroy purr near 400 Hz on groomed glide: groomed={groomed_400:.3} vs ice={ice_400:.3}"
+    );
+}
+
+#[test]
+fn silent_engine_and_snapshot_translation() {
+    let mut engine = AudioEngine::silent(AudioConfig::default());
+    assert!(!engine.is_active());
+    engine.set_master_volume(0.8);
+    engine.set_snow_volume(0.9);
+    engine.set_wind_volume(0.7);
+    engine.set_ambience_volume(0.5);
+    engine.set_paused(true);
+    assert!(engine.is_paused());
+
+    let mut snap = Snapshot {
+        mode: SkierMode::Skiing,
+        velocity: DVec3::new(0.0, -3.0, 15.0),
+        ..Snapshot::default()
+    };
+    snap.skis[0].surface = SurfaceKind::Groomed;
+    snap.skis[0].hardness = 0.6;
+    snap.skis[0].load = 500.0;
+    snap.events.push(SimEvent::Landing { speed: 6.5 });
+    snap.events.push(SimEvent::PolePush);
+    snap.events.push(SimEvent::BindingRelease { ski: 1 });
+    snap.events.push(SimEvent::ObstacleHit {
+        position: DVec3::new(1.0, 0.0, 0.0),
+        speed: 12.0,
+        rock: true,
+    });
+    snap.events.push(SimEvent::BodyImpact {
+        position: DVec3::new(-1.0, 0.0, 0.0),
+        speed: 7.0,
+    });
+    snap.events.push(SimEvent::CrustBreak { ski: 0 });
+
+    engine.update(&snap, Ambience::default(), 0.0);
+    engine.play_ui(UiSound::Select);
+}

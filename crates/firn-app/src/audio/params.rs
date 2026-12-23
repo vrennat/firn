@@ -1,0 +1,469 @@
+//! Frame-rate audio parameters computed on the game thread from simulation snapshots.
+//!
+//! [`SoundState`] is a small `Copy` value designed for zero-allocation, lock-free
+//! transport to the audio thread. One-shot events from [`Snapshot::events`] and UI
+//! actions travel through a bounded [`EventQueue`].
+
+use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
+use firn_sim::snow::SurfaceKind;
+
+/// Sanitizes any incoming float so NaN/Inf never enter the synthesiser.
+#[inline]
+pub fn finite_or_zero(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
+}
+
+/// Clamps a finite float to `[lo, hi]`, returning `lo` for non-finite inputs.
+#[inline]
+pub fn clamp_finite(x: f32, lo: f32, hi: f32) -> f32 {
+    if x.is_finite() { x.clamp(lo, hi) } else { lo }
+}
+
+/// Environmental ambience inputs from weather and mountain location.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ambience {
+    /// Ambient wind speed in m/s.
+    pub wind_speed: f32,
+    /// Fog/storm intensity, `0.0..=1.0`.
+    pub murk: f32,
+    /// Normalised altitude on the mountain, `0.0` (valley) to `1.0` (summit).
+    pub altitude: f32,
+    /// Density of nearby trees, `0.0..=1.0`.
+    pub trees_nearby: f32,
+}
+
+impl Ambience {
+    #[inline]
+    pub fn sanitized(self) -> Self {
+        Self {
+            wind_speed: clamp_finite(self.wind_speed, 0.0, 60.0),
+            murk: clamp_finite(self.murk, 0.0, 1.0),
+            altitude: clamp_finite(self.altitude, 0.0, 1.0),
+            trees_nearby: clamp_finite(self.trees_nearby, 0.0, 1.0),
+        }
+    }
+}
+
+/// User-facing mix volumes and pause flag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MixVolumes {
+    pub master: f32,
+    pub snow: f32,
+    pub wind: f32,
+    pub ambience: f32,
+    pub ui: f32,
+    pub paused: bool,
+}
+
+impl Default for MixVolumes {
+    fn default() -> Self {
+        Self {
+            master: 1.0,
+            snow: 1.0,
+            wind: 1.0,
+            ambience: 1.0,
+            ui: 1.0,
+            paused: false,
+        }
+    }
+}
+
+impl MixVolumes {
+    #[inline]
+    pub fn sanitized(self) -> Self {
+        Self {
+            master: clamp_finite(self.master, 0.0, 2.0),
+            snow: clamp_finite(self.snow, 0.0, 2.0),
+            wind: clamp_finite(self.wind, 0.0, 2.0),
+            ambience: clamp_finite(self.ambience, 0.0, 2.0),
+            ui: clamp_finite(self.ui, 0.0, 2.0),
+            paused: self.paused,
+        }
+    }
+}
+
+/// Acoustic state of a single ski.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SkiSoundState {
+    pub attached: bool,
+    /// Forward/total ski speed over the snow, m/s.
+    pub speed: f32,
+    /// Normal force on the ski, N.
+    pub load: f32,
+    /// Magnitude of sideways snow force, N.
+    pub side_force: f32,
+    /// Magnitude of sideways slip velocity, m/s.
+    pub slip_speed: f32,
+    /// Magnitude of slip angle, rad.
+    pub slip_angle: f32,
+    /// Magnitude of edge angle, rad.
+    pub edge_angle: f32,
+    /// Penetration depth below undisturbed snow, m.
+    pub sinkage: f32,
+    /// Share of sideways grip capacity in use, `0.0..=1.0`.
+    pub grip_used: f32,
+    /// Snow spray mass rate, kg/s.
+    pub spray_rate: f32,
+    /// Snow hardness, `0.0` (bottomless powder) to `1.0` (boilerplate ice).
+    pub hardness: f32,
+    pub surface: SurfaceKind,
+    /// Stereo pan, `-1.0` (left) to `+1.0` (right).
+    pub pan: f32,
+}
+
+impl SkiSoundState {
+    #[inline]
+    pub fn sanitized(self) -> Self {
+        Self {
+            attached: self.attached,
+            speed: clamp_finite(self.speed, 0.0, 120.0),
+            load: clamp_finite(self.load, 0.0, 8000.0),
+            side_force: clamp_finite(self.side_force, 0.0, 8000.0),
+            slip_speed: clamp_finite(self.slip_speed, 0.0, 60.0),
+            slip_angle: clamp_finite(self.slip_angle, 0.0, std::f32::consts::PI),
+            edge_angle: clamp_finite(self.edge_angle, 0.0, std::f32::consts::FRAC_PI_2),
+            sinkage: clamp_finite(self.sinkage, 0.0, 2.0),
+            grip_used: clamp_finite(self.grip_used, 0.0, 1.5),
+            spray_rate: clamp_finite(self.spray_rate, 0.0, 100.0),
+            hardness: clamp_finite(self.hardness, 0.0, 1.0),
+            surface: self.surface,
+            pan: clamp_finite(self.pan, -1.0, 1.0),
+        }
+    }
+}
+
+/// Complete frame-rate state consumed by [`crate::audio::synth::Synth`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SoundState {
+    pub airborne: bool,
+    pub crashed: bool,
+    /// Skier speed, m/s.
+    pub speed: f32,
+    /// Apparent airspeed past the helmet, m/s.
+    pub airspeed: f32,
+    /// Apparent wind azimuth relative to head forward, rad (`+` = right ear, `-` = left ear).
+    pub wind_azimuth: f32,
+    /// Head yaw in world space, rad.
+    pub head_yaw: f32,
+    pub skis: [SkiSoundState; 2],
+    pub ambience: Ambience,
+    pub volumes: MixVolumes,
+}
+
+impl SoundState {
+    /// Builds a [`SoundState`] from a simulation [`Snapshot`], environment [`Ambience`],
+    /// and listener `head_yaw` (radians around `+Y`, `0` facing `+Z`, `+` rotating east/`+X`).
+    pub fn from_snapshot(snap: &Snapshot, ambience: Ambience, head_yaw: f32) -> Self {
+        let amb = ambience.sanitized();
+        let yaw = finite_or_zero(head_yaw);
+        let speed = clamp_finite(snap.velocity.length() as f32, 0.0, 120.0);
+
+        // Head forward and right unit vectors in XZ (+Z forward, +X left when yaw = 0).
+        let (sy, cy) = yaw.sin_cos();
+        let head_fwd_x = sy;
+        let head_fwd_z = cy;
+        let head_right_x = -cy;
+        let head_right_z = sy;
+
+        let vx = finite_or_zero(snap.velocity.x as f32);
+        let vz = finite_or_zero(snap.velocity.z as f32);
+
+        // Apparent wind direction comes from the direction of travel.
+        let v_fwd = vx * head_fwd_x + vz * head_fwd_z;
+        let v_right = vx * head_right_x + vz * head_right_z;
+        let wind_azimuth = if (v_fwd * v_fwd + v_right * v_right) > 0.04 {
+            v_right.atan2(v_fwd)
+        } else {
+            0.0
+        };
+
+        // Effective airspeed combines motion speed with a portion of ambient wind.
+        let airspeed = clamp_finite(
+            (speed * speed + (amb.wind_speed * 0.55).powi(2)).sqrt(),
+            0.0,
+            120.0,
+        );
+
+        let airborne = snap.mode == SkierMode::Airborne;
+        let crashed = snap.mode == SkierMode::Crashed;
+
+        let mut skis = [SkiSoundState::default(); 2];
+        for (i, ski_snap) in snap.skis.iter().enumerate() {
+            skis[i] = ski_state_from_snap(
+                ski_snap,
+                i,
+                speed,
+                snap.com,
+                head_right_x,
+                head_right_z,
+                airborne,
+            );
+        }
+
+        Self {
+            airborne,
+            crashed,
+            speed,
+            airspeed,
+            wind_azimuth,
+            head_yaw: yaw,
+            skis,
+            ambience: amb,
+            volumes: MixVolumes::default(),
+        }
+    }
+
+    #[inline]
+    pub fn sanitized(self) -> Self {
+        Self {
+            airborne: self.airborne,
+            crashed: self.crashed,
+            speed: clamp_finite(self.speed, 0.0, 120.0),
+            airspeed: clamp_finite(self.airspeed, 0.0, 120.0),
+            wind_azimuth: clamp_finite(
+                self.wind_azimuth,
+                -std::f32::consts::PI,
+                std::f32::consts::PI,
+            ),
+            head_yaw: finite_or_zero(self.head_yaw),
+            skis: [self.skis[0].sanitized(), self.skis[1].sanitized()],
+            ambience: self.ambience.sanitized(),
+            volumes: self.volumes.sanitized(),
+        }
+    }
+}
+
+fn ski_state_from_snap(
+    ski: &SkiSnap,
+    index: usize,
+    skier_speed: f32,
+    com: firn_sim::glam::DVec3,
+    head_right_x: f32,
+    head_right_z: f32,
+    airborne: bool,
+) -> SkiSoundState {
+    let default_pan = if index == 0 { -0.38 } else { 0.38 };
+    let dx = finite_or_zero((ski.pose.p.x - com.x) as f32);
+    let dz = finite_or_zero((ski.pose.p.z - com.z) as f32);
+    let lateral = dx * head_right_x + dz * head_right_z;
+    let pan = if dx.abs() + dz.abs() > 1e-4 {
+        // Exaggerate stereo separation gently so left/right skis remain distinct.
+        (default_pan * 0.65 + (lateral * 1.4).clamp(-0.6, 0.6)).clamp(-0.9, 0.9)
+    } else {
+        default_pan
+    };
+
+    let load = if airborne {
+        0.0
+    } else {
+        clamp_finite(ski.load as f32, 0.0, 8000.0)
+    };
+
+    SkiSoundState {
+        attached: ski.attached,
+        speed: skier_speed,
+        load,
+        side_force: clamp_finite((ski.side_force as f32).abs(), 0.0, 8000.0),
+        slip_speed: clamp_finite((ski.slip_speed as f32).abs(), 0.0, 60.0),
+        slip_angle: clamp_finite((ski.slip_angle as f32).abs(), 0.0, std::f32::consts::PI),
+        edge_angle: clamp_finite(
+            (ski.edge_angle as f32).abs(),
+            0.0,
+            std::f32::consts::FRAC_PI_2,
+        ),
+        sinkage: clamp_finite(ski.sinkage as f32, 0.0, 2.0),
+        grip_used: clamp_finite(ski.grip_used as f32, 0.0, 1.5),
+        spray_rate: clamp_finite(ski.spray_rate as f32, 0.0, 100.0),
+        hardness: clamp_finite(ski.hardness as f32, 0.0, 1.0),
+        surface: ski.surface,
+        pan,
+    }
+}
+
+/// Early-2000s console menu UI cues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum UiSound {
+    Move = 0,
+    Select = 1,
+    Back = 2,
+    Drop = 3,
+}
+
+impl UiSound {
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Move),
+            1 => Some(Self::Select),
+            2 => Some(Self::Back),
+            3 => Some(Self::Drop),
+            _ => None,
+        }
+    }
+}
+
+/// One-shot sound triggers sent from simulation events or UI.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SoundEvent {
+    /// Touchdown scaled by vertical impact speed (m/s) and snow softness (`0` ice .. `1` deep powder).
+    Landing {
+        speed: f32,
+        softness: f32,
+    },
+    Takeoff,
+    PolePush,
+    EdgeChange {
+        right: bool,
+        load: f32,
+    },
+    BindingRelease {
+        ski: u8,
+    },
+    Crash {
+        energy: f32,
+    },
+    ObstacleHit {
+        speed: f32,
+        rock: bool,
+        pan: f32,
+    },
+    CrustBreak {
+        ski: u8,
+        load: f32,
+    },
+    BodyImpact {
+        speed: f32,
+        softness: f32,
+        pan: f32,
+    },
+    Ui(UiSound),
+}
+
+impl SoundEvent {
+    /// Translates a [`SimEvent`] using the surrounding [`Snapshot`] for pan and snow softness.
+    pub fn from_sim_event(event: &SimEvent, snap: &Snapshot, head_yaw: f32) -> Option<Self> {
+        let yaw = finite_or_zero(head_yaw);
+        let (sy, cy) = yaw.sin_cos();
+        let head_right_x = -cy;
+        let head_right_z = sy;
+
+        let pan_for = |pos: firn_sim::glam::DVec3| -> f32 {
+            let dx = finite_or_zero((pos.x - snap.com.x) as f32);
+            let dz = finite_or_zero((pos.z - snap.com.z) as f32);
+            let lateral = dx * head_right_x + dz * head_right_z;
+            (lateral * 0.35).clamp(-0.9, 0.9)
+        };
+
+        let avg_hardness = 0.5
+            * (clamp_finite(snap.skis[0].hardness as f32, 0.0, 1.0)
+                + clamp_finite(snap.skis[1].hardness as f32, 0.0, 1.0));
+        let avg_sink = 0.5
+            * (clamp_finite(snap.skis[0].sinkage as f32, 0.0, 1.0)
+                + clamp_finite(snap.skis[1].sinkage as f32, 0.0, 1.0));
+        let softness =
+            ((1.0 - avg_hardness) * 0.75 + (avg_sink * 2.5).min(1.0) * 0.25).clamp(0.0, 1.0);
+
+        match *event {
+            SimEvent::Landing { speed } => Some(Self::Landing {
+                speed: clamp_finite(speed as f32, 0.0, 40.0),
+                softness,
+            }),
+            SimEvent::Takeoff => Some(Self::Takeoff),
+            SimEvent::PolePush => Some(Self::PolePush),
+            SimEvent::EdgeChange { right } => {
+                let load = clamp_finite(
+                    0.5 * (snap.skis[0].load + snap.skis[1].load) as f32,
+                    0.0,
+                    4000.0,
+                );
+                Some(Self::EdgeChange { right, load })
+            }
+            SimEvent::BindingRelease { ski } => Some(Self::BindingRelease {
+                ski: (ski.min(1)) as u8,
+            }),
+            SimEvent::Crash { energy } => Some(Self::Crash {
+                energy: clamp_finite(energy as f32, 0.0, 50_000.0),
+            }),
+            SimEvent::ObstacleHit {
+                position,
+                speed,
+                rock,
+            } => Some(Self::ObstacleHit {
+                speed: clamp_finite(speed as f32, 0.0, 60.0),
+                rock,
+                pan: pan_for(position),
+            }),
+            SimEvent::CrustBreak { ski } => {
+                let idx = ski.min(1);
+                let load = clamp_finite(snap.skis[idx].load as f32, 0.0, 4000.0);
+                Some(Self::CrustBreak {
+                    ski: idx as u8,
+                    load,
+                })
+            }
+            SimEvent::BodyImpact { position, speed } => Some(Self::BodyImpact {
+                speed: clamp_finite(speed as f32, 0.0, 50.0),
+                softness,
+                pan: pan_for(position),
+            }),
+            SimEvent::Restart => None,
+        }
+    }
+}
+
+/// Fixed-capacity bounded queue for offline or single-threaded event buffering.
+pub const EVENT_QUEUE_CAPACITY: usize = 64;
+
+#[derive(Clone, Debug)]
+pub struct EventQueue {
+    buf: [Option<SoundEvent>; EVENT_QUEUE_CAPACITY],
+    head: usize,
+    tail: usize,
+    len: usize,
+}
+
+impl Default for EventQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EventQueue {
+    pub const fn new() -> Self {
+        Self {
+            buf: [None; EVENT_QUEUE_CAPACITY],
+            head: 0,
+            tail: 0,
+            len: 0,
+        }
+    }
+
+    /// Pushes an event, returning `false` if the queue is full.
+    pub fn push(&mut self, event: SoundEvent) -> bool {
+        if self.len >= EVENT_QUEUE_CAPACITY {
+            return false;
+        }
+        self.buf[self.head] = Some(event);
+        self.head = (self.head + 1) % EVENT_QUEUE_CAPACITY;
+        self.len += 1;
+        true
+    }
+
+    pub fn pop(&mut self) -> Option<SoundEvent> {
+        if self.len == 0 {
+            return None;
+        }
+        let item = self.buf[self.tail].take();
+        self.tail = (self.tail + 1) % EVENT_QUEUE_CAPACITY;
+        self.len -= 1;
+        item
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+}
