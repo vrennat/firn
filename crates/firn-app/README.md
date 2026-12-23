@@ -58,6 +58,8 @@ The default size is 1920×1080. Captures go to `evidence/3` for sled and `eviden
 
 When the adapter supports timestamps, the still prints GPU intervals. The separate `-gpu.csv` contains 24 raw samples during the warm-up. Adjacent intervals may overlap. Zero indicates an inactive pass. Keep the same build, scene, settings, GPU and output size for comparisons.
 
+See [frame and pass measurements](PERFORMANCE.md) for the M2 Max results and reproduction commands.
+
 Run the native adapter test with `cargo test -p firn-app carved_skidded_and_deep_tracks_wrap_and_scroll -- --ignored`.
 
 ## Integration
