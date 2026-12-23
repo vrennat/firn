@@ -22,6 +22,7 @@ pub mod demo;
 pub mod input;
 pub mod math;
 pub mod ski;
+pub mod skier;
 pub mod snapshot;
 pub mod snow;
 pub mod terrain;

@@ -1,0 +1,324 @@
+//! The skier: four bodies, two actuated legs and a balance controller
+//! (SPEC section 8).
+//!
+//! Every muscle is a pair of equal and opposite forces between two bodies. The
+//! only outside forces are gravity, snow, air and, at assist level 2, a logged
+//! righting torque.
+
+mod control;
+mod tuning;
+
+use glam::{DQuat, DVec3};
+use serde::{Deserialize, Serialize};
+
+pub use control::{Controller, Drive, Sense};
+pub use tuning::{Assist, SkierTuning};
+
+use crate::input::{ControlScheme, InputFrame};
+use crate::math::{Pose, clamp, exp, fmax, fmin, look_rotation};
+use crate::ski::{Body, ExternalLoad, Ski, SkiShape, SolverTuning, free_flight, step_body};
+use crate::snow::{Marks, SnowTiles, SnowTuning, Spray};
+use crate::terrain::Terrain;
+
+/// Ankle in the foot frame, whose origin is on the ski base.
+pub const ANKLE: DVec3 = DVec3::new(0.0, 0.14, -0.03);
+/// Hip joint in the pelvis frame. Index 0 is the left.
+pub const HIP: [DVec3; 2] = [
+    DVec3::new(0.105, -0.035, 0.0),
+    DVec3::new(-0.105, -0.035, 0.0),
+];
+/// Waist joint in the pelvis and upper-body frames.
+pub const WAIST: [DVec3; 2] = [DVec3::new(0.0, 0.10, 0.0), DVec3::new(0.0, -0.30, 0.0)];
+
+/// What one leg does this tick. Forces are in world axes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Leg {
+    /// Force on the pelvis at the hip. The boot gets the opposite.
+    pub force: DVec3,
+    /// Torque on the foot, and on the pelvis at the hip.
+    pub boot_torque: DVec3,
+    pub hip_torque: DVec3,
+    pub length: f64,
+    /// Largest share of any joint limit in use, 1 when saturated.
+    pub effort: f64,
+}
+
+/// Forces from outside other than snow and gravity, summed for the tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Outside {
+    pub drag: DVec3,
+    /// Assist torque on the pelvis and its power.
+    pub assist: DVec3,
+    pub assist_power: f64,
+}
+
+/// World things a skier touches in a tick.
+pub struct Scene<'a> {
+    pub terrain: &'a dyn Terrain,
+    pub tiles: &'a mut SnowTiles,
+    pub spray: &'a mut Spray,
+    pub marks: &'a mut Marks,
+    pub snow: &'a SnowTuning,
+    pub solver: &'a SolverTuning,
+    pub wind: DVec3,
+}
+
+#[derive(Clone, Debug)]
+pub struct Skier {
+    pub upper: Body,
+    pub pelvis: Body,
+    pub feet: [Body; 2],
+    pub skis: [Ski; 2],
+    pub tune: SkierTuning,
+    pub control: Controller,
+    pub legs: [Leg; 2],
+    /// What the controller asked of the muscles this tick.
+    pub drive: Drive,
+    pub outside: Outside,
+    /// 0 upright, 1 tucked.
+    pub tuck: f64,
+}
+
+impl Skier {
+    pub fn new(shape: &SkiShape, tune: SkierTuning, solver: &SolverTuning) -> Self {
+        let body = |mass, inertia, centre| Body {
+            pose: Pose::IDENTITY,
+            velocity: DVec3::ZERO,
+            spin: DVec3::ZERO,
+            mass,
+            inertia,
+            centre,
+        };
+        let foot = body(
+            14.5,
+            DVec3::new(1.35, 1.25, 0.24),
+            DVec3::new(0.0, 0.15, -0.01),
+        );
+        let ski = || Ski::new(shape.clone(), Pose::IDENTITY, solver);
+        Self {
+            upper: body(40.0, DVec3::new(2.3, 1.2, 2.2), DVec3::new(0.0, 0.03, 0.03)),
+            pelvis: body(18.0, DVec3::new(0.24, 0.22, 0.24), DVec3::ZERO),
+            feet: [foot; 2],
+            skis: [ski(), ski()],
+            tune,
+            control: Controller::default(),
+            legs: [Leg::default(); 2],
+            drive: Drive::default(),
+            outside: Outside::default(),
+            tuck: 0.0,
+        }
+    }
+
+    pub fn bodies(&self) -> [&Body; 4] {
+        [&self.upper, &self.pelvis, &self.feet[0], &self.feet[1]]
+    }
+
+    pub fn mass(&self) -> f64 {
+        self.bodies().iter().map(|b| b.mass).sum()
+    }
+
+    pub fn com(&self) -> DVec3 {
+        let sum: DVec3 = self.bodies().iter().map(|b| b.com() * b.mass).sum();
+        sum / self.mass()
+    }
+
+    pub fn velocity(&self) -> DVec3 {
+        let sum: DVec3 = self.bodies().iter().map(|b| b.velocity * b.mass).sum();
+        sum / self.mass()
+    }
+
+    pub fn ankle(&self, i: usize) -> DVec3 {
+        self.feet[i].pose.point(ANKLE)
+    }
+
+    pub fn hip(&self, i: usize) -> DVec3 {
+        self.pelvis.pose.point(HIP[i])
+    }
+
+    /// Stands the skier on the snow at `(x, z)`, gliding along `heading`.
+    pub fn place(&mut self, terrain: &dyn Terrain, x: f64, z: f64, heading: DVec3, speed: f64) {
+        let ground = terrain.surface(x, z);
+        let n = ground.normal();
+        let forward = (heading - n * heading.dot(n)).normalize();
+        // Across a slope the body stands plumb and the skis edge into the hill.
+        let up = (DVec3::Y - forward * forward.y).normalize();
+        let q = look_rotation(forward, up);
+        let left = n.cross(forward);
+        let edge = crate::math::asin(clamp(q.mul_vec3(DVec3::X).dot(n), -1.0, 1.0));
+        let velocity = forward * speed;
+        let origin = DVec3::new(x, ground.height, z);
+        let half = 0.5 * self.tune.stance_width[0];
+        for i in 0..2 {
+            let side = if i == 0 { half } else { -half };
+            let mut p = origin + left * side;
+            p.y = terrain.height(p.x, p.z);
+            let drop = self.skis[i].shape.edge_drop(edge * 1.2);
+            // Edge a little past plumb, as the snow needs.
+            let bite = DQuat::from_rotation_z(clamp(edge * 0.2, -0.1, 0.1));
+            self.feet[i].pose = Pose::new(p + n * drop, q * bite);
+            self.skis[i].reset();
+        }
+        let [bend_upper, bend_pelvis] = self.tune.bend;
+        let pelvis_q = q * DQuat::from_rotation_x(bend_pelvis);
+        let upper_q = q * DQuat::from_rotation_x(bend_upper);
+        let mut hips = origin + up * (ANKLE.y + self.tune.leg[1] + 0.035);
+        for _ in 0..2 {
+            self.pelvis.pose = Pose::new(hips, pelvis_q);
+            let waist = self.pelvis.pose.point(WAIST[0]);
+            self.upper.pose = Pose::new(waist - upper_q * WAIST[1], upper_q);
+            let body = (self.upper.com() * self.upper.mass + self.pelvis.com() * self.pelvis.mass)
+                / (self.upper.mass + self.pelvis.mass);
+            let ahead = (body - origin).dot(forward) - (self.tune.stance_centre + ANKLE.z);
+            hips -= forward * ahead;
+        }
+        for b in [&mut self.upper, &mut self.pelvis] {
+            b.velocity = velocity;
+            b.spin = DVec3::ZERO;
+        }
+        for b in &mut self.feet {
+            b.velocity = velocity;
+            b.spin = DVec3::ZERO;
+        }
+        self.control = Controller::default();
+        self.legs = [Leg::default(); 2];
+        self.outside = Outside::default();
+    }
+
+    /// One tick.
+    pub fn step(
+        &mut self,
+        input: &InputFrame,
+        scheme: ControlScheme,
+        assist: Assist,
+        scene: &mut Scene,
+        dt: f64,
+    ) {
+        let mut control = core::mem::take(&mut self.control);
+        let drive = control.drive(self, input, scheme, assist, scene.terrain, dt);
+        self.control = control;
+        self.drive = drive;
+        self.tuck += (drive.tuck - self.tuck) * (1.0 - exp(-dt / 0.15));
+
+        let mut on_pelvis = (DVec3::ZERO, DVec3::ZERO);
+        for i in 0..2 {
+            let leg = self.leg(i, drive.force[i], drive.torque[i], &drive);
+            on_pelvis.0 += leg.force;
+            on_pelvis.1 += leg.hip_torque + (self.hip(i) - self.pelvis.com()).cross(leg.force);
+            self.legs[i] = leg;
+        }
+
+        // Waist: a stiff ball joint and a muscle torque.
+        let joint = [
+            self.pelvis.pose.point(WAIST[0]),
+            self.upper.pose.point(WAIST[1]),
+        ];
+        let at = (joint[0] + joint[1]) * 0.5;
+        let [k, c] = self.tune.waist_joint;
+        let pull = (joint[0] - joint[1]) * k
+            + (self.pelvis.velocity_at(at) - self.upper.velocity_at(at)) * c;
+        let bend = drive.waist.clamp_length_max(self.tune.waist_torque);
+        let on_upper = (pull, bend + (at - self.upper.com()).cross(pull));
+        on_pelvis.0 -= pull;
+        on_pelvis.1 -= bend + (at - self.pelvis.com()).cross(pull);
+
+        // Air.
+        let area = self.tune.drag_area;
+        let area = area[0] + (area[1] - area[0]) * self.tuck;
+        let air = scene.wind - self.upper.velocity;
+        // Density at the skier's altitude, kg/m³.
+        let rho = 1.225 * exp(-fmax(self.upper.pose.p.y, 0.0) / 9000.0);
+        let drag = air * (0.5 * rho * area * air.length());
+        self.outside = Outside {
+            drag,
+            assist: drive.assist,
+            assist_power: drive.assist.dot(self.pelvis.spin),
+        };
+
+        for i in 0..2 {
+            let leg = self.legs[i];
+            let foot = &mut self.feet[i];
+            let load = ExternalLoad {
+                force: -leg.force,
+                torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force),
+                ..ExternalLoad::default()
+            };
+            step_body(
+                foot,
+                core::slice::from_mut(&mut self.skis[i]),
+                &load,
+                scene.terrain,
+                scene.tiles,
+                scene.spray,
+                scene.snow,
+                scene.solver,
+                dt,
+            );
+        }
+        free_flight(&mut self.upper, on_upper.0 + drag, on_upper.1, dt);
+        free_flight(
+            &mut self.pelvis,
+            on_pelvis.0,
+            on_pelvis.1 + drive.assist,
+            dt,
+        );
+    }
+
+    /// Turns a wanted leg wrench into one human joints can give. `force` is
+    /// wanted on the pelvis side, `torque` on the foot.
+    fn leg(&self, i: usize, force: DVec3, torque: DVec3, drive: &Drive) -> Leg {
+        let t = &self.tune;
+        let (hip, ankle) = (self.hip(i), self.ankle(i));
+        let r = hip - ankle;
+        let length = r.length();
+        let axis = r / length;
+        let mut effort: f64 = 0.0;
+        let mut limit = |x: f64, most: f64| {
+            effort = fmax(effort, (x / most).abs());
+            clamp(x, -most, most)
+        };
+
+        // Boot: roll about the ski, flex about its side axis, twist along the leg.
+        // Roll and flex are taken square to the leg, so the three add up to the
+        // whole torque and nothing is lost when the ski is edged.
+        let fwd = self.feet[i].pose.forward();
+        let fwd = (fwd - axis * fwd.dot(axis)).normalize_or_zero();
+        let side = axis.cross(fwd);
+        let twist = limit(torque.dot(axis), t.twist);
+        let roll = limit(torque.dot(fwd), t.boot_roll);
+        let flex = limit(torque.dot(side), t.boot_flex);
+        let boot = fwd * roll + side * flex;
+
+        // Hip: whatever is needed so that a leg with no mass is in balance.
+        let across = force - axis * force.dot(axis);
+        let on_leg = r.cross(across);
+        let hip_need = -on_leg - boot;
+        let h = drive.heading;
+        let l = axis.cross(h).normalize_or_zero();
+        let h = l.cross(axis);
+        let hip_torque =
+            h * limit(hip_need.dot(h), t.hip_side) + l * limit(hip_need.dot(l), t.hip_fore);
+        let on_leg = -(boot + hip_torque);
+        let across = on_leg.cross(r) / (length * length);
+
+        // Muscle along the leg, plus bone and tendon at the ends of its travel.
+        let mut push = force.dot(axis);
+        effort = fmax(effort, push / t.leg_force);
+        push = clamp(push, -300.0, t.leg_force);
+        let closing = (self.feet[i].velocity_at(ankle) - self.pelvis.velocity_at(hip)).dot(axis);
+        let [k, c] = t.leg_stop;
+        let short = t.leg_limits[0] - length;
+        let long = length - t.leg_limits[1];
+        if short > 0.0 {
+            push += fmax(k * short + c * closing, 0.0);
+        } else if long > 0.0 {
+            push -= fmax(k * long - c * closing, 0.0);
+        }
+        Leg {
+            force: axis * push + across,
+            boot_torque: boot + axis * twist,
+            hip_torque: hip_torque - axis * twist,
+            length,
+            effort: fmin(effort, 1.0),
+        }
+    }
+}
