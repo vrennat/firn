@@ -1,0 +1,90 @@
+//! Little-endian v1. Cache only the expensive static inputs. Regenerate
+//! placement and land maps, and apply weather independently of the seed.
+use crate::{M, Mountainside, N, World, maps::H};
+use std::io::Read;
+const MAGIC: &[u8; 8] = b"FIRN\x01\0\0\0";
+const PAYLOAD: usize = 4 * N * N + M * M + H * H * 16;
+
+fn checksum(data: &[u8]) -> u32 {
+    data.iter()
+        .fold(2166136261, |h, &b| (h ^ b as u32).wrapping_mul(16777619))
+}
+fn take<const K: usize>(input: &mut &[u8]) -> Result<[u8; K], String> {
+    let mut out = [0; K];
+    input
+        .read_exact(&mut out)
+        .map_err(|_| "short world cache")?;
+    Ok(out)
+}
+impl World {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(PAYLOAD + 1024);
+        bytes.extend(MAGIC);
+        bytes.extend(self.seed().to_le_bytes());
+        for (name, x, z) in &self.side.drops {
+            bytes.push(name.len() as u8);
+            bytes.extend(name.as_bytes());
+            bytes.extend(x.to_le_bytes());
+            bytes.extend(z.to_le_bytes());
+        }
+        for &y in self.ground() {
+            bytes.extend(y.to_le_bytes())
+        }
+        bytes.extend(&self.side.mask);
+        bytes.extend(self.horizon.as_flattened());
+        bytes.extend(checksum(&bytes).to_le_bytes());
+        bytes
+    }
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if !(PAYLOAD + 20..=PAYLOAD + 1024).contains(&bytes.len()) || !bytes.starts_with(MAGIC) {
+            return Err("invalid world size or version".into());
+        }
+        let (body, mut end) = bytes.split_at(bytes.len() - 4);
+        if checksum(body) != u32::from_le_bytes(take(&mut end)?) {
+            return Err("world checksum mismatch".into());
+        }
+        let mut src = &body[8..];
+        let seed = u64::from_le_bytes(take(&mut src)?);
+        let mut drops: [(String, f64, f64); 6] = Default::default();
+        for drop in &mut drops {
+            let len = take::<1>(&mut src)?[0] as usize;
+            if !(1..=128).contains(&len) {
+                return Err("invalid drop name length".into());
+            }
+            let name = std::str::from_utf8(src.get(..len).ok_or("short name")?)
+                .map_err(|_| "invalid name")?;
+            src = &src[len..];
+            let x = f64::from_le_bytes(take(&mut src)?);
+            let z = f64::from_le_bytes(take(&mut src)?);
+            if !(0.0..3200.).contains(&x) || !(0.0..3200.).contains(&z) {
+                return Err("drop outside world".into());
+            }
+            *drop = (name.into(), x, z);
+        }
+        if src.len() != PAYLOAD {
+            return Err("invalid payload length".into());
+        }
+        let mut ground = Vec::with_capacity(N * N);
+        for _ in 0..N * N {
+            let y = f32::from_le_bytes(take(&mut src)?);
+            if !(-500.0..9000.).contains(&y) {
+                return Err("invalid ground".into());
+            }
+            ground.push(y)
+        }
+        let (m, rays) = src.split_at(M * M);
+        if m.iter().any(|&b| b > 7) {
+            return Err("invalid mask".into());
+        }
+        let horizon = rays.as_chunks::<16>().0.to_vec();
+        Ok(Self::assemble(
+            Mountainside {
+                ground,
+                mask: m.to_vec(),
+                drops,
+                seed,
+            },
+            horizon,
+        ))
+    }
+}
