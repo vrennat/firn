@@ -7,6 +7,10 @@ use std::collections::BinaryHeap;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Mountain {
+    crest: Vec<(f64, f64)>,
+    crown: Vec<(f64, f64)>,
+    piste_path: Vec<(f64, f64)>,
+    pub lines_of_descent: [Vec<(f64, f64)>; 6],
     face: Vec<(f64, f64)>,
     shoulder: Vec<(f64, f64)>,
     lines: Vec<Line>,
@@ -97,7 +101,11 @@ impl Mountain {
                     }
                 })
         };
-        if !valid(&m.face, false)
+        if !valid(&m.crest, false)
+            || !valid(&m.crown, false)
+            || !valid(&m.piste_path, true)
+            || m.lines_of_descent.iter().any(Vec::is_empty)
+            || !valid(&m.face, false)
             || !valid(&m.shoulder, false)
             || m.lines
                 .iter()
@@ -113,14 +121,14 @@ impl Mountain {
         }
         Ok(m)
     }
+    pub fn piste_x(&self, z: f64) -> f64 {
+        curve(&self.piste_path, z, true)
+    }
     fn skeleton(&self, seed: u64, r: Relief) -> Vec<f32> {
         let mut h = Vec::with_capacity(C * C);
         for j in 0..C {
             let z = j as f64 * 8.;
-            let face = curve(&self.face, z, false);
-            let slope =
-                (curve(&self.face, z - 8., false) - curve(&self.face, z + 8., false)).abs() / 16.;
-            let shelf = curve(&self.shoulder, z, false);
+            let bench = self.piste_x(z);
             let lines: Vec<_> = self
                 .lines
                 .iter()
@@ -128,27 +136,55 @@ impl Mountain {
                 .collect();
             for i in 0..C {
                 let x = i as f64 * 8.;
-                let warp = 75. * noise(seed, x / 340., z / 381.)
-                    + 13. * noise(seed ^ 15, x / 97., z / 145.);
-                let u = x + warp * ease(70., 430., z);
-                let mut ridges = 0.;
+                let warp = 58. * noise(seed, x / 305., z / 389.)
+                    + 17. * noise(seed ^ 15, x / 98., z / 152.);
+                let crest =
+                    curve(&self.crest, x, false) + 11. * noise(seed ^ 32, x / 89., z / 124.);
+                let d = z - crest;
+                let crown = curve(&self.crown, x, false);
+                let chain = d + ease(0., 1500., d) * (crest - 300.);
+                let base = if d < 0. {
+                    crown + 1.03 * d
+                } else {
+                    curve(&self.face, chain, false) + (crown - 2820.) * ease(1150., 0., d)
+                };
+                let mut ribs = 0.;
                 for &(mid, width, amp) in &lines {
-                    let d = (u - mid) / width;
-                    ridges += amp * libm::exp(-d * d);
+                    let t = (x + warp - mid) / width;
+                    let profile = if amp > 0. {
+                        libm::exp(-1.58 * (t * t + 0.003).sqrt())
+                    } else {
+                        libm::exp(-t * t)
+                    };
+                    ribs += amp * profile
                 }
-                let blend = ease(2260., 2740., x + warp * 0.45);
-                let mut a = (u + 12. * noise(seed ^ 9, x / 52., z / 70.)) / 200.;
-                let mut b = (z + 65. * noise(seed ^ 4, x / 240., z / 320.)) / 287.;
+                let mut a = (x + warp) / 170.;
+                let mut b = (z + 77. * noise(seed ^ 4, x / 249., z / 344.)) / 268.;
                 let mut detail = 0.;
-                for amp in [29., 13., 5.6, 2.35, 1.] {
+                for amp in [20., 9., 4., 1.95, 0.9] {
                     let n = noise(seed ^ 17, a, b);
-                    detail += amp * (0.35 - n.abs() + n * 0.56);
+                    detail += amp * (0.36 - n.abs() + 0.4 * n);
                     (a, b) = (1.74 * a - 1.02 * b, 1.02 * a + 1.74 * b);
                 }
-                let scale = ease(3180., 800., z) * (0.32 + 0.68 * ease(80., 435., z));
-                let relief = r.ridge * ridges * scale
-                    + detail * r.detail * (0.07 + 0.93 * scale) * (0.43 + 0.58 * slope);
-                h.push((lerp(face, shelf, blend) + relief * (1. - 0.78 * blend)) as f32)
+                let fade = ease(2950., 1130., z);
+                let relief = r.ridge * ribs * ease(0., 380., d) * fade;
+                let rough = detail * r.detail * (0.15 + 0.68 * fade);
+                let edge = 0.47 * ((x - 2990.).max(0.) + (140. - x).max(0.)) * ease(2300., 400., z);
+                let shelf = curve(&self.shoulder, z, false);
+                let blend = ease(2250., bench - 40., x + 0.23 * warp);
+                let east = shelf + 0.14 * (x - bench) + 26. * noise(seed ^ 5, x / 190., z / 260.);
+                let y = lerp(base + relief, east, blend) + rough * (1. - 0.42 * blend) - edge;
+                // The river drains west. A low opposite bank closes the valley.
+                let river = 3060. + 42. * sin(x / 345.) + 31. * noise(seed, x / 280., 3.);
+                let bench_height = 1644.
+                    + 0.006 * x
+                    + 0.23 * (z - river - 31.).max(0.)
+                    + 0.09 * (river - z).max(0.);
+                h.push(lerp(
+                    y,
+                    bench_height,
+                    ease(2770., river, z) * ease(54., 200., (x - bench).abs()),
+                ) as f32)
             }
         }
         erode(&mut h);
@@ -162,7 +198,7 @@ impl Mountain {
             let z = j as f64 * 2.;
             let i0 = (j / 4).min(C - 2);
             let v = j as f64 / 4. - i0 as f64;
-            let scale = 0.08 + ease(3180., 1280., z) * ease(75., 300., z);
+
             for i in 0..N {
                 let x = i as f64 * 2.;
                 let k = (i / 4).min(C - 2);
@@ -192,11 +228,19 @@ impl Mountain {
                 )
                 .0;
                 let warp = noise(seed ^ 48, x / 87., z / 118.);
+                let slope = ((row(i0 + 1) - row(i0)).powi(2)
+                    + ((coarse[i0 * C + (k + 1)] - coarse[i0 * C + k]) as f64).powi(2))
+                .sqrt()
+                    / 8.;
+                let crag = ease(0.58, 1.04, slope);
+                let scale =
+                    ease(3090., 2540., z) * (0.14 + 1.62 * crag + 0.47 * ease(0., 0.78, warp));
                 for &band in &self.bands {
                     let delta = y - band - 0.06 * x - 19. * warp;
                     if delta.abs() < 60. {
                         let hardness = ease(-0.2, 0.45, noise(seed ^ 71, x / 170., band / 96.));
-                        y += r.rock
+                        y += crag
+                            * r.rock
                             * hardness
                             * ease(60., 3., delta.abs())
                             * (ease(-1., 1., delta) - 0.5);
@@ -250,7 +294,7 @@ impl Mountain {
         let old = matches!(stamp, Smooth(..)).then(|| h.to_vec());
         let range =
             |c: f64, d: f64| ((c - d) * 0.5) as usize..=(((c + d) * 0.5) as usize).min(N - 1);
-        let target = curve(&self.face, cz, false);
+        let target = curve(&self.face, cz - 300., false);
         let pitch = ((curve(&self.face, cz - l, false) - curve(&self.face, cz + l, false))
             / (2. * l))
             .clamp(0.03, 0.32);
@@ -290,11 +334,9 @@ impl Mountain {
             let dz = z - cz;
             let v = dz / l;
             let shelf = curve(&self.shoulder, z, false);
-            let phase = TAU * v + 0.58 * sin(3.6 * v);
-            let turn = 0.81 * sin(phase) + 0.19 * sin(2.8 * v);
-            let tangent =
-                a / l * (0.81 * cos(phase) * (TAU + 2.088 * cos(3.6 * v)) + 0.532 * cos(2.8 * v));
-            for i in range(cx, if piste { a.abs() + 105. } else { w + 40. }) {
+            let turn = (self.piste_x(z) - cx) / 138.;
+            let tangent = (self.piste_x(z + 1.) - self.piste_x(z - 1.)) * 0.5;
+            for i in range(cx, if piste { 414. } else { w + 40. }) {
                 let x = i as f64 * 2.;
                 let dx = x - cx;
                 let u = dx / w;
@@ -390,15 +432,15 @@ impl Mountain {
                         }
                     }
                     Piste(..) => {
-                        let offset = dx - a * turn;
+                        let offset = x - self.piste_x(z);
                         let d = offset / (1. + tangent * tangent).sqrt();
                         let mut grade = shelf
-                            + offset * (-0.37 * tangent / (1. + tangent * tangent) + 0.075 * turn);
+                            + offset * (-0.37 * tangent / (1. + tangent * tangent) + a * turn);
                         for mid in [610., 699., 1690., 1748., 2460.] {
                             grade += 1.32 * ease(25., 0., (z - mid).abs());
                         }
-                        y = lerp(y, grade, ease(81., w + 4., d.abs()));
-                        if d.abs() < w + 9. {
+                        y = lerp(y, grade, ease(l, w + 4., d.abs()) * ease(0., cz - 4., z));
+                        if z >= cz - 4. && d.abs() < w + 9. {
                             flags = CLEAR;
                             if d.abs() <= w {
                                 flags |= GROOM | TRAIL
@@ -415,6 +457,7 @@ impl Mountain {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn downstream(h: &[f32], n: usize, i: usize) -> (usize, f32) {
     let mut best = (i, 0.);
     if i < n || i >= n * (n - 1) || i.is_multiple_of(n) || i % n == n - 1 {
@@ -440,31 +483,66 @@ pub(crate) fn flow(h: &[f32], n: usize) -> Vec<f32> {
     order.sort_unstable_by(|&i, &j| h[j].total_cmp(&h[i]));
     let mut water = vec![1.; h.len()];
     for i in order {
-        let (j, _) = downstream(h, n, i);
-        if j != i {
-            water[j] += water[i]
+        if i < n || i >= n * (n - 1) || i.is_multiple_of(n) || i % n == n - 1 {
+            continue;
+        }
+        let mut total = 0.;
+        let parts = neighbors(i, n).map(|(j, d)| {
+            let slope = ((h[i] - h[j]) * d).max(0.);
+            let weight = slope * slope * slope * d;
+            total += weight;
+            (j, weight)
+        });
+        if total > 0. {
+            for (j, p) in parts {
+                water[j] += water[i] * (p / total)
+            }
         }
     }
     water
 }
+
+fn neighbors(i: usize, n: usize) -> [(usize, f32); 8] {
+    let d = std::f32::consts::FRAC_1_SQRT_2;
+    [
+        (i - 1, 1.),
+        (i + 1, 1.),
+        (i - n, 1.),
+        (i + n, 1.),
+        (i - n - 1, d),
+        (i - n + 1, d),
+        (i + n - 1, d),
+        (i + n + 1, d),
+    ]
+}
+
 fn erode(h: &mut [f32]) {
-    for _ in 0..7 {
+    for _ in 0..5 {
         drain(h, C);
-        let water = flow(h, C);
-        let mut next = h.to_vec();
-        for i in 0..h.len() {
-            let (j, dy) = downstream(h, C, i);
-            if i == j {
+        let area = flow(h, C);
+        for i in C..h.len() - C {
+            if i % C == 0 || i % C == C - 1 {
                 continue;
             }
-            let cut = (0.005 * water[i].sqrt()).min(0.066) * dy;
-            let slip = 0.22 * (dy - 6.4).max(0.);
-            next[i] -= cut + slip;
-            next[j] += slip + cut * 0.16;
+            let rise = (h[i + 1] - h[i - 1]).hypot(h[i + C] - h[i - C]) * 0.5;
+            h[i] -= (0.004 * area[i].sqrt()).min(0.082) * rise;
+        }
+    }
+    for _ in 0..4 {
+        let mut next = h.to_vec();
+        for i in C..h.len() - C {
+            if i % C == 0 || i % C == C - 1 {
+                continue;
+            }
+            for (j, d) in neighbors(i, C) {
+                let slip = 0.105 * ((h[i] - h[j]) * d - 7.6).max(0.);
+                next[i] -= slip;
+                next[j] += slip;
+            }
         }
         h.copy_from_slice(&next)
     }
-    drain(h, C);
+    drain(h, C)
 }
 
 // Priority flood from the open boundary. One representable step guarantees
