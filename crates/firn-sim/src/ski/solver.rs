@@ -21,7 +21,7 @@ use super::beam::{BAND, Banded, Beam, DOF, Interp, MAX_DOF, factor, multiply, so
 use super::shape::{CLAMP, SkiShape};
 use crate::math::{G, Pose, clamp, exp, fabs, fmax, fmin, sqrt};
 use crate::snow::contact::{Ground, StripLaw, strip};
-use crate::snow::{CELL, ContactProfile, Parcel, SnowTiles, SnowTuning, Spray};
+use crate::snow::{CELL, ContactProfile, Parcel, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
 
 const TRACE: bool = false;
@@ -1598,12 +1598,21 @@ fn throw(
         } else {
             let out = 0.8 + 0.55 * fabs(slip) + 0.10 * speed;
             let up = 0.6 + 0.16 * speed + 0.25 * fabs(slip);
-            spray.throw(Parcel {
-                position: at,
-                velocity: velocity * 0.55 + lateral * side * out + DVec3::Y * up,
-                mass: *mass,
-                density: rho,
-                age: 0.0,
+            let edge = [
+                pose.point(DVec3::new(0.0, 0.0, 0.7)),
+                pose.point(DVec3::new(0.0, 0.0, -0.7)),
+            ];
+            spray.throw(Thrown {
+                parcel: Parcel {
+                    position: at,
+                    velocity: velocity * 0.55 + lateral * side * out + DVec3::Y * up,
+                    mass: *mass,
+                    density: rho,
+                    age: 0.0,
+                },
+                edge,
+                previous_edge: [edge[0] - velocity * 0.014, edge[1] - velocity * 0.014],
+                span: 0.014,
             });
         }
         *mass = 0.0;
