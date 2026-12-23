@@ -2,6 +2,7 @@
 //! See `SPEC.md` sections 10 to 14.
 
 pub mod audio;
+pub mod character;
 pub mod mesh;
 
 pub use firn_sim;
