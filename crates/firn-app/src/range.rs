@@ -372,3 +372,25 @@ pub fn fringe(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn drainage_cuts_channels_without_raising_outlet_or_editing_play_area() {
+        let axis = [-6000., -3000., 0., 3000., 6000., 9000., 12000.];
+        let n = axis.len();
+        let mut h: Vec<_> = (0..n * n)
+            .map(|i| 3000. - (i % n) as f32 * 70. + (i / n).abs_diff(2) as f32 * 90.)
+            .collect();
+        let old = h.clone();
+        erode(&mut h, &axis);
+        for (i, y) in h.iter().enumerate() {
+            assert!(y.is_finite() && *y <= old[i]);
+            if i % n == n - 1 || Vec2::new(axis[i % n], axis[i / n]).length() <= 3700. {
+                assert_eq!(*y, old[i]);
+            }
+        }
+        assert!(h[2 * n + 4] < old[2 * n + 4]);
+    }
+}

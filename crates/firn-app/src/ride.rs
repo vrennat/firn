@@ -181,15 +181,10 @@ mod tests {
         assert_eq!(s.tick, 51);
         assert!((r.advance(0.0005, InputFrame::default()).time - 0.0505).abs() < 1e-8);
     }
-}
-
-#[cfg(test)]
-mod marks_tests {
-    use super::*;
-    use glam::Vec3Swizzles;
 
     #[test]
     fn demo_carve_has_no_half_metre_wobble() {
+        use glam::Vec3Swizzles;
         let mut ride = Ride::new(Lane::Groomed);
         for _ in 0..64 {
             ride.advance(0.05, Default::default());

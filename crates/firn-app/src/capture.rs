@@ -62,7 +62,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         "character" => Ride::mountain(5, None)?,
         "powder" => Ride::mountain(3, Some((1280., 1770.)))?,
         "summit-north" | "summit-east" | "summit-south" | "summit-west" => Ride::mountain(2, None)?,
-        "valley" => Ride::mountain(3, Some((1580., 3020.)))?,
+        "valley" | "valley-north" | "valley-south" | "valley-east" | "valley-west" => {
+            Ride::mountain(3, Some((1580., 3020.)))?
+        }
         _ => {
             let i = name
                 .strip_prefix("drop-")
@@ -104,15 +106,20 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         at = glam::DVec3::new(-7., ride.hill.height(-7., 138.) + 5., 138.);
     }
     use glam::DVec3;
-    if let Some(direction) = name.strip_prefix("summit-") {
-        view.eye = DVec3::new(1140., ride.hill.height(1140., 433.) + 28., 433.);
+    if let Some((location @ ("summit" | "valley"), direction)) = name.split_once('-') {
+        let (x, z, height, pitch) = if location == "summit" {
+            (1140., 433., 28., -0.22)
+        } else {
+            (1580., 3020., 5., 0.064)
+        };
+        view.eye = DVec3::new(x, ride.hill.height(x, z) + height, z);
         let axis = match direction {
             "north" => -DVec3::Z,
             "east" => DVec3::X,
             "west" => -DVec3::X,
             _ => DVec3::Z,
         };
-        view.direction = (axis - DVec3::Y * 0.22).normalize();
+        view.direction = (axis + DVec3::Y * pitch).normalize();
         view.roll = 0.;
         view.fov = 62.;
     }
