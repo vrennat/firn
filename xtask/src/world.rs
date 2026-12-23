@@ -53,6 +53,20 @@ fn build(seed: u64) -> Result<()> {
         w.trees().len(),
         w.rocks().len()
     );
+    fs::write(
+        "evidence/8/summary.txt",
+        format!(
+            "Seed {seed}, elevation {min:.1} to {max:.1} m, {} trees and {} rocks.\n\
+         Orange marks the piste and yellow marks the cat track. Drop numbers match drops.csv.\n\
+         Slope bands in degrees are blue below 15, green 15–25, yellow 25–35, orange 35–45, red 45–55 and purple above 55.\n\
+         Views are terrain-only. Each timing row covers a disk read and decode or one million snow surface queries.\n\
+         Unfitted = {}. Ground measurements {stats:?}\nFractions of allowed errors {:?}\n",
+            w.trees().len(),
+            w.rocks().len(),
+            targets.unfitted,
+            targets.error(stats).values()
+        ),
+    )?;
     maps(&w, min, max)?;
     let t = Instant::now();
     w.apply_conditions(
@@ -84,6 +98,17 @@ fn build(seed: u64) -> Result<()> {
             black_box(w.surface(black_box(x), black_box(z)));
         }
         metrics += &format!("surface_ns,{run},{}\n", t.elapsed().as_secs_f64() * 1000.);
+    }
+    for run in 1..=5 {
+        let mut rng = firn_sim::math::Pcg32::new(run, 81);
+        let t = Instant::now();
+        for _ in 0..1_000_000 {
+            black_box(w.surface(rng.range(0., 3200.), rng.range(0., 3200.)));
+        }
+        metrics += &format!(
+            "random_surface_ns,{run},{}\n",
+            t.elapsed().as_secs_f64() * 1000.
+        );
     }
     println!("{metrics}");
     fs::write("evidence/8/metrics.csv", metrics)?;

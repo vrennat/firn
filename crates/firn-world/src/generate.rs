@@ -251,6 +251,9 @@ impl Mountain {
         let range =
             |c: f64, d: f64| ((c - d) * 0.5) as usize..=(((c + d) * 0.5) as usize).min(N - 1);
         let target = curve(&self.face, cz, false);
+        let pitch = ((curve(&self.face, cz - l, false) - curve(&self.face, cz + l, false))
+            / (2. * l))
+            .clamp(0.03, 0.32);
         let mut track = Vec::new();
         if cat {
             // Locate a gently descending contour, then round off tight hairpins.
@@ -303,12 +306,18 @@ impl Mountain {
                     Bowl(..) => {
                         // Parabolic cirque floor. Leave some of the eroded bed
                         // visible, particularly around the side walls.
-                        let floor=target - 1.4*a + a*1.9*u*u -0.66*dz + 0.00021*dz*dz;
-                        y=lerp(y,floor,0.84*ease(1.,0.22,u.abs())*ease(1.,0.53,v.abs()))
+                        let floor =
+                            target - 1.4 * a + a * 1.9 * u * u - 0.66 * dz + 0.00021 * dz * dz;
+                        y = lerp(
+                            y,
+                            floor,
+                            0.84 * ease(1., 0.22, u.abs()) * ease(1., 0.53, v.abs()),
+                        )
                     }
                     Lower(..) => y -= a * fade,
                     Raise(..) | Roller(..) => y += a * fade,
-                    Flatten(..) => y = lerp(y, target, fade * a),
+                    // Level across the hill, retaining a draining grade down it.
+                    Flatten(..) => y = lerp(y, target - pitch * dz, fade * a),
                     Smooth(..) if fade > 0. => {
                         let grid = old.as_ref().unwrap();
                         let mut sum = 0.;
@@ -326,7 +335,7 @@ impl Mountain {
                         let d = (dx - 19. * sin(2.1 * v) - 6. * sin(6. * v)) / w;
                         let throat = ease(1., 0.24, d.abs()) * ease(1.32, 0.37, v.abs());
                         // Steepen the entrance and feather out into a broad fan.
-                        let incision=0.04+1.28*ease(-0.65,0.16,v);
+                        let incision = 0.04 + 1.28 * ease(-0.65, 0.16, v);
                         y -= a * throat * incision;
                         if d.abs() < 1.2 && v.abs() < 1. {
                             flags = CLEAR
@@ -460,7 +469,7 @@ fn erode(h: &mut [f32]) {
 
 // Priority flood from the open boundary. One representable step guarantees
 // strict descent even on the filled flats of a long, narrow basin.
-fn drain(h: &mut [f32], n: usize) {
+pub(crate) fn drain(h: &mut [f32], n: usize) {
     let mut seen = vec![false; h.len()];
     let mut q = BinaryHeap::new();
     let key = |v: f32| {

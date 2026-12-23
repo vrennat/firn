@@ -57,7 +57,11 @@ pub(crate) fn derive(side: &Mountainside) -> Vec<Land> {
     let ground: Vec<_> = (0..M * M)
         .map(|k| side.ground[k / M * 2 * N + k % M * 2])
         .collect();
-    let catchment = flow(&ground, M);
+    // Subsampling can skip a narrow outlet. Recondition the drainage
+    // surface without changing the measured local slope and curvature.
+    let mut drainage = ground.clone();
+    crate::generate::drain(&mut drainage, M);
+    let catchment = flow(&drainage, M);
     let directions: [_; 8] = std::array::from_fn(|i| {
         let a = i as f64 * TAU / 8.;
         (

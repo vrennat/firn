@@ -6,7 +6,7 @@
             tile: "USGS_one_meter_x27y419_CO_SanJuan_NF_2017",
             url: "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/CO_SanJuan_NF_2017/TIFF/USGS_one_meter_x27y419_CO_SanJuan_NF_2017.tif",
             licence: "USGS 3DEP public domain, https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e",
-            date: "2017",
+            date: "2017-09-16/2017-10-24",
             input_spacing: 1.0,
             crop_origin: (4506, 4506),
             stats: (
@@ -21,7 +21,7 @@
             tile: "USGS_one_meter_x27y419_CO_SanJuan_NF_2017",
             url: "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/CO_SanJuan_NF_2017/TIFF/USGS_one_meter_x27y419_CO_SanJuan_NF_2017.tif",
             licence: "USGS 3DEP public domain, https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e",
-            date: "2017",
+            date: "2017-09-16/2017-10-24",
             input_spacing: 1.0,
             crop_origin: (2506, 6506),
             stats: (
@@ -36,7 +36,7 @@
             tile: "USGS_one_meter_x27y419_CO_SanJuan_NF_2017",
             url: "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/CO_SanJuan_NF_2017/TIFF/USGS_one_meter_x27y419_CO_SanJuan_NF_2017.tif",
             licence: "USGS 3DEP public domain, https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e",
-            date: "2017",
+            date: "2017-09-16/2017-10-24",
             input_spacing: 1.0,
             crop_origin: (6506, 2506),
             stats: (

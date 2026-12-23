@@ -52,7 +52,10 @@ fn sources() -> Result<Vec<Source>> {
     }
     let mut sources = vec![];
     for (tile, date) in [
-        ("USGS_one_meter_x27y419_CO_SanJuan_NF_2017", "2017"),
+        (
+            "USGS_one_meter_x27y419_CO_SanJuan_NF_2017",
+            "2017-09-16/2017-10-24",
+        ),
         ("swissalti3d_2019_2639-1157", "2019-01-01"),
         ("swissalti3d_2019_2640-1156", "2019-01-01"),
     ] {
@@ -70,10 +73,17 @@ fn sources() -> Result<Vec<Source>> {
             }
             (asset, format!("© swisstopo, OGD with attribution, {CH}"))
         } else {
+            let project = "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/CO_SanJuan_NF_2017";
+            let file = format!("{tile}_meta.xml");
+            let metadata =
+                fs::read_to_string(fetch(&format!("{project}/metadata/{file}"), &file)?)?;
+            if !metadata.contains("<begdate>20170916</begdate>")
+                || !metadata.contains("<enddate>20171024</enddate>")
+            {
+                return Err("USGS survey dates changed".into());
+            }
             (
-                format!(
-                    "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/CO_SanJuan_NF_2017/TIFF/{tile}.tif"
-                ),
+                format!("{project}/TIFF/{tile}.tif"),
                 format!("USGS 3DEP public domain, {US}"),
             )
         };
