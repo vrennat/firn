@@ -157,7 +157,7 @@ impl Objects {
                 // Fade a whole crown if the camera-to-rider segment enters it.
                 let arm = (pose.origin - eye).as_vec3() * glam::Vec3::new(1., 0., 1.);
                 let gap = p - arm * (p.dot(arm) / arm.length_squared().max(0.01)).clamp(0., 1.);
-                ((gap.x.hypot(gap.z) - scale * [0.18, 0.243, 0.138][shape] - 0.68) / 1.3)
+                ((gap.x.hypot(gap.z) - scale * [0.18, 0.243, 0.138][shape] - 0.95) / 0.68)
                     .clamp(0., 1.)
             } else {
                 1.

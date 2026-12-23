@@ -182,3 +182,36 @@ mod tests {
         assert!((r.advance(0.0005, InputFrame::default()).time - 0.0505).abs() < 1e-8);
     }
 }
+
+#[cfg(test)]
+mod marks_tests {
+    use super::*;
+    use glam::Vec3Swizzles;
+
+    #[test]
+    fn demo_carve_has_no_half_metre_wobble() {
+        let mut ride = Ride::new(Lane::Groomed);
+        for _ in 0..64 {
+            ride.advance(0.05, Default::default());
+        }
+        let marks = ride.marks();
+        for ski in 0..2 {
+            let points: Vec<_> = marks
+                .iter()
+                .filter(|m| m.ski == ski)
+                .map(|m| m.position.xz())
+                .collect();
+            assert!(points.len() > 1800);
+            // Each tail sample is about 2 cm apart. Over 25 samples,
+            // check deviation from the chord against the turn's sagitta.
+            let worst = points
+                .windows(26)
+                .map(|w| {
+                    let chord = w[25] - w[0];
+                    chord.perp_dot(w[12] - w[0]).abs() / chord.length()
+                })
+                .fold(0., f64::max);
+            assert!(worst < 0.006, "peak departure {worst} m");
+        }
+    }
+}

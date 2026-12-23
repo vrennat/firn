@@ -71,10 +71,14 @@ fn mark(p: vec2i, l: i32) -> vec4f {
     // cavity keep the entire 12.5 mm profile, including on Medium.
     var displacement=0.;
     if blend>0. {
-        let u=vec2f(origin.z*.48,0.);
-        let avg=(detail(xz+u).x+detail(xz-u).x+detail(xz+u.yx).x+detail(xz-u.yx).x)*.25;
-        let broad=smoothstep(.024,.073,localCut.w);
-        displacement=mix(.09,.89,broad)*mix(avg,localCut.x,.36)*min(1.,.067/origin.z);
+        // Match the parent footprint exactly on the outer seam.
+        let spacing=origin.z*(1.+morph);
+        let u=vec2f(spacing*.52,0.);
+        let crossCut=detail(xz+u)+detail(xz-u)+detail(xz+u.yx)+detail(xz-u.yx);
+        let corners=detail(xz+u+u.yx)+detail(xz+u-u.yx)+detail(xz-u+u.yx)+detail(xz-u-u.yx);
+        let avg=(localCut*4.+crossCut*2.+corners)/16.;
+        let broad=smoothstep(.010,.037,avg.w);
+        displacement=mix(.07,.73,broad)*avg.x*min(1.,.060/spacing);
     }
     let height = mix(cut.x, displacement, blend);
     let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);

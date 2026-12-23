@@ -30,7 +30,15 @@ fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
     let outside = p - p.clamp(Vec2::ZERO, Vec2::splat(3200.));
     let d = outside.length();
     let q = p + Vec2::new(outside.y, outside.x) * noise(p / 740.) * 0.52;
-    let y = h.height(q.x as f64, q.y as f64) as f32;
+    let at = |p: Vec2| h.height(p.x as f64, p.y as f64) as f32;
+    let mut y = at(q);
+    // Attenuate small boundary features away from the tile. Otherwise
+    // a boulder-sized bump extrudes into an entire ridge on the apron.
+    if d > 0. {
+        let delta = Vec2::new(outside.y, outside.x).normalize() * d.min(320.) * 0.085;
+        let mean = (at(q - delta) + at(q + delta) + at(q - 2. * delta) + at(q + 2. * delta)) * 0.25;
+        y += (mean - y) * ease(d / 180.) * 0.8;
+    }
     let relief =
         noise(p / 543.) * 140. + noise(p / 211.) * 51. + noise(p / 83.) * 14. + noise(p / 31.) * 5.;
     let a = ease(d / 2200.);

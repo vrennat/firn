@@ -56,9 +56,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
         "ice" => Ride::new(Lane::Ice),
         "couloir" => Ride::mountain(1, Some((893., 530.)))?,
-        "forest" => Ride::mountain(0, Some((1826., 2310.)))?,
+        "forest" => Ride::mountain(0, Some((1831., 2301.)))?,
         "piste" => Ride::mountain(5, Some((2850., 1080.)))?,
-        "backlit-spray" => Ride::mountain(3, Some((1580., 2960.)))?,
+        "backlit-spray" => Ride::mountain(3, Some((1505., 2990.)))?,
         "character" => Ride::mountain(5, None)?,
         "powder" => Ride::mountain(3, Some((1280., 1770.)))?,
         "summit-north" | "summit-east" | "summit-south" | "summit-west" => Ride::mountain(2, None)?,
@@ -128,14 +128,14 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.roll = 0.;
     }
     let offset = match name {
-        "character" => Some(DVec3::new(-1.35, 0.2, 1.9)),
+        "character" => Some(DVec3::new(-1.49, 0.22, 2.06)),
         "powder" => Some(DVec3::new(1.5, 2.6, -4.4)),
-        "valley" => Some(DVec3::new(0., 2., -28.)),
+        "valley" => Some(DVec3::new(0., 3., -32.)),
         "vista" => Some(glam::DVec3::new(-15., 8.5, -37.)),
         "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
         "backlit-spray" => {
-            renderer.cfg.sun = [-0.035, 0.234, 1.];
-            Some(glam::DVec3::new(1.26, 0.49, -4.4))
+            renderer.cfg.sun = [0.104, 0.253, 1.];
+            Some(glam::DVec3::new(0.89, 0.40, -4.7))
         }
         "powder-trench" => Some(glam::DVec3::new(2.15, 2.18, -4.3)),
         _ => None,
