@@ -71,12 +71,12 @@ fn relief(p: Vec2) -> f32 {
             1.73 * coord.x + 1.14 * coord.y,
             1.73 * coord.y - 1.14 * coord.x,
         ) + 13.;
-        amp *= 0.51;
+        amp *= 0.435;
     }
     1530.
         + mass * (0.70 + noise(q / 2550. + 13.) * 0.37)
-        + hero * 3210.
-        + ridge * (410. + mass * 0.48 + hero * 1050.)
+        + hero * 2770.
+        + ridge * (340. + mass * 0.32 + hero * 580.)
 }
 
 // Steepest descent gives a drainage forest. Accumulate area upstream to
@@ -115,7 +115,7 @@ fn erode(h: &mut [f32], axis: &[f32]) {
     for i in order {
         if let Some((j, l)) = next[i] {
             let r = Vec2::new(axis[i % n], axis[i / n]).length();
-            let k = 0.57 * area[i].sqrt() / l * ease((r - 3700.) / 1600.);
+            let k = 0.21 * area[i].sqrt() / l * ease((r - 3700.) / 1600.);
             h[i] = (h[i] + k * h[j]) / (1. + k);
         }
     }
@@ -128,12 +128,12 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
         Vec2::new(140., 280.)
     };
     let mut half = vec![0f32];
-    let mut step = 16f32;
+    let mut step = 21f32;
     while *half.last().unwrap() < 40000. {
         let v = half.last().unwrap() + step;
         half.push(v);
         if v > 2300. {
-            step = (step * 1.035).min(290.);
+            step = (step * 1.026).min(238.);
         }
     }
     let axis: Vec<_> = half
@@ -161,6 +161,25 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
         }
     }
     erode(&mut h, &axis);
+    // On axis-aligned views a single long cell can be ten times as
+    // deep as it is wide. Suppress sub-cell channels along the short axis.
+    let original = h.clone();
+    for j in 1..n - 1 {
+        for i in 1..n - 1 {
+            let dx = axis[i + 1] - axis[i];
+            let dz = axis[j + 1] - axis[j];
+            let (stride, ratio) = if dx < dz { (1, dz / dx) } else { (n, dx / dz) };
+            let k = j * n + i;
+            let width = ((ratio * 0.52) as usize).min(7);
+            let mut weight = 1.;
+            for t in 1..=width {
+                let f = 1. - t as f32 / (width as f32 + 1.);
+                h[k] += (original[k - t * stride] + original[k + t * stride]) * f;
+                weight += 2. * f;
+            }
+            h[k] /= weight;
+        }
+    }
     let mut vertices = Vec::with_capacity(h.len());
     let mut indices = Vec::with_capacity(6 * n * n);
     let key = Vec2::new(sun.x, sun.z).normalize_or_zero();

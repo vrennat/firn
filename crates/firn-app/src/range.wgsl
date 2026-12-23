@@ -22,8 +22,8 @@ struct Summit {
     let sun=1.-smoothstep(.34,.63,s.horizon);
     let diffuse=saturate(dot(n,key)*1.24);
     let rock=noise(w.xz*.013+w.y*.004)+noise(w.xz*.043)*.38;
-    let cover=smoothstep(.69,.83,n.y + .15*(rock-.65));
-    let shadow=mix(vec3f(.021,.041,.105),vec3f(.112,.239,.53),cover);
+    let cover=smoothstep(.61,.76,n.y + .15*(rock-.65));
+    let shadow=mix(vec3f(.045,.077,.171),vec3f(.148,.29,.59),cover);
     let face=mix(vec3f(.22,.19,.205),vec3f(1.03,1.,.97),cover);
     let c=shadow+face*sun*diffuse*frame.direct.rgb;
     return vec4f(rangeAir(s.p,c),1.);

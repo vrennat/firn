@@ -66,7 +66,17 @@ fn mark(p: vec2i, l: i32) -> vec4f {
     let xz = mix(vec2f(cell), vec2f(parent * 2), morph) * origin.z + 0.025;
     let localCut = detail(xz);
     let blend = weight(xz);
-    let height = mix(cut.x, localCut.x, blend);
+    // A two-centimetre carve aliases badly on a 5–20 cm vertex grid.
+    // Band-limit displacement alone. The fragment normal, gloss and
+    // cavity keep the entire 12.5 mm profile, including on Medium.
+    var displacement=0.;
+    if blend>0. {
+        let u=vec2f(origin.z*.48,0.);
+        let avg=(detail(xz+u).x+detail(xz-u).x+detail(xz+u.yx).x+detail(xz-u.yx).x)*.25;
+        let broad=smoothstep(.024,.073,localCut.w);
+        displacement=mix(.09,.89,broad)*mix(avg,localCut.x,.36)*min(1.,.067/origin.z);
+    }
+    let height = mix(cut.x, displacement, blend);
     let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
     let skirt=select(0.,150.*smoothstep(49.,59.,f32(edge)),l==9);
     let p = vec3f(xz.x - frame.eye.x, altitude + height-skirt, xz.y - frame.eye.z);
@@ -85,7 +95,7 @@ fn crystals(p: vec2f, v: vec3f, scale: f32, density: f32, radius: f32) -> f32 {
     let dy = dpdy(q);
     let signed = fract(q) - .18 - .64 * vec2f(hash(tile + 31.), hash(tile - 58.));
     let r = abs(vec2f(dot(signed, vec2f(dy.y, -dy.x)), dot(signed, vec2f(-dx.y, dx.x)))) / max(.00000001, abs(dx.x * dy.y - dx.y * dy.x));
-    let shape = exp(-dot(r, r) * 1.6 / (radius * radius)) + .38 * exp(-min(r.x, r.y) * 2.5 - max(r.x, r.y) * .32);
+    let shape = exp(-dot(r, r) * 1.6 / (radius * radius)) + .32 * smoothstep(.976,1.,h) * exp(-min(r.x, r.y) * 2.5 - max(r.x, r.y) * .32);
     let angle = dot(v, vec3f(h - .5, .42, hash(tile - 35.) - .5));
     let glow = smoothstep(.78, 1., cos(angle * 26. + h * 96.));
     return shape * glow * step(1. - density, h) * (1. - smoothstep(.072, .26, max(size.x, size.y)));
@@ -123,8 +133,9 @@ fn history(p: vec2f) -> f32 {
     let hoar = t.b.z;
     let rock = max(t.b.w,1.-smoothstep(.58,.79,t.normal.y+.105*(noise(p*1.14)-.5)));
     let drift = noise(p * .57) + .45 * noise(p * 1.41 + 17.);
-    let grain = vec2f(noise(p * 28. + drift), noise(p * 37. - drift)) - .5;
-    let fine = 1. - smoothstep(.012, .055, length(fwidth(p)));
+    let grains=p*vec2f(68.-wind*36.,76.+24.*wind);
+    let grain = vec2f(noise(grains+drift), noise(grains.yx*1.19-drift))-.5;
+    let fine = 1. - smoothstep(.005, .025, length(fwidth(p)));
     // Project last frame's pixel travel onto the local rib phase. The
     // rib footprint is the sum of spatial and shutter-time footprints.
     let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
@@ -135,14 +146,15 @@ fn history(p: vec2f) -> f32 {
     let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * .52;
     let ribs = sin(lines) * cord * (1. - smoothstep(.65, 3.12, fwidth(lines) + shutter)) * (1. - track);
     let ripple = sin(p.y * 15. + drift * 6.) * wind;
-    let bump = (grain * (.16 + .22 * crust + .24 * rock) + frame.groom.xy * (.093 * ribs) + vec2f(0., .18 * ripple)) * fine
-    + vec2f(noise(p * 4.), noise(p * 3.4 + 4.)) * (.06 + .05 * powder + .13 * ice) - .04;
+    let bump = (grain * (.057+.043*powder+.096*crust+.12*rock) + frame.groom.xy * (.093 * ribs) + vec2f(0., .18 * ripple)) * fine
+    + (vec2f(noise(p * 2.1), noise(p * 2.4 + 4.))-.5) * (.044 + .028 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let n = normalize(t.normal - vec3f(slope.x, 0., slope.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
     let wrapped = saturate((dot(n, sun) + .16) / 1.16);
     let cavity = saturate(track * .96 + cut.w * 4.);
     let lit = sunlight(t.p, n) * shade;
     let glow = lit * smoothstep(.03, .66, wrapped) * (1. - .88 * cavity);
-    let sky = frame.ambient.rgb * (.75 + .24 * n.y);
+    let bounce=dot(n,vec3f(.46,.77,-.43));
+    let sky = frame.ambient.rgb * (.49 + .28 * n.y + .34*bounce + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
     let light = frame.direct.rgb * glow;
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
@@ -154,8 +166,10 @@ fn history(p: vec2f) -> f32 {
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs) * (1. - .34 * cavity);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
-    color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow;
+    color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
-    let shaded = rangeAir(t.p, color) * (1. - etched * vec3f(.72, .5, .22));
+    var haze=air(t.p,color);
+    if dist>180.{haze=mix(haze,rangeAir(t.p,color),smoothstep(180.,510.,dist));}
+    let shaded=haze * (1. - etched * vec3f(.72, .5, .22));
     return vec4f(shaded, 1);
 }

@@ -58,7 +58,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         "couloir" => Ride::mountain(1, Some((893., 530.)))?,
         "forest" => Ride::mountain(0, Some((1370., 2060.)))?,
         "piste" => Ride::mountain(5, Some((2850., 1080.)))?,
-        "character" | "backlit-spray" | "powder" => Ride::mountain(3, Some((1560., 560.)))?,
+        "backlit-spray" => Ride::mountain(3, Some((1570., 3020.)))?,
+        "character" | "powder" => Ride::mountain(3, Some((1560., 560.)))?,
         "summit-north" | "summit-east" | "summit-south" | "summit-west" => Ride::mountain(2, None)?,
         "valley" => Ride::mountain(3, Some((1580., 3020.)))?,
         _ => {
@@ -114,19 +115,19 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name.starts_with("drop-") {
         view.eye = s.com + DVec3::new(-3., 9., -12.);
-        view.direction = DVec3::new(0.1, -0.39, 1.).normalize();
+        view.direction = DVec3::new(0.1, -0.30, 1.).normalize();
         view.fov = 60.;
         view.roll = 0.;
     }
     let offset = match name {
         "character" => Some(DVec3::new(-1.35, 0.2, 1.9)),
         "powder" => Some(DVec3::new(2., 2.98, -4.4)),
-        "valley" => Some(DVec3::new(0., 2., -10.)),
+        "valley" => Some(DVec3::new(0., 1.35, -16.)),
         "vista" => Some(glam::DVec3::new(-15., 8.5, -37.)),
         "far-tracks" => Some(glam::DVec3::new(-356., 351.5, 0.)),
         "backlit-spray" => {
-            renderer.cfg.sun = [-1.32, 0.47, -1.];
-            Some(glam::DVec3::new(4.3, 0.3, 4.7))
+            renderer.cfg.sun = [-0.37, 0.26, 1.];
+            Some(glam::DVec3::new(1.86, 0.34, -4.6))
         }
         "powder-trench" => Some(glam::DVec3::new(2.15, 2.18, -4.3)),
         _ => None,

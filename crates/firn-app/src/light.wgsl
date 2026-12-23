@@ -53,26 +53,42 @@ fn rangeAir(p:vec3f,base:vec3f)->vec3f{
     let woods=noise(w.xz*.103)*.47+noise(w.xz*.017)*.33+field*.2;
     let edge=max(abs(w.x-1600.),abs(w.z-1600.));
     let tree=mix(terrainMap(p).y,.5,smoothstep(1520.,1810.,edge));
-    let forest=(1.-smoothstep(2050.,2410.,altitude+field*210.))*smoothstep(.19,.63,woods+tree*.48)*smoothstep(450.,810.,d);
-    let c=mix(base,vec3f(.024,.081,.127)*(.3+woods*1.4)+base*.18,forest);
+    let forest=(1.-smoothstep(2050.,2410.,altitude+field*210.))*smoothstep(.26,.58,woods+tree*.57)*smoothstep(450.,810.,d);
+    let c=mix(base,vec3f(.024,.081,.127)*(.3+woods*1.4)+base*.09,forest);
     let scatter=pow(saturate(dot(normalize(p),frame.sun.xyz)),8.);
     let valley=1.-smoothstep(1450.,2730.,altitude+field*128.);
     let blue=mix(vec3f(.084,.26,.65),vec3f(.4,.68,1.),smoothstep(2000.,32000.,d));
     let mist=mix(blue,vec3f(.41,.657,.985),valley*.72)+vec3f(.84,.61,.36)*scatter;
-    let optical=(.000043*d+(.27+valley*.76)*smoothstep(0.,4000.,d)+valley*.52*smoothstep(2000.,12000.,d))*frame.ambient.w/.00043;
+    let optical=(.000043*d+(.23+valley*.58)*smoothstep(0.,4000.,d)+valley*.52*smoothstep(2000.,12000.,d))*frame.ambient.w/.00043;
     return mix(c,mist,1.-exp(-optical));
 }
 
+// Compare a small receiver footprint at contact. Widen only where
+// the blocker lies several metres above the receiving surface.
 fn sunlight(p: vec3f, n: vec3f) -> f32 {
-    var illumination = terrainLight(p);
-    for (var i = 1; i >= 0; i--) {
-        let near = i == 0;
-        let q = frame.lights[i] * vec4f(p + n * select(.098, .015, near), 1);
-        let edge = max(abs(q.x), abs(q.y));
-        let tap = textureSampleCompareLevel(shadows, comparison, q.xy * vec2f(.5, -.5) + .5, i, q.z + select(.00038, .000045, near));
-        illumination = mix(illumination, tap * terrainLight(p), 1. - smoothstep(.81, .99, edge));
+    let baked=terrainLight(p);
+    var illumination=1.;
+    for(var i=1;i>=0;i--){
+        let near=i==0;
+        let q=frame.lights[i]*vec4f(p+n*select(.183,.024,near),1.);
+        let edge=max(abs(q.x),abs(q.y));
+        if edge>=.99 || q.z<=0. || q.z>=1. {continue;}
+        let uv=q.xy*vec2f(.5,-.5)+.5;
+        let bias=select(.00068,.000071,near);
+        let texels=vec2f(textureDimensions(shadows));
+        let blocker=textureLoad(shadows,vec2i(uv*texels),i,0);
+        let penumbra=smoothstep(.0,.014,blocker-q.z);
+        let r=(.59+penumbra*.81)/texels;
+        let z=q.z+bias;
+        var tap=textureSampleCompareLevel(shadows,comparison,uv,i,z);
+        if frame.effects.w<.5 || near {
+            let a=r*vec2f(.94,.33);
+            let b=r*vec2f(-.33,.94);
+            tap=(tap+textureSampleCompareLevel(shadows,comparison,uv+a,i,z)+textureSampleCompareLevel(shadows,comparison,uv-a,i,z)+textureSampleCompareLevel(shadows,comparison,uv+b,i,z)+textureSampleCompareLevel(shadows,comparison,uv-b,i,z))*.2;
+        }
+        illumination=mix(illumination,tap,1.-smoothstep(.80,.99,edge));
     }
-    return illumination;
+    return illumination*baked;
 }
 
 fn air(p: vec3f, col: vec3f) -> vec3f {
@@ -107,6 +123,6 @@ struct Screen {
     let cloud = v.xz / max(.02, v.y) * vec2f(1.5, 3.) + frame.eye.xz * .0003;
     let field = noise(cloud) + .43 * noise(cloud * 2.9) + .17 * noise(cloud * 7.8);
     c = mix(c, vec3f(1.2, 1.27, 1.5), .87 * smoothstep(.91, 1.27, field) * smoothstep(.03, .24, v.y));
-    c += vec3f(1., .79, .49) * (.44 * pow(mu, 9.) + .74 * pow(mu, 96.) + 13. * smoothstep(.99956, .99973, mu));
+    c += vec3f(.43,.66,.83)*.43*pow(mu,7.) + vec3f(1., .86, .58) * (.35 * pow(mu, 23.) + .74 * pow(mu, 96.) + 13. * smoothstep(.99956, .99973, mu));
     return vec4f(mix(c, vec3f(.39, .5, .73), frame.sun.w), 1);
 }
