@@ -256,4 +256,37 @@ mod tests {
             eprintln!("{lane:?} largest absolute NDC {worst}");
         }
     }
+    #[test]
+    fn blue_amphitheatre_frames_animated_helmet_on_descent() {
+        use crate::character::{AnimView, Animator, Bone, CharacterTuning};
+        let mut ride = Ride::mountain(3, None).unwrap();
+        let mut animator = Animator::new(&CharacterTuning::default());
+        let mut camera = Camera::default();
+        let dt = 1. / 60.;
+        for _ in 0..600 {
+            let s = ride.advance(dt, InputFrame::default());
+            let hill = &*ride.hill;
+            let view = camera.update(&s, hill, dt, InputFrame::default(), DVec2::ZERO);
+            let pose = animator.update(
+                &s,
+                &AnimView {
+                    ground: &|x, z| hill.height(x, z),
+                    dt,
+                    look_ahead: None,
+                },
+            );
+            let head =
+                animator
+                    .skeleton()
+                    .world_bone_position(Bone::Head, pose.origin, &pose.bones);
+            for point in [s.com, head + DVec3::Y * 0.19] {
+                let clip = view.matrix(3024. / 1964.) * (point - view.eye).as_vec3().extend(1.);
+                assert!(
+                    clip.w > 0.06 && clip.x.abs().max(clip.y.abs()) < 0.8 * clip.w,
+                    "tick {} {clip:?}",
+                    s.tick
+                );
+            }
+        }
+    }
 }
