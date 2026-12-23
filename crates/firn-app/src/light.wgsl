@@ -1,0 +1,93 @@
+struct Frame {
+ vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>, lights: array<mat4x4f,2>, baked:vec4f
+}
+@group(0) @binding(0) var<uniform> frame: Frame;
+fn hash(p:vec2f)->f32{
+ var q=fract(vec3f(p.xyx)*vec3f(.1031,.1030,.0973));
+ q+=dot(q,q.yzx+33.33);
+ return fract((q.x+q.y)*q.z);
+}
+fn noise(p:vec2f)->f32{
+ let i=floor(p);
+ let f=fract(p);
+ let u=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2f(1,0)),u.x),mix(hash(i+vec2f(0,1)),hash(i+1.),u.x),u.y);
+}
+@group(1) @binding(0) var shadows:texture_depth_2d_array;
+@group(1) @binding(1) var comparison:sampler_comparison;
+@group(1) @binding(2) var horizon:texture_2d<f32>;
+
+fn terrainLight(p:vec3f)->f32{
+ let uv=(p.xz+frame.eye.xz-frame.baked.xy)*frame.baked.zw;
+ return 1.-textureLoad(horizon,vec2i(uv*vec2f(textureDimensions(horizon))),0).r;
+}
+fn sunlight(p:vec3f,n:vec3f)->f32{
+ var illumination=terrainLight(p);
+ for(var i=1;i>=0;i--){
+ let near=i==0;
+ let q=frame.lights[i]*vec4f(p+n*select(.098,.015,near),1);
+ let edge=max(abs(q.x),abs(q.y));
+ let tap=textureSampleCompareLevel(shadows,comparison,q.xy*vec2f(.5,-.5)+.5,i,q.z+select(.00038,.000045,near));
+ illumination=mix(illumination,tap*terrainLight(p),1.-smoothstep(.81,.99,edge));
+ }
+ return illumination;
+}
+fn air(p:vec3f,col:vec3f)->vec3f{
+ let d=length(p);
+ let forward=saturate(dot(p/d,frame.sun.xyz));
+ let mist=vec3f(.39,.635,1.)+vec3f(.94,.58,.26)*pow(forward,9.);
+ let optical=d*.00135*exp(clamp(-p.y*.002,-1.,.6));
+ return mix(col,mist,1.-exp(-optical));
+}
+
+struct Screen{@builtin(position) pos:vec4f,@location(0) ray:vec3f}
+@vertex fn dome(@builtin(vertex_index) i:u32)->Screen{
+ let xy=vec2f(f32(i&1u)*4.-1.,f32(i>>1u)*4.-1.);
+ let p=vec4f(xy,0.,1.);
+ return Screen(p,(frame.inverse*p).xyz);
+}
+// Angular ridgelines, with ravines running down from each summit.
+fn ridge(a:f32)->f32{
+ let p=vec2f(a,1.2);
+ return .11-abs(fract(a)-.5)*.32+.05*noise(p*4.)+.022*noise(p*13.)+.011*noise(p*38.)+.005*noise(p*101.);
+}
+fn peaks(ray:vec3f,background:vec3f)->vec3f{
+ let a=atan2(ray.x,ray.z)*1.59155;
+ let y=ray.y;
+ var c=background;
+ for(var k=0;k<3;k++){
+ let depth=f32(k);
+ let initial=a*(.62+.38*depth)+13.4*depth;
+ let u=initial+.22*noise(vec2f(initial*2.,depth))+.06*noise(vec2f(initial*6.,depth));
+ let h=ridge(u)-depth*.077;
+ if y<h{
+ let delta=h-y;
+ let side=fract(u)-.5;
+ let baseY=y+depth*.077;
+ // Fan spurs out from the summit, using successively finer folds.
+ let spurs=side/(.52+2.6*(.22-baseY))+.27*baseY;
+ let q=vec2f(spurs+u-side,baseY);
+ let fine=noise(q*102.)+.46*noise(q*251.);
+ let fold=abs(fract(spurs*6.+.25*noise(q*22.)+.06*fine)-.5);
+ let slope=side+.82*(fold-.25)+.14*noise(q*30.)-.08;
+ let face=smoothstep(-.03,.0,slope);
+ let frost=1.-smoothstep(.125,.146,delta+fold*.12-.049*fine+.04*noise(q*18.));
+ let rock=mix(vec3f(.017,.035,.15),vec3f(.265,.299,.48),face);
+ let snow=mix(vec3f(.115,.27,.63),vec3f(1.5,1.22,1.),face);
+ c=mix(mix(rock,snow,frost),vec3f(.36,.64,1.),clamp(.62-.195*depth+delta*2.8,.0,.96));
+ }
+ }
+ return c;
+}
+@fragment fn sky(s:Screen)->@location(0) vec4f{
+ let v=normalize(s.ray);
+ let mu=saturate(dot(v,frame.sun.xyz));
+ let haze=exp(-max(v.y,0.)*8.);
+ let zenith=vec3f(.005,.036,.395);
+ var c=mix(zenith,vec3f(.42,.87,1.35),haze);
+ let cloud=v.xz/max(.02,v.y)*vec2f(1.5,3.)+frame.eye.xz*.0003;
+ let field=noise(cloud)+.43*noise(cloud*2.9)+.17*noise(cloud*7.8);
+ c=mix(c,vec3f(1.2,1.27,1.5),.87*smoothstep(.91,1.27,field)*smoothstep(.03,.24,v.y));
+ c+=vec3f(1.,.79,.49)*(.72*pow(mu,9.)+3.*pow(mu,140.)+26.*smoothstep(.99956,.99973,mu));
+ return vec4f(peaks(v,c),1);
+}

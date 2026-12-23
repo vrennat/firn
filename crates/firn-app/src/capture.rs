@@ -61,6 +61,23 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             Default::default(),
         );
     }
+    let at = s.com;
+    let offset = match name {
+        "vista" => Some(glam::DVec3::new(-21., 2., -12.)),
+        "far-tracks" => Some(glam::DVec3::new(422., 280., 0.)),
+        "backlit-spray" => {
+            renderer.sun = glam::Vec3::new(0.18, 0.19, -1.);
+            Some(glam::DVec3::new(0.7, -0.3, 5.4))
+        }
+        "powder-trench" => Some(glam::DVec3::new(0.85, 0.96, -5.)),
+        _ => None,
+    };
+    if let Some(offset) = offset {
+        view.eye = at + offset;
+        view.direction = (-offset).normalize();
+        view.roll = 0.;
+        view.fov = 52.;
+    }
     renderer.draw(
         &gpu,
         &texture.create_view(&Default::default()),

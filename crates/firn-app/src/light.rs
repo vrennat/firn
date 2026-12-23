@@ -1,0 +1,143 @@
+use crate::render::*;
+use glam::{Mat4, Vec3, Vec4};
+use wgpu::*;
+
+pub fn layout(d: &Device, types: &[BindingType]) -> BindGroupLayout {
+    let entries: Vec<_> = types
+        .iter()
+        .enumerate()
+        .map(|(i, ty)| BindGroupLayoutEntry {
+            binding: i as u32,
+            visibility: ShaderStages::VERTEX_FRAGMENT,
+            ty: *ty,
+            count: None,
+        })
+        .collect();
+    d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: None,
+        entries: &entries,
+    })
+}
+pub fn uniform() -> BindingType {
+    BindingType::Buffer {
+        ty: BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    }
+}
+pub fn tex(array: bool, depth: bool) -> BindingType {
+    BindingType::Texture {
+        sample_type: if depth {
+            TextureSampleType::Depth
+        } else {
+            TextureSampleType::Float { filterable: false }
+        },
+        view_dimension: if array {
+            TextureViewDimension::D2Array
+        } else {
+            TextureViewDimension::D2
+        },
+        multisampled: false,
+    }
+}
+pub fn stages(d: &Device, groups: &[&BindGroupLayout]) -> PipelineLayout {
+    d.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &groups.iter().copied().map(Some).collect::<Vec<_>>(),
+        immediate_size: 0,
+    })
+}
+pub struct Light {
+    pub views: [TextureView; 2],
+    atlas: TextureView,
+    pub layout: BindGroupLayout,
+    pub group: BindGroup,
+    pub bounds: Vec4,
+}
+impl Light {
+    pub fn new(d: &Device) -> Self {
+        let shadow = texture(
+            d,
+            "sun",
+            1536,
+            1536,
+            2,
+            TextureFormat::Depth32Float,
+            1,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+        );
+        let atlas = shadow.create_view(&Default::default());
+        let views = std::array::from_fn(|i| {
+            shadow.create_view(&TextureViewDescriptor {
+                dimension: Some(TextureViewDimension::D2),
+                base_array_layer: i as u32,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        });
+        let layout = layout(
+            d,
+            &[
+                tex(true, true),
+                BindingType::Sampler(SamplerBindingType::Comparison),
+                tex(false, false),
+            ],
+        );
+        let clear = texture(
+            d,
+            "open sky",
+            1,
+            1,
+            1,
+            TextureFormat::R8Unorm,
+            1,
+            TextureUsages::TEXTURE_BINDING,
+        );
+        let group = Self::bind_map(d, &layout, &atlas, &clear.create_view(&Default::default()));
+        Self {
+            views,
+            atlas,
+            layout,
+            group,
+            bounds: Vec4::ZERO,
+        }
+    }
+    /// Red channel stores blocked sunlight. Bounds are min XZ and reciprocal extent.
+    pub fn baked(&mut self, d: &Device, map: &TextureView, bounds: Vec4) {
+        self.group = Self::bind_map(d, &self.layout, &self.atlas, map);
+        self.bounds = bounds;
+    }
+    fn bind_map(
+        d: &Device,
+        l: &BindGroupLayout,
+        atlas: &TextureView,
+        map: &TextureView,
+    ) -> BindGroup {
+        let cmp = d.create_sampler(&SamplerDescriptor {
+            compare: Some(CompareFunction::GreaterEqual),
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        bind(
+            d,
+            l,
+            &[
+                BindingResource::TextureView(atlas),
+                BindingResource::Sampler(&cmp),
+                BindingResource::TextureView(map),
+            ],
+        )
+    }
+    pub fn matrices(sun: Vec3, eye: Vec3) -> [Mat4; 2] {
+        let x = sun.cross(Vec3::Y).normalize();
+        let y = x.cross(sun);
+        [11., 88.].map(|radius| {
+            let row = |axis: Vec3| {
+                let u = axis.dot(eye) / radius;
+                (axis / radius).extend(u - (u * 768.).round() / 768.)
+            };
+            Mat4::from_rows(row(x), row(y), (sun / 420.).extend(0.5), Vec4::W)
+        })
+    }
+}

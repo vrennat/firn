@@ -35,3 +35,4 @@ pub fn start() {
     shell::run(None).unwrap();
 }
 mod clip;
+pub mod light;

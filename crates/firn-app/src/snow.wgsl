@@ -1,7 +1,3 @@
-struct Frame {
- vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>
-}
-@group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var base: texture_2d_array<f32>;
 @group(0) @binding(2) var material: texture_2d_array<f32>;
 @group(0) @binding(3) var tracks: texture_2d_array<f32>;
@@ -44,17 +40,6 @@ fn mark(p:vec2i,l:i32)->vec4f{return textureLoad(tracks,p&vec2i(127),l,0);}
  let p=vec3f(xz.x,data.x+cut.x,xz.y)-frame.eye.xyz;
  return Tile(frame.vp*vec4f(p,1),p,normalize(vec3f(-slope.x,1,-slope.y)),textureLoad(material,uv,l*2,0),textureLoad(material,uv,l*2+1,0),cut);
 }
-fn hash(p:vec2f)->f32{
- var q=fract(vec3f(p.xyx)*vec3f(.1031,.1030,.0973));
- q+=dot(q,q.yzx+33.33);
- return fract((q.x+q.y)*q.z);
-}
-fn noise(p:vec2f)->f32{
- let i=floor(p);
- let f=fract(p);
- let u=f*f*(3.-2.*f);
- return mix(mix(hash(i),hash(i+vec2f(1,0)),u.x),mix(hash(i+vec2f(0,1)),hash(i+1.),u.x),u.y);
-}
 // Anchor crystals in metres. Fade adjacent sizes by projected footprint,
 // and gate each reflection by the viewer's angle to a random facet.
 fn crystals(p:vec2f,v:vec3f,scale:f32,density:f32)->f32{
@@ -63,7 +48,9 @@ fn crystals(p:vec2f,v:vec3f,scale:f32,density:f32)->f32{
  let h=hash(tile);
  let d=abs(fract(q)-.18-.64*vec2f(hash(tile+31.),hash(tile-58.)));
  let size=max(fwidth(q),vec2f(.0001));
- let r=d/size;
+ let dx=dpdx(q); let dy=dpdy(q);
+ let signed=fract(q)-.18-.64*vec2f(hash(tile+31.),hash(tile-58.));
+ let r=abs(vec2f(dot(signed,vec2f(dy.y,-dy.x)),dot(signed,vec2f(-dx.y,dx.x))))/max(.00000001,abs(dx.x*dy.y-dx.y*dy.x));
  let shape=exp(-dot(r,r)*1.6)+.38*exp(-min(r.x,r.y)*2.5-max(r.x,r.y)*.32);
  let angle=dot(v,vec3f(h-.5,.42,hash(tile-35.)-.5));
  let glow=smoothstep(.78,1.,cos(angle*26.+h*96.));
@@ -103,7 +90,8 @@ fn history(p:vec2f)->f32{
  let n=normalize(t.normal+vec3f(bump.x,0,bump.y)*(1.-track*.8));
  let wrapped=saturate((dot(n,sun)+.16)/1.16);
  let cavity=saturate(track*.72+t.cut.w*4.);
- let glow=smoothstep(.04,.82,wrapped)*(1.-.88*cavity);
+ let lit=sunlight(t.p,n);
+ let glow=lit*smoothstep(.04,.82,wrapped)*(1.-.88*cavity);
  let sky=vec3f(.032,.157,.55)*(.75+.24*n.y);
  let light=vec3f(.87,.72,.45)*glow;
  let tint=vec3f(.89,.972,1.)-ice*vec3f(.61,.37,.09)-wet*vec3f(.19,.18,.14)-rock*vec3f(.81,.90,.93);
@@ -113,8 +101,8 @@ fn history(p:vec2f)->f32{
  let crystal=saturate(.07+.16*powder+.36*hoar+.08*crust+.04*ice)*(1.-wet)*(1.-rock);
  let sparkle=crystals(p,v,10.,crystal)+crystals(p.yx+8.,v,2.9,crystal)*1.5+crystals(p,v,.8,crystal);
  var color=tint*(sky+light)*(1.+.105*(drift-.7)+.038*grain.x*fine+.035*ribs)*(1.-.34*cavity);
- color+=vec3f(.38,.77,1.)*fresnel*(.1+gloss*.6)+shine*(.14+gloss*2.);
+ color+=vec3f(.38,.77,1.)*fresnel*(.1+gloss*.6)+lit*shine*(.14+gloss*2.);
  color+=vec3f(.7,.91,1.)*min(.28,t.cut.z*13.);
  color+=vec3f(1.,.96,.83)*sparkle*24.*glow;
- return vec4f(color,1);
+ return vec4f(air(t.p,color),1);
 }

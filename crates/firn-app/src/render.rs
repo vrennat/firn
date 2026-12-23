@@ -165,37 +165,84 @@ struct Frame {
     eye: Vec4,
     sun: Vec4,
     levels: [Vec4; 10],
+    lights: [Mat4; 2],
+    baked: Vec4,
 }
+use crate::light::*;
 pub struct Renderer {
     terrain: RenderPipeline,
+    sky: RenderPipeline,
+    caster: RenderPipeline,
     clip: Clip,
-    frame: Buffer,
-    group: BindGroup,
+    frames: [Buffer; 3],
+    groups: [BindGroup; 3],
+    pub light: Light,
+    pub sun: glam::Vec3,
     depth: Option<Texture>,
     pub fill_ms: f64,
 }
 impl Renderer {
     pub fn new(g: &Gpu, format: TextureFormat) -> Self {
         let d = &g.device;
-        let module = shader(d, include_str!("snow.wgsl"));
+        let module = shader(
+            d,
+            concat!(include_str!("light.wgsl"), include_str!("snow.wgsl")),
+        );
+        let light = Light::new(d);
+        let scene = layout(
+            d,
+            &[
+                uniform(),
+                tex(true, false),
+                tex(true, false),
+                tex(true, false),
+                tex(false, false),
+            ],
+        );
+        let forward = stages(d, &[&scene, &light.layout]);
+        let depth = stages(d, &[&scene]);
         let terrain = pipeline(
             d,
             &module,
-            None,
+            Some(&forward),
             "land",
             Some(("snow", format.into())),
             &[],
             Some((CompareFunction::Greater, true)),
             1,
         );
-        let frame = buffer(d, size_of::<Frame>(), BufferUsages::UNIFORM);
+        let sky = pipeline(
+            d,
+            &module,
+            Some(&forward),
+            "dome",
+            Some(("sky", format.into())),
+            &[],
+            Some((CompareFunction::Equal, false)),
+            1,
+        );
+        let caster = pipeline(
+            d,
+            &module,
+            Some(&depth),
+            "land",
+            None,
+            &[],
+            Some((CompareFunction::Greater, true)),
+            1,
+        );
+        let frames = std::array::from_fn(|_| buffer(d, size_of::<Frame>(), BufferUsages::UNIFORM));
         let clip = Clip::new(d);
-        let group = clip.group(d, &terrain.get_bind_group_layout(0), &frame);
+        let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i]));
         Self {
             terrain,
+            sky,
+            caster,
             clip,
-            frame,
-            group,
+            frames,
+            groups,
+            light,
+            sun: glam::Vec3::new(-0.88, 0.34, 0.32),
             depth: None,
             fill_ms: 0.,
         }
@@ -216,15 +263,21 @@ impl Renderer {
         let levels = self.clip.update(&g.queue, hill, tiles, view);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
         let vp = view.matrix(w as f32 / h as f32);
-        let frame = Frame {
+        let sun = self.sun.normalize();
+        let lights = Light::matrices(sun, view.eye.as_vec3());
+        let mut frame = Frame {
             vp,
             inverse: vp.inverse(),
             eye: view.eye.as_vec3().extend(s.time as f32),
-            sun: Vec4::new(-0.88, 0.34, 0.32, 0.).normalize(),
+            sun: sun.extend(0.),
             levels,
+            lights,
+            baked: self.light.bounds,
         };
-        g.queue
-            .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+        for (buf, matrix) in self.frames.iter().zip([vp, lights[0], lights[1]]) {
+            frame.vp = matrix;
+            g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
+        }
         if self
             .depth
             .as_ref()
@@ -247,6 +300,15 @@ impl Renderer {
             .unwrap()
             .create_view(&Default::default());
         let mut enc = g.device.create_command_encoder(&Default::default());
+        for i in 0..2 {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.caster);
+            pass.set_bind_group(0, &self.groups[i + 1], &[]);
+            self.clip.draw(&mut pass);
+        }
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[attachment(target, None, LoadOp::Clear(Color::BLACK))],
@@ -254,8 +316,11 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.terrain);
-            pass.set_bind_group(0, &self.group, &[]);
+            pass.set_bind_group(0, &self.groups[0], &[]);
+            pass.set_bind_group(1, &self.light.group, &[]);
             self.clip.draw(&mut pass);
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
         }
         g.queue.submit([enc.finish()]);
     }
