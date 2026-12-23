@@ -1,5 +1,5 @@
 struct Frame {
- vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>, lights: array<mat4x4f,2>, baked:vec4f
+ vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>, lights: array<mat4x4f,2>, baked:vec4f, direct:vec4f, ambient:vec4f
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 fn hash(p:vec2f)->f32{
@@ -36,7 +36,7 @@ fn air(p:vec3f,col:vec3f)->vec3f{
  let d=length(p);
  let forward=saturate(dot(p/d,frame.sun.xyz));
  let mist=vec3f(.39,.635,1.)+vec3f(.94,.58,.26)*pow(forward,9.);
- let optical=d*.00135*exp(clamp(-p.y*.002,-1.,.6));
+ let optical=d*frame.ambient.w*exp(clamp(-p.y*.002,-1.,.6));
  return mix(col,mist,1.-exp(-optical));
 }
 

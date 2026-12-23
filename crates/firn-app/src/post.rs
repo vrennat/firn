@@ -1,0 +1,139 @@
+use crate::{render::*, settings::Settings};
+use wgpu::*;
+pub const HDR: TextureFormat = TextureFormat::Rgba16Float;
+pub struct Targets {
+    pub size: [u32; 2],
+    pub depth: TextureView,
+    pub msaa: TextureView,
+    pub hdr: TextureView,
+    pyramid: Vec<TextureView>,
+}
+impl Targets {
+    pub fn new(d: &Device, size: [u32; 2]) -> Self {
+        let [w, h] = size;
+        let make = |label, w, h, fmt, samples| {
+            texture(
+                d,
+                label,
+                w,
+                h,
+                1,
+                fmt,
+                samples,
+                TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            )
+            .create_view(&Default::default())
+        };
+        Self {
+            size,
+            depth: make("z", w, h, TextureFormat::Depth32Float, 4),
+            msaa: make("forward", w, h, HDR, 4),
+            hdr: make("resolve", w, h, HDR, 1),
+            pyramid: (1..=5)
+                .map(|i| make("bloom", (w >> i).max(1), (h >> i).max(1), HDR, 1))
+                .collect(),
+        }
+    }
+}
+pub struct Post {
+    bright: RenderPipeline,
+    down: RenderPipeline,
+    up: RenderPipeline,
+    grade: RenderPipeline,
+    params: Buffer,
+    sampler: Sampler,
+    srgb: bool,
+}
+impl Post {
+    pub fn new(d: &Device, fmt: TextureFormat) -> Self {
+        let m = shader(d, include_str!("post.wgsl"));
+        let stage =
+            |name, state| pipeline(d, &m, None, "screen", Some((name, state)), &[], None, 1);
+        let add = BlendComponent {
+            src_factor: BlendFactor::One,
+            dst_factor: BlendFactor::One,
+            operation: BlendOperation::Add,
+        };
+        let mut up = ColorTargetState::from(HDR);
+        up.blend = Some(BlendState {
+            color: add,
+            alpha: add,
+        });
+        Self {
+            bright: stage("bright", HDR.into()),
+            down: stage("down", HDR.into()),
+            up: stage("up", up),
+            grade: stage("grade", fmt.into()),
+            params: buffer(d, 48, BufferUsages::UNIFORM),
+            sampler: d.create_sampler(&SamplerDescriptor {
+                min_filter: FilterMode::Linear,
+                mag_filter: FilterMode::Linear,
+                ..Default::default()
+            }),
+            srgb: fmt.is_srgb(),
+        }
+    }
+    pub fn run(
+        &self,
+        g: &Gpu,
+        enc: &mut CommandEncoder,
+        t: &Targets,
+        target: &TextureView,
+        c: Settings,
+    ) {
+        g.queue.write_buffer(
+            &self.params,
+            0,
+            bytemuck::cast_slice(&[
+                c.threshold,
+                c.bloom,
+                c.streak,
+                c.radius,
+                c.exposure,
+                c.saturation,
+                c.contrast,
+                c.vignette,
+                if self.srgb { 1. } else { 0. },
+                0.,
+                0.,
+                0.,
+            ]),
+        );
+        let mut apply = |pipe: &RenderPipeline,
+                         source: &TextureView,
+                         dest: &TextureView,
+                         add: bool,
+                         extra: Option<&TextureView>| {
+            let mut entries = vec![
+                self.params.as_entire_binding(),
+                BindingResource::Sampler(&self.sampler),
+                BindingResource::TextureView(source),
+            ];
+            if let Some(view) = extra {
+                entries.push(BindingResource::TextureView(view));
+            }
+            let group = bind(&g.device, &pipe.get_bind_group_layout(0), &entries);
+            let load = if add {
+                LoadOp::Load
+            } else {
+                LoadOp::Clear(Color::BLACK)
+            };
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[attachment(dest, None, load)],
+                ..Default::default()
+            });
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        let chain = &t.pyramid;
+        apply(&self.bright, &t.hdr, &chain[0], false, None);
+        for pair in chain.windows(2) {
+            apply(&self.down, &pair[0], &pair[1], false, None);
+        }
+        for pair in chain.windows(2).rev() {
+            apply(&self.up, &pair[1], &pair[0], true, None);
+        }
+        apply(&self.grade, &t.hdr, target, false, Some(&chain[0]));
+    }
+}

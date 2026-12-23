@@ -4,7 +4,7 @@
 @group(0) @binding(4) var archive: texture_2d<f32>;
 
 struct Tile {
- @builtin(position) pos:vec4f,
+ @invariant @builtin(position) pos:vec4f,
  @location(0) p:vec3f,
  @location(1) normal:vec3f,
  @location(2) a:vec4f,
@@ -92,8 +92,8 @@ fn history(p:vec2f)->f32{
  let cavity=saturate(track*.72+t.cut.w*4.);
  let lit=sunlight(t.p,n);
  let glow=lit*smoothstep(.04,.82,wrapped)*(1.-.88*cavity);
- let sky=vec3f(.032,.157,.55)*(.75+.24*n.y);
- let light=vec3f(.87,.72,.45)*glow;
+ let sky=frame.ambient.rgb*(.75+.24*n.y);
+ let light=frame.direct.rgb*glow;
  let tint=vec3f(.89,.972,1.)-ice*vec3f(.61,.37,.09)-wet*vec3f(.19,.18,.14)-rock*vec3f(.81,.90,.93);
  let fresnel=pow(1.-saturate(dot(n,v)),4.);
  let gloss=ice+.45*crust+track*.58+.12*cord;
@@ -103,6 +103,6 @@ fn history(p:vec2f)->f32{
  var color=tint*(sky+light)*(1.+.105*(drift-.7)+.038*grain.x*fine+.035*ribs)*(1.-.34*cavity);
  color+=vec3f(.38,.77,1.)*fresnel*(.1+gloss*.6)+lit*shine*(.14+gloss*2.);
  color+=vec3f(.7,.91,1.)*min(.28,t.cut.z*13.);
- color+=vec3f(1.,.96,.83)*sparkle*24.*glow;
+ color+=vec3f(1.,.96,.83)*sparkle*frame.direct.w*glow;
  return vec4f(air(t.p,color),1);
 }

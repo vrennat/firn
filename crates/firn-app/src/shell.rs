@@ -40,6 +40,8 @@ struct Game {
     input: Controls,
     previous: f64,
     start: f64,
+    reload: [crate::settings::Reload; 2],
+    check: f64,
 }
 impl Game {
     async fn new(window: Arc<Window>) -> Self {
@@ -72,6 +74,8 @@ impl Game {
             input: Controls::new(),
             previous: now(),
             start: now(),
+            reload: Default::default(),
+            check: 0.,
         }
     }
     fn resize(&mut self) {
@@ -91,6 +95,11 @@ impl Game {
             _ => return,
         };
         let time = now();
+        if time >= self.check {
+            self.check = time + 1.;
+            self.reload[0].update("render.ron", &mut self.renderer.cfg);
+            self.reload[1].update("camera.ron", &mut self.camera.cfg);
+        }
         let dt = time - self.previous;
         self.previous = time;
         let (input, look) = self.input.sample();

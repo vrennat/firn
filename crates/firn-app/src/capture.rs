@@ -32,6 +32,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let gpu = Gpu::new(&Instance::default(), None).await;
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = Renderer::new(&gpu, format);
+    crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
     let extent = Extent3d {
         width,
         height,
@@ -66,7 +67,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         "vista" => Some(glam::DVec3::new(-21., 2., -12.)),
         "far-tracks" => Some(glam::DVec3::new(422., 280., 0.)),
         "backlit-spray" => {
-            renderer.sun = glam::Vec3::new(0.18, 0.19, -1.);
+            renderer.cfg.sun = [0.18, 0.19, -1.];
             Some(glam::DVec3::new(0.7, -0.3, 5.4))
         }
         "powder-trench" => Some(glam::DVec3::new(0.85, 0.96, -5.)),

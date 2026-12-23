@@ -167,8 +167,10 @@ struct Frame {
     levels: [Vec4; 10],
     lights: [Mat4; 2],
     baked: Vec4,
+    direct: Vec4,
+    ambient: Vec4,
 }
-use crate::light::*;
+use crate::{light::*, post::*, settings::Settings};
 pub struct Renderer {
     terrain: RenderPipeline,
     sky: RenderPipeline,
@@ -177,8 +179,10 @@ pub struct Renderer {
     frames: [Buffer; 3],
     groups: [BindGroup; 3],
     pub light: Light,
-    pub sun: glam::Vec3,
-    depth: Option<Texture>,
+    pub cfg: Settings,
+    post: Post,
+    prepass: RenderPipeline,
+    targets: Option<Targets>,
     pub fill_ms: f64,
 }
 impl Renderer {
@@ -206,20 +210,30 @@ impl Renderer {
             &module,
             Some(&forward),
             "land",
-            Some(("snow", format.into())),
+            Some(("snow", HDR.into())),
             &[],
-            Some((CompareFunction::Greater, true)),
-            1,
+            Some((CompareFunction::GreaterEqual, false)),
+            4,
         );
         let sky = pipeline(
             d,
             &module,
             Some(&forward),
             "dome",
-            Some(("sky", format.into())),
+            Some(("sky", HDR.into())),
             &[],
-            Some((CompareFunction::Equal, false)),
-            1,
+            Some((CompareFunction::GreaterEqual, false)),
+            4,
+        );
+        let prepass = pipeline(
+            d,
+            &module,
+            Some(&depth),
+            "land",
+            None,
+            &[],
+            Some((CompareFunction::Greater, true)),
+            4,
         );
         let caster = pipeline(
             d,
@@ -242,8 +256,10 @@ impl Renderer {
             frames,
             groups,
             light,
-            sun: glam::Vec3::new(-0.88, 0.34, 0.32),
-            depth: None,
+            cfg: Settings::default(),
+            post: Post::new(d, format),
+            prepass,
+            targets: None,
             fill_ms: 0.,
         }
     }
@@ -263,7 +279,10 @@ impl Renderer {
         let levels = self.clip.update(&g.queue, hill, tiles, view);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
         let vp = view.matrix(w as f32 / h as f32);
-        let sun = self.sun.normalize();
+        let sun = glam::Vec3::from(self.cfg.sun)
+            .try_normalize()
+            .filter(|v| v.y.abs() < 0.99999)
+            .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         let lights = Light::matrices(sun, view.eye.as_vec3());
         let mut frame = Frame {
             vp,
@@ -273,32 +292,17 @@ impl Renderer {
             levels,
             lights,
             baked: self.light.bounds,
+            direct: glam::Vec3::from(self.cfg.direct).extend(self.cfg.sparkle),
+            ambient: glam::Vec3::from(self.cfg.ambient).extend(self.cfg.fog),
         };
         for (buf, matrix) in self.frames.iter().zip([vp, lights[0], lights[1]]) {
             frame.vp = matrix;
             g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
         }
-        if self
-            .depth
-            .as_ref()
-            .is_none_or(|t| [t.width(), t.height()] != size)
-        {
-            self.depth = Some(texture(
-                &g.device,
-                "depth",
-                w,
-                h,
-                1,
-                TextureFormat::Depth32Float,
-                1,
-                TextureUsages::RENDER_ATTACHMENT,
-            ));
+        if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            self.targets = Some(Targets::new(&g.device, size));
         }
-        let depth = self
-            .depth
-            .as_ref()
-            .unwrap()
-            .create_view(&Default::default());
+        let t = self.targets.as_ref().unwrap();
         let mut enc = g.device.create_command_encoder(&Default::default());
         for i in 0..2 {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -311,8 +315,21 @@ impl Renderer {
         }
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                color_attachments: &[attachment(target, None, LoadOp::Clear(Color::BLACK))],
-                depth_stencil_attachment: depth_view(&depth, LoadOp::Clear(0.)),
+                depth_stencil_attachment: depth_view(&t.depth, LoadOp::Clear(0.)),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.prepass);
+            pass.set_bind_group(0, &self.groups[0], &[]);
+            self.clip.draw(&mut pass);
+        }
+        {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[attachment(
+                    &t.msaa,
+                    Some(&t.hdr),
+                    LoadOp::Clear(Color::BLACK),
+                )],
+                depth_stencil_attachment: depth_view(&t.depth, LoadOp::Load),
                 ..Default::default()
             });
             pass.set_pipeline(&self.terrain);
@@ -322,6 +339,7 @@ impl Renderer {
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
         }
+        self.post.run(g, &mut enc, t, target, self.cfg);
         g.queue.submit([enc.finish()]);
     }
 }

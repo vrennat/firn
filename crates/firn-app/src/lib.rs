@@ -36,3 +36,5 @@ pub fn start() {
 }
 mod clip;
 pub mod light;
+mod post;
+mod settings;
