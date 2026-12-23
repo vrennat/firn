@@ -1,5 +1,5 @@
 struct Frame {
- vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>, lights: array<mat4x4f,2>, baked:vec4f, direct:vec4f, ambient:vec4f, effects:vec4f
+ vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>, lights: array<mat4x4f,2>, baked:vec4f, direct:vec4f, ambient:vec4f, effects:vec4f, grooves:vec4f
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 fn hash(p:vec2f)->f32{

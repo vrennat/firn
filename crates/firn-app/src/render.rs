@@ -177,6 +177,7 @@ struct Frame {
     direct: Vec4,
     ambient: Vec4,
     effects: Vec4,
+    grooves: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 pub struct Renderer {
@@ -187,6 +188,7 @@ pub struct Renderer {
     sky: RenderPipeline,
     caster: RenderPipeline,
     clip: Clip,
+    grooves: crate::grooves::Grooves,
     frames: [Buffer; 3],
     groups: [BindGroup; 3],
     pub light: Light,
@@ -214,6 +216,12 @@ impl Renderer {
                 tex(true, false),
                 tex(true, false),
                 tex(false, false),
+                BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                BindingType::Sampler(SamplerBindingType::Filtering),
             ],
         );
         let forward = stages(d, &[&scene, &light.layout]);
@@ -260,7 +268,8 @@ impl Renderer {
         );
         let frames = std::array::from_fn(|_| buffer(d, size_of::<Frame>(), BufferUsages::UNIFORM));
         let clip = Clip::new(d);
-        let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i]));
+        let grooves = crate::grooves::Grooves::new(d);
+        let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &grooves));
         Self {
             timer: None,
             particles: crate::particles::Particles::new(d, &scene, &light),
@@ -269,6 +278,7 @@ impl Renderer {
             sky,
             caster,
             clip,
+            grooves,
             frames,
             groups,
             cfg: Settings::default(),
@@ -297,6 +307,8 @@ impl Renderer {
         };
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        let grooves = self.grooves.stamp(g, &mut enc, s.com, ride.marks());
         let (hill, tiles, spray, extras) = ride.snow();
         self.particles.emit(&g.queue, spray, s.time);
         self.objects
@@ -319,6 +331,7 @@ impl Renderer {
             sun: sun.extend(0.),
             levels,
             lights,
+            grooves,
             baked: self.light.bounds,
             effects: Vec4::new(
                 self.cfg.ao,
@@ -337,7 +350,7 @@ impl Renderer {
             self.targets = Some(Targets::new(&g.device, size));
         }
         let t = self.targets.as_ref().unwrap();
-        let mut enc = g.device.create_command_encoder(&Default::default());
+
         for i in 0..2 {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(i as u32)),

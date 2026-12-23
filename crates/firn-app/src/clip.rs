@@ -171,11 +171,19 @@ impl Clip {
             memory: make("valley tracks", CACHE as u32, 1, TextureFormat::R8Unorm),
         }
     }
-    pub fn group(&self, d: &Device, layout: &BindGroupLayout, frame: &Buffer) -> BindGroup {
+    pub fn group(
+        &self,
+        d: &Device,
+        layout: &BindGroupLayout,
+        frame: &Buffer,
+        grooves: &crate::grooves::Grooves,
+    ) -> BindGroup {
         let views = [&self.base, &self.material, &self.deform, &self.memory]
             .map(|t| t.create_view(&Default::default()));
         let mut items = vec![frame.as_entire_binding()];
         items.extend(views.iter().map(BindingResource::TextureView));
+        items.push(BindingResource::TextureView(&grooves.view));
+        items.push(BindingResource::Sampler(&grooves.sampler));
         bind(d, layout, &items)
     }
     fn fill(

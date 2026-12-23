@@ -61,6 +61,9 @@ impl Ride {
             remainder: 0.,
         }
     }
+    pub fn marks(&mut self) -> Vec<firn_sim::snow::SkiMark> {
+        self.sim.marks.drain()
+    }
     pub fn snow(&mut self) -> (&dyn Terrain, &mut SnowTiles, &mut Spray, &[Obstacle]) {
         (
             &*self.hill,

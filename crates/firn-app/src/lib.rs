@@ -35,6 +35,7 @@ pub fn start() {
     shell::run(None).unwrap();
 }
 mod clip;
+mod grooves;
 pub mod light;
 mod models;
 mod objects;

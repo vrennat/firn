@@ -3,6 +3,18 @@
 @group(0) @binding(3) var tracks: texture_2d_array<f32>;
 @group(0) @binding(4) var archive: texture_2d<f32>;
 
+@group(0) @binding(5) var imprints:texture_2d<f32>;
+@group(0) @binding(6) var bilinear:sampler;
+fn detail(p:vec2f)->vec4f{
+ let d=textureSampleLevel(imprints,bilinear,p/frame.grooves.z,0);
+ let depth=d.x*d.x*.38;
+ let rim=d.y*.037*(1.-smoothstep(.0,.01,depth));
+ return vec4f(rim-depth,d.z,rim,depth);
+}
+fn weight(p:vec2f)->f32{
+ let r=abs(p-frame.grooves.xy);
+ return (1.-smoothstep(15.,18.9,max(r.x,r.y)))*textureSampleLevel(imprints,bilinear,p/frame.grooves.z,0).w;
+}
 struct Tile {
  @invariant @builtin(position) pos:vec4f,
  @location(0) p:vec3f,
@@ -41,7 +53,11 @@ fn mark(p:vec2i,l:i32)->vec4f{return textureLoad(tracks,p&vec2i(127),l,0);}
  slope=data.yz+10.*vec2f(mark(c+vec2i(1,0),0).x-mark(c-vec2i(1,0),0).x,mark(c+vec2i(0,1),0).x-mark(c-vec2i(0,1),0).x);
  }
  let xz=mix(vec2f(cell),vec2f(parent*2),morph)*origin.z+0.025;
- let p=vec3f(xz.x,data.x+cut.x,xz.y)-frame.eye.xyz;
+ let localCut=detail(xz);
+ let blend=weight(xz);
+ let height=mix(cut.x,localCut.x,blend);
+ let p=vec3f(xz.x,data.x+height,xz.y)-frame.eye.xyz;
+ slope=mix(slope,data.yz,blend);
  return Tile(frame.vp*vec4f(p,1),p,normalize(vec3f(-slope.x,1,-slope.y)),textureLoad(material,uv,l*2,0),textureLoad(material,uv,l*2+1,0),cut);
 }
 // Anchor crystals in metres. Fade adjacent sizes by projected footprint,
@@ -50,7 +66,7 @@ fn crystals(p:vec2f,v:vec3f,scale:f32,density:f32)->f32{
  let q=p*scale;
  let tile=floor(q);
  let h=hash(tile);
- let d=abs(fract(q)-.18-.64*vec2f(hash(tile+31.),hash(tile-58.)));
+ 
  let size=max(fwidth(q),vec2f(.0001));
  let dx=dpdx(q); let dy=dpdy(q);
  let signed=fract(q)-.18-.64*vec2f(hash(tile+31.),hash(tile-58.));
@@ -74,7 +90,14 @@ fn history(p:vec2f)->f32{
  let dist=length(t.p);
  let v=-t.p/dist;
  let sun=frame.sun.xyz;
- let track=mix(t.cut.y,history(p),smoothstep(9.,23.,dist));
+ let blend=weight(p);
+ let cut=mix(t.cut,detail(p),blend);
+ let track=mix(cut.y,history(p),smoothstep(14.,28.,dist)*(1.-blend));
+ let dx=vec2f(frame.grooves.w,0);
+ let dz=dx.yx;
+ let slope=vec2f(detail(p+dx).x-detail(p-dx).x,detail(p+dz).x-detail(p-dz).x)*blend/(2.*dx.x);
+ let wall=detail(p+normalize(sun.xz)*.033).x-cut.x;
+ let shade=1.-blend*smoothstep(.003,.023,wall-.033*sun.y);
  let powder=t.a.x;
  let cord=t.a.y;
  let wind=t.a.z;
@@ -91,10 +114,10 @@ fn history(p:vec2f)->f32{
  let ripple=sin(p.y*15.+drift*6.)*wind;
  let bump=(grain*(.16+.22*crust+.24*rock)+vec2f(.15*ribs,.18*ripple))*fine
    +vec2f(noise(p*4.),noise(p*3.4+4.))*(.06+.05*powder+.13*ice)-.04;
- let n=normalize(t.normal+vec3f(bump.x,0,bump.y)*(1.-track*.8));
+ let n=normalize(t.normal-vec3f(slope.x,0.,slope.y)+vec3f(bump.x,0,bump.y)*(1.-track*.8));
  let wrapped=saturate((dot(n,sun)+.16)/1.16);
- let cavity=saturate(track*.72+t.cut.w*4.);
- let lit=sunlight(t.p,n);
+ let cavity=saturate(track*.96+cut.w*4.);
+ let lit=sunlight(t.p,n)*shade;
  let glow=lit*smoothstep(.04,.82,wrapped)*(1.-.88*cavity);
  let sky=frame.ambient.rgb*(.75+.24*n.y);
  let light=frame.direct.rgb*glow;
@@ -106,7 +129,7 @@ fn history(p:vec2f)->f32{
  let sparkle=crystals(p,v,10.,crystal)+crystals(p.yx+8.,v,2.9,crystal)*1.5+crystals(p,v,.8,crystal);
  var color=tint*(sky+light)*(1.+.105*(drift-.7)+.038*grain.x*fine+.035*ribs)*(1.-.34*cavity);
  color+=vec3f(.38,.77,1.)*fresnel*(.1+gloss*.6)+lit*shine*(.14+gloss*2.);
- color+=vec3f(.7,.91,1.)*min(.28,t.cut.z*13.);
+ color+=vec3f(.7,.91,1.)*min(.28,cut.z*13.);
  color+=vec3f(1.,.96,.83)*sparkle*frame.direct.w*glow;
  let etched=smoothstep(17.,60.,dist)*smoothstep(.01,.43,track);
  return vec4f(air(t.p,color)*(1.-etched*vec3f(.72,.5,.22)),1);
