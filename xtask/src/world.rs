@@ -124,7 +124,7 @@ fn build(seed: u64) -> Result<()> {
             &mesh,
             p + DVec3::Y * 5.,
             look - DVec3::Y * 0.58,
-            780.,
+            795.,
             &format!("drop-{}", i + 1),
         )?;
     }
@@ -145,7 +145,7 @@ fn build(seed: u64) -> Result<()> {
         &mesh,
         eye,
         DVec3::new(1550., 2240., 1330.) - eye,
-        1370.,
+        1150.,
         "aerial",
     )
 }
@@ -306,18 +306,18 @@ struct Vertex {
     color: Vec3,
 }
 fn mesh(w: &World) -> Vec<Vertex> {
-    let sun = Vec3::new(0.59, 0.55, 0.59).normalize();
+    let sun = Vec3::new(0.76, 0.46, 0.46).normalize();
     (0..N * N)
         .map(|i| {
             let (x, z) = ((i % N * 2) as f64, (i / N * 2) as f64);
             let s = w.surface(x, z);
             let n = s.normal().as_vec3();
-            let light = n.dot(sun).max(0.) * w.sun_visibility(x, z, 135f64.to_radians(), 0.58);
+            let light = n.dot(sun).max(0.) * w.sun_visibility(x, z, 121f64.to_radians(), 0.48);
             let rock = n.y < 0.643 || w.appearance(x, z).depth < 0.015;
             let color = if rock {
                 Vec3::new(44., 48., 63.) + Vec3::new(129., 107., 87.) * light
             } else {
-                let base = Vec3::new(94., 132., 184.) + Vec3::new(166., 124., 72.) * light;
+                let base = Vec3::new(94., 132., 184.) + Vec3::new(155., 118., 68.) * light;
                 if w.groomed(x, z) {
                     base * Vec3::new(0.88, 0.97, 1.)
                 } else {
@@ -393,7 +393,7 @@ fn vista(w: &World, mesh: &[Vertex], eye: DVec3, dir: DVec3, focal: f32, name: &
                 HEIGHT as f32 * 0.5 - focal * v.dot(up) / d,
                 d.recip(),
             ),
-            color: color.lerp(fog, haze / (haze + 5400.)),
+            color: color.lerp(fog, haze / (haze + 7800.)),
         }
     };
     let mut img = Frame {

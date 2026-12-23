@@ -1,7 +1,7 @@
 //! Construction is offline. Keep masks alongside the sculpt so placement,
 //! grooming and the trail overlay agree even after loading a cache.
 use crate::{M, Mountainside, N};
-use firn_sim::math::{TAU, cos, lerp, sin, smoothstep as ease};
+use firn_sim::math::{cos, lerp, sin, smoothstep as ease};
 use serde::{Deserialize, Serialize};
 use std::collections::BinaryHeap;
 
@@ -29,6 +29,7 @@ struct Line {
 pub enum Stamp {
     Bowl(f64, f64, f64, f64, f64),
     Couloir(f64, f64, f64, f64, f64),
+    Gully(f64, f64, f64, f64, f64),
     Spines(f64, f64, f64, f64, f64),
     CliffBand(f64, f64, f64, f64, f64),
     WindLip(f64, f64, f64, f64, f64),
@@ -142,9 +143,9 @@ impl Mountain {
                     curve(&self.crest, x, false) + 11. * noise(seed ^ 32, x / 89., z / 124.);
                 let d = z - crest;
                 let crown = curve(&self.crown, x, false);
-                let chain = d + ease(0., 1500., d) * (crest - 300.);
+                let chain = d + ease(0., 910., d) * (crest - 300.);
                 let base = if d < 0. {
-                    crown + 1.03 * d
+                    crown + 0.70 * d
                 } else {
                     curve(&self.face, chain, false) + (crown - 2820.) * ease(1150., 0., d)
                 };
@@ -168,12 +169,20 @@ impl Mountain {
                 }
                 let fade = ease(2950., 1130., z);
                 let relief = r.ridge * ribs * ease(0., 380., d) * fade;
-                let rough = detail * r.detail * (0.15 + 0.68 * fade);
+                let rough = detail * r.detail * (0.15 + 0.58 * fade);
                 let edge = 0.47 * ((x - 2990.).max(0.) + (140. - x).max(0.)) * ease(2300., 400., z);
                 let shelf = curve(&self.shoulder, z, false);
                 let blend = ease(2250., bench - 40., x + 0.23 * warp);
-                let east = shelf + 0.14 * (x - bench) + 26. * noise(seed ^ 5, x / 190., z / 260.);
-                let y = lerp(base + relief, east, blend) + rough * (1. - 0.42 * blend) - edge;
+                let east = shelf
+                    + 0.12 * (x - bench)
+                    + 37.
+                        * noise(seed ^ 5, x / 221., z / 293.)
+                        * ease(10., 210., (x - bench).abs());
+                let y = lerp(base + relief, east, blend)
+                    + rough
+                        * (1. - 0.38 * blend)
+                        * (0.18 + 0.82 * ease(0., 128., (x - bench).abs()))
+                    - edge;
                 // The river drains west. A low opposite bank closes the valley.
                 let river = 3060. + 42. * sin(x / 345.) + 31. * noise(seed, x / 280., 3.);
                 let bench_height = 1644.
@@ -183,7 +192,7 @@ impl Mountain {
                 h.push(lerp(
                     y,
                     bench_height,
-                    ease(2770., river, z) * ease(54., 200., (x - bench).abs()),
+                    ease(2770., river, z) * ease(26., 202., (x - bench).abs()),
                 ) as f32)
             }
         }
@@ -277,6 +286,7 @@ impl Mountain {
         let (cx, cz, w, l, a) = match stamp {
             Bowl(x, z, w, l, a)
             | Couloir(x, z, w, l, a)
+            | Gully(x, z, w, l, a)
             | Spines(x, z, w, l, a)
             | CliffBand(x, z, w, l, a)
             | WindLip(x, z, w, l, a)
@@ -298,6 +308,10 @@ impl Mountain {
         let pitch = ((curve(&self.face, cz - l, false) - curve(&self.face, cz + l, false))
             / (2. * l))
             .clamp(0.03, 0.32);
+        if matches!(stamp, Pillows(..)) {
+            pillows(h, seed, cx, cz, w, l, a);
+            return;
+        }
         let mut track = Vec::new();
         if cat {
             // Locate a gently descending contour, then round off tight hairpins.
@@ -336,7 +350,7 @@ impl Mountain {
             let shelf = curve(&self.shoulder, z, false);
             let turn = (self.piste_x(z) - cx) / 138.;
             let tangent = (self.piste_x(z + 1.) - self.piste_x(z - 1.)) * 0.5;
-            for i in range(cx, if piste { 414. } else { w + 40. }) {
+            for i in range(cx, if piste { 414. } else { 1.5 * w + 85. }) {
                 let x = i as f64 * 2.;
                 let dx = x - cx;
                 let u = dx / w;
@@ -346,15 +360,24 @@ impl Mountain {
                 let fade = (1. - u * u - v * v).max(0.).powi(2);
                 match stamp {
                     Bowl(..) => {
-                        // Parabolic cirque floor. Leave some of the eroded bed
-                        // visible, particularly around the side walls.
-                        let floor =
-                            target - 1.4 * a + a * 1.9 * u * u - 0.66 * dz + 0.00021 * dz * dz;
-                        y = lerp(
-                            y,
-                            floor,
-                            0.84 * ease(1., 0.22, u.abs()) * ease(1., 0.53, v.abs()),
-                        )
+                        // Sweep a graded floor around a curved headwall. The end
+                        // moraine breaks into two banks at the spillway.
+                        let skew = 0.1 * sin(v * 3. + cx) + 0.044 * noise(seed, z / 106., cx);
+                        let side = (u - skew).abs();
+                        let arc = v - 0.39 * side * side;
+                        let depth = arc * l;
+                        let bank = side.powi(2) * a * 1.07;
+                        let wall = 0.58 * (-depth - 0.48 * l).max(0.).powi(2) / (0.56 * l);
+                        let toe = 0.35 * depth.max(0.).powi(2) / (1.52 * l);
+                        let moraine = 7.
+                            * ease(0.22, 0., (arc - 0.77).abs())
+                            * ease(0.06, 0.37, (u + 0.18).abs());
+                        let bed = target - 1.23 * a - 0.674 * depth + wall + toe + bank + moraine;
+                        let rim = 0.76 * side.powi(2) + (-arc).max(0.).powi(2);
+                        let weight = ease(1.22, 0.55, rim) * ease(1.25, 0.38, arc);
+                        let lip =
+                            a * 0.38 * ease(0.23, 0., (rim - 0.94).abs()) * ease(0.52, -0.45, arc);
+                        y = lerp(y, bed, weight * 0.91) + lip;
                     }
                     Lower(..) => y -= a * fade,
                     Raise(..) | Roller(..) => y += a * fade,
@@ -374,55 +397,77 @@ impl Mountain {
                     }
                     Smooth(..) => (),
                     Couloir(..) => {
-                        let d = (dx - 19. * sin(2.1 * v) - 6. * sin(6. * v)) / w;
-                        let throat = ease(1., 0.24, d.abs()) * ease(1.32, 0.37, v.abs());
-                        // Steepen the entrance and feather out into a broad fan.
-                        let incision = 0.04 + 1.28 * ease(-0.65, 0.16, v);
-                        y -= a * throat * incision;
-                        if d.abs() < 1.2 && v.abs() < 1. {
+                        let bend = if cx > 1600. {
+                            26. * (ease(-0.39, 0.19, v) - 0.5) - 11. * ease(0.23, 0.7, v)
+                        } else {
+                            0.
+                        };
+                        let d = dx - 19. * sin(2.1 * v) - 6. * sin(6. * v) - bend;
+                        let fan = ease(0.15, 1., v);
+                        let width = 8. + 1.9 * sin(6.3 * v) + fan * 54.;
+                        let along = ease(-1.12, -0.74, v) * ease(1.25, 0.57, v);
+                        let slot = (d.abs() - width).max(0.);
+                        let rock = a
+                            * (0.93 + 0.18 * noise(seed, x / 26., z / 36.))
+                            * ease(0., 12., slot)
+                            * (1. - fan);
+                        let notch = 3.5 * ease(0.09, 0., (v + 0.86).abs()) * ease(16., 4., d.abs());
+                        let bed = target - a - 0.941 * dz
+                            + 0.00154 * dz.max(0.).powi(2)
+                            + rock
+                            + notch
+                            + 0.007 * d.clamp(-width, width).powi(2);
+                        y = lerp(y, bed, along * ease(w + 12., 10., slot) * 0.966);
+                        if slot < 15. && v.abs() < 1.2 {
+                            flags = CLEAR
+                        }
+                    }
+                    Gully(..) => {
+                        let d = (dx - 37. * sin(3. * v) - 12. * sin(6.5 * v)) / w;
+                        y -= a * ease(1., 0.58, v.abs()) * (1. - d * d).max(0.).powi(2);
+                        if d.abs() < 0.63 && v.abs() < 1. {
                             flags = CLEAR
                         }
                     }
                     CliffBand(..) => {
-                        let lip = dz - 9. * sin(6. * u) - 5. * noise(seed, x / 33., cz);
-                        let gap = ease(0.06, 0.19, (u + 0.24).abs());
-                        y -= a
-                            * gap
-                            * ease(1., 0.78, u.abs())
-                            * ease(-1.5, 1.5, lip)
-                            * ease(l, 9., lip)
+                        let fracture = noise(seed, x / 37., cz / 34.);
+                        let lip = dz
+                            - 26. * sin(4.2 * u)
+                            - 11. * fracture
+                            - 3. * noise(seed ^ 7, x / 9., cz);
+                        let gap =
+                            ease(0.04, 0.17, (u + 0.27).abs()) * ease(0.02, 0.13, (u - 0.49).abs());
+                        let height = a * (0.8 + 0.24 * fracture) * gap * ease(1., 0.79, u.abs());
+                        let apron = 0.32 * ease(0.49, 0., (lip / l - 0.38).abs());
+                        y +=
+                            height * (0.43 - ease(-2.8, 2.8, lip) + apron) * ease(l, 7., lip.abs());
                     }
                     Spines(..) => {
-                        let f = dx / (47. + 12. * v)
-                            + 0.42 * sin(4. * v)
-                            + 0.11 * sin(9. * v + u)
-                            + 0.31 * noise(seed, x / 97., z / 114.);
-                        let strength = 0.8 + 0.37 * noise(seed ^ 10, x / 48., z / 158.);
-                        y += a
-                            * strength
-                            * ease(1., 0.48, u.abs())
-                            * ease(1., 0.5, v.abs())
-                            * (0.5 - (0.5 + 0.5 * cos(TAU * f)).sqrt())
+                        let t = (v + 1.) * 0.5;
+                        let drift = 13. * sin(v * 4.) + 7. * noise(seed, x / 100., z / 125.);
+                        let mut crest = 0f64;
+                        for k in -4..=4 {
+                            let b = k as f64;
+                            let mid = (b * 46. + 12. * sin(4.9 * b)) * (1. - 0.62 * t)
+                                + drift
+                                + 18. * sin(2.5 * t + b);
+                            let split = ease(0.81, 0.14, t + 0.17 * cos(b * 3.));
+                            let rib = |d: f64| (1. - d.abs() / 26.).max(0.).powi(3);
+                            crest = crest
+                                .max((0.82 + 0.18 * cos(b * 4. + t * 6.)) * rib(dx - mid))
+                                .max(0.69 * split * rib(dx - mid - 24. * split));
+                        }
+                        y += a * crest * ease(1., 0.64, v.abs()) * ease(1., 0.73, u.abs());
                     }
                     WindLip(..) => y += a * fade * ease(0.23, -0.08, v),
-                    Pillows(..) => {
-                        let p = (dx + 5. * sin(dz / 7.)) / 16.;
-                        let q = (dz + 3. * sin(dx / 6.)) / 14.;
-                        let cap =
-                            (1. - 5. * ((p - p.round()).powi(2) + (q - q.round()).powi(2))).max(0.);
-                        y += a
-                            * cap
-                            * ease(1., 0.42, v.abs())
-                            * ease(1., 0.52, u.abs())
-                            * (0.75 + 0.35 * noise(seed, p, q))
-                    }
+                    Pillows(..) => unreachable!(),
                     CatTrack(..) => {
                         let d = z - track[i];
                         let centre = target - a * dx;
                         y = lerp(
                             y,
                             centre - 0.025 * d,
-                            ease(1., 0.92, u.abs()) * ease(l + 32., l, d.abs()),
+                            ease(1., 0.92, u.abs()) * ease(l + 16., l, d.abs()),
                         );
                         if u.abs() < 1. && d.abs() < l + 5. {
                             flags = CLEAR;
@@ -453,6 +498,31 @@ impl Mountain {
                     mask[j / 2 * M + i / 2] |= flags;
                 }
             }
+        }
+    }
+}
+
+// Each cluster descends in irregular steps. Rotate each cap locally.
+fn pillows(h: &mut [f32], seed: u64, cx: f64, cz: f64, w: f64, l: f64, a: f64) {
+    let mut rng = firn_sim::math::Pcg32::new(seed, cx as u64);
+    for _ in 0..16 {
+        let mut x = cx + rng.range(-w, w);
+        let mut z = cz + rng.range(-l, 0.68 * l);
+        for _ in 0..5 {
+            let angle = rng.range(-0.85, 0.85);
+            let (c, s) = (cos(angle), sin(angle));
+            let size = rng.range(4.6, 9.7);
+            let amp = rng.range(1.5, a);
+            for j in ((z - 11.) * 0.5) as usize..=(((z + 11.) * 0.5) as usize).min(N - 1) {
+                for i in ((x - 11.) * 0.5) as usize..=(((x + 11.) * 0.5) as usize).min(N - 1) {
+                    let (dx, dz) = (i as f64 * 2. - x, j as f64 * 2. - z);
+                    let d = ((dx * c + dz * s) / size).powi(2)
+                        + ((dz * c - dx * s) / (size * 0.72)).powi(2);
+                    h[j * N + i] += (amp * ease(1., 0., d)) as f32;
+                }
+            }
+            x += rng.range(-9., 9.);
+            z += rng.range(12., 21.);
         }
     }
 }
