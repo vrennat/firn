@@ -1,5 +1,5 @@
 struct Frame {
- vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>, lights: array<mat4x4f,2>, baked:vec4f, direct:vec4f, ambient:vec4f, effects:vec4f, grooves:vec4f
+ vp: mat4x4f, inverse: mat4x4f, eye: vec4f, sun: vec4f, levels: array<vec4f,10>, lights: array<mat4x4f,2>, baked:vec4f, direct:vec4f, ambient:vec4f, effects:vec4f, grooves:vec4f,groom:vec4f,previous:mat4x4f
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 fn hash(p:vec2f)->f32{
@@ -52,37 +52,51 @@ fn ridge(a:f32)->f32{
  return .11-abs(fract(a)-.5)*.32+.05*noise(p*4.)+.022*noise(p*13.)+.011*noise(p*38.)+.005*noise(p*101.);
 }
 fn peaks(ray:vec3f,background:vec3f)->vec3f{
- let a=atan2(ray.x,ray.z)*1.59155;
- let y=ray.y;
+ // Intersect nested mountain belts fixed in world space. The nearer
+ // foothills move faster than the high summits as the camera traverses.
+ let eye=frame.eye.xyz-vec3f(140.,172.,280.);
+ let horizontal=ray.xz/max(.0001,length(ray.xz));
+ let along=dot(eye.xz,horizontal);
  var c=background;
  for(var k=0;k<3;k++){
  let depth=f32(k);
- let initial=a*(.62+.38*depth)+13.4*depth;
- let u=initial+.22*noise(vec2f(initial*2.,depth))+.06*noise(vec2f(initial*6.,depth));
- let h=ridge(u)-depth*.077;
+ let radius=array<f32,3>(10500.,5200.,2950.)[k];
+ let t=sqrt(max(1.,along*along+radius*radius-dot(eye.xz,eye.xz)))-along;
+ let hit=eye.xz+horizontal*t;
+ let y=(eye.y+ray.y*t/max(.001,length(ray.xz)))/radius;
+ let a=atan2(hit.x,hit.y)/6.2831853;
+ let initial=a*(7.+4.*depth)+13.4*depth;
+ let block=hit/radius*(1.9+depth);
+ let u=initial+.26*noise(block)+.09*noise(block*3.1);
+ let h=ridge(u)-depth*.059-.064;
  if y<h{
  let delta=h-y;
  let side=fract(u)-.5;
- let baseY=y+depth*.077;
+ let baseY=y+depth*.059+.064;
  // Fan spurs out from the summit, using successively finer folds.
  let spurs=side/(.52+2.6*(.22-baseY))+.27*baseY;
  let q=vec2f(spurs+u-side,baseY);
  let fine=noise(q*102.)+.46*noise(q*251.);
  let fold=abs(fract(spurs*6.+.25*noise(q*22.)+.06*fine)-.5);
  let slope=side+.82*(fold-.25)+.14*noise(q*30.)-.08;
- let face=smoothstep(-.03,.0,slope);
+ let face=smoothstep(-.045,.025,slope+.12*dot(horizontal,frame.sun.xz));
  let frost=1.-smoothstep(.125,.146,delta+fold*.12-.049*fine+.04*noise(q*18.));
  let rock=mix(vec3f(.017,.035,.15),vec3f(.265,.299,.48),face);
  let snow=mix(vec3f(.115,.27,.63),vec3f(1.5,1.22,1.),face);
- c=mix(mix(rock,snow,frost),vec3f(.36,.64,1.),clamp(.62-.195*depth+delta*2.8,.0,.96));
+ c=mix(mix(rock,snow,frost),vec3f(.25,.53,.95),clamp(.60-.20*depth+delta*2.8,.0,.96));
  }
  }
- return c;
+ // Tree-covered foothills at the base of the cirque.
+ let uv=horizontal*7.+eye.xz*.0033;
+ let h=-.16+.15*noise(uv)+.034*noise(uv*3.)+.015*noise(uv*7.)+.003*noise(uv*81.);
+ let rel=ray.y+eye.y*.00048;
+ let skirt=vec3f(.07,.245,.5)+vec3f(.19,.23,.31)*noise(uv*2.+rel*15.);
+ return mix(c,skirt,1.-smoothstep(h-.002,h,rel));
 }
 @fragment fn sky(s:Screen)->@location(0) vec4f{
  let v=normalize(s.ray);
  let mu=saturate(dot(v,frame.sun.xyz));
- let haze=exp(-max(v.y,0.)*8.);
+ let haze=exp(-max(v.y,0.)*9.8);
  let zenith=vec3f(.005,.036,.395);
  var c=mix(zenith,vec3f(.42,.87,1.35),haze);
  let cloud=v.xz/max(.02,v.y)*vec2f(1.5,3.)+frame.eye.xz*.0003;

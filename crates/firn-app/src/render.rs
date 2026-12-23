@@ -178,6 +178,8 @@ struct Frame {
     ambient: Vec4,
     effects: Vec4,
     grooves: Vec4,
+    groom: Vec4,
+    previous: Mat4,
 }
 use crate::{light::*, post::*, settings::Settings};
 pub struct Renderer {
@@ -309,6 +311,13 @@ impl Renderer {
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
         let grooves = self.grooves.stamp(g, &mut enc, s.com, ride.marks());
+        let tangent = (ride.groomer_direction)(s.com.x, s.com.z).normalize_or_zero();
+        let groom = Vec4::new(
+            tangent.y as f32,
+            -tangent.x as f32,
+            firn_sim::snow::CORDUROY_SPACING as f32,
+            h as f32,
+        );
         let (hill, tiles, spray, extras) = ride.snow();
         self.particles.emit(&g.queue, spray, s.time);
         self.objects
@@ -324,7 +333,13 @@ impl Renderer {
             .filter(|v| v.y.abs() < 0.99999)
             .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         let lights = Light::matrices(sun, view.eye.as_vec3());
+        let previous = self.history.map_or(Mat4::IDENTITY, |(m, eye)| {
+            m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
+        });
+        self.history = Some((vp, view.eye));
         let mut frame = Frame {
+            groom,
+            previous,
             vp,
             inverse: vp.inverse(),
             eye: view.eye.as_vec3().extend(s.time as f32),
@@ -407,10 +422,6 @@ impl Renderer {
             hill.height(view.eye.x, view.eye.z) as f32,
             self.cfg,
         );
-        let previous = self.history.map_or(Mat4::IDENTITY, |(m, eye)| {
-            m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
-        });
-        self.history = Some((vp, view.eye));
         self.post.run(
             g,
             &mut enc,

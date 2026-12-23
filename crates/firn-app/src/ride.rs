@@ -12,6 +12,8 @@ use firn_sim::{
 
 pub struct Ride {
     pub hill: Box<dyn Terrain>,
+    /// Map node tangent (XZ). Test Hill's lanes run along the fall line.
+    pub groomer_direction: fn(f64, f64) -> glam::DVec2,
     pub backdrop: Vec<Obstacle>,
     sim: DemoSim,
     previous: Snapshot,
@@ -54,6 +56,7 @@ impl Ride {
             });
         }
         Self {
+            groomer_direction: |_, _| glam::DVec2::Y,
             backdrop,
             hill: Box::new(hill),
             previous: sim.snapshot().clone(),

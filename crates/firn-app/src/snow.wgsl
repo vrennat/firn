@@ -109,16 +109,23 @@ fn history(p:vec2f)->f32{
  let drift=noise(p*.57)+.45*noise(p*1.41+17.);
  let grain=vec2f(noise(p*28.+drift),noise(p*37.-drift))-.5;
  let fine=1.-smoothstep(.012,.055,length(fwidth(p)));
- let lines=p.x*123.+drift*.6;
- let ribs=sin(lines)*cord*(1.-smoothstep(1.,3.5,fwidth(lines)));
+ // Project last frame's pixel travel onto the local rib phase. The
+ // rib footprint is the sum of spatial and shutter-time footprints.
+ let lines=dot(p,frame.groom.xy)*(6.2831853/frame.groom.z);
+ let clip=frame.vp*vec4f(t.p,1.);
+ let old=frame.previous*clip;
+ let viewport=frame.groom.w*vec2f(length(frame.inverse[0].xyz)/length(frame.inverse[1].xyz),1.);
+ let travel=(old.xy/max(.001,old.w)-clip.xy/clip.w)*viewport*vec2f(.5,-.5);
+ let shutter=abs(dot(travel,vec2f(dpdx(lines),dpdy(lines))))*.52;
+ let ribs=sin(lines)*cord*(1.-smoothstep(.65,3.12,fwidth(lines)+shutter))*(1.-track);
  let ripple=sin(p.y*15.+drift*6.)*wind;
- let bump=(grain*(.16+.22*crust+.24*rock)+vec2f(.15*ribs,.18*ripple))*fine
+ let bump=(grain*(.16+.22*crust+.24*rock)+frame.groom.xy*(.093*ribs)+vec2f(0.,.18*ripple))*fine
    +vec2f(noise(p*4.),noise(p*3.4+4.))*(.06+.05*powder+.13*ice)-.04;
  let n=normalize(t.normal-vec3f(slope.x,0.,slope.y)+vec3f(bump.x,0,bump.y)*(1.-track*.8));
  let wrapped=saturate((dot(n,sun)+.16)/1.16);
  let cavity=saturate(track*.96+cut.w*4.);
  let lit=sunlight(t.p,n)*shade;
- let glow=lit*smoothstep(.04,.82,wrapped)*(1.-.88*cavity);
+ let glow=lit*smoothstep(.03,.66,wrapped)*(1.-.88*cavity);
  let sky=frame.ambient.rgb*(.75+.24*n.y);
  let light=frame.direct.rgb*glow;
  let tint=vec3f(.89,.972,1.)-ice*vec3f(.61,.37,.09)-wet*vec3f(.19,.18,.14)-rock*vec3f(.81,.90,.93);
@@ -132,5 +139,10 @@ fn history(p:vec2f)->f32{
  color+=vec3f(.7,.91,1.)*min(.28,cut.z*13.);
  color+=vec3f(1.,.96,.83)*sparkle*frame.direct.w*glow;
  let etched=smoothstep(17.,60.,dist)*smoothstep(.01,.43,track);
- return vec4f(air(t.p,color)*(1.-etched*vec3f(.72,.5,.22)),1);
+ var shaded=air(t.p,color)*(1.-etched*vec3f(.72,.5,.22));
+ if dist>690.&&v.y<.42 {
+  let valley=peaks(-v,vec3f(.42,.87,1.35));
+  shaded=mix(shaded,valley,smoothstep(690.,1390.,dist)*(1.-smoothstep(.24,.42,v.y)));
+ }
+ return vec4f(shaded,1);
 }
