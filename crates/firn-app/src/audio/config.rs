@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 /// Default embedded configuration matching `data/audio.ron`.
 pub const DEFAULT_AUDIO_RON: &str = include_str!("../../../../data/audio.ron");
 
+/// Groomed corduroy rib spacing, m. Matches `firn_sim::snow::CORDUROY_SPACING`.
+pub const CORDUROY_SPACING: f32 = 0.025;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
@@ -28,6 +31,7 @@ pub struct AudioConfig {
     pub glide: GlideConfig,
     pub powder: PowderConfig,
     pub crust_wet: CrustWetConfig,
+    pub tail_echo: TailEchoConfig,
     pub wind: WindConfig,
     pub impacts: ImpactsConfig,
     pub ambience: AmbienceConfig,
@@ -50,6 +54,7 @@ impl Default for AudioConfig {
             glide: GlideConfig::default(),
             powder: PowderConfig::default(),
             crust_wet: CrustWetConfig::default(),
+            tail_echo: TailEchoConfig::default(),
             wind: WindConfig::default(),
             impacts: ImpactsConfig::default(),
             ambience: AmbienceConfig::default(),
@@ -99,12 +104,16 @@ pub struct EdgeConfig {
     pub scrape_base_hz: f32,
     pub scrape_speed_hz: f32,
     pub scrape_q: f32,
+    /// Spatial grain spacing along the ski's sliding path, m.
+    pub scrape_grain_spacing_m: f32,
     pub flutter_threshold: f32,
     pub flutter_rate_min_hz: f32,
     pub flutter_rate_max_hz: f32,
     pub flutter_tone_hz: f32,
     pub ice_chatter_min_hz: f32,
     pub ice_chatter_max_hz: f32,
+    /// Spatial stick-slip chatter pitch wavelength along the ice sliding path, m.
+    pub ice_chatter_spacing_m: f32,
     pub ice_res_a_hz: f32,
     pub ice_res_b_hz: f32,
     pub ice_res_q: f32,
@@ -125,12 +134,14 @@ impl Default for EdgeConfig {
             scrape_base_hz: 560.0,
             scrape_speed_hz: 44.0,
             scrape_q: 1.25,
+            scrape_grain_spacing_m: 0.065,
             flutter_threshold: 0.75,
             flutter_rate_min_hz: 24.0,
             flutter_rate_max_hz: 42.0,
             flutter_tone_hz: 1280.0,
             ice_chatter_min_hz: 18.0,
             ice_chatter_max_hz: 54.0,
+            ice_chatter_spacing_m: 0.46,
             ice_res_a_hz: 1180.0,
             ice_res_b_hz: 2380.0,
             ice_res_q: 4.6,
@@ -145,6 +156,8 @@ pub struct GlideConfig {
     pub corduroy_gain: f32,
     pub corduroy_spacing_m: f32,
     pub corduroy_max_hz: f32,
+    /// Spatial snow-grain wavelength driving base glide micro-texture, m.
+    pub grain_spacing_m: f32,
     pub base_cutoff_hz: f32,
     pub speed_cutoff_hz: f32,
 }
@@ -153,11 +166,12 @@ impl Default for GlideConfig {
     fn default() -> Self {
         Self {
             base_gain: 0.28,
-            corduroy_gain: 0.16,
-            corduroy_spacing_m: 0.025,
-            corduroy_max_hz: 920.0,
-            base_cutoff_hz: 620.0,
-            speed_cutoff_hz: 75.0,
+            corduroy_gain: 0.18,
+            corduroy_spacing_m: CORDUROY_SPACING,
+            corduroy_max_hz: 900.0,
+            grain_spacing_m: 0.032,
+            base_cutoff_hz: 560.0,
+            speed_cutoff_hz: 62.0,
         }
     }
 }
@@ -195,7 +209,8 @@ impl Default for PowderConfig {
 pub struct CrustWetConfig {
     pub crust_gain: f32,
     pub crust_break_gain: f32,
-    pub crust_grain_rate_hz: f32,
+    /// Mean ski travel distance between continuous crust fracture grains, m.
+    pub crust_grain_spacing_m: f32,
     pub wet_gain: f32,
     pub wet_center_hz: f32,
 }
@@ -205,9 +220,40 @@ impl Default for CrustWetConfig {
         Self {
             crust_gain: 0.52,
             crust_break_gain: 0.56,
-            crust_grain_rate_hz: 24.0,
+            crust_grain_spacing_m: 0.55,
             wet_gain: 0.46,
             wet_center_hz: 1320.0,
+        }
+    }
+}
+
+/// Tail-pass echo when the ski tail crosses what the shovel hit ~1 ski length later.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TailEchoConfig {
+    /// Travel distance between shovel impact and tail pass, m (~1 ski length).
+    pub offset_m: f32,
+    /// Relative amplitude of the tail pass compared to the shovel (quieter).
+    pub gain: f32,
+    /// Filter cutoff multiplier for the tail pass (darker, `< 1.0`).
+    pub darkness: f32,
+    /// Positive ski load rise (N) that registers a rut/bump texture event.
+    pub load_bump_threshold_n: f32,
+    /// Amplitude of the shovel rut/bump texture knock.
+    pub rut_gain: f32,
+    /// Maximum time (s) a pending tail echo waits before expiring if stopped/airborne.
+    pub max_age_s: f32,
+}
+
+impl Default for TailEchoConfig {
+    fn default() -> Self {
+        Self {
+            offset_m: 1.0,
+            gain: 0.46,
+            darkness: 0.50,
+            load_bump_threshold_n: 140.0,
+            rut_gain: 0.36,
+            max_age_s: 2.5,
         }
     }
 }

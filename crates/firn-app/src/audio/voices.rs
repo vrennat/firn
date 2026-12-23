@@ -43,10 +43,16 @@ pub struct EdgeVoice {
     ice_res_a: Svf,
     ice_res_b: Svf,
     rock_bp: Svf,
-    // Modulator phases.
+    // Modulator phases & distance-driven scrape grain state.
     flutter_phase: f32,
     chatter_phase: f32,
     chatter_jitter: f32,
+    chatter_spacing_m: f32,
+    scrape_dist_m: f32,
+    scrape_next_spacing_m: f32,
+    scrape_grain_base_m: f32,
+    scrape_grain_env: f32,
+    scrape_grain_decay: f32,
     // Smoothed gains & pan.
     carve_gain: Smoother,
     scrape_gain: Smoother,
@@ -88,6 +94,12 @@ impl EdgeVoice {
             flutter_phase: 0.0,
             chatter_phase: 0.0,
             chatter_jitter: 1.0,
+            chatter_spacing_m: 0.46,
+            scrape_dist_m: 0.0,
+            scrape_next_spacing_m: 0.065,
+            scrape_grain_base_m: 0.065,
+            scrape_grain_env: 0.0,
+            scrape_grain_decay: (-1.0 / (0.008 * sample_rate)).exp(),
             carve_gain: Smoother::new(0.0, smooth_s, sample_rate),
             scrape_gain: Smoother::new(0.0, smooth_s, sample_rate),
             flutter_gain: Smoother::new(0.0, smooth_s * 0.6, sample_rate),
@@ -257,11 +269,22 @@ impl EdgeVoice {
                 .clamp(0.0, 1.0))
         .clamp(15.0, 58.0);
 
-        // Stick-slip chatter frequency rises with speed & slip inside 15..60 Hz.
-        let chat_u = (ski.speed * 0.032 + ski.slip_speed * 0.075).clamp(0.0, 1.0);
-        self.chatter_rate = (cfg.ice_chatter_min_hz
-            + (cfg.ice_chatter_max_hz - cfg.ice_chatter_min_hz) * chat_u)
-            .clamp(15.0, 60.0);
+        // Distance-driven scrape grain spacing and stick-slip chatter spatial pitch.
+        self.scrape_grain_base_m = cfg.scrape_grain_spacing_m.clamp(0.015, 0.35);
+
+        // Stick-slip chatter locks to sliding distance while keeping active high-speed
+        // chatter within the physical 15..60 Hz ski-torsion band.
+        let slide_speed = ski.speed.hypot(ski.slip_speed * 1.6);
+        let target_rate = (slide_speed / cfg.ice_chatter_spacing_m.max(0.1))
+            .clamp(cfg.ice_chatter_min_hz, cfg.ice_chatter_max_hz);
+        self.chatter_rate = target_rate.clamp(15.0, 60.0);
+        // Effective spatial wavelength so d(phase)/dt = slide_speed / chatter_spacing_m,
+        // freezing naturally when slide_speed -> 0 and clamping at extreme speeds.
+        self.chatter_spacing_m = if slide_speed > 2.5 {
+            (slide_speed / self.chatter_rate).max(0.12)
+        } else {
+            cfg.ice_chatter_spacing_m.max(0.12)
+        };
 
         let target_ice_shift = 0.85 + 0.35 * speed_norm;
         self.ice_shift_sm += (target_ice_shift - self.ice_shift_sm) * fc_alpha;
@@ -283,7 +306,7 @@ impl EdgeVoice {
     }
 
     #[inline]
-    pub fn render_sample(&mut self) -> (f32, f32) {
+    pub fn render_sample(&mut self, _ds_m: f32, dslip_m: f32) -> (f32, f32) {
         let g_carve = self.carve_gain.step(self.t_carve);
         let g_scrape = self.scrape_gain.step(self.t_scrape);
         let g_flutter = self.flutter_gain.step(self.t_flutter);
@@ -307,8 +330,25 @@ impl EdgeVoice {
         }
 
         if g_scrape > 0.0 {
-            // Gritty broadband scrape with rough amplitude texture.
-            let grit = 0.65 + 0.35 * (p * 3.0).clamp(-1.0, 1.0).abs();
+            // Distance-driven scrape grain: impulses fire as the edge slides across snow grains.
+            if dslip_m > 0.0 {
+                self.scrape_dist_m += dslip_m;
+                if self.scrape_dist_m >= self.scrape_next_spacing_m {
+                    self.scrape_dist_m -= self.scrape_next_spacing_m;
+                    if self.scrape_dist_m >= self.scrape_next_spacing_m {
+                        self.scrape_dist_m = 0.0;
+                    }
+                    self.scrape_next_spacing_m =
+                        self.scrape_grain_base_m * (0.55 + 0.90 * self.rng.unit());
+                    self.scrape_grain_env = 1.0;
+                }
+            }
+            let grain_mod = 0.58 + 0.52 * self.scrape_grain_env;
+            self.scrape_grain_env *= self.scrape_grain_decay;
+            if self.scrape_grain_env < 1.0e-4 {
+                self.scrape_grain_env = 0.0;
+            }
+            let grit = (0.65 + 0.35 * (p * 3.0).clamp(-1.0, 1.0).abs()) * grain_mod;
             let s = self.scrape_bp.process_bp(w * 0.6 + p * 0.8) * grit;
             mono += s * g_scrape * 1.15;
         }
@@ -325,11 +365,14 @@ impl EdgeVoice {
         }
 
         if g_ice > 0.0 {
-            self.chatter_phase += (self.chatter_rate * self.chatter_jitter) / self.sample_rate;
-            if self.chatter_phase >= 1.0 {
-                self.chatter_phase -= 1.0;
-                // Small cycle-to-cycle jitter (±9%) keeps ice chatter natural, not robotic.
-                self.chatter_jitter = 0.91 + 0.18 * self.rng.unit();
+            // Distance-locked stick-slip chatter: decelerates smoothly to zero as ski stops.
+            if dslip_m > 0.0 {
+                self.chatter_phase += (dslip_m / self.chatter_spacing_m) * self.chatter_jitter;
+                if self.chatter_phase >= 1.0 {
+                    self.chatter_phase = self.chatter_phase.fract();
+                    // Small cycle-to-cycle jitter (±9%) keeps ice chatter natural, not robotic.
+                    self.chatter_jitter = 0.91 + 0.18 * self.rng.unit();
+                }
             }
             // Sharp asymmetric stick-slip envelope: rapid catch, fast decay (~15–60 Hz AM).
             let ph = self.chatter_phase;
@@ -362,7 +405,8 @@ impl EdgeVoice {
 // 2. GlideVoice (broadband base glide + musical corduroy purr)
 // ============================================================================
 
-/// Broadband ski-base glide noise plus band-limited corduroy purr (`speed / 0.025 m`).
+/// Broadband ski-base glide noise plus distance-locked snow micro-grain and
+/// band-limited corduroy purr (`distance / 0.025 m`).
 pub struct GlideVoice {
     sample_rate: f32,
     rng_l: NoiseRng,
@@ -373,7 +417,11 @@ pub struct GlideVoice {
     lp_r: Svf,
     cord_bp: Svf,
     cord_phase: f32,
+    cord_spacing_m: f32,
     cord_freq: f32,
+    grain_phase_a: f32,
+    grain_phase_b: f32,
+    grain_spacing_m: f32,
     cutoff_sm: f32,
     base_gain: Smoother,
     cord_gain: Smoother,
@@ -393,7 +441,11 @@ impl GlideVoice {
             lp_r: Svf::new(900.0, 0.72, sample_rate),
             cord_bp: Svf::new(320.0, 2.8, sample_rate),
             cord_phase: 0.0,
+            cord_spacing_m: 0.025,
             cord_freq: 200.0,
+            grain_phase_a: 0.0,
+            grain_phase_b: 0.31,
+            grain_spacing_m: 0.032,
             cutoff_sm: 900.0,
             base_gain: Smoother::new(0.0, smooth_s, sample_rate),
             cord_gain: Smoother::new(0.0, smooth_s, sample_rate),
@@ -452,9 +504,11 @@ impl GlideVoice {
         self.lp_r
             .set_params(self.cutoff_sm * 1.04, 0.72, self.sample_rate);
 
-        // Corduroy purr: rib frequency = speed / spacing (0.025 m).
+        // Corduroy purr: rib phase advances directly from distance travelled / 0.025 m.
         // Band-limited so it stays warm and musical (fades gently below 50 Hz and above max_hz).
         let spacing = cfg.corduroy_spacing_m.max(0.005);
+        self.cord_spacing_m = spacing;
+        self.grain_spacing_m = cfg.grain_spacing_m.clamp(0.008, 0.25);
         let raw_freq = speed / spacing;
         let band_env = smoothstep(45.0, 110.0, raw_freq)
             * (1.0
@@ -473,25 +527,35 @@ impl GlideVoice {
     }
 
     #[inline]
-    pub fn render_sample(&mut self) -> (f32, f32) {
+    pub fn render_sample(&mut self, ds_m: f32) -> (f32, f32) {
         let gb = self.base_gain.step(self.t_base);
         let gc = self.cord_gain.step(self.t_cord);
         if gb == 0.0 && gc == 0.0 {
             return (0.0, 0.0);
         }
 
+        // Advance snow micro-grain texture strictly by distance travelled.
+        let grain_mod = if ds_m > 0.0 {
+            self.grain_phase_a = (self.grain_phase_a + ds_m / self.grain_spacing_m).fract();
+            self.grain_phase_b =
+                (self.grain_phase_b + ds_m / (self.grain_spacing_m * 2.37)).fract();
+            0.80 + 0.12 * (self.grain_phase_a * TAU).sin() + 0.08 * (self.grain_phase_b * TAU).cos()
+        } else {
+            0.80
+        };
+
         let wl = self.rng_l.white();
         let wr = self.rng_r.white();
         let pl = self.pink_l.process(wl);
         let pr = self.pink_r.process(wr);
 
-        let mut l = self.lp_l.process_lp(pl * 0.78 + wl * 0.22) * gb;
-        let mut r = self.lp_r.process_lp(pr * 0.78 + wr * 0.22) * gb;
+        let mut l = self.lp_l.process_lp(pl * 0.78 + wl * 0.22) * gb * grain_mod;
+        let mut r = self.lp_r.process_lp(pr * 0.78 + wr * 0.22) * gb * grain_mod;
 
         if gc > 0.0 {
-            self.cord_phase += self.cord_freq / self.sample_rate;
-            if self.cord_phase >= 1.0 {
-                self.cord_phase -= 1.0;
+            // Advance corduroy rib phase directly from accumulated travel distance / 0.025 m.
+            if ds_m > 0.0 {
+                self.cord_phase = (self.cord_phase + ds_m / self.cord_spacing_m).fract();
             }
             let ph = self.cord_phase * TAU;
             // Band-limited soft ribbed purr: fundamental + subtle 2nd harmonic only below ceiling.
@@ -694,7 +758,7 @@ impl PowderVoice {
 // 4. CrustWetVoice (crust grain crunching + wet slushy hiss)
 // ============================================================================
 
-const CRUST_GRAINS: usize = 8;
+const CRUST_GRAINS: usize = 12;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct CrustGrain {
@@ -704,18 +768,22 @@ struct CrustGrain {
     phase: f32,
     amp: f32,
     pan: f32,
+    /// True for quieter, darker tail-pass echoes (~1 ski length behind the shovel).
+    is_tail: bool,
 }
 
-/// Granular brittle crunching on crust snow plus slushy hiss on wet snow.
+/// Granular brittle crunching on crust snow (driven by travel distance) plus
+/// darker tail-pass echoes and slushy hiss on wet snow.
 pub struct CrustWetVoice {
     sample_rate: f32,
     rng: NoiseRng,
     pink: PinkFilter,
     grains: [CrustGrain; CRUST_GRAINS],
     crust_bp: Svf,
+    crust_tail_bp: Svf,
     next_grain: usize,
-    grain_timer: f32,
-    grain_rate: f32,
+    crust_dist_m: [f32; 2],
+    next_spacing_m: [f32; 2],
     crust_drive: f32,
     crust_gain: Smoother,
     t_crust: f32,
@@ -735,9 +803,10 @@ impl CrustWetVoice {
             pink: PinkFilter::default(),
             grains: [CrustGrain::default(); CRUST_GRAINS],
             crust_bp: Svf::new(2350.0, 1.35, sample_rate),
+            crust_tail_bp: Svf::new(1120.0, 1.25, sample_rate),
             next_grain: 0,
-            grain_timer: 0.0,
-            grain_rate: 0.0,
+            crust_dist_m: [0.0; 2],
+            next_spacing_m: [0.35, 0.55],
             crust_drive: 0.0,
             crust_gain: Smoother::new(0.0, smooth_s, sample_rate),
             t_crust: 0.0,
@@ -749,25 +818,41 @@ impl CrustWetVoice {
         }
     }
 
-    /// Triggers a sharp cluster of brittle fracture grains on `SimEvent::CrustBreak`.
-    pub fn trigger_crust_break(&mut self, ski: u8, load: f32, cfg: &CrustWetConfig) {
+    /// Triggers a sharp shovel cluster of brittle fracture grains on `SimEvent::CrustBreak`,
+    /// returning the shovel strength so the caller can schedule a tail echo ~1.0 m later.
+    pub fn trigger_crust_break(&mut self, ski: u8, load: f32, cfg: &CrustWetConfig) -> f32 {
         let base_pan = if ski == 0 { -0.45 } else { 0.45 };
         let strength = (0.45 + (load / 1000.0).clamp(0.0, 1.0) * 0.75) * cfg.crust_break_gain;
         for _ in 0..5 {
             let jitter_pan = base_pan + (self.rng.unit() - 0.5) * 0.25;
-            self.spawn_grain(strength, jitter_pan, true);
+            self.spawn_grain(strength, jitter_pan, true, false, 1.0);
+        }
+        strength
+    }
+
+    /// Triggers the quieter, darker tail pass over a crust break (~1.0 m of ski travel later).
+    pub fn trigger_crust_break_tail(&mut self, ski: u8, amp: f32, darkness: f32) {
+        let dark = darkness.clamp(0.25, 0.9);
+        self.crust_tail_bp
+            .set_params((2350.0 * dark).clamp(450.0, 1800.0), 1.2, self.sample_rate);
+        let base_pan = if ski == 0 { -0.45 } else { 0.45 };
+        for _ in 0..4 {
+            let jitter_pan = base_pan + (self.rng.unit() - 0.5) * 0.22;
+            self.spawn_grain(amp, jitter_pan, false, true, dark);
         }
     }
 
-    fn spawn_grain(&mut self, amp: f32, pan: f32, sharp: bool) {
+    fn spawn_grain(&mut self, amp: f32, pan: f32, sharp: bool, is_tail: bool, darkness: f32) {
         let idx = self.next_grain;
         self.next_grain = (self.next_grain + 1) % CRUST_GRAINS;
-        let dur_s = if sharp {
+        let dur_s = if is_tail {
+            0.022 + 0.036 * self.rng.unit()
+        } else if sharp {
             0.012 + 0.022 * self.rng.unit()
         } else {
             0.016 + 0.032 * self.rng.unit()
         };
-        let freq = 950.0 + 3400.0 * self.rng.unit();
+        let freq = (950.0 + 3400.0 * self.rng.unit()) * darkness.clamp(0.3, 1.0);
         self.grains[idx] = CrustGrain {
             env: 1.0,
             decay: (-1.0 / (dur_s * self.sample_rate)).exp(),
@@ -775,16 +860,21 @@ impl CrustWetVoice {
             phase: 0.0,
             amp: amp * (0.6 + 0.6 * self.rng.unit()),
             pan: pan.clamp(-0.9, 0.9),
+            is_tail,
         };
     }
 
+    /// Updates crust/wet voices and advances distance-locked crust grain accumulation.
+    /// Returns `(ski_index, shovel_strength)` if a continuous shovel crust crunch fired,
+    /// allowing `Synth` to schedule its quieter/darker tail echo 1.0 m later.
     pub fn update_control(
         &mut self,
         skis: &[SkiSoundState; 2],
+        ds_block_m: [f32; 2],
         cfg: &CrustWetConfig,
         airborne: bool,
         smooth_s: f32,
-    ) {
+    ) -> Option<(u8, f32)> {
         self.crust_gain
             .set_time_constant(smooth_s, self.sample_rate);
         self.wet_gain.set_time_constant(smooth_s, self.sample_rate);
@@ -820,7 +910,6 @@ impl CrustWetVoice {
 
         let speed_norm = (speed / 18.0).clamp(0.0, 1.5);
         self.crust_drive = active * crust_w * (0.4 + 0.6 * speed_norm);
-        self.grain_rate = cfg.crust_grain_rate_hz * (0.5 + 1.4 * speed_norm) * crust_w * active;
         self.t_crust = cfg.crust_gain * self.crust_drive;
 
         self.t_wet = cfg.wet_gain * active * wet_w * (0.35 + 0.65 * speed_norm);
@@ -829,16 +918,29 @@ impl CrustWetVoice {
         self.wet_bp_r
             .set_params(wet_fc * 1.12, 1.25, self.sample_rate);
 
-        // Spawn continuous crunching grains when skiing loaded crust.
-        if self.grain_rate > 0.5 {
-            let dt_block = CONTROL_BLOCK as f32 / self.sample_rate;
-            self.grain_timer -= dt_block * self.grain_rate;
-            if self.grain_timer <= 0.0 {
-                self.grain_timer = 0.4 + 1.2 * self.rng.unit();
-                let pan = (self.rng.unit() - 0.5) * 1.1;
-                self.spawn_grain(cfg.crust_gain * self.crust_drive, pan, false);
+        // Spawn continuous crust fracture grains strictly by ski travel distance.
+        let mut fired_shovel = None;
+        let base_spacing = cfg.crust_grain_spacing_m.clamp(0.12, 3.0);
+        if !airborne {
+            for (i, ski) in skis.iter().enumerate() {
+                if ski.surface == SurfaceKind::Crust && ski.load > 40.0 && ds_block_m[i] > 0.0 {
+                    self.crust_dist_m[i] += ds_block_m[i];
+                    if self.crust_dist_m[i] >= self.next_spacing_m[i] {
+                        self.crust_dist_m[i] -= self.next_spacing_m[i];
+                        if self.crust_dist_m[i] >= self.next_spacing_m[i] {
+                            self.crust_dist_m[i] = 0.0;
+                        }
+                        self.next_spacing_m[i] = base_spacing * (0.5 + 1.0 * self.rng.unit());
+                        let load_n = (ski.load / 700.0).clamp(0.35, 1.35);
+                        let amp = cfg.crust_gain * load_n * (0.55 + 0.45 * speed_norm.min(1.0));
+                        let pan = ski.pan + (self.rng.unit() - 0.5) * 0.25;
+                        self.spawn_grain(amp, pan, false, false, 1.0);
+                        fired_shovel = Some((i as u8, amp));
+                    }
+                }
             }
         }
+        fired_shovel
     }
 
     #[inline]
@@ -850,12 +952,17 @@ impl CrustWetVoice {
         let mut r = 0.0;
         let w = self.rng.white();
         let crust_noise = self.crust_bp.process_bp(w);
+        let tail_noise = self.crust_tail_bp.process_lp(w);
 
-        // Active crust grains (band-limited crisp brittle snaps).
+        // Active crust grains (bright brittle snaps at shovel; darker muffled crunch at tail).
         for g in &mut self.grains {
             if g.env > 0.0 {
                 g.phase += g.freq / self.sample_rate;
-                let snap = (g.phase * TAU).sin() * 0.35 + crust_noise * 1.15;
+                let snap = if g.is_tail {
+                    (g.phase * TAU).sin() * 0.22 + tail_noise * 1.1
+                } else {
+                    (g.phase * TAU).sin() * 0.35 + crust_noise * 1.15
+                };
                 let s = snap * g.env * g.amp;
                 let (gl, gr) = pan_gains(g.pan);
                 l += s * gl;
@@ -1281,6 +1388,7 @@ enum ImpactKind {
     RockHit,
     Crash,
     BodyImpact,
+    RutBump,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1509,6 +1617,38 @@ impl ImpactBank {
         }
     }
 
+    /// Triggers a ski shovel or tail rut/load-bump knock. Passing `darkness < 1.0`
+    /// produces the quieter, darker tail-pass echo ~1.0 m after the shovel impact.
+    pub fn trigger_rut_bump(&mut self, amp: f32, hardness: f32, pan: f32, darkness: f32) {
+        let sr = self.sample_rate;
+        let jitter = 0.94 + 0.12 * self.rng.unit();
+        let dark = darkness.clamp(0.25, 1.0);
+        let hard = hardness.clamp(0.0, 1.0);
+        let slot = self.alloc_slot();
+        *slot = ImpactSlot {
+            kind: ImpactKind::RutBump,
+            age: 0.0,
+            duration: 0.068 + 0.025 * (1.0 - dark),
+            amp: amp.clamp(0.0, 1.4),
+            softness: 1.0 - hard,
+            pan: pan.clamp(-0.9, 0.9),
+            phase_a: 0.0,
+            phase_b: 0.0,
+            freq_a: (110.0 + 75.0 * hard) * dark * jitter,
+            freq_b: (56.0 + 25.0 * hard) * dark * jitter,
+            filter_a: Svf::new(
+                ((420.0 + 950.0 * hard) * dark).clamp(180.0, 2600.0),
+                1.35,
+                sr,
+            ),
+            filter_b: Svf::new(
+                ((220.0 + 260.0 * hard) * dark).clamp(110.0, 900.0),
+                0.95,
+                sr,
+            ),
+        };
+    }
+
     #[inline]
     pub fn render_sample(&mut self) -> (f32, f32) {
         let mut l = 0.0;
@@ -1616,6 +1756,16 @@ impl ImpactBank {
                     let scrub = slot.filter_a.process_lp(w) * (-t * 12.0).exp()
                         + slot.filter_b.process_bp(w) * (-t * 24.0).exp() * 0.35;
                     (thud * 0.72 + scrub * 0.65) * atk * slot.amp
+                }
+                ImpactKind::RutBump => {
+                    // Short shovel/tail rut or load-bump knock (darker when tail-filtered).
+                    let atk_rut = (t / 0.0022).min(1.0);
+                    let freq = slot.freq_b + (slot.freq_a - slot.freq_b) * (-t * 36.0).exp();
+                    slot.phase_a += freq * dt;
+                    let thump = (slot.phase_a * TAU).sin() * (-t * 38.0).exp();
+                    let knock = slot.filter_a.process_bp(w) * (-t * 62.0).exp();
+                    let body = slot.filter_b.process_lp(w) * (-t * 30.0).exp();
+                    (thump * 0.55 + knock * 0.75 + body * 0.5) * atk_rut * slot.amp
                 }
             };
 
@@ -1819,5 +1969,139 @@ impl AirborneGate {
     #[inline]
     pub fn step(&mut self, airborne: bool) -> f32 {
         self.env.step(if airborne { 0.0 } else { 1.0 })
+    }
+}
+
+// ============================================================================
+// 9. TailEchoQueue (distance-delayed ski-tail texture echoes ~1.0 m behind shovel)
+// ============================================================================
+
+const MAX_TAIL_ECHOES: usize = 24;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TailEchoKind {
+    CrustBreak,
+    RutBump,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PendingTailEcho {
+    pub active: bool,
+    pub kind: TailEchoKind,
+    pub ski: u8,
+    pub trigger_dist_m: f64,
+    pub age_s: f32,
+    pub amp: f32,
+    pub hardness: f32,
+    pub pan: f32,
+}
+
+impl Default for PendingTailEcho {
+    fn default() -> Self {
+        Self {
+            active: false,
+            kind: TailEchoKind::RutBump,
+            ski: 0,
+            trigger_dist_m: 0.0,
+            age_s: 0.0,
+            amp: 0.0,
+            hardness: 0.5,
+            pan: 0.0,
+        }
+    }
+}
+
+/// Fixed-capacity spatial delay queue that fires quieter, darker tail echoes
+/// when a ski has travelled `offset_m` (~1.0 m) past a shovel texture event.
+pub struct TailEchoQueue {
+    slots: [PendingTailEcho; MAX_TAIL_ECHOES],
+    cursor: usize,
+}
+
+impl Default for TailEchoQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TailEchoQueue {
+    pub const fn new() -> Self {
+        Self {
+            slots: [PendingTailEcho {
+                active: false,
+                kind: TailEchoKind::RutBump,
+                ski: 0,
+                trigger_dist_m: 0.0,
+                age_s: 0.0,
+                amp: 0.0,
+                hardness: 0.5,
+                pan: 0.0,
+            }; MAX_TAIL_ECHOES],
+            cursor: 0,
+        }
+    }
+
+    pub fn schedule(
+        &mut self,
+        kind: TailEchoKind,
+        ski: u8,
+        current_dist_m: f64,
+        offset_m: f32,
+        amp: f32,
+        hardness: f32,
+        pan: f32,
+    ) {
+        if offset_m <= 0.01 || amp <= 1.0e-4 {
+            return;
+        }
+        let idx = self
+            .slots
+            .iter()
+            .position(|s| !s.active)
+            .unwrap_or_else(|| {
+                let c = self.cursor;
+                self.cursor = (self.cursor + 1) % MAX_TAIL_ECHOES;
+                c
+            });
+        self.slots[idx] = PendingTailEcho {
+            active: true,
+            kind,
+            ski: ski.min(1),
+            trigger_dist_m: current_dist_m + f64::from(offset_m),
+            age_s: 0.0,
+            amp,
+            hardness,
+            pan,
+        };
+    }
+
+    /// Advances ages, expires stale echoes, and invokes `on_ready` for every
+    /// tail echo whose ski has covered its scheduled distance while on snow.
+    pub fn poll(
+        &mut self,
+        ski_dist_m: [f64; 2],
+        ski_loads: [f32; 2],
+        airborne: bool,
+        dt_s: f32,
+        max_age_s: f32,
+        mut on_ready: impl FnMut(PendingTailEcho),
+    ) {
+        let max_age = max_age_s.max(0.2);
+        for slot in &mut self.slots {
+            if !slot.active {
+                continue;
+            }
+            slot.age_s += dt_s;
+            if slot.age_s > max_age {
+                slot.active = false;
+                continue;
+            }
+            let idx = usize::from(slot.ski.min(1));
+            if !airborne && ski_loads[idx] > 5.0 && ski_dist_m[idx] >= slot.trigger_dist_m {
+                let ready = *slot;
+                slot.active = false;
+                on_ready(ready);
+            }
+        }
     }
 }

@@ -16,7 +16,7 @@ pub mod voices;
 #[cfg(test)]
 mod tests;
 
-pub use config::AudioConfig;
+pub use config::{AudioConfig, CORDUROY_SPACING};
 pub use engine::AudioEngine;
 pub use params::{
     Ambience, EventQueue, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound,

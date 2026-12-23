@@ -753,6 +753,178 @@ fn corduroy_purr_tracks_speed_over_0_025_m_spacing() {
 }
 
 #[test]
+fn distance_driven_texture_locks_to_ski_travel() {
+    use crate::audio::config::CORDUROY_SPACING;
+    assert!((CORDUROY_SPACING - 0.025).abs() < 1e-6);
+
+    // Ski 10 m at 10 m/s (1.0 s) vs 10 m at 20 m/s (0.5 s): accumulated ski distance matches.
+    let run_distance = |speed: f32, secs: f32| -> ([f64; 2], f32) {
+        let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
+        let st = make_carve_state(SurfaceKind::Crust, 0.7, speed, 0.2, 0.3);
+        synth.set_state(st);
+        let frames = (SR * secs) as usize;
+        let mut buf = vec![0.0f32; frames * 2];
+        synth.render(&mut buf);
+        (synth.ski_distance_m(), rms_range(&buf, 4800, frames))
+    };
+
+    let (d10, rms10) = run_distance(10.0, 1.0);
+    let (d20, rms20) = run_distance(20.0, 0.5);
+    assert!(
+        (d10[0] - 10.0).abs() < 0.05,
+        "expected 10 m, got {}",
+        d10[0]
+    );
+    assert!(
+        (d20[0] - 10.0).abs() < 0.05,
+        "expected 10 m, got {}",
+        d20[0]
+    );
+    assert!(rms10 > 0.01 && rms20 > 0.01);
+
+    // Zero speed accumulates zero ski distance and fires zero crust grains.
+    let (d0, _) = run_distance(0.0, 0.5);
+    assert_eq!(d0[0], 0.0);
+    assert_eq!(d0[1], 0.0);
+}
+
+#[test]
+fn tail_echo_repeats_crust_break_after_one_meter_quieter_and_darker() {
+    // Isolate crust breaks by muting glide/edge/powder/wind/ambience via config.
+    let measure_tail = |speed: f32| -> (f32, f32, f32, f32, f32) {
+        let mut cfg = AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap();
+        cfg.edge.carve_gain = 0.0;
+        cfg.edge.scrape_gain = 0.0;
+        cfg.edge.flutter_gain = 0.0;
+        cfg.edge.ice_chatter_gain = 0.0;
+        cfg.glide.base_gain = 0.0;
+        cfg.glide.corduroy_gain = 0.0;
+        cfg.powder.rush_gain = 0.0;
+        cfg.crust_wet.crust_gain = 0.0;
+        cfg.tail_echo.offset_m = 1.0;
+
+        let mut synth = Synth::new(SR, cfg);
+        let mut st = make_carve_state(SurfaceKind::Groomed, 0.65, speed, 0.0, 0.0);
+        st.skis[0].edge_angle = 0.0;
+        st.skis[1].edge_angle = 0.0;
+        synth.set_state(st);
+
+        // Warm up smoothers cleanly so no continuous noise contaminates the impulse.
+        let mut warm = vec![0.0f32; 4800 * 2];
+        synth.render(&mut warm);
+
+        // Trigger a single shovel crust break on ski 0.
+        synth.push_event(SoundEvent::CrustBreak {
+            ski: 0,
+            load: 900.0,
+        });
+
+        let total_frames = (SR * 0.45) as usize;
+        let mut buf = vec![0.0f32; total_frames * 2];
+        synth.render(&mut buf);
+
+        // Expected tail echo arrival time: 1.0 m / speed.
+        let expected_ms = 1000.0 / speed;
+        let win_frames = (SR * 0.045) as usize; // 45 ms analysis window
+        let shovel_rms = rms_range(&buf, 0, win_frames);
+        let shovel_cent = spectral_centroid_hz(&buf[..win_frames * 2], SR);
+
+        // Find peak 10 ms RMS window after 35 ms (after shovel transient has decayed).
+        let search_start = (SR * 0.035) as usize;
+        let step = 240usize; // 5 ms
+        let mut best_rms = 0.0f32;
+        let mut best_frame = search_start;
+        let mut f = search_start;
+        while f + 480 < total_frames {
+            let r = rms_range(&buf, f, f + 480);
+            if r > best_rms {
+                best_rms = r;
+                best_frame = f;
+            }
+            f += step;
+        }
+        let tail_ms = best_frame as f32 * 1000.0 / SR;
+        let tail_start = ((expected_ms - 5.0).max(35.0) * SR / 1000.0) as usize;
+        let tail_end = (tail_start + win_frames).min(total_frames);
+        let tail_rms = rms_range(&buf, tail_start, tail_end);
+        let tail_cent = spectral_centroid_hz(&buf[tail_start * 2..tail_end * 2], SR);
+
+        (
+            tail_ms,
+            expected_ms,
+            shovel_rms,
+            tail_rms,
+            tail_cent / shovel_cent.max(1.0),
+        )
+    };
+
+    // At 10 m/s -> tail arrives ~100 ms later; at 20 m/s -> ~50 ms later.
+    let (tail_10_ms, exp_10, sh_10, tl_10, dark_10) = measure_tail(10.0);
+    let (tail_20_ms, exp_20, sh_20, tl_20, dark_20) = measure_tail(20.0);
+
+    assert!(
+        (tail_10_ms - exp_10).abs() <= 18.0,
+        "10 m/s tail echo arrived at {tail_10_ms:.1} ms (expected ~{exp_10:.1} ms)"
+    );
+    assert!(
+        (tail_20_ms - exp_20).abs() <= 18.0,
+        "20 m/s tail echo arrived at {tail_20_ms:.1} ms (expected ~{exp_20:.1} ms)"
+    );
+    assert!(
+        tl_10 > 0.005 && tl_10 < sh_10 * 0.78,
+        "10 m/s tail echo must be audible and quieter than shovel: shovel={sh_10:.4}, tail={tl_10:.4}"
+    );
+    assert!(
+        tl_20 > 0.005 && tl_20 < sh_20 * 0.78,
+        "20 m/s tail echo must be audible and quieter than shovel: shovel={sh_20:.4}, tail={tl_20:.4}"
+    );
+    assert!(
+        dark_10 < 0.78 && dark_20 < 0.78,
+        "tail echo must be darker than shovel: centroid ratios 10m/s={dark_10:.2}, 20m/s={dark_20:.2}"
+    );
+}
+
+#[test]
+fn tail_echo_repeats_load_bump_after_one_meter() {
+    let mut cfg = AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap();
+    cfg.edge.carve_gain = 0.0;
+    cfg.edge.scrape_gain = 0.0;
+    cfg.edge.flutter_gain = 0.0;
+    cfg.edge.ice_chatter_gain = 0.0;
+    cfg.glide.base_gain = 0.0;
+    cfg.glide.corduroy_gain = 0.0;
+    cfg.powder.rush_gain = 0.0;
+    cfg.tail_echo.offset_m = 1.0;
+
+    let mut synth = Synth::new(SR, cfg);
+    let mut st = make_carve_state(SurfaceKind::Groomed, 0.7, 10.0, 0.0, 0.0);
+    st.skis[0].load = 400.0;
+    st.skis[1].load = 400.0;
+    synth.set_state(st);
+    let mut warm = vec![0.0f32; 4800 * 2];
+    synth.render(&mut warm);
+
+    // Hit a rut/load bump (+450 N) on ski 0.
+    st.skis[0].load = 850.0;
+    synth.set_state(st);
+    let mut bump_buf = vec![0.0f32; (SR as usize / 4) * 2]; // 250 ms
+    synth.render(&mut bump_buf);
+
+    let shovel_rms = rms_range(&bump_buf, 0, 2160); // 0..45 ms
+    let quiet_gap = rms_range(&bump_buf, 3120, 4320); // 65..90 ms
+    let tail_rms = rms_range(&bump_buf, 4560, 6720); // 95..140 ms (~100 ms = 1.0 m @ 10 m/s)
+
+    assert!(
+        shovel_rms > 0.01,
+        "shovel rut bump too quiet: {shovel_rms:.4}"
+    );
+    assert!(
+        tail_rms > quiet_gap * 2.0 && tail_rms < shovel_rms * 0.85,
+        "expected quieter tail rut echo ~100 ms later: shovel={shovel_rms:.4}, gap={quiet_gap:.4}, tail={tail_rms:.4}"
+    );
+}
+
+#[test]
 fn silent_engine_and_snapshot_translation() {
     let mut engine = AudioEngine::silent(AudioConfig::default());
     assert!(!engine.is_active());

@@ -254,6 +254,12 @@ fn render_lane(hill: &TestHill, lane: Lane, config: &AudioConfig) -> Vec<f32> {
                 }
             }
             Lane::Moguls => {
+                // Mogul trough compressions create sharp load bumps echoed by the tail 1.0 m later.
+                let bump_phase = tick % 480;
+                if (0..18).contains(&bump_phase) {
+                    let s = (tick / 480) % 2;
+                    snap.skis[s].load += 320.0;
+                }
                 if tick > 0 && tick % 750 == 0 {
                     snap.events.push(SimEvent::PolePush);
                 }
