@@ -103,13 +103,14 @@ pub fn strip(
             out.fresh = w;
         }
         // Snow pressed before springs back only a little.
-        if ground.pack > 0.0 && shallow < floor {
+        if ground.pack > 0.0 && shallow <= floor {
             let top = profile.loading(ground.pack);
             let k = law.r_u * top.slope;
             let give = top.p / k;
             let hi = fmin(deep, floor);
             let lo = fmax(shallow, floor - give);
-            if hi > lo {
+            // A level strip has `hi == lo` and still rests on its whole width.
+            if hi > lo || (flat && deep > floor - give) {
                 let w = if flat { width } else { (hi - lo) * run };
                 let from = if flat { 0.0 } else { (deep - hi) * run };
                 let p0 = top.p - k * (floor - hi);

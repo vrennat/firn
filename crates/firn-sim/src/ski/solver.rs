@@ -52,6 +52,8 @@ pub struct SolverTuning {
     /// Most a slice can stiffen when unloading, N/m². Edge, base and boot sole
     /// give a little even on ice.
     pub ski_give: f64,
+    /// Cap on snow damping, N·s/m². More is still correct but slower to solve.
+    pub most_damping: f64,
 }
 
 impl Default for SolverTuning {
@@ -61,12 +63,13 @@ impl Default for SolverTuning {
             elements: 8,
             max_iterations: 12,
             min_iterations: 0,
-            balance: 2.0e-4,
+            balance: 1.0e-5,
             elastic: false,
             bristle: 0.1,
             corner: 0.06,
             ski_damping: 2.0e-4,
             ski_give: 3.0e7,
+            most_damping: 4.0e2,
         }
     }
 }
@@ -137,8 +140,10 @@ struct Slice {
     /// normal at that moment.
     anchor: DVec3,
     anchor_normal: DVec3,
-    /// Sideways bristle.
+    /// Sideways bristle: where the holding part of the ski gripped, and which
+    /// part that was, from -1 (left edge) through 0 (middle) to 1 (right edge).
     grip_anchor: DVec3,
+    grip_part: f64,
     /// Where and how deep this slice was last written to the tiles.
     stamped_at: DVec3,
     stamped_depth: f64,
@@ -178,6 +183,7 @@ struct Station {
     grip: f64,
     grip_stiff: f64,
     edge_at: DVec3,
+    edge_part: f64,
     slipping: bool,
     failed: bool,
     lateral: f64,
@@ -185,7 +191,59 @@ struct Station {
     slip: f64,
     rho: f64,
     crust_breaks: bool,
+    /// Work spent pressing a square metre here from the surface down, J/m².
+    pressed: f64,
+    height: f64,
 }
+
+impl Station {
+    /// The base or the sidewall presses on snow.
+    fn touches(&self) -> bool {
+        self.force > 0.0 || self.grip != 0.0
+    }
+}
+
+/// Most the snow can resist sliding along the ski.
+///
+/// Friction is one part. The other is ploughing. Where the ski is widest at its
+/// front, or its end is under the surface, fresh snow is pressed to full depth
+/// at once. The work of pressing it is paid as drag. Without this a ski that
+/// slides into fresh snow at depth would be held up by snow it never paid for.
+#[derive(Clone, Copy, Debug, Default)]
+struct Hold {
+    /// N, against forward and against backward motion.
+    limit: [f64; 2],
+    /// Share of each that is ploughing, and its mean height above the boot.
+    plough: [f64; 2],
+    height: [f64; 2],
+}
+
+impl Hold {
+    /// Force along the ski given stretch and speed, and how much it turns the
+    /// boot about its sideways axis.
+    fn pull(&self, stretch: f64, along: f64) -> (f64, f64) {
+        let f = clamp(
+            -HOLD_K * stretch - HOLD_C * along,
+            -self.limit[0],
+            self.limit[1],
+        );
+        let i = usize::from(f > 0.0);
+        let share = if self.limit[i] > 0.0 {
+            self.plough[i] / self.limit[i]
+        } else {
+            0.0
+        };
+        (f, f * share * self.height[i])
+    }
+
+    fn holds(&self, f: f64) -> bool {
+        f > -self.limit[0] && f < self.limit[1]
+    }
+}
+
+/// Stiffness and damping of snow gripping the base lengthwise, N/m and N·s/m.
+const HOLD_K: f64 = 4.0e5;
+const HOLD_C: f64 = 400.0;
 
 /// Totals for one ski after a tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -214,6 +272,8 @@ pub struct SkiReport {
     pub depth_back: f64,
     /// Share of sideways capacity in use, 0 to 1.
     pub grip_used: f64,
+    /// The sideways force the snow under the ski could carry just now, N.
+    pub side_limit: f64,
     /// kg/s
     pub spray_rate: f64,
     pub crust_broke: bool,
@@ -269,6 +329,8 @@ pub struct Ski {
     path: f64,
     /// Longitudinal friction bristle, m.
     glide: f64,
+    /// Resistance to sliding along the ski.
+    hold: Hold,
     front_profile: ContactProfile,
     back_profile: ContactProfile,
     /// Snow waiting to be thrown, kg, front and back.
@@ -313,6 +375,7 @@ impl Ski {
             stations: Vec::with_capacity(RING),
             path: 0.0,
             glide: 0.0,
+            hold: Hold::default(),
             front_profile: ContactProfile::default(),
             back_profile: ContactProfile::default(),
             pending: [0.0; 2],
@@ -546,7 +609,6 @@ fn evaluate(
         debris_k: snow.debris_k,
         crust: None,
     };
-    let (tail, tip) = (ski.shape.tail(), ski.shape.tip());
     let mu = ski.back_profile.mu;
     for st in &mut ski.stations {
         let slice = &ski.slices[st.slot];
@@ -567,14 +629,17 @@ fn evaluate(
         let height = st.base + w;
         let slope = st.slope + dw;
         let centre = frame.origin + frame.y * height + frame.z * st.s;
-        // Small-angle twist is under 0.2 rad, so second order is enough.
-        let c = 1.0 - 0.5 * twist * twist;
-        let across = frame.x * c + frame.y * twist;
-        let up = frame.y * c - frame.x * twist;
-        let tilt = 1.0 / sqrt(1.0 + slope * slope);
-        let normal = (up - frame.z * slope) * tilt;
-
+        let c = 1.0 / sqrt(1.0 + twist * twist);
         let n = slice.normal;
+        // After a tumble the top sheet meets the snow instead of the base. A ski
+        // has nearly the same section either way up, so turn the axes over.
+        let up = (frame.y - frame.x * twist) * c;
+        let face = if up.dot(n) < 0.0 { -1.0 } else { 1.0 };
+        let across = (frame.x + frame.y * twist) * (c * face);
+        let up = up * face;
+        let tilt = 1.0 / sqrt(1.0 + slope * slope);
+        let normal = (up - frame.z * (slope * face)) * tilt;
+
         let mid = (slice.origin - centre).dot(n);
         let lean = across.dot(n);
         let depth_left = mid - st.half * lean;
@@ -592,6 +657,8 @@ fn evaluate(
         st.lateral = 0.0;
         st.capacity = 0.0;
         st.crust_breaks = false;
+        st.pressed = 0.0;
+        st.height = height;
         let deep = fmax(depth_left, depth_right);
         let loose = slice
             .ground
@@ -667,18 +734,30 @@ fn evaluate(
         // How force `F` and roll moment respond to slice motion (sideways, up,
         // roll), as `-dF` and `-dM`.
         let (nx, ny) = (n.dot(frame.x), n.dot(frame.y));
-        let mut df = [k * nx, k * ny, km * ny];
-        let mut dm = [km * nx, km * ny, kmm * ny];
+        let ny_roll = ny * face;
+        let mut df = [k * nx, k * ny, km * ny_roll];
+        let mut dm = [km * nx, km * ny, kmm * ny_roll];
+
+        let r = centre - frame.origin;
+        let v = frame.velocity + frame.spin.cross(r);
+        let closing = -v.dot(normal);
+        let facing = [normal.dot(frame.x), normal.dot(frame.y)];
 
         // Unloading follows the stiff line from the last yield.
         let mut loading = true;
         let mut fresh_share = 1.0;
+        // How that share changes with motion, while part way.
+        let mut share_rate = [0.0; 3];
         let (mut force, mut roll) = (f, m);
         let deep_load = profile.loading(fmax(deep, 0.0));
-        if slice.loaded && !tuning.elastic {
+        // Memory of a push in another direction means nothing to this face.
+        let known = slice.loaded && slice.anchor_normal.dot(normal) > 0.7;
+        if known && !tuning.elastic {
             let at = centre + across * slice.offset;
             let away = (at - slice.anchor).dot(slice.anchor_normal);
-            let trial = slice.force - slice.stiffness * away;
+            // Pressed snow is a poor spring: it loses energy as it flexes.
+            let loss = fmin(snow.damping * slice.stiffness, tuning.most_damping);
+            let trial = slice.force - slice.stiffness * away + loss * closing;
             let (low, wa, wb) = round_min(trial, f, tuning.corner * f);
             loading = trial > f;
             fresh_share = wb;
@@ -690,11 +769,17 @@ fn evaluate(
             roll = force * (wa * o + wb * offset);
             let stiff = touch * wa * slice.stiffness;
             let wb = touch * wb;
+            let lossy = touch * wa * loss / dt;
             let el = [
-                stiff * slice.anchor_normal.dot(frame.x),
-                stiff * slice.anchor_normal.dot(frame.y),
-                stiff * o,
+                stiff * slice.anchor_normal.dot(frame.x) + lossy * facing[0],
+                stiff * slice.anchor_normal.dot(frame.y) + lossy * facing[1],
+                (stiff + lossy) * o,
             ];
+            if wa > 0.0 && wa < 1.0 {
+                for i in 0..3 {
+                    share_rate[i] = (el[i] / wa - df[i]) * 0.5 / (tuning.corner * f);
+                }
+            }
             for i in 0..3 {
                 df[i] = wb * df[i] + el[i];
                 dm[i] = wb * dm[i] + el[i] * o;
@@ -702,21 +787,26 @@ fn evaluate(
         }
 
         // Rate hardening and inertia of snow being pressed for the first time.
-        let r = centre - frame.origin;
-        let v = frame.velocity + frame.spin.cross(r);
         if fresh_share > 0.0 && fresh > 0.0 {
             let fresh = fresh * fresh_share;
-            let closing = -v.dot(normal);
             if closing > 0.0 {
                 let rho = deep_load.rho;
                 let rate = snow.c_rate * rho;
                 let extra = (rate + snow.inertia * rho * closing) * closing * fresh;
                 force += extra;
                 roll += extra * offset;
+                for i in 0..3 {
+                    let v = extra / fresh_share * share_rate[i];
+                    df[i] += v;
+                    dm[i] += v * offset;
+                }
                 let damp = (rate + 2.0 * snow.inertia * rho * closing) * fresh / dt;
-                df[1] += damp;
+                let (dx, dy) = (damp * facing[0], damp * facing[1]);
+                df[0] += dx;
+                df[1] += dy;
                 df[2] += damp * offset;
-                dm[1] += damp * offset;
+                dm[0] += dx * offset;
+                dm[1] += dy * offset;
                 dm[2] += damp * offset * offset;
             }
         }
@@ -726,7 +816,7 @@ fn evaluate(
         let mut lid = 0.0;
         let over = mid - st.thick - height.min(0.0);
         if over > 0.0 && st.part == 1 {
-            let rising = v.dot(normal);
+            let rising = -closing;
             if rising > 0.0 {
                 let top = profile.loading(over);
                 let engage = fmin(rising / 0.3, 1.0);
@@ -736,18 +826,21 @@ fn evaluate(
                     + snow.inertia * top.rho * rising * rising)
                     * 2.0
                     * st.half;
-                df[1] += (rate + 2.0 * top.rho * rising) * 2.0 * st.half / dt;
+                let damp = (rate + 2.0 * top.rho * rising) * 2.0 * st.half / dt;
+                df[0] += damp * normal.dot(frame.x);
+                df[1] += damp * normal.dot(frame.y);
             }
         }
 
         // Sideways: a bristle along the base, then the strength of the snow wall.
         let vs = slip_velocity.velocity + slip_velocity.spin.cross(r);
-        let lateral_axis = n.cross(frame.z).normalize();
+        let lateral_axis = n.cross(frame.z).normalize_or(frame.x);
         let slip = vs.dot(lateral_axis);
         let e = fmax(deep, 0.0);
         let high = fmax(shallow, 0.0);
         let rub = mu * force;
-        let shear_high = profile.loading(high).shear;
+        let high_load = profile.loading(high);
+        let shear_high = high_load.shear;
         let rho = deep_load.rho;
         // The side of the ski is a second face at right angles to the base. It
         // compacts snow by the same pressure law, or shears it off if that is
@@ -771,7 +864,7 @@ fn evaluate(
         };
         let (deep_face, deep_face_rate) = face(e, &deep_load, deep_load.shear);
         let high_face = if high > 0.0 {
-            face(high, &profile.loading(high), shear_high).0
+            face(high, &high_load, shear_high).0
         } else {
             0.0
         };
@@ -783,9 +876,13 @@ fn evaluate(
         // The sideways hold belongs to the edge, not the middle of the ski. As a
         // slice passes from the wide shovel to the narrow waist, the edge moves
         // across the snow. That is what makes a sidecut ski turn. A flat ski has
-        // no working edge, so fade to the middle.
-        let edge_at = centre - across * (sign * st.half * clamp(fabs(lean) / 0.1, 0.0, 1.0));
-        let shift = if slice.loaded {
+        // no working edge, so fade to the middle. Which part holds is settled
+        // when the snow is gripped: if it followed the lean, rocking the ski
+        // would push it sideways for free.
+        let edge_part = sign * clamp(fabs(lean) / 0.1, 0.0, 1.0);
+        let part = if known { slice.grip_part } else { edge_part };
+        let edge_at = centre - across * (part * st.half);
+        let shift = if known {
             (edge_at - slice.grip_anchor).dot(across)
         } else {
             0.0
@@ -793,7 +890,7 @@ fn evaluate(
         // Strength per metre of depth, and how the deep edge's depth moves.
         let wall_rate = if e > 1.0e-7 { deep_load.shear / e } else { 0.0 };
         let deep_at = -sign * st.half;
-        let de = [nx, ny, deep_at * ny];
+        let de = [nx, ny, deep_at * ny_roll];
         let mut grip = -kt * shift;
         // Right edge deep: moving right (-across) meets the edge wall.
         let (most, least, deep_limit) = if right_deep {
@@ -802,6 +899,16 @@ fn evaluate(
             (out_of, -into, grip < 0.0)
         };
         let mut dg = [kt * across.dot(frame.x), kt * across.dot(frame.y), 0.0];
+        // The bristle also stiffens as the edge goes deeper.
+        let soften = if reach > 1.0e-4 && reach < 3.0e-3 {
+            kt * tuning.bristle
+        } else {
+            0.0
+        };
+        let per_depth = (deep_face_rate - soften) / reach;
+        for i in 0..3 {
+            dg[i] -= shift * (per_depth * de[i] + 2.0 * mu * df[i] / reach);
+        }
         let s = if grip >= 0.0 { 1.0 } else { -1.0 };
         let limit = if grip >= 0.0 { most } else { -least };
         let (held, stick, slide) = round_min(s * grip, limit, tuning.corner * (most - least));
@@ -854,6 +961,15 @@ fn evaluate(
             }
         }
 
+        // Snow already pressed by an earlier pass costs nothing to press again.
+        let before = slice.ground[STRIPS / 2].pack;
+        let paid = if before > 0.0 {
+            profile.loading(before).work
+        } else {
+            0.0
+        };
+        st.pressed = fmax(0.5 * (deep_load.work + high_load.work) - paid, 0.0);
+
         st.force = force;
         st.loading = loading;
         st.fresh = fresh;
@@ -862,7 +978,8 @@ fn evaluate(
         st.stiffness = k;
         st.grip = grip;
         st.grip_stiff = kt;
-        st.edge_at = edge_at;
+        st.edge_at = centre - across * (edge_part * st.half);
+        st.edge_part = edge_part;
         st.lateral = total.dot(lateral_axis);
         st.capacity = wall;
         st.slip = slip;
@@ -913,6 +1030,14 @@ fn evaluate(
         r[0][4] += kx[0] * s;
         r[4][0] += kx[0] * s;
         r[4][4] += kx[0] * s * s;
+        // The base is a little above or below the boot axis, so rolling the boot
+        // also moves it sideways.
+        let h = height;
+        r[0][5] -= kx[0] * h;
+        r[5][0] -= kx[0] * h;
+        r[4][5] -= kx[0] * h * s;
+        r[5][4] -= kx[0] * h * s;
+        r[5][5] += kx[0] * h * h;
         if st.part == 0 {
             // Directly on the boot: y = Y - s * pitch, roll = R, x = X + s * yaw.
             r[1][1] += ky[1];
@@ -957,9 +1082,45 @@ fn evaluate(
                 }
             }
         }
-        // Tip and tail bounds are only used to classify slices in the report.
-        debug_assert!(st.s >= tail && st.s <= tip);
     }
+    ski.hold = hold(&ski.stations, mu, &frame.velocity, frame.z, snow);
+}
+
+/// Adds up friction and ploughing along the ski.
+fn hold(
+    stations: &[Station],
+    mu: f64,
+    velocity: &DVec3,
+    forward: DVec3,
+    snow: &SnowTuning,
+) -> Hold {
+    let friction = mu * stations.iter().map(|s| s.force * s.weight).sum::<f64>();
+    let along = velocity.dot(forward);
+    let mut out = Hold::default();
+    let mut add = |i: usize, st: &Station, wider: f64| {
+        if wider > 0.0 && st.pressed > 0.0 {
+            let deep = fmax(0.5 * (st.depth[0] + st.depth[1]), 0.0);
+            let rush = 0.5 * snow.inertia * st.rho * along * along * deep;
+            let f = 2.0 * wider * (st.pressed + rush);
+            out.plough[i] += f;
+            out.height[i] += f * st.height;
+        }
+    };
+    if let (Some(back), Some(front)) = (stations.first(), stations.last()) {
+        add(0, front, front.half);
+        add(1, back, back.half);
+        for pair in stations.windows(2) {
+            add(0, &pair[0], pair[0].half - pair[1].half);
+            add(1, &pair[1], pair[1].half - pair[0].half);
+        }
+    }
+    for i in 0..2 {
+        if out.plough[i] > 0.0 {
+            out.height[i] /= out.plough[i];
+        }
+        out.limit[i] = friction + out.plough[i];
+    }
+    out
 }
 
 /// Rigid motion of the boot as beam unknowns: columns (Y, pitch, roll).
@@ -1219,20 +1380,16 @@ fn attempt(
             };
             evaluate(ski, &frame, &old, snow, tuning, dt, part);
 
-            // Friction along the ski, held by a bristle near zero speed.
-            let load_n: f64 = ski.stations.iter().map(|s| s.force * s.weight).sum();
-            let mu = ski.back_profile.mu;
-            let cap = mu * load_n;
-            carried += load_n;
+            // Friction and ploughing along the ski, held by a bristle near zero
+            // speed.
+            carried += ski.stations.iter().map(|s| s.force * s.weight).sum::<f64>();
             let along = old.velocity.dot(frame.z);
-            let kz = 4.0e5;
-            let cz = 400.0;
-            let stretch = ski.glide + along * dt;
-            let drag = clamp(-kz * stretch - cz * along, -cap, cap);
+            let (drag, turn) = ski.hold.pull(ski.glide + along * dt, along);
             part.wrench[2] += drag;
+            part.wrench[3] += turn;
             // Slipping friction has no stiffness; holding friction does.
-            if fabs(drag) < cap {
-                part.rigid[2][2] += cz / dt;
+            if ski.hold.holds(drag) {
+                part.rigid[2][2] += HOLD_C / dt;
             }
 
             // Eliminate the beams: K_bb q = f_b, coupled to the boot.
@@ -1559,7 +1716,7 @@ fn commit(
         ..SkiReport::default()
     };
     ski.trace.clear();
-    let (mut used, mut capacity, mut load_n) = (0.0, 0.0, 0.0);
+    let (mut used, mut capacity) = (0.0, 0.0);
     let (mut lean_sum, mut lean_weight) = (0.0, 0.0);
     let mut lifted = [0.0; 2];
     let mut shear_side = 0.0;
@@ -1596,14 +1753,12 @@ fn commit(
                 slipping: st.slipping,
             });
         }
-        if st.force <= 0.0 {
+        if !st.touches() {
             slice.loaded = slice.loaded && deep > 0.0;
             continue;
         }
         report.contact = true;
         let q = st.weight;
-        // Rebuild the slice force exactly as the solve used it.
-        load_n += st.force * q;
         used += fabs(st.lateral) * q;
         capacity += st.capacity * q;
         report.side += st.lateral * q;
@@ -1615,7 +1770,8 @@ fn commit(
 
         // Plastic memory moves only when the snow yields.
         let at = st.centre + st.side_axis * st.offset;
-        if st.loading || st.failed || !slice.loaded {
+        let fresh = !slice.loaded || slice.anchor_normal.dot(st.normal) <= 0.7;
+        if st.loading || st.failed || fresh {
             slice.force = st.force;
             slice.stiffness = clamp(
                 snow.r_u * st.stiffness,
@@ -1626,8 +1782,9 @@ fn commit(
             slice.anchor = at;
             slice.anchor_normal = st.normal;
         }
-        if !slice.loaded || st.slipping || st.failed || st.loading {
+        if fresh || st.slipping || st.failed || st.loading {
             slice.grip_anchor = st.edge_at + st.side_axis * (st.grip / fmax(st.grip_stiff, 1.0e-9));
+            slice.grip_part = st.edge_part;
         }
         slice.loaded = true;
 
@@ -1650,16 +1807,19 @@ fn commit(
     let mut force = DVec3::ZERO;
     let mut torque = DVec3::ZERO;
     for st in &ski.stations {
-        if st.force > 0.0 {
+        if st.touches() {
             let f = slice_force(st, &ski.slices[st.slot], &pose) * st.weight;
             force += f;
             torque += (st.centre + st.side_axis * st.offset - pose.p).cross(f);
         }
     }
-    let cap = ski.back_profile.mu * load_n;
     let stretch = ski.glide + along * dt;
-    let drag = clamp(-4.0e5 * stretch - 400.0 * along, -cap, cap);
-    ski.glide = clamp(stretch, -cap / 4.0e5, cap / 4.0e5);
+    let (drag, _) = ski.hold.pull(stretch, along);
+    ski.glide = clamp(
+        stretch,
+        -ski.hold.limit[1] / HOLD_K,
+        ski.hold.limit[0] / HOLD_K,
+    );
     if fabs(along) > 0.5 {
         ski.glide = 0.0;
     }
@@ -1679,6 +1839,7 @@ fn commit(
     } else {
         0.0
     };
+    report.side_limit = capacity;
     report.shovel_burial = burial;
 
     throw(

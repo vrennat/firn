@@ -15,6 +15,8 @@ pub const TABLE_DEPTH: f64 = 2.5;
 
 /// Stiffness of bare ground and rock, Pa per metre.
 const GROUND_K: f64 = 2.0e10;
+/// Steepest pressure rise in locked snow, Pa/m.
+const LOCKED_SLOPE: f64 = 2.0e7;
 const GROUND_SHEAR: f64 = 2.0e6;
 
 /// Tunable snow mechanics. Loaded from `data/snow.ron`.
@@ -41,6 +43,8 @@ pub struct SnowTuning {
     pub cut_speed: f64,
     /// Rate hardening for snow of density `rho`: `c_rate * rho`, Pa per (m/s).
     pub c_rate: f64,
+    /// Energy lost as pressed snow springs back: damping over stiffness, s.
+    pub damping: f64,
     /// Multiplies `rho * vn^2`.
     pub inertia: f64,
     /// Most that the snow beside the ski can push back, as a share of shear strength.
@@ -49,6 +53,9 @@ pub struct SnowTuning {
     /// larger than the ski. Multiplies shear strength of loose snow.
     pub wedge: f64,
     pub crust_k: f64,
+    /// An intact crust bends like a plate over the soft snow below, so it spreads
+    /// load along the ski. Pa per metre of sag.
+    pub crust_give: f64,
     pub crust_shear: f64,
     /// Breaking pressure of a 2 cm, fully bonded crust, Pa.
     pub crust_break: f64,
@@ -100,10 +107,12 @@ impl Default for SnowTuning {
             c_cut: 0.7,
             cut_speed: 0.4,
             c_rate: 3.0,
+            damping: 0.02,
             inertia: 1.0,
             side_grip: 1.0,
             wedge: 3.0,
             crust_k: 5.0e9,
+            crust_give: 1.5e7,
             crust_shear: 4.0e5,
             crust_break: 4.0e4,
             mu_packed: 0.03,
@@ -402,6 +411,14 @@ impl ContactProfile {
             ln_p = 0.5 * (lo + hi);
             ln_k[i] = fmin(ln_p - ln(d), ln(1.0e12));
         }
+        // Fully compacted snow and the ground beneath still give a little.
+        // Without a limit the curve becomes a wall that no step size can follow.
+        for i in 2..=TABLE_N {
+            let (a, b) = (table_depth(i - 1), table_depth(i));
+            let k = exp(ln_k[i - 1]);
+            let most = k * a + fmax(LOCKED_SLOPE, 4.0 * k) * (b - a);
+            ln_k[i] = fmin(ln_k[i], ln(most / b));
+        }
         ln_k[0] = ln_k[1];
 
         for i in 0..=TABLE_N {
@@ -428,7 +445,7 @@ impl ContactProfile {
             shear,
             rho,
             crust_break,
-            crust_k: t.crust_k,
+            crust_k: t.crust_give,
             mu: friction(column, t),
             surface: describe(column),
         };
