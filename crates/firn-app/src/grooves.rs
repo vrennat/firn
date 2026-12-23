@@ -31,7 +31,12 @@ impl Grooves {
             1,
             TextureUsages::TEXTURE_BINDING
                 | TextureUsages::RENDER_ATTACHMENT
-                | TextureUsages::COPY_DST,
+                | TextureUsages::COPY_DST
+                | if cfg!(test) {
+                    TextureUsages::COPY_SRC
+                } else {
+                    TextureUsages::empty()
+                },
         );
         let view = texture.create_view(&Default::default());
         let sampler = d.create_sampler(&SamplerDescriptor {
@@ -228,5 +233,79 @@ impl Grooves {
             SIDE,
             1. / RATE as f32,
         )
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    // The test uses both ends of the same texture row, crossing the
+    // toroidal seam at world X = 0. Read only those two small intervals.
+    fn cross_section(g: &Gpu, map: &Grooves) -> Vec<[u8; 4]> {
+        let mut e = g.device.create_command_encoder(&Default::default());
+        let out = buffer(&g.device, 256, BufferUsages::MAP_READ);
+        for (offset, x) in [(0, N as u32 - 32), (128, 0)] {
+            e.copy_texture_to_buffer(
+                TexelCopyTextureInfo {
+                    origin: Origin3d { x, y: 0, z: 0 },
+                    ..map.texture.as_image_copy()
+                },
+                TexelCopyBufferInfo {
+                    buffer: &out,
+                    layout: TexelCopyBufferLayout {
+                        offset,
+                        ..Default::default()
+                    },
+                },
+                Extent3d {
+                    width: 32,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        g.queue.submit([e.finish()]);
+        out.map_async(MapMode::Read, .., |r| r.unwrap());
+        g.device.poll(PollType::wait_indefinitely()).unwrap();
+        bytemuck::cast_slice(&out.get_mapped_range(..).unwrap()).to_vec()
+    }
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn carved_skidded_and_deep_tracks_wrap_and_scroll() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&gpu.device);
+        let mut stamp = |centre, marks| {
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            map.stamp(&gpu, &mut e, centre, marks, None);
+            gpu.queue.submit([e.finish()]);
+            cross_section(&gpu, &map)
+        };
+        let mut mark = SkiMark {
+            along: DVec3::Z,
+            across: DVec3::X,
+            half_width: 0.05,
+            length: 0.04,
+            depth: [0.012, -0.002],
+            pressure: 60_000.,
+            ..Default::default()
+        };
+        let carve = stamp(DVec3::ZERO, vec![mark]);
+        let width = |row: &[[u8; 4]]| row.iter().filter(|p| p[0] > 10).count();
+        assert!((1..=4).contains(&width(&carve)));
+        assert_eq!(width(&carve[..32]), 0);
+        assert_eq!(stamp(DVec3::X * 0.47, vec![]), carve);
+        assert_eq!(width(&stamp(DVec3::X * 20., vec![])), 0);
+        mark.slip = 2.;
+        let skid = stamp(DVec3::ZERO, vec![mark]);
+        assert!(width(&skid) > width(&carve) * 3);
+        assert!(skid[31][2] > 200 && skid[32][2] > 200);
+        stamp(DVec3::Z * 48., vec![]);
+        mark.depth = [0.17, 0.09];
+        mark.slip = 0.;
+        let powder = stamp(DVec3::ZERO, vec![mark]);
+        assert!(powder[33][0] > powder[30][0] && powder[30][0] > 100);
+        assert!(powder[40..].iter().any(|p| p[1] > 200));
+        assert!(powder[32][0] > powder[37][0] && powder[37][0] > powder[40][0]);
     }
 }

@@ -89,3 +89,31 @@ impl Controls {
         )
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    #[test]
+    fn keyboard_matches_pad_axes_and_actions() {
+        let mut controls = Controls {
+            pad: None,
+            keys: HashSet::from([KeyD, KeyW, Space, Enter, KeyX, KeyY, ArrowLeft]),
+        };
+        let (frame, look) = controls.sample();
+        assert_eq!(frame.steer(), 1.);
+        assert_eq!(frame.stance(), 1.);
+        assert_eq!(frame.right(), 1.);
+        assert_eq!(frame.left(), 0.);
+        assert!(frame.buttons.has(Buttons::RESTART));
+        assert!(frame.buttons.has(Buttons::SET_PIN));
+        assert!(frame.buttons.has(Buttons::POLE_PUSH));
+        assert_eq!(look, -DVec2::X);
+        controls.keys = HashSet::from([KeyA, KeyS, ShiftRight, ArrowUp]);
+        let (frame, look) = controls.sample();
+        assert_eq!(
+            frame,
+            InputFrame::from_axes(-1., -1., 0., 1., Buttons::default())
+        );
+        assert_eq!(look, DVec2::Y);
+    }
+}
