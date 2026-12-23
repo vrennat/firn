@@ -123,7 +123,7 @@ impl Timer {
             if ok.is_ok() {
                 if let Ok(view) = read.get_mapped_range(..) {
                     let ns: &[u64] = bytemuck::cast_slice(&view);
-                    for (i, pair) in ns.chunks_exact(2).enumerate() {
+                    for (i, pair) in ns.as_chunks::<2>().0.iter().enumerate() {
                         if active & (1 << i) != 0 {
                             ms[i] = pair[1].saturating_sub(pair[0]) as f32 * scale;
                         }

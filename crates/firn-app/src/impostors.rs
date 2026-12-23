@@ -22,7 +22,7 @@ fn bake(mesh: &PropMesh, angle: f32) -> Vec<[u8; 4]> {
     };
     let mut pixels = vec![[0; 4]; W * H];
     let mut depth = vec![f32::INFINITY; W * H];
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let [a, b, c] = [0, 1, 2].map(|i| {
             let p = rotate(mesh.vertices[tri[i] as usize].position.into());
             Vec3::new(
