@@ -47,20 +47,12 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
     } else {
         let width = [0.18, 0.243, 0.138][shape];
         if lod == 3 {
-            for i in 0..3 {
-                let y = i as f32 * 0.24 + 0.04;
-                let x = Vec3::X * width * (1. - y * 0.68);
-                let p = Vec3::Y * y;
-                let top = Vec3::Y * (y + 0.47);
-                tri(&mut m, p - x, p + x, top, pine);
-                tri(
-                    &mut m,
-                    p - x * 0.89 + Vec3::Y * 0.06 + Vec3::Z * 0.002,
-                    p + x * 0.89 + Vec3::Y * 0.06 + Vec3::Z * 0.002,
-                    top + Vec3::Z * 0.002,
-                    ice,
-                );
-            }
+            use crate::impostors::{HEIGHT, WIDTH};
+            let x = Vec3::X * WIDTH * 0.5;
+            let base = Vec3::Y * (-0.1);
+            let top = base + Vec3::Y * HEIGHT;
+            tri(&mut m, base - x, base + x, top - x, pine);
+            tri(&mut m, top - x, base + x, top + x, pine);
         } else {
             ring(
                 &mut m,
@@ -94,7 +86,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                     &mut m,
                     seed,
                     n,
-                    [r * 0.85, y + 0.06],
+                    [r * 0.85, y + 0.068],
                     [0., tip + 0.018],
                     ice,
                 );

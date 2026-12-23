@@ -275,7 +275,7 @@ impl Renderer {
         Self {
             timer: None,
             particles: crate::particles::Particles::new(d, &scene, &light),
-            objects: crate::objects::Objects::new(d, &scene, &light, &crate::models::mannequin()),
+            objects: crate::objects::Objects::new(g, &scene, &light, &crate::models::mannequin()),
             terrain,
             sky,
             caster,

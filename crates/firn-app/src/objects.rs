@@ -47,10 +47,19 @@ pub struct Objects {
     pipes: [[RenderPipeline; 2]; 3],
 }
 impl Objects {
-    pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light, skin: &SkinMesh) -> Self {
+    pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light, skin: &SkinMesh) -> Self {
+        let d = &g.device;
+        let atlas = crate::impostors::atlas(g);
         let rig = buffer(d, size_of::<Rig>(), BufferUsages::UNIFORM);
-        let bones = layout(d, &[uniform()]);
-        let pose = bind(d, &bones, &[rig.as_entire_binding()]);
+        let bones = layout(d, &[uniform(), tex(true, false)]);
+        let pose = bind(
+            d,
+            &bones,
+            &[
+                rig.as_entire_binding(),
+                BindingResource::TextureView(&atlas),
+            ],
+        );
         let dummy = layout(d, &[]);
         let empty = bind(d, &dummy, &[]);
         let prop = VertexBufferLayout {
@@ -59,9 +68,9 @@ impl Objects {
             attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4],
         };
         let inst = VertexBufferLayout {
-            array_stride: 32,
+            array_stride: 48,
             step_mode: VertexStepMode::Instance,
-            attributes: &vertex_attr_array![3=>Float32x4,4=>Float32x4],
+            attributes: &vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4],
         };
         let body = VertexBufferLayout {
             array_stride: size_of::<SkinVertex>() as u64,
@@ -107,7 +116,7 @@ impl Objects {
             pose,
             empty,
             props,
-            instances: buffer(d, 32, BufferUsages::VERTEX),
+            instances: buffer(d, 48, BufferUsages::VERTEX),
             batches: vec![],
             pipes,
         }
@@ -129,7 +138,7 @@ impl Objects {
         };
         rig.bones[..pose.bones.len()].copy_from_slice(&pose.bones);
         g.queue.write_buffer(&self.rig, 0, bytemuck::bytes_of(&rig));
-        let mut batches: [Vec<[Vec4; 2]>; 24] = Default::default();
+        let mut batches: [Vec<[Vec4; 3]>; 24] = Default::default();
         let mut add = |o: &firn_sim::terrain::Obstacle| {
             let tree = o.kind == ObstacleKind::Tree;
             let p = (o.position - eye).as_vec3();
@@ -146,13 +155,18 @@ impl Objects {
             for (k, edge) in [57., 124., 285., 1200.].into_iter().enumerate() {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
                 if high > low {
-                    let a = if k == 3 && tree {
-                        -p.x.atan2(p.z)
+                    let yaw = (o.variant % 8192) as f32 * 2.4;
+                    let a = if k == 3 && tree { -p.x.atan2(p.z) } else { yaw };
+                    let layer = if k == 3 && tree {
+                        crate::impostors::layer(shape, yaw - a)
                     } else {
-                        o.variant as f32 * 2.4
+                        -1.
                     };
-                    batches[shape * 4 + k]
-                        .push([p.extend(scale), Vec4::new(a.cos(), a.sin(), low, high)]);
+                    batches[shape * 4 + k].push([
+                        p.extend(scale),
+                        Vec4::new(a.cos(), a.sin(), low, high),
+                        Vec4::new(layer, 0., 0., 0.),
+                    ]);
                 }
                 low = high;
             }
