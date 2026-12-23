@@ -169,6 +169,7 @@ struct Frame {
     baked: Vec4,
     direct: Vec4,
     ambient: Vec4,
+    effects: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 pub struct Renderer {
@@ -183,6 +184,8 @@ pub struct Renderer {
     pub light: Light,
     pub cfg: Settings,
     post: Post,
+    effects: Effects,
+    history: Option<(Mat4, glam::DVec3)>,
     prepass: RenderPipeline,
     targets: Option<Targets>,
     pub fill_ms: f64,
@@ -259,9 +262,11 @@ impl Renderer {
             clip,
             frames,
             groups,
-            light,
             cfg: Settings::default(),
             post: Post::new(d, format),
+            effects: Effects::new(d, &scene, &light),
+            history: None,
+            light,
             prepass,
             targets: None,
             fill_ms: 0.,
@@ -276,13 +281,21 @@ impl Renderer {
         s: &Snapshot,
         view: View,
     ) {
+        let scale = if self.cfg.era {
+            (540. / size[1] as f32).min(1.)
+        } else {
+            self.cfg.scale.clamp(0.4, 1.)
+        };
+        let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
         let (hill, tiles, spray, extras) = ride.snow();
         self.particles.emit(&g.queue, spray, s.time);
         self.objects
             .update(g, view.eye, hill, extras, &crate::models::pose(s));
         let start = crate::shell::now();
-        let levels = self.clip.update(&g.queue, hill, tiles, view);
+        let levels = self
+            .clip
+            .update(&g.queue, hill, tiles, view, self.cfg.medium);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
         let vp = view.matrix(w as f32 / h as f32);
         let sun = glam::Vec3::from(self.cfg.sun)
@@ -298,6 +311,12 @@ impl Renderer {
             levels,
             lights,
             baked: self.light.bounds,
+            effects: Vec4::new(
+                self.cfg.ao,
+                self.cfg.contact,
+                self.cfg.shafts,
+                f32::from(self.cfg.medium),
+            ),
             direct: glam::Vec3::from(self.cfg.direct).extend(self.cfg.sparkle),
             ambient: glam::Vec3::from(self.cfg.ambient).extend(self.cfg.fog),
         };
@@ -332,6 +351,8 @@ impl Renderer {
             self.objects
                 .draw(&mut pass, 1, &self.groups[0], &self.light);
         }
+        self.effects
+            .run(&g.device, &mut enc, t, &self.groups[0], &self.light);
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[attachment(
@@ -361,7 +382,19 @@ impl Renderer {
             hill.height(view.eye.x, view.eye.z) as f32,
             self.cfg,
         );
-        self.post.run(g, &mut enc, t, target, self.cfg);
+        let previous = self.history.map_or(Mat4::IDENTITY, |(m, eye)| {
+            m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
+        });
+        self.history = Some((vp, view.eye));
+        self.post.run(
+            g,
+            &mut enc,
+            t,
+            target,
+            self.cfg,
+            previous,
+            vp * sun.extend(0.),
+        );
         g.queue.submit([enc.finish()]);
     }
 }

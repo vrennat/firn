@@ -35,7 +35,11 @@ fn mark(p:vec2i,l:i32)->vec4f{return textureLoad(tracks,p&vec2i(127),l,0);}
  let fine=select(m,mix(m,average,0.87)+vec4f(rim,0.,rim,0.),l==0);
  let cut=mix(fine,mark(parent,coarse),morph);
  let grad=vec2f(2.*(east.x-west.x)+ne.x+se.x-nw.x-sw.x,2.*(south.x-north.x)+ne.x+nw.x-se.x-sw.x);
- let slope=data.yz+grad*(0.125/origin.z)*(1.-morph);
+ var slope=data.yz+grad*(0.125/origin.z)*(1.-morph);
+ if l==1&&frame.effects.w>.5&&edge<28{
+ let c=cell*2;
+ slope=data.yz+10.*vec2f(mark(c+vec2i(1,0),0).x-mark(c-vec2i(1,0),0).x,mark(c+vec2i(0,1),0).x-mark(c-vec2i(0,1),0).x);
+ }
  let xz=mix(vec2f(cell),vec2f(parent*2),morph)*origin.z+0.025;
  let p=vec3f(xz.x,data.x+cut.x,xz.y)-frame.eye.xyz;
  return Tile(frame.vp*vec4f(p,1),p,normalize(vec3f(-slope.x,1,-slope.y)),textureLoad(material,uv,l*2,0),textureLoad(material,uv,l*2+1,0),cut);

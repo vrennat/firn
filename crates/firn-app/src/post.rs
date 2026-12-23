@@ -5,6 +5,7 @@ pub struct Targets {
     pub size: [u32; 2],
     pub depth: TextureView,
     pub msaa: TextureView,
+    pub effects: TextureView,
     pub hdr: TextureView,
     pyramid: Vec<TextureView>,
 }
@@ -28,6 +29,13 @@ impl Targets {
             size,
             depth: make("z", w, h, TextureFormat::Depth32Float, 4),
             msaa: make("forward", w, h, HDR, 4),
+            effects: make(
+                "screen occlusion and shafts",
+                (w / 2).max(1),
+                (h / 2).max(1),
+                TextureFormat::Rg8Unorm,
+                1,
+            ),
             hdr: make("resolve", w, h, HDR, 1),
             pyramid: (1..=5)
                 .map(|i| make("bloom", (w >> i).max(1), (h >> i).max(1), HDR, 1))
@@ -64,7 +72,7 @@ impl Post {
             down: stage("down", HDR.into()),
             up: stage("up", up),
             grade: stage("grade", fmt.into()),
-            params: buffer(d, 48, BufferUsages::UNIFORM),
+            params: buffer(d, 128, BufferUsages::UNIFORM),
             sampler: d.create_sampler(&SamplerDescriptor {
                 min_filter: FilterMode::Linear,
                 mag_filter: FilterMode::Linear,
@@ -80,6 +88,8 @@ impl Post {
         t: &Targets,
         target: &TextureView,
         c: Settings,
+        previous: glam::Mat4,
+        sun: glam::Vec4,
     ) {
         g.queue.write_buffer(
             &self.params,
@@ -94,11 +104,17 @@ impl Post {
                 c.contrast,
                 c.vignette,
                 if self.srgb { 1. } else { 0. },
-                0.,
-                0.,
-                0.,
+                c.motion_blur,
+                c.flare,
+                f32::from(c.era),
+                sun.x,
+                sun.y,
+                sun.z,
+                sun.w,
             ]),
         );
+        g.queue
+            .write_buffer(&self.params, 64, bytemuck::bytes_of(&previous));
         let mut apply = |pipe: &RenderPipeline,
                          source: &TextureView,
                          dest: &TextureView,
@@ -111,6 +127,8 @@ impl Post {
             ];
             if let Some(view) = extra {
                 entries.push(BindingResource::TextureView(view));
+                entries.push(BindingResource::TextureView(&t.effects));
+                entries.push(BindingResource::TextureView(&t.depth));
             }
             let group = bind(&g.device, &pipe.get_bind_group_layout(0), &entries);
             let load = if add {
@@ -135,5 +153,57 @@ impl Post {
             apply(&self.up, &pair[1], &pair[0], true, None);
         }
         apply(&self.grade, &t.hdr, target, false, Some(&chain[0]));
+    }
+}
+
+pub struct Effects(RenderPipeline);
+impl Effects {
+    pub fn new(d: &Device, scene: &BindGroupLayout, light: &crate::light::Light) -> Self {
+        let z = crate::light::layout(
+            d,
+            &[BindingType::Texture {
+                sample_type: TextureSampleType::Depth,
+                view_dimension: TextureViewDimension::D2,
+                multisampled: true,
+            }],
+        );
+        let m = shader(
+            d,
+            concat!(include_str!("light.wgsl"), include_str!("effects.wgsl")),
+        );
+        let layout = crate::light::stages(d, &[scene, &light.layout, &z]);
+        Self(pipeline(
+            d,
+            &m,
+            Some(&layout),
+            "dome",
+            Some(("effects", TextureFormat::Rg8Unorm.into())),
+            &[],
+            None,
+            1,
+        ))
+    }
+    pub fn run(
+        &self,
+        d: &Device,
+        enc: &mut CommandEncoder,
+        t: &Targets,
+        scene: &BindGroup,
+        light: &crate::light::Light,
+    ) {
+        let z = bind(
+            d,
+            &self.0.get_bind_group_layout(2),
+            &[BindingResource::TextureView(&t.depth)],
+        );
+        let mut p = enc.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[attachment(&t.effects, None, LoadOp::Clear(Color::BLACK))],
+            ..Default::default()
+        });
+        p.set_pipeline(&self.0);
+        p.set_bind_group(0, scene, &[]);
+        p.set_bind_group(1, &light.group, &[]);
+        p.set_bind_group(2, &z, &[]);
+        p.draw(0..3, 0..1);
     }
 }

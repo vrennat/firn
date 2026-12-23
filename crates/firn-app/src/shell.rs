@@ -42,6 +42,7 @@ struct Game {
     start: f64,
     reload: [crate::settings::Reload; 2],
     check: f64,
+    budget: [f64; 2],
 }
 impl Game {
     async fn new(window: Arc<Window>) -> Self {
@@ -76,6 +77,7 @@ impl Game {
             start: now(),
             reload: Default::default(),
             check: 0.,
+            budget: [0.; 2],
         }
     }
     fn resize(&mut self) {
@@ -101,6 +103,20 @@ impl Game {
             self.reload[1].update("camera.ron", &mut self.camera.cfg);
         }
         let dt = time - self.previous;
+        self.budget[0] += dt;
+        self.budget[1] += 1.;
+        if self.budget[1] >= 48. {
+            let mean = self.budget[0] / self.budget[1];
+            self.budget = [0.; 2];
+            let cfg = &mut self.renderer.cfg;
+            if cfg.dynamic && !cfg.era {
+                if mean > 0.0185 {
+                    cfg.scale = (cfg.scale - 0.0625).max(0.5625);
+                } else if mean < 0.015 {
+                    cfg.scale = (cfg.scale + 0.0625).min(1.);
+                }
+            }
+        }
         self.previous = time;
         let (input, look) = self.input.sample();
         let s = self.ride.advance(

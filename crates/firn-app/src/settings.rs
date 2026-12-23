@@ -19,10 +19,22 @@ pub struct Settings {
     pub wind: f32,
     pub plume: f32,
     pub medium: bool,
+    pub era: bool,
+    pub dynamic: bool,
+    pub scale: f32,
+    pub ao: f32,
+    pub contact: f32,
+    pub shafts: f32,
+    pub flare: f32,
+    pub motion_blur: f32,
 }
 impl Default for Settings {
     fn default() -> Self {
-        ron::from_str(include_str!("../../../data/render.ron")).unwrap()
+        let mut cfg: Self = ron::from_str(include_str!("../../../data/render.ron")).unwrap();
+        if cfg!(target_arch = "wasm32") {
+            cfg.medium = true;
+        }
+        cfg
     }
 }
 #[derive(Default)]

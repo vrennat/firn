@@ -14,8 +14,14 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     };
     let mut size = [1920, 1080];
     let mut out = None;
+    let mut frames = 0usize;
+    let mut medium = false;
     for pair in args.chunks(2) {
         match pair {
+            [flag, n] if flag == "--frames" => {
+                frames = n.parse().map_err(|_| "expected frame count")?
+            }
+            [flag, tier] if flag == "--tier" && tier == "medium" => medium = true,
             [flag, value] if flag == "--out" => out = Some(std::path::Path::new(value)),
             [flag, value] if flag == "--size" => {
                 let (w, h) = value.split_once('x').ok_or("expected WxH")?;
@@ -33,6 +39,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = Renderer::new(&gpu, format);
     crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
+    renderer.cfg.medium |= medium;
     let extent = Extent3d {
         width,
         height,
@@ -50,6 +57,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     });
     let mut ride = Ride::new(lane);
     let mut camera = Camera::default();
+    crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
     let mut s = ride.advance(0., Default::default());
     let mut view = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
     for _ in 0..if name == "far-tracks" {
@@ -136,5 +144,37 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     writer
         .write_image_data(&pixels)
         .map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())
+    writer.finish().map_err(|e| e.to_string())?;
+    if frames > 0 {
+        use std::{fmt::Write, time::Instant};
+        let mut csv = String::from("frame,sim_ms,clip_ms,frame_ms\n");
+        let target = texture.create_view(&Default::default());
+        for i in 0..frames + 30 {
+            let t = Instant::now();
+            let s = ride.advance(1. / 60., Default::default());
+            let sim = t.elapsed().as_secs_f64() * 1000.;
+            let view = camera.update(
+                &s,
+                &*ride.hill,
+                1. / 60.,
+                Default::default(),
+                Default::default(),
+            );
+            renderer.draw(&gpu, &target, size, &mut ride, &s, view);
+            gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+            if i >= 30 {
+                writeln!(
+                    csv,
+                    "{},{sim:.5},{:.5},{:.5}",
+                    i - 30,
+                    renderer.fill_ms,
+                    t.elapsed().as_secs_f64() * 1000.
+                )
+                .unwrap();
+            }
+        }
+        std::fs::write(out.join(format!("{name}-{width}x{height}.csv")), csv)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }

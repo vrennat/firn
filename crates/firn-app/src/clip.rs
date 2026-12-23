@@ -20,6 +20,7 @@ pub struct Clip {
     index: Buffer,
     ranges: Vec<Range<u32>>,
     rings: [usize; LEVELS],
+    first: usize,
     centre: [Option<IVec2>; LEVELS],
     base: Texture,
     material: Texture,
@@ -157,6 +158,7 @@ impl Clip {
             index,
             ranges,
             rings: [4; LEVELS],
+            first: 0,
             centre: [None; LEVELS],
             base: make(
                 "elevation and gradients",
@@ -237,7 +239,9 @@ impl Clip {
         hill: &dyn Terrain,
         tiles: &mut SnowTiles,
         view: View,
+        medium: bool,
     ) -> [Vec4; LEVELS] {
+        self.first = usize::from(medium);
         let dirty = tiles.drain_dirty();
         // The 80 cm archive is sampled per fragment, independent of the
         // vertex spacing. A run occupies at most one mountain (3276.8 m).
@@ -285,7 +289,8 @@ impl Clip {
     }
     pub fn draw(&self, p: &mut RenderPass) {
         p.set_index_buffer(self.index.slice(..), IndexFormat::Uint16);
-        for (l, &k) in self.rings.iter().enumerate() {
+        for (l, &k) in self.rings.iter().enumerate().skip(self.first) {
+            let k = if l == self.first { 4 } else { k };
             p.draw_indexed(self.ranges[k].clone(), 0, l as u32..l as u32 + 1);
         }
     }

@@ -1,8 +1,10 @@
-struct Options { bloom:vec4f, film:vec4f, output:vec4f }
+struct Options { bloom:vec4f, film:vec4f, output:vec4f,sun:vec4f,previous:mat4x4f }
 @group(0) @binding(0) var<uniform> cfg:Options;
 @group(0) @binding(1) var linear:sampler;
 @group(0) @binding(2) var source:texture_2d<f32>;
 @group(0) @binding(3) var glow:texture_2d<f32>;
+@group(0) @binding(4) var effects:texture_2d<f32>;
+@group(0) @binding(5) var depth:texture_depth_multisampled_2d;
 struct Quad{@builtin(position) p:vec4f,@location(0) uv:vec2f}
 @vertex fn screen(@builtin(vertex_index) i:u32)->Quad{
  let st=vec2f(f32(i&1u),f32(i>>1u))*2.;
@@ -22,7 +24,24 @@ fn blur(p:vec2f,r:f32)->vec3f{
 @fragment fn down(q:Quad)->@location(0) vec4f{return vec4f(blur(q.uv,.6*cfg.bloom.w),1);}
 @fragment fn up(q:Quad)->@location(0) vec4f{return vec4f(blur(q.uv,.66*cfg.bloom.w)*.79,1);}
 @fragment fn grade(q:Quad)->@location(0) vec4f{
- var c=sampleColor(q.uv);
+ let size=vec2f(textureDimensions(source));
+ let texel=vec2i(q.uv*size);
+ let z=textureLoad(depth,texel,0);
+ let reproject=cfg.previous*vec4f(q.uv*vec2f(2,-2)+vec2f(-1,1),z,1.);
+ let prev=reproject.xy/max(.001,reproject.w)*vec2f(.5,-.5)+.5;
+ let velocity=clamp((prev-q.uv)*cfg.output.y,vec2f(-.012),vec2f(.012));
+ var c=sampleColor(q.uv)*.4;
+ for(var k=1;k<=3;k++){c+=sampleColor(q.uv+velocity*(f32(k)/3.))*.2;}
+ let ao=textureSampleLevel(effects,linear,q.uv,0).xy;
+ if cfg.output.w>.5{c=textureLoad(source,texel,0).rgb;}
+ c=c*ao.x+ao.y*vec3f(1.,.73,.43);
+ let sun=cfg.sun.xy/max(.001,cfg.sun.w)*vec2f(.5,-.5)+.5;
+ let energy=textureSampleLevel(glow,linear,clamp(sun,vec2f(0),vec2f(1)),0).r;
+ if cfg.sun.w>0.&&all(sun>vec2f(0))&&all(sun<vec2f(1)){
+ let ghost=(q.uv-.5+(sun-.5)*.46)*vec2f(size.x/size.y,1.);
+ let ring=abs(length(ghost)-.092);
+ c+=cfg.output.z*saturate(energy*.3)*(vec3f(.23,.63,1.)*exp(-ring*140.)+vec3f(1.,.36,.09)*exp(-dot(ghost,ghost)*260.));
+ }
  let b=textureSample(glow,linear,q.uv).rgb;
  var rays=vec3f(0);
  for(var i=1;i<=5;i++){
@@ -38,6 +57,11 @@ fn blur(p:vec2f,r:f32)->vec3f{
  c=mix(vec3f(dot(c,vec3f(.23,.68,.09))),c,cfg.film.y);
  c=pow(max(c,vec3f(0)),vec3f(cfg.film.z));
  c=c*(1.+.29*c)/(.94+.71*c+.29*c*c);
+ if cfg.output.w>.5{
+ let xy=vec2u(texel)&vec2u(3);
+ let threshold=array<f32,16>(0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5)[xy.y*4u+xy.x]/16.;
+ c=floor(c*31.+threshold)/31.;
+ }
  if cfg.output.x<.5{c=pow(c,vec3f(.45455));}
  return vec4f(c,1);
 }
