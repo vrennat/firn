@@ -36,13 +36,18 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
         let gap = (frame.vp * vec4f(ray, 1.)).w - .06 / max(.00001, hit);
         contact += smoothstep(.009, .025, gap) * (1. - smoothstep(.06, .18, gap));
     }
-    let fogRay = s.ray * min(d, 175.);
-    var shafts = 0.;
-    for (var i = 0; i < steps; i++) {
-        let point = fogRay * ((f32(i) + jitter) / f32(steps));
-        shafts += sunlight(point, vec3f(0, 1, 0));
-    }
     let towards = pow(saturate(dot(normalize(s.ray), frame.sun.xyz)), 7.);
+    let strength = towards * frame.effects.z * saturate(d / 60.);
+    var shafts = 0.;
+    // Fully lit air bounds the possible contribution. Avoid walking the
+    // cascades for rays whose maximum scatter is below 1/4096 linear.
+    if strength > .00024414 {
+        let fogRay = s.ray * min(d, 175.);
+        for (var i = 0; i < steps; i++) {
+            let point = fogRay * ((f32(i) + jitter) / f32(steps));
+            shafts += sunlight(point, vec3f(0, 1, 0));
+        }
+    }
     let intensity = 1. - (1. - smoothstep(8., 36., d)) * (frame.effects.x * occlusion + frame.effects.y * contact) / f32(steps);
-    return vec4f(intensity, shafts / f32(steps) * towards * frame.effects.z * saturate(d / 60.), 0., 1.);
+    return vec4f(intensity, shafts / f32(steps) * strength, 0., 1.);
 }
