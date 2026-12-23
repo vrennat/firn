@@ -77,6 +77,17 @@ impl Sled {
         self.step_with(terrain, &ExternalLoad::default(), dt)
     }
 
+    /// Steps while a tow along the direction of travel holds the speed, so a
+    /// turn can settle. The tow has no sideways part.
+    pub fn step_towed(&mut self, terrain: &dyn Terrain, speed: f64, dt: f64) -> usize {
+        let v = self.body.velocity;
+        let load = ExternalLoad {
+            force: v.normalize_or_zero() * (speed - v.length()) * self.body.mass * 4.0,
+            ..ExternalLoad::default()
+        };
+        self.step_with(terrain, &load, dt)
+    }
+
     pub fn step_with(&mut self, terrain: &dyn Terrain, load: &ExternalLoad, dt: f64) -> usize {
         let passes = step_body(
             &mut self.body,

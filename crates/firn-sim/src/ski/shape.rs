@@ -224,6 +224,14 @@ impl SkiShape {
             .fold(0.0, crate::math::fmax)
     }
 
+    /// Mass per metre and rolling inertia per metre at `s`: kg/m and kg·m. Wood
+    /// and glass at about 950 kg/m³ once the steel edges are counted.
+    pub fn line_mass(&self, s: f64) -> (f64, f64) {
+        let b = 2.0 * self.half_width(s);
+        let m = 950.0 * b * self.thickness(s);
+        (m, m * b * b / 12.0)
+    }
+
     /// Base area, m².
     pub fn area(&self) -> f64 {
         let n = 200;

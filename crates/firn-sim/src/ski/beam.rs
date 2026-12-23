@@ -29,6 +29,8 @@ pub struct Beam {
     pub h: f64,
     /// Elastic stiffness.
     pub stiffness: Banded,
+    /// Mass at each unknown, lumped.
+    pub mass: [f64; MAX_DOF],
     /// Node positions along the ski, signed.
     pub nodes: Vec<f64>,
 }
@@ -90,12 +92,21 @@ impl Beam {
                 }
             }
         }
+        let mut mass = [0.0; MAX_DOF];
+        for i in 0..=n {
+            let share = if i == 0 || i == n { 0.5 } else { 1.0 };
+            let (m, roll) = shape.line_mass(sign * (CLAMP + i as f64 * h));
+            mass[i * DOF] = m * h * share;
+            mass[i * DOF + 1] = m * h * h * h / 78.0 * share;
+            mass[i * DOF + 2] = roll * h * share;
+        }
         let nodes = (0..=n).map(|i| sign * (CLAMP + i as f64 * h)).collect();
         Self {
             sign,
             n,
             h,
             stiffness,
+            mass,
             nodes,
         }
     }
