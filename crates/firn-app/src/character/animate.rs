@@ -237,8 +237,8 @@ pub struct Animator {
 impl Animator {
     pub fn new(tuning: &CharacterTuning) -> Self {
         let skeleton = Skeleton::new(tuning.ski_half_length);
-        let default_hand_l = DVec3::new(0.34, -0.31, 0.41);
-        let default_hand_r = DVec3::new(-0.34, -0.31, 0.41);
+        let default_hand_l = DVec3::new(0.32, -0.299, 0.389);
+        let default_hand_r = DVec3::new(-0.32, -0.299, 0.389);
         let default_pole = DVec3::new(0.0, -0.82, -0.57).normalize();
         let default_leg_d = (skeleton.thigh_len + skeleton.shank_len) * tuning.cruise_leg_ratio;
         Self {
@@ -871,7 +871,7 @@ impl Animator {
 
             // Let one wrist lead as the torso breathes and the edges load.
             let lead = sign * (0.029 * (t * 2.1).sin() + 0.044 * avg_edge);
-            let mut local_target = DVec3::new(sign * 0.34, -0.31 + lead * 0.5, 0.41 + lead);
+            let mut local_target = DVec3::new(sign * 0.32, -0.299 + lead * 0.4, 0.389 + lead);
 
             // Natural inertia lag over bumps and landing absorption follow-through.
             local_target.y += arm_bump_lag_y;
@@ -984,7 +984,10 @@ impl Animator {
 
             world[b_upper.idx()] = RigidTransform::new(shoulder_p, arm_sol.upper_q);
             world[b_fore.idx()] = RigidTransform::new(arm_sol.mid, arm_sol.lower_q);
-            let hand_tf = RigidTransform::new(arm_sol.end, arm_sol.lower_q);
+            // Cock the wrist as the grip trails. Continuing the forearm
+            // straight through the glove leaves the fingers pointing down.
+            let grip_q = arm_sol.lower_q * DQuat::from_rotation_x(-0.40 * (1. - tuck));
+            let hand_tf = RigidTransform::new(arm_sol.end, grip_q);
             world[b_hand.idx()] = hand_tf;
 
             let grip_offset = self.skeleton.local_offset(b_hand, b_pole);
