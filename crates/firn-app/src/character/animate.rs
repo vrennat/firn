@@ -222,6 +222,8 @@ pub struct Animator {
     hood_springs: [DampedSpring3; 2],
     hem_springs: [DampedSpring3; 4],
     ragdoll_blend: f64,
+    ski_offset: RigidTransform,
+    at_pin: bool,
     last_ragdoll: [Pose; RAGDOLL_BODIES],
     snow_cling: f64,
     last_diag: AnimDiagnostics,
@@ -277,6 +279,8 @@ impl Animator {
                 DampedSpring3::new(DVec3::new(-0.30, -0.95, 0.0).normalize()),
             ],
             ragdoll_blend: 0.0,
+            ski_offset: RigidTransform::IDENTITY,
+            at_pin: false,
             last_ragdoll: [Pose::IDENTITY; RAGDOLL_BODIES],
             snow_cling: 0.0,
             last_diag: AnimDiagnostics::default(),
@@ -299,6 +303,10 @@ impl Animator {
             .any(|e| matches!(e, SimEvent::Restart))
             || (self.initialized && snapshot.tick < self.prev_tick);
 
+        if self.prev_mode == SkierMode::Crashed && snapshot.mode != SkierMode::Crashed {
+            // A pin restart teleports the boots. Start a fresh crouch there.
+            self.at_pin = restarted || (self.last_ragdoll[0].p - snapshot.pelvis.p).length() > 1.4;
+        }
         let raw_boot_d = self.raw_mean_leg_distance(snapshot);
         let raw_boot_y = self.raw_boot_mean_local_y(snapshot);
 
@@ -352,6 +360,7 @@ impl Animator {
         // 1. Update ragdoll blend weight (0.15 s smooth blend in and out) and snow cling.
         let blend_secs = self.tuning.ragdoll_blend_secs.max(0.01);
         if snapshot.mode == SkierMode::Crashed {
+            self.at_pin = false;
             self.ragdoll_blend = (self.ragdoll_blend + dt / blend_secs).min(1.0);
             self.last_ragdoll = snapshot.ragdoll;
         } else {
@@ -367,7 +376,7 @@ impl Animator {
         self.solve_skis(snapshot, &mut world);
 
         let ragdoll_w = smoothstep(0.0, 1.0, self.ragdoll_blend);
-        // 5. Emit SkinPose relative to origin (f64 origin keeps f32 matrices jitter-free).
+        // 4. Emit SkinPose relative to origin (f64 origin keeps f32 matrices jitter-free).
         let origin = if snapshot.pelvis.p.is_finite() {
             snapshot.pelvis.p
         } else {
@@ -534,8 +543,11 @@ impl Animator {
     ) {
         let t = snapshot.time;
         let speed = snapshot.velocity.length();
-        let fall = smoothstep(0., 1., self.ragdoll_blend);
-        let rag = self.last_ragdoll;
+        let blend = smoothstep(0., 1., self.ragdoll_blend);
+        let rise = if self.at_pin { blend } else { 0. };
+        let fall = blend - rise;
+        self.update_pole_plant_triggers(snapshot, dt, speed, snapshot.control.tuck);
+        let rag = &self.last_ragdoll;
         let relative =
             |a: RagdollBone, b: RagdollBone| rag[a as usize].q.conjugate() * rag[b as usize].q;
         let lim = self.skeleton.limits;
@@ -660,18 +672,20 @@ impl Animator {
         );
         pelvis_p += drop_offset;
 
-        // On restart the new run can be kilometres away. Rise from a low
-        // pose at the new boots instead of skating back across the map.
-        let mut fallen = rag[RagdollBone::Pelvis as usize];
-        if snapshot.mode != SkierMode::Crashed {
+        let physical = RigidTransform::new(snapshot.pelvis.p, base_pelvis_q);
+        let mut skiing = RigidTransform::new(pelvis_p, pelvis_q);
+        if snapshot.mode == SkierMode::Crashed {
+            // Keep following the moving pelvis during impact. Fade out
+            // the last skiing correction rather than dropping it in one frame.
+            skiing = physical.compose(self.ski_offset);
+        } else {
             let ankle = (boot_poses[0].p + boot_poses[1].p) * 0.5;
-            fallen.p = ankle + (fallen.p - ankle).clamp_length_max(0.65);
+            let crouch = ankle + pelvis_q * DVec3::new(0., 0.55, -0.17);
+            skiing.p = skiing.p.lerp(crouch, rise);
+            self.ski_offset = physical.inverse().compose(skiing);
         }
-        let pelvis_tf = blend_rigid(
-            RigidTransform::new(pelvis_p, pelvis_q),
-            RigidTransform::new(fallen.p, fallen.q),
-            fall,
-        );
+        let fallen = rag[RagdollBone::Pelvis as usize];
+        let pelvis_tf = blend_rigid(skiing, RigidTransform::new(fallen.p, fallen.q), fall);
         let pelvis_q = pelvis_tf.q;
         world[Bone::Pelvis.idx()] = pelvis_tf;
 
@@ -740,11 +754,11 @@ impl Animator {
         let chest_pitch = chest.z.atan2(chest.y).clamp(-0.3, 0.65);
         let ready = (0.025 - 0.92 * chest_pitch) * (1. - tuck);
         let posture = DVec3::new(
-            ready + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012,
+            ready + rise * 0.35 + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012,
             -upright_factor * 0.034 * (t * 2.1).sin(),
             -self.hip_hike_roll.pos * 0.65,
         );
-        let delta = (pelvis_q.conjugate() * snapshot.upper.q)
+        let delta = (skiing.q.conjugate() * snapshot.upper.q)
             .slerp(relative(RagdollBone::Pelvis, RagdollBone::Chest), fall);
         let spine = Spine::new(delta, posture * (1. - fall), lim);
         let spine_lag_dy = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.35).clamp(-0.022, 0.022);
@@ -867,10 +881,7 @@ impl Animator {
         world[Bone::Neck.idx()] = neck_tf;
         world[Bone::Head.idx()] = head_tf;
 
-        // --- 4. POLE PLANT PREDICTION & STATE MACHINE ---
-        self.update_pole_plant_triggers(snapshot, dt, speed, tuck);
-
-        // --- 5. ARMS IK & POLES ---
+        // --- 4. ARMS IK & POLES ---
         let carve_depth = smoothstep(0., 0.55, turn.abs()) * (1. - tuck);
         let airborne = snapshot.mode == SkierMode::Airborne;
         let arm_bump_lag_y = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.85).clamp(-0.08, 0.08);
@@ -1096,7 +1107,7 @@ impl Animator {
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q.slerp(grip_q, fall));
         }
 
-        // --- 6. SPRING BONES: SCARF, HOOD, JACKET HEM ---
+        // --- 5. SPRING BONES: SCARF, HOOD, JACKET HEM ---
         self.solve_spring_chains(snapshot, dt, world);
     }
 

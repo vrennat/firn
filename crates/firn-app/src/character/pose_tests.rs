@@ -263,3 +263,97 @@ fn balance_and_tuck_change_the_rendered_pose() {
     let [l, r, low] = settled(0., 1.);
     assert!(low.y < head.y - 0.12 && (l - r).length() < 0.30);
 }
+
+#[test]
+fn restart_at_distant_pin_rises_from_crouch_over_locked_boots() {
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut crash = on_snow(0.);
+    crash.mode = SkierMode::Crashed;
+    crash.tick = 500;
+    crash.ragdoll[0] = Pose::new(DVec3::new(2100., 840., 400.), DQuat::from_rotation_x(2.4));
+    crash.pelvis = crash.ragdoll[0];
+    for _ in 0..12 {
+        anim.update(&crash, &flat());
+    }
+    let mut s = on_snow(0.);
+    let mut heights = Vec::new();
+    for i in 0..12 {
+        s.tick = i;
+        let pose = anim.update(&s, &flat());
+        let skel = anim.skeleton();
+        let pos = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+        heights.push(pos(Bone::Pelvis).y);
+        for (index, bone) in [Bone::BootL, Bone::BootR].into_iter().enumerate() {
+            assert!((pos(bone) - s.boots[index].p).length() < 0.001);
+        }
+    }
+    assert!(
+        heights[0] > 0.55 && heights[11] - heights[0] > 0.18,
+        "{heights:?}"
+    );
+    for pair in heights.windows(2) {
+        assert!((-0.003..0.08).contains(&(pair[1] - pair[0])), "{heights:?}");
+    }
+}
+
+#[test]
+fn real_turns_and_tuck_keep_boot_frames_locked() {
+    use firn_sim::{
+        pilot::{Pilot, Plan},
+        sim::{Sim, Spawn},
+        terrain::Terrain,
+        test_hill::{Lane, TestHill},
+    };
+    let hill = TestHill::default();
+    let mut peak = 0.0_f64;
+    for plan in [
+        Plan::Links {
+            stick: 0.6,
+            across: 0.4,
+        },
+        Plan::Schuss,
+    ] {
+        let mut pilot = Pilot::new(plan, 42);
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                x: Lane::Groomed.centre(),
+                z: 45.,
+                speed: 10.,
+                heading: DVec3::Z,
+            },
+            Default::default(),
+        );
+        let mut anim = Animator::new(&CharacterTuning::default());
+        for frame in 0..150 {
+            for _ in 0..16 {
+                let input = pilot.drive(&sim, &hill);
+                sim.step(&hill, &input);
+            }
+            let s = sim.snapshot();
+            assert_ne!(s.mode, SkierMode::Crashed);
+            let pose = anim.update(
+                s,
+                &AnimView {
+                    dt: 0.016,
+                    look_ahead: None,
+                    ground: &|x, z| hill.height(x, z),
+                },
+            );
+            let skel = anim.skeleton();
+            for (i, bone) in [Bone::BootL, Bone::BootR].into_iter().enumerate() {
+                let pos = skel.world_bone_position(bone, pose.origin, &pose.bones);
+                let angle = skel
+                    .world_bone_rotation(bone, &pose.bones)
+                    .angle_between(s.boots[i].q);
+                let error = (pos - s.boots[i].p).length();
+                peak = peak.max(error);
+                assert!(
+                    error < 0.001 && angle < 0.001,
+                    "{plan:?} frame {frame} boot {i}: {error} m, {angle} rad"
+                );
+            }
+        }
+    }
+    eprintln!("600 live boot samples, peak error {peak} m");
+}
