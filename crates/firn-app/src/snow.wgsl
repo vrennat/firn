@@ -122,6 +122,30 @@ fn crystals(w: vec3f, n: vec3f, v: vec3f, pixel: f32, scale: f32, density: f32, 
     return (core+rays) * glow * (1.-smoothstep(.34,.50,edge)) * (1.-smoothstep(.06,.19,footprint));
 }
 
+// Fractured snow compresses into small angular plates. Include elevation
+// in the projection so steep crater walls don't stretch the cut texture.
+fn fracture(w:vec3f)->vec4f{
+    let p=vec2f(w.x+.48*w.z+.36*w.y,w.z-.39*w.x+.92*w.y)*13.;
+    let q=p+.36*(field(p*.65).xy-.5);
+    var distances=vec2f(4.);
+    var facet=vec3f(0.);
+    for(var i=-1;i<=1;i++){
+        for(var j=-1;j<=1;j++){
+            let offset=vec2f(f32(i),f32(j));
+            let cell=floor(q)+offset;
+            let seed=vec2f(hash(cell),hash(cell+37.))-.5;
+            let d=offset+.5+.82*seed-fract(q);
+            let r=dot(d,d);
+            if r<distances.x {
+                distances.y=distances.x;
+                distances.x=r;
+                facet=vec3f(seed.x,hash(cell-16.)-.5,seed.y);
+            } else {distances.y=min(distances.y,r);}
+        }
+    }
+    return vec4f(facet,smoothstep(0.,.095,distances.y-distances.x));
+}
+
 fn history(p: vec2f) -> f32 {
     let uv = p / .8 - .5;
     let i = vec2i(floor(uv));
@@ -161,7 +185,12 @@ fn surfaceColor(t:Tile)->vec4f{
     let hoar = t.b.z;
     let big=field(p*.57);
     let small=field(p*1.41+17.);
-    let rock=max(t.b.w,1.-smoothstep(.58,.79,t.normal.y+.105*(small.y-.5)));
+    // A steep print exposes compacted snow, not cliff rock.
+    let broken=(1.-blend)*smoothstep(.001,.022,t.cut.w+t.cut.z);
+    let rock=max(t.b.w,(1.-broken)*(1.-smoothstep(.58,.79,t.normal.y+.105*(small.y-.5))));
+    let rubble=broken*(1.-smoothstep(3.,11.,dist));
+    var block=vec4f(0.,0.,0.,1.);
+    if rubble>.001 {block=fracture(w);}
     let drift=big.r+.45*small.r;
     let grain=field(p*vec2f(68.-wind*36.,76.+24.*wind)+drift).xy-.5;
     let footprint=length(fwidth(p));
@@ -186,9 +215,9 @@ fn surfaceColor(t:Tile)->vec4f{
     let bump = dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
     + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
-    let n = normalize(t.normal - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
+    let n = normalize(t.normal + block.xyz*(.76*rubble) - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
     let wrapped = saturate((dot(n, sun) + .16) / 1.16);
-    let cavity = saturate(track * .96 + cut.w * 4.);
+    let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken);
     let lit = sunlight(t.p, n) * shade;
     let glow = lit * smoothstep(.03, .66, wrapped) * (1. - .88 * cavity);
     let bounce=dot(n,vec3f(.46,.77,-.43));
@@ -207,6 +236,7 @@ fn surfaceColor(t:Tile)->vec4f{
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - .34 * cavity);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
+    color *= 1.+rubble*(.36*block.y-.27*(1.-block.w));
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
     // Dipping beds intersect subvertical joints. Project independently

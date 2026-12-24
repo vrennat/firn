@@ -28,13 +28,13 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         "carve" => ("links-firm", 105),
         "slip" => ("slip", 114),
         "powder" => ("links-powder", 116),
-        "crash" => ("random", 0),
+        "impact" | "crash" => ("random", 0),
         "glide" => ("turn-firm", 54),
         _ => return Err("unknown pilot action".into()),
     };
     let trial = Trial::named(trial).unwrap();
     let powder = action == "powder";
-    let crash = action == "crash";
+    let crash = frames == 0;
     let setup = Setup {
         ski: if powder {
             SkiPreset::Powder
@@ -154,7 +154,7 @@ pub(super) fn run(
         if s.mode == SkierMode::Crashed && crash.is_none() {
             crash = Some(frame);
             if end == 0 {
-                end = frame + 42;
+                end = frame + if name.ends_with("-impact") { 10 } else { 42 };
             }
             eprintln!("fell at frame {frame}");
         }
