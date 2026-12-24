@@ -55,6 +55,13 @@ cargo xtask ci
 cargo xtask scenario shell
 ```
 
+Two tables show how the skier behaves. Look at both before and after a change:
+
+```bash
+cargo run --release -p firn-sim --example feel       # stopping, turning, linking
+cargo run --release -p firn-world --example mountain # falls, hop and beat
+```
+
 ## Controls
 
 Gamepad (Xbox / PlayStation) and keyboard/mouse are both supported; prompts switch

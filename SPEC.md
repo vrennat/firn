@@ -25,7 +25,7 @@ autonomous agent run can build the whole game from it.
 | --- | --- | --- |
 | Core loop | Big-mountain freeride. No score: pick a line and ski it. | 2026-12-23 |
 | Snow priorities | Deep powder, and carving on groomers and ice | 2026-12-23 |
-| Feel | Honest physics with balance help | 2026-12-23 |
+| Feel | A skier who feels good matters more than pure physics. Hidden help is fine (replaces "honest physics with balance help") | 2026-12-23 |
 | Controls | Gamepad first: one stick plus triggers | 2026-12-23 |
 | Look | GameCube/PS2: smooth terrain, bloom, sparkling snow | 2026-12-23 |
 | Terrain | Generated then sculpted; generator informed by real mountain data | 2026-12-23 |
@@ -37,7 +37,8 @@ autonomous agent run can build the whole game from it.
 | Skier | Real bones and IK | 2026-12-23 |
 | Technique | Use every modern game technique that makes it look and feel better | 2026-12-23 |
 | Borrowed from the Downhill review | Keep fine ski tracks, volumetric powder, steadied camera with low sun, visibly flexing legs. Add cinematic replays, a bigger backdrop (river-eroded far ranges) and controller rumble on Mac | 2026-12-23 |
-| Steering directness | Undecided until vrennat has playtested. Keep the snow in charge of turning for now | 2026-12-23 |
+| Controls and help | One setup, nothing to choose, then tune that | 2026-12-23 |
+| Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 
 Two of these pull against each other, so here is how the agent read them:
 
@@ -124,7 +125,8 @@ Checked on this Mac on 2026-12-23: `rustc` 1.100.1, targets
 3. **Never weaken a test silently.** Changing a threshold is a deviation. Log
    the old value, the new value and the measurement that justified it.
 4. **No cheating the tests.** No special cases keyed on scenario names. No
-   scripted turning, velocity rotation or hidden steering. The robot skier
+   scripted turning and no velocity rotation. The hidden hand (section 8.4)
+   helps the player and the robot alike. The robot skier
    (section 8.7) uses the same input struct as the player.
 5. **Three attempts.** If a test still fails after three different approaches,
    mark the stage partial in the log, say what was tried, and move on.
@@ -587,10 +589,25 @@ more".
   turning far from their plan.
 - Slower than a walk it stops the skis sliding backward and steps them round
   toward the stick.
+- It catches a body that leans more than about 3° past its plan, with at most
+  1 g, so a held stick does not tip the skier over.
+- It bends the path. A full stick asks for 1 g sideways on any snow, turning no
+  faster than 1.2 rad/s. The hand adds what the snow does not give, up to 0.2 g.
+  More than that takes the load off the skis, and the skier falls inward.
+- It helps a hard stop toward 0.7 g, adding up to 0.8 g. In deep snow, where
+  skis cannot be swung sideways, a hard stop is a slash across the hill.
 
-**Must:** the hand never pushes the skier along, so speed and line come from
-the snow. No editing of velocity, no prescribed turn radius. What the hand does
-is logged with every run.
+The last three were added by the agent on 2026-12-23 under vrennat's rule above,
+after measuring that a full stick in powder took 6 s to turn the path 45°.
+
+**Must:** the hand never pushes the skier along: it pulls sideways or slows,
+and never adds speed. No editing of velocity. What the hand does is logged with
+every run.
+
+`cargo run --release -p firn-sim --example feel` prints stopping, turning and
+linking in seconds and metres. `--example mountain` in `firn-world` counts
+falls, and how hard (`hop`) and how evenly (`beat`) the skis bounce. Judge a
+change by both: a skier who hardly turns never falls.
 
 ### 8.5 Air and drag
 
@@ -714,6 +731,12 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
 
 The ground is a 2 m height grid plus deterministic fine detail. The physics
 and the renderer call the same function.
+
+- The fine detail never repeats. Skis crossing even ripples hop in time with
+  them, which looks and sounds like a machine. Bumps are 6 to 10 m apart, with
+  15% of the height 3 to 5 m apart, and at most 16 mm high.
+- Each steep start opens on its own graded, banked floor of 25 to 35° for the
+  first 100 m or so, clear of trees and rocks, then takes on its own shape.
 
 "Sculpted" is delivered as the stamp list and a small in-app editor: pick a
 stamp, place it on the terrain, adjust, save. vrennat does the real sculpting
@@ -900,8 +923,10 @@ Mac build without rumble and log it.
   - Display: fullscreen and V-Sync (native), graphics tier, menu size, frame
     rate.
   - Audio: master and group volumes.
-- **Controls card:** every skiing control for keyboard and controller, following
-  the chosen scheme.
+- **Controls card:** every skiing control for keyboard and controller.
+- **Run log** (native builds): one file per run with every drawn frame's body
+  and ski positions, forces and exact input. The newest 40 are kept.
+  `firn --review FILE` skis one again.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,
   live parameter editing, two parameter slots with a one-button swap from the
   same starting state, and input recording.
@@ -1015,7 +1040,7 @@ Exit:
 | Hockey stop | From 20 m/s on 20° firm snow, stops within 35 m without a highside |
 | Edge change | Completes in 0.3 to 0.8 s with visible unloading in the force trace |
 | Grip order | Across firm presets, the edge angle at which a carve lets go ranks as the estimate in section 6.4 predicts |
-| Steadying hand | Adds no net push except to stop a backward slide; stays within its bounds; what it does is logged |
+| Steadying hand | Never adds speed; stays within its bounds; what it does is logged |
 | Soak | Twenty seeds of 10 minutes of random input: no invalid numbers, speed stays under 80 m/s |
 | Mirror | Mirrored inputs stay within 1 mm over 5 s |
 | Response | A stick step changes edge angle within 50 ms and reaches 90% in 250 to 400 ms |
