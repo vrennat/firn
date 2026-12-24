@@ -44,7 +44,7 @@ pub struct Spawn {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FallTuning {
-    /// Lowest pelvis and head heights above the snow, m.
+    /// Lowest pelvis and head heights above the level the skis ride at, m.
     pub hip_height: f64,
     pub head_height: f64,
     /// Twist and forward-lean torque that opens a binding, N·m. A strong
@@ -349,9 +349,15 @@ impl Sim {
             let g = terrain.surface(p.x, p.z);
             (p.y - g.height) * g.normal().y
         };
+        // A hip brushing through powder is good skiing. It only counts as down
+        // when it is close to the level the skis ride at.
+        let sunk = fmax(
+            s.skis[0].report.depth_mid,
+            fmax(s.skis[1].report.depth_mid, 0.0),
+        );
         let mut fell = attached != [true; 2]
-            || above(s.pelvis.pose.p) < self.falls.hip_height
-            || above(head) < self.falls.head_height
+            || above(s.pelvis.pose.p) + sunk < self.falls.hip_height
+            || above(head) + 0.5 * sunk < self.falls.head_height
             || s.control.sense.lean.abs() > 1.35;
         let parts = [
             s.pelvis.pose.p,

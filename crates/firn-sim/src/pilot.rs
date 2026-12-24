@@ -101,7 +101,7 @@ impl Pilot {
             Plan::Stop => match t {
                 t if t < 0.5 => [0.0; 4],
                 t if t < 1.0 => [self.side, 0.0, 0.0, 1.0],
-                _ => [self.side, 0.0, 0.0, 0.0],
+                _ => [self.side, 0.0, 1.0, 0.0],
             },
             Plan::Slip => [0.0, 0.0, 0.0, f64::from((1.0..3.0).contains(&t))],
             Plan::Random => {

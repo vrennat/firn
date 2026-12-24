@@ -22,13 +22,18 @@ fn main() {
         SnowPreset::FirmGroomed,
         SnowPreset::SoftGroomed,
         SnowPreset::Ice,
+        SnowPreset::ColdPowder,
     ] {
-        for skid in [0.0f64, 2.0, 5.0, 10.0, 20.0] {
+        for skid in [-10.0f64, -5.0, 0.0, 2.0, 5.0, 10.0, 20.0] {
             let mut line = format!("{snow:?} {skid:4} |");
             for back in [0.0, 0.1, 0.2, -0.1] {
                 let plane = Plane::preset(0.0, snow);
                 let mut s = Sled::new(
-                    &SkiShape::preset(SkiPreset::AllMountain),
+                    &SkiShape::preset(if snow == SnowPreset::ColdPowder {
+                        SkiPreset::Powder
+                    } else {
+                        SkiPreset::AllMountain
+                    }),
                     87.0,
                     edge,
                     SnowTuning::default(),

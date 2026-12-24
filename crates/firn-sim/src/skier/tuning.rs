@@ -27,6 +27,8 @@ pub struct SkierTuning {
     pub hold: f64,
     /// How much more edge than the turn needs, as a ratio of grip.
     pub grip_reserve: f64,
+    /// Sideways speed under which a braking skier stands back up, m/s.
+    pub brake_fade: f64,
     /// Extra edge kept in hand while carving, rad.
     pub edge_margin: f64,
     /// How fast the wanted turn may change, per second of full range.
@@ -42,8 +44,12 @@ pub struct SkierTuning {
     /// Least sideways push while leaning in further, as a share of the push that
     /// would hold the lean.
     pub least_push: f64,
-    /// How far back the load sits on edged skis, m.
+    /// How far back the load sits on edged skis, m, and how far forward in
+    /// deep snow.
     pub tail_trim: f64,
+    pub deep_trim: f64,
+    /// How much stronger `press` is in deep snow.
+    pub deep_press: f64,
     /// Extra load shift that corrects a skid, m per rad, a turn rate, m per
     /// rad/s, and its limit, m.
     pub press: [f64; 3],
@@ -122,9 +128,10 @@ impl Default for SkierTuning {
     fn default() -> Self {
         Self {
             most_edge: 1.20,
-            most_side: 1.7,
+            most_side: 0.95,
             hold: 0.95,
             grip_reserve: 1.2,
+            brake_fade: 4.0,
             edge_margin: 0.03,
             turn_rate: 5.0,
             balance: [5.0, 0.10],
@@ -132,11 +139,13 @@ impl Default for SkierTuning {
             counter_edge: 0.05,
             least_push: 0.4,
             tail_trim: 0.03,
+            deep_trim: 0.03,
+            deep_press: 2.5,
             press: [0.25, 0.03, 0.10],
             edge_time: 0.05,
             press_reach: [0.32, 0.20],
             hip_bend: 0.20,
-            stance: [40.0, 16.0],
+            stance: [26.0, 10.0],
             stance_travel: 0.10,
             stance_centre: -0.02,
             leg: [0.60, 0.79, 0.88],

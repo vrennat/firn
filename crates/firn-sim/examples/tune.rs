@@ -30,15 +30,15 @@ macro_rules! knobs {
 /// Each gain with how widely to search, as a share of its value.
 const KNOBS: &[Knob] = knobs![
     0.3 balance[0], 0.3 balance[1], 0.3 lean_rate[0], 0.3 lean_rate[1], 0.3 lean_rate[2],
-    0.4 counter_edge, 0.3 least_push, 0.4 tail_trim, 0.4 press[0], 0.4 press[1], 0.3 press[2],
+    0.4 counter_edge, 0.3 least_push, 0.4 tail_trim, 0.4 deep_trim, 0.4 deep_press, 0.4 press[0], 0.4 press[1], 0.3 press[2],
     0.3 edge_time, 0.2 press_reach[0], 0.2 press_reach[1], 0.3 hip_bend,
-    0.2 stance[0], 0.2 stance[1], 0.3 stance_centre, 0.02 leg_long, 0.3 rise_time,
+    0.3 stance[0], 0.3 stance[1], 0.3 stance_centre, 0.02 leg_long, 0.3 rise_time,
     0.2 leg_spring[0], 0.2 leg_spring[1], 0.4 leg_each,
     0.5 edge_servo[0], 0.3 edge_servo[1], 0.3 boot_roll, 0.2 knee_angulation, 0.3 yaw_servo[0], 0.3 yaw_servo[1],
     0.2 waist_servo[0], 0.2 waist_servo[1], 0.3 waist_twist[0], 0.3 waist_twist[1],
     0.2 pelvis_servo[0], 0.2 pelvis_servo[1], 0.3 pelvis_twist[0], 0.3 pelvis_twist[1],
     0.1 body_roll[0], 0.1 body_roll[1], 0.2 counter, 0.1 hold, 0.1 grip_reserve,
-    0.4 edge_margin, 0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
+    0.4 edge_margin, 0.2 brake_fade, 0.1 most_side, 0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
 ];
 
 struct Run {
