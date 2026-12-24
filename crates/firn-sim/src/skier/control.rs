@@ -340,12 +340,32 @@ impl Controller {
         // Skis already sideways brake instead, as hard as they are edged. Ease
         // off near the end, or the body falls when the push stops.
         let sideways = f.side_speed * self.turn.signum();
-        let brake = hold(stick_edge) * clamp(-sideways / t.brake_fade, 0.0, 1.0);
+        let brake =
+            fmin(hold(stick_edge), t.brake_side * gn) * clamp(-sideways / t.brake_fade, 0.0, 1.0);
         let carve = fmax(carve, brake);
         let carve = self.turn.signum() * fmin(carve, hold(stick_edge));
         // Sideways push from the snow, per kilogram. With the stick centred the
-        // skis hold the line across the slope unless they are released.
-        let line = clamp(-g_right * (1.0 - release), -cap, cap);
+        // skis hold the line across the slope, and the release trigger sets how
+        // fast they slip down it. Aiming for a speed keeps the body near the
+        // lean it needs to stop again.
+        let steady = 1.0 - smoothstep(0.1, 0.5, fabs(self.turn));
+        let uphill = -g_right.signum() * smoothstep(0.3, 1.5, fabs(g_right));
+        // A loaded edge always creeps a little. That is not slipping.
+        let slid = -f.side_speed * uphill;
+        let creep = 0.05 + 0.05 * fabs(f.speed);
+        let slipping = slid - clamp(slid, -creep, creep);
+        let [firmness, slowest, fastest] = t.slip;
+        let catch = clamp(
+            firmness * (slipping - release * t.slip_speed),
+            -slowest * fabs(g_right),
+            fastest,
+        );
+        let let_go = release * (1.0 - steady);
+        let line = clamp(
+            -g_right * (1.0 - let_go) + uphill * catch * steady,
+            -cap,
+            cap,
+        );
         let most = fmin(fmax(hold(stick_edge), fabs(line)), cap);
         let push = clamp(carve + line, -most, most);
         let turn = push - line;
@@ -440,17 +460,22 @@ impl Controller {
         // Skis answer late, so look ahead by about that much.
         let soon = y + y_rate * (1.0 / w + lead);
         let mut side_push = w * w * (soon + (close * (soon - wanted) - coming) / w);
-        let counter = gn * bite.at(t.counter_edge);
         // Leaning further needs the feet to turn less than the lean does. Ease
         // the edge for that, but never let go of the snow. Coming back from the
-        // other side has no such limit.
+        // other side has no such limit. With the stick over, both edges roll
+        // into the turn at once and the outside foot tips the body after them.
+        let first_edge = lerp(
+            -gn * bite.at(t.counter_edge),
+            gn * bite.at(t.first_edge * fmin(2.0 * fabs(self.turn), 1.0)),
+            smoothstep(0.0, 0.1, fabs(self.turn)),
+        );
         let bound = |share: f64| share * gn * y / z;
         if lean_want >= 0.0 {
             let share = if y >= 0.0 { t.least_push } else { 5.0 };
-            side_push = fmax(side_push, bound(share) - counter);
+            side_push = fmax(side_push, bound(share) + first_edge);
         } else {
             let share = if y <= 0.0 { t.least_push } else { 5.0 };
-            side_push = fmin(side_push, bound(share) + counter);
+            side_push = fmin(side_push, bound(share) - first_edge);
         }
         let needed = side_push + g_right;
         let side = if side_push < 0.0 { -1.0 } else { 1.0 };
@@ -497,16 +522,19 @@ impl Controller {
         let loose = 1.0 - smoothstep(0.5, 1.0, fabs(turn) / fmax(natural, 0.05));
         let skid = self.turn * lerp(t.skid[0] * loose, t.skid[1], drift);
         self.skid = skid;
+        // Skis slipping sideways with the stick centred stay across the hill.
+        let across = steady * fmax(release, smoothstep(0.5, 0.9, fabs(f.skid)));
+        let follow = 1.0 - across;
         let rate = lerp(
             self.turn * 1.2,
-            clamp(needed / fmax(f.speed, 2.0), -2.5, 2.5),
+            clamp(needed / fmax(f.speed, 2.0), -2.5, 2.5) * follow,
             moving * ground,
         );
         // In deep snow a ski that lags behind the turn slides in under the
         // skier and dives, so point it a little into the turn and hold it there.
         let point = t.deep_point * f.deep * clamp(needed / 5.0, -1.0, 1.0);
         let firmly = lerp(1.0, t.deep_steer, f.deep);
-        let steer = firmly * t.yaw_servo[0] * (skid + point - f.skid) * moving * ground;
+        let steer = firmly * t.yaw_servo[0] * (skid + point - f.skid) * moving * ground * follow;
 
         // --- Posture ---
         let frame_spin = -n * f.yaw_rate * ground;
@@ -552,7 +580,7 @@ impl Controller {
         // error is steered by moving the load: back lets the tips swing out of
         // the turn, forward pulls them in.
         let [by_skid, by_rate, most] = t.press;
-        let nose_in = side * (by_skid * (f.skid - skid) + by_rate * (f.yaw_rate - rate));
+        let nose_in = side * (by_skid * (f.skid - skid) * follow + by_rate * (f.yaw_rate - rate));
         // Deep snow holds the skis' heading harder, and takes more of it.
         let trim = lerp(-t.tail_trim, t.deep_trim, f.deep);
         let nose_in = nose_in * lerp(1.0, t.deep_press, f.deep);

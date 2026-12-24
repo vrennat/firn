@@ -29,6 +29,14 @@ pub struct SkierTuning {
     pub grip_reserve: f64,
     /// Sideways speed under which a braking skier stands back up, m/s.
     pub brake_fade: f64,
+    /// Most braking asked of skis turned sideways, over normal force.
+    pub brake_side: f64,
+    /// Sideslip with the stick centred: how firmly its speed is held, 1/s; the
+    /// share of the slope's pull let through to start it; and the most extra
+    /// push used to stop it, m/s².
+    pub slip: [f64; 3],
+    /// Slip speed with the skis fully released, m/s.
+    pub slip_speed: f64,
     /// Extra edge kept in hand while carving, rad.
     pub edge_margin: f64,
     /// How fast the wanted turn may change, per second of full range.
@@ -39,8 +47,10 @@ pub struct SkierTuning {
     /// How briskly the body moves to a new lean, 1/s, and the most its rate
     /// changes, rad/s², and how far it may run ahead of the body's, rad/s.
     pub lean_rate: [f64; 3],
-    /// Most edge used against the turn to start leaning into it, rad.
+    /// Most edge used against the lean to correct balance while gliding, rad.
     pub counter_edge: f64,
+    /// Edge rolled into a new turn before the body follows, rad.
+    pub first_edge: f64,
     /// Least sideways push while leaning in further, as a share of the push that
     /// would hold the lean.
     pub least_push: f64,
@@ -137,11 +147,15 @@ impl Default for SkierTuning {
             hold: 0.95,
             grip_reserve: 1.2,
             brake_fade: 4.0,
+            brake_side: 0.75,
+            slip: [2.0, 0.5, 2.0],
+            slip_speed: 2.5,
             edge_margin: 0.03,
             turn_rate: 5.0,
             balance: [5.0, 0.10],
             lean_rate: [3.5, 2.5, 0.5],
             counter_edge: 0.05,
+            first_edge: 0.01,
             least_push: 0.4,
             tail_trim: 0.03,
             deep_trim: 0.03,
