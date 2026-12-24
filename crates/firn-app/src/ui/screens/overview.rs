@@ -9,6 +9,7 @@ pub(super) fn draw_overview(
 ) -> UiCommand {
     let screen = ctx.content_rect();
     let slide = theme.slide_offset(session.transition_t, scale);
+    let units = session.settings.units;
     let mut cmd = UiCommand::None;
 
     // 3D-projected drop point marker on the live mountain.
@@ -32,7 +33,7 @@ pub(super) fn draw_overview(
                 theme,
                 px,
                 &dp.name.to_uppercase(),
-                &format!("{} m", dp.position.y.round() as i32),
+                &session.settings.units.height_text(dp.position.y),
                 theme.accent_warm(),
                 scale,
             );
@@ -106,9 +107,11 @@ pub(super) fn draw_overview(
             ui.add_space(10.0 * scale);
 
             // Scrollable tab body leaving room for the fixed action footer.
-            let scroll = std::mem::take(&mut session.scroll_overview);
-            let body_h = (panel_h - 172.0 * scale).max(200.0);
+            let scroll = std::mem::take(&mut session.scroll_to_focus);
+            let body_h = (panel_h - 184.0 * scale).max(200.0);
             egui::ScrollArea::vertical()
+                // Keep the buttons below in one place whatever the tab holds.
+                .auto_shrink(false)
                 .min_scrolled_height(body_h)
                 .max_height(body_h)
                 .show(ui, |ui| {
@@ -117,8 +120,10 @@ pub(super) fn draw_overview(
                         OverviewTab::DropPoint => {
                             for (i, info) in session.drop_infos.iter().enumerate() {
                                 let sub = format!(
-                                    "{} m  •  {} m vert  •  {}°",
-                                    info.elevation_m, info.vertical_m, info.pitch_deg
+                                    "{}  •  {} vert  •  {}°",
+                                    units.height_text(info.elevation_m.into()),
+                                    units.height_text(info.vertical_m.into()),
+                                    info.pitch_deg
                                 );
                                 let accent = if info.is_test_hill {
                                     theme.accent_warm()
@@ -194,8 +199,6 @@ pub(super) fn draw_overview(
                                 ui.add_space(6.0 * scale);
                                 let cw = &mut session.settings.custom_weather;
                                 let mut edited = false;
-                                ui.spacing_mut().slider_width =
-                                    (inner_w * 0.44).clamp(110.0, 185.0);
                                 ui.spacing_mut().item_spacing.y = (4.0 * scale).round_ui();
                                 let focus = |ui: &Ui, row, response: &egui::Response| {
                                     if session.custom_focus == row {
@@ -230,13 +233,54 @@ pub(super) fn draw_overview(
                                     }
                                 });
                                 focus(ui, 1, &seed.response);
-                                for (i, (label, value, range, _)) in
+                                for (i, (label, value, range, step)) in
                                     crate::game::weather_sliders(cw).into_iter().enumerate()
                                 {
-                                    let slider =
-                                        ui.add(egui::Slider::new(value, range).text(label));
-                                    edited |= slider.changed();
-                                    focus(ui, i + 2, &slider);
+                                    let (rect, row) = ui.allocate_exact_size(
+                                        vec2(inner_w - 14.0 * scale, 26.0 * scale),
+                                        egui::Sense::hover(),
+                                    );
+                                    let focused = session.custom_focus == i + 2;
+                                    let cy = rect.center().y;
+                                    ui.painter().text(
+                                        pos2(rect.left() + 4.0 * scale, cy),
+                                        Align2::LEFT_CENTER,
+                                        label,
+                                        FontId::proportional(13.0 * scale),
+                                        if focused {
+                                            theme.text_primary()
+                                        } else {
+                                            theme.text_muted()
+                                        },
+                                    );
+                                    let decimals = match step {
+                                        s if s >= 1.0 => 0,
+                                        s if s >= 0.5 => 1,
+                                        _ => 2,
+                                    };
+                                    ui.painter().text(
+                                        pos2(rect.right() - 6.0 * scale, cy),
+                                        Align2::RIGHT_CENTER,
+                                        format!("{value:.decimals$}"),
+                                        FontId::monospace(13.0 * scale),
+                                        theme.text_primary(),
+                                    );
+                                    let track = Rect::from_min_max(
+                                        pos2(rect.left() + rect.width() * 0.32, cy - 4.0 * scale),
+                                        pos2(rect.right() - 66.0 * scale, cy + 4.0 * scale),
+                                    );
+                                    let (min, max) = (*range.start(), *range.end());
+                                    let fraction = ((*value - min) / (max - min)) as f32;
+                                    let id = ui.scope_id().with(label);
+                                    if let Some(f) =
+                                        slant_slider(ui, theme, id, track, fraction, focused, scale)
+                                    {
+                                        let steps = (f64::from(f) * (max - min) / step).round();
+                                        let picked = (min + steps * step).clamp(min, max);
+                                        edited |= picked != *value;
+                                        *value = picked;
+                                    }
+                                    focus(ui, i + 2, &row);
                                 }
                                 if edited {
                                     cmd = UiCommand::SaveSettings;
@@ -245,7 +289,7 @@ pub(super) fn draw_overview(
                         }
                         OverviewTab::GearAndLight => {
                             ui.label(
-                                RichText::new("SKI PRESET")
+                                RichText::new("SKIS   (LEFT / RIGHT)")
                                     .size(12.0 * scale)
                                     .strong()
                                     .color(theme.accent()),
@@ -286,7 +330,7 @@ pub(super) fn draw_overview(
 
                             ui.add_space(10.0 * scale);
                             ui.label(
-                                RichText::new("TIME OF DAY")
+                                RichText::new("TIME OF DAY   (UP / DOWN)")
                                     .size(12.0 * scale)
                                     .strong()
                                     .color(theme.accent_warm()),
@@ -384,9 +428,12 @@ pub(super) fn draw_overview(
             pos2(tx, card_rect.top() + 42.0 * scale),
             Align2::LEFT_CENTER,
             format!(
-                "{} M ASL   •   {} M VERT   •   {}° PITCH",
-                info.elevation_m, info.vertical_m, info.pitch_deg
-            ),
+                "{} ASL   •   {} VERT   •   {}° PITCH",
+                units.height_text(info.elevation_m.into()),
+                units.height_text(info.vertical_m.into()),
+                info.pitch_deg
+            )
+            .to_uppercase(),
             FontId::monospace(11.0 * scale),
             theme.accent_warm(),
         );
@@ -422,6 +469,7 @@ pub(super) fn draw_overview(
             (PromptGlyph::Navigate, "Choose"),
             (PromptGlyph::Confirm, "Drop In"),
             (PromptGlyph::ActionY, "Scout Drop"),
+            (PromptGlyph::ActionX, "Settings"),
             (PromptGlyph::Back, "Title"),
         ],
         scale,

@@ -1,5 +1,6 @@
 //! Skied line trail recorder and colour overlay for the Look-Back camera (SPEC 14).
 
+use crate::settings::Units;
 use firn_sim::snapshot::{SimEvent, Snapshot};
 use glam::DVec3;
 
@@ -25,22 +26,24 @@ impl LineOverlay {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, units: Units) -> String {
         match self {
-            Self::Plain => "Clean Line",
-            Self::Speed => "Speed (km/h)",
-            Self::Load => "Ski Load (N)",
-            Self::Slip => "Edge Slip (m/s)",
+            Self::Plain => "Clean Line".into(),
+            Self::Speed => format!("Speed ({})", units.speed(0.0).1),
+            Self::Load => "Ski Load (N)".into(),
+            Self::Slip => "Edge Slip (m/s)".into(),
         }
     }
 
-    pub fn range_labels(self) -> (&'static str, &'static str) {
-        match self {
+    pub fn range_labels(self, units: Units) -> (String, String) {
+        let (low, high) = match self {
             Self::Plain => ("Start", "Finish"),
-            Self::Speed => ("0 km/h", "90 km/h"),
+            // 25 m/s is the top of the colour ramp.
+            Self::Speed => return (units.speed_text(0.0), units.speed_text(25.0)),
             Self::Load => ("0 N", "1800 N"),
             Self::Slip => ("Carve 0", "Slash 8 m/s"),
-        }
+        };
+        (low.into(), high.into())
     }
 }
 

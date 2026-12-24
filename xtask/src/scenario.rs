@@ -14,7 +14,13 @@ const EXPECTED_SHELL_CAPTURES: &[&str] = &[
     "10-replay.png",
     "11-lookback.png",
     "12-pause.png",
-    "13-settings.png",
+    "13-settings-gameplay.png",
+    "13-settings-controls.png",
+    "13-settings-camera.png",
+    "13-settings-display.png",
+    "13-settings-audio.png",
+    "13a-controls.png",
+    "14-quit.png",
 ];
 
 pub fn run(args: &[String]) -> Result<(), String> {

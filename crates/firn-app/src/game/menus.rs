@@ -16,7 +16,160 @@ pub(crate) fn weather_sliders(
     ]
 }
 
+/// Browsers close the game by closing the tab.
+const CAN_QUIT: bool = !cfg!(target_arch = "wasm32");
+
+/// Colour family of a menu entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Normal,
+    Warm,
+    Danger,
+}
+
+/// One entry of the title or pause menu, drawn and navigated from the same list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuItem {
+    pub label: &'static str,
+    pub detail: String,
+    pub command: UiCommand,
+    pub tone: Tone,
+}
+
+impl MenuItem {
+    fn new(label: &'static str, command: UiCommand, tone: Tone) -> Self {
+        Self {
+            label,
+            detail: String::new(),
+            command,
+            tone,
+        }
+    }
+
+    fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+}
+
+/// An action worth a second look before it happens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Confirm {
+    Quit,
+    QuitToTitle,
+    ClearTracks,
+    ResetOptions(OptionsTab),
+}
+
+impl Confirm {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Quit => "QUIT FIRN",
+            Self::QuitToTitle => "END RUN",
+            Self::ClearTracks => "CLEAR TRACKS",
+            Self::ResetOptions(_) => "RESET",
+        }
+    }
+
+    pub fn body(self) -> String {
+        match self {
+            Self::Quit => "Settings and pins are saved. The current run is not.".into(),
+            Self::QuitToTitle => "This run and its replay will be gone.".into(),
+            Self::ClearTracks => {
+                "Smooths every track on the mountain. This cannot be undone.".into()
+            }
+            Self::ResetOptions(tab) => format!(
+                "Puts every {} setting back to its default.",
+                tab.label().to_lowercase()
+            ),
+        }
+    }
+
+    /// Label of the button that goes ahead.
+    pub fn yes(self) -> &'static str {
+        match self {
+            Self::Quit => "QUIT",
+            Self::QuitToTitle => "END RUN",
+            Self::ClearTracks => "CLEAR",
+            Self::ResetOptions(_) => "RESET",
+        }
+    }
+
+    pub(super) fn command(self) -> UiCommand {
+        match self {
+            Self::Quit => UiCommand::Quit,
+            Self::QuitToTitle => UiCommand::QuitToTitle,
+            Self::ClearTracks => UiCommand::ClearTracks,
+            Self::ResetOptions(tab) => UiCommand::ResetOptions(tab),
+        }
+    }
+}
+
 impl GameSession {
+    pub fn title_items(&self) -> Vec<MenuItem> {
+        let drop = self
+            .drop_infos
+            .get(self.settings.drop_index)
+            .map_or("", |d| d.name.as_str());
+        let mut items = vec![
+            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm)
+                .detail(format!("{drop}  •  {}", self.active_weather().name)),
+            MenuItem::new("MOUNTAIN", UiCommand::GoOverview, Tone::Normal)
+                .detail("Choose your drop, snow, skis and light"),
+            MenuItem::new("TEST HILL", UiCommand::DropTestHill, Tone::Normal)
+                .detail("Groomed, powder, ice, crust and mogul lanes"),
+            MenuItem::new("CONTROLS", UiCommand::OpenControls, Tone::Normal)
+                .detail("How to ski, on keyboard or controller"),
+            MenuItem::new("SETTINGS", UiCommand::OpenSettings, Tone::Normal)
+                .detail("Assist, camera, display and audio"),
+        ];
+        if CAN_QUIT {
+            items.push(
+                MenuItem::new("QUIT", UiCommand::Ask(Confirm::Quit), Tone::Danger)
+                    .detail("Exit to desktop"),
+            );
+        }
+        items
+    }
+
+    pub fn pause_items(&self) -> Vec<MenuItem> {
+        use Tone::*;
+        let pinned = self.ride.pin().is_some();
+        let restart = if pinned {
+            "RESTART FROM PIN"
+        } else {
+            "RESTART RUN"
+        };
+        let mut items = vec![
+            MenuItem::new("RESUME", UiCommand::Resume, Normal),
+            MenuItem::new(restart, UiCommand::RestartRun, Warm),
+        ];
+        if pinned {
+            items.push(MenuItem::new("REMOVE PIN", UiCommand::ClearPin, Normal));
+        }
+        items.extend([
+            MenuItem::new("WATCH REPLAY", UiCommand::EnterReplay, Normal),
+            MenuItem::new("LOOK BACK", UiCommand::EnterLookBack, Normal),
+            MenuItem::new("CHANGE DROP", UiCommand::GoOverview, Normal),
+            MenuItem::new("CLEAR TRACKS", UiCommand::Ask(Confirm::ClearTracks), Normal),
+            MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal),
+            MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
+            MenuItem::new(
+                "QUIT TO TITLE",
+                UiCommand::Ask(Confirm::QuitToTitle),
+                Danger,
+            ),
+        ]);
+        if CAN_QUIT {
+            items.push(MenuItem::new(
+                "QUIT GAME",
+                UiCommand::Ask(Confirm::Quit),
+                Danger,
+            ));
+        }
+        items
+    }
+
     fn step_conditions(&mut self, actions: MenuActions) {
         if actions.up || actions.down {
             let current = self.settings.weather_index + self.custom_focus;
@@ -53,66 +206,7 @@ impl GameSession {
         self.play_ui(UiSound::Move);
     }
 
-    fn adjust_setting_row(&mut self, row: usize, dir: i32) {
-        let step = 0.05 * dir as f32;
-        match row {
-            0 => {
-                let all = [Assist::Raw, Assist::SkilledLegs, Assist::TrainingWheels];
-                let i = all
-                    .iter()
-                    .position(|&a| a == self.settings.assist)
-                    .unwrap_or(1);
-                self.settings.assist = all[(i as i32 + dir).rem_euclid(3) as usize];
-            }
-            1 => {
-                self.settings.scheme = match self.settings.scheme {
-                    ControlScheme::ExtendFlex => ControlScheme::PopDrift,
-                    ControlScheme::PopDrift => ControlScheme::ExtendFlex,
-                };
-            }
-            2 => {
-                let i = CameraPreset::ALL
-                    .iter()
-                    .position(|&c| c == self.settings.camera)
-                    .unwrap_or(0);
-                self.settings.camera = CameraPreset::ALL[(i as i32 + dir).rem_euclid(3) as usize];
-                self.camera
-                    .set_mode(CamMode::from_preset(self.settings.camera));
-            }
-            3 => {
-                self.settings.fov = (self.settings.fov + 2.0 * dir as f32).clamp(42.0, 95.0);
-            }
-            4 => {
-                self.settings.tier = match self.settings.tier {
-                    GraphicsTier::High => GraphicsTier::Medium,
-                    GraphicsTier::Medium => GraphicsTier::High,
-                };
-            }
-            5 => self.settings.volumes.master = (self.settings.volumes.master + step).clamp(0., 1.),
-            6 => self.settings.volumes.snow = (self.settings.volumes.snow + step).clamp(0., 1.),
-            7 => self.settings.volumes.wind = (self.settings.volumes.wind + step).clamp(0., 1.),
-            8 => {
-                self.settings.volumes.ambience =
-                    (self.settings.volumes.ambience + step).clamp(0., 1.)
-            }
-            9 => self.settings.volumes.ui = (self.settings.volumes.ui + step).clamp(0., 1.),
-            10 => self.settings.rumble = (self.settings.rumble + step).clamp(0., 1.),
-            11 => {
-                self.settings.hud = match self.settings.hud {
-                    HudMode::Off => HudMode::Minimal,
-                    HudMode::Minimal => HudMode::Off,
-                };
-            }
-            12 => self.settings.reduced_motion = !self.settings.reduced_motion,
-            13 => self.settings.invert_look_y = !self.settings.invert_look_y,
-            14 => self.settings.invert_look_x = !self.settings.invert_look_x,
-            _ => return,
-        }
-        self.settings_dirty = true;
-        self.sync_settings_to_subsystems();
-        self.play_ui(UiSound::Move);
-    }
-    pub(super) fn step_title(&mut self, dt_clamped: f64, actions: MenuActions) {
+    fn step_attract(&mut self, dt_clamped: f64) {
         // Live attract scene: real physics skier carving down the mountain.
         let pilot_input = self.attract.input(&self.last_snapshot, dt_clamped);
         let snap = self.ride.advance(dt_clamped, pilot_input);
@@ -129,29 +223,23 @@ impl GameSession {
             InputFrame::default(),
             DVec2::ZERO,
         );
+    }
 
-        // Keyboard / gamepad navigation on Title.
-        let count = if cfg!(target_arch = "wasm32") { 3 } else { 4 };
-        if actions.up {
-            self.title_focus = (self.title_focus + count - 1) % count;
-            self.play_ui(UiSound::Move);
-        }
-        if actions.down {
-            self.title_focus = (self.title_focus + 1) % count;
-            self.play_ui(UiSound::Move);
-        }
+    pub(super) fn step_title(&mut self, dt_clamped: f64, actions: MenuActions) {
+        self.step_attract(dt_clamped);
         if self.load_error.is_some() && actions.action_y {
             self.apply_command(UiCommand::RetryLoad);
             return;
         }
-        if actions.confirm {
-            match self.title_focus {
-                0 => self.apply_command(UiCommand::GoOverview),
-                1 => self.apply_command(UiCommand::DropTestHill),
-                2 => self.apply_command(UiCommand::OpenSettings),
-                _ => self.apply_command(UiCommand::Quit),
-            }
+        if actions.back && CAN_QUIT {
+            self.apply_command(UiCommand::Ask(Confirm::Quit));
+            return;
         }
+        let items = self.title_items();
+        let mut focus = self.title_focus;
+        let command = self.step_list(&items, &mut focus, actions);
+        self.title_focus = focus;
+        self.apply_command(command);
     }
 
     pub(super) fn step_overview(&mut self, dt_clamped: f64, look: DVec2, actions: MenuActions) {
@@ -170,7 +258,7 @@ impl GameSession {
             );
         }
 
-        self.scroll_overview |= actions.tab_prev || actions.tab_next || actions.up || actions.down;
+        self.scroll_to_focus |= actions.tab_prev || actions.tab_next || actions.up || actions.down;
         if actions.tab_prev {
             self.overview_tab = self.overview_tab.prev();
             self.play_ui(UiSound::Move);
@@ -183,6 +271,8 @@ impl GameSession {
             self.apply_command(UiCommand::Back);
         } else if actions.action_y {
             self.apply_command(UiCommand::ScoutDrop);
+        } else if actions.action_x {
+            self.apply_command(UiCommand::OpenSettings);
         } else if actions.confirm {
             self.apply_command(UiCommand::DropIn);
         } else {
@@ -237,67 +327,83 @@ impl GameSession {
 
     pub(super) fn step_pause(&mut self, actions: MenuActions) {
         // Exact pause: DO NOT step `self.ride` or mutate its remainder!
-        let count = if cfg!(target_arch = "wasm32") { 7 } else { 8 };
         if actions.pause || actions.back {
             self.apply_command(UiCommand::Resume);
             return;
         }
-        if actions.up {
-            self.pause_focus = (self.pause_focus + count - 1) % count;
-            self.play_ui(UiSound::Move);
-        }
-        if actions.down {
-            self.pause_focus = (self.pause_focus + 1) % count;
+        let items = self.pause_items();
+        let mut focus = self.pause_focus;
+        let command = self.step_list(&items, &mut focus, actions);
+        self.pause_focus = focus;
+        self.apply_command(command);
+    }
+
+    /// Moves the focus through a vertical menu and returns the confirmed command.
+    fn step_list(
+        &mut self,
+        items: &[MenuItem],
+        focus: &mut usize,
+        actions: MenuActions,
+    ) -> UiCommand {
+        let count = items.len();
+        // Entries can disappear, such as "Remove Pin" after using it.
+        *focus = (*focus).min(count - 1);
+        if actions.up || actions.down {
+            *focus = (*focus + if actions.down { 1 } else { count - 1 }) % count;
             self.play_ui(UiSound::Move);
         }
         if actions.confirm {
-            match self.pause_focus {
-                0 => self.apply_command(UiCommand::Resume),
-                1 => self.apply_command(UiCommand::RestartRun),
-                2 => self.apply_command(UiCommand::EnterLookBack),
-                3 => self.apply_command(UiCommand::EnterReplay),
-                4 => self.apply_command(UiCommand::GoOverview),
-                5 => self.apply_command(UiCommand::ClearTracks),
-                6 => self.apply_command(UiCommand::OpenSettings),
-                _ => self.apply_command(UiCommand::Quit),
-            }
+            items[*focus].command.clone()
+        } else {
+            UiCommand::None
         }
     }
 
-    pub(super) fn step_settings(
-        &mut self,
-        return_to: SettingsReturn,
-        dt_clamped: f64,
-        actions: MenuActions,
-    ) {
-        // Keep live attract view gently animated only when opened from Title.
-        if return_to == SettingsReturn::Title {
-            let pilot_input = self.attract.input(&self.last_snapshot, dt_clamped);
-            self.last_snapshot = self.ride.advance(dt_clamped, pilot_input);
-            self.last_view = self.camera.update(
-                &self.last_snapshot,
-                &*self.ride.hill,
-                dt_clamped,
-                InputFrame::default(),
-                DVec2::ZERO,
-            );
+    pub(super) fn step_confirm(&mut self, actions: MenuActions) {
+        if actions.back {
+            self.apply_command(UiCommand::Answer(false));
+        } else if actions.confirm {
+            self.apply_command(UiCommand::Answer(self.confirm_yes));
+        } else if actions.left || actions.right || actions.up || actions.down {
+            self.confirm_yes = !self.confirm_yes;
+            self.play_ui(UiSound::Move);
         }
+    }
+
+    /// Keeps the attract run moving behind screens opened from the title. A
+    /// paused run stays exactly where it was.
+    pub(super) fn step_backdrop(&mut self, return_to: ReturnTo, dt: f64) {
+        if return_to == ReturnTo::Title {
+            self.step_attract(dt);
+        }
+    }
+
+    pub(super) fn step_settings(&mut self, actions: MenuActions) {
         if actions.back {
             self.apply_command(UiCommand::Back);
             return;
         }
-        const ROW_COUNT: usize = 15;
-        if actions.up {
-            self.settings_focus = (self.settings_focus + ROW_COUNT - 1) % ROW_COUNT;
-            self.play_ui(UiSound::Move);
+        if actions.action_x {
+            self.apply_command(UiCommand::Ask(Confirm::ResetOptions(self.options_tab)));
+            return;
         }
-        if actions.down {
-            self.settings_focus = (self.settings_focus + 1) % ROW_COUNT;
+        if actions.tab_prev || actions.tab_next {
+            let tab = self.options_tab.step(if actions.tab_next { 1 } else { -1 });
+            self.apply_command(UiCommand::SelectOptionsTab(tab));
+            return;
+        }
+        let options = self.options_tab.options();
+        if actions.up || actions.down {
+            let step = if actions.down { 1 } else { options.len() - 1 };
+            self.options_focus = (self.options_focus + step) % options.len();
+            self.scroll_to_focus = true;
             self.play_ui(UiSound::Move);
         }
         if actions.left || actions.right || actions.confirm {
-            let dir: i32 = if actions.left { -1 } else { 1 };
-            self.adjust_setting_row(self.settings_focus, dir);
+            let id = options[self.options_focus];
+            id.adjust(&mut self.settings, if actions.left { -1 } else { 1 });
+            self.apply_command(UiCommand::OptionChanged(id));
+            self.play_ui(UiSound::Move);
         }
     }
 }

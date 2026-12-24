@@ -107,6 +107,70 @@ pub enum HudMode {
     Minimal,
 }
 
+/// Units for speeds and distances shown to the player. The simulation is SI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Units {
+    #[default]
+    Metric,
+    Imperial,
+}
+
+impl Units {
+    /// Converts metres per second to the displayed number and its label.
+    pub fn speed(self, ms: f64) -> (f64, &'static str) {
+        match self {
+            Self::Metric => (ms * 3.6, "km/h"),
+            Self::Imperial => (ms * 2.236_936, "mph"),
+        }
+    }
+
+    /// Converts metres to the displayed number and its label.
+    pub fn height(self, m: f64) -> (f64, &'static str) {
+        match self {
+            Self::Metric => (m, "m"),
+            Self::Imperial => (m * 3.280_84, "ft"),
+        }
+    }
+
+    pub fn speed_text(self, ms: f64) -> String {
+        let (v, unit) = self.speed(ms);
+        format!("{v:.0} {unit}")
+    }
+
+    pub fn height_text(self, m: f64) -> String {
+        let (v, unit) = self.height(m);
+        format!("{v:.0} {unit}")
+    }
+
+    /// Distance along the ground, in the larger unit once it reads better.
+    pub fn distance_text(self, m: f64) -> String {
+        match self {
+            Self::Metric if m >= 1000.0 => format!("{:.2} km", m / 1000.0),
+            Self::Imperial if m >= 804.672 => format!("{:.2} mi", m / 1609.344),
+            _ => self.height_text(m),
+        }
+    }
+}
+
+/// Size of menus and HUD relative to the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
+impl UiSize {
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Small => 0.88,
+            Self::Normal => 1.0,
+            Self::Large => 1.15,
+        }
+    }
+}
+
 /// Preferred skiing camera mode persisted in user settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CameraPreset {
@@ -265,6 +329,18 @@ pub struct UserSettings {
     pub reduced_motion: bool,
     pub invert_look_x: bool,
     pub invert_look_y: bool,
+    pub look_sensitivity: f32,
+    /// Stick travel ignored around the centre, as a fraction of full travel.
+    pub stick_deadzone: f32,
+    pub units: Units,
+    pub button_hints: bool,
+    pub pause_on_focus_loss: bool,
+    pub motion_blur: bool,
+    pub ui_size: UiSize,
+    pub show_fps: bool,
+    /// Native window options. The browser owns both.
+    pub fullscreen: bool,
+    pub vsync: bool,
     /// Last selected drop point (`0..6`, or `6` for Test Hill).
     pub drop_index: usize,
     pub ski: SkiPreset,
@@ -292,6 +368,16 @@ impl Default for UserSettings {
             reduced_motion: false,
             invert_look_x: false,
             invert_look_y: false,
+            look_sensitivity: 1.0,
+            stick_deadzone: 0.10,
+            units: Units::Metric,
+            button_hints: true,
+            pause_on_focus_loss: true,
+            motion_blur: true,
+            ui_size: UiSize::Normal,
+            show_fps: false,
+            fullscreen: false,
+            vsync: true,
             drop_index: 3,
             ski: SkiPreset::AllMountain,
             weather_index: 0,
@@ -308,19 +394,24 @@ impl Default for UserSettings {
 }
 
 impl UserSettings {
+    pub fn blur_enabled(&self) -> bool {
+        self.motion_blur && !self.reduced_motion
+    }
+
     /// Clamps every numeric and indexed field into valid ranges.
     pub fn sanitized(mut self) -> Self {
         self.schema_version = self.schema_version.max(1);
-        self.fov = if self.fov.is_finite() {
-            self.fov.clamp(42.0, 95.0)
-        } else {
-            57.0
+        let finite = |v: f32, default: f32, min: f32, max: f32| {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                default
+            }
         };
-        self.rumble = if self.rumble.is_finite() {
-            self.rumble.clamp(0.0, 1.0)
-        } else {
-            0.85
-        };
+        self.fov = finite(self.fov, 57.0, 42.0, 95.0);
+        self.rumble = finite(self.rumble, 0.85, 0.0, 1.0);
+        self.look_sensitivity = finite(self.look_sensitivity, 1.0, 0.25, 2.0);
+        self.stick_deadzone = finite(self.stick_deadzone, 0.10, 0.02, 0.40);
         self.volumes = self.volumes.sanitized();
         self.drop_index = self.drop_index.min(6);
         self.weather_index = self.weather_index.min(4);
@@ -433,7 +524,12 @@ impl UserSettings {
     pub fn load(storage: &dyn Storage) -> Self {
         match storage.load(SETTINGS_KEY) {
             Some(text) => Self::from_ron_recover(&text),
-            None => Self::from_ron_recover(DEFAULT_SETTINGS_RON),
+            None => {
+                let mut s = Self::from_ron_recover(DEFAULT_SETTINGS_RON);
+                // The shared file names the native tier. Browsers start on Medium.
+                s.tier = Self::default().tier;
+                s
+            }
         }
     }
 

@@ -1,6 +1,8 @@
 //! All game shell screens: Loading, Title, Mountain Overview, Skiing HUD,
 //! Look-Back with colored 3D line overlay, Replay bar, Pause, and Settings.
 
+mod confirm;
+mod help;
 mod hud;
 mod overview;
 mod playback;
@@ -9,20 +11,20 @@ mod settings;
 use crate::{
     camera::Mode as CamMode,
     controls::InputDevice,
-    game::{GameSession, OverviewTab, Screen, UiCommand, trail::Trail},
+    game::{Confirm, GameSession, MenuItem, OverviewTab, Screen, Tone, UiCommand, trail::Trail},
     replay::ShotKind,
-    settings::{CameraPreset, GraphicsTier, HudMode, TimeOfDay},
+    settings::{HudMode, TimeOfDay},
     ui::{
         prompts::{PromptGlyph, paint_prompt_bar},
         theme::{
-            UiTheme, paint_accent_bar, paint_italic_wordmark, paint_slant_rect, slant_menu_button,
-            slant_tab,
+            UiTheme, menu_button, paint_accent_bar, paint_italic_wordmark, paint_slant_rect,
+            pointer_moved, slant_menu_button, slant_tab,
         },
     },
 };
 use egui::emath::GuiRounding;
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, pos2, vec2};
-use firn_sim::{input::ControlScheme, ski::SkiPreset, skier::Assist, snapshot::SkierMode};
+use firn_sim::{input::ControlScheme, ski::SkiPreset, snapshot::SkierMode};
 use glam::DVec3;
 use std::f32::consts::TAU;
 
@@ -33,7 +35,7 @@ pub fn draw_screen(
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
-    match session.screen {
+    let below = match session.screen {
         Screen::Loading { .. } => draw_loading(ctx, theme, session, scale),
         Screen::Title => draw_title(ctx, theme, session, device, scale),
         Screen::Overview => overview::draw_overview(ctx, theme, session, device, scale),
@@ -42,7 +44,203 @@ pub fn draw_screen(
         Screen::Replay => playback::draw_replay(ctx, theme, session, device, scale),
         Screen::Pause => draw_pause(ctx, theme, session, device, scale),
         Screen::Settings { .. } => settings::draw_settings(ctx, theme, session, device, scale),
+        Screen::Controls { .. } => help::draw_controls(ctx, theme, session, device, scale),
+    };
+    if !matches!(session.screen, Screen::Loading { .. }) {
+        paint_toast(ctx, theme, session, scale);
     }
+    if session.settings.show_fps {
+        paint_fps(ctx, theme, session.fps, scale);
+    }
+    match session.confirm {
+        Some(confirm) => confirm::draw_confirm(ctx, theme, session, confirm, device, scale),
+        None => below,
+    }
+}
+
+/// Brief notice at the top of whichever screen is showing.
+fn paint_toast(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale: f32) {
+    let (msg, color) = if session.pin_toast_timer > 0.0 {
+        ("PIN SET".to_owned(), theme.accent_warm())
+    } else if let Some((msg, _)) = &session.status_banner {
+        (msg.to_uppercase(), theme.accent())
+    } else {
+        return;
+    };
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("toast"),
+    ));
+    let galley = painter.layout_no_wrap(msg, FontId::proportional(13.5 * scale), color);
+    let screen = ctx.content_rect();
+    let rect = Rect::from_center_size(
+        pos2(screen.center().x, screen.top() + 32.0 * scale),
+        vec2(galley.size().x + 42.0 * scale, 34.0 * scale),
+    );
+    paint_slant_rect(
+        &painter,
+        rect,
+        theme.slant * 0.6 * scale,
+        theme.panel_solid(),
+        Stroke::new(1.8 * scale, color),
+    );
+    painter.galley(rect.center() - galley.size() * 0.5, galley, color);
+}
+
+fn paint_fps(ctx: &egui::Context, theme: &UiTheme, fps: f32, scale: f32) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("fps"),
+    ));
+    let galley = painter.layout_no_wrap(
+        format!("{fps:.0} FPS"),
+        FontId::monospace(11.0 * scale),
+        theme.text_primary(),
+    );
+    let at = ctx.content_rect().min + vec2(6.0, 4.0) * scale;
+    painter.rect_filled(
+        Rect::from_min_size(at, galley.size()).expand(3.0 * scale),
+        2.0 * scale,
+        Color32::from_black_alpha(150),
+    );
+    painter.galley(at, galley, Color32::WHITE);
+}
+
+/// Dims the scene and paints the large centred panel shared by Settings and
+/// Controls. Returns its area and a painter for its layer.
+fn paint_panel(
+    ctx: &egui::Context,
+    theme: &UiTheme,
+    title: &str,
+    transition_t: f32,
+    scale: f32,
+) -> (Rect, egui::Painter) {
+    let screen = ctx.content_rect();
+    let slide = theme.slide_offset(transition_t, scale);
+    let bg = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Background,
+        egui::Id::unique("panel_bg"),
+    ));
+    bg.rect_filled(screen, 0.0, theme.scrim());
+    let size = vec2(
+        (880.0 * scale).min(screen.width() - 56.0 * scale),
+        (580.0 * scale).min(screen.height() - 84.0 * scale),
+    );
+    let panel = Rect::from_center_size(
+        pos2(
+            screen.center().x - slide * 0.5,
+            screen.center().y - 14.0 * scale,
+        ),
+        size,
+    );
+    paint_slant_rect(
+        &bg,
+        panel,
+        theme.slant * 0.65 * scale,
+        theme.panel_bg(),
+        Stroke::new(1.5, theme.accent()),
+    );
+    let left = panel.left() + 26.0 * scale;
+    paint_italic_wordmark(
+        &bg,
+        pos2(left, panel.top() + 18.0 * scale),
+        title,
+        26.0 * scale,
+        theme.text_primary(),
+        Color32::from_black_alpha(160),
+    );
+    paint_accent_bar(
+        &bg,
+        Rect::from_min_size(
+            pos2(left, panel.top() + 54.0 * scale),
+            vec2(size.x - 52.0 * scale, 4.0 * scale),
+        ),
+        theme.slant * scale,
+        theme.accent(),
+        theme.accent_warm(),
+    );
+    (panel, bg)
+}
+
+/// Draws a slider along `track`. Returns the fraction under a pressed pointer.
+fn slant_slider(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    id: egui::Id,
+    track: Rect,
+    fraction: f32,
+    lit: bool,
+    scale: f32,
+) -> Option<f32> {
+    let slant = 3.0 * scale;
+    paint_slant_rect(
+        ui.painter(),
+        track,
+        slant,
+        theme.well(),
+        Stroke::new(1.0, theme.outline()),
+    );
+    let x = track.left() + track.width() * fraction;
+    if fraction > 0.0 {
+        let filled = Rect::from_min_max(track.min, pos2(x, track.bottom()));
+        paint_slant_rect(ui.painter(), filled, slant, theme.accent(), Stroke::NONE);
+    }
+    // Wider than it looks, so the ends are easy to reach.
+    let grab = track.expand2(vec2(10.0, 9.0) * scale);
+    let resp = ui.interact(grab, id, egui::Sense::click_and_drag());
+    let knob_h = if lit || resp.hovered() { 24.0 } else { 20.0 };
+    paint_slant_rect(
+        ui.painter(),
+        Rect::from_center_size(pos2(x, track.center().y), vec2(8.0, knob_h) * scale),
+        5.0 * scale,
+        theme.text_primary(),
+        Stroke::new(1.0, theme.text_dark()),
+    );
+    resp.interact_pointer_pos()
+        .map(|p| ((p.x - track.left()) / track.width()).clamp(0.0, 1.0))
+}
+
+/// Draws a vertical menu. The pointer moves the same focus as the keyboard and
+/// pad, so only one entry is ever lit. Rows shrink to fit `height`.
+fn menu_list(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    items: &[MenuItem],
+    focus: &mut usize,
+    size: egui::Vec2,
+    row_h: f32,
+    scale: f32,
+) -> UiCommand {
+    let mut cmd = UiCommand::None;
+    let gap = (row_h * 0.17).round_ui();
+    let row_h = row_h.min(size.y / items.len() as f32 - gap).max(20.0);
+    ui.spacing_mut().item_spacing.y = gap;
+    let moved = pointer_moved(ui);
+    for (i, item) in items.iter().enumerate() {
+        let accent = match item.tone {
+            Tone::Normal => theme.accent(),
+            Tone::Warm => theme.accent_warm(),
+            Tone::Danger => theme.accent_alert(),
+        };
+        let resp = menu_button(
+            ui,
+            theme,
+            vec2(size.x, row_h),
+            item.label,
+            (!item.detail.is_empty()).then_some(item.detail.as_str()),
+            *focus == i,
+            accent,
+            scale,
+        );
+        if moved && resp.hovered() {
+            *focus = i;
+        }
+        if resp.clicked() {
+            *focus = i;
+            cmd = item.command.clone();
+        }
+    }
+    cmd
 }
 
 fn draw_loading(
@@ -137,13 +335,30 @@ fn draw_loading(
         theme.accent(),
     );
 
+    const TIPS: [&str; 6] = [
+        "Set a pin above a line you like. Holding restart brings you straight back.",
+        "Flex as you cross from one turn to the next. Light skis pivot easily.",
+        "Lean on the outside ski on firm snow. Spread your weight in powder.",
+        "Shaded slopes stay cold. After a storm, look there for the best powder.",
+        "Look back after a run to see your line coloured by speed, load or slip.",
+        "Scout a drop first: fly down the face before you commit to it.",
+    ];
+    let tip = ctx.input(|i| i.time / 6.0) as usize % TIPS.len();
+    painter.text(
+        pos2(cx, screen.bottom() - 56.0 * scale),
+        Align2::CENTER_CENTER,
+        TIPS[tip],
+        FontId::proportional(13.5 * scale),
+        theme.text_muted(),
+    );
+
     UiCommand::None
 }
 
 fn draw_title(
     ctx: &egui::Context,
     theme: &UiTheme,
-    session: &GameSession,
+    session: &mut GameSession,
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
@@ -225,7 +440,7 @@ fn draw_title(
     );
 
     let left_x = screen.left() + 44.0 * scale - slide;
-    let top_y = screen.top() + 72.0 * scale;
+    let top_y = screen.top() + 52.0 * scale;
 
     // Hero bold-italic vector wordmark + thick cyan/gold slanted bar.
     let fg = ctx.layer_painter(egui::LayerId::new(
@@ -279,83 +494,20 @@ fn draw_title(
         menu_top = top_y + word_h + 108.0 * scale;
     }
 
-    // Slanted menu stack.
+    let items = session.title_items();
+    let mut focus = session.title_focus;
+    let room = screen.bottom() - 48.0 * scale - menu_top;
     egui::Area::new(egui::Id::unique("title_menu_area"))
         .fade_in(false)
         .fixed_pos(pos2(left_x, menu_top))
         .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = (10.0 * scale).round_ui();
-            let btn_w = 320.0 * scale;
-            let btn_h = 54.0 * scale;
-
-            let items: &[(&str, &str, UiCommand, Color32)] = if cfg!(target_arch = "wasm32") {
-                &[
-                    (
-                        "MOUNTAIN OVERVIEW",
-                        "Pick drop point, weather, ski & time of day",
-                        UiCommand::GoOverview,
-                        theme.accent(),
-                    ),
-                    (
-                        "TEST HILL",
-                        "Groomed, powder, ice, crust & mogul lanes",
-                        UiCommand::DropTestHill,
-                        theme.accent_warm(),
-                    ),
-                    (
-                        "SETTINGS",
-                        "Assist, controls, camera, audio & display",
-                        UiCommand::OpenSettings,
-                        theme.accent(),
-                    ),
-                ]
-            } else {
-                &[
-                    (
-                        "MOUNTAIN OVERVIEW",
-                        "Pick drop point, weather, ski & time of day",
-                        UiCommand::GoOverview,
-                        theme.accent(),
-                    ),
-                    (
-                        "TEST HILL",
-                        "Groomed, powder, ice, crust & mogul lanes",
-                        UiCommand::DropTestHill,
-                        theme.accent_warm(),
-                    ),
-                    (
-                        "SETTINGS",
-                        "Assist, controls, camera, audio & display",
-                        UiCommand::OpenSettings,
-                        theme.accent(),
-                    ),
-                    (
-                        "QUIT",
-                        "Exit to desktop",
-                        UiCommand::Quit,
-                        theme.accent_alert(),
-                    ),
-                ]
-            };
-
-            for (i, (label, sub, action, accent)) in items.iter().enumerate() {
-                if slant_menu_button(
-                    ui,
-                    theme,
-                    btn_w,
-                    btn_h,
-                    label,
-                    Some(sub),
-                    session.title_focus == i,
-                    *accent,
-                    scale,
-                )
-                .clicked()
-                {
-                    cmd = action.clone();
-                }
+            let size = vec2(320.0 * scale, room);
+            let picked = menu_list(ui, theme, &items, &mut focus, size, 54.0 * scale, scale);
+            if picked != UiCommand::None {
+                cmd = picked;
             }
         });
+    session.title_focus = focus;
 
     if session.load_error().is_some() {
         paint_prompt_bar(
@@ -364,8 +516,8 @@ fn draw_title(
             device,
             session.pad_style(),
             &[
-                (PromptGlyph::Navigate, "Select"),
-                (PromptGlyph::Confirm, "Confirm"),
+                (PromptGlyph::Navigate, "Choose"),
+                (PromptGlyph::Confirm, "Select"),
                 (PromptGlyph::ActionY, "Retry Load"),
             ],
             scale,
@@ -377,8 +529,8 @@ fn draw_title(
             device,
             session.pad_style(),
             &[
-                (PromptGlyph::Navigate, "Select"),
-                (PromptGlyph::Confirm, "Confirm"),
+                (PromptGlyph::Navigate, "Choose"),
+                (PromptGlyph::Confirm, "Select"),
             ],
             scale,
         );
@@ -390,7 +542,7 @@ fn draw_title(
 fn draw_pause(
     ctx: &egui::Context,
     theme: &UiTheme,
-    session: &GameSession,
+    session: &mut GameSession,
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
@@ -427,43 +579,20 @@ fn draw_pause(
         theme.accent_warm(),
     );
 
+    let items = session.pause_items();
+    let mut focus = session.pause_focus;
+    let menu_top = top_y + 72.0 * scale;
+    let room = screen.bottom() - 48.0 * scale - menu_top;
     egui::Area::new(egui::Id::unique("pause_menu"))
         .fade_in(false)
-        .fixed_pos(pos2(left_x, top_y + 72.0 * scale))
+        .fixed_pos(pos2(left_x, menu_top))
         .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = (7.0 * scale).round_ui();
-            let btn_h = 42.0 * scale;
-            let mut items: Vec<(&str, UiCommand, Color32)> = vec![
-                ("RESUME", UiCommand::Resume, theme.accent()),
-                ("RESTART RUN", UiCommand::RestartRun, theme.accent_warm()),
-                ("LOOK BACK", UiCommand::EnterLookBack, theme.accent()),
-                ("WATCH REPLAY", UiCommand::EnterReplay, theme.accent()),
-                ("CHANGE DROP", UiCommand::GoOverview, theme.accent()),
-                ("CLEAR TRACKS", UiCommand::ClearTracks, theme.accent()),
-                ("SETTINGS", UiCommand::OpenSettings, theme.accent()),
-            ];
-            if !cfg!(target_arch = "wasm32") {
-                items.push(("QUIT", UiCommand::Quit, theme.accent_alert()));
-            }
-            for (i, (label, action, accent)) in items.into_iter().enumerate() {
-                if slant_menu_button(
-                    ui,
-                    theme,
-                    card_w,
-                    btn_h,
-                    label,
-                    None,
-                    session.pause_focus == i,
-                    accent,
-                    scale,
-                )
-                .clicked()
-                {
-                    cmd = action;
-                }
-            }
+            let size = vec2(card_w, room);
+            cmd = menu_list(ui, theme, &items, &mut focus, size, 42.0 * scale, scale);
         });
+    session.pause_focus = focus;
 
+    paint_run_card(&bg, theme, session, screen, scale);
     paint_controller_status(ctx, theme, session, screen.top() + 22.0 * scale, scale);
 
     paint_prompt_bar(
@@ -472,7 +601,7 @@ fn draw_pause(
         device,
         session.pad_style(),
         &[
-            (PromptGlyph::Navigate, "Move"),
+            (PromptGlyph::Navigate, "Choose"),
             (PromptGlyph::Confirm, "Select"),
             (PromptGlyph::Back, "Resume"),
         ],
@@ -480,6 +609,84 @@ fn draw_pause(
     );
 
     cmd
+}
+
+/// Where you are and how the run is going, at the bottom right of the pause menu.
+fn paint_run_card(
+    painter: &egui::Painter,
+    theme: &UiTheme,
+    session: &GameSession,
+    screen: Rect,
+    scale: f32,
+) {
+    let size = vec2(368.0, 164.0) * scale;
+    let card = Rect::from_min_size(
+        pos2(
+            screen.right() - size.x - 28.0 * scale,
+            screen.bottom() - size.y - 56.0 * scale,
+        ),
+        size,
+    );
+    paint_slant_rect(
+        painter,
+        card,
+        theme.slant * 0.65 * scale,
+        theme.panel_bg(),
+        Stroke::new(1.2, theme.outline()),
+    );
+    let left = card.left() + 22.0 * scale;
+    let place = session
+        .drop_infos
+        .get(session.settings.drop_index)
+        .map_or("", |d| d.name.as_str());
+    painter.text(
+        pos2(left, card.top() + 22.0 * scale),
+        Align2::LEFT_CENTER,
+        place.to_uppercase(),
+        FontId::proportional(16.0 * scale),
+        theme.text_primary(),
+    );
+    painter.text(
+        pos2(left, card.top() + 42.0 * scale),
+        Align2::LEFT_CENTER,
+        format!(
+            "{}  •  {}  •  {}",
+            session.active_weather().name,
+            session.settings.time_of_day.label(),
+            session.settings.ski.name()
+        ),
+        FontId::proportional(11.5 * scale),
+        theme.accent(),
+    );
+    let stats = session.stats;
+    let units = session.settings.units;
+    let seconds = stats.time as u64;
+    for (i, (label, value)) in [
+        ("TIME", format!("{}:{:02}", seconds / 60, seconds % 60)),
+        ("TOP SPEED", units.speed_text(stats.top_speed)),
+        ("VERTICAL", units.height_text(stats.vertical)),
+        ("DISTANCE", units.distance_text(stats.distance)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = left + (i % 2) as f32 * 168.0 * scale;
+        let y = card.top() + (70.0 + (i / 2) as f32 * 46.0) * scale;
+        painter.text(
+            pos2(x, y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(10.5 * scale),
+            theme.text_muted(),
+        );
+        painter.text(
+            pos2(x, y + 18.0 * scale),
+            Align2::LEFT_CENTER,
+            value,
+            FontId::monospace(18.0 * scale),
+            theme.text_primary(),
+        );
+    }
 }
 
 /// Formats a raw controller name for the compact status badge, stripping
@@ -596,7 +803,12 @@ fn paint_world_beacon(
     } else {
         format!("{label}  {detail}")
     };
-    let w = (tag.len() as f32 * 7.2 + 18.0) * scale;
+    let galley = painter.layout_no_wrap(
+        tag,
+        FontId::proportional(11.0 * scale),
+        theme.text_primary(),
+    );
+    let w = galley.size().x + 24.0 * scale;
     let box_rect =
         Rect::from_center_size(pos2(pos.x, pos.y - r - 15.0 * scale), vec2(w, 22.0 * scale));
     paint_slant_rect(
@@ -606,13 +818,134 @@ fn paint_world_beacon(
         theme.panel_bg(),
         Stroke::new(1.2, color),
     );
-    painter.text(
-        box_rect.center(),
-        Align2::CENTER_CENTER,
-        tag,
-        FontId::proportional(11.0 * scale),
-        theme.text_primary(),
+    painter.galley(
+        box_rect.center() - galley.size() * 0.5,
+        galley,
+        Color32::WHITE,
     );
+}
+
+/// Runs one frame and returns every text painted, with its area.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn painted(
+    ctx: &egui::Context,
+    session: &mut GameSession,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+) -> (Vec<(String, Rect)>, UiCommand) {
+    let theme = UiTheme::load_embedded();
+    let mut cmd = UiCommand::None;
+    let mut output = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        },
+        |ctx| {
+            let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
+            theme.apply_to_ctx(ctx, scale);
+            cmd = draw_screen(ctx, &theme, session, InputDevice::KeyboardMouse, scale);
+        },
+    );
+    output.textures_delta.clear();
+    let texts = output
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) => Some((
+                t.galley.text().to_owned(),
+                Rect::from_min_size(t.pos, t.galley.size()),
+            )),
+            _ => None,
+        })
+        .collect();
+    (texts, cmd)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn every_menu_fits_the_window_at_every_size() {
+    use crate::{game::ReturnTo, options::OptionsTab, settings::UiSize};
+    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    // The longest pause menu includes "Remove Pin".
+    let spawn = session.ride.spawn();
+    session.ride.sim_mut().unwrap().set_pin(Some(spawn));
+    let return_to = ReturnTo::Pause;
+    let mut screens = vec![
+        (Screen::Title, None),
+        (Screen::Pause, None),
+        (Screen::Pause, Some(Confirm::ClearTracks)),
+        (Screen::Controls { return_to }, None),
+    ];
+    screens.extend(OptionsTab::ALL.map(|_| (Screen::Settings { return_to }, None)));
+    for size in [vec2(960.0, 600.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
+        for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
+            session.settings.ui_size = ui_size;
+            for (i, &(screen, confirm)) in screens.iter().enumerate() {
+                session.screen = screen;
+                session.confirm = confirm;
+                session.options_tab = OptionsTab::ALL[i.saturating_sub(4)];
+                let ctx = egui::Context::default();
+                painted(&ctx, &mut session, size, vec![]);
+                let (texts, _) = painted(&ctx, &mut session, size, vec![]);
+                assert!(texts.len() > 5);
+                let window = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
+                for (text, rect) in &texts {
+                    assert!(
+                        window.contains_rect(*rect),
+                        "{text:?} is off screen on {screen:?} at {size:?} {ui_size:?}: {rect:?}"
+                    );
+                }
+                if screen == Screen::Pause && confirm.is_none() {
+                    let bar = size.y - 36.0;
+                    let quit = texts.iter().find(|(t, _)| t == "QUIT GAME").unwrap();
+                    assert!(quit.1.bottom() < bar, "menu runs under the prompt bar");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
+    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    session.screen = Screen::Pause;
+    session.transition_t = 1.0;
+    let ctx = egui::Context::default();
+    let size = vec2(1280.0, 720.0);
+    // The first frame only measures new areas.
+    painted(&ctx, &mut session, size, vec![]);
+    let (texts, _) = painted(&ctx, &mut session, size, vec![]);
+    let at = texts
+        .iter()
+        .find(|(t, _)| t == "SETTINGS")
+        .unwrap()
+        .1
+        .center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let click = |session: &mut GameSession| {
+        painted(&ctx, session, size, vec![egui::Event::PointerMoved(at)]);
+        painted(&ctx, session, size, vec![button(true)]);
+        painted(&ctx, session, size, vec![button(false)]).1
+    };
+    assert_eq!(click(&mut session), UiCommand::OpenSettings);
+    let hovered = session.pause_focus;
+    assert_eq!(session.pause_items()[hovered].label, "SETTINGS");
+
+    // A resting pointer leaves the focus to the keyboard and pad.
+    session.pause_focus = 0;
+    painted(&ctx, &mut session, size, vec![]);
+    assert_eq!(session.pause_focus, 0);
+
+    session.confirm = Some(Confirm::ClearTracks);
+    painted(&ctx, &mut session, size, vec![]);
+    assert_eq!(click(&mut session), UiCommand::None);
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -629,7 +962,7 @@ fn narrow_overview_layout_draws_with_valid_panel_bounds() {
                 ..Default::default()
             },
             |ctx| {
-                let scale = UiTheme::scale_for(ctx.content_rect());
+                let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
                 theme.apply_to_ctx(ctx, scale);
                 draw_screen(ctx, &theme, &mut session, InputDevice::KeyboardMouse, scale);
             },
@@ -662,7 +995,7 @@ fn title_and_pause_show_controller_status() {
                 ..Default::default()
             },
             |ctx| {
-                let scale = UiTheme::scale_for(ctx.content_rect());
+                let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
                 theme.apply_to_ctx(ctx, scale);
                 draw_screen(ctx, &theme, session, InputDevice::Gamepad, scale);
             },

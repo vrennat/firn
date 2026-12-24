@@ -73,9 +73,7 @@ impl GameSession {
         }
 
         if actions.pause {
-            self.pause_focus = 0;
-            self.play_ui(UiSound::Back);
-            self.set_screen(Screen::Pause);
+            self.pause();
             return;
         }
         if actions.look_back {
@@ -171,6 +169,7 @@ impl GameSession {
         }
 
         self.trail.record(&snap);
+        self.stats.record(&snap);
         self.last_snapshot = snap;
 
         self.last_view = self.camera.update(

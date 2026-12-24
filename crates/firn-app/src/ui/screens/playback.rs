@@ -118,7 +118,10 @@ pub(super) fn draw_look_back(
     bg.text(
         pos2(card.left() + 18.0 * scale, card.top() + 48.0 * scale),
         Align2::LEFT_CENTER,
-        format!("OVERLAY: {}", session.overlay.label().to_uppercase()),
+        format!(
+            "OVERLAY: {}",
+            session.overlay.label(session.settings.units).to_uppercase()
+        ),
         FontId::proportional(12.5 * scale),
         theme.accent_warm(),
     );
@@ -147,7 +150,7 @@ pub(super) fn draw_look_back(
             Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], 245),
         );
     }
-    let (lo_lbl, hi_lbl) = session.overlay.range_labels();
+    let (lo_lbl, hi_lbl) = session.overlay.range_labels(session.settings.units);
     bg.text(
         pos2(grad_rect.left(), grad_rect.bottom() + 10.0 * scale),
         Align2::LEFT_CENTER,

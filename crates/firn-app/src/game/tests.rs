@@ -1,5 +1,6 @@
 use super::*;
-use crate::settings::MemoryStorage;
+use crate::settings::{CameraPreset, MemoryStorage};
+use firn_sim::input::ControlScheme;
 
 #[test]
 fn state_transitions_cover_full_flow_and_pause_is_exact() {
@@ -49,7 +50,7 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
     assert_eq!(
         session.screen,
         Screen::Settings {
-            return_to: SettingsReturn::Pause
+            return_to: ReturnTo::Pause
         }
     );
     session.apply_command(UiCommand::Back);
@@ -314,41 +315,144 @@ fn pin_survives_a_new_session_and_weather_change_on_same_hill() {
 }
 
 #[test]
-fn settings_navigation_reaches_invert_x_and_applies_pointer_camera() {
+fn settings_edit_by_pad_and_apply_a_picked_camera() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
-    game.step_frame(
-        0.01,
-        Default::default(),
-        DVec2::ZERO,
-        MenuActions {
-            pause: true,
-            ..Default::default()
-        },
-    );
+    press(&mut game, |a| a.pause = true);
     game.apply_command(UiCommand::OpenSettings);
-    game.step_frame(
-        0.01,
-        Default::default(),
-        DVec2::ZERO,
-        MenuActions {
-            up: true,
-            ..Default::default()
-        },
-    );
-    game.step_frame(
-        0.01,
-        Default::default(),
-        DVec2::ZERO,
-        MenuActions {
-            confirm: true,
-            ..Default::default()
-        },
-    );
+    press(&mut game, |a| a.tab_next = true);
+    assert_eq!(game.options_tab, OptionsTab::Controls);
+    let row = |id| {
+        OptionsTab::Controls
+            .options()
+            .iter()
+            .position(|&o| o == id)
+            .unwrap()
+    };
+    for _ in 0..row(OptionId::InvertLookX) {
+        press(&mut game, |a| a.down = true);
+    }
+    press(&mut game, |a| a.confirm = true);
     assert!(game.settings.invert_look_x);
+
+    // An unrelated option keeps the camera chosen while skiing.
+    game.camera
+        .set_mode(CamMode::from_preset(CameraPreset::Close));
+    press(&mut game, |a| a.right = true);
+    assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::Close));
     game.settings.camera = CameraPreset::First;
-    game.apply_command(UiCommand::SaveSettings);
+    game.apply_command(UiCommand::OptionChanged(OptionId::Camera));
     assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::First));
+}
+
+/// One frame with a single menu action.
+fn press(game: &mut GameSession, set: impl Fn(&mut MenuActions)) {
+    let mut actions = MenuActions::default();
+    set(&mut actions);
+    game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, actions);
+}
+
+fn paused_run() -> GameSession {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    for _ in 0..30 {
+        press(&mut game, |_| {});
+    }
+    press(&mut game, |a| a.pause = true);
+    assert_eq!(game.screen, Screen::Pause);
+    game
+}
+
+#[test]
+fn dialog_defaults_to_cancel_and_takes_all_input() {
+    let mut game = paused_run();
+    let last = game.pause_items().len() - 1;
+    press(&mut game, |a| a.up = true);
+    assert_eq!(game.pause_focus, last);
+    press(&mut game, |a| a.confirm = true);
+    assert_eq!(game.confirm, Some(Confirm::Quit));
+
+    // Confirming straight away is a safe no, and the menu behind stays put.
+    press(&mut game, |a| a.confirm = true);
+    assert_eq!((game.confirm, game.quit_requested), (None, false));
+    assert_eq!((game.screen, game.pause_focus), (Screen::Pause, last));
+
+    // Back closes the dialog without also resuming the run.
+    press(&mut game, |a| a.confirm = true);
+    press(&mut game, |a| {
+        a.back = true;
+        a.pause = true;
+    });
+    assert_eq!((game.confirm, game.screen), (None, Screen::Pause));
+
+    press(&mut game, |a| a.confirm = true);
+    press(&mut game, |a| a.right = true);
+    press(&mut game, |a| a.confirm = true);
+    assert!(game.quit_requested);
+}
+
+#[test]
+fn quitting_to_title_starts_a_fresh_attract_run() {
+    let mut game = paused_run();
+    game.apply_command(UiCommand::Ask(Confirm::QuitToTitle));
+    game.apply_command(UiCommand::Answer(true));
+    assert_eq!((game.screen, game.confirm), (Screen::Title, None));
+    let spawn = game.ride.spawn();
+    let start = game.last_snapshot.com;
+    assert!((start.x - spawn.x).hypot(start.z - spawn.z) < 1.0);
+    let tick = game.ride.snapshot().tick;
+    press(&mut game, |_| {});
+    assert_ne!(game.ride.snapshot().tick, tick, "the title scene is frozen");
+    press(&mut game, |a| a.confirm = true);
+    assert_eq!(game.screen, Screen::Skiing, "the first entry drops in");
+}
+
+#[test]
+fn removing_the_pin_forgets_it_and_shrinks_the_menu_safely() {
+    let mut game = paused_run();
+    let plain = game.pause_items().len();
+    game.apply_command(UiCommand::Resume);
+    let pin = InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::SET_PIN);
+    game.step_frame(0.02, pin, DVec2::ZERO, MenuActions::default());
+    press(&mut game, |a| a.pause = true);
+    assert_eq!(game.pause_items().len(), plain + 1);
+    game.pause_focus = plain;
+    game.apply_command(UiCommand::ClearPin);
+    assert!(game.ride.pin().is_none() && game.settings.test_hill_pin.is_none());
+    // The focused entry no longer exists.
+    press(&mut game, |a| a.up = true);
+    assert_eq!(game.pause_focus, plain - 2);
+}
+
+#[test]
+fn losing_focus_or_the_pad_pauses_only_a_live_run() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.focus_lost();
+    game.controller_lost();
+    assert_eq!(game.screen, Screen::Title);
+
+    game.apply_command(UiCommand::DropTestHill);
+    game.settings.pause_on_focus_loss = false;
+    game.focus_lost();
+    assert_eq!(game.screen, Screen::Skiing);
+    game.controller_lost();
+    assert_eq!(game.screen, Screen::Pause);
+    assert!(game.status_banner.is_some());
+
+    game.apply_command(UiCommand::Resume);
+    game.settings.pause_on_focus_loss = true;
+    game.focus_lost();
+    assert_eq!(game.screen, Screen::Pause);
+}
+
+#[test]
+fn resetting_one_tab_leaves_the_others() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.settings.fov = 80.0;
+    game.settings.volumes.wind = 0.1;
+    game.apply_command(UiCommand::ResetOptions(OptionsTab::Audio));
+    assert_eq!(game.settings.volumes, Default::default());
+    assert_eq!(game.settings.fov, 80.0);
 }
 
 #[test]
