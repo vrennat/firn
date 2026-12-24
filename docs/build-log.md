@@ -61,7 +61,7 @@ a separate checkout and is merged into `main`.
 | The game holds any number of places, each a file in `data/mountains`, with a list in the menu (`f6192af`..`517534b`). SPEC draft 2 had one mountain | Playtest: "I'd like to end up with like eventually a dozen different mountains and parks". Mount Firn is bit for bit the same: checksums of ground, trees and snow match, and three of the player's logged runs review the same as before | the player asked; Agent (Claude) |
 | Saved worlds are checked against the source of the builder, not a version number | Nobody can forget to raise it, also not one of a dozen sessions at once. A change to those files builds each place again on its next visit, 1.6 s | Agent (Claude) |
 | Only one place is kept in memory | Going back takes 0.3 to 0.8 s from the saved file. macOS keeps memory that was freed: the process grew by about 13 MB with each change of place or snow and levelled off near 1 GB after 100. In use were 98 MB | Agent (Claude) |
-| The menu shows a small model made ahead of time (`data/mountains/<id>.map`, 78 KB), not a photograph | It needs no built world, so the browser can show it. It cannot go out of date unseen: a test compares it with the ground. Drawing the list with 14 places takes 0.6 ms of a frame (M2 Max, 200 frames) | Agent (Claude) |
+| The menu shows a small model made ahead of time (`data/mountains/<id>.map`, 78 KB), not a photograph | It needs no built world, so the browser can show it. It cannot go out of date unseen: a test compares it with the ground. Laying out the list with 14 places takes 0.9 ms of a frame (M2 Max, busy, p50 of 200 frames), and in Chrome a frame of it takes 2.5 ms (p50 of 1,117). The skier behind it stands still, which saves the rest | Agent (Claude) |
 | The Test Hill keeps its entry on the title beside its place in the list | It is where the feel of the skis is tried out, one press away | Agent (Claude) |
 | Powder trenches are drawn from neighbouring snow cells averaged together, and bare rock follows the slope of the hill, not of the dug wall | Playtest: "shadows in the powder look weird too". Walls jumped a whole 5 cm cell and steep trench walls were painted as rock. About 0.2 ms more CPU per frame | the player reported; Agent (Claude) fixed |
 | Pole tips mark the snow (`poles.rs`): a scratch on firm snow, a groove in powder, a hole when planted | Playtest: "the pole tips dragging in the snow should deform things". Drawn only; the skier does not feel it. The poles used to trail on the snow all the time; now the tips ride about 13 cm clear on the move and touch only when planted, when the physics drags one in a hard stop (`ControlSnap::pole`) and when standing | the player asked; Agent (Claude) |
@@ -160,8 +160,9 @@ deny `unsafe_op_in_unsafe_fn`:
   test passes, but physical rumble on a real Mac controller is not confirmed.
 - **Fullscreen and controller unplugging**: `F11` / Display fullscreen toggle
   and unplugging the active controller mid-run have not been tried live.
-- **Browser bundle after recent merges**: `cargo xtask web`, bundle size (now
-  including ~11 MiB of embedded WAV files), Chrome WebGPU smoke test, and
+- **Browser speed and determinism after recent merges**: `cargo xtask web`
+  builds, and Chrome (headless) shows the title, the list of mountains, loads a
+  second mountain and skis it (2026-12-24). Frame times on an idle machine and
   native-vs-WASM determinism have not been re-run since the steadying hand,
   menu rework, and recorded foley landed.
 - **Stage 5 powder exit suite**: no automated test suite yet verifies standing

@@ -69,8 +69,11 @@ fn a_place_is_picked_and_only_then_changes_anything() {
     // Up from the first is the last, the Test Hill. Going back forgets it.
     game.apply_command(UiCommand::GoPlaces);
     assert_eq!((game.screen, game.places_focus), (Screen::Places, 0));
+    let tick = game.last_snapshot.tick;
     press(&mut game, up);
     assert_eq!(game.places_focus, last);
+    assert_eq!(game.last_snapshot.tick, tick);
+    assert!(game.wants_paused_audio());
     press(&mut game, back);
     assert_eq!(game.screen, Screen::Title);
     assert_eq!(game.settings.place, "firn");

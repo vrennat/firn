@@ -97,7 +97,9 @@ two for groomed snow. That is 78 KB for a place of any size.
 | Laying the snow, every time | 0.3 s |
 | Saved world | 13 MB |
 
-Only one place is in memory at a time.
+Only one place is in memory at a time: 98 MB for Mount Firn. macOS keeps memory
+that was freed for a while, so the process grows by about 13 MB with every change
+of place or snow and levels off near 1 GB after a hundred.
 
 ## Keeping a place as it is
 

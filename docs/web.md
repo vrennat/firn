@@ -47,19 +47,24 @@ The steps:
 
 ## Bundle Size
 
-Measured at `34b851d` from `cargo xtask web` (release `wasm32-unknown-unknown`, `wasm-bindgen 0.2.130`), before the steadying hand, menu rework, and ~11 MiB of embedded recorded audio WAVs (`assets/audio/`) were merged. Re-measure with `cargo xtask web` after updating the bundle:
+Measured on 2026-12-24 from `cargo xtask web` with four mountains (a trial merge of `work/many-mountains` and `work/new-mountains`), release `wasm32-unknown-unknown`, `wasm-bindgen 0.2.130`. About 11 MiB of the game are recorded sounds (`assets/audio/`), which hardly shrink.
 
 | Asset | Raw | Gzip |
 | --- | ---: | ---: |
-| `pkg/firn_app_bg.wasm` | 7.31 MiB | 2.36 MiB |
-| `pkg/firn_app.js` | 114.2 KiB | 19.7 KiB |
-| `world.bin(.gz)` | 12.84 MiB | 8.80 MiB |
-| `web/` shell (`index.html`, `style.css`, `main.js`, `worker.js`, `check.html`) | 18.8 KiB | — |
-| **Total (wire transfer)** | **20.28 MiB** | **11.20 MiB** |
+| `pkg/firn_app_bg.wasm` | 19.26 MiB | 12.84 MiB |
+| `pkg/firn_app.js` | 115.0 KiB | 19.9 KiB |
+| `worlds/firn` | 12.84 MiB | 8.82 MiB |
+| `worlds/kiln` | 20.06 MiB | 12.24 MiB |
+| `worlds/stormglass` | 12.84 MiB | 8.90 MiB |
+| `worlds/paperwood` | 8.22 MiB | 4.78 MiB |
+| `web/` shell (`index.html`, `style.css`, `main.js`, `worker.js`, `check.html`) | 19.7 KiB | — |
+| **First visit, with one world** | **32.23 MiB** | **21.70 MiB** |
+
+Going to another mountain downloads that one file and no more. In headless Chrome on the same Mac, busy with other builds, the Kiln was ready 1.8 and 3.5 s after it was chosen, and the next visit to the page fetched the Kiln only and showed the title after 4 to 5 s (3 visits).
 
 ## Verification & Measurements
 
-All browser measurements below were taken at `34b851d` on macOS (Apple Silicon) in real headless Google Chrome (`--headless=new --enable-unsafe-webgpu`) serving `dist/` via `cargo xtask serve`, before the steadying hand, menu rework, and recorded foley merged. They have not been re-run since those merges.
+All browser measurements below were taken at `34b851d` on macOS (Apple Silicon) in real headless Google Chrome (`--headless=new --enable-unsafe-webgpu`) serving `dist/` via `cargo xtask serve`, before the steadying hand, menu rework, and recorded foley merged. They have not been re-run since those merges, except that the title, the list of mountains, loading another mountain and skiing it work in headless Chrome (2026-12-24).
 
 ### 1. Native vs. Browser Determinism (SPEC 5.4)
 
