@@ -1,15 +1,59 @@
-//! Native tuning tools. A and B are in-memory snapshots of both files.
+//! Native tuning tools: per-ski live telemetry graphs (load, side force, grip,
+//! edge), live `SkierTuning` and `SnowTuning` editing, A/B parameter slots with
+//! one-key swap restarting from the same state, and input recording to/from file.
+
 use crate::{
     camera,
-    render::{Gpu, Renderer, attachment},
+    render::Renderer,
+    ride::Ride,
     settings,
 };
-use egui::{Color32, Ui};
-use firn_sim::snapshot::Snapshot;
+use egui::{Color32, Pos2, Stroke, Ui, pos2, vec2};
+use firn_sim::{
+    sim::{Recording, Spawn},
+    skier::SkierTuning,
+    snapshot::Snapshot,
+    snow::SnowTuning,
+};
 use ron::Value;
 use std::collections::VecDeque;
-use wgpu::{LoadOp, TextureView};
-use winit::window::Window;
+
+const RECORDING_PATH: &str = "recording.ron";
+const HISTORY_LEN: usize = 200;
+
+/// One sample of per-ski telemetry for the four live graphs.
+#[derive(Clone, Copy, Default)]
+struct SkiSample {
+    load: [f32; 2],
+    side: [f32; 2],
+    grip: [f32; 2],
+    edge_deg: [f32; 2],
+}
+
+/// Complete A/B comparison snapshot restarted from the exact same `Spawn`.
+#[derive(Clone)]
+struct SlotSnapshot {
+    skier: SkierTuning,
+    snow: SnowTuning,
+    render: settings::Settings,
+    camera: camera::Settings,
+    spawn: Spawn,
+}
+
+/// Actions requested from the tuning panel back to the shell.
+#[derive(Clone, Debug, Default)]
+pub struct PanelActions {
+    pub swap_ab: bool,
+    pub apply_slot: Option<usize>,
+    pub rebake_snow: bool,
+    pub start_record: bool,
+    pub stop_record: bool,
+    pub save_record: bool,
+    pub load_and_play: bool,
+    pub stop_playback: bool,
+    pub skier_edited: bool,
+    pub snow_edited: bool,
+}
 
 fn fields(ui: &mut Ui, name: &str, value: &mut Value) -> bool {
     let mut edited = false;
@@ -28,7 +72,9 @@ fn fields(ui: &mut Ui, name: &str, value: &mut Value) -> bool {
         }
         Value::Seq(seq) => {
             ui.horizontal_wrapped(|ui| {
-                ui.label(name);
+                if !name.is_empty() {
+                    ui.label(name);
+                }
                 for item in seq {
                     edited |= fields(ui, "", item);
                 }
@@ -72,14 +118,17 @@ fn fields(ui: &mut Ui, name: &str, value: &mut Value) -> bool {
     }
     edited
 }
+
 fn as_value<T: serde::Serialize>(item: &T) -> Option<Value> {
     ron::from_str(&ron::to_string(item).ok()?).ok()
 }
+
 fn editor<T: serde::Serialize + serde::de::DeserializeOwned>(
     ui: &mut Ui,
     name: &str,
     item: &mut T,
-) {
+) -> bool {
+    let mut changed = false;
     ui.collapsing(name, |ui| {
         if let Some(mut value) = as_value(item)
             && value.clone().into_rust::<T>().is_ok()
@@ -88,9 +137,9 @@ fn editor<T: serde::Serialize + serde::de::DeserializeOwned>(
                 && let Ok(new) = value.into_rust()
             {
                 *item = new;
+                changed = true;
             }
         } else {
-            // Value has no enum representation. Preserve the type's RON syntax.
             let id = ui.make_persistent_id(name);
             let mut raw = ui
                 .data_mut(|d| d.get_temp::<String>(id))
@@ -102,6 +151,7 @@ fn editor<T: serde::Serialize + serde::de::DeserializeOwned>(
                 Ok(new) => {
                     if ui.button("Apply").clicked() {
                         *item = new;
+                        changed = true;
                     }
                 }
                 Err(e) => {
@@ -110,38 +160,180 @@ fn editor<T: serde::Serialize + serde::de::DeserializeOwned>(
             }
         }
     });
+    changed
 }
-#[derive(Default)]
-struct Tools {
-    slots: [Option<(settings::Settings, camera::Settings)>; 2],
-    samples: VecDeque<[f32; 3]>,
+
+/// Native live tuning, telemetry graphs, A/B slot switcher, and input recorder.
+pub struct TuningPanel {
+    slots: [Option<SlotSnapshot>; 2],
+    active_slot: usize,
+    samples: VecDeque<SkiSample>,
     gpu: Option<[f32; crate::timing::NAMES.len()]>,
-    debug: bool,
+    pub debug: bool,
+    pub record_path: String,
+    pub status: String,
 }
-impl Tools {
-    fn show(
+
+impl Default for TuningPanel {
+    fn default() -> Self {
+        Self {
+            slots: [None, None],
+            active_slot: 0,
+            samples: VecDeque::with_capacity(HISTORY_LEN),
+            gpu: None,
+            debug: false,
+            record_path: RECORDING_PATH.to_string(),
+            status: String::new(),
+        }
+    }
+}
+
+impl TuningPanel {
+    pub fn record_sample(&mut self, s: &Snapshot) {
+        if self.samples.len() == HISTORY_LEN {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(SkiSample {
+            load: [s.skis[0].load as f32, s.skis[1].load as f32],
+            side: [s.skis[0].side_force as f32, s.skis[1].side_force as f32],
+            grip: [s.skis[0].grip_used as f32, s.skis[1].grip_used as f32],
+            edge_deg: [
+                s.skis[0].edge_angle.to_degrees() as f32,
+                s.skis[1].edge_angle.to_degrees() as f32,
+            ],
+        });
+    }
+
+    pub fn save_slot(
+        &mut self,
+        idx: usize,
+        skier: &SkierTuning,
+        snow: &SnowTuning,
+        render: settings::Settings,
+        cam: camera::Settings,
+        spawn: Spawn,
+    ) {
+        let i = idx.min(1);
+        // Keep the same starting spawn across A and B when one already exists so
+        // A/B comparisons always restart from the exact same spot.
+        let shared_spawn = self.slots[1 - i].as_ref().map_or(spawn, |other| other.spawn);
+        self.slots[i] = Some(SlotSnapshot {
+            skier: skier.clone(),
+            snow: snow.clone(),
+            render,
+            camera: cam,
+            spawn: shared_spawn,
+        });
+        self.active_slot = i;
+        self.status = format!("Saved Slot {}", if i == 0 { "A" } else { "B" });
+    }
+
+    /// One-key A/B swap (`F2`): switches between slots A and B and returns the
+    /// slot to apply plus the shared `Spawn` to restart from.
+    pub fn swap_ab(
+        &mut self,
+        skier: &mut SkierTuning,
+        snow: &mut SnowTuning,
+        render: &mut settings::Settings,
+        cam: &mut camera::Settings,
+    ) -> Option<Spawn> {
+        let next = 1 - self.active_slot;
+        let slot = self.slots[next].as_ref()?.clone();
+        self.active_slot = next;
+        *skier = slot.skier;
+        *snow = slot.snow;
+        *render = slot.render;
+        *cam = slot.camera;
+        self.status = format!(
+            "Swapped to Slot {} & restarted",
+            if next == 0 { "A" } else { "B" }
+        );
+        Some(slot.spawn)
+    }
+
+    pub fn apply_slot(
+        &mut self,
+        idx: usize,
+        skier: &mut SkierTuning,
+        snow: &mut SnowTuning,
+        render: &mut settings::Settings,
+        cam: &mut camera::Settings,
+    ) -> Option<Spawn> {
+        let i = idx.min(1);
+        let slot = self.slots[i].as_ref()?.clone();
+        self.active_slot = i;
+        *skier = slot.skier;
+        *snow = slot.snow;
+        *render = slot.render;
+        *cam = slot.camera;
+        self.status = format!("Loaded Slot {} & restarted", if i == 0 { "A" } else { "B" });
+        Some(slot.spawn)
+    }
+
+    /// Saves a `Recording` to `self.record_path`.
+    pub fn save_recording_to_file(&mut self, rec: &Recording) {
+        match ron::to_string(rec) {
+            Ok(text) => match std::fs::write(&self.record_path, text) {
+                Ok(()) => self.status = format!("Saved {}", self.record_path),
+                Err(e) => self.status = format!("Save error: {e}"),
+            },
+            Err(e) => self.status = format!("Encode error: {e}"),
+        }
+    }
+
+    /// Loads a `Recording` from `self.record_path`.
+    pub fn load_recording_from_file(&mut self) -> Option<Recording> {
+        match std::fs::read_to_string(&self.record_path) {
+            Ok(text) => match ron::from_str::<Recording>(&text) {
+                Ok(rec) => {
+                    self.status = format!("Playing {}", self.record_path);
+                    Some(rec)
+                }
+                Err(e) => {
+                    self.status = format!("Parse error: {e}");
+                    None
+                }
+            },
+            Err(e) => {
+                self.status = format!("Read error: {e}");
+                None
+            }
+        }
+    }
+
+    /// Draws the tuning window and optional 3D debug overlay inside an active egui pass.
+    pub fn show(
         &mut self,
         ctx: &egui::Context,
         r: &mut Renderer,
         c: &mut camera::Settings,
+        skier_tune: &mut SkierTuning,
+        snow_tune: &mut SnowTuning,
+        ride: &Ride,
         dt: f64,
         s: &Snapshot,
-    ) {
-        egui::Window::new("FIRN    /    TUNING")
-            .default_width(330.)
+        view: camera::View,
+    ) -> PanelActions {
+        self.record_sample(s);
+        let mut actions = PanelActions::default();
+
+        egui::Window::new("FIRN  /  TUNING (F1 toggle  •  F2 A/B swap)")
+            .default_width(370.)
+            .default_pos(pos2(ctx.content_rect().right() - 390., 20.))
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.monospace(format!(
-                    "Frame {:5.2} ms    Clip fill {:5.2} ms",
+                    "Frame {:5.2} ms  •  Clip {:5.2} ms  •  Speed {:4.1} m/s",
                     dt * 1000.,
-                    r.fill_ms
+                    r.fill_ms,
+                    s.velocity.length()
                 ));
                 if let Some(timer) = &r.timer {
                     if let Some(ms) = timer.sample() {
                         self.gpu = Some(ms);
                     }
                     if let Some(times) = self.gpu {
-                        ui.collapsing("GPU pass intervals (may overlap)", |ui| {
+                        ui.collapsing("GPU pass intervals", |ui| {
                             for (label, v) in crate::timing::NAMES.iter().zip(times) {
                                 if v > 0. {
                                     ui.monospace(format!("{label:16} {v:7.3} ms"));
@@ -149,163 +341,232 @@ impl Tools {
                             }
                         });
                     }
-                } else {
-                    ui.label("GPU timestamps unavailable");
                 }
-                let colors = [Color32::LIGHT_BLUE, Color32::GOLD, Color32::LIGHT_GREEN];
-                ui.colored_label(colors[0], format!("Speed   {:.1} m/s", s.velocity.length()));
-                ui.colored_label(
-                    colors[1],
-                    format!("Edge    {:+.1}°", s.skis[0].edge_angle.to_degrees()),
-                );
-                ui.colored_label(colors[2], format!("Load    {:.0} N", s.skis[0].load));
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 74.),
-                    egui::Sense::hover(),
-                );
-                let pen = ui.painter_at(rect);
-                pen.rect_filled(rect, 4., Color32::from_rgb(12, 23, 49));
-                for k in 0..3 {
-                    let points: Vec<_> = self
-                        .samples
-                        .iter()
-                        .enumerate()
-                        .map(|(i, a)| {
-                            egui::pos2(
-                                rect.left() + i as f32 / 179. * rect.width(),
-                                rect.bottom() - a[k].clamp(0., 1.) * rect.height(),
-                            )
-                        })
-                        .collect();
-                    pen.add(egui::Shape::line(points, egui::Stroke::new(1.5, colors[k])));
-                }
+
+                ui.separator();
+                // Per-ski live telemetry graphs (Left = cyan, Right = gold).
                 ui.horizontal(|ui| {
-                    for (slot, key) in self.slots.iter_mut().zip(["A", "B"]) {
+                    ui.colored_label(Color32::from_rgb(56, 224, 255), "■ LEFT SKI");
+                    ui.colored_label(Color32::from_rgb(255, 186, 48), "■ RIGHT SKI");
+                });
+                draw_dual_graph(
+                    ui,
+                    "Load (N)",
+                    &self.samples,
+                    |x| x.load,
+                    0.0,
+                    1800.0,
+                    format!("L:{:4.0}  R:{:4.0} N", s.skis[0].load, s.skis[1].load),
+                );
+                draw_dual_graph(
+                    ui,
+                    "Side Force (N)",
+                    &self.samples,
+                    |x| x.side,
+                    -1200.0,
+                    1200.0,
+                    format!(
+                        "L:{:+5.0}  R:{:+5.0} N",
+                        s.skis[0].side_force, s.skis[1].side_force
+                    ),
+                );
+                draw_dual_graph(
+                    ui,
+                    "Grip Used (0..1)",
+                    &self.samples,
+                    |x| x.grip,
+                    0.0,
+                    1.05,
+                    format!(
+                        "L:{:.2}  R:{:.2}",
+                        s.skis[0].grip_used, s.skis[1].grip_used
+                    ),
+                );
+                draw_dual_graph(
+                    ui,
+                    "Edge Angle (°)",
+                    &self.samples,
+                    |x| x.edge_deg,
+                    -70.0,
+                    70.0,
+                    format!(
+                        "L:{:+4.1}°  R:{:+4.1}°",
+                        s.skis[0].edge_angle.to_degrees(),
+                        s.skis[1].edge_angle.to_degrees()
+                    ),
+                );
+
+                ui.separator();
+                // A/B Parameter Slots with one-key swap & identical-state restart.
+                ui.label(egui::RichText::new("A/B COMPARISON SLOTS").strong());
+                ui.horizontal(|ui| {
+                    for (idx, key) in [(0, "A"), (1, "B")] {
                         if ui.button(format!("Save {key}")).clicked() {
-                            *slot = Some((r.cfg, *c));
+                            let spawn = ride.sim().map_or_else(|| ride.spawn(), |sim| sim.here());
+                            self.save_slot(idx, skier_tune, snow_tune, r.cfg, *c, spawn);
                         }
                         if ui
-                            .add_enabled(slot.is_some(), egui::Button::new(format!("Use {key}")))
+                            .add_enabled(
+                                self.slots[idx].is_some(),
+                                egui::Button::new(format!("Run {key}")),
+                            )
                             .clicked()
-                            && let Some(pair) = *slot
                         {
-                            (r.cfg, *c) = pair;
+                            actions.apply_slot = Some(idx);
                         }
                     }
+                    if ui
+                        .add_enabled(
+                            self.slots[0].is_some() && self.slots[1].is_some(),
+                            egui::Button::new("Swap [F2]"),
+                        )
+                        .clicked()
+                    {
+                        actions.swap_ab = true;
+                    }
                 });
+
+                ui.separator();
+                // Exact Input Recording & Playback.
+                ui.label(egui::RichText::new("INPUT RECORDING (EXACT PLAYBACK)").strong());
+                ui.horizontal(|ui| {
+                    ui.label("File");
+                    ui.text_edit_singleline(&mut self.record_path);
+                });
+                ui.horizontal(|ui| {
+                    if ride.is_recording() {
+                        if ui.button("■ Stop Rec").clicked() {
+                            actions.stop_record = true;
+                        }
+                    } else if ui.button("● Record").clicked() {
+                        actions.start_record = true;
+                    }
+                    if ui
+                        .add_enabled(ride.last_recording().is_some(), egui::Button::new("Save"))
+                        .clicked()
+                    {
+                        actions.save_record = true;
+                    }
+                    if ride.is_playing_back() {
+                        if ui.button("■ Stop Play").clicked() {
+                            actions.stop_playback = true;
+                        }
+                    } else if ui.button("▶ Load & Play").clicked() {
+                        actions.load_and_play = true;
+                    }
+                });
+                if let Some((cur, total)) = ride.playback_progress() {
+                    ui.monospace(format!("Playback tick {cur} / {total}"));
+                }
+                if !self.status.is_empty() {
+                    ui.colored_label(Color32::from_rgb(130, 224, 255), &self.status);
+                }
+
+                ui.separator();
                 ui.checkbox(&mut self.debug, "Show ski nodes and load vectors");
+
+                if editor(ui, "Skier Tuning", skier_tune) {
+                    actions.skier_edited = true;
+                }
+                if editor(ui, "Snow Tuning", snow_tune) {
+                    actions.snow_edited = true;
+                }
+                if ui.button("Re-bake Mountain Snowpack").clicked() {
+                    actions.rebake_snow = true;
+                }
                 editor(ui, "Rendering", &mut r.cfg);
                 editor(ui, "Camera", c);
             });
-    }
-}
-pub struct Panel {
-    state: egui_winit::State,
-    ctx: egui::Context,
-    paint: egui_wgpu::Renderer,
-    tools: Tools,
-}
-impl Panel {
-    pub fn new(g: &Gpu, window: &Window, format: wgpu::TextureFormat) -> Self {
-        let ctx = egui::Context::default();
-        let state = egui_winit::State::new(
-            ctx.clone(),
-            egui::ViewportId::ROOT,
-            window,
-            Some(window.scale_factor() as f32),
-            None,
-            None,
-        );
-        let paint = egui_wgpu::Renderer::new(&g.device, format, Default::default());
-        Self {
-            state,
-            ctx,
-            paint,
-            tools: Tools::default(),
-        }
-    }
-    pub fn event(&mut self, window: &Window, event: &winit::event::WindowEvent) -> bool {
-        self.state.on_window_event(window, event).consumed
-    }
-    pub fn draw(
-        &mut self,
-        g: &Gpu,
-        window: &Window,
-        target: &TextureView,
-        r: &mut Renderer,
-        c: &mut camera::Settings,
-        s: &Snapshot,
-        view: camera::View,
-        dt: f64,
-    ) {
-        if self.tools.samples.len() == 180 {
-            self.tools.samples.pop_front();
-        }
-        self.tools.samples.push_back([
-            (s.velocity.length() / 40.) as f32,
-            (0.5 + s.skis[0].edge_angle * 0.32) as f32,
-            (s.skis[0].load / 1600.) as f32,
-        ]);
-        let raw = self.state.take_egui_input(window);
-        let output = self.ctx.run_pass(raw, |ctx| {
-            self.tools.show(ctx, r, c, dt, s);
-            if self.tools.debug {
-                let bounds = ctx.content_rect();
-                let matrix = view.matrix(bounds.aspect_ratio());
-                let pixel = |world: glam::DVec3| {
-                    let p = matrix * (world - view.eye).as_vec3().extend(1.);
+
+        if self.debug {
+            let bounds = ctx.content_rect();
+            let matrix = view.matrix(bounds.aspect_ratio());
+            let pixel = |world: glam::DVec3| -> Option<Pos2> {
+                let p = matrix * (world - view.eye).as_vec3().extend(1.);
+                if p.w <= 0.05 {
+                    return None;
+                }
+                Some(
                     bounds.center()
-                        + egui::vec2(p.x * bounds.width(), -p.y * bounds.height())
-                            * (0.5 / p.w.max(0.01))
-                };
-                let pen = ctx.debug_painter();
-                for ski in &s.skis {
-                    for node in ski.nodes {
-                        let world = ski.pose.point(glam::DVec3::new(0., node.height, node.s));
-                        pen.circle_filled(pixel(world), 2., Color32::GOLD);
+                        + vec2(p.x * bounds.width(), -p.y * bounds.height()) * (0.5 / p.w),
+                )
+            };
+            let pen = ctx.debug_painter();
+            for ski in &s.skis {
+                for node in ski.nodes {
+                    let world = ski.pose.point(glam::DVec3::new(0., node.height, node.s));
+                    if let Some(pt) = pixel(world) {
+                        pen.circle_filled(pt, 2.2, Color32::GOLD);
                     }
-                    pen.line_segment(
-                        [
-                            pixel(ski.pose.p),
-                            pixel(ski.pose.p + ski.pose.up() * ski.load * 0.001),
-                        ],
-                        (2., Color32::LIGHT_GREEN),
-                    );
+                }
+                if let (Some(a), Some(b)) = (
+                    pixel(ski.pose.p),
+                    pixel(ski.pose.p + ski.pose.up() * ski.load * 0.001),
+                ) {
+                    pen.line_segment([a, b], Stroke::new(2., Color32::LIGHT_GREEN));
                 }
             }
-        });
-        self.state
-            .handle_platform_output(window, output.platform_output);
-        let desc = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: window.inner_size().into(),
-            pixels_per_point: output.pixels_per_point,
-        };
-        let jobs = self.ctx.tessellate(output.shapes, output.pixels_per_point);
-        let mut enc = g.device.create_command_encoder(&Default::default());
-        for (id, image) in &output.textures_delta.set {
-            for delta in image {
-                self.paint.update_texture(&g.device, &g.queue, *id, delta);
-            }
         }
-        let buffers = self
-            .paint
-            .update_buffers(&g.device, &g.queue, &mut enc, &jobs, &desc);
-        {
-            let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[attachment(target, None, LoadOp::Load)],
-                ..Default::default()
-            });
-            self.paint.render(&mut pass.forget_lifetime(), &jobs, &desc);
-        }
-        g.queue.submit(buffers.into_iter().chain([enc.finish()]));
-        for id in &output.textures_delta.free {
-            self.paint.free_texture(id);
-        }
+
+        actions
     }
 }
+
+fn draw_dual_graph(
+    ui: &mut Ui,
+    title: &str,
+    samples: &VecDeque<SkiSample>,
+    extract: impl Fn(&SkiSample) -> [f32; 2],
+    min_v: f32,
+    max_v: f32,
+    readout: String,
+) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(title).size(11.5).strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.monospace(egui::RichText::new(readout).size(10.5));
+        });
+    });
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), egui::Sense::hover());
+    let pen = ui.painter_at(rect);
+    pen.rect_filled(rect, 3., Color32::from_rgb(10, 20, 42));
+    // Zero line if signed range.
+    if min_v < 0.0 && max_v > 0.0 {
+        let zy = rect.bottom() - ((0.0 - min_v) / (max_v - min_v)) * rect.height();
+        pen.line_segment(
+            [pos2(rect.left(), zy), pos2(rect.right(), zy)],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(110, 145, 195, 90)),
+        );
+    }
+    let colors = [
+        Color32::from_rgb(56, 224, 255),
+        Color32::from_rgb(255, 186, 48),
+    ];
+    let denom = (max_v - min_v).max(1e-4);
+    for ski in 0..2 {
+        let pts: Vec<Pos2> = samples
+            .iter()
+            .enumerate()
+            .map(|(i, sample)| {
+                let v = extract(sample)[ski];
+                let norm = ((v - min_v) / denom).clamp(0.0, 1.0);
+                pos2(
+                    rect.left() + i as f32 / (HISTORY_LEN - 1) as f32 * rect.width(),
+                    rect.bottom() - norm * rect.height(),
+                )
+            })
+            .collect();
+        if pts.len() >= 2 {
+            pen.add(egui::Shape::line(pts, Stroke::new(1.5, colors[ski])));
+        }
+    }
+    ui.add_space(3.0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn editable_files_round_trip() {
         let v = as_value(&settings::Settings::default()).unwrap();
@@ -314,5 +575,50 @@ mod tests {
             .unwrap()
             .into_rust::<camera::Settings>()
             .unwrap();
+        as_value(&SkierTuning::default())
+            .unwrap()
+            .into_rust::<SkierTuning>()
+            .unwrap();
+        as_value(&SnowTuning::default())
+            .unwrap()
+            .into_rust::<SnowTuning>()
+            .unwrap();
+    }
+
+    #[test]
+    fn ab_slot_swap_restarts_from_same_spawn() {
+        let mut panel = TuningPanel::default();
+        let spawn = Spawn {
+            x: 100.0,
+            z: 200.0,
+            heading: glam::DVec3::Z,
+            speed: 5.0,
+        };
+        let mut skier = SkierTuning::default();
+        let mut snow = SnowTuning::default();
+        let mut render = settings::Settings::default();
+        let mut cam = camera::Settings::default();
+
+        skier.most_edge = 1.05;
+        panel.save_slot(0, &skier, &snow, render, cam, spawn);
+
+        skier.most_edge = 1.25;
+        let other_spawn = Spawn {
+            x: 999.0,
+            ..spawn
+        };
+        panel.save_slot(1, &skier, &snow, render, cam, other_spawn);
+
+        let sp = panel
+            .swap_ab(&mut skier, &mut snow, &mut render, &mut cam)
+            .expect("slot A must exist");
+        assert_eq!(sp, spawn, "both A and B must restart from identical spawn");
+        assert!((skier.most_edge - 1.05).abs() < 1e-9);
+
+        let sp2 = panel
+            .swap_ab(&mut skier, &mut snow, &mut render, &mut cam)
+            .expect("slot B must exist");
+        assert_eq!(sp2, spawn);
+        assert!((skier.most_edge - 1.25).abs() < 1e-9);
     }
 }

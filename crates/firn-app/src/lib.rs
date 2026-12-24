@@ -17,6 +17,8 @@ mod game;
 mod render;
 mod ride;
 mod shell;
+mod ui;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,7 +26,7 @@ pub fn run() -> Result<(), String> {
     let drop = match rest {
         [f, tail @ ..] if f == "--test-hill" => {
             rest = tail;
-            None
+            Some(6)
         }
         [f, n, tail @ ..] if f == "--drop" => {
             rest = tail;
@@ -36,7 +38,7 @@ pub fn run() -> Result<(), String> {
                     - 1,
             )
         }
-        _ => Some(3),
+        _ => None,
     };
     match rest {
         [] => shell::run(None, drop),
@@ -52,14 +54,23 @@ pub fn run() -> Result<(), String> {
         [flag, name, rest @ ..] if flag == "--capture" => {
             pollster::block_on(capture::run(name, rest))
         }
-        _ => Err("expected --smoke seconds or --capture scene --out dir [--size WxH]".into()),
+        [flag, name, rest @ ..] if flag == "--scenario" => match name.as_str() {
+            "shell" => pollster::block_on(shell::run_scenario_shell(rest)),
+            other => Err(format!("unknown scenario: {other}")),
+        },
+        _ => Err(
+            "expected --smoke seconds, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S]"
+                .into(),
+        ),
     }
 }
+
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    shell::run(None, Some(3)).unwrap();
+    shell::run(None, None).unwrap();
 }
+
 mod clip;
 mod grooves;
 mod impostors;
