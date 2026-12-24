@@ -2,8 +2,8 @@
 
 use crate::{
     audio::{Ambience, AudioConfig, AudioEngine},
-    controls::{Controls, InputDevice, MenuActions},
-    game::{GameSession, Screen, UiCommand},
+    controls::{Controls, MenuActions},
+    game::{GameSession, Screen},
     haptics::{HapticsConfig, HapticsController, default_sink},
     render::{Gpu, Renderer},
     settings::{Reload, Settings as RenderSettings, Storage, UserSettings, default_storage},
@@ -115,8 +115,8 @@ impl Game {
         let user_settings = UserSettings::load(&*storage);
         let session = GameSession::new_async(user_settings, initial_drop);
 
-        let haptics_cfg = HapticsConfig::from_ron(crate::haptics::DEFAULT_HAPTICS_RON)
-            .unwrap_or_default();
+        let haptics_cfg =
+            HapticsConfig::from_ron(crate::haptics::DEFAULT_HAPTICS_RON).unwrap_or_default();
         let mut haptics = HapticsController::new(default_sink(), haptics_cfg);
         haptics.set_strength(session.settings.rumble);
         haptics.set_paused(true);
@@ -240,8 +240,7 @@ impl Game {
         self.haptics.set_focused(self.focused);
         self.haptics.set_paused(!haptics_active);
         if haptics_active {
-            self.haptics
-                .update(&self.session.last_snapshot, dt as f32);
+            self.haptics.update(&self.session.last_snapshot, dt as f32);
         }
 
         // Sync audio: volumes, pause state, UI cues, and live skiing ambience.
@@ -256,9 +255,12 @@ impl Game {
                 let s = &self.session.last_snapshot;
                 let view = self.session.last_view;
                 let mut trees = 0;
-                self.session.ride.hill.obstacles(s.com.x, s.com.z, 18., &mut |o| {
-                    trees += i32::from(o.kind == firn_sim::terrain::ObstacleKind::Tree);
-                });
+                self.session
+                    .ride
+                    .hill
+                    .obstacles(s.com.x, s.com.z, 18., &mut |o| {
+                        trees += i32::from(o.kind == firn_sim::terrain::ObstacleKind::Tree);
+                    });
                 let env = Ambience {
                     wind_speed: self.renderer.cfg.wind,
                     murk: self.renderer.cfg.storm,
@@ -350,12 +352,7 @@ impl Game {
             &mut self.session.render_cfg,
             &mut self.session.camera.cfg,
         ) {
-            let setup = self
-                .session
-                .ride
-                .sim()
-                .map(|s| s.setup)
-                .unwrap_or_default();
+            let setup = self.session.ride.sim().map(|s| s.setup).unwrap_or_default();
             self.session.ride.reset_sim(
                 spawn,
                 setup,
@@ -399,12 +396,7 @@ impl Game {
                 &mut self.session.camera.cfg,
             )
         {
-            let setup = self
-                .session
-                .ride
-                .sim()
-                .map(|s| s.setup)
-                .unwrap_or_default();
+            let setup = self.session.ride.sim().map(|s| s.setup).unwrap_or_default();
             self.session.ride.reset_sim(
                 spawn,
                 setup,
@@ -592,7 +584,11 @@ pub fn run(smoke: Option<f64>, drop: Option<usize>) -> Result<(), String> {
 /// saving a rendered PNG (3D scene + console UI) at each step to `out_dir`.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
-    use firn_sim::{input::Buttons, snapshot::{SimEvent, SkierMode}};
+    use crate::{controls::InputDevice, game::UiCommand};
+    use firn_sim::{
+        input::Buttons,
+        snapshot::{SimEvent, SkierMode},
+    };
     use wgpu::*;
 
     let mut out = std::path::PathBuf::from("evidence/11");
@@ -682,11 +678,22 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
 
     // 1. Title screen over live attract skiing.
     for _ in 0..75 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
     }
     assert_eq!(session.screen, Screen::Title);
-    capture("01-title", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "01-title",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     // 2. Mountain overview framing the 3D mountain and selected drop point.
     session.step_frame(
@@ -700,9 +707,20 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     );
     assert_eq!(session.screen, Screen::Overview);
     for _ in 0..24 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
     }
-    capture("02-overview", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "02-overview",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     // 3. Conditions tab (switch to Custom weather with sliders visible).
     session.step_frame(
@@ -716,7 +734,12 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     );
     session.apply_command(UiCommand::SelectWeather(4));
     for _ in 0..12 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
     }
     capture(
         "03-conditions",
@@ -732,10 +755,21 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     session.drop_in_sync()?;
     assert_eq!(session.screen, Screen::Skiing);
     for _ in 0..10 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
     }
-    capture("04-drop", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "04-drop",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     // 5. Ski: link smooth carving turns downhill on real Sim so tracks, spray and trail build up.
     for f in 0..95 {
@@ -744,15 +778,23 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let inp = InputFrame::from_axes(steer, 0.05, 0.2, 0.0, Buttons::default());
         session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
-        renderer
-            .particles
-            .emit(&gpu.queue, session.ride.snow().2, session.last_snapshot.time);
+        renderer.particles.emit(
+            &gpu.queue,
+            session.ride.snow().2,
+            session.last_snapshot.time,
+        );
         if session.last_snapshot.mode == SkierMode::Crashed {
             // Keep 05-ski showing clean upright skiing if the steep roll catches an edge.
             session.apply_command(UiCommand::RestartRun);
         }
     }
-    capture("05-ski", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "05-ski",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     // 6. Crash: force an honest physics crash using Raw assist + extreme lean/tuck input.
     let saved_assist = session.settings.assist;
@@ -779,12 +821,23 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     }
     // Let the ragdoll tumble and settle slightly.
     for _ in 0..45 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
     }
     session.settings.assist = saved_assist;
     session.sync_settings_to_subsystems();
-    capture("06-crash", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "06-crash",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     // 7. Restart via InputFrame hold (must trigger SimEvent::Restart).
     let hold_restart = InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::RESTART);
@@ -807,10 +860,21 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     }
     assert_ne!(session.last_snapshot.mode, SkierMode::Crashed);
     for _ in 0..12 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
     }
-    capture("07-restart", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "07-restart",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     // 8. Pin: press SET_PIN through InputFrame, ski briefly, and capture beacon + toast.
     session.step_frame(
@@ -848,7 +912,13 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
     }
     assert!(session.restart_hold_progress > 0.4);
-    capture("09a-hold-ring", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "09a-hold-ring",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     let mut returned = false;
     for _ in 0..30 {
@@ -867,24 +937,47 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     if !returned {
         return Err("holding RESTART did not return to pin".into());
     }
-    let dist_to_pin = (session.last_snapshot.com.x - pin.x).hypot(session.last_snapshot.com.z - pin.z);
+    let dist_to_pin =
+        (session.last_snapshot.com.x - pin.x).hypot(session.last_snapshot.com.z - pin.z);
     if dist_to_pin > 2.5 {
         return Err(format!("return landed {dist_to_pin:.2} m away from pin"));
     }
     for _ in 0..8 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
     }
-    capture("09-return", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "09-return",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     // 10. Replay: enter replay, step cinematic director, capture.
     session.apply_command(UiCommand::EnterReplay);
     assert_eq!(session.screen, Screen::Replay);
     for _ in 0..25 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
     }
-    capture("10-replay", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "10-replay",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
     session.apply_command(UiCommand::ExitReplay);
     assert_eq!(session.screen, Screen::Skiing);
 
@@ -892,14 +985,30 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     session.apply_command(UiCommand::EnterLookBack);
     assert_eq!(session.screen, Screen::LookBack);
     for _ in 0..10 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
     }
-    capture("11-lookback", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "11-lookback",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     // 12. Pause & Settings + Quit (step a couple skiing frames first so Pause shows the skier in chase view).
     session.apply_command(UiCommand::Back);
     for _ in 0..4 {
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
     }
     session.step_frame(
@@ -912,7 +1021,13 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         },
     );
     assert_eq!(session.screen, Screen::Pause);
-    capture("12-pause", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
+    capture(
+        "12-pause",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
 
     session.apply_command(UiCommand::OpenSettings);
     capture(

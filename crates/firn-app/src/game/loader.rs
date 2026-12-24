@@ -5,6 +5,7 @@ use firn_sim::{snow::SnowTuning, weather::WeatherPreset};
 use firn_world::World;
 use std::sync::{Arc, Mutex};
 
+#[cfg(not(target_arch = "wasm32"))]
 const CACHE_PATH: &str = "cache/world.bin";
 
 #[derive(Clone, Debug)]
@@ -22,9 +23,10 @@ impl Default for LoadProgress {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum JobOutcome {
     Running,
-    Done(Result<World, String>),
+    Done(Result<Box<World>, String>),
 }
 
 /// Asynchronous world generator / cache loader / weather applier.
@@ -69,10 +71,7 @@ impl WorldLoader {
     }
 
     pub fn progress(&self) -> LoadProgress {
-        self.progress
-            .lock()
-            .map(|p| p.clone())
-            .unwrap_or_default()
+        self.progress.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
     fn set_progress(slot: &Arc<Mutex<LoadProgress>>, fraction: f32, stage: impl Into<String>) {
@@ -93,7 +92,8 @@ impl WorldLoader {
             let out_clone = Arc::clone(&outcome);
             self.outcome = Some(outcome);
             std::thread::spawn(move || {
-                let result = load_or_generate_with_progress(&progress, &preset, &snow_tune);
+                let result =
+                    load_or_generate_with_progress(&progress, &preset, &snow_tune).map(Box::new);
                 if let Ok(mut guard) = out_clone.lock() {
                     *guard = JobOutcome::Done(result);
                 }
@@ -129,7 +129,7 @@ impl WorldLoader {
                 world.apply_conditions(&preset, &snow_tune);
                 Self::set_progress(&progress, 1.0, "Snowpack ready");
                 if let Ok(mut guard) = out_clone.lock() {
-                    *guard = JobOutcome::Done(Ok(world));
+                    *guard = JobOutcome::Done(Ok(Box::new(world)));
                 }
             });
         }
@@ -155,7 +155,7 @@ impl WorldLoader {
                 JobOutcome::Done(res) => {
                     drop(guard);
                     self.outcome = None;
-                    Some(res)
+                    Some(res.map(|w| *w))
                 }
             }
         }
@@ -202,6 +202,7 @@ impl WorldLoader {
 }
 
 /// Synchronous load/generate + cache + weather apply used by headless scenarios.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_or_generate_sync(
     preset: &WeatherPreset,
     snow_tune: &SnowTuning,
@@ -210,6 +211,7 @@ pub fn load_or_generate_sync(
     load_or_generate_with_progress(&progress, preset, snow_tune)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn load_or_generate_with_progress(
     progress: &Arc<Mutex<LoadProgress>>,
     preset: &WeatherPreset,

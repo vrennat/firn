@@ -16,12 +16,7 @@ use crate::{
     },
 };
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, pos2, vec2};
-use firn_sim::{
-    input::ControlScheme,
-    ski::SkiPreset,
-    skier::Assist,
-    snapshot::SkierMode,
-};
+use firn_sim::{input::ControlScheme, ski::SkiPreset, skier::Assist, snapshot::SkierMode};
 use glam::DVec3;
 use std::f32::consts::TAU;
 
@@ -94,13 +89,19 @@ fn draw_loading(
         theme.accent_warm(),
     );
 
-    let bar_rect = Rect::from_min_size(pos2(cx - bar_w * 0.5, cy - 8.0 * scale), vec2(bar_w, 20.0 * scale));
+    let bar_rect = Rect::from_min_size(
+        pos2(cx - bar_w * 0.5, cy - 8.0 * scale),
+        vec2(bar_w, 20.0 * scale),
+    );
     paint_slant_rect(
         &painter,
         bar_rect,
         theme.slant * 0.7 * scale,
         Color32::from_rgba_unmultiplied(16, 32, 64, 240),
-        Stroke::new(1.5 * scale, Color32::from_rgba_unmultiplied(90, 150, 215, 160)),
+        Stroke::new(
+            1.5 * scale,
+            Color32::from_rgba_unmultiplied(90, 150, 215, 160),
+        ),
     );
     let fill_w = (bar_w - 6.0 * scale) * progress.fraction.clamp(0.05, 1.0);
     let fill_rect = Rect::from_min_size(
@@ -151,21 +152,30 @@ fn draw_title(
     ));
     let scrim = Rect::from_min_max(
         screen.min,
-        pos2(screen.left() + (430.0 * scale).min(screen.width() * 0.48), screen.bottom()),
+        pos2(
+            screen.left() + (430.0 * scale).min(screen.width() * 0.48),
+            screen.bottom(),
+        ),
     );
     paint_slant_rect(
         &bg_painter,
         scrim,
         46.0 * scale,
         Color32::from_rgba_unmultiplied(7, 16, 38, 214),
-        Stroke::new(2.0 * scale, Color32::from_rgba_unmultiplied(38, 218, 255, 130)),
+        Stroke::new(
+            2.0 * scale,
+            Color32::from_rgba_unmultiplied(38, 218, 255, 130),
+        ),
     );
 
     // Top-right active conditions badge.
     let weather = session.active_weather();
     let badge_w = 248.0 * scale;
     let badge_rect = Rect::from_min_size(
-        pos2(screen.right() - badge_w - 28.0 * scale, screen.top() + 22.0 * scale),
+        pos2(
+            screen.right() - badge_w - 28.0 * scale,
+            screen.top() + 22.0 * scale,
+        ),
         vec2(badge_w, 48.0 * scale),
     );
     paint_slant_rect(
@@ -176,14 +186,20 @@ fn draw_title(
         Stroke::new(1.2, Color32::from_rgba_unmultiplied(80, 160, 230, 120)),
     );
     bg_painter.text(
-        pos2(badge_rect.left() + 16.0 * scale, badge_rect.top() + 16.0 * scale),
+        pos2(
+            badge_rect.left() + 16.0 * scale,
+            badge_rect.top() + 16.0 * scale,
+        ),
         Align2::LEFT_CENTER,
         weather.name.to_uppercase(),
         FontId::proportional(12.5 * scale),
         theme.accent(),
     );
     bg_painter.text(
-        pos2(badge_rect.left() + 16.0 * scale, badge_rect.top() + 34.0 * scale),
+        pos2(
+            badge_rect.left() + 16.0 * scale,
+            badge_rect.top() + 34.0 * scale,
+        ),
         Align2::LEFT_CENTER,
         format!(
             "{}  •  {}",
@@ -401,7 +417,8 @@ fn draw_overview(
             ui.set_min_height(panel_h - 28.0 * scale);
 
             // Bold italic header.
-            let (hdr_rect, _) = ui.allocate_exact_size(vec2(inner_w, 34.0 * scale), egui::Sense::hover());
+            let (hdr_rect, _) =
+                ui.allocate_exact_size(vec2(inner_w, 34.0 * scale), egui::Sense::hover());
             paint_italic_wordmark(
                 ui.painter(),
                 hdr_rect.min,
@@ -517,7 +534,8 @@ fn draw_overview(
                                 ui.add_space(6.0 * scale);
                                 let cw = &mut session.settings.custom_weather;
                                 let mut edited = false;
-                                ui.spacing_mut().slider_width = (inner_w * 0.44).clamp(110.0, 185.0);
+                                ui.spacing_mut().slider_width =
+                                    (inner_w * 0.44).clamp(110.0, 185.0);
                                 ui.spacing_mut().item_spacing.y = 4.0 * scale;
                                 ui.horizontal(|ui| {
                                     ui.label(
@@ -562,7 +580,9 @@ fn draw_overview(
                                     )
                                     .changed();
                                 edited |= ui
-                                    .add(egui::Slider::new(&mut cw.sun, 0.0..=1.0).text("Clear Sky"))
+                                    .add(
+                                        egui::Slider::new(&mut cw.sun, 0.0..=1.0).text("Clear Sky"),
+                                    )
                                     .changed();
                                 edited |= ui
                                     .add(
@@ -584,9 +604,18 @@ fn draw_overview(
                             );
                             ui.add_space(4.0 * scale);
                             let ski_desc = [
-                                (SkiPreset::Carver, "170 cm  •  68 mm waist  •  14 m R  •  Full camber"),
-                                (SkiPreset::AllMountain, "180 cm  •  96 mm waist  •  18 m R  •  Tip rocker"),
-                                (SkiPreset::Powder, "186 cm  •  115 mm waist  •  24 m R  •  Dual rocker"),
+                                (
+                                    SkiPreset::Carver,
+                                    "170 cm  •  68 mm waist  •  14 m R  •  Full camber",
+                                ),
+                                (
+                                    SkiPreset::AllMountain,
+                                    "180 cm  •  96 mm waist  •  18 m R  •  Tip rocker",
+                                ),
+                                (
+                                    SkiPreset::Powder,
+                                    "186 cm  •  115 mm waist  •  24 m R  •  Dual rocker",
+                                ),
                             ];
                             for (ski, desc) in ski_desc {
                                 if slant_menu_button(
@@ -805,7 +834,10 @@ fn draw_skiing(
         let hud_w = 216.0 * scale;
         let hud_h = 66.0 * scale;
         let rect = Rect::from_min_size(
-            pos2(screen.left() + 24.0 * scale, screen.bottom() - hud_h - 48.0 * scale),
+            pos2(
+                screen.left() + 24.0 * scale,
+                screen.bottom() - hud_h - 48.0 * scale,
+            ),
             vec2(hud_w, hud_h),
         );
         paint_slant_rect(
@@ -816,7 +848,13 @@ fn draw_skiing(
             Stroke::new(1.5, Color32::from_rgba_unmultiplied(64, 174, 240, 145)),
         );
         let stripe = Rect::from_min_max(rect.min, pos2(rect.left() + 6.0 * scale, rect.max.y));
-        paint_slant_rect(&fg, stripe, theme.slant * 0.75 * scale, theme.accent(), Stroke::NONE);
+        paint_slant_rect(
+            &fg,
+            stripe,
+            theme.slant * 0.75 * scale,
+            theme.accent(),
+            Stroke::NONE,
+        );
 
         // Speed number + label.
         fg.text(
@@ -920,7 +958,10 @@ fn draw_skiing(
         fg.circle_stroke(
             center,
             radius,
-            Stroke::new(5.0 * scale, Color32::from_rgba_unmultiplied(64, 102, 152, 160)),
+            Stroke::new(
+                5.0 * scale,
+                Color32::from_rgba_unmultiplied(64, 102, 152, 160),
+            ),
         );
         let steps = 40;
         let sweep = session.restart_hold_progress.clamp(0.0, 1.0) * TAU;
@@ -928,9 +969,15 @@ fn draw_skiing(
         for i in 0..=steps {
             let t = i as f32 / steps as f32;
             let a = -std::f32::consts::FRAC_PI_2 + sweep * t;
-            pts.push(pos2(center.x + a.cos() * radius, center.y + a.sin() * radius));
+            pts.push(pos2(
+                center.x + a.cos() * radius,
+                center.y + a.sin() * radius,
+            ));
         }
-        fg.add(Shape::line(pts, Stroke::new(5.5 * scale, theme.accent_warm())));
+        fg.add(Shape::line(
+            pts,
+            Stroke::new(5.5 * scale, theme.accent_warm()),
+        ));
         let label = if session.ride.pin().is_some() {
             "RETURN TO PIN"
         } else {
@@ -1128,7 +1175,15 @@ fn draw_look_back(
             paint_world_beacon(ctx, theme, a, "START", "", theme.accent(), scale * 0.85);
         }
         if let Some(b) = e_px {
-            paint_world_beacon(ctx, theme, b, "FINISH", "", theme.accent_warm(), scale * 0.85);
+            paint_world_beacon(
+                ctx,
+                theme,
+                b,
+                "FINISH",
+                "",
+                theme.accent_warm(),
+                scale * 0.85,
+            );
         }
     }
 
@@ -1320,7 +1375,10 @@ fn draw_replay(
         let bar_w = (screen.width() - 64.0 * scale).min(860.0 * scale);
         let bar_h = 74.0 * scale;
         let bar_rect = Rect::from_center_size(
-            pos2(screen.center().x, screen.bottom() - bar_h * 0.5 - 46.0 * scale),
+            pos2(
+                screen.center().x,
+                screen.bottom() - bar_h * 0.5 - 46.0 * scale,
+            ),
             vec2(bar_w, bar_h),
         );
         paint_slant_rect(
@@ -1333,7 +1391,10 @@ fn draw_replay(
 
         egui::Area::new(egui::Id::unique("replay_transport"))
             .fade_in(false)
-            .fixed_pos(pos2(bar_rect.left() + 20.0 * scale, bar_rect.top() + 10.0 * scale))
+            .fixed_pos(pos2(
+                bar_rect.left() + 20.0 * scale,
+                bar_rect.top() + 10.0 * scale,
+            ))
             .show(ctx, |ui| {
                 let inner_w = bar_w - 40.0 * scale;
                 ui.set_min_width(inner_w);
@@ -1514,7 +1575,10 @@ fn draw_settings(
     let panel_w = (880.0 * scale).min(screen.width() - 56.0 * scale);
     let panel_h = (screen.height() - 96.0 * scale).min(580.0 * scale);
     let panel_rect = Rect::from_center_size(
-        pos2(screen.center().x - slide * 0.5, screen.center().y - 12.0 * scale),
+        pos2(
+            screen.center().x - slide * 0.5,
+            screen.center().y - 12.0 * scale,
+        ),
         vec2(panel_w, panel_h),
     );
     paint_slant_rect(
@@ -1527,7 +1591,10 @@ fn draw_settings(
 
     egui::Area::new(egui::Id::unique("settings_area"))
         .fade_in(false)
-        .fixed_pos(pos2(panel_rect.left() + 26.0 * scale, panel_rect.top() + 18.0 * scale))
+        .fixed_pos(pos2(
+            panel_rect.left() + 26.0 * scale,
+            panel_rect.top() + 18.0 * scale,
+        ))
         .default_size(vec2(panel_w - 52.0 * scale, panel_h - 36.0 * scale))
         .show(ctx, |ui| {
             let inner_w = panel_w - 52.0 * scale;
@@ -1535,7 +1602,8 @@ fn draw_settings(
             ui.set_max_width(inner_w);
             ui.set_min_height(panel_h - 36.0 * scale);
 
-            let (hdr, _) = ui.allocate_exact_size(vec2(inner_w, 36.0 * scale), egui::Sense::hover());
+            let (hdr, _) =
+                ui.allocate_exact_size(vec2(inner_w, 36.0 * scale), egui::Sense::hover());
             paint_italic_wordmark(
                 ui.painter(),
                 hdr.min,
@@ -1631,7 +1699,10 @@ fn draw_settings(
                             "Graphics Tier",
                             focus == 4,
                             scale,
-                            &[(GraphicsTier::High, "High"), (GraphicsTier::Medium, "Medium")],
+                            &[
+                                (GraphicsTier::High, "High"),
+                                (GraphicsTier::Medium, "Medium"),
+                            ],
                             &mut s.tier,
                         );
                         changed |= setting_enum_row(
@@ -1913,7 +1984,10 @@ fn paint_world_beacon(
         pos2(pos.x - r, pos.y),
     ];
     painter.line_segment(
-        [pos2(pos.x, pos.y + r), pos2(pos.x, pos.y + r + 18.0 * scale)],
+        [
+            pos2(pos.x, pos.y + r),
+            pos2(pos.x, pos.y + r + 18.0 * scale),
+        ],
         Stroke::new(2.0 * scale, color),
     );
     painter.add(Shape::convex_polygon(
@@ -1928,7 +2002,8 @@ fn paint_world_beacon(
         format!("{label}  {detail}")
     };
     let w = (tag.len() as f32 * 7.2 + 18.0) * scale;
-    let box_rect = Rect::from_center_size(pos2(pos.x, pos.y - r - 15.0 * scale), vec2(w, 22.0 * scale));
+    let box_rect =
+        Rect::from_center_size(pos2(pos.x, pos.y - r - 15.0 * scale), vec2(w, 22.0 * scale));
     paint_slant_rect(
         &painter,
         box_rect,

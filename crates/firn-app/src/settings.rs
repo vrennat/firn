@@ -1,12 +1,7 @@
 //! Render configuration (`Settings`), hot-reload helper, and persistent user
 //! preferences (`UserSettings`) behind the [`Storage`] trait (SPEC 5.1, 14).
 
-use firn_sim::{
-    input::ControlScheme,
-    ski::SkiPreset,
-    skier::Assist,
-    weather::CustomWeather,
-};
+use firn_sim::{input::ControlScheme, ski::SkiPreset, skier::Assist, weather::CustomWeather};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Default user settings baked from `data/settings.ron`.
@@ -328,8 +323,7 @@ impl UserSettings {
             self.custom_weather.storm_snowfall_mm.clamp(0.0, 120.0);
         self.custom_weather.storm_temp_c = self.custom_weather.storm_temp_c.clamp(-20.0, 2.0);
         self.custom_weather.wind_ms = self.custom_weather.wind_ms.clamp(0.0, 25.0);
-        self.custom_weather.days_since_storm =
-            self.custom_weather.days_since_storm.clamp(0.0, 7.0);
+        self.custom_weather.days_since_storm = self.custom_weather.days_since_storm.clamp(0.0, 7.0);
         self.custom_weather.sun = self.custom_weather.sun.clamp(0.0, 1.0);
         self.custom_weather.rain_mm = self.custom_weather.rain_mm.clamp(0.0, 40.0);
         self
@@ -587,20 +581,25 @@ mod tests {
     #[test]
     fn settings_round_trip_through_memory_storage() {
         let store = MemoryStorage::default();
-        let mut s = UserSettings::default();
-        s.assist = Assist::Raw;
-        s.scheme = ControlScheme::PopDrift;
-        s.camera = CameraPreset::Close;
-        s.fov = 68.0;
-        s.tier = GraphicsTier::Medium;
-        s.volumes.master = 0.55;
-        s.volumes.wind = 0.40;
-        s.rumble = 0.35;
-        s.hud = HudMode::Off;
-        s.reduced_motion = true;
-        s.invert_look_y = true;
-        s.ski = SkiPreset::Powder;
-        s.time_of_day = TimeOfDay::Alpenglow;
+        let s = UserSettings {
+            assist: Assist::Raw,
+            scheme: ControlScheme::PopDrift,
+            camera: CameraPreset::Close,
+            fov: 68.0,
+            tier: GraphicsTier::Medium,
+            volumes: Volumes {
+                master: 0.55,
+                wind: 0.40,
+                ..Default::default()
+            },
+            rumble: 0.35,
+            hud: HudMode::Off,
+            reduced_motion: true,
+            invert_look_y: true,
+            ski: SkiPreset::Powder,
+            time_of_day: TimeOfDay::Alpenglow,
+            ..Default::default()
+        };
 
         s.save(&store).unwrap();
         let loaded = UserSettings::load(&store);
@@ -642,12 +641,17 @@ mod tests {
 
     #[test]
     fn out_of_range_and_nan_values_are_sanitized() {
-        let mut s = UserSettings::default();
-        s.fov = f32::NAN;
-        s.rumble = 9.0;
-        s.volumes.master = -3.0;
-        s.drop_index = 999;
-        s.weather_index = 42;
+        let s = UserSettings {
+            fov: f32::NAN,
+            rumble: 9.0,
+            volumes: Volumes {
+                master: -3.0,
+                ..Default::default()
+            },
+            drop_index: 999,
+            weather_index: 42,
+            ..Default::default()
+        };
         let clean = s.sanitized();
         assert!((clean.fov - 57.0).abs() < 1e-6);
         assert_eq!(clean.rumble, 1.0);

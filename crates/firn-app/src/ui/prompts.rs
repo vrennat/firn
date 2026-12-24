@@ -88,7 +88,10 @@ pub fn paint_prompt_bar(
     painter.rect_filled(bar, 0.0, theme.bar_bg());
     painter.line_segment(
         [pos2(bar.left(), bar.top()), pos2(bar.right(), bar.top())],
-        Stroke::new(1.5 * scale, Color32::from_rgba_unmultiplied(56, 168, 235, 150)),
+        Stroke::new(
+            1.5 * scale,
+            Color32::from_rgba_unmultiplied(56, 168, 235, 150),
+        ),
     );
 
     let mut x = bar.left() + 20.0 * scale;

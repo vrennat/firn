@@ -416,17 +416,15 @@ impl Controls {
             down,
             left,
             right,
-            confirm: key_edge(Enter)
-                || key_edge(Space)
-                || pad_edge(pad.south, self.prev_pad.south),
-            back: key_edge(Escape)
-                || key_edge(Backspace)
-                || pad_edge(pad.east, self.prev_pad.east),
+            confirm: key_edge(Enter) || key_edge(Space) || pad_edge(pad.south, self.prev_pad.south),
+            back: key_edge(Escape) || key_edge(Backspace) || pad_edge(pad.east, self.prev_pad.east),
             pause: key_edge(Escape) || pad_edge(pad.start, self.prev_pad.start),
             tab_prev: key_edge(KeyQ) || pad_edge(pad.lb, self.prev_pad.lb),
             tab_next: key_edge(KeyE) || pad_edge(pad.rb, self.prev_pad.rb),
             camera_cycle: key_edge(KeyC) || pad_edge(pad.rb, self.prev_pad.rb),
-            look_back: key_edge(KeyL) || key_edge(Tab) || pad_edge(pad.select, self.prev_pad.select),
+            look_back: key_edge(KeyL)
+                || key_edge(Tab)
+                || pad_edge(pad.select, self.prev_pad.select),
             action_x: key_edge(KeyX) || key_edge(KeyR) || pad_edge(pad.west, self.prev_pad.west),
             action_y: key_edge(KeyY) || key_edge(KeyP) || pad_edge(pad.north, self.prev_pad.north),
             slow_mo: key_edge(KeyT) || pad_edge(pad.west, self.prev_pad.west),

@@ -186,7 +186,10 @@ pub fn paint_italic_wordmark(
                 pos2(px, py)
             };
             painter.line_segment(
-                [map(a.0, a.1, thick * 0.45, thick * 0.45), map(b.0, b.1, thick * 0.45, thick * 0.45)],
+                [
+                    map(a.0, a.1, thick * 0.45, thick * 0.45),
+                    map(b.0, b.1, thick * 0.45, thick * 0.45),
+                ],
                 Stroke::new(thick, shadow),
             );
             painter.line_segment(
@@ -231,7 +234,10 @@ pub fn slant_menu_button(
     // Thick left focus stripe.
     let stripe = Rect::from_min_max(
         draw_rect.min,
-        pos2(draw_rect.left() + (if active { 8.0 } else { 4.0 }) * scale, draw_rect.max.y),
+        pos2(
+            draw_rect.left() + (if active { 8.0 } else { 4.0 }) * scale,
+            draw_rect.max.y,
+        ),
     );
     paint_slant_rect(
         ui.painter(),

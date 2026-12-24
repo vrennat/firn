@@ -9,8 +9,8 @@ use crate::{
     camera::{Camera, Mode as CamMode, View},
     controls::MenuActions,
     replay::{
-        ReplayBuffer, ReplayClip, ReplayConfig, ReplayFrame, ReplayPlayer,
-        enter_free_orbit, exit_free_orbit, next_shot, orbit_camera, prev_shot, scrub, scrub_delta,
+        ReplayBuffer, ReplayClip, ReplayConfig, ReplayFrame, ReplayPlayer, enter_free_orbit,
+        exit_free_orbit, next_shot, orbit_camera, prev_shot, scrub, scrub_delta,
         toggle_pause as replay_toggle_pause, toggle_slow_motion,
     },
     ride::{Ride, drop_spawn, wind_from_preset},
@@ -243,8 +243,8 @@ impl GameSession {
         let weather_presets = weather_presets();
         let snow_tune = SnowTuning::default();
         let skier_tune = SkierTuning::default();
-        let replay_cfg = ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON)
-            .unwrap_or_default();
+        let replay_cfg =
+            ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON).unwrap_or_default();
 
         // Placeholder Test Hill ride while the mountain loads asynchronously.
         let placeholder = Ride::real_test_hill(
@@ -305,13 +305,14 @@ impl GameSession {
     }
 
     /// Creates a synchronously loaded session (for headless scenarios and tests).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new_sync(settings: UserSettings, use_mountain: bool) -> Result<Self, String> {
         let settings = settings.sanitized();
         let weather_presets = weather_presets();
         let snow_tune = SnowTuning::default();
         let skier_tune = SkierTuning::default();
-        let replay_cfg = ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON)
-            .unwrap_or_default();
+        let replay_cfg =
+            ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON).unwrap_or_default();
 
         let (ride, drop_infos, weather_key) = if use_mountain {
             let preset = active_weather_preset(&weather_presets, &settings);
@@ -330,12 +331,8 @@ impl GameSession {
         } else {
             let preset = active_weather_preset(&weather_presets, &settings);
             let setup = build_setup(&settings, &preset);
-            let ride = Ride::real_test_hill(
-                Lane::Groomed,
-                setup,
-                skier_tune.clone(),
-                snow_tune.clone(),
-            );
+            let ride =
+                Ride::real_test_hill(Lane::Groomed, setup, skier_tune.clone(), snow_tune.clone());
             (ride, fallback_drop_infos(), None)
         };
 
@@ -406,6 +403,7 @@ impl GameSession {
         std::mem::take(&mut self.ui_sounds)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn take_camera_cut(&mut self) -> bool {
         std::mem::replace(&mut self.camera_cut_needed, false)
     }
@@ -534,9 +532,7 @@ impl GameSession {
         }
 
         // If weather changed, bake asynchronously without freezing the window.
-        if self.weather_key.as_ref() != Some(&desired_key)
-            && self.ride.hill.world().is_some()
-        {
+        if self.weather_key.as_ref() != Some(&desired_key) && self.ride.hill.world().is_some() {
             let placeholder = Ride::real_test_hill(
                 Lane::Groomed,
                 setup,
@@ -558,13 +554,18 @@ impl GameSession {
         if let Some(world) = self.ride.hill.world()
             && let Ok(spawn) = drop_spawn(world, self.settings.drop_index.min(5))
         {
-            self.ride
-                .reset_sim(spawn, setup, self.skier_tune.clone(), self.snow_tune.clone());
+            self.ride.reset_sim(
+                spawn,
+                setup,
+                self.skier_tune.clone(),
+                self.snow_tune.clone(),
+            );
         }
         self.finish_enter_skiing();
     }
 
     /// Synchronous drop-in helper used by headless scenarios (`cargo xtask scenario shell`).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn drop_in_sync(&mut self) -> Result<(), String> {
         let preset = self.active_weather();
         let setup = build_setup(&self.settings, &preset);
@@ -610,8 +611,12 @@ impl GameSession {
         }
         if let Some(world) = self.ride.hill.world() {
             let spawn = drop_spawn(world, self.settings.drop_index.min(5))?;
-            self.ride
-                .reset_sim(spawn, setup, self.skier_tune.clone(), self.snow_tune.clone());
+            self.ride.reset_sim(
+                spawn,
+                setup,
+                self.skier_tune.clone(),
+                self.snow_tune.clone(),
+            );
         }
         self.finish_enter_skiing();
         Ok(())
@@ -864,13 +869,7 @@ impl GameSession {
     /// Guarantees **pause exactness**: while in `Screen::Pause` (or `Settings`
     /// opened from Pause), zero simulation ticks run and `Ride` remainder is
     /// completely untouched.
-    pub fn step_frame(
-        &mut self,
-        dt: f64,
-        input: InputFrame,
-        look: DVec2,
-        actions: MenuActions,
-    ) {
+    pub fn step_frame(&mut self, dt: f64, input: InputFrame, look: DVec2, actions: MenuActions) {
         let dt_clamped = dt.clamp(0.0, 0.05);
         if self.settings.reduced_motion {
             self.transition_t = 1.0;
@@ -1017,8 +1016,7 @@ impl GameSession {
                         }
                         OverviewTab::Conditions => {
                             if actions.up {
-                                self.settings.weather_index =
-                                    (self.settings.weather_index + 4) % 5;
+                                self.settings.weather_index = (self.settings.weather_index + 4) % 5;
                                 self.settings_dirty = true;
                                 self.sync_settings_to_subsystems();
                                 self.play_ui(UiSound::Move);
@@ -1177,10 +1175,7 @@ impl GameSession {
                     self.enter_replay();
                     return;
                 }
-                let orbit = DVec2::new(
-                    look.x + input.steer() * 0.9,
-                    look.y + input.stance() * 0.7,
-                );
+                let orbit = DVec2::new(look.x + input.steer() * 0.9, look.y + input.stance() * 0.7);
                 let zoom = input.right() - input.left();
                 self.last_view = self.camera.look_back_view(
                     &self.trail,
@@ -1324,8 +1319,7 @@ impl GameSession {
                     .iter()
                     .position(|&c| c == self.settings.camera)
                     .unwrap_or(0);
-                self.settings.camera =
-                    CameraPreset::ALL[(i as i32 + dir).rem_euclid(3) as usize];
+                self.settings.camera = CameraPreset::ALL[(i as i32 + dir).rem_euclid(3) as usize];
                 self.camera
                     .set_mode(CamMode::from_preset(self.settings.camera));
             }
@@ -1382,11 +1376,7 @@ fn build_setup(settings: &UserSettings, preset: &WeatherPreset) -> Setup {
 }
 
 fn build_drop_infos(world: &World) -> Vec<DropInfo> {
-    let valley_y = world
-        .ground()
-        .iter()
-        .copied()
-        .fold(f32::INFINITY, f32::min) as f64;
+    let valley_y = world.ground().iter().copied().fold(f32::INFINITY, f32::min) as f64;
     let mut infos: Vec<DropInfo> = world
         .drop_points()
         .iter()
@@ -1399,7 +1389,10 @@ fn build_drop_infos(world: &World) -> Vec<DropInfo> {
                 elevation_m: dp.position.y.round() as i32,
                 vertical_m: (dp.position.y - valley_y).max(0.0).round() as i32,
                 pitch_deg: pitch,
-                tagline: DROP_TAGLINES.get(i).copied().unwrap_or("Alpine freeride face"),
+                tagline: DROP_TAGLINES
+                    .get(i)
+                    .copied()
+                    .unwrap_or("Alpine freeride face"),
                 is_test_hill: false,
             }
         })
@@ -1577,7 +1570,12 @@ mod tests {
         session.apply_command(UiCommand::EnterReplay);
         assert_eq!(session.screen, Screen::Replay);
         assert!(session.replay_player.is_some());
-        session.step_frame(1.0 / 60.0, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            1.0 / 60.0,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
         assert!(session.last_replay_frame.is_some());
 
         session.apply_command(UiCommand::ExitReplay);

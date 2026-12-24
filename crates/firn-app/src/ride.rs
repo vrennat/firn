@@ -1,8 +1,9 @@
 //! Session driver bridging [`firn_sim::sim::Sim`] (and the `DemoSim` fixture)
 //! to the renderer, camera, audio, haptics, and replay subsystems.
 
+#[cfg(not(target_arch = "wasm32"))]
+use firn_sim::demo::DemoSim;
 use firn_sim::{
-    demo::DemoSim,
     input::InputFrame,
     math::Pcg32,
     sim::{Recording, Setup, Sim, Spawn, TICK},
@@ -48,6 +49,7 @@ impl Hill {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn world_mut(&mut self) -> Option<&mut World> {
         match self {
             Self::Mountain(w) => Some(&mut w.0),
@@ -60,13 +62,15 @@ enum Driver {
     /// Real physics simulation at 1,000 Hz.
     Sim(Box<Sim>),
     /// Kinematic fixture kept only for tests and renderer captures.
-    Demo(DemoSim),
+    #[cfg(not(target_arch = "wasm32"))]
+    Demo(Box<DemoSim>),
 }
 
 impl Driver {
     fn snapshot(&self) -> &Snapshot {
         match self {
             Self::Sim(s) => s.snapshot(),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Demo(d) => d.snapshot(),
         }
     }
@@ -74,6 +78,7 @@ impl Driver {
     fn step(&mut self, hill: &dyn Terrain, input: InputFrame) {
         match self {
             Self::Sim(s) => s.step(hill, &input),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Demo(d) => d.step(hill),
         }
     }
@@ -152,12 +157,14 @@ pub struct Ride {
     /// them without starving the groove stamp pass.
     replay_marks: Vec<SkiMark>,
     recording: Option<Recording>,
+    #[cfg(not(target_arch = "wasm32"))]
     last_recording: Option<Recording>,
     playback: Option<PlaybackState>,
 }
 
 impl Ride {
     /// Kinematic Test Hill fixture (used by renderer captures and unit tests).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(lane: Lane) -> Self {
         let hill = TestHill::default();
         let mut sim = DemoSim::new(
@@ -181,7 +188,7 @@ impl Ride {
             backdrop,
             hill: Hill::Fixture(hill),
             previous: sim.snapshot().clone(),
-            sim: Driver::Demo(sim),
+            sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
             spawn,
             replay_marks: Vec::new(),
@@ -192,6 +199,7 @@ impl Ride {
     }
 
     /// Kinematic mountain fixture (used by `capture.rs` and camera tests).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn mountain(drop: usize, start: Option<(f64, f64)>) -> Result<Self, String> {
         #[cfg(not(target_arch = "wasm32"))]
         let cached = std::fs::read("cache/world.bin")
@@ -222,7 +230,7 @@ impl Ride {
             hill: Hill::Mountain(Box::new((world, Mountain::parse(firn_world::MOUNTAIN)?))),
             backdrop: vec![],
             previous: sim.snapshot().clone(),
-            sim: Driver::Demo(sim),
+            sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
             spawn,
             replay_marks: Vec::new(),
@@ -253,6 +261,7 @@ impl Ride {
             spawn,
             replay_marks: Vec::new(),
             recording: None,
+            #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
             playback: None,
         })
@@ -285,6 +294,7 @@ impl Ride {
             spawn,
             replay_marks: Vec::new(),
             recording: None,
+            #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
             playback: None,
         }
@@ -293,6 +303,7 @@ impl Ride {
     pub fn sim(&self) -> Option<&Sim> {
         match &self.sim {
             Driver::Sim(s) => Some(s),
+            #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(_) => None,
         }
     }
@@ -300,6 +311,7 @@ impl Ride {
     pub fn sim_mut(&mut self) -> Option<&mut Sim> {
         match &mut self.sim {
             Driver::Sim(s) => Some(s),
+            #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(_) => None,
         }
     }
@@ -321,10 +333,14 @@ impl Ride {
     pub fn restart(&mut self, spawn: Option<Spawn>) {
         let target = spawn.unwrap_or(self.spawn);
         self.spawn = target;
-        if let Driver::Sim(sim) = &mut self.sim {
-            sim.restart(&*self.hill, target);
-            self.previous.clone_from(sim.snapshot());
-            self.remainder = 0.0;
+        match &mut self.sim {
+            Driver::Sim(sim) => {
+                sim.restart(&*self.hill, target);
+                self.previous.clone_from(sim.snapshot());
+                self.remainder = 0.0;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Driver::Demo(_) => {}
         }
     }
 
@@ -343,7 +359,7 @@ impl Ride {
 
     /// Clears all snow deformation, spray and tracks for fresh snow.
     pub fn clear_tracks(&mut self) {
-        if let Driver::Sim(sim) = &mut self.sim {
+        if let Some(sim) = self.sim_mut() {
             sim.clear_tracks();
         }
     }
@@ -361,6 +377,7 @@ impl Ride {
     pub fn marks(&mut self) -> Vec<SkiMark> {
         let drained = match &mut self.sim {
             Driver::Sim(s) => s.marks.drain(),
+            #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(d) => d.marks.drain(),
         };
         if !drained.is_empty() {
@@ -381,12 +398,14 @@ impl Ride {
     pub fn snow(&mut self) -> (&dyn Terrain, &mut SnowTiles, &mut Spray, &[Obstacle]) {
         match &mut self.sim {
             Driver::Sim(s) => (&*self.hill, &mut s.tiles, &mut s.spray, &self.backdrop),
+            #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(d) => (&*self.hill, &mut d.tiles, &mut d.spray, &self.backdrop),
         }
     }
 
     // ---- Exact input recording & playback (SPEC 5.4, 14) ----
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start_recording(&mut self) {
         let Some(sim) = self.sim() else { return };
         let spawn = sim.here();
@@ -397,6 +416,7 @@ impl Ride {
         self.recording = Some(Recording::new(spawn, setup));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn stop_recording(&mut self) -> Option<Recording> {
         let rec = self.recording.take();
         if let Some(r) = &rec {
@@ -405,39 +425,42 @@ impl Ride {
         rec
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn is_recording(&self) -> bool {
         self.recording.is_some()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn last_recording(&self) -> Option<&Recording> {
         self.recording.as_ref().or(self.last_recording.as_ref())
     }
 
     /// Begins exact tick-by-tick playback of a [`Recording`], resetting the sim
     /// to the recording's exact `spawn` and `setup`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start_playback(&mut self, recording: Recording) {
         let frames: Vec<InputFrame> = recording.ticks().collect();
         if frames.is_empty() {
             return;
         }
-        let tune = self
-            .sim()
-            .map(|s| s.skier.tune.clone())
-            .unwrap_or_default();
+        let tune = self.sim().map(|s| s.skier.tune.clone()).unwrap_or_default();
         let snow = self.sim().map(|s| s.snow.clone()).unwrap_or_default();
         self.last_recording = Some(recording.clone());
         self.reset_sim(recording.spawn, recording.setup, tune, snow);
         self.playback = Some(PlaybackState { frames, cursor: 0 });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn stop_playback(&mut self) {
         self.playback = None;
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn is_playing_back(&self) -> bool {
         self.playback.is_some()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn playback_progress(&self) -> Option<(usize, usize)> {
         self.playback.as_ref().map(|p| (p.cursor, p.frames.len()))
     }
@@ -632,7 +655,10 @@ mod tests {
                 saw_restart = true;
             }
         }
-        assert!(saw_restart, "holding RESTART must trigger SimEvent::Restart");
+        assert!(
+            saw_restart,
+            "holding RESTART must trigger SimEvent::Restart"
+        );
         let after_pos = ride.snapshot().com;
         assert!((after_pos.x - pin.x).abs() < 1.5);
         assert!((after_pos.z - pin.z).abs() < 1.5);

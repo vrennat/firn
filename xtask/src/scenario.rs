@@ -18,7 +18,9 @@ const EXPECTED_SHELL_CAPTURES: &[&str] = &[
 ];
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let (name, options) = args.split_first().ok_or("expected a scenario (e.g. shell)")?;
+    let (name, options) = args
+        .split_first()
+        .ok_or("expected a scenario (e.g. shell)")?;
     if name != "shell" {
         return Err(format!("unknown scenario '{name}' (available: shell)"));
     }
@@ -56,7 +58,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let meta = std::fs::metadata(&p)
             .map_err(|_| format!("missing expected capture {}", p.display()))?;
         if meta.len() < 1024 {
-            return Err(format!("capture {} is unexpectedly small ({} bytes)", p.display(), meta.len()));
+            return Err(format!(
+                "capture {} is unexpectedly small ({} bytes)",
+                p.display(),
+                meta.len()
+            ));
         }
     }
     Ok(())

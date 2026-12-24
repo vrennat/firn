@@ -306,9 +306,8 @@ impl Camera {
         };
 
         let right = DVec3::Y.cross(downhill_dir).normalize_or(DVec3::X);
-        let horiz_dir = (downhill_dir * self.lookback_yaw.cos()
-            + right * self.lookback_yaw.sin())
-        .normalize();
+        let horiz_dir =
+            (downhill_dir * self.lookback_yaw.cos() + right * self.lookback_yaw.sin()).normalize();
         let dist = (span * 0.95).clamp(32.0, 320.0) * self.lookback_zoom;
         let elev = self.lookback_pitch;
         let mut eye = target + horiz_dir * (dist * elev.cos()) + DVec3::Y * (dist * elev.sin());

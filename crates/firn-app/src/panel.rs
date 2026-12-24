@@ -2,12 +2,7 @@
 //! edge), live `SkierTuning` and `SnowTuning` editing, A/B parameter slots with
 //! one-key swap restarting from the same state, and input recording to/from file.
 
-use crate::{
-    camera,
-    render::Renderer,
-    ride::Ride,
-    settings,
-};
+use crate::{camera, render::Renderer, ride::Ride, settings};
 use egui::{Color32, Pos2, Stroke, Ui, pos2, vec2};
 use firn_sim::{
     sim::{Recording, Spawn},
@@ -216,7 +211,9 @@ impl TuningPanel {
         let i = idx.min(1);
         // Keep the same starting spawn across A and B when one already exists so
         // A/B comparisons always restart from the exact same spot.
-        let shared_spawn = self.slots[1 - i].as_ref().map_or(spawn, |other| other.spawn);
+        let shared_spawn = self.slots[1 - i]
+            .as_ref()
+            .map_or(spawn, |other| other.spawn);
         self.slots[i] = Some(SlotSnapshot {
             skier: skier.clone(),
             snow: snow.clone(),
@@ -377,10 +374,7 @@ impl TuningPanel {
                     |x| x.grip,
                     0.0,
                     1.05,
-                    format!(
-                        "L:{:.2}  R:{:.2}",
-                        s.skis[0].grip_used, s.skis[1].grip_used
-                    ),
+                    format!("L:{:.2}  R:{:.2}", s.skis[0].grip_used, s.skis[1].grip_used),
                 );
                 draw_dual_graph(
                     ui,
@@ -603,10 +597,7 @@ mod tests {
         panel.save_slot(0, &skier, &snow, render, cam, spawn);
 
         skier.most_edge = 1.25;
-        let other_spawn = Spawn {
-            x: 999.0,
-            ..spawn
-        };
+        let other_spawn = Spawn { x: 999.0, ..spawn };
         panel.save_slot(1, &skier, &snow, render, cam, other_spawn);
 
         let sp = panel
