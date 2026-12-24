@@ -33,6 +33,7 @@ use crate::mesh::SkinPose;
 use super::CharacterTuning;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
+use super::plant::Plant;
 use super::skeleton::{
     BONE_COUNT, Bone, RigidTransform, SKI_BONE_U, SKI_BONES, Skeleton, limb_frame,
 };
@@ -168,15 +169,6 @@ impl DampedSpring3 {
     }
 }
 
-/// Active pole plant state for one pole (left = 0, right = 1).
-#[derive(Clone, Copy, Debug, Default)]
-struct PolePlantState {
-    active: bool,
-    elapsed: f64,
-    /// World-space snow contact point pinned while planted.
-    tip_world: DVec3,
-}
-
 /// Diagnostic readout from the most recent `Animator::update` call.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnimDiagnostics {
@@ -225,7 +217,7 @@ pub struct Animator {
     head_local_q: DQuat,
     hand_springs: [DampedSpring3; 2],
     pole_springs: [DampedSpring3; 2],
-    pole_plants: [PolePlantState; 2],
+    pole_plants: [Plant; 2],
     scarf_springs: [DampedSpring3; 4],
     hood_springs: [DampedSpring3; 2],
     hem_springs: [DampedSpring3; 4],
@@ -275,7 +267,7 @@ impl Animator {
                 DampedSpring3::new(default_pole),
                 DampedSpring3::new(default_pole),
             ],
-            pole_plants: [PolePlantState::default(); 2],
+            pole_plants: [Plant::default(); 2],
             scarf_springs: [DampedSpring3::new(DVec3::new(0.15, -0.65, -0.74).normalize()); 4],
             hood_springs: [DampedSpring3::new(DVec3::new(0.0, -0.62, -0.78).normalize()); 2],
             hem_springs: [
@@ -325,7 +317,7 @@ impl Animator {
             self.edge_rate = 0.0;
             self.prev_edge_target = snapshot.control.edge_target;
             self.prev_mode = snapshot.mode;
-            self.pole_plants = [PolePlantState::default(); 2];
+            self.pole_plants = [Plant::default(); 2];
             self.plant_cooldown = 0.0;
             self.cruise_base_leg_d = raw_boot_d;
             self.prev_boot_mean_y = raw_boot_y;
@@ -390,8 +382,8 @@ impl Animator {
 
         self.last_diag = AnimDiagnostics {
             ragdoll_weight: ragdoll_w,
-            pole_planted: [self.pole_plants[0].active, self.pole_plants[1].active],
-            pole_tip_world: [self.pole_plants[0].tip_world, self.pole_plants[1].tip_world],
+            pole_planted: self.pole_plants.map(|p| p.tip().is_some()),
+            pole_tip_world: self.pole_plants.map(|p| p.tip().unwrap_or_default()),
             snow_cling: self.snow_cling as f32,
             landing_compression: self.landing_comp.pos,
             glance_yaw: self.glance_yaw.pos,
@@ -618,15 +610,16 @@ impl Animator {
 
         // Asymmetric uneven snow hikes the pelvis toward the higher ski (+Z roll raises +X left hip).
         let target_hip_hike = (boot_diff_y * self.tuning.bump_hip_roll_gain
-            + 0.38 * turn * (1. - tuck))
+            + 0.48 * turn * (1. - tuck))
             .clamp(-0.27, 0.27);
         self.hip_hike_roll.step(target_hip_hike, 18.0, 1.0, dt);
 
         // Pelvis absorbs landing compression monotonically (single follow-through, zero bounce)
         // plus subtle upward bump lift when both boots rise over a bump.
         let bump_pelvis_follow = ((raw_boot_d - self.cruise_base_leg_d) * -0.18).clamp(-0.04, 0.04);
-        let pelvis_y_offset =
-            cruise_lift + bump_pelvis_follow - self.landing_comp.pos + shake_y - 0.045 * tuck;
+        let pelvis_y_offset = cruise_lift + bump_pelvis_follow - self.landing_comp.pos + shake_y
+            - 0.045 * tuck
+            - 0.055 * carve_crouch * (1. - tuck);
 
         // Subtle torso & head natural vertical/pitch lag behind rapid boot bumps and landings.
         let lag_target_y = (pelvis_y_offset - boot_bump_vel * 0.018).clamp(-0.38, 0.16);
@@ -643,8 +636,8 @@ impl Animator {
             .step(desired_torso_pitch_lag, lag_w * 0.85, 1.05, dt);
 
         let pelvis_q = (base_pelvis_q * DQuat::from_rotation_z(self.hip_hike_roll.pos)).normalize();
-        let mut pelvis_p =
-            snapshot.pelvis.p + base_pelvis_q * DVec3::new(shake_x, pelvis_y_offset, 0.0);
+        let mut pelvis_p = snapshot.pelvis.p
+            + base_pelvis_q * DVec3::new(shake_x, pelvis_y_offset, -0.045 * carve_crouch);
 
         let hip_local = [
             self.skeleton.local_offset(Bone::Pelvis, Bone::ThighL),
@@ -745,7 +738,7 @@ impl Animator {
         // forward pitch at the shoulders to leave room for the neck.
         let chest = snapshot.pelvis.inv_point(snapshot.upper.p);
         let chest_pitch = chest.z.atan2(chest.y).clamp(-0.3, 0.65);
-        let ready = (0.04 - 0.82 * chest_pitch) * (1. - tuck);
+        let ready = (0.025 - 0.92 * chest_pitch) * (1. - tuck);
         let posture = DVec3::new(
             ready + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012,
             -upright_factor * 0.034 * (t * 2.1).sin(),
@@ -875,7 +868,7 @@ impl Animator {
         world[Bone::Head.idx()] = head_tf;
 
         // --- 4. POLE PLANT PREDICTION & STATE MACHINE ---
-        self.update_pole_plant_triggers(snapshot, view, dt, spine3_tf, speed, tuck);
+        self.update_pole_plant_triggers(snapshot, dt, speed, tuck);
 
         // --- 5. ARMS IK & POLES ---
         let carve_depth = smoothstep(0., 0.55, turn.abs()) * (1. - tuck);
@@ -908,7 +901,7 @@ impl Animator {
             let mut local_target = DVec3::new(
                 sign * (0.39 + 0.12 * reach),
                 -0.289 + 0.11 * sign * balance,
-                0.378 + lead,
+                0.374 + lead,
             );
 
             // Natural inertia lag over bumps and landing absorption follow-through.
@@ -954,22 +947,12 @@ impl Animator {
 
             // Tuck overrides toward tight aerodynamic hands in front of chest/chin.
             if tuck > 0.01 {
-                let tuck_target = DVec3::new(sign * 0.105, 0.18, 0.35);
+                let tuck_target = DVec3::new(sign * 0.115, 0.21, 0.30);
                 local_target = local_target.lerp(tuck_target, tuck);
             }
 
-            // Subtle pole-plant wrist/hand flick forward during Reach phase.
-            let plant = self.pole_plants[side_idx];
-            if plant.active {
-                let reach_t = (plant.elapsed / 0.12).clamp(0.0, 1.0);
-                let hold_end = 0.12 + self.tuning.pole_plant_hold_secs;
-                let flick = if plant.elapsed < 0.12 {
-                    smoothstep(0.0, 1.0, reach_t)
-                } else {
-                    1.0 - smoothstep(0.12, hold_end, plant.elapsed)
-                };
-                local_target += DVec3::new(sign * 0.04, -0.05, 0.10) * flick;
-            }
+            local_target +=
+                DVec3::new(sign * 0.025, -0.025, 0.065) * self.pole_plants[side_idx].flick();
 
             // Breathing & subtle shake on hands.
             local_target.y += breath * 0.008 + shake_y * 0.8;
@@ -1047,7 +1030,7 @@ impl Animator {
             world[b_upper.idx()] = RigidTransform::new(shoulder_p, upper);
             world[b_fore.idx()] = RigidTransform::new(mid, lower);
             let grip_q = lower
-                * DQuat::from_rotation_x(-0.40 * (1. - tuck)).slerp(relative(fore, hand), fall);
+                * DQuat::from_rotation_x(-0.62 * (1. - tuck)).slerp(relative(fore, hand), fall);
             let hand_tf = RigidTransform::new(wrist, grip_q);
             world[b_hand.idx()] = hand_tf;
 
@@ -1099,36 +1082,16 @@ impl Animator {
                 trail_world_dir
             };
 
-            let pole_dir = if self.pole_plants[side_idx].active {
-                let pl = self.pole_plants[side_idx];
-                let reach_secs = 0.12;
-                let hold_end = reach_secs + self.tuning.pole_plant_hold_secs;
-                let total_secs = hold_end + self.tuning.pole_plant_release_secs;
-
-                let to_tip = pl.tip_world - grip_p;
-                let dist = to_tip.length();
-                let planted_dir = if dist > 1e-4 {
-                    to_tip / dist
-                } else {
-                    DVec3::NEG_Y
-                };
-
-                let pin_w = if pl.elapsed < reach_secs {
-                    smoothstep(0.0, reach_secs, pl.elapsed)
-                } else if pl.elapsed < hold_end && dist <= self.skeleton.pole_len * 1.15 {
-                    1.0
-                } else {
-                    1.0 - smoothstep(hold_end, total_secs, pl.elapsed)
-                };
-
-                trail_world_dir.lerp(planted_dir, pin_w).normalize_or_zero()
-            } else {
-                trail_world_dir
-            };
-
-            // A trailing basket should skim uphill snow, even on a traverse.
-            // Pivot at the grip so the shaft keeps its full length.
-            let pole_dir = clear_snow(grip_p, pole_dir, self.skeleton.pole_len, view.ground);
+            let (grip_p, pole_dir) = self.pole_plants[side_idx].swing(
+                grip_p,
+                trail_world_dir,
+                snow_up,
+                sign * across + travel_fwd * 0.18,
+                self.skeleton.pole_len,
+                view,
+                &self.tuning,
+                dt,
+            );
             let pole_q = limb_frame(pole_dir, spine3_tf.q * DVec3::Z);
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q.slerp(grip_q, fall));
         }
@@ -1137,30 +1100,14 @@ impl Animator {
         self.solve_spring_chains(snapshot, dt, world);
     }
 
-    fn update_pole_plant_triggers(
-        &mut self,
-        snapshot: &Snapshot,
-        view: &AnimView<'_>,
-        dt: f64,
-        spine3_tf: RigidTransform,
-        speed: f64,
-        tuck: f64,
-    ) {
+    fn update_pole_plant_triggers(&mut self, snapshot: &Snapshot, dt: f64, speed: f64, tuck: f64) {
         self.plant_cooldown = (self.plant_cooldown - dt).max(0.0);
-
-        let total_secs =
-            0.12 + self.tuning.pole_plant_hold_secs + self.tuning.pole_plant_release_secs;
-        for pl in &mut self.pole_plants {
-            if pl.active {
-                pl.elapsed += dt;
-                if pl.elapsed >= total_secs {
-                    pl.active = false;
-                    pl.elapsed = 0.0;
-                }
-            }
-        }
-
-        if snapshot.mode != SkierMode::Skiing || tuck > 0.45 || speed < 2.0 {
+        if snapshot.mode != SkierMode::Skiing
+            || tuck > 0.45
+            || speed < 2.0
+            || self.ragdoll_blend > 0.
+        {
+            self.pole_plants = [Plant::Free; 2];
             return;
         }
 
@@ -1170,7 +1117,7 @@ impl Animator {
         let edge_t = snapshot.control.edge_target;
         if self.plant_cooldown <= 0.0 && edge_t * self.edge_rate < -0.02 {
             let t_to_zero = -edge_t / self.edge_rate;
-            if t_to_zero > 0.03 && t_to_zero <= self.tuning.pole_plant_lead_secs + 0.08 {
+            if t_to_zero > 0.03 && t_to_zero <= self.tuning.pole_plant_lead_secs {
                 trigger_side = Some(if edge_t > 0.0 { 0 } else { 1 });
             }
         }
@@ -1185,28 +1132,7 @@ impl Animator {
         }
 
         if let Some(side) = trigger_side {
-            let sign = if side == 0 { 1.0 } else { -1.0 };
-            let boot_p = snapshot.boots[side].p;
-            let fwd = if speed > 1.5 {
-                snapshot.velocity / speed
-            } else {
-                (snapshot.boots[side].q * DVec3::Z).normalize_or_zero()
-            };
-            let left = (DVec3::Y.cross(fwd)).normalize_or_zero();
-            let left = if left.length_squared() < 0.5 {
-                spine3_tf.q * DVec3::X
-            } else {
-                left
-            };
-            let reach_secs = 0.12;
-            let target_xz =
-                boot_p + snapshot.velocity * reach_secs + fwd * 0.42 + left * (sign * 0.48);
-            let ground_y = (view.ground)(target_xz.x, target_xz.z);
-            self.pole_plants[side] = PolePlantState {
-                active: true,
-                elapsed: 0.0,
-                tip_world: DVec3::new(target_xz.x, ground_y, target_xz.z),
-            };
+            self.pole_plants[side] = Plant::Reach(0.);
             self.plant_cooldown = 0.55;
         }
     }
@@ -1355,27 +1281,6 @@ impl Animator {
             }
         }
     }
-}
-
-fn clear_snow(grip: DVec3, dir: DVec3, length: f64, ground: &dyn Fn(f64, f64) -> f64) -> DVec3 {
-    let buried = |axis: DVec3| {
-        let tip = grip + length * axis;
-        tip.y < ground(tip.x, tip.z)
-    };
-    if !buried(dir) {
-        return dir;
-    }
-    let mut low = dir;
-    let mut high = (dir.with_y(0.).normalize_or(DVec3::NEG_Z) + DVec3::Y).normalize();
-    for _ in 0..9 {
-        let mid = (low + high).normalize();
-        if buried(mid) {
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-    high
 }
 
 fn substep_spring(spring: &mut DampedSpring3, target: DVec3, omega: f64, zeta: f64, dt: f64) {

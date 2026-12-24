@@ -7,6 +7,7 @@ pub mod animate;
 pub mod ik;
 mod joints;
 pub mod mesh;
+mod plant;
 pub mod skeleton;
 
 #[cfg(test)]

@@ -134,3 +134,132 @@ fn rendered_limits_hold_for_opposing_and_random_bodies() {
         max_bend.to_degrees()
     );
 }
+
+fn on_snow(turn: f64) -> Snapshot {
+    let mut s = Snapshot {
+        velocity: DVec3::Z * 6.,
+        pelvis: Pose::new(
+            DVec3::new(-0.42 * turn, 0.89, -0.10),
+            DQuat::from_rotation_z(0.35 * turn),
+        ),
+        upper: Pose::new(
+            DVec3::new(-0.50 * turn, 1.28, 0.02),
+            DQuat::from_rotation_x(0.46),
+        ),
+        ..Default::default()
+    };
+    s.control.edge_target = turn;
+    for (i, sign) in [1., -1.].into_iter().enumerate() {
+        let ski = &mut s.skis[i];
+        ski.pose = Pose::new(DVec3::X * (sign * 0.17), DQuat::from_rotation_z(turn));
+        ski.attached = true;
+        ski.hardness = 0.9;
+        ski.edge_angle = turn;
+        s.boots[i] = Pose::new(ski.pose.p + DVec3::Y * 0.14, ski.pose.q);
+    }
+    s
+}
+
+fn flat() -> AnimView<'static> {
+    AnimView {
+        look_ahead: None,
+        ground: &|_, _| 0.,
+        dt: 1. / 60.,
+    }
+}
+
+#[test]
+fn baskets_pin_before_both_edge_changes_and_release_at_speed() {
+    for sign in [1., -1.] {
+        let mut s = on_snow(0.);
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut pin = None;
+        let mut frames = 0;
+        let side = usize::from(sign < 0.);
+        for i in 0..60 {
+            s.tick = i;
+            s.time = i as f64 / 60.;
+            s.control.edge_target = sign * (0.6 - s.time);
+            for body in [&mut s.pelvis, &mut s.upper]
+                .into_iter()
+                .chain(&mut s.boots)
+            {
+                body.p += s.velocity / 60.;
+            }
+            let pose = anim.update(&s, &flat());
+            let diag = anim.diagnostics();
+            assert!(!diag.pole_planted[1 - side]);
+            if diag.pole_planted[side] {
+                if pin.is_none() {
+                    assert!((0.45..0.6).contains(&s.time));
+                }
+                let skel = anim.skeleton();
+                let pole = [Bone::PoleL, Bone::PoleR][side];
+                let tip = skel.world_bone_position(pole, pose.origin, &pose.bones)
+                    - skel.world_bone_rotation(pole, &pose.bones) * DVec3::Y * skel.pole_len;
+                let mark = *pin.get_or_insert(diag.pole_tip_world[side]);
+                assert!((tip - mark).length() < 1e-5 && tip.y.abs() < 1e-4);
+                frames += 1;
+            }
+        }
+        assert!((2..=9).contains(&frames), "contact lasted {frames} frames");
+    }
+}
+
+#[test]
+fn inside_leg_folds_and_goggles_stay_level_in_both_turns() {
+    for sign in [1., -1.] {
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let s = on_snow(sign * 0.55);
+        for _ in 0..59 {
+            anim.update(&s, &flat());
+        }
+        let pose = anim.update(&s, &flat());
+        let skel = anim.skeleton();
+        let rot = |b| skel.world_bone_rotation(b, &pose.bones);
+        let angle = |a, b| super::animate::hinge_bend_angle(rot(a), rot(b)).to_degrees();
+        let knees = [
+            angle(Bone::ThighL, Bone::ShankL),
+            angle(Bone::ThighR, Bone::ShankR),
+        ];
+        let hips = [
+            angle(Bone::Pelvis, Bone::ThighL),
+            angle(Bone::Pelvis, Bone::ThighR),
+        ];
+        let inside = usize::from(sign > 0.);
+        eprintln!("turn {sign}: knee {knees:?}, hip {hips:?} degrees");
+        assert!(knees[inside] > knees[1 - inside] + 10.);
+        assert!(hips[inside] > hips[1 - inside] + 4.);
+        let head = rot(Bone::Head);
+        assert!((head * DVec3::X).y.abs() < 0.03);
+        assert!(sign * (head * DVec3::Z).x < -0.08);
+    }
+}
+
+#[test]
+fn balance_and_tuck_change_the_rendered_pose() {
+    let settled = |edge, tuck| {
+        let mut s = on_snow(0.);
+        s.control.edge_target = edge;
+        s.control.tuck = tuck;
+        let mut anim = Animator::new(&CharacterTuning::default());
+        for _ in 0..59 {
+            anim.update(&s, &flat());
+        }
+        let pose = anim.update(&s, &flat());
+        let position = |b| {
+            anim.skeleton()
+                .world_bone_position(b, pose.origin, &pose.bones)
+        };
+        [
+            position(Bone::HandL),
+            position(Bone::HandR),
+            position(Bone::Head),
+        ]
+    };
+    let [l, r, head] = settled(0., 0.);
+    let [left, right, _] = settled(0.65, 0.);
+    assert!(left.x > l.x + 0.05 && right.y > r.y + 0.05);
+    let [l, r, low] = settled(0., 1.);
+    assert!(low.y < head.y - 0.12 && (l - r).length() < 0.30);
+}
