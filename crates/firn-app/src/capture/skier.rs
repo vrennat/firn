@@ -22,6 +22,8 @@ use std::path::Path;
 const DT: f64 = 1. / 60.;
 
 pub(super) const POSES: [&str; 7] = ["stand", "glide", "turn", "tuck", "stop", "air", "crash"];
+/// Two more: the middle of a long jump, and just before its landing.
+const JUMP: [&str; 2] = ["flight", "reach"];
 pub(super) const VIEWS: [&str; 6] = ["front", "quarter", "side", "back", "close", "chase"];
 
 /// A moment of a real run, reached the same way every time.
@@ -35,12 +37,16 @@ impl Scene {
     pub fn new(pose: &str, renderer: &mut Renderer) -> Result<Self, String> {
         let (plan, seconds, speed) = match pose {
             "stand" => (Plan::Glide, 0.7, 0.),
-            "glide" | "air" => (Plan::Glide, 1.6, 9.),
+            "glide" | "air" | "flight" | "reach" => (Plan::Glide, 1.6, 9.),
             "turn" => (Plan::Hold(0.55), 2.6, 12.),
             "tuck" => (Plan::Schuss, 2., 13.),
             "stop" => (Plan::Stop, 2.3, 10.),
             "crash" => (Plan::Random, 12., 17.),
-            _ => return Err(format!("unknown pose {pose}, expected one of {POSES:?}")),
+            _ => {
+                return Err(format!(
+                    "unknown pose {pose}, expected one of {POSES:?} or {JUMP:?}"
+                ));
+            }
         };
         let mut tune = SkierTuning::default();
         if pose == "crash" {
@@ -89,18 +95,26 @@ impl Scene {
                 }
             }
         }
-        if pose == "air" {
+        if pose == "air" || JUMP.contains(&pose) {
             // A clean jump off an edge that the Test Hill does not have.
-            for i in 1..=24 {
+            let (up_speed, frames, fold) = match pose {
+                "air" => (5.4, 24, 0.14),
+                "flight" => (8.2, 66, 0.),
+                _ => (8.2, 300, 0.),
+            };
+            let start = snapshot.clone();
+            for i in 1..=frames {
                 let t = f64::from(i) * DT;
-                let mut s = snapshot.clone();
+                let mut s = start.clone();
                 s.mode = SkierMode::Airborne;
                 s.time += t;
                 s.tick += i as u64 * 17;
-                let rise = DVec3::Y * (5.4 * t - 4.9 * t * t);
-                let move_by = snapshot.velocity * t * DVec3::new(1., 0.3, 1.) + rise;
+                let rise = DVec3::Y * (up_speed * t - 4.9 * t * t);
+                let flat = start.velocity * DVec3::new(1., 0.3, 1.);
+                let move_by = flat * t + rise;
+                s.velocity = flat + DVec3::Y * (up_speed - 9.8 * t);
                 let up = |p: &mut Pose, more: f64| p.p += move_by + DVec3::Y * more;
-                let fold = 0.14 * (t * 5.).min(1.);
+                let fold = fold * (t * 5.).min(1.);
                 up(&mut s.pelvis, 0.);
                 up(&mut s.upper, 0.);
                 s.boots.iter_mut().for_each(|b| up(b, fold));
@@ -110,9 +124,12 @@ impl Scene {
                 });
                 s.com += move_by;
                 renderer.animate(&s, &*ride.hill);
-                if i == 24 {
-                    chase.eye += move_by - rise * 0.4;
-                    snapshot = s;
+                let ski = s.skis[0].pose.p;
+                let low = ski.y - ride.hill.height(ski.x, ski.z) < 0.5 && t > 0.5;
+                chase.eye += (move_by - rise * 0.4) * f64::from(low || i == frames);
+                snapshot = s;
+                if low {
+                    break;
                 }
             }
         }

@@ -1,10 +1,11 @@
 //! A moment of a run from its log, drawn with today's renderer:
 //! `RUN=run.csv AT=36.9 EYE=0.5,-3.5,1.5 firn --capture run --out dir`.
 //! `EYE` is where the camera stands from the skis, m: along them, down the
-//! hill, and up.
+//! hill, and up. Several moments (`AT=17.6,18.4`) and several places
+//! (`EYE=0.4,-4.2,1.4/3.6,1.6,1.3`) give a picture each, `run-MOMENT-PLACE.png`.
 use super::{Gpu, Renderer, Ride, read_pixels, save};
-use crate::{game::loader::load_or_generate_sync, runlog::Run};
-use firn_sim::{sim::TICK, test_hill::Lane};
+use crate::{camera::View, game::loader::load_or_generate_sync, runlog::Run};
+use firn_sim::{sim::TICK, snapshot::Snapshot, test_hill::Lane};
 use glam::DVec3;
 use std::path::Path;
 
@@ -20,13 +21,19 @@ pub(super) fn run(
 ) -> Result<(), String> {
     let env = |name: &str| std::env::var(name).map_err(|_| format!("set {name}"));
     let text = std::fs::read_to_string(env("RUN")?).map_err(|e| e.to_string())?;
-    let end: f64 = env("AT")?.parse().map_err(|_| "AT is in seconds")?;
-    let eye: Vec<f64> = (env("EYE").unwrap_or("0.8,-3.6,1.9".into()).split(','))
-        .filter_map(|v| v.parse().ok())
+    let at = env("AT")?;
+    let at: Result<Vec<f64>, _> = at.split(',').map(str::parse).collect();
+    let mut at = at.map_err(|_| "AT is in seconds")?;
+    at.sort_by(f64::total_cmp);
+    let eyes = env("EYE").unwrap_or("0.8,-3.6,1.9".into());
+    let eyes: Option<Vec<[f64; 3]>> = eyes
+        .split('/')
+        .map(|eye| {
+            let eye: Result<Vec<f64>, _> = eye.split(',').map(str::parse).collect();
+            eye.ok()?.try_into().ok()
+        })
         .collect();
-    let [along, down, up] = eye[..] else {
-        return Err("EYE is along,down,up".into());
-    };
+    let eyes = eyes.ok_or("EYE is along,down,up")?;
     let run = Run::parse(&text)?;
     let h = run.header;
     let (start, inputs) = run.legs.into_iter().next().ok_or("the run is empty")?;
@@ -40,49 +47,61 @@ pub(super) fn run(
     ride.reset_sim(start.spawn, h.setup, h.skier, h.snow);
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
-    let ticks = ((end / TICK) as usize).min(inputs.len());
-    let first = ticks.saturating_sub((LEAD / TICK) as usize);
-    for input in &inputs[..first] {
+    let tick = |t: f64| ((t.max(0.) / TICK) as usize).min(inputs.len());
+    let mut done = tick(at[0] - LEAD);
+    for input in &inputs[..done] {
         ride.advance(TICK, *input);
     }
-    for frame in inputs[first..ticks].chunks(16) {
-        for input in frame {
-            ride.advance(TICK, *input);
+    let size = [extent.width, extent.height];
+    for (moment, end) in at.iter().map(|&t| tick(t)).enumerate() {
+        for frame in inputs[done..end].chunks(16) {
+            for input in frame {
+                ride.advance(TICK, *input);
+            }
+            let s = ride.snapshot().clone();
+            let from = view(&ride, &s, eyes[0]);
+            renderer.draw(gpu, &target, size, &mut ride, &s, from);
+            (gpu.device.poll(wgpu::PollType::wait_indefinitely())).map_err(|e| e.to_string())?;
         }
+        done = done.max(end);
         let s = ride.snapshot().clone();
-        let mid = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
-        let n = ride.hill.surface(mid.x, mid.z).normal();
-        let fall = (n * n.y - DVec3::Y).normalize_or(DVec3::Z);
-        let front = (s.skis[0].pose.q * DVec3::Z).normalize_or(DVec3::Z);
-        let offset = front * along + fall * down + n * up;
-        let view = crate::camera::View {
-            eye: mid + offset,
-            direction: (n * 0.45 - offset).normalize(),
-            fov: 50.,
-            roll: 0.,
-        };
-        renderer.draw(
-            gpu,
-            &target,
-            [extent.width, extent.height],
-            &mut ride,
-            &s,
-            view,
+        eprintln!(
+            "{:.2} s {:?} at {:.1} {:.1}, {:.2} m/s",
+            s.time,
+            s.mode,
+            s.com.x,
+            s.com.z,
+            s.velocity.length()
         );
-        (gpu.device.poll(wgpu::PollType::wait_indefinitely())).map_err(|e| e.to_string())?;
+        for (place, eye) in eyes.iter().enumerate() {
+            // The last frame is drawn already when there is one place.
+            if eyes.len() > 1 {
+                let from = view(&ride, &s, *eye);
+                renderer.draw(gpu, &target, size, &mut ride, &s, from);
+            }
+            let name = if at.len() * eyes.len() == 1 {
+                "run.png".into()
+            } else {
+                format!("run-{moment}-{place}.png")
+            };
+            let picture = read_pixels(gpu, texture, extent);
+            save(&out.join(name), extent, &picture)?;
+        }
     }
-    let s = ride.snapshot();
-    eprintln!(
-        "{:.2} s {:?} at {:.1} {:.1}, {:.2} m/s",
-        s.time,
-        s.mode,
-        s.com.x,
-        s.com.z,
-        s.velocity.length()
-    );
-    save(
-        &out.join("run.png"),
-        extent,
-        &read_pixels(gpu, texture, extent),
-    )
+    Ok(())
+}
+
+/// Looks at the skis from `along`, `down` the hill and `up`, m.
+fn view(ride: &Ride, s: &Snapshot, [along, down, up]: [f64; 3]) -> View {
+    let mid = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+    let n = ride.hill.surface(mid.x, mid.z).normal();
+    let fall = (n * n.y - DVec3::Y).normalize_or(DVec3::Z);
+    let front = (s.skis[0].pose.q * DVec3::Z).normalize_or(DVec3::Z);
+    let offset = front * along + fall * down + n * up;
+    View {
+        eye: mid + offset,
+        direction: (n * 0.45 - offset).normalize(),
+        fov: 50.,
+        roll: 0.,
+    }
 }

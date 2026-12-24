@@ -57,6 +57,38 @@ pub struct CharacterTuning {
     pub snow_cling_fade_secs: f64,
     pub micro_shake_scale: f64,
     pub breathing_hz: f64,
+    pub flight: FlightTuning,
+}
+
+/// How the skier is drawn in the air. Lengths belong to a skier of 1.80 m.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlightTuning {
+    /// Seconds in the air at which the knees start to come up, and are up.
+    pub fold_from: f64,
+    pub fold_full: f64,
+    /// How far the hips sink towards the boots and go back, m.
+    pub knees: f64,
+    pub hips_back: f64,
+    /// How far the chest folds over the knees, rad, and how far it bends
+    /// forward on any flight.
+    pub hips: f64,
+    pub ready: f64,
+    /// Hands from the chest, m: outwards, up, forward.
+    pub hands: [f64; 3],
+    /// What the hands add to that for the landing.
+    pub open: [f64; 3],
+    /// Small movements for balance, m.
+    pub sway: f64,
+    /// Poles from the hands: outwards, down, back.
+    pub poles: [f64; 3],
+    /// How far ahead the landing is seen, s, and how long before it the legs
+    /// reach for the snow.
+    pub foresee: f64,
+    pub reach_secs: f64,
+    /// Leaning to the side in the air at which the arms start to fight for
+    /// balance, and at which they do nothing else, rad.
+    pub lost_from: f64,
+    pub lost_full: f64,
 }
 
 impl Default for CharacterTuning {

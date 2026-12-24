@@ -30,4 +30,21 @@
     snow_cling_fade_secs: 20.0,
     micro_shake_scale: 0.0035,
     breathing_hz: 0.34,
+    // In the air: compact and calm, then reaching for the snow.
+    flight: (
+        fold_from: 0.15,
+        fold_full: 0.95,
+        knees: 0.19,
+        hips_back: 0.07,
+        hips: 0.34,
+        ready: 0.06,
+        hands: (0.30, -0.25, 0.42),
+        open: (0.13, 0.06, 0.02),
+        sway: 0.035,
+        poles: (0.14, 0.58, 0.80),
+        foresee: 1.6,
+        reach_secs: 0.60,
+        lost_from: 0.75,
+        lost_full: 1.25,
+    ),
 )
