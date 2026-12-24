@@ -30,7 +30,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         "slip" | "skid" => ("slip", 114),
         "powder" => ("links-powder", 116),
         "impact" | "crash" => ("random", 0),
-        "glide" | "profile" => ("turn-firm", 54),
+        "glide" | "profile" | "tuck" => ("turn-firm", 54),
         _ => return Err("unknown pilot action".into()),
     };
     let trial = Trial::named(trial).unwrap();
@@ -94,10 +94,10 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         }
         _ => return Err("unknown pilot terrain".into()),
     };
-    let plan = if matches!(action, "glide" | "profile") {
-        Plan::Glide
-    } else {
-        trial.plan
+    let plan = match action {
+        "glide" | "profile" => Plan::Glide,
+        "tuck" => Plan::Schuss,
+        _ => trial.plan,
     };
     Ok((ride, Pilot::new(plan, 42), frames))
 }
@@ -174,7 +174,10 @@ pub(super) fn run(
                     roll: 0.,
                 }
             }
-            "robot-mountain-profile" | "robot-hill-profile" => {
+            "robot-mountain-profile"
+            | "robot-hill-profile"
+            | "robot-mountain-tuck"
+            | "robot-hill-tuck" => {
                 let front = s.velocity.normalize_or(DVec3::Z);
                 let left = DVec3::Y.cross(front).normalize_or(DVec3::X);
                 let offset = left * 2.75 + front * 1.65 + DVec3::Y * 0.72;

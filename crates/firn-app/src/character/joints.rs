@@ -1,0 +1,63 @@
+//! Limits in parent space. Swing tips the long axis, twist turns around it.
+//! Keeping them separate avoids counting lateral bend as spinal twist.
+use super::skeleton::JointLimits;
+use glam::{DQuat, DVec3};
+
+fn swing_twist(q: DQuat) -> (DVec3, f64) {
+    let q = if q.w < 0.0 { -q } else { q };
+    let n = q.w.hypot(q.y);
+    if n < 1e-8 {
+        return (q.to_scaled_axis(), 0.0);
+    }
+    let twist = DQuat::from_xyzw(0., q.y / n, 0., q.w / n);
+    (
+        (q * twist.conjugate()).to_scaled_axis(),
+        2. * q.y.atan2(q.w),
+    )
+}
+
+pub(super) struct Spine {
+    bend: DVec3,
+    twist: f64,
+}
+
+impl Spine {
+    pub fn new(relative: DQuat, posture: DVec3, limits: JointLimits) -> Self {
+        let (mut bend, twist) = swing_twist(relative);
+        bend.y = 0.;
+        bend.x = (bend.x + posture.x).clamp(3. * limits.spine_pitch.0, 3. * limits.spine_pitch.1);
+        bend.z = (bend.z + posture.z).clamp(-3. * limits.spine_roll, 3. * limits.spine_roll);
+        // At a half turn neither direction is preferable. Unwind approaching
+        // that ambiguity so crossing it can't jump from one stop to the other.
+        let room = (std::f64::consts::PI - twist.abs()).min(3. * limits.spine_yaw);
+        Self {
+            bend: bend.clamp_length_max(3. * limits.spine_roll),
+            twist: (twist + posture.y).clamp(-room, room),
+        }
+    }
+
+    /// Sample cumulative angles. Three independent Euler products would
+    /// introduce extra twist when pitching and rolling at the same time.
+    pub fn rotation(&self, fraction: f64) -> DQuat {
+        DQuat::from_scaled_axis(self.bend * fraction)
+            * DQuat::from_rotation_y(self.twist * fraction)
+    }
+}
+
+/// Centre the socket's cone forward to allow much more flexion than
+/// extension. Axial rotation is relative to the transported hinge plane.
+pub(super) fn socket(relative: DQuat, leg: bool, limits: JointLimits) -> DQuat {
+    let (centre, cone, axial) = if leg {
+        (-0.87, limits.hip_cone, 0.96)
+    } else {
+        (-0.85, limits.shoulder_cone, 1.65)
+    };
+    let neutral = DQuat::from_rotation_x(centre);
+    let (mut swing, twist) = swing_twist(neutral.conjugate() * relative);
+    if leg {
+        swing.z = swing.z.clamp(-0.95, 0.95);
+    }
+    neutral
+        * DQuat::from_scaled_axis(swing.clamp_length_max(cone))
+        * DQuat::from_rotation_y(twist.clamp(-axial, axial))
+}
