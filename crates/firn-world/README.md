@@ -21,7 +21,8 @@ Parse `data/mountain.ron` with `Mountain::parse`, edit the ordered `stamps`, the
 
 - `crest` maps X to Z and `crown` maps X to ridge elevation. `face` maps distance down the face to elevation. `shoulder` maps Z to the elevation of the eastern bench.
 - The `lines` paths and `piste_path` are (X, Z) knots ordered by increasing Z in metres. Positive relief makes an arête and negative relief makes a basin.
-- `lines_of_descent` lists downstream waypoints in drop order. The first segment orients the launch shelf and camera. Line six follows the piste spline.
+- `lines_of_descent` lists downstream waypoints in drop order. The first segment orients the entry and camera. Line six follows the piste spline.
+- Each optional `entries` profile pairs horizontal distance along that bearing with elevation in metres. Start behind the drop and end on the natural bed. The last two knots bound the blend into the bed. The floor is clear of obstacles up to `width` metres either side of centre. The bank rises about `bank` metres at that edge and blends into the surrounding terrain over the same width. Use `None` to leave a start alone.
 - Stamp tuples give centre X and Z, half extents and relief in metres. For smoothing and flattening, the last field gives blend strength. For the cat track it gives downhill grade towards the east. The piste tuple gives nominal X, starting Z, half width, cut and fill extent from the centreline, and bank coefficient.
 
 ## Elevation reference

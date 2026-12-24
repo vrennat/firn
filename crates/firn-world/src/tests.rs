@@ -278,8 +278,17 @@ fn suggested_lines_follow_the_fall_line() {
     for (i, d) in w.drop_points().iter().enumerate() {
         let mut low = d.position.y;
         let mut rise = 0.0_f64;
+        let mut previous = d.position;
         for (x, z) in m.route(i) {
             let height = w.height(x, z);
+            let step = (previous.x - x).hypot(previous.z - z);
+            // Even at a cliff band, the way through stays within 50 degrees.
+            assert!(
+                previous.y - height <= 50_f64.to_radians().tan() * step,
+                "{} crosses a cliff at {x},{z}",
+                d.name
+            );
+            previous = DVec3::new(x, height, z);
             low = low.min(height);
             rise = rise.max(height - low);
         }
@@ -290,5 +299,65 @@ fn suggested_lines_follow_the_fall_line() {
             "{} reaches {low} with a {rise} m climb",
             d.name
         );
+    }
+}
+
+// Follow both the suggested line and the direction a skier sees at each metre.
+fn check_entries(check: impl Fn(&str, f64, SurfacePoint, SurfacePoint)) {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    for (i, d) in w.drop_points().iter().enumerate().take(5) {
+        for marked in [false, true] {
+            let (mut x, mut z) = (d.position.x, d.position.z);
+            let mut route = m.route(i);
+            let mut distance = 0.;
+            while distance < 400. {
+                let s = w.surface(x, z);
+                let (u, v) = if marked {
+                    route.next().unwrap()
+                } else {
+                    let n = s.normal().with_y(0.).normalize();
+                    (x + n.x, z + n.z)
+                };
+                check(&d.name, distance, s, w.surface(u, v));
+                distance += (u - x).hypot(v - z);
+                (x, z) = (u, v);
+            }
+        }
+    }
+}
+
+#[test]
+fn opening_pitch() {
+    check_entries(|name, distance, s, _| {
+        let slope = s.normal().y.acos().to_degrees();
+        let pitch = if distance <= 100. {
+            25.0..=35.
+        } else {
+            0.0..=50.
+        };
+        assert!(
+            pitch.contains(&slope),
+            "{name} at {distance} m: {slope} degrees"
+        );
+    });
+}
+
+#[test]
+fn opening_roll() {
+    check_entries(|name, distance, a, b| {
+        let roll = a.normal().angle_between(b.normal()).to_degrees();
+        assert!(roll < 2., "{name} at {distance} m: {roll} degree roll");
+    });
+}
+
+#[test]
+fn clear_entries() {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    for (i, d) in w.drop_points().iter().enumerate() {
+        for (x, z) in m.route(i).take(400) {
+            w.obstacles(x, z, 3., &mut |_| panic!("{} blocked at {x},{z}", d.name));
+        }
     }
 }
