@@ -1041,7 +1041,16 @@ fn evaluate(
                     + snow.inertia * top.rho * rising * rising)
                     * 2.0
                     * st.half;
-                let damp = (rate + 2.0 * top.rho * rising) * 2.0 * st.half / dt;
+                // How the whole of it answers to rising faster. The part that
+                // engages is by far the stiffest: leave it out and Newton's
+                // method overshoots on every pass of a slow, buried ski.
+                let engaging = if engage < 1.0 {
+                    fmin(top.p, 8.0e3) / 0.3
+                } else {
+                    0.0
+                };
+                let damp =
+                    (engaging + rate + 2.0 * snow.inertia * top.rho * rising) * 2.0 * st.half / dt;
                 df[0] += damp * normal.dot(frame.x);
                 df[1] += damp * normal.dot(frame.y);
             }
@@ -2565,6 +2574,45 @@ mod tests {
             }
         }
         assert!(worst < 0.10, "worst error {worst}");
+    }
+
+    /// A ski buried in deep snow that slowly comes up is held down by the snow on
+    /// top of it. Newton's method must know how stiff that is, or every step takes
+    /// four times the passes and the game stutters (found in play, 2026-12-24).
+    #[test]
+    fn a_slow_buried_ski_is_no_harder_to_solve() {
+        let plane = Plane::preset(0.0, SnowPreset::ColdPowder);
+        let mut sled = Sled::new(
+            &SkiShape::preset(SkiPreset::Powder),
+            90.0,
+            20.0,
+            SnowTuning::default(),
+            SolverTuning::default(),
+        );
+        sled.place(&plane, 0.0, 0.0, DVec3::Z, 1.0);
+        for _ in 0..600 {
+            sled.step(&plane, 1.0e-3);
+        }
+        // Creep on with the tips held down, a little under and over its weight.
+        let (mut passes, mut lids) = (0, 0);
+        for i in 0..1500 {
+            let lift = 0.6 + 0.6 * libm::sin(f64::from(i) * 0.02);
+            let v = sled.body.velocity;
+            let load = ExternalLoad {
+                force: DVec3::new(-v.x, 0.0, 1.0 - v.z) * 600.0
+                    + DVec3::Y * lift * sled.body.mass * G,
+                torque: DVec3::X * 60.0,
+                ..ExternalLoad::default()
+            };
+            passes += sled.step_with(&plane, &load, 1.0e-3);
+            let buried = |s: &Slice| s.index != i64::MIN && s.cover > 0.02;
+            lids += usize::from(v.y > 0.01 && sled.skis[0].slices.iter().any(buried));
+        }
+        assert!(lids > 300, "the ski must come up under the snow");
+        assert!(
+            passes < 4000,
+            "{passes} passes in 1500 steps, 5402 before the fix"
+        );
     }
 
     #[test]

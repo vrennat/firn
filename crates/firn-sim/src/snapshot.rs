@@ -103,6 +103,16 @@ pub struct ControlSnap {
     /// Pushing off: 0 to 1 while both poles push, 1 to 2 while they swing
     /// forward again, 0 when not pushing.
     pub stroke: f64,
+    /// Stick to the right, -1 to 1, as fast as a skier follows it. In the air
+    /// `edge_target` goes back to flat, so this says where they want to turn.
+    #[serde(default)]
+    pub stick: f64,
+    /// The right stick: 1 draws the knees up, -1 stretches out.
+    #[serde(default)]
+    pub draw: f64,
+    /// The right stick to the right, -1 to 1.
+    #[serde(default)]
+    pub side: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

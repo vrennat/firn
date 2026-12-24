@@ -84,11 +84,11 @@ pub struct PushTuning {
 impl Default for PushTuning {
     fn default() -> Self {
         Self {
-            force: [420.0, 700.0],
+            force: [750.0, 1200.0],
             deep: 0.2,
             stroke: 0.5,
             every: 0.85,
-            fastest: 9.0,
+            fastest: 10.0,
         }
     }
 }
@@ -146,8 +146,8 @@ pub struct Sim {
     /// The button was tapped again during a stroke.
     push_again: bool,
     last_buttons: Buttons,
-    /// A stick or trigger is well off its rest.
-    leaning: bool,
+    /// Which sticks and triggers are well off their rest.
+    pushed: [bool; 5],
     turning_right: Option<bool>,
     /// Time left before another fracture starts a new crack on each ski.
     cracking: [f64; 2],
@@ -188,7 +188,7 @@ impl Sim {
             poling: None,
             push_again: false,
             last_buttons: Buttons::default(),
-            leaning: false,
+            pushed: [false; 5],
             turning_right: None,
             cracking: [0.0; 2],
             trail: [MarkState::default(); 2],
@@ -391,12 +391,11 @@ impl Sim {
         if pressed(Buttons::SET_PIN, old) && self.fall.is_none() {
             self.pin = Some(self.here());
         }
-        let strong = fmax(
-            fmax(fabs(input.steer()), fabs(input.stance())),
-            fmax(input.left(), input.right()),
-        ) > 0.5;
-        let was = core::mem::replace(&mut self.leaning, strong);
-        let eager = pressed(Buttons::POLE_PUSH, old) || strong && !was;
+        // Each by itself: a trigger held since before the fall hides no new push.
+        let sticks = [input.steer(), input.stance(), input.body()].map(fabs);
+        let pushed = [sticks[0], sticks[1], sticks[2], input.go(), input.slow()].map(|v| v > 0.5);
+        let was = core::mem::replace(&mut self.pushed, pushed);
+        let eager = pushed.iter().zip(was).any(|(now, was)| *now && !was);
         if input.buttons.has(Buttons::RESTART) {
             let before = self.held;
             self.held += TICK;
@@ -481,8 +480,8 @@ impl Sim {
             }
         }
         let speed = self.skier.velocity().length();
-        let able = speed < t.fastest && self.air < 0.05 && input.left() < 0.5;
-        let wanted = input.buttons.has(Buttons::POLE_PUSH) || self.push_again;
+        let able = speed < t.fastest && self.air < 0.05 && input.slow() < 0.5;
+        let wanted = input.go() > 0.5 || self.push_again;
         if self.poling.is_none() {
             self.push_again = false;
             if wanted && able {
@@ -770,6 +769,9 @@ impl Sim {
                 Some(at) => 1.0 + (at - push.stroke) / fmax(push.every - push.stroke, TICK),
                 None => 0.0,
             },
+            stick: c.turn,
+            draw: c.draw,
+            side: c.side,
             ..out.control
         };
         out.grind = s.grind.snap(terrain);

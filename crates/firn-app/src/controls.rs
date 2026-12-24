@@ -25,7 +25,8 @@ pub struct InputOptions {
     pub look_sensitivity: f64,
     /// Fraction of stick travel ignored around the centre.
     pub deadzone: f64,
-    /// Someone is skiing, so a stick held still may be meant.
+    /// Someone is skiing: the right stick is the body, W goes and S slows down, and a
+    /// stick held still may be meant. Otherwise these fly a camera.
     pub riding: bool,
 }
 
@@ -505,8 +506,18 @@ impl Controls {
         if pad.north || k(KeyY) > 0.5 || k(KeyP) > 0.5 {
             buttons = buttons.with(Buttons::SET_PIN);
         }
-        let look_x = stick(pad.rx) + k(ArrowRight) - k(ArrowLeft) + self.mouse_look.x;
-        let look_y = stick(pad.ry) + k(ArrowUp) - k(ArrowDown) + self.mouse_look.y;
+        // On skis the right stick is the body, and looks around with LB held.
+        let (right, looking) = (
+            DVec2::new(stick(pad.rx), stick(pad.ry)),
+            !options.riding || pad.lb,
+        );
+        let [look, body] = if looking {
+            [right, DVec2::ZERO]
+        } else {
+            [DVec2::ZERO, right]
+        };
+        let look_x = look.x + k(ArrowRight) - k(ArrowLeft) + self.mouse_look.x;
+        let look_y = look.y + k(ArrowUp) - k(ArrowDown) + self.mouse_look.y;
         let look = DVec2::new(
             if options.invert_look_x {
                 -look_x
@@ -519,14 +530,21 @@ impl Controls {
                 look_y
             },
         );
+        let steer = stick(pad.lx) + k(KeyD) - k(KeyA);
+        let (go, slow) = (
+            trigger(pad.rt),
+            trigger(pad.lt) + k(ShiftLeft) + k(ShiftRight),
+        );
+        let frame = if options.riding {
+            let (go, slow) = (go + k(KeyW), slow + k(KeyS));
+            InputFrame::from_axes(steer, stick(pad.ly), go, slow, buttons)
+                .with_body(body.y + k(KeyE) - k(Space), body.x)
+        } else {
+            let ahead = stick(pad.ly) + k(KeyW) - k(KeyS);
+            InputFrame::from_axes(steer, ahead, go + k(Space), slow, buttons)
+        };
         (
-            InputFrame::from_axes(
-                stick(pad.lx) + k(KeyD) - k(KeyA),
-                stick(pad.ly) + k(KeyW) - k(KeyS),
-                trigger(pad.rt) + k(Space),
-                trigger(pad.lt) + k(ShiftLeft) + k(ShiftRight),
-                buttons,
-            ),
+            frame,
             (look * options.look_sensitivity).clamp(-DVec2::ONE, DVec2::ONE),
         )
     }
@@ -637,8 +655,8 @@ mod tests {
         let (frame, look) = controls.sample();
         assert_eq!(frame.steer(), 1.);
         assert_eq!(frame.stance(), 1.);
-        assert_eq!(frame.right(), 1.);
-        assert_eq!(frame.left(), 0.);
+        assert_eq!(frame.go(), 1.);
+        assert_eq!(frame.slow(), 0.);
         assert!(frame.buttons.has(Buttons::RESTART));
         assert!(frame.buttons.has(Buttons::SET_PIN));
         assert!(frame.buttons.has(Buttons::POLE_PUSH));
@@ -651,6 +669,43 @@ mod tests {
             InputFrame::from_axes(-1., -1., 0., 1., Buttons::default())
         );
         assert_eq!(look, DVec2::Y);
+    }
+
+    #[test]
+    fn on_skis_the_right_stick_is_the_body() {
+        let riding = InputOptions {
+            riding: true,
+            ..Default::default()
+        };
+        let pad = PadSnapshot {
+            ly: 1.0,
+            rx: -1.0,
+            ry: -1.0,
+            rt: 1.0,
+            ..Default::default()
+        };
+        let none = test_controls(HashSet::new());
+        let (frame, look) = none.axes_from(pad, riding);
+        assert_eq!((frame.go(), frame.slow()), (1., 0.));
+        assert_eq!((frame.body(), frame.side()), (-1., -1.));
+        assert_eq!(look, DVec2::ZERO);
+        // LB turns it into the camera, and off the snow it always is.
+        let held = PadSnapshot { lb: true, ..pad };
+        for (pad, options) in [(held, riding), (pad, InputOptions::default())] {
+            let (frame, look) = none.axes_from(pad, options);
+            assert_eq!((frame.body, frame.side), (0, 0));
+            assert_eq!(look, -DVec2::ONE);
+        }
+        let keys = |keys: &[KeyCode]| {
+            let controls = test_controls(keys.iter().copied().collect());
+            controls.axes_from(PadSnapshot::default(), riding).0
+        };
+        let go = keys(&[KeyW, Space]);
+        assert_eq!((go.go(), go.stance(), go.body()), (1., 0., -1.));
+        for key in [KeyS, ShiftLeft] {
+            assert_eq!(keys(&[key]).slow(), 1.);
+        }
+        assert_eq!(keys(&[KeyE]).body(), 1.);
     }
 
     #[test]

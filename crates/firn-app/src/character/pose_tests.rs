@@ -160,7 +160,7 @@ fn rendered_limits_hold_for_opposing_and_random_bodies() {
     );
 }
 
-fn on_snow(turn: f64) -> Snapshot {
+pub(super) fn on_snow(turn: f64) -> Snapshot {
     let mut s = Snapshot {
         velocity: DVec3::Z * 6.,
         pelvis: Pose::new(
@@ -360,7 +360,8 @@ fn held_controls_remain_visible_after_cruise_adapts() {
             Default::default(),
         );
         let mut anim = Animator::new(&CharacterTuning::default());
-        let held = InputFrame::from_axes(0., stance, extend, flex, Buttons::default());
+        let held =
+            InputFrame::from_axes(0., stance, 0., flex, Buttons::default()).with_body(extend, 0.);
         let mut height = 0.;
         let mut pitch = 0.;
         let mut knee = 0.;
@@ -492,135 +493,6 @@ fn poles_ride_clear_of_the_snow_until_one_is_dragged() {
         let [left, right] = heights(speed, -40.);
         assert!(right > 0.08 && left.abs() < 0.01, "{left:.3} {right:.3}");
     }
-}
-
-/// Hands and knees of one frame of a flight, seen from the chest.
-struct Aloft {
-    /// Left and right hand from the chest: left, up, forward.
-    hands: [DVec3; 2],
-    /// Pole tips from the hands, seen from the hips.
-    poles: [DVec3; 2],
-    /// Bend of the left knee, rad.
-    knee: f64,
-    /// Straight down is -1.
-    gaze: f64,
-}
-
-/// Falls from `height` metres and gives every frame until the snow. `touch`
-/// changes what the sim reports.
-fn fly(height: f64, touch: impl Fn(u64, &mut Snapshot)) -> Vec<Aloft> {
-    let mut anim = Animator::new(&CharacterTuning::default());
-    let view = flat();
-    for i in 0..60 {
-        let mut s = on_snow(0.);
-        s.tick = i;
-        s.time = i as f64 * view.dt;
-        anim.update(&s, &view);
-    }
-    let mut frames = vec![];
-    for i in 1.. {
-        let t = i as f64 * view.dt;
-        let up = height - 4.905 * t * t;
-        if up <= 0. {
-            break;
-        }
-        let mut s = on_snow(0.);
-        s.mode = SkierMode::Airborne;
-        s.tick = 60 + i;
-        s.time = 1. + t;
-        s.velocity.y = -9.81 * t;
-        let shift = DVec3::Y * up;
-        s.pelvis.p += shift;
-        s.upper.p += shift;
-        s.boots.iter_mut().for_each(|b| b.p += shift);
-        s.skis.iter_mut().for_each(|k| k.pose.p += shift);
-        touch(i, &mut s);
-        let pose = anim.update(&s, &view);
-        let skel = anim.skeleton();
-        let at = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
-        let turned = |b| skel.world_bone_rotation(b, &pose.bones);
-        let (chest, hips) = (turned(Bone::Spine3), turned(Bone::Pelvis));
-        let hand = |b| chest.conjugate() * (at(b) - at(Bone::Spine3));
-        let pole = |b| hips.conjugate() * (turned(b) * DVec3::NEG_Y);
-        frames.push(Aloft {
-            hands: [hand(Bone::HandL), hand(Bone::HandR)],
-            poles: [pole(Bone::PoleL), pole(Bone::PoleR)],
-            knee: hinge(turned(Bone::ThighL), turned(Bone::ShankL)),
-            gaze: (turned(Bone::Head) * DVec3::Z).y,
-        });
-    }
-    frames
-}
-
-fn hinge(a: DQuat, b: DQuat) -> f64 {
-    (a * DVec3::Y).dot(b * DVec3::Y).clamp(-1., 1.).acos()
-}
-
-#[test]
-fn a_long_flight_is_compact_and_opens_for_the_snow() {
-    let frames = fly(20., |_, _| {});
-    let first = &frames[2];
-    // 1.2 s up, 0.8 s before the snow.
-    let middle = &frames[72];
-    let last = frames.last().unwrap();
-    for (i, sign) in [(0, 1.), (1, -1.)] {
-        let hand = middle.hands[i];
-        assert!(sign * hand.x < 0.40, "arms out like a scarecrow: {hand}");
-        assert!(hand.y < -0.10 && hand.z > 0.20, "low in front: {hand}");
-        let pole = middle.poles[i];
-        assert!(pole.z < -0.6 && pole.y < -0.2, "trails behind: {pole}");
-        assert!((sign * pole.x).abs() < 0.35, "close to the body: {pole}");
-        let open = sign * (last.hands[i].x - hand.x);
-        assert!(open > 0.06, "opens for the landing: {open:.3}");
-    }
-    let bend = |f: &Aloft| f.knee.to_degrees();
-    assert!(bend(middle) > bend(first) + 25., "knees come up");
-    assert!(bend(last) < bend(middle) - 25., "legs reach for the snow");
-    assert!(middle.gaze < -0.35, "eyes on the landing: {}", middle.gaze);
-}
-
-#[test]
-fn a_little_hop_is_no_flight() {
-    let frames = fly(0.8, |_, _| {});
-    let knees = frames.iter().map(|f| f.knee.to_degrees());
-    let (low, high) = knees.fold((f64::MAX, 0_f64), |(l, h), k| (l.min(k), h.max(k)));
-    assert!(
-        high - low < 16.,
-        "legs pump on a small hop: {low} to {high}"
-    );
-}
-
-#[test]
-fn hands_are_quiet_in_the_air_until_balance_is_lost() {
-    // The strain on legs without snow under them jumps from frame to frame.
-    let noisy = fly(20., |i, s| {
-        s.control.effort = if i % 9 < 3 { 1. } else { 0.2 };
-        s.control.edge_target = 0.4 * (i as f64 * 0.9).sin();
-    });
-    let calm = &noisy[60..90];
-    for pair in calm.windows(2) {
-        for i in 0..2 {
-            let speed = (pair[1].hands[i] - pair[0].hands[i]).length() * 60.;
-            assert!(speed < 0.45, "hands shake at {speed:.2} m/s");
-        }
-    }
-    let wide = |f: &Aloft| f.hands[0].x - f.hands[1].x;
-    let widest = |frames: &[Aloft]| frames.iter().map(wide).fold(0., f64::max);
-    let lost = fly(20., |_, s| {
-        let over = DQuat::from_rotation_z(1.25);
-        let hips = s.pelvis.p;
-        s.pelvis.q = over * s.pelvis.q;
-        for pose in [&mut s.upper].into_iter().chain(&mut s.boots) {
-            pose.p = hips + over * (pose.p - hips);
-            pose.q = over * pose.q;
-        }
-        for ski in &mut s.skis {
-            ski.pose.p = hips + over * (ski.pose.p - hips);
-            ski.pose.q = over * ski.pose.q;
-        }
-    });
-    let (calm, lost) = (widest(calm), widest(&lost[60..90]));
-    assert!(lost > calm + 0.15, "arms fight for balance: {calm} {lost}");
 }
 
 /// Pushing off has to show: hands from in front of the hips to behind them,

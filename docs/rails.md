@@ -15,8 +15,8 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Nothing | On a box the skis stay straight. On thin rails they go across by themselves, and straight again before the end |
 | Tap left or right | On a box: skis across to that side, tap back to straighten. On a thin rail: a small jump that swaps sides |
 | Hold left or right, 0.9 s | Step off that side |
-| Space | Pop, with the stick to that side. It counts from 0.2 s before touching down to 0.08 s after the end |
-| Shift | Slow down |
+| Crouch and let go (Space, right stick down) | Pop, with the stick to that side. It counts from touching down to 0.08 s after the end |
+| Slow down (S, Shift, left trigger) | Slow down |
 
 Help only ever acts across the way the skier goes, so a rail never adds speed:
 `a_rail_never_pushes_along`. Skis against the side of a rail are stopped or pushed

@@ -185,7 +185,7 @@ pub fn keys(trick: Trick, along: f64, length: f64, on: f64) -> InputFrame {
         ),
         Trick::Hold => (1.0, 0.0),
     };
-    InputFrame::from_axes(steer, 0.0, extend, 0.0, Buttons::default())
+    InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default()).with_body(extend, 0.0)
 }
 
 /// Where a robot starts.

@@ -2,6 +2,7 @@
 //! mountain overview, attract, and replay conversion (SPEC section 13.1).
 
 mod fall;
+mod flight;
 pub mod lens;
 pub mod rig;
 
@@ -31,6 +32,7 @@ pub struct Settings {
     pub height_response: f64,
     /// Room kept to trees and rocks, m.
     pub clearance: f64,
+    pub air: flight::Tuning,
     pub action: Rig,
     pub chase: Rig,
     pub close: Rig,
@@ -251,6 +253,7 @@ pub struct Camera {
     last_velocity: DVec3,
     glass: f64,
     witness: fall::Witness,
+    flight: flight::Flight,
     overview_eye: DVec3,
     overview_target: DVec3,
     overview_ready: bool,
@@ -286,6 +289,7 @@ impl Default for Camera {
             last_velocity: DVec3::ZERO,
             glass: 0.0,
             witness: fall::Witness::default(),
+            flight: flight::Flight::default(),
             overview_eye: DVec3::ZERO,
             overview_target: DVec3::ZERO,
             overview_ready: false,
@@ -317,6 +321,7 @@ impl Camera {
         self.landing = 0.0;
         self.glass = 0.0;
         self.witness = Default::default();
+        self.flight = Default::default();
     }
 
     /// Places the Scout free-flight camera just above a drop point facing down
@@ -463,11 +468,12 @@ impl Camera {
     ) -> View {
         let dt = dt.min(0.05);
         self.feel(s, dt);
-        let rig = self.rig();
         if self.mode != Mode::Scout && self.ready {
             let (c, last) = (self.cfg.fall, [self.free, self.way]);
             self.witness.step(&c, s, terrain, dt, last, look);
         }
+        self.flight.step(&self.cfg.air, s, terrain, dt);
+        let rig = self.rig();
         let share = self.witness.weight();
         let speed = s.velocity.length();
         let calm = if self.reduced_motion { 0.0 } else { 1.0 };
@@ -511,7 +517,9 @@ impl Camera {
             };
         }
         let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
-        let widen = rig.lens.widen * calm * (speed / 32.).min(1.) * (1. - share);
+        let widen = rig.lens.widen * calm * (speed / 32.).min(1.)
+            + self.cfg.air.wide * calm * self.flight.share(rig.aloft);
+        let widen = widen * (1. - share);
         let fov = rig.lens.fov + (self.cfg.fall.fov - rig.lens.fov) * share;
         View {
             eye,
@@ -578,7 +586,11 @@ impl Camera {
         // individual mogul normals. Predict descent before filtering height.
         let ground =
             |offset: f64| terrain.height(p.x + yaw.sin() * offset, p.z + yaw.cos() * offset);
-        let pitch = ((ground(5.) - ground(-2.)) / 7.).atan();
+        let mut pitch = ((ground(5.) - ground(-2.)) / 7.).atan();
+        if rig.aloft > 0. {
+            // Over an edge the skier flies on, and the camera with them.
+            pitch = pitch.max(flight::path(s.velocity, 5.) - self.cfg.air.edge);
+        }
         if !self.ready {
             self.height = p.y;
             self.boom = 1.;
@@ -587,9 +599,14 @@ impl Camera {
             self.drift = DVec3::ZERO;
             self.last_velocity = s.velocity;
         }
-        self.height += speed * pitch.sin() * dt;
+        let aloft = self.flight.share(rig.aloft);
+        let climb = speed * pitch.sin();
+        self.height += (climb + (s.velocity.y - climb) * aloft) * dt;
         self.height += (p.y - self.height) * (1. - (-dt * self.cfg.height_response).exp());
-        self.height = self.height.clamp(p.y - 0.46, p.y + 0.46);
+        let slack = 0.46 + (self.cfg.air.slack - 0.46) * aloft;
+        self.height = self.height.clamp(p.y - slack, p.y + slack);
+        // Off the snow the slope below says nothing about the way.
+        let pitch = self.flight.pitch(pitch, rig.aloft);
         let inside = -rig.inside * s.control.edge_target;
         self.side += (inside - self.side) * (1. - (-dt * 7.).exp());
         let target = DVec2::new(yaw - look.x * 1.65, pitch + look.y * 0.68);
@@ -639,6 +656,13 @@ impl Camera {
         let f = q * DVec3::Z;
         let up = q * DVec3::Y;
         self.hang(s, dt, rig, calm);
+        let air = self.flight.share(rig.aloft);
+        let rig = &Rig {
+            back: rig.back + c.air.back * air,
+            up: rig.up - c.air.down * air,
+            tilt: rig.tilt - c.air.tilt * air,
+            ..*rig
+        };
         let sway =
             rig.sway * self.shake * calm * (0.35 + 0.65 * (s.velocity.length() / 25.).min(1.));
         let wave = |a: f64, b: f64| (a * s.time).sin() * 0.6 + (b * s.time + 1.3).sin() * 0.4;
@@ -732,7 +756,7 @@ impl Camera {
         let q = self.facing();
         let f = q * DVec3::Z;
         let push = f * input.stance() - q * DVec3::X * input.steer()
-            + DVec3::Y * (input.right() - input.left());
+            + DVec3::Y * (input.go() - input.slow());
         let mut eye = self.free + push * self.cfg.flight_speed * dt;
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + 0.28);
         (eye, f)

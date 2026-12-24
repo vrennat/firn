@@ -122,7 +122,12 @@ Next after these: the two-Mac multiplayer trial, stage 1 of
 | `firn-world` depends on `glam` and `libm` in addition to SPEC 5.1's crate table | Both are already allowed workspace dependencies in SPEC 5.3; needed for vector terrain math and portable floats. | Agent (Astra) |
 | The skier has 21,000 to 31,000 triangles, not 3,000 to 6,000 (SPEC 10.2 updated) | Folds, straps, fingers that hold the poles and a face need them, and they cost little: at 3024x1964 the forward pass went from 3.56 to 3.76 ms and all passes together by about 0.23 ms; with 16 skiers by about 0.7 ms (calmest tenth of 120 frames each, in five rounds that took turns, on a busy Mac; the medians swing by 1 ms). The time of a whole frame is not settled: the old skier alone gave 9 to 14 ms from round to round, the new one 11 to 14, so measure it again on a quiet Mac. Nearby and far skiers have simple versions | Agent (Claude) |
 | Skiers can look like anybody: body sliders, skin and hair without labels for gender, instead of three palettes (SPEC 10.2) | Playtest: "both better and then also more customizable" | the player asked; Agent (Claude) chose the parts |
+| In a long flight the skier stands up straight and turns to the slope they will really land on in the last part (`skier/flight.rs`, `8c37078`) | Playtest: "just did a run where I got really airborne and the model was wonky, flying through the air especially". The body squared up to whatever ground went by at most a second ahead, which swings wildly over cliff bands, and a held stick kept turning the skis, up to 111 degrees across the path. In that run the chest was 62 to 92 degrees off vertical for most of 4.6 s, now 14, and the skis stay within 13 degrees of the path. Only the body turns in the air, nothing pushes the skier along. The landing of that flight, from 30 m at 41 m/s, is still a fall | the player reported; Agent (Claude) fixed |
+| Legs brake a landing over all the bend they have left, up to 4.5 body weights beyond standing, and the waist holds 600 N·m, up from 260 (`absorb`, `waist_torque`, `fe401e0`) | Landings at 5 m/s ran the legs to their stop and folded the chest onto the snow. 42 jumps, 8 ways to hold the stick, 13 and 20 m/s, Bluebird and storm: 423 falls in 1344 before, 4 after, together with the row above. Flat from 6 m is still a crash (`jumps_onto_a_slope_land_and_onto_the_flat_do_not`) | the player asked for dependable jumps; Agent (Claude) |
+| The height the legs aim for goes by how far the body is to the side of the feet, not by its angle (`lowest`, `fe401e0`) | A body that sinks leans further without moving over. The skier lowered themselves to match, sank more and ended with the hip on the snow (`a_dip_at_speed_does_not_swallow_the_skier`) | Agent (Claude) |
+| A left trigger still held at a landing waits 0.3 s and then brakes again over half a second (`Held` in `skier/flight.rs`) | In the air it is a grab, and nobody lets go at the very moment of the touch. The skis swung up to 86 degrees across the path in the first half second of a landing at speed on hard snow, now 12. The right trigger has no such rule: 0 or 1 falls in 90 jumps with it held, before and after | Conductor asked; Agent (Claude) |
 | In a long flight the skier folds up and then reaches for the snow (`ea05d86`) | Playtest: "the model was wonky, flying through the air especially". Arms and legs followed `effort` and edge angles, which mean nothing in the air | the player reported; Agent (Claude) fixed |
+| In the air the drawn legs and skis leave the simulated ones by up to half a metre (`character/flight.rs`) | the player: getting airborne feels "inherently goofy". One stiff pose hung in the picture for 1.5 to 2.4 s of a long flight; now 0.2 s. Moving the simulated body instead would change how far people fly and how they land. 60 robot runs in the park with 97 s of flight are the same to the last bit | Agent (Claude) |
 
 ## Dependencies
 
@@ -196,6 +201,11 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Unverified
 
+- **Slow circles in deep powder may still cost more than normal skiing.** Holding one
+  way at walking pace buries the skis, and on 2026-12-24 that took the game from 60 to
+  22-40 frames a second: the solver did not know how stiff the snow on top of a rising
+  ski is, and overshot on every pass. Fixed in `ski/solver.rs`; from the same moment the
+  passes fell by about half (one replay, eight seconds). Not yet played on a quiet Mac.
 - **The camera comes close at big rocks.** Since rocks reach down to the snow below
   them (2026-12-24) the chase view shows the skis in 83% of the frames of the test
   line instead of 86%, because it no longer passes through the air under a crag. The
@@ -220,6 +230,10 @@ deny `unsafe_op_in_unsafe_fn`:
   (`cargo xtask scenarios soak`), the 3 `#[ignore]` tests in `firn-app`
   (`game::tests` mountain bake and 2 WebGPU `grooves` tests), and `cargo xtask bench`
   have not been re-run after commit `036c658`.
+- **Flight under a player's hands**: the moves in the air (2026-12-24) were checked
+  in strips of nine of the player's flights and park jumps, and with scripted sticks and
+  triggers, not in a window. A left trigger still held at the touchdown brakes there,
+  as before; a player who holds a grab too long will find that out.
 - **Wardrobe live**: checked through the scripted shell, tests and pictures. The
   mouse drag, the wheel, a real controller and the clipboard keys have not been
   tried in a window, and the browser version has only been compiled.

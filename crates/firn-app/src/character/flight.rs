@@ -1,0 +1,636 @@
+//! What a skier does from the lip to the snow. The simulation carries the body
+//! through the air and lands it. Here it comes alive: low before the lip, long
+//! and up over it, gathered, opened out on a big one, never quite still, with the
+//! stick in shoulders and skis, and reaching for the snow at the end.
+//!
+//! Legs and skis hang free in the air, so the drawn ones may leave their place in
+//! the simulation a little ([`Flight::carry`]). They are back before the snow.
+
+use std::f64::consts::TAU;
+
+use firn_sim::math::{Pose, lerp, smoothstep};
+use firn_sim::snapshot::{SkierMode, Snapshot};
+use glam::{DQuat, DVec3};
+use serde::{Deserialize, Serialize};
+
+use super::skeleton::{Bone, RigidTransform, Skeleton};
+use super::springs::DampedSpring1;
+use crate::fall::touchdown;
+
+/// How the body is held at one point of a flight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stance {
+    /// Boots, from where the simulation has them: outwards, up and ahead, m.
+    pub boots: [f64; 3],
+    /// Tips of the skis up, rad.
+    pub tips: f64,
+    /// Hips from where the simulation has them: down and back, m.
+    pub hips: [f64; 2],
+    /// Chest bent forward, rad.
+    pub fold: f64,
+    /// Hands from the chest: outwards, up and forward, m.
+    pub hands: [f64; 3],
+    /// Poles from the hands: outwards, down and back.
+    pub poles: [f64; 3],
+}
+
+impl Stance {
+    fn to(&self, other: &Self, share: f64) -> Self {
+        let mix = |a: f64, b: f64| lerp(a, b, share);
+        let all = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|i| mix(a[i], b[i]));
+        Self {
+            boots: all(self.boots, other.boots),
+            tips: mix(self.tips, other.tips),
+            hips: [0, 1].map(|i| mix(self.hips[i], other.hips[i])),
+            fold: mix(self.fold, other.fold),
+            hands: all(self.hands, other.hands),
+            poles: all(self.poles, other.poles),
+        }
+    }
+}
+
+/// The stick in the air: a shifty, skis one way and shoulders the other.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shifty {
+    /// Turn of the skis and of the hips at full stick, rad.
+    pub skis: f64,
+    pub hips: f64,
+    /// Turn of the chest the other way on a big jump, and with the stick on a
+    /// small one, rad.
+    pub against: f64,
+    pub along: f64,
+    /// Lean of the whole body and of the chest, rad, and lift of the hand that is left behind, m.
+    pub bank: f64,
+    pub lean: f64,
+    pub hand: f64,
+    /// Spring that carries it: how fast, 1/s, and how damped.
+    pub spring: [f64; 2],
+}
+
+/// What never quite stands still. All of it is slow.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Alive {
+    /// Small movements of the hands and of the boots, m, and of the tips, rad.
+    pub hands: f64,
+    pub boots: f64,
+    pub tips: f64,
+    /// One boot ahead of the other for the whole flight, m.
+    pub lead: f64,
+    /// Opened out, one hand is this far higher and ahead of its place, m, and the
+    /// other lower and behind.
+    pub apart: [f64; 2],
+    /// The same for the boots.
+    pub step: [f64; 2],
+    /// Share of a full shifty that the body turns by itself, opened out.
+    pub turn: f64,
+    /// Now and then an arm goes out and up to catch the balance, m.
+    pub catch: f64,
+    /// The hips and the chest roll and turn against each other, rad.
+    pub hips: f64,
+}
+
+/// Getting low for a lip, to stretch out over it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Load {
+    /// How long before the lip, s, and how long before it the legs start to push.
+    pub secs: [f64; 2],
+    /// How far the ground must drop away below the path until then, m.
+    pub drop: [f64; 2],
+    /// Hips down, m, chest forward, rad, and hands from the chest: up and forward.
+    pub hips: f64,
+    pub fold: f64,
+    pub hands: [f64; 2],
+}
+
+/// Coming up again after a landing, which takes a skier a while.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settle {
+    pub secs: f64,
+    /// Hips down, m, chest forward, rad, and hands outwards, up and forward, m.
+    pub hips: f64,
+    pub fold: f64,
+    pub hands: [f64; 3],
+}
+
+/// How the skier is drawn in the air. Lengths belong to a skier of 1.80 m.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlightTuning {
+    /// How far ahead the landing is seen, s.
+    pub foresee: f64,
+    /// Flights from this to that long, s: from a hop that only the knees answer
+    /// to a jump with everything in it, and to one with time to open out.
+    pub jump: [f64; 2],
+    pub big: [f64; 2],
+    pub load: Load,
+    pub settle: Settle,
+    /// Seconds after the lip in which the body stretches, and has drawn together.
+    pub gather: [f64; 2],
+    /// Share of a big flight in which the body opens out, and has.
+    pub open: [f64; 2],
+    /// And in which it closes again.
+    pub close: [f64; 2],
+    /// Time to the snow at which the legs start to reach, and do, s. On a short
+    /// flight at most this share of it.
+    pub reach: [f64; 2],
+    pub reach_share: f64,
+    /// The body tips forward by this share of the slope to come, long before the
+    /// simulation squares it up to that slope. And by so much for a stick pushed
+    /// forward, rad.
+    pub dive: [f64; 2],
+    /// Over a roll, off a lip, drawn together, opened out, and for the snow.
+    pub roll: Stance,
+    pub rise: Stance,
+    pub tucked: Stance,
+    pub float: Stance,
+    pub down: Stance,
+    /// With a hand on a boot, for whoever holds the left trigger.
+    pub grab: Stance,
+    /// The free hand meanwhile, from the chest: outwards, up and forward, m.
+    pub free_hand: [f64; 3],
+    /// Where it holds the boot, from the ankle: outwards, up and forward, m.
+    pub hold: [f64; 3],
+    /// The elbow of that arm this far outwards, or it goes through the ribs.
+    pub elbow: f64,
+    /// Time to the snow needed for a grab, and at which it lets go, s.
+    pub grab_secs: [f64; 2],
+    pub shifty: Shifty,
+    pub alive: Alive,
+    /// Trunk and thighs are this thick for hands and poles, clothes and all, m.
+    pub clear: [f64; 2],
+    /// A boot lets the shin lean forward this far, rad. What the legs would need
+    /// more is this share tips down, and the rest brings the boot ahead.
+    pub ankle: [f64; 2],
+    /// How fast the legs and the trunk follow, 1/s.
+    pub quick: [f64; 2],
+    /// Leaning to the side in the air at which the arms start to fight for
+    /// balance, and at which they do nothing else, rad.
+    pub lost_from: f64,
+    pub lost_full: f64,
+}
+
+/// One leg or the trunk on its way to where it should be.
+type Part<const N: usize> = [DampedSpring1; N];
+
+fn follow<const N: usize>(part: &mut Part<N>, to: [f64; N], rate: f64, dt: f64) {
+    for (spring, to) in part.iter_mut().zip(to) {
+        spring.step(to, rate, 1., dt);
+    }
+}
+
+fn now<const N: usize>(part: &Part<N>) -> [f64; N] {
+    part.map(|s| s.pos)
+}
+
+/// The flight so far. Every share is 0 to 1.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Flight {
+    /// Seconds since the skis left the snow, to the landing, and both together.
+    pub time: f64,
+    left: f64,
+    whole: f64,
+    /// Makes no two flights alike.
+    seed: f64,
+    /// From a hop to a jump with everything in it.
+    size: f64,
+    /// Off the snow: hands, head and poles take the stance of a flight.
+    pub aloft: f64,
+    /// Drawn together, and legs reaching for the snow.
+    gathered: f64,
+    reach: f64,
+    /// Really off balance: the arms fight for it.
+    pub fight: f64,
+    /// Low before a lip, and still low after a landing.
+    load: f64,
+    low: f64,
+    /// Where the skis will meet the snow, and how much the eyes are on it.
+    landing: Option<DVec3>,
+    spot: f64,
+    /// The legs hang free: how much they may leave their place.
+    free: DampedSpring1,
+    /// Left and right leg: outwards, up, ahead, turned left and tips up.
+    legs: [Part<5>; 2],
+    /// Hips down and back, turned left; chest forward, turned left, leaning right.
+    trunk: Part<6>,
+    /// The whole body tipped forward and to the right, rad.
+    lay: Part<2>,
+    /// The stick, with some swing in it.
+    stick: DampedSpring1,
+    /// A hand on the boot, and which: 1 the left one, -1 the right one.
+    grab: DampedSpring1,
+    side: f64,
+    /// Hands and poles as wanted now, for the left and the right.
+    hands: [DVec3; 2],
+    poles: [f64; 3],
+}
+
+/// Slow waves that do not repeat in step with each other.
+fn wave(time: f64, hz: f64, phase: f64) -> f64 {
+    let at = TAU * (hz * time + phase);
+    0.72 * at.sin() + 0.28 * (1.93 * at + 4.1 * phase).sin()
+}
+
+/// How much a lip is just ahead: the ground drops away below the path.
+fn lip_ahead(c: &Load, s: &Snapshot, skis: DVec3, ground: &dyn Fn(f64, f64) -> f64) -> f64 {
+    let speed = s.velocity.length();
+    if s.mode != SkierMode::Skiing || speed < 5. || s.grind.stance > 0. {
+        return 0.;
+    }
+    let drop = |secs: f64| {
+        let p = skis + s.velocity * secs - DVec3::Y * (4.905 * secs * secs);
+        p.y - ground(p.x, p.z)
+    };
+    let [low, push] = c.secs;
+    let ahead = smoothstep(c.drop[0], c.drop[1], drop(low));
+    if ahead == 0. {
+        return 0.;
+    }
+    let over = smoothstep(0.2 * c.drop[0], c.drop[0], drop(push));
+    ahead * (1. - over) * smoothstep(5., 8., speed)
+}
+
+/// How far the shin leans forward in a boot at `p` when the leg hangs from
+/// `hip`, rad.
+fn lean(skel: &Skeleton, hip: DVec3, p: DVec3, q: DQuat) -> f64 {
+    let (thigh, shank) = (skel.thigh_len, skel.shank_len);
+    let to = q.conjugate() * (hip - p);
+    let far = to
+        .length()
+        .clamp((thigh - shank).abs() + 0.01, thigh + shank - 1e-3);
+    let bend = (shank * shank + far * far - thigh * thigh) / (2. * shank * far);
+    to.z.atan2(to.y) + bend.clamp(-1., 1.).acos()
+}
+
+impl Flight {
+    /// Goes on by a frame. `pull` is what bends the path, m/s².
+    pub fn step(
+        &mut self,
+        c: &FlightTuning,
+        s: &Snapshot,
+        pull: DVec3,
+        ground: &dyn Fn(f64, f64) -> f64,
+        dt: f64,
+    ) {
+        let skis = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+        let gap = skis.y - ground(skis.x, skis.z);
+        let load = s.skis[0].load + s.skis[1].load;
+        // The simulation calls it a flight only after a while. On a hop that is
+        // half of it.
+        let off = s.mode == SkierMode::Airborne
+            || (s.mode == SkierMode::Skiing && load < 1. && gap > 0.05 && s.grind.stance == 0.);
+        let up = f64::from(off);
+        let ease = |now: &mut f64, to: f64, secs: f64| {
+            *now += (to - *now) * (1. - (-dt / secs).exp());
+        };
+        if off && self.time == 0. {
+            self.seed = (s.tick as f64 * 0.618_034).fract();
+            self.side = if self.seed < 0.5 { 1. } else { -1. };
+            self.whole = 0.;
+        }
+        if !off && self.time > 0. && s.mode == SkierMode::Skiing {
+            self.low = self.low.max(self.size);
+        }
+        self.low *= (-dt / c.settle.secs).exp();
+        self.time = if off { self.time + dt } else { 0. };
+
+        let end = if off {
+            touchdown(skis, s.velocity, pull, ground, c.foresee)
+        } else {
+            None
+        };
+        self.landing = end.map(|e| e.place);
+        self.left = match end {
+            Some(e) => e.secs,
+            None if off => c.foresee,
+            None => 0.,
+        };
+        let whole = self.time + self.left;
+        if self.whole == 0. {
+            self.whole = whole;
+        }
+        ease(&mut self.whole, whole, 0.12);
+        ease(&mut self.aloft, up, if off { 0.09 } else { 0.13 });
+
+        // --- When what happens ---
+        let size = smoothstep(c.jump[0], c.jump[1], self.whole);
+        self.size = size;
+        let big = smoothstep(c.big[0], c.big[1], self.whole);
+        let begin = c.reach[0].min(c.reach_share * self.whole).max(0.05);
+        let near = 1. - smoothstep(begin * c.reach[1] / c.reach[0], begin, self.left);
+        ease(&mut self.reach, up * near, 0.05);
+        let together = smoothstep(c.gather[0], c.gather[1], self.time);
+        ease(
+            &mut self.gathered,
+            up * size * together * (1. - self.reach),
+            0.06,
+        );
+        let far = self.time / self.whole.max(0.1);
+        let opened =
+            smoothstep(c.open[0], c.open[1], far) * smoothstep(c.close[1], c.close[0], far);
+
+        // --- What the player asks for ---
+        // The right stick down is a grab, and so is to a side, with that hand.
+        let beside = s.control.side.abs();
+        let asked = if beside > s.control.draw.abs() {
+            beside * up
+        } else {
+            s.control.draw * up
+        };
+        let grab =
+            asked > 0.4 && size > 0.3 && self.left > c.grab_secs[usize::from(self.grab.pos > 0.2)];
+        if grab && self.grab.pos < 0.1 {
+            // The hand on the side of the sticks, or the one of this flight.
+            let stick = if beside > 0.25 {
+                s.control.side
+            } else {
+                s.control.stick
+            };
+            self.side = if stick.abs() > 0.25 {
+                -stick.signum()
+            } else {
+                self.side
+            };
+        }
+        self.grab.step(f64::from(grab), 9., 1., dt);
+        let stretch = smoothstep(0.3, 0.8, -asked) * size;
+        let hold = self.grab.pos.clamp(0., 1.);
+        self.stick.step(
+            s.control.stick * up,
+            c.shifty.spring[0],
+            c.shifty.spring[1],
+            dt,
+        );
+        let stick = self.stick.pos * (1. - self.reach);
+
+        // --- The stance ---
+        let rise = c.roll.to(&c.rise, size);
+        let tucked = c.roll.to(&c.tucked, size);
+        let open = (big * opened).max(stretch) * (1. - hold);
+        let stance = rise
+            .to(&tucked, together)
+            .to(&c.float, open)
+            .to(&c.grab, hold)
+            .to(&c.down, self.reach * lerp(0.6, 1., size));
+
+        // --- Never still ---
+        let a = &c.alive;
+        let slow = |hz: f64, k: f64| wave(self.time, hz, self.seed + 0.377 * k);
+        let loose = (0.4 + 0.6 * size) * (1. - 0.6 * self.reach) * (1. - 0.7 * hold);
+        let catch = [0, 1].map(|i| {
+            let k = i as f64;
+            slow(0.46 + 0.09 * k, 3. + k).max(0.).powi(2) * size * loose * a.catch
+        });
+
+        let sh = &c.shifty;
+        // With nothing asked for, a big one turns a little to its own side as it
+        // opens, and back, and so does one with a hand on the boot.
+        let own = -self.side * a.turn * open.max(hold) * (1. - self.reach);
+        let own = own * (1. - self.stick.pos.abs()).max(0.);
+        let turn = -stick * lerp(0.35, 1., size) + own;
+        // Everything is back in its place before the skis touch.
+        let hang = up * (1. - self.reach);
+        let leg_rate = c.quick[0] * if off { 1. + self.reach } else { 3. };
+        self.free.step(hang, leg_rate, 1., dt);
+        // The simulation keeps the skier upright until just before the snow, and
+        // then turns them to the slope. This much of it is still to come.
+        let way = s.velocity.with_y(0.).normalize_or(DVec3::Z);
+        let tipped = (s.pelvis.q * DVec3::Y).dot(way).clamp(-1., 1.).asin();
+        let slope = self.slope_to_come(s, ground);
+        let dive = c.dive[0] * slope * smoothstep(0.05, 0.7, far)
+            + c.dive[1] * s.control.stance * (1. - self.reach);
+        let dive = ((dive - tipped.max(0.)) * size).clamp(-0.3, 0.6);
+        let bank = stick * sh.bank * size;
+        follow(
+            &mut self.lay,
+            [dive * hang, bank * hang],
+            leg_rate * 0.6,
+            dt,
+        );
+        for (i, sign) in [(0, 1.), (1, -1.)] {
+            let k = i as f64;
+            let lead = sign * (self.side * a.lead + a.boots * slow(0.31, 7.));
+            let apart = sign * self.side * (0.35 + 0.65 * open) * (1. - hold);
+            let held = f64::from(sign == self.side) * hold;
+            let to = [
+                stance.boots[0] + 0.3 * a.boots * slow(0.4, 8. + k),
+                stance.boots[1]
+                    + (a.boots * slow(0.52 + 0.07 * k, 10. + k) + a.step[0] * apart) * loose * size
+                    + 0.05 * held,
+                stance.boots[2] + (lead + a.step[1] * apart) * loose * size,
+                turn * sh.skis + 0.5 * a.tips * loose * slow(0.43, 12. + k),
+                stance.tips + a.tips * loose * slow(0.57 + 0.06 * k, 14. + k),
+            ];
+            follow(&mut self.legs[i], to.map(|v| v * hang), leg_rate, dt);
+        }
+
+        // --- Hips and chest ---
+        let lip = if off {
+            0.
+        } else {
+            lip_ahead(&c.load, s, skis, ground)
+        };
+        ease(&mut self.load, lip, 0.06);
+        let rock = a.hips * loose * slow(0.38, 17.);
+        let tilt = a.hips * loose * slow(0.29, 18.) + 0.35 * (catch[1] - catch[0]);
+        let shoulders = lerp(turn * sh.along, -turn * sh.against, size);
+        let hips = turn * sh.hips + rock;
+        let to = [
+            stance.hips[0] * up + c.load.hips * self.load + c.settle.hips * self.low,
+            stance.hips[1] * up + 0.04 * self.load,
+            hips * up,
+            // Tipped far forward already, the chest folds less, and the skier
+            // still sees where they are going.
+            (stance.fold - 0.8 * (self.lay[0].pos + tipped).max(0.)) * up
+                + c.load.fold * self.load
+                + c.settle.fold * self.low,
+            // From the hips, which turn already.
+            (shoulders - 1.6 * rock - hips + 0.25 * self.side * hold) * up,
+            (stick * sh.lean * lerp(0.5, 1., size) + tilt - 0.30 * self.side * hold) * up,
+        ];
+        follow(&mut self.trunk, to, c.quick[1], dt);
+
+        // --- Hands ---
+        for (i, sign) in [(0, 1.), (1, -1.)] {
+            let k = i as f64;
+            let [x, y, z] = stance.hands;
+            let small = a.hands * loose;
+            // Opened out, one arm is high and ahead and the other low and behind.
+            let apart = sign * self.side * open * (1. - self.reach);
+            // Skis to the right leave the left hand behind and high.
+            let left_behind = (-sign * turn).max(0.);
+            let to = DVec3::new(
+                x + small * 0.8 * slow(0.83, 20. + k) + catch[i] + 0.7 * sh.hand * left_behind,
+                y + small * slow(0.71, 22. + k)
+                    + 0.6 * catch[i]
+                    + sh.hand * left_behind
+                    + 0.05 * self.seed_of(24. + k) * size
+                    + a.apart[0] * apart,
+                z + small * 0.7 * slow(0.64, 26. + k)
+                    - 0.6 * catch[i]
+                    - 0.6 * sh.hand * (sign * turn).max(0.)
+                    + 0.05 * self.seed_of(28. + k) * size
+                    + a.apart[1] * apart,
+            );
+            let free = f64::from(sign != self.side) * hold;
+            let to = to.lerp(DVec3::from(c.free_hand), free);
+            self.hands[i] = to * DVec3::new(sign, 1., 1.);
+        }
+        self.poles = stance.poles;
+
+        // --- Eyes: first along the way, then on the landing ---
+        let seen = smoothstep(2.2, 1.2, self.left).max(1. - big);
+        self.spot = seen;
+
+        // Lying on the side in the air is off balance, however it came about.
+        let side = s.pelvis.left().y.clamp(-1., 1.).asin().abs();
+        let lost = smoothstep(c.lost_from, c.lost_full, side);
+        ease(&mut self.fight, up * lost, 0.22);
+    }
+
+    /// Something of this flight's own, -1 to 1.
+    fn seed_of(&self, k: f64) -> f64 {
+        (TAU * (self.seed * 5.3 + 0.377 * k)).sin()
+    }
+
+    /// How steeply the ground falls where the skier lands, along the way, rad.
+    fn slope_to_come(&self, s: &Snapshot, ground: &dyn Fn(f64, f64) -> f64) -> f64 {
+        let Some(p) = self.landing else {
+            return 0.;
+        };
+        let way = s.velocity.with_y(0.).normalize_or(DVec3::Z) * 3.;
+        let height = |p: DVec3| ground(p.x, p.z);
+        ((height(p - way) - height(p + way)) / 6.)
+            .atan()
+            .clamp(0., 0.9)
+    }
+
+    /// The snapshot with boots and skis where this flight has them, or None when
+    /// they are where the simulation has them.
+    pub fn carry(&self, c: &FlightTuning, skel: &Skeleton, s: &Snapshot) -> Option<Snapshot> {
+        let legs = self.legs.each_ref().map(now);
+        let lay = now(&self.lay);
+        let offsets = legs.iter().flatten().chain(&lay);
+        if offsets.chain([&self.free.pos]).all(|v| v.abs() < 1e-4) {
+            return None;
+        }
+        let mut own = s.clone();
+        let way = s.velocity.with_y(0.).normalize_or(DVec3::Z);
+        let turn = DQuat::from_axis_angle(DVec3::Y.cross(way), lay[0])
+            * DQuat::from_axis_angle(way, lay[1]);
+        let tip = |pose: &mut Pose| {
+            pose.p = s.com + turn * (pose.p - s.com);
+            pose.q = turn * pose.q;
+        };
+        tip(&mut own.pelvis);
+        tip(&mut own.upper);
+        for i in 0..2 {
+            tip(&mut own.boots[i]);
+            if own.skis[i].attached {
+                tip(&mut own.skis[i].pose);
+            }
+        }
+        let s = &own.clone();
+        let hips = s.pelvis.q.normalize();
+        for (i, sign) in [(0, 1.), (1, -1.)] {
+            let [out, up, ahead, turn, tips] = legs[i];
+            let boot = RigidTransform::new(s.boots[i].p, s.boots[i].q);
+            let q = DQuat::from_axis_angle(hips * DVec3::Y, turn)
+                * boot.q
+                * DQuat::from_rotation_x(-tips);
+            let p = boot.p + hips * DVec3::new(sign * out, up, ahead) * skel.scale;
+            let [down, back, _] = self.hips();
+            let thigh = [Bone::ThighL, Bone::ThighR][i];
+            let hip = s.pelvis.p
+                + hips
+                    * (skel.local_offset(Bone::Pelvis, thigh)
+                        - DVec3::new(0., down, back) * skel.scale);
+            let over = (lean(skel, hip, p, q) - c.ankle[0]).max(0.) * self.free.pos;
+            let swing = DQuat::from_axis_angle(q * DVec3::X, -over * (1. - c.ankle[1]));
+            let to = RigidTransform::new(
+                hip + swing * (p - hip),
+                q * DQuat::from_rotation_x(over * c.ankle[1]),
+            );
+            (own.boots[i].p, own.boots[i].q) = (to.p, to.q);
+            let ski = &mut own.skis[i];
+            if ski.attached {
+                let at = to.compose(
+                    boot.inverse()
+                        .compose(RigidTransform::new(ski.pose.p, ski.pose.q)),
+                );
+                (ski.pose.p, ski.pose.q) = (at.p, at.q);
+            }
+        }
+        Some(own)
+    }
+
+    /// How much of the tall stance of an easy run is left, 0 to 1.
+    pub fn tall(&self) -> f64 {
+        1. - self.gathered.max(self.low)
+    }
+
+    /// Hips down and back, m, and turned left, rad.
+    pub fn hips(&self) -> [f64; 3] {
+        let [down, back, turn, ..] = now(&self.trunk);
+        [down, back, turn]
+    }
+
+    /// Chest from the hips: forward, turned left and leaning right, rad.
+    pub fn chest(&self) -> DVec3 {
+        let [.., fold, turn, lean] = now(&self.trunk);
+        DVec3::new(fold, turn, lean)
+    }
+
+    /// Where a hand goes, seen from the chest, the left one for `side` 0.
+    /// `usual` is where it would be on the snow.
+    pub fn hand(&self, c: &FlightTuning, side: usize, usual: DVec3, fallen: f64, t: f64) -> DVec3 {
+        let sign = [1., -1.][side];
+        // Low before a lip the hands go down and back, to come through from there.
+        let [up, on] = c.load.hands;
+        let usual = usual + DVec3::new(sign * 0.02, up, on) * self.load;
+        let [out, up, on] = c.settle.hands;
+        let usual = usual + DVec3::new(sign * out, up, on) * self.low;
+        if self.aloft < 0.001 {
+            return usual;
+        }
+        let phase = t * 4.1 + if side == 0 { 0. } else { 1.8 };
+        // They stay in view when the chest folds down over the knees.
+        let calm = DQuat::from_rotation_x(-0.55 * self.chest().x) * self.hands[side];
+        let fight = DVec3::new(
+            sign * (0.13 + 0.06 * phase.sin()),
+            0.05 + 0.20 * (sign * fallen).max(0.) + 0.07 * (phase * 1.15).cos(),
+            -0.05 + 0.06 * phase.cos(),
+        );
+        usual.lerp(calm + fight * self.fight, self.aloft)
+    }
+
+    /// How firmly a hand holds the boot on its side, 0 to 1.
+    pub fn holds(&self, sign: f64) -> f64 {
+        if sign == self.side {
+            smoothstep(0.25, 0.85, self.grab.pos) * self.aloft
+        } else {
+            0.
+        }
+    }
+
+    /// Way of the poles from the hands, seen from the hips.
+    pub fn pole(&self, sign: f64) -> DVec3 {
+        let [out, down, back] = self.poles;
+        DVec3::new(sign * out, -down, -back)
+    }
+
+    /// Where the eyes go in the air, if anywhere.
+    pub fn gaze(&self, head: DVec3, velocity: DVec3) -> Option<DVec3> {
+        let landing = self.landing?;
+        let flat = velocity.with_y(0.);
+        // A little on from where the skis come down. With time to spare the
+        // eyes are on the slope below it.
+        let near = landing + flat * 0.25;
+        let far = landing + flat * 1.6;
+        let turn = DQuat::from_rotation_y(-0.35 * self.stick.pos * (1. - self.reach));
+        Some(head + turn * (far.lerp(near, self.spot) - head))
+    }
+
+    /// How much the wind of the flight gets under the clothes, 0 to 1.
+    pub fn wind(&self) -> f64 {
+        self.aloft * smoothstep(0.15, 0.9, self.time)
+    }
+}

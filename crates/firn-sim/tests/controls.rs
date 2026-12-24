@@ -6,8 +6,9 @@ use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::G;
 use firn_sim::sim::{Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
+use firn_sim::snapshot::SkierMode;
 use firn_sim::snow::SnowPreset;
-use firn_sim::test_hill::Plane;
+use firn_sim::test_hill::{Lane, Plane, TestHill};
 
 fn glide(hill: &Plane, ski: SkiPreset) -> Sim {
     let mut sim = Sim::new(
@@ -33,7 +34,8 @@ fn triggers_change_pressure_then_hold_a_different_height() {
     let hill = Plane::preset(15., SnowPreset::FirmGroomed);
     let measure = |extend, flex| {
         let mut sim = glide(&hill, SkiPreset::AllMountain);
-        let input = InputFrame::from_axes(0., 0., extend, flex, Buttons::default());
+        let input =
+            InputFrame::from_axes(0., 0., 0., flex, Buttons::default()).with_body(extend, 0.);
         let mut load = 0.;
         for tick in 0..1200 {
             sim.step(&hill, &input);
@@ -90,7 +92,8 @@ fn pressure_tightens_the_line_and_flex_releases_it() {
         let hill = Plane::preset(slope, snow);
         let turn = |fore, extend, flex| {
             let mut sim = glide(&hill, ski);
-            let input = InputFrame::from_axes(0.45 * side, fore, extend, flex, Buttons::default());
+            let input = InputFrame::from_axes(0.45 * side, fore, 0., flex, Buttons::default())
+                .with_body(extend, 0.);
             for _ in 0..1750 {
                 sim.step(&hill, &input);
             }
@@ -164,7 +167,7 @@ fn a_skid_stays_level_when_loading_the_edges_at_speed() {
         }
         let start = sim.snapshot().com;
         let flex = InputFrame::from_axes(side, 0., 0., 1., Buttons::default());
-        let set = InputFrame::from_axes(side, 0., 1., 0., Buttons::default());
+        let set = InputFrame::from_axes(side, 0., 0., 0., Buttons::default()).with_body(1., 0.);
         let mut swung = false;
         let mut pitch = 0_f64;
         for _ in 0..9000 {
@@ -217,7 +220,7 @@ fn holding_a_stop_settles_across_the_slope_until_steering_away() {
         );
         let glide = InputFrame::default();
         let flex = InputFrame::from_axes(side, 0., 0., 1., Buttons::default());
-        let set = InputFrame::from_axes(side, 0., 1., 0., Buttons::default());
+        let set = InputFrame::from_axes(side, 0., 0., 0., Buttons::default()).with_body(1., 0.);
         let go = InputFrame::from_axes(-side, 0., 0., 0., Buttons::default());
         for tick in 0..9500 {
             let input = match tick {
@@ -239,4 +242,37 @@ fn holding_a_stop_settles_across_the_slope_until_steering_away() {
         }
         assert!(sim.skier.velocity().z > 1.5, "{snow:?}");
     }
+}
+
+/// Skis lie flat in the air, so the edge says nothing about the stick there. The
+/// drawn skier turns and grabs by `stick` and `draw`.
+#[test]
+fn stick_and_triggers_are_told_in_the_air() {
+    let hill = TestHill::default();
+    let start = Spawn {
+        x: Lane::Drop.centre(),
+        z: 100.,
+        speed: 12.,
+        heading: DVec3::Z,
+    };
+    let mut sim = Sim::new(&hill, start, Setup::default());
+    let held = InputFrame::from_axes(0.8, 0., 0., 1., Buttons::default());
+    let mut flown = 0;
+    for _ in 0..12_000 {
+        let air = sim.snapshot().mode == SkierMode::Airborne;
+        flown = if air { flown + 1 } else { 0 };
+        sim.step(&hill, &if air { held } else { InputFrame::default() });
+        if flown == 300 {
+            let c = sim.snapshot().control;
+            println!(
+                "stick {:.2}, draw {:.2}, edge {:.2}",
+                c.stick, c.draw, c.edge_target
+            );
+            assert!(c.stick > 0.5 && c.draw > 0.99, "{c:?}");
+            return;
+        }
+        let c = sim.snapshot().control;
+        assert!(air || c.draw == 0., "nobody holds a trigger");
+    }
+    panic!("never flew for 0.3 s");
 }

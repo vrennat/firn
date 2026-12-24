@@ -8,7 +8,7 @@
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
-use crate::math::{G, acos, clamp, fmax, fmin, lerp, smoothstep, sqrt};
+use crate::math::{G, acos, clamp, exp, fmax, fmin, lerp, smoothstep, sqrt};
 use crate::terrain::Terrain;
 
 /// Ticks between two looks at the landing.
@@ -35,6 +35,23 @@ pub struct FlightTuning {
     pub style: [f64; 2],
     /// How quickly the skis swing there, 1/s, and at most how fast, rad/s.
     pub swing: [f64; 2],
+    /// Speed straight into the snow that the legs take by themselves, m/s.
+    pub soft: f64,
+    /// How much more than that the hidden hand takes out of a fall, m/s, on the
+    /// flat and on a steep slope, and the slopes that count as such, rad.
+    pub spare: [f64; 2],
+    pub steep: [f64; 2],
+    /// The hand lets go of a landing that is still harder than this, m/s.
+    pub worst: [f64; 2],
+    /// Hardest it brakes the fall just before the touch, and the body alone
+    /// once the skis are down and the legs cannot do it, in g.
+    pub cushion: [f64; 2],
+    /// Time in the air over which the left trigger turns from a brake into a
+    /// grab, s.
+    pub held: [f64; 2],
+    /// How long after the touch it stays one, and how long it then takes to brake
+    /// in full, s.
+    pub again: [f64; 2],
 }
 
 impl Default for FlightTuning {
@@ -48,6 +65,13 @@ impl Default for FlightTuning {
             reach: 0.86,
             style: [0.06, 0.22],
             swing: [6.0, 1.4],
+            soft: 4.0,
+            spare: [0.0, 14.0],
+            steep: [0.1, 0.4],
+            worst: [8.0, 9.5],
+            cushion: [9.0, 12.0],
+            held: [0.2, 0.4],
+            again: [0.3, 0.5],
         }
     }
 }
@@ -64,12 +88,25 @@ pub struct Flight {
     /// Slope of the ground around the landing.
     landing: DVec3,
     look: u32,
+    /// Speed the hand has taken out of this fall, m/s.
+    taken: f64,
+    /// Speed straight into the snow of the landing now going on, m/s.
+    hit: f64,
 }
 
 impl Flight {
     /// Back on the snow, or not off it yet.
-    pub fn end(&mut self) {
-        *self = Self::default();
+    pub fn end(&mut self, dt: f64) {
+        *self = Self {
+            hit: self.hit * exp(-dt / 1.5),
+            ..Self::default()
+        };
+    }
+
+    /// How much the hand still helps with a landing, 0 to 1. One that is too hard
+    /// even so is a crash.
+    pub fn bearable(&self, t: &FlightTuning) -> f64 {
+        1.0 - smoothstep(t.worst[0], t.worst[1], self.hit)
     }
 
     /// Which way the skier should take for up now. `up` is what they took for it
@@ -120,6 +157,29 @@ impl Flight {
         smoothstep(t.upright[0], t.upright[1], self.air) * (1.0 - self.square(t))
     }
 
+    /// Brakes a fall onto the snow, m/s², over the last metre or two, so that the
+    /// legs can take the rest. It acts square to the slope they land on, as the
+    /// snow will, and so never along it. `gap` is the height of the boots over the
+    /// snow and `ready` how well the skier is set to land, 0 to 1.
+    pub fn cushion(&mut self, t: &FlightTuning, gap: f64, v: DVec3, ready: f64, dt: f64) -> DVec3 {
+        let into = -v.dot(self.landing);
+        // The skis bounce off a hard landing for a moment. That is still the same one.
+        if self.air > t.upright[0] {
+            self.hit = fmax(into, 0.0);
+        }
+        let steep = smoothstep(t.steep[0], t.steep[1], acos(self.landing.y));
+        let spare = lerp(t.spare[0], t.spare[1], steep) * ready;
+        let to = fmax(t.soft, into + self.taken - spare);
+        if self.air == 0.0 || into <= to {
+            return DVec3::ZERO;
+        }
+        let needs = (into * into - to * to) / (2.0 * fmax(gap, 0.05));
+        let most = t.cushion[0] * G;
+        let brake = fmin(needs, most) * smoothstep(0.4, 0.7, needs / most);
+        self.taken += brake * dt;
+        self.landing * brake
+    }
+
     /// How fast to swing the skis round, rad/s to the right. Nothing turns the
     /// path in the air, so skis that turned with the stick would land across it
     /// and throw the skier over them. Point them along it, a little into the
@@ -140,6 +200,30 @@ fn turned(from: DVec3, to: DVec3, most: f64, share: f64) -> DVec3 {
         return to;
     }
     from.lerp(to, fmin(step / angle, 1.0)).normalize()
+}
+
+/// In the air the left trigger is a grab. Still down at the touch, it would throw
+/// the skis into a hard stop in the middle of the landing, so it only becomes a
+/// brake again once that is over, or when it has been let go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    aloft: f64,
+    /// Time until it brakes in full, s.
+    wait: f64,
+}
+
+impl Held {
+    /// How much of a trigger pulled by `pull` is meant as a brake.
+    pub fn step(&mut self, t: &FlightTuning, pull: f64, on_snow: bool, dt: f64) -> f64 {
+        let [settle, fade] = t.again;
+        self.aloft = if on_snow { 0.0 } else { self.aloft + dt };
+        let jump = smoothstep(t.held[0], t.held[1], self.aloft);
+        self.wait = fmax(self.wait - dt, (settle + fade) * jump);
+        if pull < 0.02 {
+            self.wait = 0.0;
+        }
+        pull * (1.0 - clamp(self.wait / fade, 0.0, 1.0))
+    }
 }
 
 /// How long until something at `at` with speed `v` falls onto the ground, s.

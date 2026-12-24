@@ -135,7 +135,7 @@ pub fn stick(steer: f64) -> InputFrame {
 
 /// Low in a tuck, for speed.
 fn tucked(steer: f64) -> InputFrame {
-    InputFrame::from_axes(steer, 1.0, 0.0, 1.0, Buttons::default())
+    InputFrame::from_axes(steer, 0.0, 1.0, 0.0, Buttons::default())
 }
 
 /// Steers through the parts that need it, and lines up for the next one.
@@ -326,7 +326,8 @@ pub fn attempt(world: &World, track: &Track, index: usize, entry: &Entry) -> Tol
         let steer = steer.unwrap_or(tapped);
         let to_lip = (feature.at - s.com.z) / feature.speed;
         let up = f64::from(entry.pop && (-0.15..0.2).contains(&to_lip));
-        let input = InputFrame::from_axes(steer, 0.0, up, 0.0, Buttons::default());
+        let input =
+            InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default()).with_body(up, 0.0);
         sim.step(world, &input);
         watch.look(world, track, &sim);
         if watch.told.fell.is_some() {

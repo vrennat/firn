@@ -740,6 +740,33 @@ fn a_press_gets_the_skier_up_sooner() {
     });
 }
 
+/// Whoever skis holds the right trigger. A push of the stick still counts.
+#[test]
+fn a_trigger_held_through_the_fall_hides_no_new_push() {
+    let case = &cases()[30];
+    let ground = case.ground();
+    let up = |held: f64, push: f64| {
+        let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+        for _ in 0..10 {
+            let hold = InputFrame::from_axes(0., 0., held, 0., Buttons::default());
+            sim.step(&ground, &hold);
+        }
+        sim.topple(&case.start);
+        let mut ticks = 0;
+        while sim.fall().is_some() {
+            let steer = if ticks > 400 { push } else { 0. };
+            let input = InputFrame::from_axes(steer, 0., held, 0., Buttons::default());
+            sim.step(&ground, &input);
+            ticks += 1;
+        }
+        ticks
+    };
+    // Holding on asks for nothing.
+    assert_eq!(up(1., 0.), up(0., 0.));
+    assert!(up(1., 1.) + 300 < up(1., 0.));
+    assert_eq!(up(1., 1.), up(0., 1.));
+}
+
 #[test]
 fn a_slow_slip_is_soon_over_with_both_skis_on() {
     let slips: Vec<_> = (cases().into_iter())

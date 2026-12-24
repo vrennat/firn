@@ -348,7 +348,7 @@ fn draw_loading(
 
     const TIPS: [&str; 6] = [
         "Set a pin above a line you like. Holding restart brings you straight back.",
-        "Flex as you cross from one turn to the next. Light skis pivot easily.",
+        "Crouch before a lip and let go on top of it. The longer, the higher.",
         "Lean on the outside ski on firm snow. Spread your weight in powder.",
         "Shaded slopes stay cold. After a storm, look there for the best powder.",
         "Look back after a run to see your line coloured by speed, load or slip.",

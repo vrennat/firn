@@ -702,7 +702,7 @@ fn scout_can_ascend_then_back_out_without_dropping() {
     game.apply_command(UiCommand::GoOverview);
     game.apply_command(UiCommand::ScoutDrop);
     let rise = InputFrame {
-        right_trigger: u16::MAX,
+        go: u16::MAX,
         ..Default::default()
     };
     game.step_frame(
@@ -802,7 +802,7 @@ fn space_zooms_without_toggling_overlay_or_pausing_free_orbit() {
         MenuActions::default(),
     );
     let zoom = InputFrame {
-        right_trigger: u16::MAX,
+        go: u16::MAX,
         ..Default::default()
     };
     let space = MenuActions {
