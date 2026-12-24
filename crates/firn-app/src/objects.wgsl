@@ -22,7 +22,7 @@ struct Object {
     let bone = rig.bones[j.x] * wt.x + rig.bones[j.y] * wt.y + rig.bones[j.z] * wt.z + rig.bones[j.w] * wt.w;
     let p = rig.origin.xyz + (bone * vec4f(pos, 1)).xyz;
     let normal = normalize((bone * vec4f(n, 0)).xyz);
-    return Object(frame.vp * vec4f(p, 1), p, normal, color.rgb, vec4f(mat.xy, mat.z * rig.origin.w * .47, mat.w), vec2f(0, 1), vec2f(0), vec3f(0, 0, -2));
+    return Object(frame.vp * vec4f(p, 1), p, normal, color.rgb, vec4f(mat.xy, mat.z * rig.origin.w * .47, mat.w), vec2f(0, 1), vec2f(pos.x+.62*pos.z,pos.y-.45*pos.z), vec3f(0, 0, -2));
 }
 
 @vertex fn prop(@location(0) pos: vec3f, @location(1) n: vec3f, @location(2) color: vec4f,
@@ -87,10 +87,18 @@ struct Paint {
     let diffuse = saturate(dot(n, sun) * .78 + .32);
     let rim = pow(1. - abs(dot(n, v)), 3.);
     let shine = pow(saturate(dot(n, normalize(sun + v))), 38.) * t.surface.x;
-    let stuck = saturate(t.surface.z * (.42 + n.y + .4 * noise((t.p + frame.eye.xyz).xz * 22.)));
+    var stuck = saturate(t.surface.z * (.42 + n.y + .4 * noise((t.p + frame.eye.xyz).xz * 22.)));
+    var edge=.09 + .48*t.surface.x;
+    if t.bill.z < -1.5 {
+        // Snow collects in patches on the upward-facing fabric. Bind
+        // space keeps the pattern attached to bent limbs as they move.
+        let fleck=noise(t.uv*23.)+.42*noise(t.uv*87.);
+        stuck=t.surface.z*(.13+1.31*smoothstep(.73,1.18,fleck+.36*n.y));
+        edge=.03+.09*t.surface.x;
+    }
     let dye = mix(pigment, vec3f(.94, .98, 1.), stuck);
     let col = dye * (mix(vec3f(.235,.293,.46), frame.ambient.rgb, frame.sun.w) + frame.direct.rgb * 1.22 * diffuse * light + t.surface.w) +
-        vec3f(1., .87, .66) * light * shine * (1. + t.surface.y) + vec3f(.3, .53, 1.) * rim * (.09 + .48*t.surface.x);
+        vec3f(1., .87, .66) * light * shine * (1. + t.surface.y) + vec3f(.3, .53, 1.) * rim * edge;
     // Spare resolved alpha carries background coverage through MSAA.
     return Paint(vec4f(air(t.p, col), step(-1.5, t.bill.z)), coverage(t));
 }
