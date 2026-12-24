@@ -274,6 +274,8 @@ fn around(d: vec3f, rough: f32) -> vec3f {
     return mix(ground, far, smoothstep(-soft, soft, up + .02));
 }
 
+// The alpha stays 0: the camera travels with the skier, and the last pass blurs
+// only what has alpha.
 struct Shade {
     @location(0) color: vec4f,
     @builtin(sample_mask) samples: u32
@@ -384,7 +386,7 @@ struct Shade {
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3);
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit) + seen * glass * (.55 + .45 * open) * 1.45;
         c = mix(c, vec3f(.90, .94, .99) * (fill + frame.direct.rgb * saturate(ndl) * lit), snow);
-        return Shade(vec4f(air(t.p, c), 1.), veil(t.pos));
+        return Shade(vec4f(air(t.p, c), 0.), veil(t.pos));
     }
 
     // Pile and folds let a little sun around the edge.
@@ -419,5 +421,5 @@ struct Shade {
     // Light caught in the pile of cloth at a slant.
     let fuzz = m.sheen * pow(1. - ndv, 3.) * (1. - snow);
     c += mix(dye, vec3f(.6, .75, 1.), .45) * fuzz * (fill + .35 * frame.direct.rgb * lit * saturate(ndl + .5));
-    return Shade(vec4f(air(t.p, c), 1.), veil(t.pos));
+    return Shade(vec4f(air(t.p, c), 0.), veil(t.pos));
 }

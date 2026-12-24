@@ -94,10 +94,14 @@ pub fn bind(d: &Device, layout: &BindGroupLayout, items: &[BindingResource]) -> 
         entries: &entries,
     })
 }
+/// A shader as it is built. Every one can use the lens.
+fn whole(source: &str) -> String {
+    [include_str!("lens.wgsl"), source].concat()
+}
 pub fn shader(d: &Device, source: &str) -> ShaderModule {
     d.create_shader_module(ShaderModuleDescriptor {
         label: None,
-        source: ShaderSource::Wgsl(source.into()),
+        source: ShaderSource::Wgsl(whole(source).into()),
     })
 }
 pub fn pipeline(
@@ -190,6 +194,14 @@ pub fn depth_view(
         stencil_ops: None,
     })
 }
+/// A point of the straight picture as `lens.wgsl` moves it.
+fn on_picture(clip: Vec4, lens: Vec4) -> Vec4 {
+    if clip.w <= 0. {
+        return clip;
+    }
+    let at = crate::camera::lens::place((clip.truncate().truncate() / clip.w).as_dvec2(), lens);
+    (at.as_vec2() * clip.w).extend(clip.z).extend(clip.w)
+}
 // Retain the simulation's exact binding height. The fine track is
 // permanent, but clearance around a loaded ski only lasts until it passes.
 fn ski_contacts(s: &Snapshot, eye: glam::DVec3) -> [[Vec4; 2]; 2] {
@@ -240,6 +252,8 @@ struct Frame {
     sky: [Vec4; 32],
     viewport: Vec4,
     ski_contacts: [[Vec4; 2]; 2],
+    lens: Vec4,
+    look: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -534,6 +548,7 @@ impl Renderer {
         } else {
             self.cfg.scale.clamp(0.4, 1.)
         };
+        let full = size;
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
@@ -554,12 +569,13 @@ impl Renderer {
             ride.keep_marks(&dragged);
             marks.extend(dragged);
         }
+        let shutter = (self.cfg.motion_blur * view.shot.shutter as f32).clamp(0., 0.5);
         let tangent = ride.hill.grain(s.com.x, s.com.z);
         let groom = Vec4::new(
             tangent.y as f32,
             -tangent.x as f32,
             firn_sim::snow::CORDUROY_SPACING as f32,
-            self.cfg.motion_blur.clamp(0., 0.5),
+            shutter,
         );
         let sun = turned(self.cfg.sun, ride.hill.world())
             .try_normalize()
@@ -570,7 +586,12 @@ impl Renderer {
         self.objects.rails.place(&g.device, ride);
         self.objects.scenery.place(&g.device, ride);
         self.dye.place(g, ride);
-        let vp = view.matrix(w as f32 / h as f32);
+        let aspect = w as f32 / h as f32;
+        let vp = view.matrix(aspect);
+        let lens = view.lens(aspect);
+        // The bent picture shows more than the straight one it is made from.
+        let wide = crate::camera::lens::cover(lens).recip();
+        let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
         let wind = ride.wind();
         let ground = ride.ground();
         let (hill, live_tiles, spray, extras) = ride.snow();
@@ -584,7 +605,7 @@ impl Renderer {
             g,
             view.eye,
             view.direction,
-            vp,
+            seen,
             hill,
             extras,
             self.pose.origin,
@@ -593,7 +614,7 @@ impl Renderer {
         );
         let own = self.model.take().unwrap_or_else(|| self.own());
         let shown = std::iter::once(&own).chain(&self.others);
-        self.skiers.place(g, view.eye, vp, shown);
+        self.skiers.place(g, view.eye, seen, shown);
         self.pipes.update(&g.device, hill, ground, sun, view);
         let start = crate::shell::now();
         let levels = self.clip.update(&g.queue, hill, view, self.cfg.medium);
@@ -614,12 +635,11 @@ impl Renderer {
         // one shutter. Identity also disables temporal corduroy filtering.
         let previous = self
             .history
-            .filter(|(_, _, time)| {
-                self.cfg.motion_blur > 0. && s.time > *time && s.time - time <= 0.05
-            })
+            .filter(|(_, _, time)| shutter > 0. && s.time > *time && s.time - time <= 0.05)
             .map_or(Mat4::IDENTITY, |(m, eye, _)| {
                 m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
             });
+        let step = self.history.map(|(_, _, time)| (s.time - time) as f32);
         self.history = Some((vp, view.eye, s.time));
         if self.sky_lut.0 != sun.y {
             self.sky_lut = (sun.y, skylight(sun.y));
@@ -632,6 +652,8 @@ impl Renderer {
         let mut frame = Frame {
             sky,
             ski_contacts: ski_contacts(s, view.eye),
+            lens,
+            look: Vec4::new(if self.cfg.old { 0. } else { 1. }, 0., 0., 0.),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,
@@ -657,8 +679,10 @@ impl Renderer {
                 .lerp(glam::Vec3::new(0.39, 0.49, 0.7), storm)
                 .extend(self.cfg.fog * (1. + storm * 6.)),
         };
-        for (buf, matrix) in self.frames.iter().zip([vp, lights[0], lights[1]]) {
-            frame.vp = matrix;
+        // The sun has no lens.
+        let eyes = [(vp, lens), (lights[0], Vec4::ZERO), (lights[1], Vec4::ZERO)];
+        for (buf, eye) in self.frames.iter().zip(eyes) {
+            (frame.vp, frame.lens) = eye;
             g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
         }
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
@@ -755,9 +779,25 @@ impl Renderer {
             t,
             target,
             self.cfg,
-            previous,
-            vp * sun.extend(0.),
-            self.dof,
+            full,
+            Take {
+                previous,
+                sun: on_picture(vp * sun.extend(0.), lens),
+                dof: self.dof,
+                lens,
+                shutter,
+                stops: view.shot.stops as f32,
+                glass: view.shot.glass as f32,
+                white: if self.cfg.old {
+                    glam::Vec3::ONE
+                } else {
+                    // Under cloud a little of the cold stays.
+                    let share = self.cfg.white * (1. - 0.35 * storm);
+                    balance(frame.direct.truncate(), frame.ambient.truncate(), share)
+                },
+                time: s.time as f32,
+                step: step.filter(|dt| (0. ..0.5).contains(dt)),
+            },
             self.timer.as_ref(),
         );
         g.queue.submit([enc.finish()]);

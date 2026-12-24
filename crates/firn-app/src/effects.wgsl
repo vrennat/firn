@@ -6,7 +6,7 @@ fn readZ(pixel: vec2i) -> f32 {
 }
 
 fn project(p: vec3f, size: vec2f) -> vec2f {
-    let clip = frame.vp * vec4f(p, 1.);
+    let clip = onScreen(p);
     return (clip.xy / clip.w * vec2f(.5, -.5) + .5) * size;
 }
 
@@ -18,11 +18,15 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
     let d = .06 / max(.00001, z);
     let medium = frame.effects.w > .5;
     let steps = select(8, 4, medium);
-    let p = s.ray * d;
+    let look = lookAlong(s.at);
+    let p = look * d;
     var occlusion = 0.;
     var contact = 0.;
     let jitter = hash(floor(s.pos.xy));
     let radius = clamp(size.y * .068 / d, 1., 22.);
+    // Contact shadows are the sun's. Without it a slope that faces away would
+    // shade itself, with an edge wherever the snow grid changes its step.
+    let sunny = mix(1., terrainLight(p) * (1. - frame.sun.w), frame.look.x);
     if d<36. {
         for (var i = 0; i < steps; i++) {
             let f = (f32(i) + jitter) / f32(steps);
@@ -32,24 +36,25 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
             let b = readZ(pixel - delta);
             let valley = (a + b - 2. * z) * d * d / .06;
             occlusion += smoothstep(.004, .06, valley) * (1. - smoothstep(.12, .49, abs(valley)));
+            if sunny < .01 {continue;}
             let ray = p + frame.sun.xyz * (.012 + f * .22);
             let hit = readZ(vec2i(project(ray, size)));
-            let gap = (frame.vp * vec4f(ray, 1.)).w - .06 / max(.00001, hit);
+            let gap = straight(ray).w - .06 / max(.00001, hit);
             contact += smoothstep(.009, .025, gap) * (1. - smoothstep(.06, .18, gap));
         }
     }
-    let towards = pow(saturate(dot(normalize(s.ray), frame.sun.xyz)), 7.);
-    let strength = towards * frame.effects.z * saturate(d / 60.);
+    let towards = pow(saturate(dot(normalize(look), frame.sun.xyz)), 7.);
+    let strength = towards * frame.effects.z * saturate(d / 60.) * (1. - frame.sun.w * frame.look.x);
     var shafts = 0.;
     // Fully lit air bounds the possible contribution. Avoid walking the
     // cascades for rays whose maximum scatter is below 1/4096 linear.
     if strength > .00024414 {
-        let fogRay = s.ray * min(d, 175.);
+        let fogRay = look * min(d, 175.);
         for (var i = 0; i < steps; i++) {
             let point = fogRay * ((f32(i) + jitter) / f32(steps));
             shafts += sunlight(point, vec3f(0, 1, 0));
         }
     }
-    let intensity = 1. - (1. - smoothstep(8., 36., d)) * (frame.effects.x * occlusion + frame.effects.y * contact) / f32(steps);
+    let intensity = 1. - (1. - smoothstep(8., 36., d)) * (frame.effects.x * occlusion + frame.effects.y * sunny * contact) / f32(steps);
     return vec4f(intensity, shafts / f32(steps) * strength, 0., 1.);
 }

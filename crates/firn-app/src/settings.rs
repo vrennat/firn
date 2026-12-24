@@ -42,7 +42,26 @@ pub struct Settings {
     pub contact: f32,
     pub shafts: f32,
     pub flare: f32,
+    /// Share of the blur of the camera's own shutter that is shown.
     pub motion_blur: f32,
+    /// How much bumps and tracks are raised out of the snow around them.
+    pub clarity: f32,
+    pub sharpen: f32,
+    pub grain: f32,
+    /// Share of the snow on the lens that is shown.
+    pub glass: f32,
+    /// Share of the blue taken out of snow in shade.
+    pub shade: f32,
+    /// How far the colour of the light is balanced to white.
+    pub white: f32,
+    /// The light meter: share of a change it evens out, the brightness it aims
+    /// at and the most it does (both in stops), and how fast, per second.
+    pub meter: f32,
+    pub grey: f32,
+    pub meter_range: f32,
+    pub meter_speed: f32,
+    /// The picture as it was before 2026-12-24.
+    pub old: bool,
 }
 
 impl Default for Settings {
@@ -176,14 +195,63 @@ impl UiSize {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CameraPreset {
     #[default]
+    Action,
     Chase,
     Close,
+    /// On the helmet. Keeps the name it was first saved under.
     First,
+    Chest,
+    Ski,
+    Drone,
 }
 
 impl CameraPreset {
-    pub const ALL: [Self; 3] = [Self::Chase, Self::Close, Self::First];
+    /// In the order of the camera button. The two views to ski by come first.
+    pub const ALL: [Self; 7] = [
+        Self::Action,
+        Self::Chase,
+        Self::Close,
+        Self::First,
+        Self::Chest,
+        Self::Ski,
+        Self::Drone,
+    ];
+
+    /// [`Self::label`] of [`Self::ALL`].
+    pub const LABELS: [&'static str; 7] = {
+        let mut labels = [""; 7];
+        let mut i = 0;
+        while i < labels.len() {
+            labels[i] = Self::ALL[i].label();
+            i += 1;
+        }
+        labels
+    };
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Action => "Action cam",
+            Self::Chase => "Chase",
+            Self::Close => "Close",
+            Self::First => "Helmet",
+            Self::Chest => "Chest",
+            Self::Ski => "Ski height",
+            Self::Drone => "Drone",
+        }
+    }
 }
+
+/// How the picture is developed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Picture {
+    #[default]
+    New,
+    /// The picture and the chase view from before 2026-12-24, to compare.
+    Classic,
+}
+
+/// Which of the changes to saved settings a file has been through.
+const CAMERA_SET: u32 = 1;
 
 /// Sun angle presets selectable in the mountain overview. Defaults to Low Sun
 /// per the player's preference for a low camera with low sun.
@@ -320,6 +388,9 @@ impl Volumes {
 pub struct UserSettings {
     pub schema_version: u32,
     pub camera: CameraPreset,
+    /// 0 in files from before the Action cam. Those start with it once.
+    #[serde(default)]
+    pub camera_set: u32,
     pub fov: f32,
     pub tier: GraphicsTier,
     pub volumes: Volumes,
@@ -334,7 +405,15 @@ pub struct UserSettings {
     pub units: Units,
     pub button_hints: bool,
     pub pause_on_focus_loss: bool,
-    pub motion_blur: bool,
+    /// 0 to 1. Older files say on or off.
+    #[serde(deserialize_with = "share")]
+    pub motion_blur: f32,
+    pub camera_shake: f32,
+    /// How much a wide lens bends the picture near its edge, 0 to 1.
+    pub lens_curve: f32,
+    /// Snow that sticks to the lens, 0 to 1.
+    pub lens_snow: f32,
+    pub picture: Picture,
     pub ui_size: UiSize,
     pub show_fps: bool,
     /// Native window options. The browser owns both.
@@ -370,7 +449,8 @@ impl Default for UserSettings {
     fn default() -> Self {
         let mut s = Self {
             schema_version: 1,
-            camera: CameraPreset::Chase,
+            camera: CameraPreset::Action,
+            camera_set: CAMERA_SET,
             fov: 57.0,
             tier: GraphicsTier::High,
             volumes: Volumes::default(),
@@ -384,7 +464,11 @@ impl Default for UserSettings {
             units: Units::Metric,
             button_hints: true,
             pause_on_focus_loss: true,
-            motion_blur: true,
+            motion_blur: 1.0,
+            camera_shake: 1.0,
+            lens_curve: 1.0,
+            lens_snow: 1.0,
+            picture: Picture::New,
             ui_size: UiSize::Normal,
             show_fps: false,
             fullscreen: false,
@@ -409,8 +493,13 @@ impl Default for UserSettings {
 }
 
 impl UserSettings {
-    pub fn blur_enabled(&self) -> bool {
-        self.motion_blur && !self.reduced_motion
+    /// Share of the camera's motion blur to show.
+    pub fn blur(&self) -> f64 {
+        if self.reduced_motion {
+            0.0
+        } else {
+            f64::from(self.motion_blur)
+        }
     }
 
     /// The mountain or park to ski, or none for the Test Hill.
@@ -456,6 +545,12 @@ impl UserSettings {
     /// Clamps every numeric and indexed field into valid ranges.
     pub fn sanitized(mut self) -> Self {
         self.schema_version = self.schema_version.max(1);
+        if self.camera_set < CAMERA_SET {
+            self.camera_set = CAMERA_SET;
+            if self.camera == CameraPreset::Chase {
+                self.camera = CameraPreset::Action;
+            }
+        }
         let finite = |v: f32, default: f32, min: f32, max: f32| {
             if v.is_finite() {
                 v.clamp(min, max)
@@ -465,6 +560,14 @@ impl UserSettings {
         };
         self.fov = finite(self.fov, 57.0, 42.0, 95.0);
         self.rumble = finite(self.rumble, 0.85, 0.0, 1.0);
+        for share in [
+            &mut self.motion_blur,
+            &mut self.camera_shake,
+            &mut self.lens_curve,
+            &mut self.lens_snow,
+        ] {
+            *share = finite(*share, 1.0, 0.0, 1.0);
+        }
         self.look_sensitivity = finite(self.look_sensitivity, 1.0, 0.25, 2.0);
         self.stick_deadzone = finite(self.stick_deadzone, 0.10, 0.02, 0.40);
         self.volumes = self.volumes.sanitized();
@@ -599,6 +702,33 @@ impl UserSettings {
         let data = self.to_ron()?;
         storage.save(SETTINGS_KEY, &data)
     }
+}
+
+/// A share from 0 to 1, or the switch it was before.
+fn share<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    struct Share;
+    impl serde::de::Visitor<'_> for Share {
+        type Value = f32;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a number from 0 to 1, or true or false")
+        }
+        fn visit_bool<E>(self, on: bool) -> Result<f32, E> {
+            Ok(f32::from(on))
+        }
+        fn visit_f64<E>(self, v: f64) -> Result<f32, E> {
+            Ok(v as f32)
+        }
+        fn visit_f32<E>(self, v: f32) -> Result<f32, E> {
+            Ok(v)
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<f32, E> {
+            Ok(v as f32)
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<f32, E> {
+            Ok(v as f32)
+        }
+    }
+    d.deserialize_any(Share)
 }
 
 /// Splits a RON struct literal `(a: 1, b: (c: 2))` into top-level `(key, value)`
@@ -822,6 +952,24 @@ pub fn default_storage() -> Box<dyn Storage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_from_before_the_action_cam_start_with_it_once() {
+        let load = UserSettings::from_ron_recover;
+        assert_eq!(load("(camera: Chase)").camera, CameraPreset::Action);
+        assert_eq!(load("(camera: First)").camera, CameraPreset::First);
+        let mut s = load("(camera: Chase, fov: bad)");
+        assert_eq!(s.camera, CameraPreset::Action);
+        s.camera = CameraPreset::Chase;
+        let again = load(&s.to_ron().unwrap());
+        assert_eq!(again.camera, CameraPreset::Chase, "a later choice stays");
+        // Blur was a switch.
+        assert_eq!(load("(motion_blur: true)").motion_blur, 1.);
+        assert_eq!(load("(motion_blur: false)").motion_blur, 0.);
+        assert_eq!(load("(motion_blur: 0.35)").motion_blur, 0.35);
+        assert_eq!(load("(motion_blur: 1)").motion_blur, 1.);
+        assert_eq!(load("(camera_shake: 7.0)").camera_shake, 1.);
+    }
 
     #[test]
     fn nested_duplicate_does_not_discard_schema_protection() {

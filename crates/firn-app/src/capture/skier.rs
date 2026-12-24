@@ -164,7 +164,7 @@ impl Scene {
                 eye,
                 direction: (at - eye).normalize(),
                 fov,
-                roll: 0.,
+                ..Default::default()
             }
         };
         Ok(match name {

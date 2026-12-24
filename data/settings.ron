@@ -1,6 +1,7 @@
 (
     schema_version: 1,
-    camera: Chase,
+    camera: Action,
+    camera_set: 1,
     fov: 57.0,
     tier: High,
     volumes: (

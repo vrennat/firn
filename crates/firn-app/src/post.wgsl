@@ -5,6 +5,15 @@ struct Options {
     sun: vec4f,
     previous: mat4x4f,
     dof: vec4f,
+    lens: vec4f,
+    // Local contrast, sharpening, grain, snow on the glass.
+    picture: vec4f,
+    // Light meter: how much of a change it follows, the brightness it aims at,
+    // the most it changes (all in stops), and the share it moves this frame.
+    meter: vec4f,
+    // Time, the old look, the height the source is stretched by, warmth of shade.
+    more: vec4f,
+    white: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> cfg: Options;
@@ -18,14 +27,27 @@ struct Options {
 // controls change, using half floats so dark blues survive interpolation.
 @group(0) @binding(6) var film: texture_3d<f32>;
 @group(0) @binding(7) var cube: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(8) var metered: texture_2d<f32>;
+
+const LUMA = vec3f(.23, .68, .09);
 
 @compute @workgroup_size(4, 4, 4) fn develop(@builtin(global_invocation_id) id: vec3u) {
     let u = vec3f(id) / 31.;
     var c = u / max(1. - u, vec3f(.02));
-    c = mix(vec3f(dot(c, vec3f(.23, .68, .09))), c, cfg.film.y);
+    if cfg.more.y < .5 {c = whiten(c);}
+    c = mix(vec3f(dot(c, LUMA)), c, cfg.film.y);
     c = pow(max(c, vec3f(0)), vec3f(clamp(cfg.film.z, .1, 3.)));
     c = c * (1. + .29 * c) / (.94 + .71 * c + .29 * c * c);
     textureStore(cube, vec3i(id), vec4f(c, 1));
+}
+
+// Snow in shade is lit by the sky alone and is far bluer than the eye sees it.
+// A camera takes part of that out. Deep blue, as the sky itself, stays.
+fn whiten(c: vec3f) -> vec3f {
+    let l = dot(c, LUMA);
+    let tint = c.b / max(c.r, 1e-4);
+    let snow = smoothstep(1.15, 1.8, tint) * (1. - smoothstep(4., 7., tint)) * smoothstep(.02, .1, l);
+    return mix(c, l * vec3f(.86, 1.01, 1.27), cfg.more.w * snow);
 }
 
 struct Quad {
@@ -42,31 +64,148 @@ fn sampleColor(p: vec2f) -> vec3f {
     return textureSampleLevel(source, linear, p, 0).rgb;
 }
 
-fn blur(p: vec2f, r: f32) -> vec3f {
+fn blur(p: vec2f, r: f32) -> vec4f {
     let t = r / vec2f(textureDimensions(source));
     let u = t * vec2f(1, -1);
-    return .25 * (sampleColor(p + t) + sampleColor(p - t) + sampleColor(p + u) + sampleColor(p - u));
+    return .25 * (textureSampleLevel(source, linear, p + t, 0) + textureSampleLevel(source, linear, p - t, 0) +
+        textureSampleLevel(source, linear, p + u, 0) + textureSampleLevel(source, linear, p - u, 0));
 }
 
+// One broken pixel (not a number, or without limit) must not spread. The sun's
+// disc is about 14, so nothing real is cut off here.
+const BRIGHTEST = 16.;
+fn broken(c: vec3f) -> bool {
+    return any((bitcast<vec3u>(c) & vec3u(0x7f800000u)) == vec3u(0x7f800000u));
+}
+
+// Half size. Colour is what glows; alpha is the brightness of the picture in
+// stops, for the light meter and the local contrast.
 @fragment fn bright(q: Quad) -> @location(0) vec4f {
-    let c = sampleColor(q.uv);
-    let m = max(max(c.x, c.y), c.z);
-    return vec4f(c * saturate((m - cfg.bloom.x) / max(.001, m)), 1);
+    let at = vec2i(q.p.xy) * 2;
+    let hi = vec2i(textureDimensions(source)) - 1;
+    var sum = vec4f(0.);
+    var good = 0.;
+    for (var i = 0; i < 4; i++) {
+        let c = textureLoad(source, min(at + vec2i(i & 1, i >> 1u), hi), 0).rgb;
+        if broken(c) {continue;}
+        let sane = clamp(c, vec3f(0.), vec3f(BRIGHTEST));
+        // One very bright pixel alone counts for little. The sun is many.
+        let trust = 1. / (1. + max(0., max(max(sane.x, sane.y), sane.z) - 4.));
+        sum += vec4f(sane, log2(max(dot(sane, LUMA), .002))) * trust;
+        good += trust;
+    }
+    sum /= max(good, .01);
+    let m = max(max(sum.x, sum.y), sum.z);
+    return vec4f(sum.rgb * saturate((m - cfg.bloom.x) / max(.001, m)), sum.a);
 }
 
 @fragment fn down(q: Quad) -> @location(0) vec4f {
-    return vec4f(blur(q.uv, .6 * cfg.bloom.w), 1);
+    return blur(q.uv, .6 * cfg.bloom.w);
 }
 
 @fragment fn up(q: Quad) -> @location(0) vec4f {
-    return vec4f(blur(q.uv, .66 * cfg.bloom.w) * .79, 1);
+    let c = blur(q.uv, .66 * cfg.bloom.w);
+    return vec4f(c.rgb * .79, c.a);
+}
+
+// How bright the snow is: the bright parts of the picture count most, so that
+// a dark valley does not wash out the slope in front of it. The middle counts
+// more than the edges. Alpha is how far the kept value moves.
+@fragment fn metering() -> @location(0) vec4f {
+    var sum = vec2f(0.);
+    for (var i = 0; i < 96; i++) {
+        let at = (vec2f(f32(i % 12), f32(i / 12)) + .5) / vec2f(12., 8.);
+        let off = (at - vec2f(.5, .62)) * vec2f(1., 1.3);
+        let l = textureSampleLevel(source, linear, at, 0).a;
+        let w = exp(-dot(off, off) * 5.) * exp2(2. * min(l, 1.5));
+        sum += vec2f(l, 1.) * w;
+    }
+    return vec4f(sum.x / sum.y, 0., 0., cfg.meter.w);
+}
+
+// How much brighter to take the picture than set, in stops.
+fn stops() -> f32 {
+    let level = textureLoad(metered, vec2i(0), 0).x;
+    return clamp((cfg.meter.y - level) * cfg.meter.x, -cfg.meter.z, cfg.meter.z);
+}
+
+// A smaller picture made larger. Sharper than a plain blend of four pixels, and
+// limited to their range so that dark skis on bright snow get no outline.
+fn enlarge(uv: vec2f, size: vec2f) -> vec3f {
+    let at = uv * size;
+    let base = floor(at - .5) + .5;
+    let f = at - base;
+    let w0 = f * (-.5 + f * (1. - .5 * f));
+    let w1 = 1. + f * f * (-2.5 + 1.5 * f);
+    let w2 = f * (.5 + f * (2. - 1.5 * f));
+    let w3 = f * f * (-.5 + .5 * f);
+    let w12 = w1 + w2;
+    let p0 = (base - 1.) / size;
+    let p3 = (base + 2.) / size;
+    let p12 = (base + w2 / w12) / size;
+    let middle = sampleColor(p12);
+    let c = middle * w12.x * w12.y + sampleColor(vec2f(p12.x, p0.y)) * w12.x * w0.y + sampleColor(vec2f(p0.x, p12.y)) * w0.x * w12.y +
+        sampleColor(vec2f(p3.x, p12.y)) * w3.x * w12.y + sampleColor(vec2f(p12.x, p3.y)) * w12.x * w3.y;
+    let all = w12.x * w12.y + w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    let i = vec2i(base);
+    let hi = vec2i(size) - 1;
+    let a = textureLoad(source, clamp(i, vec2i(0), hi), 0).rgb;
+    let b = textureLoad(source, clamp(i + vec2i(1, 0), vec2i(0), hi), 0).rgb;
+    let d = textureLoad(source, clamp(i + vec2i(0, 1), vec2i(0), hi), 0).rgb;
+    let e = textureLoad(source, clamp(i + 1, vec2i(0), hi), 0).rgb;
+    return clamp(c / all, min(min(a, b), min(d, e)), max(max(a, b), max(d, e)));
+}
+
+// Draws a pixel away from its four neighbours, never past the brightest or
+// darkest of them. No halo, and noise is not made worse at hard edges.
+fn sharpen(c: vec3f, texel: vec2i, hi: vec2i, amount: f32) -> vec3f {
+    let n = dot(textureLoad(source, clamp(texel + vec2i(0, -1), vec2i(0), hi), 0).rgb, LUMA);
+    let s = dot(textureLoad(source, clamp(texel + vec2i(0, 1), vec2i(0), hi), 0).rgb, LUMA);
+    let w = dot(textureLoad(source, clamp(texel + vec2i(-1, 0), vec2i(0), hi), 0).rgb, LUMA);
+    let e = dot(textureLoad(source, clamp(texel + vec2i(1, 0), vec2i(0), hi), 0).rgb, LUMA);
+    let l = max(dot(c, LUMA), 1e-4);
+    let lo = min(l, min(min(n, s), min(w, e)));
+    let up = max(l, max(max(n, s), max(w, e)));
+    // Hard edges are crisp already. Pushing them brings back their steps.
+    let soft = saturate(1.4 - 1.8 * (up - lo) / up);
+    let to = clamp(l + (l - (n + s + w + e) * .25) * amount * soft, lo, up);
+    return c * (to / l);
+}
+
+fn scatter2(p: vec2f) -> vec2f {
+    var q = fract(vec3f(p.xyx) * vec3f(.1031, .1030, .0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.xx + q.yz) * q.zy);
+}
+
+// Flakes stuck to the glass, out of focus. Few in the middle, where he looks.
+fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
+    var cover = 0.;
+    for (var k = 0; k < 2; k++) {
+        let grid = select(vec2f(7., 7. / wide), vec2f(15., 15. / wide), k == 1);
+        let cell = floor(uv * grid);
+        for (var i = 0; i < 4; i++) {
+            let c = cell + vec2f(f32(i & 1), f32(i >> 1u)) - step(fract(uv * grid), vec2f(.5));
+            let r = scatter2(c + f32(k) * 71.);
+            let more = scatter2(c + 19.7);
+            let at = (c + .5 + (r - .5) * .7) / grid;
+            // None where the skier is.
+            let clear = smoothstep(.16, .5, length((at - vec2f(.5, .7)) * vec2f(1.2, 1.)));
+            let there = smoothstep(0., .25, amount * clear - more.x);
+            let d = length((uv - at) * grid) / (.1 + .22 * more.y);
+            cover = max(cover, there * (1. - smoothstep(.55, 1., d)) * (.55 + .45 * more.y));
+        }
+    }
+    return cover;
 }
 
 @fragment fn grade(q: Quad) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(source));
     let texel = vec2i(q.uv * size);
+    let old = cfg.more.y > .5;
     let z = textureLoad(depth, texel, 0);
-    let reproject = cfg.previous * vec4f(q.uv * vec2f(2, -2) + vec2f(-1, 1), z, 1.);
+    let here = unbend(q.uv * vec2f(2, -2) + vec2f(-1, 1), cfg.lens);
+    let reproject = bend(cfg.previous * vec4f(here, z, 1.), cfg.lens);
     let prev = reproject.xy / max(.001, reproject.w) * vec2f(.5, -.5) + .5;
     // A centered exposure of at most half a display interval. The subject
     // travels with the camera, so depth reprojection is invalid on the rig.
@@ -74,6 +213,11 @@ fn blur(p: vec2f, r: f32) -> vec3f {
     let travel = (prev - q.uv) * size * clamp(cfg.output.y, 0., .5);
     let span = length(travel);
     var c = center.rgb;
+    let larger = cfg.more.z > 1.02;
+    if larger && !old {
+        c = enlarge(q.uv, size);
+    }
+    let smear = smoothstep(.75, 1.5, span);
     if cfg.dof.y > 0.001 && cfg.output.w <= 0.5 {
         let focus = cfg.dof.x;
         let lin_d = 0.06 / max(z, 1e-5);
@@ -101,15 +245,28 @@ fn blur(p: vec2f, r: f32) -> vec3f {
         for (var k = -2; k <= 2; k++) {
             if k != 0 {
                 let tap = textureSampleLevel(source, linear, q.uv + stride * f32(k), 0);
-                c += (tap.rgb - center.rgb) * (.20 * smoothstep(.75, 1.5, span) * step(.99, tap.a));
+                c += (tap.rgb - center.rgb) * (.20 * smear * step(.99, tap.a));
             }
         }
+    } else if cfg.picture.y > 0. && !old {
+        c = sharpen(c, texel, vec2i(size) - 1, cfg.picture.y * (1. - smear * center.a));
+    }
+    if broken(c) {
+        c = vec3f(exp2(textureSampleLevel(glow, linear, q.uv, 0).a));
     }
     let ao = textureSampleLevel(effects, linear, q.uv, 0).xy;
     if cfg.output.w > .5 {
         c = textureLoad(source, texel, 0).rgb;
     }
     c = c * ao.x + ao.y * vec3f(1., .73, .43);
+    let around = textureSampleLevel(glow, linear, q.uv, 0);
+    if !old {
+        // Bumps and tracks are a few percent lighter or darker than the snow
+        // around them. Raise that, and leave large steps such as a tree against
+        // the snow as they are, so that nothing gets a halo.
+        let off = log2(max(dot(c, LUMA), .002)) - around.a;
+        c *= exp2(cfg.picture.x * off * exp(-off * off * 2.4));
+    }
     let sun = cfg.sun.xy / max(.001, cfg.sun.w) * vec2f(.5, -.5) + .5;
     let energy = textureSampleLevel(glow, linear, clamp(sun, vec2f(0), vec2f(1)), 0).r;
     if cfg.sun.w > 0. && all(sun > vec2f(0)) && all(sun < vec2f(1)) {
@@ -117,7 +274,6 @@ fn blur(p: vec2f, r: f32) -> vec3f {
         let ring = abs(length(ghost) - .092);
         c += cfg.output.z * saturate(energy * .3) * (vec3f(.23, .63, 1.) * exp(-ring * 140.) + vec3f(1., .36, .09) * exp(-dot(ghost, ghost) * 260.));
     }
-    let b = textureSample(glow, linear, q.uv).rgb;
     var rays = vec3f(0);
     // Pair adjacent streak taps using bilinear weights.
     for (var i = 0; i < 3; i++) {
@@ -127,15 +283,23 @@ fn blur(p: vec2f, r: f32) -> vec3f {
         rays += (textureSampleLevel(glow, linear, q.uv + dx, 0).rgb + textureSampleLevel(glow, linear, q.uv - dx, 0).rgb +
             textureSampleLevel(glow, linear, q.uv + dy, 0).rgb + textureSampleLevel(glow, linear, q.uv - dy, 0).rgb) * array<f32,3>(.30,.1166667,.04)[i];
     }
-    c += cfg.bloom.y * b + rays * cfg.bloom.z;
+    c += cfg.bloom.y * around.rgb + rays * cfg.bloom.z;
+    if cfg.picture.w > .01 {
+        let stuck = flakes(q.uv, size.x / size.y, cfg.picture.w);
+        c = mix(c, max(exp2(around.a), .45) * vec3f(1.02, 1.08, 1.2) + .06, .62 * stuck);
+    }
     let d = q.uv - .5;
-    c *= cfg.film.x * (1. - cfg.film.w * dot(d, d));
+    c *= cfg.film.x * (1. - cfg.film.w * dot(d, d)) * exp2(stops()) * cfg.white.rgb;
     c = max(c, vec3f(0.));
     c = textureSampleLevel(film, linear, (31. * c / (1. + c) + .5) / 32., 0).xyz;
     if cfg.output.w > .5 {
         let xy = vec2u(texel)&vec2u(3);
         let threshold = array<f32, 16>(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)[xy.y * 4u + xy.x] / 16.;
         c = floor(c * 31. + threshold) / 31.;
+    } else if !old {
+        // Even without grain, half a step of noise hides the bands of a clear sky.
+        let n = scatter2(q.p.xy + fract(cfg.more.x) * 173.);
+        c *= 1. + (n.x + n.y - 1.) * (.006 + cfg.picture.z);
     }
     if cfg.output.x < .5 {
         c = pow(c, vec3f(.45455));

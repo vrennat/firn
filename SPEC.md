@@ -914,8 +914,8 @@ drawn, or it is out of reach.
 3. Ambient occlusion at half resolution.
 4. Main pass: HDR, forward shading, 4× MSAA.
 5. Particles, with soft depth fade.
-6. Post: motion blur, fog and light shafts, bloom, lens flare, tone map and
-   colour grade.
+6. Post: motion blur, fog and light shafts, bloom, light meter, lens flare,
+   local contrast, white balance, tone map and colour grade, sharpening.
 7. Interface.
 
 ### 12.3 Terrain and tracks
@@ -966,6 +966,10 @@ drawn, or it is out of reach.
   terrain shadow.
 - Shadows of fair-weather clouds drift over the mountain.
 - Storm days: flat light, falling snow, wind-blown spindrift on ridges.
+- Slopes keep a sunny and a shady side at any height of the sun (`sunOn`), and
+  sky light comes from above and from the side away from the sun (`skyOn`), so
+  that bumps can be read in shade and in flat light.
+- Haze is thin and blue in the heights, thicker in the valleys, grey in a storm.
 
 ### 12.6 Particles
 
@@ -1000,7 +1004,13 @@ frame to frame and replays look like the run.
 - GPU skinning. Trees and rocks are instanced with three detail levels, then
   impostors, with dithered cross-fades. Trees near the camera fade out.
 - Bloom from a downsample chain; lens flare from the bright pass; camera
-  motion blur from depth; tone map and grade from a lookup.
+  motion blur from depth, never on the skier; tone map and grade from a lookup.
+  A pixel that is broken or far too bright cannot spread.
+- The same chain carries brightness, for a slow and weak light meter and for
+  local contrast. White balance makes sunlit snow white and leaves shade blue.
+- Wide lenses bend the picture in the vertex stage. Every shader places points
+  with `onScreen` and finds view rays with `lookAlong`.
+- `docs/picture.md` ranks these techniques, with what was left out and why.
 - **Era filter** (off by default): low internal resolution with sharp
   upscaling and ordered dither.
 
@@ -1018,12 +1028,25 @@ The browser build uses WebGPU only, with core features.
 
 ### 13.1 Camera
 
-- **Chase (default):** follows the direction of travel, not ski yaw, so stops
-  and slashes stay in frame. Pitches with the slope so a rollover never hides
-  what is below. Damped springs, slight roll into turns, wider view with
-  speed, compression on landings, trauma-based shake on impacts.
-- Also: close chase, first-person, scout (free flight at a drop point),
-  look-back (frames the face and your line), replay.
+A view is a mount, a lens and a camera body, all numbers in `data/camera.ron`:
+where it is held, how fast it gives way, how much it sways, how wide and how
+bent its picture is, and its shutter.
+
+- **Action cam (default):** a small wide camera on a pole behind and above.
+- **Chase:** further back with a plain lens. **Close:** at the shoulder.
+- **Helmet** and **Chest:** worn. They look where the skier travels, not where
+  the body wobbles, and step back when he falls.
+- **Ski height:** low beside the tails. **Drone:** high behind, comes round late.
+- Also: scout (free flight at a drop point), look-back (frames the face and your
+  line), replay, where the camera button goes through all of the above.
+
+All follow the direction of travel, not ski yaw, so stops and slashes stay in
+frame. They leave out part of the slope's steepness, so that the horizon stays in
+the picture and a rollover never hides what is below. Damped springs, slight roll
+into turns, wider view with speed, compression on landings, shake on impacts.
+Shake, blur, bent edges and snow on the glass each have a slider to zero, and
+Reduced Motion turns off all of them but the bent edges. `V` shows the picture and
+the chase view as they were before 2026-12-24.
 
 ### 13.2 Sound
 
@@ -1097,7 +1120,8 @@ Mac build without rumble and log it.
   - Gameplay: units, HUD (off, or speed and slope angle), button
     hints, pause in background.
   - Controls: look sensitivity, look inversion, stick dead zone, rumble.
-  - Camera: default camera, field of view, motion blur, reduced motion.
+  - Camera: default camera, picture (new or classic), field of view, camera
+    shake, motion blur, lens curve, snow on the lens, reduced motion.
   - Display: fullscreen and V-Sync (native), graphics tier, menu size, frame
     rate.
   - Audio: master and group volumes.

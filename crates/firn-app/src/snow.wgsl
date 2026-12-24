@@ -188,7 +188,7 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     if l<=2 && (frame.skiContacts[0][0].w>0. || frame.skiContacts[1][0].w>0.) {
         p.y=mix(partSnow(p),p.y,smoothstep(.20,.40,origin.z*(1.+morph)));
     }
-    return Tile(frame.vp * vec4f(p, 1), p, normalize(vec3f(-data.y, 1, -data.z)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), data.wyz);
+    return Tile(onScreen(p), p, normalize(vec3f(-data.y, 1, -data.z)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), data.wyz);
 }
 
 // One world-anchored facet per cell. Project its offset on the local
@@ -338,7 +338,7 @@ fn surfaceColor(t:Tile)->vec4f{
     // Project last frame's pixel travel onto the local rib phase. The
     // rib footprint is the sum of spatial and shutter-time footprints.
     let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
-    let clip = frame.vp * vec4f(t.p, 1.);
+    let clip = straight(t.p);
     let old = frame.previous * clip;
     let viewport = frame.viewport.xy;
     let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
@@ -351,8 +351,8 @@ fn surfaceColor(t:Tile)->vec4f{
     if far>0. {
         let n=normalize(t.normal);
         let lit=terrainLight(t.p)*pastWalls;
-        let bounce=frame.ambient.rgb*(.71+.34*n.y+.15*n.x);
-        let key=frame.direct.rgb*lit*smoothstep(-.15,.76,dot(n,sun));
+        let bounce=frame.ambient.rgb*mix(.71+.34*n.y+.15*n.x,.10+1.05*skyOn(n),frame.look.x);
+        let key=frame.direct.rgb*lit*mix(smoothstep(-.15,.76,dot(n,sun)),sunOn(dot(n,sun)),frame.look.x);
         let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
         // A built wall is snow however steep it is.
         landscape=snow;
@@ -471,26 +471,28 @@ fn surfaceColor(t:Tile)->vec4f{
     + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
     let n = normalize(ground + crumb*.30 - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
-    let wrapped = saturate((dot(n, sun) + .16) / 1.16);
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
     let lit = softSunlight(t.p, n, deep) * shade;
-    let glow = lit * smoothstep(.03, .66, wrapped) * (1. - mix(.88, .30, deep) * cavity);
-    let bounce = dot(n, normalize(vec3f(-sun.x, 0.85, -sun.z)));
-    let sky = frame.ambient.rgb * (.49 + .28 * n.y + .34*bounce + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
+    let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .30, deep) * cavity);
+    let sky = frame.ambient.rgb * (skyOn(n) + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
     let light = frame.direct.rgb * glow;
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
     // The walls of a trench hide the sky that its floor would mirror.
     let gloss = ice + (.36+.65*scour.z) * crust + track * (.58 - .45 * deep) + .12 * cord;
-    let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
+    let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5*scour.x+.32*small.r+.18*(grain.x+.5));
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
     let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
-    let sparkle = max(crystals(w, ground, v, sun, pixel, 10., crystal, radius),
-        max(crystals(w, ground, v, sun, pixel, 2.9, crystal, radius),
-            crystals(w, ground, v, sun, pixel, .8, crystal, radius)));
+    // A third of the cost of snow, and nothing sparkles in the shade.
+    var sparkle = 0.;
+    if glow > .01 && frame.direct.w > 0. {
+        sparkle = max(crystals(w, ground, v, sun, pixel, 10., crystal, radius),
+            max(crystals(w, ground, v, sun, pixel, 2.9, crystal, radius),
+                crystals(w, ground, v, sun, pixel, .8, crystal, radius)));
+    }
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), vec3f(.30, .16, .04), deep));
-    color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
+    color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine;
     color += vec3f(1.0, 0.93, 0.82) * pow(saturate(dot(v, -sun)), 3.0) * lit * (0.06 + 0.14 * powder) * (1. - rock);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit);
     color *= 1.+.10*crumb.y;

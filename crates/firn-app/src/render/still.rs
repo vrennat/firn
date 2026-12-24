@@ -84,8 +84,9 @@ mod tests {
     #[test]
     fn both_ground_shaders_have_all_their_parts() {
         for (name, source) in [("live", super::GROUND), ("still", super::STILL)] {
-            let module = parse_str(source)
-                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+            let source = crate::render::whole(source);
+            let module = parse_str(&source)
+                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
             let mut taken = HashSet::new();
             for (_, thing) in module.global_variables.iter() {
                 if let Some(slot) = thing.binding {

@@ -2,7 +2,7 @@
 //! [`UserSettings`]. The settings screen draws from this table and keyboard and
 //! pad navigation edits through it, so the two cannot disagree.
 
-use crate::settings::{CameraPreset, GraphicsTier, HudMode, UiSize, Units, UserSettings};
+use crate::settings::{CameraPreset, GraphicsTier, HudMode, Picture, UiSize, Units, UserSettings};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OptionsTab {
@@ -50,7 +50,16 @@ impl OptionsTab {
                 StickDeadzone,
                 Rumble,
             ],
-            Self::Camera => &[Camera, FieldOfView, MotionBlur, ReducedMotion],
+            Self::Camera => &[
+                Camera,
+                Picture,
+                FieldOfView,
+                CameraShake,
+                MotionBlur,
+                LensCurve,
+                LensSnow,
+                ReducedMotion,
+            ],
             // The browser owns its window and frame pacing.
             Self::Display if cfg!(target_arch = "wasm32") => &[Graphics, UiSize, ShowFps],
             Self::Display => &[Fullscreen, Vsync, Graphics, UiSize, ShowFps],
@@ -77,8 +86,12 @@ pub enum OptionId {
     StickDeadzone,
     Rumble,
     Camera,
+    Picture,
     FieldOfView,
+    CameraShake,
     MotionBlur,
+    LensCurve,
+    LensSnow,
     ReducedMotion,
     Fullscreen,
     Vsync,
@@ -159,6 +172,7 @@ fn index_of<T: PartialEq>(all: &[T], value: T) -> usize {
 const UNITS: [Units; 2] = [Units::Metric, Units::Imperial];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
 const TIERS: [GraphicsTier; 2] = [GraphicsTier::Medium, GraphicsTier::High];
+const PICTURES: [Picture; 2] = [Picture::New, Picture::Classic];
 const UI_SIZES: [UiSize; 3] = [UiSize::Small, UiSize::Normal, UiSize::Large];
 
 impl OptionId {
@@ -175,7 +189,11 @@ impl OptionId {
             Self::Rumble => "Rumble Strength",
             Self::Camera => "Default Camera",
             Self::FieldOfView => "Field of View",
+            Self::Picture => "Picture",
+            Self::CameraShake => "Camera Shake",
             Self::MotionBlur => "Motion Blur",
+            Self::LensCurve => "Wide Lens Curve",
+            Self::LensSnow => "Snow on the Lens",
             Self::ReducedMotion => "Reduced Motion",
             Self::Fullscreen => "Fullscreen",
             Self::Vsync => "V-Sync",
@@ -203,9 +221,15 @@ impl OptionId {
             Self::StickDeadzone => "Raise this if the skier drifts with the stick at rest.",
             Self::Rumble => "Controller vibration from snow, chatter and landings.",
             Self::Camera => "The view each run starts in. You can still switch while skiing.",
-            Self::FieldOfView => "Wider feels faster and shows more. Narrower is calmer.",
+            Self::Picture => {
+                "Classic is the old picture and chase view. The V key switches at any time."
+            }
+            Self::FieldOfView => "Added to every view. Wider feels faster and shows more.",
+            Self::CameraShake => "Knocks from landings and the sway of the camera's arm.",
             Self::MotionBlur => "Blur from fast movement. Reduced Motion turns this off too.",
-            Self::ReducedMotion => "Removes camera shake, motion blur and sliding menus.",
+            Self::LensCurve => "How much a wide lens bends the edges. 0% keeps lines straight.",
+            Self::LensSnow => "Flakes on the glass after deep snow or a fall. They blow away.",
+            Self::ReducedMotion => "Removes camera shake, sway, motion blur and sliding menus.",
             Self::Fullscreen => "Fill the screen. F11 switches at any time.",
             Self::Vsync => "Stops tearing. Turn off for the lowest input delay.",
             Self::Graphics => {
@@ -227,7 +251,6 @@ impl OptionId {
             Self::PauseOnFocusLoss => &mut s.pause_on_focus_loss,
             Self::InvertLookY => &mut s.invert_look_y,
             Self::InvertLookX => &mut s.invert_look_x,
-            Self::MotionBlur => &mut s.motion_blur,
             Self::ReducedMotion => &mut s.reduced_motion,
             Self::Fullscreen => &mut s.fullscreen,
             Self::Vsync => &mut s.vsync,
@@ -242,6 +265,10 @@ impl OptionId {
             Self::StickDeadzone => &mut s.stick_deadzone,
             Self::Rumble => &mut s.rumble,
             Self::FieldOfView => &mut s.fov,
+            Self::CameraShake => &mut s.camera_shake,
+            Self::MotionBlur => &mut s.motion_blur,
+            Self::LensCurve => &mut s.lens_curve,
+            Self::LensSnow => &mut s.lens_snow,
             Self::MasterVolume => &mut s.volumes.master,
             Self::SnowVolume => &mut s.volumes.snow,
             Self::WindVolume => &mut s.volumes.wind,
@@ -274,9 +301,10 @@ impl OptionId {
             Self::Units => Control::Choice(&["Metric", "Imperial"], index_of(&UNITS, s.units)),
             Self::Hud => Control::Choice(OFF_ON, index_of(&HUDS, s.hud)),
             Self::Camera => Control::Choice(
-                &["Chase", "Close", "First Person"],
+                const { &CameraPreset::LABELS },
                 index_of(&CameraPreset::ALL, s.camera),
             ),
+            Self::Picture => Control::Choice(&["New", "Classic"], index_of(&PICTURES, s.picture)),
             Self::Graphics => Control::Choice(&["Medium", "High"], index_of(&TIERS, s.tier)),
             Self::UiSize => Control::Choice(
                 &["Small", "Normal", "Large"],
@@ -308,6 +336,7 @@ impl OptionId {
                     Self::Units => pick(&UNITS, i, &mut s.units),
                     Self::Hud => pick(&HUDS, i, &mut s.hud),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),
+                    Self::Picture => pick(&PICTURES, i, &mut s.picture),
                     Self::Graphics => pick(&TIERS, i, &mut s.tier),
                     Self::UiSize => pick(&UI_SIZES, i, &mut s.ui_size),
                     _ => {}
@@ -361,7 +390,7 @@ mod tests {
                 assert_eq!(s, default, "{id:?} did not reset");
             }
         }
-        assert_eq!(seen.len(), 23);
+        assert_eq!(seen.len(), 27);
     }
 
     #[test]
@@ -376,7 +405,7 @@ mod tests {
         }
         assert_eq!(s.volumes.master, 0.0);
         let before = s.camera;
-        for _ in 0..3 {
+        for _ in CameraPreset::ALL {
             OptionId::Camera.adjust(&mut s, 1);
         }
         assert_eq!(s.camera, before);
