@@ -242,7 +242,13 @@ impl Skier {
         let [k, c] = self.tune.waist_joint;
         let pull = (joint[0] - joint[1]) * k
             + (self.pelvis.velocity_at(at) - self.upper.velocity_at(at)) * c;
-        let bend = drive.waist.clamp_length_max(self.tune.waist_torque);
+        // Leave the pelvis the torque it needs and pass the rest on. Count what
+        // the legs really gave: a leg at its limit would otherwise spin the
+        // light pelvis. With nothing to stand on, the waist can only square the
+        // pelvis up with the heavy upper body.
+        let given = on_pelvis.1 + drive.assist - (at - self.pelvis.com()).cross(pull);
+        let bend = given * drive.grounded - drive.pelvis;
+        let bend = bend.clamp_length_max(self.tune.waist_torque);
         let on_upper = (pull, bend + (at - self.upper.com()).cross(pull));
         on_pelvis.0 -= pull;
         on_pelvis.1 -= bend + (at - self.pelvis.com()).cross(pull);
