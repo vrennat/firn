@@ -305,7 +305,7 @@ impl Default for UserSettings {
 impl UserSettings {
     /// Clamps every numeric and indexed field into valid ranges.
     pub fn sanitized(mut self) -> Self {
-        self.schema_version = 1;
+        self.schema_version = self.schema_version.max(1);
         self.fov = if self.fov.is_finite() {
             self.fov.clamp(42.0, 95.0)
         } else {
@@ -381,6 +381,12 @@ impl UserSettings {
     }
 
     pub fn save(&self, storage: &dyn Storage) -> Result<(), String> {
+        if self.schema_version > 1 {
+            return Err(format!(
+                "Settings version {} is newer than this build",
+                self.schema_version
+            ));
+        }
         let data = self.to_ron()?;
         storage.save(SETTINGS_KEY, &data)
     }
@@ -658,5 +664,16 @@ mod tests {
         assert_eq!(clean.volumes.master, 0.0);
         assert_eq!(clean.drop_index, 6);
         assert_eq!(clean.weather_index, 4);
+    }
+
+    #[test]
+    fn future_settings_are_not_overwritten_by_this_build() {
+        let storage = MemoryStorage::default();
+        let future = "(schema_version: 55, fov: 63.0, future_mode: true)";
+        storage.save(SETTINGS_KEY, future).unwrap();
+        let s = UserSettings::load(&storage);
+        assert_eq!(s.fov, 63.0);
+        assert!(s.save(&storage).is_err());
+        assert_eq!(storage.load(SETTINGS_KEY).as_deref(), Some(future));
     }
 }
