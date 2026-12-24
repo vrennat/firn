@@ -1,0 +1,148 @@
+//! Live, consecutive chase frames. Use the same timestamped inputs, interpolation,
+//! snow drains and drawing path as windowed play, including during warm-up.
+use super::{Camera, Gpu, Renderer, Ride, read_pixels};
+use crate::game::loader::load_or_generate_sync;
+use firn_sim::{
+    pilot::{Pilot, Plan, aim},
+    sim::{Setup, Spawn},
+    ski::SkiPreset,
+    skier::Assist,
+    snapshot::SkierMode,
+    terrain::Terrain,
+    test_hill::Lane,
+    trials::Trial,
+    weather::presets,
+};
+use glam::DVec3;
+use std::{fs, io::BufWriter, path::Path};
+
+const DT: f64 = 1. / 60.;
+
+fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
+    let (terrain, action) = name
+        .trim_start_matches("robot-")
+        .split_once('-')
+        .ok_or("expected robot-{hill|mountain}-action")?;
+    let (trial, frames) = match action {
+        "carve" => ("links-firm", 105),
+        "slip" => ("slip", 114),
+        "powder" => ("links-powder", 116),
+        "crash" => ("random", 0),
+        "glide" => ("turn-firm", 54),
+        _ => return Err("unknown pilot action".into()),
+    };
+    let trial = Trial::named(trial).unwrap();
+    let powder = action == "powder";
+    let crash = action == "crash";
+    let setup = Setup {
+        ski: if powder {
+            SkiPreset::Powder
+        } else {
+            SkiPreset::AllMountain
+        },
+        assist: if crash {
+            Assist::Raw
+        } else {
+            Assist::default()
+        },
+        ..Setup::default()
+    };
+    let mut spawn = Spawn {
+        heading: aim(-trial.start),
+        speed: if crash { 18. } else { trial.speed },
+        ..Spawn::default()
+    };
+    let snow = Default::default();
+    let tune = Default::default();
+    let ride = match terrain {
+        "hill" => {
+            let lane = if powder { Lane::Powder } else { Lane::Groomed };
+            spawn.x = lane.centre();
+            spawn.z = if trial.slope >= 20. || crash {
+                194.
+            } else {
+                45.
+            };
+            let mut ride = Ride::real_test_hill(lane, setup, tune, snow);
+            ride.restart(Some(spawn));
+            ride
+        }
+        "mountain" => {
+            let preset = &presets()[0];
+            let world = load_or_generate_sync(preset, &snow)?;
+            (spawn.x, spawn.z) = if powder || crash {
+                (1570., 610.)
+            } else {
+                (2850., 1080.)
+            };
+            let n = world.surface(spawn.x, spawn.z).normal();
+            let down = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
+            spawn.heading = glam::DQuat::from_rotation_y(-trial.start) * down;
+            Ride::real_mountain(world, spawn, setup, tune, snow)?
+        }
+        _ => return Err("unknown pilot terrain".into()),
+    };
+    let plan = if action == "glide" {
+        Plan::Glide
+    } else {
+        trial.plan
+    };
+    Ok((ride, Pilot::new(plan, 42), frames))
+}
+
+pub(super) fn run(
+    name: &str,
+    out: &Path,
+    frames: usize,
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    mut renderer: Renderer,
+) -> Result<(), String> {
+    let (mut ride, mut pilot, mut end) = start(name)?;
+    let target = texture.create_view(&Default::default());
+    let extent = texture.size();
+    let size = [extent.width, extent.height];
+    let mut camera = Camera::default();
+    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let mut crash = None;
+    for frame in 1..=600 + frames {
+        let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), || {});
+        if s.mode == SkierMode::Crashed && crash.is_none() {
+            crash = Some(frame);
+            if end == 0 {
+                end = frame + 42;
+            }
+            eprintln!("fell at frame {frame}");
+        }
+        let view = camera.update(&s, &*ride.hill, DT, Default::default(), Default::default());
+        renderer.draw(gpu, &target, size, &mut ride, &s, view);
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        if frame == end {
+            let k = &s.skis;
+            eprintln!(
+                "{name} {frame} {:?} {:?} {:.2} m/s edge {:?} slip {:?} sink {:?} effort {:.2}",
+                s.mode,
+                k[0].surface,
+                s.velocity.length(),
+                k.map(|v| v.edge_angle.to_degrees()),
+                k.map(|v| v.slip_speed),
+                k.map(|v| v.sinkage),
+                s.control.effort
+            );
+            let pixels = read_pixels(gpu, texture, extent);
+            let file =
+                fs::File::create(out.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
+            let mut png = png::Encoder::new(BufWriter::new(file), size[0], size[1]);
+            png.set_color(png::ColorType::Rgba);
+            let mut writer = png.write_header().map_err(|e| e.to_string())?;
+            writer
+                .write_image_data(&pixels)
+                .map_err(|e| e.to_string())?;
+            writer.finish().map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+    }
+    Err("pilot did not crash".into())
+}

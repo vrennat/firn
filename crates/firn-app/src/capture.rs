@@ -1,3 +1,4 @@
+mod robot;
 use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
@@ -51,6 +52,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         sample_count: 1,
         view_formats: &[],
     });
+    if name.starts_with("robot-") {
+        return robot::run(name, out, frames, &gpu, &texture, renderer);
+    }
     let mut ride = match name {
         "groomed-carve" | "sled" | "vista" => Ride::new(Lane::Groomed),
         "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),

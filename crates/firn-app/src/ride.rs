@@ -509,6 +509,16 @@ impl Ride {
         &mut self,
         dt: f64,
         input: InputFrame,
+        after_tick: impl FnMut(),
+    ) -> Snapshot {
+        self.advance_driven(dt, |_| input, after_tick)
+    }
+
+    /// A pilot reads the latest state before each tick, even within a frame.
+    pub fn advance_driven(
+        &mut self,
+        dt: f64,
+        mut drive: impl FnMut(&Self) -> InputFrame,
         mut after_tick: impl FnMut(),
     ) -> Snapshot {
         let clamped = dt.clamp(0., 0.05);
@@ -524,7 +534,7 @@ impl Ride {
         self.remainder -= ticks as f64 * TICK;
         let mut events = Vec::new();
         for _ in 0..ticks {
-            let finished = self.step(input);
+            let finished = self.step(drive(self));
             events.extend_from_slice(&self.sim.snapshot().events);
             after_tick();
             if finished {
