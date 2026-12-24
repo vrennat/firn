@@ -274,6 +274,16 @@ fn around(d: vec3f, rough: f32) -> vec3f {
     return mix(ground, far, smoothstep(-soft, soft, up + .02));
 }
 
+// Snow on the skier, in the same light as the snow under the skis: sunny lumps
+// stay just below white, and their other side takes the blue of the sky. `lump`
+// is how high a place is in its clump, 0 to 1.
+fn clinging(n: vec3f, lit: f32, open: f32, lump: f32) -> vec3f {
+    let sun = frame.direct.rgb * sunOn(dot(n, frame.sun.xyz)) * lit;
+    // The slope he stands on lights him from all sides, from below the most.
+    let sky = frame.ambient.rgb * max(skyOn(n), .10) + vec3f(.17, .21, .25) * (.8 - .3 * n.y);
+    return vec3f(.76, .87, .965) * (sun + sky * open) * mix(.72, 1., lump);
+}
+
 // The alpha stays 0: the camera travels with the skier, and the last pass blurs
 // only what has alpha.
 struct Shade {
@@ -346,6 +356,7 @@ struct Shade {
     // as dust and then in clumps. It follows the cloth, not the air.
     let load = skier.origin.w * t.state.y;
     var snow = 0.;
+    var lump = 1.;
     if load > .004 {
         let s = t.bind;
         let clump = .55 * grain(s * 46.) + .29 * grain(s * 105. + 7.) + .16 * grain(s * 240.);
@@ -354,12 +365,13 @@ struct Shade {
         let deep = smoothstep(.70 - .62 * want, .82 - .62 * want, clump) * smoothstep(.02, .22, want);
         let dust = .30 * smoothstep(.0, .6, want) * smoothstep(.42, .78, grain(s * 330.));
         snow = saturate(max(deep, dust));
+        // Thin at its rim, high in its middle.
+        lump = smoothstep(.70 - .62 * want, 1.05 - .62 * want, clump);
         n = normalize(mix(n, flat_n + (vec3f(grain(s * 70.), grain(s * 70. + 9.), grain(s * 70. + 21.)) - .5) * .9, deep * .8));
     }
     // Only fresh snow is as white as that: white plastic keeps its shape.
     let bright = max(dye.x, max(dye.y, dye.z));
     dye *= 1. - .24 * bright * bright * bright;
-    dye = mix(dye, vec3f(.90, .94, .99), snow);
     gloss *= 1. - snow;
 
     let sun = frame.sun.xyz;
@@ -385,20 +397,20 @@ struct Shade {
         let glare = pow(saturate(dot(r, sun)), 900.) * 14. + pow(saturate(dot(r, sun)), 60.) * .55;
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3);
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit) + seen * glass * (.55 + .45 * open) * 1.45;
-        c = mix(c, vec3f(.90, .94, .99) * (fill + frame.direct.rgb * saturate(ndl) * lit), snow);
+        c = mix(c, clinging(n, lit, open, lump), snow);
         return Shade(vec4f(air(t.p, c), 0.), veil(t.pos));
     }
 
     // Pile and folds let a little sun around the edge.
-    let wrap = select(select(.10, .28, m.sheen > .4), .34, weave == SKIN) + .25 * snow;
+    let wrap = select(select(.10, .28, m.sheen > .4), .34, weave == SKIN);
     let key = frame.direct.rgb * 1.2 * saturate((ndl + wrap) / (1. + wrap)) * lit * mix(1., hollow, .5);
     var c = dye * (fill + key);
     if weave == SKIN {
         // Blood under the skin warms the edge of the shadow.
-        c += dye * vec3f(.34, .07, .03) * frame.direct.rgb * lit * saturate(.45 - abs(ndl - .05)) * (1. - snow);
+        c += dye * vec3f(.34, .07, .03) * frame.direct.rgb * lit * saturate(.45 - abs(ndl - .05));
     }
     // Metal hides its own colour in what it mirrors.
-    let metal = m.metal * (1. - snow);
+    let metal = m.metal;
     let tight = exp2(2. + 9. * gloss);
     let tint = mix(vec3f(.045), dye, metal);
     let fresnel = tint + (1. - tint) * pow(1. - saturate(dot(half, v)), 5.);
@@ -408,9 +420,9 @@ struct Shade {
         let along = normalize(cross(cross(vec3f(0., 1., 0.), n) + vec3f(1e-3), n));
         let s = sqrt(max(0., 1. - pow(dot(along, half), 2.)));
         spark = (.55 * pow(s, 36.) + .25 * pow(s, 9.)) * saturate(ndl + .3) * lit * m.gloss * 2.;
-        c += frame.direct.rgb * spark * mix(vec3f(.5), dye * 3., .5) * (1. - snow);
+        c += frame.direct.rgb * spark * mix(vec3f(.5), dye * 3., .5);
     } else {
-        c += min(frame.direct.rgb * fresnel * spark, vec3f(6.)) * (1. - snow);
+        c += min(frame.direct.rgb * fresnel * spark, vec3f(6.));
         let smooth_ = smoothstep(.25, .8, gloss);
         if smooth_ > 0. {
             let r = reflect(-v, n);
@@ -419,7 +431,8 @@ struct Shade {
         }
     }
     // Light caught in the pile of cloth at a slant.
-    let fuzz = m.sheen * pow(1. - ndv, 3.) * (1. - snow);
+    let fuzz = m.sheen * pow(1. - ndv, 3.);
     c += mix(dye, vec3f(.6, .75, 1.), .45) * fuzz * (fill + .35 * frame.direct.rgb * lit * saturate(ndl + .5));
+    c = mix(c, clinging(n, lit, open, lump), snow);
     return Shade(vec4f(air(t.p, c), 0.), veil(t.pos));
 }
