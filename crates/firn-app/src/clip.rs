@@ -27,6 +27,7 @@ pub struct Clip {
     material: Texture,
     deform: Texture,
     memory: Texture,
+    grains: TextureView,
 }
 #[derive(Clone, Copy)]
 struct Rect {
@@ -119,7 +120,7 @@ fn upload<T: bytemuck::Pod>(q: &Queue, t: &Texture, r: Rect, l: usize, data: &[T
     );
 }
 impl Clip {
-    pub fn new(d: &Device) -> Self {
+    pub fn new(d: &Device, q: &Queue) -> Self {
         let mut indices = vec![];
         let mut ranges = vec![];
         for k in 0..5 {
@@ -155,7 +156,14 @@ impl Clip {
                 TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             )
         };
+        // Four independent value fields per filtered tap. The shader
+        // combines them in metres at unrelated scales and orientations.
+        let grains = make("snow grain", 512, 1, TextureFormat::Rgba8Unorm);
+        let mut rng = firn_sim::math::Pcg32::new(813, 291);
+        let grain: Vec<u32> = (0..512 * 512).map(|_| rng.next_u32().to_le()).collect();
+        upload(q, &grains, Rect::square(IVec2::ZERO, 512), 0, &grain);
         Self {
+            grains: grains.create_view(&Default::default()),
             index,
             ranges,
             rings: [4; LEVELS],
@@ -186,6 +194,7 @@ impl Clip {
         items.extend(views.iter().map(BindingResource::TextureView));
         items.push(BindingResource::TextureView(&grooves.view));
         items.push(BindingResource::Sampler(&grooves.sampler));
+        items.push(BindingResource::TextureView(&self.grains));
         bind(d, layout, &items)
     }
     fn fill(

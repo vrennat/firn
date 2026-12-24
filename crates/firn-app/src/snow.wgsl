@@ -5,6 +5,13 @@
 @group(0) @binding(5) var imprints: texture_2d<f32>;
 @group(0) @binding(6) var bilinear: sampler;
 
+@group(0) @binding(7) var grains: texture_2d<f32>;
+
+fn field(p:vec2f)->vec4f{
+    let f=fract(p);
+    return textureSampleLevel(grains,bilinear,(floor(p)+.5+f*f*(3.-2.*f))/512.,0.);
+}
+
 fn detail(p: vec2f) -> vec4f {
     let d = textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0);
     let depth = d.x * d.x * .38;
@@ -135,11 +142,13 @@ fn history(p: vec2f) -> f32 {
     let crust = t.b.x;
     let wet = t.b.y;
     let hoar = t.b.z;
-    let rock = max(t.b.w,1.-smoothstep(.58,.79,t.normal.y+.105*(noise(p*1.14)-.5)));
-    let drift = noise(p * .57) + .45 * noise(p * 1.41 + 17.);
-    let grains=p*vec2f(68.-wind*36.,76.+24.*wind);
-    let grain = vec2f(noise(grains+drift), noise(grains.yx*1.19-drift))-.5;
-    let fine = 1. - smoothstep(.005, .025, length(fwidth(p)));
+    let big=field(p*.57);
+    let small=field(p*1.41+17.);
+    let rock=max(t.b.w,1.-smoothstep(.58,.79,t.normal.y+.105*(small.y-.5)));
+    let drift=big.r+.45*small.r;
+    let grain=field(p*vec2f(68.-wind*36.,76.+24.*wind)+drift).xy-.5;
+    let footprint=length(fwidth(p));
+    let fine = 1. - smoothstep(.005, .025, footprint);
     // Project last frame's pixel travel onto the local rib phase. The
     // rib footprint is the sum of spatial and shutter-time footprints.
     let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
@@ -149,9 +158,16 @@ fn history(p: vec2f) -> f32 {
     let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
     let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * .52;
     let ribs = sin(lines) * cord * (1. - smoothstep(.65, 3.12, fwidth(lines) + shutter)) * (1. - track);
-    let ripple = sin(p.y * 15. + drift * 6.) * wind;
-    let bump = (grain * (.057+.043*powder+.096*crust+.12*rock) + frame.groom.xy * (.093 * ribs) + vec2f(0., .18 * ripple)) * fine
-    + (vec2f(noise(p * 2.1), noise(p * 2.4 + 4.))-.5) * (.044 + .028 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
+    // Wind scour leaves long asymmetric flutes and short crossing
+    // capillaries. Both disappear before their wavelength is subpixel.
+    let fetch=vec2f(.94*p.x+.34*p.y,.94*p.y-.34*p.x);
+    let scour=field(fetch*vec2f(.83,4.7)+big.gb*1.6);
+    let ripple=sin(fetch.y*18.+drift*7.+scour.z*2.)*(.38+.62*small.z);
+    let flute=pow(scour.x,3.)-.22;
+    let relief=(1.-smoothstep(.026,.12,footprint))*(1.-cord);
+    let dune=relief*vec2f(-.34,.94)*((.19*wind+.016*powder)*ripple+(.27*wind+.044*powder+.065*crust)*flute);
+    let bump = dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
+    + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
     let n = normalize(t.normal - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
     let wrapped = saturate((dot(n, sun) + .16) / 1.16);
@@ -163,12 +179,12 @@ fn history(p: vec2f) -> f32 {
     let light = frame.direct.rgb * glow;
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
-    let gloss = ice + .45 * crust + track * .58 + .12 * cord;
+    let gloss = ice + (.36+.65*scour.z) * crust + track * .58 + .12 * cord;
     let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
     let crystal = saturate(.07 + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
     let sparkle = crystals(p, v, 10., crystal, radius) + crystals(p.yx + 8., v, 2.9, crystal, radius) * 1.5 + crystals(p, v, .8, crystal, radius);
-    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs) * (1. - .34 * cavity);
+    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.04*powder)) * (1. - .34 * cavity);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));

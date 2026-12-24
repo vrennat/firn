@@ -230,6 +230,11 @@ impl Renderer {
                     multisampled: false,
                 },
                 BindingType::Sampler(SamplerBindingType::Filtering),
+                BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
             ],
         );
         let forward = stages(d, &[&scene, &light.layout]);
@@ -275,7 +280,7 @@ impl Renderer {
             1,
         );
         let frames = std::array::from_fn(|_| buffer(d, size_of::<Frame>(), BufferUsages::UNIFORM));
-        let clip = Clip::new(d);
+        let clip = Clip::new(d, &g.queue);
         let grooves = crate::grooves::Grooves::new(d);
         let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &grooves));
         let tuning = crate::character::CharacterTuning::default();
