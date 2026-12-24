@@ -758,11 +758,11 @@ impl Controller {
         // Pressing the front of the skis moves the snow's side push forward, which
         // turns everything at once. The body soon tips the other way, so it only
         // bridges the time until the body itself has moved.
-        let ahead = clamp(
-            -t.quick_press * (f.yaw_rate - rate) * sideways.signum(),
-            -0.12,
-            0.12,
-        ) * smoothstep(0.05, 0.25, fabs(sideways));
+        let [by_rate, by_skid, most, free] = t.quick_press;
+        let over = f.skid - clamp(f.skid, -free, free);
+        let swing = by_rate * (f.yaw_rate - rate) + by_skid * over * follow;
+        let ahead =
+            clamp(-swing * sideways.signum(), -most, most) * smoothstep(0.05, 0.25, fabs(sideways));
         let flexing = flexing + ahead * force.dot(n) * moving;
         // Pressed too far forward or back, an edged ski lifts its other end out
         // of the groove and spins.

@@ -18,7 +18,7 @@ macro_rules! knobs {
 /// asks for (`hold`, `grip_reserve`, `most_side`, ...) must stay out of here: the
 /// search once "won" by never leaning at all.
 pub const KNOBS: &[Knob] = knobs![
-    0.2 caught[0], 0.2 caught[1], 0.3 waist_room, 0.5 skid[0], 0.5 quick_press, 0.4 leg_spare, 0.4 edge_trim[0], 0.3 creep[1], 0.3 slip[1], 0.1 deep_hold,
+    0.2 caught[0], 0.2 caught[1], 0.3 waist_room, 0.5 skid[0], 0.4 quick_press[0], 0.4 quick_press[1], 0.2 quick_press[2], 0.3 quick_press[3], 0.4 leg_spare, 0.4 edge_trim[0], 0.3 creep[1], 0.3 slip[1], 0.1 deep_hold,
     0.3 deep_learn,
     0.3 balance[0], 0.3 balance[1], 0.5 lean_rate[0], 0.5 lean_rate[1], 0.5 lean_rate[2],
     0.4 counter_edge, 0.4 first_edge, 0.3 slip[0], 0.3 least_push, 0.4 tail_trim, 0.4 deep_trim, 0.4 deep_press, 0.4 deep_point, 0.4 deep_steer, 0.3 deep_lean, 0.4 press[0], 0.4 press[1], 0.3 press[2],
