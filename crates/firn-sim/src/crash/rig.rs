@@ -120,7 +120,12 @@ impl Ragdoll {
         for i in 1..N {
             let j = joints[i - 1];
             if i < SKI || s.attached[i - SKI] {
-                bodies[i].pose.p = bodies[j.parent].pose.point(j.a) - bodies[i].pose.q * j.b;
+                // Fit the limits before assigning momentum. A pose correction
+                // divided by the first millisecond would look like an impact.
+                let parent = bodies[j.parent].pose;
+                let rel = parent.q.conjugate() * bodies[i].pose.q;
+                bodies[i].pose.q = (parent.q * j.limit.project(rel)).normalize();
+                bodies[i].pose.p = parent.point(j.a) - bodies[i].pose.q * j.b;
             }
         }
         for (i, b) in bodies.iter_mut().enumerate() {

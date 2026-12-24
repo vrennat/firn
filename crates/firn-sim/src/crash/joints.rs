@@ -112,6 +112,14 @@ impl Ragdoll {
         let mut lambda = [DVec3::ZERO; N];
         let alpha = self.tune.compliance / (h * h);
         let old = self.bodies.map(|b| b.pose);
+        // Last tick's split floor corrections can leave anchors apart.
+        // Solve only this step's motion. The final projection below closes
+        // the old gaps without feeding them back as velocity.
+        let mut gap = [DVec3::ZERO; N];
+        for i in 1..N {
+            let j = self.joints[i - 1];
+            gap[i] = old[i].point(j.b) - old[j.parent].point(j.a);
+        }
         for b in &mut self.bodies {
             b.pose.p += b.velocity * h;
             b.pose.q = rotate(b.pose.q, b.spin * h);
@@ -127,7 +135,7 @@ impl Ragdoll {
                 let (ia, ib) = (a.inertia.x.recip(), b.inertia.x.recip());
                 let ra = a.pose.q * j.a;
                 let rb = b.pose.q * j.b;
-                let c = b.pose.p - a.pose.p + rb - ra;
+                let c = b.pose.p - a.pose.p + rb - ra - gap[i];
                 let w = a.mass.recip()
                     + b.mass.recip()
                     + ia * ra.length_squared()
