@@ -386,6 +386,13 @@ impl Renderer {
             dof: [0., 0.],
         }
     }
+    /// Forgets the last skier, so that the next starts with cloth at rest.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_skier(&mut self) {
+        self.animator = crate::character::Animator::new(&Default::default());
+        self.pose_time = None;
+    }
+
     pub fn camera_cut(&mut self) {
         self.history = None;
     }
