@@ -146,6 +146,8 @@ pub struct Grind {
     lift: f64,
     scrub: f64,
     pub moment: Option<Moment>,
+    /// Ran into a rail this hard, m/s.
+    pub blow: f64,
 }
 
 /// The skier against one rail.
@@ -205,6 +207,7 @@ impl Grind {
         dt: f64,
     ) -> InputFrame {
         self.moment = None;
+        self.blow = 0.0;
         self.pull = DVec3::ZERO;
         let rails = terrain.rails();
         if rails.is_empty() {
@@ -223,6 +226,9 @@ impl Grind {
                 self.come_down(s, terrain);
                 self.aim(s, rails, input, dt);
             }
+        }
+        if matches!(self.mode, Mode::Free | Mode::Aim) || self.time > 0.4 && !self.touching() {
+            self.bump(s, rails);
         }
         let wanted = match self.mode {
             Mode::On | Mode::Away => 1.0,
@@ -317,6 +323,38 @@ impl Grind {
         self.lean = 0.0;
         if self.touching() && seen.s > -0.1 {
             self.land(s, rail, &seen);
+        }
+    }
+
+    /// Legs against the side or the end of a rail. A soft knock pushes the skier
+    /// off it.
+    fn bump(&mut self, s: &Skier, rails: &[Rail]) {
+        for rail in rails {
+            let (middle, reach) = rail.ball();
+            if s.pelvis.pose.p.distance(middle) > reach + 1.5 {
+                continue;
+            }
+            for foot in &s.feet {
+                let at = rail.nearest(foot.pose.p, None);
+                if !(0.0..=rail.length()).contains(&at) {
+                    continue;
+                }
+                let f = rail.at(at);
+                let off = foot.pose.p - f.p;
+                let (high, side) = (off.dot(f.up), off.dot(f.left));
+                let room = rail.half() + self.tune.shin;
+                if high > -0.08 || high < -rail.plan.height - 0.2 || fabs(side) > room {
+                    continue;
+                }
+                let out = if side < 0.0 { -1.0 } else { 1.0 };
+                let mut blow = -foot.velocity.dot(f.left) * out;
+                if at < 0.5 {
+                    blow = fmax(blow, foot.velocity.dot(f.along));
+                }
+                self.blow = fmax(self.blow, blow);
+                let push = 90.0 * (room - fabs(side)) + 8.0 * fmax(blow, 0.0);
+                self.pull += f.left * (out * fmin(push, self.tune.pull[1]));
+            }
         }
     }
 

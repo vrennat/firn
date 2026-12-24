@@ -1,5 +1,7 @@
 //! Built worlds as files, little-endian. Only the expensive static inputs are in
 //! them. Placement and land maps are made again, and weather is applied apart.
+use crate::mountain::Ground;
+use crate::park::Park;
 use crate::{Mountain, Mountainside, World, maps, sample::Sample, snow};
 use std::sync::Arc;
 
@@ -34,6 +36,7 @@ fn parse_raw(
         mountain: mountain.clone(),
         ground: vec![],
         mask: vec![],
+        park: None,
     };
     let ground = 4 * side.n() * side.n();
     let mask = side.m() * side.m();
@@ -57,6 +60,10 @@ fn parse_raw(
         return Err("invalid mask".into());
     }
     side.mask = mask.to_vec();
+    if let Ground::Lanes(plan) = &mountain.ground {
+        let park = Park::build(plan, mountain.size, mountain.heights, mountain.seed);
+        side.park = Some(Box::new(park));
+    }
     Ok((side, rays.as_chunks::<16>().0.to_vec()))
 }
 
@@ -147,6 +154,7 @@ impl World {
             horizon,
             placement: Default::default(),
             drops: vec![],
+            rails: Default::default(),
         }
     }
 }

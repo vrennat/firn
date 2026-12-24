@@ -257,6 +257,7 @@ pub struct Renderer {
     sky: RenderPipeline,
     caster: RenderPipeline,
     clip: Clip,
+    dye: crate::dye::Dye,
     /// Which hill the snow mesh and the tracks were drawn for.
     ground: u64,
     grooves: crate::grooves::Grooves,
@@ -278,7 +279,11 @@ impl Renderer {
         let d = &g.device;
         let module = shader(
             d,
-            concat!(include_str!("light.wgsl"), include_str!("snow.wgsl")),
+            concat!(
+                include_str!("light.wgsl"),
+                include_str!("snow.wgsl"),
+                include_str!("dye.wgsl")
+            ),
         );
         let light = Light::new(d);
         let scene = layout(
@@ -308,10 +313,12 @@ impl Renderer {
         );
         let forward = stages(d, &[&scene, &light.layout]);
         let depth = stages(d, &[&scene]);
+        let dye = crate::dye::Dye::new(g);
+        let painted = stages(d, &[&scene, &light.layout, &dye.layout]);
         let terrain = pipeline_culled(
             d,
             &module,
-            Some(&forward),
+            Some(&painted),
             "land",
             Some(("snow", HDR.into())),
             &[],
@@ -377,6 +384,7 @@ impl Renderer {
             sky,
             caster,
             clip,
+            dye,
             ground: 0,
             grooves,
             frames,
@@ -517,6 +525,7 @@ impl Renderer {
             .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         self.ranges.prepare(g, ride, sun, &mut self.light);
         self.objects.place_flags(ride);
+        self.dye.place(g, ride);
         let vp = view.matrix(w as f32 / h as f32);
         let wind_raw = ride.wind();
         let (hill, live_tiles, spray, extras) = ride.snow();
@@ -631,6 +640,7 @@ impl Renderer {
             pass.set_pipeline(&self.terrain);
             pass.set_bind_group(0, &self.groups[0], &[]);
             pass.set_bind_group(1, &self.light.group, &[]);
+            pass.set_bind_group(2, &self.dye.group, &[]);
             #[cfg(not(target_arch = "wasm32"))]
             let frozen = self.still.is_some();
             #[cfg(target_arch = "wasm32")]

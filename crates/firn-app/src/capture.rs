@@ -1,4 +1,5 @@
 mod logged;
+mod park;
 mod robot;
 use crate::{
     camera::Camera,
@@ -59,6 +60,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     });
     if name.starts_with("robot-") {
         return robot::run(name, out, frames, &gpu, &texture, renderer);
+    }
+    if name.starts_with("park-") {
+        return park::run(name, place, out, &gpu, &texture, renderer);
     }
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;

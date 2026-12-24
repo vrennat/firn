@@ -44,6 +44,10 @@ pub enum Matter {
 }
 
 impl Style {
+    /// The top falls away to both sides.
+    fn round(self) -> bool {
+        matches!(self, Self::Tube | Self::Log)
+    }
     pub fn matter(self) -> Matter {
         match self {
             Self::Tube | Self::Square | Self::Wall => Matter::Steel,
@@ -89,6 +93,13 @@ pub struct Plan {
 
 fn round() -> f64 {
     0.9
+}
+
+impl Plan {
+    /// Along the rail, m.
+    pub fn length(&self) -> f64 {
+        self.legs.iter().map(|l| l.long).sum()
+    }
 }
 
 /// The snow in front of a rail.
@@ -165,10 +176,21 @@ impl Lip {
         0.7 + 1.6 * self.rise
     }
 
-    /// Farthest its snow reaches from the top, m.
-    pub fn reach(&self) -> f64 {
+    /// West, north, east and south end of its snow.
+    pub fn bounds(&self) -> [f64; 4] {
         let side = self.half + self.shoulder();
-        sqrt(self.run * self.run + side * side)
+        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for (u, v) in [
+            (-self.run, side),
+            (-self.run, -side),
+            (Self::BACK, side),
+            (Self::BACK, -side),
+        ] {
+            let x = self.top.x + self.along.x * u + self.along.z * v;
+            let z = self.top.z + self.along.z * u - self.along.x * v;
+            b = [fmin(b[0], x), fmin(b[1], z), fmax(b[2], x), fmax(b[3], z)];
+        }
+        b
     }
 
     /// Snow it puts on the ground at a point, and how that changes along x and z.
@@ -221,7 +243,7 @@ impl Rail {
         along: DVec3,
     ) -> Self {
         let along = DVec3::new(along.x, 0.0, along.z).normalize_or(DVec3::Z);
-        let length: f64 = plan.legs.iter().map(|l| l.long).sum();
+        let length = plan.length();
         let count = floor(length / STEP + 0.5) as usize;
         // The snow a little up and down the hill, so that a bump under one end
         // does not tilt the rail.
@@ -334,7 +356,7 @@ impl Rail {
 
     /// Both skis side by side do not fit on top of it.
     pub fn narrow(&self) -> bool {
-        self.plan.width < 0.3 || self.plan.style == Style::Log
+        self.plan.width < 0.3 || self.plan.style.round()
     }
 
     /// The rail `s` metres along it. Past the ends it goes straight on.
@@ -397,19 +419,30 @@ impl Rail {
             return None;
         }
         let nose = clamp(1.0 - s / NOSE[1], 0.0, 1.0);
-        let round = match self.plan.style {
-            Style::Tube | Style::Log => half - sqrt(fmax(half * half - y * y, 0.0)),
-            _ => 0.0,
+        let round = if self.plan.style.round() {
+            half - sqrt(fmax(half * half - y * y, 0.0))
+        } else {
+            0.0
         };
         Some(NOSE[0] * nose * nose + round)
     }
 
+    /// A ball of the rail nearest to a point, for a body that falls against it:
+    /// its middle and radius.
+    pub fn near(&self, p: DVec3) -> (DVec3, f64) {
+        let f = self.at(clamp(self.nearest(p, None), 0.0, self.length()));
+        let r = clamp(self.half(), 0.05, 0.2);
+        let room = self.half() - r;
+        let side = clamp((p - f.p).dot(f.left), -room, room);
+        (f.p + f.left * side - f.up * r, r)
+    }
+
     /// How far from the middle a base still finds something to stand on, m.
     pub fn bearing(&self) -> f64 {
-        match self.plan.style {
-            // The shoulders of a tube fall away.
-            Style::Tube | Style::Log => fmin(0.6 * self.half(), 0.09),
-            _ => self.half(),
+        if self.plan.style.round() {
+            fmin(0.6 * self.half(), 0.09)
+        } else {
+            self.half()
         }
     }
 }

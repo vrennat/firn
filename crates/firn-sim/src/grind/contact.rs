@@ -37,7 +37,7 @@ fn brace(load: &mut ExternalLoad, arm: DVec3, n: DVec3, stiff: f64) {
 
 impl Grind {
     /// Push of the rail in reach on foot `i` over the next tick.
-    /// None if there is no rail to touch.
+    /// None if it does not touch one.
     pub(crate) fn press(
         &mut self,
         i: usize,
@@ -50,7 +50,9 @@ impl Grind {
             return None;
         }
         let rail = terrain.rails().get(self.rail)?;
-        Some(self.touch(i, foot, ski, rail, dt))
+        let touch = self.touch(i, foot, ski, rail, dt);
+        // A ski that only snow bends is left alone.
+        (self.load[i] > 0.0).then_some(touch)
     }
 
     fn touch(&mut self, i: usize, foot: &Body, ski: &Ski, rail: &Rail, dt: f64) -> Touch {

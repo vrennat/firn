@@ -330,12 +330,15 @@ impl Sim {
             let before = self.held;
             self.held += TICK;
             if before < self.falls.hold && self.held >= self.falls.hold {
-                let to = self.pin.unwrap_or(self.stable[0]);
-                let to = if self.thrown && self.pin.is_none() {
-                    self.landing(terrain)
-                } else {
-                    to
-                };
+                let to = self.pin.unwrap_or_else(|| {
+                    let (last, at) = if self.thrown {
+                        let down = self.landing(terrain);
+                        (down, DVec3::new(down.x, 0.0, down.z))
+                    } else {
+                        (self.stable[0], self.snapshot.com)
+                    };
+                    terrain.again(at.x, at.z).unwrap_or(last)
+                });
                 self.restart(terrain, to);
                 // Holding on does not restart again.
                 self.held = self.falls.hold;
@@ -474,7 +477,8 @@ impl Sim {
         let mut fell = attached != [true; 2]
             || above(s.pelvis.pose.p) + sunk < self.falls.hip_height
             || above(head) + 0.5 * sunk < self.falls.head_height
-            || s.control.sense.lean.abs() > 1.35;
+            || s.control.sense.lean.abs() > 1.35
+            || s.grind.blow > s.grind.tune.trip;
         let parts = [
             s.pelvis.pose.p,
             s.upper.pose.p,

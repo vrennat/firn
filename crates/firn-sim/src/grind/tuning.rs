@@ -31,6 +31,10 @@ pub struct GrindTuning {
     pub stance: [f64; 3],
     /// The legs in the air over a rail: like `up`.
     pub reaching: [f64; 2],
+    /// Half the width of a leg, m, and how hard it can hit a rail before the
+    /// skier falls, m/s.
+    pub shin: f64,
+    pub trip: f64,
     /// How soon the skier leans for a bend in the rail, s, and how far the knees
     /// come up to get over its start, m.
     pub foresight: f64,
@@ -98,6 +102,8 @@ impl Default for GrindTuning {
             above: 1.6,
             stance: [0.16, 0.08, 0.23],
             reaching: [320.0, 34.0],
+            shin: 0.08,
+            trip: 3.0,
             foresight: 0.12,
             tuck: 0.25,
             lead: 0.0,

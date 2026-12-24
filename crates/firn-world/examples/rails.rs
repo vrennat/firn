@@ -3,12 +3,9 @@
 //! `cargo run --release -p firn-world --example rails` for the table,
 //! `TRACE=3 AIM=5 ASIDE=0.2 PACE=1 TRICK=Turns` for one try, tick by tick.
 use firn_sim::ski::SkiPreset;
-use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
-use firn_world::rails::{
-    Garden,
-    trial::{Entry, Told, Trick, attempt},
-};
+use firn_world::World;
+use firn_world::rails::trial::{Entry, Told, Trick, attempt, pace};
 
 fn tricks(name: &str) -> Trick {
     match name {
@@ -20,7 +17,7 @@ fn tricks(name: &str) -> Trick {
     }
 }
 
-fn trace(garden: &Garden, index: usize) {
+fn trace(garden: &World, index: usize) {
     let number = |name: &str, or: f64| {
         std::env::var(name)
             .ok()
@@ -75,6 +72,37 @@ fn trace(garden: &Garden, index: usize) {
     println!("{told:?}");
 }
 
+/// What a millisecond of skiing costs: on open snow in the lane next to the
+/// garden, before its rails, and on one.
+fn time(garden: &World) {
+    let mut spent = [0.0; 3];
+    let mut ticks = [0_u32; 3];
+    let mut worst: f64 = 0.0;
+    for index in 0..garden.rails().len() {
+        let mut last = std::time::Instant::now();
+        attempt(garden, index, &Entry::default(), |sim, _| {
+            let g = &sim.skier.grind;
+            let lip = garden.rails()[index].lip();
+            let ahead = lip.top.z - sim.skier.pelvis.pose.p.z;
+            let k = if g.weight > 0.0 {
+                2
+            } else {
+                usize::from(ahead < lip.run)
+            };
+            let now = std::time::Instant::now();
+            let took = (now - last).as_secs_f64() * 1.0e6;
+            spent[k] += took;
+            worst = worst.max(took);
+            ticks[k] += 1;
+            last = now;
+        });
+    }
+    for (name, (s, n)) in ["slope", "lip", "rail"].iter().zip(spent.iter().zip(ticks)) {
+        println!("{name:7} {:6.1} us a tick over {n} ticks", s / f64::from(n));
+    }
+    println!("slowest tick {worst:.0} us");
+}
+
 struct Row {
     got_on: usize,
     slid: f64,
@@ -102,7 +130,13 @@ fn sum(told: &[Told], length: f64) -> Row {
 }
 
 fn main() {
-    let garden = Garden::standard(&SnowTuning::default());
+    let place = std::env::var("PLACE").unwrap_or("park".into());
+    let mountain = firn_world::mountain(&place).expect("a place from data/mountains");
+    let mut garden = World::build(mountain).unwrap();
+    garden.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+    if std::env::var("TIME").is_ok() {
+        return time(&garden);
+    }
     if let Some(index) = std::env::var("TRACE").ok().and_then(|v| v.parse().ok()) {
         return trace(&garden, index);
     }
@@ -179,7 +213,7 @@ fn main() {
         println!(
             "{i:2} {:15} {:5.1} |  {} |  {} | {}",
             rail.plan.name,
-            garden.pace(rail.at(0.0).p.z),
+            pace(&garden, rail.at(0.0).p.x, rail.at(0.0).p.z),
             row(&a),
             row(&b),
             tricks.iter().map(show).collect::<Vec<_>>().join(" "),

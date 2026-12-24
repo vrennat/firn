@@ -2,7 +2,7 @@
 //! and angles, and tell whether they got on, how far they slid and how they
 //! left. Used by `examples/rails.rs` and the tests.
 
-use super::Garden;
+use crate::World;
 use firn_sim::grind::{Exit, Mode};
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
@@ -125,6 +125,14 @@ pub struct Told {
 /// Metres from the spawn to the start of the rail.
 pub const RUN_IN: f64 = 14.0;
 
+/// Speed of a skier who glides to here from the top of a lane, m/s.
+pub fn pace(world: &World, x: f64, z: f64) -> f64 {
+    let track = (world.park().iter())
+        .flat_map(|p| p.tracks())
+        .find(|t| (x - t.plan.x).abs() <= t.plan.half);
+    track.map_or(10.0, |t| t.pace(z))
+}
+
 /// The keys of a robot at a rail, `along` metres on it.
 fn keys(trick: Trick, along: f64, length: f64, on: f64) -> InputFrame {
     let half = 0.45 * length;
@@ -146,12 +154,12 @@ fn keys(trick: Trick, along: f64, length: f64, on: f64) -> InputFrame {
 
 /// Goes for one rail. `look` sees every tick.
 pub fn attempt(
-    garden: &Garden,
+    world: &World,
     index: usize,
     entry: &Entry,
     mut look: impl FnMut(&Sim, InputFrame),
 ) -> Told {
-    let rail = &garden.rails()[index];
+    let rail = &world.rails()[index];
     let start = rail.at(0.0);
     let along = DVec3::new(start.along.x, 0.0, start.along.z).normalize();
     let way = DQuat::from_rotation_y(entry.aim.to_radians()) * along;
@@ -160,14 +168,17 @@ pub fn attempt(
         x: at.x,
         z: at.z,
         heading: way,
-        speed: garden.pace(at.z) * entry.pace,
+        speed: pace(world, at.x, at.z) * entry.pace,
     };
     let setup = Setup {
         ski: entry.ski,
         ..Setup::default()
     };
-    let mut sim = Sim::with_tuning(garden, spawn, setup, SkierTuning::default());
+    let mut sim = Sim::with_tuning(world, spawn, setup, SkierTuning::default());
     let weight = sim.skier.mass() * firn_sim::math::G;
+    if std::env::var("OFF").is_ok() {
+        sim.skier.grind.tune.reach = [0.0; 3];
+    }
     let mut told = Told::default();
     let (mut load, mut on, mut down, mut last) = (0.0, 0.0, 0.0, 0.0);
     for _ in 0..(14.0 / TICK) as usize {
@@ -179,7 +190,7 @@ pub fn attempt(
         } else {
             InputFrame::default()
         };
-        sim.step(garden, &input);
+        sim.step(world, &input);
         look(&sim, input);
         let snap = sim.snapshot();
         assert!(snap.com.is_finite(), "{}: {entry:?} broke", rail.plan.name);

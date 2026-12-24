@@ -1,5 +1,6 @@
 //! Construction is offline. Keep masks alongside the sculpt so placement,
 //! grooming and the trail overlay agree even after loading a cache.
+use crate::park::{Park, Plan};
 use crate::{
     Mountain, Mountainside,
     mountain::{Ground, POST, Ridge, Wear, metres},
@@ -225,19 +226,39 @@ impl Ridge {
 
 impl Mountain {
     /// Builds the bare ground. `r` sets the strength of the invented detail.
+    /// The posts of a park for everything that reads the 2 m ground.
+    fn lay_lanes(self: &Arc<Self>, plan: &Plan) -> Mountainside {
+        let park = Park::build(plan, self.size, self.heights, self.seed);
+        let (n, m) = (self.size / 2 + 1, self.size / 4 + 1);
+        let at = |k: usize, n: usize, step: f64| ((k % n) as f64 * step, (k / n) as f64 * step);
+        Mountainside {
+            mountain: self.clone(),
+            ground: (0..n * n)
+                .map(|k| at(k, n, 2.))
+                .map(|(x, z)| park.surface(x, z).height as f32)
+                .collect(),
+            mask: (0..m * m)
+                .map(|k| at(k, m, 4.))
+                .map(|(x, _)| park.mask(x))
+                .collect(),
+            park: Some(Box::new(park)),
+        }
+    }
+
     pub fn generate_ground(self: &Arc<Self>, r: Relief) -> Mountainside {
         let seed = self.seed;
         let (n, m, c) = (self.size / 2 + 1, self.size / 4 + 1, self.size / POST + 1);
         let (mut coarse, wear) = match &self.ground {
             Ground::Ridge(ridge) => (ridge.skeleton(c, seed, r), Wear { rain: 5, slides: 4 }),
             Ground::Stored(wear) => (self.stored(c), *wear),
+            Ground::Lanes(plan) => return self.lay_lanes(plan),
         };
         erode(&mut coarse, c, wear);
         // Toward the river of a ridge the ground calms down.
         let stretch = self.size as f64 / 3200.;
         let calm = |z| match self.ground {
             Ground::Ridge(_) => ease(3090. * stretch, 2540. * stretch, z),
-            Ground::Stored(_) => 1.,
+            _ => 1.,
         };
         let mut h = Vec::with_capacity(n * n);
         for j in 0..n {
@@ -340,6 +361,7 @@ impl Mountain {
             mountain: self.clone(),
             ground: land.h,
             mask: land.mask,
+            park: None,
         }
     }
     fn stamp(&self, stamp: Stamp, land: &mut Grid, seed: u64) {
@@ -370,7 +392,7 @@ impl Mountain {
         // The land the stamp is made to fit: the face of a ridge, or what is there.
         let height = |z: f64, from_crest: f64| match &self.ground {
             Ground::Ridge(ridge) => curve(&ridge.face, z - from_crest, false),
-            Ground::Stored(_) => (crate::weights(cx, z, 2., n).iter())
+            _ => (crate::weights(cx, z, 2., n).iter())
                 .map(|&(k, w)| h[k] as f64 * w)
                 .sum(),
         };
@@ -418,7 +440,7 @@ impl Mountain {
             let bench = |z| self.piste_x(z).unwrap_or(cx);
             let shelf = match &self.ground {
                 Ground::Ridge(ridge) => curve(&ridge.shoulder, z, false),
-                Ground::Stored(_) => target,
+                _ => target,
             };
             let turn = (bench(z) - cx) / 138.;
             let tangent = (bench(z + 1.) - bench(z - 1.)) * 0.5;
