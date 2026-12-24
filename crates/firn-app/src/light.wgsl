@@ -54,7 +54,9 @@ fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f)->vec3f{
     let q=vec2f(.92*w.x+.39*w.z,w.y+.13*w.x-.07*w.z);
     let fold=noise(w.xz*.013);
     let seam=noise(q*vec2f(.025,.067)+fold);
-    let close=1.-smoothstep(410.,1420.,length(w-frame.eye.xyz));
+    let dist=length(w-frame.eye.xyz);
+    let close=1.-smoothstep(410.,1420.,dist);
+    let resolved=1.-smoothstep(3800.,9500.,dist);
     let tilt=q.y+16.*fold+5.*seam;
     var chip=0.;
     var cleft=0.;
@@ -64,8 +66,8 @@ fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f)->vec3f{
         chip=close*(.64*strata+.36*fissure-.5);
         cleft=close*(1.-smoothstep(.008,.10,abs(fissure-.51)))*smoothstep(.27,.66,strata);
     }
-    let bed=noise(vec2f(q.x*.043,tilt*.19)+.38*chip);
-    let joint=noise(vec2f((q.x-.21*q.y)*.138,q.y*.032)+.34*seam);
+    let bed=mix(seam,noise(vec2f(q.x*.043,tilt*.19)+.38*chip),resolved);
+    let joint=mix(.5,noise(vec2f((q.x-.21*q.y)*.138,q.y*.032)+.34*seam),resolved);
     let shelf=smoothstep(.48,.69,bed)*smoothstep(.31,.73,seam);
     let settle=n.y+.22*(fold-.5)+.13*(seam-.5)+.17*shelf+.087*(joint-.5)+.19*chip;
     let cover=smoothstep(.59,.735,settle-.047*close);
