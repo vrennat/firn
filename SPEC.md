@@ -687,16 +687,30 @@ validation and the title-screen attract mode.
 About 50 bones: pelvis, three spine bones, neck, head, collar, upper arm,
 forearm and hand on each side, thigh, shank and boot on each side, six bones
 along each ski so the ski visibly flexes, two poles, and spring bones for the
-jacket hem, hood and scarf.
+jacket hem, hood, hair and scarf.
 
-### 10.2 Mesh
+### 10.2 Parts and looks
 
-Generated in code at start-up: cross-section rings lofted along the bones,
-with up to four bone weights per vertex blended across joints. About 3,000 to
-6,000 triangles, chunky and readable. Helmet and goggles avoid modelling a
-face. Outfits are bold colour blocks, with three palettes. Skis, boots,
-bindings and poles are generated too. The loader boundary is kept simple so a
-modelled character can replace this later.
+Built in code from a look, which is data (`character/look`): a body (height,
+build, hips to shoulders), a skin tone, and for each of twelve parts a style, a
+pattern and up to three colours. The parts are hair, headwear, eyewear, face,
+jacket, trousers, gloves, boots, backpack, scarf, skis and poles. Each part has
+a module of its own under `character/wear`. A new style is one entry in the
+`STYLES` list of its part. Bodies are for drawing only; the physics is the same
+for everybody, and boots and skis keep their real size.
+
+- Up to four bone weights per vertex, blended as dual quaternions so that
+  shoulders, hips and knees keep their volume.
+- Four levels of detail: close-ups in the wardrobe (34,000 to 45,000
+  triangles), the player (21,000 to 31,000), nearby skiers (10,000 to 15,000)
+  and far ones (under 7,500). Each part builds its own simple version.
+- Colours, patterns and ski designs are worked out in `skier.wgsl` from a small
+  table, so a new colour needs no new mesh.
+- Ten ready-made looks are in `data/looks.ron`.
+- A look packs into a text code of 57 characters: a version, the look and a
+  check sum. Anything else is refused.
+- `Renderer::others` is a list of other skiers, set per frame, each with a pose,
+  a look, skis and a fade from 0 to 1.
 
 ### 10.3 Animation, every frame
 
@@ -713,9 +727,13 @@ modelled character can replace this later.
    before an edge change; the tip stays pinned to the snow while planted.
    Hands go forward in a tuck, wide in powder, and flail in proportion to how
    hard the controller is working.
-6. **Layers:** tuck with speed, micro-shake from contact forces.
-7. **Spring bones** trail and settle.
-8. **Ragdoll:** bones follow the ragdoll bodies, blended in over 0.15 s.
+6. **Flight:** the longer it lasts, the more the knees come up and the hips
+   fold; hands low in front, poles along the body, eyes on the place where the
+   skis will land. In the last 0.6 s the legs reach down and the arms open.
+   The arms swing only when the body lies on its side.
+7. **Layers:** tuck with speed, micro-shake from contact forces.
+8. **Spring bones** trail and settle.
+9. **Ragdoll:** bones follow the ragdoll bodies, blended in over 0.15 s.
 
 Snow clings to clothes after a crash and fades. Goggles reflect the sky.
 
@@ -982,13 +1000,17 @@ Mac build without rumble and log it.
 
 - **Flow:** title, list of mountains (pick the place), overview (pick drop
   point, conditions, ski and time of day), drop in, ski. The title can also drop
-  straight in at the last choice. Pause offers resume, restart, remove pin, replay, look back, change
-  drop, clear tracks, controls, settings, quit to title and quit, beside the
-  run's time, top speed, vertical and distance.
+  straight in at the last choice. Pause offers resume, restart, remove pin,
+  replay, look back, change drop, clear tracks, skier, controls, settings, quit
+  to title and quit, beside the run's time, top speed, vertical and distance.
 - **List of mountains:** every mountain and park and the Test Hill, each with a
   small turning model, its lines, name, height, character and drops. It works
   without loading anything. The game remembers the last place, and the last drop
   and the pin of each place.
+- **Skier** (title and pause): a wardrobe. The skier turns slowly on a block of
+  snow in clear light, and the camera goes to the part being chosen. Ready-made
+  looks, body, skin, and style, pattern and colours of every part; random, undo,
+  and a text code to copy and paste. Changes are worn and saved at once.
 - **Dialogs:** clearing tracks, ending a run, quitting and resetting settings
   ask first, with Cancel focused.
 - **Automatic pause:** a live run pauses when the window loses focus (optional)

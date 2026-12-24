@@ -411,6 +411,8 @@ impl Game {
             } else {
                 self.renderer.set_dof(0.0, 0.0);
             }
+            self.renderer.wear(&self.session.settings.look);
+            self.renderer.model = self.session.model();
             let replay_tiles = self.session.replay_tiles.as_mut();
             self.renderer.draw_with_snow(
                 &self.gpu,
@@ -504,6 +506,7 @@ impl Game {
                 Screen::Pause => "Pause",
                 Screen::Settings { .. } => "Settings",
                 Screen::Controls { .. } => "Controls",
+                Screen::Wardrobe { .. } => "Wardrobe",
             };
             let prog = self.session.load_progress();
             crate::web_runtime::notify_progress(prog.fraction, &prog.stage, screen_name);
@@ -889,6 +892,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         }
         let snap = session.last_snapshot.clone();
         let view = session.last_view;
+        renderer.wear(&session.settings.look);
+        renderer.model = session.model();
         renderer.draw(&gpu, &target, size, &mut session.ride, &snap, view);
         ui.draw_headless(&gpu, &target, size, pixels_per_point, session, device);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();
@@ -1388,6 +1393,36 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
     session.apply_command(UiCommand::Back);
+    {
+        use crate::character::look::Part;
+        use crate::game::wardrobe::{Dress, Row, Tab};
+        session.apply_command(UiCommand::OpenWardrobe);
+        let dress = |d| UiCommand::Dress(d);
+        for (preset, tab, device) in [
+            (0, Tab::Looks, InputDevice::KeyboardMouse),
+            (8, Tab::Body, InputDevice::Gamepad),
+            (3, Tab::Part(Part::Headwear), InputDevice::Gamepad),
+            (7, Tab::Part(Part::Jacket), InputDevice::KeyboardMouse),
+            (9, Tab::Part(Part::Skis), InputDevice::KeyboardMouse),
+        ] {
+            session.apply_command(dress(Dress::Tab(Tab::Looks)));
+            session.apply_command(dress(Dress::Set(Row::Preset(preset), 0)));
+            session.apply_command(dress(Dress::Tab(tab)));
+            for _ in 0..90 {
+                let none = MenuActions::default();
+                session.step_frame(dt, InputFrame::default(), DVec2::ZERO, none);
+            }
+            let name = format!("13b-skier-{}", tab.label().to_lowercase());
+            // The first picture finds out where the free part of the window is.
+            for _ in 0..2 {
+                capture(&name, &mut session, &mut renderer, &mut ui, device)?;
+                let none = MenuActions::default();
+                session.step_frame(0., InputFrame::default(), DVec2::ZERO, none);
+            }
+        }
+        session.apply_command(UiCommand::Back);
+        assert_eq!(session.screen, Screen::Pause);
+    }
     verify_mountain_recording(&mut session)?;
     // Navigate to Quit using the same edge actions as the keyboard and pad.
     for actions in [

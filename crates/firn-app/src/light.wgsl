@@ -19,6 +19,9 @@ struct Frame {
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
+// Where a point, from the camera in world axes, lands on the picture.
+fn onScreen(p: vec3f) -> vec4f {return frame.vp * vec4f(p, 1.);}
+
 fn hash(p: vec2f) -> f32 {
     var q = fract(vec3f(p.xyx) * vec3f(.1031, .1030, .0973));
     q += dot(q, q.yzx + 33.33);

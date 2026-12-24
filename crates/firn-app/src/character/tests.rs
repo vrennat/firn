@@ -8,12 +8,9 @@ use firn_sim::terrain::Terrain;
 use firn_sim::test_hill::{Lane, TestHill};
 use glam::{DQuat, DVec3, Mat3, Mat4};
 
-use crate::mesh::MAX_BONES;
-
 use super::CharacterTuning;
 use super::animate::{AnimView, Animator, hinge_bend_angle};
-use super::mesh::{build_character_mesh, default_ski_profile};
-use super::skeleton::{BONE_COUNT, Bone, Skeleton};
+use super::skeleton::{BONE_COUNT, Bone};
 
 fn assert_rigid_matrix(m: Mat4, label: &str) {
     let cols = m.to_cols_array_2d();
@@ -50,38 +47,6 @@ fn assert_rigid_matrix(m: Mat4, label: &str) {
         (det - 1.0).abs() < 1e-3,
         "{label}: determinant not +1 (det={det})"
     );
-}
-
-#[test]
-fn data_character_ron_has_three_valid_palettes_and_meshes() {
-    let tuning = CharacterTuning::default();
-    assert_eq!(
-        tuning.palettes.len(),
-        3,
-        "expected 3 outfit palettes in data/character.ron"
-    );
-    const {
-        assert!(BONE_COUNT < MAX_BONES);
-    }
-
-    let skel = Skeleton::new(tuning.ski_half_length);
-    let ski_profile = default_ski_profile();
-    for (idx, pal) in tuning.palettes.iter().enumerate() {
-        let mesh = build_character_mesh(&skel, pal, &ski_profile);
-        let tris = mesh.indices.len() / 3;
-        assert!(
-            (4_000..=7_000).contains(&tris),
-            "palette {idx} ({}) triangle count {tris} out of 4000..=7000",
-            pal.name
-        );
-        for v in &mesh.vertices {
-            let sum: f32 = v.weights.iter().sum();
-            assert!((sum - 1.0).abs() < 1e-4);
-            for j in v.joints {
-                assert!((j as usize) < BONE_COUNT);
-            }
-        }
-    }
 }
 
 #[test]

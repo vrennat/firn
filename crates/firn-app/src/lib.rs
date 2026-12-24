@@ -526,6 +526,7 @@ export function js_now_ms() {
 }
 
 mod clip;
+mod clipboard;
 mod dye;
 mod grooves;
 mod impostors;

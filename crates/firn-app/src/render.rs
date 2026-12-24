@@ -257,6 +257,12 @@ pub struct Renderer {
     pose_time: Option<f64>,
     pub timer: Option<crate::timing::Timer>,
     objects: crate::objects::Objects,
+    pub skiers: crate::character::draw::Skiers,
+    look: crate::character::Look,
+    /// Skiers besides the player's own. Set before a frame; empty by default.
+    pub others: Vec<crate::character::draw::Shown>,
+    /// Stands in for the player's skier while the wardrobe is open.
+    pub model: Option<crate::character::draw::Shown>,
     pub particles: crate::particles::Particles,
     terrain: RenderPipeline,
     ranges: crate::range::Range,
@@ -361,13 +367,7 @@ impl Renderer {
         let clip = Clip::new(d, &g.queue);
         let grooves = crate::grooves::Grooves::new(d);
         let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &grooves));
-        let tuning = crate::character::CharacterTuning::default();
-        let animator = crate::character::Animator::new(&tuning);
-        let mesh = crate::character::build_character_mesh(
-            animator.skeleton(),
-            &tuning.active_palette(),
-            &crate::character::default_ski_profile(),
-        );
+        let animator = crate::character::Animator::new(&Default::default());
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             still: None,
@@ -377,7 +377,11 @@ impl Renderer {
             pose_time: None,
             timer: None,
             particles: crate::particles::Particles::new(g, &scene, &light),
-            objects: crate::objects::Objects::new(g, &scene, &light, &mesh),
+            objects: crate::objects::Objects::new(g, &scene, &light),
+            skiers: crate::character::draw::Skiers::new(g, &scene, &light),
+            look: Default::default(),
+            others: vec![],
+            model: None,
             terrain,
             ranges: crate::range::Range::new(d, &forward),
             sky,
@@ -400,6 +404,33 @@ impl Renderer {
             dof: [0., 0.],
         }
     }
+    /// Forgets the last skier, so that the next starts with cloth at rest.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_skier(&mut self) {
+        self.animator = crate::character::Animator::new(&Default::default());
+        self.animator.fit(self.look.body);
+        self.pose_time = None;
+    }
+
+    /// Dresses the player's skier.
+    pub fn wear(&mut self, look: &crate::character::Look) {
+        if self.look != *look {
+            self.look = look.sanitized();
+            self.animator.fit(self.look.body);
+        }
+    }
+
+    /// The player's skier as last posed.
+    pub fn own(&self) -> crate::character::draw::Shown {
+        crate::character::draw::Shown {
+            pose: self.pose.clone(),
+            look: self.look,
+            skis: self.animator.skis(),
+            fade: 1.,
+            on_plinth: false,
+        }
+    }
+
     pub fn camera_cut(&mut self) {
         self.history = None;
     }
@@ -556,10 +587,13 @@ impl Renderer {
             vp,
             hill,
             extras,
-            &self.pose,
+            self.pose.origin,
             wind,
             s.time,
         );
+        let own = self.model.take().unwrap_or_else(|| self.own());
+        let shown = std::iter::once(&own).chain(&self.others);
+        self.skiers.place(g, view.eye, vp, shown);
         let start = crate::shell::now();
         let levels = self
             .clip
@@ -631,6 +665,8 @@ impl Renderer {
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
             self.clip.draw_range(&mut pass, if i == 0 { 3 } else { 5 });
+            self.skiers
+                .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
             self.objects
                 .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
             if i == 0 {
@@ -646,6 +682,7 @@ impl Renderer {
             pass.set_pipeline(&self.prepass);
             pass.set_bind_group(0, &self.groups[0], &[]);
             self.clip.draw(&mut pass);
+            self.skiers.draw(&mut pass, 1, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 1, &self.groups[0], &self.light);
         }
@@ -688,6 +725,7 @@ impl Renderer {
             if let Some(still) = &self.still {
                 still.draw(&g.device, &mut pass, &self.clip, &self.ranges);
             }
+            self.skiers.draw(&mut pass, 2, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 2, &self.groups[0], &self.light);
             self.particles.draw(&mut pass, &self.groups[0], &self.light);
