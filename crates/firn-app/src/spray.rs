@@ -458,19 +458,18 @@ mod tests {
     #[test]
     fn every_kind_of_snow_flies_in_its_own_way() {
         let looks = SprayLooks::default();
+        // How much a full throw covers with its soft body.
+        let cloud = |l: &Look| l.body * l.puff * l.puff * l.dense;
         // Powder is a big soft body and leaves fine dust. Firm snow has none.
         assert!(looks.powder.dust > 0.);
         for firm in [looks.groomed, looks.ice, looks.wet] {
             assert_eq!(firm.dust, 0.);
             assert!(firm.air > looks.powder.air, "firm grains fly further");
-            assert!(
-                firm.puff < 0.8 * looks.powder.puff
-                    && firm.dense < 0.5 * looks.powder.dense
-                    && firm.rise < looks.powder.rise
-            );
+            assert!(cloud(&firm) < 0.25 * cloud(&looks.powder) && firm.rise < looks.powder.rise);
         }
         // Ice is a thin short scrape that flashes.
-        assert!(looks.ice.body < 0.4 * looks.powder.body && looks.ice.hold < looks.groomed.hold);
+        assert!(cloud(&looks.ice) < 0.25 * cloud(&looks.groomed));
+        assert!(looks.ice.hold < looks.groomed.hold);
         assert!(looks.ice.glitter > looks.groomed.glitter);
         assert!(looks.crust.clods > looks.powder.clods, "crust breaks up");
         assert!(looks.wet.wet > 0.5 && looks.wet.clods > looks.groomed.clods);

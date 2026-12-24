@@ -221,7 +221,7 @@ fn snowLight(n: vec3f, lit: f32, wet: f32, least: f32) -> vec3f {
     let sun = frame.sun.xyz;
     let bounce = dot(n, normalize(vec3f(-sun.x, .85, -sun.z)));
     let around = dot(frame.ambient.rgb, vec3f(.3)) * (1. - .55 * lit) * (1. - .85 * frame.sun.w);
-    let sky = frame.ambient.rgb * (.96 + .30 * n.y + .18 * bounce) + around * vec3f(.62, .84, .96) * (.78 + .4 * n.y);
+    let sky = frame.ambient.rgb * (1.02 + .22 * n.y + .16 * bounce) + around * vec3f(.62, .84, .96) * (.9 + .28 * n.y);
     // On its way through, warm light turns white.
     let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .55);
     // Deeper in it is the blue that gets through, as in the wall of a trench.

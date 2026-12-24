@@ -179,11 +179,7 @@ fn thrown(i: u32, copies: u32) {
     let sub = i % copies;
     let k = i / copies * 64u + sub;
     let r = random3(k);
-    // Little snow fills few copies.
     let load = seed.b.w;
-    if random(k + 9472u) > load {
-        return;
-    }
     let phase = random(k + 83472u);
     let t = cfg.eye.w - seed.a.w + (1. - phase) * seed.lastA.w;
     if t < 0. {
@@ -204,6 +200,12 @@ fn thrown(i: u32, copies: u32) {
         kind = select(CLOD, PUFF, r.x < load);
     }
     let puffy = kind == PUFF || kind == DUST;
+    // Little snow fills few copies. Of puffs more stay and each is thinner, for
+    // a few thick ones would lie behind the ski as a row of tufts.
+    let kept = select(load, sqrt(load), puffy);
+    if random(k + 9472u) > kept {
+        return;
+    }
 
     let along = random(k + 458u);
     let root = mix(mix(seed.lastA.xyz, seed.lastB.xyz, along), mix(seed.a.xyz, seed.b.xyz, along), phase);
@@ -262,7 +264,7 @@ fn thrown(i: u32, copies: u32) {
         let grown = .5 + 1.15 * sqrt(age) + select(0., .35, kind == DUST);
         let radius = seed.shares.w * seed.v.w * (.65 + .7 * r.y) * mix(.6, 1., load) * grown;
         let depth = seed.more.w * select(1., .3, kind == DUST) / (grown * grown)
-            * smoothstep(0., .035, t) * (1. - age) * (1. + .6 * age) * mix(.3, 1., load);
+            * smoothstep(0., .035, t) * (1. - age) * (1. + .6 * age) * mix(.4, 1., load) * kept;
         soft(p, radius, depth, vec3f(r.x, age, wet), velocity);
         return;
     }
