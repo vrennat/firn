@@ -237,8 +237,8 @@ pub struct Animator {
 impl Animator {
     pub fn new(tuning: &CharacterTuning) -> Self {
         let skeleton = Skeleton::new(tuning.ski_half_length);
-        let default_hand_l = DVec3::new(0.31, -0.32, 0.41);
-        let default_hand_r = DVec3::new(-0.31, -0.32, 0.41);
+        let default_hand_l = DVec3::new(0.34, -0.31, 0.41);
+        let default_hand_r = DVec3::new(-0.34, -0.31, 0.41);
         let default_pole = DVec3::new(0.0, -0.82, -0.57).normalize();
         let default_leg_d = (skeleton.thigh_len + skeleton.shank_len) * tuning.cruise_leg_ratio;
         Self {
@@ -704,7 +704,9 @@ impl Animator {
         }
         let (mut pitch, mut yaw, mut roll) = quat_to_yxz_pitch_yaw_roll(delta_q);
         // Keep shoulders over the shovels as the hips settle back.
-        let ready = 0.056 * upright_factor * smoothstep(1., 12., speed);
+        let ready = (0.045 + 0.055 * smoothstep(1., 12., speed)) * upright_factor;
+        // Small counter-rotation follows the alternating wrist lead.
+        yaw -= upright_factor * 0.034 * (t * 2.1).sin();
         pitch += ready + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012;
         // Counter-roll spine slightly against pelvis hip-hike so shoulders stay poised over bumps!
         roll -= self.hip_hike_roll.pos * 0.65;
@@ -868,8 +870,8 @@ impl Animator {
             };
 
             // Let one wrist lead as the torso breathes and the edges load.
-            let lead = sign * (0.017 * (t * 2.1).sin() + 0.044 * avg_edge);
-            let mut local_target = DVec3::new(sign * 0.31, -0.32 + lead * 0.5, 0.41 + lead);
+            let lead = sign * (0.029 * (t * 2.1).sin() + 0.044 * avg_edge);
+            let mut local_target = DVec3::new(sign * 0.34, -0.31 + lead * 0.5, 0.41 + lead);
 
             // Natural inertia lag over bumps and landing absorption follow-through.
             local_target.y += arm_bump_lag_y;
@@ -963,7 +965,7 @@ impl Animator {
 
             // Elbow pole: points backward & outward in athletic stance, pulls in & down in tuck.
             let elbow_local_pole = DVec3::new(
-                sign * (0.17 + 0.16 * flail) * (1.0 - 0.65 * tuck),
+                sign * (0.209 + 0.16 * flail) * (1.0 - 0.65 * tuck),
                 -0.62,
                 -0.74,
             )
@@ -1011,9 +1013,9 @@ impl Animator {
                 (DVec3::NEG_Y * 0.55 + trail_back * 0.52 + trail_out * 0.65).normalize()
             } else {
                 let inertia = -self.filtered_accel * 0.015;
-                (DVec3::NEG_Y * (0.86 - 0.30 * speed_sweep)
-                    + trail_back * (0.42 + 0.42 * speed_sweep)
-                    + trail_out * 0.24
+                (DVec3::NEG_Y * (0.78 - 0.32 * speed_sweep + lead)
+                    + trail_back * (0.56 + 0.39 * speed_sweep - lead)
+                    + trail_out * (0.185 + 1.75 * lead)
                     + inertia)
                     .normalize_or_zero()
             };

@@ -30,7 +30,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         "slip" => ("slip", 114),
         "powder" => ("links-powder", 116),
         "impact" | "crash" => ("random", 0),
-        "glide" => ("turn-firm", 54),
+        "glide" | "profile" => ("turn-firm", 54),
         _ => return Err("unknown pilot action".into()),
     };
     let trial = Trial::named(trial).unwrap();
@@ -94,7 +94,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         }
         _ => return Err("unknown pilot terrain".into()),
     };
-    let plan = if action == "glide" {
+    let plan = if matches!(action, "glide" | "profile") {
         Plan::Glide
     } else {
         trial.plan
@@ -161,6 +161,17 @@ pub(super) fn run(
             eprintln!("fell at frame {frame}");
         }
         let view = match name {
+            "robot-mountain-profile" | "robot-hill-profile" => {
+                let front = s.velocity.normalize_or(DVec3::Z);
+                let left = DVec3::Y.cross(front).normalize_or(DVec3::X);
+                let offset = left * 2.75 + front * 1.65 + DVec3::Y * 0.72;
+                crate::camera::View {
+                    eye: s.com + offset,
+                    direction: -offset.normalize(),
+                    fov: 42.,
+                    roll: 0.,
+                }
+            }
             "robot-mountain-overview" => {
                 camera.overview_view(ride.hill.world().unwrap(), 3, Default::default(), DT)
             }
