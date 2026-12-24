@@ -46,6 +46,8 @@ pub struct Sense {
     /// Speed of the feet along the skis and to the right, m/s.
     pub speed: f64,
     pub side_speed: f64,
+    /// Speed of the feet in any direction, m/s.
+    pub feet_speed: f64,
     /// Ski heading relative to travel, rad, and turn rate, rad/s.
     pub skid: f64,
     pub yaw_rate: f64,
@@ -231,6 +233,7 @@ impl Controller {
         sense.feet += (a - sense.feet) * ease(dt, s.tune.sense);
         sense.speed = feet_v.dot(h);
         sense.side_speed = feet_v.dot(right);
+        sense.feet_speed = feet_v.length();
         sense.skid = atan2(-feet_v.dot(right), fmax(sense.speed, 0.3));
 
         // How much this snow holds, from the feel of the loaded ski.
@@ -509,6 +512,10 @@ impl Controller {
         if first {
             self.edge = 0.5 * (f.edge[0] + f.edge[1]);
         }
+        // To swing the skis sideways, flatten them first. They slide out from
+        // under the body, which tips it the right way faster than edges can.
+        let turned = smoothstep(0.6, 1.0, f.skid * self.turn.signum());
+        edge *= 1.0 - t.pivot_flat * drift * (1.0 - turned);
         // Skis sliding sideways must not dig in the leading edge.
         let slide = f.side_speed;
         if edge * slide > 0.0 {
@@ -520,14 +527,17 @@ impl Controller {
         // --- Steering ---
         let moving = smoothstep(0.5, 2.5, f.speed.abs() + fabs(outward) * 0.5);
         let loose = 1.0 - smoothstep(0.5, 1.0, fabs(turn) / fmax(natural, 0.05));
-        let skid = self.turn * lerp(t.skid[0] * loose, t.skid[1], drift);
+        // Skis turned sideways slow the feet at once, and an upright body would
+        // tip over them. Swing them only as far as the lean is ready for.
+        let ready = smoothstep(0.0, t.pivot_lean, now * self.turn.signum());
+        let skid = self.turn * lerp(t.skid[0] * loose, t.skid[1], drift * ready);
         self.skid = skid;
         // Skis slipping sideways with the stick centred stay across the hill.
         let across = steady * fmax(release, smoothstep(0.5, 0.9, fabs(f.skid)));
         let follow = 1.0 - across;
         let rate = lerp(
             self.turn * 1.2,
-            clamp(needed / fmax(f.speed, 2.0), -2.5, 2.5) * follow,
+            clamp(needed * cos(f.skid) / fmax(f.feet_speed, 2.0), -2.5, 2.5) * follow,
             moving * ground,
         );
         // In deep snow a ski that lags behind the turn slides in under the
@@ -602,7 +612,9 @@ impl Controller {
             + t.stance_centre
             + -ANKLE.z
             + t.stance_travel * self.stance
-            + self.press;
+            + self.press
+            // What is ahead of the feet before a pivot is downhill of them after.
+            - t.pivot_back * drift * (1.0 - turned);
         let ahead = t.stance[0] * (x_want - f.offset.y) - t.stance[1] * x_rate;
 
         // Height: hold the relaxed leg length, but bend the inside leg and drop

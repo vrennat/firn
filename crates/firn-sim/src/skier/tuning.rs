@@ -135,6 +135,12 @@ pub struct SkierTuning {
     /// Skid angle at full stick when the turn cannot be carved, and with the
     /// skis released, rad.
     pub skid: [f64; 2],
+    /// Lean at which the skis may be swung fully sideways, rad.
+    pub pivot_lean: f64,
+    /// How far the edges are let go while swinging, 0 to 1.
+    pub pivot_flat: f64,
+    /// How far the body moves back over the feet for a pivot, m.
+    pub pivot_back: f64,
     /// Edge added per m/s of unwanted slip, rad, and its limit.
     pub slip_edge: [f64; 2],
 }
@@ -202,6 +208,9 @@ impl Default for SkierTuning {
             assist_torque: 120.0,
             sense: 0.012,
             skid: [0.30, 1.30],
+            pivot_lean: 0.08,
+            pivot_flat: 0.9,
+            pivot_back: 0.06,
             slip_edge: [0.10, 0.20],
         }
     }

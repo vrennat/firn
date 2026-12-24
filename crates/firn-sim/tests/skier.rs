@@ -323,7 +323,7 @@ fn only_training_wheels_push_from_outside() {
 fn soak(seed: u64, length: f64) {
     let hill = Plane::preset(18.0, SnowPreset::FirmGroomed);
     let setup = Setup {
-        scheme: if seed % 2 == 0 {
+        scheme: if seed.is_multiple_of(2) {
             ControlScheme::ExtendFlex
         } else {
             ControlScheme::PopDrift

@@ -29,6 +29,7 @@ pub mod snapshot;
 pub mod snow;
 pub mod terrain;
 pub mod test_hill;
+pub mod trials;
 pub mod weather;
 
 pub use glam;

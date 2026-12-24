@@ -1,104 +1,42 @@
-//! Traces a skier through a scripted run:
-//! `cargo run --release --example skier -- <script> [slope] [snow] [speed] [seconds] [scheme]`.
+//! Traces one run from `firn_sim::trials`:
+//! `cargo run --release --example skier -- <trial> [seconds] [seed]`.
+//! `EVERY` sets the milliseconds between lines, `FROM` the first time shown;
+//! `BAL=1` and `YAW=1` add forces and steering.
 
-use firn_sim::glam::DVec3;
-use firn_sim::input::{Buttons, ControlScheme, InputFrame};
-use firn_sim::ski::{SkiPreset, SkiShape, SolverTuning};
-use firn_sim::skier::{Assist, Scene, Skier, SkierTuning};
-use firn_sim::snow::{Marks, SnowPreset, SnowTiles, SnowTuning, Spray};
-use firn_sim::test_hill::Plane;
-
-const DT: f64 = 1.0e-3;
+use firn_sim::pilot::Pilot;
+use firn_sim::sim::TICK;
+use firn_sim::skier::SkierTuning;
+use firn_sim::trials::{TRIALS, Trial};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let arg = |i: usize, d: f64| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(d);
-    let script = args.first().map_or("straight", String::as_str).to_owned();
-    let slope = arg(1, 15.0);
-    let snow = match args.get(2).map_or("firm", String::as_str) {
-        "powder" => SnowPreset::ColdPowder,
-        "soft" => SnowPreset::SoftGroomed,
-        "hard" => SnowPreset::Hardpack,
-        "ice" => SnowPreset::Ice,
-        _ => SnowPreset::FirmGroomed,
+    let arg = |i: usize| args.get(i).and_then(|a| a.parse::<f64>().ok());
+    let env = |name: &str, d: usize| {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
     };
-    let every = std::env::var("EVERY")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(200);
-    let speed = arg(3, 10.0);
-    let seconds = arg(4, 6.0);
-    let plane = Plane::preset(slope, snow);
-    let solver = SolverTuning::default();
-    let shape = SkiShape::preset(if snow == SnowPreset::ColdPowder {
-        SkiPreset::Powder
-    } else {
-        SkiPreset::AllMountain
-    });
-    let mut s = Skier::new(&shape, SkierTuning::default(), &solver);
-    let across = script.starts_with("traverse") || script == "slip";
-    let down = if firn_sim::terrain::Terrain::height(&plane, 0.0, 10.0) < 0.0 {
-        1.0
-    } else {
-        -1.0
+    let Some(trial) = args.first().and_then(|a| Trial::named(a)) else {
+        for t in TRIALS {
+            println!("{}", t.name);
+        }
+        return;
     };
-    let heading = if across { DVec3::X } else { DVec3::Z * down };
-    s.place(&plane, 0.0, 0.0, heading, speed);
-    let (mut tiles, mut spray, mut marks) =
-        (SnowTiles::default(), Spray::default(), Marks::default());
-    let tuning = SnowTuning::default();
+    let (every, from) = (env("EVERY", 200), env("FROM", 0));
+    let plane = trial.hill(0.0);
+    let mut sim = trial.sim(&plane, 0.0, &SkierTuning::default());
+    let mut pilot = Pilot::new(trial.plan, arg(2).unwrap_or(2.0) as u64);
     println!(
         "  t   speed | turn edge* edgeL edgeR | lean* lean  skid yaw/s | loadL loadR sideL sideR | share x     y     z    leg | grip pitchU pitchP | effL effR | pos x,z drop"
     );
-    let start = s.com();
-    for i in 0..(seconds / DT) as usize {
-        let t = i as f64 * DT;
-        let (steer, stance, right, left) = match script.as_str() {
-            "turn" => (if t > 1.0 { 0.6 } else { 0.0 }, 0.0, 0.0, 0.0),
-            "gentle" => (if t > 1.0 { 0.25 } else { 0.0 }, 0.0, 0.0, 0.0),
-            "full" => (if t > 1.0 { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0),
-            "links" => (
-                0.65 * (if (t * 0.5).fract() < 0.5 { 1.0 } else { -1.0 }),
-                0.0,
-                0.0,
-                0.0,
-            ),
-            "stop" => {
-                if t < 0.5 {
-                    (0.0, 0.0, 0.0, 0.0)
-                } else if t < 1.0 {
-                    (1.0, 0.0, 0.0, 1.0)
-                } else {
-                    (1.0, 0.0, 1.0, 0.0)
-                }
-            }
-            "slip" => (
-                0.0,
-                0.0,
-                0.0,
-                if (1.0..3.0).contains(&t) { 1.0 } else { 0.0 },
-            ),
-            _ => (0.0, 0.0, 0.0, 0.0),
-        };
-        let input = InputFrame::from_axes(steer, stance, right, left, Buttons::default());
-        let mut scene = Scene {
-            terrain: &plane,
-            tiles: &mut tiles,
-            spray: &mut spray,
-            marks: &mut marks,
-            snow: &tuning,
-            solver: &solver,
-            wind: DVec3::ZERO,
-        };
-        s.step(
-            &input,
-            ControlScheme::ExtendFlex,
-            Assist::SkilledLegs,
-            &mut scene,
-            DT,
-        );
-        spray.step(&plane, &mut tiles, DVec3::ZERO, DT);
-        if i % every == 0 {
+    let start = sim.skier.com();
+    for i in 0..(arg(1).unwrap_or(trial.seconds) / TICK) as usize {
+        let t = i as f64 * TICK;
+        let input = pilot.drive(&sim, &plane);
+        sim.step(&plane, &input);
+        let s = &sim.skier;
+        if i % every == 0 && i >= from {
             let c = &s.control;
             let f = &c.sense;
             let r = [s.skis[0].report, s.skis[1].report];
@@ -184,10 +122,10 @@ fn main() {
                     );
                 }
             }
-            if !com.is_finite() || f.lean.abs() > 1.4 {
-                println!("fell");
-                break;
-            }
+        }
+        if let Some(fall) = sim.fall() {
+            println!("fell at {t:.2} s: {fall:?} {:?}", sim.snapshot().events);
+            break;
         }
     }
 }

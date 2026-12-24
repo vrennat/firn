@@ -24,7 +24,7 @@ pub enum Plan {
     Links { stick: f64, across: f64 },
     /// Glide, then turn both skis sideways and brake.
     Stop,
-    /// Stand across the slope, slip sideways from 1 s to 3 s, then hold.
+    /// Stand across the slope, slip sideways from 1 s to 2 s, then hold.
     Slip,
     /// A new stick and trigger position every fraction of a second.
     Random,
@@ -40,6 +40,8 @@ pub struct Pilot {
     random: u64,
     held: [f64; 4],
     until: f64,
+    /// The skis have been turned sideways to stop.
+    swung: bool,
     /// Turns finished so far.
     pub turns: u32,
 }
@@ -53,6 +55,7 @@ impl Pilot {
             random: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
             held: [0.0; 4],
             until: 0.0,
+            swung: false,
             turns: 0,
         }
     }
@@ -100,10 +103,15 @@ impl Pilot {
             }
             Plan::Stop => match t {
                 t if t < 0.5 => [0.0; 4],
-                t if t < 1.0 => [self.side, 0.0, 0.0, 1.0],
+                // Pivot until the skis are sideways, then set the edges.
+                _ if !self.swung && t < 1.7 => {
+                    let v = DVec3::new(s.velocity.x, 0.0, s.velocity.z).normalize_or(heading);
+                    self.swung = heading.dot(v) < 0.6;
+                    [self.side, 0.0, 0.0, 1.0]
+                }
                 _ => [self.side, 0.0, 1.0, 0.0],
             },
-            Plan::Slip => [0.0, 0.0, 0.0, f64::from((1.0..3.0).contains(&t))],
+            Plan::Slip => [0.0, 0.0, 0.0, f64::from((1.0..2.0).contains(&t))],
             Plan::Random => {
                 if t >= self.until {
                     self.until = t + 0.15 + 1.2 * self.roll();
@@ -155,6 +163,11 @@ pub struct Report {
     pub rough: f64,
     pub strain: f64,
     pub slouch: f64,
+    /// Metres travelled from the moment the plan began to brake.
+    pub braked: f64,
+    /// Seconds from a held stick to the first half degree of edge the right way,
+    /// and to 90% of the edge it settles at.
+    pub answer: [f64; 2],
 }
 
 /// Skis a plan for `seconds`, or until the skier falls.
@@ -169,6 +182,7 @@ pub fn ski(sim: &mut Sim, terrain: &dyn Terrain, pilot: &mut Pilot, seconds: f64
     let mut want = sim.skier.control.sense.lean;
     let mut last = weight;
     let mut n = 0.0;
+    let mut edges = alloc::vec::Vec::new();
     for i in 0..ticks {
         let input = pilot.drive(sim, terrain);
         let before = sim.snapshot().com;
@@ -186,6 +200,21 @@ pub fn ski(sim: &mut Sim, terrain: &dyn Terrain, pilot: &mut Pilot, seconds: f64
         let c = &s.control;
         let after = sim.snapshot().com;
         r.path += (after - before).length();
+        let t = r.stood;
+        match pilot.plan {
+            Plan::Stop if t > 0.5 => {
+                r.braked += (after - before).length();
+                if s.velocity().length() < 1.0 {
+                    r.stood = seconds;
+                    break;
+                }
+            }
+            Plan::Slip if t > 2.0 => r.braked += (after - before).length(),
+            Plan::Hold(stick) if t > 1.0 => {
+                edges.push(0.5 * (c.sense.edge[0] + c.sense.edge[1]) * stick.signum());
+            }
+            _ => {}
+        }
         r.top_speed = fmax(r.top_speed, s.velocity().length());
         // Settling after being placed does not count.
         want += (c.lean - want) * TICK / 0.3;
@@ -213,6 +242,14 @@ pub fn ski(sim: &mut Sim, terrain: &dyn Terrain, pilot: &mut Pilot, seconds: f64
         &mut r.slouch,
     ] {
         *x /= fmax(n, 1.0);
+    }
+    if edges.len() > 1000 {
+        let half = edges.len() / 2;
+        let settled = edges[half..].iter().sum::<f64>() / (edges.len() - half) as f64;
+        r.answer = [0.0087, 0.9 * settled].map(|e| {
+            let at = edges.iter().position(|x| *x > e).unwrap_or(edges.len());
+            at as f64 * TICK
+        });
     }
     r.drop = start.y - end.y;
     r.speed = sim.skier.velocity().length();
