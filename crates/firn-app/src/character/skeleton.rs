@@ -238,7 +238,7 @@ impl Default for JointLimits {
             spine_roll: 0.35,
             spine_yaw: std::f64::consts::FRAC_PI_4 / 3.,
             head_yaw: 1.15,
-            head_pitch: (-0.65, 0.78),
+            head_pitch: (-0.90, 0.78),
             head_roll: 0.52,
             shoulder_cone: 1.92,
             hip_cone: 1.40,

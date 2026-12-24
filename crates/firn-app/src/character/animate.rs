@@ -238,8 +238,8 @@ pub struct Animator {
 impl Animator {
     pub fn new(tuning: &CharacterTuning) -> Self {
         let skeleton = Skeleton::new(tuning.ski_half_length);
-        let default_hand_l = DVec3::new(0.32, -0.299, 0.389);
-        let default_hand_r = DVec3::new(-0.32, -0.299, 0.389);
+        let default_hand_l = DVec3::new(0.39, -0.289, 0.378);
+        let default_hand_r = DVec3::new(-0.39, -0.289, 0.378);
         let default_pole = DVec3::new(0.0, -0.82, -0.57).normalize();
         let default_leg_d = (skeleton.thigh_len + skeleton.shank_len) * tuning.cruise_leg_ratio;
         Self {
@@ -554,6 +554,22 @@ impl Animator {
         let avg_hardness = 0.5 * (snapshot.skis[0].hardness + snapshot.skis[1].hardness);
         let avg_sink = 0.5 * (snapshot.skis[0].sinkage + snapshot.skis[1].sinkage);
         let avg_edge = 0.5 * (snapshot.skis[0].edge_angle + snapshot.skis[1].edge_angle);
+        // Undo ski roll to measure inclination relative to the slope, even
+        // when traversing. The render contract only publishes wanted edge,
+        // so reserve the last part of that angle for knee angulation.
+        let snow_up = snapshot
+            .skis
+            .iter()
+            .map(|ski| ski.pose.q * DQuat::from_rotation_z(-ski.edge_angle) * DVec3::Y)
+            .sum::<DVec3>()
+            .normalize_or(DVec3::Y);
+        let across = snow_up
+            .cross(snapshot.pelvis.forward())
+            .normalize_or(snapshot.pelvis.left());
+        let stance = snapshot.pelvis.p - (snapshot.boots[0].p + snapshot.boots[1].p) * 0.5;
+        let lean = (-stance.dot(across)).atan2(stance.dot(snow_up));
+        let balance = ((lean - 0.75 * snapshot.control.edge_target) / 0.5).clamp(-1., 1.);
+        let turn = (0.55 * avg_edge + 0.45 * lean).clamp(-1., 1.);
         let powder_factor = ((0.45 - avg_hardness) / 0.35)
             .clamp(0.0, 1.0)
             .max(((avg_sink - 0.06) / 0.14).clamp(0.0, 1.0));
@@ -585,8 +601,8 @@ impl Animator {
 
         // Tall, relaxed cruising lift keeps knees softly bent (~25..40 deg) instead of a squat,
         // and fades cleanly out when tucking or leaning deep into a carve.
-        let carve_crouch = ((avg_edge.abs() - 0.45) / 0.70).clamp(0.0, 1.0);
-        let upright_factor = (1.0 - tuck) * (1.0 - 0.55 * carve_crouch);
+        let carve_crouch = smoothstep(0., 0.65, turn.abs());
+        let upright_factor = (1.0 - tuck) * (1.0 - 0.85 * carve_crouch);
         let cruise_lift = if snapshot.mode == SkierMode::Skiing {
             (cruise_target_d - self.cruise_base_leg_d).clamp(0.0, 0.14) * upright_factor
         } else {
@@ -601,14 +617,16 @@ impl Animator {
         self.prev_boot_mean_y = raw_boot_y;
 
         // Asymmetric uneven snow hikes the pelvis toward the higher ski (+Z roll raises +X left hip).
-        let target_hip_hike =
-            (boot_diff_y * self.tuning.bump_hip_roll_gain * (1.0 - 0.5 * tuck)).clamp(-0.24, 0.24);
+        let target_hip_hike = (boot_diff_y * self.tuning.bump_hip_roll_gain
+            + 0.38 * turn * (1. - tuck))
+            .clamp(-0.27, 0.27);
         self.hip_hike_roll.step(target_hip_hike, 18.0, 1.0, dt);
 
         // Pelvis absorbs landing compression monotonically (single follow-through, zero bounce)
         // plus subtle upward bump lift when both boots rise over a bump.
         let bump_pelvis_follow = ((raw_boot_d - self.cruise_base_leg_d) * -0.18).clamp(-0.04, 0.04);
-        let pelvis_y_offset = cruise_lift + bump_pelvis_follow - self.landing_comp.pos + shake_y;
+        let pelvis_y_offset =
+            cruise_lift + bump_pelvis_follow - self.landing_comp.pos + shake_y - 0.045 * tuck;
 
         // Subtle torso & head natural vertical/pitch lag behind rapid boot bumps and landings.
         let lag_target_y = (pelvis_y_offset - boot_bump_vel * 0.018).clamp(-0.38, 0.16);
@@ -722,7 +740,12 @@ impl Animator {
 
         // Blend in joint space before projecting limits. World-space blends
         // between two folded poses can shorten bones or reverse hinges.
-        let ready = (0.045 + 0.055 * smoothstep(1., 12., speed)) * upright_factor;
+        // Match the chest centre as well as its orientation. The physical
+        // upper body is a single hinged mass. A curved spine carries less
+        // forward pitch at the shoulders to leave room for the neck.
+        let chest = snapshot.pelvis.inv_point(snapshot.upper.p);
+        let chest_pitch = chest.z.atan2(chest.y).clamp(-0.3, 0.65);
+        let ready = (0.04 - 0.82 * chest_pitch) * (1. - tuck);
         let posture = DVec3::new(
             ready + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012,
             -upright_factor * 0.034 * (t * 2.1).sin(),
@@ -795,18 +818,16 @@ impl Animator {
             approx_head_p + (spine3_tf.q * DVec3::Z) * 10.0
         };
 
-        let look_dir = (look_target - approx_head_p).normalize_or_zero();
-        let look_dir = if look_dir.length_squared() < 1e-6 {
-            spine3_tf.q * DVec3::Z
+        let mut look_dir = (look_target - approx_head_p).normalize_or(spine3_tf.q * DVec3::Z);
+        if view.look_ahead.is_none() {
+            // Turn the gaze in world space so a glance doesn't bank the goggles.
+            look_dir.y *= 0.60;
+            look_dir = DQuat::from_rotation_y(self.glance_yaw.pos) * look_dir.normalize();
+        }
+        let horizon_up = if look_dir.y.abs() > 0.999 {
+            DVec3::Z
         } else {
-            look_dir
-        };
-        let spine3_up = spine3_tf.q * DVec3::Y;
-        let horizon_up = (DVec3::Y * 0.80 + spine3_up * 0.20).normalize_or_zero();
-        let horizon_up = if horizon_up.cross(look_dir).length_squared() < 1e-4 {
-            spine3_up
-        } else {
-            horizon_up
+            DVec3::Y
         };
         let desired_head_world_q = look_rotation(look_dir, horizon_up);
         let mut desired_head_local = spine3_tf.q.conjugate() * desired_head_world_q;
@@ -818,7 +839,7 @@ impl Animator {
         let head_bump_pitch =
             ((self.head_y_lag.pos - self.torso_y_lag.pos) * 0.6).clamp(-0.10, 0.10);
         hp += head_bump_pitch;
-        hy += self.glance_yaw.pos + shakeoff_yaw;
+        hy += shakeoff_yaw;
         hr += shakeoff_roll;
 
         let clamped_head_local = yxz_to_quat(
@@ -857,12 +878,7 @@ impl Animator {
         self.update_pole_plant_triggers(snapshot, view, dt, spine3_tf, speed, tuck);
 
         // --- 5. ARMS IK & POLES ---
-        let carve_depth = ((avg_edge.abs() - 0.55) / 0.50).clamp(0.0, 1.0) * (1.0 - tuck);
-        let inside_side: Option<usize> = if carve_depth > 0.05 {
-            Some(if avg_edge > 0.0 { 1 } else { 0 })
-        } else {
-            None
-        };
+        let carve_depth = smoothstep(0., 0.55, turn.abs()) * (1. - tuck);
         let airborne = snapshot.mode == SkierMode::Airborne;
         let arm_bump_lag_y = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.85).clamp(-0.08, 0.08);
 
@@ -885,9 +901,15 @@ impl Animator {
                 )
             };
 
-            // Let one wrist lead as the torso breathes and the edges load.
-            let lead = sign * (0.029 * (t * 2.1).sin() + 0.044 * avg_edge);
-            let mut local_target = DVec3::new(sign * 0.32, -0.299 + lead * 0.4, 0.389 + lead);
+            // Outside hand leads, inside elbow opens. A skier falling right
+            // reaches right while lifting the other arm for counterbalance.
+            let lead = sign * (0.011 * (t * 2.1).sin() + 0.045 * turn);
+            let reach = (-sign * balance).max(0.);
+            let mut local_target = DVec3::new(
+                sign * (0.39 + 0.12 * reach),
+                -0.289 + 0.11 * sign * balance,
+                0.378 + lead,
+            );
 
             // Natural inertia lag over bumps and landing absorption follow-through.
             local_target.y += arm_bump_lag_y;
@@ -899,11 +921,10 @@ impl Animator {
             // Powder: hands wider and higher for balance in deep snow.
             local_target += DVec3::new(sign * 0.092, 0.055, -0.024) * powder_factor;
 
-            // Deep carve: inside hand drops outward & toward snow; outside stays forward.
-            if inside_side == Some(side_idx) {
-                local_target += DVec3::new(sign * 0.16, -0.18, -0.06) * carve_depth;
-            } else if carve_depth > 0.05 {
-                local_target += DVec3::new(-sign * 0.03, 0.03, 0.05) * carve_depth;
+            if sign * turn < 0. {
+                local_target += DVec3::new(sign * 0.105, 0.08, -0.025) * carve_depth;
+            } else {
+                local_target += DVec3::new(sign * 0.055, 0.155, 0.04) * carve_depth;
             }
 
             // Subtle next-turn hand prep matching the head glance.
@@ -913,7 +934,7 @@ impl Animator {
             let flail = if airborne {
                 (0.65 + 0.35 * effort).min(1.0)
             } else {
-                ((effort - 0.25) / 0.75).clamp(0.0, 1.0)
+                smoothstep(0.35, 1., effort) * balance.abs()
             };
             if flail > 0.01 {
                 let phase = t * 5.2 + if side_idx == 0 { 0.0 } else { 1.8 };
@@ -933,7 +954,7 @@ impl Animator {
 
             // Tuck overrides toward tight aerodynamic hands in front of chest/chin.
             if tuck > 0.01 {
-                let tuck_target = DVec3::new(sign * 0.13, -0.02, 0.34);
+                let tuck_target = DVec3::new(sign * 0.105, 0.18, 0.35);
                 local_target = local_target.lerp(tuck_target, tuck);
             }
 
@@ -984,7 +1005,7 @@ impl Animator {
 
             // Elbow pole: points backward & outward in athletic stance, pulls in & down in tuck.
             let elbow_local_pole = DVec3::new(
-                sign * (0.209 + 0.16 * flail) * (1.0 - 0.65 * tuck),
+                sign * (0.015 + 0.38 * carve_depth + 0.16 * flail) * (1.0 - 0.65 * tuck),
                 -0.62,
                 -0.74,
             )
@@ -1056,9 +1077,9 @@ impl Animator {
                 (DVec3::NEG_Y * 0.55 + trail_back * 0.52 + trail_out * 0.65).normalize()
             } else {
                 let inertia = -self.filtered_accel * 0.015;
-                (DVec3::NEG_Y * (0.78 - 0.32 * speed_sweep + lead)
-                    + trail_back * (0.56 + 0.39 * speed_sweep - lead)
-                    + trail_out * (0.185 + 1.75 * lead)
+                (DVec3::NEG_Y * (0.85 - 0.25 * speed_sweep + lead)
+                    + trail_back * (0.44 + 0.33 * speed_sweep - lead)
+                    + trail_out * (0.205 + 0.9 * lead)
                     + inertia)
                     .normalize_or_zero()
             };
