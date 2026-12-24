@@ -147,7 +147,9 @@ fn body(i: u32, f: Puff, right: vec3f, up: vec3f) -> Soft {
     let dir = normalize(mix(vec2f(cos(turn), sin(turn)), flow / max(speed, .001), smoothstep(.4, 2., speed)));
     // Fresh from the ski it is a roll of snow, later a curtain that falls.
     let old = smoothstep(.15, .75, f.info.z);
-    let long = 1. + min(1.1, speed * .011 / max(r, .02)) + .45 * old;
+    // A thin veil is drawn out along its way, as grains that fly together are.
+    let thin = (1. - packed(f.info.x)) * min(1., speed * .25);
+    let long = 1. + min(1.1, speed * .011 / max(r, .02)) + .45 * old + .9 * thin;
     let axis = dir.x * right + dir.y * up;
     let side = dir.x * up - dir.y * right;
     let q = QUAD[i];
@@ -181,12 +183,19 @@ fn body(i: u32, f: Puff, right: vec3f, up: vec3f) -> Soft {
     return body(i, puffs[instance], x, cross(x, frame.sun.xyz));
 }
 
+// 0 for a veil of grains, 1 for a handful of snow.
+fn packed(depth: f32) -> f32 {
+    return smoothstep(.06, .4, depth);
+}
+
 // Optical depth of a puff at a point of it. A puff is a handful of thrown snow
 // and no ball: `billow` tears its outline, and only many together are solid.
 fn depth(t: Soft, billow: f32) -> f32 {
     let dome = saturate(1. - dot(t.uv, t.uv));
     let touch = smoothstep(-.02, .07, t.over + .06 * (billow - .5));
-    return t.how.x * 2.2 * saturate(1.5 * dome + 1.25 * billow - 1.15) * smoothstep(0., .5, dome) * touch;
+    let torn = saturate(1.5 * dome + 1.25 * billow - 1.15) * smoothstep(0., .5, dome);
+    // Thin snow is an even veil. Torn as well, it would lie there in clumps.
+    return t.how.x * 2.2 * mix(.9 * dome * dome, torn, packed(t.how.x)) * touch;
 }
 
 @fragment fn mask(t: Soft) {
