@@ -53,7 +53,7 @@ fn weights(pixel:vec2f,a:vec3f,b:vec3f,c:vec3f)->vec3f{
     return surfaceColor(Tile(f.pos,
         a.p*k.x+b.p*k.y+c.p*k.z,a.normal*k.x+b.normal*k.y+c.normal*k.z,
         a.a*k.x+b.a*k.y+c.a*k.z,a.b*k.x+b.b*k.y+c.b*k.z,
-        a.cut*k.x+b.cut*k.y+c.cut*k.z,dot(k,vec3f(a.grain,b.grain,c.grain))));
+        a.cut*k.x+b.cut*k.y+c.cut*k.z,a.ground*k.x+b.ground*k.y+c.ground*k.z));
 }
 @fragment fn stillPeaks(f:Face)->@location(0) vec4f{
     let a=peak(f.ids.x);

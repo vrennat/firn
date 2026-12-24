@@ -614,6 +614,14 @@ fn every_place_is_sound() {
             let fall = at.y - w.height(x, z);
             assert!(fall > 20., "{}: {} falls {fall} m", m.id, d.name);
         }
+        let old = format!("run `cargo xtask world {}` for a new picture of it", m.id);
+        let small = m.miniature().expect(&old);
+        let off = (0..small.heights.len()).map(|k| {
+            let (x, z) = ((k % small.across) as f64, (k / small.across) as f64);
+            (w.height(x * small.step, z * small.step) - f64::from(small.heights[k])).abs()
+        });
+        let off = off.sum::<f64>() / small.heights.len() as f64;
+        assert!(off < 3., "{old}: it is off by {off} m");
     }
 }
 

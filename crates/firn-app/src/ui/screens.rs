@@ -1,10 +1,11 @@
-//! All game shell screens: Loading, Title, Mountain Overview, Skiing HUD,
+//! All game shell screens: Loading, Title, Mountains, Mountain Overview, Skiing HUD,
 //! Look-Back with colored 3D line overlay, Replay bar, Pause, and Settings.
 
 mod confirm;
 mod help;
 mod hud;
 mod overview;
+mod places;
 mod playback;
 mod settings;
 
@@ -18,7 +19,7 @@ use crate::{
         prompts::{PromptGlyph, paint_prompt_bar},
         theme::{
             UiTheme, menu_button, paint_accent_bar, paint_italic_wordmark, paint_slant_rect,
-            pointer_moved, slant_menu_button, slant_tab,
+            pointer_moved, slant_menu_button, slant_tab, wordmark_height,
         },
     },
 };
@@ -38,6 +39,14 @@ pub fn draw_screen(
     let below = match session.screen {
         Screen::Loading { .. } => draw_loading(ctx, theme, session, scale),
         Screen::Title => draw_title(ctx, theme, session, device, scale),
+        Screen::Places => places::draw_places(
+            ctx,
+            theme,
+            session,
+            crate::game::places::places(),
+            device,
+            scale,
+        ),
         Screen::Overview => overview::draw_overview(ctx, theme, session, device, scale),
         Screen::Skiing => hud::draw_skiing(ctx, theme, session, device, scale),
         Screen::LookBack => playback::draw_look_back(ctx, theme, session, device, scale),
@@ -833,6 +842,19 @@ fn painted(
     size: egui::Vec2,
     events: Vec<egui::Event>,
 ) -> (Vec<(String, Rect)>, UiCommand) {
+    painted_by(ctx, session, size, events, |ctx, theme, session, scale| {
+        draw_screen(ctx, theme, session, InputDevice::KeyboardMouse, scale)
+    })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn painted_by(
+    ctx: &egui::Context,
+    session: &mut GameSession,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+    mut draw: impl FnMut(&egui::Context, &UiTheme, &mut GameSession, f32) -> UiCommand,
+) -> (Vec<(String, Rect)>, UiCommand) {
     let theme = UiTheme::load_embedded();
     let mut cmd = UiCommand::None;
     let mut output = ctx.run_pass(
@@ -844,7 +866,7 @@ fn painted(
         |ctx| {
             let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
             theme.apply_to_ctx(ctx, scale);
-            cmd = draw_screen(ctx, &theme, session, InputDevice::KeyboardMouse, scale);
+            cmd = draw(ctx, &theme, session, scale);
         },
     );
     output.textures_delta.clear();
@@ -952,7 +974,9 @@ fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
 #[test]
 fn narrow_overview_layout_draws_with_valid_panel_bounds() {
     let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    session.settings.choose_place(crate::settings::TEST_HILL);
     session.apply_command(UiCommand::GoOverview);
+    assert_eq!(session.screen, Screen::Overview);
     let ctx = egui::Context::default();
     let theme = UiTheme::load_embedded();
     for width in [640.0, 640.0, 800.0, 800.0, 1280.0] {

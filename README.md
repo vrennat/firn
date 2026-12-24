@@ -7,6 +7,7 @@ and recorded CC0 foley audio.
 
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 current status and known faults, [docs/web.md](docs/web.md) for the browser build,
+[docs/multiplayer.md](docs/multiplayer.md) for the multiplayer plan,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 
 ## Build and run
@@ -22,7 +23,8 @@ cargo run --release -p firn-app
 
 Useful flags:
 
-- `--drop 1..6` — drop straight in at summit drop point 1–6
+- `--mountain ID` — go to that mountain or park, such as `firn`. The ids are the file names in `data/mountains`
+- `--drop N` — drop straight in at that drop point, on the mountain skied last or the one named
 - `--test-hill` — drop straight in on the Test Hill
 - `--review <path/to/run.csv>` — replay a logged run with its original tuning and this build's tuning
 - `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario

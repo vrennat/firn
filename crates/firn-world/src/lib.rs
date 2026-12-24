@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 pub use firn_sim;
 mod generate;
+mod miniature;
 mod mountain;
 #[cfg(feature = "fit")]
 pub mod real;
@@ -11,6 +12,7 @@ pub mod scenery;
 mod shapes;
 pub mod stats;
 pub use generate::{Jump, Lip, Relief, Stamp};
+pub use miniature::{Cover, Miniature};
 pub use mountain::{Descent, Kind, Mountain, VALLEY, mountain, mountains};
 use std::sync::Arc;
 
@@ -83,6 +85,12 @@ fn weights(x: f64, z: f64, step: f64, n: usize) -> [(usize, f64); 4] {
 impl World {
     /// Builds bare ground. Apply the chosen conditions before starting a run.
     pub fn build(mountain: &Arc<Mountain>) -> Result<Self, String> {
+        Self::build_telling(mountain, &|_| {})
+    }
+    /// The same, and tells how far it is, up to 1.
+    pub fn build_telling(mountain: &Arc<Mountain>, tell: &dyn Fn(f32)) -> Result<Self, String> {
+        /// Share of the time that shaping the ground takes.
+        const GROUND: f32 = 0.7;
         mountain.check_stored()?;
         let relief = match mountain.relief {
             Some(r) => r,
@@ -91,9 +99,13 @@ impl World {
                 targets.fit
             }
         };
-        let side = mountain.generate_ground(relief);
+        let side = mountain.shape(relief, &|done| tell(GROUND * done));
+        tell(GROUND);
         let horizon = maps::skyline(&side);
-        Ok(Self::assemble(side, horizon))
+        tell(0.85);
+        let world = Self::assemble(side, horizon);
+        tell(1.);
+        Ok(world)
     }
     fn assemble(side: Mountainside, horizon: Vec<maps::Horizon>) -> Self {
         let mut world = Self::bare(side, horizon);

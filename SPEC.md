@@ -41,6 +41,7 @@ autonomous agent run can build the whole game from it.
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
+| Multiplayer | Drop in, drop out free roam plus parties. On by default, on Cloudflare, and everyone's tracks can be felt. See [docs/multiplayer.md](docs/multiplayer.md) | 2026-12-24 |
 
 Two of these pull against each other, so here is how the agent read them:
 
@@ -749,7 +750,8 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
 8. **Validation:** statistics against the fitted targets, and robot skiers
    that must complete a line from every drop point.
 9. **Cache** to disk, one file per place. It is used only while the place's files
-   and the builder are the same. The browser build loads a prebuilt world file.
+   and the builder are the same. The browser build downloads the prebuilt world of
+   the one place that is skied.
 
 The ground is a 2 m height grid plus deterministic fine detail. The physics
 and the renderer call the same function.
@@ -935,11 +937,15 @@ Mac build without rumble and log it.
 
 ## 14. Game shell
 
-- **Flow:** title, mountain overview (pick drop point, conditions, ski and time
-  of day), drop in, ski. The title can also drop straight in at the last
-  choice. Pause offers resume, restart, remove pin, replay, look back, change
+- **Flow:** title, list of mountains (pick the place), overview (pick drop
+  point, conditions, ski and time of day), drop in, ski. The title can also drop
+  straight in at the last choice. Pause offers resume, restart, remove pin, replay, look back, change
   drop, clear tracks, controls, settings, quit to title and quit, beside the
   run's time, top speed, vertical and distance.
+- **List of mountains:** every mountain and park and the Test Hill, each with a
+  small turning model, its lines, name, height, character and drops. It works
+  without loading anything. The game remembers the last place, and the last drop
+  and the pin of each place.
 - **Dialogs:** clearing tracks, ending a run, quitting and resetting settings
   ask first, with Cancel focused.
 - **Automatic pause:** a live run pauses when the window loses focus (optional)
@@ -970,7 +976,8 @@ Mac build without rumble and log it.
   - Audio: master and group volumes.
 - **Controls card:** every skiing control for keyboard and controller.
 - **Run log** (native builds): one file per run with every drawn frame's body
-  and ski positions, forces and exact input. The newest 40 are kept.
+  and ski positions, forces and exact input. It names the place. The newest 40
+  are kept.
   `firn --review FILE` skis one again.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,
   live parameter editing, two parameter slots with a one-button swap from the
@@ -1211,10 +1218,12 @@ same starting state.
 
 ## 18. Out of scope
 
-Avalanches and sluff (the layer data leaves room), scoring, tricks,
-multiplayer, online features, music, Steam packaging, phone builds, touch
-controls, a modelled character, commissioned audio, weather that changes during a
-run, photo mode.
+Avalanches and sluff (the layer data leaves room), scoring, tricks, music, Steam
+packaging, phone builds, touch controls, a modelled character, commissioned
+audio, weather that changes during a run, photo mode.
+
+Multiplayer was on this list. It now has its own plan and stages in
+[docs/multiplayer.md](docs/multiplayer.md) and is not part of section 16.
 
 ## 19. Open questions
 

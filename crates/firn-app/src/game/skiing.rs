@@ -146,11 +146,7 @@ impl GameSession {
             && let Some(pin) = self.ride.pin()
             && Some(pin) != old_pin
         {
-            if let Some(world) = self.ride.hill.world() {
-                self.settings.mountain_pin = Some((world.mountain().seed, pin));
-            } else {
-                self.settings.test_hill_pin = Some(pin);
-            }
+            self.settings.pins.insert(self.ride.place().into(), pin);
             self.settings_dirty = true;
             self.pin_toast_timer = 1.6;
             self.play_ui(UiSound::Select);
@@ -379,7 +375,8 @@ impl GameSession {
 /// coarse clipmap rings and the 80 cm mipmapped archive never leak future tracks.
 fn stamp_mark_into_tiles(tiles: &mut firn_sim::snow::SnowTiles, mark: &firn_sim::snow::SkiMark) {
     let max_depth = mark.depth[0].max(mark.depth[1]);
-    if max_depth <= 0.0 {
+    // Pole marks are too fine for the cells, in play as in a replay.
+    if max_depth <= 0.0 || mark.ski >= crate::poles::FIRST {
         return;
     }
     let hw = f64::from(mark.half_width).max(0.01);

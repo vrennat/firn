@@ -612,6 +612,7 @@ impl Sim {
             stance: c.stance,
             effort: c.effort,
             tuck: s.tuck,
+            pole: c.pole,
             ..out.control
         };
     }

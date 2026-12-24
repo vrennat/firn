@@ -465,3 +465,31 @@ fn real_turns_and_tuck_keep_boot_frames_locked() {
     }
     eprintln!("600 live boot samples, peak error {peak} m");
 }
+
+#[test]
+fn poles_ride_clear_of_the_snow_until_one_is_dragged() {
+    let heights = |speed: f64, pull: f64| {
+        let mut s = on_snow(0.);
+        s.velocity = DVec3::Z * speed;
+        s.control.pole = pull;
+        let mut anim = Animator::new(&CharacterTuning::default());
+        for _ in 0..59 {
+            anim.update(&s, &flat());
+        }
+        let pose = anim.update(&s, &flat());
+        let skel = anim.skeleton();
+        [Bone::PoleL, Bone::PoleR].map(|pole| {
+            let grip = skel.world_bone_position(pole, pose.origin, &pose.bones);
+            (grip - skel.world_bone_rotation(pole, &pose.bones) * DVec3::Y * skel.pole_len).y
+        })
+    };
+    for speed in [4., 12., 25.] {
+        for up in heights(speed, 0.) {
+            assert!((0.08..0.6).contains(&up), "{up:.3} m up at {speed} m/s");
+        }
+        let [left, right] = heights(speed, 40.);
+        assert!(left > 0.08 && right.abs() < 0.01, "{left:.3} {right:.3}");
+        let [left, right] = heights(speed, -40.);
+        assert!(right > 0.08 && left.abs() < 0.01, "{left:.3} {right:.3}");
+    }
+}
