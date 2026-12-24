@@ -77,11 +77,11 @@ pub struct WorldDecode {
 
 enum DecodeStage {
     Parsed {
-        side: Mountainside,
+        side: Box<Mountainside>,
         horizon: Vec<maps::Horizon>,
     },
     Derived {
-        world: World,
+        world: Box<World>,
     },
     Done,
 }
@@ -110,19 +110,21 @@ impl WorldDecode {
                 let world = World {
                     grid,
                     land,
-                    side,
+                    side: *side,
                     horizon,
                     placement: Default::default(),
                     snow: snow::Snow::bare(),
                     drops: vec![],
                 };
-                self.stage = DecodeStage::Derived { world };
+                self.stage = DecodeStage::Derived {
+                    world: Box::new(world),
+                };
                 None
             }
             DecodeStage::Derived { mut world } => {
                 world.placement = maps::Placement::build(&world);
                 world.update_drops();
-                Some(world)
+                Some(*world)
             }
             DecodeStage::Done => None,
         }
@@ -157,7 +159,10 @@ impl World {
     pub fn begin_from_bytes(bytes: &[u8]) -> Result<WorldDecode, String> {
         let (side, horizon) = parse_raw(bytes)?;
         Ok(WorldDecode {
-            stage: DecodeStage::Parsed { side, horizon },
+            stage: DecodeStage::Parsed {
+                side: Box::new(side),
+                horizon,
+            },
         })
     }
 }

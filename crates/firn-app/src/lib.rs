@@ -487,7 +487,7 @@ export function js_has_rumble_gamepad() {
         for (i, inp) in rec.ticks().enumerate() {
             sim.step(&hill, &inp);
             total_ticks = i + 1;
-            if total_ticks % 1000 == 0 {
+            if total_ticks.is_multiple_of(1000) {
                 let s = sim.snapshot();
                 let sec = total_ticks / 1000;
                 let hash = snapshot_checksum(s);
