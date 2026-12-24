@@ -8,6 +8,8 @@ and recorded CC0 foley audio.
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 current status and known faults, [docs/web.md](docs/web.md) for the browser build,
 [docs/multiplayer.md](docs/multiplayer.md) for the multiplayer plan,
+[docs/mountains.md](docs/mountains.md) and [docs/scenery.md](docs/scenery.md) for making
+and dressing a mountain,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 
 ## Build and run
@@ -71,6 +73,18 @@ steering mistakes. See [docs/parks.md](docs/parks.md):
 cargo run --release -p firn-world --example park
 ```
 
+A fourth slides every rail and box of the park, straight and crooked. See
+[docs/rails.md](docs/rails.md):
+
+```bash
+cargo run --release -p firn-world --example rails
+```
+
+The game has four mountains and room for more: [docs/places.md](docs/places.md) lists
+them and plans twelve, [docs/mountains.md](docs/mountains.md) explains their files.
+To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
+start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
+
 ## Controls
 
 Gamepad (Xbox / PlayStation) and keyboard/mouse are both supported; prompts switch
@@ -104,9 +118,16 @@ Turning is all you need: let go to glide straight, and turn across the hill to
 slow down. `LT` / `Shift` on its own sets the skis in a wedge. To stop quickly,
 hold it together with a turn.
 
+## Your skier
+
+**SKIER** in the title and pause menus opens the wardrobe. `Q` / `E` or the
+bumpers change the part, the arrows choose, and `X` and `Y` are random and undo.
+Drag to turn the skier; the wheel moves closer. `C` copies your look as a short
+text code and `V` puts on the one you have copied.
+
 ## Settings and run logs
 
-User settings (including saved pins) are stored in:
+User settings (including saved pins and your skier's look) are stored in:
 
 - **macOS:** `~/Library/Application Support/Firn/settings.ron`
 - **Linux:** `$XDG_CONFIG_HOME/firn/settings.ron` (or `~/.config/firn/settings.ron`)

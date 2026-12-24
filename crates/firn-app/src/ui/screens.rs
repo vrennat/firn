@@ -8,6 +8,7 @@ mod overview;
 mod places;
 mod playback;
 mod settings;
+mod wardrobe;
 
 use crate::{
     camera::Mode as CamMode,
@@ -54,6 +55,7 @@ pub fn draw_screen(
         Screen::Pause => draw_pause(ctx, theme, session, device, scale),
         Screen::Settings { .. } => settings::draw_settings(ctx, theme, session, device, scale),
         Screen::Controls { .. } => help::draw_controls(ctx, theme, session, device, scale),
+        Screen::Wardrobe { .. } => wardrobe::draw_wardrobe(ctx, theme, session, device, scale),
     };
     if !matches!(session.screen, Screen::Loading { .. }) {
         paint_toast(ctx, theme, session, scale);
@@ -922,6 +924,46 @@ fn every_menu_fits_the_window_at_every_size() {
                     let bar = size.y - 36.0;
                     let quit = texts.iter().find(|(t, _)| t == "QUIT GAME").unwrap();
                     assert!(quit.1.bottom() < bar, "menu runs under the prompt bar");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn the_wardrobe_fits_the_window_and_every_choice_can_be_reached() {
+    use crate::{
+        game::wardrobe::{Dress, Tab},
+        settings::UiSize,
+    };
+    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    session.apply_command(UiCommand::OpenWardrobe);
+    session.transition_t = 1.0;
+    for size in [vec2(960.0, 600.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
+        for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
+            session.settings.ui_size = ui_size;
+            for tab in Tab::all() {
+                session.apply_command(UiCommand::Dress(Dress::Tab(tab)));
+                for row in 0..tab.rows().len() {
+                    session.apply_command(UiCommand::Dress(Dress::Focus(row)));
+                    session.scroll_to_focus = true;
+                    let ctx = egui::Context::default();
+                    painted(&ctx, &mut session, size, vec![]);
+                    session.scroll_to_focus = true;
+                    for _ in 0..40 {
+                        painted(&ctx, &mut session, size, vec![]);
+                    }
+                    let (texts, _) = painted(&ctx, &mut session, size, vec![]);
+                    let at = format!("{tab:?} at {size:?} {ui_size:?}");
+                    let window = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
+                    // Rows may be scrolled away, the one in focus may not.
+                    let name = tab.rows()[row].label(tab);
+                    for name in ["DONE", "RANDOM", "UNDO", tab.label(), name] {
+                        let mut all = texts.iter().filter(|(t, _)| t == name);
+                        let seen = all.any(|(_, r)| window.contains_rect(*r));
+                        assert!(seen, "{name:?} is off screen, {at}");
+                    }
                 }
             }
         }

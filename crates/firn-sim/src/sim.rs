@@ -46,8 +46,9 @@ pub struct FallTuning {
     /// Lowest pelvis and head heights above the level the skis ride at, m.
     pub hip_height: f64,
     pub head_height: f64,
-    /// Twist and forward-lean torque that opens a binding, N·m. A strong
-    /// skier's setting, above the ISO 11088 table for a cautious one.
+    /// Twist and forward-lean torque that opens a binding, N·m. Real ones open
+    /// far sooner. Skis thrown across at 60 mph on rough ice see 300, and a hard
+    /// stop is there to be used (Playtest, 2026-12-24).
     pub twist: f64,
     pub lean: f64,
     /// Seconds at twice the setting that open it.
@@ -95,8 +96,8 @@ impl Default for FallTuning {
         Self {
             hip_height: 0.16,
             head_height: 0.30,
-            twist: 130.0,
-            lean: 380.0,
+            twist: 300.0,
+            lean: 700.0,
             time: 0.03,
             girth: 0.20,
             bump: 1.5,

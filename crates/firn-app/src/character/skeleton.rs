@@ -1,4 +1,4 @@
-//! Skier skeleton definition: ~47 bones, bind poses, inverse bind transforms,
+//! Skier skeleton definition: 50 bones, bind poses, inverse bind transforms,
 //! and joint limits.
 //!
 //! Conventions (from `SPEC.md` section 10.1 and `firn-sim`):
@@ -10,6 +10,7 @@
 
 use glam::{DMat3, DQuat, DVec3, Mat4, Quat, Vec3};
 
+use super::look::Body;
 use crate::mesh::MAX_BONES;
 
 /// Number of bones per ski along its length (tail to tip).
@@ -81,9 +82,13 @@ pub enum Bone {
     HemBack = 44,
     HemLeft = 45,
     HemRight = 46,
+
+    Hair0 = 47,
+    Hair1 = 48,
+    Hair2 = 49,
 }
 
-pub const BONE_COUNT: usize = 47;
+pub const BONE_COUNT: usize = 50;
 
 const _: () = assert!(BONE_COUNT <= MAX_BONES);
 
@@ -136,6 +141,9 @@ impl Bone {
         Bone::HemBack,
         Bone::HemLeft,
         Bone::HemRight,
+        Bone::Hair0,
+        Bone::Hair1,
+        Bone::Hair2,
     ];
 
     #[inline]
@@ -200,6 +208,10 @@ impl Bone {
             Hood1 => Some(Hood0),
 
             HemFront | HemBack | HemLeft | HemRight => Some(Spine1),
+
+            Hair0 => Some(Head),
+            Hair1 => Some(Hair0),
+            Hair2 => Some(Hair1),
         }
     }
 }
@@ -338,11 +350,15 @@ pub fn limb_frame(down_dir: DVec3, forward_hint: DVec3) -> DQuat {
     DQuat::from_mat3(&DMat3::from_cols(x, y, z)).normalize()
 }
 
-/// Adult 1.80 m skier skeleton in bind pose.
+/// Arms of the bind pose stand this far out from hanging, rad. Halfway between
+/// hanging and reaching, so that sleeves and shoulders stretch little.
+pub const ARM_OUT: f64 = 0.80;
+
+/// Skier skeleton in bind pose, 1.80 m tall unless the body says otherwise.
 ///
 /// Bind pose stands upright on skis (`y = 0` at ski base, `y = 0.04` boot sole,
-/// `y = 1.84` crown of head, `y = 1.88` helmet shell) with arms in a relaxed
-/// 24-degree A-pose so shoulders skin cleanly.
+/// `y = 1.84` crown of head, `y = 1.88` helmet shell) with the arms out in an A.
+/// Boots, bindings and skis are those of the simulation whatever the body.
 #[derive(Clone, Debug)]
 pub struct Skeleton {
     /// World/character-space bind pose of each bone.
@@ -357,7 +373,10 @@ pub struct Skeleton {
     pub upper_arm_len: f64,
     pub forearm_len: f64,
     pub pole_len: f64,
-    pub ski_half_len: f64,
+    /// Size of the body against the simulated skier.
+    pub scale: f64,
+    /// Build of the body from -1, slight, to 1, heavy.
+    pub girth: f64,
     pub limits: JointLimits,
 }
 
@@ -370,16 +389,28 @@ impl Default for Skeleton {
 impl Skeleton {
     /// Constructs the 1.80 m adult skier skeleton for a ski of given half-length (m).
     pub fn new(ski_half_len: f64) -> Self {
+        Self::fitted([-ski_half_len, ski_half_len], Body::default())
+    }
+
+    /// The skeleton of a taller, shorter, broader or narrower skier on skis
+    /// from `tail` (negative) to `tip`, m from the boot.
+    pub fn fitted([tail, tip]: [f64; 2], body: Body) -> Self {
+        let scale = f64::from(body.scale());
+        let frame = f64::from(body.frame());
+        // Everything above the ankles grows with the body.
+        const ANKLE: f64 = 0.14;
+        let up = |y: f64| ANKLE + (y - ANKLE) * scale;
+        let at = |x: f64, y: f64, z: f64| DVec3::new(x * scale, up(y), z * scale);
         let mut bind = [RigidTransform::IDENTITY; BONE_COUNT];
 
         // Core vertical stack (y = 0 is ski base; ankle at y = 0.14, z = -0.03).
         // Hip offset matches firn_sim::skier::HIP = (+/-0.105, -0.035, 0.0).
-        let pelvis_p = DVec3::new(0.0, 1.075, -0.03);
-        let spine1_p = DVec3::new(0.0, 1.175, -0.025);
-        let spine2_p = DVec3::new(0.0, 1.305, -0.02);
-        let spine3_p = DVec3::new(0.0, 1.44, -0.015);
-        let neck_p = DVec3::new(0.0, 1.56, -0.01);
-        let head_p = DVec3::new(0.0, 1.65, 0.0);
+        let pelvis_p = at(0.0, 1.075, -0.03);
+        let spine1_p = at(0.0, 1.175, -0.025);
+        let spine2_p = at(0.0, 1.305, -0.02);
+        let spine3_p = at(0.0, 1.44, -0.015);
+        let neck_p = at(0.0, 1.56, -0.01);
+        let head_p = at(0.0, 1.65, 0.0);
 
         bind[Bone::Pelvis.idx()] = RigidTransform::new(pelvis_p, DQuat::IDENTITY);
         bind[Bone::Spine1.idx()] = RigidTransform::new(spine1_p, DQuat::IDENTITY);
@@ -391,9 +422,9 @@ impl Skeleton {
         // Legs: hip -> knee -> ankle, thigh = 0.45 m, shank = 0.45 m (max reach = 0.90 m,
         // matching SPEC section 8.2).
         for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
-            let hip_p = DVec3::new(sign * 0.105, 1.04, -0.03);
-            let knee_p = DVec3::new(sign * 0.125, 0.59, -0.025);
-            let boot_p = DVec3::new(sign * 0.145, 0.14, -0.03);
+            let hip_p = at(sign * 0.105 * (1. - 0.06 * frame), 1.04, -0.03);
+            let boot_p = DVec3::new(sign * 0.145, ANKLE, -0.03);
+            let knee_p = hip_p.lerp(boot_p, 0.5) + DVec3::Z * 0.005;
 
             let thigh_q = limb_frame(knee_p - hip_p, DVec3::Z);
             let shank_q = limb_frame(boot_p - knee_p, DVec3::Z);
@@ -409,17 +440,14 @@ impl Skeleton {
             bind[b_boot.idx()] = RigidTransform::new(boot_p, DQuat::IDENTITY);
         }
 
-        // Arms in a relaxed 24-degree A-pose so sleeves and shoulders skin cleanly.
-        let arm_out_angle: f64 = 0.42; // ~24 deg away from vertical
-        let upper_arm_len = 0.31;
-        let forearm_len = 0.28;
-        let pole_len = 1.24;
+        let upper_arm_len = 0.31 * scale;
+        let forearm_len = 0.28 * scale;
+        let pole_len = 1.24 * scale;
 
         for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
-            let clav_p = DVec3::new(sign * 0.055, 1.505, -0.01);
-            let shldr_p = DVec3::new(sign * 0.215, 1.50, -0.015);
-            let arm_dir =
-                DVec3::new(sign * arm_out_angle.sin(), -arm_out_angle.cos(), 0.04).normalize();
+            let clav_p = at(sign * 0.055, 1.505, -0.01);
+            let shldr_p = at(sign * 0.215 * (1. + 0.07 * frame), 1.50, -0.015);
+            let arm_dir = DVec3::new(sign * ARM_OUT.sin(), -ARM_OUT.cos(), 0.04).normalize();
             let elbow_p = shldr_p + arm_dir * upper_arm_len;
             let fore_dir = (arm_dir + DVec3::new(0.0, 0.0, 0.08)).normalize();
             let hand_p = elbow_p + fore_dir * forearm_len;
@@ -458,23 +486,23 @@ impl Skeleton {
         for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
             let x = sign * 0.145;
             for seg in 0..SKI_BONES {
-                let s = SKI_BONE_U[seg] * ski_half_len;
+                let u = SKI_BONE_U[seg];
+                let s = if u < 0. { -u * tail } else { u * tip };
                 let bone = Bone::ski_bone(side_idx, seg);
                 bind[bone.idx()] = RigidTransform::new(DVec3::new(x, 0.0, s), DQuat::IDENTITY);
             }
         }
 
         // Small freeride backpack behind upper torso.
-        bind[Bone::Pack.idx()] =
-            RigidTransform::new(DVec3::new(0.0, 1.34, -0.175), DQuat::IDENTITY);
+        bind[Bone::Pack.idx()] = RigidTransform::new(at(0.0, 1.34, -0.175), DQuat::IDENTITY);
 
         // Scarf trailing from rear collar down over the left shoulder, aligned
         // directly with the mesh ribbon routing outside the backpack.
         let scarf_positions = [
-            DVec3::new(0.14, 1.54, -0.09),
-            DVec3::new(0.20, 1.45, -0.18),
-            DVec3::new(0.25, 1.35, -0.27),
-            DVec3::new(0.29, 1.24, -0.35),
+            at(0.14, 1.54, -0.09),
+            at(0.20, 1.45, -0.18),
+            at(0.25, 1.35, -0.27),
+            at(0.29, 1.24, -0.35),
         ];
         for (k, &p) in scarf_positions.iter().enumerate() {
             let b = Bone::ALL[Bone::Scarf0.idx() + k];
@@ -482,20 +510,23 @@ impl Skeleton {
         }
 
         // Folded jacket hood resting behind the collar.
-        bind[Bone::Hood0.idx()] =
-            RigidTransform::new(DVec3::new(0.0, 1.54, -0.12), DQuat::IDENTITY);
-        bind[Bone::Hood1.idx()] =
-            RigidTransform::new(DVec3::new(0.0, 1.46, -0.20), DQuat::IDENTITY);
+        bind[Bone::Hood0.idx()] = RigidTransform::new(at(0.0, 1.54, -0.12), DQuat::IDENTITY);
+        bind[Bone::Hood1.idx()] = RigidTransform::new(at(0.0, 1.46, -0.20), DQuat::IDENTITY);
+
+        // Hair that hangs from the back of the head: ponytail, braids, locks.
+        for (bone, y, z) in [
+            (Bone::Hair0, 1.69, -0.10),
+            (Bone::Hair1, 1.60, -0.13),
+            (Bone::Hair2, 1.50, -0.15),
+        ] {
+            bind[bone.idx()] = RigidTransform::new(at(0.0, y, z), DQuat::IDENTITY);
+        }
 
         // Four jacket hem spring bones around the lower skirt flare.
-        bind[Bone::HemFront.idx()] =
-            RigidTransform::new(DVec3::new(0.0, 0.96, 0.14), DQuat::IDENTITY);
-        bind[Bone::HemBack.idx()] =
-            RigidTransform::new(DVec3::new(0.0, 0.96, -0.16), DQuat::IDENTITY);
-        bind[Bone::HemLeft.idx()] =
-            RigidTransform::new(DVec3::new(0.19, 0.96, -0.02), DQuat::IDENTITY);
-        bind[Bone::HemRight.idx()] =
-            RigidTransform::new(DVec3::new(-0.19, 0.96, -0.02), DQuat::IDENTITY);
+        bind[Bone::HemFront.idx()] = RigidTransform::new(at(0.0, 0.96, 0.14), DQuat::IDENTITY);
+        bind[Bone::HemBack.idx()] = RigidTransform::new(at(0.0, 0.96, -0.16), DQuat::IDENTITY);
+        bind[Bone::HemLeft.idx()] = RigidTransform::new(at(0.19, 0.96, -0.02), DQuat::IDENTITY);
+        bind[Bone::HemRight.idx()] = RigidTransform::new(at(-0.19, 0.96, -0.02), DQuat::IDENTITY);
 
         let thigh_len = (bind[Bone::ShankL.idx()].p - bind[Bone::ThighL.idx()].p).length();
         let shank_len = (bind[Bone::BootL.idx()].p - bind[Bone::ShankL.idx()].p).length();
@@ -517,7 +548,8 @@ impl Skeleton {
             upper_arm_len,
             forearm_len,
             pole_len,
-            ski_half_len,
+            scale,
+            girth: f64::from(body.girth()),
             limits: JointLimits::default(),
         }
     }

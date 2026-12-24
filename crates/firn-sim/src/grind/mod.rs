@@ -262,8 +262,10 @@ impl Grind {
         let [gain, lose] = self.tune.blend;
         let step = if wanted > self.weight {
             dt / gain
-        } else {
+        } else if wanted < self.weight {
             -dt / lose
+        } else {
+            0.0
         };
         self.weight = clamp(self.weight + step, 0.0, 1.0);
         if self.mode == Mode::Free && self.weight == 0.0 {

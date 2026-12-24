@@ -47,6 +47,17 @@ pub struct Obstacle {
     pub variant: u32,
 }
 
+impl Obstacle {
+    /// `variant` of a part of something larger, such as a wall of a hut. The
+    /// larger thing is drawn on its own, the part is only there to be hit.
+    pub const PART: u32 = u32::MAX;
+
+    /// Whether it is a whole tree or rock, to be drawn where it stands.
+    pub fn is_whole(&self) -> bool {
+        self.variant != Self::PART
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Bounds {
     pub min_x: f64,

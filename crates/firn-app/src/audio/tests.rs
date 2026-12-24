@@ -1206,6 +1206,8 @@ fn a_rail_in_the_game_is_heard_and_getting_on_knocks() {
     for (ski, load) in state.skis.iter().zip([400., 300.]) {
         assert_eq!((ski.rail, ski.load), (Some(Matter::Plastic), load));
     }
+    let thump = SimEvent::Landing { speed: 2. };
+    assert_eq!(SoundEvent::from_sim_event(&thump, &snap, 0.), None);
     let knock = |event: SimEvent| {
         let mut m = Synth::new(SR, AudioConfig::default());
         m.push_event(SoundEvent::from_sim_event(&event, &snap, 0.).unwrap());

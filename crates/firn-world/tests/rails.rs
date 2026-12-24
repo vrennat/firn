@@ -92,7 +92,8 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
                 fell.push(t.fell.is_some());
                 let [right, left] = t.across;
                 match trick {
-                    Trick::Turns if t.slid > 7.0 => {
+                    // A shorter one is over before the skis are round.
+                    Trick::Turns if t.slid > 9.5 => {
                         assert!(left - right > 75.0, "{name}: {right} {left}")
                     }
                     Trick::PopLeft => assert_eq!(t.exit, Some(Exit::Pop), "{name}"),

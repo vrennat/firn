@@ -380,6 +380,8 @@ impl SoundEvent {
             ((1.0 - avg_hardness) * 0.75 + (avg_sink * 2.5).min(1.0) * 0.25).clamp(0.0, 1.0);
 
         match *event {
+            // The knock of the rail takes the place of a landing in snow.
+            SimEvent::Landing { .. } if snap.grind.on => None,
             SimEvent::Landing { speed } => Some(Self::Landing {
                 speed: clamp_finite(speed as f32, 0.0, 40.0),
                 softness,

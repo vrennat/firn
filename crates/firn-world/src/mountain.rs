@@ -4,6 +4,7 @@ use crate::generate::{Entry, Jump, Line, Relief, Run, Stamp, curve};
 use crate::park::Plan;
 use crate::rails::Placed;
 use crate::sample::{Sample, sample};
+use crate::scenery::Scenery;
 use firn_sim::math::lerp;
 use serde::Deserialize;
 use std::sync::{Arc, LazyLock};
@@ -39,7 +40,13 @@ macro_rules! place {
 
 /// Every mountain and park. Settings and run logs from before there was a choice
 /// mean the first.
-const PLACES: [Source; 2] = [place!("firn"), place!("park")];
+const PLACES: [Source; 5] = [
+    place!("firn"),
+    place!("kiln", heights),
+    place!("stormglass", heights),
+    place!("paperwood", heights),
+    place!("park"),
+];
 
 struct Source {
     id: &'static str,
@@ -69,17 +76,19 @@ pub fn mountain(id: &str) -> Option<&'static Arc<Mountain>> {
 /// builder: nobody has to remember to raise a version.
 const fn key(text: &str, heights: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    let parts: [&[u8]; 13] = [
+    let parts: [&[u8]; 15] = [
         include_bytes!("generate.rs"),
         include_bytes!("mountain.rs"),
         include_bytes!("maps.rs"),
         include_bytes!("sample.rs"),
         include_bytes!("cache.rs"),
+        include_bytes!("shapes.rs"),
         include_bytes!("park/mod.rs"),
         include_bytes!("park/flight.rs"),
         include_bytes!("park/line.rs"),
         include_bytes!("park/parts.rs"),
         include_bytes!("park/pipe.rs"),
+        include_bytes!("rails/mod.rs"),
         crate::TARGETS.as_bytes(),
         text.as_bytes(),
         heights,
@@ -159,6 +168,9 @@ pub struct Mountain {
     /// Rails, boxes and logs to slide on. The garden of a park adds its own.
     #[serde(default)]
     pub rails: Vec<Placed>,
+    /// What stands on it besides the forest and loose rocks.
+    #[serde(default)]
+    pub scenery: Scenery,
     #[serde(skip)]
     pub(crate) stored: Vec<f32>,
     #[serde(skip)]
@@ -415,7 +427,10 @@ impl Mountain {
                 return fail(format!("{j:?} is not beside a line"));
             }
         }
-        Ok(())
+        let lengths: Vec<_> = (0..self.drops.len())
+            .map(|i| self.route(i).count())
+            .collect();
+        self.scenery.check(&lengths)
     }
 
     /// How much higher the valley lies than that of the first mountain, m. The
@@ -423,6 +438,10 @@ impl Mountain {
     /// so that a low place has snow too.
     pub fn lift(&self) -> f64 {
         self.heights.0 - VALLEY
+    }
+    /// Height above which no tree grows, m.
+    pub fn tree_line(&self) -> f64 {
+        self.trees.none
     }
     /// Middle of the `Piste` stamp.
     pub fn piste_x(&self, z: f64) -> Option<f64> {
