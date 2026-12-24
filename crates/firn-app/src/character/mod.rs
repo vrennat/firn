@@ -5,7 +5,9 @@
 //! See `SPEC.md` section 10 and stage 7 in section 16.
 
 pub mod animate;
+mod clear;
 pub mod draw;
+mod flight;
 pub mod ik;
 mod joints;
 pub mod look;
@@ -13,6 +15,7 @@ pub mod model;
 mod plant;
 pub mod skeleton;
 mod slide;
+mod springs;
 pub mod wear;
 
 #[cfg(test)]
@@ -21,6 +24,7 @@ mod tests;
 use serde::{Deserialize, Serialize};
 
 pub use animate::{AnimDiagnostics, AnimView, Animator};
+pub use flight::FlightTuning;
 pub use ik::{TwoBoneSolution, solve_two_bone};
 pub use look::Look;
 pub use skeleton::{BONE_COUNT, Bone, JointLimits, RigidTransform, SKI_BONES, Skeleton};
@@ -57,42 +61,14 @@ pub struct CharacterTuning {
     pub hood_zeta: f64,
     pub hem_omega: f64,
     pub hem_zeta: f64,
+    /// The hem of the jacket in the wind of a flight: how much that lifts it,
+    /// how much it shakes, and how much farther it may open, rad.
+    pub hem_wind: [f64; 3],
     pub ragdoll_blend_secs: f64,
     pub snow_cling_fade_secs: f64,
     pub micro_shake_scale: f64,
     pub breathing_hz: f64,
     pub flight: FlightTuning,
-}
-
-/// How the skier is drawn in the air. Lengths belong to a skier of 1.80 m.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FlightTuning {
-    /// Seconds in the air at which the knees start to come up, and are up.
-    pub fold_from: f64,
-    pub fold_full: f64,
-    /// How far the hips sink towards the boots and go back, m.
-    pub knees: f64,
-    pub hips_back: f64,
-    /// How far the chest folds over the knees, rad, and how far it bends
-    /// forward on any flight.
-    pub hips: f64,
-    pub ready: f64,
-    /// Hands from the chest, m: outwards, up, forward.
-    pub hands: [f64; 3],
-    /// What the hands add to that for the landing.
-    pub open: [f64; 3],
-    /// Small movements for balance, m.
-    pub sway: f64,
-    /// Poles from the hands: outwards, down, back.
-    pub poles: [f64; 3],
-    /// How far ahead the landing is seen, s, and how long before it the legs
-    /// reach for the snow.
-    pub foresee: f64,
-    pub reach_secs: f64,
-    /// Leaning to the side in the air at which the arms start to fight for
-    /// balance, and at which they do nothing else, rad.
-    pub lost_from: f64,
-    pub lost_full: f64,
 }
 
 impl Default for CharacterTuning {
@@ -118,5 +94,7 @@ impl CharacterTuning {
     }
 }
 
+#[cfg(test)]
+mod flight_tests;
 #[cfg(test)]
 mod pose_tests;

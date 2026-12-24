@@ -702,6 +702,8 @@ impl Sim {
                 Some(at) => 1.0 + (at - push.stroke) / fmax(push.every - push.stroke, TICK),
                 None => 0.0,
             },
+            stick: c.turn,
+            draw: c.draw,
             ..out.control
         };
         out.grind = s.grind.snap(terrain);

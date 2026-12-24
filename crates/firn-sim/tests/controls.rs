@@ -6,8 +6,9 @@ use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::G;
 use firn_sim::sim::{Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
+use firn_sim::snapshot::SkierMode;
 use firn_sim::snow::SnowPreset;
-use firn_sim::test_hill::Plane;
+use firn_sim::test_hill::{Lane, Plane, TestHill};
 
 fn glide(hill: &Plane, ski: SkiPreset) -> Sim {
     let mut sim = Sim::new(
@@ -239,4 +240,37 @@ fn holding_a_stop_settles_across_the_slope_until_steering_away() {
         }
         assert!(sim.skier.velocity().z > 1.5, "{snow:?}");
     }
+}
+
+/// Skis lie flat in the air, so the edge says nothing about the stick there. The
+/// drawn skier turns and grabs by `stick` and `draw`.
+#[test]
+fn stick_and_triggers_are_told_in_the_air() {
+    let hill = TestHill::default();
+    let start = Spawn {
+        x: Lane::Drop.centre(),
+        z: 100.,
+        speed: 12.,
+        heading: DVec3::Z,
+    };
+    let mut sim = Sim::new(&hill, start, Setup::default());
+    let held = InputFrame::from_axes(0.8, 0., 0., 1., Buttons::default());
+    let mut flown = 0;
+    for _ in 0..12_000 {
+        let air = sim.snapshot().mode == SkierMode::Airborne;
+        flown = if air { flown + 1 } else { 0 };
+        sim.step(&hill, &if air { held } else { InputFrame::default() });
+        if flown == 300 {
+            let c = sim.snapshot().control;
+            println!(
+                "stick {:.2}, draw {:.2}, edge {:.2}",
+                c.stick, c.draw, c.edge_target
+            );
+            assert!(c.stick > 0.5 && c.draw > 0.99, "{c:?}");
+            return;
+        }
+        let c = sim.snapshot().control;
+        assert!(air || c.draw == 0., "nobody holds a trigger");
+    }
+    panic!("never flew for 0.3 s");
 }

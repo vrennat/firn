@@ -12,8 +12,8 @@
 //! 4. Head look-ahead within neck limits, levelled toward the horizon, glancing
 //!    into the next turn, with a small shake-off after big landings.
 //! 5. Arms by IK to dynamic athletic/tuck/powder/carve/effort hand targets
-//!    with bump absorption lag and big-landing shake-off. A flight has a
-//!    stance of its own for knees, hips, hands, poles and eyes (`Flight`).
+//!    with bump absorption lag and big-landing shake-off. A flight has
+//!    stances of its own for legs, trunk, hands, poles and eyes (`flight.rs`).
 //! 6. Predictive pole plants (before `SimEvent::EdgeChange`) pinned to snow,
 //!    plus natural trailing pole swing.
 //! 7. Breathing & contact-force micro-shake layers.
@@ -33,12 +33,15 @@ use glam::{DQuat, DVec3, Mat4};
 use crate::mesh::SkinPose;
 
 use super::CharacterTuning;
+use super::clear::{self, Thick};
+use super::flight::Flight;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
 use super::look::Body;
 use super::plant::{Hold, Plant};
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, limb_frame};
 use super::slide;
+use super::springs::{DampedSpring1, DampedSpring3, substep_spring};
 
 /// External frame context passed into [`Animator::update`].
 pub struct AnimView<'a> {
@@ -49,176 +52,6 @@ pub struct AnimView<'a> {
     pub ground: &'a dyn Fn(f64, f64) -> f64,
     /// Frame delta time in seconds.
     pub dt: f64,
-}
-
-/// The stance of a flight, eased from frame to frame. Every part is 0 to 1.
-#[derive(Clone, Copy, Debug, Default)]
-struct Flight {
-    /// Seconds since the skis left the snow.
-    time: f64,
-    /// Off the snow: hands and head take the stance of a flight.
-    aloft: f64,
-    /// Knees drawn up and hips folded.
-    fold: f64,
-    /// Legs reaching down and arms opening for the snow.
-    reach: f64,
-    /// Wanting to move, from the input and the strain on the legs.
-    busy: f64,
-    /// Really off balance: the arms fight for it.
-    fight: f64,
-    /// Where the skis will meet the snow, seen from the head.
-    landing: Option<DVec3>,
-}
-
-/// Seconds until something thrown from `p` with velocity `v` meets the
-/// ground, and where. None when that is further away than `most` seconds.
-fn touchdown(
-    p: DVec3,
-    v: DVec3,
-    ground: &dyn Fn(f64, f64) -> f64,
-    most: f64,
-) -> Option<(f64, DVec3)> {
-    const STEPS: usize = 16;
-    let at = |t: f64| p + v * t - DVec3::Y * (0.5 * 9.81 * t * t);
-    let clear = |t: f64| {
-        let q = at(t);
-        q.y - ground(q.x, q.z)
-    };
-    let mut before = (0., clear(0.));
-    if before.1 <= 0. {
-        return Some((0., p));
-    }
-    for i in 1..=STEPS {
-        let t = most * i as f64 / STEPS as f64;
-        let now = clear(t);
-        if now <= 0. {
-            let (t0, h0) = before;
-            let t = t0 + (t - t0) * h0 / (h0 - now);
-            return Some((t, at(t)));
-        }
-        before = (t, now);
-    }
-    None
-}
-
-/// Exact closed-form 1D damped harmonic oscillator:
-/// `x'' + 2 * zeta * omega * x' + omega^2 * (x - target) = 0`.
-///
-/// Unconditionally stable and frame-rate independent for any `dt > 0`.
-#[derive(Clone, Copy, Debug, Default)]
-struct DampedSpring1 {
-    pos: f64,
-    vel: f64,
-}
-
-impl DampedSpring1 {
-    fn new(pos: f64) -> Self {
-        Self { pos, vel: 0.0 }
-    }
-
-    fn step(&mut self, target: f64, omega: f64, zeta: f64, dt: f64) {
-        if dt <= 0.0 || !dt.is_finite() {
-            return;
-        }
-        let w = omega.max(0.1);
-        let z = zeta.max(0.05);
-        let dx = self.pos - target;
-        let v = self.vel;
-
-        if (z - 1.0).abs() < 1e-4 {
-            let e = (-w * dt).exp();
-            let c1 = dx;
-            let c2 = v + dx * w;
-            self.pos = target + (c1 + c2 * dt) * e;
-            self.vel = (c2 - (c1 + c2 * dt) * w) * e;
-        } else if z < 1.0 {
-            let wd = w * (1.0 - z * z).sqrt();
-            let e = (-z * w * dt).exp();
-            let (s, c) = (wd * dt).sin_cos();
-            let c1 = dx;
-            let c2 = (v + dx * (z * w)) / wd;
-            self.pos = target + (c1 * c + c2 * s) * e;
-            self.vel = ((c2 * wd - c1 * (z * w)) * c - (c1 * wd + c2 * (z * w)) * s) * e;
-        } else {
-            let root = (z * z - 1.0).sqrt();
-            let r1 = -w * (z - root);
-            let r2 = -w * (z + root);
-            let denom = r1 - r2;
-            let c1 = (v - dx * r2) / denom;
-            let c2 = dx - c1;
-            let e1 = (r1 * dt).exp();
-            let e2 = (r2 * dt).exp();
-            self.pos = target + c1 * e1 + c2 * e2;
-            self.vel = c1 * (r1 * e1) + c2 * (r2 * e2);
-        }
-
-        if !self.pos.is_finite() || !self.vel.is_finite() {
-            self.pos = target;
-            self.vel = 0.0;
-        }
-    }
-}
-
-/// Exact closed-form 3D damped harmonic oscillator.
-#[derive(Clone, Copy, Debug)]
-struct DampedSpring3 {
-    pos: DVec3,
-    vel: DVec3,
-}
-
-impl DampedSpring3 {
-    fn new(pos: DVec3) -> Self {
-        Self {
-            pos,
-            vel: DVec3::ZERO,
-        }
-    }
-
-    fn step(&mut self, target: DVec3, omega: f64, zeta: f64, dt: f64) {
-        if dt <= 0.0 || !dt.is_finite() {
-            return;
-        }
-        let w = omega.max(0.1);
-        let z = zeta.max(0.05);
-        let dx = self.pos - target;
-        let v = self.vel;
-
-        if (z - 1.0).abs() < 1e-4 {
-            let e = (-w * dt).exp();
-            let c1 = dx;
-            let c2 = v + dx * w;
-            let disp = (c1 + c2 * dt) * e;
-            let vel = (c2 - (c1 + c2 * dt) * w) * e;
-            self.pos = target + disp;
-            self.vel = vel;
-        } else if z < 1.0 {
-            let wd = w * (1.0 - z * z).sqrt();
-            let e = (-z * w * dt).exp();
-            let (s, c) = (wd * dt).sin_cos();
-            let c1 = dx;
-            let c2 = (v + dx * (z * w)) / wd;
-            let disp = (c1 * c + c2 * s) * e;
-            let vel = ((c2 * wd - c1 * (z * w)) * c - (c1 * wd + c2 * (z * w)) * s) * e;
-            self.pos = target + disp;
-            self.vel = vel;
-        } else {
-            let root = (z * z - 1.0).sqrt();
-            let r1 = -w * (z - root);
-            let r2 = -w * (z + root);
-            let denom = r1 - r2;
-            let c1 = (v - dx * r2) / denom;
-            let c2 = dx - c1;
-            let e1 = (r1 * dt).exp();
-            let e2 = (r2 * dt).exp();
-            self.pos = target + c1 * e1 + c2 * e2;
-            self.vel = c1 * (r1 * e1) + c2 * (r2 * e2);
-        }
-
-        if !self.pos.is_finite() || !self.vel.is_finite() {
-            self.pos = target;
-            self.vel = DVec3::ZERO;
-        }
-    }
 }
 
 /// Diagnostic readout from the most recent `Animator::update` call.
@@ -481,7 +314,15 @@ impl Animator {
             self.ragdoll_blend = (self.ragdoll_blend - dt / blend_secs).max(0.0);
         }
         self.update_snow_cling(snapshot, dt);
-        self.update_flight(snapshot, view, dt);
+        // Gravity and the wind bend the path. Right after the lip its push is
+        // still in the smoothed acceleration.
+        let free = smoothstep(0.15, 0.40, self.flight.time);
+        let pull = (DVec3::NEG_Y * 9.81).lerp(self.filtered_accel, free);
+        self.flight
+            .step(&self.tuning.flight, snapshot, pull, view.ground, dt);
+        // From here on the legs may hang a little beside where they are.
+        let carried = (self.flight).carry(&self.tuning.flight, &self.skeleton, snapshot);
+        let snapshot = carried.as_ref().unwrap_or(snapshot);
 
         // 2. Build procedural skiing skeleton poses.
         let mut world = [RigidTransform::IDENTITY; BONE_COUNT];
@@ -609,39 +450,6 @@ impl Animator {
         }
     }
 
-    /// Goes from take-off through a long flight to the reach for the snow.
-    fn update_flight(&mut self, snapshot: &Snapshot, view: &AnimView<'_>, dt: f64) {
-        let c = &self.tuning.flight;
-        let aloft = snapshot.mode == SkierMode::Airborne;
-        let f = &mut self.flight;
-        f.time = if aloft { f.time + dt } else { 0. };
-        let skis = (snapshot.skis[0].pose.p + snapshot.skis[1].pose.p) * 0.5;
-        let ahead = if aloft {
-            touchdown(skis, snapshot.velocity, view.ground, c.foresee)
-        } else {
-            None
-        };
-        let left = ahead.map_or(f64::MAX, |(t, _)| t);
-        f.landing = ahead.map(|(_, p)| p);
-        // Lying on the side in the air is off balance, however it came about.
-        let side = snapshot.pelvis.left().y.clamp(-1., 1.).asin().abs();
-        let near = 1. - smoothstep(c.reach_secs * 0.35, c.reach_secs, left);
-        let on = f64::from(aloft);
-        let ease = |now: &mut f64, to: f64, secs: f64| {
-            *now += (to - *now) * (1. - (-dt / secs).exp());
-        };
-        ease(&mut f.aloft, on, 0.11);
-        let long = smoothstep(c.fold_from, c.fold_full, f.time);
-        ease(&mut f.fold, on * long * (1. - near), 0.16);
-        ease(&mut f.reach, on * near, 0.10);
-        // The strain on the legs jumps about without snow under them.
-        let strain = smoothstep(0.45, 1., snapshot.control.effort);
-        let turn = (snapshot.control.edge_target.abs() / 0.6).min(1.);
-        ease(&mut f.busy, on * (0.5 * strain + 0.5 * turn), 0.30);
-        let lost = smoothstep(c.lost_from, c.lost_full, side);
-        ease(&mut f.fight, on * lost, 0.22);
-    }
-
     fn update_snow_cling(&mut self, snapshot: &Snapshot, dt: f64) {
         let mut impact_boost = 0.0;
         for ev in &snapshot.events {
@@ -749,7 +557,8 @@ impl Animator {
         let breath = breath_phase.sin();
 
         // --- 1. TALL CRUISING STANCE, BUMP SUSPENSION & LANDING COMPRESSION ---
-        let air = self.tuning.flight;
+        let [hips_down, hips_back, hips_turn] = flight.hips();
+        let folded = flight.chest();
         let max_leg_len = self.skeleton.thigh_len + self.skeleton.shank_len;
         // A held extension should still straighten the knees after the
         // cruise baseline catches up. Only use the remaining soft reach.
@@ -774,7 +583,7 @@ impl Animator {
         } else {
             (cruise_target_d - self.cruise_base_leg_d).clamp(0.0, 0.14)
                 * upright_factor
-                * (1. - flight.fold)
+                * flight.tall()
         };
 
         // Detect bump motion of boots relative to pelvis for hip hike & upper-body lag.
@@ -796,7 +605,7 @@ impl Animator {
         let pelvis_y_offset = cruise_lift + bump_pelvis_follow - self.landing_comp.pos + shake_y
             - 0.045 * tuck
             - 0.055 * carve_crouch * (1. - tuck)
-            - air.knees * flight.fold;
+            - hips_down;
 
         // Subtle torso & head natural vertical/pitch lag behind rapid boot bumps and landings.
         let lag_target_y = (pelvis_y_offset - boot_bump_vel * 0.018).clamp(-0.38, 0.16);
@@ -812,14 +621,13 @@ impl Animator {
         self.torso_pitch_lag
             .step(desired_torso_pitch_lag, lag_w * 0.85, 1.05, dt);
 
-        let pelvis_q = (base_pelvis_q * DQuat::from_rotation_z(self.hip_hike_roll.pos)).normalize();
+        let pelvis_q = (base_pelvis_q
+            * DQuat::from_rotation_y(hips_turn)
+            * DQuat::from_rotation_z(self.hip_hike_roll.pos))
+        .normalize();
         let mut pelvis_p = snapshot.pelvis.p
             + base_pelvis_q
-                * DVec3::new(
-                    shake_x,
-                    pelvis_y_offset,
-                    -0.045 * carve_crouch - air.hips_back * flight.fold,
-                );
+                * DVec3::new(shake_x, pelvis_y_offset, -0.045 * carve_crouch - hips_back);
 
         let hip_local = [
             self.skeleton.local_offset(Bone::Pelvis, Bone::ThighL),
@@ -876,9 +684,12 @@ impl Animator {
             let turn_drive = (-edge * self.tuning.knee_turn_drive).clamp(-0.38, 0.38);
             let turn_drive = turn_drive * (1. - flight.aloft);
             let natural_out = sign * 0.05;
-            let knee_pole =
-                (boot_fwd * 0.72 + pelvis_fwd * 0.28 + boot_left * (turn_drive + natural_out))
-                    .normalize_or_zero();
+            // In the air the whole leg turns with the ski.
+            let square = 0.28 * (1. - flight.aloft);
+            let knee_pole = (boot_fwd * (1. - square)
+                + pelvis_fwd * square
+                + boot_left * (turn_drive + natural_out))
+                .normalize_or_zero();
 
             let sol = solve_two_bone(
                 hip_p,
@@ -931,11 +742,10 @@ impl Animator {
                 + rise * 0.35
                 + tuck * (0.42 - 0.65 * chest_pitch)
                 + self.torso_pitch_lag.pos
-                + air.hips * flight.fold
-                + air.ready * flight.aloft
+                + folded.x
                 + breath * 0.012,
-            -upright_factor * 0.034 * (t * 2.1).sin(),
-            -self.hip_hike_roll.pos * 0.65,
+            folded.y - upright_factor * 0.034 * (t * 2.1).sin() * (1. - flight.aloft),
+            folded.z - self.hip_hike_roll.pos * 0.65,
         );
         let delta = (skiing.q.conjugate() * snapshot.upper.q)
             .slerp(relative(RagdollBone::Pelvis, RagdollBone::Chest), fall);
@@ -997,9 +807,8 @@ impl Animator {
 
         let look_target = if let Some(target) = view.look_ahead {
             target
-        } else if let Some(landing) = flight.landing {
-            // Where the skis come down, and a little on from there.
-            landing + snapshot.velocity.with_y(0.) * 0.25
+        } else if let Some(target) = flight.gaze(approx_head_p, snapshot.velocity) {
+            target
         } else if speed > 1.2 {
             let vel_dir = snapshot.velocity / speed;
             approx_head_p + vel_dir * (speed * self.tuning.look_ahead_secs).max(6.0)
@@ -1070,6 +879,21 @@ impl Animator {
         let stroke = snapshot.control.stroke;
         let arm_bump_lag_y = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.85).clamp(-0.08, 0.08);
 
+        // What hands and poles go round in the air.
+        let [trunk, thigh] = (self.tuning.flight.clear).map(|v| v * self.skeleton.scale);
+        let at = |bone: Bone| world[bone.idx()].p;
+        let body = [
+            (Bone::Pelvis, Bone::Spine2, trunk),
+            (Bone::Spine2, Bone::Neck, trunk),
+            (Bone::ThighL, Bone::ShankL, thigh),
+            (Bone::ThighR, Bone::ShankR, thigh),
+        ]
+        .map(|(from, to, thick)| Thick {
+            from: at(from),
+            to: at(to),
+            thick,
+        });
+
         for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
             let (b_clav, b_upper, b_fore, b_hand, b_pole) = if side_idx == 0 {
                 (
@@ -1129,29 +953,7 @@ impl Animator {
                 );
             }
 
-            // In the air: hands low in front and quiet, opening for the
-            // landing. They only swing out when the skier is falling over.
-            if flight.aloft > 0.001 {
-                let [x, y, z] = air.hands;
-                let [wide, up, on] = air.open;
-                let phase = t * 4.1 + if side_idx == 0 { 0.0 } else { 1.8 };
-                let small = air.sway * flight.busy;
-                let big = flight.fight;
-                let up_side = (sign * tip).max(0.);
-                let calm = DVec3::new(
-                    sign * (x + wide * flight.reach + small * phase.sin()),
-                    y + up * flight.reach + small * (phase * 1.15).cos(),
-                    z + on * flight.reach + small * 0.6 * phase.cos(),
-                );
-                // They stay in view when the chest folds down over the knees.
-                let calm = DQuat::from_rotation_x(-0.8 * air.hips * flight.fold) * calm;
-                let fight = DVec3::new(
-                    sign * (0.13 + 0.06 * phase.sin()),
-                    0.05 + 0.20 * up_side + 0.07 * (phase * 1.15).cos(),
-                    -0.05 + 0.06 * phase.cos(),
-                ) * big;
-                local_target = local_target.lerp(calm + fight, flight.aloft);
-            }
+            local_target = flight.hand(&self.tuning.flight, side_idx, local_target, tip, t);
             local_target = slide::hand(&snapshot.grind, &self.tuning, sign, local_target, t);
 
             // Big-landing shake-off flick in hands/wrists.
@@ -1189,6 +991,20 @@ impl Animator {
             local_target.x += sign * 0.035 * self.skeleton.girth.max(0.);
             local_target *= self.skeleton.scale;
 
+            // A hand on the boot, as a skier holds it in a long flight.
+            let holds = flight.holds(sign);
+            if holds > 0. {
+                let boot = if side_idx == 0 {
+                    Bone::BootL
+                } else {
+                    Bone::BootR
+                };
+                let [out, up, on] = self.tuning.flight.hold;
+                let spot = DVec3::new(sign * out, up, on) * self.skeleton.scale;
+                let spot = spine3_tf.inverse().point(world[boot.idx()].point(spot));
+                local_target = local_target.lerp(spot, holds);
+            }
+
             // Clamp hand target above snow surface when leaning low into a carve.
             let raw_world = spine3_tf.point(local_target);
             let snow_y = (view.ground)(raw_world.x, raw_world.z);
@@ -1200,7 +1016,7 @@ impl Animator {
             };
 
             // Critically damped spring smoothing in Spine3 local frame.
-            let quick = if stroke > 0. { 2. } else { 1. };
+            let quick = if stroke > 0. { 2. } else { 1. + holds };
             self.hand_springs[side_idx].step(
                 clamped_local,
                 self.tuning.hand_spring_omega * quick,
@@ -1208,6 +1024,11 @@ impl Animator {
                 dt,
             );
             let hand_target_world = spine3_tf.point(self.hand_springs[side_idx].pos);
+            let outwards = spine3_tf.q * DVec3::X * sign;
+            let hand_target_world = hand_target_world.lerp(
+                clear::hand(hand_target_world, &body, outwards),
+                flight.aloft,
+            );
 
             // Clavicle subtle shrug/protraction following arm target.
             let clav_p = spine3_tf.point(self.skeleton.local_offset(Bone::Spine3, b_clav));
@@ -1226,7 +1047,10 @@ impl Animator {
 
             // Elbow pole: points backward & outward in athletic stance, pulls in & down in tuck.
             let elbow_local_pole = DVec3::new(
-                sign * (0.015 + 0.38 * carve_depth + 0.16 * flail.max(flight.fight)),
+                sign * (0.015
+                    + 0.38 * carve_depth
+                    + 0.16 * flail.max(flight.fight)
+                    + self.tuning.flight.elbow * holds),
                 -0.62,
                 -0.74,
             )
@@ -1311,9 +1135,10 @@ impl Animator {
                     .normalize_or_zero();
                 // In a flight they trail along the body, not along a path
                 // that may go straight down, with some of the wind in them.
-                let [out, down, back] = air.poles;
+                // They lag behind a hand on the move.
                 let wind = trail_back * 0.14 * (speed / 30.).min(1.);
-                let body = pelvis_q * DVec3::new(sign * out, -down, -back) + wind;
+                let lag = spine3_tf.q * self.hand_springs[side_idx].vel * -0.10;
+                let body = pelvis_q * flight.pole(sign) + wind + lag;
                 let body = body.normalize_or(DVec3::NEG_Y);
                 (natural.lerp(body, flight.aloft)).normalize_or(body)
             };
@@ -1332,6 +1157,19 @@ impl Animator {
             } else {
                 trail_world_dir
             };
+
+            let trail_world_dir = trail_world_dir
+                .lerp(
+                    clear::pole(
+                        grip_p,
+                        trail_world_dir,
+                        self.skeleton.pole_len,
+                        &body,
+                        outwards,
+                    ),
+                    flight.aloft,
+                )
+                .normalize_or(trail_world_dir);
 
             let hard = 0.5 * (snapshot.skis[0].hardness + snapshot.skis[1].hardness);
             let sink = crate::poles::sink(hard, speed);
@@ -1547,11 +1385,22 @@ impl Animator {
         let accel_s1 = hem_base_tf.q.conjugate() * inertia_world;
         let grav_s1 = hem_base_tf.q.conjugate() * DVec3::NEG_Y;
 
+        // In the air the wind gets under the jacket, lifts it and shakes it.
+        let blown = self.flight.wind() * smoothstep(8., 30., speed);
+        let [lift, shake, open] = self.tuning.hem_wind;
+        let hem_most = skel.limits.hem_max_angle.min(0.20 + open * blown);
         for (i, &(bone, rest_local)) in hem_specs.iter().enumerate() {
             let anchor_p = hem_base_tf.point(skel.local_offset(Bone::Pelvis, bone));
-            let desired = (rest_local * 1.5 + grav_s1 * 0.20 + wind_s1 * 0.010 + accel_s1 * 0.008)
+            let beat = (t * (15. + 0.5 * speed) + 1.7 * i as f64).sin()
+                + 0.6 * (t * (23. + 0.7 * speed) - 2.3 * i as f64).sin();
+            let flap = rest_local.with_y(0.) * (beat * shake * blown);
+            let desired = (rest_local * 1.5
+                + grav_s1 * 0.20
+                + wind_s1 * (0.010 + lift * blown)
+                + accel_s1 * 0.008
+                + flap)
                 .normalize_or_zero();
-            let clamped = clamp_dir_cone(desired, rest_local, skel.limits.hem_max_angle.min(0.20));
+            let clamped = clamp_dir_cone(desired, rest_local, hem_most);
 
             substep_spring(
                 &mut self.hem_springs[i],
@@ -1563,7 +1412,7 @@ impl Animator {
             let cur = clamp_dir_cone(
                 self.hem_springs[i].pos.normalize_or_zero(),
                 rest_local,
-                skel.limits.hem_max_angle.min(0.20),
+                hem_most,
             );
             let rot_delta = DQuat::from_rotation_arc(rest_local, cur);
             world[bone.idx()] = RigidTransform::new(anchor_p, hem_base_tf.q * rot_delta);
@@ -1602,15 +1451,6 @@ const WRIST_SECS: f64 = 0.05;
 fn hold_pole(rest: DQuat, pole: DVec3) -> DQuat {
     let turn = DQuat::from_rotation_arc(rest * DVec3::NEG_Z, pole).to_scaled_axis();
     DQuat::from_scaled_axis(turn.clamp_length_max(WRIST_RANGE)) * rest
-}
-
-fn substep_spring(spring: &mut DampedSpring3, target: DVec3, omega: f64, zeta: f64, dt: f64) {
-    const MAX_SUB_DT: f64 = 1.0 / 240.0;
-    let steps = (dt / MAX_SUB_DT).ceil().clamp(1.0, 32.0) as usize;
-    let h = dt / steps as f64;
-    for _ in 0..steps {
-        spring.step(target, omega, zeta, h);
-    }
 }
 
 fn sample_ski_curve(ski: &SkiSnap, s: f64) -> (f64, f64, f64) {

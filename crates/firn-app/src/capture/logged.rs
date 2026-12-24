@@ -4,15 +4,15 @@
 //! | Variable | Meaning |
 //! | --- | --- |
 //! | `AT` | One or more moments, s, with commas between them |
-//! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase` |
+//! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase`. Or `beside:5,0,0.4`: to the right of the way he travels, ahead and up, looking at him |
 //! | `SUN` | `dawn`, `morning`, `midday`, `lowsun` or `alpenglow` |
 //! | `MURK` | How thick the weather is, 0 to 1. The skier's run stays the same |
 //! | `OLD` | `1` for the classic picture and chase view, to compare |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
-use crate::{game::loader::load_or_build, runlog::Run, settings::TimeOfDay};
-use firn_sim::{sim::TICK, snapshot::Snapshot, snow::CELL, test_hill::Lane};
+use crate::{runlog::Run, settings::TimeOfDay};
+use firn_sim::{sim::TICK, snapshot::Snapshot, snow::CELL};
 use glam::DVec3;
 use std::{fmt::Write, path::Path, time::Instant};
 
@@ -27,14 +27,21 @@ const SETTLE: usize = 60;
 enum Eye {
     /// Along the skis, down the hill and up, m.
     Fixed([f64; 3]),
+    /// To the right of the way he travels, ahead and up, m.
+    Beside([f64; 3]),
     Game(Box<Camera>),
 }
 
 impl Eye {
     fn parse(text: &str) -> Result<Self, String> {
-        let at: Vec<f64> = text.split(',').filter_map(|v| v.parse().ok()).collect();
-        if let [along, down, up] = at[..] {
-            return Ok(Self::Fixed([along, down, up]));
+        let beside = text.strip_prefix("beside:");
+        let at = beside.unwrap_or(text).split(',');
+        let at: Vec<f64> = at.filter_map(|v| v.parse().ok()).collect();
+        if let Ok(at) = <[f64; 3]>::try_from(at) {
+            return Ok(match beside {
+                Some(_) => Self::Beside(at),
+                None => Self::Fixed(at),
+            });
         }
         let mut camera = Camera::default();
         crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
@@ -48,6 +55,17 @@ impl Eye {
         match self {
             Self::Game(camera) => {
                 camera.update(s, &*ride.hill, dt, Default::default(), Default::default())
+            }
+            Self::Beside([right, ahead, up]) => {
+                let way = s.velocity.with_y(0.).normalize_or(DVec3::Z);
+                let offset = way.cross(DVec3::Y) * *right + way * *ahead + DVec3::Y * *up;
+                crate::camera::View {
+                    eye: s.com + offset,
+                    direction: (DVec3::Y * -0.25 - offset).normalize(),
+                    fov: 27.,
+                    roll: 0.,
+                    ..Default::default()
+                }
             }
             Self::Fixed([along, down, up]) => {
                 let mid = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
@@ -110,24 +128,19 @@ pub(super) fn run(
     let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
     let times = set("TIMES");
     let run = Run::parse(&text)?;
-    let h = run.header;
-    let (start, inputs) = run.legs.into_iter().next().ok_or("the run is empty")?;
-    let mut ride = match h.mountain()? {
-        Some((place, key)) => {
-            let world = load_or_build(place, &key.preset(), &h.snow)?;
-            Ride::real_mountain(world, start.spawn, h.setup, h.skier.clone(), h.snow.clone())
-        }
-        None => Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone()),
-    };
-    ride.reset_sim(start.spawn, h.setup, h.skier, h.snow);
+    let mut ride = run.ride(&run.header.skier)?;
+    let tape = run.tape();
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let size = [extent.width, extent.height];
     let last = *moments.last().ok_or("AT is empty")? + strip * TICKS;
-    let last = last.min(inputs.len());
+    let last = last.min(tape.inputs.len());
     let first = moments[0].saturating_sub((LEAD / TICK) as usize);
-    for input in &inputs[..first] {
-        ride.advance(TICK, *input);
+    if first >= last {
+        return Err("AT is after the end of the run".into());
+    }
+    for tick in 0..first {
+        tape.step(&mut ride, tick);
     }
     let wait = || {
         (gpu.device.poll(wgpu::PollType::wait_indefinitely()))
@@ -139,15 +152,16 @@ pub(super) fn run(
         crate::timing::NAMES.join(",")
     );
     let mut tick = first;
-    for (n, frame) in inputs[first..last].chunks(TICKS).enumerate() {
+    for n in 0..(last - first).div_ceil(TICKS) {
+        let frame = tick..(tick + TICKS).min(last);
         let timed = times.is_some() && n >= SETTLE;
         if timed {
             renderer.timer = crate::timing::Timer::new(&gpu.device);
         }
         let began = Instant::now();
         let ms = || began.elapsed().as_secs_f64() * 1e3;
-        for input in frame {
-            ride.advance(TICK, *input);
+        for tick in frame.clone() {
+            tape.step(&mut ride, tick);
         }
         let s = ride.snapshot().clone();
         let sim = ms();
