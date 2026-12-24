@@ -1,3 +1,4 @@
+mod logged;
 mod robot;
 use crate::{
     camera::Camera,
@@ -54,6 +55,10 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     });
     if name.starts_with("robot-") {
         return robot::run(name, out, frames, &gpu, &texture, renderer);
+    }
+    if name == "run" {
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        return logged::run(out, &gpu, &texture, renderer);
     }
     let mut ride = match name {
         "groomed-carve" | "sled" | "vista" | "hill-north" | "hill-south" | "hill-east"
@@ -211,14 +216,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     drop(cold);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let file = std::fs::File::create(out.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
-    let mut png = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    png.set_color(png::ColorType::Rgba);
-    let mut writer = png.write_header().map_err(|e| e.to_string())?;
-    writer
-        .write_image_data(&pixels)
-        .map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())?;
+    save(&out.join(format!("{name}.png")), extent, &pixels)?;
     drop(pixels);
     if frames > 0 {
         use std::{fmt::Write, time::Instant};
@@ -276,6 +274,15 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut png = png::Encoder::new(std::io::BufWriter::new(file), extent.width, extent.height);
+    png.set_color(png::ColorType::Rgba);
+    let mut writer = png.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(pixels).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())
 }
 
 fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {

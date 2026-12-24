@@ -340,7 +340,14 @@ impl Run {
             if line.starts_with("tick,") {
                 continue;
             }
-            let input = line.split(',').nth(2).ok_or_else(|| bad("too short"))?;
+            // A start in the middle of a frame leaves the input of the ticks
+            // before it on the first row, where the clock still says 0.
+            let mut cells = line.split(',');
+            let fresh = cells.next() == Some("0");
+            let input = cells.nth(1).ok_or_else(|| bad("too short"))?;
+            if fresh {
+                continue;
+            }
             let (_, ticks) = legs.last_mut().ok_or_else(|| bad("no start yet"))?;
             for part in input.split(';') {
                 let (n, frame) = read_input(part).ok_or_else(|| bad("input"))?;
