@@ -421,6 +421,11 @@ impl Renderer {
         let bones = self.animator.skeleton();
         bones.world_bone_position(bone, self.pose.origin, &self.pose.bones)
     }
+    /// Stands models on the hill drawn last in place of what is there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn show_models(&mut self, things: &[firn_world::scenery::Thing]) {
+        self.objects.scenery.show(things);
+    }
     pub fn animate(&mut self, s: &Snapshot, hill: &dyn firn_sim::terrain::Terrain) {
         if self.pose_time == Some(s.time) {
             return;
@@ -500,14 +505,23 @@ impl Renderer {
             .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         self.ranges.prepare(g, ride, sun, &mut self.light);
         self.objects.place_flags(ride);
+        self.objects.scenery.place(&g.device, ride);
         let vp = view.matrix(w as f32 / h as f32);
         let wind_raw = ride.wind();
         let (hill, live_tiles, spray, extras) = ride.snow();
         let tiles = override_tiles.unwrap_or(live_tiles);
         self.particles.emit(&g.queue, spray, s.time);
         self.animate(s, hill);
-        self.objects
-            .update(g, view.eye, view.direction, vp, hill, extras, &self.pose);
+        self.objects.update(
+            g,
+            view.eye,
+            view.direction,
+            vp,
+            hill,
+            extras,
+            &self.pose,
+            s.time,
+        );
         let start = crate::shell::now();
         let levels = self
             .clip

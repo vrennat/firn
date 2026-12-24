@@ -118,6 +118,14 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
             c=mix(c,ice,(1.-smoothstep(-3.,8.,bank))*smoothstep(385.,740.,d)*(1.-smoothstep(1580.,1700.,abs(x))));
         }
     }
+    return farAir(p,c);
+}
+// Haze over the landscape: thin and blue in the heights, thick in the valleys.
+fn farAir(p:vec3f,c:vec3f)->vec3f{
+    let d=length(p);
+    let w=p+frame.eye.xyz;
+    let altitude=w.y+select(1870.,0.,frame.baked.z>0.);
+    let field=noise(mat2x2f(.8,.6,-.6,.8)*w.xz*.0026);
     let scatter=pow(saturate(dot(normalize(p),frame.sun.xyz)),8.);
     let valley=1.-smoothstep(1450.,2730.,altitude+field*128.);
     let blue=mix(vec3f(.084,.26,.65),vec3f(.4,.68,1.),smoothstep(2000.,32000.,d));
