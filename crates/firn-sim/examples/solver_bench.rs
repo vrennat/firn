@@ -6,10 +6,10 @@
 use std::time::Instant;
 
 use firn_sim::glam::DVec3;
-use firn_sim::input::{Buttons, ControlScheme, InputFrame};
+use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::Pose;
 use firn_sim::ski::{Ski, SkiPreset, SkiShape, Sled, SolverTuning};
-use firn_sim::skier::{Assist, Scene, Skier, SkierTuning};
+use firn_sim::skier::{Scene, Skier, SkierTuning};
 use firn_sim::snow::{Marks, SnowPreset, SnowTiles, SnowTuning, Spray};
 use firn_sim::test_hill::Plane;
 
@@ -106,13 +106,7 @@ impl Run {
                     solver: &s.solver,
                     wind: DVec3::ZERO,
                 };
-                s.skier.step(
-                    &s.input,
-                    ControlScheme::ExtendFlex,
-                    Assist::SkilledLegs,
-                    &mut scene,
-                    DT,
-                );
+                s.skier.step(&s.input, &mut scene, DT);
                 s.spray.step(terrain, &mut s.tiles, DVec3::ZERO, DT);
             }
         }

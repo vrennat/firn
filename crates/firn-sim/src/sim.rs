@@ -6,10 +6,10 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::crash::{CrashStart, Ragdoll};
-use crate::input::{Buttons, ControlScheme, InputFrame};
+use crate::input::{Buttons, InputFrame};
 use crate::math::{Pose, clamp, fabs, fmax, sqrt};
 use crate::ski::{Ski, SkiPreset, SkiShape, SolverTuning};
-use crate::skier::{Assist, Scene, Skier, SkierTuning};
+use crate::skier::{Scene, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
 use crate::snow::{Marks, SkiMark, SnowTiles, SnowTuning, Spray};
 use crate::terrain::Terrain;
@@ -22,8 +22,6 @@ pub const TICK: f64 = 1.0e-3;
 #[serde(default)]
 pub struct Setup {
     pub ski: SkiPreset,
-    pub scheme: ControlScheme,
-    pub assist: Assist,
     /// World wind, m/s.
     pub wind: DVec3,
     /// Seeds the crash motors. Nothing else is random.
@@ -277,13 +275,7 @@ impl Sim {
             solver: &self.solver,
             wind: self.setup.wind,
         };
-        self.skier.step(
-            input,
-            self.setup.scheme,
-            self.setup.assist,
-            &mut scene,
-            TICK,
-        );
+        self.skier.step(input, &mut scene, TICK);
         for i in 0..2 {
             self.mark(terrain, i);
         }
@@ -510,7 +502,6 @@ impl Sim {
             stance: c.stance,
             effort: c.effort,
             tuck: s.tuck,
-            assist_power: s.outside.assist_power,
             ..out.control
         };
     }

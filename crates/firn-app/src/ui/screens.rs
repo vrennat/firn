@@ -22,7 +22,7 @@ use crate::{
 };
 use egui::emath::GuiRounding;
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, pos2, vec2};
-use firn_sim::{input::ControlScheme, ski::SkiPreset, skier::Assist, snapshot::SkierMode};
+use firn_sim::{ski::SkiPreset, snapshot::SkierMode};
 use glam::DVec3;
 use std::f32::consts::TAU;
 
@@ -304,7 +304,7 @@ fn draw_title(
                     ),
                     (
                         "SETTINGS",
-                        "Assist, controls, camera, audio & display",
+                        "Camera, audio, controller & display",
                         UiCommand::OpenSettings,
                         theme.accent(),
                     ),
@@ -325,7 +325,7 @@ fn draw_title(
                     ),
                     (
                         "SETTINGS",
-                        "Assist, controls, camera, audio & display",
+                        "Camera, audio, controller & display",
                         UiCommand::OpenSettings,
                         theme.accent(),
                     ),

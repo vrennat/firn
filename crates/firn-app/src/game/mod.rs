@@ -27,10 +27,10 @@ use crate::{
     ui::prompts::PadStyle,
 };
 use firn_sim::{
-    input::{Buttons, ControlScheme, InputFrame},
+    input::{Buttons, InputFrame},
     sim::Setup,
     ski::SkiPreset,
-    skier::{Assist, SkierTuning},
+    skier::SkierTuning,
     snapshot::{SimEvent, SkierMode, Snapshot},
     snow::SnowTuning,
     terrain::Terrain,
@@ -489,19 +489,11 @@ impl GameSession {
         }
         let wind = wind_from_preset(&preset);
         #[cfg(not(target_arch = "wasm32"))]
-        if self.ride.is_recording()
-            && self.ride.sim().is_some_and(|s| {
-                s.setup.assist != self.settings.assist
-                    || s.setup.scheme != self.settings.scheme
-                    || s.setup.wind != wind
-            })
-        {
+        if self.ride.is_recording() && self.ride.sim().is_some_and(|s| s.setup.wind != wind) {
             self.ride.stop_recording();
             self.show_banner("Recording ended before settings changed", 2.0);
         }
         if let Some(sim) = self.ride.sim_mut() {
-            sim.setup.assist = self.settings.assist;
-            sim.setup.scheme = self.settings.scheme;
             sim.setup.wind = wind;
         }
     }
@@ -596,8 +588,6 @@ fn active_weather_preset(presets: &[WeatherPreset], settings: &UserSettings) -> 
 fn build_setup(settings: &UserSettings, preset: &WeatherPreset) -> Setup {
     Setup {
         ski: settings.ski,
-        scheme: settings.scheme,
-        assist: settings.assist,
         wind: wind_from_preset(preset),
         seed: preset.seed,
     }

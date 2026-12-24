@@ -57,20 +57,6 @@ impl GameSession {
         let step = 0.05 * dir as f32;
         match row {
             0 => {
-                let all = [Assist::Raw, Assist::SkilledLegs, Assist::TrainingWheels];
-                let i = all
-                    .iter()
-                    .position(|&a| a == self.settings.assist)
-                    .unwrap_or(1);
-                self.settings.assist = all[(i as i32 + dir).rem_euclid(3) as usize];
-            }
-            1 => {
-                self.settings.scheme = match self.settings.scheme {
-                    ControlScheme::ExtendFlex => ControlScheme::PopDrift,
-                    ControlScheme::PopDrift => ControlScheme::ExtendFlex,
-                };
-            }
-            2 => {
                 let i = CameraPreset::ALL
                     .iter()
                     .position(|&c| c == self.settings.camera)
@@ -79,33 +65,33 @@ impl GameSession {
                 self.camera
                     .set_mode(CamMode::from_preset(self.settings.camera));
             }
-            3 => {
+            1 => {
                 self.settings.fov = (self.settings.fov + 2.0 * dir as f32).clamp(42.0, 95.0);
             }
-            4 => {
+            2 => {
                 self.settings.tier = match self.settings.tier {
                     GraphicsTier::High => GraphicsTier::Medium,
                     GraphicsTier::Medium => GraphicsTier::High,
                 };
             }
-            5 => self.settings.volumes.master = (self.settings.volumes.master + step).clamp(0., 1.),
-            6 => self.settings.volumes.snow = (self.settings.volumes.snow + step).clamp(0., 1.),
-            7 => self.settings.volumes.wind = (self.settings.volumes.wind + step).clamp(0., 1.),
-            8 => {
+            3 => self.settings.volumes.master = (self.settings.volumes.master + step).clamp(0., 1.),
+            4 => self.settings.volumes.snow = (self.settings.volumes.snow + step).clamp(0., 1.),
+            5 => self.settings.volumes.wind = (self.settings.volumes.wind + step).clamp(0., 1.),
+            6 => {
                 self.settings.volumes.ambience =
                     (self.settings.volumes.ambience + step).clamp(0., 1.)
             }
-            9 => self.settings.volumes.ui = (self.settings.volumes.ui + step).clamp(0., 1.),
-            10 => self.settings.rumble = (self.settings.rumble + step).clamp(0., 1.),
-            11 => {
+            7 => self.settings.volumes.ui = (self.settings.volumes.ui + step).clamp(0., 1.),
+            8 => self.settings.rumble = (self.settings.rumble + step).clamp(0., 1.),
+            9 => {
                 self.settings.hud = match self.settings.hud {
                     HudMode::Off => HudMode::Minimal,
                     HudMode::Minimal => HudMode::Off,
                 };
             }
-            12 => self.settings.reduced_motion = !self.settings.reduced_motion,
-            13 => self.settings.invert_look_y = !self.settings.invert_look_y,
-            14 => self.settings.invert_look_x = !self.settings.invert_look_x,
+            10 => self.settings.reduced_motion = !self.settings.reduced_motion,
+            11 => self.settings.invert_look_y = !self.settings.invert_look_y,
+            12 => self.settings.invert_look_x = !self.settings.invert_look_x,
             _ => return,
         }
         self.settings_dirty = true;
@@ -286,7 +272,7 @@ impl GameSession {
             self.apply_command(UiCommand::Back);
             return;
         }
-        const ROW_COUNT: usize = 15;
+        const ROW_COUNT: usize = 13;
         if actions.up {
             self.settings_focus = (self.settings_focus + ROW_COUNT - 1) % ROW_COUNT;
             self.play_ui(UiSound::Move);

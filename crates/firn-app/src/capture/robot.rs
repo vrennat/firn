@@ -6,7 +6,7 @@ use firn_sim::{
     pilot::{Pilot, Plan, aim},
     sim::{Setup, Spawn},
     ski::SkiPreset,
-    skier::Assist,
+    skier::SkierTuning,
     snapshot::SkierMode,
     terrain::Terrain,
     test_hill::Lane,
@@ -42,11 +42,6 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         } else {
             SkiPreset::AllMountain
         },
-        assist: if crash {
-            Assist::Raw
-        } else {
-            Assist::default()
-        },
         ..Setup::default()
     };
     let mut spawn = Spawn {
@@ -55,7 +50,11 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         ..Spawn::default()
     };
     let snow = Default::default();
-    let tune = Default::default();
+    let mut tune = SkierTuning::default();
+    if crash {
+        // Without balance the skier soon goes down.
+        tune.balance = [0.0; 2];
+    }
     let ride = match terrain {
         "hill" => {
             let lane = if powder { Lane::Powder } else { Lane::Groomed };

@@ -933,10 +933,13 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
 
-    // 6. Crash: force an honest physics crash using Raw assist + extreme lean/tuck input.
-    let saved_assist = session.settings.assist;
-    session.settings.assist = firn_sim::skier::Assist::Raw;
-    session.sync_settings_to_subsystems();
+    // 6. Crash: take the skier's balance away and pull hard on the stick.
+    let balance = |session: &mut GameSession, gains| {
+        if let Some(sim) = session.ride.sim_mut() {
+            sim.skier.tune.balance = gains;
+        }
+    };
+    balance(&mut session, [0.0; 2]);
     let mut crashed = session.last_snapshot.mode == SkierMode::Crashed;
     for f in 0..360 {
         if session.last_snapshot.mode == SkierMode::Crashed {
@@ -986,8 +989,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     {
         return Err("crash replay lost the approach, fall or impact event".into());
     }
-    session.settings.assist = saved_assist;
-    session.sync_settings_to_subsystems();
+    let gains = session.skier_tune.balance;
+    balance(&mut session, gains);
     capture(
         "06-crash",
         &mut session,
@@ -1282,10 +1285,6 @@ fn verify_mountain_recording(session: &mut GameSession) -> Result<(), String> {
         .stop_recording()
         .ok_or("recording stopped early")?;
     let text = ron::to_string(&tape).map_err(|e| e.to_string())?;
-    session.settings.scheme = match session.settings.scheme {
-        firn_sim::input::ControlScheme::PopDrift => firn_sim::input::ControlScheme::ExtendFlex,
-        _ => firn_sim::input::ControlScheme::PopDrift,
-    };
     session.start_playback(ron::from_str(&text).map_err(|e| e.to_string())?)?;
     for expected in &ticks {
         if expected.tick % 100 == 0 {

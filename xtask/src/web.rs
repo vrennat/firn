@@ -12,7 +12,6 @@ use std::time::Instant;
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Recording, Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
-use firn_sim::skier::Assist;
 use firn_sim::snapshot::{SkierMode, Snapshot};
 use firn_sim::test_hill::{Lane, TestHill};
 use firn_world::{DEFAULT_SEED, World};
@@ -398,10 +397,8 @@ fn build_determinism_recording(seconds: u32) -> Recording {
     };
     let setup = Setup {
         ski: SkiPreset::AllMountain,
-        assist: Assist::SkilledLegs,
         wind: DVec3::new(-1.5, 0.0, 0.8),
         seed: 2026,
-        ..Setup::default()
     };
     let mut rec = Recording::new(spawn, setup);
     let total_ticks = seconds as usize * 1000;
@@ -503,7 +500,6 @@ fn snapshot_checksum(s: &Snapshot) -> u64 {
     fnv_f64(&mut h, s.control.leg_extension[1]);
     fnv_f64(&mut h, s.control.effort);
     fnv_f64(&mut h, s.control.tuck);
-    fnv_f64(&mut h, s.control.assist_power);
     h
 }
 

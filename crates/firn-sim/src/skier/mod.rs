@@ -2,19 +2,21 @@
 //! (SPEC section 8).
 //!
 //! Every muscle is a pair of equal and opposite forces between two bodies. The
-//! only outside forces are gravity, snow, air and, at assist level 2, a logged
-//! righting torque.
+//! only outside forces are gravity, snow, air and a hidden hand that steadies the
+//! skier without pushing them along.
 
 mod control;
+mod steady;
 mod tuning;
 
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
-pub use tuning::{Assist, SkierTuning};
+pub use steady::{Hand, SteadyTuning, steady};
+pub use tuning::SkierTuning;
 
-use crate::input::{ControlScheme, InputFrame};
+use crate::input::InputFrame;
 use crate::math::{Pose, clamp, exp, fmax, fmin, look_rotation};
 use crate::ski::{Body, ExternalLoad, Ski, SkiShape, SolverTuning, free_flight, step_body};
 use crate::snow::{Marks, SnowTiles, SnowTuning, Spray};
@@ -47,9 +49,7 @@ pub struct Leg {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Outside {
     pub drag: DVec3,
-    /// Assist torque on the pelvis and its power.
-    pub assist: DVec3,
-    pub assist_power: f64,
+    pub hand: Hand,
 }
 
 /// World things a skier touches in a tick.
@@ -210,16 +210,9 @@ impl Skier {
     }
 
     /// One tick.
-    pub fn step(
-        &mut self,
-        input: &InputFrame,
-        scheme: ControlScheme,
-        assist: Assist,
-        scene: &mut Scene,
-        dt: f64,
-    ) {
+    pub fn step(&mut self, input: &InputFrame, scene: &mut Scene, dt: f64) {
         let mut control = core::mem::take(&mut self.control);
-        let drive = control.drive(self, input, scheme, assist, scene.terrain, dt);
+        let drive = control.drive(self, input, scene.terrain, dt);
         self.control = control;
         self.drive = drive;
         self.tuck += (drive.tuck - self.tuck) * (1.0 - exp(-dt / 0.15));
@@ -246,7 +239,7 @@ impl Skier {
         // the legs really gave: a leg at its limit would otherwise spin the
         // light pelvis. With nothing to stand on, the waist can only square the
         // pelvis up with the heavy upper body.
-        let given = on_pelvis.1 + drive.assist - (at - self.pelvis.com()).cross(pull);
+        let given = on_pelvis.1 - (at - self.pelvis.com()).cross(pull);
         let bend = given * drive.grounded - drive.pelvis;
         let bend = bend.clamp_length_max(self.tune.waist_torque);
         let on_upper = (pull, bend + (at - self.upper.com()).cross(pull));
@@ -260,18 +253,23 @@ impl Skier {
         // Density at the skier's altitude, kg/m³.
         let rho = 1.225 * exp(-fmax(self.upper.pose.p.y, 0.0) / 9000.0);
         let drag = air * (0.5 * rho * area * air.length());
-        self.outside = Outside {
-            drag,
-            assist: drive.assist,
-            assist_power: drive.assist.dot(self.pelvis.spin),
-        };
+        let hand = steady(
+            &self.tune.steady,
+            &self.control.sense,
+            &drive,
+            [on_pelvis.1, on_upper.1],
+            self.upper.mass + self.pelvis.mass,
+        );
+        self.outside = Outside { drag, hand };
+        let share = self.upper.mass / (self.upper.mass + self.pelvis.mass);
 
         for i in 0..2 {
             let leg = self.legs[i];
             let foot = &mut self.feet[i];
             let load = ExternalLoad {
-                force: -leg.force,
-                torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force),
+                force: -leg.force + (hand.hold - hand.push) * 0.5,
+                torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force)
+                    + hand.skis * 0.5,
                 ..ExternalLoad::default()
             };
             step_body(
@@ -291,14 +289,14 @@ impl Skier {
         let twist = (tip - self.upper.com()).cross(pull);
         free_flight(
             &mut self.upper,
-            on_upper.0 + drag + self.poles,
-            on_upper.1 + twist,
+            on_upper.0 + drag + self.poles + hand.push * share,
+            on_upper.1 + twist + hand.upper,
             dt,
         );
         free_flight(
             &mut self.pelvis,
-            on_pelvis.0,
-            on_pelvis.1 + drive.assist,
+            on_pelvis.0 + hand.push * (1.0 - share),
+            on_pelvis.1 + hand.pelvis,
             dt,
         );
     }

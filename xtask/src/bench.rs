@@ -416,7 +416,6 @@ fn mountain_trace(runs: usize, dir: &Path) -> Result<(), String> {
         ski: SkiPreset::AllMountain,
         seed: preset.seed,
         wind,
-        ..Setup::default()
     };
     let mut trace = TickTrace::new(FRAMES * 1000 / 60, runs);
     for _ in 0..runs {

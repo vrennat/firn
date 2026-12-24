@@ -1,7 +1,7 @@
 //! Render configuration (`Settings`), hot-reload helper, and persistent user
 //! preferences (`UserSettings`) behind the [`Storage`] trait (SPEC 5.1, 14).
 
-use firn_sim::{input::ControlScheme, ski::SkiPreset, skier::Assist, weather::CustomWeather};
+use firn_sim::{ski::SkiPreset, weather::CustomWeather};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Default user settings baked from `data/settings.ron`.
@@ -254,8 +254,6 @@ impl Volumes {
 #[serde(default)]
 pub struct UserSettings {
     pub schema_version: u32,
-    pub assist: Assist,
-    pub scheme: ControlScheme,
     pub camera: CameraPreset,
     pub fov: f32,
     pub tier: GraphicsTier,
@@ -281,8 +279,6 @@ impl Default for UserSettings {
     fn default() -> Self {
         let mut s = Self {
             schema_version: 1,
-            assist: Assist::SkilledLegs,
-            scheme: ControlScheme::ExtendFlex,
             camera: CameraPreset::Chase,
             fov: 57.0,
             tier: GraphicsTier::High,
@@ -692,8 +688,6 @@ mod tests {
     fn settings_round_trip_through_memory_storage() {
         let store = MemoryStorage::default();
         let s = UserSettings {
-            assist: Assist::Raw,
-            scheme: ControlScheme::PopDrift,
             camera: CameraPreset::Close,
             fov: 68.0,
             tier: GraphicsTier::Medium,
@@ -719,7 +713,7 @@ mod tests {
     #[test]
     fn partial_corruption_keeps_all_other_valid_fields() {
         // `fov` has a bad type, `unknown_legacy_key` is old, `volumes.wind` is corrupt,
-        // while `assist`, `rumble`, `invert_look_y`, and `volumes.master` are valid.
+        // `assist` has gone, while `rumble`, `invert_look_y`, and `volumes.master` are valid.
         let broken = r#"(
             schema_version: 0,
             unknown_legacy_key: 999,
@@ -734,7 +728,6 @@ mod tests {
         )"#;
         let recovered = UserSettings::from_ron_recover(broken);
         let def = UserSettings::default();
-        assert_eq!(recovered.assist, Assist::TrainingWheels);
         assert!((recovered.rumble - 0.42).abs() < 1e-6);
         assert!(recovered.invert_look_y);
         assert!((recovered.volumes.master - 0.33).abs() < 1e-6);

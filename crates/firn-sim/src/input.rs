@@ -66,13 +66,3 @@ impl InputFrame {
         }
     }
 }
-
-/// Trigger mapping (SPEC section 8.3).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ControlScheme {
-    /// Right trigger extends the legs, left trigger shortens them.
-    #[default]
-    ExtendFlex,
-    /// Right trigger crouches and pops, left trigger adds leg rotation.
-    PopDrift,
-}

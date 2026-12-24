@@ -1,8 +1,8 @@
 //! Skis the real mountain with fixed stick patterns from every drop point and
 //! scores what a player would see: `cargo run --release --example mountain`.
-//! `SET` changes gains, `WEATHER` picks a preset, `WIND` scales its wind, `ASSIST=2` adds the
-//! training wheels, `DROPS=6` or `ONLY=hold`
-//! limits the runs, `ALL=1` prints each run, and `TRACE=1` follows them.
+//! `SET` changes gains, `WEATHER` picks a preset, `WIND` scales its wind,
+//! `DROPS=6` or `ONLY=hold` limits the runs, `ALL=1` prints each run, and
+//! `TRACE=1` follows them. The start after the last one is the test hill.
 
 #[path = "../../firn-sim/examples/knobs/mod.rs"]
 mod knobs;
@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
-use firn_sim::skier::Assist;
 use firn_sim::snapshot::SkierMode;
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
+use firn_sim::test_hill::{Lane, TestHill};
 use firn_sim::weather::presets;
 use firn_world::{DEFAULT_SEED, World};
 use glam::DVec3;
@@ -69,7 +69,7 @@ fn angle(a: DVec3, b: DVec3) -> f64 {
 }
 
 /// One line on what the skier is doing and what the controller wants.
-fn show(world: &World, sim: &Sim, t: f64) {
+fn show(world: &dyn Terrain, sim: &Sim, t: f64) {
     let k = &sim.skier;
     let c = &k.control;
     let f = c.sense;
@@ -81,7 +81,7 @@ fn show(world: &World, sim: &Sim, t: f64) {
     let push = (ski(0).force + ski(1).force).dot(f.right) / (ski(0).load + ski(1).load).max(200.0);
     let down = DVec3::new(n.x, 0.0, n.z);
     println!(
-        "t {t:5.2} v {:4.1} slope {:4.1} across {:4.0} | lean {:5.1}>{:5.1} edge {:5.1}>{:5.1} skid {:5.1} yaw {:5.2} chest {:4.0} | push {:5.2} | x {:5.2} z {:4.2} pitch {:4.0} | load {:5.0} {:5.0} sink {:.2} {:.2} grip {:.2} | {:?}",
+        "t {t:5.2} v {:4.1} slope {:4.1} across {:4.0} | lean {:5.1}>{:5.1} edge {:5.1}>{:5.1} skid {:5.1} yaw {:5.2} chest {:4.0} | push {:5.2} | x {:5.2} z {:4.2} pitch {:4.0} | load {:5.0} {:5.0} sink {:.2} {:.2} grip {:.2} holds {:.2} slip {:4.1} {:?} {:.0} | {:?}",
         k.velocity().length(),
         deg(n.y.acos()),
         angle(down, f.heading),
@@ -101,18 +101,35 @@ fn show(world: &World, sim: &Sim, t: f64) {
         k.skis[0].report.depth_mid,
         k.skis[1].report.depth_mid,
         f.grip,
+        (ski(0).side_limit + ski(1).side_limit) / (ski(0).load + ski(1).load).max(200.0),
+        ski(0).slip_speed,
+        world.appearance(com.x, com.z).dominant(),
+        world.appearance(com.x, com.z).density,
         sim.fall(),
     );
 }
 
 fn run(world: &World, drop: usize, stick: Stick, setup: Setup) -> Run {
-    let at = &world.drop_points()[drop];
+    let Some(at) = world.drop_points().get(drop) else {
+        // Where the game starts on it.
+        let spawn = Spawn {
+            x: Lane::Groomed.centre(),
+            z: 35.0,
+            heading: DVec3::Z,
+            speed: 3.0,
+        };
+        return ski(&TestHill::default(), spawn, stick, setup);
+    };
     let spawn = Spawn {
         x: at.position.x,
         z: at.position.z,
         heading: at.facing.with_y(0.0).normalize_or(DVec3::Z),
         speed: 2.5,
     };
+    ski(world, spawn, stick, setup)
+}
+
+fn ski(world: &dyn Terrain, spawn: Spawn, stick: Stick, setup: Setup) -> Run {
     let mut sim = Sim::with_tuning(world, spawn, setup, knobs::tuned());
     let trace = std::env::var("TRACE").is_ok();
     let mut r = Run::default();
@@ -188,11 +205,6 @@ fn main() {
     });
     let setup = Setup {
         wind: setup.wind * env("WIND").parse().unwrap_or(1.0),
-        assist: match env("ASSIST").as_str() {
-            "0" => Assist::Raw,
-            "2" => Assist::TrainingWheels,
-            _ => Assist::SkilledLegs,
-        },
         ..setup
     };
 
@@ -201,7 +213,7 @@ fn main() {
         .split(',')
         .filter_map(|d| d.parse::<usize>().ok()?.checked_sub(1))
         .collect();
-    let jobs: Vec<(usize, &str, Stick)> = (0..world.drop_points().len())
+    let jobs: Vec<(usize, &str, Stick)> = (0..=world.drop_points().len())
         .filter(|d| drops.is_empty() || drops.contains(d))
         .flat_map(|d| PATTERNS.map(|(name, stick)| (d, name, stick)))
         .filter(|(_, name, _)| name.contains(&only))
@@ -263,10 +275,11 @@ fn main() {
             line(name, &some);
         }
     }
-    for (d, at) in world.drop_points().iter().enumerate() {
+    let names = world.drop_points().iter().map(|at| at.name.as_str());
+    for (d, name) in names.chain(["Test hill"]).enumerate() {
         let some = of(&|j| j.0 == d);
         if !some.is_empty() {
-            line(&format!("{} {}", d + 1, at.name), &some);
+            line(&format!("{} {name}", d + 1), &some);
         }
     }
     line("all", &of(&|_| true));

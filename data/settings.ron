@@ -1,7 +1,5 @@
 (
     schema_version: 1,
-    assist: SkilledLegs,
-    scheme: ExtendFlex,
     camera: Chase,
     fov: 57.0,
     tier: High,

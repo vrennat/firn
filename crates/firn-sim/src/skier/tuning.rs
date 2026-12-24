@@ -2,17 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// How much help the skier gets (SPEC section 8.4).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Assist {
-    /// The stick commands lean directly. No balance feedback.
-    Raw,
-    /// Full controller, internal forces only.
-    #[default]
-    SkilledLegs,
-    /// Adds a bounded righting torque on the pelvis.
-    TrainingWheels,
-}
+use super::SteadyTuning;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -176,8 +166,10 @@ pub struct SkierTuning {
     pub counter: f64,
     /// Drag area upright and tucked, m².
     pub drag_area: [f64; 2],
-    /// Bound on the training-wheels torque, N·m.
-    pub assist_torque: f64,
+    /// Hidden help.
+    pub steady: SteadyTuning,
+    /// How fast the hand brings the body back over the feet, fore and aft, 1/s.
+    pub fore_rate: f64,
     /// Seconds over which sensed acceleration is smoothed.
     pub sense: f64,
     /// Skid angle at full stick when the turn cannot be carved, and with the
@@ -246,10 +238,10 @@ impl Default for SkierTuning {
             slip_speed: 2.5,
             edge_margin: 0.02,
             turn_rate: 5.0,
-            balance: [8.24, 0.141],
+            balance: [8.24, 0.2],
             lean_start: 1.0,
             cross: [0.1, 0.35],
-            lean_rate: [2.44, 1.73, 0.456],
+            lean_rate: [3.0, 3.0, 0.456],
             counter_edge: 0.0467,
             first_edge: -0.08,
             least_push: 0.166,
@@ -300,7 +292,8 @@ impl Default for SkierTuning {
             body_roll: [0.797, 0.433],
             counter: 0.103,
             drag_area: [0.65, 0.25],
-            assist_torque: 120.0,
+            steady: SteadyTuning::default(),
+            fore_rate: 4.0,
             sense: 0.0143,
             skid: [0.0256, 1.10],
             pivot_lean: 0.0591,

@@ -97,8 +97,6 @@ pub struct ControlSnap {
     pub effort: f64,
     /// 0 upright, 1 full tuck.
     pub tuck: f64,
-    /// Power from the training-wheels assist, W. Zero at levels 0 and 1.
-    pub assist_power: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

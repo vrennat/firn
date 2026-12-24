@@ -3,12 +3,11 @@
 //! runs are the ones a player could make.
 
 use firn_sim::glam::DVec3;
-use firn_sim::input::{Buttons, ControlScheme, InputFrame};
+use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::G;
 use firn_sim::pilot::{Pilot, Plan, aim, ski};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
 use firn_sim::ski::SkiPreset;
-use firn_sim::skier::Assist;
 use firn_sim::snow::{SnowPreset, SnowTuning};
 use firn_sim::test_hill::Plane;
 
@@ -284,50 +283,32 @@ fn harder_snow_lets_go_sooner() {
 }
 
 #[test]
-fn only_training_wheels_push_from_outside() {
+fn nothing_pushes_from_outside() {
     let hill = Plane::preset(15.0, SnowPreset::FirmGroomed);
-    for assist in [Assist::Raw, Assist::SkilledLegs, Assist::TrainingWheels] {
-        let setup = Setup {
-            assist,
-            ..Setup::default()
-        };
-        let mut sim = stand(&hill, DVec3::Z, 8.0, setup);
-        let mut pilot = Pilot::new(Plan::Random, 7);
-        let bound = sim.skier.tune.assist_torque;
-        let mut most: f64 = 0.0;
-        for _ in 0..seconds(6.0) {
-            let input = pilot.drive(&sim, &hill);
-            let before = sim.skier.clone();
-            sim.step(&hill, &input);
-            if sim.fall().is_some() {
-                break;
-            }
-            let s = &sim.skier;
-            // Momentum changes only by gravity, snow, air and poles.
-            let snow = s.skis[0].report.force + s.skis[1].report.force;
-            let push = snow + s.outside.drag + s.poles - DVec3::Y * (s.mass() * G);
-            let change = (s.velocity() - before.velocity()) * (s.mass() / TICK);
-            let miss = (change - push).length();
-            assert!(miss < 1.0, "{assist:?}: {miss:.2} N from nowhere");
-            most = most.max(s.outside.assist.length());
-            assert!((0.0..=1.0).contains(&s.control.effort));
+    let mut sim = stand(&hill, DVec3::Z, 8.0, Setup::default());
+    let mut pilot = Pilot::new(Plan::Random, 7);
+    for _ in 0..seconds(6.0) {
+        let input = pilot.drive(&sim, &hill);
+        let before = sim.skier.clone();
+        sim.step(&hill, &input);
+        if sim.fall().is_some() {
+            break;
         }
-        println!("{assist:?}: outside torque up to {most:.0} N m");
-        match assist {
-            Assist::TrainingWheels => assert!(most > 0.0 && most <= bound + 1e-9),
-            _ => assert!(most == 0.0),
-        }
+        let s = &sim.skier;
+        // Momentum changes only by gravity, snow, air and poles.
+        let snow = s.skis[0].report.force + s.skis[1].report.force;
+        let push =
+            snow + s.outside.drag + s.outside.hand.hold + s.poles - DVec3::Y * (s.mass() * G);
+        let change = (s.velocity() - before.velocity()) * (s.mass() / TICK);
+        let miss = (change - push).length();
+        assert!(miss < 1.0, "{miss:.2} N from nowhere");
+        assert!((0.0..=1.0).contains(&s.control.effort));
     }
 }
 
 fn soak(seed: u64, length: f64) {
     let hill = Plane::preset(18.0, SnowPreset::FirmGroomed);
     let setup = Setup {
-        scheme: if seed.is_multiple_of(2) {
-            ControlScheme::ExtendFlex
-        } else {
-            ControlScheme::PopDrift
-        },
         seed,
         ..Setup::default()
     };
@@ -438,32 +419,29 @@ fn the_skis_answer_the_stick() {
 }
 
 #[test]
-fn both_schemes_and_all_skis_link_turns() {
+fn all_skis_link_turns() {
     for ski_kind in SkiPreset::ALL {
-        for scheme in [ControlScheme::ExtendFlex, ControlScheme::PopDrift] {
-            let hill = Plane::preset(14.0, SnowPreset::SoftGroomed);
-            let setup = Setup {
-                ski: ski_kind,
-                scheme,
-                ..Setup::default()
-            };
-            let mut sim = stand(&hill, aim(FRAC_PI_2 * 0.2), 8.0, setup);
-            let mut pilot = Pilot::new(
-                Plan::Links {
-                    stick: 0.5,
-                    across: 0.6,
-                },
-                1,
-            );
-            let r = ski(&mut sim, &hill, &mut pilot, 12.0);
-            assert!(
-                r.stood >= 12.0 && r.turns >= 2,
-                "{} {scheme:?}: stood {:.1} s, {} turns",
-                ski_kind.name(),
-                r.stood,
-                r.turns
-            );
-        }
+        let hill = Plane::preset(14.0, SnowPreset::SoftGroomed);
+        let setup = Setup {
+            ski: ski_kind,
+            ..Setup::default()
+        };
+        let mut sim = stand(&hill, aim(FRAC_PI_2 * 0.2), 8.0, setup);
+        let mut pilot = Pilot::new(
+            Plan::Links {
+                stick: 0.5,
+                across: 0.6,
+            },
+            1,
+        );
+        let r = ski(&mut sim, &hill, &mut pilot, 12.0);
+        assert!(
+            r.stood >= 12.0 && r.turns >= 2,
+            "{}: stood {:.1} s, {} turns",
+            ski_kind.name(),
+            r.stood,
+            r.turns
+        );
     }
 }
 
@@ -486,7 +464,6 @@ fn gliding_slightly_off_the_fall_line_stays_quiet() {
             peak_twist = peak_twist.max(twist.abs().to_degrees());
             assert!(sim.fall().is_none());
             assert_eq!(s.poles, DVec3::ZERO);
-            assert_eq!(s.outside.assist, DVec3::ZERO);
         }
         assert!(
             peak_edge < 5.0 && peak_twist < 5.0,
@@ -506,7 +483,6 @@ fn a_buried_ski_still_turns_on_stick_alone() {
             sim.step(&hill, &stick(steer, 0.0, 0.0));
             assert!(sim.fall().is_none());
             assert_eq!(sim.skier.poles, DVec3::ZERO);
-            assert_eq!(sim.skier.outside.assist, DVec3::ZERO);
         }
         let v = sim.snapshot().velocity;
         let turn = (-side * v.x).atan2(v.z).to_degrees();

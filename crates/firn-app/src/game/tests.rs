@@ -108,7 +108,6 @@ fn playback_survives_settings_refresh_and_presents_the_final_tick() {
     let expected = game.ride.snapshot().clone();
     let recording = game.ride.stop_recording().unwrap();
     let data = ron::to_string(&recording).unwrap();
-    game.settings.scheme = ControlScheme::PopDrift;
     game.start_playback(ron::from_str(&data).unwrap()).unwrap();
     while game.ride.is_playing_back() {
         game.sync_settings_to_subsystems();
