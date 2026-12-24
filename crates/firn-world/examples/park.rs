@@ -111,11 +111,17 @@ fn main() {
         };
         let pace: Vec<String> = told.iter().map(|t| format!("{:.2}", t.pace)).collect();
         println!(
-            "{:20} {} {time:4.0} s {end:5} pace {}",
+            "{:20} {} {time:4.0} s {end:5} lands like {:.2} m at worst, pace {}",
             track.plan.name,
             if *tuck { "tuck " } else { "glide" },
+            told.iter().map(|t| t.fall).fold(0.0, f64::max),
             pace.join(" ")
         );
+        if set("ALL").is_some() {
+            for (f, t) in track.features().iter().zip(&told) {
+                println!("      {:18} {}", f.name, one(t));
+            }
+        }
     }
 }
 

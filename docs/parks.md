@@ -16,8 +16,15 @@ a fall height: "as if stepping down this far onto the flat". A landing is a curv
 on which every flight, short or long, comes down with the same fall height. Jumps
 here promise 0.35 to 1 m. Skiers in the game began to fall from about 3 m on.
 
-The usual skier lands a few metres past the top of the landing, 20 % slower or
-18 % faster is just as soft, and up to 30 % faster lands harder, but on the slope.
+The usual skier lands well past the top of the landing. From 20 % slower to 5 %
+faster is just as soft. Faster than that the ground levels out little by little: it
+gets firmer, up to 2.3 times the fall height at 35 % too fast. It has to, because on
+ground that stays soft for everyone, a little more speed carries very far. No landing
+is steeper than 41 degrees, so the end of the biggest ones is harder than that.
+
+Who tucks all the way down the step line or the table line gets to the last jump half
+as fast again as it is made for, flies past the landing and falls. Everywhere else a
+full tuck lands clean.
 
 ## Try it
 

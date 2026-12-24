@@ -275,7 +275,8 @@ impl Feature {
             && s.com.z > self.at - 2.5
             && s.velocity.length() < 0.7
             && s.skis[0].load + s.skis[1].load > 0.8 * sim.skier.mass() * G;
-        s.com.z > self.end + 4.0 || top
+        // Nobody is through while still in the air.
+        s.com.z > self.end + 4.0 && standing(sim) || top
     }
 }
 
@@ -331,7 +332,7 @@ pub fn attempt(world: &World, track: &Track, index: usize, entry: &Entry) -> Tol
         if watch.told.fell.is_some() {
             break;
         }
-        if feature.done(&sim) {
+        if watch.landed > 0.4 && feature.done(&sim) {
             watch.told.through = true;
             break;
         }
@@ -361,7 +362,7 @@ pub fn lap(world: &World, track: &Track, ski: SkiPreset, tuck: bool) -> (Vec<Tol
             sim.step(world, &input);
             time += TICK;
             watch.look(world, track, &sim);
-            watch.told.through = feature.done(&sim);
+            watch.told.through = watch.landed > 0.4 && feature.done(&sim);
             if watch.told.through || watch.told.fell.is_some() {
                 break;
             }

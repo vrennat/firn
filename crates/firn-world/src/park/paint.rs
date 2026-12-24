@@ -42,37 +42,50 @@ const LINE: f64 = 0.6;
 
 fn stripes(track: &Track, f: &Feature) -> Vec<Stripe> {
     let mut all = Vec::new();
-    // On both sides of the middle of the part.
-    let mut pair = |down: [f64; 2], [near, far]: [f64; 2]| {
-        for across in [[near, far], [-far, -near]] {
-            let across = across.map(|u| u + f.side);
-            all.push(Stripe { down, across });
-        }
+    let mut add = |down: [f64; 2], [from, to]: [f64; 2]| {
+        let across = [f.side + from, f.side + to];
+        all.push(Stripe { down, across });
     };
     let up = 0.7 * (f.at - f.start);
     match &f.sort {
         Sort::Jump(jump) => {
-            pair([f.at - LIP, f.at], [0.0, f.half]);
+            add([f.at - LIP, f.at], [-f.half, f.half]);
             if jump.cliff {
                 return all;
             }
-            pair([f.at - up, f.at], [f.half - SIDE, f.half]);
             let wide = track.plan.half - 1.0;
             let top = f.at + jump.landing[0];
-            pair([top, top + LINE], [0.0, wide]);
+            add([top, top + LINE], [-wide, wide]);
             let sweet = f.at + jump.distance;
-            pair([sweet - 1.0, sweet + 1.0], [0.55 * wide, wide]);
+            for side in [-1.0, 1.0] {
+                add([f.at - up, f.at], to_side(side, f.half - SIDE, f.half));
+                add([sweet - 1.0, sweet + 1.0], to_side(side, 0.55 * wide, wide));
+            }
         }
         Sort::Hit { .. } | Sort::Wall { .. } => {
-            pair([f.at - LIP, f.at], [0.0, f.half]);
-            pair([f.at - up, f.at], [f.half - SIDE, f.half]);
+            add([f.at - LIP, f.at], [-f.half, f.half]);
+            for side in [-1.0, 1.0] {
+                add([f.at - up, f.at], to_side(side, f.half - SIDE, f.half));
+            }
         }
         Sort::Pipe { half, .. } => {
-            pair([f.at, f.end - 20.0], [half - 0.5 * LINE, half + 0.5 * LINE])
+            for side in [-1.0, 1.0] {
+                let edge = to_side(side, half - 0.5 * LINE, half + 0.5 * LINE);
+                add([f.at, f.end - 20.0], edge);
+            }
         }
         Sort::Rollers | Sort::Turns { .. } | Sort::Garden => {}
     }
     all
+}
+
+/// From `near` to `far` on one side of the middle: 1 for left, -1 for right.
+fn to_side(side: f64, near: f64, far: f64) -> [f64; 2] {
+    if side > 0.0 {
+        [near, far]
+    } else {
+        [-far, -near]
+    }
 }
 
 impl Park {
