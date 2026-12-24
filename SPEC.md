@@ -722,7 +722,7 @@ Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`
   stands over the skis after a stumble goes on at once with 80% of the speed.
   Getting up never adds speed.
 - **No waiting.** Any new press digs the skier in and gets them up sooner: after a
-  fall at 60 km/h in about 2 s instead of 4. A tap on X restarts at once.
+  fall at 60 km/h in about 1.8 s instead of 3.2. A tap on X restarts at once.
 - **It always ends**, after eight seconds of sliding at the latest.
 - The same fall goes the same way every time, bit for bit, getting up included.
 - **Edge of the map.** Crossing it throws the body high and far back in with a
