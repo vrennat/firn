@@ -499,6 +499,9 @@ impl Renderer {
         if reset_grooves || moved {
             self.grooves.reset();
         }
+        if moved {
+            self.particles.clear();
+        }
         // A replay brings the marks of its run with it.
         let live = override_marks.is_none();
         let mut marks = override_marks.unwrap_or_else(|| ride.marks());
