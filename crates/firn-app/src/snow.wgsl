@@ -174,7 +174,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let old = frame.previous * clip;
     let viewport = frame.viewport.xy;
     let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
-    let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * .52;
+    let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * frame.groom.w;
     let ribFilter=1. - smoothstep(.65, 3.12, fwidth(lines) + shutter);
     // Filter out the metre-scale material classification before it
     // turns into isolated flecks. The archive still records long tracks.
@@ -252,7 +252,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
-    let pixel = 2. * clip.w * length(frame.inverse[1].xyz) / frame.groom.w;
+    let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
     let sparkle = max(crystals(w, t.normal, v, pixel, 10., crystal, radius),
         max(crystals(w, t.normal, v, pixel, 2.9, crystal, radius),
             crystals(w, t.normal, v, pixel, .8, crystal, radius)));

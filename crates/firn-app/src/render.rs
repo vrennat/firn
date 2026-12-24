@@ -370,7 +370,7 @@ impl Renderer {
             tangent.y as f32,
             -tangent.x as f32,
             firn_sim::snow::CORDUROY_SPACING as f32,
-            h as f32,
+            self.cfg.motion_blur.clamp(0., 0.5),
         );
         let sun = glam::Vec3::from(self.cfg.sun)
             .try_normalize()
