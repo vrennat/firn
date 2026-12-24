@@ -32,6 +32,10 @@ pub(crate) struct Run {
     /// the floor if left out.
     #[serde(default)]
     pub clear: Option<f64>,
+    /// Gentlest and steepest fall along the line, degrees. The hill is cut and
+    /// filled in equal parts where it falls less or more.
+    #[serde(default)]
+    pub pitch: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -697,12 +701,46 @@ fn even_out(values: &[f64], spread: f64) -> Vec<f64> {
         .collect()
 }
 
+/// Heights a metre apart, changed as little as possible so that they fall by an
+/// angle between the two, degrees. The first and last stay where they are.
+fn grade(heights: &[f64], (gentle, steep): (f64, f64)) -> Vec<f64> {
+    let fall = |degrees: f64| libm::tan(degrees.to_radians());
+    let (low, high) = (fall(gentle), fall(steep));
+    let last = heights.len() - 1;
+    // Fill below the start, cut above the end and do half of each in between.
+    let share = |k: usize| {
+        let ends = (last as f64 * 0.5).min(200.);
+        0.5 * (ease(0., ends, k as f64) + ease(last as f64 - ends, last as f64, k as f64))
+    };
+    let mix = |cut: Vec<f64>, fill: Vec<f64>| -> Vec<f64> {
+        (0..=last)
+            .map(|k| lerp(fill[k], cut[k], share(k)))
+            .collect()
+    };
+    let (mut cut, mut fill) = (heights.to_vec(), heights.to_vec());
+    for k in 0..last {
+        let (up, down) = (last - 1 - k, k + 1);
+        cut[up] = cut[up].min(cut[up + 1] + high);
+        fill[down] = fill[down].max(fill[down - 1] - high);
+    }
+    let mild = mix(cut, fill);
+    let (mut cut, mut fill) = (mild.clone(), mild);
+    for k in 0..last {
+        let (up, down) = (last - 1 - k, k + 1);
+        cut[down] = cut[down].min(cut[down - 1] - low);
+        fill[up] = fill[up].max(fill[up + 1] + low);
+    }
+    // Here it is the cut that keeps the start, and the fill that keeps the end.
+    mix(fill, cut)
+}
+
 impl Run {
     pub fn fits(&self) -> bool {
         self.width > 0.
             && self.even > 0.
             && self.bank.is_finite()
             && self.clear.is_none_or(|c| c >= 0.)
+            && (self.pitch).is_none_or(|(low, high)| 0. <= low && low < high && high < 80.)
     }
     /// Shapes the ground along `path`, in steps of about a metre, from `from`
     /// metres on. Keeps the height of the hill over long stretches.
@@ -737,18 +775,36 @@ impl Run {
                 sum / 9.
             })
             .collect();
-        let floor = even_out(&heights, self.even);
+        let graded = match self.pitch {
+            Some(pitch) => grade(&heights, pitch),
+            None => heights.clone(),
+        };
+        let floor = even_out(&graded, self.even);
+        // Next to a deep cut or fill the hill takes over again more slowly.
+        let deep: Vec<f64> = heights
+            .iter()
+            .zip(&graded)
+            .map(|(a, b)| 1.5 * (a - b).abs())
+            .collect();
+        let shoulder: Vec<f64> = if self.pitch.is_some() {
+            even_out(&deep, 15.)
+                .iter()
+                .map(|d| d.max(self.width))
+                .collect()
+        } else {
+            vec![self.width; deep.len()]
+        };
 
         // The nearest point of the line to each post beside it.
         let clear = self.clear.map_or(1.2, |c| c / self.width);
-        let reach = self.width * clear.max(2.);
-        let posts = |c: f64| {
+        let posts = |c: f64, reach: f64| {
             ((c - reach).max(0.) * 0.5).ceil() as usize..=(((c + reach) * 0.5) as usize).min(n - 1)
         };
         let mut near = std::collections::BTreeMap::new();
         for k in 0..xs.len() {
-            for j in posts(zs[k]) {
-                for i in posts(xs[k]) {
+            let reach = (self.width * clear).max(self.width + shoulder[k]);
+            for j in posts(zs[k], reach) {
+                for i in posts(xs[k], reach) {
                     let d = (i as f64 * 2. - xs[k]).hypot(j as f64 * 2. - zs[k]);
                     let best = near.entry(j * n + i).or_insert((d, k));
                     if d < best.0 {
@@ -758,21 +814,24 @@ impl Run {
             }
         }
         let end = path.len() as f64;
+        // A graded line has its own floor from the start.
+        let lead = if self.pitch.is_some() { 40. } else { 120. };
         for (post, (d, k)) in near {
             let run = k as f64;
             let side = d / self.width;
-            let ends = ease(from, from + 120., run) * ease(end, end - 120., run);
+            let ends = ease(from, from + lead, run) * ease(end, end - 120., run);
             let (i, j) = (post % n, post / n);
             if ends > 0. && i % 2 == 0 && j % 2 == 0 && side <= clear {
                 let groomed = self.groomed && side <= 1.;
                 mask[j / 2 * m + i / 2] |= CLEAR | if groomed { GROOM | TRAIL } else { 0 };
             }
-            let weight = ends * ease(2., 1., side);
+            let weight = ends * ease(self.width + shoulder[k], self.width, d);
             if weight <= 0. {
                 continue;
             }
             // Round off the bank beyond the edge of the floor.
-            let bank = side * side - 2. * (side - 1.).max(0.).powi(2);
+            let over = side.min(2.);
+            let bank = over * over - 2. * (over - 1.).max(0.).powi(2);
             // Between samples the floor falls away evenly.
             let (dx, dz) = along(k);
             let past = (i as f64 * 2. - xs[k]) * dx + (j as f64 * 2. - zs[k]) * dz;

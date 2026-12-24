@@ -52,8 +52,10 @@ in any direction. `entry` lays a graded, banked floor from the start:
 half `width`, `bank` at the edge, and a `profile` of (distance along the first
 bearing, height) from behind the start to the natural ground. `run` shapes a floor
 along the rest of the line: half `width`, `bank`, `even` (steps shorter than this
-are smoothed), `clear` (no trees or rocks this far to each side) and
-`groomed: true` for a piste.
+are smoothed), `clear` (no trees or rocks this far to each side),
+`pitch: Some((8, 34))` (cut and fill the hill so that the line falls between these
+degrees all the way, with its start and end where they were) and `groomed: true`
+for a piste.
 
 ## Ground
 

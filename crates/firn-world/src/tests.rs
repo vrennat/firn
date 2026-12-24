@@ -498,6 +498,38 @@ fn a_place_can_have_its_own_size_ground_and_directions() {
     assert_eq!(near, w.trees().len() + w.rocks().len());
 }
 
+/// A step in the hill becomes one even way down, with its ends in place.
+#[test]
+fn a_line_can_keep_between_two_falls() {
+    // Level to the east, then 40 m down within 50 m, then nearly level again.
+    let step: Vec<u8> = (0..81 * 81)
+        .flat_map(|k| {
+            let x = f64::from(k % 81) * 8.;
+            let y = 0.2 * (x / 640.) + 0.8 * ((x - 300.) / 200.).clamp(0., 1.);
+            ((y * 65535.) as u16).to_le_bytes()
+        })
+        .collect();
+    let falls = |run: &str| {
+        let text = PARK.replacen("even: 20, groomed: true", run, 1);
+        let m = Arc::new(Mountain::parse("dummy", &text, &step).unwrap());
+        let w = World::build(&m).unwrap();
+        let path: Vec<_> = m.route(0).collect();
+        let heights: Vec<_> = path.iter().map(|p| w.height(p.0, p.1)).collect();
+        let fall = |k: usize| ((heights[k] - heights[k + 10]) / 10.).atan().to_degrees();
+        // Away from the kicker at 200 m and from where the shaped floor ends.
+        let falls = (20..path.len() - 130).filter(|k| !(170..230).contains(k));
+        let (low, high) = falls
+            .map(fall)
+            .fold((90f64, 0f64), |(low, high), f| (low.min(f), high.max(f)));
+        (low, high, heights[0], heights[heights.len() - 1])
+    };
+    let (_, steep, start, end) = falls("even: 20");
+    assert!(steep > 34., "the step falls {steep} degrees");
+    let (low, high, top, bottom) = falls("even: 20, pitch: Some((8, 28))");
+    assert!(low > 5. && high < 31., "falls {low} to {high} degrees");
+    assert!((top - start).abs() < 3. && (bottom - end).abs() < 3.);
+}
+
 #[test]
 fn a_ridge_can_be_built_at_another_size() {
     let text = r#"(
@@ -578,6 +610,8 @@ fn mistakes_in_a_place_are_named() {
     assert!(error("line: 0", "line: 2").contains("beside a line"));
     assert!(error("seed: 5", "sed: 5").contains("sed"));
     assert!(error("(900, 1100)", "(1100, 900)").contains("heights"));
+    let pitch = "even: 20, pitch: Some((30, 10))";
+    assert!(error("even: 20", pitch).contains("\"West\""));
 }
 
 /// What holds for every mountain and park, whatever its shape.
