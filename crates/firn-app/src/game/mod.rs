@@ -9,6 +9,7 @@ pub use menus::{Confirm, MenuItem, Tone};
 mod runs;
 mod skiing;
 mod stats;
+pub mod wardrobe;
 use runs::fallback_drop_infos;
 use stats::RunStats;
 pub mod trail;
@@ -51,7 +52,7 @@ pub enum PostLoadTarget {
     DropIn,
 }
 
-/// Which screen Settings and Controls return to on Back.
+/// Which screen Settings, Controls and the wardrobe return to on Back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReturnTo {
     Title,
@@ -76,6 +77,10 @@ pub enum Screen {
     },
     /// Reference card for the skiing controls.
     Controls {
+        return_to: ReturnTo,
+    },
+    /// Body, clothes and gear of the skier.
+    Wardrobe {
         return_to: ReturnTo,
     },
 }
@@ -180,6 +185,8 @@ pub enum UiCommand {
     DropTestHill,
     OpenSettings,
     OpenControls,
+    OpenWardrobe,
+    Dress(wardrobe::Dress),
     Back,
     /// Opens a confirmation dialog.
     Ask(Confirm),
@@ -259,6 +266,8 @@ pub struct GameSession {
     /// Whether the dialog's "yes" button has the focus.
     pub confirm_yes: bool,
     pub stats: RunStats,
+    /// There while [`Screen::Wardrobe`] is.
+    pub wardrobe: Option<Box<wardrobe::Wardrobe>>,
     /// Smoothed frames per second, measured by the window loop.
     pub fps: f32,
     // Internals
@@ -354,6 +363,7 @@ impl GameSession {
             confirm: None,
             confirm_yes: false,
             stats: RunStats::default(),
+            wardrobe: None,
             fps: 0.0,
             custom_focus: 0,
             scroll_to_focus: false,
@@ -535,6 +545,9 @@ impl GameSession {
                     | Screen::Controls {
                         return_to: ReturnTo::Pause
                     }
+                    | Screen::Wardrobe {
+                        return_to: ReturnTo::Pause
+                    }
             )
     }
 
@@ -568,6 +581,7 @@ impl GameSession {
         let wind_mag = wind_from_preset(&preset).length() as f32;
         self.render_cfg.wind = wind_mag.max(0.8);
         self.render_cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
+        self.light_wardrobe();
 
         self.camera.user_fov = Some(f64::from(self.settings.fov));
         self.camera.reduced_motion = self.settings.reduced_motion;
@@ -598,6 +612,10 @@ impl GameSession {
                 self.clear_spray_needed = true;
                 let restore_live = next == Screen::Skiing;
                 self.reset_replay_snow_state(restore_live);
+            }
+            if matches!(self.screen, Screen::Wardrobe { .. }) {
+                self.leave_wardrobe();
+                self.sync_settings_to_subsystems();
             }
             self.screen = next;
             self.confirm = None;
@@ -717,6 +735,7 @@ impl GameSession {
                     self.apply_command(UiCommand::Back);
                 }
             }
+            Screen::Wardrobe { .. } => self.step_wardrobe(dt_clamped, look, actions),
         }
     }
 }

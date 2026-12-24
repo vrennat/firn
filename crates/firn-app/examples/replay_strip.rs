@@ -815,7 +815,7 @@ fn main() {
     let look = Look::default();
     let ski = SkiShape::preset(SkiPreset::AllMountain);
     let skel = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-    let mesh = wear::build(&look, &skel, &ski, Detail::Middle);
+    let mesh = wear::build(&look, &skel, &ski, Detail::Middle, false);
 
     let mut summary = String::new();
 

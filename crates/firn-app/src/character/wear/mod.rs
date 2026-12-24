@@ -20,6 +20,7 @@ mod head;
 mod headwear;
 mod jacket;
 mod pack;
+pub mod plinth;
 mod poles;
 mod scarf;
 mod skis;
@@ -262,8 +263,8 @@ impl Maker<'_> {
 }
 
 /// Only the materials, for a skier who changes colours and not clothes.
-pub fn table(look: &Look, skeleton: &Skeleton, ski: &SkiShape) -> Table {
-    build(look, skeleton, ski, Detail::Far).1
+pub fn table(look: &Look, skeleton: &Skeleton, ski: &SkiShape, on_plinth: bool) -> Table {
+    build(look, skeleton, ski, Detail::Far, on_plinth).1
 }
 
 /// Makes the skier: a mesh and the materials it uses.
@@ -272,6 +273,7 @@ pub fn build(
     skeleton: &Skeleton,
     ski: &SkiShape,
     detail: Detail,
+    on_plinth: bool,
 ) -> (SkinMesh, Table) {
     let look = look.sanitized();
     let fig = Figure::new(skeleton, look.body);
@@ -298,6 +300,9 @@ pub fn build(
         (styles(part)[usize::from(look.part(part).style)].make)(&mut maker);
     }
     maker.shade();
+    if on_plinth {
+        plinth::make(&mut maker);
+    }
     maker.fit_patterns();
     (maker.mesh, maker.table)
 }

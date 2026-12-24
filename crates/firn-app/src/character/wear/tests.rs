@@ -1,7 +1,7 @@
 use super::figure::Limb;
 use super::*;
 use crate::character::look::{Body, Dye, Pattern, presets};
-use crate::character::skeleton::{BONE_COUNT, Bone};
+use crate::character::skeleton::Bone;
 use crate::character::{AnimView, Animator, CharacterTuning};
 use crate::mesh::SkinPose;
 use firn_sim::{
@@ -20,7 +20,7 @@ use std::sync::LazyLock;
 fn made(look: &Look, detail: Detail) -> (SkinMesh, Table) {
     let ski = SkiShape::preset(SkiPreset::AllMountain);
     let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-    build(look, &skeleton, &ski, detail)
+    build(look, &skeleton, &ski, detail, true)
 }
 
 /// The default look with one style changed.
@@ -82,7 +82,8 @@ fn every_piece_is_sound() {
                 );
                 assert!(v.normal[3] >= 0, "{name}: dark at {p}");
                 assert_eq!(v.weights.iter().map(|&w| u32::from(w)).sum::<u32>(), 255);
-                assert!(v.joints.iter().all(|&j| usize::from(j) < BONE_COUNT));
+                // The block of snow has the place after the last bone.
+                assert!(v.joints.iter().all(|&j| usize::from(j) <= plinth::BONE));
                 assert!(usize::from(v.slot[0]) < SLOTS);
             }
             assert!(

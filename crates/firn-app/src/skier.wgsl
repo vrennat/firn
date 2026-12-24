@@ -24,7 +24,7 @@ struct Skier {
     // How solid (0 to 1), and three spare.
     state: vec4f,
     bones: array<array<vec4f, 2>, 96>,
-    table: array<Material, 30>
+    table: array<Material, 31>
 }
 
 @group(2) @binding(0) var<uniform> skier: Skier;
@@ -413,7 +413,7 @@ struct Shade {
         if smooth_ > 0. {
             let r = reflect(-v, n);
             let edge = tint + (1. - tint) * pow(1. - ndv, 5.) * .8;
-            c = mix(c, c * (1. - metal), 1.) + around(r, 1. - gloss) * edge * smooth_ * shut;
+            c = c * (1. - metal) + around(r, 1. - gloss) * edge * smooth_ * shut;
         }
     }
     // Light caught in the pile of cloth at a slant.

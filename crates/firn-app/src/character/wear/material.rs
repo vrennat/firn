@@ -40,9 +40,11 @@ pub enum Slot {
     PoleShaft,
     PoleGrip,
     Basket,
+    /// Snow under the skier in the wardrobe.
+    Plinth,
 }
 
-pub const SLOTS: usize = 30;
+pub const SLOTS: usize = 31;
 
 /// How the surface looks up close.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

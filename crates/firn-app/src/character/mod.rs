@@ -9,6 +9,7 @@ pub mod draw;
 pub mod ik;
 mod joints;
 pub mod look;
+pub mod model;
 mod plant;
 pub mod skeleton;
 pub mod wear;

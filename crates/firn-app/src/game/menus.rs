@@ -118,6 +118,8 @@ impl GameSession {
                 .detail("Choose your drop, snow, skis and light"),
             MenuItem::new("TEST HILL", UiCommand::DropTestHill, Tone::Normal)
                 .detail("Groomed, powder, ice, crust and mogul lanes"),
+            MenuItem::new("SKIER", UiCommand::OpenWardrobe, Tone::Normal)
+                .detail("Your body, clothes, gear and colours"),
             MenuItem::new("CONTROLS", UiCommand::OpenControls, Tone::Normal)
                 .detail("How to ski, on keyboard or controller"),
             MenuItem::new("SETTINGS", UiCommand::OpenSettings, Tone::Normal)
@@ -152,6 +154,7 @@ impl GameSession {
             MenuItem::new("LOOK BACK", UiCommand::EnterLookBack, Normal),
             MenuItem::new("CHANGE DROP", UiCommand::GoOverview, Normal),
             MenuItem::new("CLEAR TRACKS", UiCommand::Ask(Confirm::ClearTracks), Normal),
+            MenuItem::new("SKIER", UiCommand::OpenWardrobe, Normal),
             MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal),
             MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
             MenuItem::new(

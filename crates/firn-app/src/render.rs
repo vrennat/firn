@@ -248,6 +248,8 @@ pub struct Renderer {
     look: crate::character::Look,
     /// Skiers besides the player's own. Set before a frame; empty by default.
     pub others: Vec<crate::character::draw::Shown>,
+    /// Stands in for the player's skier while the wardrobe is open.
+    pub model: Option<crate::character::draw::Shown>,
     pub particles: crate::particles::Particles,
     terrain: RenderPipeline,
     ranges: crate::range::Range,
@@ -366,6 +368,7 @@ impl Renderer {
             skiers: crate::character::draw::Skiers::new(g, &scene, &light),
             look: Default::default(),
             others: vec![],
+            model: None,
             terrain,
             ranges: crate::range::Range::new(d, &forward),
             sky,
@@ -397,8 +400,10 @@ impl Renderer {
 
     /// Dresses the player's skier.
     pub fn wear(&mut self, look: &crate::character::Look) {
-        self.look = look.sanitized();
-        self.animator.fit(look.body);
+        if self.look != *look {
+            self.look = look.sanitized();
+            self.animator.fit(self.look.body);
+        }
     }
 
     /// The player's skier as last posed.
@@ -408,6 +413,7 @@ impl Renderer {
             look: self.look,
             skis: self.animator.skis(),
             fade: 1.,
+            on_plinth: false,
         }
     }
 
@@ -550,7 +556,7 @@ impl Renderer {
             extras,
             self.pose.origin,
         );
-        let own = self.own();
+        let own = self.model.take().unwrap_or_else(|| self.own());
         let shown = std::iter::once(&own).chain(&self.others);
         self.skiers.place(g, view.eye, vp, shown);
         let start = crate::shell::now();

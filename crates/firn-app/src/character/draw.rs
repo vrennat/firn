@@ -2,7 +2,7 @@
 //! of its own. The list may change every frame.
 
 use super::Skeleton;
-use super::look::{Body, Look, Part};
+use super::look::{Body, Look, PARTS};
 use super::wear::{self, Detail, Table};
 use crate::light::{Light, layout, stages, uniform};
 use crate::mesh::{MAX_BONES, SkinMesh, SkinPose, SkinVertex};
@@ -20,6 +20,8 @@ pub struct Shown {
     pub skis: SkiPreset,
     /// From 0, not there, to 1, solid.
     pub fade: f32,
+    /// Stands on a block of snow, held by the bone after the last.
+    pub on_plinth: bool,
 }
 
 #[repr(C)]
@@ -71,24 +73,26 @@ impl Mesh {
 #[derive(Clone, Copy, PartialEq)]
 struct Shape {
     body: Body,
-    styles: [u8; Part::ALL.len()],
+    styles: [u8; PARTS],
     skis: SkiPreset,
+    on_plinth: bool,
 }
 
 impl Shape {
-    fn of(look: &Look, skis: SkiPreset) -> Self {
+    fn of(skier: &Shown) -> Self {
         Self {
-            body: look.body,
-            styles: look.parts.map(|p| p.style),
-            skis,
+            body: skier.look.body,
+            styles: skier.look.parts.map(|p| p.style),
+            skis: skier.skis,
+            on_plinth: skier.on_plinth,
         }
     }
 }
 
 /// Clothes and buffers of one place in the list, kept from frame to frame.
 struct Place {
-    look: Look,
-    shape: Shape,
+    /// What the meshes and the table were made for.
+    made: Option<(Shape, Look)>,
     table: Table,
     meshes: [Option<Mesh>; Detail::ALL.len()],
     data: Buffer,
@@ -202,7 +206,7 @@ impl Skiers {
             let level = SIMPLER.iter().filter(|&&d| far > d).count();
             place.detail = Detail::ALL[level];
             let now = i == 0 || spare > 0;
-            if place.dress(&g.device, &skier.look, skier.skis, now) {
+            if place.dress(&g.device, skier, now) {
                 spare = 0;
             }
             let mut data = Skier {
@@ -259,10 +263,8 @@ impl Skiers {
 impl Place {
     fn new(d: &Device, layout: &BindGroupLayout) -> Self {
         let data = buffer(d, size_of::<Skier>(), BufferUsages::UNIFORM);
-        let look = Look::default();
         Self {
-            shape: Shape::of(&look, SkiPreset::AllMountain),
-            look,
+            made: None,
             table: Default::default(),
             meshes: Default::default(),
             group: bind(d, layout, &[data.as_entire_binding()]),
@@ -276,26 +278,28 @@ impl Place {
     /// Makes only what is missing: a mesh for a new shape, a table for new
     /// colours. Without `now` a missing mesh stays missing and the old clothes
     /// stay on. Tells whether a mesh was made.
-    fn dress(&mut self, d: &Device, look: &Look, skis: SkiPreset, now: bool) -> bool {
-        let shape = Shape::of(look, skis);
-        let fits = shape == self.shape && self.meshes[self.detail as usize].is_some();
-        if fits && *look == self.look || !fits && !now {
+    fn dress(&mut self, d: &Device, skier: &Shown, now: bool) -> bool {
+        let shape = Shape::of(skier);
+        let same = self.made.is_some_and(|(s, _)| s == shape);
+        let fits = same && self.meshes[self.detail as usize].is_some();
+        let coloured = self.made.is_some_and(|(_, l)| l == skier.look);
+        if fits && coloured || !fits && !now {
             return false;
         }
-        let ski = SkiShape::preset(skis);
+        let (look, plinth) = (&skier.look, skier.on_plinth);
+        let ski = SkiShape::preset(skier.skis);
         let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
         if fits {
-            self.table = wear::table(look, &skeleton, &ski);
+            self.table = wear::table(look, &skeleton, &ski, plinth);
         } else {
-            if shape != self.shape {
+            if !same {
                 self.meshes = Default::default();
             }
-            let (made, table) = wear::build(look, &skeleton, &ski, self.detail);
+            let (made, table) = wear::build(look, &skeleton, &ski, self.detail, plinth);
             self.meshes[self.detail as usize] = Some(Mesh::new(d, &made));
             self.table = table;
         }
-        self.shape = shape;
-        self.look = *look;
+        self.made = Some((shape, *look));
         !fits
     }
 }
