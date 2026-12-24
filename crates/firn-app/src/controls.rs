@@ -409,7 +409,6 @@ impl Controls {
         }
         let (frame, look) = self.axes_from(pad, invert_look_x, invert_look_y);
 
-        let key_edge = |code: KeyCode| self.held_or_tapped(code) && !self.prev_keys.contains(&code);
         let pad_edge = |now: bool, prev: bool| now && !prev;
 
         let raw_nav = [
@@ -432,6 +431,7 @@ impl Controls {
         ];
         let [up, down, left, right] = self.nav.update(raw_nav, dt.clamp(0.0, 0.1));
 
+        let key_edge = |code: KeyCode| self.held_or_tapped(code) && !self.prev_keys.contains(&code);
         let actions = MenuActions {
             up,
             down,
