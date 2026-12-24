@@ -4,7 +4,7 @@
 //! hill, and up. `EYE=chase` looks from where the player did.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{game::loader::load_or_build, runlog::Run};
-use firn_sim::{sim::TICK, test_hill::Lane};
+use firn_sim::{sim::TICK, snow::CELL, test_hill::Lane};
 use glam::DVec3;
 use std::path::Path;
 
@@ -82,7 +82,7 @@ pub(super) fn run(
         );
         (gpu.device.poll(wgpu::PollType::wait_indefinitely())).map_err(|e| e.to_string())?;
     }
-    let s = ride.snapshot();
+    let s = ride.snapshot().clone();
     eprintln!(
         "{:.2} s {:?} at {:.1} {:.1}, {:.2} m/s",
         s.time,
@@ -90,6 +90,21 @@ pub(super) fn run(
         s.com.x,
         s.com.z,
         s.velocity.length()
+    );
+    // How far the snow around the skier is pressed in, and how deep it is
+    // covered with what they threw up.
+    let near = s.com;
+    let (_, tiles, ..) = ride.snow();
+    let [mut packed, mut loose] = [0_f32; 2];
+    for i in 0..80 * 80 {
+        let [x, z] = [i % 80, i / 80].map(|v| f64::from(v - 40) * CELL);
+        let cell = tiles.cell(near.x + x, near.z + z);
+        (packed, loose) = (packed.max(cell.packed), loose.max(cell.loose));
+    }
+    eprintln!(
+        "within 2 m: pressed {:.1} mm, thrown up {:.1} mm",
+        packed * 1000.,
+        loose * 1000.
     );
     save(
         &out.join("run.png"),

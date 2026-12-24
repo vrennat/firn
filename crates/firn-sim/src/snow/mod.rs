@@ -13,4 +13,4 @@ pub use marks::{CORDUROY_SPACING, Marks, SkiMark};
 pub use profile::{ContactProfile, SnowPreset, SnowTuning};
 pub use spray::{Parcel, Spray, Thrown};
 pub use surface::{SURFACE_KINDS, SurfaceDesc, SurfaceKind};
-pub use tiles::{CELL, Cell, SnowTiles, TILE_CELLS, Tile, TileKey, TrackLevel, TrackTile};
+pub use tiles::{CELL, Cell, SnowTiles, TILE_CELLS, Tile, TileKey};

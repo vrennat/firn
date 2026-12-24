@@ -1269,11 +1269,14 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
     let end_sample =
         end_mark.position + end_mark.across * (edge_sign * f64::from(end_mark.half_width));
 
-    // Entering replay resets clip/grooves and isolates replay_tiles to start of clip.
+    // Entering replay starts on new snow of its own, at the start of the clip.
     game.enter_replay();
-    assert!(game.take_reset_clip_snow());
-    let (reset_grooves, initial_marks) = game.take_pending_marks();
-    assert!(reset_grooves);
+    let new_snow = |game: &mut GameSession| {
+        let tiles = game.replay_tiles.as_mut();
+        tiles.is_some_and(|t| t.take_cleared())
+    };
+    assert!(new_snow(&mut game));
+    let initial_marks = game.take_pending_marks();
     assert!(
         game.replay_tiles().is_some(),
         "replay must maintain its own SnowTiles"
@@ -1287,7 +1290,7 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
         "future track leaked into replay start: {start_end_cell:?}"
     );
 
-    // Stepping forward appends marks incrementally without resetting grooves.
+    // Stepping forward adds marks to the same snow.
     let mut forward_marks = initial_marks;
     let mut saw_incremental = false;
     for _ in 0..45 {
@@ -1297,8 +1300,8 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
             DVec2::ZERO,
             MenuActions::default(),
         );
-        let (reset, batch) = game.take_pending_marks();
-        if !reset && !batch.is_empty() {
+        let batch = game.take_pending_marks();
+        if !new_snow(&mut game) && !batch.is_empty() {
             saw_incremental = true;
         }
         forward_marks.extend(batch);
@@ -1318,9 +1321,11 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
         DVec2::ZERO,
         MenuActions::default(),
     );
-    let (scrub_reset, scrub_marks) = game.take_pending_marks();
-    assert!(scrub_reset && game.take_reset_clip_snow());
-    assert!(!scrub_marks.is_empty());
+    let scrub_marks = game.take_pending_marks();
+    assert!(new_snow(&mut game));
+    // Every mark so far, not only those around the skier.
+    let first = game.replay_buffer.freeze_clip().marks[0].mark.position;
+    assert!(scrub_marks.iter().any(|m| m.position == first));
     assert!(
         game.replay_tiles()
             .unwrap()
@@ -1330,13 +1335,11 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
         "expected end mark {end_mark:?} packed at {end_sample:?}"
     );
 
-    // Exiting replay clears replay_tiles and restores live snow + groove backfill.
+    // Afterwards the hill is as it was before, and nothing is printed twice.
     game.apply_command(UiCommand::ExitReplay);
     assert!(game.replay_tiles().is_none());
-    assert!(game.take_reset_clip_snow());
-    let (exit_reset, backfill) = game.take_pending_marks();
-    assert!(exit_reset);
-    assert!(!backfill.is_empty());
+    assert!(game.take_pending_marks().is_empty());
+    assert!(game.ride.snow().1.cell(end_sample.x, end_sample.z).packed > 0.);
 }
 
 #[test]
@@ -1364,7 +1367,7 @@ fn a_replay_shows_the_pole_marks_and_leaves_the_snow_cells_alone() {
     game.apply_command(UiCommand::ReplayScrub(end));
     let idle = InputFrame::default();
     game.step_frame(1.0 / 60.0, idle, DVec2::ZERO, MenuActions::default());
-    let (_, marks) = game.take_pending_marks();
+    let marks = game.take_pending_marks();
     let count = |ski| marks.iter().filter(|m| m.ski == ski).count();
     assert!(count(crate::poles::FIRST) > 10, "{}", marks.len());
     assert_eq!(count(crate::poles::FIRST + 1), 0);
