@@ -25,6 +25,7 @@ impl Mountainside {
 mod cache;
 mod maps;
 mod snow;
+pub use cache::WorldDecode;
 use firn_sim::{
     snow::{ContactProfile, SurfaceDesc},
     terrain::{Bounds, Obstacle, SurfacePoint, Terrain},
@@ -32,6 +33,7 @@ use firn_sim::{
 use glam::DVec3;
 pub use maps::Land;
 use sample::Sample;
+pub use snow::WeatherBake;
 
 pub const MOUNTAIN: &str = include_str!("../../../data/mountain.ron");
 pub const TARGETS: &str = include_str!("../../../data/terrain_targets.ron");

@@ -92,11 +92,13 @@ struct PadSnapshot {
 
 pub struct Controls {
     pub keys: HashSet<KeyCode>,
+    just_pressed_keys: HashSet<KeyCode>,
     prev_keys: HashSet<KeyCode>,
     prev_pad: PadSnapshot,
     nav: NavRepeat,
     last_device: InputDevice,
     connected_name: Option<String>,
+    mouse_look: DVec2,
     #[cfg(not(target_arch = "wasm32"))]
     pad: Option<gilrs::Gilrs>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -127,11 +129,13 @@ impl Controls {
 
         Self {
             keys: HashSet::new(),
+            just_pressed_keys: HashSet::new(),
             prev_keys: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             connected_name,
+            mouse_look: DVec2::ZERO,
             #[cfg(not(target_arch = "wasm32"))]
             pad,
             #[cfg(not(target_arch = "wasm32"))]
@@ -152,10 +156,26 @@ impl Controls {
         self.connected_name.is_some()
     }
 
+    /// Accumulates relative pointer drag deltas for mouse camera look.
+    pub fn add_mouse_look(&mut self, dx: f64, dy: f64) {
+        self.mouse_look.x = (self.mouse_look.x + dx).clamp(-2.0, 2.0);
+        self.mouse_look.y = (self.mouse_look.y + dy).clamp(-2.0, 2.0);
+        self.last_device = InputDevice::KeyboardMouse;
+    }
+
+    /// Records a physical key press so fast taps within one frame are never lost.
+    pub fn press_key(&mut self, key: KeyCode) {
+        if self.keys.insert(key) {
+            self.just_pressed_keys.insert(key);
+        }
+    }
+
     /// Clears held keyboard state on window focus loss so no keys stick.
     pub fn clear_on_focus_loss(&mut self) {
         self.keys.clear();
+        self.just_pressed_keys.clear();
         self.prev_keys.clear();
+        self.mouse_look = DVec2::ZERO;
         self.nav = NavRepeat::default();
     }
 
@@ -350,8 +370,8 @@ impl Controls {
         if pad.north || k(KeyY) > 0.5 || k(KeyP) > 0.5 {
             buttons = buttons.with(Buttons::SET_PIN);
         }
-        let look_x = stick(pad.rx) + k(ArrowRight) - k(ArrowLeft);
-        let look_y = stick(pad.ry) + k(ArrowUp) - k(ArrowDown);
+        let look_x = stick(pad.rx) + k(ArrowRight) - k(ArrowLeft) + self.mouse_look.x;
+        let look_y = stick(pad.ry) + k(ArrowUp) - k(ArrowDown) + self.mouse_look.y;
         let look = DVec2::new(
             if invert_x { -look_x } else { look_x },
             if invert_y { -look_y } else { look_y },
@@ -388,7 +408,10 @@ impl Controls {
         }
         let (frame, look) = self.axes_from(pad, invert_look_x, invert_look_y);
 
-        let key_edge = |code: KeyCode| self.keys.contains(&code) && !self.prev_keys.contains(&code);
+        let key_edge = |code: KeyCode| {
+            self.just_pressed_keys.contains(&code)
+                || (self.keys.contains(&code) && !self.prev_keys.contains(&code))
+        };
         let pad_edge = |now: bool, prev: bool| now && !prev;
 
         let raw_nav = [
@@ -434,7 +457,9 @@ impl Controls {
         };
 
         self.prev_keys.clone_from(&self.keys);
+        self.just_pressed_keys.clear();
         self.prev_pad = pad;
+        self.mouse_look = DVec2::ZERO;
         (frame, look, actions)
     }
 
@@ -455,11 +480,13 @@ mod tests {
     fn test_controls(keys: HashSet<KeyCode>) -> Controls {
         Controls {
             keys,
+            just_pressed_keys: HashSet::new(),
             prev_keys: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             connected_name: None,
+            mouse_look: DVec2::ZERO,
             pad: None,
             active_pad: None,
         }
