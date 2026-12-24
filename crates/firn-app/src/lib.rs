@@ -13,6 +13,7 @@ mod camera;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod controls;
+mod game;
 mod render;
 mod ride;
 mod shell;
