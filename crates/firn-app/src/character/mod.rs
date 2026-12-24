@@ -9,6 +9,7 @@ mod joints;
 pub mod mesh;
 mod plant;
 pub mod skeleton;
+mod slide;
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,8 @@ pub struct CharacterTuning {
     pub look_ahead_secs: f64,
     pub head_smooth_tau: f64,
     pub hand_spring_omega: f64,
+    /// Hands on a rail, from the chest: out, up and forward, m.
+    pub slide_hand: [f64; 3],
     pub pole_plant_lead_secs: f64,
     pub pole_plant_hold_secs: f64,
     pub pole_plant_release_secs: f64,

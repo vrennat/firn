@@ -12,7 +12,7 @@ struct Object {
     @location(0) p: vec3f,
     @location(1) n: vec3f,
     @location(2) color: vec3f,
-    @location(3) surface: vec4f,
+    @location(3) @interpolate(perspective, centroid) surface: vec4f,
     @location(4) fade: vec2f,
     @location(5) uv: vec2f,
     @location(6) @interpolate(flat) bill: vec3f,
@@ -53,7 +53,10 @@ struct Object {
     let bare=atlas.z*step(.85,color.w);
     let tint=mix(color.rgb,vec3f(.012,.074,.056),bare);
     let normal = rot * n.xz;
-    return Object(frame.vp * vec4f(p, 1), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(.065, atlas.z, color.w*(1.-bare), 0), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
+    // From 2 up it is not snow that lies on it but how much it shines.
+    let metal = color.w >= 2.;
+    let snow = select(color.w * (1. - bare), 0., metal);
+    return Object(frame.vp * vec4f(p, 1), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(select(.065, color.w - 2., metal), atlas.z, snow, 0), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
 }
 
 fn atlasSample(t: Object) -> vec4f {

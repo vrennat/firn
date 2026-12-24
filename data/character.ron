@@ -15,6 +15,7 @@
     look_ahead_secs: 1.0,
     head_smooth_tau: 0.08,
     hand_spring_omega: 14.0,
+    slide_hand: (0.63, -0.07, 0.19),
     pole_plant_lead_secs: 0.20,
     pole_plant_hold_secs: 0.24,
     pole_plant_release_secs: 0.20,

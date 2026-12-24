@@ -308,6 +308,8 @@ fn events(out: &mut String, s: &Snapshot) {
             SimEvent::ObstacleHit { speed, .. } => write!(out, "hit:{speed:.1}"),
             SimEvent::CrustBreak { .. } => write!(out, "crust"),
             SimEvent::BodyImpact { speed, .. } => write!(out, "body:{speed:.1}"),
+            SimEvent::RailOn { speed, .. } => write!(out, "rail:{speed:.1}"),
+            SimEvent::RailOff { exit, .. } => write!(out, "off:{exit:?}"),
             SimEvent::Restart => write!(out, "restart"),
         };
     }

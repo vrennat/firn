@@ -37,6 +37,7 @@ use super::plant::{Hold, Plant};
 use super::skeleton::{
     BONE_COUNT, Bone, RigidTransform, SKI_BONE_U, SKI_BONES, Skeleton, limb_frame,
 };
+use super::slide;
 
 /// External frame context passed into [`Animator::update`].
 pub struct AnimView<'a> {
@@ -612,7 +613,8 @@ impl Animator {
         // Tall, relaxed cruising lift keeps knees softly bent (~25..40 deg) instead of a squat,
         // and fades cleanly out when tucking or leaning deep into a carve.
         let carve_crouch = smoothstep(0., 0.65, turn.abs());
-        let upright_factor = (1.0 - tuck) * (1.0 - 0.85 * carve_crouch);
+        let upright_factor =
+            (1.0 - tuck) * (1.0 - 0.85 * carve_crouch) * slide::upright(&snapshot.grind);
         let cruise_lift = if snapshot.mode == SkierMode::Skiing {
             (cruise_target_d - self.cruise_base_leg_d).clamp(0.0, 0.14) * upright_factor
         } else {
@@ -837,7 +839,8 @@ impl Animator {
             approx_head_p + (spine3_tf.q * DVec3::Z) * 10.0
         };
 
-        let mut look_dir = (look_target - approx_head_p).normalize_or(spine3_tf.q * DVec3::Z);
+        let gaze = slide::gaze(&snapshot.grind, look_target - approx_head_p, approx_head_p);
+        let mut look_dir = gaze.normalize_or(spine3_tf.q * DVec3::Z);
         if view.look_ahead.is_none() {
             // Turn the gaze in world space so a glance doesn't bank the goggles.
             look_dir.y *= 0.60;
@@ -963,6 +966,8 @@ impl Animator {
                 );
             }
 
+            local_target = slide::hand(&snapshot.grind, &self.tuning, sign, local_target, t);
+
             // Big-landing shake-off flick in hands/wrists.
             if hand_shakeoff.abs() > 1e-5 {
                 local_target += DVec3::new(sign * hand_shakeoff, -hand_shakeoff.abs() * 0.6, 0.0);
@@ -1017,8 +1022,9 @@ impl Animator {
             )
             // In a tuck chest-forward points toward the snow. Keep elbows
             // outside the ribs as the hands come together under the chin.
-            .lerp(DVec3::new(sign * 0.35, -0.80, 0.38), tuck)
-            .normalize();
+            .lerp(DVec3::new(sign * 0.35, -0.80, 0.38), tuck);
+            let elbow_local_pole =
+                slide::elbow(&snapshot.grind, sign, elbow_local_pole).normalize();
             let elbow_pole_world = spine3_tf.q * elbow_local_pole;
 
             let arm_sol = solve_two_bone(
@@ -1154,6 +1160,7 @@ impl Animator {
             || tuck > 0.45
             || speed < 2.0
             || self.ragdoll_blend > 0.
+            || snapshot.grind.stance > 0.
         {
             self.pole_plants = [Plant::Free; 2];
             return;

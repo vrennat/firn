@@ -5,13 +5,13 @@ use glam::{DVec3, Mat4, Vec4};
 use std::ops::Range;
 use wgpu::{util::DeviceExt, *};
 
-struct Mesh {
+pub(crate) struct Mesh {
     vertices: Buffer,
     indices: Buffer,
     count: u32,
 }
 impl Mesh {
-    fn new<V: bytemuck::Pod>(d: &Device, v: &[V], idx: &[u32]) -> Self {
+    pub fn new<V: bytemuck::Pod>(d: &Device, v: &[V], idx: &[u32]) -> Self {
         let upload = |data, usage| {
             d.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -25,7 +25,7 @@ impl Mesh {
             count: idx.len() as u32,
         }
     }
-    fn draw(&self, p: &mut RenderPass, range: Range<u32>) {
+    pub fn draw(&self, p: &mut RenderPass, range: Range<u32>) {
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), IndexFormat::Uint32);
         p.draw_indexed(0..self.count, 0, range);
@@ -75,6 +75,7 @@ pub struct Objects {
     fringe_cell: Option<glam::IVec2>,
     /// The flags and the number of the hill they stand on.
     flags: (u64, Vec<Flag>),
+    pub rails: crate::rails::Rails,
     skin: Mesh,
     rig: Buffer,
     pose: BindGroup,
@@ -175,6 +176,7 @@ impl Objects {
             fringe: Vec::new(),
             fringe_cell: None,
             flags: (0, Vec::new()),
+            rails: Default::default(),
             skin: Mesh::new(d, &skin.vertices, &skin.indices),
             rig,
             pose,
@@ -232,6 +234,7 @@ impl Objects {
             let n = pl.truncate().length().max(1e-6);
             pl / n
         });
+        self.rails.update(&g.queue, eye, &planes);
         for b in &mut self.batches_scratch {
             b.clear();
         }
@@ -354,6 +357,7 @@ impl Objects {
                 mesh.draw(p, r.clone());
             }
         }
+        self.rails.draw(p);
     }
 }
 

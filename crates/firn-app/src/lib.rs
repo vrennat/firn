@@ -479,6 +479,7 @@ mod particles;
 mod poles;
 mod post;
 mod powder;
+mod rails;
 mod range;
 #[cfg(not(target_arch = "wasm32"))]
 mod runlog;
