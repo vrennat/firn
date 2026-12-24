@@ -46,6 +46,55 @@ fn going_to_another_mountain_loads_it_and_lets_go_of_the_last() {
 }
 
 #[test]
+fn a_place_is_picked_and_only_then_changes_anything() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let press = |game: &mut GameSession, actions| {
+        game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, actions);
+    };
+    let actions = MenuActions::default;
+    let last = places::places().len() - 1;
+    let up = MenuActions {
+        up: true,
+        ..actions()
+    };
+    let confirm = MenuActions {
+        confirm: true,
+        ..actions()
+    };
+    let back = MenuActions {
+        back: true,
+        ..actions()
+    };
+
+    // Up from the first is the last, the Test Hill. Going back forgets it.
+    game.apply_command(UiCommand::GoPlaces);
+    assert_eq!((game.screen, game.places_focus), (Screen::Places, 0));
+    press(&mut game, up);
+    assert_eq!(game.places_focus, last);
+    press(&mut game, back);
+    assert_eq!(game.screen, Screen::Title);
+    assert_eq!(game.settings.place, "firn");
+
+    game.apply_command(UiCommand::GoPlaces);
+    assert_eq!(game.places_focus, 0);
+    press(&mut game, up);
+    press(&mut game, confirm);
+    assert_eq!(game.screen, Screen::Overview);
+    assert_eq!(game.settings.place, TEST_HILL);
+    assert!(game.settings_dirty);
+    assert_eq!(game.drop_infos.len(), 1);
+
+    // Back goes up one step at a time, to the place just left.
+    press(&mut game, back);
+    assert_eq!((game.screen, game.places_focus), (Screen::Places, last));
+    game.apply_command(UiCommand::SelectPlace(0));
+    press(&mut game, confirm);
+    let next = PostLoadTarget::Overview;
+    assert_eq!(game.screen, Screen::Loading { next });
+    assert_eq!(game.settings.place, "firn");
+}
+
+#[test]
 fn the_title_run_starts_over_before_the_edge_of_any_map() {
     use firn_sim::test_hill::TestHill;
     let hill = TestHill::default();

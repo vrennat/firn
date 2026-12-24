@@ -36,8 +36,8 @@ std::thread_local! {
         std::cell::RefCell::new(WebWorldInbox::default());
 }
 
-/// Supplies pre-built `world.bin` bytes downloaded by the browser Web Worker.
-/// The browser build never generates the mountain client-side.
+/// Supplies the built world that was asked for, downloaded by the browser Web Worker.
+/// The browser build never generates a mountain client-side.
 #[cfg(target_arch = "wasm32")]
 pub fn provide_world_bytes(bytes: Vec<u8>) {
     WEB_WORLD_INBOX.with(|cell| {
@@ -81,8 +81,8 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 /// Asynchronous world loader / weather applier.
 ///
 /// - Native: runs on a background OS thread.
-/// - `wasm32`: consumes pre-built `world.bin` fetched & decompressed in a Web
-///   Worker, then advances `WorldDecode` and `WeatherBake` in small ~8 ms
+/// - `wasm32`: asks the page for the built world of that one place, which it fetches
+///   & decompresses in a Web Worker, then advances `WorldDecode` and `WeatherBake` in small ~8 ms
 ///   time-sliced steps across animation frames so the tab stays responsive.
 pub struct WorldLoader {
     progress: Arc<Mutex<LoadProgress>>,
@@ -165,6 +165,9 @@ impl WorldLoader {
         }
         #[cfg(target_arch = "wasm32")]
         {
+            // Whatever came for another place is of no use now.
+            WEB_WORLD_INBOX.with(|cell| cell.take());
+            crate::web_runtime::load_world(&place.web_file());
             self.pending = Some(WasmJob::WaitingForBytes {
                 place,
                 preset,
@@ -254,7 +257,7 @@ impl WorldLoader {
                                 });
                                 None
                             }
-                            Err(e) => Some(Err(format!("world.bin decode failed: {e}"))),
+                            Err(e) => Some(Err(format!("{} cannot be read: {e}", place.name))),
                         }
                     } else {
                         let stage = dl_stage.unwrap_or_else(|| "Downloading mountain...".into());
@@ -434,7 +437,7 @@ fn write_cache_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]

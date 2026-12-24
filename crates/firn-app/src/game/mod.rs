@@ -6,6 +6,7 @@ pub mod loader;
 mod menus;
 pub(crate) use menus::weather_sliders;
 pub use menus::{Confirm, MenuItem, Tone};
+pub mod places;
 mod runs;
 mod skiing;
 mod stats;
@@ -68,6 +69,8 @@ pub enum Screen {
         next: PostLoadTarget,
     },
     Title,
+    /// Where to ski: every mountain and park.
+    Places,
     Overview,
     Skiing,
     LookBack,
@@ -169,6 +172,10 @@ impl AttractPilot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
     None,
+    GoPlaces,
+    SelectPlace(usize),
+    /// Goes to the place in focus.
+    ChoosePlace,
     GoOverview,
     DropTestHill,
     OpenSettings,
@@ -239,6 +246,8 @@ pub struct GameSession {
     pub scout_from_overview: bool,
     // Menu focus indices for seamless gamepad/keyboard navigation
     pub title_focus: usize,
+    /// Counts in `places()`.
+    pub places_focus: usize,
     pub overview_tab: OverviewTab,
     /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
     pub(crate) custom_focus: usize,
@@ -335,6 +344,7 @@ impl GameSession {
             settings_dirty: false,
             scout_from_overview: false,
             title_focus: 0,
+            places_focus: 0,
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
             options_tab: OptionsTab::default(),
@@ -692,6 +702,7 @@ impl GameSession {
         match self.screen {
             Screen::Loading { next } => self.step_loading(next),
             Screen::Title => self.step_title(dt_clamped, actions),
+            Screen::Places => self.step_places(dt_clamped, actions),
             Screen::Overview => self.step_overview(dt_clamped, look, actions),
             Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),
             Screen::LookBack => {

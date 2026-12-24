@@ -492,6 +492,7 @@ impl Game {
             let screen_name = match self.session.screen {
                 Screen::Loading { .. } => "Loading",
                 Screen::Title => "Title",
+                Screen::Places => "Places",
                 Screen::Overview => "Overview",
                 Screen::Skiing => "Skiing",
                 Screen::LookBack => "LookBack",
@@ -939,7 +940,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
 
-    // 2. Mountain overview framing the 3D mountain and selected drop point.
+    // 2. Where to ski, then the overview framing the 3D mountain and selected drop point.
     session.step_frame(
         dt,
         InputFrame::default(),
@@ -949,6 +950,38 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             ..Default::default()
         },
     );
+    session.step_frame(
+        dt,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            confirm: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(session.screen, Screen::Places);
+    for (place, name) in crate::game::places::places()
+        .iter()
+        .zip(["02-places", "02-next-place"])
+    {
+        assert_eq!(
+            place.id,
+            crate::game::places::places()[session.places_focus].id
+        );
+        capture(
+            name,
+            &mut session,
+            &mut renderer,
+            &mut ui,
+            InputDevice::Gamepad,
+        )?;
+        let down = MenuActions {
+            down: true,
+            ..Default::default()
+        };
+        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, down);
+    }
+    session.apply_command(UiCommand::SelectPlace(0));
     session.step_frame(
         dt,
         InputFrame::default(),

@@ -28,6 +28,7 @@ impl GameSession {
             if self.ride.hill.world().is_some() {
                 self.prepare_test_hill(build_setup(&self.settings, &self.active_weather()));
             }
+            self.drop_infos = vec![test_hill_info()];
             return true;
         };
         self.restore_world_if_needed();

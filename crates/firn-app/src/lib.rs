@@ -138,6 +138,11 @@ export function js_report_error(message) {
     globalThis.__firnOnError(message);
   }
 }
+export function js_load_world(file) {
+  if (typeof globalThis !== 'undefined' && typeof globalThis.__firnLoadWorld === 'function') {
+    globalThis.__firnLoadWorld(file);
+  }
+}
 export function js_now_ms() {
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
     return performance.now();
@@ -148,11 +153,17 @@ export function js_now_ms() {
     extern "C" {
         fn js_notify_progress(fraction: f32, stage: &str, screen: &str);
         fn js_report_error(message: &str);
+        fn js_load_world(file: &str);
         fn js_now_ms() -> f64;
     }
 
     pub fn notify_progress(fraction: f32, stage: &str, screen: &str) {
         js_notify_progress(fraction, stage, screen);
+    }
+
+    /// Asks the page for a built world. It answers with `provide_world_bytes`.
+    pub fn load_world(file: &str) {
+        js_load_world(file);
     }
 
     pub fn report_error(message: &str) {
@@ -237,7 +248,7 @@ export function js_now_ms() {
         crate::shell::run(None, Default::default()).map_err(|e| JsValue::from_str(&e))
     }
 
-    /// Supplies pre-built `world.bin` bytes fetched & decompressed by `worker.js`.
+    /// Supplies the built world last asked for, fetched & decompressed by `worker.js`.
     #[wasm_bindgen]
     pub fn provide_world_bytes(bytes: Vec<u8>) {
         crate::game::loader::provide_world_bytes(bytes);

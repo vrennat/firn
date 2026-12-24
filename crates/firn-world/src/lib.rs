@@ -3,12 +3,14 @@
 #![forbid(unsafe_code)]
 pub use firn_sim;
 mod generate;
+mod miniature;
 mod mountain;
 #[cfg(feature = "fit")]
 pub mod real;
 mod sample;
 pub mod stats;
 pub use generate::{Jump, Lip, Relief, Stamp};
+pub use miniature::{Cover, Miniature};
 pub use mountain::{Descent, Kind, Mountain, VALLEY, mountain, mountains};
 use std::sync::Arc;
 

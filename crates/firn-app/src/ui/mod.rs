@@ -2,6 +2,7 @@
 //! and headless offscreen PNG captures (`cargo xtask scenario shell`).
 
 pub mod prompts;
+pub mod relief;
 pub mod screens;
 pub mod theme;
 

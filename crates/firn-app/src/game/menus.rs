@@ -121,17 +121,18 @@ pub(super) fn leaving(hill: &dyn Terrain, s: &Snapshot) -> bool {
 
 impl GameSession {
     pub fn title_items(&self) -> Vec<MenuItem> {
-        let drop = self
-            .drop_infos
-            .get(self.settings.drop_index)
-            .map_or("", |d| d.name.as_str());
+        let drop = &self.drop_infos[self.settings.drop_index.min(self.drop_infos.len() - 1)];
+        let mut start = drop.name.clone();
+        if let Some(mountain) = self.settings.mountain() {
+            start = format!("{}  •  {start}", mountain.name);
+        }
         let mut items = vec![
-            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm)
-                .detail(format!("{drop}  •  {}", self.active_weather().name)),
-            MenuItem::new("MOUNTAIN", UiCommand::GoOverview, Tone::Normal)
-                .detail("Choose your drop, snow, skis and light"),
+            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm).detail(start),
+            MenuItem::new("MOUNTAINS", UiCommand::GoPlaces, Tone::Normal)
+                .detail("Choose where to ski, your drop, snow and skis"),
             MenuItem::new("TEST HILL", UiCommand::DropTestHill, Tone::Normal)
                 .detail("Groomed, powder, ice, crust and mogul lanes"),
+            // The skier's clothes and gear will have their entry here.
             MenuItem::new("CONTROLS", UiCommand::OpenControls, Tone::Normal)
                 .detail("How to ski, on keyboard or controller"),
             MenuItem::new("SETTINGS", UiCommand::OpenSettings, Tone::Normal)
@@ -254,6 +255,20 @@ impl GameSession {
         let command = self.step_list(&items, &mut focus, actions);
         self.title_focus = focus;
         self.apply_command(command);
+    }
+
+    pub(super) fn step_places(&mut self, dt_clamped: f64, actions: MenuActions) {
+        self.step_attract(dt_clamped);
+        let count = places::places().len();
+        if actions.up || actions.down {
+            let step = if actions.down { 1 } else { count - 1 };
+            self.scroll_to_focus = true;
+            self.apply_command(UiCommand::SelectPlace((self.places_focus + step) % count));
+        } else if actions.confirm {
+            self.apply_command(UiCommand::ChoosePlace);
+        } else if actions.back {
+            self.apply_command(UiCommand::Back);
+        }
     }
 
     pub(super) fn step_overview(&mut self, dt_clamped: f64, look: DVec2, actions: MenuActions) {

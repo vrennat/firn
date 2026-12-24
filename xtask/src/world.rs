@@ -8,12 +8,16 @@ use glam::{DVec3, Vec3};
 use std::{fs, hint::black_box, path::Path, sync::Arc, time::Instant};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub fn run(args: &[String]) -> std::result::Result<(), String> {
-    let mountain = match args {
-        [] => &mountains()[0],
-        [id] => firn_world::mountain(id).ok_or_else(|| format!("no mountain {id}"))?,
-        _ => return Err("usage: cargo xtask world [ID]".into()),
+    let find = |id: &String| firn_world::mountain(id).ok_or_else(|| format!("no place {id}"));
+    let chosen: Vec<_> = match args {
+        [] => vec![&mountains()[0]],
+        [all] if all == "all" => mountains().iter().collect(),
+        ids => ids
+            .iter()
+            .map(find)
+            .collect::<std::result::Result<_, _>>()?,
     };
-    build(mountain).map_err(|e| e.to_string())
+    (chosen.into_iter()).try_for_each(|m| build(m).map_err(|e| e.to_string()))
 }
 /// Builds a place, measures it and draws it into `evidence/<id>`.
 fn build(mountain: &Arc<Mountain>) -> Result<()> {
@@ -28,6 +32,9 @@ fn build(mountain: &Arc<Mountain>) -> Result<()> {
     let mut w = World::build(mountain)?;
     let cache = w.to_bytes();
     fs::write(&saved, &cache)?;
+    // The menus show this, so it is part of the game.
+    let small = format!("data/mountains/{}.map", mountain.id);
+    fs::write(small, w.miniature_file())?;
     println!(
         "{}, {} bytes, generated in {:?}",
         mountain.name,
