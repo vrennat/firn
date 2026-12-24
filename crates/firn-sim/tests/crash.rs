@@ -555,3 +555,51 @@ fn fall_ski_brake_stops_on_a_slope() {
     assert!((3.0..20.0).contains(&travel), "{travel}");
     assert!(rag.bodies()[15].velocity.length() < 0.1);
 }
+
+/// Played back, a blow in every step of a scrape is not a scrape but a tone.
+#[test]
+fn a_scrape_is_not_a_blow_in_every_step() {
+    let ground = Plane::preset(40., SnowPreset::ColdPowder);
+    let at = DVec3::new(0.3, ground.height(0.3, 3.), 3.);
+    let field = Field {
+        base: &ground,
+        objects: vec![Obstacle {
+            kind: ObstacleKind::Tree,
+            position: at,
+            radius: 0.8,
+            height: 12.,
+            variant: 0,
+        }],
+    };
+    for speed in [12., 20., 30.] {
+        for axis in [DVec3::X, -DVec3::X, DVec3::Z, -DVec3::Z] {
+            let mut rag = Ragdoll::from_skier(&tipped(&ground, speed, axis));
+            let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+            let (mut hits, mut thumps) = (Vec::new(), Vec::new());
+            for tick in 0..3000 {
+                rag.step(&field, &mut tiles, &mut spray, 0.001, |e| match e {
+                    SimEvent::ObstacleHit { .. } => hits.push(tick),
+                    SimEvent::BodyImpact { .. } => thumps.push(tick),
+                    _ => {}
+                });
+            }
+            assert!(!hits.is_empty(), "{speed} m/s, {axis}: missed the tree");
+            assert!(!thumps.is_empty(), "{speed} m/s, {axis}: never landed");
+            println!(
+                "{speed} {axis}: {} hits, {} thumps",
+                hits.len(),
+                thumps.len()
+            );
+            for ticks in [&hits, &thumps] {
+                let busiest = ticks
+                    .iter()
+                    .map(|&t| ticks.iter().filter(|&&u| (t..t + 100).contains(&u)).count())
+                    .max();
+                assert!(
+                    busiest <= Some(5),
+                    "{speed} m/s, {axis}: {busiest:?} blows in a tenth of a second"
+                );
+            }
+        }
+    }
+}

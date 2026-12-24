@@ -72,11 +72,13 @@ impl Ragdoll {
                 }
                 b.pose.p += n * (o.radius - (point - centre).dot(n)).max(0.);
                 if speed > self.tune.impact_speed {
-                    event(SimEvent::ObstacleHit {
-                        position: point,
-                        speed,
-                        rock,
-                    });
+                    if self.blows[1].new_blow(speed) {
+                        event(SimEvent::ObstacleHit {
+                            position: point,
+                            speed,
+                            rock,
+                        });
+                    }
                     if i < SKI && speed > self.tune.limp_speed {
                         self.limp = self.tune.limp_seconds;
                     }

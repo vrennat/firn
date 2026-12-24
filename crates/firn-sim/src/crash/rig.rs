@@ -142,6 +142,7 @@ impl Ragdoll {
             quiet: 0.,
             last_contact: None,
             limp: 0.,
+            blows: Default::default(),
             overload: [0.; 2],
             work: 0.,
             displaced: 0.,

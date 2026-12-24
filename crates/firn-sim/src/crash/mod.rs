@@ -155,6 +155,26 @@ impl Default for CrashTuning {
     }
 }
 
+/// Tells a blow from the scrape that follows it. The solver sees a contact in
+/// every step it lasts; sound, rumble and the camera need each blow once.
+#[derive(Clone, Copy, Debug, Default)]
+struct Blows {
+    /// The last blow, m/s, fading so that later, softer ones count again.
+    level: f64,
+}
+
+impl Blows {
+    fn fade(&mut self, h: f64) {
+        self.level /= 1. + h / 0.15;
+    }
+
+    fn new_blow(&mut self, speed: f64) -> bool {
+        let new = speed > 1.5 * self.level;
+        self.level = self.level.max(speed);
+        new
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Ragdoll {
     bodies: [Body; N],
@@ -168,6 +188,8 @@ pub struct Ragdoll {
     quiet: f64,
     last_contact: Option<f64>,
     limp: f64,
+    /// Against the ground, and against trees and rocks.
+    blows: [Blows; 2],
     overload: [f64; 2],
     work: f64,
     displaced: f64,
@@ -299,6 +321,9 @@ impl Ragdoll {
             let work = self.work;
             self.elapsed += h;
             self.limp = (self.limp - h).max(0.);
+            for b in &mut self.blows {
+                b.fade(h);
+            }
             for b in &mut self.bodies {
                 b.velocity.y -= G * h;
                 b.velocity /= 1. + h * self.tune.air_drag * b.velocity.length();
@@ -306,10 +331,12 @@ impl Ragdoll {
             self.motors(h);
             let contacts = self.contacts(terrain, tiles, h);
             if contacts.peak > self.tune.impact_speed {
-                event(SimEvent::BodyImpact {
-                    position: contacts.point,
-                    speed: contacts.peak,
-                });
+                if self.blows[0].new_blow(contacts.peak) {
+                    event(SimEvent::BodyImpact {
+                        position: contacts.point,
+                        speed: contacts.peak,
+                    });
+                }
                 if contacts.peak > self.tune.limp_speed {
                     self.limp = self.tune.limp_seconds;
                 }
