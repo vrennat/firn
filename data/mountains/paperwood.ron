@@ -36,7 +36,7 @@
             name: "Dog-Ear",
             note: "A rib that splits three times: long way round or straight through",
             at: (1410,150),
-            line: [(1420,330),(1440,480),(1530,630),(1535,790),(1430,930),(1400,1050),(1310,1180),(1315,1330),(1420,1470),(1430,1600),(1505,1720),(1450,1870),(1330,1970)],
+            line: [(1420,330),(1440,480),(1530,630),(1535,790),(1430,930),(1400,1050),(1310,1180),(1315,1330),(1420,1470),(1430,1600),(1505,1720),(1482,1870),(1478,2000)],
             run: Some((width:19,bank:2,mouth:Some((30,5,320)),even:28,clear:Some(27),pitch:Some((4,27)))),
         ),
         (
@@ -74,7 +74,7 @@
     ways: [
         (path:[(1440,480),(1428,700),(1430,930)],run:(width:11,bank:1.5,even:22,clear:Some(16),pitch:Some((4,30)))),
         (path:[(1400,1050),(1412,1260),(1420,1470)],run:(width:11,bank:1.5,even:22,clear:Some(16),pitch:Some((4,30)))),
-        (path:[(1430,1600),(1395,1790),(1330,1970)],run:(width:11,bank:1.5,even:22,clear:Some(16),pitch:Some((4,30)))),
+        (path:[(1430,1600),(1385,1760),(1400,1880),(1476,1985)],run:(width:11,bank:1.5,even:22,clear:Some(16),pitch:Some((4,30)))),
     ],
     // What stands on it: birches first of all, and lanterns down the stream bed.
     scenery: (
