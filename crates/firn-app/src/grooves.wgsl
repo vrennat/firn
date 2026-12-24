@@ -79,14 +79,17 @@ fn smear(s: Slice) -> vec4f {
     let press = body * mix(.35 + .65 * comb, scratch, ice) * (1. - soft);
     let crumbs = smoothstep(.45, .85, crumb) * (.25 + .75 * drift);
     let beside = 1. - smoothstep(0., .05, abs(ragged - width - .02));
-    let clod = max(.6 * smoothstep(.55, .85, coarse), smoothstep(.6, .9, lumps(s.pos.xy + 733., 9.)));
-    let strewn = (1. - smoothstep(.02, .2, ragged - width)) * clod * soft;
+    // Clods get rarer and smaller away from the trough.
+    let near = 1. - smoothstep(.03, .24, ragged - width);
+    let big = smoothstep(.82 - .28 * near, 1.05 - .22 * near, lumps(s.pos.xy + 733., 7.));
+    let small = smoothstep(.8 - .25 * near, 1. - .15 * near, coarse);
+    let strewn = near * max(.4 * small, .75 * big) * (.4 + .6 * drift) * soft;
     let loose = max(max(beside * .4, body * .3) * crumbs * (1. - soft) * (1. - .85 * ice), strewn);
     // From .79 up the snow gets darker, and below that ice gets white. See
     // `detail` and `frost` in snow.wgsl.
     let dark = select(0., .79 + .18 * mix(.5, .42, ice) * press, press > .02);
     let dust = .66 * ice * max(body, .7 * beside) * smoothstep(.2, .7, mix(crumb, lane, .6 * slid)) * (.3 + .7 * drift);
-    let mask = 1. - smoothstep(width + .1, width + .22, r);
+    let mask = 1. - smoothstep(width + .14, width + .28, r);
     return vec4f(sqrt(mix(min(depth, .006), .001, ice) / .38 * press), loose, max(dark * mix(1., step(.25, press), ice), dust), mask);
 }
 
