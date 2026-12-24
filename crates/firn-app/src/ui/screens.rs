@@ -7,6 +7,7 @@ mod hud;
 mod overview;
 mod places;
 mod playback;
+mod race;
 mod settings;
 mod wardrobe;
 

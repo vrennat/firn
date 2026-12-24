@@ -59,6 +59,7 @@ pub struct Objects {
     /// The flags and the number of the hill they stand on.
     flags: (u64, Vec<Flag>),
     pub rails: crate::rails::Rails,
+    pub gates: crate::gates::Gates,
     pub scenery: crate::scenery::Scenery,
     trees: BindGroup,
     empty: BindGroup,
@@ -145,6 +146,7 @@ impl Objects {
             fringe_cell: None,
             flags: (0, Vec::new()),
             rails: Default::default(),
+            gates: Default::default(),
             scenery: crate::scenery::Scenery::new(d, scene, light),
             trees,
             empty,
@@ -196,6 +198,7 @@ impl Objects {
             pl / n
         });
         self.rails.update(&g.queue, eye, &planes);
+        self.gates.update(&g.queue, eye);
         for b in &mut self.batches_scratch {
             b.clear();
         }
@@ -329,6 +332,7 @@ impl Objects {
             }
         }
         self.rails.draw(p);
+        self.gates.draw(p);
         self.scenery.draw(p, stage);
     }
 }

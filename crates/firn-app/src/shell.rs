@@ -369,6 +369,7 @@ impl Game {
 
         // Sync audio: volumes, pause state, UI cues, and live skiing ambience.
         let ui_sounds = self.session.drain_ui_sounds();
+        let knocks = self.session.race.take_knocks();
         if let Some(engine) = &mut self.audio {
             let audio_paused = !self.focused || self.session.wants_paused_audio();
             engine.set_volumes(self.session.settings.volumes.to_mix(audio_paused));
@@ -376,6 +377,13 @@ impl Game {
                 engine.play_ui(snd);
             }
             if !audio_paused {
+                for knock in knocks {
+                    engine.push_event(crate::audio::SoundEvent::Rail {
+                        matter: firn_sim::grind::Matter::Plastic,
+                        speed: knock.speed as f32,
+                        off: false,
+                    });
+                }
                 let s = &self.session.last_snapshot;
                 let view = self.session.last_view;
                 let mut trees = 0;
@@ -417,6 +425,7 @@ impl Game {
             self.renderer.set_dof(distance, aperture);
             self.renderer.wear(&self.session.settings.look);
             self.renderer.model = self.session.model();
+            self.renderer.stand(&self.session.race.poles.all);
             let replay_tiles = self.session.replay_tiles.as_mut();
             self.renderer.draw_with_snow(
                 &self.gpu,

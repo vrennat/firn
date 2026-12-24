@@ -123,7 +123,12 @@ fn test_hill_backdrop(hill: &TestHill) -> Vec<Obstacle> {
 
 /// Builds a [`Spawn`] at one of the mountain's drop points, facing down the
 /// fall line with a small initial push so the skier starts rolling cleanly.
+/// A race course starts in its own gate.
 pub fn drop_spawn(world: &World, drop_index: usize) -> Result<Spawn, String> {
+    let courses = &world.mountain().courses;
+    if let Some(course) = courses.iter().find(|c| c.plan.drop == drop_index) {
+        return Ok(course.spawn());
+    }
     let dp = world
         .drop_points()
         .get(drop_index)

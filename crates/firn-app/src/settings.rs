@@ -433,6 +433,8 @@ pub struct UserSettings {
     pub time_of_day: TimeOfDay,
     /// A pin for each place. It stays when the weather changes.
     pub pins: BTreeMap<String, Spawn>,
+    /// The best run down every race course.
+    pub bests: crate::game::race::Bests,
     /// Where pins were kept while there was one mountain. Only read.
     #[serde(skip_serializing)]
     pub(crate) mountain_pin: Option<(u64, Spawn)>,
@@ -481,6 +483,7 @@ impl Default for UserSettings {
             custom_weather: CustomWeather::default(),
             time_of_day: TimeOfDay::LowSun,
             pins: BTreeMap::new(),
+            bests: BTreeMap::new(),
             mountain_pin: None,
             test_hill_pin: None,
             look: Default::default(),
