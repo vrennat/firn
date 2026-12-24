@@ -7,6 +7,7 @@ and recorded CC0 foley audio.
 
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 current status and known faults, [docs/web.md](docs/web.md) for the browser build,
+[docs/multiplayer.md](docs/multiplayer.md) for the multiplayer plan,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 
 ## Build and run

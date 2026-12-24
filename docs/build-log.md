@@ -9,11 +9,19 @@ a separate checkout and is merged into `main`.
 | In progress | Branch | Who |
 | --- | --- | --- |
 | Physics and ski feel | `work/ski-feel` | Agent |
-| Snow spray and trails | `work/spray` | Agent |
+| Snow spray | `work/spray` | Agent |
+| Distant and repeated trails | `work/powder-look` | Agent |
 | Terrain park and jumps | `work/park` | Agent |
+| Rails and boxes | `work/grinds` | Agent |
+| Half pipes and bowls | `work/half-pipe` | Agent |
 | Choosing between mountains | `work/many-mountains` | Agent |
 | New mountains, twelve in the end | `work/new-mountains` | Agent |
 | Scenery | `work/scenery` | Agent |
+| Camera, lens and picture quality | `work/camera-look` | Agent |
+| Skier model and clothes | `work/skier-model` | Agent |
+
+Next after these: the two-Mac multiplayer trial, stage 1 of
+[multiplayer.md](multiplayer.md).
 
 ## Status (SPEC section 16)
 
