@@ -20,6 +20,7 @@ use crate::{
         },
     },
 };
+use egui::emath::GuiRounding;
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, pos2, vec2};
 use firn_sim::{input::ControlScheme, ski::SkiPreset, skier::Assist, snapshot::SkierMode};
 use glam::DVec3;
@@ -265,7 +266,7 @@ fn draw_title(
         .fade_in(false)
         .fixed_pos(pos2(left_x, top_y + word_h + 76.0 * scale))
         .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 10.0 * scale;
+            ui.spacing_mut().item_spacing.y = (10.0 * scale).round_ui();
             let btn_w = 320.0 * scale;
             let btn_h = 54.0 * scale;
 
@@ -396,7 +397,7 @@ fn draw_pause(
         .fade_in(false)
         .fixed_pos(pos2(left_x, top_y + 72.0 * scale))
         .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 7.0 * scale;
+            ui.spacing_mut().item_spacing.y = (7.0 * scale).round_ui();
             let btn_h = 42.0 * scale;
             let mut items: Vec<(&str, UiCommand, Color32)> = vec![
                 ("RESUME", UiCommand::Resume, theme.accent()),
@@ -509,7 +510,7 @@ fn narrow_overview_layout_draws_with_valid_panel_bounds() {
     session.apply_command(UiCommand::GoOverview);
     let ctx = egui::Context::default();
     let theme = UiTheme::load_embedded();
-    for width in [640.0, 800.0, 1280.0] {
+    for width in [640.0, 640.0, 800.0, 800.0, 1280.0] {
         let mut output = ctx.run_pass(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 580.0))),
@@ -524,5 +525,11 @@ fn narrow_overview_layout_draws_with_valid_panel_bounds() {
         let shapes = output.shapes.len();
         output.textures_delta.clear();
         assert!(shapes > 0);
+        assert!(
+            !output.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Text(t) if t.galley.text() == "Unaligned"
+            )),
+            "egui layout diagnostics at {width}"
+        );
     }
 }

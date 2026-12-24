@@ -94,7 +94,7 @@ pub(super) fn draw_overview(
 
             // Three slanted section tabs.
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0 * scale;
+                ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
                 for tab in OverviewTab::ALL {
                     if slant_tab(ui, theme, tab.label(), session.overview_tab == tab, scale)
                         .clicked()
@@ -196,7 +196,7 @@ pub(super) fn draw_overview(
                                 let mut edited = false;
                                 ui.spacing_mut().slider_width =
                                     (inner_w * 0.44).clamp(110.0, 185.0);
-                                ui.spacing_mut().item_spacing.y = 4.0 * scale;
+                                ui.spacing_mut().item_spacing.y = (4.0 * scale).round_ui();
                                 let focus = |ui: &Ui, row, response: &egui::Response| {
                                     if session.custom_focus == row {
                                         let r = response.rect.expand(2.0);
@@ -318,7 +318,7 @@ pub(super) fn draw_overview(
             ui.add_space(10.0 * scale);
             // Primary action footer: DROP IN + SCOUT.
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0 * scale;
+                ui.spacing_mut().item_spacing.x = (8.0 * scale).round_ui();
                 let drop_w = inner_w * 0.62;
                 let scout_w = inner_w - drop_w - 12.0 * scale;
                 if slant_menu_button(
