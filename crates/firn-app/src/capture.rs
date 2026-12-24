@@ -99,7 +99,10 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
                 .strip_prefix("drop-")
                 .and_then(|d| d.parse::<usize>().ok())
                 .filter(|i| (1..=place.drops.len()).contains(i))
-                .ok_or("unknown scene")?;
+                .ok_or_else(|| {
+                    let last = place.drops.len();
+                    format!("no scene {name}. {} has drop-1 to drop-{last}", place.name)
+                })?;
             Ride::mountain(place, i - 1, None)?
         }
     };
