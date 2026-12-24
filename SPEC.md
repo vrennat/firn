@@ -41,6 +41,7 @@ autonomous agent run can build the whole game from it.
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
+| Multiplayer | Drop in, drop out free roam plus parties. On by default, on Cloudflare, and everyone's tracks can be felt. See [docs/multiplayer.md](docs/multiplayer.md) | 2026-12-24 |
 
 Two of these pull against each other, so here is how the agent read them:
 
@@ -555,7 +556,7 @@ option only for now". Scheme B was built and removed.
 | Stick up-down | Fore-aft stance |
 | Right trigger | Extend legs and build pressure |
 | Left trigger | Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip. With the stick forward: a tuck |
-| A | Pole push when nearly stopped |
+| A | Push off with both poles, stroke after stroke while held, up to 9 m/s. Not with the left trigger held |
 | X (hold) | Restart at pin |
 | Y | Set pin |
 | Right stick | Camera |
@@ -602,6 +603,15 @@ more".
   the way across, they swing part of the way and throw snow. The hand helps
   there only as far as the skis have really swung.
 - It gives a wedge no help. The snow under the skis does all of the slowing.
+- It turns skis that splay by more than 0.2 rad back toward each other. At
+  walking pace an edged ski turns about its tip or tail harder than a leg can
+  twist, and no glide pulls it straight. The two turns cancel out, so this
+  moves nobody.
+
+The left trigger means one way to stop at a time. The stick decides when the
+trigger goes down: over by less than 0.3 starts a wedge, by more a side stop. A
+wedge only becomes a side stop past 0.6, and a side stop only a wedge below 0.12,
+so an unsteady thumb changes nothing.
 
 The last three were added by the agent on 2026-12-23 under vrennat's rule above,
 after measuring that a full stick in powder took 6 s to turn the path 45°.
@@ -1205,10 +1215,12 @@ same starting state.
 
 ## 18. Out of scope
 
-Avalanches and sluff (the layer data leaves room), scoring, tricks,
-multiplayer, online features, music, Steam packaging, phone builds, touch
-controls, a modelled character, commissioned audio, weather that changes during a
-run, photo mode.
+Avalanches and sluff (the layer data leaves room), scoring, tricks, music, Steam
+packaging, phone builds, touch controls, a modelled character, commissioned
+audio, weather that changes during a run, photo mode.
+
+Multiplayer was on this list. It now has its own plan and stages in
+[docs/multiplayer.md](docs/multiplayer.md) and is not part of section 16.
 
 ## 19. Open questions
 

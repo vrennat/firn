@@ -292,6 +292,9 @@ impl GameSession {
     pub fn new_async(settings: UserSettings) -> Self {
         let mut session = Self::with_test_hill(settings.sanitized());
         session.start_loading();
+        // The models for the list take a moment. Have them ready.
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(places::places);
         session.screen = Screen::Loading {
             next: PostLoadTarget::Title,
         };
@@ -529,6 +532,7 @@ impl GameSession {
             || matches!(
                 self.screen,
                 Screen::Pause
+                    | Screen::Places
                     | Screen::LookBack
                     | Screen::Loading { .. }
                     | Screen::Settings {
@@ -702,7 +706,7 @@ impl GameSession {
         match self.screen {
             Screen::Loading { next } => self.step_loading(next),
             Screen::Title => self.step_title(dt_clamped, actions),
-            Screen::Places => self.step_places(dt_clamped, actions),
+            Screen::Places => self.step_places(actions),
             Screen::Overview => self.step_overview(dt_clamped, look, actions),
             Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),
             Screen::LookBack => {

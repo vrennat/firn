@@ -9,11 +9,18 @@ a separate checkout and is merged into `main`.
 | In progress | Branch | Who |
 | --- | --- | --- |
 | Physics and ski feel | `work/ski-feel` | Agent |
-| Snow spray and trails | `work/spray` | Agent |
+| Snow spray | `work/spray` | Agent |
+| Distant and repeated trails | `work/powder-look` | Agent |
 | Terrain park and jumps | `work/park` | Agent |
-| Choosing between mountains | `work/many-mountains` | Agent |
+| Rails and boxes | `work/grinds` | Agent |
+| Half pipes and bowls | `work/half-pipe` | Agent |
 | New mountains, twelve in the end | `work/new-mountains` | Agent |
 | Scenery | `work/scenery` | Agent |
+| Camera, lens and picture quality | `work/camera-look` | Agent |
+| Skier model and clothes | `work/skier-model` | Agent |
+
+Next after these: the two-Mac multiplayer trial, stage 1 of
+[multiplayer.md](multiplayer.md).
 
 ## Status (SPEC section 16)
 
@@ -55,13 +62,15 @@ a separate checkout and is merged into `main`.
 | High-pitched glitchy sound on the Test Hill: gone with `work/physics` | Breaking crust played a crack every millisecond. In 6 s of hard turns on the crust lane: 1741 cracks before, 14 now, and 5.6 dB less above 3.5 kHz. Not yet heard by the player | the player reported; Astra fixed |
 | Ski tips are levelled whenever the snow carries little, and pulled up when they drop below the slope (`light`, `nose`) | Playtest: "the skis just kind of gave out" and "my skis got caught in powder and I tipped over". Over a roll only the tails brushed the snow, levelling switched off at about 60 N, and the tips swung to -70° and dug in. Falls on 32 key runs and 11 patterns, 7 starts, 2 skis, Bluebird and storm: 152 to 104 of 1204 | the player reported; Agent (Claude) fixed |
 | `Shift` alone is a wedge, and `Shift` with a turn throws the skis across in deep snow too (`wedge`, `slash`, `slashed`) | Playtest: "is braking with shift just magical?" In their powder run the hidden hand gave 6.0 m/s² and the snow 1.7, on straight skis. Now 2.8 and 3.4, and the hand helps only as far as the skis have swung; the wedge gets no help. Falls while braking 89 of 756 against 83 before | the player reported; Agent (Claude) fixed |
+| Pushing off is a row of strokes while the button is held: up to 420 N on firm snow and 700 N in deep snow, fading out at 9 m/s, with a double-pole movement (`PushTuning`, `ControlSnap::stroke`) | Playtest: "push off doesn't seem to work at all". It was one stroke of 170 N per press, nothing above 5 m/s, and the drawn arms did not move. In that run 27 of 34 presses did nothing. On the flat it now reaches 3.0 m/s in fresh powder and on groomed snow after 2 s; before, holding the button moved nobody. Checked in `tests/pushing.rs` in 6 cases with 2 skis each | Agent (2026-12-24) |
+| The left trigger keeps to the stop it started, and a hidden hand keeps splayed skis together (`sideways`, `parallel`) | Playtest: "slow speed L2 press makes it flip between wedge and side stop and often freak out". In 288 slow stops (4 stick patterns, 3 snows, 24 starts each) the skis ended more than 60 degrees apart in 81 before and in none after; an unsteady stick started the wedge again in 43 of 72 before and in none after. Falls 7 before, 7 after, all with the stick thrown over in the middle of a stop or on 18 degrees of firm snow. A memory for the direction of travel and a cap on how fast skis swing were tried and left out: neither changed the counts | Agent (2026-12-24) |
 | Each blow of a fall is raised once (`Blows`), and the sound player leaves out repeats of a knock closer than 70 ms | the player heard a high-pitched sound at the end of a run: 74 tree hits, one per solver step. Rut knocks and dragged sliders could do the same | the player reported; Agent (Claude) fixed |
 | A run's log no longer starts with the keys held before the restart | Logged runs did not ski again exactly; now they fall at the same tenth of a second | Agent (Claude) |
 | Drops 1 to 5 have a tree-free run 55 to 70 m wide to the valley, with 23 kickers and 19 drops marked by flags | the player: every drop but the sixth was "near impossible to ski". Built in the drop-points tab | the player asked; Agent (Claude) |
 | The game holds any number of places, each a file in `data/mountains`, with a list in the menu (`f6192af`..`517534b`). SPEC draft 2 had one mountain | Playtest: "I'd like to end up with like eventually a dozen different mountains and parks". Mount Firn is bit for bit the same: checksums of ground, trees and snow match, and three of the player's logged runs review the same as before | the player asked; Agent (Claude) |
 | Saved worlds are checked against the source of the builder, not a version number | Nobody can forget to raise it, also not one of a dozen sessions at once. A change to those files builds each place again on its next visit, 1.6 s | Agent (Claude) |
 | Only one place is kept in memory | Going back takes 0.3 to 0.8 s from the saved file. macOS keeps memory that was freed: the process grew by about 13 MB with each change of place or snow and levelled off near 1 GB after 100. In use were 98 MB | Agent (Claude) |
-| The menu shows a small model made ahead of time (`data/mountains/<id>.map`, 78 KB), not a photograph | It needs no built world, so the browser can show it. It cannot go out of date unseen: a test compares it with the ground. Drawing the list with 14 places takes 0.6 ms of a frame (M2 Max, 200 frames) | Agent (Claude) |
+| The menu shows a small model made ahead of time (`data/mountains/<id>.map`, 78 KB), not a photograph | It needs no built world, so the browser can show it. It cannot go out of date unseen: a test compares it with the ground. Laying out the list with 14 places takes 0.9 ms of a frame (M2 Max, busy, p50 of 200 frames), and in Chrome a frame of it takes 2.5 ms (p50 of 1,117). The skier behind it stands still, which saves the rest | Agent (Claude) |
 | A Terrain Park with nine lanes (`data/mountains/park.ron`, `docs/parks.md`). Nobody draws a jump: a skier glides down the lane on paper, and each lip and landing is shaped for the speed they arrive at | Playtest: "testing out different jumps", "a terrain park set up". Robots ride every part 13 ways, 455 tries and 9 laps from the top without pushing: no falls. A full tuck all the way down overshoots the last jump of the step line and the table line | the player asked; shapes by Agent (Claude) |
 | A landing is as soft for a slow skier as for one 5 % too fast and then gets firmer, not equally soft for every speed | Ground that stays soft has nearly the shape of the flight itself. At 1.22 times the speed the big air then carried 99 m and landed like 4.4 m; now it lands like 3.3 m and holds | Agent (Claude) |
 | In a park, holding restart goes back to the run-in of the part just tried (`Terrain::again`), and to the top of the lane after the last one. A pin still wins | Trying one jump again should take seconds, not a lap. A fall counts where the skier fell, not where the body slid to | Agent (Claude) |
@@ -164,8 +173,9 @@ deny `unsafe_op_in_unsafe_fn`:
   test passes, but physical rumble on a real Mac controller is not confirmed.
 - **Fullscreen and controller unplugging**: `F11` / Display fullscreen toggle
   and unplugging the active controller mid-run have not been tried live.
-- **Browser bundle after recent merges**: `cargo xtask web`, bundle size (now
-  including ~11 MiB of embedded WAV files), Chrome WebGPU smoke test, and
+- **Browser speed and determinism after recent merges**: `cargo xtask web`
+  builds, and Chrome (headless) shows the title, the list of mountains, loads a
+  second mountain and skis it (2026-12-24). Frame times on an idle machine and
   native-vs-WASM determinism have not been re-run since the steadying hand,
   menu rework, and recorded foley landed.
 - **Stage 5 powder exit suite**: no automated test suite yet verifies standing

@@ -257,8 +257,9 @@ impl GameSession {
         self.apply_command(command);
     }
 
-    pub(super) fn step_places(&mut self, dt_clamped: f64, actions: MenuActions) {
-        self.step_attract(dt_clamped);
+    /// The skier behind the list stands still. He is hardly visible there, and a
+    /// browser needs the time for the model.
+    pub(super) fn step_places(&mut self, actions: MenuActions) {
         let count = places::places().len();
         if actions.up || actions.down {
             let step = if actions.down { 1 } else { count - 1 };

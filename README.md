@@ -7,6 +7,7 @@ and recorded CC0 foley audio.
 
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 current status and known faults, [docs/web.md](docs/web.md) for the browser build,
+[docs/multiplayer.md](docs/multiplayer.md) for the multiplayer plan,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 
 ## Build and run
@@ -82,7 +83,7 @@ to the device last used. There is one control setup:
 | Extend legs (press skis) | `RT` | `R2` | `Space` |
 | Slow down: a wedge. Held while turning: a hard stop | `LT` | `L2` | `Shift` |
 | Tuck to go faster | Stick up + `LT` | Stick up + `L2` | `W` + `Shift` |
-| Pole push (when slow) | `A` | Cross | `Enter` |
+| Push off (hold to keep pushing) | `A` | Cross | `Enter` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
 | Look around | Right Stick | Right Stick | Arrow keys / Right-drag |
