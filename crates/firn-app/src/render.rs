@@ -183,7 +183,11 @@ struct Frame {
     sky: [Vec4; 32],
 }
 use crate::{light::*, post::*, settings::Settings};
+#[cfg(not(target_arch = "wasm32"))]
+mod still;
 pub struct Renderer {
+    #[cfg(not(target_arch = "wasm32"))]
+    still: Option<still::Still>,
     animator: crate::character::Animator,
     pose: crate::mesh::SkinPose,
     pose_time: Option<f64>,
@@ -291,6 +295,8 @@ impl Renderer {
             &crate::character::default_ski_profile(),
         );
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            still: None,
             animator,
             pose: Default::default(),
             pose_time: None,
@@ -473,10 +479,22 @@ impl Renderer {
             pass.set_pipeline(&self.terrain);
             pass.set_bind_group(0, &self.groups[0], &[]);
             pass.set_bind_group(1, &self.light.group, &[]);
-            self.clip.draw(&mut pass);
+            #[cfg(not(target_arch = "wasm32"))]
+            let frozen = self.still.is_some();
+            #[cfg(target_arch = "wasm32")]
+            let frozen = false;
+            if !frozen {
+                self.clip.draw(&mut pass);
+            }
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
-            self.ranges.draw(&mut pass);
+            if !frozen {
+                self.ranges.draw(&mut pass);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(still) = &self.still {
+                still.draw(&g.device, &mut pass, &self.clip, &self.ranges);
+            }
             self.objects
                 .draw(&mut pass, 2, &self.groups[0], &self.light);
         }

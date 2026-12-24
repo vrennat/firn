@@ -246,7 +246,7 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
 
 pub struct Range {
     pipe: RenderPipeline,
-    mesh: Option<(Buffer, Buffer, u32)>,
+    pub mesh: Option<(Buffer, Buffer, u32)>,
     sun: Vec3,
 }
 impl Range {
@@ -285,7 +285,7 @@ impl Range {
             g.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some("high country"),
                 contents,
-                usage,
+                usage: usage | BufferUsages::STORAGE,
             })
         };
         self.mesh = Some((

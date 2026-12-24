@@ -17,7 +17,7 @@ const R: i32 = 60;
 const LEVELS: usize = 10;
 const CACHE: i32 = 4096;
 pub struct Clip {
-    index: Buffer,
+    pub index: Buffer,
     ranges: Vec<Range<u32>>,
     rings: [usize; LEVELS],
     first: usize,
@@ -142,7 +142,7 @@ impl Clip {
         let index = d.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("rings"),
             contents: bytemuck::cast_slice(&indices),
-            usage: BufferUsages::INDEX,
+            usage: BufferUsages::INDEX | BufferUsages::STORAGE,
         });
         let make = |label, n, layers, fmt| {
             texture(
@@ -357,9 +357,12 @@ impl Clip {
     }
     pub fn draw(&self, p: &mut RenderPass) {
         p.set_index_buffer(self.index.slice(..), IndexFormat::Uint16);
+        self.rings(|range, layer| p.draw_indexed(range, 0, layer..layer + 1));
+    }
+    pub fn rings(&self, mut draw: impl FnMut(Range<u32>, u32)) {
         for (l, &k) in self.rings.iter().enumerate().skip(self.first) {
             let k = if l == self.first { 4 } else { k };
-            p.draw_indexed(self.ranges[k].clone(), 0, l as u32..l as u32 + 1);
+            draw(self.ranges[k].clone(), l as u32);
         }
     }
 }

@@ -38,7 +38,8 @@ fn mark(p: vec2i, l: i32) -> vec4f {
     return textureLoad(tracks, p&vec2i(127), l, 0);
 }
 
-@vertex fn land(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> Tile {
+@vertex fn land(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> Tile {return terrainVertex(i,layer);}
+fn terrainVertex(i:u32,layer:u32)->Tile{
     let l = i32(layer);
     let origin = frame.levels[l];
     let local = vec2i(vec2u(i%128u, i / 128u)) - 60;
@@ -121,7 +122,8 @@ fn history(p: vec2f) -> f32 {
     mix(textureLoad(archive, (i + vec2i(0, 1))&mask, 0).x, textureLoad(archive, (i + 1)&mask, 0).x, f.x), f.y);
 }
 
-@fragment fn snow(t: Tile) -> @location(0) vec4f {
+@fragment fn snow(t: Tile) -> @location(0) vec4f {return surfaceColor(t);}
+fn surfaceColor(t:Tile)->vec4f{
     let w = t.p + frame.eye.xyz;
     let p = w.xz;
     let dist = length(t.p);

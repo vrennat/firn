@@ -162,6 +162,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         };
     }
     let target = texture.create_view(&Default::default());
+    renderer.freeze(&gpu);
     renderer.timer = crate::timing::Timer::new(&gpu.device);
     renderer.draw(&gpu, &target, size, &mut ride, &s, view);
     let cold = read_pixels(&gpu, &texture, extent);
@@ -178,10 +179,11 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         eprintln!("GPU timestamps unavailable");
     }
 
-    // Metal can round silhouette channels by one code value.
+    // Log exact repeatability as well as the one-code tolerance.
     renderer.camera_cut();
     renderer.draw(&gpu, &target, size, &mut ride, &s, view);
     let pixels = read_pixels(&gpu, &texture, extent);
+    renderer.thaw();
     let mut worst = 0;
     let mut changed = 0;
     for (a, b) in pixels
@@ -194,6 +196,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         worst = worst.max(delta);
         changed += usize::from(delta > 1);
     }
+    eprintln!("Frozen RGB maximum delta {worst}");
     if changed > 0 {
         eprintln!(
             "Frozen draws differed by more than one code value at {changed} pixels, maximum {worst}"
