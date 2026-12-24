@@ -702,6 +702,9 @@ fn evaluate(
         debris_k: snow.debris_k,
         crust: None,
     };
+    let mut last_normal = DVec3::ZERO;
+    let mut lateral_axis = frame.x;
+    let (mut nx, mut ny) = (0.0, 0.0);
     for st in &mut ski.stations {
         let slice = &ski.slices[st.slot];
         // Deflection, slope, twist, and how fast deflection and twist change.
@@ -831,7 +834,12 @@ fn evaluate(
 
         // How force `F` and roll moment respond to slice motion (sideways, up,
         // roll), as `-dF` and `-dM`.
-        let (nx, ny) = (n.dot(frame.x), n.dot(frame.y));
+        // Adjacent slices on constant slopes share a lateral frame.
+        if n != last_normal {
+            (nx, ny) = (n.dot(frame.x), n.dot(frame.y));
+            lateral_axis = n.cross(frame.z).normalize_or(frame.x);
+            last_normal = n;
+        }
         let ny_roll = ny * face;
         let mut df = [k * nx, k * ny, km * ny_roll];
         let mut dm = [km * nx, km * ny, kmm * ny_roll];
@@ -941,7 +949,6 @@ fn evaluate(
 
         // Sideways: a bristle along the base, then the strength of the snow wall.
         let vs = slip_velocity.velocity + slip_velocity.spin.cross(r);
-        let lateral_axis = n.cross(frame.z).normalize_or(frame.x);
         let slip = vs.dot(lateral_axis);
         let e = fmax(deep, 0.0);
         let high = fmax(shallow, 0.0);
