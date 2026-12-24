@@ -5,7 +5,14 @@
 //!     cargo rustc -p firn-sim --example crash -- --cfg crash_png --extern png=$(find target/debug -name 'libpng-*.rlib' | head -1) $(find target/debug/build -name out -type d -print | sed 's/^/-Ldependency=/')
 //!     target/debug/examples/crash
 //!
-//! Plain cargo run -p firn-sim --example crash prints the table.
+//! Plain cargo run -p firn-sim --example crash prints the timing table.
+//! Append -- score [speed] for the 240 falls on planes (CSV).
+//! To score run-8c3fd.csv on the mountain use xtask's dependencies
+//! in a clean target directory (no dev-dependencies in firn-sim):
+//!
+//!     cargo build -p xtask --target-dir target/log
+//!     rustc --edition 2024 -O --cfg crash_run crates/firn-sim/examples/crash.rs -o target/log/score $(find target/log/debug/build -name out -type d | sed 's/^/-Ldependency=/') $(for lib in firn_sim firn_world; do echo --extern $lib=$(find target/log/debug -name "lib$lib-*.rlib" | head -1); done)
+//!     target/log/score path/to/run-8c3fd.csv
 #![allow(unexpected_cfgs)]
 use firn_sim::{
     crash::{CrashStart, Ragdoll},
@@ -14,19 +21,17 @@ use firn_sim::{
     ski::Body,
     snapshot::{SimEvent, Snapshot},
     snow::{SnowPreset, SnowTiles, Spray},
+    terrain::Terrain,
     test_hill::Plane,
 };
 use std::time::Instant;
 
-fn start() -> CrashStart {
-    let q = DQuat::from_rotation_z(0.18) * DQuat::from_rotation_x(0.25);
-    let origin = DVec3::new(0., 0.42, 0.);
-    let spin = DVec3::new(5., 0.8, -1.);
+fn start(q: DQuat, origin: DVec3, velocity: DVec3, spin: DVec3) -> CrashStart {
     let body = |x, y, z, mass, r2| {
         let d = q * DVec3::new(x, y, z);
         Body {
             pose: Pose::new(origin + d, q),
-            velocity: DVec3::new(1., -1., 19.) + spin.cross(d - q * DVec3::Y),
+            velocity: velocity + spin.cross(d - q * DVec3::Y),
             spin,
             mass,
             inertia: DVec3::splat(mass * r2),
@@ -46,6 +51,12 @@ fn start() -> CrashStart {
 }
 
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("score") => return sweep(),
+        #[cfg(crash_run)]
+        Some(path) => return replay(path),
+        _ => (),
+    }
     let dt = 0.001;
     let mut frames = Vec::new();
     for preset in [
@@ -53,7 +64,12 @@ fn main() {
         SnowPreset::ColdPowder,
         SnowPreset::Ice,
     ] {
-        let mut rag = Ragdoll::from_skier(&start());
+        let mut rag = Ragdoll::from_skier(&start(
+            DQuat::from_rotation_z(0.18) * DQuat::from_rotation_x(0.25),
+            DVec3::Y * 0.42,
+            DVec3::new(1., -1., 19.),
+            DVec3::new(5., 0.8, -1.),
+        ));
         let ground = Plane::preset(0., preset);
         let mut tiles = SnowTiles::default();
         let mut spray = Spray::default();
@@ -233,4 +249,220 @@ fn strip(frames: &[(Snapshot, Vec<firn_sim::snow::Parcel>)], top: bool) {
         .unwrap()
         .write_image_data(&rgb)
         .unwrap();
+}
+
+// Use the same 25 ms window as the run log analysis. Measure motion on
+// screen (including position corrections), not just solver velocities.
+fn parts(s: &Snapshot) -> [DVec3; 19] {
+    std::array::from_fn(|i| {
+        let p = if i < 15 {
+            s.ragdoll[i].p
+        } else {
+            let end = if i % 2 == 0 { -0.88 } else { 0.88 };
+            s.skis[(i - 15) / 2].pose.point(DVec3::Z * end)
+        };
+        p - s.com
+    })
+}
+
+fn heading() {
+    println!(
+        "case,slope,snow,entry_mps,rest,time_s,path_m,height_m,part_mps,hand_mps,ski_end_mps,turns,gap_l_m,gap_r_m,brake_m,gain_mps"
+    );
+}
+
+fn score(
+    name: &str,
+    ground: &dyn Terrain,
+    mut rag: Ragdoll,
+    mut tiles: SnowTiles,
+    mut spray: Spray,
+    wind: DVec3,
+) {
+    let mut s = Snapshot::default();
+    rag.write_snapshot(&mut s);
+    let surface = ground.surface(s.com.x, s.com.z);
+    let slope = surface.normal().y.acos().to_degrees();
+    let snow = ground.appearance(s.com.x, s.com.z).dominant();
+    let entry = s.velocity.length();
+    let mut lowest = entry;
+    let mut gain = 0_f64;
+    let mut path = 0.;
+    let mut height = s.com.y - surface.height;
+    let mut turns = 0.;
+    let mut peak = [0_f64; 3];
+    let mut history = [parts(&s); 25];
+    let mut brake = [0.; 2];
+    let mut tick = 0;
+    while !rag.finished() {
+        let prev = s.com;
+        let chest = s.upper.q;
+        let skis = s.skis;
+        rag.step(ground, &mut tiles, &mut spray, 0.001, |_| {});
+        drop(spray.drain_new());
+        spray.step(ground, &mut tiles, wind, 0.001);
+        rag.write_snapshot(&mut s);
+        for i in 0..2 {
+            if !skis[i].attached {
+                brake[i] += skis[i].pose.p.distance(s.skis[i].pose.p);
+            }
+        }
+        path += prev.distance(s.com);
+        height = height.max(s.com.y - ground.height(s.com.x, s.com.z));
+        turns += chest.angle_between(s.upper.q).abs() / std::f64::consts::TAU;
+        let speed = s.velocity.length();
+        lowest = lowest.min(speed);
+        gain = gain.max(speed - lowest);
+        let now = parts(&s);
+        let old = std::mem::replace(&mut history[tick % 25], now);
+        tick += 1;
+        if tick >= 25 {
+            for i in 0..19 {
+                let speed = now[i].distance(old[i]) / 0.025;
+                if i < 15 {
+                    peak[0] = peak[0].max(speed);
+                }
+                if i == 6 || i == 9 {
+                    peak[1] = peak[1].max(speed);
+                }
+                // A stopped ski receding from a moving camera isn't a fling.
+                if i >= 15 && (skis[(i - 15) / 2].attached || brake[(i - 15) / 2] < 1.) {
+                    peak[2] = peak[2].max(speed);
+                }
+            }
+        }
+    }
+    let gap = s.skis.map(|k| k.pose.p.distance(s.com));
+    println!(
+        "{name},{slope:.1},{snow:?},{entry:.2},{},{:.3},{path:.2},{height:.3},{:.2},{:.2},{:.2},{turns:.3},{:.2},{:.2},{:.2},{gain:.3}",
+        rag.at_rest(),
+        rag.time(),
+        peak[0],
+        peak[1],
+        peak[2],
+        gap[0],
+        gap[1],
+        brake[0].max(brake[1])
+    );
+}
+
+fn sweep() {
+    heading();
+    for speed in [5., 15., 20., 25., 28.] {
+        if std::env::args()
+            .nth(2)
+            .is_some_and(|v| v.parse::<f64>().unwrap() != speed)
+        {
+            continue;
+        }
+        for slope in [10., 20., 30., 40.] {
+            for preset in [
+                SnowPreset::ColdPowder,
+                SnowPreset::FirmGroomed,
+                SnowPreset::Ice,
+            ] {
+                let ground = Plane::preset(slope, preset);
+                let hill = DQuat::from_rotation_x(ground.slope);
+                for (name, axis) in [
+                    ("left", -DVec3::Z),
+                    ("right", DVec3::Z),
+                    ("front", DVec3::X),
+                    ("back", -DVec3::X),
+                ] {
+                    let q = hill * DQuat::from_axis_angle(axis, 0.85);
+                    let mut input = start(
+                        q,
+                        hill * DVec3::Y * 0.03,
+                        hill * DVec3::Z * speed,
+                        hill * axis * 2.,
+                    );
+                    // Feet stay on the slope as the body tips about them.
+                    for (i, x) in [0.18, -0.18].into_iter().enumerate() {
+                        input.feet[i].pose = Pose::new(hill * DVec3::new(x, 0., 0.), hill);
+                    }
+                    score(
+                        name,
+                        &ground,
+                        Ragdoll::from_skier(&input),
+                        SnowTiles::default(),
+                        Spray::default(),
+                        DVec3::ZERO,
+                    );
+                }
+            }
+        }
+    }
+}
+
+// This branch skis a different line from the recorded inputs. Fit each first
+// down frame instead. The log has bone positions but no segment spins or
+// tracks, so use the last measured yaw rate and fresh snow.
+#[cfg(crash_run)]
+fn replay(path: &str) {
+    use firn_sim::{math::look_rotation, weather::presets};
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+    let columns: Vec<_> = lines.next().unwrap().split(',').collect();
+    let index = |key: &str| columns.iter().position(|c| *c == key).unwrap();
+    let mut world = firn_world::World::generate(firn_world::DEFAULT_SEED).unwrap();
+    let weather = &presets()[2];
+    world.apply_conditions(weather, &Default::default());
+    heading();
+    let mut down = false;
+    for line in lines {
+        let row: Vec<_> = line.split(',').collect();
+        let was_down = down;
+        down = row[index("mode")] == "down";
+        if !down || was_down {
+            continue;
+        }
+        let num = |i: usize| row[i].parse::<f64>().unwrap();
+        let vector = |key: &str| {
+            let i = index(key);
+            DVec3::new(num(i), num(i + 1), num(i + 2))
+        };
+        let com = vector("x");
+        let velocity = vector("vx");
+        let spin = world.surface(com.x, com.z).normal() * num(index("turn_rate")).to_radians();
+        let pelvis = vector("pelvis_x");
+        let neck = vector("neck_x");
+        let trunk = |left: DVec3, up: DVec3| look_rotation(left.cross(up), up);
+        let q = trunk(vector("hip_l_x") - vector("hip_r_x"), neck - pelvis);
+        let mut input = start(q, com, velocity, spin);
+        input.pelvis.pose = Pose::new(com + pelvis, q);
+        input.upper.pose = Pose::new(
+            com + vector("chest_x"),
+            trunk(
+                vector("shoulder_l_x") - vector("shoulder_r_x"),
+                neck - vector("chest_x"),
+            ),
+        );
+        for (i, side) in ["l", "r"].into_iter().enumerate() {
+            let bone = |name: &str| vector(&format!("{name}_{side}_x"));
+            let mid = bone("ski_mid");
+            let forward = bone("ski_tip") - bone("ski_tail");
+            let up = bone("ankle") - mid;
+            input.feet[i].pose = Pose::new(com + mid, look_rotation(forward, up));
+        }
+        // The source rig and the drawn rig carry different mass distributions.
+        let [left, right] = &mut input.feet;
+        let bodies = [&mut input.pelvis, &mut input.upper, left, right];
+        let offset = bodies
+            .iter()
+            .map(|b| (b.pose.p - com) * b.mass)
+            .sum::<DVec3>()
+            / bodies.iter().map(|b| b.mass).sum::<f64>();
+        for b in bodies {
+            b.pose.p -= offset;
+            b.velocity = velocity + spin.cross(b.pose.p - com);
+        }
+        score(
+            &format!("run-{}", row[index("time")]),
+            &world,
+            Ragdoll::from_skier(&input),
+            SnowTiles::default(),
+            Spray::default(),
+            DVec3::new(8.34, 0., -7.28),
+        );
+    }
 }
