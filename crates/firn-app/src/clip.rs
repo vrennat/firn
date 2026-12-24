@@ -215,6 +215,7 @@ impl Clip {
     ) {
         // Tree wells belong to the static surface. Query once per incoming
         // strip, and taper before the grid can no longer resolve the bowl.
+        let bounds = hill.bounds();
         let mut wells = Vec::new();
         if base && l <= 4 {
             let mid = (r.lo + r.hi).as_dvec2() * spacing * 0.5;
@@ -264,7 +265,19 @@ impl Clip {
                                 s.dhdz += grad.y;
                             }
                         }
-                        let a = hill.appearance(x, z);
+                        let mut a = hill.appearance(x, z);
+                        // The hill sampler repeats its last lane beyond
+                        // the runout. Don't extrude a blue strip of ice
+                        // across the surrounding valley.
+                        if a.weights[3] > 0. && !bounds.contains(x, z) {
+                            let outside = (x - bounds.max_x)
+                                .max(bounds.min_x - x)
+                                .max(z - bounds.max_z)
+                                .max(bounds.min_z - z);
+                            let drift = a.weights[3] * (outside / 48.).clamp(0., 1.) as f32;
+                            a.weights[3] -= drift;
+                            a.weights[0] += drift;
+                        }
                         ground.push([
                             (s.height - self.datum[l]) as f32,
                             s.dhdx as f32,
