@@ -36,9 +36,10 @@ fn noise(p: vec2f) -> f32 {
 
 fn terrainMap(p:vec3f)->vec2f{
     let uv=(p.xz+frame.eye.xz-frame.baked.xy)*frame.baked.zw;
+    if any(uv<vec2f(0)) || any(uv>vec2f(1.)) || frame.baked.z==0. {return vec2f(0);}
     let xy=uv*(vec2f(textureDimensions(horizon))-1.);
-    let i=vec2i(floor(xy));
-    let t=fract(xy);
+    let i=min(vec2i(floor(xy)),vec2i(textureDimensions(horizon))-2);
+    let t=xy-vec2f(i);
     let a=mix(textureLoad(horizon,i,0).rg,textureLoad(horizon,i+vec2i(1,0),0).rg,t.x);
     let b=mix(textureLoad(horizon,i+vec2i(0,1),0).rg,textureLoad(horizon,i+1,0).rg,t.x);
     return mix(a,b,t.y);
