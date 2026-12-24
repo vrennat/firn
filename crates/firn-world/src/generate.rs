@@ -1,45 +1,37 @@
 //! Construction is offline. Keep masks alongside the sculpt so placement,
 //! grooming and the trail overlay agree even after loading a cache.
-use crate::{M, Mountainside, N};
+use crate::{
+    Mountain, Mountainside,
+    mountain::{Ground, POST, Ridge, Wear, metres},
+};
 use firn_sim::math::{cos, lerp, sin, smoothstep as ease};
 use serde::{Deserialize, Serialize};
-use std::collections::BinaryHeap;
+use std::{collections::BinaryHeap, sync::Arc};
 
+/// The graded floor of the first metres after a start.
 #[derive(Clone, Serialize, Deserialize)]
-pub struct Mountain {
-    crest: Vec<(f64, f64)>,
-    crown: Vec<(f64, f64)>,
-    piste_path: Vec<(f64, f64)>,
-    pub lines_of_descent: [Vec<(f64, f64)>; 6],
-    #[serde(default)]
-    entries: [Option<Entry>; 6],
-    #[serde(default)]
-    runs: [Option<Run>; 6],
-    #[serde(default)]
-    jumps: Vec<Jump>,
-    face: Vec<(f64, f64)>,
-    shoulder: Vec<(f64, f64)>,
-    lines: Vec<Line>,
-    pub drops: [(String, f64, f64); 6],
-    bands: Vec<f64>,
-    pub stamps: Vec<Stamp>,
-}
-#[derive(Clone, Serialize, Deserialize)]
-struct Entry {
-    width: f64,
-    bank: f64,
-    profile: Vec<(f64, f64)>,
+pub(crate) struct Entry {
+    pub width: f64,
+    pub bank: f64,
+    pub profile: Vec<(f64, f64)>,
 }
 
 /// The way down from the end of an entry to the valley.
 #[derive(Clone, Copy, Serialize, Deserialize)]
-struct Run {
+pub(crate) struct Run {
     /// Half width of the skied floor, m. The banks blend out over as much again.
-    width: f64,
+    pub width: f64,
     /// Rise of the floor at its edge, m.
-    bank: f64,
+    pub bank: f64,
     /// How far along the line bumps and steps are evened out, m.
-    even: f64,
+    pub even: f64,
+    /// Whether the floor is a groomed piste.
+    #[serde(default)]
+    pub groomed: bool,
+    /// How far to each side there are no trees and rocks, m. A little more than
+    /// the floor if left out.
+    #[serde(default)]
+    pub clear: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,10 +61,10 @@ pub struct Jump {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Line {
-    width: f64,
-    relief: f64,
-    path: Vec<(f64, f64)>,
+pub(crate) struct Line {
+    pub width: f64,
+    pub relief: f64,
+    pub path: Vec<(f64, f64)>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -104,6 +96,15 @@ pub const TRAIL: u8 = 4;
 /// Shaped and packed by hand, so that loose snow does not round it off.
 pub const BUILT: u8 = 8;
 
+/// Land being shaped: heights every 2 m and a mask every 4 m, with the posts
+/// along each side.
+struct Grid {
+    h: Vec<f32>,
+    mask: Vec<u8>,
+    n: usize,
+    m: usize,
+}
+
 // Lattice value noise, rotated on successive octaves to hide the axes.
 pub(crate) fn noise(seed: u64, x: f64, z: f64) -> f64 {
     let (a, b) = (x.floor(), z.floor());
@@ -124,7 +125,7 @@ pub(crate) fn noise(seed: u64, x: f64, z: f64) -> f64 {
     )
 }
 
-fn curve(knots: &[(f64, f64)], z: f64, swap: bool) -> f64 {
+pub(crate) fn curve(knots: &[(f64, f64)], z: f64, swap: bool) -> f64 {
     let pt = |i: usize| {
         let (a, b) = knots[i];
         if swap { (b, a) } else { (a, b) }
@@ -140,112 +141,14 @@ fn curve(knots: &[(f64, f64)], z: f64, swap: bool) -> f64 {
         + (b - a) * t * (1. - t) * ((1. - t) * (k - m) / (b - l) - t * (s - h) / (r - a))
 }
 
-const C: usize = 401;
-impl Mountain {
-    pub fn parse(src: &str) -> Result<Self, String> {
-        let m: Self = ron::from_str(src).map_err(|e| e.to_string())?;
-        let valid = |p: &[(f64, f64)], swap: bool| {
-            p.len() >= 2
-                && p.windows(2).all(|w| {
-                    if swap {
-                        w[0].1 < w[1].1
-                    } else {
-                        w[0].0 < w[1].0
-                    }
-                })
-        };
-        if !valid(&m.crest, false)
-            || !valid(&m.crown, false)
-            || !valid(&m.piste_path, true)
-            || m.lines_of_descent
-                .iter()
-                .zip(&m.drops)
-                .any(|(path, (_, _, z))| {
-                    path.is_empty()
-                        || path[0].1 <= *z
-                        || path.windows(2).any(|w| w[1].1 <= w[0].1)
-                        || path
-                            .iter()
-                            .any(|(x, z)| !(0.0..=3200.).contains(x) || !(0.0..=3200.).contains(z))
-                })
-            || m.entries.iter().flatten().any(|e| {
-                e.width <= 0.
-                    || !valid(&e.profile, false)
-                    || e.profile[0].0 >= 0.
-                    || e.profile[e.profile.len() - 2].0 <= 0.
-            })
-            || m.runs
-                .iter()
-                .flatten()
-                .any(|r| r.width <= 0. || r.even <= 0. || !r.bank.is_finite())
-            || m.jumps.iter().any(|j| {
-                j.line >= 6
-                    || j.at + 2 >= m.route(j.line).count()
-                    || [j.width, j.height, j.ramp]
-                        .iter()
-                        .any(|v| *v <= 0. || !v.is_finite())
-                    || !j.side.is_finite()
-            })
-            || !valid(&m.face, false)
-            || !valid(&m.shoulder, false)
-            || m.lines
-                .iter()
-                .any(|l| l.width <= 0. || !valid(&l.path, true))
-            || m.drops.iter().any(|(n, x, z)| {
-                n.is_empty()
-                    || n.len() > 128
-                    || !(0.0..3200.).contains(x)
-                    || !(0.0..3200.).contains(z)
-            })
-        {
-            return Err("invalid mountain skeleton or drops".into());
-        }
-        Ok(m)
-    }
-    pub fn piste_x(&self, z: f64) -> f64 {
-        curve(&self.piste_path, z, true)
-    }
-    /// Sample a suggested line in map order at roughly metre intervals.
-    /// The groomed route follows the exact bench between its waypoints.
-    pub fn route(&self, index: usize) -> impl Iterator<Item = (f64, f64)> + '_ {
-        let (_, x, z) = self.drops[index];
-        let mut prev = (x, z);
-        self.lines_of_descent[index]
-            .iter()
-            .flat_map(move |&(x, z)| {
-                let (a, b) = prev;
-                prev = (x, z);
-                let steps = (x - a).hypot(z - b).ceil() as usize;
-                (1..=steps).map(move |k| {
-                    let t = k as f64 / steps as f64;
-                    let pz = lerp(b, z, t);
-                    (
-                        if index == 5 {
-                            self.piste_x(pz)
-                        } else {
-                            lerp(a, x, t)
-                        },
-                        pz,
-                    )
-                })
-            })
-    }
-    pub fn jumps(&self) -> &[Jump] {
-        &self.jumps
-    }
-    /// The middle of the lip and the direction a skier takes it in, as (x, z).
-    pub fn lip(&self, jump: &Jump) -> ((f64, f64), (f64, f64)) {
-        let from = jump.at.saturating_sub(20);
-        let part: Vec<_> = self.route(jump.line).skip(from).take(41).collect();
-        let (a, b) = (part[0], part[part.len() - 1]);
-        let (x, z) = part[jump.at - from];
-        let length = (b.0 - a.0).hypot(b.1 - a.1);
-        let (dx, dz) = ((b.0 - a.0) / length, (b.1 - a.1) / length);
-        ((x + dz * jump.side, z - dx * jump.side), (dx, dz))
-    }
-    fn skeleton(&self, seed: u64, r: Relief) -> Vec<f32> {
-        let mut h = Vec::with_capacity(C * C);
-        for j in 0..C {
+impl Ridge {
+    /// Heights of the bare land at every `POST`. Drawn for a square of 3.2 km and
+    /// stretched for others.
+    fn skeleton(&self, side: usize, seed: u64, r: Relief) -> Vec<f32> {
+        let k = ((side - 1) * POST) as f64 / 3200.;
+        let summit = self.face[0].1;
+        let mut h = Vec::with_capacity(side * side);
+        for j in 0..side {
             let z = j as f64 * 8.;
             let bench = self.piste_x(z);
             let lines: Vec<_> = self
@@ -253,7 +156,7 @@ impl Mountain {
                 .iter()
                 .map(|l| (curve(&l.path, z, true), l.width, l.relief))
                 .collect();
-            for i in 0..C {
+            for i in 0..side {
                 let x = i as f64 * 8.;
                 let warp = 58. * noise(seed, x / 305., z / 389.)
                     + 17. * noise(seed ^ 15, x / 98., z / 152.);
@@ -261,11 +164,11 @@ impl Mountain {
                     curve(&self.crest, x, false) + 11. * noise(seed ^ 32, x / 89., z / 124.);
                 let d = z - crest;
                 let crown = curve(&self.crown, x, false);
-                let chain = d + ease(0., 910., d) * (crest - 300.);
+                let chain = d + ease(0., 910. * k, d) * (crest - 300. * k);
                 let base = if d < 0. {
                     crown + 0.70 * d
                 } else {
-                    curve(&self.face, chain, false) + (crown - 2820.) * ease(1150., 0., d)
+                    curve(&self.face, chain, false) + (crown - summit) * ease(1150. * k, 0., d)
                 };
                 let mut ribs = 0.;
                 for &(mid, width, amp) in &lines {
@@ -285,12 +188,14 @@ impl Mountain {
                     detail += amp * (0.36 - n.abs() + 0.4 * n);
                     (a, b) = (1.74 * a - 1.02 * b, 1.02 * a + 1.74 * b);
                 }
-                let fade = ease(2950., 1130., z);
-                let relief = r.ridge * ribs * ease(0., 380., d) * fade;
+                let fade = ease(2950. * k, 1130. * k, z);
+                let relief = r.ridge * ribs * ease(0., 380. * k, d) * fade;
                 let rough = detail * r.detail * (0.15 + 0.58 * fade);
-                let edge = 0.47 * ((x - 2990.).max(0.) + (140. - x).max(0.)) * ease(2300., 400., z);
+                let edge = 0.47
+                    * ((x - 2990. * k).max(0.) + (140. * k - x).max(0.))
+                    * ease(2300. * k, 400. * k, z);
                 let shelf = curve(&self.shoulder, z, false);
-                let blend = ease(2250., bench - 40., x + 0.23 * warp);
+                let blend = ease(2250. * k, bench - 40., x + 0.23 * warp);
                 let east = shelf
                     + 0.065 * (x - bench)
                     + 21.
@@ -302,42 +207,66 @@ impl Mountain {
                         * (0.15 + 0.85 * ease(0., 150., (x - bench).abs()))
                     - edge;
                 // The river drains west. A low opposite bank closes the valley.
-                let river = 3060. + 42. * sin(x / 345.) + 31. * noise(seed, x / 280., 3.);
-                let bench_height = 1644.
+                let river = 3060. * k + 42. * sin(x / 345.) + 31. * noise(seed, x / 280., 3.);
+                let bench_height = self.valley
                     + 0.006 * x
                     + 0.23 * (z - river - 31.).max(0.)
                     + 0.09 * (river - z).max(0.);
                 h.push(lerp(
                     y,
                     bench_height,
-                    ease(2730., river, z) * ease(46., 311., (x - bench).abs()),
+                    ease(2730. * k, river, z) * ease(46., 311., (x - bench).abs()),
                 ) as f32)
             }
         }
-        erode(&mut h);
         h
     }
+}
 
-    pub fn generate_ground(&self, seed: u64, r: Relief) -> Mountainside {
-        let coarse = self.skeleton(seed, r);
-        let mut h = Vec::with_capacity(N * N);
-        for j in 0..N {
+/// Shares of the time it takes to shape the ground, for a progress bar.
+const ERODED: f32 = 0.15;
+const DETAILED: f32 = 0.25;
+
+impl Mountain {
+    /// Builds the bare ground. `r` sets the strength of the invented detail.
+    pub fn generate_ground(self: &Arc<Self>, r: Relief) -> Mountainside {
+        self.shape(r, &|_| {})
+    }
+    /// The same, and tells how far it is, up to 1.
+    pub(crate) fn shape(self: &Arc<Self>, r: Relief, tell: &dyn Fn(f32)) -> Mountainside {
+        let seed = self.seed;
+        let (n, m, c) = (self.size / 2 + 1, self.size / 4 + 1, self.size / POST + 1);
+        let (mut coarse, wear) = match &self.ground {
+            Ground::Ridge(ridge) => (ridge.skeleton(c, seed, r), Wear { rain: 5, slides: 4 }),
+            Ground::Stored(wear) => (self.stored(c), *wear),
+        };
+        erode(&mut coarse, c, wear);
+        tell(ERODED);
+        // Toward the river of a ridge the ground calms down.
+        let stretch = self.size as f64 / 3200.;
+        let calm = |z| match self.ground {
+            Ground::Ridge(_) => ease(3090. * stretch, 2540. * stretch, z),
+            Ground::Stored(_) => 1.,
+        };
+        let mut h = Vec::with_capacity(n * n);
+        for j in 0..n {
             let z = j as f64 * 2.;
-            let i0 = (j / 4).min(C - 2);
+            tell(ERODED + (DETAILED - ERODED) * j as f32 / n as f32);
+            let i0 = (j / 4).min(c - 2);
             let v = j as f64 / 4. - i0 as f64;
 
-            for i in 0..N {
+            for i in 0..n {
                 let x = i as f64 * 2.;
-                let k = (i / 4).min(C - 2);
+                let k = (i / 4).min(c - 2);
                 let u = i as f64 / 4. - k as f64;
                 let row = |l: usize| {
-                    let a = &coarse[l * C..][..C];
+                    let a = &coarse[l * c..][..c];
                     crate::sample::cubic(
                         [
                             a[k.saturating_sub(1)],
                             a[k],
                             a[k + 1],
-                            a[(k + 2).min(C - 1)],
+                            a[(k + 2).min(c - 1)],
                         ]
                         .map(f64::from),
                         u,
@@ -349,19 +278,18 @@ impl Mountain {
                         row(i0.saturating_sub(1)),
                         row(i0),
                         row(i0 + 1),
-                        row((i0 + 2).min(C - 1)),
+                        row((i0 + 2).min(c - 1)),
                     ],
                     v,
                 )
                 .0;
                 let warp = noise(seed ^ 48, x / 87., z / 118.);
                 let slope = ((row(i0 + 1) - row(i0)).powi(2)
-                    + ((coarse[i0 * C + (k + 1)] - coarse[i0 * C + k]) as f64).powi(2))
+                    + ((coarse[i0 * c + (k + 1)] - coarse[i0 * c + k]) as f64).powi(2))
                 .sqrt()
                     / 8.;
                 let crag = ease(0.58, 1.04, slope);
-                let scale =
-                    ease(3090., 2540., z) * (0.14 + 1.62 * crag + 0.47 * ease(0., 0.78, warp));
+                let scale = calm(z) * (0.14 + 1.62 * crag + 0.47 * ease(0., 0.78, warp));
                 for &band in &self.bands {
                     let delta = y - band - 0.06 * x - 19. * warp;
                     if delta.abs() < 60. {
@@ -387,39 +315,48 @@ impl Mountain {
                 h.push(y as f32)
             }
         }
-        let mut mask = vec![0; M * M];
+        let mut land = Grid {
+            h,
+            mask: vec![0; m * m],
+            n,
+            m,
+        };
         for &stamp in &self.stamps {
-            self.stamp(stamp, &mut h, &mut mask, seed)
+            self.stamp(stamp, &mut land, seed)
         }
-        fracture_rock(&mut h, seed, r);
-        for (i, entry) in self.entries.iter().enumerate() {
-            let (_, x, z) = self.drops[i];
-            if let Some(entry) = entry {
-                entry.sculpt(&mut h, &mut mask, (x, z), self.lines_of_descent[i][0], seed);
+        fracture_rock(&mut land.h, n, seed, r);
+        for drop in &self.drops {
+            if let Some(entry) = &drop.entry {
+                entry.sculpt(&mut land, drop.at, drop.line[0], seed);
             }
         }
-        for (i, run) in self.runs.iter().enumerate() {
-            if let Some(run) = run {
-                let entry = self.entries[i].as_ref();
+        for (i, drop) in self.drops.iter().enumerate() {
+            tell(DETAILED + (1. - DETAILED) * i as f32 / self.drops.len() as f32);
+            if let Some(run) = &drop.run {
+                let entry = drop.entry.as_ref();
                 let from = entry.map_or(0., |e| e.profile[e.profile.len() - 2].0);
-                let (_, x, z) = self.drops[i];
-                let path: Vec<_> = std::iter::once((x, z)).chain(self.route(i)).collect();
-                run.sculpt(&mut h, &mut mask, &path, from);
+                let path: Vec<_> = std::iter::once(drop.at).chain(self.route(i)).collect();
+                run.sculpt(&mut land, &path, from);
             }
+        }
+        for way in &self.ways {
+            let path: Vec<_> = metres(way.path[0], &way.path).collect();
+            way.run.sculpt(&mut land, &path, 0.);
         }
         for jump in &self.jumps {
-            jump.sculpt(&mut h, &mut mask, self.lip(jump));
+            jump.sculpt(&mut land, self.lip(jump));
         }
-        drain(&mut h, N);
+        drain(&mut land.h, n);
         Mountainside {
-            ground: h,
-            mask,
-            seed,
-            drops: self.drops.clone(),
+            mountain: self.clone(),
+            ground: land.h,
+            mask: land.mask,
         }
     }
-    fn stamp(&self, stamp: Stamp, h: &mut [f32], mask: &mut [u8], seed: u64) {
+    fn stamp(&self, stamp: Stamp, land: &mut Grid, seed: u64) {
         use Stamp::*;
+        let Grid { h, mask, n, m } = land;
+        let (n, m) = (*n, *m);
         let (cx, cz, w, l, a) = match stamp {
             Bowl(x, z, w, l, a)
             | Couloir(x, z, w, l, a)
@@ -440,23 +377,28 @@ impl Mountain {
         let cat = matches!(stamp, CatTrack(..));
         let old = matches!(stamp, Smooth(..)).then(|| h.to_vec());
         let range =
-            |c: f64, d: f64| ((c - d) * 0.5) as usize..=(((c + d) * 0.5) as usize).min(N - 1);
-        let target = curve(&self.face, cz - 300., false);
-        let pitch = ((curve(&self.face, cz - l, false) - curve(&self.face, cz + l, false))
-            / (2. * l))
-            .clamp(0.03, 0.32);
+            |c: f64, d: f64| ((c - d) * 0.5) as usize..=(((c + d) * 0.5) as usize).min(n - 1);
+        // The land the stamp is made to fit: the face of a ridge, or what is there.
+        let height = |z: f64, from_crest: f64| match &self.ground {
+            Ground::Ridge(ridge) => curve(&ridge.face, z - from_crest, false),
+            Ground::Stored(_) => (crate::weights(cx, z, 2., n).iter())
+                .map(|&(k, w)| h[k] as f64 * w)
+                .sum(),
+        };
+        let target = height(cz, 300.);
+        let pitch = ((height(cz - l, 0.) - height(cz + l, 0.)) / (2. * l)).clamp(0.03, 0.32);
         if matches!(stamp, Pillows(..)) {
-            pillows(h, seed, cx, cz, w, l, a);
+            pillows(h, n, seed, cx, cz, w, l, a);
             return;
         }
         let mut track = Vec::new();
         if cat {
             // Locate a gently descending contour, then round off tight hairpins.
-            for i in 0..N {
+            for i in 0..n {
                 let elev = target - a * (i as f64 * 2. - cx);
                 let mut z = cz;
                 for j in range(cz, 420.) {
-                    if (h[j * N + i] as f64) <= elev {
+                    if (h[j * n + i] as f64) <= elev {
                         z = (j * 2) as f64;
                         break;
                     }
@@ -466,7 +408,7 @@ impl Mountain {
             for _ in 0..3 {
                 let raw = track.clone();
                 for (i, p) in track.iter_mut().enumerate() {
-                    let section = &raw[i.saturating_sub(10)..(i + 11).min(N)];
+                    let section = &raw[i.saturating_sub(10)..(i + 11).min(n)];
                     *p = section.iter().sum::<f64>() / section.len() as f64;
                 }
             }
@@ -474,7 +416,7 @@ impl Mountain {
         for j in range(
             cz,
             if piste {
-                3200.
+                self.size as f64
             } else if cat {
                 520.
             } else {
@@ -484,14 +426,18 @@ impl Mountain {
             let z = j as f64 * 2.;
             let dz = z - cz;
             let v = dz / l;
-            let shelf = curve(&self.shoulder, z, false);
-            let turn = (self.piste_x(z) - cx) / 138.;
-            let tangent = (self.piste_x(z + 1.) - self.piste_x(z - 1.)) * 0.5;
+            let bench = |z| self.piste_x(z).unwrap_or(cx);
+            let shelf = match &self.ground {
+                Ground::Ridge(ridge) => curve(&ridge.shoulder, z, false),
+                Ground::Stored(_) => target,
+            };
+            let turn = (bench(z) - cx) / 138.;
+            let tangent = (bench(z + 1.) - bench(z - 1.)) * 0.5;
             for i in range(cx, if piste { 414. } else { 1.5 * w + 85. }) {
                 let x = i as f64 * 2.;
                 let dx = x - cx;
                 let u = dx / w;
-                let index = j * N + i;
+                let index = j * n + i;
                 let mut y = h[index] as f64;
                 let mut flags = 0;
                 let fade = (1. - u * u - v * v).max(0.).powi(2);
@@ -528,8 +474,8 @@ impl Mountain {
                         let mut sum = 0.;
                         for b in -3..=3 {
                             for d in -3..=3 {
-                                sum += grid[j.saturating_add_signed(b).min(N - 1) * N
-                                    + i.saturating_add_signed(d).min(N - 1)]
+                                sum += grid[j.saturating_add_signed(b).min(n - 1) * n
+                                    + i.saturating_add_signed(d).min(n - 1)]
                                     as f64;
                             }
                         }
@@ -621,7 +567,7 @@ impl Mountain {
                         }
                     }
                     Piste(..) => {
-                        let offset = x - self.piste_x(z);
+                        let offset = x - bench(z);
                         let d = offset / (1. + tangent * tangent).sqrt();
                         let mut grade = shelf
                             + offset * (-0.37 * tangent / (1. + tangent * tangent) + a * turn);
@@ -639,7 +585,7 @@ impl Mountain {
                 }
                 h[index] = y as f32;
                 if i % 2 == 0 && j % 2 == 0 {
-                    mask[j / 2 * M + i / 2] |= flags;
+                    mask[j / 2 * m + i / 2] |= flags;
                 }
             }
         }
@@ -649,14 +595,9 @@ impl Mountain {
 impl Entry {
     // Grade along the first bearing. Join the surrounding banks across
     // the slope and return to the natural bed over the last segment.
-    fn sculpt(
-        &self,
-        h: &mut [f32],
-        mask: &mut [u8],
-        (x, z): (f64, f64),
-        (u, v): (f64, f64),
-        seed: u64,
-    ) {
+    fn sculpt(&self, land: &mut Grid, (x, z): (f64, f64), (u, v): (f64, f64), seed: u64) {
+        let Grid { h, mask, n, m } = land;
+        let (n, m) = (*n, *m);
         let length = (u - x).hypot(v - z);
         let (dx, dz) = ((u - x) / length, (v - z) / length);
         let p = &self.profile;
@@ -667,7 +608,7 @@ impl Entry {
         let range = |centre: f64, direction: f64| {
             let a = centre + start * direction;
             let b = centre + end * direction;
-            ((a.min(b) - 2. * w) * 0.5) as usize..=(((a.max(b) + 2. * w) * 0.5) as usize).min(N - 1)
+            ((a.min(b) - 2. * w) * 0.5) as usize..=(((a.max(b) + 2. * w) * 0.5) as usize).min(n - 1)
         };
         for j in range(z, dz) {
             let b = j as f64 * 2. - z;
@@ -684,10 +625,10 @@ impl Entry {
                     let bank = side * side - 2. * (side.abs() - 1.).max(0.).powi(2);
                     let rise = self.bank * (1. + 0.18 * noise(seed, (x + a) / 70., (z + b) / 96.));
                     let bed = curve(p, run, false) + rise * bank + drift;
-                    let k = j * N + i;
+                    let k = j * n + i;
                     h[k] = lerp(h[k] as f64, bed, weight) as f32;
                     if i % 2 == 0 && j % 2 == 0 && side.abs() <= 1. && run >= 0. {
-                        mask[j / 2 * M + i / 2] |= CLEAR;
+                        mask[j / 2 * m + i / 2] |= CLEAR;
                     }
                 }
             }
@@ -698,15 +639,17 @@ impl Entry {
 impl Jump {
     /// Raises the snow to a lip with a landing below it, steeper than the hill,
     /// so that the skier comes down along the snow and not onto it.
-    fn sculpt(&self, h: &mut [f32], mask: &mut [u8], (at, d): ((f64, f64), (f64, f64))) {
+    fn sculpt(&self, land: &mut Grid, (at, d): ((f64, f64), (f64, f64))) {
         const FACE: f64 = 3.;
+        let Grid { h, mask, n, m } = land;
+        let (n, m) = (*n, *m);
         let (landing, length) = match self.lip {
             Lip::Kicker => (0.25, 30.),
             Lip::Drop => (0.5, 34.),
         };
         let reach = 70. + 2. * self.width;
         let posts = |c: f64| {
-            ((c - reach) * 0.5).max(0.) as usize..=(((c + reach) * 0.5) as usize).min(N - 1)
+            ((c - reach) * 0.5).max(0.) as usize..=(((c + reach) * 0.5) as usize).min(n - 1)
         };
         for j in posts(at.1) {
             for i in posts(at.0) {
@@ -722,13 +665,13 @@ impl Jump {
                 let down = lerp(tail, 1., ease(FACE, 0., run));
                 let rise = self.height * up * down * ease(1.5, 1., side);
                 if rise > 0. {
-                    h[j * N + i] += rise as f32;
+                    h[j * n + i] += rise as f32;
                 }
                 // Nothing to hit on the way in or where the skier comes down.
                 if side < 1.6 && (-40. ..70.).contains(&run) && i % 2 == 0 && j % 2 == 0 {
-                    mask[j / 2 * M + i / 2] |= CLEAR;
+                    mask[j / 2 * m + i / 2] |= CLEAR;
                     if (-self.ramp..12.).contains(&run) {
-                        mask[j / 2 * M + i / 2] |= BUILT;
+                        mask[j / 2 * m + i / 2] |= BUILT;
                     }
                 }
             }
@@ -766,9 +709,17 @@ fn even_out(values: &[f64], spread: f64) -> Vec<f64> {
 }
 
 impl Run {
+    pub fn fits(&self) -> bool {
+        self.width > 0.
+            && self.even > 0.
+            && self.bank.is_finite()
+            && self.clear.is_none_or(|c| c >= 0.)
+    }
     /// Shapes the ground along `path`, in steps of about a metre, from `from`
     /// metres on. Keeps the height of the hill over long stretches.
-    fn sculpt(&self, h: &mut [f32], mask: &mut [u8], path: &[(f64, f64)], from: f64) {
+    fn sculpt(&self, land: &mut Grid, path: &[(f64, f64)], from: f64) {
+        let Grid { h, mask, n, m } = land;
+        let (n, m) = (*n, *m);
         // Round the corners of the line.
         let (xs, zs): (Vec<_>, Vec<_>) = path.iter().copied().unzip();
         let (xs, zs) = (even_out(&xs, 20.), even_out(&zs, 20.));
@@ -780,7 +731,7 @@ impl Run {
             (dx / length, dz / length)
         };
         let ground = |x: f64, z: f64| {
-            crate::weights(x, z, 2., N)
+            crate::weights(x, z, 2., n)
                 .iter()
                 .map(|&(k, w)| h[k] as f64 * w)
                 .sum::<f64>()
@@ -800,16 +751,17 @@ impl Run {
         let floor = even_out(&heights, self.even);
 
         // The nearest point of the line to each post beside it.
-        let reach = 2. * self.width;
+        let clear = self.clear.map_or(1.2, |c| c / self.width);
+        let reach = self.width * clear.max(2.);
         let posts = |c: f64| {
-            ((c - reach).max(0.) * 0.5).ceil() as usize..=(((c + reach) * 0.5) as usize).min(N - 1)
+            ((c - reach).max(0.) * 0.5).ceil() as usize..=(((c + reach) * 0.5) as usize).min(n - 1)
         };
-        let mut near = std::collections::BTreeMap::new();
+        let mut near = vec![(f64::INFINITY, 0); n * n];
         for k in 0..xs.len() {
             for j in posts(zs[k]) {
                 for i in posts(xs[k]) {
                     let d = (i as f64 * 2. - xs[k]).hypot(j as f64 * 2. - zs[k]);
-                    let best = near.entry(j * N + i).or_insert((d, k));
+                    let best = &mut near[j * n + i];
                     if d < best.0 {
                         *best = (d, k);
                     }
@@ -817,11 +769,19 @@ impl Run {
             }
         }
         let end = path.len() as f64;
-        for (post, (d, k)) in near {
+        for (post, (d, k)) in near.into_iter().enumerate() {
+            if d == f64::INFINITY {
+                continue;
+            }
             let run = k as f64;
             let side = d / self.width;
-            let weight =
-                ease(from, from + 120., run) * ease(end, end - 120., run) * ease(2., 1., side);
+            let ends = ease(from, from + 120., run) * ease(end, end - 120., run);
+            let (i, j) = (post % n, post / n);
+            if ends > 0. && i % 2 == 0 && j % 2 == 0 && side <= clear {
+                let groomed = self.groomed && side <= 1.;
+                mask[j / 2 * m + i / 2] |= CLEAR | if groomed { GROOM | TRAIL } else { 0 };
+            }
+            let weight = ends * ease(2., 1., side);
             if weight <= 0. {
                 continue;
             }
@@ -829,28 +789,24 @@ impl Run {
             let bank = side * side - 2. * (side - 1.).max(0.).powi(2);
             // Between samples the floor falls away evenly.
             let (dx, dz) = along(k);
-            let (i, j) = (post % N, post / N);
             let past = (i as f64 * 2. - xs[k]) * dx + (j as f64 * 2. - zs[k]) * dz;
             let (a, b) = (k.saturating_sub(1), (k + 1).min(floor.len() - 1));
             let grade = (floor[b] - floor[a]) / (xs[b] - xs[a]).hypot(zs[b] - zs[a]).max(1e-9);
             let bed = floor[k] + grade * past.clamp(-1., 1.) + self.bank * bank;
             h[post] = lerp(h[post] as f64, bed, weight) as f32;
-            if i % 2 == 0 && j % 2 == 0 && side <= 1.2 {
-                mask[j / 2 * M + i / 2] |= CLEAR;
-            }
         }
     }
 }
 
 // Break up the exposed crags after cutting the cirques. Measure the broad
 // incline over eight metres so little ripples cannot nucleate new cliffs.
-fn fracture_rock(h: &mut [f32], seed: u64, r: Relief) {
+fn fracture_rock(h: &mut [f32], n: usize, seed: u64, r: Relief) {
     let bed = h.to_vec();
-    for j in 2..N - 2 {
-        for i in 2..N - 2 {
-            let k = j * N + i;
+    for j in 2..n - 2 {
+        for i in 2..n - 2 {
+            let k = j * n + i;
             let dx = bed[k + 2] - bed[k - 2];
-            let dz = bed[k + 2 * N] - bed[k - 2 * N];
+            let dz = bed[k + 2 * n] - bed[k - 2 * n];
             let amount = ease(0.84, 1.32, dx.hypot(dz) as f64 / 8.);
             if amount == 0. {
                 continue;
@@ -869,7 +825,7 @@ fn fracture_rock(h: &mut [f32], seed: u64, r: Relief) {
 }
 
 // Each cluster descends in irregular steps. Rotate each cap locally.
-fn pillows(h: &mut [f32], seed: u64, cx: f64, cz: f64, w: f64, l: f64, a: f64) {
+fn pillows(h: &mut [f32], n: usize, seed: u64, cx: f64, cz: f64, w: f64, l: f64, a: f64) {
     let mut rng = firn_sim::math::Pcg32::new(seed, cx as u64);
     for _ in 0..16 {
         let mut x = cx + rng.range(-w, w);
@@ -879,12 +835,12 @@ fn pillows(h: &mut [f32], seed: u64, cx: f64, cz: f64, w: f64, l: f64, a: f64) {
             let (c, s) = (cos(angle), sin(angle));
             let size = rng.range(4.6, 9.7);
             let amp = rng.range(1.5, a);
-            for j in ((z - 11.) * 0.5) as usize..=(((z + 11.) * 0.5) as usize).min(N - 1) {
-                for i in ((x - 11.) * 0.5) as usize..=(((x + 11.) * 0.5) as usize).min(N - 1) {
+            for j in ((z - 11.) * 0.5) as usize..=(((z + 11.) * 0.5) as usize).min(n - 1) {
+                for i in ((x - 11.) * 0.5) as usize..=(((x + 11.) * 0.5) as usize).min(n - 1) {
                     let (dx, dz) = (i as f64 * 2. - x, j as f64 * 2. - z);
                     let d = ((dx * c + dz * s) / size).powi(2)
                         + ((dz * c - dx * s) / (size * 0.72)).powi(2);
-                    h[j * N + i] += (amp * ease(1., 0., d)) as f32;
+                    h[j * n + i] += (amp * ease(1., 0., d)) as f32;
                 }
             }
             x += rng.range(-9., 9.);
@@ -952,25 +908,25 @@ fn neighbors(i: usize, n: usize) -> [(usize, f32); 8] {
     ]
 }
 
-fn erode(h: &mut [f32]) {
-    for _ in 0..5 {
-        drain(h, C);
-        let area = flow(h, C);
-        for i in C..h.len() - C {
-            if i % C == 0 || i % C == C - 1 {
+fn erode(h: &mut [f32], n: usize, wear: Wear) {
+    for _ in 0..wear.rain {
+        drain(h, n);
+        let area = flow(h, n);
+        for i in n..h.len() - n {
+            if i % n == 0 || i % n == n - 1 {
                 continue;
             }
-            let rise = (h[i + 1] - h[i - 1]).hypot(h[i + C] - h[i - C]) * 0.5;
+            let rise = (h[i + 1] - h[i - 1]).hypot(h[i + n] - h[i - n]) * 0.5;
             h[i] -= (0.004 * area[i].sqrt()).min(0.082) * rise;
         }
     }
-    for _ in 0..4 {
+    for _ in 0..wear.slides {
         let mut next = h.to_vec();
-        for i in C..h.len() - C {
-            if i % C == 0 || i % C == C - 1 {
+        for i in n..h.len() - n {
+            if i % n == 0 || i % n == n - 1 {
                 continue;
             }
-            for (j, d) in neighbors(i, C) {
+            for (j, d) in neighbors(i, n) {
                 let slip = 0.105 * ((h[i] - h[j]) * d - 7.6).max(0.);
                 next[i] -= slip;
                 next[j] += slip;
@@ -978,7 +934,7 @@ fn erode(h: &mut [f32]) {
         }
         h.copy_from_slice(&next)
     }
-    drain(h, C)
+    drain(h, n)
 }
 
 // Priority flood from the open boundary. One representable step guarantees

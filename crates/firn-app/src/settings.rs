@@ -1,8 +1,10 @@
 //! Render configuration (`Settings`), hot-reload helper, and persistent user
 //! preferences (`UserSettings`) behind the [`Storage`] trait (SPEC 5.1, 14).
 
-use firn_sim::{ski::SkiPreset, weather::CustomWeather};
+use firn_sim::{sim::Spawn, ski::SkiPreset, weather::CustomWeather};
+use firn_world::{Mountain, mountains};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Default user settings baked from `data/settings.ron`.
 pub const DEFAULT_SETTINGS_RON: &str = include_str!("../../../data/settings.ron");
@@ -339,19 +341,31 @@ pub struct UserSettings {
     /// Native window options. The browser owns both.
     pub fullscreen: bool,
     pub vsync: bool,
-    /// Last selected drop point (`0..6`, or `6` for Test Hill).
+    /// The mountain or park chosen last, or [`TEST_HILL`].
+    #[serde(default)]
+    pub place: String,
+    /// The drop chosen last there.
     pub drop_index: usize,
+    /// Those chosen last in the other places.
+    pub drops: BTreeMap<String, usize>,
     pub ski: SkiPreset,
     /// `0..4` for weather presets, `4` for Custom.
     pub weather_index: usize,
     pub custom_weather: CustomWeather,
     pub time_of_day: TimeOfDay,
-    /// Terrain coordinates persist across weather changes, never across worlds.
-    pub mountain_pin: Option<(u64, firn_sim::sim::Spawn)>,
-    pub test_hill_pin: Option<firn_sim::sim::Spawn>,
+    /// A pin for each place. It stays when the weather changes.
+    pub pins: BTreeMap<String, Spawn>,
+    /// Where pins were kept while there was one mountain. Only read.
+    #[serde(skip_serializing)]
+    pub(crate) mountain_pin: Option<(u64, Spawn)>,
+    #[serde(skip_serializing)]
+    pub(crate) test_hill_pin: Option<Spawn>,
     /// Body, clothes and gear of the skier.
     pub look: crate::character::Look,
 }
+
+/// Stands for the Test Hill where others have the id of a mountain.
+pub const TEST_HILL: &str = "test-hill";
 
 impl Default for UserSettings {
     fn default() -> Self {
@@ -376,11 +390,14 @@ impl Default for UserSettings {
             show_fps: false,
             fullscreen: false,
             vsync: true,
+            place: mountains()[0].id.clone(),
             drop_index: 3,
+            drops: BTreeMap::new(),
             ski: SkiPreset::AllMountain,
             weather_index: 0,
             custom_weather: CustomWeather::default(),
             time_of_day: TimeOfDay::LowSun,
+            pins: BTreeMap::new(),
             mountain_pin: None,
             test_hill_pin: None,
             look: Default::default(),
@@ -395,6 +412,46 @@ impl Default for UserSettings {
 impl UserSettings {
     pub fn blur_enabled(&self) -> bool {
         self.motion_blur && !self.reduced_motion
+    }
+
+    /// The mountain or park to ski, or none for the Test Hill.
+    pub fn mountain(&self) -> Option<&'static Arc<Mountain>> {
+        firn_world::mountain(&self.place)
+    }
+
+    /// Goes to another place, at the drop chosen last there.
+    pub fn choose_place(&mut self, id: &str) {
+        let left = std::mem::replace(&mut self.place, id.into());
+        self.drops.insert(left, self.drop_index);
+        self.drop_index = self.drops.remove(id).unwrap_or(0);
+        self.settle_place();
+    }
+
+    /// Makes sure there is such a place and such a drop.
+    fn settle_place(&mut self) {
+        let first = &mountains()[0].id;
+        // While there was one mountain, drop 6 meant the Test Hill.
+        if self.place.is_empty() {
+            self.place = if self.drop_index < 6 {
+                first
+            } else {
+                TEST_HILL
+            }
+            .into();
+        }
+        if let Some((_, pin)) = self.mountain_pin.take() {
+            self.pins.entry(first.clone()).or_insert(pin);
+        }
+        if let Some(pin) = self.test_hill_pin.take() {
+            self.pins.entry(TEST_HILL.into()).or_insert(pin);
+        }
+        if self.place != TEST_HILL && self.mountain().is_none() {
+            log::warn!("there is no place {:?}", self.place);
+            self.place.clone_from(first);
+            self.drop_index = 0;
+        }
+        let drops = self.mountain().map_or(1, |m| m.drops.len());
+        self.drop_index = self.drop_index.min(drops - 1);
     }
 
     /// Clamps every numeric and indexed field into valid ranges.
@@ -412,7 +469,7 @@ impl UserSettings {
         self.look_sensitivity = finite(self.look_sensitivity, 1.0, 0.25, 2.0);
         self.stick_deadzone = finite(self.stick_deadzone, 0.10, 0.02, 0.40);
         self.volumes = self.volumes.sanitized();
-        self.drop_index = self.drop_index.min(6);
+        self.settle_place();
         self.weather_index = self.weather_index.min(4);
         let range = |v: f64, default: f64, min: f64, max: f64| {
             if v.is_finite() {
@@ -885,6 +942,7 @@ mod tests {
                 ..Default::default()
             },
             drop_index: 999,
+            drops: [("firn".into(), 999)].into(),
             weather_index: 42,
             ..Default::default()
         };
@@ -892,8 +950,48 @@ mod tests {
         assert!((clean.fov - 57.0).abs() < 1e-6);
         assert_eq!(clean.rumble, 1.0);
         assert_eq!(clean.volumes.master, 0.0);
-        assert_eq!(clean.drop_index, 6);
+        let last = mountains()[0].drops.len() - 1;
+        assert_eq!(clean.drop_index, last);
         assert_eq!(clean.weather_index, 4);
+    }
+
+    /// From before there was a choice of mountains. `mountain_pin` starts with
+    /// the seed of the mountain.
+    #[test]
+    fn settings_from_the_one_mountain_open_as_they_were() {
+        let pin = "(x: 1500.0, z: 900.0, heading: (0.0, 0.0, 1.0), speed: 0.0)";
+        let old = format!(
+            "(schema_version: 1, fov: 61.0, drop_index: 4, mountain_pin: Some((27, {pin})), \
+             test_hill_pin: Some({pin}))"
+        );
+        // Whole, and with a mistake in it.
+        for text in [old.clone(), old.replace("fov: 61.0", "fov: wide")] {
+            let s = UserSettings::from_ron_recover(&text);
+            assert_eq!((s.place.as_str(), s.drop_index), ("firn", 4));
+            assert_eq!(s.pins["firn"].x, 1500.0);
+            assert_eq!(s.pins[TEST_HILL].z, 900.0);
+            let again = UserSettings::from_ron_recover(&s.to_ron().unwrap());
+            assert_eq!(again, s);
+        }
+        let hill = UserSettings::from_ron_recover("(drop_index: 6)");
+        assert_eq!((hill.place.as_str(), hill.drop_index), (TEST_HILL, 0));
+        assert!(hill.mountain().is_none());
+    }
+
+    #[test]
+    fn every_place_remembers_its_drop() {
+        let mut s = UserSettings {
+            drop_index: 5,
+            ..UserSettings::default()
+        };
+        s.choose_place(TEST_HILL);
+        assert_eq!(s.drop_index, 0);
+        let mut s = UserSettings::from_ron_recover(&s.to_ron().unwrap());
+        s.choose_place("firn");
+        assert_eq!((s.place.as_str(), s.drop_index), ("firn", 5));
+        // A place that is gone, or not here yet.
+        let s = UserSettings::from_ron_recover("(place: \"atlantis\", drop_index: 4)");
+        assert_eq!((s.place.as_str(), s.drop_index), ("firn", 0));
     }
 
     #[test]

@@ -1064,6 +1064,7 @@ impl Animator {
 
         // --- 4. ARMS IK & POLES ---
         let carve_depth = smoothstep(0., 0.55, turn.abs()) * (1. - tuck);
+        let stroke = snapshot.control.stroke;
         let arm_bump_lag_y = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.85).clamp(-0.08, 0.08);
 
         for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
@@ -1163,6 +1164,20 @@ impl Animator {
             local_target +=
                 DVec3::new(sign * 0.025, -0.025, 0.065) * self.pole_plants[side_idx].flick();
 
+            // Pushing off: both hands reach, drive back past the hips and
+            // swing forward again.
+            if stroke > 0. {
+                let reach = DVec3::new(sign * 0.27, -0.10, 0.52);
+                let finish = DVec3::new(sign * 0.36, -0.52, -0.16);
+                local_target = if stroke <= 1. {
+                    let u = smoothstep(0.08, 1., stroke);
+                    let dip = DVec3::NEG_Y * 0.10 * (u * std::f64::consts::PI).sin();
+                    reach.lerp(finish, u) + dip
+                } else {
+                    finish.lerp(local_target, smoothstep(1., 1.9, stroke))
+                };
+            }
+
             // Breathing & subtle shake on hands.
             local_target.y += breath * 0.008 + shake_y * 0.8;
 
@@ -1181,7 +1196,13 @@ impl Animator {
             };
 
             // Critically damped spring smoothing in Spine3 local frame.
-            self.hand_springs[side_idx].step(clamped_local, self.tuning.hand_spring_omega, 1.0, dt);
+            let quick = if stroke > 0. { 2. } else { 1. };
+            self.hand_springs[side_idx].step(
+                clamped_local,
+                self.tuning.hand_spring_omega * quick,
+                1.0,
+                dt,
+            );
             let hand_target_world = spine3_tf.point(self.hand_springs[side_idx].pos);
 
             // Clavicle subtle shrug/protraction following arm target.
@@ -1323,13 +1344,17 @@ impl Animator {
             } else {
                 0.
             };
+            // Both tips stay in the snow behind the hands through a push.
+            let pushing = smoothstep(0., 0.12, stroke) * (1. - smoothstep(1., 1.25, stroke));
+            let beside =
+                (sign * across - travel_fwd * 0.5).lerp(sign * across * 0.15 - travel_fwd, pushing);
             let (grip_p, pole_dir) = self.pole_plants[side_idx].swing(
                 grip_p,
                 Hold {
                     trail: trail_world_dir,
                     lift: self.tuning.pole_carry * moving,
-                    drag,
-                    beside: sign * across - travel_fwd * 0.5,
+                    drag: drag.max(pushing),
+                    beside,
                 },
                 snow_up,
                 sign * across + travel_fwd * 0.18,

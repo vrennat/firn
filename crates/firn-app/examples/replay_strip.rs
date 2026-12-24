@@ -25,7 +25,7 @@ use firn_sim::snow::{SnowTuning, SurfaceKind};
 use firn_sim::terrain::{Obstacle, ObstacleKind, Terrain};
 use firn_sim::test_hill::{Lane, TestHill};
 use firn_sim::weather::presets;
-use firn_world::{DEFAULT_SEED, World};
+use firn_world::{World, mountains};
 use glam::{DQuat, DVec3, Mat3, Mat4, Vec3, Vec4};
 
 const PANEL_W: usize = 420;
@@ -836,7 +836,7 @@ fn main() {
     // 2. Real mountain (firn_world) with Bluebird Powder weather preset:
     //    (a) High-alpine drop point (steep sculpted relief)
     //    (b) Lower treed glade/piste descent (real pine trees & boulders for obstacle/LOS stress!)
-    let mut world = World::generate(DEFAULT_SEED).expect("generate world");
+    let mut world = World::build(&mountains()[0]).expect("build world");
     let preset = presets()
         .into_iter()
         .next()

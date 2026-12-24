@@ -1,31 +1,42 @@
-//! Firn's southern face. Positions are metres from the NW corner, heights ASL.
+//! The mountains and parks of Firn. Positions are metres from the NW corner,
+//! heights ASL.
 #![forbid(unsafe_code)]
 pub use firn_sim;
 mod generate;
+mod miniature;
+mod mountain;
 #[cfg(feature = "fit")]
 pub mod real;
 mod sample;
 pub mod stats;
-pub use generate::{Jump, Lip, Mountain, Relief, Stamp};
-pub const N: usize = 1601;
-pub const M: usize = 801;
-pub const DEFAULT_SEED: u64 = 27;
+pub use generate::{Jump, Lip, Relief, Stamp};
+pub use miniature::{Cover, Miniature};
+pub use mountain::{Descent, Kind, Mountain, VALLEY, mountain, mountains};
+use std::sync::Arc;
+
+/// Bare ground at posts 2 m apart, `n` to a side, and what was done to it at
+/// posts 4 m apart, `m` to a side. Row-major, north to south.
 pub struct Mountainside {
+    mountain: Arc<Mountain>,
     ground: Vec<f32>,
     mask: Vec<u8>,
-    seed: u64,
-    drops: [(String, f64, f64); 6],
 }
 impl Mountainside {
+    fn n(&self) -> usize {
+        self.mountain.size / 2 + 1
+    }
+    fn m(&self) -> usize {
+        self.mountain.size / 4 + 1
+    }
     pub fn statistics(&self) -> stats::Stats {
-        stats::measure(&self.ground, N)
+        stats::measure(&self.ground, self.n())
     }
 }
 
 mod cache;
 mod maps;
 mod snow;
-pub use cache::WorldDecode;
+pub use cache::{WorldDecode, is_current};
 use firn_sim::{
     snow::{ContactProfile, SurfaceDesc},
     terrain::{Bounds, Obstacle, SurfacePoint, Terrain},
@@ -35,7 +46,6 @@ pub use maps::Land;
 use sample::Sample;
 pub use snow::WeatherBake;
 
-pub const MOUNTAIN: &str = include_str!("../../../data/mountain.ron");
 pub const TARGETS: &str = include_str!("../../../data/terrain_targets.ron");
 
 #[derive(Clone, Debug)]
@@ -69,74 +79,86 @@ fn weights(x: f64, z: f64, step: f64, n: usize) -> [(usize, f64); 4] {
         (k + n + 1, u * v),
     ]
 }
-fn nearest(x: f64, z: f64) -> usize {
-    let index = |v: f64| ((v * 0.25).round() as usize).min(M - 1);
-    index(z) * M + index(x)
-}
 impl World {
     /// Builds bare ground. Apply the chosen conditions before starting a run.
-    pub fn generate(seed: u64) -> Result<Self, String> {
-        let targets: stats::Targets = ron::from_str(TARGETS).map_err(|e| e.to_string())?;
-        Ok(Self::from_ground(
-            Mountain::parse(MOUNTAIN)?.generate_ground(seed, targets.fit),
-        ))
+    pub fn build(mountain: &Arc<Mountain>) -> Result<Self, String> {
+        Self::build_telling(mountain, &|_| {})
     }
-    pub fn from_ground(side: Mountainside) -> Self {
+    /// The same, and tells how far it is, up to 1.
+    pub fn build_telling(mountain: &Arc<Mountain>, tell: &dyn Fn(f32)) -> Result<Self, String> {
+        /// Share of the time that shaping the ground takes.
+        const GROUND: f32 = 0.7;
+        mountain.check_stored()?;
+        let relief = match mountain.relief {
+            Some(r) => r,
+            None => {
+                let targets: stats::Targets = ron::from_str(TARGETS).map_err(|e| e.to_string())?;
+                targets.fit
+            }
+        };
+        let side = mountain.shape(relief, &|done| tell(GROUND * done));
+        tell(GROUND);
         let horizon = maps::skyline(&side);
-        Self::assemble(side, horizon)
+        tell(0.85);
+        let world = Self::assemble(side, horizon);
+        tell(1.);
+        Ok(world)
     }
     fn assemble(side: Mountainside, horizon: Vec<maps::Horizon>) -> Self {
-        let mut world = Self {
-            grid: side
-                .ground
-                .iter()
-                .map(|&y| Sample { y, amplitude: 0. })
-                .collect(),
-            land: maps::derive(&side),
-            side,
-            horizon,
-            placement: Default::default(),
-            snow: snow::Snow::bare(),
-            drops: vec![],
-        };
-        world.placement = maps::Placement::build(&world);
-        world.update_drops();
+        let mut world = Self::bare(side, horizon);
+        world.furnish();
         world
     }
+    /// Puts down trees, rocks and drop points.
+    fn furnish(&mut self) {
+        self.placement = maps::Placement::build(self);
+        self.update_drops();
+    }
     fn update_drops(&mut self) {
-        self.drops = self
-            .side
-            .drops
-            .iter()
-            .map(|(name, x, z)| {
-                let s = self.surface(*x, *z);
+        self.drops = (self.side.mountain.drops.iter())
+            .map(|drop| {
+                let (x, z) = drop.at;
+                let s = self.surface(x, z);
                 let facing = (-DVec3::Y + s.normal() * s.normal().y).normalize_or(DVec3::Z);
                 DropPoint {
-                    name: name.clone(),
-                    position: DVec3::new(*x, s.height, *z),
+                    name: drop.name.clone(),
+                    position: DVec3::new(x, s.height, z),
                     facing,
                 }
             })
             .collect()
     }
-    pub fn seed(&self) -> u64 {
-        self.side.seed
+    /// What this was built from.
+    pub fn mountain(&self) -> &Arc<Mountain> {
+        &self.side.mountain
     }
-    /// Row-major, north to south, stride N.
+    /// Length of each side, m.
+    pub fn size(&self) -> f64 {
+        self.side.mountain.size as f64
+    }
+    fn nearest(&self, x: f64, z: f64) -> usize {
+        let m = self.side.m();
+        let index = |v: f64| ((v * 0.25).round() as usize).min(m - 1);
+        index(z) * m + index(x)
+    }
+    /// Heights every 2 m, `posts()` to a row, west to east and north to south.
     pub fn ground(&self) -> &[f32] {
         &self.side.ground
     }
+    pub fn posts(&self) -> usize {
+        self.side.n()
+    }
     pub fn land(&self, x: f64, z: f64) -> &Land {
-        &self.land[nearest(x, z)]
+        &self.land[self.nearest(x, z)]
     }
     pub fn statistics(&self) -> stats::Stats {
         self.side.statistics()
     }
     pub fn groomed(&self, x: f64, z: f64) -> bool {
-        self.side.mask[nearest(x, z)] & generate::GROOM != 0
+        self.side.mask[self.nearest(x, z)] & generate::GROOM != 0
     }
     pub fn piste(&self, x: f64, z: f64) -> bool {
-        self.side.mask[nearest(x, z)] & generate::TRAIL != 0
+        self.side.mask[self.nearest(x, z)] & generate::TRAIL != 0
     }
     pub fn drop_points(&self) -> &[DropPoint] {
         &self.drops
@@ -151,7 +173,7 @@ impl World {
 impl Terrain for World {
     #[inline]
     fn surface(&self, x: f64, z: f64) -> SurfacePoint {
-        sample::sample(&self.grid, N, x, z)
+        sample::sample(&self.grid, self.side.n(), x, z)
     }
     fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
         let p = self.snow.parts(x, z);
@@ -173,9 +195,12 @@ impl Terrain for World {
         Bounds {
             min_x: 0.,
             min_z: 0.,
-            max_x: 3200.,
-            max_z: 3200.,
+            max_x: self.size(),
+            max_z: self.size(),
         }
+    }
+    fn valley(&self) -> Option<f64> {
+        Some(self.mountain().heights.0)
     }
     fn obstacles(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
         self.placement.visit(x, z, r, visit)

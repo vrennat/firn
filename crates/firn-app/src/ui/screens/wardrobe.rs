@@ -347,7 +347,7 @@ impl Page<'_> {
                 picked = Some(dress);
             }
             if part == Part::Skis {
-                self.note(ui, "Looks only. How they ski is chosen under MOUNTAIN.");
+                self.note(ui, "Looks only. How they ski is chosen under MOUNTAINS.");
             }
         }
         picked

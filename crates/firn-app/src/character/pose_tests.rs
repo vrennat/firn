@@ -622,3 +622,43 @@ fn hands_are_quiet_in_the_air_until_balance_is_lost() {
     let (calm, lost) = (widest(calm), widest(&lost[60..90]));
     assert!(lost > calm + 0.15, "arms fight for balance: {calm} {lost}");
 }
+
+/// Pushing off has to show: hands from in front of the hips to behind them,
+/// with both tips in the snow.
+#[test]
+fn a_push_drives_both_hands_past_the_hips() {
+    let mut s = on_snow(0.);
+    s.velocity = DVec3::Z * 2.;
+    let mut anim = Animator::new(&CharacterTuning::default());
+    for _ in 0..60 {
+        anim.update(&s, &flat());
+    }
+    let mut seen = vec![];
+    for i in 1..=30 {
+        s.control.stroke = f64::from(i) / 30.;
+        let pose = anim.update(&s, &flat());
+        let skel = anim.skeleton();
+        let at = |bone| skel.world_bone_position(bone, pose.origin, &pose.bones);
+        let hips = at(Bone::Pelvis).z;
+        let hands = [Bone::HandL, Bone::HandR].map(|hand| at(hand).z - hips);
+        let tips = [Bone::PoleL, Bone::PoleR].map(|pole| {
+            (at(pole) - skel.world_bone_rotation(pole, &pose.bones) * DVec3::Y * skel.pole_len).y
+        });
+        seen.push((hands, tips));
+    }
+    let (first, last) = (seen[4], seen[29]);
+    println!(
+        "hands from {:.2?} to {:.2?} m ahead of the hips",
+        first.0, last.0
+    );
+    for side in 0..2 {
+        assert!(first.0[side] > 0.25 && last.0[side] < 0.0);
+        for (_, tips) in &seen[5..] {
+            assert!(
+                tips[side].abs() < 0.03,
+                "tip {:.3} m off the snow",
+                tips[side]
+            );
+        }
+    }
+}

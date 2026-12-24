@@ -146,11 +146,7 @@ impl GameSession {
             && let Some(pin) = self.ride.pin()
             && Some(pin) != old_pin
         {
-            if let Some(world) = self.ride.hill.world() {
-                self.settings.mountain_pin = Some((world.seed(), pin));
-            } else {
-                self.settings.test_hill_pin = Some(pin);
-            }
+            self.settings.pins.insert(self.ride.place().into(), pin);
             self.settings_dirty = true;
             self.pin_toast_timer = 1.6;
             self.play_ui(UiSound::Select);

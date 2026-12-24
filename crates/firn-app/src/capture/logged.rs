@@ -4,7 +4,7 @@
 //! hill, and up. Several moments (`AT=17.6,18.4`) and several places
 //! (`EYE=0.4,-4.2,1.4/3.6,1.6,1.3`) give a picture each, `run-MOMENT-PLACE.png`.
 use super::{Gpu, Renderer, Ride, read_pixels, save};
-use crate::{camera::View, game::loader::load_or_generate_sync, runlog::Run};
+use crate::{camera::View, game::loader::load_or_build, runlog::Run};
 use firn_sim::{sim::TICK, snapshot::Snapshot, test_hill::Lane};
 use glam::DVec3;
 use std::path::Path;
@@ -37,10 +37,10 @@ pub(super) fn run(
     let run = Run::parse(&text)?;
     let h = run.header;
     let (start, inputs) = run.legs.into_iter().next().ok_or("the run is empty")?;
-    let mut ride = match h.mountain {
-        Some((_, key)) => {
-            let world = load_or_generate_sync(&key.preset(), &h.snow)?;
-            Ride::real_mountain(world, start.spawn, h.setup, h.skier.clone(), h.snow.clone())?
+    let mut ride = match h.mountain()? {
+        Some((place, key)) => {
+            let world = load_or_build(place, &key.preset(), &h.snow)?;
+            Ride::real_mountain(world, start.spawn, h.setup, h.skier.clone(), h.snow.clone())
         }
         None => Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone()),
     };

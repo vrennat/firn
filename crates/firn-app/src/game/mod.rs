@@ -6,6 +6,7 @@ pub mod loader;
 mod menus;
 pub(crate) use menus::weather_sliders;
 pub use menus::{Confirm, MenuItem, Tone};
+pub mod places;
 mod runs;
 mod skiing;
 mod stats;
@@ -25,7 +26,7 @@ use crate::{
         toggle_pause as replay_toggle_pause, toggle_slow_motion,
     },
     ride::{Ride, drop_spawn, wind_from_preset},
-    settings::{Settings as RenderSettings, Storage, TimeOfDay, UserSettings},
+    settings::{Settings as RenderSettings, Storage, TEST_HILL, TimeOfDay, UserSettings},
     ui::prompts::PadStyle,
 };
 use firn_sim::{
@@ -39,8 +40,9 @@ use firn_sim::{
     test_hill::Lane,
     weather::{CustomWeather, WeatherPreset, custom as custom_weather, presets as weather_presets},
 };
-use firn_world::World;
+use firn_world::{Mountain, World, mountains};
 use glam::{DVec2, DVec3};
+use std::sync::Arc;
 
 use loader::{LoadProgress, WorldLoader};
 use trail::{LineOverlay, Trail};
@@ -49,6 +51,7 @@ use trail::{LineOverlay, Trail};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostLoadTarget {
     Title,
+    Overview,
     DropIn,
 }
 
@@ -67,6 +70,8 @@ pub enum Screen {
         next: PostLoadTarget,
     },
     Title,
+    /// Where to ski: every mountain and park.
+    Places,
     Overview,
     Skiing,
     LookBack,
@@ -123,32 +128,23 @@ impl OverviewTab {
 }
 
 /// Fingerprint of the weather & snow tuning currently baked into the loaded `World`.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct WeatherKey {
     weather_index: usize,
     custom: CustomWeather,
     snow_tune: SnowTuning,
 }
 
-/// Static metadata for the six mountain drop points + Test Hill option.
+/// What the menus say about a drop.
 #[derive(Clone, Debug)]
 pub struct DropInfo {
     pub name: String,
     pub elevation_m: i32,
     pub vertical_m: i32,
     pub pitch_deg: i32,
-    pub tagline: &'static str,
+    pub tagline: String,
     pub is_test_hill: bool,
 }
-
-const DROP_TAGLINES: [&str; 6] = [
-    "Wide summit apron into rolling bowls and glades",
-    "Steep alpine chute funneling onto a high-speed apron",
-    "Exposed wind-scoured spine ridge with sustained pitch",
-    "Classic freeride amphitheatre with open fall-line turns",
-    "Playful tree-line pillows and natural rollovers",
-    "Top-to-bottom groomed corduroy piste with banked turns",
-];
 
 /// Simple deterministic attract-mode pilot producing real [`InputFrame`]s so the
 /// Title screen showcases live real-physics skiing.
@@ -181,6 +177,10 @@ impl AttractPilot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
     None,
+    GoPlaces,
+    SelectPlace(usize),
+    /// Goes to the place in focus.
+    ChoosePlace,
     GoOverview,
     DropTestHill,
     OpenSettings,
@@ -253,6 +253,8 @@ pub struct GameSession {
     pub scout_from_overview: bool,
     // Menu focus indices for seamless gamepad/keyboard navigation
     pub title_focus: usize,
+    /// Counts in `places()`.
+    pub places_focus: usize,
     pub overview_tab: OverviewTab,
     /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
     pub(crate) custom_focus: usize,
@@ -296,15 +298,12 @@ pub struct GameSession {
 impl GameSession {
     /// Creates a new interactive session starting on the non-blocking Loading
     /// screen so the window opens immediately while the mountain loads/generates.
-    pub fn new_async(settings: UserSettings, initial_drop: Option<usize>) -> Self {
-        let mut settings = settings.sanitized();
-        if let Some(d) = initial_drop {
-            settings.drop_index = d.min(6);
-        }
-        let mut session = Self::with_test_hill(settings);
-        let mut loader = WorldLoader::new();
-        loader.start_initial_load(session.active_weather(), session.snow_tune.clone());
-        session.loader = Some(loader);
+    pub fn new_async(settings: UserSettings) -> Self {
+        let mut session = Self::with_test_hill(settings.sanitized());
+        session.start_loading();
+        // The models for the list take a moment. Have them ready.
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(places::places);
         session.screen = Screen::Loading {
             next: PostLoadTarget::Title,
         };
@@ -328,6 +327,7 @@ impl GameSession {
         let ride =
             Ride::real_test_hill(Lane::Groomed, setup, skier_tune.clone(), snow_tune.clone());
         let last_snapshot = ride.snapshot().clone();
+        let drop_infos = fallback_drop_infos(settings.mountain());
         let mut session = Self {
             screen: Screen::Title,
             ride,
@@ -344,7 +344,7 @@ impl GameSession {
             last_snapshot,
             last_view: View::default(),
             live_view: View::default(),
-            drop_infos: fallback_drop_infos(),
+            drop_infos,
             weather_presets,
             restart_hold_progress: 0.0,
             crash_timer: 0.0,
@@ -356,6 +356,7 @@ impl GameSession {
             settings_dirty: false,
             scout_from_overview: false,
             title_focus: 0,
+            places_focus: 0,
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
             options_tab: OptionsTab::default(),
@@ -397,9 +398,10 @@ impl GameSession {
     pub fn new_sync(settings: UserSettings, use_mountain: bool) -> Result<Self, String> {
         let mut session = Self::with_test_hill(settings.sanitized());
         if use_mountain {
+            let mountain = session.settings.mountain().unwrap_or(&mountains()[0]);
             let world =
-                loader::load_or_generate_sync(&session.active_weather(), &session.snow_tune)?;
-            session.install_world(world)?;
+                loader::load_or_build(mountain, &session.active_weather(), &session.snow_tune)?;
+            session.install_world(world);
         }
         session.last_view = session.camera.update(
             &session.last_snapshot,
@@ -413,7 +415,10 @@ impl GameSession {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn recorded_mountain(&self) -> Option<(u64, WeatherKey)> {
-        Some((self.ride.hill.world()?.seed(), self.weather_key.clone()?))
+        Some((
+            self.ride.hill.world()?.mountain().seed,
+            self.weather_key.clone()?,
+        ))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -537,6 +542,7 @@ impl GameSession {
             || matches!(
                 self.screen,
                 Screen::Pause
+                    | Screen::Places
                     | Screen::LookBack
                     | Screen::Loading { .. }
                     | Screen::Settings {
@@ -718,6 +724,7 @@ impl GameSession {
         match self.screen {
             Screen::Loading { next } => self.step_loading(next),
             Screen::Title => self.step_title(dt_clamped, actions),
+            Screen::Places => self.step_places(actions),
             Screen::Overview => self.step_overview(dt_clamped, look, actions),
             Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),
             Screen::LookBack => {
