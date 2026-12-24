@@ -111,6 +111,23 @@ struct Run {
     /// evenly it beats: 0 at random, 1 like a clock.
     hop: f64,
     beat: f64,
+    /// How the skis shake, on firm and in soft snow: squares of yaw, pitch and
+    /// edge angle about their own fifth of a second, degrees, and how many.
+    shake: [[f64; 4]; 2],
+}
+
+/// Adds up `Run::shake` from one ski's yaw, pitch and edge, 100 a second.
+fn shake(sum: &mut [[f64; 4]; 2], ski: &[([f64; 3], bool)]) {
+    const HALF: usize = 10;
+    for (i, near) in ski.windows(2 * HALF + 1).enumerate() {
+        let (now, soft) = ski[i + HALF];
+        let row = &mut sum[usize::from(soft)];
+        for j in 0..3 {
+            let mean = near.iter().map(|n| n.0[j]).sum::<f64>() / near.len() as f64;
+            row[j] += (now[j] - mean).powi(2);
+        }
+        row[3] += 1.0;
+    }
 }
 
 /// `hop` and `beat` from the load over body weight, 100 a second.
@@ -220,6 +237,7 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
     let mut r = Run::default();
     let (mut edged, mut asked, mut wags, mut last) = (0.0, 0.0, 0.0, None::<f64>);
     let (mut load, mut loads) = (1.0, Vec::new());
+    let mut skis: [Vec<([f64; 3], bool)>; 2] = Default::default();
     for (i, frame) in input.iter().enumerate() {
         let t = i as f64 * TICK;
         let steer = frame.steer();
@@ -295,6 +313,19 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
         if i % 10 != 0 {
             continue;
         }
+        if s.velocity.length() > 4.0 {
+            for (i, seen) in skis.iter_mut().enumerate() {
+                let f = s.boots[i].forward();
+                let mut yaw = f.x.atan2(f.z).to_degrees();
+                if let Some(([before, ..], _)) = seen.last() {
+                    yaw = before + (yaw - before + 540.0).rem_euclid(360.0) - 180.0;
+                }
+                let pitch = f.y.asin().to_degrees();
+                let edge = sim.skier.control.sense.edge[i].to_degrees();
+                let soft = sim.skier.skis[i].report.depth_mid > 0.05;
+                seen.push(([yaw, pitch, edge], soft));
+            }
+        }
         let skis = s.boots[0].forward() + s.boots[1].forward();
         let twist = angle(skis, s.upper.forward());
         r.twist = r.twist.max(twist.abs());
@@ -318,6 +349,7 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
     }
     r.swing /= r.stood.max(1.0);
     (r.hop, r.beat) = rhythm(&loads);
+    skis.iter().for_each(|ski| shake(&mut r.shake, ski));
     r.wag = f64::max(wags, 0.0) * 10.0 / r.stood.max(1.0);
     r
 }
@@ -387,8 +419,13 @@ fn main() {
     let line = |name: &str, all: &[Run]| {
         let n = all.len() as f64;
         let mean = |f: fn(&Run) -> f64| all.iter().map(f).sum::<f64>() / n;
+        let shake = |soft: usize| {
+            let sum = |j: usize| all.iter().map(|r| r.shake[soft][j]).sum::<f64>();
+            let rms = |j: usize| (sum(j) / sum(3).max(1.0)).sqrt();
+            format!("{:4.2} {:4.2} {:4.2}", rms(0), rms(1), rms(2))
+        };
         println!(
-            "{name:22} falls {:3}/{:<3} stood {:4.1} s  skid {:4.0}  chest off skis {:4.0}  chest swing {:4.0}/s  wags {:4.1}  air {:4.1} s  at {:2.0} m/s  hop {:4.2}  beat {:4.2}",
+            "{name:22} falls {:3}/{:<3} stood {:4.1} s  skid {:4.0}  chest off skis {:4.0}  chest swing {:4.0}/s  wags {:4.1}  air {:4.1} s  at {:2.0} m/s  hop {:4.2}  beat {:4.2}  shake firm {}  soft {}",
             all.iter().filter(|r| r.stood < SECONDS - 0.01).count(),
             all.len(),
             mean(|r| r.stood),
@@ -400,6 +437,8 @@ fn main() {
             mean(|r| r.speed),
             mean(|r| r.hop),
             mean(|r| r.beat),
+            shake(0),
+            shake(1),
         );
     };
     let of = |keep: &dyn Fn(&(usize, &str, &[InputFrame])) -> bool| -> Vec<Run> {
