@@ -24,6 +24,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         .split_once('-')
         .ok_or("expected robot-{hill|mountain}-action")?;
     let (trial, frames) = match action {
+        "overview" | "distant" if terrain == "mountain" => ("links-firm", 1),
         "links" => ("links-firm", 45),
         "carve" => ("links-firm", 105),
         "slip" => ("slip", 114),
@@ -114,6 +115,7 @@ pub(super) fn run(
     let extent = texture.size();
     let size = [extent.width, extent.height];
     let mut camera = Camera::default();
+    crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let mut crash = None;
     let mut csv = format!(
@@ -158,7 +160,22 @@ pub(super) fn run(
             }
             eprintln!("fell at frame {frame}");
         }
-        let view = camera.update(&s, &*ride.hill, DT, Default::default(), Default::default());
+        let view = match name {
+            "robot-mountain-overview" => {
+                camera.overview_view(ride.hill.world().unwrap(), 3, Default::default(), DT)
+            }
+            "robot-mountain-distant" => {
+                let focus = DVec3::new(1600., 2370., 1100.);
+                let direction = DVec3::new(0., -0.36, -1.).normalize();
+                crate::camera::View {
+                    eye: focus - direction * 3000.,
+                    direction,
+                    fov: 36.,
+                    roll: 0.,
+                }
+            }
+            _ => camera.update(&s, &*ride.hill, DT, Default::default(), Default::default()),
+        };
         renderer.draw(gpu, &target, size, &mut ride, &s, view);
         let cpu = ms();
         let wait = || {
