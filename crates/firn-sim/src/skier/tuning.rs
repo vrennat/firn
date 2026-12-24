@@ -55,6 +55,8 @@ pub struct SkierTuning {
     pub lean_rate: [f64; 3],
     /// Most edge used against the lean to correct balance while gliding, rad.
     pub counter_edge: f64,
+    /// How much quicker the body may start to tip than stop, times.
+    pub lean_start: f64,
     /// Edge rolled into a new turn before the body follows, rad.
     pub first_edge: f64,
     /// Least sideways push while leaning in further, as a share of the push that
@@ -211,9 +213,10 @@ impl Default for SkierTuning {
             edge_margin: 0.02,
             turn_rate: 5.0,
             balance: [8.24, 0.141],
+            lean_start: 1.0,
             lean_rate: [2.44, 1.73, 0.456],
             counter_edge: 0.0467,
-            first_edge: 0.0105,
+            first_edge: -0.08,
             least_push: 0.166,
             tail_trim: 0.149,
             deep_trim: 0.0335,

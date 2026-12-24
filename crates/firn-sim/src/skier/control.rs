@@ -406,6 +406,15 @@ impl Controller {
         // Holding against the slope and braking share the same grip.
         let most = lerp(most, fmin(most, t.brake_side * gn), drift);
         let push = clamp(carve + line, -most, most);
+        // Turning down the hill, gravity may bend the path more than asked, but
+        // skis left on their old edges still steer the other way. With the stick
+        // clearly over, cross to the new edges and let them turn the skis.
+        let over = self.turn.signum();
+        let push = lerp(
+            push,
+            over * fmax(push * over, 0.0),
+            smoothstep(0.1, 0.35, fabs(self.turn)) * (1.0 - drift),
+        );
         let turn = push - line;
 
         // --- Lean ---
@@ -426,6 +435,10 @@ impl Controller {
         let fast = fmin(brisk * fabs(to_go), sqrt(1.6 * most * fabs(to_go)));
         let fast = to_go.signum() * fast;
         let old = self.tipping[0];
+        // Starting to tip can be quicker than stopping again: the feet drift out
+        // from under the body at once, but have to turn to catch it.
+        let gains = fast.signum() * (fast - old) > 0.0 && old * fast >= 0.0;
+        let most = if gains { most * t.lean_start } else { most };
         let tip = old + clamp(fast - old, -most * dt, most * dt);
         // Never plan far from what the body is really doing.
         let tip = clamp(tip, now_rate - slack, now_rate + slack);
@@ -503,9 +516,10 @@ impl Controller {
         // the edge for that, but never let go of the snow. Coming back from the
         // other side has no such limit. With the stick over, both edges roll
         // into the turn at once and the outside foot tips the body after them.
+        let opening = t.first_edge * fmin(2.0 * fabs(self.turn), 1.0);
         let first_edge = lerp(
             -gn * bite.at(t.counter_edge),
-            gn * bite.at(t.first_edge * fmin(2.0 * fabs(self.turn), 1.0)),
+            gn * bite.at(opening) * opening.signum(),
             smoothstep(0.0, 0.1, fabs(self.turn)),
         );
         let bound = |share: f64| share * gn * y / z;
@@ -517,8 +531,14 @@ impl Controller {
             side_push = fmin(side_push, bound(share) - first_edge);
         }
         let needed = side_push + g_right;
-        let side = if side_push < 0.0 { -1.0 } else { 1.0 };
-        let share = fabs(side_push) / gn;
+        // The snow must push the body as the legs ask, and the feet as well. The
+        // two can differ in sign: a turn starts with the legs pushing the body
+        // in while the feet drift out from under it.
+        let feet_part = 1.0 - mass / s.mass();
+        let total = push_wish * (1.0 - feet_part) + side_push / gn * feet_part;
+        let side = if total < 0.0 { -1.0 } else { 1.0 };
+        let total = fabs(total);
+        let share = fmax(side_push * side, 0.0) / gn;
         let inward = needed * side;
         // A ski that grips turns at least this hard. In a wider turn, or while
         // the lean is still building, it has to drift at the limit of its grip,
@@ -528,12 +548,6 @@ impl Controller {
         let sliding = smoothstep(0.35, 0.7, fabs(f.skid)) * smoothstep(1.0, 3.0, f.feet_speed);
         let carving = smoothstep(0.7, 1.1, inward / fmax(natural, 0.05)) * (1.0 - sliding);
         let reserve = lerp(1.0, t.grip_reserve, carving * (1.0 - f.deep));
-        // The snow must push the body as the legs ask, and the feet on top.
-        let feet_part = 1.0 - mass / s.mass();
-        let total = fmax(
-            push_wish * side * (1.0 - feet_part) + share * feet_part,
-            0.0,
-        );
         let grip_edge = bite.edge(reserve * total);
         let margin = t.edge_margin * carving * clamp(share / 0.1, 0.0, 1.0);
         let mut edge = grip_edge + margin;
@@ -618,9 +632,9 @@ impl Controller {
         let chest_right = (-s.upper.pose.left()).reject_from(n).normalize_or(right);
         let reach = t.pole[1] * chest_right.dot(abeam);
         let glides = smoothstep(1.0, 3.0, f.feet_speed) * ground;
-        // Pivots and skis that trail the path need it.
-        let needs = fmax(drift * (1.0 - winding), late);
-        let wish = t.pole[2] * (rate - f.yaw_rate) * needs;
+        // For hard stops only: in ordinary turns the snow on the skis does all
+        // the turning (Playtest, 2026-12-23).
+        let wish = t.pole[2] * (rate - f.yaw_rate) * drift * (1.0 - winding);
         let most = t.pole[0] * glides * smoothstep(0.2, 0.5, reach);
         let drag = clamp(wish / fmax(reach, 0.2), -most, most);
         self.pole += (drag - self.pole) * ease(dt, 0.05);
