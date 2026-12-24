@@ -100,8 +100,6 @@ pub struct Controller {
     hip: f64,
     /// Smoothed turn rate of the skis, rad/s.
     turning: f64,
-    /// The lasting part of the leg steering, N·m, which the body cannot lend.
-    lent: f64,
     /// Lasting correction to each ski's edge angle, rad.
     brace: [f64; 2],
     /// How far slipping skis have swung from where the slip began, rad.
@@ -154,16 +152,17 @@ fn ease(dt: f64, time: f64) -> f64 {
     1.0 - exp(-dt / time)
 }
 
-/// Torque that turns `from` toward `to`, with damping relative to `spin`. The
-/// body is held loosely about `up`, so the legs can turn against its inertia.
-fn servo(from: DQuat, to: DQuat, spin: DVec3, up: DVec3, tilt: [f64; 2], twist: [f64; 2]) -> DVec3 {
-    let mut q = to * from.conjugate();
-    if q.w < 0.0 {
-        q = -q;
-    }
-    let angle = q.to_scaled_axis();
-    let (a, w) = (angle.dot(up), spin.dot(up));
-    (angle - up * a) * tilt[0] - (spin - up * w) * tilt[1] + up * (a * twist[0] - w * twist[1])
+/// Muscle torque that turns `from` toward `to`. Tilting the spine and twisting
+/// about it are separate, so a twisted body is not also pushed over sideways.
+fn servo(from: DQuat, to: DQuat, spin: DVec3, tilt: [f64; 2], twist: [f64; 2]) -> DVec3 {
+    let (spine, want) = (from * DVec3::Y, to * DVec3::Y);
+    let lean = DQuat::from_rotation_arc(spine, want);
+    let ahead = lean * (from * DVec3::Z);
+    let face = to * DVec3::Z;
+    let turn = atan2(ahead.cross(face).dot(want), ahead.dot(face));
+    let about = spin.dot(spine);
+    lean.to_scaled_axis() * tilt[0] - (spin - spine * about) * tilt[1]
+        + spine * (turn * twist[0] - about * twist[1])
 }
 
 impl Controller {
@@ -565,10 +564,11 @@ impl Controller {
             * moving
             * ground;
         let steer = steer + firmly * t.yaw_servo[1] * (rate - f.yaw_rate);
-        // Twisting the legs turns the upper body the other way, so it can only
-        // help for a moment. The lasting part has to come from the snow.
-        self.lent += (steer - self.lent) * ease(dt, t.lend);
-        let steer = steer - self.lent;
+        // Twisting the legs turns the upper body the other way, and a waist only
+        // turns so far. What it stores comes back at the start of the next turn.
+        let chest = s.upper.pose.forward();
+        let wound = atan2(chest.dot(right), chest.dot(h)) * steer.signum();
+        let steer = steer * clamp(1.0 + wound / t.waist_room, 0.0, 1.0);
 
         // --- Posture ---
         let frame_spin = -n * f.yaw_rate * ground;
@@ -594,7 +594,6 @@ impl Controller {
             s.upper.pose.q,
             upper_to,
             s.upper.spin - frame_spin,
-            n,
             t.waist_servo,
             t.waist_twist,
         );
@@ -602,7 +601,6 @@ impl Controller {
             s.pelvis.pose.q,
             pelvis_to,
             s.pelvis.spin - frame_spin,
-            n,
             t.pelvis_servo,
             t.pelvis_twist,
         );

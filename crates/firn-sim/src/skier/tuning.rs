@@ -125,8 +125,9 @@ pub struct SkierTuning {
     pub yaw_servo: [f64; 2],
     /// Boot pressure moved along the skis to stop them swinging, m per rad/s.
     pub quick_press: f64,
-    /// How long the body can lend the skis its turning, s.
-    pub lend: f64,
+    /// How far the chest may turn away from the skis before the legs stop
+    /// twisting against it, rad.
+    pub waist_room: f64,
     /// Distance between the feet on firm and deep snow, m.
     pub stance_width: [f64; 2],
     pub stance_servo: [f64; 2],
@@ -179,7 +180,7 @@ impl Default for SkierTuning {
             slip_speed: 2.5,
             edge_margin: 0.03,
             turn_rate: 5.0,
-            balance: [5.0, 0.10],
+            balance: [5.0, 0.16],
             lean_rate: [3.5, 2.5, 0.5],
             counter_edge: 0.05,
             first_edge: 0.01,
@@ -216,9 +217,9 @@ impl Default for SkierTuning {
             edge_servo: [1400.0, 28.0],
             caught: [0.2, 0.4],
             edge_trim: [4.0, 0.15],
-            yaw_servo: [300.0, 45.0],
+            yaw_servo: [150.0, 45.0],
             quick_press: 0.03,
-            lend: 1.5,
+            waist_room: 0.7,
             stance_width: [0.36, 0.24],
             stance_servo: [3000.0, 170.0],
             waist_servo: [700.0, 62.0],
@@ -229,11 +230,11 @@ impl Default for SkierTuning {
             waist_joint: [1.5e5, 1300.0],
             bend: [0.62, 0.16],
             body_roll: [0.80, 0.45],
-            counter: 0.35,
+            counter: 0.1,
             drag_area: [0.65, 0.25],
             assist_torque: 120.0,
             sense: 0.012,
-            skid: [0.30, 1.30],
+            skid: [0.02, 1.30],
             pivot_lean: 0.08,
             pivot_flat: 0.9,
             pivot_back: 0.06,
