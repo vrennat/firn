@@ -3,7 +3,7 @@
 //! by one. `docs/scenery.md` explains how.
 use crate::{
     Mountain, World,
-    generate::{BUILT, GROOM, noise},
+    generate::{BUILT, GROOM, Run, noise},
     mountain::metres,
 };
 use firn_sim::{
@@ -659,13 +659,15 @@ pub(crate) struct Lines {
     off: Vec<f32>,
     /// 0 on the way in to a jump and where it lands, 1 a little away from there.
     free: Vec<f32>,
+    /// Within the `clear` that a run asks for: nothing solid is strewn here.
+    clear: Vec<bool>,
 }
 const FAR: f64 = 96.;
 /// Room for a skier on either side of a line, m.
 pub const OPEN: f64 = 12.5;
 /// The same around the start of a drop, where also only `SPARSE` of all solid
 /// things are strewn.
-const WIDE: f64 = 30.;
+const WIDE: f64 = 60.;
 const SPARSE: f64 = 0.3;
 impl Lines {
     pub fn new(mountain: &Mountain, m: usize) -> Self {
@@ -673,6 +675,7 @@ impl Lines {
             m,
             off: vec![FAR as f32; m * m],
             free: vec![1.; m * m],
+            clear: vec![false; m * m],
         };
         let posts = |c: f64, r: f64| {
             (((c - r) / 4.).ceil().max(0.) as usize)..=(((c + r) / 4.) as usize).min(m - 1)
@@ -689,6 +692,27 @@ impl Lines {
                     let d = (a as f64 * 4. - x).hypot(b as f64 * 4. - z) as f32;
                     let best = &mut lines.off[b * m + a];
                     *best = best.min(d);
+                }
+            }
+        }
+        let drops = (0..mountain.drops.len()).filter_map(|i| {
+            let run = mountain.drops[i].run?;
+            Some((mountain.route(i).collect(), run))
+        });
+        let ways = mountain
+            .ways
+            .iter()
+            .map(|w| (metres(w.path[0], &w.path).collect(), w.run));
+        for (route, run) in drops.chain(ways).collect::<Vec<(Vec<_>, Run)>>() {
+            for (at, &(x, z)) in route.iter().enumerate().step_by(4) {
+                let Some(open) = run.open(at as f64) else {
+                    break;
+                };
+                for b in posts(z, open) {
+                    for a in posts(x, open) {
+                        lines.clear[b * m + a] |=
+                            (a as f64 * 4. - x).hypot(b as f64 * 4. - z) <= open;
+                    }
                 }
             }
         }
@@ -715,6 +739,10 @@ impl Lines {
     /// Metres to the nearest line.
     pub fn off(&self, x: f64, z: f64) -> f64 {
         self.read(&self.off, x, z)
+    }
+    fn clear(&self, x: f64, z: f64) -> bool {
+        let near = crate::weights(x, z, 4., self.m);
+        near.iter().any(|&(k, w)| w > 0. && self.clear[k])
     }
     /// 0 on the way in to a jump or where it lands, 1 a little away from there.
     pub fn free(&self, x: f64, z: f64) -> f64 {
@@ -986,7 +1014,7 @@ impl Props {
                 let opening = smoothstep(340., 200., start);
                 let room = lerp(OPEN, WIDE, opening) + model.reach() * scale;
                 let left = lerp(1., SPARSE, opening);
-                if off < room || f64::from(variant % 1000) >= 1000. * left {
+                if off < room || lines.clear(x, z) || f64::from(variant % 1000) >= 1000. * left {
                     continue;
                 }
             }

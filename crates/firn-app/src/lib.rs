@@ -525,6 +525,7 @@ export function js_now_ms() {
     }
 }
 
+mod bands;
 mod clip;
 mod clipboard;
 mod dye;
@@ -547,6 +548,7 @@ mod scenery;
 mod settings;
 mod spray;
 mod timing;
+mod trails;
 mod wisps;
 
 #[cfg(test)]

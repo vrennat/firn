@@ -12,7 +12,7 @@
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{game::loader::load_or_build, runlog::Run, settings::TimeOfDay};
-use firn_sim::{sim::TICK, snapshot::Snapshot, test_hill::Lane};
+use firn_sim::{sim::TICK, snapshot::Snapshot, snow::CELL, test_hill::Lane};
 use glam::DVec3;
 use std::{fmt::Write, path::Path, time::Instant};
 
@@ -195,10 +195,28 @@ pub(super) fn run(
             s.com.z,
             s.velocity.length()
         );
+        pressed(&mut ride, &s);
         save(&out.join(name), extent, &read_pixels(gpu, texture, extent))?;
     }
     match times {
         Some(name) => std::fs::write(out.join(name), table).map_err(|e| e.to_string()),
         None => Ok(()),
     }
+}
+
+/// Tells how far the snow around the skier is pressed in, and how deep it is
+/// covered with what they threw up.
+fn pressed(ride: &mut Ride, s: &Snapshot) {
+    let (_, tiles, ..) = ride.snow();
+    let [mut packed, mut loose] = [0_f32; 2];
+    for i in 0..80 * 80 {
+        let [x, z] = [i % 80, i / 80].map(|v| f64::from(v - 40) * CELL);
+        let cell = tiles.cell(s.com.x + x, s.com.z + z);
+        (packed, loose) = (packed.max(cell.packed), loose.max(cell.loose));
+    }
+    eprintln!(
+        "within 2 m: pressed {:.1} mm, thrown up {:.1} mm",
+        packed * 1000.,
+        loose * 1000.
+    );
 }

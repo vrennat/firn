@@ -258,7 +258,7 @@ impl Objects {
                 low = high;
             }
         };
-        hill.obstacles(eye.x, eye.z, 850., &mut |o| add(o, 1.));
+        hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
         let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
         if self.fringe_cell != Some(cell) {
             self.fringe_cell = Some(cell);

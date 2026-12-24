@@ -1,60 +1,49 @@
-//! A visual imprint, independent of the mechanical 5 cm cells. World
-//! coordinates wrap modulo SIDE. Clear only newly exposed texels.
-use crate::poles::FIRST as POLES;
-use crate::render::*;
+//! Prints of skis and poles. One map holds the 12.5 mm profile of every track
+//! close to the viewer, and five coarser ones hold the same tracks as clean
+//! lines further out. World coordinates wrap modulo the side of a map. Only
+//! newly exposed texels are cleared, and the old tracks there printed again.
+use crate::{
+    bands::{Band, Bands, POLE, SLICES, aside, single, wipes},
+    poles::FIRST as POLES,
+    render::*,
+};
 use firn_sim::snow::SkiMark;
-use glam::{DVec3, IVec2, Vec3Swizzles, Vec4};
+use glam::{DVec2, IVec2, Vec2, Vec3Swizzles, Vec4};
+use std::collections::VecDeque;
 use wgpu::*;
 const N: i32 = 3072;
+/// Texels per metre of the profile, and of the lines from near to far.
 const RATE: f64 = 80.;
-const SIDE: f32 = N as f32 / RATE as f32;
+const LINES: [f64; 5] = [40., 20., 10., 5., 2.5];
+/// Maps move in steps of this many texels.
+const STEP: i32 = 64;
+/// Frames between two prints of the lines. They only show beyond the profile.
+const PAUSE: u32 = 8;
 
-pub struct Grooves {
-    pub view: TextureView,
-    pub sampler: Sampler,
+struct Map {
+    view: TextureView,
     texture: Texture,
+    layer: u32,
+    bytes: u32,
+    rate: f64,
     pipeline: RenderPipeline,
     instances: Buffer,
     origin: Option<IVec2>,
-    last: [Option<SkiMark>; 4],
     zeros: Vec<u8>,
 }
-impl Grooves {
-    pub fn new(d: &Device) -> Self {
-        let format = TextureFormat::Rgba8Unorm;
-        let texture = texture(
-            d,
-            "12.5 mm contact",
-            N as u32,
-            N as u32,
-            1,
-            format,
-            1,
-            TextureUsages::TEXTURE_BINDING
-                | TextureUsages::RENDER_ATTACHMENT
-                | TextureUsages::COPY_DST
-                | if cfg!(test) {
-                    TextureUsages::COPY_SRC
-                } else {
-                    TextureUsages::empty()
-                },
-        );
-        let view = texture.create_view(&Default::default());
-        let sampler = d.create_sampler(&SamplerDescriptor {
-            address_mode_u: AddressMode::Repeat,
-            address_mode_v: AddressMode::Repeat,
-            min_filter: FilterMode::Linear,
-            mag_filter: FilterMode::Linear,
-            mipmap_filter: MipmapFilterMode::Linear,
-            ..Default::default()
-        });
+
+/// A rectangle of the world, X and Z.
+type Area = (DVec2, DVec2);
+
+impl Map {
+    fn new(d: &Device, texture: Texture, layer: u32, rate: f64, entry: &str) -> Self {
         let max = BlendComponent {
             operation: BlendOperation::Max,
             src_factor: BlendFactor::One,
             dst_factor: BlendFactor::One,
         };
         let target = ColorTargetState {
-            format,
+            format: texture.format(),
             blend: Some(BlendState {
                 color: max,
                 alpha: max,
@@ -72,27 +61,38 @@ impl Grooves {
             &module,
             None,
             "stamp",
-            Some(("imprint", target)),
+            Some((entry, target)),
             &[Some(vertex)],
             None,
             1,
         );
         Self {
+            view: texture.create_view(&TextureViewDescriptor {
+                dimension: Some(TextureViewDimension::D2),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                ..Default::default()
+            }),
+            bytes: texture.format().block_copy_size(None).unwrap_or(4),
             texture,
-            view,
-            sampler,
+            layer,
+            rate,
             pipeline,
             instances: buffer(d, 65536, BufferUsages::VERTEX),
-            last: [None; 4],
             origin: None,
             zeros: vec![],
         }
     }
-    /// Forces the next `stamp()` call to clear the entire toroidal groove map
-    /// and break segment continuity with prior live or replay marks.
-    pub fn reset(&mut self) {
-        self.origin = None;
-        self.last = [None; 4];
+    fn side(&self) -> f32 {
+        N as f32 / self.rate as f32
+    }
+    fn centre(&self) -> DVec2 {
+        (self.origin.unwrap_or_default() + N / 2).as_dvec2() / self.rate
+    }
+    /// The window for the shader: its middle, its side and a texel.
+    fn window(&self) -> Vec4 {
+        let c = self.centre().as_vec2();
+        Vec4::new(c.x, c.y, self.side(), 1. / self.rate as f32)
     }
     fn clear(&mut self, q: &Queue, axis: usize, mut start: i32, mut count: i32) {
         while count > 0 {
@@ -103,7 +103,7 @@ impl Grooves {
             let mut size = [N as u32; 2];
             size[axis] = len as u32;
             let [width, height] = size;
-            let bytes = (width * height * 4) as usize;
+            let bytes = (width * height * self.bytes) as usize;
             if self.zeros.len() < bytes {
                 self.zeros.resize(bytes, 0);
             }
@@ -112,14 +112,14 @@ impl Grooves {
                     origin: Origin3d {
                         x: point[0],
                         y: point[1],
-                        z: 0,
+                        z: self.layer,
                     },
                     ..self.texture.as_image_copy()
                 },
                 &self.zeros[..bytes],
                 TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(width * 4),
+                    bytes_per_row: Some(width * self.bytes),
                     rows_per_image: None,
                 },
                 Extent3d {
@@ -132,132 +132,358 @@ impl Grooves {
             count -= len;
         }
     }
+    /// Moves the window to the viewer. Returns the ground that came into it,
+    /// and whether the whole map has to be wiped.
+    fn scroll(&mut self, q: &Queue, viewer: DVec2) -> (Vec<Area>, bool) {
+        let step = f64::from(STEP);
+        let centre = (viewer * self.rate / step).round().as_ivec2() * STEP;
+        let origin = centre - N / 2;
+        let area = |lo: IVec2, hi: IVec2| (lo.as_dvec2() / self.rate, hi.as_dvec2() / self.rate);
+        let old = self.origin.replace(origin);
+        let Some(old) = old.filter(|old| (origin - old).abs().max_element() < N) else {
+            return (vec![area(origin, origin + N)], true);
+        };
+        let mut new = Vec::new();
+        for axis in 0..2 {
+            let moved = origin[axis] - old[axis];
+            if moved == 0 {
+                continue;
+            }
+            let (mut lo, mut hi) = (origin, origin + N);
+            if moved > 0 {
+                lo[axis] = old[axis] + N;
+            } else {
+                hi[axis] = old[axis];
+            }
+            new.push(area(lo, hi));
+        }
+        for axis in 0..2 {
+            let start = old[axis].min(origin[axis]);
+            self.clear(q, axis, start, (old[axis] - origin[axis]).abs());
+        }
+        (new, false)
+    }
+    /// The quads of a band, twice where it lies across the seam of the map.
+    fn lay(&self, band: &Band, out: &mut Vec<[Vec4; 4]>) {
+        let side = self.side();
+        let mid = DVec2::new(band.at[0].into(), band.at[1].into());
+        let rel = (mid - self.centre()).as_vec2();
+        let axis = Vec2::from(band.path);
+        let width = band.half_width.max(0.009);
+        if rel.abs().max_element() > side * 0.5 + axis.length() * 0.5 + width + 0.4 {
+            return;
+        }
+        let normal = Vec2::new(axis.y, -axis.x).try_normalize();
+        let normal = normal.unwrap_or(Vec2::X);
+        let uv = (mid / f64::from(side)).as_vec2();
+        let uv = uv - uv.floor();
+        let span = (axis.length() * 0.5 + width + 0.35) / side;
+        let offsets = |u: f32| {
+            if u < span {
+                1.
+            } else if u > 1. - span {
+                -1.
+            } else {
+                0.
+            }
+        };
+        let (dx, dy) = (offsets(uv.x), offsets(uv.y));
+        for x in [0., dx].into_iter().take(1 + usize::from(dx != 0.)) {
+            for y in [0., dy].into_iter().take(1 + usize::from(dy != 0.)) {
+                out.push([
+                    Vec4::new(uv.x + x, uv.y + y, axis.x, axis.y),
+                    Vec4::new(normal.x, normal.y, width, side),
+                    Vec4::new(band.depth[0], band.depth[1], band.skid, band.pressure),
+                    Vec4::new(rel.x, rel.y, f32::from(band.pressure == POLE), 0.),
+                ]);
+            }
+        }
+    }
+    fn print(
+        &mut self,
+        g: &Gpu,
+        enc: &mut CommandEncoder,
+        data: &[[Vec4; 4]],
+        wipe: bool,
+        timer: Option<&crate::timing::Timer>,
+    ) {
+        if data.is_empty() && !wipe {
+            return;
+        }
+        let bytes = bytemuck::cast_slice(data);
+        if bytes.len() as u64 > self.instances.size() {
+            let size = bytes.len().next_power_of_two();
+            self.instances = buffer(&g.device, size, BufferUsages::VERTEX);
+        }
+        if !bytes.is_empty() {
+            g.queue.write_buffer(&self.instances, 0, bytes);
+        }
+        let load = if wipe {
+            LoadOp::Clear(Color::TRANSPARENT)
+        } else {
+            LoadOp::Load
+        };
+        let mut p = enc.begin_render_pass(&RenderPassDescriptor {
+            timestamp_writes: timer.and_then(|t| t.writes(4)),
+            color_attachments: &[attachment(&self.view, None, load)],
+            ..Default::default()
+        });
+        p.set_pipeline(&self.pipeline);
+        p.set_vertex_buffer(0, self.instances.slice(..));
+        p.draw(0..6, 0..data.len() as u32);
+    }
+}
+
+pub struct Grooves {
+    pub view: TextureView,
+    /// The lines, one layer for each of [`LINES`].
+    pub far: TextureView,
+    pub sampler: Sampler,
+    profile: Map,
+    lines: [Map; LINES.len()],
+    /// The newest bit of track of each tail and pole.
+    last: [Option<SkiMark>; 4],
+    /// The newest slices of each skidding ski, from tail to tip.
+    wiped: [VecDeque<SkiMark>; 4],
+    /// Bands the lines still lack, and frames since they were last printed.
+    waiting: Vec<Band>,
+    waited: u32,
+}
+impl Grooves {
+    pub fn new(d: &Device) -> Self {
+        let make = |label, layers, format| {
+            let read = if cfg!(test) {
+                TextureUsages::COPY_SRC
+            } else {
+                TextureUsages::empty()
+            };
+            let usage = TextureUsages::TEXTURE_BINDING
+                | TextureUsages::RENDER_ATTACHMENT
+                | TextureUsages::COPY_DST
+                | read;
+            texture(d, label, N as u32, N as u32, layers, format, 1, usage)
+        };
+        let near = make("12.5 mm contact", 1, TextureFormat::Rgba8Unorm);
+        let lines = make("ski lines", LINES.len() as u32, TextureFormat::R8Unorm);
+        let sampler = d.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            view: near.create_view(&Default::default()),
+            far: lines.create_view(&Default::default()),
+            sampler,
+            profile: Map::new(d, near, 0, RATE, "imprint"),
+            lines: std::array::from_fn(|i| Map::new(d, lines.clone(), i as u32, LINES[i], "line")),
+            last: [None; 4],
+            wiped: Default::default(),
+            waiting: vec![],
+            waited: 0,
+        }
+    }
+    /// Forces the next `stamp()` to print every map afresh from the bands.
+    pub fn reset(&mut self) {
+        self.profile.origin = None;
+        for map in &mut self.lines {
+            map.origin = None;
+        }
+        self.last = [None; 4];
+        self.wiped = Default::default();
+        self.waiting.clear();
+    }
+    /// The newest mark as a band, joined to the one before it. `None` if other
+    /// marks show the same.
+    fn fresh(&mut self, m: SkiMark) -> Option<Band> {
+        let pen = usize::from(m.ski).min(3);
+        let point = m.position.xz();
+        let along = m.along.xz().normalize_or_zero();
+        // A tenth of a sliding ski goes on from the same tenth a moment ago.
+        // Its neighbour along the ski says nothing about how the ski moves.
+        let last = if wipes(&m) {
+            let wiped = &mut self.wiped[pen];
+            wiped.push_back(m);
+            (wiped.len() > SLICES as usize)
+                .then(|| wiped.pop_front())
+                .flatten()
+        } else {
+            self.last[pen].replace(m)
+        };
+        let delta = last.map_or(DVec2::ZERO, |prev| point - prev.position.xz());
+        // Consecutive tail stamps can have gaps. Do not join distant
+        // slices, independent ski nodes or a takeoff and a landing.
+        let travel = delta.length();
+        let joins = m.ski < POLES && !wipes(&m) && travel < 0.06 && delta.dot(along) > 0.;
+        let sweep = if joins { delta } else { DVec2::ZERO };
+        // Even at walking speed, a ski moving almost broadside
+        // sweeps a band. A speed threshold alone leaves isolated
+        // parallel cuts every time the solver emits a new slice.
+        let slides = m.ski < POLES && (0.01..0.15).contains(&travel);
+        let aside = if slides { aside(delta, along) } else { 0. };
+        // The whole ski wipes over what its tail leaves then.
+        (wipes(&m) || aside < 0.5).then(|| single(&m, sweep, aside))
+    }
+    /// Prints new marks, and the old ones that came into view. Returns the
+    /// windows of the maps for the shader, the finest first.
     pub fn stamp(
         &mut self,
         g: &Gpu,
         enc: &mut CommandEncoder,
-        skier: DVec3,
+        viewer: DVec2,
         marks: Vec<SkiMark>,
+        bands: &mut Bands,
         timer: Option<&crate::timing::Timer>,
-    ) -> Vec4 {
-        let centre = (skier.xz() * RATE).round().as_ivec2();
-        let origin = centre - N / 2;
-        let reset = self
-            .origin
-            .is_none_or(|old| (origin - old).abs().max_element() >= N);
-        if !reset && let Some(old) = self.origin {
-            for axis in 0..2 {
-                self.clear(
-                    &g.queue,
-                    axis,
-                    old[axis].min(origin[axis]),
-                    (old[axis] - origin[axis]).abs(),
-                );
-            }
-        }
-        self.origin = Some(origin);
+    ) -> [Vec4; 1 + LINES.len()] {
+        bands.add(&marks);
+        self.waiting.extend(bands.fresh());
         let mut data = Vec::with_capacity(marks.len());
+        let (areas, wipe) = self.profile.scroll(&g.queue, viewer);
+        for (lo, hi) in areas {
+            for band in bands.within(lo, hi) {
+                self.profile.lay(band, &mut data);
+            }
+        }
         for m in marks {
-            let slot = &mut self.last[usize::from(m.ski).min(3)];
-            let last = slot.replace(m);
-            let point = m.position.xz();
-            let along = m.along.xz().normalize_or_zero();
-            let delta = last.map_or(glam::DVec2::ZERO, |prev| point - prev.position.xz());
-            // Consecutive tail stamps can have gaps. Do not join distant
-            // slices, independent ski nodes or a takeoff and a landing.
-            let travel = delta.length();
-            let sweep = if m.ski < POLES && travel < 0.06 && delta.dot(along) > 0. {
-                delta
-            } else {
-                glam::DVec2::ZERO
-            };
-            let start = point - sweep - along * m.length as f64 * 0.5;
-            let end = point + along * m.length as f64 * 0.5;
-            let mid = (start + end) * 0.5;
-            let rel = (mid - centre.as_dvec2() / RATE).as_vec2();
-            if rel.abs().max_element() > SIDE * 0.5 + 0.4 {
-                continue;
-            }
-            let axis = (end - start).as_vec2();
-            // Even at walking speed, a ski moving almost broadside
-            // sweeps a band. A speed threshold alone leaves isolated
-            // parallel cuts every time the solver emits a new slice.
-            let lateral = delta.perp_dot(along).abs();
-            let broadside = if m.ski < POLES && (0.01..0.06).contains(&travel) {
-                (lateral / travel) as f32
-            } else {
-                0.
-            };
-            let slip = m.slip.abs().max(broadside * 1.25);
-            let left = m.across.xz().as_vec2();
-            let width = (left.length() * m.half_width).max(0.009);
-            let normal = left.normalize_or_zero();
-            let uv = (mid * RATE).as_vec2() / N as f32;
-            let uv = uv - uv.floor();
-            let span = (axis.length() * 0.5 + width + 0.25) / SIDE;
-            let offsets = |u: f32| {
-                if u < span {
-                    1.
-                } else if u > 1. - span {
-                    -1.
-                } else {
-                    0.
-                }
-            };
-            let dx = offsets(uv.x);
-            let dy = offsets(uv.y);
-            for x in [0., dx].into_iter().take(1 + usize::from(dx != 0.)) {
-                for y in [0., dy].into_iter().take(1 + usize::from(dy != 0.)) {
-                    data.push([
-                        Vec4::new(uv.x + x, uv.y + y, axis.x, axis.y),
-                        Vec4::new(normal.x, normal.y, width, SIDE),
-                        Vec4::new(m.depth[0], m.depth[1], slip, m.pressure),
-                        Vec4::new(rel.x, rel.y, f32::from(m.ski >= POLES), 0.),
-                    ]);
-                }
+            if let Some(band) = self.fresh(m) {
+                self.profile.lay(&band, &mut data);
             }
         }
-        if !data.is_empty() || reset {
-            let bytes = bytemuck::cast_slice(&data);
-            if bytes.len() as u64 > self.instances.size() {
-                self.instances = buffer(
-                    &g.device,
-                    bytes.len().next_power_of_two(),
-                    BufferUsages::VERTEX,
-                );
+        self.profile.print(g, enc, &data, wipe, timer);
+        self.waited += 1;
+        let due = self.waited >= PAUSE;
+        for map in &mut self.lines {
+            let (areas, wipe) = map.scroll(&g.queue, viewer);
+            data.clear();
+            for (lo, hi) in areas {
+                for band in bands.within(lo, hi) {
+                    map.lay(band, &mut data);
+                }
             }
-            if !bytes.is_empty() {
-                g.queue.write_buffer(&self.instances, 0, bytes);
+            if due {
+                for band in &self.waiting {
+                    map.lay(band, &mut data);
+                }
             }
-            let mut p = enc.begin_render_pass(&RenderPassDescriptor {
-                timestamp_writes: timer.and_then(|t| t.writes(4)),
-                color_attachments: &[attachment(
-                    &self.view,
-                    None,
-                    if reset {
-                        LoadOp::Clear(Color::TRANSPARENT)
-                    } else {
-                        LoadOp::Load
-                    },
-                )],
-                ..Default::default()
-            });
-            p.set_pipeline(&self.pipeline);
-            p.set_vertex_buffer(0, self.instances.slice(..));
-            p.draw(0..6, 0..data.len() as u32);
+            map.print(g, enc, &data, wipe, None);
         }
-        Vec4::new(
-            centre.x as f32 / RATE as f32,
-            centre.y as f32 / RATE as f32,
-            SIDE,
-            1. / RATE as f32,
-        )
+        if due {
+            self.waiting.clear();
+            self.waited = 0;
+        }
+        let lines = &self.lines;
+        std::array::from_fn(|i| match i {
+            0 => self.profile.window(),
+            _ => lines[i - 1].window(),
+        })
     }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use firn_sim::math::smoothstep;
+    use glam::DVec3;
+    const SIDE: f32 = N as f32 / RATE as f32;
+
+    /// What `detail` in snow.wgsl makes of the polish of a texel.
+    fn dark(texel: &[u8; 4]) -> f32 {
+        0.76 * smoothstep(0.79, 0.97, f64::from(texel[2]) / 255.) as f32
+    }
+
+    /// 256 by 256 texels, 3.2 m on a side, from the origin of the world.
+    fn square(g: &Gpu, map: &Grooves) -> Vec<[u8; 4]> {
+        let mut e = g.device.create_command_encoder(&Default::default());
+        let out = buffer(&g.device, 1 << 18, BufferUsages::MAP_READ);
+        e.copy_texture_to_buffer(
+            map.profile.texture.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &out,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(1024),
+                    rows_per_image: None,
+                },
+            },
+            Extent3d {
+                width: 256,
+                height: 256,
+                depth_or_array_layers: 1,
+            },
+        );
+        g.queue.submit([e.finish()]);
+        out.map_async(MapMode::Read, .., |r| r.unwrap());
+        g.device.poll(PollType::wait_indefinitely()).unwrap();
+        bytemuck::cast_slice(&out.get_mapped_range(..).unwrap()).to_vec()
+    }
+
+    /// Playtest: "a weird visual glitch in the snow on a slow stop". A thin bar
+    /// for every place the ski had been.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_slow_side_slide_leaves_an_even_patch_with_soft_edges() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        for speed in [0.3, 0.5, 1., 1.6, 3.] {
+            let mut map = Grooves::new(&g.device);
+            let mut bands = Bands::default();
+            // Across the slope, sliding down along Z from 0.6 to 2.6 m. The
+            // ski chatters, so its slices come and go and differ in depth.
+            let mark = |s: f64, z: f64, length: f64, depth: f64| SkiMark {
+                position: DVec3::new(1.6 + s, 0., z),
+                along: DVec3::X,
+                across: DVec3::NEG_Z,
+                half_width: 0.058,
+                length: length as f32,
+                depth: [depth as f32, -0.045],
+                slip: -speed as f32,
+                pressure: 3_000.,
+                ski: 1,
+            };
+            let mut marks = Vec::new();
+            for i in 0..60 {
+                let z = 0.6 + f64::from(i) * 0.034;
+                marks.push(mark(-0.5, z - 0.01, 0.02, 0.004));
+                for k in 0..10 {
+                    let shake = f64::from((i * 7 + k * 3) % 5) * 0.001;
+                    let clear = i % 4 == 1 && !(2..8).contains(&k);
+                    let depth = if clear { -0.002 } else { 0.002 + shake };
+                    marks.push(mark((f64::from(k) - 4.5) * 0.096, z, 0.096, depth));
+                }
+            }
+            let mut look = |marks| {
+                let mut e = g.device.create_command_encoder(&Default::default());
+                map.stamp(&g, &mut e, DVec2::ZERO, marks, &mut bands, None);
+                g.queue.submit([e.finish()]);
+                let shot = square(&g, &map);
+                map.reset();
+                shot
+            };
+            // As it is made, and as it is printed again from the bands.
+            for (when, shot) in [("new", look(marks)), ("old", look(vec![]))] {
+                let at = |x: usize, z: usize| dark(&shot[z * 256 + x]);
+                for x in [100, 112, 128, 141, 156] {
+                    let down: Vec<_> = (60..190).map(|z| at(x, z)).collect();
+                    let most = down.iter().copied().fold(0., f32::max);
+                    let least = down.iter().copied().fold(1., f32::min);
+                    assert!(
+                        least > 0.15 && most - least < 0.25 * most,
+                        "{speed} m/s, {when}, {x}: {least} to {most}"
+                    );
+                }
+                for z in [80, 97, 120, 151] {
+                    let step = (0..255).map(|x| (at(x + 1, z) - at(x, z)).abs());
+                    let step = step.fold(0., f32::max);
+                    let most = at(128, z);
+                    assert!(
+                        step < 0.45 * most,
+                        "{speed} m/s, {when}, {z}: {step} of {most}"
+                    );
+                }
+            }
+        }
+    }
 
     // The test uses both ends of the same texture row, crossing the
     // toroidal seam at world X = 0. Read only those two small intervals.
@@ -268,7 +494,7 @@ mod tests {
             e.copy_texture_to_buffer(
                 TexelCopyTextureInfo {
                     origin: Origin3d { x, y: 0, z: 0 },
-                    ..map.texture.as_image_copy()
+                    ..map.profile.texture.as_image_copy()
                 },
                 TexelCopyBufferInfo {
                     buffer: &out,
@@ -312,7 +538,14 @@ mod tests {
                 })
                 .collect();
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            map.stamp(&gpu, &mut encoder, DVec3::Z * z, marks, None);
+            map.stamp(
+                &gpu,
+                &mut encoder,
+                DVec2::Y * z,
+                marks,
+                &mut Bands::default(),
+                None,
+            );
             gpu.queue.submit([encoder.finish()]);
             let row = cross_section(&gpu, &map);
             let dark: Vec<_> = row
@@ -333,9 +566,10 @@ mod tests {
     fn carved_skidded_and_deep_tracks_wrap_and_scroll() {
         let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
         let mut map = Grooves::new(&gpu.device);
-        let mut stamp = |centre, marks| {
+        let mut bands = Bands::default();
+        let mut stamp = |centre: DVec3, marks| {
             let mut e = gpu.device.create_command_encoder(&Default::default());
-            map.stamp(&gpu, &mut e, centre, marks, None);
+            map.stamp(&gpu, &mut e, centre.xz(), marks, &mut bands, None);
             gpu.queue.submit([e.finish()]);
             cross_section(&gpu, &map)
         };
@@ -365,5 +599,115 @@ mod tests {
         assert!(powder[33][0] > powder[30][0] && powder[30][0] > 100);
         assert!(powder[40..].iter().any(|p| p[1] > 200));
         assert!(powder[32][0] > powder[37][0] && powder[37][0] > powder[40][0]);
+    }
+
+    /// Slices of a carve through the origin, about 9 degrees off the grid.
+    fn carve() -> Vec<SkiMark> {
+        let along = DVec3::new(0.15, 0., 1.).normalize();
+        let slice = |i: i32| SkiMark {
+            position: along * (f64::from(i) * 0.023),
+            along,
+            across: DVec3::Y.cross(along),
+            half_width: 0.05,
+            length: 0.023,
+            depth: [0.004, 0.001],
+            pressure: 9_000.,
+            ..Default::default()
+        };
+        (-900..900).map(slice).collect()
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn an_old_track_is_as_sharp_as_a_new_one_when_the_skier_comes_back() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&gpu.device);
+        let mut bands = Bands::default();
+        let mut stamp = |map: &mut Grooves, x: f64, marks| {
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            map.stamp(&gpu, &mut e, DVec2::X * x, marks, &mut bands, None);
+            gpu.queue.submit([e.finish()]);
+            cross_section(&gpu, map)
+        };
+        let new = stamp(&mut map, 0., carve());
+        assert!(new.iter().any(|p| p[2] > 200), "{new:?}");
+        let same = |old: Vec<[u8; 4]>| {
+            for (a, b) in new.iter().zip(&old) {
+                let off = (0..4).map(|i| a[i].abs_diff(b[i])).max();
+                assert!(off < Some(40), "{new:?}\n{old:?}");
+            }
+        };
+        // Back after a restart far away, and after a slow walk out and in.
+        assert!(stamp(&mut map, 300., vec![]).iter().all(|p| p[2] == 0));
+        same(stamp(&mut map, 0., vec![]));
+        for x in [9., 18., 27., 18., 9.] {
+            stamp(&mut map, x, vec![]);
+        }
+        same(stamp(&mut map, 0., vec![]));
+        // And on a map that never saw it.
+        map.reset();
+        same(stamp(&mut map, 0., vec![]));
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_thin_line_gets_fainter_on_coarser_maps_and_never_dotted() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&gpu.device);
+        let mut bands = Bands::default();
+        for i in 0..=PAUSE {
+            let marks = if i == 0 { carve() } else { vec![] };
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            map.stamp(&gpu, &mut e, DVec2::ZERO, marks, &mut bands, None);
+            gpu.queue.submit([e.finish()]);
+        }
+        let mut widths = vec![];
+        for (layer, rate) in LINES.iter().enumerate() {
+            // From the origin on, where the line leans to larger X.
+            let out = buffer(&gpu.device, 256 * 32, BufferUsages::MAP_READ);
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            e.copy_texture_to_buffer(
+                TexelCopyTextureInfo {
+                    origin: Origin3d {
+                        x: 0,
+                        y: 8,
+                        z: layer as u32,
+                    },
+                    ..map.lines[layer].texture.as_image_copy()
+                },
+                TexelCopyBufferInfo {
+                    buffer: &out,
+                    layout: TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(256),
+                        rows_per_image: None,
+                    },
+                },
+                Extent3d {
+                    width: 256,
+                    height: 32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            gpu.queue.submit([e.finish()]);
+            out.map_async(MapMode::Read, .., |r| r.unwrap());
+            gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+            let bytes = out.get_mapped_range(..).unwrap();
+            let rows: Vec<f64> = bytes
+                .chunks(256)
+                .map(|row| row.iter().map(|v| f64::from(*v)).sum::<f64>() / 255. / rate)
+                .collect();
+            let mean = rows.iter().sum::<f64>() / rows.len() as f64;
+            for row in &rows {
+                assert!((row / mean - 1.).abs() < 0.3, "layer {layer}: {rows:?}");
+            }
+            widths.push(mean);
+        }
+        // The same amount of dark at every size of texel, and enough to see
+        // however lightly the ski ran.
+        assert!(widths[0] > 0.015, "{widths:?}");
+        for w in &widths {
+            assert!((w / widths[0] - 1.).abs() < 0.25, "{widths:?}");
+        }
     }
 }

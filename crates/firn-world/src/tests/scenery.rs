@@ -206,6 +206,43 @@ fn strewn_things_keep_to_their_rule() {
     assert!((200..1000).contains(&bushes), "{bushes} bushes");
 }
 
+#[test]
+fn a_start_is_open() {
+    let w = furnished("scatter: [(what: [(Crag, 1)], per_hectare: 60, size: (1, 2))]");
+    let lines = lines(w.mountain());
+    let starts: Vec<_> = w
+        .mountain()
+        .drops
+        .iter()
+        .map(|d| DVec2::from(d.at))
+        .collect();
+    let (mut beside, mut further) = (0, 0);
+    w.things(320., 320., 900., &mut |t| {
+        let at = level(t.position);
+        let off = lines.iter().flat_map(|l| &l.1).map(|p| p.distance(at));
+        let off = off.fold(f64::MAX, f64::min);
+        if starts.iter().any(|s| s.distance(at) < 200.) {
+            assert!(off > 58., "a rock {off:.0} m from a line, at a start");
+            beside += 1;
+        } else if off < 58. {
+            further += 1;
+        }
+    });
+    assert!(beside > 3 && further > 20, "{beside} and {further} rocks");
+}
+
+#[test]
+fn drawing_the_forest_asks_for_whole_trees_and_rocks() {
+    let scenery = "scatter: [(what: [(Crag, 1)], per_hectare: 30, size: (1, 4))]";
+    let w = furnished(scenery);
+    let (mut all, mut forest) = (vec![], vec![]);
+    w.obstacles(320., 320., 300., &mut |o| all.push(*o));
+    w.forest(320., 320., 300., &mut |o| forest.push(*o));
+    let whole: Vec<_> = all.iter().filter(|o| o.is_whole()).copied().collect();
+    assert!(!forest.is_empty() && forest == whole);
+    assert!(all.len() > whole.len(), "no crag to leave out");
+}
+
 /// The steepest step in the snow across a rib, in degrees.
 fn edge(w: &World) -> f64 {
     let y = |z: usize| w.height(320., z as f64);

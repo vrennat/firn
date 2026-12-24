@@ -412,7 +412,7 @@ fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
     s.lip(&ring, Vec3::Y, 0.10 * size, 0.004, Slot::Lining);
     let ring: Vec<_> = grid.row(rows - 1).collect();
     s.lip(&ring, Vec3::NEG_Y, 0.05 * size, 0.005, Slot::Lining);
-    for side in 0..2 {
+    let rings = [0, 1].map(|side| {
         let middle = if side == 0 { quarter } else { 3 * quarter };
         sleeve(
             m,
@@ -422,8 +422,8 @@ fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
             side,
             [bottom, top],
             [middle - reach, middle + reach],
-        );
-    }
+        )
+    });
     // One smooth shape where the pieces meet.
     let joints = fig.arm.map(|a| a[0]);
     let near = |p: Vec3, r: f32| {
@@ -437,6 +437,9 @@ fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
     s.soften_hold(if m.small() { 5 } else { 2 }, |n| 0.75 * near(n.p, 0.26));
     if m.small() {
         folds(m, cut, s);
+    }
+    if cut.vest {
+        rings.iter().for_each(|ring| armhole(m, s, ring));
     }
 }
 
@@ -466,7 +469,7 @@ fn sleeve(
     side: usize,
     [bottom, top]: [usize; 2],
     [left, right]: [usize; 2],
-) {
+) -> Vec<usize> {
     let fig = &m.fig;
     let size = fig.scale;
     let sign = SIDES[side];
@@ -567,27 +570,33 @@ fn sleeve(
             .crease((0.4 + 0.5 * elbow + 0.4 * cuff).min(1.))
             .snow(0.25 + 0.5 * cuff + 0.3 * step(0.3, 0.9, angle.cos()) * step(0.5, 0.0, t))
     });
-    // The vest ends at the shoulder with an edge of its own.
-    if cut.vest {
-        let ring: Vec<_> = ring.iter().copied().chain([ring[0]]).collect();
-        let path: Vec<(Vec3, f32)> = ring
-            .iter()
-            .map(|&i| (s.nodes[i].p + Vec3::X * sign * 0.004, 0.011 * size))
-            .collect();
-        let hold = s.nodes[ring[0]].hold;
-        let mut edge = Surface::default();
-        let holds: Vec<_> = ring.iter().map(|&i| s.nodes[i].hold).collect();
-        edge.cord(&path, Vec3::X, 1., m.n(8), |r, _| {
-            Node::new(Vec3::ZERO, Slot::Jacket, *holds.get(r).unwrap_or(&hold))
-                .panels(0.2, 0.2)
-                .snow(0.5)
-        });
-        // Part of the same piece, so that it is smoothed along with it.
-        s.join(&edge);
-    }
     let last: Vec<_> = grid.row(grid.rows - 1).collect();
     let (along, _) = turned(2.);
     s.lip(&last, -along, 0.06 * size, 0.004, Slot::Lining);
+    ring
+}
+
+/// Rounds the opening of a vest and sews an edge around it. Comes last: the
+/// shoulder has its shape by then, and the edge lies on it and moves with it in
+/// every pose.
+fn armhole(m: &Maker<'_>, s: &mut Surface, ring: &[usize]) {
+    let n = ring.len();
+    // Cut around the arm, not along the threads.
+    let near = [(0, 0.4), (1, 0.2), (n - 1, 0.2), (2, 0.1), (n - 2, 0.1)];
+    let round = |k: usize| near.map(|(i, share)| s.nodes[ring[(k + i) % n]].p * share);
+    let line: Vec<Vec3> = (0..n).map(|k| round(k).into_iter().sum()).collect();
+    for (&i, &p) in ring.iter().zip(&line) {
+        s.pull(i, p);
+    }
+    let path: Vec<_> = (0..=n)
+        .map(|k| (line[k % n], 0.011 * m.fig.scale))
+        .collect();
+    let holds: Vec<_> = (0..=n).map(|k| s.nodes[ring[k % n]].hold).collect();
+    s.cord(&path, Vec3::X, 1., m.n(8), |r, _| {
+        Node::new(Vec3::ZERO, Slot::Jacket, holds[r])
+            .panels(0.2, 0.2)
+            .snow(0.5)
+    });
 }
 
 /// Folds big enough to change the outline: over the elbows, at the cuffs,
