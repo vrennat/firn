@@ -296,7 +296,7 @@ fn beanie(m: &mut Maker<'_>, bobble: bool) {
         let lumps = 0.006 * step(0.4, 0.7, up) * (noise(Vec2::new(lon * 1.8 + 3., up * 6.)) - 0.5);
         let p = p + out * (cuff * 0.0065 + lumps) + Vec3::new(0., 0.35, -0.9) * slack;
         Node::new(p, Slot::Head, h.hold())
-            .cloth(fold(lon) * 0.09, up * 0.2)
+            .cloth(fold(lon).abs() * 0.09, up * 0.2)
             .panels((0.345 - up) * 0.2, -0.2)
             .seam((up - 0.345).abs() * 0.2)
             .crease(0.4 * step(0.36, 0.45, up))

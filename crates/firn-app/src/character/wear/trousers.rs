@@ -273,8 +273,10 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
         ) * size
     };
     let round = |t: f32| {
-        // Always wide enough for the boot, which does not shrink with the skier.
-        let boot = 0.100 * step(1.22, 1.5, t) + 0.010 * step(1.55, 1.8, t);
+        // Always wide enough for the boot, which does not shrink with the
+        // skier: its liner ends 0.26 m above the ankle on every leg.
+        let over = (2. - t) * (knee.y - ankle.y);
+        let boot = 0.100 * step(0.375, 0.265, over) + 0.010 * step(0.195, 0.085, over);
         (fig.leg_girth(t) + room(t)).max(boot)
     };
     let centre = |t: f32| {
@@ -318,7 +320,7 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
                 0.25
             });
             Node::new(p, Slot::Trousers, fig.leg_hold(p, side))
-                .cloth(spot.front, 1. - t * 0.45)
+                .cloth(spot.front.abs(), 1. - t * 0.45)
                 .panels(second, trim)
                 .seam(seam)
                 .crease((0.3 + 0.5 * bend + 0.55 * low).min(1.))

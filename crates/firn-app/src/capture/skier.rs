@@ -6,11 +6,12 @@
 //! `COLUMNS=5` puts so many pictures side by side.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::camera::View;
-use crate::character::look::{Look, Part, presets};
+use crate::character::look::{Body, Look, Part, Pattern, presets};
 use firn_sim::{
     math::Pose,
     pilot::{Pilot, Plan},
-    sim::Spawn,
+    sim::{Setup, Spawn},
+    ski::SkiPreset,
     skier::SkierTuning,
     snapshot::{SkierMode, Snapshot},
     terrain::Terrain,
@@ -58,8 +59,7 @@ impl Scene {
             tune.steady.step[2] = 0.;
             tune.steady.hold[1] = 0.;
         }
-        let mut ride =
-            Ride::real_test_hill(Lane::Groomed, Default::default(), tune, Default::default());
+        let mut ride = Ride::real_test_hill(Lane::Groomed, setup()?, tune, Default::default());
         ride.restart(Some(Spawn {
             x: Lane::Groomed.centre(),
             z: if pose == "crash" { 194. } else { 45. },
@@ -176,12 +176,13 @@ impl Scene {
             "face" => from(1.0, -0.6, 0.12, 24., s.upper.p + DVec3::Y * 0.36),
             "nape" => from(-1.0, -0.8, 0.25, 26., s.upper.p + DVec3::Y * 0.3),
             "feet" => from(1.7, -1.9, 1.5, 32., feet + front * 0.25),
+            "calves" => from(-1.8, -0.7, 0.35, 24., feet + DVec3::Y * 0.2),
             "hands" => from(1.6, 1.6, 0.5, 20., middle + front * 0.42 + left * 0.33),
             "far" => from(-11., 5., 3., 28., middle),
             "chase" => self.chase,
             _ => {
                 return Err(format!(
-                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, hands or far"
+                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands or far"
                 ));
             }
         })
@@ -229,6 +230,18 @@ impl Sheet {
     }
 }
 
+/// The skis to stand on: `SKI=Carver` or `SKI=Powder`.
+fn setup() -> Result<Setup, String> {
+    let mut setup = Setup::default();
+    if let Ok(name) = std::env::var("SKI") {
+        let ski = SkiPreset::ALL
+            .into_iter()
+            .find(|s| format!("{s:?}") == name);
+        setup.ski = ski.ok_or("unknown SKI")?;
+    }
+    Ok(setup)
+}
+
 /// A comma-separated list from the environment.
 fn list(name: &str, all: &[&str]) -> Vec<String> {
     match std::env::var(name) {
@@ -238,10 +251,35 @@ fn list(name: &str, all: &[&str]) -> Vec<String> {
 }
 
 /// A place in the list of presets, the name of a part for all its styles,
-/// `random` with a seed, or a text code.
+/// `random` with a seed, `bodies`, `patterns`, or a text code.
 fn look(name: &str) -> Result<Vec<Look>, String> {
     if let Some(seed) = name.strip_prefix("random") {
         return Ok(vec![Look::random(seed.parse().unwrap_or(0))]);
+    }
+    if name == "bodies" {
+        // The corners of all bodies there can be.
+        let most = Body::STEPS - 1;
+        let body = |i: u8| Body {
+            height: most * (i & 1),
+            build: most * (i >> 1 & 1),
+            shape: most * (i >> 2),
+        };
+        let looks = (0..8).map(|i| Look {
+            body: body(i),
+            ..Look::default()
+        });
+        return Ok(looks.collect());
+    }
+    if name == "patterns" {
+        let looks = Pattern::ALL.into_iter().enumerate().map(|(i, pattern)| {
+            let mut look = presets()[i].look;
+            for part in [Part::Jacket, Part::Trousers, Part::Headwear, Part::Skis] {
+                look.part_mut(part).pattern = pattern;
+            }
+            look.part_mut(Part::Pack).style = 0;
+            look
+        });
+        return Ok(looks.collect());
     }
     if name == "all" {
         return Ok(presets().iter().map(|p| p.look).collect());
@@ -353,4 +391,72 @@ pub(super) fn run(
     sheet.save(&path)?;
     println!("{}", path.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One far too bright pixel on a thin edge of a ski or helmet grows into a
+    /// white ball as wide as the skier, because bright things bloom.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn no_part_of_a_skier_flares_into_a_white_ball() {
+        let gpu = pollster::block_on(Gpu::new(&wgpu::Instance::default(), None));
+        let size @ [width, height] = [800, 800];
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            mip_level_count: 1,
+            sample_count: 1,
+            view_formats: &[],
+        });
+        let target = texture.create_view(&Default::default());
+        let mut renderer = Renderer::new(&gpu, texture.format());
+        let white = Look {
+            // The brightest skier there can be.
+            parts: Look::default().parts.map(|mut c| {
+                c.dyes = [crate::character::look::Dye(0); 3];
+                c
+            }),
+            ..Look::default()
+        };
+        for look in [Look::default(), white, Look::random(5), Look::random(12)] {
+            renderer.wear(&look);
+            for pose in ["turn", "tuck", "stop", "flight", "crash"] {
+                let mut scene = Scene::new(pose, &mut renderer).unwrap();
+                for name in ["quarter", "side", "back", "chase"] {
+                    let view = scene.view(name).unwrap();
+                    for i in 0..6 {
+                        // Thin edges fall on other samples every time.
+                        let mut view = view;
+                        view.eye += DVec3::new(0.0031, 0.0017, 0.0023) * f64::from(i);
+                        renderer.camera_cut();
+                        let snapshot = &scene.snapshot;
+                        renderer.draw(&gpu, &target, size, &mut scene.ride, snapshot, view);
+                        let rgba = read_pixels(&gpu, &texture, texture.size());
+                        let white = |x: u32, y: u32| {
+                            let at = ((y * width + x) * 4) as usize;
+                            rgba[at..at + 3].iter().all(|v| *v >= 252)
+                        };
+                        // A patch 20 pixels wide, all of it pure white.
+                        let found = (200..height - 80).step_by(4).find_map(|y| {
+                            (80..width - 80).step_by(4).find_map(|x| {
+                                let all = (0..36).all(|k| white(x + k % 6 * 4, y + k / 6 * 4));
+                                all.then_some([x, y])
+                            })
+                        });
+                        assert_eq!(found, None, "{pose} {name} {i} in {}", look.code());
+                    }
+                }
+            }
+        }
+    }
 }

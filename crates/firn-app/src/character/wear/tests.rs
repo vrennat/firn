@@ -286,28 +286,33 @@ fn extreme(body: Body) -> Poses {
 /// Something under the cloth: its place, the way out, its bones and weights.
 type Under = (Vec3, Vec3, [u8; 4], [u8; 4]);
 
-/// What of `inner` lies under `outer` on the standing skier has to stay under
-/// it whatever the skier does. The depth of the worst hole and the share of all
-/// places and poses with a hole deeper than 4 mm.
-fn holes(mesh: &SkinMesh, inner: &[Under], outer: &[Slot], poses: &[SkinPose]) -> (f32, f32) {
-    let at = |i: u32| &mesh.vertices[i as usize];
-    let place = |i: u32| Vec3::from_array(at(i).position);
-    let cloth: Vec<([u32; 3], Vec3)> = mesh
-        .indices
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .filter(|t| outer.iter().any(|&s| s as u8 == at(t[0]).slot[0]))
-        .map(|t| [t[0], t[1], t[2]])
-        .map(|t| (t, (place(t[0]) + place(t[1]) + place(t[2])) / 3.))
-        .collect();
-    let rigs: Vec<Rig> = poses.iter().map(Rig::new).collect();
-    let (mut bad, mut all, mut worst) = (0, 0, 0_f32);
-    for &(p, out, joints, weights) in inner {
-        // The nearest cloth straight out from here.
+/// Faces of the mesh made of some slots, on the standing skier.
+struct Cloth<'a> {
+    mesh: &'a SkinMesh,
+    faces: Vec<([u32; 3], Vec3)>,
+    /// How far out cloth is looked for, m.
+    reach: f32,
+}
+
+impl<'a> Cloth<'a> {
+    fn new(mesh: &'a SkinMesh, slots: &[Slot], reach: f32) -> Self {
+        let at = |i: u32| &mesh.vertices[i as usize];
+        let place = |i: u32| Vec3::from_array(at(i).position);
+        let all = mesh.indices.as_chunks::<3>().0.iter();
+        let faces = all
+            .filter(|t| slots.iter().any(|&s| s as u8 == at(t[0]).slot[0]))
+            .map(|&t| (t, t.map(place).iter().sum::<Vec3>() / 3.))
+            .collect();
+        Self { mesh, faces, reach }
+    }
+
+    /// The nearest cloth straight out from a place, how far it is, and the
+    /// shares of its corners.
+    fn over(&self, p: Vec3, out: Vec3) -> Option<(f32, [u32; 3], Vec3)> {
+        let place = |i: u32| Vec3::from_array(self.mesh.vertices[i as usize].position);
         let mut cover: Option<(f32, [u32; 3], Vec3)> = None;
-        for (t, middle) in &cloth {
-            if middle.distance_squared(p) > 0.09 * 0.09 {
+        for (t, middle) in &self.faces {
+            if middle.distance_squared(p) > self.reach.powi(2) {
                 continue;
             }
             let [a, b, c] = t.map(place);
@@ -328,7 +333,21 @@ fn holes(mesh: &SkinMesh, inner: &[Under], outer: &[Slot], poses: &[SkinPose]) -
                 cover = Some((far, *t, Vec3::new(1. - u - v, u, v)));
             }
         }
-        let Some((_, t, share)) = cover else {
+        cover
+    }
+}
+
+/// What of `inner` lies under `outer` on the standing skier has to stay under
+/// it whatever the skier does. The depth of the worst hole and the share of all
+/// places and poses with a hole deeper than 4 mm.
+fn holes(mesh: &SkinMesh, inner: &[Under], outer: &[Slot], poses: &[SkinPose]) -> (f32, f32) {
+    let at = |i: u32| &mesh.vertices[i as usize];
+    let place = |i: u32| Vec3::from_array(at(i).position);
+    let cloth = Cloth::new(mesh, outer, 0.09);
+    let rigs: Vec<Rig> = poses.iter().map(Rig::new).collect();
+    let (mut bad, mut all, mut worst) = (0, 0, 0_f32);
+    for &(p, out, joints, weights) in inner {
+        let Some((_, t, share)) = cloth.over(p, out) else {
             continue;
         };
         for rig in &rigs {
@@ -430,6 +449,49 @@ fn no_body_shows_through_its_clothes() {
                 &[Slot::Trousers],
                 [[0.02, 0.002], [0.02, 0.004]],
             );
+        }
+    }
+}
+
+/// Boots keep their size on every body, because the skis do. Their tops have
+/// to be inside the trousers of the smallest skier too.
+#[test]
+fn trousers_go_over_the_boots_of_every_body() {
+    let most = Body::STEPS - 1;
+    let bodies = (0..8).map(|i| Body {
+        height: most * (i & 1),
+        build: most * (i >> 1 & 1),
+        shape: most * (i >> 2),
+    });
+    for body in bodies {
+        for style in 0..Part::Trousers.styles().len() {
+            for boots in 0..Part::Boots.styles().len() {
+                let mut look = with(Part::Trousers, style);
+                look.body = body;
+                look.part_mut(Part::Boots).style = boots as u8;
+                let (mesh, _) = made(&look, Detail::Near);
+                let cloth = Cloth::new(&mesh, &[Slot::Trousers], 0.16);
+                let hem = cloth.faces.iter().map(|f| f.1.y).fold(f32::MAX, f32::min);
+                let slots = [Slot::BootShell, Slot::BootCuff, Slot::Buckle];
+                let tops = corners(&mesh, &slots);
+                let high = |b: &&Under| b.0.y > hem + 0.05 && b.1.y.abs() < 0.5;
+                let left: Vec<_> = tops.iter().filter(high).filter(|b| b.0.x > 0.).collect();
+                let middle = left.iter().map(|b| b.0).sum::<Vec3>() / left.len() as f32;
+                let (mut out, mut all) = (0, 0);
+                for (p, n, ..) in left {
+                    // Not the inside of the liner.
+                    if n.dot((*p - middle).with_y(0.)) < 0.02 {
+                        continue;
+                    }
+                    all += 1;
+                    out += usize::from(cloth.over(*p, *n).is_none());
+                }
+                assert!(all > 40, "only {all} places on the tops of boots");
+                assert!(
+                    out * 100 <= all,
+                    "{out} of {all} places of boots {boots} stick out of trousers {style}, {body:?}"
+                );
+            }
         }
     }
 }
