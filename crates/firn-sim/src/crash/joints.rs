@@ -118,7 +118,7 @@ impl Ragdoll {
         let mut gap = [DVec3::ZERO; N];
         for i in 1..N {
             let j = self.joints[i - 1];
-            gap[i] = old[i].point(j.b) - old[j.parent].point(j.a);
+            gap[i].y = old[i].point(j.b).y - old[j.parent].point(j.a).y;
         }
         for b in &mut self.bodies {
             b.pose.p += b.velocity * h;

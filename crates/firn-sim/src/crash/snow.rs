@@ -18,6 +18,7 @@ struct Print {
     broken: bool,
     firm: bool,
     mu: f64,
+    drag: f64,
 }
 
 #[derive(Default)]
@@ -176,7 +177,13 @@ impl Contacts {
             } else {
                 2. * r
             };
-            let plough = t.plough * width * fresh.min(2. * r) * load.rho * speed * speed;
+            let plough = t.plough
+                * if free { 0.2 } else { 1. }
+                * width
+                * fresh.min(2. * r)
+                * load.rho
+                * speed
+                * speed;
             reaction -= dir * impulse(b, arm, -dir, speed, mu * j + plough * h);
         }
         if free {
@@ -195,6 +202,9 @@ impl Contacts {
         let print = Print {
             body: i,
             mu,
+            drag: 8. + 3. * f64::from(p.surface.weight(SurfaceKind::Powder))
+                - (1.75 + 5.25 * crate::math::smoothstep(0.8, 0.7, n.y))
+                    * f64::from(p.surface.weight(SurfaceKind::Ice)),
             local,
             from,
             n,
@@ -213,6 +223,67 @@ impl Contacts {
             self.prints[k] = print;
         }
         self.counts[index] += 1;
+    }
+
+    // Dampen the connected rig about its centre of mass. A shared scale
+    // keeps internal motion from changing the slide speed or direction.
+    pub fn damp(&self, rag: &mut Ragdoll, old: &[Body; N], h: f64) {
+        let skis = &self.skis[..self.counts[1]];
+        let contact = self.prints[..self.counts[0]]
+            .first()
+            .or_else(|| skis.iter().find(|p| rag.linked(p.body)));
+        let mut mass = 0.;
+        let mut before = DVec3::ZERO;
+        let mut centre = DVec3::ZERO;
+        for i in rag.order {
+            if rag.linked(i) {
+                let b = rag.bodies[i];
+                mass += b.mass;
+                before += old[i].velocity * b.mass;
+                centre += b.velocity * b.mass;
+            }
+        }
+        centre /= mass;
+        let mut slide = centre;
+        if let Some(p) = contact {
+            slide = p.brake(centre, before / mass, p.drag * h);
+            rag.last_contact = Some(rag.elapsed);
+        } else if rag
+            .last_contact
+            .is_some_and(|time| rag.elapsed - time < 0.35)
+        {
+            // Brief skips between impacts shouldn't accelerate the slide.
+            slide = centre.clamp_length_max(before.length() / mass);
+        }
+        let mut scale = 1. / (1. + h * if contact.is_some() { 2.5 } else { 0.8 });
+        for i in rag.order {
+            if rag.linked(i) {
+                let speed = (rag.bodies[i].velocity - centre).length();
+                if speed * scale > 4. {
+                    scale = 4. / speed;
+                }
+            }
+        }
+        for i in rag.order {
+            let linked = rag.linked(i);
+            let b = &mut rag.bodies[i];
+            if linked {
+                b.velocity = slide + (b.velocity - centre) * scale;
+                b.spin = b.spin.clamp_length_max(8.) * scale;
+            } else {
+                // Brake arms dig in even when the rails carry very little load.
+                if let Some(p) = skis.iter().find(|p| p.body == i) {
+                    b.velocity = p.brake(
+                        b.velocity,
+                        old[i].velocity,
+                        (6. + 0.045 * b.velocity.length_squared()) * h,
+                    );
+                }
+                b.velocity = b.velocity.clamp_length_max(16.);
+                b.velocity /= 1. + h * 0.12 * (b.velocity.length() - 8.).max(0.);
+                b.spin = b.spin.clamp_length_max(5.) / (1. + 2. * h);
+            }
+        }
     }
 
     pub fn commit(
@@ -278,6 +349,14 @@ impl Contacts {
 }
 
 impl Print {
+    // Limit bounce and ensure a minimum deceleration along the snow.
+    // Keep any stronger braking already supplied by the contact solve.
+    fn brake(&self, v: DVec3, old: DVec3, loss: f64) -> DVec3 {
+        let along = |v: DVec3| v - self.n * v.dot(self.n);
+        let limit = (along(old).length() - loss).max(0.);
+        along(v).clamp_length_max(limit) + self.n * v.dot(self.n).min(0.25)
+    }
+
     fn mark(
         &self,
         end: DVec3,

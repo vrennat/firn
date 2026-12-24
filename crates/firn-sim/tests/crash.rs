@@ -334,7 +334,11 @@ fn slide_order_and_brake() {
             spray.step(&ground, &mut tiles, DVec3::ZERO, 0.001);
         }
         assert!(hit && r.at_rest());
-        assert!(r.bodies()[15].pose.p.z > 3.);
+        assert!(
+            r.bodies()[15].pose.p.z > 3.,
+            "{surface:?} {:?}",
+            r.bodies()[15].pose.p
+        );
         assert_eq!(r.bodies()[15].velocity, DVec3::ZERO);
         assert!(mass_error(&r, &tiles, &spray) < 1e-6);
         (r.bodies()[0].pose.p.z, thrown)
@@ -430,4 +434,106 @@ fn binding_threshold_is_sustained() {
         }
         assert_eq!(releases, [1; 2]);
     }
+}
+
+fn tipped(ground: &Plane, speed: f64, axis: DVec3) -> CrashStart {
+    let hill = DQuat::from_rotation_x(ground.slope);
+    let mut input = start(
+        hill * DVec3::Y * 0.03,
+        hill * DQuat::from_axis_angle(axis, 0.85),
+        hill * DVec3::Z * speed,
+        hill * axis * 2.,
+    );
+    for (i, x) in [0.18, -0.18].into_iter().enumerate() {
+        input.feet[i].pose = Pose::new(hill * DVec3::new(x, 0., 0.), hill);
+    }
+    input
+}
+
+#[test]
+fn fall_does_not_launch_or_whip() {
+    for axis in [DVec3::X, -DVec3::X, DVec3::Z, -DVec3::Z] {
+        let ground = Plane::preset(10., SnowPreset::FirmGroomed);
+        let mut rag = Ragdoll::from_skier(&tipped(&ground, 25., axis));
+        let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+        let mut snap = firn_sim::snapshot::Snapshot::default();
+        rag.write_snapshot(&mut snap);
+        let mut last = snap.upper.q;
+        let mut turns = 0.;
+        let mut peak = 0_f64;
+        let mut height = 0_f64;
+        let mut hands = [6, 9].map(|i| snap.ragdoll[i].p - snap.com);
+        for tick in 1..=4000 {
+            rag.step(&ground, &mut tiles, &mut spray, 0.001, |_| {});
+            rag.write_snapshot(&mut snap);
+            turns += last.angle_between(snap.upper.q).abs() / std::f64::consts::TAU;
+            last = snap.upper.q;
+            height = height.max(snap.com.y - ground.height(snap.com.x, snap.com.z));
+            if tick % 25 == 0 {
+                let now = [6, 9].map(|i| snap.ragdoll[i].p - snap.com);
+                for i in 0..2 {
+                    peak = peak.max(now[i].distance(hands[i]) / 0.025);
+                }
+                hands = now;
+            }
+            if rag.finished() {
+                break;
+            }
+        }
+        assert!(
+            height < 1.1 && peak < 6. && turns < 2.,
+            "{axis} {height} m, {peak} m/s, {turns} turns"
+        );
+    }
+}
+
+#[test]
+fn fall_slows_on_snow() {
+    for preset in [
+        SnowPreset::FirmGroomed,
+        SnowPreset::ColdPowder,
+        SnowPreset::Ice,
+    ] {
+        for speed in [15., 25.] {
+            let ground = Plane::preset(30., preset);
+            let mut rag = Ragdoll::from_skier(&tipped(&ground, speed, DVec3::Z));
+            let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+            let mut snap = firn_sim::snapshot::Snapshot::default();
+            let mut slowest = speed;
+            while !rag.finished() {
+                rag.step(&ground, &mut tiles, &mut spray, 0.001, |_| {});
+                rag.write_snapshot(&mut snap);
+                let v = snap.velocity.length();
+                slowest = slowest.min(v);
+                assert!(
+                    v < slowest + 0.5,
+                    "{preset:?} {}s {slowest} -> {v}",
+                    rag.time()
+                );
+                if preset != SnowPreset::Ice {
+                    assert!(rag.time() <= 4.01, "{preset:?} {speed} {v}");
+                }
+            }
+            assert!(rag.at_rest() || (preset == SnowPreset::Ice && slowest < speed * 0.5));
+        }
+    }
+}
+
+#[test]
+fn fall_ski_brake_stops_on_a_slope() {
+    let ground = Plane::preset(30., SnowPreset::FirmGroomed);
+    let mut input = tipped(&ground, 25., DVec3::Z);
+    input.attached[0] = false;
+    let mut rag = Ragdoll::from_skier(&input);
+    let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+    let mut last = rag.bodies()[15].pose.p;
+    let mut travel = 0.;
+    for _ in 0..3000 {
+        rag.step(&ground, &mut tiles, &mut spray, 0.001, |_| {});
+        let p = rag.bodies()[15].pose.p;
+        travel += p.distance(last);
+        last = p;
+    }
+    assert!((3.0..20.0).contains(&travel), "{travel}");
+    assert!(rag.bodies()[15].velocity.length() < 0.1);
 }

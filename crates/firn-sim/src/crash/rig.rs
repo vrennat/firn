@@ -167,6 +167,7 @@ impl Ragdoll {
             profile: ContactProfile::default(),
             elapsed: 0.,
             quiet: 0.,
+            last_contact: None,
             limp: 0.,
             overload: [0.; 2],
             work: 0.,
