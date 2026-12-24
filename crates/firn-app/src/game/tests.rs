@@ -871,3 +871,131 @@ fn camera_cut_and_controller_setter_track_state() {
     assert_eq!(game.controller_name(), None);
     assert_eq!(game.pad_style(), PadStyle::Xbox);
 }
+
+/// How far a run turned about the vertical, in degrees.
+#[derive(Debug, Default)]
+struct Turned {
+    /// Most the skis pointed away from the direction of travel.
+    skid: f64,
+    /// Full circles the skis made relative to the direction of travel.
+    spins: f64,
+    /// Most the chest was turned from the skis.
+    twist: f64,
+    /// Seconds with the skis more than 60 degrees across the path.
+    across: f64,
+    falls: usize,
+}
+
+/// Skis the real mountain from the sixth drop with a scripted stick.
+fn turned(game: &mut GameSession, trace: bool, stick: impl Fn(f64) -> [f64; 3]) -> Turned {
+    let level = |v: DVec3| DVec3::new(v.x, 0.0, v.z);
+    let angle = |a: DVec3, b: DVec3| {
+        let (a, b) = (level(a), level(b));
+        a.cross(b).y.atan2(a.dot(b)).to_degrees()
+    };
+    game.settings.drop_index = 5;
+    game.begin_drop_in();
+    let (mut out, mut last, mut sum) = (Turned::default(), 0.0, 0.0);
+    let mut skiing = true;
+    for i in 0..15 * 60 {
+        let t = f64::from(i) / 60.0;
+        let [steer, right, left] = stick(t);
+        let input = InputFrame::from_axes(steer, 0.0, right, left, Buttons::default());
+        game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
+        let s = game.ride.snapshot();
+        if s.mode != SkierMode::Skiing {
+            out.falls += usize::from(skiing);
+            skiing = false;
+            (last, sum) = (0.0, 0.0);
+            continue;
+        }
+        skiing = true;
+        let skis = s.boots[0].forward() + s.boots[1].forward();
+        let twist = angle(skis, s.upper.forward());
+        out.twist = out.twist.max(twist.abs());
+        let skid = angle(s.velocity, skis);
+        if trace && i % 6 == 0 {
+            let k = &game.ride.sim().unwrap().skier;
+            let f = &k.control.sense;
+            let n = game.ride.hill.surface(s.com.x, s.com.z).normal();
+            println!(
+                "{t:5.1} v {:4.1} slope {:4.1} fall-line {:6.1} skid {skid:6.1} chest {twist:6.1} lean {:5.1}>{:5.1} edge {:5.1} {:5.1}>{:5.1} x {:5.2} z {:4.2} load {:4.0} {:4.0} contact {:.1} {:.1} deep {:.2} grip {:.2} sink {:.2} {:.2} yaw {:5.2}",
+                s.velocity.length(),
+                n.y.acos().to_degrees(),
+                angle(n, skis),
+                f.lean.to_degrees(),
+                k.control.lean.to_degrees(),
+                f.edge[0].to_degrees(),
+                f.edge[1].to_degrees(),
+                k.control.edge.to_degrees(),
+                f.offset.y,
+                f.offset.z,
+                k.skis[0].report.load,
+                k.skis[1].report.load,
+                f.contact[0],
+                f.contact[1],
+                f.deep,
+                f.grip,
+                k.skis[0].report.depth_mid,
+                k.skis[1].report.depth_mid,
+                f.yaw_rate,
+            );
+        }
+        if level(s.velocity).length() < 2.0 {
+            continue;
+        }
+        sum += (skid - last + 540.0).rem_euclid(360.0) - 180.0;
+        last = skid;
+        out.spins = out.spins.max(sum.abs() / 360.0);
+        out.skid = out.skid.max(skid.abs());
+        out.across += f64::from(u8::from(skid.abs() > 60.0)) / 60.0;
+    }
+    out
+}
+
+#[test]
+#[ignore = "bakes the mountain; run with --ignored"]
+fn turning_does_not_spin_the_rider() {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    let wave = |size: f64, half: f64| {
+        move |t: f64| {
+            let side = if (t / half) as i64 % 2 == 0 {
+                1.0
+            } else {
+                -1.0
+            };
+            [if t < 1.0 { 0.0 } else { side * size }, 0.0, 0.0]
+        }
+    };
+    let hold = |x: f64| move |t: f64| [if t < 1.0 { 0.0 } else { x }, 0.0, 0.0];
+    let tap = |x: f64| move |t: f64| [if t % 3.0 > 2.4 { x } else { 0.0 }, 0.0, 0.0];
+    let runs: [(&str, Box<dyn Fn(f64) -> [f64; 3]>); 11] = [
+        ("no stick", Box::new(hold(0.0))),
+        ("hold 0.2", Box::new(hold(0.2))),
+        ("hold -0.2", Box::new(hold(-0.2))),
+        ("hold 0.5", Box::new(hold(0.5))),
+        ("hold -0.5", Box::new(hold(-0.5))),
+        ("hold 1", Box::new(hold(1.0))),
+        ("hold -1", Box::new(hold(-1.0))),
+        ("wave 0.4", Box::new(wave(0.4, 2.0))),
+        ("wave 1", Box::new(wave(1.0, 1.5))),
+        ("tap 1", Box::new(tap(1.0))),
+        ("tap -1", Box::new(tap(-1.0))),
+    ];
+    let trace = std::env::var("TRACE").unwrap_or_default();
+    let mut bad = Vec::new();
+    for (name, stick) in runs {
+        if !trace.is_empty() && trace != name {
+            continue;
+        }
+        let r = turned(&mut game, trace == name, stick);
+        println!(
+            "{name:10} skid {:5.0}  spins {:4.1}  across {:4.1} s  chest off skis {:5.0}  falls {}",
+            r.skid, r.spins, r.across, r.twist, r.falls
+        );
+        if r.skid > 60.0 || r.twist > 70.0 || r.falls > 0 {
+            bad.push(name);
+        }
+    }
+    assert!(bad.is_empty(), "whips round or falls: {bad:?}");
+}

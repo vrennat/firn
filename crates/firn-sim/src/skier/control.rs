@@ -413,7 +413,7 @@ impl Controller {
         let push = lerp(
             push,
             over * fmax(push * over, 0.0),
-            smoothstep(0.1, 0.35, fabs(self.turn)) * (1.0 - drift),
+            smoothstep(t.cross[0], t.cross[1], fabs(self.turn)) * (1.0 - drift),
         );
         let turn = push - line;
 

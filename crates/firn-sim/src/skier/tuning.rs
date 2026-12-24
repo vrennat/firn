@@ -57,6 +57,9 @@ pub struct SkierTuning {
     pub counter_edge: f64,
     /// How much quicker the body may start to tip than stop, times.
     pub lean_start: f64,
+    /// How far over the stick must be before the skier starts to leave the old
+    /// edges, and before none of the lean against the turn is left.
+    pub cross: [f64; 2],
     /// Edge rolled into a new turn before the body follows, rad.
     pub first_edge: f64,
     /// Least sideways push while leaning in further, as a share of the push that
@@ -214,6 +217,7 @@ impl Default for SkierTuning {
             turn_rate: 5.0,
             balance: [8.24, 0.141],
             lean_start: 1.0,
+            cross: [0.1, 0.35],
             lean_rate: [2.44, 1.73, 0.456],
             counter_edge: 0.0467,
             first_edge: -0.08,

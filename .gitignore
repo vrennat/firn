@@ -3,7 +3,7 @@ target/
 dist/
 /evidence/*
 !/evidence/index.md
-/cache/
+cache/
 *.log
 .DS_Store
 .env*
