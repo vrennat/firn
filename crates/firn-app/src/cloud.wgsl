@@ -58,7 +58,10 @@
             let detail = .19+1.82*smoothstep(.43,1.06,eddy);
             let core = smoothstep(.065,.32,d.x);
             let light = scatter * (.80+.23*eddy+core*(.28+.12*back));
-            fog += vec4f(light, 1) * min(1., d.x * (8. * stride) * detail * smoothstep(1.45,3.85,t)) * (1. - fog.a);
+            // Open a little more of the near wake when chasing through
+            // the powder. Keep the full density beyond the skier.
+            let wake=smoothstep(2.6,5.3,t);
+            fog += vec4f(light, 1) * min(1., d.x * (8. * stride) * detail * wake) * (1. - fog.a);
             if fog.a > .98 {
                 break;
             }
