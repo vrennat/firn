@@ -1,5 +1,7 @@
 name: ci
-on: [push, pull_request]
+# By hand only: this needs a Mac, and Mac minutes come out of the monthly
+# allowance that every private repo shares. Run `cargo xtask ci` locally.
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
