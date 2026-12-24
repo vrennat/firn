@@ -71,9 +71,14 @@ pub fn set_download_error(err: String) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-enum JobOutcome {
-    Running,
-    Done(Result<Box<World>, String>),
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unexpected panic".to_string()
+    }
 }
 
 /// Asynchronous world loader / weather applier.
@@ -85,7 +90,7 @@ enum JobOutcome {
 pub struct WorldLoader {
     progress: Arc<Mutex<LoadProgress>>,
     #[cfg(not(target_arch = "wasm32"))]
-    outcome: Option<Arc<Mutex<JobOutcome>>>,
+    handle: Option<std::thread::JoinHandle<Result<Box<World>, String>>>,
     #[cfg(target_arch = "wasm32")]
     pending: Option<WasmJob>,
 }
@@ -119,10 +124,18 @@ impl WorldLoader {
         Self {
             progress: Arc::new(Mutex::new(LoadProgress::default())),
             #[cfg(not(target_arch = "wasm32"))]
-            outcome: None,
+            handle: None,
             #[cfg(target_arch = "wasm32")]
             pending: None,
         }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn spawn_for_test(
+        &mut self,
+        job: impl FnOnce() -> Result<World, String> + Send + 'static,
+    ) {
+        self.handle = Some(std::thread::spawn(move || job().map(Box::new)));
     }
 
     pub fn progress(&self) -> LoadProgress {
@@ -143,16 +156,9 @@ impl WorldLoader {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let progress = Arc::clone(&self.progress);
-            let outcome = Arc::new(Mutex::new(JobOutcome::Running));
-            let out_clone = Arc::clone(&outcome);
-            self.outcome = Some(outcome);
-            std::thread::spawn(move || {
-                let result =
-                    load_or_generate_with_progress(&progress, &preset, &snow_tune).map(Box::new);
-                if let Ok(mut guard) = out_clone.lock() {
-                    *guard = JobOutcome::Done(result);
-                }
-            });
+            self.handle = Some(std::thread::spawn(move || {
+                load_or_generate_with_progress(&progress, &preset, &snow_tune).map(Box::new)
+            }));
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -173,17 +179,12 @@ impl WorldLoader {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let progress = Arc::clone(&self.progress);
-            let outcome = Arc::new(Mutex::new(JobOutcome::Running));
-            let out_clone = Arc::clone(&outcome);
-            self.outcome = Some(outcome);
-            std::thread::spawn(move || {
+            self.handle = Some(std::thread::spawn(move || {
                 let mut world = world;
                 world.apply_conditions(&preset, &snow_tune);
                 Self::set_progress(&progress, 1.0, "Snowpack ready");
-                if let Ok(mut guard) = out_clone.lock() {
-                    *guard = JobOutcome::Done(Ok(Box::new(world)));
-                }
-            });
+                Ok(Box::new(world))
+            }));
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -201,15 +202,16 @@ impl WorldLoader {
     pub fn poll(&mut self) -> Option<Result<World, String>> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let handle = self.outcome.as_ref()?;
-            let mut guard = handle.lock().ok()?;
-            match std::mem::replace(&mut *guard, JobOutcome::Running) {
-                JobOutcome::Running => None,
-                JobOutcome::Done(res) => {
-                    drop(guard);
-                    self.outcome = None;
-                    Some(res.map(|w| *w))
-                }
+            if !self.handle.as_ref()?.is_finished() {
+                return None;
+            }
+            let handle = self.handle.take()?;
+            match handle.join() {
+                Ok(res) => Some(res.map(|w| *w)),
+                Err(payload) => Some(Err(format!(
+                    "Mountain loader crashed: {}",
+                    panic_message(payload)
+                ))),
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -351,10 +353,8 @@ fn load_or_generate_with_progress(
             WorldLoader::set_progress(progress, 0.25, "Generating 3.2 km mountain...");
             let w = World::generate(firn_world::DEFAULT_SEED)?;
             WorldLoader::set_progress(progress, 0.55, "Caching mountain to disk...");
-            let _ = std::fs::create_dir_all("cache");
-            let tmp = format!("{CACHE_PATH}.tmp");
-            if std::fs::write(&tmp, w.to_bytes()).is_ok() {
-                let _ = std::fs::rename(&tmp, CACHE_PATH);
+            if let Err(err) = write_cache_atomic(std::path::Path::new(CACHE_PATH), &w.to_bytes()) {
+                log::warn!("failed to cache mountain to {CACHE_PATH}: {err}");
             }
             w
         }
@@ -368,4 +368,120 @@ fn load_or_generate_with_progress(
     world.apply_conditions(preset, snow_tune);
     WorldLoader::set_progress(progress, 1.0, "Mountain ready");
     Ok(world)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_cache_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    if let Some(dir) = target.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir)?;
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Each writer owns its staging file until rename so concurrent processes
+    // never share a temp path or truncate one another's cache write.
+    let (tmp, mut file) = loop {
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = target.with_extension(format!("{}.{}.tmp", std::process::id(), seq));
+        match std::fs::File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    result
+        .and_then(|_| std::fs::rename(&tmp, target))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panicking_worker_resolves_to_error_instead_of_hanging() {
+        for (label, owned) in [("boom static", false), ("boom owned", true)] {
+            let mut loader = WorldLoader::new();
+            let msg = label.to_string();
+            loader.spawn_for_test(move || {
+                if owned {
+                    panic!("{}", msg);
+                } else {
+                    panic!("boom static");
+                }
+            });
+            let start = std::time::Instant::now();
+            let outcome = loop {
+                if let Some(res) = loader.poll() {
+                    break res;
+                }
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(2),
+                    "panicking worker left loader unresolved"
+                );
+                std::thread::yield_now();
+            };
+            let err = outcome.err().expect("panic must turn into Err");
+            assert!(
+                err.contains(label),
+                "expected panic text '{label}' in '{err}'"
+            );
+            assert!(loader.poll().is_none(), "loader must reset after error");
+        }
+    }
+
+    #[test]
+    fn atomic_cache_write_uses_unique_temp_and_handles_concurrent_writers() {
+        let dir = std::path::PathBuf::from(format!("loader-cache-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("world.bin");
+        let legacy_tmp = target.with_extension("bin.tmp");
+        std::fs::write(&legacy_tmp, b"other-process-in-progress").unwrap();
+
+        let a = b"mountain-payload-AAAA".to_vec();
+        let b = b"mountain-payload-BBBB".to_vec();
+        let t1 = target.clone();
+        let a1 = a.clone();
+        let h1 = std::thread::spawn(move || {
+            for _ in 0..8 {
+                write_cache_atomic(&t1, &a1).unwrap();
+            }
+        });
+        let t2 = target.clone();
+        let b1 = b.clone();
+        let h2 = std::thread::spawn(move || {
+            for _ in 0..8 {
+                write_cache_atomic(&t2, &b1).unwrap();
+            }
+        });
+        h1.join().unwrap();
+        h2.join().unwrap();
+
+        let saved = std::fs::read(&target).unwrap();
+        assert!(saved == a || saved == b, "final cache bytes must be intact");
+        assert_eq!(
+            std::fs::read(&legacy_tmp).unwrap(),
+            b"other-process-in-progress",
+            "must not overwrite another writer's shared .tmp file"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp") && n != "world.bin.tmp")
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "leftover staging files: {leftovers:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

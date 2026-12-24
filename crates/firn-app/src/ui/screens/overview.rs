@@ -416,6 +416,7 @@ pub(super) fn draw_overview(
         ctx,
         theme,
         device,
+        session.pad_style(),
         &[
             (PromptGlyph::Tabs, "Section"),
             (PromptGlyph::Navigate, "Choose"),

@@ -722,3 +722,152 @@ fn ab_swap_after_switching_hills_stays_on_the_current_terrain() {
     game.restart_with_tuning((Some(42), overlapping));
     assert_eq!(game.ride.spawn(), start);
 }
+
+#[test]
+fn panicking_loader_surfaces_visible_error_and_allows_retry() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let mut loader = WorldLoader::new();
+    loader.spawn_for_test(|| panic!("simulated worker crash"));
+    game.loader = Some(loader);
+    game.screen = Screen::Loading {
+        next: PostLoadTarget::Title,
+    };
+
+    let start = std::time::Instant::now();
+    while matches!(game.screen, Screen::Loading { .. }) {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "panicking loader left session stuck on Loading"
+        );
+        game.step_frame(
+            1.0 / 60.0,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        std::thread::yield_now();
+    }
+
+    assert_eq!(game.screen, Screen::Title);
+    let err = game
+        .load_error()
+        .expect("panic must populate visible load_error");
+    assert!(err.contains("simulated worker crash"), "err was: {err}");
+
+    // Retrying from Title via ActionY re-enters Loading cleanly.
+    game.step_frame(
+        1.0 / 60.0,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            action_y: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        game.screen,
+        Screen::Loading {
+            next: PostLoadTarget::Title
+        }
+    );
+}
+
+#[test]
+fn replay_records_and_plays_back_spray_within_memory_budget() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    let mem_before = game.replay_buffer.memory_usage();
+
+    // Carve hard on the Test Hill so skis throw snow spray.
+    for i in 0..90 {
+        let steer = if (i / 20) % 2 == 0 { 0.65 } else { -0.65 };
+        let input = InputFrame::from_axes(steer, 0.1, 0.35, 0.0, Buttons::default());
+        game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
+        // Drain live spray each frame just like the real renderer loop does.
+        let (_, _) = game.take_pending_spray();
+    }
+
+    let mem_after = game.replay_buffer.memory_usage();
+    assert_eq!(
+        mem_before, mem_after,
+        "recording spray must stay within the pre-allocated ring budget"
+    );
+    assert!(mem_after.total_bytes <= mem_after.cap_bytes);
+    assert!(
+        game.replay_buffer.spray_count() > 0,
+        "expected skiing turns to record spray into ReplayBuffer"
+    );
+
+    // Enter replay: initial cut clears stale particles and prepares playback.
+    game.enter_replay();
+    assert_eq!(game.screen, Screen::Replay);
+    let (cleared, mut played) = game.take_pending_spray();
+    assert!(cleared, "entering replay must clear prior live particles");
+
+    // Step replay forward and verify recorded spray is emitted back to the renderer.
+    for _ in 0..90 {
+        game.step_frame(
+            1.0 / 60.0,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        let (_, batch) = game.take_pending_spray();
+        played.extend(batch);
+    }
+    assert!(
+        !played.is_empty(),
+        "replay playback must emit recorded spray parcels"
+    );
+
+    // Pausing replay emits zero additional spray; scrubbing backfills with a clear.
+    game.apply_command(UiCommand::ReplayTogglePause);
+    game.step_frame(
+        1.0 / 60.0,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let (paused_clear, paused_items) = game.take_pending_spray();
+    assert!(!paused_clear && paused_items.is_empty());
+
+    let clip_end = game.replay_player.as_ref().unwrap().clip().end_time();
+    game.apply_command(UiCommand::ReplayScrub(clip_end));
+    game.step_frame(
+        1.0 / 60.0,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let (scrub_clear, scrub_items) = game.take_pending_spray();
+    assert!(scrub_clear, "scrubbing must clear stale spray");
+    assert!(
+        !scrub_items.is_empty(),
+        "scrubbing near end of carving clip must backfill active spray plume"
+    );
+}
+
+#[test]
+fn camera_cut_and_controller_setter_track_state() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    assert!(game.take_camera_cut());
+    assert!(!game.take_camera_cut());
+    game.apply_command(UiCommand::GoOverview);
+    assert!(game.take_camera_cut());
+    assert!(!game.take_camera_cut());
+
+    assert_eq!(game.controller_name(), None);
+    assert_eq!(game.pad_style(), PadStyle::Xbox);
+    game.set_controller(
+        Some("DualSense Wireless Controller"),
+        PadStyle::from_controller_name("DualSense Wireless Controller"),
+    );
+    assert_eq!(
+        game.controller_name(),
+        Some("DualSense Wireless Controller")
+    );
+    assert_eq!(game.pad_style(), PadStyle::PlayStation);
+    game.set_controller(None, PadStyle::Xbox);
+    assert_eq!(game.controller_name(), None);
+    assert_eq!(game.pad_style(), PadStyle::Xbox);
+}

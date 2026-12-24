@@ -356,9 +356,51 @@ impl Renderer {
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn camera_cut(&mut self) {
         self.history = None;
+    }
+
+    /// Emits timestamped spray parcels (from live skiing or replay playback)
+    /// into the GPU particle ring, optionally clearing prior seeds on a cut.
+    pub fn emit_spray(&mut self, g: &Gpu, clear: bool, items: &[(f64, firn_sim::snow::Thrown)]) {
+        if clear {
+            // Overwrite the 768-seed ring with already-expired dense parcels so
+            // cuts, scrubs and short replay loops never show stale or doubled spray.
+            let mut dead = firn_sim::snow::Spray::default();
+            let sentinel = firn_sim::snow::Thrown {
+                parcel: firn_sim::snow::Parcel {
+                    position: glam::DVec3::ZERO,
+                    velocity: glam::DVec3::ZERO,
+                    mass: 1e-6,
+                    density: 500.0,
+                    age: 0.0,
+                },
+                edge: [glam::DVec3::ZERO; 2],
+                previous_edge: [glam::DVec3::ZERO; 2],
+                span: 0.0,
+            };
+            for _ in 0..768 {
+                dead.throw(sentinel);
+            }
+            self.particles.emit(&g.queue, &mut dead, -1.0e6);
+        }
+        if items.is_empty() {
+            return;
+        }
+        // Group parcels within 25 ms so normal frames emit in one write while
+        // replay backfill preserves each historical parcel's birth time.
+        let mut idx = 0;
+        while idx < items.len() {
+            let t0 = items[idx].0;
+            let mut batch = firn_sim::snow::Spray::default();
+            let mut t_last = t0;
+            while idx < items.len() && (items[idx].0 - t0).abs() <= 0.025 {
+                t_last = items[idx].0;
+                batch.throw(items[idx].1);
+                idx += 1;
+            }
+            self.particles.emit(&g.queue, &mut batch, t_last);
+        }
     }
 
     pub fn animate(&mut self, s: &Snapshot, hill: &dyn firn_sim::terrain::Terrain) {

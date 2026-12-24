@@ -277,6 +277,7 @@ pub(super) fn draw_skiing(
             ctx,
             theme,
             device,
+            session.pad_style(),
             &[
                 (PromptGlyph::Orbit, "Fly / Look"),
                 (PromptGlyph::Zoom, "Up / Down"),
@@ -290,6 +291,7 @@ pub(super) fn draw_skiing(
             ctx,
             theme,
             device,
+            session.pad_style(),
             &[
                 (PromptGlyph::HoldRestart, "Restart"),
                 (PromptGlyph::ActionY, "Watch Replay"),
@@ -303,6 +305,7 @@ pub(super) fn draw_skiing(
             ctx,
             theme,
             device,
+            session.pad_style(),
             &[
                 (PromptGlyph::SetPin, "Set Pin"),
                 (PromptGlyph::HoldRestart, "Return to Pin"),

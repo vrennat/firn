@@ -4,7 +4,7 @@
 //! selected automatically by [`super::default_sink`] on non-macOS native platforms.
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
-use gilrs::{EventType, GamepadId, Gilrs};
+use gilrs::{Button, EventType, GamepadId, Gilrs};
 
 use super::mix::HapticFrame;
 use super::sink::HapticsSink;
@@ -13,9 +13,94 @@ use super::sink::HapticsSink;
 const QUANT_EPS: f32 = 0.025;
 /// Duration of each sustained FF pulse refreshed at frame rate, ms.
 const PULSE_MS: u32 = 120;
+/// Minimum axis magnitude before a stick/trigger movement counts as deliberate use.
+const AXIS_USE_MIN: f32 = 0.25;
+/// Minimum change from the previous sample so a drifting idle stick cannot steal focus.
+const AXIS_DELTA_MIN: f32 = 0.06;
+
+/// Pure active-pad selector for multi-controller force feedback.
+///
+/// Follows the pad the player most recently touched deliberately. If that pad
+/// lacks force feedback, rumbles no pad rather than vibrating another pad.
+#[derive(Clone, Debug)]
+struct PadTracker<Id: Copy + Eq> {
+    in_use: Option<Id>,
+    axes: Vec<(Id, u32, f32)>,
+}
+
+impl<Id: Copy + Eq> Default for PadTracker<Id> {
+    fn default() -> Self {
+        Self {
+            in_use: None,
+            axes: Vec::new(),
+        }
+    }
+}
+
+impl<Id: Copy + Eq> PadTracker<Id> {
+    fn on_button_pressed(&mut self, id: Id) {
+        self.in_use = Some(id);
+    }
+
+    fn on_axis_changed(&mut self, id: Id, channel: u32, value: f32) {
+        let moved = if let Some((_, _, prev)) = self
+            .axes
+            .iter_mut()
+            .find(|(p, ch, _)| *p == id && *ch == channel)
+        {
+            let old = *prev;
+            *prev = value;
+            value.abs() > AXIS_USE_MIN
+                && ((value - old).abs() > AXIS_DELTA_MIN || old.abs() <= AXIS_USE_MIN)
+        } else {
+            self.axes.push((id, channel, value));
+            value.abs() > AXIS_USE_MIN
+        };
+        if moved {
+            self.in_use = Some(id);
+        }
+    }
+
+    fn on_trigger_changed(&mut self, id: Id, channel: u32, value: f32) {
+        let moved = if let Some((_, _, prev)) = self
+            .axes
+            .iter_mut()
+            .find(|(p, ch, _)| *p == id && *ch == channel)
+        {
+            let old = *prev;
+            *prev = value;
+            value > AXIS_USE_MIN && ((value - old).abs() > AXIS_DELTA_MIN || old <= AXIS_USE_MIN)
+        } else {
+            self.axes.push((id, channel, value));
+            value > AXIS_USE_MIN
+        };
+        if moved {
+            self.in_use = Some(id);
+        }
+    }
+
+    fn on_disconnected(&mut self, id: Id) {
+        self.axes.retain(|(p, _, _)| *p != id);
+        if self.in_use == Some(id) {
+            self.in_use = None;
+        }
+    }
+
+    fn target_pad(&mut self, connected: &[(Id, bool)]) -> Option<Id> {
+        if let Some(id) = self.in_use {
+            if let Some(&(_, ff)) = connected.iter().find(|(p, _)| *p == id) {
+                return ff.then_some(id);
+            }
+            self.in_use = None;
+            self.axes.retain(|(p, _, _)| *p != id);
+        }
+        connected.iter().find(|(_, ff)| *ff).map(|(id, _)| *id)
+    }
+}
 
 pub struct GilrsSink {
     gilrs: Option<Gilrs>,
+    tracker: PadTracker<GamepadId>,
     active_pad: Option<GamepadId>,
     active_name: Option<String>,
     effect: Option<Effect>,
@@ -35,6 +120,7 @@ impl GilrsSink {
         };
         let mut sink = Self {
             gilrs,
+            tracker: PadTracker::default(),
             active_pad: None,
             active_name: None,
             effect: None,
@@ -46,32 +132,46 @@ impl GilrsSink {
         sink
     }
 
+    fn clear_active(&mut self) {
+        if let Some(effect) = self.effect.take() {
+            let _ = effect.stop();
+        }
+        self.active_pad = None;
+        self.active_name = None;
+        self.last_low = 0.0;
+        self.last_high = 0.0;
+    }
+
     fn refresh_gamepad(&mut self) {
         let Some(ref gilrs) = self.gilrs else {
-            self.active_pad = None;
-            self.active_name = None;
+            self.clear_active();
             return;
         };
 
-        // Keep existing gamepad if it is still connected and supports FF.
-        if let Some(id) = self.active_pad
-            && let Some(gp) = gilrs.connected_gamepad(id)
-            && gp.is_ff_supported()
-        {
+        let connected: Vec<(GamepadId, bool)> = gilrs
+            .gamepads()
+            .map(|(id, gp)| (id, gp.is_ff_supported()))
+            .collect();
+        let desired = self.tracker.target_pad(&connected);
+
+        if desired == self.active_pad {
             return;
         }
 
-        self.effect = None;
-        self.active_pad = None;
-        self.active_name = None;
+        let next = desired.and_then(|id| {
+            gilrs
+                .connected_gamepad(id)
+                .map(|gp| (id, gp.name().to_owned()))
+        });
 
-        for (id, gp) in gilrs.gamepads() {
-            if gp.is_ff_supported() {
-                self.active_pad = Some(id);
-                self.active_name = Some(gp.name().to_owned());
-                log::info!("gilrs haptics attached to controller '{}'", gp.name());
-                break;
-            }
+        // Target changed (switched pads, non-FF pad picked up, or disconnected):
+        // stop any active effect on the previous pad first.
+        self.clear_active();
+
+        if let Some((id, name)) = next {
+            log::info!("gilrs haptics attached to controller '{name}'");
+            self.active_pad = Some(id);
+            self.active_name = Some(name);
         }
     }
 }
@@ -165,19 +265,50 @@ impl HapticsSink for GilrsSink {
 
     fn on_resume(&mut self) {
         self.stopped = false;
+        self.poll();
         self.refresh_gamepad();
     }
 
     fn poll(&mut self) {
-        let mut changed = false;
+        let mut saw_event = false;
+        let mut last_pressed = None;
         if let Some(ref mut gilrs) = self.gilrs {
             while let Some(ev) = gilrs.next_event() {
-                if matches!(ev.event, EventType::Connected | EventType::Disconnected) {
-                    changed = true;
+                saw_event = true;
+                match ev.event {
+                    EventType::ButtonPressed(_, _) => {
+                        last_pressed = Some(ev.id);
+                    }
+                    EventType::AxisChanged(_, value, code) => {
+                        self.tracker
+                            .on_axis_changed(ev.id, code.into_u32() & 0x7fff_ffff, value);
+                    }
+                    EventType::ButtonChanged(
+                        Button::LeftTrigger2 | Button::RightTrigger2,
+                        value,
+                        code,
+                    ) => {
+                        self.tracker.on_trigger_changed(
+                            ev.id,
+                            0x8000_0000 | (code.into_u32() & 0x7fff_ffff),
+                            value,
+                        );
+                    }
+                    EventType::Disconnected => {
+                        self.tracker.on_disconnected(ev.id);
+                        if last_pressed == Some(ev.id) {
+                            last_pressed = None;
+                        }
+                    }
+                    EventType::Connected => {}
+                    _ => {}
                 }
             }
         }
-        if changed || self.active_pad.is_none() {
+        if let Some(id) = last_pressed {
+            self.tracker.on_button_pressed(id);
+        }
+        if saw_event || self.active_pad.is_none() {
             self.refresh_gamepad();
         }
     }
@@ -198,5 +329,60 @@ impl HapticsSink for GilrsSink {
 impl Drop for GilrsSink {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracker_follows_pad_in_use_and_silences_non_ff_pad() {
+        let mut tracker = PadTracker::<usize>::default();
+        let both_ff = [(1, true), (2, true)];
+
+        // Before any input, falls back to the first FF-capable pad.
+        assert_eq!(tracker.target_pad(&both_ff), Some(1));
+
+        // Picking up pad 2 and pressing a button moves rumble to pad 2.
+        tracker.on_button_pressed(2);
+        assert_eq!(tracker.target_pad(&both_ff), Some(2));
+
+        // Minor stick drift on idle pad 1 does not steal rumble from pad 2.
+        tracker.on_axis_changed(1, 0, 0.12);
+        tracker.on_axis_changed(1, 0, 0.16);
+        assert_eq!(tracker.target_pad(&both_ff), Some(2));
+
+        // Deliberate stick movement on pad 1 moves rumble back to pad 1.
+        tracker.on_axis_changed(1, 0, 0.65);
+        assert_eq!(tracker.target_pad(&both_ff), Some(1));
+
+        // Trigger pull on pad 2 moves rumble to pad 2.
+        tracker.on_trigger_changed(2, 10, 0.55);
+        assert_eq!(tracker.target_pad(&both_ff), Some(2));
+
+        // Switching to a third pad without FF stops vibrating pad 1 or 2.
+        let with_non_ff = [(1, true), (2, true), (3, false)];
+        tracker.on_button_pressed(3);
+        assert_eq!(tracker.target_pad(&with_non_ff), None);
+
+        // Disconnecting pad 3 falls back to an available FF-capable pad.
+        tracker.on_disconnected(3);
+        assert_eq!(tracker.target_pad(&both_ff), Some(1));
+    }
+
+    #[test]
+    fn tracker_ignores_stuck_off_center_axis_jitter_on_idle_pad() {
+        let mut tracker = PadTracker::<usize>::default();
+        let both_ff = [(1, true), (2, true)];
+        // Pad 1 starts resting slightly off-center, then player picks up pad 2.
+        tracker.on_axis_changed(1, 0, 0.30);
+        tracker.on_button_pressed(2);
+        assert_eq!(tracker.target_pad(&both_ff), Some(2));
+
+        // Small jitter around pad 1's resting offset must not steal focus back.
+        tracker.on_axis_changed(1, 0, 0.32);
+        tracker.on_axis_changed(1, 0, 0.29);
+        assert_eq!(tracker.target_pad(&both_ff), Some(2));
     }
 }
