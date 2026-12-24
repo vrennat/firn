@@ -125,6 +125,8 @@ pub struct Sim {
     pub solver: SolverTuning,
     pub skier: Skier,
     fall: Option<Ragdoll>,
+    /// How the latest one began.
+    start: Option<CrashStart>,
     snapshot: Snapshot,
     pin: Option<Spawn>,
     /// The edge of the map threw the skier, who goes on from where they land.
@@ -169,6 +171,7 @@ impl Sim {
             skier: Skier::new(&SkiShape::preset(setup.ski), tune, &solver),
             solver,
             fall: None,
+            start: None,
             snapshot: Snapshot::default(),
             pin: None,
             thrown: false,
@@ -204,6 +207,20 @@ impl Sim {
     /// The crash in progress, for tests and debug drawing.
     pub fn fall(&self) -> Option<&Ragdoll> {
         self.fall.as_ref()
+    }
+
+    /// How the crash in progress began. Falling from it again with
+    /// [`Self::topple`] gives the same crash on the same snow.
+    pub fn toppled(&self) -> Option<CrashStart> {
+        self.start
+    }
+
+    /// Lets the skier fall, wherever they were.
+    pub fn topple(&mut self, start: &CrashStart) {
+        let s = &mut self.skier;
+        (s.upper, s.pelvis, s.feet) = (start.upper, start.pelvis, start.feet);
+        self.start = Some(*start);
+        self.fall = Some(Ragdoll::from_skier(start));
     }
 
     /// Where the skier is now, as a place to come back to.
@@ -311,13 +328,15 @@ impl Sim {
             ski.settle_snow(&mut self.tiles);
         }
         let s = &self.skier;
-        Ragdoll::from_skier(&CrashStart {
+        let start = CrashStart {
             upper: s.upper,
             pelvis: s.pelvis,
             feet: s.feet,
             attached,
             seed: self.setup.seed ^ self.snapshot.tick,
-        })
+        };
+        self.start = Some(start);
+        Ragdoll::from_skier(&start)
     }
 
     /// Fresh snow everywhere.
@@ -340,6 +359,7 @@ impl Sim {
         self.skier
             .place(terrain, spawn.x, spawn.z, heading, spawn.speed);
         self.fall = None;
+        self.start = None;
         self.thrown = false;
         self.strain = [0.0; 2];
         self.air = 0.0;

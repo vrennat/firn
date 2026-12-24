@@ -11,6 +11,7 @@ mod joints;
 mod obstacles;
 mod rig;
 mod snow;
+pub mod trial;
 use rig::Joint;
 
 const SKI: usize = RAGDOLL_BODIES;
@@ -19,7 +20,7 @@ const SHANK: [usize; 2] = [11, 13];
 const ANKLE: DVec3 = DVec3::new(0., 0.14, -0.03);
 
 /// Foot pose origins are on the ski base, including for an open binding.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CrashStart {
     pub upper: Body,
     pub pelvis: Body,
