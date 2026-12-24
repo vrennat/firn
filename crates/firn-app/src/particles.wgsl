@@ -203,7 +203,7 @@ fn snowLight(n: vec3f, lit: f32, wet: f32, least: f32) -> vec3f {
     let facing = select(-toward, toward, dot(toward, t.p) < 0.);
     let n = normalize(t.right * tilt.x + t.up * tilt.y + facing * sqrt(max(.10, 1. - dot(tilt, tilt))));
     let wet = t.how.y;
-    var color = snowLight(n, t.cut.w, wet, mix(.46, .3, solid)) * (.80 + .30 * c.tex.z);
+    var color = snowLight(n, t.cut.w, wet, mix(.62, .4, solid)) * (.80 + .30 * c.tex.z);
     // The sun shines through where the snow is thin.
     let behind = pow(saturate(dot(normalize(t.p), frame.sun.xyz) * .6 + .4), 3.);
     color += frame.direct.rgb * t.cut.w * behind * (1. - c.dense) * .9 * (1. - .5 * wet) * (1. - solid);
