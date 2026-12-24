@@ -30,7 +30,7 @@ autonomous agent run can build the whole game from it.
 | Look | GameCube/PS2: smooth terrain, bloom, sparkling snow | 2026-12-23 |
 | Terrain | Generated then sculpted; generator informed by real mountain data | 2026-12-23 |
 | Conditions | Weather builds a layered snowpack that differs by slope and aspect | 2026-12-23 |
-| Crashes | A body with muscles that craters the snow, can lose skis, gets up by itself, quick restart | 2026-12-23 |
+| Crashes | A body with muscles that craters the snow, can lose skis, gets up when asked, quick restart | 2026-12-23 |
 | Platforms | Mac first; Steam, web and mobile are of interest | 2026-12-23 |
 | Prototype goal | Turning feels great | 2026-12-23 |
 | Build | One autonomous run should be able to build the whole game from this spec | 2026-12-23 |
@@ -558,12 +558,11 @@ option only for now". Scheme B was built and removed.
 | Stick left-right | Turn commitment: edge angle, lean and steering |
 | Stick up-down | Fore-aft stance |
 | Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
-| Left trigger | Slow down. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
+| Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
 | Right stick up | Stand tall. In the air: stretch out, only for the look |
-| A | Go, as with the whole right trigger |
+| A (cross on a DualSense) | Go, as with the whole right trigger. After a fall: get up |
 | X (hold) | Restart at pin. A tap is enough after a fall |
-| After a fall | Any new press or push of a stick gets the skier up sooner |
 | Y | Set pin |
 | LB and right stick | Camera |
 
@@ -716,14 +715,15 @@ Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`
   body digs a trench and throws spray from its slip.
 - **Skis.** A binding that opens throws the ski off to its side. It tumbles freely
   and brakes so that it stays near.
-- **Getting up.** Nobody has to ask. When the body has come to rest, or slides slowly
-  with both skis on, the skier stands up over them in 0.7 to 1.3 s, on a free spot,
-  pointing down the hill. Skis that came off slide back under the boots. Who still
-  stands over the skis after a stumble goes on at once with 80% of the speed.
+- **Getting up.** The skier stays down until the player presses A (cross on a DualSense,
+  Enter on a keyboard). Sticks and triggers do not count, because whoever falls still
+  holds them. Playtest, 2026-12-24: "make it so you don't get up until you hit x to get
+  up". Pressed early, the skier gets up as soon as they lie still or slide slowly. It
+  takes 0.65 to 0.95 s. Who only stumbles and still stands over the skis skis on.
   Getting up never adds speed.
-- **No waiting.** Any new press digs the skier in and gets them up sooner: after a
-  fall at 60 km/h in about 1.8 s instead of 3.2. A tap on X restarts at once.
-- **It always ends**, after eight seconds of sliding at the latest.
+- **No waiting either.** A press during the slide digs the skier in. A tap on X (square
+  on a DualSense) restarts at once.
+- **It always ends**: after eight seconds of sliding a press works in any case.
 - The same fall goes the same way every time, bit for bit, getting up included.
 - **Edge of the map.** Crossing it throws the body high and far back in with a
   burst of snow and a boom. A warning shows for the last 90 m. The run goes on
@@ -1151,6 +1151,12 @@ it on the web. The `gilrs` feature tables found on 2026-12-23 list no rumble
 on macOS. So Mac rumble needs Apple's GameController framework, which means an
 extra dependency and `unsafe`. Attempt it last. If it is not clean, ship the
 Mac build without rumble and log it.
+
+**Adaptive triggers** (Playtest, 2026-12-24: "can we add adaptive trigger (dualsense)
+support?"), on a Mac with a DualSense. The left trigger gets stiffer with speed, and
+shakes when the skis scrape over hard snow. The right one is light, and heavy while
+the poles push. Both are loose in the air, in a fall, in menus and when rumble is set
+to zero. The numbers are in `data/haptics.ron`.
 
 ## 14. Game shell
 
