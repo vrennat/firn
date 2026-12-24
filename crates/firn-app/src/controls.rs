@@ -339,6 +339,8 @@ impl Controls {
     fn axes_from(&self, pad: PadSnapshot, invert_x: bool, invert_y: bool) -> (InputFrame, DVec2) {
         let k = |key| if self.keys.contains(&key) { 1. } else { 0. };
         let stick = |x: f64| x.signum() * (x.abs() - 0.1).max(0.) / 0.9;
+        // Some controllers report a small positive value at rest.
+        let trigger = |x: f64| ((x - 0.05) / 0.95).clamp(0.0, 1.0);
         let mut buttons = Buttons::default();
         if pad.south || k(Enter) > 0.5 {
             buttons = buttons.with(Buttons::POLE_PUSH);
@@ -360,11 +362,11 @@ impl Controls {
             InputFrame::from_axes(
                 stick(pad.lx) + k(KeyD) - k(KeyA),
                 stick(pad.ly) + k(KeyW) - k(KeyS),
-                pad.rt + k(Space),
-                pad.lt + k(ShiftLeft) + k(ShiftRight),
+                trigger(pad.rt) + k(Space),
+                trigger(pad.lt) + k(ShiftLeft) + k(ShiftRight),
                 buttons,
             ),
-            look,
+            look.clamp(-DVec2::ONE, DVec2::ONE),
         )
     }
 
@@ -513,5 +515,22 @@ mod tests {
         assert_eq!(controls.last_device(), InputDevice::KeyboardMouse);
         controls.test_simulate_hotplug(None);
         assert!(!controls.gamepad_connected());
+    }
+
+    #[test]
+    fn trigger_rest_noise_is_silent_and_combined_look_is_bounded() {
+        let controls = test_controls(HashSet::from([ArrowRight]));
+        let (frame, look) = controls.axes_from(
+            PadSnapshot {
+                rt: 0.04,
+                lt: 0.02,
+                rx: 1.0,
+                ..Default::default()
+            },
+            false,
+            false,
+        );
+        assert_eq!(frame, InputFrame::default());
+        assert_eq!(look, DVec2::X);
     }
 }
