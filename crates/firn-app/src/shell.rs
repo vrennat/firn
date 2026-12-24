@@ -203,7 +203,7 @@ impl Game {
         self.previous = time;
         self.budget.adapt(dt, &mut self.session.render_cfg);
 
-        let (mut sim_input, look, mut actions) = self.input.poll_frame(
+        let (mut sim_input, mut look, mut actions) = self.input.poll_frame(
             dt,
             self.session.settings.invert_look_x,
             self.session.settings.invert_look_y,
@@ -213,7 +213,8 @@ impl Game {
         }
 
         // Prevent held keys from driving the sim when an egui text field has keyboard focus.
-        if self.ui.wants_keyboard_input() {
+        if !self.focused || self.ui.wants_keyboard_input() {
+            look = DVec2::ZERO;
             sim_input = InputFrame::default();
             actions = MenuActions::default();
         }
@@ -537,11 +538,12 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     if event.state.is_pressed() {
-                        if !consumed || !g.ui.wants_keyboard_input() {
-                            g.input.keys.insert(key);
+                        if g.focused && !event.repeat && (!consumed || !g.ui.wants_keyboard_input())
+                        {
+                            g.input.key_event(key, true);
                         }
                     } else {
-                        g.input.keys.remove(&key);
+                        g.input.key_event(key, false);
                     }
                     // Audio volume quick keys work globally.
                     if event.state.is_pressed()

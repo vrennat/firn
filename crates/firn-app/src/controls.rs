@@ -91,7 +91,8 @@ struct PadSnapshot {
 }
 
 pub struct Controls {
-    pub keys: HashSet<KeyCode>,
+    keys: HashSet<KeyCode>,
+    pressed: HashSet<KeyCode>,
     prev_keys: HashSet<KeyCode>,
     prev_pad: PadSnapshot,
     nav: NavRepeat,
@@ -128,6 +129,7 @@ impl Controls {
         Self {
             keys: HashSet::new(),
             prev_keys: HashSet::new(),
+            pressed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
@@ -152,9 +154,26 @@ impl Controls {
         self.connected_name.is_some()
     }
 
+    pub fn key_event(&mut self, key: KeyCode, down: bool) {
+        if down {
+            if self.keys.insert(key) {
+                self.pressed.insert(key);
+            }
+        } else {
+            self.keys.remove(&key);
+            self.prev_keys.remove(&key);
+        }
+    }
+
+    fn held_or_tapped(&self, key: KeyCode) -> bool {
+        self.keys.contains(&key) || self.pressed.contains(&key)
+    }
+
     /// Clears held keyboard state on window focus loss so no keys stick.
     pub fn clear_on_focus_loss(&mut self) {
         self.keys.clear();
+        self.pressed.clear();
+        self.prev_pad = PadSnapshot::default();
         self.prev_keys.clear();
         self.nav = NavRepeat::default();
     }
@@ -337,7 +356,7 @@ impl Controls {
     }
 
     fn axes_from(&self, pad: PadSnapshot, invert_x: bool, invert_y: bool) -> (InputFrame, DVec2) {
-        let k = |key| if self.keys.contains(&key) { 1. } else { 0. };
+        let k = |key| if self.held_or_tapped(key) { 1. } else { 0. };
         let stick = |x: f64| x.signum() * (x.abs() - 0.1).max(0.) / 0.9;
         // Some controllers report a small positive value at rest.
         let trigger = |x: f64| ((x - 0.05) / 0.95).clamp(0.0, 1.0);
@@ -390,24 +409,24 @@ impl Controls {
         }
         let (frame, look) = self.axes_from(pad, invert_look_x, invert_look_y);
 
-        let key_edge = |code: KeyCode| self.keys.contains(&code) && !self.prev_keys.contains(&code);
+        let key_edge = |code: KeyCode| self.held_or_tapped(code) && !self.prev_keys.contains(&code);
         let pad_edge = |now: bool, prev: bool| now && !prev;
 
         let raw_nav = [
-            self.keys.contains(&ArrowUp)
-                || self.keys.contains(&KeyW)
+            self.held_or_tapped(ArrowUp)
+                || self.held_or_tapped(KeyW)
                 || pad.dpad_up
                 || pad.ly > 0.55,
-            self.keys.contains(&ArrowDown)
-                || self.keys.contains(&KeyS)
+            self.held_or_tapped(ArrowDown)
+                || self.held_or_tapped(KeyS)
                 || pad.dpad_down
                 || pad.ly < -0.55,
-            self.keys.contains(&ArrowLeft)
-                || self.keys.contains(&KeyA)
+            self.held_or_tapped(ArrowLeft)
+                || self.held_or_tapped(KeyA)
                 || pad.dpad_left
                 || pad.lx < -0.55,
-            self.keys.contains(&ArrowRight)
-                || self.keys.contains(&KeyD)
+            self.held_or_tapped(ArrowRight)
+                || self.held_or_tapped(KeyD)
                 || pad.dpad_right
                 || pad.lx > 0.55,
         ];
@@ -435,6 +454,7 @@ impl Controls {
             ab_swap: key_edge(F2),
         };
 
+        self.pressed.clear();
         self.prev_keys.clone_from(&self.keys);
         self.prev_pad = pad;
         (frame, look, actions)
@@ -458,6 +478,7 @@ mod tests {
         Controls {
             keys,
             prev_keys: HashSet::new(),
+            pressed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
@@ -532,5 +553,18 @@ mod tests {
         );
         assert_eq!(frame, InputFrame::default());
         assert_eq!(look, DVec2::X);
+    }
+
+    #[test]
+    fn keyboard_tap_completed_before_redraw_is_consumed_once() {
+        let mut controls = test_controls(HashSet::new());
+        controls.key_event(KeyP, true);
+        controls.key_event(KeyP, false);
+        let sample = controls.poll_frame(0.01, false, false);
+        assert!(sample.0.buttons.has(Buttons::SET_PIN) && sample.2.action_y);
+        assert_eq!(
+            controls.poll_frame(0.01, false, false).0,
+            InputFrame::default()
+        );
     }
 }
