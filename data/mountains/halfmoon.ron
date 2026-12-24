@@ -108,8 +108,8 @@
         (
             name: "Mini Pipe",
             note: "Half the height and just as round",
-            at: (268, 80),
-            line: [(268, 90), (268, 262), (268, 380), (262, 470)],
+            at: (268, 85),
+            line: [(268, 92), (268, 262), (268, 380), (262, 470)],
             run: Some((width: 8, bank: 0, even: 20, groomed: true)),
         ),
         (
