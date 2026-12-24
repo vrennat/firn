@@ -297,3 +297,25 @@ fn mistakes_in_the_scenery_are_named() {
     );
     assert!(error("places: [(what: Castle, at: At(9, 9))]").contains("Castle"));
 }
+
+/// A wood that is hit but not drawn is a row of invisible walls.
+#[test]
+fn every_tree_that_can_be_hit_is_drawn() {
+    for place in crate::mountains() {
+        let w = World::build(place).unwrap();
+        let (mid, far) = (w.size() * 0.5, w.size());
+        let key = |o: &Obstacle| (o.position.to_array().map(f64::to_bits), o.variant);
+        let (mut solid, mut drawn) = (vec![], vec![]);
+        w.obstacles(mid, mid, far, &mut |o| {
+            if o.is_whole() {
+                solid.push(key(o))
+            }
+        });
+        w.forest(mid, mid, far, &mut |o| drawn.push(key(o)));
+        solid.sort_unstable();
+        drawn.sort_unstable();
+        let lost = solid.iter().filter(|k| drawn.binary_search(k).is_err());
+        assert_eq!(lost.count(), 0, "of {} on {}", solid.len(), place.id);
+        assert_eq!(solid.len(), drawn.len(), "{}", place.id);
+    }
+}

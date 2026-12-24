@@ -8,7 +8,8 @@ a separate checkout and is merged into `main`.
 
 | In progress | Branch | Who |
 | --- | --- | --- |
-| Shallower marks on ice, marks of a fallen body, combed edges of powder turns | `work/powder-look` | Agent |
+| Marks of a fallen body, combed edges of powder turns | `work/powder-look` | Agent |
+| Powder spray that looks like powder (Playtest: "a bit goofy") | `work/spray` | Agent |
 | The hip that sinks after a hard stop | `work/ski-feel` | Agent |
 
 Next after these: the two-Mac multiplayer trial, stage 1 of

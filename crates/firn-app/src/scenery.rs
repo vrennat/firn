@@ -88,6 +88,12 @@ fn plant(model: Model) -> bool {
     )
 }
 
+/// Rise per metre east and south in one number, for `slopeOf` in `objects.wgsl`.
+fn slope(tilt: DVec2) -> f32 {
+    let step = |v: f64| (v * 256.).round().clamp(-1023., 1023.) as f32 + 1024.;
+    step(tilt.x) * 2048. + step(tilt.y)
+}
+
 impl Scenery {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
         let mut meshes = vec![];
@@ -249,7 +255,6 @@ impl Scenery {
         }
         let hidden = |c: Vec3, r: f32| planes.iter().any(|p| p.truncate().dot(c) + p.w < -r);
         let arm = (skier - eye).as_vec3();
-        let arm = Vec2::new(arm.x, arm.z);
         for cell in &self.cells {
             let middle = cell.middle - eye.as_vec3();
             let dist = middle.length();
@@ -263,10 +268,12 @@ impl Scenery {
                     continue;
                 }
                 let scale = t.size as f32;
-                let p = (t.position - DVec3::Y * t.sink - eye).as_vec3();
+                let lies = t.model.lies();
+                let foot = t.sink + if lies { t.root } else { 0. };
+                let p = (t.position - DVec3::Y * foot - eye).as_vec3();
                 let dist = p.length();
                 let far = reach(t.model, (kind.middle + kind.radius) * scale);
-                let round = kind.radius * scale;
+                let round = kind.radius * scale + t.root as f32;
                 if dist > far {
                     continue;
                 }
@@ -277,13 +284,18 @@ impl Scenery {
                 let mut fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
                 if plant(t.model) {
                     // Nothing hides the skier from the camera behind them.
-                    let q = Vec2::new(p.x, p.z);
-                    let near = arm * (q.dot(arm) / arm.length_squared().max(0.01)).clamp(0., 1.);
-                    fade *= ((q.distance(near) - 0.3 * scale) / 0.7).clamp(0., 1.);
+                    fade *= crate::objects::clear_of(p, arm, 0.3 * scale, 0.7);
                 }
                 let shape = &kind.shapes[t.variant as usize % kind.shapes.len()];
                 let turn = [t.front.y as f32, -t.front.x as f32];
-                let sway = f32::from(plant(t.model));
+                let laid = if lies {
+                    Vec4::new(-1., 0., 0., slope(t.tilt))
+                } else if plant(t.model) {
+                    let phase = (t.variant % 628) as f32 * 0.01;
+                    Vec4::new(-1., 1., -t.root as f32, phase)
+                } else {
+                    Vec4::new(-1., 0., -t.root as f32, 0.)
+                };
                 let edges = models::edges(t.model)
                     .iter()
                     .copied()
@@ -297,7 +309,7 @@ impl Scenery {
                         self.lists[shape[lod]][usize::from(!casts)].push([
                             p.extend(scale),
                             Vec4::new(turn[0], turn[1], low, high),
-                            Vec4::new(-1., sway, 0., (t.variant % 628) as f32 * 0.01),
+                            laid,
                         ]);
                     }
                     low = high;

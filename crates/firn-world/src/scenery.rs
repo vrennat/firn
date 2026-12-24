@@ -280,6 +280,48 @@ impl Model {
             }
         }
     }
+    /// Half of the length and width of what touches the ground, in units of the
+    /// model. Nothing for what hangs and for a tower, which is one deep post.
+    fn foot(self) -> DVec2 {
+        let (x, z) = match self {
+            Self::Fir | Self::Sapling | Self::Chair | Self::Cabin => (0., 0.),
+            Self::Pylon | Self::GondolaTower => (0., 0.),
+            Self::Snag | Self::OldPine | Self::Birch => (0.07, 0.07),
+            Self::Sign | Self::Pole | Self::Lantern | Self::PaperLantern => (0.1, 0.1),
+            Self::Dwarf => (0.6, 0.3),
+            Self::Bush | Self::Straw => (0.28, 0.28),
+            Self::Log => (4., 0.85),
+            Self::Stump => (0.72, 0.72),
+            Self::Crag | Self::Lava => (0.97, 0.67),
+            Self::Fin => (0.9, 0.4),
+            Self::Needle | Self::Chalk => (0.28, 0.25),
+            Self::Icefall => (1.3, 1.27),
+            Self::Serac => (0.76, 0.5),
+            Self::Lumps => (5.2, 2.45),
+            Self::Hut | Self::RimeHut => (4., 2.4),
+            Self::Refuge => (7.5, 10.4),
+            Self::Barn => (2.7, 2.),
+            Self::Chalet => (4.8, 4.),
+            Self::Church => (9.1, 3.2),
+            Self::Bell => (2.45, 1.),
+            Self::Mast => (12., 12.),
+            Self::Cairn => (1., 0.9),
+            Self::Cross => (1., 1.),
+            Self::SnowBridge => (2.2, 2.2),
+            Self::SlatFence => (1.6, 0.1),
+            Self::Footbridge => (7.2, 1.4),
+            Self::Station => (4.8, 5.),
+            Self::FallenChair => (0.85, 0.65),
+        };
+        DVec2::new(x, z)
+    }
+    /// Whether it lies on the slope. Everything else stands upright on it.
+    pub fn lies(self) -> bool {
+        matches!(
+            self,
+            Self::Log | Self::Lumps | Self::FallenChair | Self::Dwarf
+        )
+    }
     /// The mouth of its chimney, if somebody keeps a fire there.
     fn chimney(self) -> Option<DVec3> {
         match self {
@@ -548,15 +590,75 @@ pub struct Thing {
     pub front: DVec2,
     pub size: f64,
     pub sink: f64,
+    /// How far the snow falls away under it, m. What stands goes on down by as
+    /// much below its foot. What lies is laid lower.
+    pub root: f64,
+    /// Rise per metre east and south of what lies on a slope.
+    pub tilt: DVec2,
     /// Seed for the drawn shape.
     pub variant: u32,
 }
 impl Thing {
-    /// From the space of the model to the mountain.
-    pub fn point(&self, p: DVec3) -> DVec3 {
+    /// Something upright on level snow. [`Self::settle`] fits it to a slope.
+    pub fn new(model: Model, position: DVec3, front: DVec2, size: f64, variant: u32) -> Self {
+        Self {
+            model,
+            position,
+            front,
+            size,
+            sink: 0.,
+            root: 0.,
+            tilt: DVec2::ZERO,
+            variant,
+        }
+    }
+    fn turned(&self, x: f64, z: f64) -> DVec2 {
         let (s, c) = (-self.front.x, self.front.y);
-        let turned = DVec3::new(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
-        self.position + turned * self.size
+        DVec2::new(x * c - z * s, x * s + z * c)
+    }
+    /// From the space of the model to where it is drawn on the mountain.
+    pub fn point(&self, p: DVec3) -> DVec3 {
+        let at = self.turned(p.x, p.z) * self.size;
+        let mut y = p.y * self.size + at.dot(self.tilt) - self.sink;
+        if self.model.lies() || p.y < 0. {
+            y -= self.root;
+        }
+        self.position + DVec3::new(at.x, y, at.y)
+    }
+    /// Puts it on the snow, so that nothing of it hangs over the slope.
+    pub fn settle(&mut self, height: &dyn Fn(f64, f64) -> f64) {
+        let (x, z) = (self.position.x, self.position.z);
+        self.position.y = height(x, z);
+        (self.root, self.tilt) = (0., DVec2::ZERO);
+        let half = self.model.foot();
+        if half == DVec2::ZERO {
+            return;
+        }
+        let snow = |a: f64, b: f64| {
+            let at = self.turned(a * half.x, b * half.y) * self.size;
+            (at, height(x + at.x, z + at.y))
+        };
+        let mut tilt = DVec2::ZERO;
+        if self.model.lies() {
+            for (a, b) in [(1., 0.), (0., 1.)] {
+                let ((p, up), (q, down)) = (snow(a, b), snow(-a, -b));
+                tilt += (p - q) * (up - down) / (p - q).length_squared();
+            }
+        }
+        // Every metre, and of small things the corners and the middle.
+        let steps = (half * self.size * 2.)
+            .ceil()
+            .clamp(DVec2::splat(2.), DVec2::splat(60.));
+        let (n, m) = (steps.x as i32, steps.y as i32);
+        let mut root = 0f64;
+        for i in 0..=n {
+            for j in 0..=m {
+                let part = |k: i32, n: i32| 2. * f64::from(k) / f64::from(n) - 1.;
+                let (at, snow) = snow(part(i, n), part(j, m));
+                root = root.max(self.position.y - self.sink + at.dot(tilt) - snow);
+            }
+        }
+        (self.root, self.tilt) = (root, tilt);
     }
 }
 
@@ -783,7 +885,7 @@ const BIN: f64 = 32.;
 #[derive(Default)]
 pub(crate) struct Props {
     pub things: Vec<Thing>,
-    /// What a skier can hit. Rows of the same length for each thing.
+    /// What a skier can hit.
     pub solids: Vec<Obstacle>,
     pub ropes: Vec<Rope>,
     /// Feet of flocks and plumes on the snow.
@@ -796,6 +898,8 @@ pub(crate) struct Props {
     side: usize,
     bins: Vec<Vec<u32>>,
     solid_bins: Vec<Vec<u32>>,
+    /// Those of the solids that are whole trees, drawn with the forest.
+    tree_bins: Vec<Vec<u32>>,
     widest: f64,
 }
 
@@ -811,6 +915,7 @@ impl Props {
             side,
             bins: vec![vec![]; side * side],
             solid_bins: vec![vec![]; side * side],
+            tree_bins: vec![vec![]; side * side],
             ..Self::default()
         };
         let mut rng = Pcg32::new(seed, 91);
@@ -820,13 +925,10 @@ impl Props {
                 return;
             }
             p.rooms.push((at, model.room() * size));
+            let position = DVec3::new(at.x, 0., at.y);
             p.things.push(Thing {
-                model,
-                position: DVec3::new(at.x, height(at.x, at.y), at.y),
-                front,
-                size,
                 sink,
-                variant: rng.next_u32() >> 1,
+                ..Thing::new(model, position, front, size, rng.next_u32() >> 1)
             });
         };
         let lines = Lines::new(mountain, world.side.m());
@@ -872,11 +974,7 @@ impl Props {
         for (k, t) in p.things.iter().enumerate() {
             p.bins[bin(side, t.position)].push(k as u32);
         }
-        p.stand();
-        for (k, o) in p.solids.iter().enumerate() {
-            p.widest = p.widest.max(o.radius);
-            p.solid_bins[bin(side, o.position)].push(k as u32);
-        }
+        p.stand(height);
         p
     }
     /// Towers, stations and ropes of a lift.
@@ -1043,20 +1141,17 @@ impl Props {
                 continue;
             }
             let angle = angle * core::f64::consts::TAU;
-            self.things.push(Thing {
-                model,
-                position: DVec3::new(x, y, z),
-                front: DVec2::new(sin(angle), cos(angle)),
-                size: scale,
-                sink: 0.,
-                variant,
-            });
+            let front = DVec2::new(sin(angle), cos(angle));
+            let position = DVec3::new(x, y, z);
+            self.things
+                .push(Thing::new(model, position, front, scale, variant));
         }
     }
-    /// Works out what can be hit from where the things stand.
-    fn stand(&mut self) {
+    /// Puts everything on the snow and works out what can be hit there.
+    fn stand(&mut self, height: &dyn Fn(f64, f64) -> f64) {
         self.solids.clear();
-        for t in &self.things {
+        for t in &mut self.things {
+            t.settle(height);
             if t.model == Model::Fir {
                 self.solids.push(Obstacle {
                     kind: ObstacleKind::Tree,
@@ -1066,35 +1161,53 @@ impl Props {
                     variant: t.variant,
                 });
             }
-            let foot = t.position - DVec3::Y * t.sink;
-            // What is lifted stands on longer legs.
-            let legs = (-t.sink).max(0.);
             for solid in t.model.solids() {
                 let part = |kind, x, y, z, radius: f64, height: f64| Obstacle {
                     kind,
-                    position: t.point(DVec3::new(x, y, z)) - t.position + foot,
+                    position: t.point(DVec3::new(x, y, z)),
                     radius: radius * t.size,
                     height: height * t.size,
                     variant: Obstacle::PART,
                 };
-                self.solids.push(match *solid {
+                // Whatever ends over the snow goes on down to it.
+                match *solid {
                     Solid::Post(x, z, r, h) => {
                         let mut post = part(ObstacleKind::Tree, x, 0., z, r, h);
-                        post.position.y -= legs;
-                        post.height += legs;
-                        post
+                        let foot = post.position;
+                        let gap = (foot.y - height(foot.x, foot.z)).max(0.);
+                        post.position.y -= gap;
+                        post.height += gap;
+                        self.solids.push(post);
                     }
-                    Solid::Ball(x, y, z, r) => part(ObstacleKind::Rock, x, y, z, r, 0.),
-                });
+                    Solid::Ball(x, y, z, r) => {
+                        let mut ball = part(ObstacleKind::Rock, x, y, z, r, 0.);
+                        self.solids.push(ball);
+                        if t.model.lies() {
+                            continue;
+                        }
+                        let snow = height(ball.position.x, ball.position.z);
+                        while ball.position.y - 0.5 * ball.radius > snow {
+                            ball.position.y -= ball.radius;
+                            self.solids.push(ball);
+                        }
+                    }
+                }
+            }
+        }
+        let bins = self.solid_bins.iter_mut().chain(&mut self.tree_bins);
+        bins.for_each(Vec::clear);
+        for (k, o) in self.solids.iter().enumerate() {
+            let cell = bin(self.side, o.position);
+            self.widest = self.widest.max(o.radius);
+            self.solid_bins[cell].push(k as u32);
+            if o.is_whole() {
+                self.tree_bins[cell].push(k as u32);
             }
         }
         self.kindle();
     }
     /// Lifts everything onto new snow.
     pub fn settle(&mut self, height: &dyn Fn(f64, f64) -> f64) {
-        for t in &mut self.things {
-            t.position.y = height(t.position.x, t.position.z);
-        }
         for rope in &mut self.ropes {
             for (post, top) in rope.posts.iter_mut().zip(&rope.tops) {
                 post.y = height(post.x, post.z) + top;
@@ -1104,7 +1217,7 @@ impl Props {
         for foot in feet.chain(self.plumes.iter_mut().map(|p| &mut p.1)) {
             foot.y = height(foot.x, foot.z);
         }
-        self.stand();
+        self.stand(height);
     }
     /// Smoke over every house with a fire. It stands on its chimney, not on the snow.
     fn kindle(&mut self) {
@@ -1117,7 +1230,7 @@ impl Props {
             if t.model == Model::Chalet && t.variant % 5 < 2 {
                 continue;
             }
-            let at = t.point(mouth) - DVec3::Y * t.sink;
+            let at = t.point(mouth);
             let smoke = Plume {
                 what: Haze::Smoke,
                 at: Spot::At(at.x, at.z),
@@ -1151,11 +1264,18 @@ impl Props {
         }
     }
     pub fn solids(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
+        self.near(&self.solid_bins, x, z, r, visit)
+    }
+    /// Only the whole trees among the solids.
+    pub fn trees(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
+        self.near(&self.tree_bins, x, z, r, visit)
+    }
+    fn near(&self, bins: &[Vec<u32>], x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
         if self.solids.is_empty() {
             return;
         }
         for cell in self.cells(x, z, r + self.widest) {
-            for &k in &self.solid_bins[cell] {
+            for &k in &bins[cell] {
                 let o = &self.solids[k as usize];
                 let (a, b) = (o.position.x - x, o.position.z - z);
                 if a * a + b * b <= (r + o.radius).powi(2) {
