@@ -282,8 +282,9 @@ fn suggested_lines_follow_the_fall_line() {
         for (x, z) in m.route(i) {
             let height = w.height(x, z);
             let step = (previous.x - x).hypot(previous.z - z);
+            // Even at a cliff band, the way through stays within 50 degrees.
             assert!(
-                previous.y - height < 1.2 * step,
+                previous.y - height <= 50_f64.to_radians().tan() * step,
                 "{} crosses a cliff at {x},{z}",
                 d.name
             );

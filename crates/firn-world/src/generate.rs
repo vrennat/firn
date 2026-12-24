@@ -602,7 +602,8 @@ impl Entry {
                     let drift = 0.35 * noise(seed, (x + a) / 39., (z + b) / 46.);
                     // Round off the bank beyond the edge of the floor.
                     let bank = side * side - 2. * (side.abs() - 1.).max(0.).powi(2);
-                    let bed = curve(p, run, false) + self.bank * bank + drift;
+                    let rise = self.bank * (1. + 0.18 * noise(seed, (x + a) / 70., (z + b) / 96.));
+                    let bed = curve(p, run, false) + rise * bank + drift;
                     let k = j * N + i;
                     h[k] = lerp(h[k] as f64, bed, weight) as f32;
                     if i % 2 == 0 && j % 2 == 0 && side.abs() <= 1. && run >= 0. {
