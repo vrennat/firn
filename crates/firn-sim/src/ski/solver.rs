@@ -187,7 +187,6 @@ struct Station {
     rest: f64,
     rest_offset: f64,
     loading: bool,
-    fresh: f64,
     contact_width: f64,
     offset: f64,
     stiffness: f64,
@@ -205,7 +204,6 @@ struct Station {
     capacity: f64,
     slip: f64,
     rho: f64,
-    mu: f64,
     crust_breaks: bool,
     /// Work spent pressing a square metre here from the surface down, J/m².
     pressed: f64,
@@ -661,7 +659,9 @@ fn evaluate(
     snow: &SnowTuning,
     tuning: &SolverTuning,
     dt: f64,
-) {
+) -> f64 {
+    let mut friction = 0.0;
+    let mut carried = 0.0;
     let out = &mut ski.work.part;
     out.clear(ski.front.dofs().max(ski.back.dofs()));
     let mut law = StripLaw {
@@ -698,24 +698,17 @@ fn evaluate(
         let face = if up.dot(n) < 0.0 { -1.0 } else { 1.0 };
         let across = (frame.x + frame.y * twist) * (c * face);
         let up = up * face;
-        let tilt = 1.0 / sqrt(1.0 + slope * slope);
-        let normal = (up - frame.z * (slope * face)) * tilt;
 
         let mid = (slice.origin - centre).dot(n);
         let lean = across.dot(n);
         let depth_left = mid - st.half * lean;
         let depth_right = mid + st.half * lean;
-        st.centre = centre;
         st.depth = [depth_left, depth_right];
-        st.normal = normal;
         st.side_axis = across;
         st.jacobian = None;
         st.force = 0.0;
-        st.rest = 0.0;
         st.loading = false;
-        st.fresh = 0.0;
         st.grip = 0.0;
-        st.grip_rest = 0.0;
         st.slipping = false;
         st.failed = false;
         st.lateral = 0.0;
@@ -733,7 +726,6 @@ fn evaluate(
             &ski.back_profile
         };
         let mu = profile.mu;
-        st.mu = mu;
 
         // First loading, strip by strip from the deep edge.
         let right_deep = depth_right >= depth_left;
@@ -793,6 +785,10 @@ fn evaluate(
             }
         }
         let offset = m / f;
+        let tilt = 1.0 / sqrt(1.0 + slope * slope);
+        let normal = (up - frame.z * (slope * face)) * tilt;
+        st.normal = normal;
+        st.centre = centre;
 
         // How force `F` and roll moment respond to slice motion (sideways, up,
         // roll), as `-dF` and `-dM`.
@@ -1021,10 +1017,10 @@ fn evaluate(
         let mut fix = 0.0;
         let reach_up = offset * lateral_axis.dot(up);
         let s = if side >= 0.0 { 1.0 } else { -1.0 };
-        let (carried, free_share, wall_share) =
+        let (supported, free_share, wall_share) =
             round_min(s * side, wall, tuning.corner * wall.max(1.0));
         if wall_share > 0.0 {
-            fix = s * fmax(carried, 0.0) - side;
+            fix = s * fmax(supported, 0.0) - side;
             total += lateral_axis * fix;
             st.failed = s * side > wall;
             let lost = 1.0 - free_share;
@@ -1051,9 +1047,10 @@ fn evaluate(
         };
         st.pressed = fmax(0.5 * (deep_load.work + high_load.work) - paid, 0.0);
 
+        friction += mu * force * st.weight;
+        carried += force * st.weight;
         st.force = force;
         st.loading = loading;
-        st.fresh = fresh;
         st.contact_width = touch;
         st.offset = offset;
         st.stiffness = k;
@@ -1121,7 +1118,8 @@ fn evaluate(
             }
         }
     }
-    ski.hold = hold(&ski.stations, &frame.velocity, frame.z, snow);
+    ski.hold = hold(&ski.stations, friction, frame.velocity.dot(frame.z), snow);
+    carried
 }
 
 // The last evaluation and rejected line-search trials need forces only.
@@ -1201,9 +1199,7 @@ fn assemble(stations: &[Station], out: &mut Assembly) {
 }
 
 /// Adds up friction and ploughing along the ski.
-fn hold(stations: &[Station], velocity: &DVec3, forward: DVec3, snow: &SnowTuning) -> Hold {
-    let friction: f64 = stations.iter().map(|s| s.mu * s.force * s.weight).sum();
-    let along = velocity.dot(forward);
+fn hold(stations: &[Station], friction: f64, along: f64, snow: &SnowTuning) -> Hold {
     let mut out = Hold::default();
     let mut add = |i: usize, st: &Station, wider: f64| {
         if wider > 0.0 && st.pressed > 0.0 {
@@ -1515,10 +1511,9 @@ fn attempt(
                 ..frame
             };
             ski.samples += ski.stations.len();
-            evaluate(ski, &frame, &old, snow, tuning, dt);
+            carried += evaluate(ski, &frame, &old, snow, tuning, dt);
             let work = &mut *ski.work;
             let part = &mut work.part;
-            carried += ski.stations.iter().map(|s| s.force * s.weight).sum::<f64>();
 
             // Friction and ploughing along the ski, held by a bristle near zero
             // speed.
