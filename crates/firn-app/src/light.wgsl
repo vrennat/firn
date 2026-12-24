@@ -54,7 +54,22 @@ fn terrainMap(p:vec3f)->vec3f{
 // too coarse for their long straight edges, and they are not in it. Everything
 // else leaves this at 1.
 var<private> pastWalls: f32 = 1.;
-fn terrainLight(p:vec3f)->f32{return 1.-terrainMap(p).x;}
+fn terrainLight(p:vec3f)->f32{return (1.-terrainMap(p).x)*cloudShade(p);}
+// 1 where no tree grows on the mountain, so none do around it either.
+fn bareLand()->f32{return select(0.,step(.99,textureLoad(horizon,vec2i(0),0).a),frame.baked.z>0.);}
+// How much higher trees grow here than on the first mountain, m.
+fn treeRise()->f32{
+    if frame.baked.z==0. {return 0.;}
+    return round(textureLoad(horizon,vec2i(0),0).a*255.)*10.-500.;
+}
+// Shadows of fair-weather clouds that drift over the mountain. None on the
+// Test Hill and none under a closed sky.
+fn cloudShade(p:vec3f)->f32{
+    if frame.baked.z==0. {return 1.;}
+    let w=p.xz+frame.eye.xz-frame.eye.w*vec2f(7.,-3.4);
+    let field=noise(w*.0023)+.42*noise(w*.0061+9.);
+    return 1.-.5*(1.-frame.sun.w)*smoothstep(.84,1.1,field);
+}
 
 // At landscape scale, slope controls where snow can settle. Dipping
 // strata form ledges across the face. Sparse joints interrupt the bands
@@ -94,7 +109,7 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
     let d=length(p);
     let w=p+frame.eye.xyz;
     // Heights as on the first mountain. This place lies `baked.x` higher.
-    let altitude=w.y-frame.baked.x;
+    let altitude=w.y-frame.baked.x-treeRise();
     let size=frame.baked.y;
     // Rotate every octave so clearings have no shared grid axes.
     let q=mat2x2f(.8,.6,-.6,.8)*w.xz;
@@ -103,14 +118,19 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
     if altitude<2470. && d>385. {
         let distant=smoothstep(720.,2300.,d);
         let tuft=mix(noise(w.xz*.183),noise(q*.075),distant);
-        let stands=field*.48+.34*noise(w.xz*.008+field)+.13*noise(q*.024)+.05*tuft;
         let edge=max(abs(w.x-size*.5),abs(w.z-size*.5))-size*.5;
+        // Around the mountain avalanches keep chutes free from the tops down.
+        // The forest closes over everything else.
+        let wild=smoothstep(-150.,200.,edge);
+        let chutes=noise(w.xz*vec2f(.0117,.0019)+2.6*field);
+        let clumps=noise(w.xz*.008+field);
+        let stands=field*mix(.48,.24,wild)+.34*mix(clumps,chutes,wild)+.13*noise(q*.024)+.05*tuft;
         let land=terrainMap(p);
-        let habitat=mix(land.y,.65,smoothstep(-150.,200.,edge));
+        let habitat=mix(land.y,1.35,wild);
         let piste=1.-smoothstep(.12,.5,land.z-tuft*.2);
         let density=stands+.19*habitat+.13*n.y+.095*n.x;
         let limit=1.-smoothstep(2010.,2350.,altitude+230.*(field-.5)+tuft*65.);
-        let forest=limit*smoothstep(.54,.67,density)*piste*smoothstep(385.,780.,d);
+        let forest=limit*smoothstep(mix(.54,.575,wild),mix(.67,.612,wild),density)*piste*(1.-bareLand())*smoothstep(385.,780.,d);
         let aspect=saturate(dot(n,normalize(vec3f(-.78,.53,.35))));
         let snow=.018+.067*tuft*tuft+.045*noise(q*.019);
         let canopy=(vec3f(.024,.068,.092)+snow*vec3f(.68,.84,1.))*(.32+aspect*1.24)+base*.046;
@@ -125,6 +145,14 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
             c=mix(c,ice,(1.-smoothstep(-3.,8.,bank))*smoothstep(385.,740.,d)*(1.-smoothstep(1580.,1700.,abs(x))));
         }
     }
+    return farAir(p,c);
+}
+// Haze over the landscape: thin and blue in the heights, thick in the valleys.
+fn farAir(p:vec3f,c:vec3f)->vec3f{
+    let d=length(p);
+    let w=p+frame.eye.xyz;
+    let altitude=w.y-frame.baked.x;
+    let field=noise(mat2x2f(.8,.6,-.6,.8)*w.xz*.0026);
     let scatter=pow(saturate(dot(normalize(p),frame.sun.xyz)),8.);
     let valley=1.-smoothstep(1450.,2730.,altitude+field*128.);
     let blue=mix(vec3f(.084,.26,.65),vec3f(.4,.68,1.),smoothstep(2000.,32000.,d));

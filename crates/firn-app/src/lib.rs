@@ -526,6 +526,8 @@ export function js_now_ms() {
 }
 
 mod clip;
+mod clipboard;
+mod dye;
 mod grooves;
 mod impostors;
 pub mod light;
@@ -538,13 +540,15 @@ mod particles;
 mod pipes;
 mod poles;
 mod post;
-mod powder;
 mod range;
 #[cfg(not(target_arch = "wasm32"))]
 mod runlog;
+mod scenery;
 mod settings;
+mod spray;
 mod timing;
 mod wall_tracks;
+mod wisps;
 
 #[cfg(test)]
 mod tests {

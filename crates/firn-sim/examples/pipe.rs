@@ -7,7 +7,6 @@
 use firn_sim::math::PI;
 use firn_sim::sim::{Setup, Spawn};
 use firn_sim::snow::SnowPreset;
-use firn_sim::terrain::Terrain;
 use firn_sim::test_hill::{Plane, Shaped};
 use firn_sim::transition::{Form, Plan, Shapes, Wall};
 use firn_sim::walls::{Keys, line, ride};

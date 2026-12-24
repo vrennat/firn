@@ -6,6 +6,7 @@
 //! skier without pushing them along.
 
 mod control;
+mod flight;
 mod ride;
 mod steady;
 mod tuning;
@@ -14,6 +15,7 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
+pub use flight::{Flight, FlightTuning};
 pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
 pub use tuning::SkierTuning;
@@ -296,7 +298,12 @@ impl Skier {
                     + turn[2 + i].0,
                 torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force)
                     + hand.skis * 0.5
-                    + turn[2 + i].1,
+                    + turn[2 + i].1
+                    + if i == 0 {
+                        drive.parallel
+                    } else {
+                        -drive.parallel
+                    },
                 ..ExternalLoad::default()
             };
             step_body(

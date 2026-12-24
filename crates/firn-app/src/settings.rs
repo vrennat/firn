@@ -33,7 +33,6 @@ pub struct Settings {
     pub spindrift: f32,
     pub wind: f32,
     pub plume: f32,
-    pub volume: bool,
     pub medium: bool,
     pub particles: f32,
     pub era: bool,
@@ -360,6 +359,8 @@ pub struct UserSettings {
     pub(crate) mountain_pin: Option<(u64, Spawn)>,
     #[serde(skip_serializing)]
     pub(crate) test_hill_pin: Option<Spawn>,
+    /// Body, clothes and gear of the skier.
+    pub look: crate::character::Look,
 }
 
 /// Stands for the Test Hill where others have the id of a mountain.
@@ -398,6 +399,7 @@ impl Default for UserSettings {
             pins: BTreeMap::new(),
             mountain_pin: None,
             test_hill_pin: None,
+            look: Default::default(),
         };
         if cfg!(target_arch = "wasm32") {
             s.tier = GraphicsTier::Medium;
@@ -483,6 +485,7 @@ impl UserSettings {
         w.days_since_storm = range(w.days_since_storm, d.days_since_storm, 0.0, 7.0);
         w.sun = range(w.sun, d.sun, 0.0, 1.0);
         w.rain_mm = range(w.rain_mm, d.rain_mm, 0.0, 40.0);
+        self.look = self.look.sanitized();
         self
     }
 
@@ -892,6 +895,34 @@ mod tests {
         // Corrupt fields fall back cleanly to defaults.
         assert_eq!(recovered.fov, def.fov);
         assert_eq!(recovered.volumes.wind, def.volumes.wind);
+    }
+
+    #[test]
+    fn a_look_is_saved_and_files_without_or_with_a_broken_one_still_open() {
+        use crate::character::Look;
+        let mut settings = UserSettings {
+            fov: 63.,
+            ..Default::default()
+        };
+        // From before there was a wardrobe.
+        assert!(!DEFAULT_SETTINGS_RON.contains(" look:"));
+        let old = UserSettings::from_ron_recover(DEFAULT_SETTINGS_RON);
+        assert_eq!(old.look, Look::default());
+        settings.look = Look::random(9);
+        let text = settings.to_ron().unwrap();
+        assert_eq!(UserSettings::from_ron_recover(&text), settings);
+        // A hand that slipped, or a part that a later version has renamed.
+        let start = text.find(" look:").unwrap() + 1;
+        for broken in [
+            "look: 7,\n)",
+            "look: (skin: 9999),\n)",
+            "look: (jacket: (sty",
+        ] {
+            let text = format!("{}{broken}", &text[..start]);
+            let read = UserSettings::from_ron_recover(&text);
+            assert_eq!(read.fov, 63., "{broken}");
+            assert_eq!(read.look, read.look.sanitized(), "{broken}");
+        }
     }
 
     #[test]

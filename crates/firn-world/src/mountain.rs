@@ -1,7 +1,9 @@
 //! What a place is made from. Each one is a file in `data/mountains`, listed
 //! below in the order the game shows them. `docs/mountains.md` explains the files.
 use crate::generate::{Entry, Jump, Line, Relief, Run, Stamp, curve};
+use crate::park::Plan;
 use crate::sample::{Sample, sample};
+use crate::scenery::Scenery;
 use firn_sim::math::lerp;
 use firn_sim::transition::{self, Shapes};
 use serde::Deserialize;
@@ -38,7 +40,14 @@ macro_rules! place {
 
 /// Every mountain and park. Settings and run logs from before there was a choice
 /// mean the first.
-const PLACES: [Source; 2] = [place!("firn"), place!("halfmoon")];
+const PLACES: [Source; 6] = [
+    place!("firn"),
+    place!("kiln", heights),
+    place!("stormglass", heights),
+    place!("paperwood", heights),
+    place!("park"),
+    place!("halfmoon"),
+];
 
 struct Source {
     id: &'static str,
@@ -68,13 +77,19 @@ pub fn mountain(id: &str) -> Option<&'static Arc<Mountain>> {
 /// builder: nobody has to remember to raise a version.
 const fn key(text: &str, heights: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    let parts: [&[u8]; 9] = [
+    let parts: [&[u8]; 15] = [
         include_bytes!("generate.rs"),
         include_bytes!("mountain.rs"),
         include_bytes!("maps.rs"),
         include_bytes!("sample.rs"),
         include_bytes!("cache.rs"),
         include_bytes!("../../firn-sim/src/transition.rs"),
+        include_bytes!("shapes.rs"),
+        include_bytes!("park/mod.rs"),
+        include_bytes!("park/flight.rs"),
+        include_bytes!("park/line.rs"),
+        include_bytes!("park/parts.rs"),
+        include_bytes!("park/pipe.rs"),
         crate::TARGETS.as_bytes(),
         text.as_bytes(),
         heights,
@@ -137,6 +152,8 @@ pub struct Mountain {
     /// Strength of the invented detail. Fitted to real mountains if left out.
     #[serde(default)]
     pub(crate) relief: Option<Relief>,
+    /// The lanes, for a terrain park.
+    #[serde(default)]
     pub drops: Vec<Descent>,
     /// Shaped ways without a start of their own, such as a branch that leaves a
     /// line and joins another.
@@ -155,6 +172,9 @@ pub struct Mountain {
     pub(crate) shapes: Vec<transition::Plan>,
     #[serde(skip)]
     pub(crate) curved: Shapes,
+    /// What stands on it besides the forest and loose rocks.
+    #[serde(default)]
+    pub scenery: Scenery,
     #[serde(skip)]
     pub(crate) stored: Vec<f32>,
     #[serde(skip)]
@@ -182,6 +202,21 @@ pub struct Descent {
     pub(crate) entry: Option<Entry>,
     #[serde(default)]
     pub(crate) run: Option<Run>,
+}
+
+impl Descent {
+    fn simple(name: &str, note: String, at: (f64, f64), end: (f64, f64)) -> Self {
+        Self {
+            name: name.into(),
+            note,
+            at,
+            facing: None,
+            line: vec![end],
+            on_piste: false,
+            entry: None,
+            run: None,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -216,6 +251,8 @@ pub(crate) enum Ground {
     Stored(Wear),
     /// One even hill, as (south, height) points from north to south.
     Slope(Vec<(f64, f64)>),
+    /// A terrain park, all of it built.
+    Lanes(Plan),
 }
 
 #[derive(Clone, Deserialize)]
@@ -262,6 +299,19 @@ impl Mountain {
         let mut m: Self = ron::from_str(text).map_err(|e| e.to_string())?;
         m.id = id.into();
         m.key = key;
+        if let Ground::Lanes(plan) = &m.ground {
+            plan.check(m.size as f64)?;
+            let drops = plan.lanes.iter().map(|lane| {
+                let [at, end] = plan.ends(lane, m.size as f64);
+                Descent::simple(
+                    &lane.name,
+                    format!("{:?}. {}", lane.level, lane.tagline),
+                    at,
+                    end,
+                )
+            });
+            m.drops = drops.collect();
+        }
         m.check()?;
         m.curved = Shapes::new(&m.shapes)?;
         let (low, high) = m.heights;
@@ -275,7 +325,7 @@ impl Mountain {
         let posts = self.stored.len();
         let side = posts.isqrt();
         let fits = match self.ground {
-            Ground::Ridge(_) | Ground::Slope(_) => posts == 0,
+            Ground::Ridge(_) | Ground::Slope(_) | Ground::Lanes(_) => posts == 0,
             Ground::Stored(_) => side >= 2 && side * side == posts,
         };
         if fits {
@@ -387,7 +437,10 @@ impl Mountain {
                 return fail(format!("{j:?} is not beside a line"));
             }
         }
-        Ok(())
+        let lengths: Vec<_> = (0..self.drops.len())
+            .map(|i| self.route(i).count())
+            .collect();
+        self.scenery.check(&lengths)
     }
 
     /// How much higher the valley lies than that of the first mountain, m. The
@@ -396,11 +449,15 @@ impl Mountain {
     pub fn lift(&self) -> f64 {
         self.heights.0 - VALLEY
     }
+    /// Height above which no tree grows, m.
+    pub fn tree_line(&self) -> f64 {
+        self.trees.none
+    }
     /// Middle of the `Piste` stamp.
     pub fn piste_x(&self, z: f64) -> Option<f64> {
         match &self.ground {
             Ground::Ridge(r) => Some(r.piste_x(z)),
-            Ground::Stored(_) | Ground::Slope(_) => None,
+            Ground::Stored(_) | Ground::Slope(_) | Ground::Lanes(_) => None,
         }
     }
     /// Which way the groomer went past here, as a unit (x, z).

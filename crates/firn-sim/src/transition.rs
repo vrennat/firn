@@ -860,7 +860,7 @@ impl Shape {
         // A bank of about 27 degrees at its steepest.
         let far = 3.5 * fabs(top - hill) + 8.0;
         let share = rise(0.0, far, out).0;
-        (share < 1.0).then(|| (top + (hill - top) * share, share))
+        (share < 1.0).then_some((top + (hill - top) * share, share))
     }
 
     /// For ground that is drawn beside the shape's own snow: a height that is
@@ -947,7 +947,6 @@ impl Shapes {
 mod tests {
     use super::*;
     use crate::math::acos;
-    use std::vec;
 
     pub fn superpipe() -> Plan {
         Plan {
@@ -1050,7 +1049,7 @@ mod tests {
     #[test]
     fn walls_have_no_steps_or_creases() {
         for plan in every_form() {
-            let shapes = Shapes::new(&[plan.clone()]).unwrap();
+            let shapes = Shapes::new(core::slice::from_ref(&plan)).unwrap();
             let shape = &shapes.list[0];
             let ((x, z), r) = shape.circle();
             let e = 1.0e-5;
@@ -1109,7 +1108,7 @@ mod tests {
     #[test]
     fn the_nearest_snow_is_square_to_the_surface() {
         for plan in every_form() {
-            let shapes = Shapes::new(&[plan.clone()]).unwrap();
+            let shapes = Shapes::new(core::slice::from_ref(&plan)).unwrap();
             let ((x, z), r) = shapes.list[0].circle();
             let mut seen = 0;
             for i in 0..6000 {
@@ -1198,6 +1197,6 @@ mod tests {
             ends: (100.0, 100.0),
             ..superpipe()
         };
-        assert!(Shapes::new(&vec![short]).is_err());
+        assert!(Shapes::new(&[short]).is_err());
     }
 }

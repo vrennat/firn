@@ -80,11 +80,14 @@ pub struct RideTuning {
     /// Turning in the air: how firmly the body follows, 1/s and 1/s, and the
     /// hardest it is turned, rad/s².
     pub turn: [f64; 3],
+    /// How fast the stick swings the skis in the air, rad/s.
+    pub swing: f64,
 }
 
 impl Default for RideTuning {
     fn default() -> Self {
         Self {
+            swing: 1.2,
             holds: [0.88, 0.45, 0.25],
             leave: [72.0, 58.0],
             cross: [62.0, 71.0, 80.0],
@@ -149,6 +152,11 @@ pub struct Ride {
 }
 
 impl Ride {
+    /// Whether the skier is on a curved wall or in the air over one.
+    pub fn on(&self) -> bool {
+        self.stick.is_some() || self.up.is_some()
+    }
+
     /// Seconds in the air so far and to come, if the skier has left a lip.
     pub fn flight(&self) -> Option<[f64; 2]> {
         self.flight.map(|f| [f.since, f.left])

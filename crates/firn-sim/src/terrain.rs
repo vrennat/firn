@@ -3,6 +3,7 @@
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::sim::Spawn;
 use crate::snow::{ContactProfile, SurfaceDesc};
 use crate::transition::{Shapes, Spot};
 
@@ -44,6 +45,17 @@ pub struct Obstacle {
     pub height: f64,
     /// Seed for the drawn shape.
     pub variant: u32,
+}
+
+impl Obstacle {
+    /// `variant` of a part of something larger, such as a wall of a hut. The
+    /// larger thing is drawn on its own, the part is only there to be hit.
+    pub const PART: u32 = u32::MAX;
+
+    /// Whether it is a whole tree or rock, to be drawn where it stands.
+    pub fn is_whole(&self) -> bool {
+        self.variant != Self::PART
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -102,6 +114,12 @@ pub trait Terrain {
         }
         let snow = self.surface(p.x, p.z);
         (p.with_y(snow.height), snow.normal())
+    }
+
+    /// Where a skier who has got to a point goes back to, on ground made to be
+    /// tried again. None leaves it to the skier's own last good place.
+    fn again(&self, _x: f64, _z: f64) -> Option<Spawn> {
+        None
     }
 
     /// Height of the valley floor, m, for a place with land around it. A test

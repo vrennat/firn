@@ -467,8 +467,10 @@ mod tests {
             painted(&ctx, session, size, vec![press(true)]);
             painted(&ctx, session, size, vec![press(false)]).1
         };
-        assert_eq!(click(&mut session, "TEST HILL"), UiCommand::SelectPlace(1));
-        session.apply_command(UiCommand::SelectPlace(1));
+        // It comes after every mountain and park.
+        let hill = UiCommand::SelectPlace(firn_world::mountains().len());
+        assert_eq!(click(&mut session, "TEST HILL"), hill);
+        session.apply_command(hill);
         assert_eq!(click(&mut session, "GO THERE"), UiCommand::ChoosePlace);
         assert_eq!(click(&mut session, "BACK"), UiCommand::Back);
     }

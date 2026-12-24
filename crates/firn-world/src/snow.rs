@@ -1,6 +1,6 @@
 use crate::{
     Mountainside, World,
-    generate::{BUILT, GROOM},
+    generate::{BUILT, CARVED, GROOM},
     sample::Sample,
     weights,
 };
@@ -110,7 +110,8 @@ fn schedule(jobs: &mut [Job], preset: &WeatherPreset, tuning: &SnowTuning, worke
 }
 
 /// Lays the snow over the ground. Wind and sluffs carry it into the hollows, so
-/// a deep pack hides bumps that a thin one still shows. Built jumps keep their shape.
+/// a deep pack hides bumps that a thin one still shows. Built jumps and wind drifts
+/// keep their shape.
 fn settle(grid: &mut [Sample], side: &Mountainside, relief: &[(f32, f32)]) {
     let (n, m) = (side.n(), side.m());
     let (ground, mask) = (&side.ground, &side.mask);
@@ -122,7 +123,7 @@ fn settle(grid: &mut [Sample], side: &Mountainside, relief: &[(f32, f32)]) {
         for (i, w) in weights((k % n * 2) as f64, (k / n * 2) as f64, 4., m) {
             depth += relief[i].0 * w as f32;
             amplitude += relief[i].1 * w as f32;
-            loose += f32::from(mask[i] & BUILT == 0) * w as f32;
+            loose += f32::from(mask[i] & (BUILT | CARVED) == 0) * w as f32;
         }
         p.y = ground[k] + depth;
         p.amplitude = amplitude;
@@ -172,9 +173,17 @@ impl World {
         tuning: &SnowTuning,
         workers: usize,
     ) {
+        self.groom_lanes(tuning);
         let mut found = self.find_sites(preset);
         schedule(&mut found.jobs, &self.local(preset), tuning, workers);
         self.lay(found);
+    }
+
+    /// The lanes of a park are shaped and groomed whatever the weather.
+    fn groom_lanes(&mut self, tuning: &SnowTuning) {
+        if let Some(park) = &mut self.side.park {
+            park.prepare(tuning);
+        }
     }
 
     /// The weather with bearings counted from where this place has its north.
@@ -286,13 +295,14 @@ impl World {
         }
         settle(&mut self.grid, &self.side, &relief);
         self.snow = snow;
-        self.update_drops()
+        self.settle()
     }
 
     /// Starts an incremental weather bake that yields bit-for-bit identical snow
     /// to [`Self::apply_conditions`], designed to run across frames on single-threaded
     /// targets such as `wasm32` without freezing the browser tab.
-    pub fn begin_conditions(self, preset: WeatherPreset, tuning: SnowTuning) -> WeatherBake {
+    pub fn begin_conditions(mut self, preset: WeatherPreset, tuning: SnowTuning) -> WeatherBake {
+        self.groom_lanes(&tuning);
         let sites = self.find_sites(&preset);
         let occupied = sites.jobs.iter().filter(|j| j.site.is_some()).count();
         WeatherBake {

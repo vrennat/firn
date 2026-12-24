@@ -273,9 +273,9 @@ fn surfaceColor(t:Tile)->vec4f{
         let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
         // A built wall is snow however steep it is.
         landscape=snow;
-        if t.b.w>=0. {landscape=alpineFace(w,n,lit,snow);}
+        if t.b.w>=0. {landscape=mix(alpineFace(w,n,lit,snow),snow,t.a.y);}
         let arch=history(p,footprint);
-        landscape*=trailTint(arch,dist);
+        landscape*=trailTint(arch,dist)*dyed(p,footprint);
         if far>=1. {
             var haze=rangeAir(t.p,landscape,n);
             if dist<510. {haze=mix(air(t.p,landscape),haze,smoothstep(180.,510.,dist));}
@@ -329,8 +329,9 @@ fn surfaceColor(t:Tile)->vec4f{
     let big=field(p*.57);
     let small=field(p*1.41+17.);
     let broken=(1.-blend*.85)*smoothstep(.045,.14,t.cut.w+t.cut.z*1.4);
-    // Bare rock shows where the hill is steep. The wall of a trench is snow.
-    let rock=max(t.b.w,(1.-broken)*(1.-smoothstep(.58,.79,inverseSqrt(1.+dot(t.ground.zw,t.ground.zw))+.105*(small.y-.5))));
+    // Bare rock shows where the hill is steep. The wall of a trench is snow, and
+    // so is a groomed one.
+    let rock=max(t.b.w,(1.-broken)*(1.-cord)*(1.-smoothstep(.58,.79,inverseSqrt(1.+dot(t.ground.zw,t.ground.zw))+.105*(small.y-.5))));
     let rubble=broken*(1.-smoothstep(4.,14.,dist));
     var crumb=vec3f(0.);
     if rubble>.001 {crumb=crumbs(w)*rubble;}
@@ -373,7 +374,7 @@ fn surfaceColor(t:Tile)->vec4f{
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color *= 1.+.10*crumb.y;
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
-    color *= mix(vec3f(1.), trailTint(track, dist), smoothstep(16., 60., dist));
+    color *= mix(vec3f(1.), trailTint(track, dist), smoothstep(16., 60., dist)) * dyed(p, footprint);
     // Dipping beds intersect subvertical joints. Project independently
     // of the horizontal snow UV so vertical walls retain their detail.
     if rock>.01 {

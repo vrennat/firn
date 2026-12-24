@@ -2,7 +2,7 @@
 //! up after every fall: `cargo run --release --example descents`.
 //! `PLACE` picks a mountain or park by the name of its file and `WEATHER` a
 //! preset, `DROPS=1,4` limits the lines, `PACE=12,18` sets the speeds it aims
-//! for, m/s.
+//! for, m/s. `slow` lists the metres down the line where 100 m took over 25 s.
 
 mod place;
 
@@ -27,6 +27,8 @@ struct Descent {
     done: f64,
     top: f64,
     air: f64,
+    /// Seconds spent on each 100 m of the line.
+    parts: Vec<f64>,
 }
 
 fn descend(world: &World, path: &[(f64, f64)], start: Spawn, pace: f64, setup: Setup) -> Descent {
@@ -39,6 +41,7 @@ fn descend(world: &World, path: &[(f64, f64)], start: Spawn, pace: f64, setup: S
         done: 0.0,
         top: 0.0,
         air: 0.0,
+        parts: vec![0.0; path.len() / 100 + 1],
     };
     while out.seconds < LIMIT && at + 40 < path.len() {
         let s = sim.snapshot();
@@ -54,6 +57,7 @@ fn descend(world: &World, path: &[(f64, f64)], start: Spawn, pace: f64, setup: S
         let input = pilot.drive(&sim, world);
         sim.step(world, &input);
         out.seconds += TICK;
+        out.parts[at / 100] += TICK;
         let airborne = sim.skier.skis.iter().all(|s| s.report.load <= 0.0);
         out.air += TICK * f64::from(u8::from(airborne));
         if sim.fall().is_some() {
@@ -115,8 +119,13 @@ fn main() {
                     };
                     let path: Vec<_> = mountain.route(i).collect();
                     let r = descend(&world, &path, start, pace, setup);
+                    // Where a skier has to push: 100 m that took over 25 s.
+                    let slow: Vec<_> = (0..r.parts.len())
+                        .filter(|k| r.parts[*k] > 25.0)
+                        .map(|k| (k * 100, r.parts[k].round()))
+                        .collect();
                     println!(
-                        "{} {:18} at {pace:2.0} m/s  falls {:2}  {:3.0} s  done {:3.0}%  top {:2.0} m/s  air {:4.1} s  at z {:.0?}",
+                        "{} {:18} at {pace:2.0} m/s  falls {:2}  {:3.0} s  done {:3.0}%  top {:2.0} m/s  air {:4.1} s  at z {:.0?}  slow {slow:?}",
                         i + 1,
                         d.name,
                         r.falls.len(),
