@@ -1,6 +1,8 @@
 //! macOS controller rumble backend using Apple's `GameController` and
 //! `CoreHaptics` frameworks via `objc2`, `objc2-foundation`, and `block2`.
 //!
+//! It also sets the adaptive triggers of a DualSense.
+//!
 //! This and `controls/macos.rs` are the only files in the workspace that contain
 //! `unsafe` code. Every
 //! `unsafe` block is kept minimal and paired with a `SAFETY:` justification.
@@ -20,6 +22,7 @@ use objc2_foundation::{NSArray, NSError, NSSet, NSString};
 
 use super::mix::{HapticFrame, SideRumble};
 use super::sink::HapticsSink;
+use super::triggers::TriggerFeel;
 
 #[link(name = "GameController", kind = "framework")]
 unsafe extern "C" {
@@ -270,10 +273,90 @@ enum EngineRig {
 }
 
 /// macOS `GameController` + `CoreHaptics` implementation of [`HapticsSink`].
+/// Both triggers of a DualSense.
+struct Triggers {
+    sides: [Retained<AnyObject>; 2],
+    /// What each was told last.
+    told: [TriggerFeel; 2],
+}
+
+impl Triggers {
+    /// None for every other pad, and before macOS 12.3.
+    fn of(controller: &AnyObject) -> Option<Self> {
+        let class = AnyClass::get(c"GCDualSenseGamepad")?;
+        // SAFETY: `extendedGamepad` is a nullable property of every `GCController`.
+        let pad: Option<Retained<AnyObject>> = unsafe { msg_send![controller, extendedGamepad] };
+        let pad = pad?;
+        // SAFETY: every Objective-C object answers `isKindOfClass:`.
+        let fits: Bool = unsafe { msg_send![&*pad, isKindOfClass: class] };
+        if !fits.as_bool() {
+            return None;
+        }
+        // SAFETY: both are non-null properties of `GCDualSenseGamepad`, checked above.
+        let sides: [Retained<AnyObject>; 2] = unsafe {
+            [
+                msg_send![&*pad, leftTrigger],
+                msg_send![&*pad, rightTrigger],
+            ]
+        };
+        let slope =
+            sel!(setModeSlopeFeedbackWithStartPosition:endPosition:startStrength:endStrength:);
+        for side in &sides {
+            // SAFETY: every Objective-C object answers `respondsToSelector:`.
+            let able: Bool = unsafe { msg_send![&**side, respondsToSelector: slope] };
+            if !able.as_bool() {
+                return None;
+            }
+        }
+        Some(Self {
+            sides,
+            told: [TriggerFeel::Loose; 2],
+        })
+    }
+
+    fn set(&mut self, feel: [TriggerFeel; 2]) {
+        for ((side, told), feel) in self.sides.iter().zip(&mut self.told).zip(feel) {
+            if *told == feel {
+                continue;
+            }
+            *told = feel;
+            // SAFETY: `side` is a `GCDualSenseAdaptiveTrigger` that has all three, see `of`.
+            // Each takes only floats from 0 to 1, and none of them returns anything.
+            unsafe {
+                match feel {
+                    TriggerFeel::Loose => msg_send![&**side, setModeOff],
+                    TriggerFeel::Firm([top, bottom]) => msg_send![
+                        &**side,
+                        setModeSlopeFeedbackWithStartPosition: 0.05f32,
+                        endPosition: 1.0f32,
+                        startStrength: top.clamp(0.0, 1.0),
+                        endStrength: bottom.clamp(0.0, 1.0)
+                    ],
+                    TriggerFeel::Shake(strength, hz) => msg_send![
+                        &**side,
+                        setModeVibrationWithStartPosition: 0.1f32,
+                        amplitude: strength.clamp(0.0, 1.0),
+                        // The pad counts whole Hz up to 255.
+                        frequency: (hz / 255.0).clamp(0.0, 1.0)
+                    ],
+                }
+            }
+        }
+    }
+}
+
+/// The pad keeps the last effect, also after the game.
+impl Drop for Triggers {
+    fn drop(&mut self) {
+        self.set([TriggerFeel::Loose; 2]);
+    }
+}
+
 pub struct MacOsSink {
     controller: Option<Retained<AnyObject>>,
     device_name: Option<String>,
     rig: Option<EngineRig>,
+    triggers: Option<Triggers>,
     stopped: bool,
     last_poll: Option<Instant>,
 }
@@ -284,6 +367,7 @@ impl MacOsSink {
             controller: None,
             device_name: None,
             rig: None,
+            triggers: None,
             stopped: false,
             last_poll: None,
         };
@@ -302,6 +386,7 @@ impl MacOsSink {
 
         // Controller changed or disconnected: cleanly tear down previous engines first.
         self.rig = None;
+        self.triggers = None;
         self.controller = None;
         self.device_name = None;
 
@@ -311,6 +396,10 @@ impl MacOsSink {
 
         if let Some(rig) = build_rig(&haptics) {
             log::info!("macOS CoreHaptics attached to controller '{name}'");
+            self.triggers = Triggers::of(&controller);
+            if self.triggers.is_some() {
+                log::info!("'{name}' has adaptive triggers");
+            }
             // Keep the address unique across disconnect and reconnect between polls.
             self.controller = Some(controller);
             self.device_name = Some(name);
@@ -329,6 +418,9 @@ impl HapticsSink for MacOsSink {
     fn set(&mut self, frame: HapticFrame) {
         if self.stopped {
             return;
+        }
+        if let Some(triggers) = &mut self.triggers {
+            triggers.set(frame.triggers);
         }
         let Some(ref mut rig) = self.rig else {
             return;
@@ -350,6 +442,9 @@ impl HapticsSink for MacOsSink {
 
     fn stop(&mut self) {
         self.stopped = true;
+        if let Some(triggers) = &mut self.triggers {
+            triggers.set([TriggerFeel::Loose; 2]);
+        }
         if let Some(ref mut rig) = self.rig {
             match rig {
                 EngineRig::Stereo { left, right } => {
