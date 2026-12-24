@@ -1,0 +1,397 @@
+//! What a skier looks like, as data: a body, a skin tone, and for each part a
+//! style, a pattern and up to three colours. Drawing only. Physics never reads
+//! any of this.
+//!
+//! A new helmet or jacket is a new entry in the style list of its part (see
+//! `character::wear`). Lists only ever grow at the end, because a [`code`] and
+//! other players' machines name styles and colours by their place in them.
+
+mod code;
+mod dyes;
+mod presets;
+
+pub use code::CodeError;
+pub(super) use dyes::linear;
+pub use dyes::{DYES, Dye, SKIN_TONES};
+pub use presets::{Preset, presets};
+
+use serde::{Deserialize, Serialize};
+
+/// Everything a skier wears or carries, in the order of the wardrobe and of
+/// the text code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(usize)]
+pub enum Part {
+    Hair,
+    Headwear,
+    Eyewear,
+    Face,
+    Jacket,
+    Trousers,
+    Gloves,
+    Boots,
+    Pack,
+    Scarf,
+    Skis,
+    Poles,
+}
+
+pub const PARTS: usize = 12;
+
+impl Part {
+    pub const ALL: [Self; PARTS] = [
+        Self::Hair,
+        Self::Headwear,
+        Self::Eyewear,
+        Self::Face,
+        Self::Jacket,
+        Self::Trousers,
+        Self::Gloves,
+        Self::Boots,
+        Self::Pack,
+        Self::Scarf,
+        Self::Skis,
+        Self::Poles,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hair => "Hair",
+            Self::Headwear => "Headwear",
+            Self::Eyewear => "Eyewear",
+            Self::Face => "Face",
+            Self::Jacket => "Jacket",
+            Self::Trousers => "Trousers",
+            Self::Gloves => "Gloves",
+            Self::Boots => "Boots",
+            Self::Pack => "Backpack",
+            Self::Scarf => "Scarf",
+            Self::Skis => "Skis",
+            Self::Poles => "Poles",
+        }
+    }
+
+    /// What each colour of the part is for.
+    pub fn dyes(self) -> &'static [&'static str] {
+        match self {
+            Self::Hair => &["Colour", "Ends"],
+            Self::Headwear => &["Main", "Second", "Trim"],
+            Self::Eyewear => &["Lens", "Frame", "Strap"],
+            Self::Face => &["Main", "Second"],
+            Self::Boots => &["Shell", "Cuff", "Buckles"],
+            Self::Skis => &["Base", "Design", "Edge"],
+            Self::Poles => &["Shaft", "Grip", "Basket"],
+            _ => &["Main", "Second", "Trim"],
+        }
+    }
+
+    pub fn patterns(self) -> &'static [Pattern] {
+        match self {
+            Self::Hair | Self::Eyewear | Self::Boots | Self::Poles => &[Pattern::Plain],
+            _ => &Pattern::ALL,
+        }
+    }
+
+    /// The styles, in code order.
+    pub fn styles(self) -> &'static [super::wear::Style] {
+        super::wear::styles(self)
+    }
+}
+
+/// How the colours of a part are laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum Pattern {
+    #[default]
+    Plain,
+    Blocks,
+    Stripes,
+    Camo,
+    Fade,
+    Plaid,
+    Peaks,
+    Flakes,
+}
+
+impl Pattern {
+    pub const ALL: [Self; 8] = [
+        Self::Plain,
+        Self::Blocks,
+        Self::Stripes,
+        Self::Camo,
+        Self::Fade,
+        Self::Plaid,
+        Self::Peaks,
+        Self::Flakes,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Plain => "Plain",
+            Self::Blocks => "Blocks",
+            Self::Stripes => "Stripes",
+            Self::Camo => "Camo",
+            Self::Fade => "Fade",
+            Self::Plaid => "Plaid",
+            Self::Peaks => "Peaks",
+            Self::Flakes => "Flakes",
+        }
+    }
+}
+
+/// One part as chosen: a place in the list of styles, a pattern and colours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Choice {
+    pub style: u8,
+    pub pattern: Pattern,
+    pub dyes: [Dye; 3],
+}
+
+/// Build of the skier. Each value has [`Body::STEPS`] steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Body {
+    pub height: u8,
+    /// From slight to heavy.
+    pub build: u8,
+    /// From broad hips to broad shoulders.
+    pub shape: u8,
+}
+
+impl Default for Body {
+    fn default() -> Self {
+        Self {
+            height: 8,
+            build: 7,
+            shape: 8,
+        }
+    }
+}
+
+impl Body {
+    pub const STEPS: u8 = 16;
+
+    /// Standing height without boots, m. The simulated skier is 1.80 m.
+    pub fn metres(self) -> f32 {
+        1.8 * self.scale()
+    }
+
+    /// Size against the simulated skier.
+    pub fn scale(self) -> f32 {
+        1. + (f32::from(self.height.min(Self::STEPS - 1)) - 8.) * 0.0195
+    }
+
+    /// Girth from -1 (slight) to 1 (heavy).
+    pub fn girth(self) -> f32 {
+        (f32::from(self.build.min(Self::STEPS - 1)) - 7.) / 8.
+    }
+
+    /// From -1 (hips) to 1 (shoulders).
+    pub fn frame(self) -> f32 {
+        (f32::from(self.shape.min(Self::STEPS - 1)) - 8.) / 8.
+    }
+}
+
+/// A complete skier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Text", into = "Text")]
+pub struct Look {
+    pub body: Body,
+    /// Place in [`SKIN_TONES`].
+    pub skin: u8,
+    pub parts: [Choice; PARTS],
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        presets()[0].look
+    }
+}
+
+impl Look {
+    pub fn part(&self, part: Part) -> Choice {
+        self.parts[part as usize]
+    }
+
+    pub fn part_mut(&mut self, part: Part) -> &mut Choice {
+        &mut self.parts[part as usize]
+    }
+
+    /// Brings every number into its range, so that a look from a newer build
+    /// or a stranger can always be drawn.
+    pub fn sanitized(mut self) -> Self {
+        let last = Body::STEPS - 1;
+        self.body.height = self.body.height.min(last);
+        self.body.build = self.body.build.min(last);
+        self.body.shape = self.body.shape.min(last);
+        self.skin = self.skin.min(SKIN_TONES.len() as u8 - 1);
+        for part in Part::ALL {
+            let choice = self.part_mut(part);
+            if usize::from(choice.style) >= part.styles().len() {
+                choice.style = 0;
+            }
+            if !part.patterns().contains(&choice.pattern) {
+                choice.pattern = Pattern::Plain;
+            }
+            for (i, dye) in choice.dyes.iter_mut().enumerate() {
+                if usize::from(dye.0) >= DYES.len() || i >= part.dyes().len() {
+                    *dye = Dye(0);
+                }
+            }
+        }
+        self
+    }
+
+    /// A skier put together at random, with clothes that go together: the
+    /// colours of all parts come from one small set.
+    pub fn random(seed: u64) -> Self {
+        let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
+        let mut roll = |n: usize| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) % n as u64) as u8
+        };
+        let look = presets()[usize::from(roll(presets().len()))].look;
+        let bright = |r: u8, n: u8| Dye(8 + (r % 6) * 8 + 2 + n % 5);
+        let (a, b) = (roll(6), roll(5));
+        let first = bright(a, b);
+        let second = [bright(a + 1 + roll(4), roll(5)), Dye(roll(8))][usize::from(roll(2))];
+        let third = bright(a + 2 + roll(3), 2 + roll(3));
+        let dark = Dye(3 + roll(5));
+        let mut out = look;
+        out.skin = roll(SKIN_TONES.len());
+        out.body = Body {
+            height: 3 + roll(10),
+            build: 2 + roll(11),
+            shape: 3 + roll(10),
+        };
+        for part in Part::ALL {
+            let set = [first, second, third, dark];
+            let choice = out.part_mut(part);
+            choice.style = roll(part.styles().len());
+            choice.pattern = part.patterns()[usize::from(roll(part.patterns().len()))];
+            let start = roll(4);
+            for i in 0..part.dyes().len() {
+                choice.dyes[i] = set[(usize::from(start) + i) % 4];
+            }
+        }
+        // Natural hair, a bright lens and a calm face covering.
+        out.part_mut(Part::Hair).dyes = [Dye(56 + roll(8)); 3];
+        out.part_mut(Part::Eyewear).dyes[0] = third;
+        out.part_mut(Part::Face).dyes[0] = dark;
+        out.part_mut(Part::Gloves).dyes[0] = dark;
+        out.sanitized()
+    }
+}
+
+/// A look as people read and write it: names in place of numbers. Names that
+/// this build does not know fall back to the first entry.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct Text {
+    body: Body,
+    skin: u8,
+    hair: Named,
+    headwear: Named,
+    eyewear: Named,
+    face: Named,
+    jacket: Named,
+    trousers: Named,
+    gloves: Named,
+    boots: Named,
+    backpack: Named,
+    scarf: Named,
+    skis: Named,
+    poles: Named,
+}
+
+/// `(style, pattern, colours)`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Named(String, String, Vec<String>);
+
+impl Default for Text {
+    fn default() -> Self {
+        // Parts missing from an old or damaged file come from the first preset.
+        presets::first().into()
+    }
+}
+
+impl Text {
+    fn named(&self) -> [&Named; PARTS] {
+        [
+            &self.hair,
+            &self.headwear,
+            &self.eyewear,
+            &self.face,
+            &self.jacket,
+            &self.trousers,
+            &self.gloves,
+            &self.boots,
+            &self.backpack,
+            &self.scarf,
+            &self.skis,
+            &self.poles,
+        ]
+    }
+}
+
+fn place(name: &str, names: impl Iterator<Item = &'static str>) -> usize {
+    let mut names = names;
+    names.position(|n| n == name).unwrap_or(0)
+}
+
+impl From<Text> for Look {
+    fn from(text: Text) -> Self {
+        let mut parts = [Choice::default(); PARTS];
+        for ((part, named), choice) in Part::ALL.iter().zip(text.named()).zip(&mut parts) {
+            choice.style = place(&named.0, part.styles().iter().map(|s| s.name)) as u8;
+            choice.pattern = Pattern::ALL[place(&named.1, Pattern::ALL.iter().map(|p| p.label()))];
+            for (dye, name) in choice.dyes.iter_mut().zip(&named.2) {
+                *dye = Dye(place(name, DYES.iter().map(|d| d.0)) as u8);
+            }
+        }
+        Self {
+            body: text.body,
+            skin: text.skin,
+            parts,
+        }
+        .sanitized()
+    }
+}
+
+impl From<Look> for Text {
+    fn from(look: Look) -> Self {
+        let look = look.sanitized();
+        let named = |part: Part| {
+            let c = look.part(part);
+            Named(
+                part.styles()[usize::from(c.style)].name.into(),
+                c.pattern.label().into(),
+                (c.dyes.iter().take(part.dyes().len()))
+                    .map(|d| d.name().into())
+                    .collect(),
+            )
+        };
+        Self {
+            body: look.body,
+            skin: look.skin,
+            hair: named(Part::Hair),
+            headwear: named(Part::Headwear),
+            eyewear: named(Part::Eyewear),
+            face: named(Part::Face),
+            jacket: named(Part::Jacket),
+            trousers: named(Part::Trousers),
+            gloves: named(Part::Gloves),
+            boots: named(Part::Boots),
+            backpack: named(Part::Pack),
+            scarf: named(Part::Scarf),
+            skis: named(Part::Skis),
+            poles: named(Part::Poles),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

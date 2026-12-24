@@ -5,19 +5,27 @@ use bytemuck::{Pod, Zeroable};
 /// Most bones a skinned mesh may use.
 pub const MAX_BONES: usize = 96;
 
-/// Vertex of the skier. `material` packs shading: x gloss 0..1, y metal 0..1,
-/// z snow-cling mask 0..1 (how readily snow sticks), w glow/unused.
+/// Metres that the largest value of [`SkinVertex::edge`] stands for.
+pub const EDGE_RANGE: f32 = 0.25;
+
+/// Vertex of the skier. What it is made of and its colours come from the
+/// material in `slot`, so that a new colour needs no new mesh.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct SkinVertex {
     pub position: [f32; 3],
-    pub normal: [f32; 3],
-    /// Linear RGB, alpha unused.
-    pub color: [f32; 4],
-    pub material: [f32; 4],
-    pub joints: [u16; 4],
-    /// Sums to 1.
-    pub weights: [f32; 4],
+    /// Unit normal, then how open the spot is to the light around it, 0 to 1.
+    pub normal: [i16; 4],
+    /// Metres around and along the piece of clothing.
+    pub cloth: [f32; 2],
+    /// Signed distance into the second colour, into the trim, and from the
+    /// nearest seam, in [`EDGE_RANGE`]; then how much the cloth creases, 0 to 1.
+    pub edge: [i16; 4],
+    /// Material, how readily snow sticks (0 to 255), and two spare.
+    pub slot: [u8; 4],
+    pub joints: [u8; 4],
+    /// Sums to 255.
+    pub weights: [u8; 4],
 }
 
 /// Bind-pose mesh. Bone matrices given to the renderer map bind pose to a

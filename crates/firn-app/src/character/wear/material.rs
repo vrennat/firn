@@ -1,0 +1,169 @@
+//! What the pieces are made of. A piece names a [`Slot`]; the skier's table of
+//! materials says what is in it. Changing a colour changes only the table.
+
+use crate::character::look::{Choice, Pattern};
+use bytemuck::{Pod, Zeroable};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Slot {
+    Skin,
+    Eye,
+    Hair,
+    /// Shell of a helmet or cloth of a hat.
+    Head,
+    /// Brims, pads, pompoms, vents and linings.
+    HeadTrim,
+    Lens,
+    Frame,
+    Strap,
+    Face,
+    Jacket,
+    Hood,
+    /// Inside of the jacket, and the layer under it.
+    Lining,
+    Zip,
+    Trousers,
+    Gloves,
+    Palm,
+    BootShell,
+    BootCuff,
+    Buckle,
+    Pack,
+    PackTrim,
+    Scarf,
+    SkiTop,
+    SkiSide,
+    SkiBase,
+    Steel,
+    Binding,
+    PoleShaft,
+    PoleGrip,
+    Basket,
+}
+
+pub const SLOTS: usize = 30;
+
+/// How the surface looks up close.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Weave {
+    /// Paint, plastic and metal.
+    #[default]
+    Smooth,
+    /// Woven shell cloth.
+    Shell,
+    /// Thin shiny cloth over down.
+    Nylon,
+    /// Ribs along the piece.
+    Knit,
+    /// Soft pile.
+    Fleece,
+    Leather,
+    Skin,
+    Hair,
+    /// Mirrored glass.
+    Mirror,
+}
+
+/// One entry of the table as the graphics card reads it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Material {
+    main: [f32; 3],
+    gloss: f32,
+    second: [f32; 3],
+    metal: f32,
+    trim: [f32; 3],
+    pattern: f32,
+    weave: f32,
+    /// Depth of the small folds, m.
+    folds: f32,
+    /// Light that scatters off the pile at grazing angles.
+    sheen: f32,
+    /// Width of seams and zips, m.
+    seam: f32,
+    /// Lowest and highest point of the piece, size of its pattern, spare.
+    span: [f32; 4],
+}
+
+impl Material {
+    pub fn new(colours: [[f32; 3]; 3], weave: Weave) -> Self {
+        let [main, second, trim] = colours;
+        let (gloss, folds, sheen, seam) = match weave {
+            Weave::Smooth => (0.55, 0., 0., 0.0012),
+            Weave::Shell => (0.2, 0.012, 0.16, 0.0016),
+            Weave::Nylon => (0.38, 0.008, 0.12, 0.0018),
+            Weave::Knit => (0.04, 0.005, 0.35, 0.),
+            Weave::Fleece => (0.02, 0.006, 0.5, 0.0016),
+            Weave::Leather => (0.3, 0.004, 0.08, 0.0014),
+            Weave::Skin => (0.22, 0., 0.15, 0.),
+            Weave::Hair => (0.35, 0., 0.3, 0.),
+            Weave::Mirror => (1., 0., 0., 0.),
+        };
+        Self {
+            main,
+            gloss,
+            second,
+            metal: 0.,
+            trim,
+            pattern: 0.,
+            weave: f32::from(weave as u8),
+            folds,
+            sheen,
+            seam,
+            span: [0., 1., 1., -1.],
+        }
+    }
+
+    /// Fits the pattern to a piece that reaches from `low` to `high`: smaller
+    /// on smaller things.
+    pub fn fit(&mut self, low: f32, high: f32) {
+        let size = ((high - low) / 0.62).clamp(0.45, 1.);
+        self.span = [low, high, size, self.span[3]];
+    }
+
+    /// The three colours of a choice, laid out in its pattern.
+    pub fn of(choice: Choice, weave: Weave) -> Self {
+        Self::new(choice.dyes.map(|d| d.linear()), weave).pattern(choice.pattern)
+    }
+
+    /// One plain colour.
+    pub fn plain(colour: [f32; 3], weave: Weave) -> Self {
+        Self::new([colour; 3], weave)
+    }
+
+    pub fn pattern(mut self, pattern: Pattern) -> Self {
+        self.pattern = f32::from(pattern as u8);
+        self
+    }
+    /// The second edge of the cloth is the distance to a line of the third
+    /// colour, `half` as wide on each side.
+    pub fn piping(mut self, half: f32) -> Self {
+        self.span[3] = half;
+        self
+    }
+    pub fn gloss(mut self, gloss: f32) -> Self {
+        self.gloss = gloss;
+        self
+    }
+    pub fn metal(mut self, metal: f32) -> Self {
+        self.metal = metal;
+        self
+    }
+    pub fn folds(mut self, depth: f32) -> Self {
+        self.folds = depth;
+        self
+    }
+    pub fn main(&self) -> [f32; 3] {
+        self.main
+    }
+}
+
+/// A darker or lighter shade of a colour.
+pub fn shade(c: [f32; 3], by: f32) -> [f32; 3] {
+    c.map(|v| (v * by).min(1.))
+}
+
+pub const RUBBER: [f32; 3] = [0.018, 0.019, 0.022];
+pub const STEEL: [f32; 3] = [0.62, 0.65, 0.7];

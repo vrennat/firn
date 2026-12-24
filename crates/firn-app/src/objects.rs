@@ -31,23 +31,6 @@ impl Mesh {
         p.draw_indexed(0..self.count, 0, range);
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Rig {
-    origin: Vec4,
-    /// Unit dual quaternions `[real, dual]` for each bone (`x, y, z, w`).
-    bones: [[Vec4; 2]; MAX_BONES],
-}
-
-fn mat4_to_dual_quat(m: Mat4) -> [Vec4; 2] {
-    let mut q = glam::Quat::from_mat4(&m).normalize();
-    if q.w < 0.0 {
-        q = -q;
-    }
-    let t = m.w_axis.truncate();
-    let dq = glam::Quat::from_xyzw(t.x, t.y, t.z, 0.0) * q * 0.5;
-    [Vec4::from(q), Vec4::from(dq)]
-}
 /// One of the pair that marks a lip. Nothing for a skier to hit.
 #[derive(Clone, Copy, Debug)]
 struct Flag {
@@ -82,19 +65,17 @@ pub struct Objects {
     fringe: Vec<firn_sim::terrain::Obstacle>,
     fringe_cell: Option<glam::IVec2>,
     flags: Vec<Flag>,
-    skin: Mesh,
-    rig: Buffer,
-    pose: BindGroup,
+    trees: BindGroup,
     empty: BindGroup,
     props: Vec<Mesh>,
     instances: Buffer,
     batches: Vec<Range<u32>>,
     batches_scratch: [Vec<[Vec4; 3]>; PROPS + CLOTH.len()],
     data_scratch: Vec<[Vec4; 3]>,
-    pipes: [[RenderPipeline; 2]; 3],
+    pipes: [RenderPipeline; 3],
 }
 impl Objects {
-    pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light, skin: &SkinMesh) -> Self {
+    pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
         let d = &g.device;
         let atlas = crate::impostors::atlas(g);
         let tree_sampler = d.create_sampler(&SamplerDescriptor {
@@ -104,11 +85,9 @@ impl Objects {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
-        let rig = buffer(d, size_of::<Rig>(), BufferUsages::UNIFORM);
-        let bones = layout(
+        let crowns = layout(
             d,
             &[
-                uniform(),
                 BindingType::Texture {
                     sample_type: TextureSampleType::Float { filterable: true },
                     view_dimension: TextureViewDimension::D2Array,
@@ -117,11 +96,10 @@ impl Objects {
                 BindingType::Sampler(SamplerBindingType::Filtering),
             ],
         );
-        let pose = bind(
+        let trees = bind(
             d,
-            &bones,
+            &crowns,
             &[
-                rig.as_entire_binding(),
                 BindingResource::TextureView(&atlas),
                 BindingResource::Sampler(&tree_sampler),
             ],
@@ -138,11 +116,6 @@ impl Objects {
             step_mode: VertexStepMode::Instance,
             attributes: &vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4],
         };
-        let body = VertexBufferLayout {
-            array_stride: size_of::<SkinVertex>() as u64,
-            step_mode: VertexStepMode::Vertex,
-            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x4,4=>Uint16x4,5=>Float32x4],
-        };
         let module = shader(
             d,
             concat!(include_str!("light.wgsl"), include_str!("objects.wgsl")),
@@ -151,25 +124,19 @@ impl Objects {
             let forward = i == 2;
             let pl = stages(
                 d,
-                &[scene, if forward { &light.layout } else { &dummy }, &bones],
+                &[scene, if forward { &light.layout } else { &dummy }, &crowns],
             );
-            let make = |vs, buffers: &[Option<VertexBufferLayout>], cull: Option<Face>| {
-                pipeline_culled(
-                    d,
-                    &module,
-                    Some(&pl),
-                    vs,
-                    Some((if forward { "painted" } else { "mask" }, HDR.into())),
-                    buffers,
-                    Some((CompareFunction::GreaterEqual, !forward)),
-                    if i == 0 { 1 } else { 4 },
-                    cull,
-                )
-            };
-            [
-                make("skin", &[Some(body.clone())], Some(Face::Back)),
-                make("prop", &[Some(prop.clone()), Some(inst.clone())], None),
-            ]
+            pipeline_culled(
+                d,
+                &module,
+                Some(&pl),
+                "prop",
+                Some((if forward { "painted" } else { "mask" }, HDR.into())),
+                &[Some(prop.clone()), Some(inst.clone())],
+                Some((CompareFunction::GreaterEqual, !forward)),
+                if i == 0 { 1 } else { 4 },
+                None,
+            )
         });
         let props = (0..PROPS)
             .map(|i| {
@@ -182,9 +149,7 @@ impl Objects {
             fringe: Vec::new(),
             fringe_cell: None,
             flags: Vec::new(),
-            skin: Mesh::new(d, &skin.vertices, &skin.indices),
-            rig,
-            pose,
+            trees,
             empty,
             props,
             instances: buffer(d, 48, BufferUsages::VERTEX),
@@ -218,16 +183,8 @@ impl Objects {
         vp: Mat4,
         hill: &dyn Terrain,
         extras: &[firn_sim::terrain::Obstacle],
-        pose: &SkinPose,
+        rider: DVec3,
     ) {
-        let mut rig = Rig {
-            origin: (pose.origin - eye).as_vec3().extend(pose.snow_cling),
-            bones: [[Vec4::W, Vec4::ZERO]; MAX_BONES],
-        };
-        for (dst, &m) in rig.bones.iter_mut().zip(&pose.bones) {
-            *dst = mat4_to_dual_quat(m);
-        }
-        g.queue.write_buffer(&self.rig, 0, bytemuck::bytes_of(&rig));
         // Extract 5 valid planes (L, R, B, T, near) from the reverse-Z infinite perspective VP.
         let r0 = vp.row(0);
         let r1 = vp.row(1);
@@ -260,7 +217,7 @@ impl Objects {
             }
             let near = if tree {
                 // Fade a whole crown if the camera-to-rider segment enters it.
-                let arm = (pose.origin - eye).as_vec3() * glam::Vec3::new(1., 0., 1.);
+                let arm = (rider - eye).as_vec3() * glam::Vec3::new(1., 0., 1.);
                 let gap = p - arm * (p.dot(arm) / arm.length_squared().max(0.01)).clamp(0., 1.);
                 ((gap.x.hypot(gap.z) - scale * models::RADII[shape] - 0.95) / 0.68).clamp(0., 1.)
             } else {
@@ -339,7 +296,7 @@ impl Objects {
         }
     }
     pub fn draw(&self, p: &mut RenderPass, stage: usize, frame: &BindGroup, light: &Light) {
-        p.set_pipeline(&self.pipes[stage][0]);
+        p.set_pipeline(&self.pipes[stage]);
         p.set_bind_group(0, frame, &[]);
         p.set_bind_group(
             1,
@@ -350,9 +307,7 @@ impl Objects {
             },
             &[],
         );
-        p.set_bind_group(2, &self.pose, &[]);
-        self.skin.draw(p, 0..1);
-        p.set_pipeline(&self.pipes[stage][1]);
+        p.set_bind_group(2, &self.trees, &[]);
         p.set_vertex_buffer(1, self.instances.slice(..));
         for (mesh, r) in self.props.iter().zip(&self.batches) {
             if !r.is_empty() {

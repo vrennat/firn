@@ -22,6 +22,7 @@
 use core::f64::consts::PI;
 
 use firn_sim::math::{Pose, look_rotation, smoothstep};
+use firn_sim::ski::{SkiPreset, SkiShape};
 use firn_sim::snapshot::{
     RAGDOLL_BODIES, RagdollBone, SKI_NODES, SimEvent, SkiSnap, SkierMode, Snapshot,
 };
@@ -33,10 +34,9 @@ use crate::mesh::SkinPose;
 use super::CharacterTuning;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
+use super::look::Body;
 use super::plant::{Hold, Plant};
-use super::skeleton::{
-    BONE_COUNT, Bone, RigidTransform, SKI_BONE_U, SKI_BONES, Skeleton, limb_frame,
-};
+use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, limb_frame};
 
 /// External frame context passed into [`Animator::update`].
 pub struct AnimView<'a> {
@@ -186,6 +186,8 @@ pub struct AnimDiagnostics {
 pub struct Animator {
     tuning: CharacterTuning,
     skeleton: Skeleton,
+    body: Body,
+    skis: SkiPreset,
     initialized: bool,
     prev_tick: u64,
     prev_mode: SkierMode,
@@ -221,6 +223,11 @@ pub struct Animator {
     scarf_springs: [DampedSpring3; 4],
     hood_springs: [DampedSpring3; 2],
     hem_springs: [DampedSpring3; 4],
+    hair_springs: [DampedSpring3; 3],
+    /// How each hand is turned against its forearm.
+    wrists: [DQuat; 2],
+    /// Direction of the poles in the last frame, in the frame of the forearm.
+    held: [DVec3; 2],
     ragdoll_blend: f64,
     ski_offset: RigidTransform,
     at_pin: bool,
@@ -239,6 +246,8 @@ impl Animator {
         Self {
             tuning: tuning.clone(),
             skeleton,
+            body: Body::default(),
+            skis: SkiPreset::AllMountain,
             initialized: false,
             prev_tick: 0,
             prev_mode: SkierMode::Skiing,
@@ -278,6 +287,9 @@ impl Animator {
                 DampedSpring3::new(DVec3::new(0.30, -0.95, 0.0).normalize()),
                 DampedSpring3::new(DVec3::new(-0.30, -0.95, 0.0).normalize()),
             ],
+            hair_springs: [DampedSpring3::new(HAIR_REST); 3],
+            wrists: [DQuat::from_rotation_x(WRIST_REST); 2],
+            held: [DQuat::from_rotation_x(WRIST_REST) * DVec3::NEG_Z; 2],
             ragdoll_blend: 0.0,
             ski_offset: RigidTransform::IDENTITY,
             at_pin: false,
@@ -291,11 +303,58 @@ impl Animator {
         &self.skeleton
     }
 
+    /// Skis that the last snapshot stood on.
+    pub fn skis(&self) -> SkiPreset {
+        self.skis
+    }
+
+    /// Gives the skier another body. Movement goes on where it was.
+    pub fn fit(&mut self, body: Body) {
+        if self.body != body {
+            self.body = body;
+            self.fit_skeleton();
+        }
+    }
+
+    fn fit_skeleton(&mut self) {
+        let ski = SkiShape::preset(self.skis);
+        self.skeleton = Skeleton::fitted([ski.tail(), ski.tip()], self.body);
+    }
+
+    /// A snapshot names no preset, but every preset has a length of its own.
+    fn notice_skis(&mut self, snapshot: &Snapshot) {
+        let nodes = &snapshot.skis[0].nodes;
+        let length = nodes[SKI_NODES - 1].s - nodes[0].s;
+        let same = |p: &SkiPreset| (SkiShape::preset(*p).length - length).abs() < 0.01;
+        if let Some(preset) = SkiPreset::ALL.into_iter().find(same)
+            && preset != self.skis
+        {
+            self.skis = preset;
+            self.fit_skeleton();
+        }
+    }
+
     pub fn diagnostics(&self) -> AnimDiagnostics {
         self.last_diag
     }
 
     pub fn update(&mut self, snapshot: &Snapshot, view: &AnimView<'_>) -> SkinPose {
+        self.notice_skis(snapshot);
+        let scale = self.skeleton.scale;
+        if scale == 1. || snapshot.mode == SkierMode::Crashed {
+            return self.animate(snapshot, view);
+        }
+        // Another size of body keeps the angles of its joints: the hips move
+        // up or down over the boots, which stay where the simulation has them.
+        let mut own = snapshot.clone();
+        let boots = (own.boots[0].p + own.boots[1].p) * 0.5;
+        let up = (own.pelvis.p - boots) * (scale - 1.);
+        own.pelvis.p += up;
+        own.upper.p += up + (own.upper.p - snapshot.pelvis.p) * (scale - 1.);
+        self.animate(&own, view)
+    }
+
+    fn animate(&mut self, snapshot: &Snapshot, view: &AnimView<'_>) -> SkinPose {
         let dt = view.dt.clamp(1e-4, 0.1);
         let restarted = snapshot
             .events
@@ -980,6 +1039,10 @@ impl Animator {
             // Breathing & subtle shake on hands.
             local_target.y += breath * 0.008 + shake_y * 0.8;
 
+            // Arms of this skier's length, around this skier's belly.
+            local_target.x += sign * 0.035 * self.skeleton.girth.max(0.);
+            local_target *= self.skeleton.scale;
+
             // Clamp hand target above snow surface when leaning low into a carve.
             let raw_world = spine3_tf.point(local_target);
             let snow_y = (view.ground)(raw_world.x, raw_world.z);
@@ -1055,8 +1118,12 @@ impl Animator {
             let wrist = mid - lower * DVec3::Y * self.skeleton.forearm_len;
             world[b_upper.idx()] = RigidTransform::new(shoulder_p, upper);
             world[b_fore.idx()] = RigidTransform::new(mid, lower);
-            let grip_q = lower
-                * DQuat::from_rotation_x(-0.62 * (1. - tuck)).slerp(relative(fore, hand), fall);
+            // The hand turns with the pole in it as far as a wrist can.
+            let rest = DQuat::from_rotation_x(WRIST_REST * (1. - tuck));
+            let wanted = hold_pole(rest, self.held[side_idx]);
+            let follow = 1. - (-dt / WRIST_SECS).exp();
+            self.wrists[side_idx] = self.wrists[side_idx].slerp(wanted, follow).normalize();
+            let grip_q = lower * self.wrists[side_idx].slerp(relative(fore, hand), fall);
             let hand_tf = RigidTransform::new(wrist, grip_q);
             world[b_hand.idx()] = hand_tf;
 
@@ -1139,6 +1206,7 @@ impl Animator {
                 &self.tuning,
                 dt,
             );
+            self.held[side_idx] = (lower.conjugate() * pole_dir).normalize_or(DVec3::NEG_Z);
             let pole_fwd = (hand_tf.q * DVec3::Z).normalize_or(spine3_tf.q * DVec3::Z);
             let pole_q = limb_frame(pole_dir, pole_fwd);
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q.slerp(grip_q, fall));
@@ -1244,6 +1312,32 @@ impl Animator {
             parent_b = bone;
         }
 
+        // --- Hair that hangs from the back of the head ---
+        let mut parent_b = Bone::Head;
+        for (i, bone) in [Bone::Hair0, Bone::Hair1, Bone::Hair2]
+            .into_iter()
+            .enumerate()
+        {
+            let parent_tf = world[parent_b.idx()];
+            let anchor_p = parent_tf.point(skel.local_offset(parent_b, bone));
+            let local = |v: DVec3| parent_tf.q.conjugate() * v;
+            let flutter = (t * (7. + speed * 0.4) - i as f64 * 1.3).sin();
+            let wanted = HAIR_REST * 0.55
+                + local(DVec3::NEG_Y) * 0.65
+                + local(wind_world) * 0.030 * (1. + 0.3 * i as f64)
+                + local(inertia_world) * 0.022
+                + DVec3::X * flutter * 0.10 * speed / (speed + 8.);
+            // Not through the head or the back.
+            let wanted = DVec3::new(wanted.x, wanted.y, wanted.z.min(-0.12));
+            let wanted = clamp_dir_cone(wanted, HAIR_REST, 1.15);
+            let spring = &mut self.hair_springs[i];
+            substep_spring(spring, wanted, 10., 0.5, dt);
+            let now = clamp_dir_cone(spring.pos, HAIR_REST, 1.2);
+            let turn = DQuat::from_rotation_arc(HAIR_REST, now);
+            world[bone.idx()] = RigidTransform::new(anchor_p, parent_tf.q * turn);
+            parent_b = bone;
+        }
+
         // --- Hood chain (Hood0..Hood1) ---
         let hood_bones = [Bone::Hood0, Bone::Hood1];
         let mut hood_parent = Bone::Spine3;
@@ -1314,21 +1408,37 @@ impl Animator {
     }
 
     fn solve_skis(&self, snapshot: &Snapshot, world: &mut [RigidTransform; BONE_COUNT]) {
-        let half_len = self.skeleton.ski_half_len;
         for side_idx in 0..2 {
             let ski = &snapshot.skis[side_idx];
             let ski_tf = RigidTransform::new(ski.pose.p, ski.pose.q);
             for seg in 0..SKI_BONES {
-                let s = SKI_BONE_U[seg] * half_len;
+                let bone = Bone::ski_bone(side_idx, seg);
+                let s = self.skeleton.bind[bone.idx()].p.z;
                 let (h, dh_ds, twist) = sample_ski_curve(ski, s);
                 let pitch = -dh_ds.atan();
                 let local_q = DQuat::from_rotation_x(pitch) * DQuat::from_rotation_z(twist);
                 let local_tf = RigidTransform::new(DVec3::new(0.0, h, s), local_q);
-                let bone = Bone::ski_bone(side_idx, seg);
                 world[bone.idx()] = ski_tf.compose(local_tf);
             }
         }
     }
+}
+
+/// How hair hangs from an upright head: down and a little back.
+const HAIR_REST: DVec3 = DVec3::new(0., -0.9689, -0.2474);
+/// Bend of a relaxed wrist, rad.
+const WRIST_REST: f64 = -0.62;
+/// How far a wrist turns from rest to keep hold of a pole, rad.
+const WRIST_RANGE: f64 = 0.95;
+/// How fast it follows, s.
+const WRIST_SECS: f64 = 0.05;
+
+/// Turn of the hand against the forearm that lays the pole into the fist,
+/// where it runs from the thumb (+Z) to the little finger. `pole` is its
+/// direction toward the tip in the frame of the forearm.
+fn hold_pole(rest: DQuat, pole: DVec3) -> DQuat {
+    let turn = DQuat::from_rotation_arc(rest * DVec3::NEG_Z, pole).to_scaled_axis();
+    DQuat::from_scaled_axis(turn.clamp_length_max(WRIST_RANGE)) * rest
 }
 
 fn substep_spring(spring: &mut DampedSpring3, target: DVec3, omega: f64, zeta: f64, dt: f64) {

@@ -9,10 +9,10 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::Path;
 
-use firn_app::character::CharacterTuning;
 use firn_app::character::animate::{AnimView, Animator};
-use firn_app::character::mesh::{build_character_mesh, default_ski_profile};
 use firn_app::character::skeleton::Skeleton;
+use firn_app::character::wear::{self, Detail, Table};
+use firn_app::character::{CharacterTuning, Look};
 use firn_app::mesh::{SkinMesh, SkinPose};
 use firn_app::replay::buffer::snapshot_anchor;
 use firn_app::replay::director::{
@@ -20,6 +20,7 @@ use firn_app::replay::director::{
 };
 use firn_app::replay::{ReplayBuffer, ReplayClip, ReplayConfig, ReplayFrame, ReplayPlayer, scrub};
 use firn_sim::demo::DemoSim;
+use firn_sim::ski::{SkiPreset, SkiShape};
 use firn_sim::snow::{SnowTuning, SurfaceKind};
 use firn_sim::terrain::{Obstacle, ObstacleKind, Terrain};
 use firn_sim::test_hill::{Lane, TestHill};
@@ -566,19 +567,22 @@ fn render_tracks_and_spray(
 fn render_character(
     fb: &mut Framebuffer,
     cam: &CamMatrix,
-    mesh: &SkinMesh,
+    mesh: &(SkinMesh, Table),
     pose: &SkinPose,
     origin: DVec3,
 ) {
+    let (mesh, table) = mesh;
     let shift = (pose.origin - origin).as_vec3();
     let mut verts = Vec::with_capacity(mesh.vertices.len());
     for v in &mesh.vertices {
         let p0 = Vec3::from_array(v.position);
-        let n0 = Vec3::from_array(v.normal);
+        let [x, y, z, _] = v.normal.map(|n| f32::from(n) / 32767.);
+        let n0 = Vec3::new(x, y, z);
+        let material = &table[usize::from(v.slot[0])];
         let mut p = Vec3::ZERO;
         let mut n = Vec3::ZERO;
         for k in 0..4 {
-            let w = v.weights[k];
+            let w = f32::from(v.weights[k]) / 255.;
             if w > 0.0 {
                 let m = pose.bones[v.joints[k] as usize];
                 p += m.transform_point3(p0) * w;
@@ -588,8 +592,8 @@ fn render_character(
         verts.push(ShadedVert {
             pos: p + shift,
             normal: n.normalize_or_zero(),
-            color: Vec3::new(v.color[0], v.color[1], v.color[2]),
-            gloss: v.material[0],
+            color: Vec3::from_array(material.main()),
+            gloss: 0.2,
         });
     }
     rasterize(fb, &verts, &mesh.indices, cam, false);
@@ -599,7 +603,7 @@ fn render_panel(
     frame: &ReplayFrame,
     clip: &ReplayClip,
     terrain: &dyn Terrain,
-    mesh: &SkinMesh,
+    mesh: &(SkinMesh, Table),
     tuning: &CharacterTuning,
     shot_idx: usize,
 ) -> Framebuffer {
@@ -668,7 +672,7 @@ fn build_contact_sheet(
     clip: &ReplayClip,
     terrain: &dyn Terrain,
     cfg: &ReplayConfig,
-    mesh: &SkinMesh,
+    mesh: &(SkinMesh, Table),
     tuning: &CharacterTuning,
     out_png: &Path,
     summary: &mut String,
@@ -808,9 +812,10 @@ fn main() {
 
     let cfg = ReplayConfig::load_or_default("data/replay.ron");
     let tuning = CharacterTuning::default();
-    let ski_profile = default_ski_profile();
-    let skel = Skeleton::new(tuning.ski_half_length);
-    let mesh = build_character_mesh(&skel, &tuning.palettes[0], &ski_profile);
+    let look = Look::default();
+    let ski = SkiShape::preset(SkiPreset::AllMountain);
+    let skel = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
+    let mesh = wear::build(&look, &skel, &ski, Detail::Middle);
 
     let mut summary = String::new();
 

@@ -1,8 +1,11 @@
 //! Contact sheets of the skier: one row for each pose, one column for each side.
 //! `POSES=turn,crash VIEWS=front,chase firn-app --capture skier --out DIR --size 420x520`.
-//! `--size` is one picture of the sheet.
+//! `--size` is one picture of the sheet. `LOOKS=all` or a list of places in
+//! `data/looks.ron`, `random7` or text codes makes a row for each look, and
+//! `COLUMNS=5` puts so many pictures side by side.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::camera::View;
+use crate::character::look::{Look, presets};
 use firn_sim::{
     math::Pose,
     pilot::{Pilot, Plan},
@@ -207,6 +210,18 @@ fn list(name: &str, all: &[&str]) -> Vec<String> {
     }
 }
 
+/// A place in the list of presets, `random` with a seed, or a text code.
+fn look(name: &str) -> Result<Look, String> {
+    if let Some(seed) = name.strip_prefix("random") {
+        return Ok(Look::random(seed.parse().unwrap_or(0)));
+    }
+    let preset = name.parse().ok().and_then(|i: usize| presets().get(i));
+    match preset {
+        Some(preset) => Ok(preset.look),
+        None => Look::from_code(name).map_err(|e| format!("{name}: {e}")),
+    }
+}
+
 pub(super) fn run(
     out: &Path,
     gpu: &Gpu,
@@ -217,9 +232,21 @@ pub(super) fn run(
     let views = list("VIEWS", &VIEWS);
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
-    let mut sheet = Sheet::new(extent, views.len());
-    for pose in list("POSES", &POSES) {
-        let mut scene = Scene::new(&pose, &mut renderer)?;
+    let looks = match std::env::var("LOOKS").as_deref() {
+        Ok("all") => presets().iter().map(|p| p.look).collect(),
+        Ok(_) => list("LOOKS", &[])
+            .iter()
+            .map(|n| look(n))
+            .collect::<Result<_, _>>()?,
+        Err(_) => vec![Look::default()],
+    };
+    let columns = std::env::var("COLUMNS").ok().and_then(|v| v.parse().ok());
+    let mut sheet = Sheet::new(extent, columns.unwrap_or(views.len()));
+    let poses = list("POSES", &POSES);
+    let rows = (poses.iter()).flat_map(|p| looks.iter().map(move |l| (p, l)));
+    for (pose, look) in rows {
+        renderer.wear(look);
+        let mut scene = Scene::new(pose, &mut renderer)?;
         for name in &views {
             let view = scene.view(name)?;
             // The second picture has settled light and shadows.
