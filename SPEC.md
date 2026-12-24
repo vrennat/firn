@@ -42,6 +42,7 @@ autonomous agent run can build the whole game from it.
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
 | Snow spray | Playtest: "the snow spray still doesn't look very good. And snow trails it looks like smoky stuff". Spray reads as snow at a glance, never as smoke. Solid pieces take the place of the volumetric powder above; that choice is the agent's (section 12.6) | 2026-12-24 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
+| Multiplayer | Drop in, drop out free roam plus parties. On by default, on Cloudflare, and everyone's tracks can be felt. See [docs/multiplayer.md](docs/multiplayer.md) | 2026-12-24 |
 
 Two of these pull against each other, so here is how the agent read them:
 
@@ -1205,10 +1206,12 @@ same starting state.
 
 ## 18. Out of scope
 
-Avalanches and sluff (the layer data leaves room), scoring, tricks,
-multiplayer, online features, music, Steam packaging, phone builds, touch
-controls, a modelled character, commissioned audio, weather that changes during a
-run, photo mode.
+Avalanches and sluff (the layer data leaves room), scoring, tricks, music, Steam
+packaging, phone builds, touch controls, a modelled character, commissioned
+audio, weather that changes during a run, photo mode.
+
+Multiplayer was on this list. It now has its own plan and stages in
+[docs/multiplayer.md](docs/multiplayer.md) and is not part of section 16.
 
 ## 19. Open questions
 
