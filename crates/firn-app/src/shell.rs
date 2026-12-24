@@ -663,6 +663,11 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::RedrawRequested => {
                 g.draw(el);
+                // A smoke test of a drop has nobody to press the button.
+                if self.smoke.is_some() && self.drop.is_some() && g.session.screen == Screen::Title
+                {
+                    g.session.begin_drop_in();
+                }
                 if self.smoke.is_some_and(|s| now() - g.start >= s) {
                     g.shutdown();
                     el.exit();
