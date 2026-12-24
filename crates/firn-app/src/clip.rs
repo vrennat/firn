@@ -5,7 +5,7 @@ use crate::{
     render::{bind, texture},
 };
 use firn_sim::{
-    snow::{CELL, SnowTiles, TILE_CELLS, TileKey},
+    snow::{CELL, Cell, SnowTiles, TILE_CELLS, TileKey, tiles::locate},
     terrain::Terrain,
 };
 use glam::{DVec2, IVec2, Vec3Swizzles, Vec4};
@@ -138,11 +138,84 @@ fn upload<T: bytemuck::Pod>(q: &Queue, t: &Texture, r: Rect, l: usize, data: &[T
         },
     );
 }
-// A dirty patch is a subset of one tile even after wrapping.
-// Both finest levels sample cell centres offset 25 mm from the origin.
-fn patch_index(i: i32, j: i32, l: usize) -> usize {
-    let at = |n: i32| ((n as usize) << l) & (TILE_CELLS - 1);
-    at(j) * TILE_CELLS + at(i)
+/// Levels that read the 5 cm cells. The rest only know the long-lived tracks.
+const FINE: usize = 3;
+
+/// The 5 cm cells of a rectangle of the finest levels, as the shader wants
+/// them: height change, polish, loose and packed snow. A ski either presses a
+/// cell or misses it, so a deep trench has a wall that jumps a whole cell
+/// wherever it crosses the grid. Snow that soft slumps, so round it off.
+/// Shallow marks stay as they are where the grid can still show them.
+fn cut(tiles: &SnowTiles, r: Rect, l: usize) -> Vec<[f32; 4]> {
+    // How far a point looks for its mean.
+    let reach = if l < 2 { 1 } else { 1 << (l - 1) };
+    let lo = (r.lo << l as u32) - reach;
+    let size = ((r.hi - 1) << l as u32) + reach + 1 - lo;
+    let out = r.hi - r.lo;
+    let mut raw = Vec::with_capacity(size.element_product() as usize);
+    let mut touched = false;
+    let n = TILE_CELLS as i32;
+    let old = &tiles.tracks[0];
+    for z in lo.y..lo.y + size.y {
+        let mut x = lo.x;
+        while x < lo.x + size.x {
+            let key = TileKey {
+                x: x.div_euclid(n),
+                z: z.div_euclid(n),
+            };
+            let end = ((key.x + 1) * n).min(lo.x + size.x);
+            let row = z.rem_euclid(n) * n;
+            let at = |x: i32| (IVec2::new(x, z).as_dvec2() + 0.5) * CELL;
+            let read = |c: Cell| {
+                Vec4::new(
+                    c.height_change(),
+                    c.scraped.max((c.packed * 80.).min(1.)),
+                    c.loose,
+                    c.packed,
+                )
+            };
+            if let Some(tile) = tiles.tile(key) {
+                touched = true;
+                let cells = &tile.cells[(row + x.rem_euclid(n)) as usize..];
+                raw.extend(cells[..(end - x) as usize].iter().map(|c| read(*c)));
+            } else if (old.tiles).contains_key(&locate(at(x).x, at(x).y, old.cell).0) {
+                touched = true;
+                raw.extend((x..end).map(|x| read(tiles.cell(at(x).x, at(x).y))));
+            } else {
+                raw.resize(raw.len() + (end - x) as usize, Vec4::ZERO);
+            }
+            x = end;
+        }
+    }
+    let (across, down) = (out.x as usize, out.y as usize);
+    if !touched {
+        return vec![[0.; 4]; across * down];
+    }
+    // Halves at both ends, so that neighbours share every cell once. First
+    // along the rows, then down the columns.
+    let reach = reach as usize;
+    let mean = |from: &[Vec4], at: usize, step: usize| {
+        let inner: Vec4 = (1..2 * reach).map(|k| from[at + k * step]).sum();
+        (inner + (from[at] + from[at + 2 * reach * step]) * 0.5) / (2 * reach) as f32
+    };
+    let width = size.x as usize;
+    let rows: Vec<Vec4> = (raw.chunks_exact(width))
+        .flat_map(|row| (0..across).map(|i| mean(row, i << l, 1)))
+        .collect();
+    let mut all = Vec::with_capacity(across * down);
+    for j in 0..down {
+        for i in 0..across {
+            let mean = mean(&rows, (j << l) * across + i, across);
+            let soft = if l < 2 {
+                ((mean.w.max(mean.z) - 0.006) / 0.014).clamp(0., 1.)
+            } else {
+                1.
+            };
+            let own = raw[((j << l) + reach) * width + (i << l) + reach];
+            all.push(own.lerp(mean, soft).to_array());
+        }
+    }
+    all
 }
 impl Clip {
     pub fn new(d: &Device, q: &Queue) -> Self {
@@ -358,17 +431,15 @@ impl Clip {
                 }
             });
         }
-        let patch = if !base && l < 2 {
-            let key = (r.lo << l as u32).div_euclid(IVec2::splat(TILE_CELLS as i32));
-            tiles.tile(TileKey { x: key.x, z: key.y })
-        } else {
-            None
-        };
         r.split(|r| {
             let n = (r.hi - r.lo).element_product() as usize;
             let mut ground = Vec::with_capacity(if base { n } else { 0 });
             let mut weights = [Vec::new(), Vec::new()];
-            let mut snow = Vec::with_capacity(n);
+            let mut snow = if l < FINE {
+                cut(tiles, r, l)
+            } else {
+                Vec::with_capacity(n)
+            };
             for j in r.lo.y..r.hi.y {
                 for i in r.lo.x..r.hi.x {
                     let x = i as f64 * spacing + 0.025;
@@ -419,18 +490,16 @@ impl Clip {
                             }));
                         }
                     }
-                    let mark = if l < 2 {
-                        let c = match patch {
-                            Some(tile) => tile.cells[patch_index(i, j, l)],
-                            None => tiles.cell(x, z),
-                        };
-                        [
-                            c.height_change(),
-                            c.scraped.max((c.packed * 80.).min(1.)),
-                            c.loose,
-                            c.packed,
-                        ]
-                    } else if l <= 4 {
+                    if l < FINE {
+                        if l == 2 {
+                            // From here on tracks show more by colour than by
+                            // shape, and it is the coverage that has it.
+                            let at = (j - r.lo.y) * (r.hi.x - r.lo.x) + i - r.lo.x;
+                            snow[at as usize][1] = tiles.tracks[0].sample(x, z).0;
+                        }
+                        continue;
+                    }
+                    let mark = if l <= 4 {
                         let (coverage, h) = tiles.tracks[usize::from(l >= 4)].sample(x, z);
                         [h * coverage, coverage, 0., (-h * coverage).max(0.)]
                     } else {
@@ -492,7 +561,10 @@ impl Clip {
                 if l <= 4 {
                     for k in &dirty {
                         let n = 64 >> l;
-                        let r = rect.intersect(Rect::square(IVec2::new(k.x, k.z) * n, n));
+                        // Rounding off reaches one cell into the next tile.
+                        let edge = i32::from(l < FINE);
+                        let lo = IVec2::new(k.x, k.z) * n - edge;
+                        let r = rect.intersect(Rect::square(lo, n + 2 * edge));
                         if r.valid() {
                             self.fill(q, hill, tiles, l, r, spacing, false);
                         }
@@ -536,17 +608,47 @@ impl Clip {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn direct_dirty_offsets_match_simulation_even_across_zero() {
-        for l in 0..=1 {
-            let xz = |i: i32| (i << l) as f64 * CELL + CELL * 0.5;
-            for i in -128..129 {
-                for j in -65..66 {
-                    let (_, index) = firn_sim::snow::tiles::locate(xz(i), xz(j), CELL);
-                    assert_eq!(patch_index(i, j, l), index);
-                }
+    /// Fills in cells around the origin, where indices change sign.
+    fn dug(depth: impl Fn(i32, i32) -> f32) -> SnowTiles {
+        let mut tiles = SnowTiles::default();
+        for j in -70..70 {
+            for i in -70..70 {
+                let p = (IVec2::new(i, j).as_dvec2() + 0.5) * CELL;
+                tiles.edit(p.x, p.y, |c| c.packed = depth(i, j));
             }
         }
+        tiles
+    }
+    #[test]
+    fn shallow_cells_match_the_simulation_even_across_zero() {
+        let mark = |i: i32, j: i32| (i * 7 + j * 13).rem_euclid(17) as f32 * 0.0003;
+        let tiles = dug(mark);
+        for l in 0..2 {
+            let r = Rect::square(IVec2::splat(-30), 60);
+            for (k, got) in cut(&tiles, r, l).iter().enumerate() {
+                let at = (r.lo + IVec2::new(k as i32 % 60, k as i32 / 60)) << l as u32;
+                assert_eq!(got[3], mark(at.x, at.y), "level {l} {at}");
+            }
+        }
+    }
+    /// A trench at an angle to the grid once had a wall like a saw.
+    #[test]
+    fn a_deep_trench_has_an_even_wall() {
+        let across = |i: i32, j: i32| f64::from(i) * 0.94 - f64::from(j) * 0.34;
+        let tiles = dug(|i, j| if across(i, j).abs() < 3. { 0.25 } else { 0. });
+        let worst = |cells: &[[f32; 4]]| {
+            (cells.iter().enumerate())
+                .map(|(k, c)| {
+                    let x = across(k as i32 % 60 - 30, k as i32 / 60 - 30).abs();
+                    // What a straight wall two cells wide would be here.
+                    let even = 0.25 * (1.25 - x / 2.4 + 0.5).clamp(0., 1.);
+                    (f64::from(c[3]) - even).abs()
+                })
+                .fold(0., f64::max)
+        };
+        let r = Rect::square(IVec2::splat(-30), 60);
+        let off = worst(&cut(&tiles, r, 0));
+        assert!(off < 0.09, "{off}");
     }
     #[test]
     fn wraps_negative_strips_once() {
