@@ -1,6 +1,6 @@
 //! Live, consecutive chase frames. Use the same timestamped inputs, interpolation,
 //! snow drains and drawing path as windowed play, including during warm-up.
-use super::{Camera, Gpu, Renderer, Ride, read_pixels};
+use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::game::loader::load_or_generate_sync;
 use firn_sim::{
     pilot::{Pilot, Plan, aim},
@@ -14,7 +14,7 @@ use firn_sim::{
     weather::presets,
 };
 use glam::DVec3;
-use std::{fmt::Write, fs, io::BufWriter, path::Path, time::Instant};
+use std::{fmt::Write, fs, path::Path, time::Instant};
 
 const DT: f64 = 1. / 60.;
 
@@ -29,13 +29,18 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         "carve" => ("links-firm", 105),
         "slip" | "skid" => ("slip", 114),
         "powder" => ("links-powder", 116),
+        // A hard stop in deep snow, and a straight run seen from in front.
+        "stop" | "storm-stop" if terrain == "mountain" => ("links-powder", 190),
+        "wake" | "storm-wake" if terrain == "mountain" => ("links-powder", 100),
         "impact" | "crash" => ("random", 0),
         "edge" if terrain == "mountain" => ("links-firm", 0),
         "glide" | "profile" | "tuck" => ("turn-firm", 54),
         _ => return Err("unknown pilot action".into()),
     };
     let trial = Trial::named(trial).unwrap();
-    let powder = action == "powder";
+    let storm = action.starts_with("storm-");
+    let deep = matches!(action.trim_start_matches("storm-"), "stop" | "wake");
+    let powder = action == "powder" || deep;
     let edge = action == "edge";
     let crash = frames == 0 && !edge;
     let setup = Setup {
@@ -77,9 +82,11 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
             ride
         }
         "mountain" => {
-            let preset = &presets()[if edge { 2 } else { 0 }];
+            let preset = &presets()[if edge || storm { 2 } else { 0 }];
             let world = load_or_generate_sync(preset, &snow)?;
-            (spawn.x, spawn.z) = if powder || crash {
+            (spawn.x, spawn.z) = if deep {
+                (2839.3, 565.1)
+            } else if powder || crash {
                 (1570., 610.)
             } else if edge {
                 (3165., 1626.)
@@ -96,6 +103,9 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
             spawn.heading = if edge {
                 spawn.speed = 20.;
                 DVec3::X
+            } else if deep {
+                spawn.speed = 9.;
+                down
             } else {
                 glam::DQuat::from_rotation_y(trial.start) * down
             };
@@ -111,6 +121,8 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
     let plan = match action {
         "glide" | "profile" | "edge" => Plan::Glide,
         "tuck" => Plan::Schuss,
+        "wake" | "storm-wake" => Plan::Glide,
+        "stop" | "storm-stop" => Plan::Stop,
         _ => trial.plan,
     };
     Ok((ride, Pilot::new(plan, 42), frames))
@@ -211,6 +223,30 @@ pub(super) fn run(
                     roll: 0.,
                 }
             }
+            "robot-mountain-stop" | "robot-mountain-storm-stop" => {
+                let mid = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+                let n = ride.hill.surface(mid.x, mid.z).normal();
+                let down = (n * n.y - DVec3::Y).normalize_or(DVec3::Z);
+                let side = s.skis[0].pose.q * DVec3::Z;
+                let offset = n * 1.9 - down * 3.6 + side * 0.8;
+                crate::camera::View {
+                    eye: mid + offset,
+                    direction: (down * 0.4 + n * 0.45 - offset).normalize(),
+                    fov: 50.,
+                    roll: 0.,
+                }
+            }
+            "robot-mountain-wake" | "robot-mountain-storm-wake" => {
+                let front = s.velocity.normalize_or(DVec3::Z);
+                let n = ride.hill.surface(s.com.x, s.com.z).normal();
+                let offset = front * 2.2 + n * 3.4;
+                crate::camera::View {
+                    eye: s.com + offset,
+                    direction: (-front * 1.4 - offset).normalize(),
+                    fov: 58.,
+                    roll: 0.,
+                }
+            }
             "robot-mountain-overview" => {
                 camera.overview_view(ride.hill.world().unwrap(), 3, Default::default(), DT)
             }
@@ -266,15 +302,7 @@ pub(super) fn run(
                 s.control.effort
             );
             let pixels = read_pixels(gpu, texture, extent);
-            let file =
-                fs::File::create(out.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
-            let mut png = png::Encoder::new(BufWriter::new(file), size[0], size[1]);
-            png.set_color(png::ColorType::Rgba);
-            let mut writer = png.write_header().map_err(|e| e.to_string())?;
-            writer
-                .write_image_data(&pixels)
-                .map_err(|e| e.to_string())?;
-            writer.finish().map_err(|e| e.to_string())?;
+            save(&out.join(format!("{name}.png")), extent, &pixels)?;
             if frames == 0 {
                 return Ok(());
             }
