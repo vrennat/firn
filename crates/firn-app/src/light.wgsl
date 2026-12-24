@@ -227,4 +227,3 @@ struct Screen {
     c += vec3f(.43,.66,.83)*.43*pow(mu,7.) + vec3f(1., .86, .58) * (.35 * pow(mu, 23.) + .74 * pow(mu, 96.) + 13. * smoothstep(.99956, .99973, mu));
     return vec4f(mix(c, vec3f(.39, .5, .73), frame.sun.w), 1);
 }
-fn onScreen(p: vec3f) -> vec4f {return frame.vp * vec4f(p, 1.);}

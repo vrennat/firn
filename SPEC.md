@@ -755,6 +755,18 @@ The first is **Mount Firn**, a mountain face about 3.2 km square with about 1,20
   pitch.
 - A cat track, aprons below the steeps, and a valley runout.
 
+Three more are built, and `docs/places.md` plans twelve:
+
+- **The Kiln**, a lone volcano in a frozen sea, skied off every side and through its
+  crater. Shaped from real elevation data of Mount Edgecumbe, Alaska.
+- **Stormglass**, two icy ravines under a bare dome, with forest below. Shaped from
+  real elevation data of Mount Washington, New Hampshire.
+- **Paperwood**, a made-up birch forest hill with stream beds and ways that split.
+
+Each drop has a marked line. Its run keeps between a gentlest and a steepest fall
+where the file says so (`pitch`), has no tree or rock in the middle, and its jumps
+stand beside the line, never on it. A test holds every place to this.
+
 The **Terrain Park** (Playtest, 2026-12-24: "testing out different jumps") is a small
 hill of its own with nine lanes side by side: first tables, a flow line of rollers,
 berms, doubles and hips, side hits, room for rails, a pipe, a step line, a table

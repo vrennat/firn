@@ -18,5 +18,9 @@ serde.workspace = true
 ron.workspace = true
 tiff = { workspace = true, optional = true }
 
+[[example]]
+name = "heights"
+required-features = ["fit"]
+
 [lints]
 workspace = true

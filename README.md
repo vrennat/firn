@@ -73,6 +73,11 @@ steering mistakes. See [docs/parks.md](docs/parks.md):
 cargo run --release -p firn-world --example park
 ```
 
+The game has four mountains and room for more: [docs/places.md](docs/places.md) lists
+them and plans twelve, [docs/mountains.md](docs/mountains.md) explains their files.
+To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
+start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
+
 ## Controls
 
 Gamepad (Xbox / PlayStation) and keyboard/mouse are both supported; prompts switch
