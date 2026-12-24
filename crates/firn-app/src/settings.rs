@@ -396,15 +396,21 @@ impl UserSettings {
             if ron::from_str::<Self>(&trial).is_ok() {
                 kept.insert(key, format!("{key}: {raw_val}"));
             } else if let Some(sub_entries) = split_ron_struct_fields(raw_val) {
-                let mut sub_kept: Vec<String> = Vec::new();
+                let mut sub_kept = std::collections::BTreeMap::new();
                 for (sk, sv) in sub_entries {
                     let sub_trial = format!("({key}: ({sk}: {sv}))");
                     if ron::from_str::<Self>(&sub_trial).is_ok() {
-                        sub_kept.push(format!("{sk}: {sv}"));
+                        sub_kept.insert(sk, format!("{sk}: {sv}"));
                     }
                 }
                 if !sub_kept.is_empty() {
-                    kept.insert(key, format!("{key}: ({})", sub_kept.join(", ")));
+                    kept.insert(
+                        key,
+                        format!(
+                            "{key}: ({})",
+                            sub_kept.into_values().collect::<Vec<_>>().join(", ")
+                        ),
+                    );
                 }
             }
         }
@@ -659,6 +665,17 @@ pub fn default_storage() -> Box<dyn Storage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_duplicate_does_not_discard_schema_protection() {
+        let s = UserSettings::from_ron_recover(
+            "(schema_version: 19, volumes: (wind: 0.1, wind: 0.5, snow: bad), fov: 75.0)",
+        );
+        assert_eq!(s.schema_version, 19);
+        assert_eq!(s.fov, 75.);
+        assert_eq!(s.volumes.wind, 0.5);
+        assert!(s.save(&MemoryStorage::default()).is_err());
+    }
 
     #[test]
     fn truncated_settings_keep_complete_fields_and_version() {
