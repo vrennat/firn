@@ -1,6 +1,9 @@
 //! Skis straight at every jump with hands off and tells how it went:
-//! `cargo run --release --example jumps`. `WEATHER` picks a preset and
-//! `PACE=12,18` sets the speeds 25 m above the lip, m/s.
+//! `cargo run --release --example jumps`. `PLACE` picks a mountain or park by the
+//! name of its file, `WEATHER` a preset and `PACE=12,18` sets the speeds 25 m
+//! above the lip, m/s.
+
+mod place;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,7 +13,7 @@ use firn_sim::skier::SkierTuning;
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::weather::presets;
-use firn_world::{DEFAULT_SEED, Jump, MOUNTAIN, Mountain, World};
+use firn_world::{Jump, World};
 use glam::DVec3;
 
 fn main() {
@@ -18,10 +21,10 @@ fn main() {
         let text = std::env::var(name).unwrap_or_else(|_| all.into());
         text.split(',').filter_map(|v| v.parse().ok()).collect()
     };
-    let mut world = World::generate(DEFAULT_SEED).expect("mountain");
+    let mountain = place::place();
+    let mut world = World::build(mountain).expect("mountain");
     let preset = &presets()[list("WEATHER", "2")[0] as usize];
     world.apply_conditions(preset, &SnowTuning::default());
-    let mountain = Mountain::parse(MOUNTAIN).expect("mountain");
     let paces = list("PACE", "12,18");
     println!("{}", preset.name);
     let next = AtomicUsize::new(0);

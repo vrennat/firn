@@ -233,14 +233,15 @@ impl Camera {
     ) -> View {
         let dt = dt.clamp(0.0, 0.05);
         let drops = world.drop_points();
+        let size = world.size();
         let idx = drop_index.min(drops.len().saturating_sub(1));
         let (target, desired_eye) = if let Some(dp) = drops.get(idx) {
             let down = DVec3::new(dp.facing.x, 0.0, dp.facing.z).normalize_or(DVec3::Z);
             let right = DVec3::Y.cross(down).normalize_or(DVec3::X);
             // Sit out over the face looking slightly up toward the drop ridge
             // so the selected drop point and the vertical bowl below fill the frame.
-            let mid_x = (dp.position.x + down.x * 165.0).clamp(60.0, 3140.0);
-            let mid_z = (dp.position.z + down.z * 165.0).clamp(60.0, 3140.0);
+            let mid_x = (dp.position.x + down.x * 165.0).clamp(60.0, size - 60.0);
+            let mid_z = (dp.position.z + down.z * 165.0).clamp(60.0, size - 60.0);
             let mid_y = world.height(mid_x, mid_z);
             let focus = dp.position.lerp(DVec3::new(mid_x, mid_y, mid_z), 0.32) + DVec3::Y * 8.0;
 
@@ -249,13 +250,14 @@ impl Camera {
             let offset_dir = (down * yaw.cos() + right * yaw.sin()).normalize();
             let dist = 340.0;
             let mut eye = focus + offset_dir * dist + DVec3::Y * (75.0 + pitch * 110.0);
-            eye.x = eye.x.clamp(20.0, 3180.0);
-            eye.z = eye.z.clamp(20.0, 3180.0);
+            eye.x = eye.x.clamp(20.0, size - 20.0);
+            eye.z = eye.z.clamp(20.0, size - 20.0);
             eye.y = eye.y.max(world.height(eye.x, eye.z) + 28.0);
             (focus, eye)
         } else {
-            let focus = DVec3::new(1600.0, world.height(1600.0, 1200.0), 1200.0);
-            let eye = DVec3::new(1600.0, focus.y + 240.0, 2200.0);
+            let mid = size * 0.5;
+            let focus = DVec3::new(mid, world.height(mid, mid), mid);
+            let eye = focus + DVec3::new(0.0, 240.0, 0.3 * size);
             (focus, eye)
         };
 
@@ -504,7 +506,7 @@ mod tests {
     #[test]
     fn blue_amphitheatre_frames_animated_helmet_on_descent() {
         use crate::character::{AnimView, Animator, Bone, CharacterTuning};
-        let mut ride = Ride::mountain(3, None).unwrap();
+        let mut ride = Ride::mountain(&firn_world::mountains()[0], 3, None).unwrap();
         let mut animator = Animator::new(&CharacterTuning::default());
         let mut camera = Camera::default();
         let dt = 1. / 60.;

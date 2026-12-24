@@ -81,6 +81,12 @@ pub trait Terrain {
     fn obstacles(&self, x: f64, z: f64, radius: f64, visit: &mut dyn FnMut(&Obstacle));
 
     fn bounds(&self) -> Bounds;
+
+    /// Height of the valley floor, m, for a place with land around it. A test
+    /// surface has none.
+    fn valley(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// What the weather model needs to know about a place.
