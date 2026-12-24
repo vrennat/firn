@@ -6,11 +6,11 @@ use firn_sim::snapshot::Snapshot;
 use firn_sim::terrain::Terrain;
 use glam::{DQuat, DVec3};
 
-use super::buffer::{ReplayClip, snapshot_anchor};
+use super::buffer::ReplayClip;
 use super::config::ReplayConfig;
 use super::director::{
-    Director, ShotKind, ShotPlan, handheld_offset, horizontal_travel, safe_look_rotation,
-    skier_chest_world,
+    Director, ShotKind, ShotPlan, handheld_offset, horizontal_travel, point_clear_of_obstacles,
+    safe_look_rotation, skier_chest_world,
 };
 
 /// Per-frame output returned by [`ReplayPlayer::step`] for rendering and post-processing.
@@ -271,13 +271,56 @@ impl ReplayPlayer {
             (p, (cam_rot * h_rot).normalize())
         };
 
+        // Shot planning samples only a few points. Spring motion, sway and
+        // manual orbit can all put the actual lens inside a trunk between them.
+        let margin = self.config.director.obstacle_clearance_m;
+        let mut eye = final_pos;
+        let mut rotation = final_rot;
+        if !point_clear_of_obstacles(eye, margin, terrain) {
+            let target = skier_chest_world(&sampled.snapshot);
+            let arm = eye - target;
+            let floor = self.director.clearance_for(shot_kind);
+            // Try nearby angles first, retaining orbit distance and elevation.
+            let mut clear = false;
+            for step in 1..=36 {
+                let angle = (step as f64 * 5.0).to_radians();
+                for yaw in [angle, -angle] {
+                    let candidate = target + DQuat::from_rotation_y(yaw) * arm;
+                    if candidate.y >= terrain.height(candidate.x, candidate.z) + floor
+                        && point_clear_of_obstacles(candidate, margin, terrain)
+                    {
+                        eye = candidate;
+                        clear = true;
+                        break;
+                    }
+                }
+                if clear {
+                    break;
+                }
+            }
+            if !clear {
+                // Enclosed by obstacles. Rise just above the highest local top.
+                terrain.obstacles(eye.x, eye.z, margin, &mut |o| {
+                    eye.y = eye
+                        .y
+                        .max(o.position.y + o.height.max(o.radius) + margin + 0.01);
+                });
+            }
+            rotation = safe_look_rotation(target - eye, DVec3::Y);
+            cut = true;
+        }
+
         Some(ReplayFrame {
             replay_time: self.replay_time,
             playback_speed,
-            camera_position: final_pos,
-            camera_orientation: final_rot,
+            camera_position: eye,
+            camera_orientation: rotation,
             fov_y_rad: fov_y_rad as f32,
-            focus_distance,
+            focus_distance: if eye == final_pos {
+                focus_distance
+            } else {
+                eye.distance(skier_chest_world(&sampled.snapshot)) as f32
+            },
             aperture,
             cut,
             shot_index,
@@ -497,7 +540,7 @@ pub fn enter_free_orbit(player: &mut ReplayPlayer) {
         if let Some(frame) = player.clip.sample_snapshot(player.replay_time)
             && player.kinematics.initialized
         {
-            let target = snapshot_anchor(&frame.snapshot);
+            let target = skier_chest_world(&frame.snapshot);
             let offset = player.kinematics.pos - target;
             let dist = offset.length();
             if dist > 0.5 {
@@ -534,7 +577,7 @@ pub fn orbit_camera(player: &mut ReplayPlayer, yaw_delta: f64, pitch_delta: f64,
         enter_free_orbit(player);
     }
     let fc = &player.config.free_orbit;
-    player.orbit.yaw += yaw_delta;
+    player.orbit.yaw = firn_sim::math::wrap_angle(player.orbit.yaw + yaw_delta);
     player.orbit.pitch = clamp(
         player.orbit.pitch + pitch_delta,
         fc.min_pitch_rad,

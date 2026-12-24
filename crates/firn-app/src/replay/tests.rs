@@ -509,3 +509,29 @@ fn tiny_budget_does_not_exceed_or_inflate_configured_cap() {
         assert!(buf.memory_usage().total_bytes <= bytes);
     }
 }
+
+#[test]
+fn orbit_avoids_tree_at_requested_eye() {
+    let mut hill = ForestHill {
+        base: TestHill::default(),
+        obstacles: vec![],
+    };
+    let cfg = ReplayConfig::default();
+    let clip = record_demo_run(&hill.base, Lane::Groomed, 0.3, &cfg).freeze_clip();
+    let mut player = ReplayPlayer::new(clip, &hill, cfg.clone());
+    enter_free_orbit(&mut player);
+    let eye = player.step(0.0, &hill).unwrap().camera_position;
+    hill.obstacles.push(Obstacle {
+        kind: ObstacleKind::Tree,
+        position: eye - DVec3::Y * 2.0,
+        height: 10.0,
+        radius: 0.4,
+        variant: 0,
+    });
+    let frame = player.step(0.0, &hill).unwrap();
+    assert!(point_clear_of_obstacles(
+        frame.camera_position,
+        cfg.director.obstacle_clearance_m,
+        &hill
+    ));
+}
