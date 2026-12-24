@@ -690,3 +690,15 @@ fn restart_from_replay_cuts_the_camera_to_the_spawn_immediately() {
     game.step_frame(0.0, Default::default(), DVec2::ZERO, MenuActions::default());
     assert!(game.last_view.eye.distance(eye) < 1e-8);
 }
+
+#[test]
+fn recording_from_title_uses_the_saved_pin_on_the_first_tick() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let mut pin = game.ride.sim().unwrap().here();
+    pin.z += 10.0;
+    pin.speed = 0.0;
+    game.settings.test_hill_pin = Some(pin);
+    game.start_recording();
+    assert_eq!(game.ride.pin(), Some(pin));
+    assert_eq!(game.ride.stop_recording().unwrap().pin, Some(pin));
+}

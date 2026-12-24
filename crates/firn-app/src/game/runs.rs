@@ -162,6 +162,8 @@ impl GameSession {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn start_recording(&mut self) {
         self.end_input_session();
+        // The panel can start a recording before the first drop-in.
+        self.restore_pin();
         self.ride.start_recording(self.recorded_mountain());
         self.finish_enter_skiing();
     }
