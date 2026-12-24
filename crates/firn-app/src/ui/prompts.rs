@@ -74,6 +74,11 @@ pub enum PromptGlyph {
     Scrub,
     SlowMo,
     FreeOrbit,
+    Turn,
+    Lean,
+    Extend,
+    Flex,
+    Look,
 }
 
 impl PromptGlyph {
@@ -97,6 +102,11 @@ impl PromptGlyph {
                 Self::Orbit => Badge::Pill("RS", NEUTRAL),
                 Self::Zoom => Badge::Pill("LT / RT", NEUTRAL),
                 Self::Scrub => Badge::Pill("LS", NEUTRAL),
+                Self::Extend => Badge::Pill("RT", NEUTRAL),
+                Self::Flex => Badge::Pill("LT", NEUTRAL),
+                Self::Turn => Badge::Pill("LS LEFT / RIGHT", NEUTRAL),
+                Self::Lean => Badge::Pill("LS UP / DOWN", NEUTRAL),
+                Self::Look => Badge::Pill("RS", NEUTRAL),
             },
             (InputDevice::Gamepad, PadStyle::PlayStation) => match self {
                 Self::Confirm => Badge::PlayStationFace(
@@ -123,6 +133,11 @@ impl PromptGlyph {
                 Self::Orbit => Badge::Pill("RS", NEUTRAL),
                 Self::Zoom => Badge::Pill("L2 / R2", NEUTRAL),
                 Self::Scrub => Badge::Pill("LS", NEUTRAL),
+                Self::Extend => Badge::Pill("R2", NEUTRAL),
+                Self::Flex => Badge::Pill("L2", NEUTRAL),
+                Self::Turn => Badge::Pill("LS LEFT / RIGHT", NEUTRAL),
+                Self::Lean => Badge::Pill("LS UP / DOWN", NEUTRAL),
+                Self::Look => Badge::Pill("RS", NEUTRAL),
             },
             (InputDevice::KeyboardMouse, _) => match self {
                 Self::Confirm => Badge::Pill("ENTER", Color32::from_rgb(56, 214, 142)),
@@ -140,6 +155,11 @@ impl PromptGlyph {
                 Self::Scrub => Badge::Pill("LEFT / RIGHT", NEUTRAL),
                 Self::SlowMo => Badge::Pill("T", Color32::from_rgb(76, 168, 255)),
                 Self::FreeOrbit => Badge::Pill("F", Color32::from_rgb(255, 194, 52)),
+                Self::Extend => Badge::Pill("SPACE", NEUTRAL),
+                Self::Flex => Badge::Pill("SHIFT", NEUTRAL),
+                Self::Turn => Badge::Pill("A / D", NEUTRAL),
+                Self::Lean => Badge::Pill("W / S", NEUTRAL),
+                Self::Look => Badge::Pill("ARROWS / RIGHT-DRAG", NEUTRAL),
             },
         }
     }
@@ -199,6 +219,61 @@ fn paint_ps_symbol(
     }
 }
 
+/// Paints one keycap or controller button with its left edge at `left`, and
+/// returns its width.
+pub fn paint_badge(
+    painter: &egui::Painter,
+    theme: &UiTheme,
+    left: egui::Pos2,
+    glyph: PromptGlyph,
+    device: InputDevice,
+    pad_style: PadStyle,
+    scale: f32,
+) -> f32 {
+    let badge = glyph.badge(device, pad_style);
+    let key_h = 21.0 * scale;
+    let round = |center: egui::Pos2| Rect::from_center_size(center, vec2(key_h, key_h));
+    match badge {
+        Badge::RoundLetter(key_txt, accent) => {
+            let krect = round(pos2(left.x + key_h * 0.5, left.y));
+            painter.circle_filled(krect.center(), key_h * 0.5, accent);
+            painter.text(
+                krect.center(),
+                Align2::CENTER_CENTER,
+                key_txt,
+                FontId::proportional(11.5 * scale),
+                theme.text_dark(),
+            );
+            key_h
+        }
+        Badge::PlayStationFace(sym, accent) => {
+            let krect = round(pos2(left.x + key_h * 0.5, left.y));
+            paint_ps_symbol(painter, krect.center(), key_h * 0.5, sym, accent, scale);
+            key_h
+        }
+        Badge::Pill(key_txt, accent) => {
+            let galley = painter.layout_no_wrap(
+                key_txt.to_owned(),
+                FontId::proportional(10.5 * scale),
+                theme.text_primary(),
+            );
+            let key_w = galley.size().x + 16.0 * scale;
+            let krect =
+                Rect::from_center_size(pos2(left.x + key_w * 0.5, left.y), vec2(key_w, key_h));
+            paint_slant_rect(
+                painter,
+                krect,
+                3.5 * scale,
+                Color32::from_rgba_unmultiplied(24, 44, 82, 240),
+                Stroke::new(1.2 * scale, accent),
+            );
+            let at = krect.center() - galley.size() * 0.5 + vec2(1.5 * scale, 0.0);
+            painter.galley(at, galley, Color32::WHITE);
+            key_w
+        }
+    }
+}
+
 /// Paints a sleek full-width bottom prompt strip with vector keycaps / gamepad buttons.
 pub fn paint_prompt_bar(
     ctx: &egui::Context,
@@ -208,17 +283,55 @@ pub fn paint_prompt_bar(
     items: &[(PromptGlyph, &str)],
     scale: f32,
 ) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("firn_prompt_bar"),
+    ));
     let screen = ctx.content_rect();
+    paint_strip(
+        &painter,
+        screen,
+        theme,
+        theme.bar_bg(),
+        device,
+        pad_style,
+        items,
+        scale,
+    );
+}
+
+/// Paints a dialog's own prompts, hiding the strip of the screen behind it.
+pub fn paint_prompt_bar_over(
+    painter: &egui::Painter,
+    screen: Rect,
+    theme: &UiTheme,
+    device: InputDevice,
+    pad_style: PadStyle,
+    items: &[(PromptGlyph, &str)],
+    scale: f32,
+) {
+    let fill = theme.bar_bg().to_opaque();
+    paint_strip(
+        painter, screen, theme, fill, device, pad_style, items, scale,
+    );
+}
+
+fn paint_strip(
+    painter: &egui::Painter,
+    screen: Rect,
+    theme: &UiTheme,
+    fill: Color32,
+    device: InputDevice,
+    pad_style: PadStyle,
+    items: &[(PromptGlyph, &str)],
+    scale: f32,
+) {
     let bar_h = 36.0 * scale;
     let bar = Rect::from_min_max(
         pos2(screen.left(), screen.bottom() - bar_h),
         pos2(screen.right(), screen.bottom()),
     );
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::unique("firn_prompt_bar"),
-    ));
-    painter.rect_filled(bar, 0.0, theme.bar_bg());
+    painter.rect_filled(bar, 0.0, fill);
     painter.line_segment(
         [pos2(bar.left(), bar.top()), pos2(bar.right(), bar.top())],
         Stroke::new(
@@ -230,52 +343,13 @@ pub fn paint_prompt_bar(
     let mut x = bar.left() + 20.0 * scale;
     let cy = bar.center().y;
     for &(glyph, label) in items {
-        let badge = glyph.badge(device, pad_style);
-        let key_h = 21.0 * scale;
-        let key_w = match badge {
-            Badge::RoundLetter(_, _) | Badge::PlayStationFace(_, _) => 21.0 * scale,
-            Badge::Pill(key_txt, _) => (key_txt.len() as f32 * 7.0 + 14.0) * scale,
-        };
-        let krect = Rect::from_center_size(pos2(x + key_w * 0.5, cy), vec2(key_w, key_h));
-        match badge {
-            Badge::RoundLetter(key_txt, accent) => {
-                painter.circle_filled(krect.center(), key_h * 0.5, accent);
-                painter.text(
-                    krect.center(),
-                    Align2::CENTER_CENTER,
-                    key_txt,
-                    FontId::proportional(11.5 * scale),
-                    theme.text_dark(),
-                );
-            }
-            Badge::PlayStationFace(sym, accent) => {
-                paint_ps_symbol(&painter, krect.center(), key_h * 0.5, sym, accent, scale);
-            }
-            Badge::Pill(key_txt, accent) => {
-                paint_slant_rect(
-                    &painter,
-                    krect,
-                    3.5 * scale,
-                    Color32::from_rgba_unmultiplied(24, 44, 82, 240),
-                    Stroke::new(1.2 * scale, accent),
-                );
-                painter.text(
-                    pos2(krect.center().x + 1.5 * scale, krect.center().y),
-                    Align2::CENTER_CENTER,
-                    key_txt,
-                    FontId::proportional(10.5 * scale),
-                    theme.text_primary(),
-                );
-            }
-        }
+        let key_w = paint_badge(painter, theme, pos2(x, cy), glyph, device, pad_style, scale);
         x += key_w + 7.0 * scale;
-        let galley = ctx.fonts_mut(|f| {
-            f.layout_no_wrap(
-                label.to_string(),
-                FontId::proportional(12.0 * scale),
-                theme.text_muted(),
-            )
-        });
+        let galley = painter.layout_no_wrap(
+            label.to_string(),
+            FontId::proportional(12.0 * scale),
+            theme.text_muted(),
+        );
         let lw = galley.size().x;
         painter.galley(pos2(x, cy - galley.size().y * 0.5), galley, Color32::WHITE);
         x += lw + 18.0 * scale;

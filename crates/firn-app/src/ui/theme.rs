@@ -2,8 +2,9 @@
 //! wordmarks (zero bundled fonts), cobalt-navy panels, electric cyan & alpine
 //! gold accents, and responsive sizing for 720p through Retina displays.
 
+use crate::settings::UiSize;
 use egui::emath::GuiRounding;
-use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Color32, FontId, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_UI_RON: &str = include_str!("../../../../data/ui.ron");
@@ -61,6 +62,21 @@ impl UiTheme {
     pub fn bar_bg(&self) -> Color32 {
         Self::c(self.bar_bg)
     }
+    /// Panel fill for dialogs, which must hide what is behind them.
+    pub fn panel_solid(&self) -> Color32 {
+        self.panel_bg().to_opaque()
+    }
+    /// Dims the scene behind a panel.
+    pub fn scrim(&self) -> Color32 {
+        Color32::from_rgba_unmultiplied(6, 14, 30, 170)
+    }
+    /// Recessed fill for tracks and unselected choices.
+    pub fn well(&self) -> Color32 {
+        Color32::from_rgba_unmultiplied(22, 42, 82, 220)
+    }
+    pub fn outline(&self) -> Color32 {
+        Color32::from_rgba_unmultiplied(92, 148, 214, 140)
+    }
     pub fn accent(&self) -> Color32 {
         Self::c(self.accent)
     }
@@ -82,8 +98,8 @@ impl UiTheme {
 
     /// Computes a gentle responsive scale factor from logical viewport height
     /// so menus stay crisp and readable from 720p (`1.0`) up to 3024x1964.
-    pub fn scale_for(screen: Rect) -> f32 {
-        (screen.height() / 720.0).clamp(0.92, 1.45)
+    pub fn scale_for(screen: Rect, size: UiSize) -> f32 {
+        (screen.height() / 720.0).clamp(0.92, 1.45) * size.factor()
     }
 
     /// Smooth cubic ease-out slide offset in logical pixels for snappy menu entries.
@@ -168,6 +184,7 @@ pub fn paint_italic_wordmark(
     let thick = (height * 0.155).clamp(2.2, 11.0);
     let mut x = origin.x;
 
+    let mut paths = Vec::new();
     for ch in text.chars() {
         let up = ch.to_ascii_uppercase();
         if up == ' ' {
@@ -180,32 +197,77 @@ pub fn paint_italic_wordmark(
             '/' | '-' => char_w * 0.55,
             _ => char_w,
         };
-        let strokes = glyph_segments(up);
-        for &(a, b) in strokes {
-            let map = |nx: f32, ny: f32, ox: f32, oy: f32| {
-                let px = x + nx * w + (1.0 - ny) * height * shear + ox;
-                let py = origin.y + ny * height + oy;
-                pos2(px, py)
-            };
-            painter.line_segment(
-                [
-                    map(a.0, a.1, thick * 0.45, thick * 0.45),
-                    map(b.0, b.1, thick * 0.45, thick * 0.45),
-                ],
-                Stroke::new(thick, shadow),
-            );
-            painter.line_segment(
-                [map(a.0, a.1, 0.0, 0.0), map(b.0, b.1, 0.0, 0.0)],
-                Stroke::new(thick, color),
+        for path in join_segments(glyph_segments(up)) {
+            paths.push(
+                path.into_iter()
+                    .map(|(nx, ny)| {
+                        pos2(
+                            x + nx * w + (1.0 - ny) * height * shear,
+                            origin.y + ny * height,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
             );
         }
         x += w + gap;
     }
+    // Every shadow goes under every stroke, or it would cut into its neighbour.
+    let offset = vec2(thick, thick) * 0.45;
+    for (shift, ink) in [(offset, shadow), (vec2(0.0, 0.0), color)] {
+        for path in &paths {
+            let mut points: Vec<Pos2> = path.iter().map(|p| *p + shift).collect();
+            let stroke = Stroke::new(thick, ink);
+            painter.add(if points.len() > 2 && points.first() == points.last() {
+                points.pop();
+                Shape::closed_line(points, stroke)
+            } else {
+                Shape::line(points, stroke)
+            });
+        }
+    }
     x - origin.x
 }
 
-/// Draws a focusable early-2000s slanted menu button supporting both mouse click
-/// and keyboard/gamepad focus highlight.
+type GlyphPoint = (f32, f32);
+
+/// Joins strokes that share an end into continuous paths, so corners are
+/// mitred instead of showing a notch where two butt ends meet.
+fn join_segments(segments: &[(GlyphPoint, GlyphPoint)]) -> Vec<Vec<GlyphPoint>> {
+    let mut paths: Vec<Vec<GlyphPoint>> = segments.iter().map(|&(a, b)| vec![a, b]).collect();
+    let mut i = 0;
+    while i < paths.len() {
+        let end = *paths[i].last().unwrap();
+        let start = paths[i][0];
+        let next = (i + 1..paths.len()).find(|&j| {
+            start != end
+                && [start, end]
+                    .iter()
+                    .any(|p| *p == paths[j][0] || Some(p) == paths[j].last())
+        });
+        let Some(j) = next else {
+            i += 1;
+            continue;
+        };
+        let mut other = paths.remove(j);
+        if start == other[0] || Some(&start) == other.last() {
+            paths[i].reverse();
+        }
+        if paths[i].last() != Some(&other[0]) {
+            other.reverse();
+        }
+        paths[i].extend_from_slice(&other[1..]);
+    }
+    paths
+}
+
+/// True on frames where the pointer moved. A pointer at rest must not take the
+/// focus back from the keyboard or pad.
+pub fn pointer_moved(ui: &Ui) -> bool {
+    ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
+}
+
+/// Draws a slanted button that also lights up under the pointer. For lists
+/// where `focused` marks the current choice.
 pub fn slant_menu_button(
     ui: &mut Ui,
     theme: &UiTheme,
@@ -217,8 +279,34 @@ pub fn slant_menu_button(
     accent: Color32,
     scale: f32,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
-    let active = focused || resp.hovered();
+    let hovered = ui.rect_contains_pointer(Rect::from_min_size(
+        ui.next_widget_position(),
+        vec2(width, height),
+    ));
+    menu_button(
+        ui,
+        theme,
+        vec2(width, height),
+        label,
+        subtitle,
+        focused || hovered,
+        accent,
+        scale,
+    )
+}
+
+/// Draws a slanted menu button, highlighted only when `active`.
+pub fn menu_button(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    size: egui::Vec2,
+    label: &str,
+    subtitle: Option<&str>,
+    active: bool,
+    accent: Color32,
+    scale: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let slant = theme.slant * scale * 0.85;
     let fill = if active {
         theme.panel_hi()
@@ -310,15 +398,15 @@ pub fn slant_tab(
     selected: bool,
     scale: f32,
 ) -> egui::Response {
-    let text = RichText::new(label)
-        .size(13.0 * scale)
-        .strong()
-        .color(if selected {
-            theme.text_dark()
-        } else {
-            theme.text_primary()
-        });
-    let width = (label.len() as f32 * 8.4 + 26.0) * scale;
+    let color = if selected {
+        theme.text_dark()
+    } else {
+        theme.text_primary()
+    };
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), FontId::proportional(12.5 * scale), color);
+    let width = galley.size().x + 30.0 * scale;
     let height = 30.0 * scale;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
     let slant = theme.slant * 0.55 * scale;
@@ -343,17 +431,6 @@ pub fn slant_tab(
             },
         ),
     );
-    let galley = ui.fonts_mut(|f| {
-        f.layout_no_wrap(
-            text.text().to_string(),
-            FontId::proportional(12.5 * scale),
-            if selected {
-                theme.text_dark()
-            } else {
-                theme.text_primary()
-            },
-        )
-    });
     let tpos = pos2(
         rect.center().x + slant * 0.25 - galley.size().x * 0.5,
         rect.center().y - galley.size().y * 0.5,
@@ -441,6 +518,28 @@ fn glyph_segments(ch: char) -> &'static [((f32, f32), (f32, f32))] {
             ((0.5, 0.62), (0.94, 0.0)),
             ((0.94, 0.0), (0.94, 1.0)),
         ],
+        'J' => &[
+            ((0.86, 0.0), (0.86, 0.78)),
+            ((0.86, 0.78), (0.68, 1.0)),
+            ((0.68, 1.0), (0.26, 1.0)),
+            ((0.26, 1.0), (0.08, 0.78)),
+        ],
+        'Q' => &[
+            ((0.24, 0.0), (0.76, 0.0)),
+            ((0.76, 0.0), (0.92, 0.22)),
+            ((0.92, 0.22), (0.92, 0.78)),
+            ((0.92, 0.78), (0.76, 1.0)),
+            ((0.76, 1.0), (0.24, 1.0)),
+            ((0.24, 1.0), (0.08, 0.78)),
+            ((0.08, 0.78), (0.08, 0.22)),
+            ((0.08, 0.22), (0.24, 0.0)),
+            ((0.58, 0.68), (0.98, 1.08)),
+        ],
+        'Z' => &[
+            ((0.08, 0.0), (0.92, 0.0)),
+            ((0.92, 0.0), (0.08, 1.0)),
+            ((0.08, 1.0), (0.92, 1.0)),
+        ],
         'N' => &[
             ((0.1, 1.0), (0.1, 0.0)),
             ((0.1, 0.0), (0.9, 1.0)),
@@ -506,5 +605,21 @@ fn glyph_segments(ch: char) -> &'static [((f32, f32), (f32, f32))] {
         '-' => &[((0.12, 0.52), (0.88, 0.52))],
         '/' => &[((0.15, 1.0), (0.85, 0.0))],
         _ => &[],
+    }
+}
+
+#[test]
+fn glyph_strokes_join_into_continuous_paths() {
+    // O is one closed loop, F a corner plus its crossbar.
+    let o = join_segments(glyph_segments('O'));
+    assert_eq!(o.len(), 1);
+    assert_eq!(o[0].first(), o[0].last());
+    assert_eq!(join_segments(glyph_segments('F')).len(), 2);
+    for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ".chars() {
+        let segments = glyph_segments(ch);
+        assert!(!segments.is_empty(), "{ch} has no strokes");
+        let joined = join_segments(segments);
+        let strokes: usize = joined.iter().map(|p| p.len() - 1).sum();
+        assert_eq!(strokes, segments.len(), "{ch} lost a stroke");
     }
 }

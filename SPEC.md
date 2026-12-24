@@ -861,8 +861,14 @@ Mac build without rumble and log it.
 ## 14. Game shell
 
 - **Flow:** title, mountain overview (pick drop point, conditions, ski and time
-  of day), drop in, ski. Pause offers resume, restart, change drop, settings
-  and quit.
+  of day), drop in, ski. The title can also drop straight in at the last
+  choice. Pause offers resume, restart, remove pin, replay, look back, change
+  drop, clear tracks, controls, settings, quit to title and quit, beside the
+  run's time, top speed, vertical and distance.
+- **Dialogs:** clearing tracks, ending a run, quitting and resetting settings
+  ask first, with Cancel focused.
+- **Automatic pause:** a live run pauses when the window loses focus (optional)
+  or the controller in use disconnects.
 - **Pin:** Y sets it where you stand. Holding X returns to it. An option clears
   all tracks for fresh snow.
 - **Look back and replay:** frame the face with your line on it; replay the
@@ -878,8 +884,16 @@ Mac build without rumble and log it.
 | Boilerplate | Rain, then a hard freeze: ice on the piste, breakable crust off it |
 | Custom | Seed and sliders |
 
-- **Settings:** assist level, control scheme, camera, graphics tier, volumes,
-  rumble strength, HUD (off, or speed and slope angle).
+- **Settings:** five tabs, each with a reset to defaults.
+  - Gameplay: assist level, units, HUD (off, or speed and slope angle), button
+    hints, pause in background.
+  - Controls: scheme, look sensitivity, look inversion, stick dead zone, rumble.
+  - Camera: default camera, field of view, motion blur, reduced motion.
+  - Display: fullscreen and V-Sync (native), graphics tier, menu size, frame
+    rate.
+  - Audio: master and group volumes.
+- **Controls card:** every skiing control for keyboard and controller, following
+  the chosen scheme.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,
   live parameter editing, two parameter slots with a one-button swap from the
   same starting state, and input recording.
