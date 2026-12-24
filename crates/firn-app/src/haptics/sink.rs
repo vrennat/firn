@@ -120,14 +120,18 @@ impl<S: HapticsSink> HapticsController<S> {
 
     /// Sets user rumble strength in `0.0..=1.0`. Setting `0.0` immediately silences output.
     pub fn set_strength(&mut self, strength: f32) {
+        let muted = self.strength <= 1e-4;
         self.strength = if strength.is_finite() {
             strength.clamp(0.0, 1.0)
         } else {
             0.0
         };
-        if self.strength <= 1e-4 {
+        if !muted && self.strength <= 1e-4 {
             self.last_frame = HapticFrame::ZERO;
+            self.mix.reset();
             self.sink.stop();
+        } else if muted && self.strength > 1e-4 && self.focused && !self.paused {
+            self.sink.on_resume();
         }
     }
 
@@ -145,7 +149,7 @@ impl<S: HapticsSink> HapticsController<S> {
             self.last_frame = HapticFrame::ZERO;
             self.mix.reset();
             self.sink.stop();
-        } else if self.focused {
+        } else if self.focused && self.strength > 1e-4 {
             self.sink.on_resume();
         }
     }
@@ -163,7 +167,7 @@ impl<S: HapticsSink> HapticsController<S> {
         if !focused {
             self.last_frame = HapticFrame::ZERO;
             self.sink.stop();
-        } else if !self.paused {
+        } else if !self.paused && self.strength > 1e-4 {
             self.sink.on_resume();
         }
     }

@@ -362,3 +362,17 @@ fn macos_sink_constructs_and_polls_safely_without_controller() {
     sink.stop();
     assert_eq!(sink.backend_name(), "macos-corehaptics");
 }
+
+#[test]
+fn increasing_rumble_after_mute_resumes_stopped_sink_once() {
+    let fake = FakeHapticDevice {
+        connected: true,
+        ..Default::default()
+    };
+    let mut ctrl = HapticsController::new(fake, HapticsConfig::default());
+    for strength in [0.0, 0.0, 0.5, 0.5] {
+        ctrl.set_strength(strength);
+    }
+    assert_eq!(ctrl.sink().recovered_count, 1);
+    assert_eq!(ctrl.sink().stop_count, 1);
+}
