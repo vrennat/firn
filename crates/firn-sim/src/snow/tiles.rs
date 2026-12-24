@@ -188,6 +188,10 @@ impl SnowTiles {
 
     fn coarse_cell(&self, x: f64, z: f64) -> Cell {
         let (coverage, height) = self.tracks[0].sample(x, z);
+        Self::from_track(coverage, height)
+    }
+
+    fn from_track(coverage: f32, height: f32) -> Cell {
         if coverage < 0.05 {
             return Cell::default();
         }
@@ -219,11 +223,12 @@ impl SnowTiles {
     pub fn edit(&mut self, x: f64, z: f64, change: impl FnOnce(&mut Cell)) {
         let (key, i) = locate(x, z, CELL);
         self.clock += 1;
-        if !self.tiles.contains_key(&key) {
-            self.create(key);
-        }
-        let Some(tile) = self.tiles.get_mut(&key) else {
-            return;
+        let tile = match self.tiles.get_mut(&key) {
+            Some(tile) => tile,
+            None => {
+                self.create(key);
+                self.tiles.get_mut(&key).expect("just inserted")
+            }
         };
         let old = tile.cells[i];
         let cell = &mut tile.cells[i];
@@ -233,7 +238,9 @@ impl SnowTiles {
         if new == old {
             return;
         }
-        if tile.revision == 0 || self.dirty.last() != Some(&key) {
+        // Edits alternate between a few tiles at a seam. Bound the search
+        // even when a headless replay never drains the dirty list.
+        if !self.dirty[self.dirty.len().saturating_sub(4)..].contains(&key) {
             self.dirty.push(key);
         }
         tile.revision += 1;
@@ -251,6 +258,7 @@ impl SnowTiles {
     }
 
     fn create(&mut self, key: TileKey) {
+        let mut cells = Vec::new();
         if self.tiles.len() >= self.capacity {
             let oldest = self
                 .tiles
@@ -262,28 +270,45 @@ impl SnowTiles {
             {
                 self.evicted_mass += tile_mass(&tile);
                 self.dirty.push(old);
+                cells = tile.cells;
+                cells.clear();
             }
         }
-        let size = CELL * TILE_CELLS as f64;
-        let (x0, z0) = (f64::from(key.x) * size, f64::from(key.z) * size);
-        let mut cells = alloc::vec![Cell::default(); TILE_CELLS * TILE_CELLS];
-        // Fine tiles align with the 20 cm track grid. Read each coarse
-        // cell once, including at negative tile coordinates.
-        let step = if self.tracks[0].cell == 4.0 * CELL {
-            4
-        } else {
-            1
-        };
-        if !self.tracks[0].tiles.is_empty() {
-            for z in (0..TILE_CELLS).step_by(step) {
-                for x in (0..TILE_CELLS).step_by(step) {
-                    let c = self
-                        .coarse_cell(x0 + (x as f64 + 0.5) * CELL, z0 + (z as f64 + 0.5) * CELL);
-                    for row in z..z + step {
-                        let start = row * TILE_CELLS + x;
-                        cells[start..start + step].fill(c);
+        cells.resize(TILE_CELLS * TILE_CELLS, Cell::default());
+        let level = &self.tracks[0];
+        if level.cell == 4.0 * CELL {
+            // A fine tile lies wholly inside one archive tile. Restore only
+            // touched 4x4 blocks, with one tree lookup for the whole tile.
+            const N: usize = TILE_CELLS / 4;
+            let parent = TileKey {
+                x: key.x.div_euclid(4),
+                z: key.z.div_euclid(4),
+            };
+            if let Some(track) = level.tiles.get(&parent) {
+                let x0 = key.x.rem_euclid(4) as usize * N;
+                let z0 = key.z.rem_euclid(4) as usize * N;
+                for z in 0..N {
+                    for x in 0..N {
+                        let i = (z0 + z) * TILE_CELLS + x0 + x;
+                        if track.coverage[i] == 0 {
+                            continue;
+                        }
+                        let c =
+                            Self::from_track(f32::from(track.coverage[i]) / 255., track.height[i]);
+                        for row in 4 * z..4 * z + 4 {
+                            let start = row * TILE_CELLS + 4 * x;
+                            cells[start..start + 4].fill(c);
+                        }
                     }
                 }
+            }
+        } else if !level.tiles.is_empty() {
+            // Nonstandard archive spacing can straddle a tile boundary.
+            let size = CELL * TILE_CELLS as f64;
+            let (x0, z0) = (f64::from(key.x) * size, f64::from(key.z) * size);
+            for (i, c) in cells.iter_mut().enumerate() {
+                let (x, z) = (i % TILE_CELLS, i / TILE_CELLS);
+                *c = self.coarse_cell(x0 + (x as f64 + 0.5) * CELL, z0 + (z as f64 + 0.5) * CELL);
             }
         }
         self.tiles.insert(
@@ -406,12 +431,30 @@ mod tests {
     }
 
     #[test]
+    fn eviction_reuses_storage_without_leaking_cell_state() {
+        let mut tiles = SnowTiles::new(1);
+        tiles.edit(0., 0., |c| {
+            c.broken = true;
+            c.mass = 3.;
+            c.loose = 0.1;
+        });
+        let mass = tiles.net_mass();
+        let old = tiles.tiles().next().unwrap().1.cells.as_ptr();
+        tiles.edit(-3.2, -3.2, |_| {});
+        let tile = tiles.tiles().next().unwrap().1;
+        assert_eq!(tile.cells.as_ptr(), old);
+        assert!(tile.cells.iter().all(|c| *c == Cell::default()));
+        assert_eq!(tiles.net_mass(), mass);
+    }
+
+    #[test]
     fn dirty_list_reports_each_tile_once() {
         let mut tiles = SnowTiles::default();
         for i in 0..10 {
             tiles.edit(f64::from(i) * 0.01, 0.0, |c| c.packed += 0.01);
             tiles.edit(10.0, 0.0, |c| c.packed += 0.01);
         }
+        assert_eq!(tiles.dirty.len(), 2);
         assert_eq!(tiles.drain_dirty().len(), 2);
         assert!(tiles.drain_dirty().is_empty());
     }

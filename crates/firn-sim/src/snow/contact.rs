@@ -5,7 +5,7 @@
 //! The integral across the base is exact, so a 3 mm wide edge contact on ice
 //! and a 12 cm wide base in powder use the same code.
 
-use super::profile::ContactProfile;
+use super::profile::{ContactProfile, Loading};
 use crate::math::{fmax, fmin};
 
 /// Force on a strip per metre of ski length, and how it changes.
@@ -51,6 +51,29 @@ pub fn strip(
     shallow: f64,
     width: f64,
 ) -> StripLoad {
+    strip_with_loads(
+        profile,
+        law,
+        ground,
+        deep,
+        shallow,
+        width,
+        (&profile.loading(deep), &profile.loading(ground.pack)),
+    )
+}
+
+/// The solver already knows the deep edge load and the original track
+/// pressure. Reuse both across the loading and unloading parts of this strip.
+#[inline]
+pub(crate) fn strip_with_loads(
+    profile: &ContactProfile,
+    law: &StripLaw,
+    ground: Ground,
+    deep: f64,
+    shallow: f64,
+    width: f64,
+    (a, top): (&Loading, &Loading),
+) -> StripLoad {
     let mut out = StripLoad::default();
     let mut moment = 0.0;
     let mut slope_moment = 0.0;
@@ -86,8 +109,11 @@ pub fn strip(
         if deep > floor {
             let lo = fmax(shallow, floor);
             let w = if flat { width } else { (deep - lo) * run };
-            let a = profile.loading(deep);
-            let b = profile.loading(lo);
+            let b = if lo == floor {
+                *top
+            } else {
+                profile.loading(lo)
+            };
             let force = if deep - lo < 0.2 * deep {
                 let mid = profile.pressure(0.5 * (deep + lo));
                 w * (a.p + 4.0 * mid + b.p) / 6.0
@@ -104,7 +130,6 @@ pub fn strip(
         }
         // Snow pressed before springs back only a little.
         if ground.pack > 0.0 && shallow <= floor {
-            let top = profile.loading(ground.pack);
             let k = law.r_u * top.slope;
             let give = top.p / k;
             let hi = fmin(deep, floor);
