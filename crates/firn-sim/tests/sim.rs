@@ -4,7 +4,10 @@ use firn_sim::glam::DVec3;
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Recording, Setup, Sim, Spawn};
 use firn_sim::snapshot::{SimEvent, SkierMode};
+use firn_sim::snow::ContactProfile;
 use firn_sim::snow::SnowPreset;
+use firn_sim::snow::SurfaceDesc;
+use firn_sim::terrain::{Bounds, Obstacle, SurfacePoint, Terrain};
 use firn_sim::test_hill::Plane;
 
 fn hill() -> Plane {
@@ -113,4 +116,63 @@ fn marks_follow_both_skis_without_gaps() {
         assert!(last.is_some());
         assert!(worst < 0.01, "gap of {worst} m");
     }
+}
+
+/// A hill as wide as the mountain that ends 30 m ahead of the start.
+struct Edge(Plane);
+
+impl Terrain for Edge {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        self.0.surface(x, z)
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.0.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.0.appearance(x, z)
+    }
+    fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
+    fn bounds(&self) -> Bounds {
+        Bounds {
+            min_x: -1600.0,
+            min_z: -3170.0,
+            max_x: 1600.0,
+            max_z: 30.0,
+        }
+    }
+}
+
+#[test]
+fn the_edge_of_the_map_throws_the_skier_back_over_it() {
+    let hill = Edge(hill());
+    let mut sim = Sim::new(&hill, start(), Setup::default());
+    let (mut crashes, mut high, mut landed) = (0, 0.0_f64, 0.0);
+    for i in 0..40_000 {
+        sim.step(&hill, &InputFrame::default());
+        let s = sim.snapshot();
+        let crashed = |e: &SimEvent| matches!(e, SimEvent::Crash { .. });
+        crashes += s.events.iter().filter(|e| crashed(e)).count();
+        high = high.max(s.com.y - hill.height(s.com.x, s.com.z));
+        if sim.fall().is_some_and(|f| f.at_rest()) {
+            landed = f64::from(i) / 1000.0;
+            break;
+        }
+    }
+    let down = sim.snapshot().com;
+    println!(
+        "up {high:.0} m, down at {:.0} m after {landed:.1} s",
+        down.z
+    );
+    assert_eq!(crashes, 1, "one bang");
+    assert!(landed > 0.0, "comes to rest");
+    assert!((30.0..150.0).contains(&high), "{high:.0} m up");
+    assert!(down.z < -90.0, "only {:.0} m from the edge", 30.0 - down.z);
+
+    // The run goes on from there.
+    for _ in 0..1000 {
+        sim.step(&hill, &hold(Buttons::RESTART));
+    }
+    let s = sim.snapshot();
+    assert_eq!(s.mode, SkierMode::Skiing);
+    assert!((s.com - down).with_y(0.0).length() < 10.0);
 }

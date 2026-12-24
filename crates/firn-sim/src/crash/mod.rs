@@ -253,6 +253,24 @@ impl Ragdoll {
         self.at_rest() || (self.elapsed >= self.tune.timeout && self.quiet == 0.)
     }
 
+    /// Hurls the whole body away at `velocity`, limp and tumbling. It counts as
+    /// a new crash, with time enough to come down again.
+    pub fn blast(&mut self, velocity: DVec3) {
+        let over = DVec3::Y.cross(velocity).normalize_or(DVec3::X);
+        for b in &mut self.bodies {
+            // Clear of the snow, which would hold on to them.
+            b.pose.p.y += 1.2;
+            b.velocity = velocity;
+            b.spin = over * 6.0;
+        }
+        self.elapsed = 0.;
+        self.quiet = 0.;
+        self.last_contact = None;
+        self.limp = 2.;
+        self.tune.timeout = 25.;
+        self.tune.air_drag = 0.0006;
+    }
+
     /// Step in seconds. The caller advances Spray once per world tick.
     /// Drop this value on restart. No snow state is owned by the rig.
     pub fn step(
