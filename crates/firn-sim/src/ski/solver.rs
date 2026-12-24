@@ -212,6 +212,39 @@ struct Station {
 }
 
 impl Station {
+    /// The three old tracks and the profile stay fixed during Newton trials.
+    /// Use the highest possible contact across the whole width. An intact
+    /// crust or the elastic comparison can still carry load at the surface.
+    fn prepare_ground(
+        &mut self,
+        slice: &Slice,
+        profile: &ContactProfile,
+        t: &SnowTuning,
+        elastic: bool,
+    ) {
+        self.paid = 0.0;
+        let crust = profile.crust_break > 0.0 && !slice.crust_broken;
+        self.contact_depth = f64::INFINITY;
+        for (j, ground) in slice.ground.iter().enumerate() {
+            let mut depth = 0.0;
+            if ground.pack > 0.0 {
+                let top = profile.loading(ground.pack);
+                if j == STRIPS / 2 {
+                    self.paid = top.work;
+                }
+                if !elastic && !crust {
+                    // Unloading cannot press before the spring reaches
+                    // this depth. Loose debris can sit higher still.
+                    depth = fmin(ground.pack, ground.pack - top.p / (t.r_u * top.slope));
+                }
+            }
+            if ground.loose > 0.0 {
+                depth = fmin(depth, ground.pack - ground.loose);
+            }
+            self.contact_depth = fmin(self.contact_depth, depth);
+        }
+    }
+
     /// The base or the sidewall presses on snow.
     fn touches(&self) -> bool {
         self.force > 0.0 || self.grip != 0.0
@@ -516,7 +549,6 @@ impl Ski {
             st.thick = shape.thick;
             st.part = 0;
             st.start = (0.0, 0.0);
-            st.paid = 0.0;
             if s > CLAMP {
                 st.part = 1;
                 st.it = self.front.interp(s);
@@ -556,26 +588,7 @@ impl Ski {
             } else {
                 &self.back_profile
             };
-            let crust = profile.crust_break > 0.0 && !slice.crust_broken;
-            st.contact_depth = f64::INFINITY;
-            for (j, ground) in slice.ground.iter().enumerate() {
-                let mut depth = 0.0;
-                if ground.pack > 0.0 {
-                    let top = profile.loading(ground.pack);
-                    if j == STRIPS / 2 {
-                        st.paid = top.work;
-                    }
-                    if !tuning.elastic && !crust {
-                        // Unloading cannot press before the spring reaches
-                        // this depth. Loose debris can sit higher still.
-                        depth = fmin(ground.pack, ground.pack - top.p / (t.r_u * top.slope));
-                    }
-                }
-                if ground.loose > 0.0 {
-                    depth = fmin(depth, ground.pack - ground.loose);
-                }
-                st.contact_depth = fmin(st.contact_depth, depth);
-            }
+            st.prepare_ground(slice, profile, t, tuning.elastic);
         }
     }
 }
@@ -691,7 +704,7 @@ fn fresh_strip(
 ) -> StripLoad {
     let span = fmax(deep - shallow, 1.0e-12);
     let run = width / span;
-    let lo = fmax(0., shallow);
+    let lo = fmax(0.0, shallow);
     let d = deep - lo;
     let w = if span < 1.0e-9 { width } else { d * run };
     let force = if d < 0.2 * deep {
@@ -700,7 +713,7 @@ fn fresh_strip(
         } else {
             profile.pressure(0.5 * (deep + lo))
         };
-        w * (a.p + 4. * mid + b.p) / 6.
+        w * (a.p + 4.0 * mid + b.p) / 6.0
     } else {
         run * (a.work - b.work)
     };
@@ -710,8 +723,8 @@ fn fresh_strip(
         (a.p - b.p) / d * w
     };
     let sum = a.p + b.p;
-    let c = if sum > 0. {
-        w * (a.p + 2. * b.p) / (3. * sum)
+    let c = if sum > 0.0 {
+        w * (a.p + 2.0 * b.p) / (3.0 * sum)
     } else {
         0.5 * w
     };
@@ -1494,8 +1507,8 @@ fn attempt(
     let mut any = false;
     for ski in skis.iter_mut() {
         ski.work.saved = (ski.path, ski.glide);
-        ski.work.last = [[0.; MAX_DOF]; 2];
-        ski.work.best = [[0.; MAX_DOF]; 2];
+        ski.work.last = [[0.0; MAX_DOF]; 2];
+        ski.work.best = [[0.0; MAX_DOF]; 2];
         let from = start.pose.point(ski.mount.p);
         let pose = Pose::new(ahead.point(ski.mount.p), ahead.q * ski.mount.q);
         ski.path += (pose.p - from).dot(pose.forward());
@@ -2321,6 +2334,55 @@ mod tests {
     use crate::snow::SnowPreset;
     use crate::test_hill::Plane;
     use std::println;
+
+    #[test]
+    fn contact_bound_accounts_for_return_debris_and_intact_crust() {
+        let snow = SnowTuning::default();
+        let plane = Plane::preset(0.0, SnowPreset::Crust);
+        let profile = &plane.profile;
+        let mut slice = Slice {
+            ground: [Pack {
+                pack: 0.01,
+                loose: 0.0,
+            }; STRIPS],
+            ..Slice::default()
+        };
+        let mut st = Station::default();
+        st.prepare_ground(&slice, profile, &snow, false);
+        assert_eq!(st.contact_depth, 0.0);
+        slice.crust_broken = true;
+        st.prepare_ground(&slice, profile, &snow, false);
+        assert!(st.contact_depth > 0.0 && st.contact_depth < 0.01);
+        assert_eq!(st.paid, profile.loading(0.01).work);
+        let law = StripLaw {
+            r_u: snow.r_u,
+            debris_k: snow.debris_k,
+            crust: None,
+        };
+        let force = |d| {
+            strip(
+                profile,
+                &law,
+                Ground {
+                    pack: 0.01,
+                    loose: 0.0,
+                },
+                d,
+                d,
+                0.03,
+            )
+            .force
+        };
+        assert_eq!(force(st.contact_depth), 0.0);
+        assert!(force(st.contact_depth + 1.0e-8) > 0.0);
+        st.prepare_ground(&slice, profile, &snow, true);
+        assert_eq!(st.contact_depth, 0.0);
+        slice.ground[0].loose = 0.02;
+        st.prepare_ground(&slice, profile, &snow, false);
+        assert_eq!(st.contact_depth, -0.01);
+        st.prepare_ground(&Slice::default(), profile, &snow, false);
+        assert_eq!((st.contact_depth, st.paid), (0.0, 0.0));
+    }
 
     #[test]
     fn fresh_loading_matches_general_strip() {
