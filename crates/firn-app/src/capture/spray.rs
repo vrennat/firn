@@ -244,6 +244,13 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
             spawn.heading = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
             setup.wind = crate::ride::wind_from_preset(preset);
             setup.seed = preset.seed;
+            // More wind than the weather has, to see it carry snow.
+            let gale = std::env::var("WIND")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok());
+            if let Some(speed) = gale {
+                setup.wind = setup.wind.normalize_or(DVec3::X) * speed;
+            }
             // As the game does for the weather it plays.
             let wind = setup.wind.length() as f32;
             renderer.cfg.storm = preset.murk as f32;

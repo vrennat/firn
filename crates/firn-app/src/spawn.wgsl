@@ -198,7 +198,7 @@ fn thrown(i: u32, copies: u32) {
         let box = 30.;
         var p = (fract(r + (wind * speed * time - cfg.eye.xyz) / box) - .5) * box;
         p.y = r.y * r.y;
-        emit(Flake(vec4f(p, .0032 + .003 * r.x), vec4f(1., WIND, r.x, r.z), vec4f(wind * speed, .6)));
+        emit(Flake(vec4f(p, .0028 + .0026 * r.x), vec4f(.8, WIND, r.x, r.z), vec4f(wind * speed, .35)));
         return;
     }
     // Two depth layers: near sharp flakes (16 m) and mid soft flakes (36 m).

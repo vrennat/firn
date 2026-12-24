@@ -196,7 +196,7 @@ fn covered(share: f32, turn: f32) -> u32 {
 fn snowLight(n: vec3f, lit: f32, wet: f32, least: f32) -> vec3f {
     let sun = frame.sun.xyz;
     let bounce = dot(n, normalize(vec3f(-sun.x, .85, -sun.z)));
-    let around = dot(frame.ambient.rgb, vec3f(.3)) * (1. - .75 * lit);
+    let around = dot(frame.ambient.rgb, vec3f(.3)) * (1. - .75 * lit) * (1. - .85 * frame.sun.w);
     let sky = frame.ambient.rgb * (.92 + .36 * n.y + .22 * bounce) + around * vec3f(.62, .84, .96) * (.72 + .5 * n.y);
     let key = frame.direct.rgb * lit * mix(least, 1., smoothstep(-.18, .62, dot(n, sun)));
     return (sky + key) * (vec3f(.93, .985, 1.) - wet * vec3f(.23, .18, .12));
@@ -246,13 +246,16 @@ struct Speck {
     if kind <= WIND {
         let floorY = ground(p.xz);
         if kind == WIND {
-            // Ribbons that snake across the wind and thicken over ridges.
+            // Ribbons that snake across the slope, thin at their edges.
             let along = normalize(v.xz + vec2f(.0001, 0.));
             let w = p.xz + frame.eye.xz;
             let q = vec2f(dot(w, vec2f(-along.y, along.x)), dot(w, along));
-            let ribbon = noise(vec2f(q.x * 1.3 + 1.2 * noise(q * .35), q.y * .16 - frame.eye.w * 1.1));
-            cover *= smoothstep(.45, .8, ribbon);
-            p.y = floorY + .012 + f.p.y * .22 * ribbon;
+            let ribbon = noise(vec2f(q.x * .9 + 1.4 * noise(q * .22 - frame.eye.w * .3), q.y * .12 - frame.eye.w * .9));
+            cover *= smoothstep(.48, .78, ribbon);
+            p.y = floorY + .01 + f.p.y * .16 * ribbon;
+            // Follow the slope, or the streaks would cut into it.
+            let ahead = p.xz + along * .4;
+            v.y = (ground(ahead) - floorY) * 2.5 * length(v.xz);
         } else {
             let under = floorY + .004 - p.y;
             if under > 0. {
@@ -285,7 +288,7 @@ struct Speck {
     // A short exposure draws each grain out along its path.
     var trail = min(speed * .0045, 2.5 * r) * select(1., .3, kind == 5.);
     if kind == WIND {
-        trail = speed * .009;
+        trail = min(speed * .005, .09);
     }
     let q = QUAD[i];
     let corner = p + (dir.x * right + dir.y * up) * q.x * (r + trail) + (dir.x * up - dir.y * right) * q.y * r;
