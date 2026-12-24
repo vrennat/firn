@@ -25,6 +25,8 @@ pub struct InputOptions {
     pub look_sensitivity: f64,
     /// Fraction of stick travel ignored around the centre.
     pub deadzone: f64,
+    /// Someone is skiing, so a stick held still may be meant.
+    pub riding: bool,
 }
 
 impl Default for InputOptions {
@@ -34,6 +36,7 @@ impl Default for InputOptions {
             invert_look_y: false,
             look_sensitivity: 1.0,
             deadzone: 0.1,
+            riding: false,
         }
     }
 }
@@ -150,6 +153,44 @@ impl PadSnapshot {
     }
 }
 
+/// Where one stick sits when nobody touches it. A worn stick can rest a third
+/// of the way over, too far for a dead zone to hide without spoiling the aim.
+#[derive(Clone, Copy, Debug, Default)]
+struct Rest {
+    centre: DVec2,
+    /// Where the stick last stopped, and for how long, in seconds.
+    at: DVec2,
+    still: f64,
+}
+
+impl Rest {
+    /// The furthest off centre that is taken for rest.
+    const REACH: f64 = 0.35;
+    const TREMBLE: f64 = 0.02;
+    const WAIT: f64 = 0.5;
+
+    /// `raw` measured from the resting place, still reaching 1 at the rim.
+    fn correct(&mut self, raw: DVec2, dt: f64, riding: bool) -> DVec2 {
+        if raw.distance(self.at) > Self::TREMBLE {
+            self.at = raw;
+            self.still = 0.0;
+        }
+        self.still += dt;
+        // On the snow a thumb may hold a gentle turn. There, only a stick that
+        // stops nearer the true centre than its old rest is believed.
+        let reach = if riding {
+            self.centre.length() * 0.5
+        } else {
+            Self::REACH
+        };
+        if self.still >= Self::WAIT && self.at.length() < reach {
+            self.centre = self.at;
+        }
+        let from = raw - self.centre;
+        from / (DVec2::ONE + self.centre * -from.signum())
+    }
+}
+
 pub struct Controls {
     keys: HashSet<KeyCode>,
     pressed: HashSet<KeyCode>,
@@ -160,6 +201,8 @@ pub struct Controls {
     mouse_look: DVec2,
     active_pad: Option<usize>,
     pads: Vec<(usize, PadSnapshot)>,
+    /// Left and right stick of the active pad.
+    rest: [Rest; 2],
     wait_for_release: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pad: Option<gilrs::Gilrs>,
@@ -188,6 +231,7 @@ impl Controls {
             last_device: InputDevice::KeyboardMouse,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
+            rest: Default::default(),
             wait_for_release: false,
             #[cfg(not(target_arch = "wasm32"))]
             pad,
@@ -267,6 +311,7 @@ impl Controls {
         self.prev_pad = id.map(previous).unwrap_or_default();
         if self.active_pad != id {
             self.nav = NavRepeat::default();
+            self.rest = Default::default();
         }
         self.active_pad = id;
         self.pads.clear();
@@ -403,6 +448,16 @@ impl Controls {
         self.select_pad(&[])
     }
 
+    /// The pad with both sticks measured from where they rest.
+    fn centred(&mut self, mut pad: PadSnapshot, dt: f64, riding: bool) -> PadSnapshot {
+        if self.active_pad.is_some() && !self.wait_for_release {
+            let [left, right] = &mut self.rest;
+            (pad.lx, pad.ly) = left.correct(DVec2::new(pad.lx, pad.ly), dt, riding).into();
+            (pad.rx, pad.ry) = right.correct(DVec2::new(pad.rx, pad.ry), dt, riding).into();
+        }
+        pad
+    }
+
     fn axes_from(&self, pad: PadSnapshot, options: InputOptions) -> (InputFrame, DVec2) {
         let k = |key| if self.held_or_tapped(key) { 1. } else { 0. };
         let dead = options.deadzone;
@@ -460,6 +515,7 @@ impl Controls {
         options: InputOptions,
     ) -> (InputFrame, DVec2, MenuActions) {
         let pad = self.poll_pad();
+        let pad = self.centred(pad, dt, options.riding);
         let (frame, look) = self.axes_from(pad, options);
 
         let pad_edge = |now: bool, prev: bool| now && !prev;
@@ -529,6 +585,7 @@ mod tests {
             last_device: InputDevice::KeyboardMouse,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
+            rest: Default::default(),
             wait_for_release: false,
             pad: None,
             #[cfg(target_os = "macos")]
@@ -647,6 +704,50 @@ mod tests {
         assert_eq!(c.active_pad, Some(0));
         c.select_pad(&[]);
         assert_eq!(c.last_device(), InputDevice::KeyboardMouse);
+    }
+
+    #[test]
+    fn a_stick_that_rests_off_centre_reads_as_centred() {
+        let mut c = test_controls(HashSet::new());
+        let step = |c: &mut Controls, x: f64, y: f64, riding: bool, seconds: f64| {
+            let mut out = InputFrame::default();
+            for _ in 0..(seconds * 60.0) as usize {
+                let pad = PadSnapshot {
+                    lx: x,
+                    ly: y,
+                    ..PadSnapshot::default()
+                };
+                let pad = c.select_pad(&[(0, pad)]);
+                let pad = c.centred(pad, 1.0 / 60.0, riding);
+                out = c.axes_from(pad, InputOptions::default()).0;
+            }
+            out
+        };
+        // The player's left stick, read with nobody touching it.
+        let rest = (-0.167, 0.293);
+        assert_ne!(
+            step(&mut c, rest.0, rest.1, false, 0.1),
+            InputFrame::default()
+        );
+        assert_eq!(
+            step(&mut c, rest.0, rest.1, false, 1.0),
+            InputFrame::default()
+        );
+        assert_eq!(
+            step(&mut c, rest.0, rest.1, true, 5.0),
+            InputFrame::default()
+        );
+        // The rim still means everything, on both sides.
+        let full = |x, y| InputFrame::from_axes(x, y, 0.0, 0.0, Buttons::default());
+        assert_eq!(step(&mut c, 1.0, rest.1, true, 0.1), full(1.0, 0.0));
+        assert_eq!(step(&mut c, -1.0, rest.1, true, 0.1), full(-1.0, 0.0));
+        // A gentle turn held on the snow stays a turn.
+        let held = step(&mut c, 0.3, rest.1, true, 0.1);
+        assert_ne!(held, InputFrame::default());
+        assert_eq!(step(&mut c, 0.3, rest.1, true, 5.0), held);
+        // Picked up off the table, the stick springs back to the middle.
+        assert_eq!(step(&mut c, 0.01, 0.0, true, 1.0), InputFrame::default());
+        assert_eq!(step(&mut c, 1.0, 0.0, true, 0.1), full(1.0, 0.0));
     }
 
     #[test]
