@@ -253,6 +253,12 @@ fn fracture(w:vec3f)->vec4f{
     return vec4f(facet+.28*grit,smoothstep(0.,.16,distances.y-distances.x));
 }
 
+// A trail is soft up close, where its shape shows, and bolder far away, where
+// only its colour does: looking back, the whole line has to read on the face.
+fn trailTint(track: f32, dist: f32) -> vec3f {
+    let depth = mix(vec3f(.14, .087, .023), vec3f(.52, .34, .13), smoothstep(60., 320., dist));
+    return 1. - smoothstep(.05, .62, track) * depth;
+}
 fn history(p: vec2f, footprint: f32) -> f32 {
     let lod = clamp(log2(max(footprint / 0.8, 1.0)), 0.0, 7.0);
     return textureSampleLevel(archive, bilinear, p / 3276.8, lod).x;
@@ -287,8 +293,7 @@ fn surfaceColor(t:Tile)->vec4f{
         let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
         landscape=alpineFace(w,n,lit,snow);
         let arch=history(p,footprint);
-        let farTrack=smoothstep(.05,.62,arch)*(1.-smoothstep(260.,820.,dist));
-        landscape*=mix(vec3f(1.),vec3f(.76,.85,.96),farTrack*.58);
+        landscape*=trailTint(arch,dist);
         if far>=1. {
             var haze=rangeAir(t.p,landscape,n);
             if dist<510. {haze=mix(air(t.p,landscape),haze,smoothstep(180.,510.,dist));}
@@ -366,8 +371,7 @@ fn surfaceColor(t:Tile)->vec4f{
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color *= 1.+rubble*(.37*block.y-.16*(1.-block.w));
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
-    let distTrack = smoothstep(16., 60., dist) * smoothstep(.05, .62, track) * (1. - smoothstep(260., 820., dist));
-    color *= mix(vec3f(1.), vec3f(.76, .85, .96), distTrack * .58);
+    color *= mix(vec3f(1.), trailTint(track, dist), smoothstep(16., 60., dist));
     // Dipping beds intersect subvertical joints. Project independently
     // of the horizontal snow UV so vertical walls retain their detail.
     if rock>.01 {
