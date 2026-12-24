@@ -201,6 +201,12 @@ deny `unsafe_op_in_unsafe_fn`:
    On the player's own recorded keys it is 12 of 128 (was 19). `KEYS=file` makes the
    scorer replay recorded input and `WHY=1` prints what led to each fall. Going
    over the edge of the map does not count.
+   These counts are older than the landing, stop and grab fixes of 24 December and
+   were not repeated since. Known to be left: at the foot of a steep face the slope
+   bends up under the skier, and at about 4 g the chest folds forward over the
+   waist or the hip sinks onto the snow (17 falls in 18 made-up bends at 26 and
+   32 m/s, three kinds of snow). A fix is tried but not proven on real ground: the
+   hand counts the push that the bend needs, and holds the chest harder.
 3. **Browser WASM `deep_powder` sim budget**: previously measured at
    19.75–20.51 ms/frame p95 in Chrome V8 (SPEC 15 target: 6 ms p95).
 
