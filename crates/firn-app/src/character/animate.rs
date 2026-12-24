@@ -33,7 +33,7 @@ use crate::mesh::SkinPose;
 use super::CharacterTuning;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
-use super::plant::Plant;
+use super::plant::{Hold, Plant};
 use super::skeleton::{
     BONE_COUNT, Bone, RigidTransform, SKI_BONE_U, SKI_BONES, Skeleton, limb_frame,
 };
@@ -1108,13 +1108,34 @@ impl Animator {
                 trail_world_dir
             };
 
+            let hard = 0.5 * (snapshot.skis[0].hardness + snapshot.skis[1].hardness);
+            let sink = crate::poles::sink(hard, speed);
+            // Carried clear of the snow on the move, dragged where the
+            // skier leans on one, and set down to stand.
+            let skiing = snapshot.mode == SkierMode::Skiing;
+            let moving = if skiing {
+                smoothstep(1., 2.5, speed)
+            } else {
+                0.
+            };
+            let pull = if side_idx == 0 { -1. } else { 1. } * snapshot.control.pole;
+            let drag = if skiing {
+                smoothstep(6., 25., pull)
+            } else {
+                0.
+            };
             let (grip_p, pole_dir) = self.pole_plants[side_idx].swing(
                 grip_p,
-                trail_world_dir,
+                Hold {
+                    trail: trail_world_dir,
+                    lift: self.tuning.pole_carry * moving,
+                    drag,
+                    beside: sign * across - travel_fwd * 0.5,
+                },
                 snow_up,
                 sign * across + travel_fwd * 0.18,
                 self.skeleton.pole_len,
-                view,
+                &|x, z| (view.ground)(x, z) - sink,
                 &self.tuning,
                 dt,
             );

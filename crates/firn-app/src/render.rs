@@ -1,4 +1,4 @@
-use crate::{camera::View, ride::Ride};
+use crate::{camera::View, character::Bone, ride::Ride};
 use firn_sim::snapshot::Snapshot;
 use wgpu::*;
 
@@ -239,6 +239,7 @@ pub struct Renderer {
     #[cfg(not(target_arch = "wasm32"))]
     still: Option<still::Still>,
     animator: crate::character::Animator,
+    poles: crate::poles::Poles,
     pose: crate::mesh::SkinPose,
     pose_time: Option<f64>,
     pub timer: Option<crate::timing::Timer>,
@@ -358,6 +359,7 @@ impl Renderer {
             #[cfg(not(target_arch = "wasm32"))]
             still: None,
             animator,
+            poles: Default::default(),
             pose: Default::default(),
             pose_time: None,
             timer: None,
@@ -406,6 +408,16 @@ impl Renderer {
             self.particles.clear();
         }
         self.particles.emit_timed(&g.queue, items.iter().copied());
+    }
+
+    /// Where the drawn pole tips are in the world.
+    fn pole_tips(&self) -> [glam::DVec3; 2] {
+        let bones = self.animator.skeleton();
+        [Bone::PoleL, Bone::PoleR].map(|pole| {
+            let grip = bones.world_bone_position(pole, self.pose.origin, &self.pose.bones);
+            let q = bones.world_bone_rotation(pole, &self.pose.bones);
+            grip - q * glam::DVec3::Y * bones.pole_len
+        })
     }
 
     /// Where a part of the drawn skier is in the world.
@@ -473,10 +485,15 @@ impl Renderer {
         if reset_grooves || moved {
             self.grooves.reset();
         }
-        let marks = match override_marks {
-            Some(m) => m,
-            None => ride.marks(),
-        };
+        // A replay brings the marks of its run with it.
+        let live = override_marks.is_none();
+        let mut marks = override_marks.unwrap_or_else(|| ride.marks());
+        self.animate(s, &*ride.hill);
+        let (dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
+        if live {
+            ride.keep_marks(&dragged);
+            marks.extend(dragged);
+        }
         let grooves = self
             .grooves
             .stamp(g, &mut enc, s.com, marks, self.timer.as_ref());
@@ -498,7 +515,7 @@ impl Renderer {
         let (hill, live_tiles, spray, extras) = ride.snow();
         let tiles = override_tiles.unwrap_or(live_tiles);
         self.particles.emit(&g.queue, spray, s.time);
-        self.animate(s, hill);
+        self.particles.emit_timed(&g.queue, sprayed.into_iter());
         self.objects
             .update(g, view.eye, view.direction, vp, hill, extras, &self.pose);
         let start = crate::shell::now();
