@@ -516,9 +516,30 @@ impl Storage for FileStorage {
     fn save(&self, key: &str, data: &str) -> Result<(), String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let target = self.path_for(key);
-        let tmp = target.with_extension("tmp");
-        std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &target).map_err(|e| e.to_string())
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        // Each writer owns its staging file until rename. Sharing one
+        // lets a concurrent save continue writing into the live file.
+        let (tmp, mut file) = loop {
+            let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+            let tmp = target.with_extension(format!("{}.{}.tmp", std::process::id(), seq));
+            match std::fs::File::create_new(&tmp) {
+                Ok(file) => break (tmp, file),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        };
+        let result = file
+            .write_all(data.as_bytes())
+            .and_then(|_| file.sync_all());
+        drop(file);
+        result
+            .and_then(|_| std::fs::rename(&tmp, &target))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                e.to_string()
+            })
     }
 }
 
@@ -675,5 +696,25 @@ mod tests {
         assert_eq!(s.fov, 63.0);
         assert!(s.save(&storage).is_err());
         assert_eq!(storage.load(SETTINGS_KEY).as_deref(), Some(future));
+    }
+
+    #[test]
+    fn atomic_save_does_not_overwrite_another_writers_temp() {
+        let store = FileStorage {
+            dir: format!("settings-test-{}", std::process::id()).into(),
+        };
+        std::fs::create_dir(&store.dir).unwrap();
+        let other = store.path_for(SETTINGS_KEY).with_extension("tmp");
+        std::fs::write(&other, "in progress").unwrap();
+        store.save(SETTINGS_KEY, "ours").unwrap();
+        let original = std::fs::read_to_string(&other).ok();
+        let saved = store.load(SETTINGS_KEY);
+        if other.exists() {
+            std::fs::remove_file(&other).unwrap();
+        }
+        std::fs::remove_file(store.path_for(SETTINGS_KEY)).unwrap();
+        std::fs::remove_dir(store.dir).unwrap();
+        assert_eq!(saved.as_deref(), Some("ours"));
+        assert_eq!(original.as_deref(), Some("in progress"));
     }
 }
