@@ -230,6 +230,8 @@ pub struct GameSession {
     replay_cfg: ReplayConfig,
     load_error: Option<String>,
     prev_pin_button: bool,
+    menu_buttons: Buttons,
+    menu_extend: bool,
 }
 
 impl GameSession {
@@ -299,6 +301,8 @@ impl GameSession {
             replay_cfg,
             load_error: None,
             prev_pin_button: false,
+            menu_buttons: Buttons::default(),
+            menu_extend: false,
         };
         session.sync_settings_to_subsystems();
         session
@@ -375,6 +379,8 @@ impl GameSession {
             replay_cfg,
             load_error: None,
             prev_pin_button: false,
+            menu_buttons: Buttons::default(),
+            menu_extend: false,
         };
         session.sync_settings_to_subsystems();
         session.last_view = session.camera.update(
@@ -918,6 +924,15 @@ impl GameSession {
     pub fn step_frame(&mut self, dt: f64, input: InputFrame, look: DVec2, actions: MenuActions) {
         // A retained pose can span many redraws. Events belong to one frame.
         self.last_snapshot.events.clear();
+        // Shared menu/ski buttons (A, X, Y, Enter and Space) must be
+        // released after navigation before they can act on the skier.
+        if self.screen != Screen::Skiing || self.scout_from_overview {
+            self.menu_buttons = input.buttons;
+            self.menu_extend = actions.confirm && input.right_trigger == u16::MAX
+                || self.menu_extend && input.right_trigger != 0;
+        }
+        self.menu_buttons.0 &= input.buttons.0;
+        self.menu_extend &= input.right_trigger != 0;
         let dt_clamped = dt.clamp(0.0, 0.05);
         if self.settings.reduced_motion {
             self.transition_t = 1.0;
@@ -1163,7 +1178,15 @@ impl GameSession {
                 let sim_input = if in_scout {
                     InputFrame::default()
                 } else {
-                    input
+                    InputFrame {
+                        buttons: Buttons(input.buttons.0 & !self.menu_buttons.0),
+                        right_trigger: if self.menu_extend {
+                            0
+                        } else {
+                            input.right_trigger
+                        },
+                        ..input
+                    }
                 };
 
                 let pin_now = sim_input.buttons.has(Buttons::SET_PIN);
@@ -1751,5 +1774,35 @@ mod tests {
             );
         }
         assert_eq!(game.ride.snapshot().pelvis, expected);
+    }
+
+    #[test]
+    fn held_menu_confirm_does_not_push_poles_after_drop() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::GoOverview);
+        game.apply_command(UiCommand::SelectDrop(6));
+        let enter = InputFrame {
+            buttons: Buttons::POLE_PUSH,
+            ..Default::default()
+        };
+        game.step_frame(
+            0.01,
+            enter,
+            DVec2::ZERO,
+            MenuActions {
+                confirm: true,
+                ..Default::default()
+            },
+        );
+        game.step_frame(0.01, enter, DVec2::ZERO, MenuActions::default());
+        assert!(!game.last_snapshot.events.contains(&SimEvent::PolePush));
+        game.step_frame(
+            0.01,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        game.step_frame(0.01, enter, DVec2::ZERO, MenuActions::default());
+        assert!(game.last_snapshot.events.contains(&SimEvent::PolePush));
     }
 }
