@@ -29,12 +29,12 @@ pub const KNOBS: &[Knob] = knobs![
     0.2 waist_servo[0], 0.2 waist_servo[1], 0.3 waist_twist[0], 0.3 waist_twist[1],
     0.2 pelvis_servo[0], 0.2 pelvis_servo[1], 0.3 pelvis_twist[0], 0.3 pelvis_twist[1],
     0.1 body_roll[0], 0.1 body_roll[1], 0.2 counter,
-    0.4 edge_margin, 0.2 brake_fade,  0.3 pivot_lean, 0.3 pivot_flat, 0.3 pivot_push, 0.2 pivot_press, 0.2 lag[0], 0.2 lag[1], 0.3 pivot_back,   0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
+    0.4 edge_margin, 0.2 brake_fade,  0.3 pivot_lean, 0.3 pivot_flat, 0.3 pivot_push, 0.2 pivot_press, 0.2 pole[2], 0.2 brake_room, 0.2 brake_loose, 0.2 wind[0], 0.2 wind[1], 0.2 wind[2], 0.2 wind_grip, 0.2 swing[0], 0.2 swing[1], 0.2 swing_press, 0.3 swing_edge, 0.2 pivot_counter, 0.2 lag[0], 0.2 lag[1], 0.3 pivot_back,   0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
 ];
 
 /// Gains that can be set by hand but are never searched.
 const FIXED: &[Knob] = knobs![
-    0.0 most_edge, 0.0 most_side, 0.0 hold, 0.0 grip_reserve, 0.0 brake_side, 0.0 slip[2], 0.0 creep[0], 0.0 edge_trim[1], 0.0 slip_speed, 0.0 turn_rate, 0.0 stance_travel, 0.0 leg[0], 0.0 leg[1], 0.0 leg[2], 0.0 body_height, 0.0 leg_limits[0], 0.0 leg_limits[1], 0.0 leg_force, 0.0 leg_stop[0], 0.0 leg_stop[1], 0.0 hip_side, 0.0 hip_fore, 0.0 twist, 0.0 boot_flex, 0.0 stance_width[0], 0.0 stance_width[1], 0.0 stance_servo[0], 0.0 stance_servo[1], 0.0 waist_torque, 0.0 waist_joint[0], 0.0 waist_joint[1], 0.0 bend[0], 0.0 bend[1], 0.0 drag_area[0], 0.0 drag_area[1], 0.0 assist_torque, 0.0 skid[1],
+    0.0 most_edge, 0.0 pole[0], 0.0 pole[1], 0.0 most_side, 0.0 hold, 0.0 grip_reserve, 0.0 brake_side, 0.0 slip[2], 0.0 creep[0], 0.0 edge_trim[1], 0.0 slip_speed, 0.0 turn_rate, 0.0 stance_travel, 0.0 leg[0], 0.0 leg[1], 0.0 leg[2], 0.0 body_height, 0.0 leg_limits[0], 0.0 leg_limits[1], 0.0 leg_force, 0.0 leg_stop[0], 0.0 leg_stop[1], 0.0 hip_side, 0.0 hip_fore, 0.0 twist, 0.0 boot_flex, 0.0 stance_width[0], 0.0 stance_width[1], 0.0 stance_servo[0], 0.0 stance_servo[1], 0.0 waist_torque, 0.0 waist_joint[0], 0.0 waist_joint[1], 0.0 bend[0], 0.0 bend[1], 0.0 drag_area[0], 0.0 drag_area[1], 0.0 assist_torque, 0.0 skid[1],
 ];
 
 /// The default gains with the changes named in `SET`, as `name=value name=value`.

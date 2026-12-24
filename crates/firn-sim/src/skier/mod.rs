@@ -75,7 +75,8 @@ pub struct Skier {
     /// What the controller asked of the muscles this tick.
     pub drive: Drive,
     pub outside: Outside,
-    /// Push of the poles against the snow, N. Set by the caller each tick.
+    /// Push of the snow on the poles, N. The caller sets the skating push each
+    /// tick and the skier adds the drag of a pole it steers with.
     pub poles: DVec3,
     /// 0 upright, 1 tucked.
     pub tuck: f64,
@@ -91,14 +92,18 @@ impl Skier {
             inertia,
             centre,
         };
+        // Boot, binding, foot and shin sit close to the leg's own axis, so the
+        // ski makes up nearly all of what the leg has to twist.
         let foot = body(
             14.5,
-            DVec3::new(1.35, 1.25, 0.24),
+            DVec3::new(1.35, 0.10 + shape.swing(), 0.24),
             DVec3::new(0.0, 0.15, -0.01),
         );
         let ski = || Ski::new(shape.clone(), Pose::IDENTITY, solver);
         Self {
-            upper: body(40.0, DVec3::new(2.3, 1.2, 2.2), DVec3::new(0.0, 0.03, 0.03)),
+            // About the spine: trunk and head 0.4, and 4 kg an arm held out with
+            // the poles, 0.4 m away.
+            upper: body(40.0, DVec3::new(2.3, 1.7, 2.2), DVec3::new(0.0, 0.03, 0.03)),
             pelvis: body(18.0, DVec3::new(0.24, 0.22, 0.24), DVec3::ZERO),
             feet: [foot; 2],
             skis: [ski(), ski()],
@@ -114,6 +119,22 @@ impl Skier {
 
     pub fn bodies(&self) -> [&Body; 4] {
         [&self.upper, &self.pelvis, &self.feet[0], &self.feet[1]]
+    }
+
+    /// Turning momentum about `n` through the common centre of mass, N·m·s,
+    /// positive to the right.
+    pub fn yaw_momentum(&self, n: DVec3) -> f64 {
+        let (centre, mean) = (self.com(), self.velocity());
+        let sum: DVec3 = self
+            .bodies()
+            .iter()
+            .map(|b| {
+                let q = b.pose.q;
+                (b.com() - centre).cross((b.velocity - mean) * b.mass)
+                    + q * (b.inertia * (q.conjugate() * b.spin))
+            })
+            .sum();
+        -sum.dot(n)
     }
 
     pub fn mass(&self) -> f64 {
@@ -259,10 +280,13 @@ impl Skier {
                 dt,
             );
         }
+        let (tip, pull) = drive.pole;
+        self.poles += pull;
+        let twist = (tip - self.upper.com()).cross(pull);
         free_flight(
             &mut self.upper,
             on_upper.0 + drag + self.poles,
-            on_upper.1,
+            on_upper.1 + twist,
             dt,
         );
         free_flight(

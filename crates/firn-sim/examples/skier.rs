@@ -80,6 +80,33 @@ fn main() {
                 com.z,
                 com.y - start.y,
             );
+            if std::env::var("YAW").is_ok() {
+                let n = f.normal;
+                let (chest, h) = (s.upper.pose.forward(), s.feet[0].pose.forward());
+                let ahead = chest.dot(s.feet[0].pose.left()).atan2(chest.dot(h));
+                println!(
+                    "      turning momentum {:.1} N m s, chest {:.0} deg into the turn",
+                    s.yaw_momentum(n),
+                    -ahead.to_degrees()
+                );
+                // What the snow does to it: push along the skis, push across
+                // them, and twist about each boot.
+                let (h, right) = (f.heading, f.right);
+                let mut turn = [0.0; 3];
+                for (foot, r) in s.feet.iter().zip(&r) {
+                    let arm = foot.pose.p - com;
+                    turn[0] -= arm.cross(h * r.force.dot(h)).dot(n);
+                    turn[1] -= arm.cross(right * r.force.dot(right)).dot(n);
+                    turn[2] -= r.torque.dot(n);
+                }
+                println!(
+                    "      snow turns it by push along {:.0}, across {:.0}, boot twist {:.0} N m; along {:.0} N",
+                    turn[0],
+                    turn[1],
+                    turn[2],
+                    (r[0].force + r[1].force).dot(h)
+                );
+            }
             if std::env::var("BAL").is_ok() {
                 let (rt, n) = (f.right, f.normal);
                 let want = s.drive.force[0] + s.drive.force[1];

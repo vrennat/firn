@@ -232,6 +232,18 @@ impl SkiShape {
         (m, m * b * b / 12.0)
     }
 
+    /// Inertia of the ski about the leg above it, kg·m².
+    pub fn swing(&self) -> f64 {
+        let n = 200;
+        let ds = self.length / f64::from(n);
+        (0..n)
+            .map(|i| {
+                let s = self.tail() + (f64::from(i) + 0.5) * ds;
+                self.line_mass(s).0 * s * s * ds
+            })
+            .sum()
+    }
+
     /// Base area, m².
     pub fn area(&self) -> f64 {
         let n = 200;
@@ -254,6 +266,8 @@ mod tests {
             assert!((ski.half_width(0.0) * 2.0 - ski.waist).abs() < 1.0e-12);
             let area = ski.area();
             assert!((0.12..0.26).contains(&area), "{preset:?} area {area}");
+            let swing = ski.swing();
+            assert!((0.3..0.8).contains(&swing), "{preset:?} swing {swing}");
             let mut s = ski.tail() + 0.01;
             while s < ski.tip() - 0.01 {
                 let (_, d) = ski.base_and_slope(s);

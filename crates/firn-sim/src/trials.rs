@@ -180,6 +180,8 @@ impl Trial {
                 let brakes = 0.8 * crate::math::G - 9.8 * self.slope.to_radians();
                 let best = self.speed * self.speed / (2.0 * brakes) + self.speed;
                 cost += fmin(fmax(r.braked / best - 1.0, 0.0), 3.0);
+                // Curving away uphill without falling is not a stop.
+                cost += 4.0 * fmin(fmax(r.speed - 1.0, 0.0) / self.speed, 1.0);
             }
             Plan::Slip => cost += fmin(0.5 * fmax(r.braked - 1.0, 0.0), 3.0),
             Plan::Random => {}

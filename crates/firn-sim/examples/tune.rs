@@ -2,7 +2,8 @@
 //! `cargo run --release --example tune -- [minutes] [threads]`. Prints the best
 //! gains found; nothing is written back. `score` alone rates the defaults.
 //! `SET="slip[0]=3 sense=0.1"` changes gains first, and `SEEDS=8` averages that
-//! many nudged starts; `LIST=1` shows each. `ONLY=slip,stop` picks trials.
+//! many nudged starts; `LIST=1` shows each. `ONLY=slip,stop` picks trials and
+//! `KNOBS=pivot,swing` the gains to search.
 //!
 //! A small covariance-adapting evolution strategy (sep-CMA-ES, Ros and Hansen
 //! 2008) over the logarithm of each gain.
@@ -15,7 +16,19 @@ use std::time::Instant;
 use firn_sim::pilot::Report;
 use firn_sim::skier::SkierTuning;
 use firn_sim::trials::{TRIALS, Trial};
-use knobs::{KNOBS, tuned};
+use knobs::{KNOBS, Knob, tuned};
+
+/// The gains to search: all, or those whose names start with a part of `KNOBS`.
+fn knobs() -> &'static [&'static Knob] {
+    static SOME: std::sync::OnceLock<Vec<&Knob>> = std::sync::OnceLock::new();
+    SOME.get_or_init(|| {
+        let some = std::env::var("KNOBS").unwrap_or_default();
+        KNOBS
+            .iter()
+            .filter(|k| some.is_empty() || some.split(',').any(|o| k.0.starts_with(o)))
+            .collect()
+    })
+}
 
 /// The trials to rate: all, or those whose names contain a part of `ONLY`.
 fn runs() -> &'static [&'static Trial] {
@@ -49,7 +62,7 @@ fn nudge(dice: &mut Dice) -> [f64; 2] {
 
 fn build(x: &[f64]) -> SkierTuning {
     let mut t = tuned();
-    for ((_, at, spread), x) in KNOBS.iter().zip(x) {
+    for ((_, at, spread), x) in knobs().iter().zip(x) {
         *at(&mut t) *= (x * spread).clamp(-1.6, 1.6).exp();
     }
     t
@@ -173,7 +186,7 @@ fn main() {
         return;
     };
 
-    let n = KNOBS.len();
+    let n = knobs().len();
     let lambda = 4 + (3.0 * (n as f64).ln()) as usize + 5;
     let mu = lambda / 2;
     let raw: Vec<f64> = (0..mu)
@@ -246,7 +259,7 @@ fn main() {
         );
         if generation.is_multiple_of(10) {
             let mut t = build(&mean);
-            let line: Vec<String> = KNOBS
+            let line: Vec<String> = knobs()
                 .iter()
                 .map(|(name, at, _)| format!("{name}={:.4}", at(&mut t)))
                 .collect();
@@ -255,7 +268,7 @@ fn main() {
     }
     let mut best = build(&mean);
     show(&score(std::slice::from_ref(&best), [0.0; 2], 2, threads)[0]);
-    for (name, at, _) in KNOBS {
+    for (name, at, _) in knobs() {
         println!("{name} = {:.4}", at(&mut best));
     }
 }

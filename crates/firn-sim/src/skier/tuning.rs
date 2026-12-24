@@ -166,6 +166,28 @@ pub struct SkierTuning {
     /// How far the skis may lag behind the path, rad, before a turn starts to
     /// wait for them, and before it waits altogether.
     pub lag: [f64; 2],
+    /// Winding up the body for a pivot: torque, N·m, turning momentum to reach,
+    /// N·m·s, and edge angle that holds the skis meanwhile, rad.
+    pub wind: [f64; 3],
+    /// Turning momentum still to come per radian the gripping skis trail behind
+    /// the path when they are let go, N·m·s.
+    pub wind_grip: f64,
+    /// How fast the skis swing toward the skid asked for, 1/s, and how hard
+    /// that swing can be stopped, rad/s^2.
+    pub swing: [f64; 2],
+    /// Least edge angle while they swing, rad.
+    pub swing_edge: f64,
+    /// Boot pressure moved along the skis to follow that swing, m per rad/s.
+    pub swing_press: f64,
+    /// How much of the skid the chest does not follow in a pivot, 0 to 1.
+    pub pivot_counter: f64,
+    /// Steering with a dragged pole: most drag, N, how far out the tip is, m,
+    /// and turning torque per rad/s the skis are off, N·m·s.
+    pub pole: [f64; 3],
+    /// How far the body may wander along the skis while they brake sideways, m,
+    /// and how little its speed there is damped, 0 to 1.
+    pub brake_room: f64,
+    pub brake_loose: f64,
     /// How far the body moves back over the feet for a pivot, m.
     pub pivot_back: f64,
     /// Edge added per m/s of unwanted slip, rad, and its limit.
@@ -182,7 +204,7 @@ impl Default for SkierTuning {
             deep_learn: 0.217,
             grip_reserve: 1.2,
             brake_fade: 3.85,
-            brake_side: 0.75,
+            brake_side: 0.70,
             slip: [1.91, 0.199, 2.0],
             creep: [0.05, 0.0922],
             slip_speed: 2.5,
@@ -242,13 +264,22 @@ impl Default for SkierTuning {
             drag_area: [0.65, 0.25],
             assist_torque: 120.0,
             sense: 0.0143,
-            skid: [0.0256, 1.30],
+            skid: [0.0256, 1.10],
             pivot_lean: 0.0591,
             pivot_flat: 1.36,
             pivot_push: 0.22,
-            pivot_press: 0.20,
+            pivot_press: 0.30,
             lag: [0.10, 0.35],
-            pivot_back: 0.0797,
+            wind: [60.0, 6.0, 0.10],
+            wind_grip: 60.0,
+            swing: [8.0, 4.0],
+            swing_edge: 0.06,
+            swing_press: 0.05,
+            pivot_counter: 0.6,
+            pole: [70.0, 0.75, 45.0],
+            brake_room: 0.18,
+            brake_loose: 0.7,
+            pivot_back: 0.20,
             slip_edge: [0.121, 0.138],
         }
     }
