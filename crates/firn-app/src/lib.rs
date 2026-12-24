@@ -465,6 +465,7 @@ export function js_now_ms() {
     }
 }
 
+mod bands;
 mod clip;
 mod grooves;
 mod impostors;
@@ -483,3 +484,4 @@ mod range;
 mod runlog;
 mod settings;
 mod timing;
+mod trails;

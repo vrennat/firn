@@ -388,16 +388,8 @@ impl Game {
             if clear_spray || !spray.is_empty() {
                 self.renderer.emit_spray(&self.gpu, clear_spray, &spray);
             }
-            let reset_clip_snow = self.session.take_reset_clip_snow();
-            let (reset_grooves, mut queued_marks) = self.session.take_pending_marks();
-            let override_marks = if self.session.screen == Screen::Replay {
-                Some(std::mem::take(&mut queued_marks))
-            } else if !queued_marks.is_empty() {
-                queued_marks.extend(self.session.ride.marks());
-                Some(queued_marks)
-            } else {
-                None
-            };
+            let marks = self.session.take_pending_marks();
+            let override_marks = (self.session.screen == Screen::Replay).then_some(marks);
             if self.session.screen == Screen::Replay
                 && !self.session.settings.reduced_motion
                 && let Some(rf) = &self.session.last_replay_frame
@@ -414,8 +406,6 @@ impl Game {
                 &mut self.session.ride,
                 &snap,
                 view,
-                reset_clip_snow,
-                reset_grooves,
                 override_marks,
                 replay_tiles,
             );

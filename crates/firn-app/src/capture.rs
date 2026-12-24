@@ -1,5 +1,6 @@
 mod logged;
 mod robot;
+mod trails;
 use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
@@ -59,6 +60,10 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return logged::run(out, &gpu, &texture, renderer);
+    }
+    if name == "trails" {
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        return trails::run(out, &gpu, &texture, renderer);
     }
     // A lip as a skier sees it from 35 m up the line, numbered down the list.
     let lip = match name.strip_prefix("jump-") {

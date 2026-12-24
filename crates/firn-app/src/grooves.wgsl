@@ -11,7 +11,7 @@ struct Slice {
 @vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
 @location(2) profile: vec4f, @location(3) relative: vec4f) -> Slice {
     let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
-    let local = uv * (abs(path.zw) * .5 + across.z + .23);
+    let local = uv * (abs(path.zw) * .5 + across.z + .33);
     let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
     return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, relative.z);
 }
@@ -53,10 +53,7 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     let side = select(-1., 1., s.contact.x>s.contact.y);
     let tilt = mix(s.contact.y, s.contact.x, saturate(.5 + .5 * x / width));
     let soft = smoothstep(.026, .078, .5 * (s.contact.x + s.contact.y));
-    // The solver emits slices along the entire running length while
-    // sliding sideways. Overlap these before the first metre per second.
-    let wipe=smoothstep(.087,.124,length(s.axis));
-    let skid = smoothstep(mix(.58,.17,wipe), mix(1.25,.76,wipe), abs(s.contact.z));
+    let skid = s.contact.z;
     let base = width + skid * .048;
     let edge = width * side;
     // Encode a broad squared-distance lobe in the polish channel. It
@@ -87,4 +84,38 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.
     let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;
     return vec4f(sqrt(depth / .38) * blend, rim * blend * lip, imprint, mask);
+}
+
+// The same track on a coarser map: how much darker a texel is on average. A
+// line thinner than the texel gets fainter, never dotted.
+@fragment fn line(s: Slice) -> @location(0) vec4f {
+    if any(abs(s.window) >= vec2f(s.across.w * .5)) {
+        discard;
+    }
+    let texel = s.across.w / 3072.;
+    let width = s.across.z;
+    let deep = max(s.contact.x, s.contact.y);
+    if deep <= 0. {
+        discard;
+    }
+    let size = max(.001, length(s.axis));
+    let along = vec2f(-s.across.y, s.across.x);
+    let x = dot(s.local, s.across.xy);
+    let y = max(0., abs(dot(s.local, along)) - size * .5);
+    let side = select(-1., 1., s.contact.x > s.contact.y);
+    let soft = smoothstep(.026, .078, .5 * (s.contact.x + s.contact.y));
+    let skid = s.contact.z;
+    var middle = width * side * (1. - max(skid, soft));
+    var half = mix(mix(.016, width + .02, skid), width + .01, soft);
+    let polish = saturate(.52 + s.contact.w / 110000. + skid * .15);
+    // As `detail` in snow.wgsl shades the full profile.
+    var strength = .85 * mix(.76 * smoothstep(.79, .97, polish * (1. - .129 * skid)), .39 * polish, soft);
+    if s.pole > 0. {
+        middle = 0.;
+        half = width;
+        strength = .3;
+    }
+    let cover = min(clamp((half + .5 * texel - abs(x - middle)) / texel, 0., 1.), 2. * half / texel);
+    let end = 1. - smoothstep(.25, 1., y / texel);
+    return vec4f(strength * cover * end, 0., 0., 0.);
 }

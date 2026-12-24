@@ -10,6 +10,8 @@ struct Frame {
     ambient: vec4f,
     effects: vec4f,
     grooves: vec4f,
+    relief: vec4f,
+    lines: array<vec4f, 5>,
     groom: vec4f,
     previous: mat4x4f,
     sky: array<vec4f, 32>,

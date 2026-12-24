@@ -1,0 +1,328 @@
+//! Every line skis and poles left on the hill, for the whole session. A ski
+//! prints a slice every two centimetres and ten at once in a skid. Here they
+//! are joined into bands about half a metre long, small enough to keep, so an
+//! old track can be printed again as sharply as a new one.
+use crate::poles::FIRST as POLES;
+use firn_sim::{math::smoothstep, snow::SkiMark};
+use glam::{DVec2, IVec2, Vec3Swizzles};
+use std::collections::HashMap;
+
+/// Longest band, m.
+const LONG: f64 = 0.5;
+/// A band may leave the middle of its slices by this much, m.
+const BEND: f64 = 0.006;
+/// How far a skidding ski moves before the snow it wiped is kept, m.
+const WIPE: f64 = 0.12;
+/// Slices of a skid, from tail to tip.
+const SLICES: u32 = 10;
+/// Edge of a square of the map that lists its own bands, m.
+const SQUARE: f64 = 6.4;
+/// Bands kept before the oldest squares are forgotten, about 50 MB.
+const MOST: usize = 2_000_000;
+
+/// A straight piece of a track.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Band {
+    /// Its middle, world X and Z.
+    pub at: [f32; 2],
+    /// From one end to the other.
+    pub path: [f32; 2],
+    pub half_width: f32,
+    /// Below the untouched snow on the left and the right of `path`, m.
+    pub depth: [f32; 2],
+    /// How much the ski wiped the snow and did not cut it, 0 to 1.
+    pub skid: f32,
+    /// Pa. A pole has [`POLE`] instead.
+    pub pressure: f32,
+}
+
+/// The pressure of a band that a pole left.
+pub const POLE: f32 = -1.;
+
+impl Band {
+    /// `print` is the length of one slice as it touched the snow, m.
+    fn new(from: DVec2, to: DVec2, half_width: f64, print: f64, m: &SkiMark) -> Self {
+        // The solver prints slices along the entire running length while
+        // sliding sideways. Overlap these before the first metre per second.
+        let wipe = smoothstep(0.087, 0.124, print);
+        let sliding = |cut: f64, wiped: f64| cut + (wiped - cut) * wipe;
+        let slip = f64::from(m.slip).abs();
+        // `depth` is given for the ski's own left. Turn it to the band's.
+        let path = to - from;
+        let left = m.across.xz().dot(DVec2::new(path.y, -path.x)) >= 0.;
+        let depth = if left {
+            m.depth
+        } else {
+            [m.depth[1], m.depth[0]]
+        };
+        Self {
+            at: ((from + to) * 0.5).as_vec2().to_array(),
+            path: path.as_vec2().to_array(),
+            half_width: half_width as f32,
+            depth,
+            skid: (smoothstep(sliding(0.58, 0.17), sliding(1.25, 0.76), slip)) as f32,
+            pressure: if m.ski >= POLES { POLE } else { m.pressure },
+        }
+    }
+}
+
+/// What one ski or pole is doing now.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pen {
+    /// Slices of a clean track since the last band: where it began, and the
+    /// newest one.
+    line: Option<(DVec2, SkiMark)>,
+    /// The slices of one moment of a skid so far: the first, the newest, how
+    /// many.
+    ski: Option<(SkiMark, SkiMark, u32)>,
+    /// The middle of the skidding ski when the last band was kept.
+    wiped: Option<DVec2>,
+}
+
+#[derive(Default)]
+pub struct Bands {
+    squares: HashMap<IVec2, Vec<Band>>,
+    count: usize,
+    pens: [Pen; 4],
+    /// Kept since the last [`Bands::fresh`].
+    fresh: Vec<Band>,
+}
+
+impl Bands {
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    /// The bands kept since the last call.
+    pub fn fresh(&mut self) -> Vec<Band> {
+        std::mem::take(&mut self.fresh)
+    }
+
+    /// Bands that reach into the rectangle.
+    pub fn within(&self, lo: DVec2, hi: DVec2) -> impl Iterator<Item = &Band> {
+        // The middle of a band is listed, and its end may lie elsewhere.
+        let reach = LONG + 1.;
+        let first = ((lo - reach) / SQUARE).floor().as_ivec2();
+        let last = ((hi + reach) / SQUARE).floor().as_ivec2();
+        (first.y..=last.y)
+            .flat_map(move |z| (first.x..=last.x).map(move |x| IVec2::new(x, z)))
+            .filter_map(|k| self.squares.get(&k))
+            .flatten()
+            .filter(move |b| {
+                let at = DVec2::new(b.at[0].into(), b.at[1].into());
+                (at - lo).cmpge(DVec2::splat(-reach)).all()
+                    && (at - hi).cmple(DVec2::splat(reach)).all()
+            })
+    }
+
+    pub fn add(&mut self, marks: &[SkiMark]) {
+        for m in marks {
+            let pen = usize::from(m.ski).min(3);
+            // One slice of ten is as long as a tenth of the ski.
+            if m.ski < POLES && m.length > 0.1 {
+                self.skid(pen, m);
+            } else {
+                self.pens[pen].wiped = None;
+                self.pens[pen].ski = None;
+                self.trace(pen, m);
+            }
+        }
+    }
+
+    /// One more slice of a clean track.
+    fn trace(&mut self, pen: usize, m: &SkiMark) {
+        let half = m.along.xz() * f64::from(m.length) * 0.5;
+        let (from, to) = (m.position.xz() - half, m.position.xz() + half);
+        let Some((start, last)) = self.pens[pen].line else {
+            self.pens[pen].line = Some((from, *m));
+            return;
+        };
+        let end = last.position.xz() + last.along.xz() * f64::from(last.length) * 0.5;
+        let joined = from.distance(end) < 0.06;
+        let chord = to - start;
+        let off = chord.normalize_or_zero().perp_dot(end - start).abs();
+        let deeper = (0..2).any(|i| (m.depth[i] - last.depth[i]).abs() > 0.03);
+        if joined && chord.length() < LONG && off < BEND && !deeper {
+            // Keep the deepest and hardest of what the band stands for.
+            let mut m = *m;
+            m.pressure = m.pressure.max(last.pressure);
+            for i in 0..2 {
+                m.depth[i] = m.depth[i].max(last.depth[i]);
+            }
+            self.pens[pen].line = Some((start, m));
+        } else {
+            self.keep(line(start, end, &last));
+            self.pens[pen].line = Some((if joined { end } else { from }, *m));
+        }
+    }
+
+    /// One more slice of a skid. Ten make up the ski.
+    fn skid(&mut self, pen: usize, m: &SkiMark) {
+        self.lift(pen);
+        let next = match self.pens[pen].ski {
+            Some((first, last, n))
+                if (last.position + last.along * f64::from(last.length)).distance(m.position)
+                    < 0.08 =>
+            {
+                (first, *m, n + 1)
+            }
+            _ => (*m, *m, 1),
+        };
+        self.pens[pen].ski = Some(next);
+        let (first, last, SLICES) = next else { return };
+        self.pens[pen].ski = None;
+        let at = (first.position.xz() + last.position.xz()) * 0.5;
+        let Some(before) = self.pens[pen].wiped else {
+            self.pens[pen].wiped = Some(at);
+            return;
+        };
+        let moved = at - before;
+        if moved.length() < WIPE {
+            return;
+        }
+        self.pens[pen].wiped = Some(at);
+        if moved.length() > 4. * WIPE {
+            return;
+        }
+        let ski = last.position.xz() - first.position.xz() + last.along.xz() * f64::from(m.length);
+        let across = ski.perp_dot(moved.normalize()).abs() * 0.5;
+        let along = ski.dot(moved.normalize()).abs() / ski.length();
+        let half = across + f64::from(m.half_width) * along;
+        let mid = first.depth.map(f64::from);
+        let other = last.depth.map(f64::from);
+        let depth = std::array::from_fn(|i| ((mid[i] + other[i]) * 0.5) as f32);
+        let print = f64::from(m.length);
+        self.keep(Band::new(before, at, half, print, &SkiMark { depth, ..*m }));
+    }
+
+    /// Ends the clean track of a ski that has begun to skid.
+    fn lift(&mut self, pen: usize) {
+        if let Some((start, last)) = self.pens[pen].line.take() {
+            let end = last.position.xz() + last.along.xz() * f64::from(last.length) * 0.5;
+            self.keep(line(start, end, &last));
+        }
+    }
+
+    fn keep(&mut self, band: Band) {
+        if band.depth[0].max(band.depth[1]) <= 0. {
+            return;
+        }
+        if self.count >= MOST {
+            // Forget the square with the most lines: it is all tracks anyway.
+            let full = self.squares.iter().max_by_key(|(_, s)| s.len());
+            if let Some(key) = full.map(|(k, _)| *k) {
+                self.count -= self.squares.remove(&key).map_or(0, |s| s.len());
+            }
+        }
+        let at = DVec2::new(band.at[0].into(), band.at[1].into());
+        let key = (at / SQUARE).floor().as_ivec2();
+        self.squares.entry(key).or_default().push(band);
+        self.fresh.push(band);
+        self.count += 1;
+    }
+}
+
+/// A mark as it comes, before it is joined to others.
+pub fn single(m: &SkiMark, sweep: DVec2) -> Band {
+    let half = m.along.xz().normalize_or_zero() * f64::from(m.length) * 0.5;
+    let at = m.position.xz();
+    let wide = f64::from(m.half_width) * m.across.xz().length();
+    let print = (sweep + half * 2.).length();
+    Band::new(at - sweep - half, at + half, wide, print, m)
+}
+
+/// Slices of a clean track, joined. Each overlaps the one before by half.
+fn line(from: DVec2, to: DVec2, m: &SkiMark) -> Band {
+    let print = f64::from(m.length) * 2.;
+    Band::new(from, to, m.half_width.into(), print, m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::DVec3;
+
+    fn slice(at: DVec2, along: DVec2, length: f64) -> SkiMark {
+        SkiMark {
+            position: DVec3::new(at.x, 0., at.y),
+            along: DVec3::new(along.x, 0., along.y),
+            across: DVec3::new(along.y, 0., -along.x),
+            half_width: 0.05,
+            length: length as f32,
+            depth: [0.004, 0.001],
+            slip: 0.2,
+            pressure: 60_000.,
+            ski: 0,
+        }
+    }
+
+    /// A 15 m carve, a slice every 2.3 cm.
+    fn carve() -> Vec<SkiMark> {
+        (0..500)
+            .map(|i| {
+                let a = f64::from(i) * 0.023 / 15.;
+                let at = DVec2::new(a.sin(), 1. - a.cos()) * 15.;
+                slice(at, DVec2::new(a.cos(), a.sin()), 0.023)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_carve_becomes_few_bands_that_follow_it_without_gaps() {
+        let mut bands = Bands::default();
+        let marks = carve();
+        bands.add(&marks);
+        bands.lift(0);
+        assert!((20..60).contains(&bands.len()), "{}", bands.len());
+        for m in &marks {
+            let p = m.position.xz();
+            let near = bands.within(p, p).map(|b| {
+                let path = DVec2::new(b.path[0].into(), b.path[1].into());
+                let at = DVec2::new(b.at[0].into(), b.at[1].into());
+                let u = ((p - at).dot(path) / path.length_squared()).clamp(-0.5, 0.5);
+                (p - at - path * u).length()
+            });
+            let off = near.fold(f64::MAX, f64::min);
+            assert!(off < 0.008, "{off} at {p}");
+        }
+        // The loaded edge stays on its side.
+        assert!(bands.fresh().iter().all(|b| b.depth[0] > b.depth[1]));
+    }
+
+    #[test]
+    fn a_skid_is_as_wide_as_the_ski_is_turned() {
+        let mut bands = Bands::default();
+        let turned = DVec2::from_angle(0.5);
+        for i in 0..40 {
+            let at = DVec2::X * f64::from(i) * 0.04;
+            for k in 0..10 {
+                let s = (f64::from(k) - 4.5) * 0.17;
+                bands.add(&[slice(at + turned * s, turned, 0.17)]);
+            }
+        }
+        let kept = bands.fresh();
+        assert!((10..=13).contains(&kept.len()), "{}", kept.len());
+        let wide = 0.85 * 0.5_f64.sin() + 0.05 * 0.5_f64.cos();
+        for b in &kept {
+            assert!((f64::from(b.half_width) - wide).abs() < 0.01, "{b:?}");
+        }
+        let length: f32 = kept.iter().map(|b| b.path[0]).sum();
+        assert!((1.35..1.6).contains(&length), "{length}");
+    }
+
+    #[test]
+    fn a_jump_leaves_no_line_between_takeoff_and_landing() {
+        let mut bands = Bands::default();
+        for x in [0., 9.] {
+            for i in 0..100 {
+                let at = DVec2::new(x + f64::from(i) * 0.02, 3.);
+                bands.add(&[slice(at, DVec2::X, 0.02)]);
+            }
+        }
+        let gap = |b: &&Band| b.at[0] > 2.3 && b.at[0] < 8.7;
+        let all = bands.within(DVec2::ZERO, DVec2::splat(12.));
+        assert_eq!(all.filter(gap).count(), 0);
+        assert!(bands.within(DVec2::splat(40.), DVec2::splat(50.)).count() == 0);
+    }
+}
