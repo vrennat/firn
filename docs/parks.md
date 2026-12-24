@@ -24,8 +24,8 @@ is steeper than 41 degrees, so the end of the biggest ones is harder than that.
 
 Who tucks all the way down the step line or the table line gets to the last jump half
 as fast again as it is made for, flies past the landing and falls. A full tuck off
-the big air is the limit: it holds on all-mountain skis and carvers, and falls on
-powder skis. Everywhere else a full tuck lands clean.
+the big air is the limit: it holds, but lands like a fall of 3.3 m. Everywhere else a
+full tuck lands clean.
 
 ## Try it
 
