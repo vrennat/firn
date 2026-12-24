@@ -102,12 +102,141 @@ fn pressure_tightens_the_line_and_flex_releases_it() {
         let (front, _) = turn(1., 0., 0.);
         let (back, _) = turn(-1., 0., 0.);
         let (extend, _) = turn(0., 1., 0.);
+        let (_, half) = turn(0., 0., 0.5);
         let (_, flex) = turn(0., 0., 1.);
         println!(
-            "{snow:?}: aft {back:.1}, neutral {neutral:.1}, fore {front:.1}, extend {extend:.1} deg, flex {fast:.1} to {flex:.1} m/s"
+            "{snow:?}: aft {back:.1}, neutral {neutral:.1}, fore {front:.1}, extend {extend:.1} deg, flex {fast:.1} to {half:.1} to {flex:.1} m/s"
         );
         assert!(front > neutral + 3. && back < neutral - 3.);
         assert!(extend > neutral + 2.);
-        assert!(flex < fast - 1.);
+        // A partial turn with LT should scrub speed without stopping.
+        assert!(half < fast - 0.5 && flex < half - 0.5 && flex > 0.45 * fast);
+    }
+}
+
+#[test]
+fn braking_assistance_follows_the_grip_left_in_the_snow() {
+    use firn_sim::sim::TICK;
+    use firn_sim::skier::{Guide, Sense, SteadyTuning};
+
+    let mut guide = Guide::default();
+    let tune = SteadyTuning::default();
+    let mut f = Sense {
+        travel: DVec3::Z * 15.,
+        normal: DVec3::Y,
+        heading: DVec3::Z,
+        support: 1.,
+        snow: -DVec3::Z * 4.,
+        acceleration: -DVec3::Z * 4.,
+        ..Sense::default()
+    };
+    let mut brake = |f: &Sense| -guide.step(&tune, f, 1., [1., 0.], TICK).z;
+    for _ in 0..500 {
+        brake(&f);
+    }
+    assert!((1.9..=2.).contains(&brake(&f)));
+    // Strong drag remains on the body as the ski crosses onto ice.
+    f.snow = -DVec3::Z;
+    assert!((0.0..=0.5).contains(&brake(&f)));
+    f.snow = DVec3::ZERO;
+    assert_eq!(brake(&f), 0.);
+    f.soft = 1.;
+    assert!(brake(&f) > 0.);
+    f.support = 0.;
+    assert_eq!(brake(&f), 0.);
+}
+
+#[test]
+fn a_skid_stays_level_when_loading_the_edges_at_speed() {
+    let stop = |snow, speed, side, press| {
+        let hill = Plane::preset(20., snow);
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading: DVec3::Z,
+                speed,
+                ..Spawn::default()
+            },
+            Setup::default(),
+        );
+        for _ in 0..500 {
+            sim.step(&hill, &InputFrame::default());
+        }
+        let start = sim.snapshot().com;
+        let flex = InputFrame::from_axes(side, 0., 0., 1., Buttons::default());
+        let set = InputFrame::from_axes(side, 0., 1., 0., Buttons::default());
+        let mut swung = false;
+        let mut pitch = 0_f64;
+        for _ in 0..9000 {
+            swung |= sim.skier.control.sense.skid * side > 0.9;
+            sim.step(&hill, if press && swung { &set } else { &flex });
+            assert!(
+                sim.fall().is_none(),
+                "{snow:?} {speed} m/s, {side}, press {press}"
+            );
+            let n = sim.skier.control.sense.normal;
+            for ski in &sim.skier.feet {
+                pitch = pitch.max(ski.pose.forward().dot(n).abs().asin().to_degrees());
+            }
+            if sim.skier.velocity().length() < 1. {
+                let distance = (sim.snapshot().com - start).length();
+                println!(
+                    "{snow:?} {speed} m/s, {side}, press {press}: {distance:.1} m, peak pitch {pitch:.1} deg"
+                );
+                assert!(swung && pitch < 12.);
+                return distance;
+            }
+        }
+        panic!("still sliding on {snow:?}");
+    };
+    use SnowPreset::{FirmGroomed, Ice};
+    assert!(stop(FirmGroomed, 20., 1., false) < 35.);
+    assert!(stop(Ice, 20., 1., false) > 45.);
+    for (side, press) in [(-1., true), (1., false)] {
+        assert!(stop(FirmGroomed, 28., side, press) < 65.);
+    }
+}
+
+#[test]
+fn holding_a_stop_settles_across_the_slope_until_steering_away() {
+    use SnowPreset::{ColdPowder, FirmGroomed};
+    for (snow, slope, speed, side, press) in [
+        (FirmGroomed, 20., 16., -1., false),
+        (FirmGroomed, 12., 16., 1., true),
+        (ColdPowder, 30., 25., 1., true),
+    ] {
+        let hill = Plane::preset(slope, snow);
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading: DVec3::Z,
+                speed,
+                ..Spawn::default()
+            },
+            Setup::default(),
+        );
+        let glide = InputFrame::default();
+        let flex = InputFrame::from_axes(side, 0., 0., 1., Buttons::default());
+        let set = InputFrame::from_axes(side, 0., 1., 0., Buttons::default());
+        let go = InputFrame::from_axes(-side, 0., 0., 0., Buttons::default());
+        for tick in 0..9500 {
+            let input = match tick {
+                0..500 => &glide,
+                500..1000 => &flex,
+                1000..7000 if press => &set,
+                1000..7000 => &flex,
+                _ => &go,
+            };
+            sim.step(&hill, input);
+            assert!(sim.fall().is_none(), "{snow:?} at {tick}");
+            if (5000..7000).contains(&tick) {
+                assert!(
+                    sim.skier.control.sense.heading.x * side < -0.94,
+                    "{snow:?} at {tick}"
+                );
+                assert!(sim.skier.velocity().length() < 1.2, "{snow:?} at {tick}");
+            }
+        }
+        assert!(sim.skier.velocity().z > 1.5, "{snow:?}");
     }
 }

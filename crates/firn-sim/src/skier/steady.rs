@@ -126,8 +126,8 @@ impl Guide {
         let wish = turn * fmin(pull * G, quick * speed);
         let side = turn.signum();
         let [slow, most_slow, share] = t.brake;
-        // Remove gravity from the deceleration before estimating snow resistance.
-        let snow = fmax(self.own[1] - G * path.y, 0.0);
+        // Wind and slope can change speed without the edges biting.
+        let snow = fmax(-f.snow.dot(path), 0.0);
         let mired = fmax(f.deep, f.soft);
         let most_slow = G * most_slow;
         let most_slow = lerp(fmin(most_slow, share * snow), most_slow, mired);
@@ -145,7 +145,9 @@ impl Guide {
             self.own[i] += (own[i] - self.own[i]) * soon;
             self.adds[i] += (to[i] * ground - self.adds[i]) * soon;
         }
-        (right * self.adds[0] - path * self.adds[1]) * ground
+        // Grip can fall faster than the hand lets go, e.g. at a patch of ice.
+        let brake = fmin(self.adds[1], most_slow);
+        (right * self.adds[0] - path * brake) * ground
     }
 }
 
@@ -159,7 +161,7 @@ pub struct Plan {
     /// Ski heading off the path, rad, and turn rate, rad/s.
     pub skid: f64,
     pub yaw_rate: f64,
-    /// The stick, -1 to 1.
+    /// How hard to step the skis round at a standstill, -1 to 1.
     pub turn: f64,
     /// Pull on the whole skier, m/s².
     pub guide: DVec3,
@@ -213,11 +215,16 @@ pub fn steady(t: &SteadyTuning, f: &Sense, drive: &Drive, given: [DVec3; 2], mas
     let ground = smoothstep(0.0, 0.25, f.support);
     let catch = f.right * (mass * clamp(catch, -most * G, most * G) * ground);
     let path = f.travel.normalize_or_zero();
-    let catch = catch - path * fmax(catch.dot(path), 0.0);
+    // If catching the body would add speed, brace against the boots
+    // instead. Their equal and opposite reaction leaves momentum alone.
+    let brace = path * fmax(catch.dot(path), 0.0);
+    let catch = catch - brace;
+    let lateral = push(t.side, plan.sway[0], f.offset_rate.x) + brace.dot(f.right);
+    let side_limit = t.side[1] * drive.grounded;
     let back = fmax(-fmax(f.speed, f.travel.dot(f.heading)), 0.0)
         * (1.0 - smoothstep(3.0, 6.0, f.feet_speed));
     Hand {
-        push: f.right * push(t.side, plan.sway[0], f.offset_rate.x)
+        push: f.right * clamp(lateral, -side_limit, side_limit)
             + f.heading * push(t.fore, plan.sway[1], f.offset_rate.y),
         pelvis: (drive.pelvis - given[0]).clamp_length_max(t.body),
         upper: (plan.upper - given[1]).clamp_length_max(t.body),
