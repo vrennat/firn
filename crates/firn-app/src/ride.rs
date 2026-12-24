@@ -145,6 +145,8 @@ pub fn drop_spawn(world: &World, drop_index: usize) -> Result<Spawn, String> {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RecordedRun {
     pub recording: Recording,
+    #[serde(default)]
+    pub pin: Option<Spawn>,
     pub skier: SkierTuning,
     pub snow: SnowTuning,
     pub mountain: Option<(u64, crate::game::WeatherKey)>,
@@ -446,11 +448,16 @@ impl Ride {
     pub fn start_recording(&mut self, mountain: Option<(u64, crate::game::WeatherKey)>) {
         let Some(sim) = self.sim() else { return };
         let spawn = sim.here();
+        let pin = sim.pin();
         let setup = sim.setup;
         let tune = sim.skier.tune.clone();
         let snow = sim.snow.clone();
         self.reset_sim(spawn, setup, tune.clone(), snow.clone());
+        if let Some(sim) = self.sim_mut() {
+            sim.set_pin(pin);
+        }
         self.recording = Some(RecordedRun {
+            pin,
             recording: Recording::new(spawn, setup),
             skier: tune,
             snow,
@@ -497,6 +504,9 @@ impl Ride {
             run.skier.clone(),
             run.snow.clone(),
         );
+        if let Some(sim) = self.sim_mut() {
+            sim.set_pin(run.pin);
+        }
         self.last_recording = Some(run);
         self.playback = Some(PlaybackState { frames, cursor: 0 });
         Ok(())

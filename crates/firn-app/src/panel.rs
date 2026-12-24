@@ -297,6 +297,7 @@ impl TuningPanel {
                         let sim = ride.sim()?;
                         self.status = "Legacy recording uses current terrain and tuning".into();
                         return Some(RecordedRun {
+                            pin: None,
                             recording,
                             skier: sim.skier.tune.clone(),
                             snow: sim.snow.clone(),

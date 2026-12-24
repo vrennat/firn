@@ -272,6 +272,9 @@ pub struct UserSettings {
     pub weather_index: usize,
     pub custom_weather: CustomWeather,
     pub time_of_day: TimeOfDay,
+    /// Terrain coordinates persist across weather changes, never across worlds.
+    pub mountain_pin: Option<(u64, firn_sim::sim::Spawn)>,
+    pub test_hill_pin: Option<firn_sim::sim::Spawn>,
 }
 
 impl Default for UserSettings {
@@ -294,6 +297,8 @@ impl Default for UserSettings {
             weather_index: 0,
             custom_weather: CustomWeather::default(),
             time_of_day: TimeOfDay::LowSun,
+            mountain_pin: None,
+            test_hill_pin: None,
         };
         if cfg!(target_arch = "wasm32") {
             s.tier = GraphicsTier::Medium;

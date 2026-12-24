@@ -229,7 +229,6 @@ pub struct GameSession {
     ui_sounds: Vec<UiSound>,
     replay_cfg: ReplayConfig,
     load_error: Option<String>,
-    prev_pin_button: bool,
     menu_buttons: Buttons,
     menu_extend: bool,
 }
@@ -300,7 +299,6 @@ impl GameSession {
             ui_sounds: Vec::new(),
             replay_cfg,
             load_error: None,
-            prev_pin_button: false,
             menu_buttons: Buttons::default(),
             menu_extend: false,
         };
@@ -378,7 +376,6 @@ impl GameSession {
             ui_sounds: Vec::new(),
             replay_cfg,
             load_error: None,
-            prev_pin_button: false,
             menu_buttons: Buttons::default(),
             menu_extend: false,
         };
@@ -665,7 +662,29 @@ impl GameSession {
         Ok(())
     }
 
+    fn restore_pin(&mut self) {
+        let pin = match self.ride.hill.world() {
+            Some(world) => self
+                .settings
+                .mountain_pin
+                .filter(|(seed, _)| *seed == world.seed())
+                .map(|(_, p)| p),
+            None => self.settings.test_hill_pin,
+        };
+        let valid = pin.filter(|p| {
+            self.ride.hill.bounds().contains(p.x, p.z)
+                && p.speed == 0.0
+                && p.heading.is_finite()
+                && (p.heading.length_squared() - 1.0).abs() < 1e-6
+        });
+        if let Some(sim) = self.ride.sim_mut() {
+            sim.set_pin(valid);
+        }
+    }
+
     fn finish_enter_skiing(&mut self) {
+        self.restore_pin();
+        self.pin_toast_timer = 0.0;
         self.sync_settings_to_subsystems();
         self.replay_buffer.clear();
         self.replay_player = None;
@@ -1189,15 +1208,7 @@ impl GameSession {
                     }
                 };
 
-                let pin_now = sim_input.buttons.has(Buttons::SET_PIN);
-                if pin_now && !self.prev_pin_button && self.last_snapshot.mode != SkierMode::Crashed
-                {
-                    self.pin_toast_timer = 1.6;
-                    self.play_ui(UiSound::Select);
-                }
-                self.prev_pin_button = pin_now;
-
-                // Advance real 1000 Hz physics!
+                let old_pin = self.ride.pin();
                 let playback = self.ride.is_playing_back();
                 let snap = self.ride.advance_with_ticks(dt_clamped, sim_input, |tick| {
                     if tick.events.contains(&SimEvent::Restart) {
@@ -1205,8 +1216,22 @@ impl GameSession {
                     }
                     self.replay_buffer.record(tick, &[], &[]);
                 });
+                if !playback
+                    && let Some(pin) = self.ride.pin()
+                    && Some(pin) != old_pin
+                {
+                    if let Some(world) = self.ride.hill.world() {
+                        self.settings.mountain_pin = Some((world.seed(), pin));
+                    } else {
+                        self.settings.test_hill_pin = Some(pin);
+                    }
+                    self.settings_dirty = true;
+                    self.pin_toast_timer = 1.6;
+                    self.play_ui(UiSound::Select);
+                }
                 self.restart_hold_progress = self.ride.restart_progress();
                 if playback && !self.ride.is_playing_back() {
+                    self.restore_pin();
                     self.sync_settings_to_subsystems();
                 }
                 if snap.events.iter().any(|e| matches!(e, SimEvent::Restart)) {
@@ -1804,5 +1829,28 @@ mod tests {
         );
         game.step_frame(0.01, enter, DVec2::ZERO, MenuActions::default());
         assert!(game.last_snapshot.events.contains(&SimEvent::PolePush));
+    }
+
+    #[test]
+    fn pin_survives_a_new_session_and_weather_change_on_same_hill() {
+        let store = MemoryStorage::default();
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        game.step_frame(
+            0.01,
+            InputFrame {
+                buttons: Buttons::SET_PIN,
+                ..Default::default()
+            },
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        let pin = game.ride.pin().unwrap();
+        game.flush_settings(&store);
+        drop(game);
+        let mut game = GameSession::new_sync(UserSettings::load(&store), false).unwrap();
+        game.apply_command(UiCommand::SelectWeather(1));
+        game.apply_command(UiCommand::DropTestHill);
+        assert_eq!(game.ride.pin(), Some(pin));
     }
 }
