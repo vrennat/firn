@@ -79,7 +79,7 @@
     ],
     // What stands on it: black lava, steam in the crater, blocks of ice in the sea.
     scenery: (
-        drifts: 1.0,
+        drifts: 0.3,
         scatter: [
             (what:[(Lava,1)],per_hectare:5,size:(2.5,7),height:(1660,2450),slope:(14,55),groups:(110,0.35),off_line:(20,420)),
             (what:[(Lava,1)],per_hectare:11,size:(0.7,2.4),height:(1650,2450),slope:(0,50),groups:(60,0.35),off_line:(24,150)),

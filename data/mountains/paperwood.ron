@@ -78,7 +78,7 @@
     ],
     // What stands on it: birches first of all, and lanterns down the stream bed.
     scenery: (
-        drifts: 1.4,
+        drifts: 0.3,
         scatter: [
             (what:[(Birch,1)],per_hectare:180,size:(8,13),groups:(70,0.7),off_line:(13.5,86)),
             (what:[(Sapling,1),(Bush,2)],per_hectare:110,size:(0.6,2),groups:(26,0.4),off_line:(8,80)),

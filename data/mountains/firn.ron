@@ -147,7 +147,7 @@
     // What stands on the mountain besides the forest and loose rocks, and shapes of
     // the snow for light to fall on. `docs/scenery.md` explains it.
     scenery: (
-        drifts: 1.2,
+        drifts: 0.3,
         scatter: [
             // Groves down both sides of the runs, with gaps to ski through.
             (what:[(Fir,1)],per_hectare:240,size:(5,16),height:(0,2225),slope:(0,37),groups:(44,0.56),off_line:(15.5,66)),
