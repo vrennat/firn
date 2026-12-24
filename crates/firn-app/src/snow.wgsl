@@ -149,7 +149,8 @@ fn crystals(w: vec3f, n: vec3f, v: vec3f, pixel: f32, scale: f32, density: f32, 
 // Fractured snow compresses into small angular plates. Include elevation
 // in the projection so steep crater walls don't stretch the cut texture.
 fn fracture(w:vec3f)->vec4f{
-    let q=w*16.+.42*(field((w.xz+w.y*.6)*17.).xyz-.5);
+    let grit=field((w.xz+w.y*vec2f(.71,-.88))*72.).xyz-.5;
+    let q=w*16.+.60*(field((w.xz+w.y*.6)*17.).xyz-.5)+.12*grit;
     let cell=floor(q);
     let f=fract(q);
     var distances=vec2f(4.);
@@ -171,7 +172,7 @@ fn fracture(w:vec3f)->vec4f{
             }
         }
     }
-    return vec4f(facet,smoothstep(0.,.095,distances.y-distances.x));
+    return vec4f(facet+.28*grit,smoothstep(0.,.16,distances.y-distances.x));
 }
 
 fn history(p: vec2f) -> f32 {
@@ -283,7 +284,7 @@ fn surfaceColor(t:Tile)->vec4f{
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - .34 * cavity);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
-    color *= 1.+rubble*(.36*block.y-.27*(1.-block.w));
+    color *= 1.+rubble*(.37*block.y-.16*(1.-block.w));
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
     // Dipping beds intersect subvertical joints. Project independently

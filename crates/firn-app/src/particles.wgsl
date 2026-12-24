@@ -36,7 +36,11 @@ struct Sprite {
     let right = normalize(frame.inverse[0].xyz);
     let up = normalize(frame.inverse[1].xyz);
     let flow = vec2f(dot(d.velocity.xyz, right), dot(d.velocity.xyz, up));
-    let dir = normalize(flow + vec2f(.00001, 0));
+    var dir = normalize(flow + vec2f(.00001, 0));
+    if d.info.y>1.5 {
+        let angle=d.info.z*6.283+frame.eye.w*(8.*d.info.z-4.);
+        dir=vec2f(cos(angle),sin(angle));
+    }
     let axis = dir.x * right + dir.y * up;
     let across = dir.y * right - dir.x * up;
     // Limit elongation relative to each grain. A fixed streak length
@@ -58,10 +62,14 @@ struct Sprite {
     }
     if t.info.y>1.5 {
         let q=t.uv;
-        let r=max(max(abs(q.x+.19*q.y),abs(q.y-.23*q.x)*1.2),.71*abs(q.x+q.y));
-        let bevel=select(.76,1.21,q.y>.38*q.x+t.info.z-.58);
-        let light=bevel*select(1.,.63,q.x-.34*q.y>.39);
-        return vec4f(t.light*light,t.info.x*soft*(1.-smoothstep(.80,.96,r)));
+        let skew=t.info.z-.5;
+        let cut=max(dot(q,vec2f(-.72,.84))+.19*skew,dot(q,vec2f(.48,.96)));
+        let chip=max(dot(q,vec2f(-1.,-.29)),dot(q,vec2f(.68,-.92))-.2*skew);
+        let side=max(q.x-.16*q.y,-1.23*q.y-.09);
+        let r=max(max(cut,chip),side);
+        let bevel=select(.71,1.2,cut>=chip);
+        let light=select(bevel,.89,side>=max(cut,chip))*(1.13-.23*r);
+        return vec4f(t.light*light,t.info.x*soft*(1.-smoothstep(.71,.84,r)));
     }
     let p = t.uv * 2.8 + t.info.z * 50. + frame.eye.w * .29;
     let billow = noise(p) + .54 * noise(p * 3.1);
