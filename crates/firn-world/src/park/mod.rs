@@ -178,9 +178,8 @@ impl Park {
     /// A square of `size` metres between two heights above the sea.
     pub fn build(plan: &Plan, size: usize, heights: (f64, f64), seed: u64) -> Self {
         let length = size as f64;
-        let drop = heights.1 - heights.0;
         let middle = 0.5 * (heights.0 + heights.1);
-        let line = |lane| Line::build(lane, &plan.build, length, drop, middle);
+        let line = |lane| Line::build(lane, &plan.build, length, middle);
         let tracks = (plan.lanes.iter())
             .map(|lane| Track {
                 plan: lane.clone(),
@@ -217,6 +216,25 @@ impl Park {
 
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    /// The steepest ground between each lane and the next: degrees, and how far
+    /// down the hill it is, m.
+    pub fn banks(&self) -> Vec<(f64, f64)> {
+        let bank = |pair: &[Track]| {
+            let edge = |t: &Track, side: f64| t.plan.x + side * t.plan.half;
+            let (from, to) = (edge(&pair[0], 1.0) + 2.0, edge(&pair[1], -1.0) - 2.0);
+            let steps = ((to - from) / WIDE) as usize;
+            let slope = |i: usize, z: f64| {
+                let point = self.surface(from + i as f64 * WIDE, z);
+                (point.dhdx.abs().atan().to_degrees(), z)
+            };
+            (0..self.long / 8)
+                .flat_map(|j| (0..=steps).map(move |i| slope(i, j as f64 * 8.0 * STEP)))
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .expect("ground between lanes")
+        };
+        self.tracks.windows(2).map(bank).collect()
     }
 
     pub(crate) fn prepare(&mut self, tuning: &SnowTuning) {

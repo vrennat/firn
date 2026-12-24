@@ -15,6 +15,8 @@ pub struct Lane {
     /// floor, m.
     pub x: f64,
     pub half: f64,
+    /// Height from the top of the hill to its bottom here, m.
+    pub drop: f64,
     /// Ungroomed snow, rough beside the jumps.
     #[serde(default)]
     pub natural: bool,

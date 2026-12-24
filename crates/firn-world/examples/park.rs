@@ -50,13 +50,19 @@ fn main() {
             track.plan.name,
             2.0 * track.plan.half
         );
-        let heights: Vec<f64> = (0..=7)
-            .map(|t| world.height(track.plan.x, f64::from(t) * 100.0))
-            .collect();
+        let height = |t: i32| world.height(track.plan.x, f64::from(t) * 50.) - place.heights.1;
+        let heights: Vec<f64> = (0..=13).map(height).collect();
         println!("    x {:.0}, heights {heights:.0?}", track.plan.x);
         for f in track.features() {
             println!("    {}", plan(f));
         }
+    }
+    for (i, (bank, z)) in park.banks().iter().enumerate() {
+        println!(
+            "bank between {} and {}: {bank:.0} degrees at {z:.0} m",
+            i + 1,
+            i + 2
+        );
     }
     if set("PLAN").is_some() {
         return;

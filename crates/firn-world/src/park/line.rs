@@ -211,9 +211,9 @@ pub(super) struct Walk<'a> {
 }
 
 impl Line {
-    /// Reaches `length` metres down the hill and about `drop` metres lower, at
-    /// a place whose middle is `height` metres above the sea.
-    pub fn build(lane: &Lane, build: &Build, length: f64, drop: f64, height: f64) -> Self {
+    /// Reaches `length` metres down a hill whose middle is `height` metres above
+    /// the sea.
+    pub fn build(lane: &Lane, build: &Build, length: f64, height: f64) -> Self {
         let friction = build.friction[usize::from(lane.natural)];
         let mut walk = Walk {
             build,
@@ -240,7 +240,7 @@ impl Line {
                 Part::Wall(wall) => walk.wall(wall),
             }
         }
-        walk.finish(length, drop);
+        walk.finish(length);
         walk.line
     }
 
@@ -652,11 +652,11 @@ impl Walk<'_> {
     }
 
     /// Down to the bottom of the hill, and up a bank there to stop on.
-    fn finish(&mut self, length: f64, drop: f64) {
+    fn finish(&mut self, length: f64) {
         let bank = 60.0;
         let up = 7.0_f64.to_radians();
         let left = fmax(length - bank - self.z(), 1.0);
-        let level = atan((-drop - self.height()) / left);
+        let level = atan((-self.lane.drop - self.height()) / left);
         let pitch = clamp(level, -14.0_f64.to_radians(), -4.0_f64.to_radians());
         self.slope(pitch, left);
         self.bend(up, self.build.press[1]);
