@@ -4,8 +4,13 @@
 //! writes 16-bit stereo 48 kHz WAVs to `evidence/11/audio/`, analyses spectrum,
 //! envelope, crest factor and modulation spectrum, and benchmarks real-time cost.
 //!
+//! Add `-- --foley` for six 48 kHz scenes and their spectrograms in
+//! `evidence/foley/` (requires ffmpeg on PATH).
+//!
 //! Run with: `cargo run -p firn-app --example render_audio --release`
 
+#[path = "render_audio/foley.rs"]
+mod foley;
 use std::f32::consts::TAU;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -27,10 +32,13 @@ const SAMPLE_RATE: u32 = DEFAULT_SAMPLE_RATE as u32;
 const FRAMES_PER_TICK: usize = 48; // 1 ms tick @ 48 kHz
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = AudioConfig::from_ron(DEFAULT_AUDIO_RON)?;
+    if std::env::args().nth(1).as_deref() == Some("--foley") {
+        return Ok(foley::render(&config)?);
+    }
     let out_dir = Path::new("evidence/11/audio");
     fs::create_dir_all(out_dir)?;
 
-    let config = AudioConfig::from_ron(DEFAULT_AUDIO_RON)?;
     let hill = TestHill::default();
 
     let mut rows: Vec<(String, Analysis)> = Vec::new();
@@ -66,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rows.push((name, analyse(&stereo, SAMPLE_RATE as f32)));
     }
 
-    // 4. Scripted impacts + UI blips showcase.
+    // 4. Scripted impacts + UI clicks showcase.
     {
         let name = "scripted_impacts_and_ui".to_string();
         let stereo = render_impacts_and_ui(&config);

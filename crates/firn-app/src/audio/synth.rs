@@ -102,6 +102,8 @@ impl Synth {
             config.airborne_cut_ms,
             config.airborne_recover_ms,
         );
+        self.pause_gate
+            .set_time_constant(config.pause_ms * 0.001, self.sample_rate);
         self.master.configure(&config.master);
         self.config = config;
         self.control_countdown = 0;

@@ -45,7 +45,6 @@ impl TakeRng {
     pub fn unit(&mut self) -> f32 {
         (self.next_u32() >> 8) as f32 * (1.0 / 16_777_216.0)
     }
-
 }
 
 /// Exponential one-pole parameter smoother that snaps cleanly to true zero
@@ -68,12 +67,7 @@ impl Smoother {
         self.coeff = one_pole_coeff(time_constant_s, sample_rate);
     }
 
-    #[inline]
-    pub fn value(&self) -> f32 {
-        self.value
-    }
-
-    #[inline]
+    #[cfg(test)]
     pub fn reset(&mut self, value: f32) {
         self.value = value;
     }
@@ -111,11 +105,6 @@ impl AttackRelease {
     pub fn set_times(&mut self, attack_s: f32, release_s: f32, sample_rate: f32) {
         self.attack = one_pole_coeff(attack_s, sample_rate);
         self.release = one_pole_coeff(release_s, sample_rate);
-    }
-
-    #[inline]
-    pub fn value(&self) -> f32 {
-        self.value
     }
 
     #[inline]
@@ -252,20 +241,19 @@ pub struct MasterBus {
 
 impl MasterBus {
     pub fn new(sample_rate: f32, cfg: &MasterConfig) -> Self {
-        let delay_len = ((sample_rate * 0.0015).round() as usize).clamp(8, LIMITER_MAX_DELAY - 1);
         let mut bus = Self {
             sample_rate,
             dc_l: DcBlocker::new(sample_rate),
             dc_r: DcBlocker::new(sample_rate),
-            hf_l: OnePoleLp::new(9_500.0, sample_rate),
-            hf_r: OnePoleLp::new(9_500.0, sample_rate),
+            hf_l: OnePoleLp::default(),
+            hf_r: OnePoleLp::default(),
             comp_env: 0.0,
             comp_attack: 0.0,
             comp_release: 0.0,
             delay_l: [0.0; LIMITER_MAX_DELAY],
             delay_r: [0.0; LIMITER_MAX_DELAY],
             delay_pos: 0,
-            delay_len,
+            delay_len: 0,
             lim_gain: 1.0,
             lim_attack: 0.0,
             lim_release: 0.0,
@@ -277,9 +265,13 @@ impl MasterBus {
     }
 
     pub fn configure(&mut self, cfg: &MasterConfig) {
+        self.hf_l.set_cutoff(cfg.rolloff_hz, self.sample_rate);
+        self.hf_r.set_cutoff(cfg.rolloff_hz, self.sample_rate);
+        self.delay_len = ((self.sample_rate * cfg.lookahead_ms * 0.001).round() as usize)
+            .clamp(8, LIMITER_MAX_DELAY - 1);
         self.comp_attack = one_pole_coeff(cfg.comp_attack_ms * 1e-3, self.sample_rate);
         self.comp_release = one_pole_coeff(cfg.comp_release_ms * 1e-3, self.sample_rate);
-        // Fast attack over ~1/3 of the lookahead window so peaks are caught smoothly.
+        // Fast attack over 1/4 of the lookahead window so peaks are caught smoothly.
         let lookahead_s = self.delay_len as f32 / self.sample_rate.max(1000.0);
         self.lim_attack = one_pole_coeff((lookahead_s * 0.25).max(1e-4), self.sample_rate);
         self.lim_release = one_pole_coeff(cfg.limiter_release_ms * 1e-3, self.sample_rate);
@@ -353,8 +345,8 @@ impl MasterBus {
         let mut out_l = dl * self.lim_gain;
         let mut out_r = dr * self.lim_gain;
 
-        // Final hard true-peak safety guard strictly below 0.98.
-        let hard_ceil = ceiling.min(0.975);
+        // Reserve rounding headroom when scaling both channels together.
+        let hard_ceil = ceiling - 2.0 * f32::EPSILON;
         let post_peak = out_l.abs().max(out_r.abs());
         if post_peak > hard_ceil {
             let s = hard_ceil / post_peak;

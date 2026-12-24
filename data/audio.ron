@@ -18,7 +18,7 @@ AudioConfig(
         high_hz: 12600.0, // Open up the top end at speed.
     ),
     edge: EdgeConfig(
-        carve_gain: 0.54, // A loaded, holding edge.
+        carve_gain: 1.28, // A loaded, holding edge.
         force_n: 690.0, // Side force for full bite.
         scrape_gain: 0.92, // Hard snow washing out.
         slip_ms: 3.4, // m/s sideways for full scrape.
@@ -91,6 +91,8 @@ AudioConfig(
         drop_gain: 0.28, // Binding and snow together.
     ),
     master: MasterConfig(
+        lookahead_ms: 1.5, // Give the limiter time to catch attacks.
+        rolloff_hz: 9500.0, // Tame the top of the hiss.
         comp_threshold: 0.54, // Start controlling loud passages.
         comp_ratio: 2.8, // Compression above threshold.
         comp_attack_ms: 12.0, // Keep the initial attack.

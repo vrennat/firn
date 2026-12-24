@@ -23,13 +23,14 @@ impl Mountain {
             trees: [203, 204].map(|seed| bed(clip!("trees"), seed)),
             slide: bed(clip!("push"), 205),
             scuff: bed(clip!("skid"), 206),
-            spread: pan_gains(c.ambience.width),
+            spread: (0., 0.),
         }
     }
 
     pub fn update(&mut self, s: &SoundState, c: &AudioConfig) {
         let env = s.ambience;
         let a = &c.ambience;
+        self.spread = pan_gains(a.width);
         let air = a.exposure * env.altitude
             + a.storm * env.murk
             + a.wind * (env.wind_speed / a.full_wind).min(1.);

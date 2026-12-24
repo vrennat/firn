@@ -215,6 +215,9 @@ fn config_parses_default_ron_and_partial_overrides() {
     assert!(cfg.master.limiter_ceiling <= 0.98);
 
     let partial = AudioConfig::from_ron("AudioConfig(master_gain: 0.5)").expect("partial RON");
+    let nested = AudioConfig::from_ron("AudioConfig(edge: EdgeConfig(carve_gain: 0.2))").unwrap();
+    assert_eq!(nested.edge.carve_gain, 0.2);
+    assert_eq!(nested.edge.scrape_gain, cfg.edge.scrape_gain);
     assert!((partial.master_gain - 0.5).abs() < 1e-6);
     assert!((partial.edge.carve_gain - AudioConfig::default().edge.carve_gain).abs() < 1e-6);
 }
@@ -342,7 +345,7 @@ fn sixty_seconds_random_parameters_no_nan_denormal_or_clip() {
 }
 
 #[test]
-fn extreme_overload_never_exceeds_0_98() {
+fn extreme_overload_stays_below_configured_ceiling() {
     let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
     let mut st = make_carve_state(SurfaceKind::Ice, 1.0, 45.0, 15.0, 1.0);
     st.volumes = MixVolumes {
@@ -371,11 +374,9 @@ fn extreme_overload_never_exceeds_0_98() {
     let mut buf = vec![0.0f32; 48_000 * 2];
     synth.render(&mut buf);
     let peak = buf.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    println!("Overload peak {peak:.6}");
     let ceiling = synth.config().master.limiter_ceiling;
-    assert!(
-        peak <= ceiling + f32::EPSILON,
-        "overload peak {peak} > {ceiling}"
-    );
+    assert!(peak < ceiling, "overload peak {peak} > {ceiling}");
     assert!(peak > 0.5, "overload peak unexpectedly low: {peak}");
 }
 
@@ -540,6 +541,7 @@ fn airborne_cuts_snow_within_60_ms() {
     // Measure window 60..100 ms (2880..4800 frames).
     let rms_air_60_100 = rms_range(&air_buf, 2880, 4800);
     let drop_db = 20.0 * (rms_air_60_100.max(1e-9) / rms_ground).log10();
+    println!("60–100 ms after takeoff: {drop_db:.1} dB relative to ground");
     assert!(
         drop_db <= -60.0,
         "airborne snow drop was only {drop_db:.1} dB in 60..100 ms (need <= -60 dB)"
@@ -753,17 +755,22 @@ fn loudest_tone(config: AudioConfig, surface: SurfaceKind, speed: f32) -> (f32, 
 
 #[test]
 fn no_tone_rises_with_speed() {
-    use SurfaceKind::*;
     let config = AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap();
-    for surface in [Groomed, Powder, WindPack, Ice, Crust, Wet, Hoar, Rock] {
+    for surface in SurfaceKind::ALL {
         let mut peaks = Vec::new();
+        let mut worst = 0.0f32;
         for speed in (2..=30).step_by(2) {
             let (ratio, hz) = loudest_tone(config.clone(), surface, speed as f32);
+            worst = worst.max(ratio);
             // A persistent line at least 10 dB above its local median.
             if ratio >= 10.0 {
                 peaks.push((speed, hz, ratio));
             }
         }
+        println!(
+            "{surface:?}: maximum narrow peak {:.2} dB",
+            10. * worst.log10()
+        );
         // Allow fixed recording colour. Reject a line that climbs with speed
         // over three measurements by more than two bins per step.
         assert!(
@@ -1012,6 +1019,7 @@ fn isolated_skid_is_rougher_than_a_holding_edge() {
     };
     let carve = measure(0.);
     let skid = measure(4.);
+    println!("Skid / carve modulation ratio {:.2}", skid / carve);
     assert!(
         carve > 0. && skid > carve * 2.,
         "skid {skid}, carve {carve}"
@@ -1074,7 +1082,9 @@ fn edge_follows_the_loaded_ski() {
         let mut buf = vec![0.; 96000];
         m.render(&mut buf);
         let power = |ear: usize| {
-            buf.chunks_exact(2)
+            buf.as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| pair[ear] * pair[ear])
                 .sum::<f32>()
         };

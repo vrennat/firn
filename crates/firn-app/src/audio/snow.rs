@@ -37,7 +37,7 @@ impl Ski {
             skid: bed(clip!("skid"), 6),
             push: bed(clip!("push"), 7),
             filters: [OnePoleLp::default(); 2],
-            powder_filter: OnePoleLp::new(c.powder.cutoff_hz, sr),
+            powder_filter: OnePoleLp::default(),
             pan: [Smoother::new(0., smooth, sr); 2],
             balance: (0., 0.),
             rng: TakeRng::new(seed, 8),
@@ -53,6 +53,7 @@ impl Ski {
         let g = &c.glide;
         let e = &c.edge;
         let p = &c.powder;
+        self.powder_filter.set_cutoff(p.cutoff_hz, self.sr);
         let speed = (s.speed / g.full_speed).min(1.);
         let load = if s.attached {
             (s.load / g.full_load).min(1.)
@@ -78,8 +79,7 @@ impl Ski {
         let slip = (s.slip_speed / e.slip_ms).min(1.);
         let wash = slip.max(warning * e.warning_gain);
         let bite = (s.side_force / e.force_n).min(1.);
-        self.carve
-            .set(base * e.carve_gain * bite.sqrt() * (1. - wash));
+        self.carve.set(base * e.carve_gain * bite * (1. - wash));
         self.skid
             .set(base * e.scrape_gain * wash * s.hardness.sqrt());
         let spray = (s.spray_rate / p.spray_rate).min(1.);
@@ -125,9 +125,11 @@ impl Ski {
         }
         self.remaining = self.remaining.saturating_sub(1);
         let glide: f32 = self.glide.iter_mut().map(Bed::next).sum();
-        let edge = self.carve.next() + self.skid.next() * self.chatter.step(self.gap);
-        let x = self.filters[0].process(glide + edge);
-        let x = self.filters[1].process(x) + self.powder_filter.process(self.push.next());
+        // Keep the slice clearer than the base hiss, even as a turn slows.
+        let scrape = self.skid.next() * self.chatter.step(self.gap);
+        let base = self.filters[0].process(glide + scrape);
+        let x = self.filters[1].process(base + self.carve.next())
+            + self.powder_filter.process(self.push.next());
         (
             x * self.pan[0].step(self.balance.0),
             x * self.pan[1].step(self.balance.1),
