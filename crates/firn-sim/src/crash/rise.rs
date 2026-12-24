@@ -42,7 +42,7 @@ impl Default for RiseTuning {
             gliding: [3.5, 7.],
             keep: 0.8,
             dig: 1.6,
-            across: 0.6,
+            across: 0.2,
             low: [0.34, 0.26],
             nimble: 13.,
             save: [0.55, 14.],
@@ -198,7 +198,7 @@ impl Ragdoll {
         let side = if toward.dot(across) < 0. { -1. } else { 1. };
         let turn = crate::math::atan2(toward.dot(across), toward.dot(down)).abs();
         let steep = smoothstep(0.999, 0.99, n.y);
-        let most = PI + (t.across * 1.5 - PI) * steep;
+        let most = PI + (t.across * 2. - PI) * steep;
         let least = t.across * steep;
         let turn = if speed > 1.5 {
             fmin(turn, most)

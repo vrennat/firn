@@ -498,7 +498,7 @@ impl Seen {
         self.slowest = fmin(self.slowest, speed);
         self.gain = fmax(self.gain, speed - self.slowest);
         self.height = fmax(self.height, s.com.y - ground.height(s.com.x, s.com.z));
-        self.lost = s.skis.iter().filter(|k| !k.attached).count();
+        self.lost = self.lost.max(s.skis.iter().filter(|k| !k.attached).count());
         for (a, b, side, limits) in HUMAN {
             if a == b {
                 continue;
