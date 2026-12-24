@@ -672,3 +672,61 @@ fn a_hard_stop_reports_the_pole_it_drags() {
     println!("{right:.0} N turning right, {left:.0} N turning left");
     assert!(right.abs() > 25.0 && left.abs() > 25.0 && right * left < 0.0);
 }
+
+/// Runs that brake at walking pace with the left trigger and the given stick.
+/// Returns how far the skis ever splayed, degrees, and the most often one run
+/// started a wedge.
+fn slow_stops(snow: SnowPreset, stick_at: fn(f64) -> f64) -> (f64, usize) {
+    let cases = [8.0, 18.0]
+        .into_iter()
+        .flat_map(|slope| [0.8, 2.0].map(|speed| (slope, speed)))
+        .flat_map(|(slope, speed)| [0.0, 45.0, 85.0f64].map(|aim| (slope, speed, aim)));
+    let runs: Vec<_> = cases
+        .map(|(slope, speed, aim)| {
+            std::thread::spawn(move || {
+                let hill = Plane::preset(slope, snow);
+                let heading = aim.to_radians();
+                let heading = DVec3::new(heading.sin(), 0.0, heading.cos());
+                let mut sim = stand(&hill, heading, speed, Setup::default());
+                let (mut splay, mut wedges, mut wedged) = (0.0f64, 0, false);
+                for i in 0..seconds(3.0) {
+                    let t = i as f64 * TICK;
+                    let left = if t > 0.2 { 1.0 } else { 0.0 };
+                    sim.step(&hill, &stick(stick_at(t), 0.0, left));
+                    if sim.fall().is_some() {
+                        break;
+                    }
+                    let [a, b] = sim.skier.feet.each_ref().map(|f| f.pose.forward());
+                    splay = splay.max(a.angle_between(b).to_degrees());
+                    let wedge = sim.skier.control.wedge;
+                    wedges += usize::from(!wedged && wedge > 0.6);
+                    wedged = wedge > if wedged { 0.3 } else { 0.6 };
+                }
+                (splay, wedges)
+            })
+        })
+        .collect();
+    runs.into_iter()
+        .map(|run| run.join().unwrap())
+        .fold((0.0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+}
+
+/// Edged skis turn about a tip or tail at walking pace, where no glide pulls
+/// them straight. They used to end up pointing opposite ways.
+#[test]
+fn a_slow_side_stop_keeps_the_skis_together() {
+    for snow in [SnowPreset::FirmGroomed, SnowPreset::Ice] {
+        let (splay, _) = slow_stops(snow, |_| 1.0);
+        println!("{snow:?}: skis at most {splay:.0} degrees apart");
+        assert!(splay < 30.0, "{snow:?}: skis {splay:.0} degrees apart");
+    }
+}
+
+/// A thumb resting on the stick must not trade the wedge for a side stop.
+#[test]
+fn an_unsteady_thumb_keeps_the_wedge() {
+    for snow in [SnowPreset::FirmGroomed, SnowPreset::Crust] {
+        let (_, wedges) = slow_stops(snow, |t| 0.25 + 0.2 * (t * 7.0).sin());
+        assert_eq!(wedges, 1, "{snow:?}: wedges started in one run");
+    }
+}
