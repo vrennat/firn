@@ -16,7 +16,9 @@ fn detail(p: vec2f) -> vec4f {
     let d = textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0);
     let depth = d.x * d.x * .38;
     let rim = d.y * .027 * (1. - smoothstep(.0, .01, depth));
-    return vec4f(rim - depth, d.z, rim, depth);
+    let line = smoothstep(.79, .97, d.z);
+    let polish = mix(line, d.z, smoothstep(.006,.020,depth));
+    return vec4f(rim - depth, polish, rim, depth);
 }
 
 fn weight(p: vec2f) -> f32 {
@@ -196,7 +198,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
     let gloss = ice + (.36+.65*scour.z) * crust + track * .58 + .12 * cord;
     let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
-    let crystal = saturate(.07 + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
+    let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
     let pixel = 2. * clip.w * length(frame.inverse[1].xyz) / frame.groom.w;
     let sparkle = max(crystals(w, t.normal, v, pixel, 10., crystal, radius),

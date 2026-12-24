@@ -35,21 +35,27 @@ struct Slice {
     let side = select(-1., 1., s.contact.x>s.contact.y);
     let tilt = mix(s.contact.y, s.contact.x, saturate(.5 + .5 * x / width));
     let soft = smoothstep(.026, .078, .5 * (s.contact.x + s.contact.y));
-    let skid = smoothstep(.48, 1.5, abs(s.contact.z));
+    let skid = smoothstep(.58, 1.25, abs(s.contact.z));
     let base = width + skid * .048;
-    let edge = width * side * .86;
-    let carve = 1. - smoothstep(.003, .021, abs(x - edge));
+    let edge = width * side;
+    // Encode a broad squared-distance lobe in the polish channel. It
+    // survives bilinear interpolation even for a sub-texel edge centre.
+    let uEdge = (x - edge) / .041;
+    let line = saturate(1. - uEdge * uEdge);
+    let carve = 1. - smoothstep(.001, .019, abs(x - edge));
     let scraped = 1. - smoothstep(base * .68, base + .013, abs(x));
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
     let track = mix(mix(carve, scraped, skid), channel, soft);
     let blend = 1. - smoothstep(.009, .028, abs(y));
-    let depth = mix(min(deep, .014) * (.42 + .58 * saturate(tilt / deep)), max(0., tilt), soft) * track;
+    let depth = mix(min(deep, .0045), max(0., tilt), soft) * track;
     let outside = side * x;
-    let rimX = mix(mix(width + .014, base + .022, skid), width + .062, soft);
+    let rimX = mix(mix(width + .019, base + .022, skid), width + .062, soft);
     let rim = 1. - smoothstep(.0, mix(.024, .056, soft), abs(outside - rimX));
-    let polish = saturate(.28 + s.contact.w / 110000. + skid * .27);
+    let polish = saturate(.52 + s.contact.w / 110000. + skid * .15);
+    let imprint = mix(mix(line, scraped * .94, skid), channel, soft);
+    let lip = mix(.068 * polish, min(1.,deep * 7.),soft);
     // Cover the entire derivative footprint of the mechanical cut.
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.
     let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;
-    return vec4f(sqrt(depth / .38) * blend, rim * blend * min(1., deep * 7.), track * polish * blend, mask);
+    return vec4f(sqrt(depth / .38) * blend, rim * blend * lip, imprint * blend, mask);
 }

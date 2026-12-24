@@ -37,7 +37,11 @@ fn weights(pixel:vec2f,a:vec3f,b:vec3f,c:vec3f)->vec3f{
     let det=dot(q,u);
     if abs(det)<1e-9 {return vec3f(1,0,0);}
     let yz=vec2f(dot(q,-a),dot(cross(-a,u),ray))/det;
-    let k=saturate(vec3f(1.-yz.x-yz.y,yz));
+    // Preserve derivatives across helper lanes on well resolved snow.
+    // Clamping each lane to a different triangle edge breaks rib filtering.
+    let bary = vec3f(1.-yz.x-yz.y,yz);
+    if all(bary >= vec3f(-.65)) && length(a)<24. {return bary;}
+    let k=saturate(bary);
     return k/(k.x+k.y+k.z);
 }
 @fragment fn stillLand(f:Face)->@location(0) vec4f{
