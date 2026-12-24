@@ -279,7 +279,11 @@ impl ReplayPlayer {
         if !point_clear_of_obstacles(eye, margin, terrain) {
             let target = skier_chest_world(&sampled.snapshot);
             let arm = eye - target;
-            let floor = self.director.clearance_for(shot_kind);
+            let floor = if self.orbit.enabled {
+                self.config.director.min_ground_clearance_m
+            } else {
+                self.director.clearance_for(shot_kind)
+            };
             // Try nearby angles first, retaining orbit distance and elevation.
             let mut clear = false;
             for step in 1..=36 {
@@ -441,14 +445,29 @@ impl ReplayPlayer {
         let target = skier_chest_world(snap);
         let travel = horizontal_travel(snap);
         let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
-        let c_p = cos(self.orbit.pitch);
-        let offset = (travel * cos(self.orbit.yaw) + left * sin(self.orbit.yaw))
-            * (self.orbit.distance * c_p)
-            + DVec3::Y * (self.orbit.distance * sin(self.orbit.pitch));
-        let mut pos = target + offset;
-        let min_y = terrain.height(pos.x, pos.z) + self.config.director.min_ground_clearance_m;
-        if pos.y < min_y {
-            pos.y = min_y;
+        let horizontal = travel * cos(self.orbit.yaw) + left * sin(self.orbit.yaw);
+        let eye = |pitch| {
+            target + (horizontal * cos(pitch) + DVec3::Y * sin(pitch)) * self.orbit.distance
+        };
+        let floor =
+            |p: DVec3| terrain.height(p.x, p.z) + self.config.director.min_ground_clearance_m;
+        let mut pos = eye(self.orbit.pitch);
+        if pos.y < floor(pos) {
+            // Search the orbit itself. A vertical lift would violate maximum zoom.
+            let mut low = self.orbit.pitch;
+            let mut high = self.config.free_orbit.max_pitch_rad;
+            for _ in 0..14 {
+                let mid = (low + high) * 0.5;
+                let candidate = eye(mid);
+                if candidate.y < floor(candidate) {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            pos = eye(high);
+            // If even maximum pitch is buried, ground clearance takes priority.
+            pos.y = pos.y.max(floor(pos));
         }
         let rot = safe_look_rotation(target - pos, DVec3::Y);
         let focus = (target - pos).length().clamp(0.4, 250.0) as f32;

@@ -535,3 +535,30 @@ fn orbit_avoids_tree_at_requested_eye() {
         &hill
     ));
 }
+
+#[test]
+fn free_orbit_stays_in_radius_above_uphill_snow() {
+    let hill = TestHill::default();
+    let cfg = ReplayConfig::default();
+    let mut sim = DemoSim::new(Lane::Groomed.centre(), 375.0, 14.0);
+    let mut buffer = ReplayBuffer::new(&cfg);
+    for _ in 0..20 {
+        sim.step(&hill);
+        buffer.record(sim.snapshot(), &[], &[]);
+    }
+    let clip = buffer.freeze_clip();
+    let mut p = ReplayPlayer::new(clip, &hill, cfg.clone());
+    enter_free_orbit(&mut p);
+    for _ in 0..24 {
+        orbit_camera(&mut p, std::f64::consts::PI / 12.0, -2., 100.);
+        let frame = p.step(0.0, &hill).unwrap();
+        let target = super::director::skier_chest_world(&frame.snapshot);
+        let eye = frame.camera_position;
+        assert!(eye.y >= hill.height(eye.x, eye.z) + cfg.director.min_ground_clearance_m - 1e-9);
+        assert!(
+            eye.distance(target) <= cfg.free_orbit.max_distance_m + 1e-9,
+            "{}",
+            eye.distance(target)
+        );
+    }
+}
