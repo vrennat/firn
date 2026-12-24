@@ -1,5 +1,6 @@
 mod logged;
 mod robot;
+mod spray;
 use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
@@ -55,6 +56,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     });
     if name.starts_with("robot-") {
         return robot::run(name, out, frames, &gpu, &texture, renderer);
+    }
+    if name.starts_with("spray-") {
+        return spray::run(name, out, &gpu, &texture, renderer);
     }
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -294,6 +298,19 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Lights the scene for `TIME=Dawn` (what the player plays in, and the default) or
+/// another time of day. `SHADE=1` puts the sun behind the mountain instead.
+fn daylight(renderer: &mut Renderer) {
+    let time = std::env::var("TIME").ok();
+    let time = time.and_then(|name| ron::from_str(&name).ok());
+    let time = time.unwrap_or(crate::settings::TimeOfDay::Dawn);
+    let cfg = &mut renderer.cfg;
+    (cfg.sun, cfg.direct, cfg.ambient, cfg.exposure) = time.lighting();
+    if std::env::var("SHADE").is_ok() {
+        cfg.sun = [0.1, 0.17, -0.98];
+    }
 }
 
 fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {
