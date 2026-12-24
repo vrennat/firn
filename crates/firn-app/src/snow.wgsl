@@ -330,7 +330,11 @@ fn surfaceColor(t:Tile)->vec4f{
     let sun = frame.sun.xyz;
     let footprint=length(fwidth(p));
     let pixelFoot=foot(p);
-    let drawn=line(p,pixelFoot);
+    // Tracks are kept on maps seen from above, which cannot show them on a steep
+    // built wall.
+    let built=t.b.w<0.;
+    let mapped=select(1.,smoothstep(.5,.8,t.normal.y),built);
+    let drawn=line(p,pixelFoot)*mapped;
     // Project last frame's pixel travel onto the local rib phase. The
     // rib footprint is the sum of spatial and shutter-time footprints.
     let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
@@ -346,11 +350,13 @@ fn surfaceColor(t:Tile)->vec4f{
     var landscape=vec3f(0.);
     if far>0. {
         let n=normalize(t.normal);
-        let lit=terrainLight(t.p);
+        let lit=terrainLight(t.p)*pastWalls;
         let bounce=frame.ambient.rgb*(.71+.34*n.y+.15*n.x);
         let key=frame.direct.rgb*lit*smoothstep(-.15,.76,dot(n,sun));
         let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
-        landscape=mix(alpineFace(w,n,lit,snow),snow,t.a.y);
+        // A built wall is snow however steep it is.
+        landscape=snow;
+        if !built {landscape=mix(alpineFace(w,n,lit,snow),snow,t.a.y);}
         landscape*=stainTint(stain(p,pixelFoot,drawn),dist)*dyed(p,footprint);
         if far>=1. {
             var haze=rangeAir(t.p,landscape,n);
@@ -372,7 +378,7 @@ fn surfaceColor(t:Tile)->vec4f{
     var dug=Dug();
     var deep=0.;
     var bend=vec2f(0.);
-    if worn.x!=0. || worn.y>0. {
+    if !built && (worn.x!=0. || worn.y>0.) {
         if blur<1. {
             let taps=samples(pixelFoot,.1);
             for(var i=0.;i<taps;i+=1.) {
@@ -402,7 +408,7 @@ fn surfaceColor(t:Tile)->vec4f{
         }
     }
     let packed=max(0.,dug.loose-dug.height);
-    let printed=weight(p);
+    let printed=weight(p)*mapped;
     let blend=printed*(1.-deep);
     let bent=t.ground.yz+bend;
     let ground=normalize(vec3f(-bent.x,1.,-bent.y));
@@ -445,7 +451,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let broken=(1.-blend*.85)*smoothstep(.045,.14,packed+dug.loose*1.4)*(1.-blur);
     // Bare rock shows where the hill is steep. The wall of a trench is snow, and
     // so is a groomed one.
-    let rock=max(t.b.w,(1.-broken)*(1.-cord)*(1.-smoothstep(.58,.79,hill.y+.105*(small.y-.5))));
+    let rock=select(max(t.b.w,(1.-broken)*(1.-cord)*(1.-smoothstep(.58,.79,hill.y+.105*(small.y-.5)))),0.,built);
     let rubble=broken*(1.-smoothstep(4.,14.,dist));
     var crumb=vec3f(0.);
     if rubble>.001 {crumb=crumbs(w)*rubble;}

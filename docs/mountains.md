@@ -45,14 +45,15 @@ above the sea. Unknown fields are errors.
 | `seed` | Rock, forest and detail follow from this |
 | `sun` | Degrees added to the compass bearing of the sun. 0 if left out |
 | `trees` | `full` forest below one height, `none` above the other, `density` (1 is usual), and `south: Some((from, to))` where it thins out to the south |
-| `ground` | `Ridge((..))`, `Stored((rain: 40, slides: 20))` or `Lanes((..))`, see below |
+| `ground` | `Ridge((..))`, `Stored((rain: 40, slides: 20))`, `Slope([(z, height), ..])` or `Lanes((..))`, see below |
 | `relief` | `Some((detail, ridge, rock))`, how strong the invented detail is. Fitted to real mountains if left out |
-| `drops` | Places to start: `name`, `note`, `at`, `line`, and optionally `on_piste`, `entry` and `run` |
+| `drops` | Places to start: `name`, `note`, `at`, `line`, and optionally `facing` (bearing at the start, if not along the line), `on_piste`, `entry` and `run` |
 | `ways` | Shaped ways without a start, as `(path, run)`: branches and shortcuts |
 | `jumps` | Jumps beside the lines. `line` counts the drops from 0 |
 | `bands` | Heights of layers of hard rock |
 | `stamps` | Bowls, cliffs, rollers and so on, put on in order |
 | `rails` | Rails, boxes and logs to slide on. See `docs/rails.md` |
+| `shapes` | Pipes, quarterpipes, bowls and hips, see below |
 | `scenery` | Huts, crags, lifts, lone trees, birds, drifts. See `docs/scenery.md` |
 
 `line` lists the corners of the suggested way down after the start. Lines may run
@@ -83,13 +84,59 @@ more to each side, and point it where the ground falls. `--example mountain` wit
 - `Lanes` is a terrain park: lanes of jumps side by side down a small hill, see
   [parks.md](parks.md). Every lane becomes a drop, so leave out `drops`, `ways`,
   `jumps`, `bands` and `stamps`.
+- `Slope` is one even hillside, the same from west to east: heights at a few
+  distances from the north edge, with a smooth curve through them. For parks.
 
-The first two then get the same erosion, detail, stamps, entries, runs, ways and
+All kinds but `Lanes` then get the same erosion, detail, stamps, entries, runs, ways and
 jumps, in that order.
 
 The land outside the square, the weather and the haze were made for a valley at
 1642 m. They move up or down with the lower of `heights`, so any place has snow
 in its valley.
+
+## Curved walls
+
+The ground has a post every 2 m and one height for each place. A wall of 82 degrees
+needs more, so pipes and bowls are not in the grid. Each entry of `shapes` is an exact
+curve that lies over it (`crates/firn-sim/src/transition.rs`). Skis touch that curve
+itself, with no steps at any scale. The builder grades the hill under and around a
+shape, piles snow up to its decks and keeps trees away.
+
+```ron
+(
+    name: "Superpipe",
+    at: (200, 88, 1777.44),      // middle of the floor where it begins, with its height
+    bearing: 180,                // the way down it
+    pitch: 17,                   // of the floor, degrees
+    form: Pipe(floor: 5.2, length: 190),
+    wall: (height: 6.7, radius: 6.6, steep: 82, ease: 1.2, lip: 0.16),
+    deck: 8,                     // level snow behind the lip
+    ends: (18, 14),              // over this length the walls rise and sink away
+),
+```
+
+| `form` | Shape |
+| --- | --- |
+| `Pipe(floor, length)` | Two walls with a flat between them. `wander: Some((side, wave))` lets it swing like a stream. `twin: Some(apart)` puts two side by side with a spine between |
+| `Quarter(width, floor)` | One wall across the way |
+| `Bowl(floor, open: (from, to))` | A round wall that is left open over some bearings. `floor` is the radius of the flat |
+| `Hip(angle, length, nose)` | Two walls that meet at a corner |
+
+`wall` is the section: the floor turns up over `radius` until it is `steep` and goes
+straight on to `height` over the floor. `ease` is the length over which the bend
+begins and ends, so that a skier feels it come. `lip` is the radius of the rounded
+corner at the top: 0.16 m is a cut lip, 1.5 m and more is a natural bank. A wrong
+size, such as a bend that ends above the lip, is named when the game starts.
+
+The size of the superpipe follows the rules of the World Cup: walls of 22 feet
+(6.7 m), 19 to 21 m from lip to lip, 18 degrees give or take one, more than 150 m to
+ride and level decks of 8 m
+([FIS, HP Venue Requirements](https://assets.fis-ski.com/f/252177/83cfe3584c/hp-venue-requirements.pdf)).
+The steepness of the top of the wall is not in there. 82 degrees is our choice.
+
+`cargo run --release -p firn-world --example walls` sends a robot with two keys down
+every drop of `halfmoon` (or `PLACE=<id>`) and prints each time up a wall.
+`--capture walls-1 --mountain halfmoon` films it.
 
 ## In the menu
 

@@ -1,0 +1,55 @@
+// Curved walls: pipes, bowls, quarterpipes and hips. A mesh of their own, painted
+// by the same snow as the hill.
+struct WallPoint {
+    // Place in the world, and metres along the snow to the lip.
+    @location(0) at: vec4f,
+    // Way out of the snow, and metres down the shape.
+    @location(1) normal: vec4f,
+    @location(2) a: vec4f,
+    @location(3) b: vec4f,
+    // Grain size, how much of the wall stands here, 0 to 1, and how far the sun
+    // is over the highest wall in its way, as a slope.
+    @location(4) more: vec3f,
+}
+struct Wall {
+    @invariant @builtin(position) pos: vec4f,
+    @location(0) p: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) a: vec4f,
+    @location(3) b: vec4f,
+    @location(4) more: vec4f,
+    @location(5) clear: f32,
+}
+@vertex fn wall(v: WallPoint) -> Wall {
+    let p = v.at.xyz - frame.eye.xyz;
+    return Wall(onScreen(p), p, v.normal.xyz, v.a, v.b, vec4f(v.at.w, v.normal.w, v.more.xy), v.more.z);
+}
+@vertex fn wall_depth(v: WallPoint) -> @invariant @builtin(position) vec4f {
+    return onScreen(v.at.xyz - frame.eye.xyz);
+}
+
+// A line `wide` metres across, never thinner than a pixel, only paler.
+fn stripe(d: f32, wide: f32) -> f32 {
+    let pixel = max(fwidth(d), .002);
+    let half = .5 * max(wide, pixel);
+    return saturate((half - abs(d)) / pixel + .5) * min(1., wide / pixel);
+}
+
+@fragment fn painted(w: Wall) -> @location(0) vec4f {
+    let n = normalize(w.normal);
+    // The groomer's cord is only on the level parts.
+    let cord = smoothstep(.90, .985, n.y);
+    let a = vec4f(w.a.x, w.a.y * cord, w.a.z, w.a.w);
+    // Less than no rock: a built wall never shows any.
+    let t = Tile(w.pos, w.p, n, a, vec4f(w.b.xyz, -1.), vec3f(w.more.z, -n.xz / max(n.y, .05)));
+    pastWalls = smoothstep(-.015, .015, w.clear);
+    let snow = surfaceColor(t);
+    // Blue dye from a spray can: along the lip, and across from lip to lip.
+    let q = w.p + frame.eye.xyz;
+    let soft = field(q.xz * .9 + q.y * vec2f(.7, -.5));
+    let lip = stripe(w.more.x - .11 + .05 * (soft.x - .5), .34);
+    let along = w.more.y - 12. * round(w.more.y / 12.);
+    let across = stripe(along + .10 * (soft.y - .5), .16) * step(-.1, w.more.x);
+    let dye = saturate(max(lip * .95, across * .62) * (.72 + .5 * soft.z)) * smoothstep(.25, .8, w.more.w);
+    return vec4f(snow.rgb * mix(vec3f(1.), vec3f(.13, .40, .92), dye), 1.);
+}

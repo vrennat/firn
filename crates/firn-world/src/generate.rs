@@ -6,6 +6,7 @@ use crate::{
     mountain::{Ground, POST, Ridge, Wear, metres},
 };
 use firn_sim::math::{cos, lerp, sin, smoothstep as ease};
+use firn_sim::transition::Shape;
 use serde::{Deserialize, Serialize};
 use std::{collections::BinaryHeap, sync::Arc};
 
@@ -269,6 +270,11 @@ impl Mountain {
         let (mut coarse, wear) = match &self.ground {
             Ground::Ridge(ridge) => (ridge.skeleton(c, seed, r), Wear { rain: 5, slides: 4 }),
             Ground::Stored(wear) => (self.stored(c), *wear),
+            Ground::Slope(points) => {
+                let row = |j: usize| curve(points, (j * POST) as f64, false) as f32;
+                let rows = (0..c * c).map(|k| row(k / c)).collect();
+                (rows, Wear { rain: 0, slides: 0 })
+            }
             Ground::Lanes(plan) => return self.lay_lanes(plan),
         };
         erode(&mut coarse, c, wear);
@@ -384,6 +390,11 @@ impl Mountain {
             jump.sculpt(&mut land, self.lip(jump));
         }
         drain(&mut land.h, n);
+        // Last, as the grid under a pipe is level with its deck and would look like
+        // a dam across the way in.
+        for shape in &self.curved.list {
+            bed(&mut land, shape);
+        }
         Mountainside {
             mountain: self.clone(),
             ground: land.h,
@@ -625,6 +636,31 @@ impl Mountain {
                 if i % 2 == 0 && j % 2 == 0 {
                     mask[j / 2 * m + i / 2] |= flags;
                 }
+            }
+        }
+    }
+}
+
+/// Prepares the grid for a curved wall that will lie over it: level with its deck,
+/// firm, groomed and free of trees.
+fn bed(land: &mut Grid, shape: &Shape) {
+    let Grid { h, mask, n, m } = land;
+    for j in 0..*n {
+        for i in 0..*n {
+            let (x, z) = (i as f64 * 2., j as f64 * 2.);
+            let k = j * *n + i;
+            if let Some((y, _)) = shape.bed(x, z, h[k] as f64) {
+                h[k] = y as f32;
+            }
+            if i % 2 == 0 && j % 2 == 0 {
+                let flags = if shape.covers(x, z, 6.) {
+                    GROOM | CLEAR | TRAIL | BUILT
+                } else if shape.covers(x, z, 14.) {
+                    CLEAR
+                } else {
+                    0
+                };
+                mask[j / 2 * *m + i / 2] |= flags;
             }
         }
     }

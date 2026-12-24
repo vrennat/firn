@@ -619,9 +619,7 @@ fn read_ground(
     tiles: &SnowTiles,
     _t: &SnowTuning,
 ) {
-    let p = terrain.surface(centre.x, centre.z);
-    slice.origin = DVec3::new(centre.x, p.height, centre.z);
-    slice.normal = p.normal();
+    (slice.origin, slice.normal) = terrain.touch(centre);
     slice.crust_broken = false;
     for (i, g) in slice.ground.iter_mut().enumerate() {
         // Strip 0 is on the left.

@@ -8,6 +8,7 @@ use glam::DVec3;
 use crate::math::{PI, TAU, clamp, cos, exp, fmax, lerp, sin, smoothstep, tan};
 use crate::snow::{ContactProfile, SnowColumn, SnowPreset, SnowTuning, SurfaceDesc};
 use crate::terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain};
+use crate::transition::Shapes;
 
 /// A uniform slope that falls toward `+Z`.
 #[derive(Clone, Debug)]
@@ -53,6 +54,32 @@ impl Terrain for Plane {
             max_x: 1.0e6,
             max_z: 1.0e6,
         }
+    }
+}
+
+/// A uniform slope with pipes and walls on it.
+#[derive(Clone, Debug)]
+pub struct Shaped {
+    pub plane: Plane,
+    pub shapes: Shapes,
+}
+
+impl Terrain for Shaped {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        self.shapes.over(self.plane.surface(x, z), x, z)
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.plane.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.plane.appearance(x, z)
+    }
+    fn obstacles(&self, _x: f64, _z: f64, _r: f64, _visit: &mut dyn FnMut(&Obstacle)) {}
+    fn bounds(&self) -> Bounds {
+        self.plane.bounds()
+    }
+    fn shapes(&self) -> Option<&Shapes> {
+        Some(&self.shapes)
     }
 }
 

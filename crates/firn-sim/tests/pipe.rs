@@ -1,0 +1,288 @@
+//! Riding a full-size pipe from wall to wall with two keys.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use firn_sim::glam::DVec3;
+use firn_sim::input::{Buttons, InputFrame};
+use firn_sim::math::{G, PI};
+use firn_sim::sim::{Setup, Sim, Spawn, TICK};
+use firn_sim::skier::SkierTuning;
+use firn_sim::snow::SnowPreset;
+use firn_sim::terrain::Terrain;
+use firn_sim::test_hill::{Plane, Shaped};
+use firn_sim::transition::{Form, Plan, Shapes, Wall};
+use firn_sim::walls::{Hit, Keys, Ride, Rider, ride, spread};
+
+/// 6.7 m walls, 20 m from lip to lip, 17 degrees, 190 m.
+fn superpipe() -> Shaped {
+    let plan = Plan {
+        name: "pipe".into(),
+        at: (0.0, 0.0, 0.0),
+        bearing: 180.0,
+        pitch: 17.0,
+        form: Form::Pipe {
+            floor: 5.2,
+            length: 190.0,
+            wander: None,
+            twin: None,
+        },
+        wall: Wall {
+            height: 6.7,
+            radius: 6.6,
+            steep: 82.0,
+            ease: 1.2,
+            lip: 0.16,
+        },
+        deck: 8.0,
+        ends: (18.0, 14.0),
+    };
+    Shaped {
+        plane: Plane::preset(17.0, SnowPreset::FirmGroomed),
+        shapes: Shapes::new(&[plan]).unwrap(),
+    }
+}
+
+/// On the floor at the top, going `angle` degrees off straight down.
+fn start(speed: f64, angle: f64) -> Spawn {
+    let a = angle * PI / 180.0;
+    Spawn {
+        x: -1.5,
+        z: 24.0,
+        heading: DVec3::new(a.sin(), 0.0, a.cos()),
+        speed,
+    }
+}
+
+/// Rides every one of these to the end, a few at a time.
+fn rides(list: &[(f64, f64, Keys)], tune: &SkierTuning) -> Vec<Ride> {
+    let (hill, next) = (superpipe(), AtomicUsize::new(0));
+    let done = Mutex::new(vec![Ride::default(); list.len()]);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(&(speed, angle, keys)) =
+                    list.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    let i = list
+                        .iter()
+                        .position(|r| *r == (speed, angle, keys))
+                        .unwrap();
+                    let from = start(speed, angle);
+                    let r = ride(
+                        &hill,
+                        from,
+                        Setup::default(),
+                        tune.clone(),
+                        keys,
+                        45.0,
+                        |_, _| {},
+                    );
+                    done.lock().unwrap()[i] = r;
+                }
+            });
+        }
+    });
+    done.into_inner().unwrap()
+}
+
+/// Key held left up one wall, right up the next, pressed a little early or late,
+/// all the way or not, from slow and fast starts.
+#[test]
+fn two_keys_get_down_the_pipe() {
+    let mut list = Vec::new();
+    for speed in [8.0, 10.0, 12.0] {
+        for angle in [45.0, 60.0] {
+            for (turn, from) in [(1.0, 0.8), (0.85, 1.5)] {
+                let keys = Keys {
+                    turn,
+                    from,
+                    ..Keys::default()
+                };
+                list.push((speed, angle, keys));
+            }
+        }
+    }
+    let rides = rides(&list, &SkierTuning::default());
+    for ((speed, angle, _), r) in list.iter().zip(&rides) {
+        println!(
+            "{speed} m/s {angle} deg: {} hits, fall {:?}",
+            r.hits.len(),
+            r.fall
+        );
+    }
+    let good = rides
+        .iter()
+        .filter(|r| r.fall.is_none() && r.hits.len() >= 6);
+    let falls = rides.iter().filter(|r| r.fall.is_some()).count();
+    assert!(good.count() * 4 >= list.len() * 3, "too few whole rides");
+    assert!(falls <= 1, "{falls} falls");
+
+    // Once they have found their speed they fly well clear of the lip and come
+    // down high on the same wall, softly and with the skis the way they go.
+    let hits: Vec<Hit> = rides
+        .iter()
+        .flat_map(|r| r.hits.iter().skip(2).copied())
+        .collect();
+    let mean = |f: fn(&Hit) -> f64| spread(hits.iter().map(f)).0;
+    let (over, air) = (mean(|h| h.over), mean(|h| h.air));
+    let (under, into) = (mean(|h| h.landing), mean(|h| h.impact));
+    let astray = mean(|h| h.astray.abs()).to_degrees();
+    println!(
+        "{} hits: {over:.2} m over, {air:.2} s, {under:.2} m under the lip, {into:.2} m/s in, {astray:.1} deg",
+        hits.len()
+    );
+    assert!(over > 0.8 && over < 4.0, "{over:.2} m over the lip");
+    assert!(air > 1.0, "{air:.2} s in the air");
+    assert!(
+        under > 0.2 && under < 2.0,
+        "lands {under:.2} m under the lip"
+    );
+    assert!(into < 1.5, "hits the wall at {into:.2} m/s");
+    assert!(astray < 6.0, "skis {astray:.1} degrees off the way they go");
+}
+
+/// Somebody who lets go of everything is carried from side to side and stands.
+#[test]
+fn hands_off_stands_too() {
+    let keys = Keys {
+        turn: 0.0,
+        ..Keys::default()
+    };
+    let list: Vec<_> = [9.0, 12.0]
+        .iter()
+        .flat_map(|v| [40.0, 60.0].map(|a| (*v, a, keys)))
+        .collect();
+    let falls: Vec<_> = rides(&list, &SkierTuning::default())
+        .into_iter()
+        .filter_map(|r| r.fall)
+        .collect();
+    assert!(falls.is_empty(), "{falls:?}");
+}
+
+/// Legs that work with the bend give a slow skier height. 0.18 m a wall when this
+/// was written.
+#[test]
+fn legs_pump() {
+    let list = [(8.0, 60.0, Keys::default())];
+    let mut lazy = SkierTuning::default();
+    let rest = lazy.leg[1];
+    lazy.ride.legs = [rest; 3];
+    let height = |t: &SkierTuning| {
+        let r = rides(&list, t).remove(0);
+        let hits = r.hits.iter().skip(1).take(3).map(|h| h.over);
+        spread(hits).0
+    };
+    let (with, without) = (height(&SkierTuning::default()), height(&lazy));
+    assert!(
+        with > without + 0.1,
+        "{with:.2} m with the legs, {without:.2} without"
+    );
+}
+
+/// The hidden help turns the skier in the air and moves the landing toward or
+/// away from the wall. It must not push them along the pipe or up.
+#[test]
+fn the_hand_does_not_push_along() {
+    let (hill, tune) = (superpipe(), SkierTuning::default());
+    let most = tune.ride.land[2] * G;
+    let mut sim = Sim::with_tuning(&hill, start(11.0, 55.0), Setup::default(), tune);
+    let mut rider = Rider::new(Keys::default());
+    let mut flight: Option<(f64, f64, f64)> = None;
+    let mut flights = 0;
+    for _ in 0..14_000 {
+        let keys = rider.press(sim.snapshot(), &hill);
+        sim.step(&hill, &keys);
+        let s = sim.snapshot();
+        let pull = sim.skier.ride.drift();
+        assert!(
+            pull.length() <= most + 1e-9,
+            "{:.2} m/s² is too much",
+            pull.length()
+        );
+        assert!(pull.y.abs() < 1e-9, "lifts by {:.3} m/s²", pull.y);
+        // Down the pipe is +z here, as seen from above.
+        assert!(pull.z.abs() < 1e-6, "pushes along by {:.3} m/s²", pull.z);
+        let flying = s.skis.iter().all(|k| k.load <= 0.0) && sim.skier.ride.flight().is_some();
+        flight = match (flight, flying) {
+            (None, true) => Some((s.time, s.velocity.z, s.velocity.z)),
+            (Some((t, z, most)), true) => Some((t, z, most.max(s.velocity.z))),
+            (Some((t, from, to)), false) => {
+                if s.time - t > 0.8 {
+                    flights += 1;
+                    assert!(
+                        to < from + 0.15,
+                        "{from:.2} m/s along at the lip, {to:.2} later"
+                    );
+                }
+                None
+            }
+            (None, false) => None,
+        };
+    }
+    assert!(flights >= 3, "{flights} flights");
+}
+
+/// The body stands square to the wall and not to the horizon.
+#[test]
+fn stands_square_to_the_wall() {
+    let hill = superpipe();
+    let (mut worst, mut sum, mut n) = (0f64, 0.0, 0.0);
+    let from = start(11.0, 55.0);
+    ride(
+        &hill,
+        from,
+        Setup::default(),
+        SkierTuning::default(),
+        Keys::default(),
+        25.0,
+        |sim, _| {
+            let s = sim.snapshot();
+            let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+            let Some(spot) = hill.spot(feet) else { return };
+            let loaded = s.skis.iter().any(|k| k.load > 50.0);
+            if loaded && spot.normal.y < 0.5 && spot.to_lip > 0.3 {
+                let lean = (s.upper.p - feet)
+                    .normalize()
+                    .angle_between(spot.normal)
+                    .to_degrees();
+                (worst, sum, n) = (worst.max(lean), sum + lean, n + 1.0);
+            }
+        },
+    );
+    assert!(n > 1000.0, "hardly on the wall: {n} ms");
+    assert!(
+        sum / n < 20.0 && worst < 45.0,
+        "{:.0} degrees off on average, {worst:.0} at worst",
+        sum / n
+    );
+}
+
+/// Nothing about the skier changes where there is no curved wall near.
+#[test]
+fn no_change_away_from_walls() {
+    let plain = Plane::preset(17.0, SnowPreset::FirmGroomed);
+    let mut shaped = superpipe();
+    shaped.plane = plain.clone();
+    let from = Spawn {
+        x: 400.0,
+        z: 10.0,
+        heading: DVec3::Z,
+        speed: 6.0,
+    };
+    let mut a = Sim::new(&plain, from, Setup::default());
+    let mut b = Sim::new(&shaped, from, Setup::default());
+    for i in 0..9000 {
+        let t = f64::from(i) * TICK;
+        let keys = InputFrame::from_axes((1.3 * t).sin(), 0.0, 0.0, 0.0, Buttons::default());
+        a.step(&plain, &keys);
+        b.step(&shaped, &keys);
+    }
+    assert!(
+        a.snapshot()
+            .com
+            .distance(DVec3::new(from.x, a.snapshot().com.y, from.z))
+            > 40.0
+    );
+    assert_eq!(a.snapshot(), b.snapshot());
+}

@@ -271,6 +271,8 @@ pub struct Renderer {
     sky: RenderPipeline,
     caster: RenderPipeline,
     clip: Clip,
+    pipes: crate::pipes::Pipes,
+    wall_tracks: crate::wall_tracks::WallTracks,
     trails: crate::trails::Trails,
     dye: crate::dye::Dye,
     /// Which hill the snow mesh and the tracks were drawn for.
@@ -387,6 +389,8 @@ impl Renderer {
             sky,
             caster,
             clip,
+            pipes: crate::pipes::Pipes::new(d, &painted, &depth),
+            wall_tracks: crate::wall_tracks::WallTracks::new(d, &forward),
             trails,
             dye,
             ground: 0,
@@ -568,6 +572,7 @@ impl Renderer {
         self.dye.place(g, ride);
         let vp = view.matrix(w as f32 / h as f32);
         let wind = ride.wind();
+        let ground = ride.ground();
         let (hill, live_tiles, spray, extras) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
@@ -589,11 +594,14 @@ impl Renderer {
         let own = self.model.take().unwrap_or_else(|| self.own());
         let shown = std::iter::once(&own).chain(&self.others);
         self.skiers.place(g, view.eye, vp, shown);
+        self.pipes.update(&g.device, hill, ground, sun, view);
         let start = crate::shell::now();
         let levels = self.clip.update(&g.queue, hill, view, self.cfg.medium);
-        if (self.trails).show(&g.queue, tiles, replaying) {
+        let wiped = (self.trails).show(&g.queue, tiles, replaying);
+        if wiped {
             self.grooves.reset();
         }
+        self.wall_tracks.update(&g.queue, s, hill, ground, wiped);
         let relief = self.trails.update(&g.queue, hill, tiles, view.eye.xz());
         // Tracks show most in front of the viewer, where the skier is.
         let ahead = view.eye.xz() + view.direction.xz() * 6.;
@@ -669,6 +677,10 @@ impl Renderer {
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
             self.clip.draw_range(&mut pass, if i == 0 { 3 } else { 5 });
+            // Farther away they know their own shadow.
+            if i == 0 {
+                self.pipes.draw(&mut pass, crate::pipes::Pass::Sun);
+            }
             self.skiers
                 .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
             self.objects
@@ -686,6 +698,7 @@ impl Renderer {
             pass.set_pipeline(&self.prepass);
             pass.set_bind_group(0, &self.groups[0], &[]);
             self.clip.draw(&mut pass);
+            self.pipes.draw(&mut pass, crate::pipes::Pass::Depth);
             self.skiers.draw(&mut pass, 1, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 1, &self.groups[0], &self.light);
@@ -720,6 +733,8 @@ impl Renderer {
             if !frozen {
                 self.clip.draw(&mut pass);
             }
+            self.pipes.draw(&mut pass, crate::pipes::Pass::Seen);
+            self.wall_tracks.draw(&mut pass);
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
             if !frozen {
