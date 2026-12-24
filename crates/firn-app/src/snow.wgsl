@@ -165,7 +165,7 @@ fn history(p: vec2f) -> f32 {
     let ripple=sin(fetch.y*18.+drift*7.+scour.z*2.)*(.38+.62*small.z);
     let flute=pow(scour.x,3.)-.22;
     let relief=(1.-smoothstep(.026,.12,footprint))*(1.-cord);
-    let dune=relief*vec2f(-.34,.94)*((.19*wind+.016*powder)*ripple+(.27*wind+.044*powder+.065*crust)*flute);
+    let dune=relief*vec2f(-.34,.94)*((.19*wind+.031*powder)*ripple+(.27*wind+.067*powder+.065*crust)*flute);
     let bump = dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
     + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
@@ -184,18 +184,31 @@ fn history(p: vec2f) -> f32 {
     let crystal = saturate(.07 + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
     let sparkle = crystals(p, v, 10., crystal, radius) + crystals(p.yx + 8., v, 2.9, crystal, radius) * 1.5 + crystals(p, v, .8, crystal, radius);
-    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.04*powder)) * (1. - .34 * cavity);
+    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - .34 * cavity);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
-    // Project the fractured rock across cliff faces in metres.
-    if rock>.01{
-        let q=vec2f(w.x+.64*w.z,w.y+.24*w.x);
-        let fold=noise(q*.32)+.47*noise(q*1.51)+.22*noise(q*5.6);
-        let ledge=smoothstep(.72,.87,fold+.16*sin(q.y*4.+fold*5.));
-        let stone=mix(vec3f(.027,.045,.081),vec3f(.215,.174,.162),fold*.79);
-        color=mix(color,(stone+ledge*.12)*(sky*1.75+light),rock);
+    // Dipping beds intersect subvertical joints. Project independently
+    // of the horizontal snow UV so vertical walls retain their detail.
+    if rock>.01 {
+        let q=vec2f(w.x+.64*w.z,w.y+.12*w.x-.19*w.z);
+        let fault=field(w.xz*.16);
+        let seam=field(q*vec2f(.39,.13)+fault.xy);
+        let grit=field(q*vec2f(2.3,3.8)+seam.zw);
+        let tilt=q.y+fault.x*2.8+.57*seam.y+.15*grit.x;
+        let bed=field(vec2f(q.x*.21,tilt*.76)+seam.yz);
+        let split=field(vec2f((q.x-w.y*.24)*1.2,tilt*.26)+grit.xy*.13);
+        let blur=clamp(footprint*.36,.026,.23);
+        let joint=mix(1.,smoothstep(0.,blur,abs(split.x-.43)),.72*seam.x)
+            *smoothstep(.0,blur*.72,abs(bed.y-.38));
+        let shelf=1.-smoothstep(.052,.11+blur,abs(bed.y-.51));
+        let flake=.27*seam.z+.17*grit.z+.18*step(.5,bed.y)+.25*bed.w+.13*step(.5,split.x);
+        let stone=mix(vec3f(.026,.037,.059),vec3f(.281,.209,.164),flake)*(.56+.44*joint);
+        let ledge=shelf*smoothstep(.51,.71,t.normal.y*.57+seam.x*.36+grit.y*.23);
+        let cover=smoothstep(.36,.68,rock+.25*(grit.x-.5)+.24*(seam.z-.5));
+        let face=mix(stone*(sky*1.6+light),sky+frame.direct.rgb*(.42*lit),ledge);
+        color=mix(color,face,cover);
     }
     var haze=air(t.p,color);
     if dist>180.{haze=mix(haze,rangeAir(t.p,color,n),smoothstep(180.,510.,dist));}
