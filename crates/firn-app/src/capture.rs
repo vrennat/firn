@@ -7,6 +7,7 @@ mod robot;
 mod skier;
 mod spray;
 mod trails;
+mod walls;
 use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
@@ -71,6 +72,11 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name.starts_with("robot-") {
         return robot::run(name, out, frames, &gpu, &texture, renderer);
+    }
+    if let Some(drop) = name.strip_prefix("walls-") {
+        let drop = drop.parse().map_err(|_| "expected walls-1")?;
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        return walls::run(place, drop, out, &gpu, &texture, renderer);
     }
     if let Some(number) = name.strip_prefix("line-") {
         let line = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));

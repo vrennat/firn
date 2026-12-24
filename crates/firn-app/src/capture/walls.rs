@@ -1,0 +1,119 @@
+//! A robot with two keys rides the curved walls of a place, seen through the
+//! player's camera: `firn-app --capture walls-1 --mountain halfmoon --out DIR`.
+//! `FROM` and `TO` are seconds, `EVERY` the step between frames and `KEY` how hard
+//! the keys are pressed. All frames go into one sheet, `ACROSS` in a row. With
+//! `EYE=along,left,up` the camera stands there from the skier instead, m.
+use super::{Gpu, Renderer, Ride, read_pixels, save};
+use crate::{camera::Camera, game::loader::load_or_build};
+use firn_sim::{
+    sim::{Setup, TICK},
+    skier::SkierTuning,
+    walls::{Keys, Rider},
+    weather::presets,
+};
+use glam::DVec3;
+use std::path::Path;
+
+pub(super) fn run(
+    place: &std::sync::Arc<firn_world::Mountain>,
+    drop: usize,
+    out: &Path,
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    mut renderer: Renderer,
+) -> Result<(), String> {
+    let number = |name: &str, usual: f64| match std::env::var(name) {
+        Ok(v) => v.parse().map_err(|_| format!("{name} is a number")),
+        Err(_) => Ok(usual),
+    };
+    let (from, to, every) = (
+        number("FROM", 0.)?,
+        number("TO", 12.)?,
+        number("EVERY", 1.)?,
+    );
+    let across = number("ACROSS", 4.)?.max(1.) as usize;
+    let eye: Option<Vec<f64>> = std::env::var("EYE")
+        .ok()
+        .map(|v| v.split(',').filter_map(|v| v.parse().ok()).collect());
+    let snow = Default::default();
+    let preset = &presets()[0];
+    let world = load_or_build(place, preset, &snow)?;
+    let mut spawn = crate::ride::drop_spawn(&world, drop.saturating_sub(1))?;
+    spawn.speed = number("SPEED", spawn.speed)?;
+    let setup = Setup {
+        wind: crate::ride::wind_from_preset(preset),
+        seed: preset.seed,
+        ..Setup::default()
+    };
+    let mut ride = Ride::real_mountain(world, spawn, setup, SkierTuning::default(), snow);
+    let mut rider = Rider::new(Keys {
+        first: number("FIRST", 1.)?,
+        turn: number("KEY", 1.)?,
+        ..Keys::default()
+    });
+    let mut camera = Camera::default();
+    crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
+    let target = texture.create_view(&Default::default());
+    let extent = texture.size();
+    let size = [extent.width, extent.height];
+    let mut shots = Vec::new();
+    let mut next = from;
+    let ticks = 16;
+    for _ in 0..(to / (ticks as f64 * TICK)) as usize + 1 {
+        for _ in 0..ticks {
+            let input = rider.press(ride.snapshot(), &*ride.hill);
+            ride.advance(TICK, input);
+        }
+        let s = ride.snapshot().clone();
+        let dt = ticks as f64 * TICK;
+        let mut view = camera.update(&s, &*ride.hill, dt, Default::default(), Default::default());
+        if let Some([along, left, up]) = eye.as_deref() {
+            let front = s.velocity.with_y(0.).normalize_or(DVec3::Z);
+            let offset = front * *along + DVec3::Y.cross(front) * *left + DVec3::Y * *up;
+            view.eye = s.com + offset;
+            view.direction = (-offset).normalize();
+            view.roll = 0.;
+        }
+        if s.time + 2.0 < from {
+            continue;
+        }
+        renderer.draw(gpu, &target, size, &mut ride, &s, view);
+        (gpu.device.poll(wgpu::PollType::wait_indefinitely())).map_err(|e| e.to_string())?;
+        if s.time >= next && s.time <= to + dt {
+            next += every;
+            let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+            let spot = ride.hill.spot(feet);
+            eprintln!(
+                "{:3} {:6.2} s {:?} {:5.1} m/s at {:.1} {:.1}{}",
+                shots.len(),
+                s.time,
+                s.mode,
+                s.velocity.length(),
+                feet.x,
+                feet.z,
+                spot.map_or(String::new(), |p| format!(
+                    ", {:.1} m up, {:.1} to the lip, {:.2} off, {:.1} over",
+                    p.height, p.to_lip, p.off, p.over
+                ))
+            );
+            shots.push(read_pixels(gpu, texture, extent));
+        }
+    }
+    // One sheet, left to right and down.
+    let (w, h) = (size[0] as usize, size[1] as usize);
+    let rows = shots.len().div_ceil(across);
+    let mut sheet = vec![0; w * across * h * rows * 4];
+    for (i, shot) in shots.iter().enumerate() {
+        let (x, y) = (i % across * w, i / across * h);
+        for (j, row) in shot.chunks_exact(w * 4).enumerate() {
+            let at = ((y + j) * w * across + x) * 4;
+            sheet[at..at + w * 4].copy_from_slice(row);
+        }
+    }
+    let extent = wgpu::Extent3d {
+        width: (w * across) as u32,
+        height: (h * rows) as u32,
+        depth_or_array_layers: 1,
+    };
+    save(&out.join(format!("walls-{drop}.png")), extent, &sheet)
+}

@@ -271,7 +271,9 @@ impl World {
             }
         }
         let mut relief = Vec::with_capacity(snow.nodes.len());
-        for (node, land) in snow.nodes.iter().zip(&self.land) {
+        let m = self.side.m();
+        let shapes = &self.side.mountain.curved.list;
+        for (k, (node, land)) in snow.nodes.iter().zip(&self.land).enumerate() {
             let wind = land.exposure[dir] as f64 / 127.;
             let groom = node.flags & GROOM;
             let p = &snow.profiles[snow.lookup[node.key()]];
@@ -284,7 +286,12 @@ impl World {
                     + (0.002 + 0.011 * p.surface.weight(SurfaceKind::WindPack))
                         * wind.max(0.) as f32
             };
-            relief.push((p.depth as f32, ripple))
+            // Pipes are cut out of the snow and not buried in it.
+            let (x, z) = ((k % m) as f64 * 4., (k / m) as f64 * 4.);
+            let bare = self.side.ground[k / m * 2 * self.side.n() + k % m * 2];
+            let beds = shapes.iter().filter_map(|s| s.bed(x, z, bare as f64));
+            let open = beds.map(|b| b.1 as f32).fold(1., f32::min);
+            relief.push((p.depth as f32 * open, ripple * open))
         }
         settle(&mut self.grid, &self.side, &relief);
         self.snow = snow;

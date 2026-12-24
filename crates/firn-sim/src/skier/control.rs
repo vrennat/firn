@@ -266,13 +266,14 @@ impl Controller {
         // the skier would square up to the face below for a moment.
         let below = [0, 1].map(|i| {
             let p = s.feet[i].pose.p;
-            let ground = terrain.surface(p.x, p.z);
-            let n = ground.normal();
-            (n, (p.y - ground.height) * n.y)
+            let (at, n) = terrain.touch(p);
+            (n, (p - at).dot(n))
         });
         let clear = fmin(below[0].1, below[1].1) > s.tune.flight.clear;
         let light = fmax(sense.contact[0], sense.contact[1]) < 0.5;
-        let (n, under) = if (light || clear) && !first {
+        // On and over a curved wall `ride` knows which way is up.
+        let walls = s.ride.on();
+        let (n, under) = if (light || clear) && !first && !walls {
             let feet = (s.feet[0].pose.p + s.feet[1].pose.p) * 0.5;
             let pull = s.outside.drag / s.mass() - DVec3::Y * G;
             let flight = &s.tune.flight;
@@ -284,6 +285,9 @@ impl Controller {
             self.flight.end();
             let each = [0, 1].map(|i| {
                 let (under, gap) = below[i];
+                if let Some(up) = s.ride.up {
+                    return up;
+                }
                 if sense.contact[i] >= 0.5 {
                     return under;
                 }
@@ -292,7 +296,7 @@ impl Controller {
                 let up = v.dot(under);
                 let time = (up + sqrt(up * up + 2.0 * G * fmax(gap, 0.0))) / G;
                 let at = s.feet[i].pose.p + v * clamp(time, 0.0, 1.0);
-                terrain.surface(at.x, at.z).normal()
+                terrain.touch(at).1
             });
             let n = (each[0] + each[1]).normalize();
             let n = if first {
@@ -357,7 +361,10 @@ impl Controller {
         let gain = ease(dt, s.tune.sense);
         sense.acceleration += (external - sense.acceleration) * gain;
         sense.snow += (snow / s.mass() - sense.snow) * gain;
-        sense.support = fmax(0.0, snow.dot(n) / (s.mass() * G * n.y));
+        sense.support = fmax(
+            0.0,
+            snow.dot(n) / (s.mass() * G * n.y + s.mass() * s.ride.press),
+        );
 
         // How much this snow holds, from the feel of the loaded ski.
         if first {
@@ -461,7 +468,8 @@ impl Controller {
         let ground = fmin(f.contact[0] + f.contact[1], 1.0);
 
         // --- Stick and triggers ---
-        let stick = input.steer();
+        let ride = &s.ride;
+        let stick = ride.stick.unwrap_or_else(|| input.steer());
         let most = t.turn_rate * dt;
         // A held stop ends with the skier standing across the slope.
         // Ease out of the pivot onto the uphill edges. A centred stick
@@ -482,6 +490,7 @@ impl Controller {
         // The right trigger stretches the legs. The left one shortens them, which
         // takes weight off the skis and lets them slip or swing.
         let (extend, flex) = (input.right(), input.left());
+        let given = extend;
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.
         // One way to stop at a time. A thumb that is not quite steady must not
@@ -546,6 +555,14 @@ impl Controller {
             let raised = rest + (high - rest) * extend - (rest - low) * flex;
             lerp(raised, low + (rest - low) * 0.32 * extend, bracing)
         };
+        // On a curved wall the legs also work with the bend.
+        let (wanted, extend) = match ride.legs {
+            Some([length, brisk]) => (
+                fmax(length, wanted * f64::from(given > 0.5)),
+                fmax(extend, brisk),
+            ),
+            None => (wanted, extend),
+        };
         self.leg += (wanted - self.leg) * ease(dt, 0.05);
         if self.leg < 0.3 {
             self.leg = wanted;
@@ -555,7 +572,7 @@ impl Controller {
         let flex = flex * (1.0 - wedge);
 
         // --- The turn the stick asks for ---
-        let gn = G * n.y;
+        let gn = G * n.y + ride.press;
         let g_right = -G * right.y;
         let g_ahead = -G * h.y;
         let v2 = f.speed * f.speed;
@@ -632,6 +649,7 @@ impl Controller {
             cap,
         );
         let line = clamp(line + self.keep_course(&f, t, dt) * (1.0 - flex), -cap, cap);
+        let line = line * (1.0 - ride.gives);
         // The stick asks for a change of direction on top of holding the
         // traverse. Only their sum needs to fit within the available grip.
         let stopping_grip = fmin(hold(t.most_edge), t.brake_side * gn * fmin(f.grip, 1.));
@@ -931,7 +949,10 @@ impl Controller {
         ) * follow;
         // At a standstill the stick steps the skis round.
         let on_snow = lerp(self.turn * 1.2, gliding, moving);
-        let in_air = self.flight.swing(&t.flight, self.turn, f.skid);
+        let in_air = match ride.up {
+            Some(_) => self.turn * t.ride.swing,
+            None => self.flight.swing(&t.flight, self.turn, f.skid),
+        };
         let rate = lerp(in_air, on_snow, ground);
         // Swinging the skis sideways: as fast as can still be stopped in time.
         let [quick, slowing] = t.swing;
@@ -1298,7 +1319,10 @@ impl Controller {
         };
         if loose > 0.0 {
             // Hang loose on a long flight and stretch out for the landing.
-            let reach = lerp(fmax(self.leg, t.flight.reach), self.leg, calm);
+            let reach = match ride.up {
+                Some(_) => self.leg,
+                None => lerp(fmax(self.leg, t.flight.reach), self.leg, calm),
+            };
             let ahead_want = t.stance_centre - ANKLE.z + 0.04;
             let centre = right * (-40.0 * y - 12.0 * y_rate)
                 + h * (40.0 * (ahead_want - f.offset.y) - 12.0 * x_rate);
