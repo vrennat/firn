@@ -1108,13 +1108,15 @@ impl Animator {
                 trail_world_dir
             };
 
+            let hard = 0.5 * (snapshot.skis[0].hardness + snapshot.skis[1].hardness);
+            let sink = crate::poles::sink(hard, speed);
             let (grip_p, pole_dir) = self.pole_plants[side_idx].swing(
                 grip_p,
                 trail_world_dir,
                 snow_up,
                 sign * across + travel_fwd * 0.18,
                 self.skeleton.pole_len,
-                view,
+                &|x, z| (view.ground)(x, z) - sink,
                 &self.tuning,
                 dt,
             );

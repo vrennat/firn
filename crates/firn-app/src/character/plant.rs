@@ -1,6 +1,6 @@
 //! A pole swings forward, touches down, then rolls back out as the
 //! skier passes the mark. Only the contact phase pins a world point.
-use super::{CharacterTuning, animate::AnimView};
+use super::CharacterTuning;
 use firn_sim::math::smoothstep;
 use glam::DVec3;
 
@@ -48,7 +48,7 @@ impl Plant {
         normal: DVec3,
         out: DVec3,
         length: f64,
-        view: &AnimView<'_>,
+        ground: &dyn Fn(f64, f64) -> f64,
         tuning: &CharacterTuning,
         dt: f64,
     ) -> (DVec3, DVec3) {
@@ -61,7 +61,7 @@ impl Plant {
                 for _ in 0..18 {
                     let mid = (low + high).normalize_or(normal);
                     let p = grip + mid * length;
-                    if p.y < (view.ground)(p.x, p.z) {
+                    if p.y < ground(p.x, p.z) {
                         low = mid;
                     } else {
                         high = mid;
@@ -71,7 +71,7 @@ impl Plant {
                 let t = t + dt;
                 if t < REACH {
                     *self = Self::Reach(t);
-                } else if (tip.y - (view.ground)(tip.x, tip.z)).abs() < 0.0001 {
+                } else if (tip.y - ground(tip.x, tip.z)).abs() < 0.0001 {
                     *self = Self::Contact {
                         time: 0.,
                         tip,
@@ -131,7 +131,7 @@ impl Plant {
                 (dir.lerp(trail, u).normalize_or(trail), slide * (1. - u))
             }
         };
-        let dir = clear_snow(grip, dir, length + slide, view.ground);
+        let dir = clear_snow(grip, dir, length + slide, ground);
         (grip + dir * slide, dir)
     }
 }

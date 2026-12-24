@@ -493,14 +493,15 @@ impl Ride {
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(d) => d.marks.drain(),
         };
-        if !drained.is_empty() {
-            self.replay_marks.extend_from_slice(&drained);
-            if self.replay_marks.len() > 4096 {
-                let drop = self.replay_marks.len() - 4096;
-                self.replay_marks.drain(..drop);
-            }
-        }
+        self.keep_marks(&drained);
         drained
+    }
+
+    /// Keeps marks for the replay buffer.
+    pub fn keep_marks(&mut self, marks: &[SkiMark]) {
+        self.replay_marks.extend_from_slice(marks);
+        let extra = self.replay_marks.len().saturating_sub(4096);
+        self.replay_marks.drain(..extra);
     }
 
     /// Takes marks accumulated since the last call for recording into [`ReplayBuffer`].
