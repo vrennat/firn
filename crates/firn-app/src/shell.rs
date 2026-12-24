@@ -1058,7 +1058,35 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
 
     session.apply_command(UiCommand::Back);
     verify_mountain_recording(&mut session)?;
-    session.apply_command(UiCommand::Quit);
+    // Navigate to Quit using the same edge actions as the keyboard and pad.
+    for actions in [
+        MenuActions {
+            pause: true,
+            ..Default::default()
+        },
+        MenuActions {
+            up: true,
+            ..Default::default()
+        },
+    ] {
+        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, actions);
+    }
+    capture(
+        "14-quit",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+    session.step_frame(
+        dt,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            confirm: true,
+            ..Default::default()
+        },
+    );
     if !session.quit_requested {
         return Err("quit command did not set quit_requested".into());
     }
