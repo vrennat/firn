@@ -1,9 +1,148 @@
 use super::*;
 use crate::settings::{CameraPreset, MemoryStorage};
 
+/// Chosen like a mountain, but there at once.
+fn on_the_test_hill() -> GameSession {
+    let mut settings = UserSettings::default();
+    settings.choose_place(TEST_HILL);
+    GameSession::new_sync(settings, false).unwrap()
+}
+
+#[test]
+fn going_to_another_mountain_loads_it_and_lets_go_of_the_last() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let dummy = loader::tests::dummy("Dummy", "not in the game");
+    game.install_world(World::build(&dummy).unwrap());
+    assert_eq!(game.ride.place(), "dummy");
+    assert_eq!(game.drop_infos.len(), 1);
+
+    // Each place has a pin of its own.
+    let mut pin = game.ride.sim().unwrap().here();
+    pin.speed = 0.0;
+    let elsewhere = firn_sim::sim::Spawn { x: 200.0, ..pin };
+    game.settings.pins.insert("firn".into(), elsewhere);
+    game.restore_pin();
+    assert_eq!(game.ride.pin(), None);
+    game.settings.pins.insert("dummy".into(), pin);
+    game.restore_pin();
+    assert_eq!(game.ride.pin(), Some(pin));
+
+    // The settings say Mount Firn. The dummy must not stand in for it, not even
+    // when it only waits behind the Test Hill.
+    for behind in [false, true] {
+        if behind {
+            game.install_world(World::build(&dummy).unwrap());
+            game.apply_command(UiCommand::DropTestHill);
+            assert!(game.cached_world.is_some());
+            game.settings.choose_place("firn");
+        }
+        game.begin_drop_in();
+        let next = PostLoadTarget::DropIn;
+        assert_eq!(game.screen, Screen::Loading { next });
+        assert!(game.ride.hill.world().is_none() && game.cached_world.is_none());
+        assert_eq!(game.drop_infos[1].name, "Needle Gate");
+        game.screen = Screen::Title;
+    }
+}
+
+#[test]
+fn a_place_is_picked_and_only_then_changes_anything() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let press = |game: &mut GameSession, actions| {
+        game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, actions);
+    };
+    let actions = MenuActions::default;
+    let last = places::places().len() - 1;
+    let up = MenuActions {
+        up: true,
+        ..actions()
+    };
+    let confirm = MenuActions {
+        confirm: true,
+        ..actions()
+    };
+    let back = MenuActions {
+        back: true,
+        ..actions()
+    };
+
+    // Up from the first is the last, the Test Hill. Going back forgets it.
+    game.apply_command(UiCommand::GoPlaces);
+    assert_eq!((game.screen, game.places_focus), (Screen::Places, 0));
+    let tick = game.last_snapshot.tick;
+    press(&mut game, up);
+    assert_eq!(game.places_focus, last);
+    assert_eq!(game.last_snapshot.tick, tick);
+    assert!(game.wants_paused_audio());
+    press(&mut game, back);
+    assert_eq!(game.screen, Screen::Title);
+    assert_eq!(game.settings.place, "firn");
+
+    game.apply_command(UiCommand::GoPlaces);
+    assert_eq!(game.places_focus, 0);
+    press(&mut game, up);
+    press(&mut game, confirm);
+    assert_eq!(game.screen, Screen::Overview);
+    assert_eq!(game.settings.place, TEST_HILL);
+    assert!(game.settings_dirty);
+    assert_eq!(game.drop_infos.len(), 1);
+
+    // Back goes up one step at a time, to the place just left.
+    press(&mut game, back);
+    assert_eq!((game.screen, game.places_focus), (Screen::Places, last));
+    game.apply_command(UiCommand::SelectPlace(0));
+    press(&mut game, confirm);
+    let next = PostLoadTarget::Overview;
+    assert_eq!(game.screen, Screen::Loading { next });
+    assert_eq!(game.settings.place, "firn");
+}
+
+#[test]
+fn the_title_run_starts_over_before_the_edge_of_any_map() {
+    use firn_sim::test_hill::TestHill;
+    let hill = TestHill::default();
+    let b = hill.bounds();
+    let mut s = Snapshot::default();
+    let mid = DVec3::new((b.min_x + b.max_x) * 0.5, 0.0, (b.min_z + b.max_z) * 0.5);
+    let mut at = |com: DVec3, velocity: DVec3| {
+        (s.com, s.velocity) = (com, velocity);
+        menus::leaving(&hill, &s)
+    };
+    assert!(!at(mid, DVec3::Z * 9.0));
+    assert!(at(
+        DVec3 {
+            z: b.max_z - 9.0,
+            ..mid
+        },
+        DVec3::Z * 9.0
+    ));
+    assert!(at(
+        DVec3 {
+            x: b.min_x + 9.0,
+            ..mid
+        },
+        DVec3::X * -9.0
+    ));
+    // A start near the edge that leads away from it, or along it.
+    assert!(!at(
+        DVec3 {
+            z: b.min_z + 9.0,
+            ..mid
+        },
+        DVec3::Z * 9.0
+    ));
+    assert!(!at(
+        DVec3 {
+            x: b.min_x + 9.0,
+            ..mid
+        },
+        DVec3::Z * 9.0
+    ));
+}
+
 #[test]
 fn state_transitions_cover_full_flow_and_pause_is_exact() {
-    let mut session = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let mut session = on_the_test_hill();
     assert_eq!(session.screen, Screen::Title);
     assert!(!session.wants_active_haptics());
 
@@ -12,7 +151,6 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
     assert_eq!(session.screen, Screen::Overview);
     assert!(!session.wants_active_haptics());
 
-    session.settings.drop_index = 6; // Test Hill for fast unit test
     session.begin_drop_in();
     assert_eq!(session.screen, Screen::Skiing);
     assert!(session.wants_active_haptics());
@@ -261,9 +399,8 @@ fn recorded_run_survives_a_tuning_change() {
 
 #[test]
 fn held_menu_confirm_does_not_push_poles_after_drop() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let mut game = on_the_test_hill();
     game.apply_command(UiCommand::GoOverview);
-    game.apply_command(UiCommand::SelectDrop(6));
     let enter = InputFrame {
         buttons: Buttons::POLE_PUSH,
         ..Default::default()
@@ -416,7 +553,7 @@ fn removing_the_pin_forgets_it_and_shrinks_the_menu_safely() {
     assert_eq!(game.pause_items().len(), plain + 1);
     game.pause_focus = plain;
     game.apply_command(UiCommand::ClearPin);
-    assert!(game.ride.pin().is_none() && game.settings.test_hill_pin.is_none());
+    assert!(game.ride.pin().is_none() && game.settings.pins.is_empty());
     // The focused entry no longer exists.
     press(&mut game, |a| a.up = true);
     assert_eq!(game.pause_focus, plain - 2);
@@ -521,8 +658,6 @@ fn leaving_a_run_stops_recording_before_attract_mode() {
 fn failed_world_does_not_turn_a_mountain_drop_into_test_hill() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.load_error = Some("failed to load".to_string());
-    game.apply_command(UiCommand::GoOverview);
-    game.apply_command(UiCommand::SelectDrop(1));
     game.apply_command(UiCommand::DropIn);
     assert_eq!(
         game.screen,
@@ -563,9 +698,8 @@ fn leaving_replay_restores_the_live_view_immediately() {
 
 #[test]
 fn scout_can_ascend_then_back_out_without_dropping() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let mut game = on_the_test_hill();
     game.apply_command(UiCommand::GoOverview);
-    game.apply_command(UiCommand::SelectDrop(6));
     game.apply_command(UiCommand::ScoutDrop);
     let rise = InputFrame {
         right_trigger: u16::MAX,
@@ -687,7 +821,7 @@ fn space_zooms_without_toggling_overlay_or_pausing_free_orbit() {
 
 #[test]
 fn conditions_navigation_can_edit_all_custom_fields_then_leave() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let mut game = on_the_test_hill();
     game.apply_command(UiCommand::GoOverview);
     game.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
     game.apply_command(UiCommand::SelectWeather(4));
@@ -799,7 +933,7 @@ fn recording_from_title_uses_the_saved_pin_on_the_first_tick() {
     let mut pin = game.ride.sim().unwrap().here();
     pin.z += 10.0;
     pin.speed = 0.0;
-    game.settings.test_hill_pin = Some(pin);
+    game.settings.pins.insert(TEST_HILL.into(), pin);
     game.start_recording();
     assert_eq!(game.ride.pin(), Some(pin));
     assert_eq!(game.ride.stop_recording().unwrap().pin, Some(pin));
@@ -815,13 +949,13 @@ fn ab_swap_after_switching_hills_stays_on_the_current_terrain() {
         z: 2100.0,
         ..start
     };
-    game.restart_with_tuning((Some(42), mountain));
+    game.restart_with_tuning(("firn".into(), mountain));
     assert_eq!(game.ride.spawn(), start);
     let overlapping = firn_sim::sim::Spawn {
         z: start.z + 30.,
         ..start
     };
-    game.restart_with_tuning((Some(42), overlapping));
+    game.restart_with_tuning(("firn".into(), overlapping));
     assert_eq!(game.ride.spawn(), start);
 }
 

@@ -1,5 +1,5 @@
 use crate::{
-    M, N, World,
+    Mountainside, World,
     generate::{BUILT, GROOM},
     sample::Sample,
     weights,
@@ -27,15 +27,18 @@ impl Node {
 }
 #[derive(PartialEq)]
 pub(crate) struct Snow {
+    /// Nodes along each side, 4 m apart.
+    side: usize,
     nodes: Vec<Node>,
     profiles: Vec<ContactProfile>,
     lookup: Vec<usize>,
     archetypes: usize,
 }
 impl Snow {
-    pub fn bare() -> Self {
+    pub fn bare(side: usize) -> Self {
         Self {
-            nodes: vec![Node::default(); M * M],
+            side,
+            nodes: vec![Node::default(); side * side],
             profiles: vec![ContactProfile::from_column(
                 &SnowColumn::default(),
                 &SnowTuning::default(),
@@ -45,7 +48,8 @@ impl Snow {
         }
     }
     pub fn parts(&self, x: f64, z: f64) -> [(&ContactProfile, f64); 4] {
-        weights(x, z, 4., M).map(|(k, w)| (&self.profiles[self.lookup[self.nodes[k].key()]], w))
+        weights(x, z, 4., self.side)
+            .map(|(k, w)| (&self.profiles[self.lookup[self.nodes[k].key()]], w))
     }
 }
 // Discover all occupied scales before running weather. Each job has exclusive
@@ -107,13 +111,15 @@ fn schedule(jobs: &mut [Job], preset: &WeatherPreset, tuning: &SnowTuning, worke
 
 /// Lays the snow over the ground. Wind and sluffs carry it into the hollows, so
 /// a deep pack hides bumps that a thin one still shows. Built jumps keep their shape.
-fn settle(grid: &mut [Sample], ground: &[f32], relief: &[(f32, f32)], mask: &[u8]) {
+fn settle(grid: &mut [Sample], side: &Mountainside, relief: &[(f32, f32)]) {
+    let (n, m) = (side.n(), side.m());
+    let (ground, mask) = (&side.ground, &side.mask);
     let mut cover = Vec::with_capacity(grid.len());
     for (k, p) in grid.iter_mut().enumerate() {
         let mut depth = 0.;
         let mut amplitude = 0.;
         let mut loose = 0.;
-        for (i, w) in weights((k % N * 2) as f64, (k / N * 2) as f64, 4., M) {
+        for (i, w) in weights((k % n * 2) as f64, (k / n * 2) as f64, 4., m) {
             depth += relief[i].0 * w as f32;
             amplitude += relief[i].1 * w as f32;
             loose += f32::from(mask[i] & BUILT == 0) * w as f32;
@@ -125,9 +131,9 @@ fn settle(grid: &mut [Sample], ground: &[f32], relief: &[(f32, f32)], mask: &[u8
     let mut from: Vec<f32> = grid.iter().map(|p| p.y).collect();
     let mut to = from.clone();
     for _ in 0..FILL_PASSES {
-        for along in [1, N] {
-            for j in 1..N - 1 {
-                for k in j * N + 1..j * N + N - 1 {
+        for along in [1, n] {
+            for j in 1..n - 1 {
+                for k in j * n + 1..j * n + n - 1 {
                     let mean = 0.25 * (from[k - along] + from[k + along]) + 0.5 * from[k];
                     to[k] = from[k] + cover[k] * (mean - from[k]);
                 }
@@ -135,7 +141,7 @@ fn settle(grid: &mut [Sample], ground: &[f32], relief: &[(f32, f32)], mask: &[u8
             std::mem::swap(&mut from, &mut to);
         }
     }
-    for ((p, y), &g) in grid.iter_mut().zip(from).zip(ground) {
+    for ((p, y), &g) in grid.iter_mut().zip(from).zip(ground.iter()) {
         p.y = y.max(g);
     }
 }
@@ -166,7 +172,27 @@ impl World {
         tuning: &SnowTuning,
         workers: usize,
     ) {
-        let mut snow = Snow::bare();
+        let mut found = self.find_sites(preset);
+        schedule(&mut found.jobs, &self.local(preset), tuning, workers);
+        self.lay(found);
+    }
+
+    /// The weather with bearings counted from where this place has its north.
+    /// The sun of the weather then stands where the place says it does.
+    fn local(&self, preset: &WeatherPreset) -> WeatherPreset {
+        let mut local = preset.clone();
+        for h in &mut local.hours {
+            h.wind_from -= self.mountain().sun.to_radians();
+        }
+        local
+    }
+
+    /// Sorts the ground into kinds of site that get the same snow.
+    fn find_sites(&self, preset: &WeatherPreset) -> Sites {
+        let (n, m) = (self.side.n(), self.side.m());
+        let sun = self.mountain().sun.to_radians();
+        let lift = self.mountain().lift();
+        let mut snow = Snow::bare(m);
         snow.lookup = vec![0; COUNT * 2 * SCALES];
         let (mut east, mut north) = (0., 0.);
         for h in &preset.hours {
@@ -181,16 +207,15 @@ impl World {
         }
         let band = ((high - low) / 8.).max(0.01);
         let mut jobs: Vec<Job> = (0..COUNT).map(|_| Job::default()).collect();
-        let mut relief = Vec::with_capacity(M * M);
-        for (k, m) in self.land.iter().enumerate() {
-            let elevation = self.side.ground[k / M * 2 * N + k % M * 2];
+        for (k, land) in self.land.iter().enumerate() {
+            let elevation = self.side.ground[k / m * 2 * n + k % m * 2];
             let e = (((elevation - low) / band) as usize).min(7);
-            let a = (m.aspect as f64 * 8. / TAU).round() as usize % 8;
-            let slope = m.slope.to_degrees();
+            let a = (land.aspect as f64 * 8. / TAU).round() as usize % 8;
+            let slope = land.slope.to_degrees();
             let s = [15., 30., 45.].partition_point(|&v| slope >= v);
-            let wind = m.exposure[dir] as f64 / 127.;
+            let wind = land.exposure[dir] as f64 / 127.;
             let w = usize::from(wind > -0.32) + usize::from(wind > 0.32);
-            let c = usize::from(m.tree_density > 0.32);
+            let c = usize::from(land.tree_density > 0.32);
             let id = (((e * 8 + a) * 4 + s) * 3 + w) * 2 + c;
             let groom = self.side.mask[k] & GROOM;
             // Sixteenths keep a compact lookup while changing the actual
@@ -198,9 +223,9 @@ impl World {
             let fill = if groom != 0 {
                 1.
             } else {
-                1. + (m.curvature * 0.95).clamp(-0.25, 0.25)
+                1. + (land.curvature * 0.95).clamp(-0.25, 0.25)
             };
-            let scale = (16. * fill * (1. - m.rock)).round() as u8;
+            let scale = (16. * fill * (1. - land.rock)).round() as u8;
             let node = Node {
                 id: id as u16,
                 scale,
@@ -211,15 +236,24 @@ impl World {
                 let job = &mut jobs[id];
                 job.scales[groom as usize] |= 1 << scale;
                 job.site.get_or_insert_with(|| SiteParams {
-                    elevation: low as f64 + band as f64 * (e as f64 + 0.5),
-                    aspect: a as f64 * TAU / 8.,
+                    elevation: low as f64 + band as f64 * (e as f64 + 0.5) - lift,
+                    aspect: a as f64 * TAU / 8. - sun,
                     slope: [7.5_f64, 22.5, 37.5, 50.][s].to_radians(),
                     exposure: (w as f64 - 1.) * 0.7,
                     canopy: c as f64 * 0.7,
                 });
             }
         }
-        schedule(&mut jobs, preset, tuning, workers);
+        Sites { snow, jobs, dir }
+    }
+
+    /// Lays the solved snow over the ground.
+    fn lay(&mut self, sites: Sites) {
+        let Sites {
+            mut snow,
+            jobs,
+            dir,
+        } = sites;
         for (id, job) in jobs.into_iter().enumerate() {
             snow.archetypes += usize::from(job.site.is_some());
             for (key, profile) in job.profiles {
@@ -227,11 +261,11 @@ impl World {
                 snow.profiles.push(profile);
             }
         }
-        for (k, node) in snow.nodes.iter().enumerate() {
-            let key = node.key();
-            let wind = self.land[k].exposure[dir] as f64 / 127.;
+        let mut relief = Vec::with_capacity(snow.nodes.len());
+        for (node, land) in snow.nodes.iter().zip(&self.land) {
+            let wind = land.exposure[dir] as f64 / 127.;
             let groom = node.flags & GROOM;
-            let p = &snow.profiles[snow.lookup[key]];
+            let p = &snow.profiles[snow.lookup[node.key()]];
             let ripple = if p.depth <= 0. {
                 0.
             } else if groom != 0 {
@@ -243,7 +277,7 @@ impl World {
             };
             relief.push((p.depth as f32, ripple))
         }
-        settle(&mut self.grid, &self.side.ground, &relief, &self.side.mask);
+        settle(&mut self.grid, &self.side, &relief);
         self.snow = snow;
         self.update_drops()
     }
@@ -252,69 +286,26 @@ impl World {
     /// to [`Self::apply_conditions`], designed to run across frames on single-threaded
     /// targets such as `wasm32` without freezing the browser tab.
     pub fn begin_conditions(self, preset: WeatherPreset, tuning: SnowTuning) -> WeatherBake {
-        let mut snow = Snow::bare();
-        snow.lookup = vec![0; COUNT * 2 * SCALES];
-        let (mut east, mut north) = (0., 0.);
-        for h in &preset.hours {
-            east += sin(h.wind_from) * h.wind;
-            north += cos(h.wind_from) * h.wind;
-        }
-        let dir = ((atan2(east, north).rem_euclid(TAU) * 8. / TAU).round() as usize) % 8;
-        let (mut low, mut high) = (f32::MAX, f32::MIN);
-        for &y in self.ground() {
-            low = low.min(y);
-            high = high.max(y)
-        }
-        let band = ((high - low) / 8.).max(0.01);
-        let mut jobs: Vec<Job> = (0..COUNT).map(|_| Job::default()).collect();
-        for (k, m) in self.land.iter().enumerate() {
-            let elevation = self.side.ground[k / M * 2 * N + k % M * 2];
-            let e = (((elevation - low) / band) as usize).min(7);
-            let a = (m.aspect as f64 * 8. / TAU).round() as usize % 8;
-            let slope = m.slope.to_degrees();
-            let s = [15., 30., 45.].partition_point(|&v| slope >= v);
-            let wind = m.exposure[dir] as f64 / 127.;
-            let w = usize::from(wind > -0.32) + usize::from(wind > 0.32);
-            let c = usize::from(m.tree_density > 0.32);
-            let id = (((e * 8 + a) * 4 + s) * 3 + w) * 2 + c;
-            let groom = self.side.mask[k] & GROOM;
-            let fill = if groom != 0 {
-                1.
-            } else {
-                1. + (m.curvature * 0.95).clamp(-0.25, 0.25)
-            };
-            let scale = (16. * fill * (1. - m.rock)).round() as u8;
-            let node = Node {
-                id: id as u16,
-                scale,
-                flags: if scale == 0 { ROCK } else { groom },
-            };
-            snow.nodes[k] = node;
-            if scale > 0 {
-                let job = &mut jobs[id];
-                job.scales[groom as usize] |= 1 << scale;
-                job.site.get_or_insert_with(|| SiteParams {
-                    elevation: low as f64 + band as f64 * (e as f64 + 0.5),
-                    aspect: a as f64 * TAU / 8.,
-                    slope: [7.5_f64, 22.5, 37.5, 50.][s].to_radians(),
-                    exposure: (w as f64 - 1.) * 0.7,
-                    canopy: c as f64 * 0.7,
-                });
-            }
-        }
-        let total_occupied = jobs.iter().filter(|j| j.site.is_some()).count().max(1);
+        let sites = self.find_sites(&preset);
+        let occupied = sites.jobs.iter().filter(|j| j.site.is_some()).count();
         WeatherBake {
+            preset: self.local(&preset),
             world: self,
-            preset,
             tuning,
-            snow,
-            jobs,
-            dir,
+            sites,
             cursor: 0,
             solved: 0,
-            total_occupied,
+            total_occupied: occupied.max(1),
         }
     }
+}
+
+/// Every kind of site on a mountain and which ground is which.
+struct Sites {
+    snow: Snow,
+    jobs: Vec<Job>,
+    /// Direction the wind came from, in eighths.
+    dir: usize,
 }
 
 /// Incremental snowpack baker created by [`World::begin_conditions`].
@@ -322,9 +313,7 @@ pub struct WeatherBake {
     world: World,
     preset: WeatherPreset,
     tuning: SnowTuning,
-    snow: Snow,
-    jobs: Vec<Job>,
-    dir: usize,
+    sites: Sites,
     cursor: usize,
     solved: usize,
     total_occupied: usize,
@@ -339,53 +328,25 @@ impl WeatherBake {
     /// Solves up to `max_archetypes` occupied archetypes. Returns `true` once all
     /// archetypes are solved and [`Self::finish`] can be called.
     pub fn step(&mut self, max_archetypes: usize) -> bool {
+        let jobs = &mut self.sites.jobs;
         let mut done_now = 0usize;
-        while self.cursor < self.jobs.len() && done_now < max_archetypes.max(1) {
+        while self.cursor < jobs.len() && done_now < max_archetypes.max(1) {
             let idx = self.cursor;
             self.cursor += 1;
-            if self.jobs[idx].site.is_some() {
-                solve(&mut self.jobs[idx..=idx], &self.preset, &self.tuning);
+            if jobs[idx].site.is_some() {
+                solve(&mut jobs[idx..=idx], &self.preset, &self.tuning);
                 self.solved += 1;
                 done_now += 1;
             }
         }
-        self.cursor >= self.jobs.len()
+        self.cursor >= jobs.len()
     }
 
     /// Commits the solved profiles to the [`World`] and updates its height grid
     /// and drop points.
     pub fn finish(mut self) -> World {
-        while self.cursor < self.jobs.len() {
-            self.step(64);
-        }
-        for (id, job) in self.jobs.into_iter().enumerate() {
-            self.snow.archetypes += usize::from(job.site.is_some());
-            for (key, profile) in job.profiles {
-                self.snow.lookup[id * 2 * SCALES + key] = self.snow.profiles.len();
-                self.snow.profiles.push(profile);
-            }
-        }
-        let mut relief = Vec::with_capacity(M * M);
-        for (k, node) in self.snow.nodes.iter().enumerate() {
-            let key = node.key();
-            let wind = self.world.land[k].exposure[self.dir] as f64 / 127.;
-            let groom = node.flags & GROOM;
-            let p = &self.snow.profiles[self.snow.lookup[key]];
-            let ripple = if p.depth <= 0. {
-                0.
-            } else if groom != 0 {
-                0.00045
-            } else {
-                0.003
-                    + (0.002 + 0.011 * p.surface.weight(SurfaceKind::WindPack))
-                        * wind.max(0.) as f32
-            };
-            relief.push((p.depth as f32, ripple))
-        }
-        let side = &self.world.side;
-        settle(&mut self.world.grid, &side.ground, &relief, &side.mask);
-        self.world.snow = self.snow;
-        self.world.update_drops();
+        while !self.step(64) {}
+        self.world.lay(self.sites);
         self.world
     }
 }

@@ -1,7 +1,7 @@
 //! Fixed provenance, no personalised requests. The STAC asset, licence
 //! text and DEM are cached together so fitting can also run offline.
 use firn_world::{
-    DEFAULT_SEED, Mountain, Relief,
+    Relief, mountains,
     real::RealTile,
     stats::{Source, Stats, Targets},
 };
@@ -127,7 +127,7 @@ pub fn run(args: &[String]) -> std::result::Result<(), String> {
     fit().map_err(|e| e.to_string())
 }
 fn fit() -> Result<()> {
-    let mountain = Mountain::parse(&fs::read_to_string("data/mountain.ron")?)?;
+    let mountain = &mountains()[0];
     let sources = sources().unwrap_or_else(|e| {
         eprintln!("unfitted: {e}");
         vec![]
@@ -180,7 +180,7 @@ fn fit() -> Result<()> {
                 ridge,
                 rock,
             };
-            let s = mountain.generate_ground(DEFAULT_SEED, params).statistics();
+            let s = mountain.generate_ground(params).statistics();
             let score = t.error(s).values().into_iter().map(|x| x * x).sum::<f64>();
             println!("{params:?} loss {score:.4} {s:?}");
             if score < best {

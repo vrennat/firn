@@ -81,7 +81,8 @@ fn flags(mountain: &Mountain) -> Vec<Flag> {
 pub struct Objects {
     fringe: Vec<firn_sim::terrain::Obstacle>,
     fringe_cell: Option<glam::IVec2>,
-    flags: Vec<Flag>,
+    /// The flags and the number of the hill they stand on.
+    flags: (u64, Vec<Flag>),
     skin: Mesh,
     rig: Buffer,
     pose: BindGroup,
@@ -181,7 +182,7 @@ impl Objects {
         Self {
             fringe: Vec::new(),
             fringe_cell: None,
-            flags: Vec::new(),
+            flags: (0, Vec::new()),
             skin: Mesh::new(d, &skin.vertices, &skin.indices),
             rig,
             pose,
@@ -198,16 +199,18 @@ impl Objects {
         Mesh::new(d, &m.vertices, &m.indices)
     }
     /// Stands the flags in the snow of the hill about to be drawn.
-    pub fn place_flags(&mut self, hill: &crate::ride::Hill) {
-        let crate::ride::Hill::Mountain(m) = hill else {
-            self.flags.clear();
+    pub fn place_flags(&mut self, ride: &crate::ride::Ride) {
+        if self.flags.0 == ride.ground() {
             return;
-        };
-        if self.flags.is_empty() {
-            self.flags = flags(&m.1);
         }
-        for flag in &mut self.flags {
-            flag.foot.y = m.0.height(flag.foot.x, flag.foot.z);
+        self.fringe_cell = None;
+        let world = ride.hill.world();
+        self.flags = (
+            ride.ground(),
+            world.map_or(Vec::new(), |w| flags(w.mountain())),
+        );
+        for flag in &mut self.flags.1 {
+            flag.foot.y = ride.hill.height(flag.foot.x, flag.foot.z);
         }
     }
     pub fn update(
@@ -308,7 +311,7 @@ impl Objects {
         }
         self.fringe.iter().for_each(&mut add);
         extras.iter().for_each(add);
-        for flag in &self.flags {
+        for flag in &self.flags.1 {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
@@ -368,8 +371,8 @@ mod tests {
 
     #[test]
     fn a_pair_of_flags_stands_clear_of_every_lip() {
-        let m = Mountain::parse(firn_world::MOUNTAIN).unwrap();
-        let flags = flags(&m);
+        let m = &firn_world::mountains()[0];
+        let flags = flags(m);
         assert_eq!(flags.len(), 2 * m.jumps().len());
         for (jump, pair) in m.jumps().iter().zip(flags.as_chunks::<2>().0) {
             let [a, b] = pair.map(|f| f.foot);

@@ -1,6 +1,7 @@
 //! Skis the real mountain with fixed stick patterns from every drop point and
 //! scores what a player would see: `cargo run --release --example mountain`.
-//! `SET` changes gains, `WEATHER` picks a preset, `WIND` scales its wind,
+//! `PLACE` picks a mountain or park, `SET` changes gains, `WEATHER` picks a
+//! preset, `WIND` scales its wind,
 //! `DROPS=6` or `ONLY=hold` limits the runs, `ALL=1` prints each run, and
 //! `TRACE=1` follows them. The start after the last one is the test hill.
 //! `KEYS=file` skis recorded input instead: a run a line, in the form of the
@@ -9,6 +10,7 @@
 
 #[path = "../../firn-sim/examples/knobs/mod.rs"]
 mod knobs;
+mod place;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -20,7 +22,7 @@ use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::test_hill::{Lane, TestHill};
 use firn_sim::weather::presets;
-use firn_world::{DEFAULT_SEED, World};
+use firn_world::World;
 use glam::DVec3;
 
 /// How long each run lasts.
@@ -383,15 +385,7 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
 
 fn main() {
     let env = |name: &str| std::env::var(name).unwrap_or_default();
-    let cache = std::env::temp_dir().join(format!("firn-world-{DEFAULT_SEED}.bin"));
-    let saved = std::fs::read(&cache)
-        .ok()
-        .and_then(|b| World::from_bytes(&b).ok());
-    let mut world = saved.unwrap_or_else(|| {
-        let world = World::generate(DEFAULT_SEED).expect("mountain");
-        std::fs::write(&cache, world.to_bytes()).expect("save the mountain");
-        world
-    });
+    let mut world = World::build(place::place()).expect("mountain");
     let preset = &presets()[env("WEATHER").parse().unwrap_or(2)];
     world.apply_conditions(preset, &SnowTuning::default());
     let setup = preset.hours.last().map_or_else(Setup::default, |h| Setup {

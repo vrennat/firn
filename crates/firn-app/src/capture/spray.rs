@@ -4,7 +4,7 @@
 //! same moment. `SHADE=1` puts the sun behind the hill, `TIME=Midday` picks the
 //! light, `STATS=1` prints how much snow the skis threw.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
-use crate::{camera::View, game::loader::load_or_generate_sync};
+use crate::{camera::View, game::loader::load_or_build};
 use firn_sim::{
     pilot::{Pilot, Plan},
     sim::{Setup, Spawn},
@@ -232,15 +232,13 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
     renderer.cfg.spindrift = 0.;
     match scene.place {
         Place::Mountain(weather, ..) | Place::Piste(weather, _) => {
+            let place = &firn_world::mountains()[0];
             let (x, z) = match scene.place {
                 Place::Mountain(_, x, z) => (x, z),
-                Place::Piste(_, z) | Place::Hill(_, z) => {
-                    let mountain = firn_world::Mountain::parse(firn_world::MOUNTAIN)?;
-                    (mountain.piste_x(z), z)
-                }
+                Place::Piste(_, z) | Place::Hill(_, z) => (place.piste_x(z).unwrap_or_default(), z),
             };
             let preset = &presets()[weather];
-            let world = load_or_generate_sync(preset, &snow)?;
+            let world = load_or_build(place, preset, &snow)?;
             let n = world.surface(x, z).normal();
             (spawn.x, spawn.z) = (x, z);
             spawn.heading = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
@@ -259,7 +257,7 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
             renderer.cfg.snowfall = preset.falling_snow as f32;
             renderer.cfg.wind = wind.max(0.8);
             renderer.cfg.spindrift = ((wind - 4.) / 10.).clamp(0., 1.);
-            Ride::real_mountain(world, spawn, setup, tune, snow)
+            Ok(Ride::real_mountain(world, spawn, setup, tune, snow))
         }
         Place::Hill(lane, z) => {
             (spawn.x, spawn.z) = (lane.centre(), z);

@@ -23,7 +23,8 @@ cargo run --release -p firn-app
 
 Useful flags:
 
-- `--drop 1..6` — drop straight in at summit drop point 1–6
+- `--mountain ID` — go to that mountain or park, such as `firn`. The ids are the file names in `data/mountains`
+- `--drop N` — drop straight in at that drop point, on the mountain skied last or the one named
 - `--test-hill` — drop straight in on the Test Hill
 - `--review <path/to/run.csv>` — replay a logged run with its original tuning and this build's tuning
 - `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario
@@ -75,7 +76,7 @@ to the device last used. There is one control setup:
 | Extend legs (press skis) | `RT` | `R2` | `Space` |
 | Slow down: a wedge. Held while turning: a hard stop | `LT` | `L2` | `Shift` |
 | Tuck to go faster | Stick up + `LT` | Stick up + `L2` | `W` + `Shift` |
-| Pole push (when slow) | `A` | Cross | `Enter` |
+| Push off (hold to keep pushing) | `A` | Cross | `Enter` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
 | Look around | Right Stick | Right Stick | Arrow keys / Right-drag |

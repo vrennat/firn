@@ -32,7 +32,8 @@ struct SlotSnapshot {
     snow: SnowTuning,
     render: settings::Settings,
     camera: camera::Settings,
-    start: (Option<u64>, Spawn),
+    /// The place and where the skier stood there.
+    start: (String, Spawn),
 }
 
 /// Actions requested from the tuning panel back to the shell.
@@ -206,14 +207,14 @@ impl TuningPanel {
         snow: &SnowTuning,
         render: settings::Settings,
         cam: camera::Settings,
-        start: (Option<u64>, Spawn),
+        start: (String, Spawn),
     ) {
         let i = idx.min(1);
         // Keep the same starting spawn across A and B when one already exists so
         // A/B comparisons always restart from the exact same spot.
         let start = self.slots[1 - i]
             .as_ref()
-            .map_or(start, |other| other.start);
+            .map_or(start, |other| other.start.clone());
         self.slots[i] = Some(SlotSnapshot {
             skier: skier.clone(),
             snow: snow.clone(),
@@ -233,7 +234,7 @@ impl TuningPanel {
         snow: &mut SnowTuning,
         render: &mut settings::Settings,
         cam: &mut camera::Settings,
-    ) -> Option<(Option<u64>, Spawn)> {
+    ) -> Option<(String, Spawn)> {
         let next = 1 - self.active_slot;
         let start = self.apply_slot(next, skier, snow, render, cam)?;
         self.status = format!(
@@ -250,7 +251,7 @@ impl TuningPanel {
         snow: &mut SnowTuning,
         render: &mut settings::Settings,
         cam: &mut camera::Settings,
-    ) -> Option<(Option<u64>, Spawn)> {
+    ) -> Option<(String, Spawn)> {
         let i = idx.min(1);
         let slot = self.slots[i].as_ref()?.clone();
         self.active_slot = i;
@@ -292,6 +293,7 @@ impl TuningPanel {
                         let sim = ride.sim()?;
                         self.status = "Legacy recording uses current terrain and tuning".into();
                         return Some(RecordedRun {
+                            place: ride.place().into(),
                             pin: None,
                             recording,
                             skier: sim.skier.tune.clone(),
@@ -409,8 +411,8 @@ impl TuningPanel {
                     for (idx, key) in [(0, "A"), (1, "B")] {
                         if ui.button(format!("Save {key}")).clicked() {
                             let spawn = ride.sim().map_or_else(|| ride.spawn(), |sim| sim.here());
-                            let seed = ride.hill.world().map(|w| w.seed());
-                            self.save_slot(idx, skier_tune, snow_tune, r.cfg, *c, (seed, spawn));
+                            let place = ride.place().to_owned();
+                            self.save_slot(idx, skier_tune, snow_tune, r.cfg, *c, (place, spawn));
                         }
                         if ui
                             .add_enabled(
@@ -607,18 +609,18 @@ mod tests {
         let mut cam = camera::Settings::default();
 
         skier.most_edge = 1.05;
-        panel.save_slot(0, &skier, &snow, render, cam, (None, spawn));
+        panel.save_slot(0, &skier, &snow, render, cam, (String::new(), spawn));
 
         skier.most_edge = 1.25;
         let other_spawn = Spawn { x: 999.0, ..spawn };
-        panel.save_slot(1, &skier, &snow, render, cam, (None, other_spawn));
+        panel.save_slot(1, &skier, &snow, render, cam, (String::new(), other_spawn));
 
         let sp = panel
             .swap_ab(&mut skier, &mut snow, &mut render, &mut cam)
             .expect("slot A must exist");
         assert_eq!(
             sp,
-            (None, spawn),
+            (String::new(), spawn),
             "both A and B must restart from identical spawn"
         );
         assert!((skier.most_edge - 1.05).abs() < 1e-9);
@@ -626,7 +628,7 @@ mod tests {
         let sp2 = panel
             .swap_ab(&mut skier, &mut snow, &mut render, &mut cam)
             .expect("slot B must exist");
-        assert_eq!(sp2, (None, spawn));
+        assert_eq!(sp2, (String::new(), spawn));
         assert!((skier.most_edge - 1.25).abs() < 1e-9);
     }
 
