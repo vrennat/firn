@@ -147,9 +147,18 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopAllGamepadRumble();
 });
 
-function startWorldWorker() {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker("./worker.js", { type: "module" });
+// Built worlds are large, so the page fetches only the one to be skied. The game
+// asks for it by name once it runs. To save time, the one from the last visit is
+// fetched before that.
+const FIRST_WORLD = "%FIRST_WORLD%";
+const LAST_WORLD = "firn.world";
+let world = null;
+
+function fetchWorld(file) {
+  if (world && world.file === file) return world;
+  if (world) world.worker.terminate();
+  const worker = new Worker("./worker.js", { type: "module" });
+  const bytes = new Promise((resolve, reject) => {
     worker.onmessage = (event) => {
       const msg = event.data || {};
       if (msg.type === "progress") {
@@ -169,13 +178,47 @@ function startWorldWorker() {
       worker.terminate();
       reject(new Error(err.message || "World worker error"));
     };
-    worker.postMessage({
-      type: "load-world",
-      gzUrl: "./world.bin.gz",
-      rawUrl: "./world.bin",
-    });
   });
+  // The early fetch fails if the last visit was to an older version of the game.
+  bytes.catch(() => {});
+  worker.postMessage({
+    type: "load-world",
+    gzUrl: `./worlds/${file}.gz`,
+    rawUrl: `./worlds/${file}`,
+  });
+  world = { file, worker, bytes };
+  return world;
 }
+
+function lastWorld() {
+  try {
+    return localStorage.getItem(LAST_WORLD);
+  } catch (_) {
+    return null;
+  }
+}
+
+function rememberWorld(file) {
+  try {
+    localStorage.setItem(LAST_WORLD, file);
+  } catch (_) {}
+}
+
+// Called from Rust WASM (`loader.rs`) for each place the player goes to.
+window.__firnLoadWorld = async (file) => {
+  const asked = fetchWorld(file);
+  try {
+    const bytes = await asked.bytes;
+    if (world !== asked) return;
+    firn.provide_world_bytes(bytes);
+    rememberWorld(file);
+  } catch (err) {
+    if (world !== asked) return;
+    firn.set_world_download_error(err instanceof Error ? err.message : String(err));
+  }
+  // The game has its own copy now, or will ask again.
+  world = null;
+};
 
 function summarize(arr) {
   if (!arr.length) return { n: 0, p50: 0, p95: 0, p99: 0, max: 0, mean: 0 };
@@ -258,22 +301,16 @@ async function boot() {
   setProgress(0.08, "Downloading engine & mountain…");
 
   try {
-    const worldPromise = startWorldWorker();
+    fetchWorld(lastWorld() || FIRST_WORLD);
     await init();
     state.wasmReady = true;
 
     // Launch the winit/wgpu app immediately so its Loading screen and GPU pipelines
-    // initialize while the worker finishes transferring world.bin.
+    // initialize while the worker finishes transferring the world.
     firn.launch_game();
     state.booted = true;
-
-    const worldBytes = await worldPromise;
-    firn.provide_world_bytes(worldBytes);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (state.wasmReady && typeof firn.set_world_download_error === "function") {
-      firn.set_world_download_error(msg);
-    }
     showError("Failed To Start Firn", "Could not initialize the game engine or mountain data.", msg);
   }
 }
