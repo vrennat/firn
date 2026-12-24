@@ -152,6 +152,7 @@ pub struct Ride {
     sim: Driver,
     previous: Snapshot,
     remainder: f64,
+    pending_buttons: firn_sim::input::Buttons,
     spawn: Spawn,
     /// Marks tapped when drained for the renderer, so the replay buffer receives
     /// them without starving the groove stamp pass.
@@ -190,6 +191,7 @@ impl Ride {
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
+            pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
             recording: None,
@@ -232,6 +234,7 @@ impl Ride {
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
+            pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
             recording: None,
@@ -258,6 +261,7 @@ impl Ride {
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
+            pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
             recording: None,
@@ -291,6 +295,7 @@ impl Ride {
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
+            pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
             recording: None,
@@ -338,6 +343,7 @@ impl Ride {
                 sim.restart(&*self.hill, target);
                 self.previous.clone_from(sim.snapshot());
                 self.remainder = 0.0;
+                self.pending_buttons = Default::default();
             }
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(_) => {}
@@ -353,6 +359,7 @@ impl Ride {
         self.previous = sim.snapshot().clone();
         self.sim = Driver::Sim(Box::new(sim));
         self.remainder = 0.0;
+        self.pending_buttons = Default::default();
         self.playback = None;
         self.recording = None;
     }
@@ -512,7 +519,7 @@ impl Ride {
         mut after_tick: impl FnMut(),
     ) -> Snapshot {
         let clamped = dt.clamp(0., 0.05);
-        if clamped == 0.0 {
+        if !clamped.is_finite() || clamped == 0.0 {
             let mut s = self
                 .previous
                 .mix(self.sim.snapshot(), self.remainder / TICK);
@@ -520,15 +527,23 @@ impl Ride {
             return s;
         }
         self.remainder += clamped;
-        let ticks = (self.remainder / TICK).floor() as usize;
-        self.remainder -= ticks as f64 * TICK;
+        // Round only sub-picosecond errors at whole tick boundaries.
+        let ticks = ((self.remainder + 1e-13) / TICK).floor() as usize;
+        self.remainder = (self.remainder - ticks as f64 * TICK).max(0.0);
+        if ticks == 0 && self.playback.is_none() {
+            self.pending_buttons = self.pending_buttons.with(input.buttons);
+        }
         let mut events = Vec::new();
         for _ in 0..ticks {
-            let finished = self.step(input);
+            let buttons = input
+                .buttons
+                .with(std::mem::take(&mut self.pending_buttons));
+            let finished = self.step(InputFrame { buttons, ..input });
             events.extend_from_slice(&self.sim.snapshot().events);
             after_tick();
             if finished {
                 self.remainder = 0.0;
+                self.pending_buttons = Default::default();
                 break;
             }
         }
@@ -681,5 +696,36 @@ mod tests {
         let w = wind_from_preset(storm);
         assert!(w.length() > 5.0, "storm wind should be strong: {w:?}");
         assert_eq!(w.y, 0.0);
+    }
+
+    #[test]
+    fn whole_seconds_have_the_same_tick_count_at_common_refresh_rates() {
+        for hz in [30, 60, 90, 120, 144, 240] {
+            let mut r = Ride::new(Lane::Groomed);
+            let start = r.snapshot().tick;
+            for _ in 0..hz {
+                r.advance(1.0 / f64::from(hz), InputFrame::default());
+            }
+            assert_eq!(r.snapshot().tick - start, 1000, "{hz} Hz");
+        }
+    }
+
+    #[test]
+    fn pin_tap_between_ticks_survives_until_next_tick() {
+        let mut ride = Ride::real_test_hill(
+            Lane::Groomed,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        ride.advance(
+            0.0004,
+            InputFrame {
+                buttons: Buttons::SET_PIN,
+                ..Default::default()
+            },
+        );
+        ride.advance(0.0006, InputFrame::default());
+        assert!(ride.pin().is_some());
     }
 }
