@@ -52,6 +52,7 @@ cargo xtask capture powder --size 3024x1964 --tier medium --frames 96 --out evid
 | Jumps | `jump-1` and on, in the order of `jumps` in the place's file |
 | World panoramas | `summit-` and `valley-` followed by `north`, `east`, `south` or `west` |
 | World details | `couloir`, `forest`, `piste`, `powder`, `backlit-spray`, `character`, `valley` |
+| Snow spray | `spray-all`, or `spray-` followed by `straight-powder`, `turns-powder`, `stop-powder`, `stop-groomed`, `carve-groomed`, `turns-ice`, `stop-ice`, `turns-crust`, `turns-corn`, `landing`, `crash-powder`, `crash-groomed` or `turns-storm` |
 | Test Hill | `sled`, `groomed-carve`, `powder-trench`, `far-tracks`, `ice`, `vista` |
 
 `--mountain ID` draws another place than the first, and `--capture drop --mountain ID --drop N` one drop of it. The other world scenes stand at fixed positions chosen for that one.
@@ -60,6 +61,8 @@ The default size is 1920×1080. Captures go to `evidence/3` for sled and `eviden
 
 For repeatability on Metal, stills pass the three terrain corner indices to the fragment shader and calculate perspective weights from the pixel ray. At partly covered edges the weights are clamped to the face. The still shares geometry, coverage, materials and lighting with moving frames, which use hardware interpolation. The console GPU times cover the still. Use the CSV files for moving frame timings.
 
+The spray scenes save six moments from the player's camera and six from the side. `SHADE=1` turns the sun behind the slope, `TIME=Midday` picks a time of day, `WIND=14` sets the wind in m/s and `STATS=1` prints what the simulation throws and the time of each frame, and `BARE=1` leaves the spray out for comparison.
+
 `--frames N` continues in moving chase view. It skips 30 warm-up frames and writes N samples to CSV. Wall time includes fixed ticks, interpolation, camera, texture updates, render submission and waiting for GPU completion. It excludes PNG encoding and presentation. Capture holds scale and particle count constant. Interactive mode adjusts them under load.
 
 When the adapter supports timestamps, the still prints GPU intervals. The separate `-gpu.csv` contains 24 raw samples during the warm-up. Adjacent intervals may overlap. Zero indicates an inactive pass. Keep the same build, scene, settings, GPU and output size for comparisons.
@@ -67,6 +70,12 @@ When the adapter supports timestamps, the still prints GPU intervals. The separa
 See [frame and pass measurements](PERFORMANCE.md) for the M2 Max results and reproduction commands.
 
 Run the native adapter test with `cargo test -p firn-app carved_skidded_and_deep_tracks_wrap_and_scroll -- --ignored`.
+
+### Pictures of the skier
+
+`--capture skier` makes a contact sheet, one row for each pose and look, one column for each view. Choose with `POSES` (`stand`, `glide`, `turn`, `tuck`, `stop`, `air`, `crash`, `flight`, `reach`), `VIEWS` (`front`, `quarter`, `side`, `back`, `close`, `chase`, `face`, `nape`, `feet`, `calves`, `hands`, `far`), `LOOKS` (`all` presets, the number of one, a part such as `Jacket` for all its styles, `bodies`, `patterns`, `random7`, or a text code), `SKI`, `COLUMNS`, and `CROWD=15` with `FADE=0.5` for other skiers. `CROWD` works in the scene `character` too.
+
+`RUN=run.csv AT=17.6,18.4 EYE=0.4,-4.2,1.4/3.6,1.6,1.3 firn-app --capture run --out DIR` draws moments of a logged run, each from every place.
 
 ## Adding a screen
 
@@ -84,6 +93,6 @@ Then run `firn-app --scenario shell --out DIR` and look at the picture, and add 
 ## Integration
 
 - `ride.rs` owns the driver, previous snapshot, fixed-step accumulator, terrain and Test Hill dressing. Add the physical rider to `Driver` there. Keep visual marks separate from mechanical snow tiles.
-- The scene uses the active outfit in `data/character.ron`. Animation advances once per interpolated snapshot. The sound engine takes snapshot events, camera yaw, wind, altitude, storm intensity and nearby tree count.
+- `Renderer::wear` dresses the player's skier; `Renderer::others` lists other skiers, set per frame. Animation advances once per interpolated snapshot. The sound engine takes snapshot events, camera yaw, wind, altitude, storm intensity and nearby tree count.
 - `range.rs` extends the physical map with a visual apron and an eroded, world-space mesh. It uses the world's precomputed skyline for direct sunlight and evaluates a separate horizon for the distant geometry. The moving clipmap overlaps this mesh. Changes to the sun direction rebuild the lighting and ranges.
 - `data/render.ron` and `data/camera.ron` reload once a second on desktop. The browser embeds defaults and starts on Medium. F1 A/B slots stay in memory.

@@ -701,7 +701,7 @@ fn a_long_flight_over_cliffs_is_calm() {
         |_| -1.0,
         |t| if t < 1.2 { 1.0 } else { -1.0 },
         |t| {
-            if (t / 0.4) as usize % 2 == 0 {
+            if ((t / 0.4) as usize).is_multiple_of(2) {
                 1.0
             } else {
                 -1.0

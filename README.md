@@ -66,6 +66,18 @@ cargo run --release -p firn-sim --example feel       # stopping, turning, linkin
 cargo run --release -p firn-world --example mountain # falls, hop and beat
 ```
 
+A third skis every jump of the terrain park at different speeds and with small
+steering mistakes. See [docs/parks.md](docs/parks.md):
+
+```bash
+cargo run --release -p firn-world --example park
+```
+
+The game has four mountains and room for more: [docs/places.md](docs/places.md) lists
+them and plans twelve, [docs/mountains.md](docs/mountains.md) explains their files.
+To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
+start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
+
 ## Controls
 
 Gamepad (Xbox / PlayStation) and keyboard/mouse are both supported; prompts switch
@@ -99,9 +111,16 @@ Turning is all you need: let go to glide straight, and turn across the hill to
 slow down. `LT` / `Shift` on its own sets the skis in a wedge. To stop quickly,
 hold it together with a turn.
 
+## Your skier
+
+**SKIER** in the title and pause menus opens the wardrobe. `Q` / `E` or the
+bumpers change the part, the arrows choose, and `X` and `Y` are random and undo.
+Drag to turn the skier; the wheel moves closer. `C` copies your look as a short
+text code and `V` puts on the one you have copied.
+
 ## Settings and run logs
 
-User settings (including saved pins) are stored in:
+User settings (including saved pins and your skier's look) are stored in:
 
 - **macOS:** `~/Library/Application Support/Firn/settings.ron`
 - **Linux:** `$XDG_CONFIG_HOME/firn/settings.ron` (or `~/.config/firn/settings.ron`)

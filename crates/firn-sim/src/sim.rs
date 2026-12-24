@@ -130,6 +130,8 @@ pub struct Sim {
     thrown: bool,
     /// Good places to restart, newest last.
     stable: [Spawn; 4],
+    /// Where the skier last was on their feet or in the air, before a fall.
+    upright: DVec3,
     /// Seconds each binding has been overloaded in twist and in lean.
     strain: [f64; 2],
     air: f64,
@@ -170,6 +172,7 @@ impl Sim {
             pin: None,
             thrown: false,
             stable: [spawn; 4],
+            upright: DVec3::ZERO,
             strain: [0.0; 2],
             air: 0.0,
             held: 0.0,
@@ -355,6 +358,9 @@ impl Sim {
         let pressed = |b: Buttons, old: Buttons| input.buttons.has(b) && !old.has(b);
         let old = core::mem::replace(&mut self.last_buttons, input.buttons);
 
+        if self.fall.is_none() {
+            self.upright = self.snapshot.com;
+        }
         if pressed(Buttons::SET_PIN, old) && self.fall.is_none() {
             self.pin = Some(self.here());
         }
@@ -362,12 +368,15 @@ impl Sim {
             let before = self.held;
             self.held += TICK;
             if before < self.falls.hold && self.held >= self.falls.hold {
-                let to = self.pin.unwrap_or(self.stable[0]);
-                let to = if self.thrown && self.pin.is_none() {
-                    self.landing(terrain)
-                } else {
-                    to
-                };
+                let to = self.pin.unwrap_or_else(|| {
+                    let (last, at) = if self.thrown {
+                        let down = self.landing(terrain);
+                        (down, DVec3::new(down.x, 0.0, down.z))
+                    } else {
+                        (self.stable[0], self.upright)
+                    };
+                    terrain.again(at.x, at.z).unwrap_or(last)
+                });
                 self.restart(terrain, to);
                 // Holding on does not restart again.
                 self.held = self.falls.hold;

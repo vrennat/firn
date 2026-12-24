@@ -301,8 +301,19 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
                 let light = before.iter().filter(|b| b[5] < 0.1).count();
                 let heavy = before.iter().map(|b| b[5]).fold(0.0, f64::max);
                 let off = sim.fall().is_some_and(|f| f.attached() != [true; 2]);
+                let at = k.com();
+                let mut near = f64::MAX;
+                world.obstacles(at.x, at.z, 9.0, &mut |o| {
+                    let gap = (at.x - o.position.x).hypot(at.z - o.position.z) - o.radius;
+                    near = near.min(gap);
+                });
+                let near = if near < 9.0 {
+                    format!(" next to something {near:.1} m")
+                } else {
+                    String::new()
+                };
                 println!(
-                    "why t {t:5.1} v {:4.1} steer {:5.2} right {:4.2} left {:4.2} lean {:4.0}>{:4.0} skid {:4.0} deep {:.2} soft {:.2} air {:4.2} s hit {heavy:4.1} g ski off {off} z {:5.0}",
+                    "why t {t:5.1} v {:4.1} steer {:5.2} right {:4.2} left {:4.2} lean {:4.0}>{:4.0} skid {:4.0} deep {:.2} soft {:.2} air {:4.2} s hit {heavy:4.1} g ski off {off} at {:.0}, {:.0}{near}",
                     last[9],
                     mean(0),
                     mean(1),
@@ -313,7 +324,8 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
                     last[7],
                     last[8],
                     light as f64 / 100.0,
-                    k.com().z,
+                    at.x,
+                    at.z,
                 );
             }
             r.speed = s.velocity.length();

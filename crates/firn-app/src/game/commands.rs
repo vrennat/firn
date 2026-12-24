@@ -58,6 +58,12 @@ impl GameSession {
                 let return_to = self.return_to();
                 self.set_screen(Screen::Controls { return_to });
             }
+            UiCommand::OpenWardrobe => {
+                self.play_ui(UiSound::Select);
+                let return_to = self.return_to();
+                self.open_wardrobe(return_to);
+            }
+            UiCommand::Dress(dress) => self.dress(dress),
             UiCommand::Ask(confirm) => {
                 self.play_ui(UiSound::Select);
                 self.confirm = Some(confirm);
@@ -80,7 +86,9 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Title);
                 }
-                Screen::Settings { return_to } | Screen::Controls { return_to } => {
+                Screen::Settings { return_to }
+                | Screen::Controls { return_to }
+                | Screen::Wardrobe { return_to } => {
                     self.play_ui(UiSound::Back);
                     let target = match return_to {
                         ReturnTo::Title => Screen::Title,

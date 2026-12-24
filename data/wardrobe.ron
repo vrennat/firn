@@ -1,0 +1,23 @@
+// The wardrobe: how the skier is shown while choosing clothes. Drawing only.
+(
+    // Height of the picture, degrees.
+    fov: 30.0,
+    // Turning by itself, rad/s, and how long it waits after a touch, s.
+    spin: 0.24,
+    rest: 3.5,
+    // How far the sun stands to the side of the camera, degrees.
+    sun_side: 46.0,
+    // Clear daylight, whatever the weather outside, so that colours are true.
+    direct: (1.02, 0.97, 0.88),
+    ambient: (0.095, 0.190, 0.42),
+    exposure: 1.22,
+    // Pictures for the parts: height looked at and distance on the 1.80 m
+    // skier, m; camera above that height, m; which way the skier turns, rad.
+    whole: (at: 0.80, away: 5.6, above: 0.45, turn: 0.45),
+    head: (at: 1.46, away: 1.9, above: 0.10, turn: 0.55),
+    upper: (at: 1.12, away: 3.1, above: 0.25, turn: 0.45),
+    back: (at: 1.15, away: 3.1, above: 0.35, turn: 2.60),
+    legs: (at: 0.56, away: 3.2, above: 0.25, turn: 0.60),
+    feet: (at: 0.20, away: 2.1, above: 0.75, turn: 0.80),
+    skis: (at: 0.10, away: 4.0, above: 2.10, turn: 0.90),
+)
