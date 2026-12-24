@@ -1,0 +1,247 @@
+//! The camera during a fall. Whatever the view, it steps back and watches: the
+//! whole body in the picture, from a steady place behind, above the snow and clear
+//! of trees. It never turns with the skier, and hands the view back when they
+//! stand again.
+use firn_sim::{
+    math::{smoothstep, wrap_angle},
+    snapshot::{SkierMode, Snapshot},
+    terrain::{ObstacleKind, Terrain},
+};
+use glam::{DVec2, DVec3};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tuning {
+    /// Behind and above the body, m.
+    pub back: f64,
+    pub up: f64,
+    /// Swings this far to the side, radians, to show more than a back.
+    pub aside: f64,
+    /// Field of view, degrees, and bend of the lens.
+    pub fov: f64,
+    pub bend: f64,
+    /// Seconds to step back when it goes fast, when it goes slowly, and to
+    /// return behind the skier.
+    pub ease: [f64; 3],
+    /// How fast it turns, per second, and catches up with the body.
+    pub turn: f64,
+    pub follow: f64,
+    /// Looks this far above the middle of the body, m.
+    pub over: f64,
+    /// Room above the snow and beside trees and rocks, m.
+    pub floor: f64,
+    pub room: f64,
+    /// Never closer than this, m.
+    pub near: f64,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            back: 4.7,
+            up: 1.7,
+            aside: 0.45,
+            fov: 64.,
+            bend: 0.15,
+            ease: [0.55, 1.1, 0.75],
+            turn: 1.5,
+            follow: 6.,
+            over: 0.25,
+            floor: 1.1,
+            room: 0.45,
+            near: 3.,
+        }
+    }
+}
+
+/// Where the camera stands during a fall.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Witness {
+    /// How much of the picture is its own, 0 to 1, before easing.
+    weight: f64,
+    /// Point it looks at and speed of that point.
+    middle: DVec3,
+    glide: DVec3,
+    /// Way it looks over the ground, and the turning speed.
+    yaw: f64,
+    swing: f64,
+    /// Steepness of the snow, as smooth as the camera moves.
+    pitch: f64,
+    /// Which side it steps to, and how far to pass a tree.
+    side: f64,
+    dodge: f64,
+    raised: f64,
+    fast: f64,
+    /// The view when it began: the eye from the middle of the body, and the way
+    /// it looked. And how far that has turned into the view of a skier again.
+    first: [DVec3; 2],
+    live: f64,
+    /// Its own eye, and the way it looks.
+    own: [DVec3; 2],
+}
+
+impl Witness {
+    pub fn weight(&self) -> f64 {
+        smoothstep(0., 1., self.weight)
+    }
+
+    /// The way it looks over the ground, for the view that takes over.
+    pub fn yaw(&self) -> f64 {
+        self.yaw
+    }
+
+    /// Between the eye and the way of the view in use and its own.
+    pub fn mix(&self, com: DVec3, [eye, way]: [DVec3; 2]) -> (DVec3, DVec3) {
+        let (live, own) = (smoothstep(0., 1., self.live), self.weight());
+        let from = (com + self.first[0]).lerp(eye, live);
+        let look = self.first[1].lerp(way, live);
+        (
+            from.lerp(self.own[0], own),
+            look.lerp(self.own[1], own).normalize_or(way),
+        )
+    }
+
+    /// Follows the fall. `last` is the eye and the way of the last picture.
+    pub fn step(
+        &mut self,
+        t: &Tuning,
+        s: &Snapshot,
+        terrain: &dyn Terrain,
+        dt: f64,
+        last: [DVec3; 2],
+        look: DVec2,
+    ) {
+        let down = s.mode == SkierMode::Crashed;
+        let speed = s.velocity.length();
+        if !down && self.weight <= 0. {
+            return;
+        }
+        let facing = last[1].x.atan2(last[1].z);
+        let ground = |x: f64, z: f64| terrain.height(x, z);
+        if self.weight <= 0. || down && self.live > 0. {
+            let left = s.pelvis.left();
+            *self = Self {
+                middle: s.com,
+                glide: s.velocity,
+                yaw: facing,
+                side: if left.x * facing.sin() + left.z * facing.cos() > 0. {
+                    -1.
+                } else {
+                    1.
+                },
+                fast: smoothstep(3., 9., speed),
+                pitch: slope(&ground, s.com, facing),
+                first: [last[0] - (s.com - s.velocity * dt), last[1]],
+                ..Self::default()
+            };
+        }
+        let secs = if down {
+            t.ease[1] + (t.ease[0] - t.ease[1]) * self.fast
+        } else {
+            t.ease[2]
+        };
+        self.live = if down {
+            0.
+        } else {
+            (self.live + dt / t.ease[2]).min(1.)
+        };
+        self.weight = (self.weight + if down { dt } else { -dt } / secs).clamp(0., 1.);
+
+        // A body that stops dead lets the camera run on a little.
+        let soft = |rate: f64| 1. - (-dt * rate).exp();
+        self.glide += (s.velocity - self.glide) * soft(14.);
+        self.middle += self.glide * dt;
+        self.middle += (s.com - self.middle) * soft(t.follow);
+        let off = (self.middle - s.com).clamp_length_max(1.2);
+        self.middle = s.com + off;
+
+        // Behind the way it slides, a little aside. At rest it stays, and when
+        // the skier gets up it goes behind the skis.
+        let skis = s.skis[0].pose.forward() + s.skis[1].pose.forward();
+        let up = smoothstep(0.35, 0.8, if down { s.rise } else { 1. });
+        let aside = t.aside * self.side * self.fast * (1. - up);
+        let goal = if up > 0. && skis.with_y(0.).length() > 0.5 {
+            skis.x.atan2(skis.z)
+        } else if speed > 2.5 {
+            s.velocity.x.atan2(s.velocity.z) + aside
+        } else {
+            self.yaw
+        };
+        let pace = t.turn * (1. + up);
+        let away = wrap_angle(self.yaw - goal);
+        // Critically damped, and never a whip.
+        let pull = -away * pace * pace - 2. * pace * self.swing;
+        self.swing = (self.swing + pull * dt).clamp(-1.4, 1.4);
+        self.yaw = wrap_angle(self.yaw + self.swing * dt);
+        let pitch = slope(&ground, self.middle, self.yaw);
+        self.pitch += (pitch - self.pitch) * soft(2.5);
+
+        // The first free way past trees and rocks, near the last one.
+        let at = self.middle + DVec3::Y * t.over;
+        let place = |turn: f64| {
+            let yaw = self.yaw + turn - look.x * 1.65;
+            let level = DVec3::new(yaw.sin(), 0., yaw.cos());
+            // Looks down the slope, but not straight down a wall.
+            let pitch = (self.pitch * 0.8 - look.y * 0.5).clamp(-0.75, 0.35);
+            let ahead = level * pitch.cos() + DVec3::Y * pitch.sin();
+            let above = DVec3::Y * pitch.cos() - level * pitch.sin();
+            at - ahead * t.back + above * t.up
+        };
+        let mut best = (f64::MIN, 0.);
+        for k in [0., 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.4, -2.4] {
+            let eye = place(k);
+            let free = clear(terrain, at, eye, t.room).min(0.);
+            let score = 40. * free - k.abs() - 0.8 * (k - self.dodge).abs();
+            if score > best.0 {
+                best = (score, k);
+            }
+        }
+        self.dodge += (best.1 - self.dodge) * soft(3.5);
+        let mut eye = place(self.dodge);
+        // Over the rim of the pit and over any bump on the way.
+        let mut lift: f64 = 0.;
+        for k in 1..=8 {
+            let share = f64::from(k) / 8.;
+            let p = at.lerp(eye, share);
+            let need = 0.25 + (t.floor - 0.25) * share;
+            lift = lift.max((ground(p.x, p.z) + need - p.y) / share);
+        }
+        self.raised += (lift - self.raised) * soft(if lift > self.raised { 9. } else { 2. });
+        eye.y += self.raised;
+        let away = eye - s.com;
+        if away.length() < t.near {
+            eye = s.com + away.normalize_or(DVec3::Y) * t.near;
+        }
+        eye.y = eye.y.max(ground(eye.x, eye.z) + 0.6);
+        self.own = [eye, (at - eye).normalize_or(DVec3::Z)];
+    }
+}
+
+/// Steepness along the way, radians, over a few metres.
+fn slope(ground: &impl Fn(f64, f64) -> f64, at: DVec3, yaw: f64) -> f64 {
+    let (x, z) = (yaw.sin() * 4., yaw.cos() * 4.);
+    ((ground(at.x + x, at.z + z) - ground(at.x - x, at.z - z)) / 8.).atan()
+}
+
+/// Room to the nearest tree or rock along the line of sight, less `room`. What
+/// the body itself lies against does not count.
+fn clear(terrain: &dyn Terrain, at: DVec3, eye: DVec3, room: f64) -> f64 {
+    let line = eye - at;
+    let mut free = f64::MAX;
+    terrain.obstacles(at.x, at.z, line.length() + 1.5, &mut |o| {
+        let v = o.position - at;
+        let flat = line.x * line.x + line.z * line.z;
+        let t = ((v.x * line.x + v.z * line.z) / flat.max(1e-3)).clamp(0.15, 1.1);
+        let gap = v - line * t;
+        let r = if o.kind == ObstacleKind::Rock {
+            gap.length()
+        } else if -gap.y > o.height + 0.5 {
+            return;
+        } else {
+            gap.x.hypot(gap.z)
+        };
+        free = free.min(r - o.radius - room);
+    });
+    free
+}
