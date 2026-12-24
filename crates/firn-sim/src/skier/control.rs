@@ -19,7 +19,7 @@
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
-use super::steady::Plan;
+use super::steady::{Guide, Plan};
 use super::{ANKLE, Skier, SkierTuning};
 use crate::input::InputFrame;
 use crate::math::{
@@ -42,7 +42,7 @@ pub struct Sense {
     pub offset_rate: DVec3,
     /// Lean of the body from the snow normal, rad.
     pub lean: f64,
-    /// Acceleration of the feet, world, m/s².
+    /// Acceleration of the feet, world, m/s², less what the hidden hand adds.
     pub feet: DVec3,
     /// Speed of the feet along the skis and to the right, m/s.
     pub speed: f64,
@@ -135,6 +135,8 @@ pub struct Controller {
     /// been centred, s.
     course: DVec3,
     centred: f64,
+    #[serde(default)]
+    guide: Guide,
     /// Largest share of any joint limit in use last tick, 1 when saturated.
     pub effort: f64,
 }
@@ -264,7 +266,8 @@ impl Controller {
         let a = if first {
             DVec3::ZERO
         } else {
-            (feet_v - self.last_feet) / dt
+            // The hand pulls on everything alike, which nobody can feel.
+            (feet_v - self.last_feet) / dt - s.outside.hand.guide
         };
         self.last_feet = feet_v;
         sense.feet += (a - sense.feet) * ease(dt, s.tune.sense);
@@ -374,6 +377,7 @@ impl Controller {
         let drift = flex * fabs(stick);
         // A pivot, once made, lasts as long as the stick is held.
         let swung = smoothstep(0.35, 0.6, f.skid * self.turn.signum());
+        let swung = fmax(swung, f.deep);
         let kept = fmin(self.drift, swung * smoothstep(0.4, 0.7, fabs(stick)));
         self.drift = fmax(drift, kept);
         let drift = self.drift;
@@ -667,9 +671,16 @@ impl Controller {
         let follow = 1.0 - across;
         // How far they have swung from where the slip began.
         self.astray = clamp((self.astray + f.yaw_rate * dt) * across, -0.4, 0.4);
+        let stopping = drift * fmax(turned, f.deep);
+        let guide = self.guide.step(&t.steady, &f, self.turn, stopping, dt);
+        let bent = self.guide.adds[0] / fmax(f.feet_speed, 2.0);
         let rate = lerp(
             self.turn * 1.2,
-            clamp(needed * cos(f.skid) / fmax(f.feet_speed, 2.0), -2.5, 2.5) * follow,
+            clamp(
+                needed * cos(f.skid) / fmax(f.feet_speed, 2.0) + bent,
+                -2.5,
+                2.5,
+            ) * follow,
             moving * ground,
         );
         // Swinging the skis sideways: as fast as can still be stopped in time.
@@ -1034,6 +1045,7 @@ impl Controller {
             skid: lerp(skid + point, f.skid, fmax(winding_up, 1.0 - follow)),
             yaw_rate: lerp(rate, f.yaw_rate, winding_up),
             turn: self.turn,
+            guide,
         };
         out
     }

@@ -13,7 +13,7 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
-pub use steady::{Hand, SteadyTuning, steady};
+pub use steady::{Guide, Hand, SteadyTuning, steady};
 pub use tuning::SkierTuning;
 
 use crate::input::InputFrame;
@@ -261,13 +261,14 @@ impl Skier {
             self.upper.mass + self.pelvis.mass,
         );
         self.outside = Outside { drag, hand };
-        let share = self.upper.mass / (self.upper.mass + self.pelvis.mass);
+        let masses = [self.upper.mass, self.pelvis.mass];
+        let share = masses[0] / (masses[0] + masses[1]);
 
         for i in 0..2 {
             let leg = self.legs[i];
             let foot = &mut self.feet[i];
             let load = ExternalLoad {
-                force: -leg.force + (hand.hold - hand.push) * 0.5,
+                force: -leg.force + (hand.hold - hand.push) * 0.5 + hand.guide * foot.mass,
                 torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force)
                     + hand.skis * 0.5,
                 ..ExternalLoad::default()
@@ -289,13 +290,13 @@ impl Skier {
         let twist = (tip - self.upper.com()).cross(pull);
         free_flight(
             &mut self.upper,
-            on_upper.0 + drag + self.poles + hand.push * share,
+            on_upper.0 + drag + self.poles + hand.push * share + hand.guide * masses[0],
             on_upper.1 + twist + hand.upper,
             dt,
         );
         free_flight(
             &mut self.pelvis,
-            on_pelvis.0 + hand.push * (1.0 - share),
+            on_pelvis.0 + hand.push * (1.0 - share) + hand.guide * masses[1],
             on_pelvis.1 + hand.pelvis,
             dt,
         );

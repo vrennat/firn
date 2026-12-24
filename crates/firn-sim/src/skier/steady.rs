@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Drive;
 use super::control::Sense;
-use crate::math::{clamp, fmax, fmin, lerp, smoothstep};
+use crate::math::{G, clamp, exp, fmax, fmin, lerp, smoothstep};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -38,6 +38,15 @@ pub struct SteadyTuning {
     pub step: [f64; 3],
     /// Holding the skis from sliding backward: N per m/s, and at most.
     pub hold: [f64; 2],
+    /// The turn a full stick should make on any snow: sideways, in g, but no
+    /// quicker than this, rad/s. The hand adds what the snow does not give, at
+    /// most this many g.
+    pub bend: [f64; 3],
+    /// How hard a hard stop should slow the skier, in g, and the most the hand
+    /// adds to that.
+    pub brake: [f64; 2],
+    /// Time over which the hand takes hold and lets go, s.
+    pub guide_time: f64,
 }
 
 impl Default for SteadyTuning {
@@ -51,6 +60,9 @@ impl Default for SteadyTuning {
             slow: [1.5, 3.0],
             step: [1.2, 300.0, 300.0],
             hold: [900.0, 500.0],
+            bend: [1.0, 1.2, 0.8],
+            brake: [0.7, 0.8],
+            guide_time: 0.12,
         }
     }
 }
@@ -67,6 +79,45 @@ pub struct Hand {
     /// Force on both feet together that stops them sliding backward, N. The only
     /// push from outside, and it only ever slows the skis.
     pub hold: DVec3,
+    /// Pull on the whole skier alike, m/s², so it cannot tip them over. Across
+    /// the path it bends the turn, and back along it helps them stop.
+    pub guide: DVec3,
+}
+
+/// Bends the path and slows a stop as far as the snow falls short.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Guide {
+    /// What the snow and the slope do by themselves, smoothed: to the right of
+    /// the path and back along it, m/s².
+    own: [f64; 2],
+    /// What the hand adds to each.
+    pub adds: [f64; 2],
+}
+
+impl Guide {
+    /// `turn` is the stick, and `brake` how hard the skier means to stop, 0 to 1.
+    pub fn step(&mut self, t: &SteadyTuning, f: &Sense, turn: f64, brake: f64, dt: f64) -> DVec3 {
+        let path = (f.heading * f.speed + f.right * f.side_speed).normalize_or(f.heading);
+        let right = path.cross(f.normal);
+        let soon = 1.0 - exp(-dt / t.guide_time);
+        let own = [f.feet.dot(right), -f.feet.dot(path)];
+        let [pull, quick, most] = t.bend;
+        let moving = smoothstep(1.5, 4.0, f.feet_speed);
+        let wish = turn * fmin(pull * G, quick * f.feet_speed);
+        let side = turn.signum();
+        let [slow, most_slow] = t.brake;
+        let ending = smoothstep(0.3, 2.0, f.feet_speed);
+        let to = [
+            side * clamp((wish - self.own[0]) * side, 0.0, most * G) * moving * (1.0 - brake),
+            clamp(slow * G - self.own[1], 0.0, most_slow * G) * ending * brake,
+        ];
+        let ground = fmin(f.contact[0] + f.contact[1], 1.0);
+        for i in 0..2 {
+            self.own[i] += (own[i] - self.own[i]) * soon;
+            self.adds[i] += (to[i] * ground - self.adds[i]) * soon;
+        }
+        right * self.adds[0] - path * self.adds[1]
+    }
 }
 
 /// Where the controller wants the body and the skis to go.
@@ -81,6 +132,8 @@ pub struct Plan {
     pub yaw_rate: f64,
     /// The stick, -1 to 1.
     pub turn: f64,
+    /// Pull on the whole skier, m/s².
+    pub guide: DVec3,
 }
 
 /// `given` is the torque the muscles already put on the pelvis and the upper
@@ -121,5 +174,6 @@ pub fn steady(t: &SteadyTuning, f: &Sense, drive: &Drive, given: [DVec3; 2], mas
         // Turning right is clockwise from above.
         skis: -f.normal * (lerp(turn, step, standing) * drive.grounded),
         hold: f.heading * (fmin(back * t.hold[0], t.hold[1]) * drive.grounded),
+        guide: plan.guide,
     }
 }
