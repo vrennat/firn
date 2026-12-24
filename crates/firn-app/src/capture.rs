@@ -385,6 +385,7 @@ fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::DVec3;
 
     const SIZE: [u32; 2] = [480, 300];
 
@@ -408,8 +409,8 @@ mod tests {
         let s = ride.advance(0., Default::default());
         let mut view =
             Camera::default().update(&s, &*ride.hill, 0., Default::default(), Default::default());
-        view.eye = glam::DVec3::new(x, ride.hill.height(x, z) + 4., z);
-        view.direction = glam::DVec3::new(0.45, -0.16, 0.9).normalize();
+        view.eye = DVec3::new(x, ride.hill.height(x, z) + 4., z);
+        view.direction = DVec3::new(0.45, -0.16, 0.9).normalize();
         view.roll = 0.;
         renderer.camera_cut();
         renderer.freeze(gpu);
@@ -421,7 +422,8 @@ mod tests {
     }
 
     /// After a mountain run the Test Hill once kept the mountain's far ground,
-    /// distant range and baked shadows.
+    /// distant range and baked shadows, and its thrown snow would come back when the
+    /// clock of the new run got to the same time.
     #[test]
     #[ignore = "requires a WebGPU adapter"]
     fn another_hill_leaves_nothing_of_the_last_one() {
@@ -429,12 +431,31 @@ mod tests {
         let format = TextureFormat::Rgba8UnormSrgb;
         let mut hill = Ride::new(Lane::Groomed);
         let mut mountain = Ride::mountain(&firn_world::mountains()[0], 5, None).unwrap();
+        // Snow thrown on the mountain, in the air at the time and place of the
+        // picture of the hill.
+        let at = DVec3::new(54.7, hill.hill.height(52., 158.) + 3., 163.4);
+        let thrown = firn_sim::snow::Thrown {
+            parcel: firn_sim::snow::Parcel {
+                position: at,
+                velocity: DVec3::Y,
+                mass: 0.3,
+                density: 120.,
+                age: 0.,
+            },
+            edge: [at + DVec3::X, at - DVec3::X],
+            previous_edge: [at + DVec3::X, at - DVec3::X],
+            span: 0.014,
+        };
+        let spray = [(hill.snapshot().time - 0.1, thrown)];
+        let ground = firn_sim::test_hill::TestHill::default();
         let mut hill_shot = |r: &mut Renderer| picture(&gpu, r, &mut hill, 52., 158.);
         let mut mountain_shot = |r: &mut Renderer| picture(&gpu, r, &mut mountain, 2850., 1080.);
         let (mut a, mut b) = (Renderer::new(&gpu, format), Renderer::new(&gpu, format));
         let fresh = hill_shot(&mut a);
         let mountain_later = mountain_shot(&mut a);
         let mountain_fresh = mountain_shot(&mut b);
+        b.particles
+            .emit_timed(&gpu.queue, &ground, spray.into_iter());
         let hill_later = hill_shot(&mut b);
         for (name, now, then) in [
             ("Test Hill", &hill_later, &fresh),
