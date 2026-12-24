@@ -564,6 +564,40 @@ fn free_orbit_stays_in_radius_above_uphill_snow() {
 }
 
 #[test]
+fn a_frame_crossing_a_crash_keeps_each_spray_batch_in_its_shot() {
+    let mut buf = ReplayBuffer::new(&ReplayConfig::default());
+    let mut snap = Snapshot {
+        mode: SkierMode::Skiing,
+        time: 10.,
+        ..Snapshot::default()
+    };
+    buf.record(&snap, &[], &[]);
+    snap.time += 0.012;
+    snap.mode = SkierMode::Crashed;
+    buf.record(&snap, &[], &[]);
+    snap.time += 0.004;
+    buf.record(&snap, &[], &[]);
+
+    let snow = super::buffer::TimedThrown::default().thrown;
+    buf.record_spray(&[
+        (10.005, snow),
+        (10.005, snow),
+        (10.012, snow),
+        (10.016, snow),
+    ]);
+    let clip = buf.freeze_clip();
+    assert_eq!(clip.spray.len(), 4);
+    for (item, (ms, segment)) in clip
+        .spray
+        .iter()
+        .zip([(5., 0), (5., 0), (12., 1), (16., 1)])
+    {
+        assert!((item.record_time * 1000. - ms).abs() < 1e-9);
+        assert_eq!(item.segment_id, segment);
+    }
+}
+
+#[test]
 fn record_marks_span_spreads_timestamps_and_stays_under_cap() {
     let cfg = ReplayConfig::default();
     let mut buf = ReplayBuffer::new(&cfg);

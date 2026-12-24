@@ -475,16 +475,27 @@ impl ReplayBuffer {
         }
     }
 
+    pub(crate) fn record_time(&self) -> f64 {
+        self.record_time
+    }
+
     /// Stamp the frame's batches with the same relative times as live skiing.
     pub(crate) fn record_spray(&mut self, items: &[(f64, Thrown)]) {
         let Some(now) = self.last_sim_time else {
             return;
         };
         for &(time, thrown) in items {
-            let record_time = self.record_time - (now - time);
+            let record_time = (self.record_time - (now - time)).max(0.);
+            // A frame may span a crash. Every cut has an exact snapshot,
+            // so the last sample at or before the release identifies its shot.
+            let segment_id = (0..self.snapshots.len())
+                .rev()
+                .filter_map(|i| self.snapshots.get(i))
+                .find(|s| s.record_time <= record_time + 1e-9)
+                .map_or(self.segment_id, |s| s.segment_id);
             self.spray.push_copy(TimedThrown {
-                record_time: record_time.max(0.),
-                segment_id: self.segment_id,
+                record_time,
+                segment_id,
                 thrown,
             });
         }
