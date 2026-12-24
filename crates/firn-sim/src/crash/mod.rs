@@ -150,7 +150,7 @@ impl Default for CrashTuning {
             impact_speed: 2.5,
             sleep_speed: 0.18,
             sleep_seconds: 0.28,
-            timeout: 60.,
+            timeout: 8.,
         }
     }
 }
@@ -166,6 +166,7 @@ pub struct Ragdoll {
     profile: ContactProfile,
     elapsed: f64,
     quiet: f64,
+    last_contact: Option<f64>,
     limp: f64,
     overload: [f64; 2],
     work: f64,
@@ -247,7 +248,9 @@ impl Ragdoll {
         self.quiet >= self.tune.sleep_seconds
     }
     pub fn finished(&self) -> bool {
-        self.at_rest() || self.elapsed >= self.tune.timeout
+        // Let an in-progress sleep check finish instead of timing out
+        // a stationary rig a few ticks before it would settle.
+        self.at_rest() || (self.elapsed >= self.tune.timeout && self.quiet == 0.)
     }
 
     /// Step in seconds. The caller advances Spray once per world tick.
@@ -295,6 +298,7 @@ impl Ragdoll {
             }
             self.separate(h);
             let joint = self.solve(h);
+            contacts.damp(self, &old, h);
             let hit = self.obstacles(terrain, &old, &mut event, h);
             contacts.commit(self, terrain, tiles, spray, h);
             self.limit_energy(&old, self.work - work);

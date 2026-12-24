@@ -14,10 +14,12 @@ struct Print {
     depth: f64,
     radius: f64,
     speed: f64,
+    slip: DVec3,
     rho: f64,
     broken: bool,
     firm: bool,
     mu: f64,
+    drag: f64,
 }
 
 #[derive(Default)]
@@ -176,7 +178,13 @@ impl Contacts {
             } else {
                 2. * r
             };
-            let plough = t.plough * width * fresh.min(2. * r) * load.rho * speed * speed;
+            let plough = t.plough
+                * if free { 0.2 } else { 1. }
+                * width
+                * fresh.min(2. * r)
+                * load.rho
+                * speed
+                * speed;
             reaction -= dir * impulse(b, arm, -dir, speed, mu * j + plough * h);
         }
         if free {
@@ -195,12 +203,16 @@ impl Contacts {
         let print = Print {
             body: i,
             mu,
+            drag: 8. + 3. * f64::from(p.surface.weight(SurfaceKind::Powder))
+                - (1.75 + 5.25 * crate::math::smoothstep(0.8, 0.7, n.y))
+                    * f64::from(p.surface.weight(SurfaceKind::Ice)),
             local,
             from,
             n,
             depth: d,
             radius: r,
-            speed: closing + speed * 0.12,
+            speed: closing + speed * if ski { 0.12 } else { 0.2 },
+            slip,
             rho: load.rho,
             broken,
             firm: p.loading(0.).slope > t.firm_stiffness || (crust && !broken),
@@ -213,6 +225,71 @@ impl Contacts {
             self.prints[k] = print;
         }
         self.counts[index] += 1;
+    }
+
+    // Dampen the connected rig about its centre of mass. A shared scale
+    // keeps internal motion from changing the slide speed or direction.
+    pub fn damp(&self, rag: &mut Ragdoll, old: &[Body; N], h: f64) {
+        let skis = &self.skis[..self.counts[1]];
+        let contact = self.prints[..self.counts[0]]
+            .first()
+            .or_else(|| skis.iter().find(|p| rag.linked(p.body)));
+        let mut mass = 0.;
+        let mut before = DVec3::ZERO;
+        let mut centre = DVec3::ZERO;
+        for i in rag.order {
+            if rag.linked(i) {
+                let b = rag.bodies[i];
+                mass += b.mass;
+                before += old[i].velocity * b.mass;
+                centre += b.velocity * b.mass;
+            }
+        }
+        centre /= mass;
+        let mut slide = centre;
+        if let Some(p) = contact {
+            slide = p.brake(centre, before / mass, p.drag * h);
+            // Damp the last of the sinking motion once the body is down.
+            if p.body < SKI && slide.length_squared() < 1. {
+                slide /= 1. + 80. * h;
+            }
+            rag.last_contact = Some(rag.elapsed);
+        } else if rag
+            .last_contact
+            .is_some_and(|time| rag.elapsed - time < 0.35)
+        {
+            // Brief skips between impacts shouldn't accelerate the slide.
+            slide = centre.clamp_length_max(before.length() / mass);
+        }
+        let mut scale = 1. / (1. + h * if contact.is_some() { 2.5 } else { 0.8 });
+        for i in rag.order {
+            if rag.linked(i) {
+                let speed = (rag.bodies[i].velocity - centre).length();
+                if speed * scale > 4. {
+                    scale = 4. / speed;
+                }
+            }
+        }
+        for i in rag.order {
+            let linked = rag.linked(i);
+            let b = &mut rag.bodies[i];
+            if linked {
+                b.velocity = slide + (b.velocity - centre) * scale;
+                b.spin = b.spin.clamp_length_max(8.) * scale;
+            } else {
+                // Brake arms dig in even when the rails carry very little load.
+                if let Some(p) = skis.iter().find(|p| p.body == i) {
+                    b.velocity = p.brake(
+                        b.velocity,
+                        old[i].velocity,
+                        (6. + 0.045 * b.velocity.length_squared()) * h,
+                    );
+                }
+                b.velocity = b.velocity.clamp_length_max(16.);
+                b.velocity /= 1. + h * 0.12 * (b.velocity.length() - 8.).max(0.);
+                b.spin = b.spin.clamp_length_max(5.) / (1. + 2. * h);
+            }
+        }
     }
 
     pub fn commit(
@@ -278,6 +355,14 @@ impl Contacts {
 }
 
 impl Print {
+    // Limit bounce and ensure a minimum deceleration along the snow.
+    // Keep any stronger braking already supplied by the contact solve.
+    fn brake(&self, v: DVec3, old: DVec3, loss: f64) -> DVec3 {
+        let along = |v: DVec3| v - self.n * v.dot(self.n);
+        let limit = (along(old).length() - loss).max(0.);
+        along(v).clamp_length_max(limit) + self.n * v.dot(self.n).min(0.25)
+    }
+
     fn mark(
         &self,
         end: DVec3,
@@ -290,13 +375,25 @@ impl Print {
         h: f64,
     ) -> f64 {
         let travel = end - self.from;
-        let side = self.n.cross(travel).normalize_or(DVec3::X) * if mirrored { -1. } else { 1. };
+        let side = self.n.cross(self.slip).normalize_or(DVec3::X) * if mirrored { -1. } else { 1. };
         let span = side * self.radius.max(CELL);
         let steps = (ceil(travel.length() / CELL) as usize).max(1);
+        let width = if self.radius >= 0.12 {
+            2
+        } else if self.radius > 0.08 {
+            1
+        } else {
+            0
+        };
+        // A sliding body scuffs the surface even on very stiff snow.
+        let d = if self.firm && self.body < SKI {
+            d.max(t.firm_sink * (self.speed / 4.).min(1.))
+        } else {
+            d
+        };
         let mut moved = 0.;
         for k in 1..=steps {
             let p = self.from + travel * (k as f64 / steps as f64);
-            let width = if self.radius > 0.08 { 1 } else { 0 };
             for offset in -width..=width {
                 let q = p + side * (CELL * f64::from(offset));
                 let depth = if offset == 0 { d } else { 0.8 * d };
@@ -336,9 +433,8 @@ impl Print {
             });
         }
         if airborne > 0. {
-            // Ejected snow carries tangential momentum. The incoming
-            // normal component has already been stopped by the snowpack.
-            let carry = (travel - self.n * travel.dot(self.n)) * (t.spray_carry / h);
+            // Use slip, not swept distance: split corrections aren't motion.
+            let carry = (self.slip * t.spray_carry).clamp_length_max(t.spray_max_speed);
             let kick = (t.spray_lift * self.speed).min(t.spray_max_speed);
             spray.throw(Thrown {
                 edge: [end - span, end + span],

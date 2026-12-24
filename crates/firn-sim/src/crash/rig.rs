@@ -123,7 +123,47 @@ impl Ragdoll {
                 bodies[i].pose.p = bodies[j.parent].pose.point(j.a) - bodies[i].pose.q * j.b;
             }
         }
-        for (i, b) in bodies.iter_mut().enumerate() {
+        // Reflect traversal too: a sequential solver otherwise always favours the left limb.
+        let mut order = core::array::from_fn(|i| i);
+        if s.pelvis.velocity.x < 0. || (s.pelvis.velocity.x == 0. && s.pelvis.spin.z < 0.) {
+            for (a, b) in [(4, 7), (5, 8), (6, 9), (10, 12), (11, 13), (15, 16)] {
+                order.swap(a, b);
+            }
+        }
+        let mut rag = Self {
+            bodies,
+            joints,
+            order,
+            attached: s.attached,
+            tune,
+            rng: Pcg32::new(s.seed, 10),
+            profile: ContactProfile::default(),
+            elapsed: 0.,
+            quiet: 0.,
+            last_contact: None,
+            limp: 0.,
+            overload: [0.; 2],
+            work: 0.,
+            displaced: 0.,
+        };
+        // Fit the limits before assigning momentum. Keep returning the skis
+        // to their incoming angles so the knees and hips share the correction.
+        // Otherwise a buried tip can lift the whole rig on the first tick.
+        for _ in 0..6 {
+            for b in &mut rag.bodies {
+                b.spin = DVec3::ZERO;
+                b.velocity = DVec3::ZERO;
+            }
+            for i in 0..2 {
+                if rag.attached[i] {
+                    let ankle = rag.boot(i).p;
+                    let q = s.feet[i].pose.q;
+                    rag.bodies[SKI + i].pose = Pose::new(ankle - q * ANKLE, q);
+                }
+            }
+            rag.solve(0.001);
+        }
+        for (i, b) in rag.bodies.iter_mut().enumerate() {
             let source = match i {
                 0 => s.pelvis,
                 10 | 11 | 15 => s.feet[0],
@@ -134,14 +174,7 @@ impl Ragdoll {
             b.velocity = source.velocity_at(b.pose.p);
         }
 
-        // Reflect traversal too: a sequential solver otherwise always favours the left limb.
-        let mut order = core::array::from_fn(|i| i);
-        if s.pelvis.velocity.x < 0. || (s.pelvis.velocity.x == 0. && s.pelvis.spin.z < 0.) {
-            for (a, b) in [(4, 7), (5, 8), (6, 9), (10, 12), (11, 13), (15, 16)] {
-                order.swap(a, b);
-            }
-        }
-        let mut ordered = order.map(|i| bodies[i]);
+        let mut ordered = order.map(|i| rag.bodies[i]);
         match_momentum(
             &mut ordered,
             &[
@@ -151,22 +184,8 @@ impl Ragdoll {
                 s.feet[order[16] - 15],
             ],
         );
-        let bodies = order.map(|i| ordered[i]);
-        Self {
-            bodies,
-            joints,
-            order,
-            attached: s.attached,
-            tune,
-            rng: Pcg32::new(s.seed, 10),
-            profile: ContactProfile::default(),
-            elapsed: 0.,
-            quiet: 0.,
-            limp: 0.,
-            overload: [0.; 2],
-            work: 0.,
-            displaced: 0.,
-        }
+        rag.bodies = order.map(|i| ordered[i]);
+        rag
     }
 }
 
