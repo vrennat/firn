@@ -3,6 +3,8 @@
 @group(2) @binding(2) var linear: sampler;
 @group(2) @binding(3) var depth: texture_depth_multisampled_2d;
 
+@group(2) @binding(4) var<storage,read> bounds:array<vec4u,2>;
+
 @fragment fn march(s: Screen) -> @location(0) vec4f {
     let size = vec3f(textureDimensions(lit)) * .125;
     let v = normalize(s.ray);
@@ -21,16 +23,31 @@
     if surface < start {
         return vec4f(0);
     }
+    // Shadow can fall outside the occupied volume. Retain that sample
+    // even when the ray misses the plume entirely.
+    let shade = textureSampleLevel(lit, linear, (v * surface - origin.xyz) / size, 0).y;
+    let near=(origin.xyz+size-.125*vec3f(bounds[0].xyz))*inv;
+    let far=(origin.xyz+.125*vec3f(bounds[1].xyz))*inv;
+    let first=min(near,far);
+    let last=max(near,far);
+    let enter=max(start,max(first.x,max(first.y,first.z)));
+    let finish = min(surface, end);
+    let leave=min(finish,min(last.x,min(last.y,last.z)));
+    if bounds[1].x==0u || enter>=leave {
+        return vec4f(0.,0.,0.,shade*.31);
+    }
     let back = pow(saturate(dot(v, frame.sun.xyz)), 5.);
     let stride = .197;
     var fog = vec4f(0);
-    let shade = textureSampleLevel(lit, linear, (v * surface - origin.xyz) / size, 0).y;
-    let finish = min(surface, end);
+
     let jitter = .37 + .26*hash(floor(s.pos.xy));
     // Evaluate terrain lighting at the plume's depth, independently of
     // ray jitter. Avoid a binary shadow change on the first occupied voxel.
     let visibility = sunlight(v*clamp(length(origin.xyz+size*.5),start,finish),vec3f(0,1,0));
-    for (var t = start + jitter * stride; t < finish; t += stride) {
+    // Keep the original sampling phase as the bounds expand or shrink.
+    let initial=start+jitter*stride;
+    let skip=max(0.,floor((enter-initial)/stride));
+    for (var t = initial+skip*stride; t < leave; t += stride) {
         let p = t * v;
         let d = textureSampleLevel(lit, linear, (p - origin.xyz) / size, 0).xy;
         if d.x > .0001 {
