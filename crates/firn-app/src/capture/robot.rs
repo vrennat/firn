@@ -24,6 +24,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         .split_once('-')
         .ok_or("expected robot-{hill|mountain}-action")?;
     let (trial, frames) = match action {
+        "links" => ("links-firm", 45),
         "carve" => ("links-firm", 105),
         "slip" => ("slip", 114),
         "powder" => ("links-powder", 116),
@@ -72,12 +73,17 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
             let world = load_or_generate_sync(preset, &snow)?;
             (spawn.x, spawn.z) = if powder || crash {
                 (1570., 610.)
+            } else if action == "links" {
+                // The lower piste gives the pilot room for three full
+                // changes of direction before the runout.
+                let mountain = firn_world::Mountain::parse(firn_world::MOUNTAIN)?;
+                (mountain.piste_x(2800.), 2800.)
             } else {
                 (2850., 1080.)
             };
             let n = world.surface(spawn.x, spawn.z).normal();
             let down = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
-            spawn.heading = glam::DQuat::from_rotation_y(-trial.start) * down;
+            spawn.heading = glam::DQuat::from_rotation_y(trial.start) * down;
             let setup = Setup {
                 wind: crate::ride::wind_from_preset(preset),
                 seed: preset.seed,
@@ -119,7 +125,12 @@ pub(super) fn run(
         "{}x{} scale {} medium {}",
         size[0], size[1], renderer.cfg.scale, renderer.cfg.medium
     );
-    for frame in 1..=642 + frames {
+    let mut frame = 0;
+    loop {
+        frame += 1;
+        if end == 0 && frame > 600 {
+            return Err("pilot did not crash".into());
+        }
         let sample = end != 0 && frame > end + 30;
         if sample {
             renderer.timer = crate::timing::Timer::new(&gpu.device);
@@ -165,7 +176,10 @@ pub(super) fn run(
             wait();
             let span = timer.span_ms().ok_or("missing GPU interval")?;
             let passes = timer.sample().ok_or("missing GPU passes")?;
-            writeln!(csv,"{measured},{:?},{:.3},{ticks},{worst:.3},{sim:.5},{:.5},{cpu:.5},{span:.5},{whole:.5},{}",s.mode, s.velocity.length(), renderer.fill_ms, passes.map(|x|format!("{x:.5}")).join(",")).unwrap();
+            writeln!(csv,
+                "{measured},{:?},{:.3},{ticks},{worst:.3},{sim:.5},{:.5},{cpu:.5},{span:.5},{whole:.5},{}",
+                s.mode, s.velocity.length(), renderer.fill_ms, passes.map(|x|format!("{x:.5}")).join(",")
+            ).unwrap();
             measured += 1;
             if measured == frames {
                 return fs::write(out.join(format!("{name}-{}x{}.csv", size[0], size[1])), csv)
@@ -199,5 +213,4 @@ pub(super) fn run(
             }
         }
     }
-    Err("pilot did not crash".into())
 }
