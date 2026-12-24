@@ -458,7 +458,8 @@ fn surfaceColor(t:Tile)->vec4f{
     let drift=big.r+.45*small.r;
     let grain=field(p*vec2f(68.-wind*36.,76.+24.*wind)+drift).xy-.5;
     let fine = 1. - smoothstep(.005, .025, footprint);
-    let ribs = sin(lines) * cord * ribFilter * (1. - track);
+    // Loose snow lies on the ribs where a body slid. A ski throws up less.
+    let ribs = sin(lines) * cord * ribFilter * (1. - max(track, smoothstep(.002, .006, cut.z)));
     // Wind scour leaves long asymmetric flutes and short crossing
     // capillaries. Both disappear before their wavelength is subpixel.
     let fetch=vec2f(.94*p.x+.34*p.y,.94*p.y-.34*p.x);

@@ -1342,6 +1342,46 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
     assert!(game.ride.snow().1.cell(end_sample.x, end_sample.z).packed > 0.);
 }
 
+/// A body digs in the cells of the game, and a replay has cells of its own.
+#[test]
+fn a_replay_digs_the_trough_of_a_fallen_body() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    let mut at = DVec3::ZERO;
+    for i in 0..60 {
+        let input = InputFrame::from_axes(0., 0., 0., 0., Buttons::default());
+        game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
+        if i == 0 {
+            at = game.last_snapshot.com + DVec3::X * 3.;
+        }
+        // A hip slides down the hill beside the skis.
+        let mark = firn_sim::snow::SkiMark {
+            position: at + DVec3::Z * 0.1 * f64::from(i),
+            along: DVec3::Z,
+            across: DVec3::X,
+            half_width: 0.14,
+            length: 0.1,
+            depth: [0.3; 2],
+            ski: firn_sim::snow::BODY,
+            ..Default::default()
+        };
+        game.ride.keep_marks(&[mark]);
+        let marks = game.ride.take_replay_marks();
+        game.record_live_marks(&marks);
+    }
+    game.enter_replay();
+    let end = game.replay_player.as_ref().unwrap().clip().end_time();
+    game.apply_command(UiCommand::ReplayTogglePause);
+    game.apply_command(UiCommand::ReplayScrub(end));
+    let idle = InputFrame::default();
+    game.step_frame(1.0 / 60.0, idle, DVec2::ZERO, MenuActions::default());
+    let tiles = game.replay_tiles().unwrap();
+    let dug = |x: f64, z: f64| tiles.cell(at.x + x, at.z + z).packed;
+    assert!((1..50).all(|i| dug(0., 0.1 * f64::from(i)) == 0.3));
+    assert!(dug(0.1, 2.) > 0.2 && dug(-0.1, 2.) > 0.2);
+    assert_eq!(dug(0.3, 2.), 0.);
+}
+
 #[test]
 fn a_replay_shows_the_pole_marks_and_leaves_the_snow_cells_alone() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();

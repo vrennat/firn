@@ -435,7 +435,7 @@ stage 2 comparison only.
 | Groove record | 5 mm sideways, 0.1 mm deep, a sample every 2 cm of travel | A few ski lengths | The cut each edge leaves on firm snow, so the tail rides in the shovel's groove |
 | Contact tiles | 5 cm cells, 64 × 64 per tile | The session | Height change, mass change, compaction, flags (crust broken, scraped, debris) |
 | Shelf | The same 5 cm cells, packed to a twentieth of the size | The session, 40,000 tiles | Tiles nobody has touched for a while |
-| Ski lines | Bands of up to half a metre, 40 bytes each | The session, 2 million | Where each ski and pole went, how wide, how deep, how polished and in how hard snow. For drawing only |
+| Ski lines | Bands of up to half a metre, 40 bytes each | The session, 2 million | Where each ski, pole and part of a fallen body went, how wide, how deep, how polished and in how hard snow. For drawing only |
 
 Starting design for the groove record: a ring buffer of samples per edge,
 queried by the stations behind. A fine scrolling grid under each ski is an
@@ -954,6 +954,7 @@ drawn, or it is out of reach.
 | Sparkle | View-dependent hashed glints, stable with distance. Density and size follow grain type: most on surface hoar and cold new snow, none when wet. |
 | Surface type | Roughness, tint and detail normal per snow type: matte powder, striped corduroy, glossy blue ice, rippled wind-pack, dull wet snow |
 | Tracks | Normals from the deformed height; cavity darkening; glossier where compacted; short screen-space contact shadows on rims. A pixel that covers a long strip of snow at a flat angle takes up to 8 samples along it, so thin lines do not break into dots |
+| Falls | Every part of the body and both skis mark the snow where they touch it (`crash/marks.rs`, `smear` in `grooves.wgsl`): a trough with clods around it in soft snow, a shallow combed smear with crumbs on firm, flat white scratches on ice. Marks stay for the session, and a replay digs the same trough |
 | Weather | The contact profile's surface descriptors drive all of the above |
 
 ### 12.5 Light, sky and air

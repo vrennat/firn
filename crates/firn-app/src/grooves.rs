@@ -3,11 +3,11 @@
 //! lines further out. World coordinates wrap modulo the side of a map. Only
 //! newly exposed texels are cleared, and the old tracks there printed again.
 use crate::{
-    bands::{Band, Bands, POLE, SLICES, aside, ice, single, wipes},
+    bands::{Band, Bands, LIMB, POLE, SLICES, aside, ice, limb, single, wipes},
     poles::FIRST as POLES,
     render::*,
 };
-use firn_sim::snow::SkiMark;
+use firn_sim::snow::{BODY, SkiMark};
 use glam::{DVec2, IVec2, Vec2, Vec3Swizzles, Vec4};
 use std::collections::VecDeque;
 use wgpu::*;
@@ -165,6 +165,11 @@ impl Map {
     }
     /// The quads of a band, twice where it lies across the seam of the map.
     fn lay(&self, band: &Band, out: &mut Vec<[Vec4; 4]>) {
+        let kind = match band.pressure {
+            POLE => 1.,
+            LIMB => 2.,
+            _ => 0.,
+        };
         let side = self.side();
         let mid = DVec2::new(band.at[0].into(), band.at[1].into());
         let rel = (mid - self.centre()).as_vec2();
@@ -194,12 +199,7 @@ impl Map {
                     Vec4::new(uv.x + x, uv.y + y, axis.x, axis.y),
                     Vec4::new(normal.x, normal.y, width, side),
                     Vec4::new(band.depth[0], band.depth[1], band.skid, band.pressure),
-                    Vec4::new(
-                        rel.x,
-                        rel.y,
-                        f32::from(band.pressure == POLE),
-                        ice(band.hardness),
-                    ),
+                    Vec4::new(rel.x, rel.y, kind, ice(band.hardness)),
                 ]);
             }
         }
@@ -303,6 +303,9 @@ impl Grooves {
     /// The newest mark as a band, joined to the one before it. `None` if other
     /// marks show the same.
     fn fresh(&mut self, m: SkiMark) -> Option<Band> {
+        if m.ski >= BODY {
+            return Some(limb(&m));
+        }
         let pen = usize::from(m.ski).min(3);
         let point = m.position.xz();
         let along = m.along.xz().normalize_or_zero();
@@ -544,6 +547,66 @@ mod tests {
             // Faint, but still a line and no row of dots.
             let least = now.iter().copied().fold(f32::MAX, f32::min);
             assert!(least > 0.5 * mean(&now), "{kind}: {now:?}");
+        }
+    }
+
+    /// A hip slides along Z and leaves a mark every 12 cm.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_sliding_body_scuffs_firm_snow_and_dusts_ice_and_leaves_powder_to_the_cells() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let slide = |hardness, depth| {
+            let mut map = Grooves::new(&g.device);
+            let mut bands = Bands::default();
+            let marks = (0..20).map(|i| SkiMark {
+                position: DVec3::new(1.6, 0., 0.3 + 0.12 * f64::from(i)),
+                along: DVec3::Z,
+                across: DVec3::X,
+                half_width: 0.09,
+                length: 0.12,
+                depth: [depth; 2],
+                slip: 8.,
+                hardness,
+                ski: BODY,
+                ..Default::default()
+            });
+            let mut e = g.device.create_command_encoder(&Default::default());
+            map.stamp(&g, &mut e, DVec2::ZERO, marks.collect(), &mut bands, None);
+            g.queue.submit([e.finish()]);
+            let new = square(&g, &map);
+            // Skied past again, from the store alone.
+            map.reset();
+            let mut e = g.device.create_command_encoder(&Default::default());
+            map.stamp(&g, &mut e, DVec2::ZERO, vec![], &mut bands, None);
+            g.queue.submit([e.finish()]);
+            assert!(new == square(&g, &map));
+            new
+        };
+        let [firm, ice, soft] = [(0.7, 0.003), (1., 0.003), (0.1, 0.25)].map(|(h, d)| slide(h, d));
+        // The mean over 1.6 m of the slide, from 1.2 m left of it to 1.2 m right.
+        let mean = |shot: &[[u8; 4]], of: &dyn Fn(&[u8; 4]) -> f32, x: std::ops::Range<usize>| {
+            let rows = shot.chunks(256).skip(50).take(128);
+            let sum: f32 = rows.flat_map(|row| &row[x.clone()]).map(of).sum();
+            sum / (128 * x.len()) as f32
+        };
+        let deep = |t: &[u8; 4]| (f32::from(t[0]) / 255.).powi(2) * 0.38;
+        let loose = |t: &[u8; 4]| f32::from(t[1]) / 255.;
+        let (middle, beside, away) = (123..134, 138..146, 160..256);
+        let [scuffed, scratched] = [&firm, &ice].map(|s| mean(s, &dark, middle.clone()));
+        assert!((0.08..0.35).contains(&scuffed), "{scuffed}");
+        assert!(scratched > 0.01 && scratched < 0.6 * scuffed, "{scratched}");
+        let [firm_deep, ice_deep] = [&firm, &ice].map(|s| mean(s, &deep, middle.clone()));
+        assert!((0.001..0.004).contains(&firm_deep), "{firm_deep}");
+        assert!(ice_deep < 0.0008, "{ice_deep}");
+        for (shot, least) in [(&firm, 0.05), (&ice, 0.03)] {
+            assert!(mean(shot, &loose, middle.clone()) > least);
+        }
+        // In powder nothing but lumps beside the trough.
+        assert_eq!(mean(&soft, &dark, 0..256), 0.);
+        assert_eq!(mean(&soft, &deep, 0..256), 0.);
+        assert!(mean(&soft, &loose, beside) > 0.03);
+        for shot in [&firm, &ice, &soft] {
+            assert_eq!(mean(shot, &loose, away.clone()), 0.);
         }
     }
 
