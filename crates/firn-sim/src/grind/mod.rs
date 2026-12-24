@@ -22,8 +22,11 @@ pub use tuning::GrindTuning;
 
 use crate::input::InputFrame;
 use crate::math::{G, atan2, clamp, cos, exp, fabs, fmax, fmin, sin, sqrt};
-use crate::skier::{Drive, Hand, Skier};
+use crate::skier::{Drive, Hand, Pop, Skier};
 use crate::terrain::Terrain;
+
+/// How long after the last touch a crouch let go is still a pop, s.
+const LATE: f64 = 0.08;
 
 /// Ticks between two looks for a rail ahead.
 const LOOK: u32 = 12;
@@ -104,6 +107,10 @@ pub struct Grind {
     /// Which rail, and how far along it the skier is.
     pub rail: usize,
     pub s: f64,
+    /// Crouch and let go, on a rail as on the snow.
+    legs: Pop,
+    /// Seconds for which a crouch let go still counts.
+    stands: f64,
     /// How far the stance for a rail has replaced skiing, 0 to 1.
     pub weight: f64,
     /// Where the skis should point by now off the way ahead, + to the left, rad
@@ -229,8 +236,17 @@ impl Grind {
         }
         self.time += dt;
         self.rest = fmax(self.rest - dt, 0.0);
-        self.scrub = input.left();
-        let extend = input.right() > 0.5;
+        self.scrub = input.slow();
+        // Just off the end of a rail is not too late.
+        self.stands = if self.touching() || s.control.sense.contact.iter().sum::<f64>() > 0.5 {
+            LATE
+        } else {
+            fmax(self.stands - dt, 0.0)
+        };
+        let legs = self
+            .legs
+            .step(&s.tune.pop, input.body(), self.stands > 0.0, dt);
+        let extend = legs.extend > 0.5;
         self.asked = if extend && !self.extended {
             self.tune.memory
         } else {
@@ -289,13 +305,17 @@ impl Grind {
             return *input;
         }
         let help = self.pull.dot(s.control.sense.right) * self.tune.steer;
-        InputFrame::from_axes(
+        let help = InputFrame::from_axes(
             clamp(input.steer() + help, -1.0, 1.0),
-            input.stance(),
-            input.right(),
-            input.left(),
+            0.0,
+            0.0,
+            0.0,
             input.buttons,
-        )
+        );
+        InputFrame {
+            steer: help.steer,
+            ..*input
+        }
     }
 
     /// Looks for a rail the skier is heading for and lines them up with it.

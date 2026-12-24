@@ -84,7 +84,7 @@ fn start(x: f64, speed: f64) -> Spawn {
 }
 
 fn keys(steer: f64, extend: f64) -> InputFrame {
-    InputFrame::from_axes(steer, 0.0, extend, 0.0, Buttons::default())
+    InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default()).with_body(extend, 0.0)
 }
 
 struct Ride {

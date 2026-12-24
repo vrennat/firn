@@ -557,26 +557,35 @@ option only for now". Scheme B was built and removed.
 | --- | --- |
 | Stick left-right | Turn commitment: edge angle, lean and steering |
 | Stick up-down | Fore-aft stance |
-| Right trigger | Extend legs and build pressure |
-| Left trigger | Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip. With the stick forward: a tuck. In the air: a hand on the boot, only for the look |
-| A | Push off with both poles, stroke after stroke while held, up to 9 m/s. Not with the left trigger held |
+| Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 10 m/s. From 4 to 8 m/s on this turns into a tuck, which opens as far as the skier turns. Not with the left trigger held |
+| Left trigger | Slow down. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
+| Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
+| Right stick up | Stand tall. In the air: stretch out, only for the look |
+| A | Go, as with the whole right trigger |
 | X (hold) | Restart at pin |
 | Y | Set pin |
-| Right stick | Camera |
+| LB and right stick | Camera |
+
+Playtest, 2026-12-24: "I odn't think L2 and R2 feel great on the ground. I think L2 and
+forward to bomb is weird. I also think maybe moving some stuff to the right stick
+could be helpful too?" and "the pushing offf with x still doesn't feel right". In their
+runs the old right trigger (stretch the legs) was down 0 to 3% of the time, the left one
+mostly together with the stick forward, and A was held at 10 to 25 m/s, where it did
+nothing. The rest of the layout is the agent's choice.
 
 Carving and skidding are not separate modes. Steering torque is
 always applied. A loaded, edged ski resists it and carves. An unloaded or flat
 ski pivots. So a hockey stop is one move: hold the left trigger and turn. The
 body comes up over the skis first, then they swing.
 
-Keyboard: A/D turn, W/S stance, Space extend, Shift wedge or stop. The screen shows
-how to turn and stop while skiing.
+Keyboard: A/D turn, W go, S or Shift slow down, Space crouch and pop, E stand tall,
+arrows look around, Enter go. The screen shows how to turn, go and stop while skiing.
 
 **On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
 "jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments
 the skier is eased sideways over it, and balance takes care of itself. A tap to a
-side lays the skis across or back, a held stick steps off, the right trigger pops
-off, the left one slows. Thin rails turn the skis across by themselves. Help acts
+side lays the skis across or back, a held stick steps off, a crouch let go pops
+off, the left trigger slows. Thin rails turn the skis across by themselves. Help acts
 only across the way ahead, so a rail never adds speed. Legs that touch the side of a
 rail are pushed off; only a hard hit (6 m/s) is a fall. Nothing is scored.
 `docs/rails.md` has the numbers.
@@ -665,7 +674,7 @@ the slope, the more it may take: nothing on the flat, all of it from about 23°.
 Skis across the path or a skier upside down get no help, and a landing that
 still meets the snow at more than about 9 m/s is let go.
 
-In the air the left trigger is a grab. Still held at the touch, it does nothing
+A left trigger that was down in the air does nothing at the touch
 for 0.3 s and then becomes a brake again over half a second, or at once when it is
 let go and pressed again.
 
@@ -782,7 +791,7 @@ for everybody, and boots and skis keep their real size.
    bends the knees. Hands, hips and boots are never quite still and never alike,
    and every flight has its own small differences. The same controls as on the snow
    do something here: the stick swings the skis to its side and the shoulders the
-   other way, the left trigger holds a boot, the right one the stretched pose. The
+   other way, the right stick holds a boot, or up the stretched pose. The
    wind lifts the hem of the jacket.
    The simulation decides where the skier flies and lands. Only here the drawn legs
    and skis leave their place in it, by half a metre at most, and they are back

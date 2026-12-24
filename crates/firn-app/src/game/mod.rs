@@ -171,8 +171,7 @@ impl AttractPilot {
         self.crash_wait = 0.0;
         let steer = (self.clock * 1.15).sin() * 0.42;
         let stance = 0.12 + 0.08 * (self.clock * 2.3).cos();
-        let right = (0.25 + 0.20 * steer.abs()).clamp(0.0, 0.6);
-        InputFrame::from_axes(steer, stance, right, 0.0, Buttons::default())
+        InputFrame::from_axes(steer, stance, 0.0, 0.0, Buttons::default())
     }
 }
 
@@ -290,7 +289,7 @@ pub struct GameSession {
     replay_cfg: ReplayConfig,
     load_error: Option<String>,
     menu_buttons: Buttons,
-    menu_extend: bool,
+    menu_space: bool,
     pad_style: PadStyle,
     controller_name: Option<String>,
     pending_spray: Vec<(f64, firn_sim::snow::Thrown)>,
@@ -384,7 +383,7 @@ impl GameSession {
             replay_cfg,
             load_error: None,
             menu_buttons: Buttons::default(),
-            menu_extend: false,
+            menu_space: false,
             pad_style: PadStyle::Xbox,
             controller_name: None,
             pending_spray: Vec::new(),
@@ -685,15 +684,16 @@ impl GameSession {
         // released after navigation before they can act on the skier.
         if self.screen != Screen::Skiing || self.scout_from_overview {
             self.menu_buttons = input.buttons;
-            self.menu_extend = actions.confirm && input.right_trigger == u16::MAX
-                || self.menu_extend && input.right_trigger != 0;
+            self.menu_space =
+                actions.confirm && input.go == u16::MAX || self.menu_space && input.go != 0;
+        } else {
+            self.menu_space &= input.body != 0;
         }
         self.menu_buttons.0 &= input.buttons.0;
-        self.menu_extend &= input.right_trigger != 0;
         // Space doubles as menu confirm but controls elevation or zoom in camera views.
         // Enter and pad A also set POLE_PUSH, even with a trigger held.
-        let camera_confirm = actions.confirm
-            && (input.right_trigger != u16::MAX || input.buttons.has(Buttons::POLE_PUSH));
+        let camera_confirm =
+            actions.confirm && (input.go != u16::MAX || input.buttons.has(Buttons::POLE_PUSH));
         let dt_clamped = dt.clamp(0.0, 0.05);
         if self.settings.reduced_motion {
             self.transition_t = 1.0;

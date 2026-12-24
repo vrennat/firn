@@ -20,6 +20,7 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 use super::flight::{Flight, Held};
+use super::pop::Pop;
 use super::steady::{Guide, Plan};
 use super::{ANKLE, Skier, SkierTuning};
 use crate::input::InputFrame;
@@ -101,9 +102,14 @@ pub struct Drive {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Controller {
-    /// Left trigger less the right one. Only the drawn skier looks at it.
+    /// The right stick: 1 draws the knees up, -1 stretches out, and to the right.
+    /// In the air only the drawn skier looks at it.
     #[serde(default)]
     pub draw: f64,
+    #[serde(default)]
+    pub side: f64,
+    #[serde(default)]
+    pop: Pop,
     pub sense: Sense,
     /// Stick after the human reaction limit, -1 to 1.
     pub turn: f64,
@@ -483,8 +489,12 @@ impl Controller {
         // A held stop ends with the skier standing across the slope.
         // Ease out of the pivot onto the uphill edges. A centred stick
         // with LT still means sideslip, and steering alone steps around.
-        let extend = input.right();
-        let flex = self.held.step(&t.flight, input.left(), ground >= 0.5, dt);
+        let go = input.go();
+        let slowing = self.held.step(&t.flight, input.slow(), ground >= 0.5, dt);
+        let flex = slowing;
+        let legs = self.pop.step(&t.pop, input.body(), ground >= 0.5, dt);
+        let extend = legs.extend;
+        let popping = legs.pop;
         let stopping = fmax(flex, self.drift * extend);
         let downhill = fmax(0.025, sqrt(h.y * h.y + right.y * right.y));
         let across = smoothstep(0.25, 0.9, right.y * stick.signum() / downhill);
@@ -498,9 +508,10 @@ impl Controller {
         let standing = smoothstep(0.9, 1.0, plant) * fmax(room, f.soft);
         self.turn += clamp(stick * (1.0 - standing) - self.turn, -most, most);
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
-        // The right trigger stretches the legs. The left one shortens them, which
-        // takes weight off the skis and lets them slip or swing.
-        self.draw = input.left() - input.right();
+        // Slowing down shortens the legs, which takes weight off the skis and lets
+        // them slip or swing. A tuck or a crouch only bends them.
+        self.draw = -input.body();
+        self.side = input.side();
         let given = extend;
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.
@@ -540,13 +551,11 @@ impl Controller {
         let drift = self.drift * lerp(1.0, slash, mired) * (1.0 - standing);
         let flex = flex * (1.0 - standing);
         // The left trigger alone, with the skis pointed down the hill, is a
-        // wedge. Across the hill it still lets them slip, and leaning forward
-        // with it is a tuck.
+        // wedge. Across the hill it still lets them slip.
         let level = sqrt(h.y * h.y + right.y * right.y);
         let downhill = smoothstep(0.45, 0.8, (0.05 - h.y) / fmax(level, 0.05));
-        let forward = smoothstep(0.2, 0.6, input.stance());
         let straight = (1.0 - self.aside) * (1.0 - smoothstep(0.3, 0.6, fabs(f.skid)));
-        let to = flex * downhill * straight * (1.0 - forward) * ground;
+        let to = flex * downhill * straight * ground;
         self.wedge += (to - self.wedge) * ease(dt, 0.12);
         let wedge = self.wedge;
         let [turned_in, rolled_in] = t.wedge_soft.map(|share| lerp(1.0, share, f.soft) * wedge);
@@ -558,12 +567,14 @@ impl Controller {
         // In deep snow absorb the load with the legs, but keep the
         // slower lean and edge changes of a powder turn.
         let hard_skid = bracing * (1.0 - mired);
-        let tuck = flex * (1.0 - fabs(stick)) * forward;
+        let fast = smoothstep(t.tuck_from[0], t.tuck_from[1], f.speed);
+        let tuck = go * (1.0 - fabs(stick)) * fast * (1.0 - slowing);
+        let down = fmax(flex, fmax(tuck, legs.crouch)) * (1.0 - extend);
         let [low, rest, high] = t.leg;
         let wanted = if ground < 0.5 {
             lerp(rest, high, 0.5)
         } else {
-            let raised = rest + (high - rest) * extend - (rest - low) * flex;
+            let raised = rest + (high - rest) * extend - (rest - low) * down;
             lerp(raised, low + (rest - low) * 0.32 * extend, bracing)
         };
         // On a curved wall the legs also work with the bend.
@@ -1171,6 +1182,13 @@ impl Controller {
             -0.5 * G,
             catch,
         );
+        // A pop throws the body up, and it takes the skis along.
+        let rise = if popping > 0.0 && over == 0.0 {
+            let slow = f.offset_rate.z < t.pop.speed * popping;
+            fmax(rise, f64::from(slow) * t.pop.strength * G)
+        } else {
+            rise
+        };
         // Soften the legs as the skis pass under the hips. The spring
         // takes the load back as they compress.
         let release = transfer * (1.0 - smoothstep(0.0, 0.18, fabs(self.edge)));

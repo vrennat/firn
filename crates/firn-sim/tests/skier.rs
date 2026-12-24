@@ -27,7 +27,7 @@ fn stand(hill: &Plane, heading: DVec3, speed: f64, setup: Setup) -> Sim {
 }
 
 fn stick(steer: f64, right: f64, left: f64) -> InputFrame {
-    InputFrame::from_axes(steer, 0.0, right, left, Buttons::default())
+    InputFrame::from_axes(steer, 0.0, 0.0, left, Buttons::default()).with_body(right, 0.0)
 }
 
 fn seconds(t: f64) -> usize {

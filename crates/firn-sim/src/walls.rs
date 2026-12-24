@@ -135,7 +135,7 @@ impl Rider {
                 pop = 1.0;
             }
         }
-        InputFrame::from_axes(turn, 0.0, pop, 0.0, Buttons::default())
+        InputFrame::from_axes(turn, 0.0, 0.0, 0.0, Buttons::default()).with_body(pop, 0.0)
     }
 }
 
@@ -303,7 +303,7 @@ pub fn line(sim: &Sim, input: &InputFrame, terrain: &dyn Terrain) -> Option<Stri
         c.edge.to_degrees(),
         f.skid.to_degrees(),
         input.steer(),
-        input.right(),
+        input.body(),
         sim.skier.ride.flight().map_or(-1.0, |f| f[1])
     ))
 }
