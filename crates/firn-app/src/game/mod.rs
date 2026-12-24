@@ -409,7 +409,7 @@ impl GameSession {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn rebake(&mut self) {
         let preset = self.active_weather();
-        if let Some(world) = self.ride.hill.world_mut() {
+        if let Some(world) = self.ride.world_mut() {
             world.apply_conditions(&preset, &self.snow_tune);
             self.weather_key = Some(WeatherKey {
                 weather_index: self.settings.weather_index,

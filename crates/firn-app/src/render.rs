@@ -249,6 +249,8 @@ pub struct Renderer {
     sky: RenderPipeline,
     caster: RenderPipeline,
     clip: Clip,
+    /// Which hill the snow mesh and the tracks were drawn for.
+    ground: u64,
     grooves: crate::grooves::Grooves,
     frames: [Buffer; 3],
     groups: [BindGroup; 3],
@@ -366,6 +368,7 @@ impl Renderer {
             sky,
             caster,
             clip,
+            ground: 0,
             grooves,
             frames,
             groups,
@@ -462,10 +465,12 @@ impl Renderer {
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
-        if reset_clip_snow {
+        // Another hill, or new snow on this one: nothing drawn so far is right.
+        let moved = std::mem::replace(&mut self.ground, ride.ground()) != ride.ground();
+        if reset_clip_snow || moved {
             self.clip.reset_snow(&g.queue);
         }
-        if reset_grooves {
+        if reset_grooves || moved {
             self.grooves.reset();
         }
         let marks = match override_marks {
@@ -486,7 +491,7 @@ impl Renderer {
             .try_normalize()
             .filter(|v| v.y.abs() < 0.99999)
             .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
-        self.ranges.prepare(g, &ride.hill, sun, &mut self.light);
+        self.ranges.prepare(g, ride, sun, &mut self.light);
         let vp = view.matrix(w as f32 / h as f32);
         let wind_raw = ride.wind();
         let (hill, live_tiles, spray, extras) = ride.snow();

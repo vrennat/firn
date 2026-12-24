@@ -120,7 +120,7 @@ impl GameSession {
             return Err("Mountain unavailable".into());
         }
         if self.weather_key.as_ref() != Some(&desired_key)
-            && let Some(world) = self.ride.hill.world_mut()
+            && let Some(world) = self.ride.world_mut()
         {
             world.apply_conditions(&preset, &self.snow_tune);
             self.drop_infos = build_drop_infos(world);

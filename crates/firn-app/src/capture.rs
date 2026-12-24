@@ -56,7 +56,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         return robot::run(name, out, frames, &gpu, &texture, renderer);
     }
     let mut ride = match name {
-        "groomed-carve" | "sled" | "vista" => Ride::new(Lane::Groomed),
+        "groomed-carve" | "sled" | "vista" | "hill-north" | "hill-south" | "hill-east"
+        | "hill-west" => Ride::new(Lane::Groomed),
         "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
         "ice" => Ride::new(Lane::Ice),
         "couloir" => Ride::mountain(1, Some((893., 530.)))?,
@@ -110,9 +111,11 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         at = glam::DVec3::new(-7., ride.hill.height(-7., 138.) + 5., 138.);
     }
     use glam::DVec3;
-    if let Some((location @ ("summit" | "valley"), direction)) = name.split_once('-') {
+    if let Some((location @ ("summit" | "valley" | "hill"), direction)) = name.split_once('-') {
         let (x, z, height, pitch) = if location == "summit" {
             (1140., 433., 28., -0.22)
+        } else if location == "hill" {
+            (52., 158., 4., -0.16)
         } else {
             (1580., 3020., 5., 0.064)
         };
@@ -309,4 +312,72 @@ fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {
     buffer.unmap();
     drop(buffer);
     pixels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: [u32; 2] = [480, 300];
+
+    /// The hill as seen from `eye`, looking down it and a little to the left.
+    fn picture(gpu: &Gpu, renderer: &mut Renderer, ride: &mut Ride, x: f64, z: f64) -> Vec<u8> {
+        let extent = Extent3d {
+            width: SIZE[0],
+            height: SIZE[1],
+            depth_or_array_layers: 1,
+        };
+        let texture = gpu.device.create_texture(&TextureDescriptor {
+            label: None,
+            size: extent,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            mip_level_count: 1,
+            sample_count: 1,
+            view_formats: &[],
+        });
+        let s = ride.advance(0., Default::default());
+        let mut view =
+            Camera::default().update(&s, &*ride.hill, 0., Default::default(), Default::default());
+        view.eye = glam::DVec3::new(x, ride.hill.height(x, z) + 4., z);
+        view.direction = glam::DVec3::new(0.45, -0.16, 0.9).normalize();
+        view.roll = 0.;
+        renderer.camera_cut();
+        renderer.freeze(gpu);
+        let target = texture.create_view(&Default::default());
+        renderer.draw(gpu, &target, SIZE, ride, &s, view);
+        let pixels = read_pixels(gpu, &texture, extent);
+        renderer.thaw();
+        pixels
+    }
+
+    /// After a mountain run the Test Hill once kept the mountain's far ground,
+    /// distant range and baked shadows.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn another_hill_leaves_nothing_of_the_last_one() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let format = TextureFormat::Rgba8UnormSrgb;
+        let mut hill = Ride::new(Lane::Groomed);
+        let mut mountain = Ride::mountain(5, None).unwrap();
+        let mut hill_shot = |r: &mut Renderer| picture(&gpu, r, &mut hill, 52., 158.);
+        let mut mountain_shot = |r: &mut Renderer| picture(&gpu, r, &mut mountain, 2850., 1080.);
+        let (mut a, mut b) = (Renderer::new(&gpu, format), Renderer::new(&gpu, format));
+        let fresh = hill_shot(&mut a);
+        let mountain_later = mountain_shot(&mut a);
+        let mountain_fresh = mountain_shot(&mut b);
+        let hill_later = hill_shot(&mut b);
+        for (name, now, then) in [
+            ("Test Hill", &hill_later, &fresh),
+            ("mountain", &mountain_later, &mountain_fresh),
+        ] {
+            let off = (now.as_chunks::<4>().0.iter())
+                .zip(then.as_chunks::<4>().0)
+                .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 8))
+                .count();
+            println!("{name}: {off} pixels differ");
+            assert!(off < 150, "{name}: {off} pixels differ from a fresh start");
+        }
+    }
 }

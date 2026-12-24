@@ -50,6 +50,7 @@ pub fn stages(d: &Device, groups: &[&BindGroupLayout]) -> PipelineLayout {
 pub struct Light {
     pub views: [TextureView; 2],
     atlas: TextureView,
+    clear: TextureView,
     pub layout: BindGroupLayout,
     pub group: BindGroup,
     pub bounds: Vec4,
@@ -93,14 +94,21 @@ impl Light {
             1,
             TextureUsages::TEXTURE_BINDING,
         );
-        let group = Self::bind_map(d, &layout, &atlas, &clear.create_view(&Default::default()));
+        let clear = clear.create_view(&Default::default());
+        let group = Self::bind_map(d, &layout, &atlas, &clear);
         Self {
+            clear,
             views,
             atlas,
             layout,
             group,
             bounds: Vec4::ZERO,
         }
+    }
+    /// No distant shadows: for a hill without a baked map.
+    pub fn open_sky(&mut self, d: &Device) {
+        self.group = Self::bind_map(d, &self.layout, &self.atlas, &self.clear);
+        self.bounds = Vec4::ZERO;
     }
     /// Red channel stores blocked sunlight. Bounds are min XZ and reciprocal extent.
     pub fn baked(&mut self, d: &Device, map: &TextureView, bounds: Vec4) {

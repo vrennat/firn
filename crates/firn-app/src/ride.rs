@@ -48,14 +48,6 @@ impl Hill {
             Self::Fixture(_) => None,
         }
     }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn world_mut(&mut self) -> Option<&mut World> {
-        match self {
-            Self::Mountain(w) => Some(&mut w.0),
-            Self::Fixture(_) => None,
-        }
-    }
 }
 
 enum Driver {
@@ -178,10 +170,18 @@ pub struct Ride {
     inputs: Vec<(InputFrame, u32)>,
     /// Counts how often the skier was put on the snow, across all rides.
     start: u64,
+    /// Which hill, under which snow, across all rides.
+    ground: u64,
     /// Where that was.
     spawned: Spawn,
     /// Whether the latest start kept the tracks of the one before.
     again: bool,
+}
+
+/// A new number for every hill that is built or gets new snow.
+fn next_ground() -> u64 {
+    static GROUNDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    GROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 fn next_start() -> u64 {
@@ -226,6 +226,7 @@ impl Ride {
             playback: None,
             inputs: Vec::new(),
             start: next_start(),
+            ground: next_ground(),
             spawned: spawn,
             again: false,
         }
@@ -274,6 +275,7 @@ impl Ride {
             playback: None,
             inputs: Vec::new(),
             start: next_start(),
+            ground: next_ground(),
             spawned: spawn,
             again: false,
         })
@@ -307,6 +309,7 @@ impl Ride {
             playback: None,
             inputs: Vec::new(),
             start: next_start(),
+            ground: next_ground(),
             spawned: spawn,
             again: false,
         })
@@ -346,6 +349,7 @@ impl Ride {
             playback: None,
             inputs: Vec::new(),
             start: next_start(),
+            ground: next_ground(),
             spawned: spawn,
             again: false,
         }
@@ -423,6 +427,7 @@ impl Ride {
         // Record and playback must both start from that same profile.
         if let Hill::Fixture(hill) = &mut self.hill {
             *hill = TestHill::new(&snow);
+            self.ground = next_ground();
         }
         self.replay_marks.clear();
         let mut sim = Sim::with_tuning(&*self.hill, spawn, setup, tune);
@@ -452,6 +457,23 @@ impl Ride {
         self.replay_marks.clear();
         if let Some(sim) = self.sim_mut() {
             sim.clear_tracks();
+        }
+    }
+
+    /// Changes whenever the renderer has to draw the hill afresh.
+    pub fn ground(&self) -> u64 {
+        self.ground
+    }
+
+    /// The mountain, for giving it new snow.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn world_mut(&mut self) -> Option<&mut World> {
+        match &mut self.hill {
+            Hill::Mountain(w) => {
+                self.ground = next_ground();
+                Some(&mut w.0)
+            }
+            Hill::Fixture(_) => None,
         }
     }
 

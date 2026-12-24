@@ -1,6 +1,11 @@
 //! Fixed, world-space terrain outside the moving clipmap. The dense centre
 //! overlaps its outer ring. Spacing grows gradually toward the horizon.
-use crate::{light::Light, post::HDR, render::*, ride::Hill};
+use crate::{
+    light::Light,
+    post::HDR,
+    render::*,
+    ride::{Hill, Ride},
+};
 use firn_sim::terrain::{SurfacePoint, Terrain};
 use glam::{Vec2, Vec3, Vec4};
 use wgpu::{util::DeviceExt, *};
@@ -261,7 +266,8 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
 pub struct Range {
     pipe: RenderPipeline,
     pub mesh: Option<(Buffer, Buffer, u32)>,
-    sun: Vec3,
+    /// The ground and the sun the mesh was made for.
+    made_for: (u64, Vec3),
 }
 impl Range {
     pub fn new(d: &Device, layout: &PipelineLayout) -> Self {
@@ -287,14 +293,16 @@ impl Range {
         Self {
             pipe,
             mesh: None,
-            sun: Vec3::ZERO,
+            made_for: (0, Vec3::ZERO),
         }
     }
-    pub fn prepare(&mut self, g: &Gpu, hill: &Hill, sun: Vec3, light: &mut Light) {
-        if self.mesh.is_some() && self.sun == sun {
+    pub fn prepare(&mut self, g: &Gpu, ride: &Ride, sun: Vec3, light: &mut Light) {
+        let made_for = (ride.ground(), sun);
+        if self.mesh.is_some() && self.made_for == made_for {
             return;
         }
-        self.sun = sun;
+        self.made_for = made_for;
+        let hill = &ride.hill;
         let (v, i) = grid(hill, sun);
         let upload = |contents, usage| {
             g.device.create_buffer_init(&util::BufferInitDescriptor {
@@ -347,6 +355,8 @@ impl Range {
                 &t.create_view(&Default::default()),
                 Vec4::new(0., 0., 1. / 3200., 1. / 3200.),
             );
+        } else {
+            light.open_sky(&g.device);
         }
     }
     pub fn draw(&self, p: &mut RenderPass) {
