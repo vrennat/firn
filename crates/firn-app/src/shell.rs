@@ -1,15 +1,21 @@
+//! Windowed application loop and headless scripted scenario runner.
+
 use crate::{
-    camera::Camera,
-    controls::Controls,
+    audio::{Ambience, AudioConfig, AudioEngine},
+    controls::{Controls, MenuActions},
+    game::{GameSession, Screen},
+    haptics::{HapticsConfig, HapticsController, default_sink},
     render::{Gpu, Renderer},
-    ride::Ride,
+    settings::{Reload, Settings as RenderSettings, Storage, UserSettings, default_storage},
+    ui::UiOverlay,
 };
-use firn_sim::test_hill::Lane;
+use firn_sim::input::InputFrame;
+use glam::DVec2;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use wgpu::CurrentSurfaceTexture as Frame;
 use winit::{
     application::ApplicationHandler,
-    event::WindowEvent,
+    event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
@@ -34,8 +40,9 @@ struct Budget {
     late: u8,
     steady: u16,
 }
+
 impl Budget {
-    fn adapt(&mut self, dt: f64, c: &mut crate::settings::Settings) {
+    fn adapt(&mut self, dt: f64, c: &mut RenderSettings) {
         if !c.dynamic || c.era {
             return;
         }
@@ -58,28 +65,33 @@ impl Budget {
         }
     }
 }
+
 struct Game {
-    audio: Option<crate::audio::AudioEngine>,
-    #[cfg(not(target_arch = "wasm32"))]
-    panel: Option<crate::panel::Panel>,
-    #[cfg(not(target_arch = "wasm32"))]
-    tuning: bool,
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     cfg: wgpu::SurfaceConfiguration,
     gpu: Gpu,
     renderer: Renderer,
-    ride: Ride,
-    camera: Camera,
+    ui: UiOverlay,
+    session: GameSession,
+    storage: Box<dyn Storage>,
+    audio: Option<AudioEngine>,
+    haptics: HapticsController,
     input: Controls,
+    #[cfg(not(target_arch = "wasm32"))]
+    tuning: crate::panel::TuningPanel,
+    #[cfg(not(target_arch = "wasm32"))]
+    tuning_open: bool,
+    focused: bool,
     previous: f64,
     start: f64,
-    reload: [crate::settings::Reload; 2],
+    reload: [Reload; 3],
     check: f64,
     budget: Budget,
 }
+
 impl Game {
-    async fn new(window: Arc<Window>, drop: Option<usize>) -> Self {
+    async fn new(window: Arc<Window>, initial_drop: Option<usize>) -> Self {
         let instance = wgpu::Instance::default();
         let surface = instance.create_surface(window.clone()).unwrap();
         let gpu = Gpu::new(&instance, Some(&surface)).await;
@@ -97,25 +109,36 @@ impl Game {
         }
         surface.configure(&gpu.device, &cfg);
         let renderer = Renderer::new(&gpu, cfg.format);
-        let ride = match drop {
-            Some(i) => Ride::mountain(i, None).expect("embedded mountain"),
-            None => Ride::new(Lane::Groomed),
-        };
+        let ui = UiOverlay::new_windowed(&gpu, &window, cfg.format);
+
+        let storage = default_storage();
+        let user_settings = UserSettings::load(&*storage);
+        let session = GameSession::new_async(user_settings, initial_drop);
+
+        let haptics_cfg =
+            HapticsConfig::from_ron(crate::haptics::DEFAULT_HAPTICS_RON).unwrap_or_default();
+        let mut haptics = HapticsController::new(default_sink(), haptics_cfg);
+        haptics.set_strength(session.settings.rumble);
+        haptics.set_paused(true);
+
         window.request_redraw();
         Self {
-            #[cfg(not(target_arch = "wasm32"))]
-            panel: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            tuning: false,
             window,
             surface,
             cfg,
             gpu,
             renderer,
-            ride,
+            ui,
+            session,
+            storage,
             audio: None,
-            camera: Camera::default(),
+            haptics,
             input: Controls::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            tuning: crate::panel::TuningPanel::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            tuning_open: false,
+            focused: true,
             previous: now(),
             start: now(),
             reload: Default::default(),
@@ -123,35 +146,42 @@ impl Game {
             budget: Budget::default(),
         }
     }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn toggle_panel(&mut self) {
-        self.tuning = !self.tuning;
-        if self.tuning {
+        self.tuning_open = !self.tuning_open;
+        if self.tuning_open {
             self.renderer.timer = crate::timing::Timer::new(&self.gpu.device);
-            self.panel.get_or_insert_with(|| {
-                crate::panel::Panel::new(&self.gpu, &self.window, self.cfg.format)
-            });
         } else {
             self.renderer.timer = None;
         }
     }
-    fn unlock(&mut self) {
+
+    fn unlock_audio(&mut self) {
         if self.audio.is_none() {
-            let mut engine = crate::audio::AudioEngine::new(
-                crate::audio::AudioConfig::from_ron(crate::audio::config::DEFAULT_AUDIO_RON)
-                    .unwrap_or_default(),
+            let mut engine = AudioEngine::new(
+                AudioConfig::from_ron(crate::audio::config::DEFAULT_AUDIO_RON).unwrap_or_default(),
             );
             engine.unlock();
+            engine.set_volumes(self.session.settings.volumes.to_mix(false));
             self.audio = Some(engine);
         }
     }
+
+    fn shutdown(&mut self) {
+        self.haptics.set_paused(true);
+        self.haptics.sink_mut().stop();
+        self.session.flush_settings(&*self.storage);
+    }
+
     fn resize(&mut self) {
         let size = self.window.inner_size();
         self.cfg.width = size.width.max(1);
         self.cfg.height = size.height.max(1);
         self.surface.configure(&self.gpu.device, &self.cfg);
     }
-    fn draw(&mut self) {
+
+    fn draw(&mut self, el: &ActiveEventLoop) {
         self.window.request_redraw();
         let frame = match self.surface.get_current_texture() {
             Frame::Success(f) | Frame::Suboptimal(f) => f,
@@ -164,80 +194,255 @@ impl Game {
         let time = now();
         if time >= self.check {
             self.check = time + 1.;
-            self.reload[0].update("render.ron", &mut self.renderer.cfg);
-            self.reload[1].update("camera.ron", &mut self.camera.cfg);
+            self.reload[0].update("render.ron", &mut self.session.render_cfg);
+            self.reload[1].update("camera.ron", &mut self.session.camera.cfg);
+            self.reload[2].update("ui.ron", &mut self.ui.theme);
+            self.session.sync_settings_to_subsystems();
         }
-        let dt = time - self.previous;
-        self.budget.adapt(dt, &mut self.renderer.cfg);
+        let dt = (time - self.previous).clamp(0.0, 0.1);
         self.previous = time;
-        let (input, look) = self.input.sample();
-        if input != Default::default() || look != glam::DVec2::ZERO {
-            self.unlock();
-        }
-        let dt = if self.audio.as_ref().is_some_and(|a| a.is_paused()) {
-            0.
-        } else {
-            dt
-        };
-        let s = self.ride.advance(
+        self.budget.adapt(dt, &mut self.session.render_cfg);
+
+        let (mut sim_input, look, mut actions) = self.input.poll_frame(
             dt,
-            if self.camera.mode == crate::camera::Mode::Scout {
-                Default::default()
-            } else {
-                input
-            },
+            self.session.settings.invert_look_x,
+            self.session.settings.invert_look_y,
         );
-        let view = self.camera.update(&s, &*self.ride.hill, dt, input, look);
-        if let Some(engine) = &mut self.audio {
-            let mut trees = 0;
-            self.ride.hill.obstacles(s.com.x, s.com.z, 18., &mut |o| {
-                trees += i32::from(o.kind == firn_sim::terrain::ObstacleKind::Tree)
-            });
-            let env = crate::audio::Ambience {
-                wind_speed: self.renderer.cfg.wind,
-                murk: self.renderer.cfg.storm,
-                altitude: ((s.com.y as f32 - 1640.) / 1280.).clamp(0., 1.),
-                trees_nearby: (trees as f32 / 24.).min(1.),
-            };
-            let forward = s.upper.forward();
-            let yaw = (forward.x * view.direction.z - forward.z * view.direction.x)
-                .atan2(forward.x * view.direction.x + forward.z * view.direction.z);
-            engine.update(&s, env, yaw as f32);
+        if sim_input != InputFrame::default() || look != DVec2::ZERO {
+            self.unlock_audio();
         }
-        let target = frame.texture.create_view(&Default::default());
-        self.renderer.draw(
-            &self.gpu,
-            &target,
-            [self.cfg.width, self.cfg.height],
-            &mut self.ride,
-            &s,
-            view,
-        );
+
+        // Prevent held keys from driving the sim when an egui text field has keyboard focus.
+        if self.ui.wants_keyboard_input() {
+            sim_input = InputFrame::default();
+            actions = MenuActions::default();
+        }
+
         #[cfg(not(target_arch = "wasm32"))]
-        if self.tuning
-            && let Some(panel) = &mut self.panel
-        {
-            panel.draw(
+        if actions.tuning_toggle {
+            self.toggle_panel();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if actions.ab_swap {
+            self.perform_ab_swap();
+        }
+
+        self.session.step_frame(dt, sim_input, look, actions);
+        self.renderer.cfg = self.session.render_cfg;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.session.take_camera_cut() {
+            self.renderer.camera_cut();
+        }
+
+        // Sync haptics: strictly silent outside active skiing or when unfocused.
+        let haptics_active = self.focused && self.session.wants_active_haptics();
+        self.haptics.set_strength(self.session.settings.rumble);
+        self.haptics.set_focused(self.focused);
+        self.haptics.set_paused(!haptics_active);
+        if haptics_active {
+            self.haptics.update(&self.session.last_snapshot, dt as f32);
+        }
+
+        // Sync audio: volumes, pause state, UI cues, and live skiing ambience.
+        let ui_sounds = self.session.drain_ui_sounds();
+        if let Some(engine) = &mut self.audio {
+            let audio_paused = !self.focused || self.session.wants_paused_audio();
+            engine.set_volumes(self.session.settings.volumes.to_mix(audio_paused));
+            for snd in ui_sounds {
+                engine.play_ui(snd);
+            }
+            if !audio_paused {
+                let s = &self.session.last_snapshot;
+                let view = self.session.last_view;
+                let mut trees = 0;
+                self.session
+                    .ride
+                    .hill
+                    .obstacles(s.com.x, s.com.z, 18., &mut |o| {
+                        trees += i32::from(o.kind == firn_sim::terrain::ObstacleKind::Tree);
+                    });
+                let env = Ambience {
+                    wind_speed: self.renderer.cfg.wind,
+                    murk: self.renderer.cfg.storm,
+                    altitude: ((s.com.y as f32 - 1640.) / 1280.).clamp(0., 1.),
+                    trees_nearby: (trees as f32 / 24.).min(1.),
+                };
+                let forward = s.upper.forward();
+                let yaw = (forward.x * view.direction.z - forward.z * view.direction.x)
+                    .atan2(forward.x * view.direction.x + forward.z * view.direction.z);
+                engine.update(s, env, yaw as f32);
+            }
+        }
+
+        let target = frame.texture.create_view(&Default::default());
+        if !matches!(self.session.screen, Screen::Loading { .. }) {
+            let snap = self.session.last_snapshot.clone();
+            let view = self.session.last_view;
+            self.renderer.draw(
+                &self.gpu,
+                &target,
+                [self.cfg.width, self.cfg.height],
+                &mut self.session.ride,
+                &snap,
+                view,
+            );
+        }
+
+        // Draw console UI + optional native tuning panel in one unified egui pass.
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut panel_actions = crate::panel::PanelActions::default();
+        let device = self.input.last_device();
+        let ui_cmd = {
+            #[cfg(not(target_arch = "wasm32"))]
+            let tuning_open = self.tuning_open;
+            #[cfg(not(target_arch = "wasm32"))]
+            let tuning = &mut self.tuning;
+            #[cfg(not(target_arch = "wasm32"))]
+            let renderer = &mut self.renderer;
+            let session = &mut self.session;
+            self.ui.draw_windowed(
                 &self.gpu,
                 &self.window,
                 &target,
-                &mut self.renderer,
-                &mut self.camera.cfg,
-                &s,
-                view,
-                dt,
-            );
-        }
+                session,
+                device,
+                |ctx, session| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if tuning_open {
+                        let snap = session.last_snapshot.clone();
+                        let view = session.last_view;
+                        panel_actions = tuning.show(
+                            ctx,
+                            renderer,
+                            &mut session.camera.cfg,
+                            &mut session.skier_tune,
+                            &mut session.snow_tune,
+                            &session.ride,
+                            dt,
+                            &snap,
+                            view,
+                        );
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    let _ = (ctx, session);
+                },
+            )
+        };
+        self.session.render_cfg = self.renderer.cfg;
+        self.session.apply_command(ui_cmd);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        self.apply_panel_actions(panel_actions);
+
+        self.session.flush_settings(&*self.storage);
         self.window.pre_present_notify();
         self.gpu.queue.present(frame);
+
+        if self.session.quit_requested {
+            self.shutdown();
+            el.exit();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn perform_ab_swap(&mut self) {
+        if let Some(spawn) = self.tuning.swap_ab(
+            &mut self.session.skier_tune,
+            &mut self.session.snow_tune,
+            &mut self.session.render_cfg,
+            &mut self.session.camera.cfg,
+        ) {
+            let setup = self.session.ride.sim().map(|s| s.setup).unwrap_or_default();
+            self.session.ride.reset_sim(
+                spawn,
+                setup,
+                self.session.skier_tune.clone(),
+                self.session.snow_tune.clone(),
+            );
+            self.session.last_snapshot = self.session.ride.snapshot().clone();
+            self.session.camera.reset_cut();
+            self.renderer.camera_cut();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_panel_actions(&mut self, actions: crate::panel::PanelActions) {
+        if actions.skier_edited
+            && let Some(sim) = self.session.ride.sim_mut()
+        {
+            sim.skier.tune = self.session.skier_tune.clone();
+        }
+        if actions.snow_edited
+            && let Some(sim) = self.session.ride.sim_mut()
+        {
+            sim.snow = self.session.snow_tune.clone();
+        }
+        if actions.rebake_snow {
+            let preset = self.session.active_weather();
+            if let Some(world) = self.session.ride.hill.world_mut() {
+                world.apply_conditions(&preset, &self.session.snow_tune);
+                self.tuning.status = "Re-baked snowpack with edited SnowTuning".into();
+            }
+        }
+        if actions.swap_ab {
+            self.perform_ab_swap();
+        }
+        if let Some(idx) = actions.apply_slot
+            && let Some(spawn) = self.tuning.apply_slot(
+                idx,
+                &mut self.session.skier_tune,
+                &mut self.session.snow_tune,
+                &mut self.session.render_cfg,
+                &mut self.session.camera.cfg,
+            )
+        {
+            let setup = self.session.ride.sim().map(|s| s.setup).unwrap_or_default();
+            self.session.ride.reset_sim(
+                spawn,
+                setup,
+                self.session.skier_tune.clone(),
+                self.session.snow_tune.clone(),
+            );
+            self.session.last_snapshot = self.session.ride.snapshot().clone();
+            self.session.camera.reset_cut();
+            self.renderer.camera_cut();
+        }
+        if actions.start_record {
+            self.session.ride.start_recording();
+            self.tuning.status = "Recording inputs...".into();
+        }
+        if actions.stop_record
+            && let Some(rec) = self.session.ride.stop_recording()
+        {
+            let count = rec.ticks().count();
+            self.tuning.status = format!("Recorded {count} ticks");
+        }
+        if actions.save_record
+            && let Some(rec) = self.session.ride.last_recording().cloned()
+        {
+            self.tuning.save_recording_to_file(&rec);
+        }
+        if actions.load_and_play
+            && let Some(rec) = self.tuning.load_recording_from_file()
+        {
+            self.session.ride.start_playback(rec);
+            self.session.camera.reset_cut();
+            self.renderer.camera_cut();
+        }
+        if actions.stop_playback {
+            self.session.ride.stop_playback();
+            self.tuning.status = "Playback stopped".into();
+        }
     }
 }
+
 struct App {
     drop: Option<usize>,
     game: Rc<RefCell<Option<Game>>>,
     smoke: Option<f64>,
     started: bool,
 }
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.started {
@@ -246,7 +451,7 @@ impl ApplicationHandler for App {
         self.started = true;
         let attrs = Window::default_attributes()
             .with_title("Firn")
-            .with_inner_size(winit::dpi::LogicalSize::new(1100, 700));
+            .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
         #[cfg(target_arch = "wasm32")]
         let attrs = {
             use wasm_bindgen::JsCast;
@@ -282,73 +487,67 @@ impl ApplicationHandler for App {
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(init);
     }
+
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::CloseRequested) {
+            if let Some(g) = self.game.borrow_mut().as_mut() {
+                g.shutdown();
+            }
             el.exit();
             return;
         }
         let mut guard = self.game.borrow_mut();
         let Some(g) = guard.as_mut() else { return };
+
         if matches!(
             &event,
             WindowEvent::MouseInput {
-                state: winit::event::ElementState::Pressed,
+                state: ElementState::Pressed,
                 ..
             } | WindowEvent::Touch(_)
-        ) || matches!(&event, WindowEvent::KeyboardInput{event,..} if event.state.is_pressed())
+        ) || matches!(&event, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())
         {
-            g.unlock();
+            g.unlock_audio();
+            g.input.note_keyboard_or_mouse();
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if let WindowEvent::KeyboardInput { event, .. } = &event
-            && event.physical_key == PhysicalKey::Code(KeyCode::F1)
-            && event.state.is_pressed()
-            && !event.repeat
-        {
-            g.toggle_panel();
-            return;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if g.tuning
-            && let Some(panel) = &mut g.panel
-            && panel.event(&g.window, &event)
-            && matches!(&event,WindowEvent::KeyboardInput{event,..} if event.state.is_pressed())
-        {
-            return;
-        }
+
+        let consumed = g.ui.on_window_event(&g.window, &event);
+
         match event {
             WindowEvent::RedrawRequested => {
-                g.draw();
+                g.draw(el);
                 if self.smoke.is_some_and(|s| now() - g.start >= s) {
+                    g.shutdown();
                     el.exit();
                 }
             }
             WindowEvent::Resized(_) => g.resize(),
-            WindowEvent::Focused(false) => g.input.keys.clear(),
+            WindowEvent::Focused(focused) => {
+                g.focused = focused;
+                g.haptics.set_focused(focused);
+                if !focused {
+                    g.input.clear_on_focus_loss();
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     if event.state.is_pressed() {
-                        if g.input.keys.insert(key) {
-                            match key {
-                                KeyCode::KeyP => {
-                                    let a = g.audio.as_mut().unwrap();
-                                    a.set_paused(!a.is_paused());
-                                }
-                                KeyCode::Minus | KeyCode::Equal => {
-                                    let a = g.audio.as_mut().unwrap();
-                                    a.set_master_volume(
-                                        (a.volumes().master
-                                            + if key == KeyCode::Minus { -0.1 } else { 0.1 })
-                                        .clamp(0., 1.),
-                                    );
-                                }
-                                KeyCode::Escape => el.exit(),
-                                KeyCode::KeyC => g.camera.cycle(),
-                                _ => {}
-                            }
+                        if !consumed || !g.ui.wants_keyboard_input() {
+                            g.input.keys.insert(key);
                         }
                     } else {
                         g.input.keys.remove(&key);
+                    }
+                    // Audio volume quick keys work globally.
+                    if event.state.is_pressed()
+                        && !event.repeat
+                        && matches!(key, KeyCode::Minus | KeyCode::Equal)
+                        && !g.ui.wants_keyboard_input()
+                    {
+                        let delta = if key == KeyCode::Minus { -0.05 } else { 0.05 };
+                        g.session.settings.volumes.master =
+                            (g.session.settings.volumes.master + delta).clamp(0.0, 1.0);
+                        g.session.settings_dirty = true;
                     }
                 }
             }
@@ -356,6 +555,7 @@ impl ApplicationHandler for App {
         }
     }
 }
+
 pub fn run(smoke: Option<f64>, drop: Option<usize>) -> Result<(), String> {
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let app = App {
@@ -376,12 +576,521 @@ pub fn run(smoke: Option<f64>, drop: Option<usize>) -> Result<(), String> {
         Ok(())
     }
 }
+
+/// Headless scripted scenario runner (`cargo xtask scenario shell`, SPEC Stage 11).
+///
+/// Drives real input through: title -> overview -> conditions -> drop -> ski ->
+/// crash -> restart -> pin -> return -> replay -> look back -> pause -> settings -> quit,
+/// saving a rendered PNG (3D scene + console UI) at each step to `out_dir`.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
+    use crate::{controls::InputDevice, game::UiCommand};
+    use firn_sim::{
+        input::Buttons,
+        snapshot::{SimEvent, SkierMode},
+    };
+    use wgpu::*;
+
+    let mut out = std::path::PathBuf::from("evidence/11");
+    let mut size = [1280u32, 720u32];
+    let mut pixels_per_point = 1.0f32;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" if i + 1 < args.len() => {
+                out = std::path::PathBuf::from(&args[i + 1]);
+                i += 2;
+            }
+            "--size" if i + 1 < args.len() => {
+                let (w, h) = args[i + 1].split_once('x').ok_or("expected WxH")?;
+                size = [
+                    w.parse::<u32>().map_err(|_| "bad width")?,
+                    h.parse::<u32>().map_err(|_| "bad height")?,
+                ];
+                i += 2;
+            }
+            "--scale" if i + 1 < args.len() => {
+                pixels_per_point = args[i + 1]
+                    .parse::<f32>()
+                    .map_err(|_| "bad scale")?
+                    .clamp(0.5, 4.0);
+                i += 2;
+            }
+            other => return Err(format!("unknown scenario option: {other}")),
+        }
+    }
+
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let [width, height] = size;
+    let gpu = Gpu::new(&Instance::default(), None).await;
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = Renderer::new(&gpu, format);
+    let mut ui = UiOverlay::new_headless(&gpu, format);
+
+    let extent = Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = gpu.device.create_texture(&TextureDescriptor {
+        label: Some("scenario_shell"),
+        size: extent,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        mip_level_count: 1,
+        sample_count: 1,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+
+    let mut session = GameSession::new_sync(UserSettings::default(), true)?;
+    let dt = 1.0 / 60.0;
+
+    let capture = |name: &str,
+                   session: &mut GameSession,
+                   renderer: &mut Renderer,
+                   ui: &mut UiOverlay,
+                   device: InputDevice|
+     -> Result<(), String> {
+        renderer.cfg = session.render_cfg;
+        if session.take_camera_cut() {
+            renderer.camera_cut();
+        }
+        let snap = session.last_snapshot.clone();
+        let view = session.last_view;
+        renderer.draw(&gpu, &target, size, &mut session.ride, &snap, view);
+        ui.draw_headless(&gpu, &target, size, pixels_per_point, session, device);
+        gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+        let pixels = read_pixels(&gpu, &texture, extent);
+        let path = out.join(format!("{name}.png"));
+        let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+        enc.set_color(png::ColorType::Rgba);
+        let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+        writer
+            .write_image_data(&pixels)
+            .map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
+        println!("captured {}", path.display());
+        Ok(())
+    };
+
+    // 1. Title screen over live attract skiing.
+    for _ in 0..75 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    assert_eq!(session.screen, Screen::Title);
+    capture(
+        "01-title",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    // 2. Mountain overview framing the 3D mountain and selected drop point.
+    session.step_frame(
+        dt,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            confirm: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(session.screen, Screen::Overview);
+    for _ in 0..24 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    }
+    capture(
+        "02-overview",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    // 3. Conditions tab (switch to Custom weather with sliders visible).
+    session.step_frame(
+        dt,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            tab_next: true,
+            ..Default::default()
+        },
+    );
+    session.apply_command(UiCommand::SelectWeather(4));
+    for _ in 0..12 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    }
+    capture(
+        "03-conditions",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::KeyboardMouse,
+    )?;
+
+    // Switch back to Bluebird powder on Blue Amphitheatre and drop in.
+    session.apply_command(UiCommand::SelectWeather(0));
+    session.apply_command(UiCommand::SelectDrop(3));
+    session.drop_in_sync()?;
+    assert_eq!(session.screen, Screen::Skiing);
+    for _ in 0..10 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    capture(
+        "04-drop",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    // 5. Ski: link smooth carving turns downhill on real Sim so tracks, spray and trail build up.
+    for f in 0..95 {
+        let phase = f as f64 / 35.0;
+        let steer = (phase * 1.15).sin() * 0.28;
+        let inp = InputFrame::from_axes(steer, 0.05, 0.2, 0.0, Buttons::default());
+        session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        renderer.particles.emit(
+            &gpu.queue,
+            session.ride.snow().2,
+            session.last_snapshot.time,
+        );
+        if session.last_snapshot.mode == SkierMode::Crashed {
+            // Keep 05-ski showing clean upright skiing if the steep roll catches an edge.
+            session.apply_command(UiCommand::RestartRun);
+        }
+    }
+    capture(
+        "05-ski",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    // 6. Crash: force an honest physics crash using Raw assist + extreme lean/tuck input.
+    let saved_assist = session.settings.assist;
+    session.settings.assist = firn_sim::skier::Assist::Raw;
+    session.sync_settings_to_subsystems();
+    let mut crashed = session.last_snapshot.mode == SkierMode::Crashed;
+    for f in 0..360 {
+        if session.last_snapshot.mode == SkierMode::Crashed {
+            crashed = true;
+            break;
+        }
+        let inp = InputFrame::from_axes(
+            if f % 40 < 20 { 1.0 } else { -1.0 },
+            1.0,
+            1.0,
+            0.0,
+            Buttons::default(),
+        );
+        session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    if !crashed {
+        return Err("scripted crash step did not trigger a crash".into());
+    }
+    // Let the ragdoll tumble and settle slightly.
+    for _ in 0..45 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    session.settings.assist = saved_assist;
+    session.sync_settings_to_subsystems();
+    capture(
+        "06-crash",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    // 7. Restart via InputFrame hold (must trigger SimEvent::Restart).
+    let hold_restart = InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::RESTART);
+    let mut restarted = false;
+    for _ in 0..36 {
+        session.step_frame(dt, hold_restart, DVec2::ZERO, MenuActions::default());
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        if session
+            .last_snapshot
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Restart))
+        {
+            restarted = true;
+            break;
+        }
+    }
+    if !restarted {
+        return Err("holding RESTART did not restart from crash".into());
+    }
+    assert_ne!(session.last_snapshot.mode, SkierMode::Crashed);
+    for _ in 0..12 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    capture(
+        "07-restart",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    // 8. Pin: press SET_PIN through InputFrame, ski briefly, and capture beacon + toast.
+    session.step_frame(
+        dt,
+        InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::SET_PIN),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let pin = session
+        .ride
+        .pin()
+        .ok_or("pressing SET_PIN did not set pin")?;
+    for _ in 0..24 {
+        let inp = InputFrame::from_axes(0.2, 0.05, 0.15, 0.0, Buttons::default());
+        session.step_frame(dt, inp, DVec2::new(0.0, 0.0), MenuActions::default());
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    capture(
+        "08-pin",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::KeyboardMouse,
+    )?;
+
+    // 9. Return to pin: ski further downhill, hold RESTART to fill ring, then complete return.
+    for _ in 0..60 {
+        let inp = InputFrame::from_axes(-0.25, 0.1, 0.2, 0.0, Buttons::default());
+        session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    // Hold halfway to verify ring fills cleanly, then complete return.
+    for _ in 0..14 {
+        session.step_frame(dt, hold_restart, DVec2::ZERO, MenuActions::default());
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    assert!(session.restart_hold_progress > 0.4);
+    capture(
+        "09a-hold-ring",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    let mut returned = false;
+    for _ in 0..30 {
+        session.step_frame(dt, hold_restart, DVec2::ZERO, MenuActions::default());
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        if session
+            .last_snapshot
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Restart))
+        {
+            returned = true;
+            break;
+        }
+    }
+    if !returned {
+        return Err("holding RESTART did not return to pin".into());
+    }
+    let dist_to_pin =
+        (session.last_snapshot.com.x - pin.x).hypot(session.last_snapshot.com.z - pin.z);
+    if dist_to_pin > 2.5 {
+        return Err(format!("return landed {dist_to_pin:.2} m away from pin"));
+    }
+    for _ in 0..8 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    capture(
+        "09-return",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    // 10. Replay: enter replay, step cinematic director, capture.
+    session.apply_command(UiCommand::EnterReplay);
+    assert_eq!(session.screen, Screen::Replay);
+    for _ in 0..25 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    capture(
+        "10-replay",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+    session.apply_command(UiCommand::ExitReplay);
+    assert_eq!(session.screen, Screen::Skiing);
+
+    // 11. Look Back: turn round, frame the face and draw our speed-colored line on it.
+    session.apply_command(UiCommand::EnterLookBack);
+    assert_eq!(session.screen, Screen::LookBack);
+    for _ in 0..10 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    }
+    capture(
+        "11-lookback",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    // 12. Pause & Settings + Quit (step a couple skiing frames first so Pause shows the skier in chase view).
+    session.apply_command(UiCommand::Back);
+    for _ in 0..4 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
+    session.step_frame(
+        dt,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            pause: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(session.screen, Screen::Pause);
+    capture(
+        "12-pause",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+
+    session.apply_command(UiCommand::OpenSettings);
+    capture(
+        "13-settings",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::KeyboardMouse,
+    )?;
+
+    session.apply_command(UiCommand::Back);
+    session.apply_command(UiCommand::Quit);
+    if !session.quit_requested {
+        return Err("quit command did not set quit_requested".into());
+    }
+    println!("scenario shell completed cleanly");
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_pixels(gpu: &Gpu, texture: &wgpu::Texture, extent: wgpu::Extent3d) -> Vec<u8> {
+    use wgpu::*;
+    let Extent3d { width, height, .. } = extent;
+    let stride = (width * 4).next_multiple_of(256);
+    let buffer = gpu.device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: u64::from(stride) * u64::from(height),
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: None,
+            },
+        },
+        extent,
+    );
+    gpu.queue.submit([enc.finish()]);
+    buffer.map_async(MapMode::Read, .., |r| r.unwrap());
+    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+    let data = buffer.get_mapped_range(..).unwrap();
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for row in data.chunks_exact(stride as usize) {
+        pixels.extend_from_slice(&row[..width as usize * 4]);
+    }
+    drop(data);
+    buffer.unmap();
+    pixels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn quality_is_quick_to_shed_and_slow_to_return() {
-        let mut c = crate::settings::Settings::default();
+        let mut c = RenderSettings::default();
         let mut b = Budget::default();
         for _ in 0..4 {
             b.adapt(0.023, &mut c);

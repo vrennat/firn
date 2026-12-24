@@ -2,6 +2,7 @@
 
 mod capture;
 mod ci;
+mod scenario;
 mod terrain_fit;
 mod world;
 
@@ -27,9 +28,10 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("ci") => ci::run(rest),
         Some("capture") => capture::run(rest),
+        Some("scenario" | "scenarios") => scenario::run(rest),
         Some("terrain-fit") => terrain_fit::run(rest),
         Some("world") => world::run(rest),
-        _ => Err("commands: ci, capture, terrain-fit, world".into()),
+        _ => Err("commands: ci, capture, scenario, terrain-fit, world".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

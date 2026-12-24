@@ -1,0 +1,14 @@
+(
+    panel_bg: (8, 18, 40, 230),
+    panel_hi: (20, 44, 86, 244),
+    bar_bg: (7, 15, 34, 238),
+    accent: (38, 218, 255, 255),
+    accent_warm: (255, 178, 36, 255),
+    accent_alert: (255, 76, 86, 255),
+    text_primary: (246, 250, 255, 255),
+    text_muted: (176, 204, 234, 255),
+    text_dark: (10, 18, 36, 255),
+    slant: 10.0,
+    bar_thickness: 5.0,
+    slide_px: 34.0,
+)

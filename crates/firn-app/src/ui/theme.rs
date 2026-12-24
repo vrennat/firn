@@ -1,0 +1,508 @@
+//! Early-2000s console sports visual theme: slanted bars, bold italic vector
+//! wordmarks (zero bundled fonts), cobalt-navy panels, electric cyan & alpine
+//! gold accents, and responsive sizing for 720p through Retina displays.
+
+use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, pos2, vec2};
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_UI_RON: &str = include_str!("../../../../data/ui.ron");
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiTheme {
+    pub panel_bg: (u8, u8, u8, u8),
+    pub panel_hi: (u8, u8, u8, u8),
+    pub bar_bg: (u8, u8, u8, u8),
+    pub accent: (u8, u8, u8, u8),
+    pub accent_warm: (u8, u8, u8, u8),
+    pub accent_alert: (u8, u8, u8, u8),
+    pub text_primary: (u8, u8, u8, u8),
+    pub text_muted: (u8, u8, u8, u8),
+    pub text_dark: (u8, u8, u8, u8),
+    pub slant: f32,
+    pub bar_thickness: f32,
+    pub slide_px: f32,
+}
+
+impl Default for UiTheme {
+    fn default() -> Self {
+        Self {
+            panel_bg: (10, 20, 42, 214),
+            panel_hi: (20, 40, 78, 232),
+            bar_bg: (8, 16, 34, 224),
+            accent: (38, 218, 255, 255),
+            accent_warm: (255, 178, 36, 255),
+            accent_alert: (255, 76, 86, 255),
+            text_primary: (246, 250, 255, 255),
+            text_muted: (176, 204, 234, 255),
+            text_dark: (10, 18, 36, 255),
+            slant: 10.0,
+            bar_thickness: 5.0,
+            slide_px: 34.0,
+        }
+    }
+}
+
+impl UiTheme {
+    pub fn load_embedded() -> Self {
+        ron::from_str(DEFAULT_UI_RON).unwrap_or_default()
+    }
+    pub fn c(rgba: (u8, u8, u8, u8)) -> Color32 {
+        Color32::from_rgba_unmultiplied(rgba.0, rgba.1, rgba.2, rgba.3)
+    }
+
+    pub fn panel_bg(&self) -> Color32 {
+        Self::c(self.panel_bg)
+    }
+    pub fn panel_hi(&self) -> Color32 {
+        Self::c(self.panel_hi)
+    }
+    pub fn bar_bg(&self) -> Color32 {
+        Self::c(self.bar_bg)
+    }
+    pub fn accent(&self) -> Color32 {
+        Self::c(self.accent)
+    }
+    pub fn accent_warm(&self) -> Color32 {
+        Self::c(self.accent_warm)
+    }
+    pub fn accent_alert(&self) -> Color32 {
+        Self::c(self.accent_alert)
+    }
+    pub fn text_primary(&self) -> Color32 {
+        Self::c(self.text_primary)
+    }
+    pub fn text_muted(&self) -> Color32 {
+        Self::c(self.text_muted)
+    }
+    pub fn text_dark(&self) -> Color32 {
+        Self::c(self.text_dark)
+    }
+
+    /// Computes a gentle responsive scale factor from logical viewport height
+    /// so menus stay crisp and readable from 720p (`1.0`) up to 3024x1964.
+    pub fn scale_for(screen: Rect) -> f32 {
+        (screen.height() / 720.0).clamp(0.92, 1.45)
+    }
+
+    /// Smooth cubic ease-out slide offset in logical pixels for snappy menu entries.
+    pub fn slide_offset(&self, transition_t: f32, scale: f32) -> f32 {
+        let t = transition_t.clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(3);
+        (1.0 - ease) * self.slide_px * scale
+    }
+
+    /// Configures egui's global visuals to match our cobalt-slate alpine theme.
+    pub fn apply_to_ctx(&self, ctx: &egui::Context, scale: f32) {
+        let mut style = (*ctx.global_style()).clone();
+        style.spacing.item_spacing = vec2(8.0 * scale, 6.0 * scale);
+        style.spacing.button_padding = vec2(12.0 * scale, 6.0 * scale);
+        style.spacing.slider_width = 160.0 * scale;
+        style.visuals.dark_mode = true;
+        style.visuals.override_text_color = Some(self.text_primary());
+        style.visuals.panel_fill = self.panel_bg();
+        style.visuals.window_fill = self.panel_bg();
+        style.visuals.extreme_bg_color = Color32::from_rgba_unmultiplied(6, 12, 26, 235);
+        style.visuals.selection.bg_fill = self.accent();
+        style.visuals.selection.stroke = Stroke::new(1.5, self.text_dark());
+        style.visuals.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(22, 42, 82, 220);
+        style.visuals.widgets.inactive.weak_bg_fill =
+            Color32::from_rgba_unmultiplied(22, 42, 82, 210);
+        style.visuals.widgets.inactive.bg_stroke =
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(92, 148, 214, 140));
+        style.visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(34, 72, 128, 240);
+        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.5, self.accent());
+        style.visuals.widgets.active.bg_fill = self.accent();
+        style.visuals.widgets.active.fg_stroke = Stroke::new(1.5, self.text_dark());
+        ctx.set_global_style(style);
+    }
+}
+
+/// Paints a right-leaning slanted parallelogram (top edge shifted right by `slant`).
+pub fn paint_slant_rect(
+    painter: &egui::Painter,
+    rect: Rect,
+    slant: f32,
+    fill: Color32,
+    stroke: Stroke,
+) {
+    let pts = vec![
+        pos2(rect.left() + slant, rect.top()),
+        pos2(rect.right() + slant, rect.top()),
+        pos2(rect.right(), rect.bottom()),
+        pos2(rect.left(), rect.bottom()),
+    ];
+    painter.add(Shape::convex_polygon(pts, fill, stroke));
+}
+
+/// Paints a thick two-tone slanted sports accent bar (primary cyan + warm gold tip).
+pub fn paint_accent_bar(
+    painter: &egui::Painter,
+    rect: Rect,
+    slant: f32,
+    primary: Color32,
+    secondary: Color32,
+) {
+    let split = rect.left() + rect.width() * 0.78;
+    let left_rect = Rect::from_min_max(rect.min, pos2(split - 3.0, rect.max.y));
+    let right_rect = Rect::from_min_max(pos2(split + 3.0, rect.min.y), rect.max);
+    paint_slant_rect(painter, left_rect, slant * 0.45, primary, Stroke::NONE);
+    paint_slant_rect(painter, right_rect, slant * 0.45, secondary, Stroke::NONE);
+}
+
+/// Paints a custom bold-italic geometric display wordmark using only vector
+/// strokes (no external font files). Sharp at both 720p and Retina DPI.
+pub fn paint_italic_wordmark(
+    painter: &egui::Painter,
+    origin: Pos2,
+    text: &str,
+    height: f32,
+    color: Color32,
+    shadow: Color32,
+) -> f32 {
+    let char_w = height * 0.62;
+    let gap = height * 0.16;
+    let shear = 0.22;
+    let thick = (height * 0.155).clamp(2.2, 11.0);
+    let mut x = origin.x;
+
+    for ch in text.chars() {
+        let up = ch.to_ascii_uppercase();
+        if up == ' ' {
+            x += char_w * 0.55;
+            continue;
+        }
+        let w = match up {
+            'I' | '1' => char_w * 0.45,
+            'M' | 'W' => char_w * 1.15,
+            '/' | '-' => char_w * 0.55,
+            _ => char_w,
+        };
+        let strokes = glyph_segments(up);
+        for &(a, b) in strokes {
+            let map = |nx: f32, ny: f32, ox: f32, oy: f32| {
+                let px = x + nx * w + (1.0 - ny) * height * shear + ox;
+                let py = origin.y + ny * height + oy;
+                pos2(px, py)
+            };
+            painter.line_segment(
+                [
+                    map(a.0, a.1, thick * 0.45, thick * 0.45),
+                    map(b.0, b.1, thick * 0.45, thick * 0.45),
+                ],
+                Stroke::new(thick, shadow),
+            );
+            painter.line_segment(
+                [map(a.0, a.1, 0.0, 0.0), map(b.0, b.1, 0.0, 0.0)],
+                Stroke::new(thick, color),
+            );
+        }
+        x += w + gap;
+    }
+    x - origin.x
+}
+
+/// Draws a focusable early-2000s slanted menu button supporting both mouse click
+/// and keyboard/gamepad focus highlight.
+pub fn slant_menu_button(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    width: f32,
+    height: f32,
+    label: &str,
+    subtitle: Option<&str>,
+    focused: bool,
+    accent: Color32,
+    scale: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
+    let active = focused || resp.hovered();
+    let slant = theme.slant * scale * 0.85;
+    let fill = if active {
+        theme.panel_hi()
+    } else {
+        theme.panel_bg()
+    };
+    let border = if active {
+        Stroke::new(2.0 * scale, accent)
+    } else {
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(110, 160, 220, 85))
+    };
+    let draw_rect = rect.shrink2(vec2(slant * 0.5, 0.0));
+    paint_slant_rect(ui.painter(), draw_rect, slant, fill, border);
+
+    // Thick left focus stripe.
+    let stripe = Rect::from_min_max(
+        draw_rect.min,
+        pos2(
+            draw_rect.left() + (if active { 8.0 } else { 4.0 }) * scale,
+            draw_rect.max.y,
+        ),
+    );
+    paint_slant_rect(
+        ui.painter(),
+        stripe,
+        slant,
+        if active {
+            accent
+        } else {
+            Color32::from_rgba_unmultiplied(80, 130, 195, 110)
+        },
+        Stroke::NONE,
+    );
+
+    let text_x = draw_rect.left() + 20.0 * scale + slant * 0.35;
+    let title_col = if active {
+        theme.text_primary()
+    } else {
+        Color32::from_rgba_unmultiplied(218, 232, 248, 235)
+    };
+    if let Some(sub) = subtitle {
+        ui.painter().text(
+            pos2(text_x, draw_rect.top() + draw_rect.height() * 0.33),
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(16.0 * scale),
+            title_col,
+        );
+        ui.painter().text(
+            pos2(text_x, draw_rect.top() + draw_rect.height() * 0.72),
+            egui::Align2::LEFT_CENTER,
+            sub,
+            FontId::proportional(11.5 * scale),
+            theme.text_muted(),
+        );
+    } else {
+        ui.painter().text(
+            pos2(text_x, draw_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(17.0 * scale),
+            title_col,
+        );
+    }
+
+    // Active focus chevron on the right edge.
+    if active {
+        let cx = draw_rect.right() - 16.0 * scale;
+        let cy = draw_rect.center().y;
+        let r = 5.0 * scale;
+        ui.painter().line_segment(
+            [pos2(cx - r, cy - r), pos2(cx + r * 0.4, cy)],
+            Stroke::new(2.4 * scale, accent),
+        );
+        ui.painter().line_segment(
+            [pos2(cx + r * 0.4, cy), pos2(cx - r, cy + r)],
+            Stroke::new(2.4 * scale, accent),
+        );
+    }
+
+    resp
+}
+
+/// Compact pill button for tabs and quick actions.
+pub fn slant_tab(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    label: &str,
+    selected: bool,
+    scale: f32,
+) -> egui::Response {
+    let text = RichText::new(label)
+        .size(13.0 * scale)
+        .strong()
+        .color(if selected {
+            theme.text_dark()
+        } else {
+            theme.text_primary()
+        });
+    let width = (label.len() as f32 * 8.4 + 26.0) * scale;
+    let height = 30.0 * scale;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
+    let slant = theme.slant * 0.55 * scale;
+    let fill = if selected {
+        theme.accent()
+    } else if resp.hovered() {
+        theme.panel_hi()
+    } else {
+        theme.bar_bg()
+    };
+    paint_slant_rect(
+        ui.painter(),
+        rect.shrink2(vec2(slant * 0.5, 0.0)),
+        slant,
+        fill,
+        Stroke::new(
+            1.0,
+            if selected {
+                theme.accent()
+            } else {
+                Color32::from_rgba_unmultiplied(110, 160, 220, 100)
+            },
+        ),
+    );
+    let galley = ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            text.text().to_string(),
+            FontId::proportional(12.5 * scale),
+            if selected {
+                theme.text_dark()
+            } else {
+                theme.text_primary()
+            },
+        )
+    });
+    let tpos = pos2(
+        rect.center().x + slant * 0.25 - galley.size().x * 0.5,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    ui.painter().galley(tpos, galley, Color32::WHITE);
+    resp
+}
+
+/// Vector stroke segments in normalized `[0, 1] x [0, 1]` glyph space for our
+/// geometric bold-italic display headers.
+fn glyph_segments(ch: char) -> &'static [((f32, f32), (f32, f32))] {
+    match ch {
+        'A' => &[
+            ((0.05, 1.0), (0.5, 0.0)),
+            ((0.5, 0.0), (0.95, 1.0)),
+            ((0.22, 0.66), (0.78, 0.66)),
+        ],
+        'B' => &[
+            ((0.1, 0.0), (0.1, 1.0)),
+            ((0.1, 0.0), (0.75, 0.0)),
+            ((0.75, 0.0), (0.9, 0.22)),
+            ((0.9, 0.22), (0.72, 0.48)),
+            ((0.1, 0.48), (0.78, 0.48)),
+            ((0.78, 0.48), (0.95, 0.74)),
+            ((0.95, 0.74), (0.75, 1.0)),
+            ((0.1, 1.0), (0.75, 1.0)),
+        ],
+        'C' => &[
+            ((0.92, 0.14), (0.72, 0.0)),
+            ((0.72, 0.0), (0.24, 0.0)),
+            ((0.24, 0.0), (0.08, 0.22)),
+            ((0.08, 0.22), (0.08, 0.78)),
+            ((0.08, 0.78), (0.24, 1.0)),
+            ((0.24, 1.0), (0.72, 1.0)),
+            ((0.72, 1.0), (0.92, 0.86)),
+        ],
+        'D' => &[
+            ((0.1, 0.0), (0.1, 1.0)),
+            ((0.1, 0.0), (0.68, 0.0)),
+            ((0.68, 0.0), (0.92, 0.24)),
+            ((0.92, 0.24), (0.92, 0.76)),
+            ((0.92, 0.76), (0.68, 1.0)),
+            ((0.68, 1.0), (0.1, 1.0)),
+        ],
+        'E' => &[
+            ((0.12, 0.0), (0.12, 1.0)),
+            ((0.12, 0.0), (0.92, 0.0)),
+            ((0.12, 0.48), (0.76, 0.48)),
+            ((0.12, 1.0), (0.92, 1.0)),
+        ],
+        'F' => &[
+            ((0.12, 0.0), (0.12, 1.0)),
+            ((0.12, 0.0), (0.94, 0.0)),
+            ((0.12, 0.48), (0.76, 0.48)),
+        ],
+        'G' => &[
+            ((0.92, 0.14), (0.72, 0.0)),
+            ((0.72, 0.0), (0.24, 0.0)),
+            ((0.24, 0.0), (0.08, 0.24)),
+            ((0.08, 0.24), (0.08, 0.76)),
+            ((0.08, 0.76), (0.24, 1.0)),
+            ((0.24, 1.0), (0.86, 1.0)),
+            ((0.86, 1.0), (0.86, 0.52)),
+            ((0.52, 0.52), (0.92, 0.52)),
+        ],
+        'H' => &[
+            ((0.1, 0.0), (0.1, 1.0)),
+            ((0.9, 0.0), (0.9, 1.0)),
+            ((0.1, 0.48), (0.9, 0.48)),
+        ],
+        'I' => &[
+            ((0.5, 0.0), (0.5, 1.0)),
+            ((0.15, 0.0), (0.85, 0.0)),
+            ((0.15, 1.0), (0.85, 1.0)),
+        ],
+        'K' => &[
+            ((0.12, 0.0), (0.12, 1.0)),
+            ((0.92, 0.0), (0.14, 0.52)),
+            ((0.36, 0.38), (0.94, 1.0)),
+        ],
+        'L' => &[((0.14, 0.0), (0.14, 1.0)), ((0.14, 1.0), (0.92, 1.0))],
+        'M' => &[
+            ((0.06, 1.0), (0.06, 0.0)),
+            ((0.06, 0.0), (0.5, 0.62)),
+            ((0.5, 0.62), (0.94, 0.0)),
+            ((0.94, 0.0), (0.94, 1.0)),
+        ],
+        'N' => &[
+            ((0.1, 1.0), (0.1, 0.0)),
+            ((0.1, 0.0), (0.9, 1.0)),
+            ((0.9, 1.0), (0.9, 0.0)),
+        ],
+        'O' | '0' => &[
+            ((0.24, 0.0), (0.76, 0.0)),
+            ((0.76, 0.0), (0.92, 0.22)),
+            ((0.92, 0.22), (0.92, 0.78)),
+            ((0.92, 0.78), (0.76, 1.0)),
+            ((0.76, 1.0), (0.24, 1.0)),
+            ((0.24, 1.0), (0.08, 0.78)),
+            ((0.08, 0.78), (0.08, 0.22)),
+            ((0.08, 0.22), (0.24, 0.0)),
+        ],
+        'P' => &[
+            ((0.12, 1.0), (0.12, 0.0)),
+            ((0.12, 0.0), (0.76, 0.0)),
+            ((0.76, 0.0), (0.92, 0.22)),
+            ((0.92, 0.22), (0.76, 0.52)),
+            ((0.76, 0.52), (0.12, 0.52)),
+        ],
+        'R' => &[
+            ((0.12, 1.0), (0.12, 0.0)),
+            ((0.12, 0.0), (0.76, 0.0)),
+            ((0.76, 0.0), (0.92, 0.22)),
+            ((0.92, 0.22), (0.76, 0.50)),
+            ((0.76, 0.50), (0.12, 0.50)),
+            ((0.52, 0.50), (0.94, 1.0)),
+        ],
+        'S' => &[
+            ((0.90, 0.14), (0.74, 0.0)),
+            ((0.74, 0.0), (0.24, 0.0)),
+            ((0.24, 0.0), (0.10, 0.20)),
+            ((0.10, 0.20), (0.22, 0.46)),
+            ((0.22, 0.46), (0.78, 0.54)),
+            ((0.78, 0.54), (0.92, 0.78)),
+            ((0.92, 0.78), (0.76, 1.0)),
+            ((0.76, 1.0), (0.22, 1.0)),
+            ((0.22, 1.0), (0.08, 0.86)),
+        ],
+        'T' => &[((0.04, 0.0), (0.96, 0.0)), ((0.5, 0.0), (0.5, 1.0))],
+        'U' => &[
+            ((0.1, 0.0), (0.1, 0.78)),
+            ((0.1, 0.78), (0.28, 1.0)),
+            ((0.28, 1.0), (0.72, 1.0)),
+            ((0.72, 1.0), (0.9, 0.78)),
+            ((0.9, 0.78), (0.9, 0.0)),
+        ],
+        'V' => &[((0.06, 0.0), (0.5, 1.0)), ((0.5, 1.0), (0.94, 0.0))],
+        'W' => &[
+            ((0.04, 0.0), (0.24, 1.0)),
+            ((0.24, 1.0), (0.5, 0.42)),
+            ((0.5, 0.42), (0.76, 1.0)),
+            ((0.76, 1.0), (0.96, 0.0)),
+        ],
+        'X' => &[((0.08, 0.0), (0.92, 1.0)), ((0.92, 0.0), (0.08, 1.0))],
+        'Y' => &[
+            ((0.06, 0.0), (0.5, 0.5)),
+            ((0.94, 0.0), (0.5, 0.5)),
+            ((0.5, 0.5), (0.5, 1.0)),
+        ],
+        '-' => &[((0.12, 0.52), (0.88, 0.52))],
+        '/' => &[((0.15, 1.0), (0.85, 0.0))],
+        _ => &[],
+    }
+}
