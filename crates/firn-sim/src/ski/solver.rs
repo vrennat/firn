@@ -178,6 +178,7 @@ struct Station {
     it: Interp,
     start: (f64, f64),
     loose: f64,
+    jacobian: Option<[[f64; 3]; 3]>,
     // Results of the last evaluation.
     centre: DVec3,
     depth: [f64; 2],
@@ -708,6 +709,7 @@ fn evaluate(
         st.depth = [depth_left, depth_right];
         st.normal = normal;
         st.side_axis = across;
+        st.jacobian = None;
         st.force = 0.0;
         st.rest = 0.0;
         st.loading = false;
@@ -1105,6 +1107,31 @@ fn evaluate(
                 kr[i] += reach_up * (dw[i] - fl * df[i] - gl * dg[i]) * q;
             }
         }
+        st.jacobian = Some([kx, ky, kr]);
+        if st.part != 0 {
+            let end = usize::from(st.part) - 1;
+            let a = st.it.at;
+            let nodal = &mut out.nodal[end][a..a + BAND];
+            for i in 0..BAND {
+                nodal[i] += if i % DOF == 2 {
+                    st.it.t[i] * mr
+                } else {
+                    st.it.w[i] * fy
+                };
+            }
+        }
+    }
+    ski.hold = hold(&ski.stations, &frame.velocity, frame.z, snow);
+}
+
+// The last evaluation and rejected line-search trials need forces only.
+// Assemble the beam and boot matrices only if Newton will use them.
+fn assemble(stations: &[Station], out: &mut Assembly) {
+    for st in stations {
+        let Some([kx, ky, kr]) = st.jacobian else {
+            continue;
+        };
+        let height = st.height;
         let s = st.s;
         let r = &mut out.rigid;
         r[0][0] += kx[0];
@@ -1149,7 +1176,6 @@ fn evaluate(
             let cross = 0.5 * (ky[2] + kr[1]);
             let range = st.it.at..st.it.at + BAND;
             let band = &mut out.band[e][range.clone()];
-            let nodal = &mut out.nodal[e][range.clone()];
             let side = &mut out.side[e][range.clone()];
             let back = &mut out.side_out[e][range];
             let [w0, w1, _, w3, w4, _] = st.it.w;
@@ -1158,7 +1184,6 @@ fn evaluate(
             for i in 0..BAND {
                 let twist = i % DOF == 2;
                 let w = weights[i];
-                nodal[i] += w * if twist { mr } else { fy };
                 let into = w * if twist { kr[0] } else { ky[0] };
                 side[i][0] += into;
                 side[i][1] += into * s;
@@ -1173,7 +1198,6 @@ fn evaluate(
             }
         }
     }
-    ski.hold = hold(&ski.stations, &frame.velocity, frame.z, snow);
 }
 
 /// Adds up friction and ploughing along the ski.
@@ -1622,6 +1646,7 @@ fn attempt(
             if ski.stations.is_empty() {
                 continue;
             }
+            assemble(&ski.stations, &mut work.part);
             let mut back = [0.0; 5];
             for e in 0..2 {
                 let beam = if e == 0 { &ski.front } else { &ski.back };
@@ -2295,6 +2320,7 @@ mod tests {
             ski.bend[e][i] += v;
         }
         evaluate(ski, &frame, &old, &sled.snow, &sled.solver, dt);
+        assemble(&ski.stations, &mut ski.work.part);
         core::mem::swap(out, &mut ski.work.part);
         ski.bend = saved;
     }
