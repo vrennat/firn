@@ -178,7 +178,8 @@ struct Station {
     part: u8,
     it: Interp,
     start: (f64, f64),
-    loose: f64,
+    contact_depth: f64,
+    paid: f64,
     jacobian: Option<[[f64; 3]; 3]>,
     // Results of the last evaluation.
     centre: DVec3,
@@ -546,10 +547,31 @@ impl Ski {
                     slice.loaded = false;
                 }
             }
-            st.loose = slice
-                .ground
-                .iter()
-                .fold(0.0, |a, g| fmax(a, g.loose - g.pack));
+            let profile = if s >= 0.0 {
+                &self.front_profile
+            } else {
+                &self.back_profile
+            };
+            let crust = profile.crust_break > 0.0 && !slice.crust_broken;
+            st.contact_depth = f64::INFINITY;
+            for (j, ground) in slice.ground.iter().enumerate() {
+                let mut depth = 0.0;
+                if ground.pack > 0.0 {
+                    let top = profile.loading(ground.pack);
+                    if j == STRIPS / 2 {
+                        st.paid = top.work;
+                    }
+                    if !tuning.elastic && !crust {
+                        // Unloading cannot press before the spring reaches
+                        // this depth. Loose debris can sit higher still.
+                        depth = fmin(ground.pack, ground.pack - top.p / (t.r_u * top.slope));
+                    }
+                }
+                if ground.loose > 0.0 {
+                    depth = fmin(depth, ground.pack - ground.loose);
+                }
+                st.contact_depth = fmin(st.contact_depth, depth);
+            }
             self.stations.push(st);
         }
     }
@@ -772,7 +794,7 @@ fn evaluate(
         st.pressed = 0.0;
         st.height = height;
         let deep = fmax(depth_left, depth_right);
-        if deep <= -st.loose {
+        if deep <= st.contact_depth {
             continue;
         }
         let profile = if st.s >= 0.0 {
@@ -1114,13 +1136,7 @@ fn evaluate(
         total += frame.z * along_edge;
 
         // Snow already pressed by an earlier pass costs nothing to press again.
-        let before = slice.ground[STRIPS / 2].pack;
-        let paid = if before > 0.0 {
-            profile.loading(before).work
-        } else {
-            0.0
-        };
-        st.pressed = fmax(0.5 * (deep_load.work + high_load.work) - paid, 0.0);
+        st.pressed = fmax(0.5 * (deep_load.work + high_load.work) - st.paid, 0.0);
 
         friction += mu * force * st.weight;
         carried += force * st.weight;
