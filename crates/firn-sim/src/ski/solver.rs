@@ -190,7 +190,6 @@ struct Station {
     rest_offset: f64,
     loading: bool,
     contact_width: f64,
-    offset: f64,
     stiffness: f64,
     normal: DVec3,
     side_axis: DVec3,
@@ -435,6 +434,7 @@ impl Ski {
         self.glide = 0.0;
         self.hold = Hold::default();
         self.report = SkiReport::default();
+        self.samples = 0;
     }
 
     /// Station evaluations in the last body step, including rejected attempts.
@@ -490,29 +490,33 @@ impl Ski {
         t: &SnowTuning,
         tuning: &SolverTuning,
     ) {
-        self.stations.clear();
         let (tail, tip) = (self.shape.tail(), self.shape.tip());
         // Every slice under the ski needs its own place in the ring.
         let ds = fmax(tuning.slice, self.shape.length / (RING - 8) as f64);
         let first = libm::ceil((self.path + tail) / ds) as i64;
         let last = libm::floor((self.path + tip) / ds) as i64;
-        for index in first..=last {
+        // Only rewrite geometry here. evaluate overwrites the contact
+        // results on each trial, including the first one.
+        let indices = first..=last;
+        self.stations
+            .resize_with(indices.clone().count(), Station::default);
+        for (i, index) in indices.enumerate() {
             let s = index as f64 * ds - self.path;
             let shape = self.sample(s);
-            let mut st = Station {
-                slot: index.rem_euclid(RING as i64) as usize,
-                s,
-                // Ease in and out at the ends so a slice never pops.
-                weight: ds
-                    * clamp((s - tail) / ds + 0.5, 0.0, 1.0)
-                    * clamp((tip - s) / ds + 0.5, 0.0, 1.0),
-                half: shape.half,
-                taper: shape.taper,
-                base: shape.base,
-                slope: shape.slope,
-                thick: shape.thick,
-                ..Station::default()
-            };
+            let st = &mut self.stations[i];
+            st.slot = index.rem_euclid(RING as i64) as usize;
+            st.s = s;
+            // Ease in and out at the ends so a slice never pops.
+            st.weight =
+                ds * clamp((s - tail) / ds + 0.5, 0.0, 1.0) * clamp((tip - s) / ds + 0.5, 0.0, 1.0);
+            st.half = shape.half;
+            st.taper = shape.taper;
+            st.base = shape.base;
+            st.slope = shape.slope;
+            st.thick = shape.thick;
+            st.part = 0;
+            st.start = (0.0, 0.0);
+            st.paid = 0.0;
             if s > CLAMP {
                 st.part = 1;
                 st.it = self.front.interp(s);
@@ -572,7 +576,6 @@ impl Ski {
                 }
                 st.contact_depth = fmin(st.contact_depth, depth);
             }
-            self.stations.push(st);
         }
     }
 }
@@ -1143,7 +1146,6 @@ fn evaluate(
         st.force = force;
         st.loading = loading;
         st.contact_width = touch;
-        st.offset = offset;
         st.stiffness = k;
         st.grip = grip;
         st.grip_stiff = kt;
@@ -1498,7 +1500,6 @@ fn attempt(
         let pose = Pose::new(ahead.point(ski.mount.p), ahead.q * ski.mount.q);
         ski.path += (pose.p - from).dot(pose.forward());
         ski.report = SkiReport::default();
-        ski.stations.clear();
         ski.undo.clear();
         ski.hold = Hold::default();
         ski.wrench = [DVec3::ZERO; 2];
@@ -1521,6 +1522,7 @@ fn attempt(
             }
             any = true;
         } else {
+            ski.stations.clear();
             for s in &mut ski.slices {
                 s.index = i64::MIN;
             }
