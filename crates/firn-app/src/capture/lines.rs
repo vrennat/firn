@@ -58,7 +58,6 @@ pub(super) fn run(
         ski: SkiPreset::Powder,
         wind: crate::ride::wind_from_preset(preset),
         seed: preset.seed,
-        ..Setup::default()
     };
     let spawn = crate::ride::drop_spawn(&world, line)?;
     let mut ride = Ride::real_mountain(world, spawn, setup, Default::default(), snow);
