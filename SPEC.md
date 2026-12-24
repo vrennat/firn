@@ -554,7 +554,7 @@ option only for now". Scheme B was built and removed.
 | Stick left-right | Turn commitment: edge angle, lean and steering |
 | Stick up-down | Fore-aft stance |
 | Right trigger | Extend legs and build pressure |
-| Left trigger | Shorten legs and unload |
+| Left trigger | Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip. With the stick forward: a tuck |
 | A | Pole push when nearly stopped |
 | X (hold) | Restart at pin |
 | Y | Set pin |
@@ -565,7 +565,7 @@ always applied. A loaded, edged ski resists it and carves. An unloaded or flat
 ski pivots. So a hockey stop is one move: hold the left trigger and turn. The
 body comes up over the skis first, then they swing.
 
-Keyboard: A/D turn, W/S stance, Space extend, Shift flex. The screen shows
+Keyboard: A/D turn, W/S stance, Space extend, Shift wedge or stop. The screen shows
 how to turn and stop while skiing.
 
 ### 8.4 Balance controller and steadying hand
@@ -598,8 +598,10 @@ more".
   faster than 1.2 rad/s. The hand adds what the snow does not give, up to 0.2 g.
   More than that takes the load off the skis, and the skier falls inward.
 - It helps a hard stop toward 0.7 g, adding up to 0.8 g but at most half of what
-  the snow gives, so ice stays slippery. In soft snow, where skis cannot be
-  swung sideways, a hard stop is a slash across the hill and gets all the help.
+  the snow gives, so ice stays slippery. In soft snow, which grabs skis set all
+  the way across, they swing part of the way and throw snow. The hand helps
+  there only as far as the skis have really swung.
+- It gives a wedge no help. The snow under the skis does all of the slowing.
 
 The last three were added by the agent on 2026-12-23 under vrennat's rule above,
 after measuring that a full stick in powder took 6 s to turn the path 45°.

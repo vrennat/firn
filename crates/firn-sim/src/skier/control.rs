@@ -141,6 +141,9 @@ pub struct Controller {
     wind_side: f64,
     /// Skis turned sideways have come to rest there, 0 to 1.
     settled: f64,
+    /// How far the skis are set in a wedge, 0 to 1.
+    #[serde(default)]
+    pub wedge: f64,
     /// Push of the snow on the dragged pole, N. Positive on the right hand's.
     pub pole: f64,
     last_feet: DVec3,
@@ -462,8 +465,22 @@ impl Controller {
         let holding = fmin(kept, fmax(stopping, extend));
         self.drift = fmax(drift, lerp(kept, holding, ease(dt, 0.22)));
         let coming_up = fmax(stopping - self.drift, 0.0);
-        let drift = self.drift * (1.0 - mired) * (1.0 - standing);
+        // Once it has all but stopped, step round until it stands across.
+        let slash = t.slash * smoothstep(1.0, 3.0, f.travel.length());
+        let drift = self.drift * lerp(1.0, slash, mired) * (1.0 - standing);
         let flex = flex * (1.0 - standing);
+        // The left trigger alone, with the skis pointed down the hill, is a
+        // wedge. Across the hill it still lets them slip, and leaning forward
+        // with it is a tuck.
+        let level = sqrt(h.y * h.y + right.y * right.y);
+        let downhill = smoothstep(0.45, 0.8, (0.05 - h.y) / fmax(level, 0.05));
+        let forward = smoothstep(0.2, 0.6, input.stance());
+        let straight = 1.0 - smoothstep(0.1, 0.4, fmax(fabs(stick), fabs(f.skid)));
+        let to = flex * downhill * straight * (1.0 - forward) * ground;
+        self.wedge += (to - self.wedge) * ease(dt, 0.12);
+        let wedge = self.wedge;
+        let [turned_in, rolled_in] = t.wedge_soft.map(|share| lerp(1.0, share, f.soft) * wedge);
+        let toes_in = t.wedge[0] * turned_in;
         // Stay low across the slope. Standing all the way up on skidding
         // edges leaves no travel to take up bumps under the outside boot.
         let bracing =
@@ -471,7 +488,7 @@ impl Controller {
         // In deep snow absorb the load with the legs, but keep the
         // slower lean and edge changes of a powder turn.
         let hard_skid = bracing * (1.0 - mired);
-        let tuck = flex * (1.0 - fabs(stick)) * smoothstep(-0.2, 0.6, input.stance() + 0.4);
+        let tuck = flex * (1.0 - fabs(stick)) * forward;
         let [low, rest, high] = t.leg;
         let wanted = if ground < 0.5 {
             lerp(rest, high, 0.5)
@@ -483,6 +500,9 @@ impl Controller {
         if self.leg < 0.3 {
             self.leg = wanted;
         }
+
+        // A wedge holds its line. It must not let go of the slope.
+        let flex = flex * (1.0 - wedge);
 
         // --- The turn the stick asks for ---
         let gn = G * n.y;
@@ -831,7 +851,13 @@ impl Controller {
         // In powder the skis cannot swing far enough to measure a
         // skid. Give a half turn a partial check, saving a hard stop
         // for a full slash, as on the piste.
-        let slash = self.drift * mired * fabs(stick);
+        // The help may only follow what the skis are seen to do.
+        let set = smoothstep(
+            t.slashed[0],
+            fmax(t.slashed[1], t.slashed[0] + 1e-3),
+            skid_into,
+        );
+        let slash = self.drift * mired * fabs(stick) * set;
         let stopping = [self.drift * (1.0 - mired) * sliding, slash];
         let guide = self.guide.step(&t.steady, &f, intent, stopping, dt);
         let bent = self.guide.adds[0] / fmax(f.feet_speed, 2.0);
@@ -1023,6 +1049,7 @@ impl Controller {
         let mut yaws = [0.0; 2];
         let [inside, until] = t.glide_edge;
         let inside = inside * (1.0 - smoothstep(0.0, until, fabs(self.edge))) * (1.0 - drift);
+        let inside = inside + t.wedge[1] * rolled_in;
         for i in 0..2 {
             let foot = &s.feet[i];
             // The boot follows the leg to within the knee's sideways play.
@@ -1043,6 +1070,7 @@ impl Controller {
             ) * f.contact[i];
             let roll = t.edge_servo[0] * (miss + self.brace[i]) - t.edge_servo[1] * roll_rate;
             let toe = asin(clamp(foot.pose.forward().dot(right), -1.0, 1.0));
+            let toe = toe - if i == 0 { toes_in } else { -toes_in };
             // Each ski is damped on its own so that they stay parallel.
             let apart = -foot.spin.dot(n) - f.yaw_rate;
             let yaw = steer - t.yaw_servo[1] * apart - 200.0 * toe;
@@ -1058,11 +1086,16 @@ impl Controller {
         let gap_rate = s.feet[0].velocity_at(s.ankle(0)) - s.feet[1].velocity_at(s.ankle(1));
         let [ks, cs] = t.stance_servo;
         let width = lerp(t.stance_width[0], t.stance_width[1], deep);
+        // The feet go out as the tips come in, so that the tips never cross.
+        let shape = &s.skis[0].shape;
+        let shovel = 0.5 * shape.length + shape.setback;
+        let width = lerp(width, 2.0 * shovel * sin(toes_in) + t.wedge[2], wedge);
         let apart = ks * (width - gap.dot(left)) - cs * (gap_rate.dot(left));
         // The inside ski leads a little.
         let lead = ks * (-0.12 * sin(lean) - gap.dot(h))
             - cs * (gap_rate.dot(h) + f.yaw_rate * gap.dot(right));
-        let brace = left * clamp(apart, -200.0, 200.0) + h * clamp(lead, -200.0, 200.0);
+        let most = lerp(200.0, t.wedge[3], wedge);
+        let brace = left * clamp(apart, -most, most) + h * clamp(lead, -200.0, 200.0);
         // On the body: opposite to the push on each foot.
         let inner = [-brace, brace];
 
@@ -1179,16 +1212,22 @@ impl Controller {
         }
         // A boot that unloads in a skid gets little of the shared tip
         // pressure. As in flight, match each ski to the slope independently
-        // so its tip cannot swing up and slap back down on contact.
-        let level = loose + ground * bracing;
-        if level > 0.0 {
-            for (foot, torque) in s.feet.iter().zip(&mut out.torque) {
-                let forward = foot.pose.forward();
-                let pitch_axis = n.cross(forward).normalize_or(left);
-                let pitch = asin(clamp(forward.dot(n), -1.0, 1.0));
-                let rate = foot.spin.dot(pitch_axis) - self.tilting.dot(forward);
-                *torque += pitch_axis * ((260.0 * pitch - 26.0 * rate) * level);
-            }
+        // so its tip cannot swing up and slap back down on contact. The same
+        // goes for skis that only brush the snow over a roll: the drag on the
+        // tails would tip them over and spear the tips into the powder.
+        let brushing = 1.0 - smoothstep(t.light[0], fmax(t.light[1], t.light[0] + 1e-3), f.support);
+        let level = loose + ground * fmax(bracing, brushing);
+        let [free, stiff] = t.nose;
+        for (foot, torque) in s.feet.iter().zip(&mut out.torque) {
+            let forward = foot.pose.forward();
+            let pitch_axis = n.cross(forward).normalize_or(left);
+            let pitch = asin(clamp(forward.dot(n), -1.0, 1.0));
+            let rate = foot.spin.dot(pitch_axis) - self.tilting.dot(forward);
+            let diving = fmin(pitch + free, 0.0);
+            // Damping comes in with the pull, so that it never lets go at once.
+            let damped = smoothstep(0.0, 0.1, -diving) * (1.0 - level);
+            let hold = (260.0 * pitch - 26.0 * rate) * level;
+            *torque += pitch_axis * (hold + stiff * diving - 26.0 * rate * damped);
         }
 
         // --- Waist: turn the upper body and carry its weight ---

@@ -7,7 +7,8 @@ use firn_sim::math::G;
 use firn_sim::pilot::{Pilot, Plan, aim, ski};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
 use firn_sim::ski::SkiPreset;
-use firn_sim::snow::{SnowPreset, SnowTuning};
+use firn_sim::snow::{ContactProfile, SnowPreset, SnowTuning, SurfaceDesc};
+use firn_sim::terrain::{Bounds, Obstacle, SurfacePoint, Terrain};
 use firn_sim::test_hill::Plane;
 
 use std::f64::consts::FRAC_PI_2;
@@ -496,5 +497,150 @@ fn a_buried_ski_still_turns_on_stick_alone() {
         let turn = (-side * v.x).atan2(v.z).to_degrees();
         println!("side {side}: path turned {turn:.2}°");
         assert!(turn > 10.0, "side {side}: path turned {turn:.2}°");
+    }
+}
+
+/// Deep snow that rolls over from a gentle slope into a steep one, 40 m down.
+struct Roll {
+    snow: Plane,
+    /// Slopes above and below, and over how many metres one becomes the other.
+    grade: [f64; 2],
+    over: f64,
+}
+
+impl Terrain for Roll {
+    fn surface(&self, _: f64, z: f64) -> SurfacePoint {
+        let [above, below] = self.grade;
+        let in_roll = (z - 40.0).clamp(0.0, self.over);
+        let past = (z - 40.0 - self.over).max(0.0);
+        let bend = (below - above) / self.over;
+        SurfacePoint {
+            height: -above * (z - past) - 0.5 * bend * in_roll * in_roll - below * past,
+            dhdx: 0.0,
+            dhdz: -(above + bend * in_roll),
+        }
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.snow.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.snow.appearance(x, z)
+    }
+    fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
+    fn bounds(&self) -> Bounds {
+        self.snow.bounds()
+    }
+}
+
+/// Over a roll the skis go light and only the tails touch. They must not tip
+/// over their tails and spear the snow, which is how two of the player's runs ended.
+#[test]
+fn ski_tips_stay_up_over_a_roll() {
+    for (speed, over) in [(14.0, 8.0), (18.0, 12.0), (18.0, 20.0), (23.0, 20.0)] {
+        for ski in SkiPreset::ALL {
+            let hill = Roll {
+                snow: Plane::preset(18.0, SnowPreset::ColdPowder),
+                grade: [18.0f64, 34.0].map(|a| a.to_radians().tan()),
+                over,
+            };
+            let setup = Setup {
+                ski,
+                ..Setup::default()
+            };
+            let mut sim = Sim::new(&hill, start(DVec3::Z, speed), setup);
+            let mut nose = 0.0f64;
+            while sim.snapshot().com.z < 40.0 + over + 40.0 {
+                sim.step(&hill, &InputFrame::default());
+                let s = sim.snapshot();
+                assert!(sim.fall().is_none(), "{ski:?} fell at {:.0} m", s.com.z);
+                let n = hill.surface(s.com.x, s.com.z).normal();
+                for boot in &s.boots {
+                    nose = nose.min(boot.forward().dot(n).asin().to_degrees());
+                }
+            }
+            println!("{ski:?} at {speed} m/s over {over} m: tips {nose:.0} deg below the slope");
+            assert!(nose > -20.0, "{ski:?} dived {nose:.0} deg");
+        }
+    }
+}
+
+/// What slowed a skier, m/s²: the snow and the hidden hand.
+fn slowed_by(sim: &Sim) -> [f64; 2] {
+    let k = &sim.skier;
+    let path = sim.snapshot().velocity.normalize_or_zero();
+    let snow = k.skis[0].report.force + k.skis[1].report.force;
+    [snow.dot(path) / -k.mass(), -k.outside.hand.guide.dot(path)]
+}
+
+/// The left trigger on its own is a wedge the player can see, and the snow under
+/// it does all of the slowing.
+#[test]
+fn the_left_trigger_alone_is_a_wedge() {
+    for (snow, slope) in [
+        (SnowPreset::FirmGroomed, 15.0),
+        (SnowPreset::ColdPowder, 20.0),
+    ] {
+        let hill = Plane::preset(slope, snow);
+        let run = |flex: f64| {
+            let mut sim = stand(&hill, DVec3::Z, 12.0, Setup::default());
+            let (mut toes, mut hand) = (0.0f64, 0.0f64);
+            for i in 0..seconds(5.0) {
+                sim.step(&hill, &stick(0.0, 0.0, flex));
+                assert!(sim.fall().is_none(), "{snow:?}: fell");
+                hand = hand.max(slowed_by(&sim)[1]);
+                let s = sim.snapshot();
+                assert!(s.com.x.abs() < 1.0, "{snow:?}: left its line");
+                if i > seconds(1.0) {
+                    let [left, right] = [0, 1].map(|i| s.boots[i].forward());
+                    toes = toes.max(left.angle_between(right).to_degrees());
+                }
+            }
+            (sim.snapshot().velocity.length(), toes, hand)
+        };
+        let (free, _, _) = run(0.0);
+        let (slow, toes, hand) = run(1.0);
+        println!("{snow:?}: {free:.1} m/s gliding, {slow:.1} in a wedge of {toes:.0} deg");
+        assert!(toes > 25.0, "{snow:?}: skis only {toes:.0} deg apart");
+        assert!(
+            slow < free - 3.0,
+            "{snow:?}: {slow:.1} against {free:.1} m/s"
+        );
+        assert!(hand < 0.1, "{snow:?}: the hand brakes {hand:.1} m/s²");
+    }
+}
+
+/// A hard stop in deep snow swings the skis across, and the hidden hand helps
+/// only while they are.
+#[test]
+fn a_stop_in_deep_snow_shows() {
+    let hill = Plane::preset(22.0, SnowPreset::ColdPowder);
+    for side in [1.0, -1.0] {
+        let mut sim = stand(&hill, DVec3::Z, 14.0, Setup::default());
+        let (mut most, mut sum, mut stopped) = (0.0f64, [0.0; 2], None);
+        for i in 0..seconds(6.0) {
+            let on = if i < seconds(1.0) { 0.0 } else { 1.0 };
+            sim.step(&hill, &stick(side * on, 0.0, on));
+            assert!(sim.fall().is_none(), "fell after {i} ticks");
+            let speed = sim.snapshot().velocity.length();
+            let skid = sim.skier.control.sense.skid.abs();
+            let [snow, hand] = slowed_by(&sim);
+            assert!(
+                hand < 1.0 || skid > 0.05 || speed < 3.0,
+                "{hand:.1} m/s² on straight skis at {speed:.1} m/s"
+            );
+            if speed > 3.0 && on > 0.0 {
+                most = most.max(skid.to_degrees());
+                sum = [sum[0] + snow, sum[1] + hand];
+            }
+            if speed < 1.0 {
+                stopped = Some(i as f64 * TICK - 1.0);
+                break;
+            }
+        }
+        let share = sum[1] / (sum[0] + sum[1]);
+        println!("stopped after {stopped:?} s, skis {most:.0} deg across, hand {share:.2}");
+        assert!(stopped.is_some_and(|t| t < 4.0), "took {stopped:?} s");
+        assert!(most > 25.0, "skis only {most:.0} deg across");
+        assert!(share < 0.45, "the hand does {share:.2} of it");
     }
 }

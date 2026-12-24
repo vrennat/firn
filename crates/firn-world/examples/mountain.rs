@@ -4,7 +4,8 @@
 //! `DROPS=6` or `ONLY=hold` limits the runs, `ALL=1` prints each run, and
 //! `TRACE=1` follows them. The start after the last one is the test hill.
 //! `KEYS=file` skis recorded input instead: a run a line, in the form of the
-//! run log's `input` column.
+//! run log's `input` column. `SECONDS` sets how long a run lasts, 15 if not set, and `SKI`
+//! the skis, by name.
 
 #[path = "../../firn-sim/examples/knobs/mod.rs"]
 mod knobs;
@@ -13,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
+use firn_sim::ski::SkiPreset;
 use firn_sim::snapshot::SkierMode;
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
@@ -21,7 +23,11 @@ use firn_sim::weather::presets;
 use firn_world::{DEFAULT_SEED, World};
 use glam::DVec3;
 
-const SECONDS: f64 = 15.0;
+/// How long each run lasts.
+fn seconds() -> f64 {
+    let set = std::env::var("SECONDS").ok();
+    set.and_then(|s| s.parse().ok()).unwrap_or(15.0)
+}
 
 type Stick = fn(f64) -> f64;
 
@@ -52,7 +58,7 @@ fn tap(t: f64) -> f64 {
 type Input = Vec<InputFrame>;
 
 fn patterns() -> Vec<(String, Input)> {
-    let ticks = (SECONDS / TICK) as usize;
+    let ticks = (seconds() / TICK) as usize;
     let Ok(file) = std::env::var("KEYS") else {
         let frame = |stick: Stick, t: f64| {
             let steer = if t < 1.0 { 0.0 } else { stick(t) };
@@ -372,7 +378,12 @@ fn main() {
         seed: preset.seed,
         ..Setup::default()
     });
+    let ski = env("SKI").to_lowercase();
+    let ski = SkiPreset::ALL
+        .into_iter()
+        .find(|p| p.name().to_lowercase() == ski);
     let setup = Setup {
+        ski: ski.unwrap_or_default(),
         wind: setup.wind * env("WIND").parse().unwrap_or(1.0),
         ..setup
     };
@@ -426,7 +437,7 @@ fn main() {
         };
         println!(
             "{name:22} falls {:3}/{:<3} stood {:4.1} s  skid {:4.0}  chest off skis {:4.0}  chest swing {:4.0}/s  wags {:4.1}  air {:4.1} s  at {:2.0} m/s  hop {:4.2}  beat {:4.2}  shake firm {}  soft {}",
-            all.iter().filter(|r| r.stood < SECONDS - 0.01).count(),
+            all.iter().filter(|r| r.stood < seconds() - 0.01).count(),
             all.len(),
             mean(|r| r.stood),
             mean(|r| r.skid),

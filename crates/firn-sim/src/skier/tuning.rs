@@ -159,6 +159,25 @@ pub struct SkierTuning {
     pub leg_spring: [f64; 2],
     /// Damping of one foot against the other, N·s/m.
     pub leg_each: f64,
+    /// Shares of body weight on the snow below which the skier starts to hold
+    /// the skis along the slope with the ankles, and above which they do not.
+    pub light: [f64; 2],
+    /// The wedge that slows skis pointed down the hill: how far each tip turns
+    /// in, rad, how far each ski rolls onto its inside edge, rad, the room left
+    /// between the tips, m, and the most the legs push the feet apart, N.
+    pub wedge: [f64; 4],
+    /// Shares of that angle and edge in soft snow, where a full wedge pumps the
+    /// feet in and out until they cross.
+    pub wedge_soft: [f64; 2],
+    /// How much of a firm-snow skid the skis swing to in a hard stop in deep
+    /// snow, which grabs skis set all the way across.
+    pub slash: f64,
+    /// Ski angles off the path, rad, at which a stop in deep snow starts to
+    /// get help, and gets all of it.
+    pub slashed: [f64; 2],
+    /// How far ski tips may drop below the slope, rad, before the ankles pull
+    /// them up whatever the load, and how hard, N·m/rad.
+    pub nose: [f64; 2],
     /// Leg travel stops and most muscle force, m and N.
     pub leg_limits: [f64; 2],
     /// Length kept in hand before the outside leg reaches its stop, m.
@@ -313,6 +332,12 @@ impl Default for SkierTuning {
             extend_time: 0.12,
             leg_spring: [130.0, 24.1],
             leg_each: 600.0,
+            light: [0.15, 0.5],
+            wedge: [0.35, 0.5, 0.1, 800.0],
+            wedge_soft: [1.0, 0.1],
+            slash: 0.45,
+            slashed: [0.03, 0.25],
+            nose: [0.12, 400.0],
             leg_limits: [0.50, 0.90],
             leg_spare: 0.0084,
             leg_force: 2200.0,

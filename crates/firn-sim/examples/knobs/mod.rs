@@ -24,7 +24,7 @@ pub const KNOBS: &[Knob] = knobs![
     0.4 counter_edge, 0.4 first_edge, 0.3 slip[0], 0.3 least_push, 0.4 tail_trim, 0.4 deep_trim, 0.4 deep_press, 0.4 deep_point, 0.4 deep_steer, 0.3 deep_lean, 0.4 press[0], 0.4 press[1], 0.3 press[2],
     0.3 edge_time, 0.2 edge_rate, 0.2 press_reach[0], 0.2 press_reach[1], 0.3 hip_bend,
     0.3 stance[0], 0.3 stance[1], 0.3 stance_centre, 0.02 leg_long, 0.3 rise_time, 0.0 extend_time, 0.0 commitment[0], 0.0 commitment[1],
-    0.2 leg_spring[0], 0.2 leg_spring[1], 0.4 leg_each,
+    0.2 leg_spring[0], 0.2 leg_spring[1], 0.4 leg_each, 0.3 wedge[0], 0.3 wedge[1], 0.3 wedge[2], 0.0 wedge[3], 0.0 wedge_soft[0], 0.0 wedge_soft[1], 0.3 slash, 0.3 slashed[0], 0.3 slashed[1], 0.3 light[0], 0.3 light[1], 0.3 nose[0], 0.3 nose[1],
     0.5 edge_servo[0], 0.3 edge_servo[1], 0.3 boot_roll, 0.2 knee_angulation, 0.3 yaw_servo[0], 0.3 yaw_servo[1],
     0.2 waist_servo[0], 0.2 waist_servo[1], 0.3 waist_twist[0], 0.3 waist_twist[1],
     0.2 pelvis_servo[0], 0.2 pelvis_servo[1], 0.3 pelvis_twist[0], 0.3 pelvis_twist[1],

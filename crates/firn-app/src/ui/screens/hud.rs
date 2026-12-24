@@ -296,7 +296,7 @@ pub(super) fn draw_skiing(
         if session.last_snapshot.velocity.length() < 2.5 {
             items.push((PromptGlyph::Confirm, "Push Off"));
         } else {
-            items.push((PromptGlyph::Flex, "+ Turn: Stop"));
+            items.push((PromptGlyph::Flex, "Wedge, + Turn: Stop"));
         }
         let restart = if session.ride.pin().is_some() {
             "Return to Pin"
