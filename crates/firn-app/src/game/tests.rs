@@ -427,3 +427,23 @@ fn failed_world_does_not_turn_a_mountain_drop_into_test_hill() {
     assert_ne!(game.screen, Screen::Skiing);
     assert!(game.load_error().is_some());
 }
+
+#[test]
+fn leaving_replay_restores_the_live_view_immediately() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    for _ in 0..5 {
+        game.step_frame(
+            0.02,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    }
+    let eye = game.last_view.eye;
+    game.enter_replay();
+    assert_ne!(game.last_view.eye, eye);
+    game.apply_command(UiCommand::Back);
+    assert_eq!(game.last_view.eye, eye);
+    assert!(game.replay_player.is_none());
+}

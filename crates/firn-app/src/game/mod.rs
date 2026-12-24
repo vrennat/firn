@@ -205,6 +205,7 @@ pub struct GameSession {
     pub overlay: LineOverlay,
     pub last_snapshot: Snapshot,
     pub last_view: View,
+    live_view: View,
     pub drop_infos: Vec<DropInfo>,
     pub weather_presets: Vec<WeatherPreset>,
     pub restart_hold_progress: f32,
@@ -277,6 +278,7 @@ impl GameSession {
             overlay: LineOverlay::Speed,
             last_snapshot,
             last_view: View::default(),
+            live_view: View::default(),
             drop_infos: fallback_drop_infos(),
             weather_presets,
             restart_hold_progress: 0.0,
@@ -354,6 +356,7 @@ impl GameSession {
             overlay: LineOverlay::Speed,
             last_snapshot,
             last_view: View::default(),
+            live_view: View::default(),
             drop_infos,
             weather_presets,
             restart_hold_progress: 0.0,
@@ -506,6 +509,10 @@ impl GameSession {
 
     fn set_screen(&mut self, next: Screen) {
         if self.screen != next {
+            if self.screen == Screen::Replay {
+                self.replay_player = None;
+                self.last_replay_frame = None;
+            }
             self.screen = next;
             self.transition_t = if self.settings.reduced_motion {
                 1.0
@@ -741,6 +748,9 @@ impl GameSession {
             self.show_banner("No run recorded yet", 2.0);
             return;
         }
+        if !matches!(self.screen, Screen::Replay | Screen::LookBack) {
+            self.live_view = self.last_view;
+        }
         let mut player = ReplayPlayer::new(clip, &*self.ride.hill, self.replay_cfg.clone());
         player.set_reduced_motion(self.settings.reduced_motion);
         if let Some(frame) = player.step(0.0, &*self.ride.hill) {
@@ -755,6 +765,7 @@ impl GameSession {
 
     /// Enters Look-Back mode framing the uphill face and skied trail.
     pub fn enter_look_back(&mut self) {
+        self.live_view = self.last_view;
         self.camera.reset_look_back();
         self.play_ui(UiSound::Select);
         self.set_screen(Screen::LookBack);
@@ -809,14 +820,9 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Skiing);
                 }
-                Screen::LookBack => {
+                Screen::LookBack | Screen::Replay => {
                     self.play_ui(UiSound::Back);
-                    self.set_screen(Screen::Skiing);
-                }
-                Screen::Replay => {
-                    self.play_ui(UiSound::Back);
-                    self.replay_player = None;
-                    self.last_replay_frame = None;
+                    self.last_view = self.live_view;
                     self.last_snapshot = self.ride.advance(0.0, InputFrame::default());
                     self.set_screen(Screen::Skiing);
                 }
