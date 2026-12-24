@@ -152,6 +152,7 @@ pub struct Ride {
     sim: Driver,
     previous: Snapshot,
     remainder: f64,
+    restart_ticks: u64,
     pending_buttons: firn_sim::input::Buttons,
     spawn: Spawn,
     /// Marks tapped when drained for the renderer, so the replay buffer receives
@@ -191,6 +192,7 @@ impl Ride {
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
+            restart_ticks: 0,
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
@@ -234,6 +236,7 @@ impl Ride {
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
+            restart_ticks: 0,
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
@@ -261,6 +264,7 @@ impl Ride {
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
+            restart_ticks: 0,
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
@@ -295,6 +299,7 @@ impl Ride {
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
+            restart_ticks: 0,
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
@@ -346,6 +351,7 @@ impl Ride {
                 sim.restart(&*self.hill, target);
                 self.previous.clone_from(sim.snapshot());
                 self.remainder = 0.0;
+                self.restart_ticks = 0;
                 self.pending_buttons = Default::default();
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -363,6 +369,7 @@ impl Ride {
         self.previous = sim.snapshot().clone();
         self.sim = Driver::Sim(Box::new(sim));
         self.remainder = 0.0;
+        self.restart_ticks = 0;
         self.pending_buttons = Default::default();
         self.playback = None;
         self.recording = None;
@@ -484,6 +491,17 @@ impl Ride {
         self.playback.as_ref().map(|p| (p.cursor, p.frames.len()))
     }
 
+    // Sim latches a completed hold until the button is released.
+    pub(crate) fn restart_progress(&self) -> f32 {
+        let seconds = self.restart_ticks as f64 * TICK;
+        let limit = self.sim().map_or(0.35, |sim| sim.falls.hold);
+        if seconds < limit {
+            (seconds / limit) as f32
+        } else {
+            0.0
+        }
+    }
+
     /// Steps one tick. Returns `true` if a recording playback just reached its end.
     fn step(&mut self, input: InputFrame) -> bool {
         let mut playback_finished = false;
@@ -501,6 +519,11 @@ impl Ride {
             }
             input
         };
+        if tick_input.buttons.has(firn_sim::input::Buttons::RESTART) {
+            self.restart_ticks += 1;
+        } else {
+            self.restart_ticks = 0;
+        }
         self.previous.clone_from(self.sim.snapshot());
         self.sim.step(&*self.hill, tick_input);
         if self

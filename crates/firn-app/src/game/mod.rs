@@ -1136,15 +1136,6 @@ impl GameSession {
                     input
                 };
 
-                // Track hold-to-restart ring progress (mirrors Sim::falls.hold = 0.35 s).
-                let hold_limit = self.ride.sim().map_or(0.35, |s| s.falls.hold);
-                if sim_input.buttons.has(Buttons::RESTART) {
-                    self.restart_hold_progress =
-                        (self.restart_hold_progress + (dt_clamped / hold_limit) as f32).min(1.0);
-                } else {
-                    self.restart_hold_progress = 0.0;
-                }
-
                 let pin_now = sim_input.buttons.has(Buttons::SET_PIN);
                 if pin_now && !self.prev_pin_button && self.last_snapshot.mode != SkierMode::Crashed
                 {
@@ -1161,6 +1152,7 @@ impl GameSession {
                     }
                     self.replay_buffer.record(tick, &[], &[]);
                 });
+                self.restart_hold_progress = self.ride.restart_progress();
                 if playback && !self.ride.is_playing_back() {
                     self.sync_settings_to_subsystems();
                 }
@@ -1677,5 +1669,27 @@ mod tests {
             SimEvent::Restart
         );
         assert_eq!(game.screen, Screen::Skiing);
+    }
+
+    #[test]
+    fn restart_ring_stays_empty_after_one_restart_until_release() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        let hold = InputFrame {
+            buttons: Buttons::RESTART,
+            ..Default::default()
+        };
+        for _ in 0..12 {
+            game.step_frame(0.05, hold, DVec2::ZERO, MenuActions::default());
+        }
+        assert_eq!(game.restart_hold_progress, 0.0);
+        game.step_frame(
+            0.05,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        game.step_frame(0.05, hold, DVec2::ZERO, MenuActions::default());
+        assert!(game.restart_hold_progress > 0.0);
     }
 }
