@@ -2,6 +2,7 @@
 //! below in the order the game shows them. `docs/mountains.md` explains the files.
 use crate::generate::{Entry, Jump, Line, Relief, Run, Stamp, curve};
 use crate::park::Plan;
+use crate::rails::Placed;
 use crate::sample::{Sample, sample};
 use crate::scenery::Scenery;
 use firn_sim::math::lerp;
@@ -75,7 +76,7 @@ pub fn mountain(id: &str) -> Option<&'static Arc<Mountain>> {
 /// builder: nobody has to remember to raise a version.
 const fn key(text: &str, heights: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    let parts: [&[u8]; 14] = [
+    let parts: [&[u8]; 15] = [
         include_bytes!("generate.rs"),
         include_bytes!("mountain.rs"),
         include_bytes!("maps.rs"),
@@ -87,6 +88,7 @@ const fn key(text: &str, heights: &[u8]) -> u64 {
         include_bytes!("park/line.rs"),
         include_bytes!("park/parts.rs"),
         include_bytes!("park/pipe.rs"),
+        include_bytes!("rails/mod.rs"),
         crate::TARGETS.as_bytes(),
         text.as_bytes(),
         heights,
@@ -163,6 +165,9 @@ pub struct Mountain {
     pub(crate) bands: Vec<f64>,
     #[serde(default)]
     pub stamps: Vec<Stamp>,
+    /// Rails, boxes and logs to slide on. The garden of a park adds its own.
+    #[serde(default)]
+    pub rails: Vec<Placed>,
     /// What stands on it besides the forest and loose rocks.
     #[serde(default)]
     pub scenery: Scenery,
@@ -405,6 +410,11 @@ impl Mountain {
             let joined = way.path.windows(2).all(|p| p[0] != p[1]);
             if way.path.len() < 2 || !way.path.iter().all(inside) || !joined || !way.run.fits() {
                 return fail(format!("way {:?} leaves the map", way.path));
+            }
+        }
+        for r in &self.rails {
+            if !inside(&r.at) || !crate::rails::sound(&r.rail) {
+                return fail(format!("rail \"{}\" does not fit", r.rail.name));
             }
         }
         for j in &self.jumps {

@@ -572,6 +572,15 @@ body comes up over the skis first, then they swing.
 Keyboard: A/D turn, W/S stance, Space extend, Shift wedge or stop. The screen shows
 how to turn and stop while skiing.
 
+**On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
+"jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments
+the skier is eased sideways over it, and balance takes care of itself. A tap to a
+side lays the skis across or back, a held stick steps off, the right trigger pops
+off, the left one slows. Thin rails turn the skis across by themselves. Help acts
+only across the way ahead, so a rail never adds speed. Legs that touch the side of a
+rail are pushed off; only a hard hit (6 m/s) is a fall. Nothing is scored.
+`docs/rails.md` has the numbers.
+
 ### 8.4 Balance controller and steadying hand
 
 The controller turns inputs into actuator targets:
@@ -733,9 +742,11 @@ for everybody, and boots and skis keep their real size.
    fold; hands low in front, poles along the body, eyes on the place where the
    skis will land. In the last 0.6 s the legs reach down and the arms open.
    The arms swing only when the body lies on its side.
-7. **Layers:** tuck with speed, micro-shake from contact forces.
-8. **Spring bones** trail and settle.
-9. **Ragdoll:** bones follow the ragdoll bodies, blended in over 0.15 s.
+7. **Rails:** knees bent, arms out to both sides and eyes on the far end. The arms
+   correct more the closer the skier is to falling off.
+8. **Layers:** tuck with speed, micro-shake from contact forces.
+9. **Spring bones** trail and settle.
+10. **Ragdoll:** bones follow the ragdoll bodies, blended in over 0.15 s.
 
 Snow clings to clothes after a crash and fades. Goggles reflect the sky.
 
@@ -771,7 +782,7 @@ stand beside the line, never on it. A test holds every place to this.
 
 The **Terrain Park** (Playtest, 2026-12-24: "testing out different jumps") is a small
 hill of its own with nine lanes side by side: first tables, a flow line of rollers,
-berms, doubles and hips, side hits, room for rails, a pipe, a step line, a table
+berms, doubles and hips, side hits, a garden of 18 rails and boxes, a pipe, a step line, a table
 line, cliffs and wind lips in natural snow, and one big air. Every jump is shaped for
 the speed of a skier who glides from the top of its lane. Flights from 20 % too slow
 to 5 % too fast land equally softly, faster ones firmer. Lips are marked with flags
@@ -1031,6 +1042,7 @@ Each one-shot has three takes and skips the last one played.
 | Glide | Speed and snow type |
 | Powder | Sinkage and speed: soft low rush |
 | Wind | Airspeed, with head direction in stereo |
+| Rails | Steel, plastic and wood each slide with their own sound, by speed and weight, and knock when getting on or off. The snow is silent meanwhile |
 | Impacts | Soft or firm landings, pole plants, edge sets, bindings, crust, tree and rock hits, falls and slides |
 | Menu | Short catches, taps and brushes |
 | Ambient | Weather, altitude and nearby trees |

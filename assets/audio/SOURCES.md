@@ -1,6 +1,6 @@
 # Snow and mountain recordings
 
-All 12 recordings are [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/),
+The first 12 recordings are [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/),
 as marked on Freesound. Fetched 2026-12-23 (America/Chicago). Each SHA-256
 identifies the unmodified **HQ MP3 preview** linked below, the original input
 to these edits. The upload behind the login is a different file.
@@ -83,3 +83,42 @@ Lowered stone clatter for rock and isolated high contact for pole.
 Mechanical clicks. Coupled catches for release, short accents for firm, move, select and drop.
 
 [Preview](https://cdn.freesound.org/previews/519/519453_2669559-hq.mp3) · CC0 · SHA-256 `43ee5a20f108755f0603294ae00211320e6a415fef46a548101667e773e13254`
+
+# Rails, boxes and logs
+
+Five more [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) recordings,
+as marked on Freesound. Fetched 2026-12-24 (America/Chicago) as **HQ MP3
+previews**, and cut to the same kind of WAV. The three slides are nine seconds
+each, laid out of overlapping pieces, with the top of `hard.wav` mixed under
+steel and plastic as the smooth part. The knocks are layered from two hits each
+and faded out.
+
+## [skateboard gring on rail slide mix.wav](https://freesound.org/people/21100495/sounds/655376/) by 21100495
+
+A board along a steel rail. Cuts at 3.6, 7.8, 9.7, 11.3 and 15.3 s for steel, without the boom below 260 Hz and 12% faster.
+
+[Preview](https://cdn.freesound.org/previews/655/655376_13723333-hq.mp3) · CC0 · SHA-256 `789f50a1c6facff394bb8dbe2a5822a6f18cb649cb790d90a79612759aa36bb8`
+
+## [Scraping plastic on metal](https://freesound.org/people/Throndronis/sounds/799517/) by Throndronis
+
+Plastic along a hollow metal shelf. Seven strokes, 20% faster, for plastic, and the start of three of them as the top of clack.
+
+[Preview](https://cdn.freesound.org/previews/799/799517_14610131-hq.mp3) · CC0 · SHA-256 `966e55bf0532e90abcf7a2fc6d0125f349b76415bdbcb1f9447379235e490d76`
+
+## [Dragging Furniture.wav](https://freesound.org/people/Mrthenoronha/sounds/377016/) by Mrthenoronha
+
+Heavy furniture over boards. Cuts at 2.3, 4.2, 5.8, 15.3, 18.3 and 19.6 s for wood, 10% faster.
+
+[Preview](https://cdn.freesound.org/previews/377/377016_2402876-hq.mp3) · CC0 · SHA-256 `1881560e5178766d187ef07b81a171d428c221473d1762df197eb17cc120c0ea`
+
+## [wrench_impacts.wav](https://freesound.org/people/Mihacappy/sounds/835174/) by Mihacappy
+
+A pipe wrench on metal. Hits at 5.9, 11.2 and 12.3 s, 14% slower, as the ring of clank.
+
+[Preview](https://cdn.freesound.org/previews/835/835174_10594370-hq.mp3) · CC0 · SHA-256 `699628be477e14919634b7dfbba2a689606400f99ea2ef9fb2908afe9c5a5f69`
+
+## [Metal,Pipes,Drop.Clank,Hit,Great,Hall.wav](https://freesound.org/people/jaimage/sounds/269692/) by jaimage
+
+Pipes in a hall. The hits at 0.5, 2.6, 5.1 and 6.6 s, 1.4 to 2.3 times as fast, as the hollow body of clank and clack.
+
+[Preview](https://cdn.freesound.org/previews/269/269692_3781640-hq.mp3) · CC0 · SHA-256 `1ce51da3d1f134614e5ad5757cb760cd6409d7410260cdee432d0c02a34de7cc`

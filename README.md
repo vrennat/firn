@@ -76,6 +76,13 @@ steering mistakes. See [docs/parks.md](docs/parks.md):
 cargo run --release -p firn-world --example park
 ```
 
+A fourth slides every rail and box of the park, straight and crooked. See
+[docs/rails.md](docs/rails.md):
+
+```bash
+cargo run --release -p firn-world --example rails
+```
+
 The game has four mountains and room for more: [docs/places.md](docs/places.md) lists
 them and plans twelve, [docs/mountains.md](docs/mountains.md) explains their files.
 To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every

@@ -1096,6 +1096,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         sim.skier.tune.steady.skis[2] = 0.0;
         sim.skier.tune.steady.step[2] = 0.0;
         sim.skier.tune.steady.hold[1] = 0.0;
+        sim.skier.tune.steady.brake = [0.0; 3];
+        sim.skier.tune.steady.catch = [0.0; 4];
     }
     let mut crashed = session.last_snapshot.mode == SkierMode::Crashed;
     for f in 0..360 {

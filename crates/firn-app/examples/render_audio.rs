@@ -366,6 +366,7 @@ fn render_hockey_stop_ice(config: &AudioConfig) -> Vec<f32> {
             hardness: 0.98,
             surface: SurfaceKind::Ice,
             pan,
+            rail: None,
         };
 
         let state = SoundState {
@@ -448,6 +449,7 @@ fn render_powder_landing(config: &AudioConfig) -> Vec<f32> {
             hardness: 0.06,
             surface: SurfaceKind::Powder,
             pan,
+            rail: None,
         };
 
         let state = SoundState {

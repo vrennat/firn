@@ -254,7 +254,8 @@ pub fn landing(s: &Snapshot, looks: &SprayLooks, hill: &dyn Terrain) -> Vec<Burs
         _ => most,
     });
     let l = looks.landing;
-    if speed < l.least || s.mode == SkierMode::Crashed {
+    // There is no snow on top of a rail.
+    if speed < l.least || s.mode == SkierMode::Crashed || s.grind.on {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -498,8 +499,9 @@ mod tests {
     fn a_landing_throws_to_both_sides_and_more_from_deep_snow() {
         let hill = TestHill::default();
         let looks = SprayLooks::default();
-        let land = |lane: Lane, speed: f64| {
+        let land_on = |lane: Lane, speed: f64, rail: bool| {
             let mut s = Snapshot::default();
+            s.grind.on = rail;
             for ski in &mut s.skis {
                 ski.attached = true;
                 ski.pose.p = DVec3::new(lane.centre(), 0., 200.);
@@ -507,6 +509,8 @@ mod tests {
             s.events = vec![SimEvent::Landing { speed }];
             landing(&s, &looks, &hill)
         };
+        let land = |lane, speed| land_on(lane, speed, false);
+        assert!(land_on(Lane::Powder, 6., true).is_empty(), "off a rail");
         let mass = |b: &[Burst]| b.iter().map(|b| b.thrown.parcel.mass).sum::<f64>();
         let hard = land(Lane::Powder, 6.);
         let to = |sign: f64| hard.iter().any(|b| b.thrown.parcel.velocity.x * sign > 1.);

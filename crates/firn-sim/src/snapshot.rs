@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::grind::{Exit, GrindSnap, Matter};
 use crate::math::Pose;
 use crate::snow::SurfaceKind;
 
@@ -136,6 +137,15 @@ pub enum SimEvent {
         position: DVec3,
         speed: f64,
     },
+    /// The skis came down on a rail. Speed into it, m/s.
+    RailOn {
+        matter: Matter,
+        speed: f64,
+    },
+    RailOff {
+        matter: Matter,
+        exit: Exit,
+    },
     Restart,
 }
 
@@ -158,6 +168,8 @@ pub struct Snapshot {
     pub com: DVec3,
     pub velocity: DVec3,
     pub control: ControlSnap,
+    #[serde(default)]
+    pub grind: GrindSnap,
     /// Events since the last tick.
     pub events: Vec<SimEvent>,
 }

@@ -299,7 +299,15 @@ impl HapticMix {
                         );
                     }
                 }
-                SimEvent::EdgeChange { .. } => {}
+                // A short, bright knock through both boots.
+                SimEvent::RailOn { speed, .. } => {
+                    let mag = (0.35 + 0.2 * finite_or_zero(speed as f32).max(0.0)).min(1.0);
+                    let high = config.impacts.obstacle_high_gain * mag;
+                    for pulse in &mut self.impact_pulses {
+                        pulse.trigger(0.3 * high, high, config.impacts.binding_release_ms);
+                    }
+                }
+                SimEvent::EdgeChange { .. } | SimEvent::RailOff { .. } => {}
             }
         }
 

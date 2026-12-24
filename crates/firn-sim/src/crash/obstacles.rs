@@ -1,5 +1,6 @@
 //! Continuous collision of a swept capsule with a sphere or a vertical trunk.
 use super::*;
+use crate::grind::Matter;
 use crate::terrain::{Obstacle, ObstacleKind, Terrain};
 
 fn sweep(start: [DVec3; 2], end: [DVec3; 2], r: f64, o: &Obstacle) -> Option<(f64, DVec3)> {
@@ -53,7 +54,7 @@ impl Ragdoll {
             let b = &mut self.bodies[i];
             let start = [prev.point(a), prev.point(z)];
             let reach = r + a.length().max(z.length()) + (b.pose.p - prev.p).length();
-            terrain.obstacles(prev.p.x, prev.p.z, reach, &mut |o| {
+            let mut meet = |o: &Obstacle, metal: Option<Matter>| {
                 let end = [b.pose.point(a), b.pose.point(z)];
                 let Some((u, n)) = sweep(start, end, r, o) else {
                     return;
@@ -73,17 +74,35 @@ impl Ragdoll {
                 b.pose.p += n * (o.radius - (point - centre).dot(n)).max(0.);
                 if speed > self.tune.impact_speed {
                     if self.blows[1].new_blow(speed) {
-                        event(SimEvent::ObstacleHit {
-                            position: point,
-                            speed,
-                            rock,
+                        event(match metal {
+                            Some(matter) => SimEvent::RailOn { matter, speed },
+                            None => SimEvent::ObstacleHit {
+                                position: point,
+                                speed,
+                                rock,
+                            },
                         });
                     }
                     if i < SKI && speed > self.tune.limp_speed {
                         self.limp = self.tune.limp_seconds;
                     }
                 }
-            });
+            };
+            terrain.obstacles(prev.p.x, prev.p.z, reach, &mut |o| meet(o, None));
+            for rail in terrain.rails() {
+                let (middle, far) = rail.ball();
+                if prev.p.distance(middle) < far + reach {
+                    let (position, radius) = rail.near(prev.point((a + z) * 0.5));
+                    let ball = Obstacle {
+                        kind: ObstacleKind::Rock,
+                        position,
+                        radius,
+                        height: 0.,
+                        variant: 0,
+                    };
+                    meet(&ball, Some(rail.matter()));
+                }
+            }
         }
         torque
     }

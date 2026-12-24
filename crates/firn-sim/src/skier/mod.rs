@@ -18,6 +18,7 @@ pub use flight::{Flight, FlightTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
 pub use tuning::SkierTuning;
 
+use crate::grind::Grind;
 use crate::input::InputFrame;
 use crate::math::{Pose, clamp, exp, fmax, fmin, look_rotation};
 use crate::ski::{Body, ExternalLoad, Ski, SkiShape, SolverTuning, free_flight, step_body};
@@ -73,6 +74,8 @@ pub struct Skier {
     pub skis: [Ski; 2],
     pub tune: SkierTuning,
     pub control: Controller,
+    /// Takes over while the skis are on a rail.
+    pub grind: Grind,
     pub legs: [Leg; 2],
     /// What the controller asked of the muscles this tick.
     pub drive: Drive,
@@ -111,6 +114,7 @@ impl Skier {
             skis: [ski(), ski()],
             tune,
             control: Controller::default(),
+            grind: Grind::default(),
             legs: [Leg::default(); 2],
             drive: Drive::default(),
             outside: Outside::default(),
@@ -206,6 +210,7 @@ impl Skier {
             b.spin = DVec3::ZERO;
         }
         self.control = Controller::default();
+        self.grind.reset();
         self.drive = Drive::default();
         self.tuck = 0.0;
         self.legs = [Leg::default(); 2];
@@ -215,9 +220,12 @@ impl Skier {
 
     /// One tick.
     pub fn step(&mut self, input: &InputFrame, scene: &mut Scene, dt: f64) {
+        let mut grind = core::mem::take(&mut self.grind);
+        let input = &grind.prepare(self, input, scene.terrain, dt);
         let mut control = core::mem::take(&mut self.control);
         let drive = control.drive(self, input, scene.terrain, dt);
         self.control = control;
+        let drive = grind.drive(self, drive);
         self.drive = drive;
         self.tuck += (drive.tuck - self.tuck) * (1.0 - exp(-dt / 0.15));
 
@@ -264,6 +272,7 @@ impl Skier {
             [on_pelvis.1, on_upper.1],
             self.upper.mass + self.pelvis.mass,
         );
+        let hand = grind.hand(self, &drive, [on_pelvis.1, on_upper.1], hand);
         self.outside = Outside { drag, hand };
         let masses = [self.upper.mass, self.pelvis.mass];
         let share = masses[0] / (masses[0] + masses[1]);
@@ -271,7 +280,8 @@ impl Skier {
         for i in 0..2 {
             let leg = self.legs[i];
             let foot = &mut self.feet[i];
-            let load = ExternalLoad {
+            let rail = grind.press(i, foot, &self.skis[i], scene.terrain, dt);
+            let mut load = ExternalLoad {
                 force: -leg.force + (hand.hold - hand.push) * 0.5 + hand.guide * foot.mass,
                 torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force)
                     + hand.skis * 0.5
@@ -282,6 +292,11 @@ impl Skier {
                     },
                 ..ExternalLoad::default()
             };
+            if let Some(rail) = &rail {
+                load.force += rail.load.force;
+                load.torque += rail.load.torque;
+                load.stiffness = rail.load.stiffness;
+            }
             step_body(
                 foot,
                 core::slice::from_mut(&mut self.skis[i]),
@@ -293,7 +308,11 @@ impl Skier {
                 scene.solver,
                 dt,
             );
+            if let Some(rail) = &rail {
+                self.skis[i].bow(&rail.bends, dt);
+            }
         }
+        self.grind = grind;
         let (tip, pull) = drive.pole;
         self.poles += pull;
         let twist = (tip - self.upper.com()).cross(pull);

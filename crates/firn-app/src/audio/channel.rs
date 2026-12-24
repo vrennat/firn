@@ -7,6 +7,7 @@
 
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
+use firn_sim::grind::Matter;
 use firn_sim::snow::SurfaceKind;
 
 use crate::audio::params::{Ambience, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound};
@@ -33,6 +34,23 @@ fn u32_to_surface(v: u32) -> SurfaceKind {
     }
 }
 
+fn matter_to_u32(kind: Matter) -> u32 {
+    kind as u32
+}
+
+fn u32_to_matter(v: u32) -> Matter {
+    match v {
+        1 => Matter::Plastic,
+        2 => Matter::Wood,
+        _ => Matter::Steel,
+    }
+}
+
+/// Two bits: 0 off a rail, else 1 more than what it is made of.
+fn rail_bits(rail: Option<Matter>) -> u32 {
+    rail.map_or(0, |m| 1 + matter_to_u32(m))
+}
+
 fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
     let s = state.sanitized();
     let flags: u32 = u32::from(s.airborne)
@@ -41,7 +59,9 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
         | (u32::from(s.skis[0].attached) << 3)
         | (u32::from(s.skis[1].attached) << 4)
         | ((surface_to_u32(s.skis[0].surface) & 0x0F) << 8)
-        | ((surface_to_u32(s.skis[1].surface) & 0x0F) << 12);
+        | ((surface_to_u32(s.skis[1].surface) & 0x0F) << 12)
+        | (rail_bits(s.skis[0].rail) << 16)
+        | (rail_bits(s.skis[1].rail) << 18);
 
     [
         flags,
@@ -87,7 +107,11 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
 
 fn unpack_state(w: &[u32; STATE_WORDS]) -> SoundState {
     let flags = w[0];
-    let ski = |base: usize, attached: bool, surface: SurfaceKind| SkiSoundState {
+    let rail = |shift: u32| {
+        let bits = (flags >> shift) & 0x03;
+        bits.checked_sub(1).map(u32_to_matter)
+    };
+    let ski = |base: usize, attached: bool, surface: SurfaceKind, rail| SkiSoundState {
         attached,
         speed: f32::from_bits(w[base]),
         load: f32::from_bits(w[base + 1]),
@@ -100,6 +124,7 @@ fn unpack_state(w: &[u32; STATE_WORDS]) -> SoundState {
         spray_rate: f32::from_bits(w[base + 8]),
         hardness: f32::from_bits(w[base + 9]),
         surface,
+        rail,
         pan: f32::from_bits(w[base + 10]),
     };
 
@@ -129,11 +154,13 @@ fn unpack_state(w: &[u32; STATE_WORDS]) -> SoundState {
                 14,
                 (flags & (1 << 3)) != 0,
                 u32_to_surface((flags >> 8) & 0x0F),
+                rail(16),
             ),
             ski(
                 25,
                 (flags & (1 << 4)) != 0,
                 u32_to_surface((flags >> 12) & 0x0F),
+                rail(18),
             ),
         ],
     }
@@ -213,6 +240,9 @@ fn pack_event(ev: SoundEvent) -> [u32; 4] {
             pan,
         } => [9, speed.to_bits(), softness.to_bits(), pan.to_bits()],
         SoundEvent::Ui(ui) => [10, u32::from(ui as u8), 0, 0],
+        SoundEvent::Rail { matter, speed, off } => {
+            [11, speed.to_bits(), matter_to_u32(matter), u32::from(off)]
+        }
     }
 }
 
@@ -249,6 +279,11 @@ fn unpack_event(w: [u32; 4]) -> Option<SoundEvent> {
             pan: f32::from_bits(w[3]),
         }),
         10 => UiSound::from_u8(w[1] as u8).map(SoundEvent::Ui),
+        11 => Some(SoundEvent::Rail {
+            matter: u32_to_matter(w[2]),
+            speed: f32::from_bits(w[1]),
+            off: w[3] != 0,
+        }),
         _ => None,
     }
 }

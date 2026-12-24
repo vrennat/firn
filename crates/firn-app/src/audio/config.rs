@@ -89,6 +89,21 @@ pub struct PowderConfig {
     pub muffle: f32,
 }
 
+/// Skis on steel, plastic and wood, in this order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RailConfig {
+    pub slide: [f32; 3],
+    pub knock: [f32; 3],
+    pub off: f32,
+    pub full_speed: f32,
+    pub full_load: f32,
+    pub low_hz: f32,
+    pub high_hz: f32,
+    pub knock_speed: f32,
+    pub least: f32,
+    pub off_hz: f32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindConfig {
     pub gain: f32,
@@ -181,6 +196,7 @@ pub struct AudioConfig {
     pub glide: GlideConfig,
     pub edge: EdgeConfig,
     pub powder: PowderConfig,
+    pub rail: RailConfig,
     pub wind: WindConfig,
     pub impacts: ImpactsConfig,
     pub tail_echo: TailEchoConfig,

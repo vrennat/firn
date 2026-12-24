@@ -10,6 +10,8 @@ pub(super) struct Ski {
     carve: Bed,
     skid: Bed,
     push: Bed,
+    rail: [Bed; 3],
+    rail_filter: OnePoleLp,
     filters: [OnePoleLp; 2],
     scrape_filter: OnePoleLp,
     powder_filter: OnePoleLp,
@@ -37,6 +39,12 @@ impl Ski {
             carve: bed(clip!("carve"), 5),
             skid: bed(clip!("skid"), 6),
             push: bed(clip!("push"), 7),
+            rail: [
+                bed(clip!("steel"), 8),
+                bed(clip!("plastic"), 9),
+                bed(clip!("wood"), 10),
+            ],
+            rail_filter: OnePoleLp::default(),
             filters: [OnePoleLp::default(); 2],
             scrape_filter: OnePoleLp::default(),
             powder_filter: OnePoleLp::default(),
@@ -62,7 +70,24 @@ impl Ski {
         } else {
             0.
         };
-        let contact = (speed * load).sqrt();
+        let mut contact = (speed * load).sqrt();
+        // On a rail the snow is silent.
+        let r = &c.rail;
+        let pace = (s.speed / r.full_speed).min(1.);
+        let push = (s.load / r.full_load).min(1.);
+        for (i, bed) in self.rail.iter_mut().enumerate() {
+            let on = s.rail.is_some_and(|m| m as usize == i);
+            bed.set(if on {
+                r.slide[i] * (pace * push).sqrt()
+            } else {
+                0.
+            });
+        }
+        self.rail_filter
+            .set_cutoff(r.low_hz + (r.high_hz - r.low_hz) * pace, self.sr);
+        if s.rail.is_some() {
+            contact = 0.;
+        }
         let depth = (s.sinkage / p.full_sink).min(1.);
         let clear = 1. - p.muffle * depth;
         let base = contact * clear;
@@ -134,7 +159,10 @@ impl Ski {
         let scrape = self.scrape_filter.process(self.skid.next()) * self.chatter.step(self.gap);
         let base = self.filters[0].process(glide + scrape);
         let x = self.filters[1].process(base + self.carve.next())
-            + self.powder_filter.process(self.push.next());
+            + self.powder_filter.process(self.push.next())
+            + self
+                .rail_filter
+                .process(self.rail.iter_mut().map(Bed::next).sum());
         (
             x * self.pan[0].step(self.balance.0),
             x * self.pan[1].step(self.balance.1),

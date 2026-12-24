@@ -2,6 +2,7 @@ mod lines;
 mod logged;
 mod models;
 mod park;
+mod rails;
 mod robot;
 mod skier;
 mod spray;
@@ -78,6 +79,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name.starts_with("park-") {
         return park::run(name, place, out, &gpu, &texture, renderer);
+    }
+    if name.starts_with("rail-") {
+        return rails::run(name, place, out, &gpu, &texture, renderer);
     }
     if name.starts_with("spray-") {
         return spray::run(name, out, &gpu, &texture, renderer);

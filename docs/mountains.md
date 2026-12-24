@@ -52,6 +52,7 @@ above the sea. Unknown fields are errors.
 | `jumps` | Jumps beside the lines. `line` counts the drops from 0 |
 | `bands` | Heights of layers of hard rock |
 | `stamps` | Bowls, cliffs, rollers and so on, put on in order |
+| `rails` | Rails, boxes and logs to slide on. See `docs/rails.md` |
 | `scenery` | Huts, crags, lifts, lone trees, birds, drifts. See `docs/scenery.md` |
 
 `line` lists the corners of the suggested way down after the start. Lines may run

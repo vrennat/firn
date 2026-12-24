@@ -155,6 +155,7 @@ impl World {
             placement: Default::default(),
             props: Default::default(),
             drops: vec![],
+            rails: Default::default(),
         }
     }
 }

@@ -15,6 +15,7 @@ pub mod trial;
 
 use crate::Marker;
 use crate::generate::{BUILT, CLEAR, GROOM, TRAIL, noise};
+use crate::rails::Placed;
 use crate::sample::cubic;
 use firn_sim::math::{fabs, fmax, lerp, smoothstep};
 use firn_sim::sim::Spawn;
@@ -23,7 +24,7 @@ use firn_sim::terrain::SurfacePoint;
 use flight::STEP;
 use glam::DVec3;
 use line::{Build, Feature, Line, Planned, Sort};
-use parts::Lane;
+use parts::{Lane, Part};
 use serde::Deserialize;
 
 /// Spacing of the ground's posts across the hill, m. Down it they are `STEP`.
@@ -58,6 +59,16 @@ impl Plan {
         {
             return Err("a park needs lanes from west to east, 4 m or more apart".into());
         }
+        for part in self.lanes.iter().flat_map(|l| &l.parts) {
+            if let Part::Garden(g) = part
+                && let Some(spot) = g.rails.iter().find(|r| !r.fits(g.length))
+            {
+                return Err(format!(
+                    "rail \"{}\" does not fit its garden",
+                    spot.rail.name
+                ));
+            }
+        }
         Ok(())
     }
     /// Where a lane starts, and where it is over.
@@ -77,6 +88,9 @@ pub struct Track {
 impl Track {
     pub fn features(&self) -> &[Feature] {
         &self.line.features
+    }
+    pub(crate) fn rails(&self) -> &[Placed] {
+        &self.line.rails
     }
     /// Speed of a skier who glides from the top, m/s.
     pub fn pace(&self, z: f64) -> f64 {
