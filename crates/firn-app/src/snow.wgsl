@@ -96,23 +96,28 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     return Tile(frame.vp * vec4f(p, 1), p, normalize(vec3f(-slope.x, 1, -slope.y)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), cut, data.w);
 }
 
-// Anchor crystals in metres. Fade adjacent sizes by projected footprint,
-// and gate each reflection by the viewer's angle to a random facet.
-fn crystals(p: vec2f, v: vec3f, scale: f32, density: f32, radius: f32) -> f32 {
-    let q = p * scale;
-    let tile = floor(q);
-    let h = hash(tile);
-    let size = max(fwidth(q), vec2f(.0001));
-    let dx = dpdx(q);
-    let dy = dpdy(q);
-    // Evaluate derivatives uniformly, then reject unresolvable facets.
-    if h<1.-density || max(size.x,size.y)>=.26 {return 0.;}
-    let signed = fract(q) - .18 - .64 * vec2f(hash(tile + 31.), hash(tile - 58.));
-    let r = abs(vec2f(dot(signed, vec2f(dy.y, -dy.x)), dot(signed, vec2f(-dx.y, dx.x)))) / max(.00000001, abs(dx.x * dy.y - dx.y * dy.x));
-    let shape = exp(-dot(r, r) * 1.6 / (radius * radius)) + .32 * smoothstep(.976,1.,h) * exp(-min(r.x, r.y) * 2.5 - max(r.x, r.y) * .32);
-    let angle = dot(v, vec3f(h - .5, .42, hash(tile - 35.) - .5));
+// One world-anchored facet per cell. Project its offset on the local
+// tangent plane. Differentiating the interpolated XZ instead gives a
+// singular Jacobian along partially covered triangles and lights whole cells.
+fn crystals(w: vec3f, n: vec3f, v: vec3f, pixel: f32, scale: f32, density: f32, radius: f32) -> f32 {
+    let footprint = pixel * scale / max(.08, dot(n,v));
+    if footprint >= .19 || density <= 0. {return 0.;}
+    let q = w.xz * scale;
+    let cell = floor(q);
+    let h = hash(cell);
+    if h < 1.-density {return 0.;}
+    let angle = dot(v, vec3f(h - .5, .42, hash(cell - 35.) - .5));
     let glow = smoothstep(.78, 1., cos(angle * 26. + h * 96.));
-    return shape * glow * (1. - smoothstep(.072, .26, max(size.x, size.y)));
+    if glow == 0. {return 0.;}
+    let uv = fract(q);
+    let dxz = (uv - .22 - .56 * vec2f(hash(cell + 31.), hash(cell - 58.))) / scale;
+    let delta = vec3f(dxz.x, -dot(n.xz, dxz) / max(.25,n.y), dxz.y);
+    let screen = delta - dot(delta,v)*v;
+    let r = abs(vec2f(dot(screen, normalize(frame.inverse[0].xyz)), dot(screen, normalize(frame.inverse[1].xyz)))) / max(.00001, pixel);
+    let core = exp(-dot(r,r) * 1.65 / (radius * radius));
+    let rays = .23 * smoothstep(.976,1.,h) * exp(-min(r.x,r.y)*2.5-max(r.x,r.y)*.42);
+    let edge = max(abs(uv.x-.5),abs(uv.y-.5));
+    return (core+rays) * glow * (1.-smoothstep(.34,.50,edge)) * (1.-smoothstep(.06,.19,footprint));
 }
 
 fn history(p: vec2f) -> f32 {
@@ -193,7 +198,10 @@ fn surfaceColor(t:Tile)->vec4f{
     let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
     let crystal = saturate(.07 + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
-    let sparkle = crystals(p, v, 10., crystal, radius) + crystals(p.yx + 8., v, 2.9, crystal, radius) * 1.5 + crystals(p, v, .8, crystal, radius);
+    let pixel = 2. * clip.w * length(frame.inverse[1].xyz) / frame.groom.w;
+    let sparkle = max(crystals(w, t.normal, v, pixel, 10., crystal, radius),
+        max(crystals(w, t.normal, v, pixel, 2.9, crystal, radius),
+            crystals(w, t.normal, v, pixel, .8, crystal, radius)));
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - .34 * cavity);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
