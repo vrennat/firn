@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::SteadyTuning;
+use super::{FlightTuning, SteadyTuning};
 
 // Version 1 runs predate the third value in both the course and brake
 // settings. Keep their recorded gains and fill in only the missing limit.
@@ -151,6 +151,7 @@ pub struct SkierTuning {
     pub leg_long: f64,
     /// Height of the body's centre above the hips when upright, m.
     pub body_height: f64,
+    pub flight: FlightTuning,
     /// Time the body takes to stand up from low, s.
     pub rise_time: f64,
     /// Response time of a deliberate leg extension, s.
@@ -328,6 +329,7 @@ impl Default for SkierTuning {
             leg: [0.60, 0.79, 0.88],
             leg_long: 0.833,
             body_height: 0.25,
+            flight: FlightTuning::default(),
             rise_time: 0.465,
             extend_time: 0.12,
             leg_spring: [130.0, 24.1],

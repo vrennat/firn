@@ -19,6 +19,7 @@
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
+use super::flight::Flight;
 use super::steady::{Guide, Plan};
 use super::{ANKLE, Skier, SkierTuning};
 use crate::input::InputFrame;
@@ -172,6 +173,8 @@ pub struct Controller {
     borne: f64,
     /// Largest share of any joint limit in use last tick, 1 when saturated.
     pub effort: f64,
+    #[serde(default)]
+    pub flight: Flight,
 }
 
 /// How much sideways force this snow gives a ski at an edge angle.
@@ -228,17 +231,13 @@ impl Controller {
     fn feel(&mut self, s: &Skier, terrain: &dyn Terrain, dt: f64) {
         let first = !self.started;
         let old = self.sense;
-        let mut n = DVec3::ZERO;
         let mut h = DVec3::ZERO;
         let mut feet_v = DVec3::ZERO;
         let mut spin = DVec3::ZERO;
         let mut ankles = DVec3::ZERO;
         let mut sense = old;
         for i in 0..2 {
-            let foot = &s.feet[i];
-            let p = foot.pose.p;
-            let load = s.skis[i].report.load;
-            let c = clamp(load / 60.0, 0.0, 1.0);
+            let c = clamp(s.skis[i].report.load / 60.0, 0.0, 1.0);
             sense.contact[i] = if first {
                 1.0
             } else {
@@ -246,30 +245,58 @@ impl Controller {
                 let time = if c > old.contact[i] { 0.005 } else { 0.06 };
                 old.contact[i] + (c - old.contact[i]) * ease(dt, time)
             };
-            let mut at = p;
-            if sense.contact[i] < 0.5 {
-                // In the air: read the slope where the foot will come down.
-                let ground = terrain.surface(p.x, p.z);
-                let gap = fmax((p.y - ground.height) * ground.normal().y, 0.0);
-                let up = foot.velocity.dot(ground.normal());
-                let time = (up + sqrt(up * up + 2.0 * G * gap)) / G;
-                at += foot.velocity * clamp(time, 0.0, 1.0);
-            }
-            let ni = terrain.surface(at.x, at.z).normal();
-            sense.edge[i] = atan2(foot.pose.left().dot(ni), foot.pose.up().dot(ni));
-            n += ni;
+            let foot = &s.feet[i];
             h += foot.pose.forward();
             ankles += s.ankle(i) * 0.5;
             feet_v += foot.velocity_at(s.ankle(i)) * 0.5;
             spin += foot.spin * 0.5;
         }
-        let n = n.normalize();
-        sense.normal = if first {
-            n
+        // The slope under the skier, and under each foot. Off a lip the boots are
+        // out in the open while the tails still touch: that counts as flying, or
+        // the skier would square up to the face below for a moment.
+        let below = [0, 1].map(|i| {
+            let p = s.feet[i].pose.p;
+            let ground = terrain.surface(p.x, p.z);
+            let n = ground.normal();
+            (n, (p.y - ground.height) * n.y)
+        });
+        let clear = fmin(below[0].1, below[1].1) > s.tune.flight.clear;
+        let light = fmax(sense.contact[0], sense.contact[1]) < 0.5;
+        let (n, under) = if (light || clear) && !first {
+            let feet = (s.feet[0].pose.p + s.feet[1].pose.p) * 0.5;
+            let pull = s.outside.drag / s.mass() - DVec3::Y * G;
+            let flight = &s.tune.flight;
+            let n = self
+                .flight
+                .step(flight, terrain, old.normal, feet, s.velocity(), pull, dt);
+            (n, [n; 2])
         } else {
-            old.normal.lerp(n, ease(dt, 0.02)).normalize()
+            self.flight.end();
+            let each = [0, 1].map(|i| {
+                let (under, gap) = below[i];
+                if sense.contact[i] >= 0.5 {
+                    return under;
+                }
+                // Lifted: read the slope where the foot will come down.
+                let v = s.feet[i].velocity;
+                let up = v.dot(under);
+                let time = (up + sqrt(up * up + 2.0 * G * fmax(gap, 0.0))) / G;
+                let at = s.feet[i].pose.p + v * clamp(time, 0.0, 1.0);
+                terrain.surface(at.x, at.z).normal()
+            });
+            let n = (each[0] + each[1]).normalize();
+            let n = if first {
+                n
+            } else {
+                old.normal.lerp(n, ease(dt, 0.02)).normalize()
+            };
+            (n, each)
         };
-        let n = sense.normal;
+        sense.normal = n;
+        for i in 0..2 {
+            let foot = &s.feet[i].pose;
+            sense.edge[i] = atan2(foot.left().dot(under[i]), foot.up().dot(under[i]));
+        }
         sense.heading = (h - n * h.dot(n)).normalize();
         sense.right = sense.heading.cross(n);
         let (h, right) = (sense.heading, sense.right);
@@ -862,7 +889,7 @@ impl Controller {
         let guide = self.guide.step(&t.steady, &f, intent, stopping, dt);
         let bent = self.guide.adds[0] / fmax(f.feet_speed, 2.0);
         let rate = lerp(
-            self.turn * 1.2,
+            self.flight.swing(&t.flight, self.turn, f.skid),
             clamp(
                 needed * cos(f.skid) / fmax(f.feet_speed, 2.0) + bent,
                 -2.5,
@@ -932,16 +959,21 @@ impl Controller {
             let q = look_rotation(h, up);
             DQuat::from_axis_angle(n, -yaw) * q * DQuat::from_rotation_x(pitch)
         };
-        // The way the ground pushes, fore and aft. In free fall there is none.
-        let push_back = atan2(g_ahead - f.feet.dot(h), gn) * ground;
+        // The way the ground pushes, fore and aft. Coming in to land it will have to
+        // hold the body against the wind.
+        let held = lerp(
+            -s.outside.drag.dot(h) / s.mass(),
+            g_ahead - f.feet.dot(h),
+            ground,
+        );
+        let calm = self.flight.calm(&t.flight);
+        let push_back = atan2(held, gn) * (1.0 - calm);
         self.plumb += (clamp(push_back, -0.5, 0.8) - self.plumb) * ease(dt, 0.15);
         let back = t.upright * self.plumb;
+        // Bent forward is for the snow. In a long flight they stand up.
+        let bend = lerp(t.bend[0] + 0.22 * flexed, t.flight.bend, calm);
         let [upper_roll, pelvis_roll] = [t.body_roll[1] * lean, t.body_roll[0] * lean];
-        let upper_to = posture(
-            upper_roll,
-            t.bend[0] + 0.22 * flexed + 0.12 * self.stance + hip - back,
-            twist,
-        );
+        let upper_to = posture(upper_roll, bend + 0.12 * self.stance + hip - back, twist);
         let pelvis_to = posture(pelvis_roll, t.bend[1] + 0.10 * flexed - back, 0.5 * twist);
         let on_upper = servo(
             s.upper.pose.q,
@@ -1202,11 +1234,13 @@ impl Controller {
             ..Drive::default()
         };
         if loose > 0.0 {
+            // Hang loose on a long flight and stretch out for the landing.
+            let reach = lerp(fmax(self.leg, t.flight.reach), self.leg, calm);
             let ahead_want = t.stance_centre - ANKLE.z + 0.04;
             let centre = right * (-40.0 * y - 12.0 * y_rate)
                 + h * (40.0 * (ahead_want - f.offset.y) - 12.0 * x_rate);
             for i in 0..2 {
-                let hang = 60.0 * (self.leg - length[i]) - 12.0 * rates[i];
+                let hang = 60.0 * (reach - length[i]) - 12.0 * rates[i];
                 out.force[i] += (centre * 10.0 + axis[i] * (12.0 * hang)) * loose;
             }
         }
