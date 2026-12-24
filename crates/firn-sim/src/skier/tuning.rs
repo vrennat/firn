@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::SteadyTuning;
+use super::{RideTuning, SteadyTuning};
 
 // Version 1 runs predate the third value in both the course and brake
 // settings. Keep their recorded gains and fill in only the missing limit.
@@ -230,6 +230,8 @@ pub struct SkierTuning {
     pub drag_area: [f64; 2],
     /// Hidden help.
     pub steady: SteadyTuning,
+    /// Pipes, quarterpipes and other curved walls.
+    pub ride: RideTuning,
     /// How fast the hand brings the body back over the feet, fore and aft, 1/s.
     pub fore_rate: f64,
     /// Seconds over which sensed acceleration is smoothed.
@@ -367,6 +369,7 @@ impl Default for SkierTuning {
             counter: 0.103,
             drag_area: [0.65, 0.25],
             steady: SteadyTuning::default(),
+            ride: RideTuning::default(),
             fore_rate: 4.0,
             sense: 0.0143,
             skid: [0.0256, 1.46],

@@ -454,8 +454,8 @@ impl Sim {
         // Body on the snow, or into something solid.
         let head = s.upper.pose.point(DVec3::new(0.0, 0.36, 0.04));
         let above = |p: DVec3| {
-            let g = terrain.surface(p.x, p.z);
-            (p.y - g.height) * g.normal().y
+            let (at, normal) = terrain.touch(p);
+            (p - at).dot(normal)
         };
         // A hip brushing through powder is good skiing. It only counts as down
         // when it is close to the level the skis ride at.
@@ -626,8 +626,8 @@ fn slice(ski: &Ski, pose: &Pose, terrain: &dyn Terrain, s: f64, length: f64, i: 
     let across = pose.q * DVec3::new(1.0, twist, 0.0).normalize();
     let depth = [1.0, -1.0].map(|side| {
         let p = middle + across * (side * half);
-        let g = terrain.surface(p.x, p.z);
-        ((g.height - p.y) * g.normal().y) as f32
+        let (at, normal) = terrain.touch(p);
+        (at - p).dot(normal) as f32
     });
     let r = &ski.report;
     SkiMark {

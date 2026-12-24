@@ -6,6 +6,7 @@
 //! skier without pushing them along.
 
 mod control;
+mod ride;
 mod steady;
 mod tuning;
 
@@ -13,6 +14,7 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
+pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
 pub use tuning::SkierTuning;
 
@@ -71,6 +73,8 @@ pub struct Skier {
     pub skis: [Ski; 2],
     pub tune: SkierTuning,
     pub control: Controller,
+    /// What riding a curved wall adds. Nothing anywhere else.
+    pub ride: Ride,
     pub legs: [Leg; 2],
     /// What the controller asked of the muscles this tick.
     pub drive: Drive,
@@ -109,6 +113,7 @@ impl Skier {
             skis: [ski(), ski()],
             tune,
             control: Controller::default(),
+            ride: Ride::default(),
             legs: [Leg::default(); 2],
             drive: Drive::default(),
             outside: Outside::default(),
@@ -204,6 +209,7 @@ impl Skier {
             b.spin = DVec3::ZERO;
         }
         self.control = Controller::default();
+        self.ride = Ride::default();
         self.drive = Drive::default();
         self.tuck = 0.0;
         self.legs = [Leg::default(); 2];
@@ -213,6 +219,9 @@ impl Skier {
 
     /// One tick.
     pub fn step(&mut self, input: &InputFrame, scene: &mut Scene, dt: f64) {
+        let mut ride = self.ride;
+        ride.step(self, input.steer(), scene.terrain, dt);
+        self.ride = ride;
         let mut control = core::mem::take(&mut self.control);
         let drive = control.drive(self, input, scene.terrain, dt);
         self.control = control;
@@ -263,6 +272,17 @@ impl Skier {
             self.upper.mass + self.pelvis.mass,
         );
         self.outside = Outside { drag, hand };
+        // Turning in the air. The parts together get no push from it.
+        let middle = (self.com(), self.velocity());
+        let turns = |b: &Body| self.ride.turns(&self.tune.ride, b, middle);
+        let turn = [
+            turns(&self.upper),
+            turns(&self.pelvis),
+            turns(&self.feet[0]),
+            turns(&self.feet[1]),
+        ];
+        let left_over: DVec3 = turn.iter().map(|t| t.0).sum::<DVec3>() / self.mass();
+        let drift = self.ride.drift() - left_over;
         let masses = [self.upper.mass, self.pelvis.mass];
         let share = masses[0] / (masses[0] + masses[1]);
 
@@ -270,9 +290,13 @@ impl Skier {
             let leg = self.legs[i];
             let foot = &mut self.feet[i];
             let load = ExternalLoad {
-                force: -leg.force + (hand.hold - hand.push) * 0.5 + hand.guide * foot.mass,
+                force: -leg.force
+                    + (hand.hold - hand.push) * 0.5
+                    + (hand.guide + drift) * foot.mass
+                    + turn[2 + i].0,
                 torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force)
-                    + hand.skis * 0.5,
+                    + hand.skis * 0.5
+                    + turn[2 + i].1,
                 ..ExternalLoad::default()
             };
             step_body(
@@ -296,14 +320,18 @@ impl Skier {
                 + drag
                 + self.poles
                 + (hand.push + hand.catch) * share
-                + hand.guide * masses[0],
-            on_upper.1 + twist + hand.upper,
+                + (hand.guide + drift) * masses[0]
+                + turn[0].0,
+            on_upper.1 + twist + hand.upper + turn[0].1,
             dt,
         );
         free_flight(
             &mut self.pelvis,
-            on_pelvis.0 + (hand.push + hand.catch) * (1.0 - share) + hand.guide * masses[1],
-            on_pelvis.1 + hand.pelvis,
+            on_pelvis.0
+                + (hand.push + hand.catch) * (1.0 - share)
+                + (hand.guide + drift) * masses[1]
+                + turn[1].0,
+            on_pelvis.1 + hand.pelvis + turn[1].1,
             dt,
         );
     }

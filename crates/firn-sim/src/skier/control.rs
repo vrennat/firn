@@ -255,7 +255,8 @@ impl Controller {
                 let time = (up + sqrt(up * up + 2.0 * G * gap)) / G;
                 at += foot.velocity * clamp(time, 0.0, 1.0);
             }
-            let ni = terrain.surface(at.x, at.z).normal();
+            // Over a pipe the body turns to the wall it will land on.
+            let ni = s.ride.up.unwrap_or_else(|| terrain.touch(at).1);
             sense.edge[i] = atan2(foot.pose.left().dot(ni), foot.pose.up().dot(ni));
             n += ni;
             h += foot.pose.forward();
@@ -320,7 +321,10 @@ impl Controller {
         let gain = ease(dt, s.tune.sense);
         sense.acceleration += (external - sense.acceleration) * gain;
         sense.snow += (snow / s.mass() - sense.snow) * gain;
-        sense.support = fmax(0.0, snow.dot(n) / (s.mass() * G * n.y));
+        sense.support = fmax(
+            0.0,
+            snow.dot(n) / (s.mass() * G * n.y + s.mass() * s.ride.press),
+        );
 
         // How much this snow holds, from the feel of the loaded ski.
         if first {
@@ -424,7 +428,8 @@ impl Controller {
         let ground = fmin(f.contact[0] + f.contact[1], 1.0);
 
         // --- Stick and triggers ---
-        let stick = input.steer();
+        let ride = &s.ride;
+        let stick = ride.stick.unwrap_or_else(|| input.steer());
         let most = t.turn_rate * dt;
         // A held stop ends with the skier standing across the slope.
         // Ease out of the pivot onto the uphill edges. A centred stick
@@ -445,6 +450,7 @@ impl Controller {
         // The right trigger stretches the legs. The left one shortens them, which
         // takes weight off the skis and lets them slip or swing.
         let (extend, flex) = (input.right(), input.left());
+        let given = extend;
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.
         let pivoting = smoothstep(0.0, 0.5, fabs(stick));
@@ -496,6 +502,14 @@ impl Controller {
             let raised = rest + (high - rest) * extend - (rest - low) * flex;
             lerp(raised, low + (rest - low) * 0.32 * extend, bracing)
         };
+        // On a curved wall the legs also work with the bend.
+        let (wanted, extend) = match ride.legs {
+            Some([length, brisk]) => (
+                fmax(length, wanted * f64::from(given > 0.5)),
+                fmax(extend, brisk),
+            ),
+            None => (wanted, extend),
+        };
         self.leg += (wanted - self.leg) * ease(dt, 0.05);
         if self.leg < 0.3 {
             self.leg = wanted;
@@ -505,7 +519,7 @@ impl Controller {
         let flex = flex * (1.0 - wedge);
 
         // --- The turn the stick asks for ---
-        let gn = G * n.y;
+        let gn = G * n.y + ride.press;
         let g_right = -G * right.y;
         let g_ahead = -G * h.y;
         let v2 = f.speed * f.speed;
@@ -582,6 +596,7 @@ impl Controller {
             cap,
         );
         let line = clamp(line + self.keep_course(&f, t, dt) * (1.0 - flex), -cap, cap);
+        let line = line * (1.0 - ride.gives);
         // The stick asks for a change of direction on top of holding the
         // traverse. Only their sum needs to fit within the available grip.
         let stopping_grip = fmin(hold(t.most_edge), t.brake_side * gn * fmin(f.grip, 1.));
