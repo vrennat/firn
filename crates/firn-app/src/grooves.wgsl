@@ -40,19 +40,21 @@ struct Slice {
     let edge = width * side;
     // Encode a broad squared-distance lobe in the polish channel. It
     // survives bilinear interpolation even for a sub-texel edge centre.
-    let uEdge = (x - edge) / .041;
+    // Grow a single swept band from the loaded edge. Cross-fading two
+    // profiles would pop from narrow to wide at the polish threshold.
+    let offset = max(0., abs(x - edge * (1.-skid)) - base * .86 * skid);
+    let uEdge = offset / .041;
     let line = saturate(1. - uEdge * uEdge);
-    let carve = 1. - smoothstep(.001, .019, abs(x - edge));
-    let scraped = 1. - smoothstep(base * .68, base + .013, abs(x));
+    let cut = 1. - smoothstep(.001, .019, offset);
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
-    let track = mix(mix(carve, scraped, skid), channel, soft);
+    let track = mix(cut, channel, soft);
     let blend = 1. - smoothstep(.009, .028, abs(y));
     let depth = mix(min(deep, .0045), max(0., tilt), soft) * track;
     let outside = side * x;
     let rimX = mix(mix(width + .019, base + .022, skid), width + .062, soft);
     let rim = 1. - smoothstep(.0, mix(.024, .056, soft), abs(outside - rimX));
     let polish = saturate(.52 + s.contact.w / 110000. + skid * .15);
-    let imprint = mix(mix(line, scraped * .94, skid), channel, soft);
+    let imprint = mix(line * (1. - .102 * skid), channel, soft);
     let lip = mix(.068 * polish, min(1.,deep * 7.),soft);
     // Cover the entire derivative footprint of the mechanical cut.
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.

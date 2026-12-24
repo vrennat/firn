@@ -16,7 +16,7 @@ fn detail(p: vec2f) -> vec4f {
     let d = textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0);
     let depth = d.x * d.x * .38;
     let rim = d.y * .027 * (1. - smoothstep(.0, .01, depth));
-    let line = smoothstep(.79, .97, d.z);
+    let line = .76 * smoothstep(.79, .97, d.z);
     let polish = mix(line, d.z, smoothstep(.006,.020,depth));
     return vec4f(rim - depth, polish, rim, depth);
 }

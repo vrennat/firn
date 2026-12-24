@@ -272,6 +272,45 @@ mod tests {
     }
     #[test]
     #[ignore = "requires a WebGPU adapter"]
+    fn edge_stays_continuous_across_texel_phases_and_wrap() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&gpu.device);
+        let along = DVec3::new(1., 0., 0.14).normalize();
+        let across = DVec3::Y.cross(along);
+        // The half-metre cross section straddles both wrap boundaries.
+        for phase in 0..8 {
+            let z = f64::from(phase) * f64::from(SIDE) + (0.5 + phase as f64 / 8.) / RATE;
+            let marks = (-20..=20)
+                .map(|j| SkiMark {
+                    position: DVec3::Z * z + along * (f64::from(j) * 0.023) - across * 0.05,
+                    along,
+                    across,
+                    half_width: 0.05,
+                    length: 0.023,
+                    depth: [0.003, -0.02],
+                    pressure: 50_000.,
+                    ..Default::default()
+                })
+                .collect();
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            map.stamp(&gpu, &mut encoder, DVec3::Z * z, marks, None);
+            gpu.queue.submit([encoder.finish()]);
+            let row = cross_section(&gpu, &map);
+            let dark: Vec<_> = row
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p[2] > 210)
+                .map(|(i, _)| i)
+                .collect();
+            assert!(
+                dark.len() >= 14 && dark.windows(2).all(|w| w[1] == w[0] + 1),
+                "{dark:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
     fn carved_skidded_and_deep_tracks_wrap_and_scroll() {
         let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
         let mut map = Grooves::new(&gpu.device);
