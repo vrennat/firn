@@ -101,6 +101,9 @@ pub struct Drive {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Controller {
+    /// Left trigger less the right one. Only the drawn skier looks at it.
+    #[serde(default)]
+    pub draw: f64,
     pub sense: Sense,
     /// Stick after the human reaction limit, -1 to 1.
     pub turn: f64,
@@ -494,6 +497,7 @@ impl Controller {
         // The right trigger stretches the legs. The left one shortens them, which
         // takes weight off the skis and lets them slip or swing.
         let (extend, flex) = (input.right(), input.left());
+        self.draw = flex - extend;
         let given = extend;
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.

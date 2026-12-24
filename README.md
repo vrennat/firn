@@ -105,8 +105,8 @@ to the device last used. There is one control setup:
 | --- | --- | --- | --- |
 | Turn (tip and steer skis) | Left Stick Left/Right | Left Stick Left/Right | `A` / `D` |
 | Lean forward / back | Left Stick Up/Down | Left Stick Up/Down | `W` / `S` |
-| Extend legs (press skis) | `RT` | `R2` | `Space` |
-| Slow down: a wedge. Held while turning: a hard stop | `LT` | `L2` | `Shift` |
+| Extend legs (press skis). In the air: stretch out | `RT` | `R2` | `Space` |
+| Slow down: a wedge. Held while turning: a hard stop. In the air: a grab | `LT` | `L2` | `Shift` |
 | Tuck to go faster | Stick up + `LT` | Stick up + `L2` | `W` + `Shift` |
 | Push off (hold to keep pushing) | `A` | Cross | `Enter` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |

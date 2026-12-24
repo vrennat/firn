@@ -31,6 +31,8 @@ pub struct Rig {
     /// Lean into a turn, radians, and step to the inside of it, m.
     pub roll: f64,
     pub inside: f64,
+    /// Share of what the camera does in a long flight, see `air` in the data.
+    pub aloft: f64,
     /// Shaking after an impact, m; slow sway of the arm or the drone, m; and how
     /// far a landing presses the camera down, m.
     pub shake: f64,
