@@ -677,6 +677,8 @@ impl Ride {
         {
             // Never interpolate across a restart/pin teleport.
             self.previous.clone_from(self.sim.snapshot());
+            // After a fall a tap was enough. Holding on starts no new ring.
+            self.restart_ticks = 1 << 20;
         }
         playback_finished
     }

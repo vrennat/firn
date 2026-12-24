@@ -63,6 +63,7 @@ pub enum PromptGlyph {
     ActionX,
     ActionY,
     HoldRestart,
+    TapRestart,
     SetPin,
     Pause,
     Tabs,
@@ -89,7 +90,7 @@ impl PromptGlyph {
             (InputDevice::Gamepad, PadStyle::Xbox) => match self {
                 Self::Confirm => Badge::RoundLetter("A", Color32::from_rgb(56, 214, 142)),
                 Self::Back => Badge::RoundLetter("B", Color32::from_rgb(246, 92, 96)),
-                Self::ActionX | Self::HoldRestart | Self::SlowMo => {
+                Self::ActionX | Self::HoldRestart | Self::TapRestart | Self::SlowMo => {
                     Badge::RoundLetter("X", Color32::from_rgb(76, 168, 255))
                 }
                 Self::ActionY | Self::SetPin | Self::FreeOrbit => {
@@ -119,10 +120,12 @@ impl PromptGlyph {
                     PlayStationSymbol::Circle,
                     Color32::from_rgb(255, 108, 118),
                 ),
-                Self::ActionX | Self::HoldRestart | Self::SlowMo => Badge::PlayStationFace(
-                    PlayStationSymbol::Square,
-                    Color32::from_rgb(236, 134, 218),
-                ),
+                Self::ActionX | Self::HoldRestart | Self::TapRestart | Self::SlowMo => {
+                    Badge::PlayStationFace(
+                        PlayStationSymbol::Square,
+                        Color32::from_rgb(236, 134, 218),
+                    )
+                }
                 Self::ActionY | Self::SetPin | Self::FreeOrbit => Badge::PlayStationFace(
                     PlayStationSymbol::Triangle,
                     Color32::from_rgb(66, 224, 174),
@@ -147,6 +150,7 @@ impl PromptGlyph {
                 Self::Back | Self::Pause => Badge::Pill("ESC", Color32::from_rgb(246, 92, 96)),
                 Self::ActionX => Badge::Pill("X", Color32::from_rgb(76, 168, 255)),
                 Self::HoldRestart => Badge::Pill("HOLD R", Color32::from_rgb(76, 168, 255)),
+                Self::TapRestart => Badge::Pill("R", Color32::from_rgb(76, 168, 255)),
                 Self::ActionY => Badge::Pill("Y", Color32::from_rgb(255, 194, 52)),
                 Self::SetPin => Badge::Pill("P", Color32::from_rgb(255, 194, 52)),
                 Self::Tabs => Badge::Pill("Q / E", NEUTRAL),

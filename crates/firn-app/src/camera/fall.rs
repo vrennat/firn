@@ -41,11 +41,11 @@ impl Default for Tuning {
         Self {
             back: 4.7,
             up: 1.7,
-            aside: 0.45,
+            aside: 0.8,
             fov: 64.,
             bend: 0.15,
             ease: [0.55, 1.1, 0.75],
-            turn: 1.5,
+            turn: 2.,
             follow: 6.,
             over: 0.25,
             floor: 1.1,
@@ -146,7 +146,8 @@ impl Witness {
         } else {
             (self.live + dt / t.ease[2]).min(1.)
         };
-        self.weight = (self.weight + if down { dt } else { -dt } / secs).clamp(0., 1.);
+        let step = if down { dt } else { -dt };
+        self.weight = (self.weight + step / secs).clamp(0., 1.);
 
         // A body that stops dead lets the camera run on a little.
         let soft = |rate: f64| 1. - (-dt * rate).exp();
@@ -244,4 +245,92 @@ fn clear(terrain: &dyn Terrain, at: DVec3, eye: DVec3, room: f64) -> f64 {
         free = free.min(r - o.radius - room);
     });
     free
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::camera::{Camera, Mode};
+    use firn_sim::{
+        crash::trial::cases,
+        input::InputFrame,
+        sim::{Setup, Sim, Spawn},
+        snapshot::SkierMode,
+        terrain::Terrain,
+    };
+    use glam::{DVec2, DVec3};
+
+    /// Whole falls, with the ride before them and what comes after.
+    #[test]
+    fn a_fall_is_seen_whole_from_a_steady_place() {
+        let dt = 1. / 60.;
+        let mut poor = Vec::new();
+        let views = [Mode::Chase, Mode::Action, Mode::Helmet, Mode::Drone];
+        for (case, mode) in cases().iter().step_by(9).zip(views.into_iter().cycle()) {
+            let ground = case.ground();
+            let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+            sim.topple(&case.start);
+            sim.step(&ground, &InputFrame::default());
+            let mut camera = Camera {
+                mode,
+                ..Camera::default()
+            };
+            let mut see = |s: &_| camera.update(s, &ground, dt, InputFrame::default(), DVec2::ZERO);
+            for i in -60..0 {
+                let mut s = sim.snapshot().clone();
+                s.mode = SkierMode::Skiing;
+                let back = s.velocity * (f64::from(i) * dt);
+                s.com += back;
+                s.pelvis.p += back;
+                s.upper.p += back;
+                for ski in &mut s.skis {
+                    ski.pose.p += back;
+                }
+                see(&s);
+            }
+            let (mut whole, mut frames, mut after) = (0., 0., 0);
+            let mut last: Option<(DVec3, DVec3)> = None;
+            for tick in 1..16_000 {
+                sim.step(&ground, &InputFrame::default());
+                if tick % 17 != 0 {
+                    continue;
+                }
+                let s = sim.snapshot();
+                let v = see(s);
+                let name = &case.name;
+                let low = v.eye.y - ground.height(v.eye.x, v.eye.z);
+                assert!(low > 0.4, "{name}: {low} m above the snow at {tick}");
+                if let Some((eye, way)) = last {
+                    let turn = v.direction.angle_between(way) / dt;
+                    assert!(turn < 2., "{name}: turns at {turn} rad/s at {tick}");
+                    let own = (v.eye - eye) / dt - s.velocity;
+                    assert!(own.length() < 25., "{name}: jumps at {tick}, {own}");
+                }
+                last = Some((v.eye, v.direction));
+                if s.mode != SkierMode::Crashed {
+                    after += 1;
+                    if after > 90 {
+                        break;
+                    }
+                    continue;
+                }
+                // A view from the helmet has to get out of it first.
+                if tick < 500 {
+                    continue;
+                }
+                let near = s.ragdoll.map(|b| b.p.distance(v.eye));
+                let near = near.into_iter().fold(f64::MAX, f64::min);
+                assert!(near > 1., "{name}: {near} m from the body at {tick}");
+                let seen = |p| {
+                    let at = v.project_uv(p, 16. / 9.);
+                    at.is_some_and(|(x, y)| x.min(y) > 0. && x.max(y) < 1.)
+                };
+                frames += 1.;
+                whole += f64::from(u8::from(s.ragdoll.iter().all(|b| seen(b.p))));
+            }
+            if whole < 0.95 * frames {
+                poor.push(format!("{} {:.2}", case.name, whole / frames));
+            }
+        }
+        assert!(poor.is_empty(), "body out of the picture: {poor:?}");
+    }
 }

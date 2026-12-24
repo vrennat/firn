@@ -162,8 +162,8 @@ impl AttractPilot {
         self.clock += dt;
         if snap.mode == SkierMode::Crashed {
             self.crash_wait += dt;
-            if self.crash_wait > 1.8 {
-                // Hold restart to stand cleanly back up on the attract run.
+            if self.crash_wait > 10.0 {
+                // The skier gets up alone. This is for the one who cannot.
                 return InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::RESTART);
             }
             return InputFrame::default();
