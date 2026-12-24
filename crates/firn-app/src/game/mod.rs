@@ -1140,7 +1140,9 @@ impl GameSession {
 
                 // Advance real 1000 Hz physics!
                 let playback = self.ride.is_playing_back();
-                let snap = self.ride.advance(dt_clamped, sim_input);
+                let snap = self.ride.advance_with_ticks(dt_clamped, sim_input, |tick| {
+                    self.replay_buffer.record(tick, &[], &[]);
+                });
                 if playback && !self.ride.is_playing_back() {
                     self.sync_settings_to_subsystems();
                 }
@@ -1156,8 +1158,6 @@ impl GameSession {
                     self.crash_timer = 0.0;
                 }
 
-                let marks = self.ride.take_replay_marks();
-                self.replay_buffer.record(&snap, &[], &marks);
                 self.trail.record(&snap);
                 self.last_snapshot = snap;
 
@@ -1622,5 +1622,31 @@ mod tests {
         assert_eq!(game.ride.snapshot().pelvis, expected.pelvis);
         assert_eq!(game.ride.snapshot(), &expected);
         assert_eq!(game.last_snapshot.pelvis, expected.pelvis);
+    }
+
+    #[test]
+    fn cinematic_sampling_and_event_times_are_independent_of_redraws() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        for _ in 0..5 {
+            game.step_frame(
+                0.05,
+                InputFrame {
+                    buttons: Buttons::POLE_PUSH,
+                    ..Default::default()
+                },
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+        }
+        let clip = game.replay_buffer.freeze_clip();
+        assert_eq!(clip.snapshots.len(), 31);
+        let pushes: Vec<_> = clip
+            .events
+            .iter()
+            .filter(|e| e.event == SimEvent::PolePush)
+            .collect();
+        assert_eq!(pushes.len(), 1);
+        assert_eq!(pushes[0].record_time, 0.001);
     }
 }

@@ -258,8 +258,8 @@ pub struct ReplayBuffer {
     record_time: f64,
     /// Last sim snapshot timestamp seen by [`Self::record`].
     last_sim_time: Option<f64>,
-    /// Last recorded snapshot time on `record_time`.
-    last_sample_record_time: Option<f64>,
+    /// Next sample deadline, independent of tick rounding.
+    next_sample_record_time: Option<f64>,
     last_pos: Option<DVec3>,
     last_mode: Option<SkierMode>,
     segment_id: u32,
@@ -332,7 +332,7 @@ impl ReplayBuffer {
             marks: FixedRing::with_capacity(mark_cap),
             record_time: 0.0,
             last_sim_time: None,
-            last_sample_record_time: None,
+            next_sample_record_time: None,
             last_pos: None,
             last_mode: None,
             segment_id: 0,
@@ -365,7 +365,7 @@ impl ReplayBuffer {
         self.marks.clear();
         self.record_time = 0.0;
         self.last_sim_time = None;
-        self.last_sample_record_time = None;
+        self.next_sample_record_time = None;
         self.last_pos = None;
         self.last_mode = None;
         self.segment_id = 0;
@@ -462,23 +462,25 @@ impl ReplayBuffer {
                 thrown: item,
             });
         }
-        for &mark in marks {
-            self.marks.push_copy(TimedMark {
-                record_time: t,
-                segment_id: seg,
-                mark,
-            });
-        }
+        self.record_marks(marks);
 
         // Fixed-rate snapshot capture, always forcing an exact frame on a cut or mode change.
         let mode_changed = self.last_mode.is_some_and(|m| m != snap.mode);
-        let due = match self.last_sample_record_time {
+        let due = match self.next_sample_record_time {
             None => true,
-            Some(prev) => is_cut || mode_changed || (t - prev) >= self.sample_dt - 1e-9,
+            Some(next) => is_cut || mode_changed || t >= next - 1e-9,
         };
         if due {
             self.snapshots.push_slot().write_from(t, seg, snap);
-            self.last_sample_record_time = Some(t);
+            let next = self.next_sample_record_time.unwrap_or(t);
+            if is_cut || t >= next - 1e-9 {
+                let base = if is_cut || t - next >= self.sample_dt {
+                    t
+                } else {
+                    next
+                };
+                self.next_sample_record_time = Some(base + self.sample_dt);
+            }
         }
 
         self.last_sim_time = Some(snap.time);
@@ -494,6 +496,17 @@ impl ReplayBuffer {
             self.events.drop_oldest_while(|e| e.record_time < cutoff);
             self.spray.drop_oldest_while(|s| s.record_time < cutoff);
             self.marks.drop_oldest_while(|m| m.record_time < cutoff);
+        }
+    }
+
+    /// Renderer drains marks once per draw, after the last physics tick.
+    pub(crate) fn record_marks(&mut self, marks: &[SkiMark]) {
+        for &mark in marks {
+            self.marks.push_copy(TimedMark {
+                record_time: self.record_time,
+                segment_id: self.segment_id,
+                mark,
+            });
         }
     }
 

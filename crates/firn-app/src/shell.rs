@@ -286,6 +286,10 @@ impl Game {
                 &snap,
                 view,
             );
+            let marks = self.session.ride.take_replay_marks();
+            if self.session.screen == Screen::Skiing {
+                self.session.replay_buffer.record_marks(&marks);
+            }
         }
 
         // Draw console UI + optional native tuning panel in one unified egui pass.

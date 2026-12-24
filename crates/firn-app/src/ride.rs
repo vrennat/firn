@@ -354,6 +354,7 @@ impl Ride {
     /// slot) at `spawn`, preserving the mountain terrain.
     pub fn reset_sim(&mut self, spawn: Spawn, setup: Setup, tune: SkierTuning, snow: SnowTuning) {
         self.spawn = spawn;
+        self.replay_marks.clear();
         let mut sim = Sim::with_tuning(&*self.hill, spawn, setup, tune);
         sim.snow = snow;
         self.previous = sim.snapshot().clone();
@@ -517,6 +518,15 @@ impl Ride {
         input: InputFrame,
         mut after_tick: impl FnMut(),
     ) -> Snapshot {
+        self.advance_with_ticks(dt, input, |_| after_tick())
+    }
+
+    pub(crate) fn advance_with_ticks(
+        &mut self,
+        dt: f64,
+        input: InputFrame,
+        mut after_tick: impl FnMut(&Snapshot),
+    ) -> Snapshot {
         let clamped = dt.clamp(0., 0.05);
         if !clamped.is_finite() || clamped == 0.0 {
             let mut s = self
@@ -539,7 +549,7 @@ impl Ride {
                 .with(std::mem::take(&mut self.pending_buttons));
             let finished = self.step(InputFrame { buttons, ..input });
             events.extend_from_slice(&self.sim.snapshot().events);
-            after_tick();
+            after_tick(self.sim.snapshot());
             if finished {
                 // With no next playback tick, draw the actual end pose.
                 self.previous.clone_from(self.sim.snapshot());
