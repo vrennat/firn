@@ -1,6 +1,6 @@
 # Firn Browser Build (`wasm32` + WebGPU)
 
-Firn compiles its full 1,000 Hz Rust snow/ski physics, procedural WebAudio synthesis, skinned IK/ragdoll character, and WebGPU renderer to a self-contained static bundle in `dist/` with **zero CDN dependencies**, **no nightly Rust**, and **no `SharedArrayBuffer`**.
+Firn compiles its full 1,000 Hz Rust snow/ski physics, recorded 48 kHz mono PCM foley mixed through `cpal` / WebAudio, skinned IK/ragdoll character, and WebGPU renderer to a self-contained static bundle in `dist/` with **zero CDN dependencies**, **no nightly Rust**, and **no `SharedArrayBuffer`**.
 
 ## Quick Start
 
@@ -43,7 +43,7 @@ The browser build **never generates the mountain client-side**:
 
 ## Bundle Size
 
-Measured from `cargo xtask web` (release `wasm32-unknown-unknown`, `wasm-bindgen 0.2.130`):
+Measured at `34b851d` from `cargo xtask web` (release `wasm32-unknown-unknown`, `wasm-bindgen 0.2.130`), before the steadying hand, menu rework, and ~11 MiB of embedded recorded audio WAVs (`assets/audio/`) were merged. Re-measure with `cargo xtask web` after updating the bundle:
 
 | Asset | Raw | Gzip |
 | --- | ---: | ---: |
@@ -55,13 +55,13 @@ Measured from `cargo xtask web` (release `wasm32-unknown-unknown`, `wasm-bindgen
 
 ## Verification & Measurements
 
-All browser measurements were taken on macOS (Apple Silicon) in real headless Google Chrome (`--headless=new --enable-unsafe-webgpu`) serving `dist/` via `cargo xtask serve`.
+All browser measurements below were taken at `34b851d` on macOS (Apple Silicon) in real headless Google Chrome (`--headless=new --enable-unsafe-webgpu`) serving `dist/` via `cargo xtask serve`, before the steadying hand, menu rework, and recorded foley merged. They have not been re-run since those merges.
 
 ### 1. Native vs. Browser Determinism (SPEC 5.4)
 
-- **Test**: 65-second deterministic `firn_sim::sim::Recording` (65,000 ticks on `TestHill`, `AllMountain` skis, `SkilledLegs` assist, carving links, edge releases, and pole push), hashing every `Snapshot` field via IEEE-754 `f64::to_bits()` into a 64-bit FNV-1a checksum every 1.0 s.
+- **Test**: 65-second deterministic `firn_sim::sim::Recording` (65,000 ticks on `TestHill`, `AllMountain` skis, carving links, edge releases, and pole push), hashing every `Snapshot` field via IEEE-754 `f64::to_bits()` into a 64-bit FNV-1a checksum every 1.0 s.
 - **Comparison**: Native `cargo xtask web --determinism 65` vs. Chrome V8 WASM `replay_determinism_default(65)` via `/check.html`.
-- **Result**: **Exact bit-for-bit match across all 65/65 seconds** (final `t = 65 s` hash: `b42262ef55bed7d5`).
+- **Result (at `34b851d`)**: **Exact bit-for-bit match across all 65/65 seconds** (final `t = 65 s` hash at that commit: `b42262ef55bed7d5`; the hash changes after the steadying-hand sim changes and needs a fresh browser run to re-confirm).
 
 ### 2. Simulation Performance
 
@@ -85,7 +85,7 @@ All browser measurements were taken on macOS (Apple Silicon) in real headless Go
 ### 3. Live Headless Chrome WebGPU Smoke Test (1920×1080, Medium Tier)
 
 - **Start-to-Title**: **3,576 ms** (budget: 5,000 ms; 130 frames rendered during stepped load with zero tab freeze).
-- **Flow verified**: Load → Title (`01-title.png`) → Mountain Overview (`02-overview.png`) → Drop In (`03-drop.png`) → Set Pin (`localStorage` verified for both `firn:settings.ron` and `firn:pin.ron`) → 10.5 s live skiing run (`04-ski-10s.png`, 87.8 m horizontal travel, 82.1 m vertical drop, 10,548 ticks, 617 rendered frames, WebAudio active).
+- **Flow verified**: Load → Title (`01-title.png`) → Mountain Overview (`02-overview.png`) → Drop In (`03-drop.png`) → Set Pin (`localStorage` persistence verified; settings and saved pins are now stored together under `firn:settings.ron`) → 10.5 s live skiing run (`04-ski-10s.png`, 87.8 m horizontal travel, 82.1 m vertical drop, 10,548 ticks, 617 rendered frames, WebAudio active).
 - **Whole-frame time (`requestAnimationFrame` delta, `n = 617` frames, 1080p Medium)**:
   - **p50 = 16.67 ms**, **p95 = 16.67 ms**, **p99 = 33.33 ms**, **mean = 17.10 ms** (meets 16.6 ms / 60 fps p95 budget).
   - CPU render submission (`wasmDrawMs`): p50 = 0.68 ms, p95 = 1.07 ms, p99 = 1.60 ms.

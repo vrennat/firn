@@ -1,0 +1,110 @@
+# Firn
+
+Firn is a freeride skiing game in Rust built around a 1,000 Hz snow and flexing-ski
+simulation, with a WebGPU renderer (Metal on macOS, WebGPU in browsers), an
+IK-driven character with an active crash ragdoll, weather-built layered snowpacks,
+and recorded CC0 foley audio.
+
+See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
+current status and known faults, [docs/web.md](docs/web.md) for the browser build,
+and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
+
+## Build and run
+
+Requires the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml)
+(`1.100.1`, with `rustfmt`, `clippy`, and the `wasm32-unknown-unknown` target).
+
+### Native (macOS)
+
+```bash
+cargo run --release -p firn-app
+```
+
+Useful flags:
+
+- `--drop 1..6` — drop straight in at summit drop point 1–6
+- `--test-hill` — drop straight in on the Test Hill
+- `--review <path/to/run.csv>` — replay a logged run with its original tuning and this build's tuning
+- `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario
+- `--capture <scene> --out DIR` — render an offscreen capture scene
+
+### Browser (WebGPU)
+
+Requires `wasm-bindgen-cli` matching `wasm-bindgen` in `Cargo.lock` installed in
+`.tools/bin` (`cargo install --root .tools --locked wasm-bindgen-cli`).
+
+```bash
+cargo xtask web
+cargo xtask serve 8080
+```
+
+Then open `http://127.0.0.1:8080/` in a WebGPU-enabled browser.
+
+### Checks
+
+Install `cargo-deny` locally once:
+
+```bash
+cargo install --root .tools --locked cargo-deny
+```
+
+Then run:
+
+```bash
+cargo xtask ci
+cargo xtask scenario shell
+```
+
+## Controls
+
+Gamepad (Xbox / PlayStation) and keyboard/mouse are both supported; prompts switch
+to the device last used. There is one control setup:
+
+| Action | Xbox | PlayStation | Keyboard / Mouse |
+| --- | --- | --- | --- |
+| Turn (tip and steer skis) | Left Stick Left/Right | Left Stick Left/Right | `A` / `D` |
+| Lean forward / back | Left Stick Up/Down | Left Stick Up/Down | `W` / `S` |
+| Extend legs (press skis) | `RT` | `R2` | `Space` |
+| Flex legs (lighten skis to pivot) | `LT` | `L2` | `Shift` |
+| Pole push (when slow) | `A` | Cross | `Enter` |
+| Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
+| Set pin | `Y` | Triangle | `P` or `Y` |
+| Look around | Right Stick | Right Stick | Arrow keys / Right-drag |
+| Change camera | `RB` | `R1` | `C` |
+| Look back at your line | `View` | `Create` | `L` or `Tab` |
+| Pause / Back | `Start` / `B` | `Options` / Circle | `Esc` (`Backspace` for Back) |
+| Menu tabs | `LB` / `RB` | `L1` / `R1` | `Q` / `E` |
+| Replay slow-mo / free orbit | `X` / `Y` | Square / Triangle | `T` / `F` |
+
+Native hotkeys:
+
+- `F1` — toggle live tuning panel and GPU pass timings
+- `F2` — A/B swap tuning slots from the same start
+- `F11` — toggle fullscreen
+- `-` / `=` — lower / raise master volume
+
+To stop quickly: flex (`LT` / `Shift`) to lighten the skis, turn hard to pivot
+them sideways, then extend (`RT` / `Space`) to set the edges.
+
+## Settings and run logs
+
+User settings (including saved pins) are stored in:
+
+- **macOS:** `~/Library/Application Support/Firn/settings.ron`
+- **Linux:** `$XDG_CONFIG_HOME/firn/settings.ron` (or `~/.config/firn/settings.ron`)
+- **Windows:** `%APPDATA%\Firn\settings.ron`
+- **Browser:** `localStorage` key `firn:settings.ron`
+
+Native builds automatically write one CSV per skiing run (with RON header/start
+comments, body/ski positions, skier and steadying-hand telemetry, and exact
+per-tick inputs), keeping the 40 newest `run-<timestamp>.csv` files in:
+
+- **macOS:** `~/Library/Application Support/Firn/runs/`
+- **Linux:** `$XDG_CONFIG_HOME/firn/runs/` (or `~/.config/firn/runs/`)
+- **Windows:** `%APPDATA%\Firn\runs\`
+
+Re-ski any saved log with:
+
+```bash
+cargo run --release -p firn-app -- --review ~/Library/Application\ Support/Firn/runs/run-<timestamp>.csv
+```
