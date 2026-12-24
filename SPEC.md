@@ -638,9 +638,10 @@ landing. It has limited authority.
 ### 8.6 Crashes
 
 - **Binding release.** A ski releases when twist or forward-lean torque at the
-  boot stays above a threshold for about 15 ms. Starting thresholds are 70 N·m
-  and 280 N·m. They are stand-ins for a mid release setting and should be
-  checked against a binding standard before being called real.
+  boot stays at twice a threshold for 30 ms, or a little above it for longer.
+  While skiing the thresholds are 300 N·m and 700 N·m, far above a real binding,
+  so that a hard stop at 60 mph on rough ice keeps the skis on. In a fall they
+  are 70 N·m and 280 N·m.
 - **Fall.** Torso or head load on the snow, a body angle past recovery, or a
   hard hit on a tree or rock starts a crash.
 - **Ragdoll.** Fifteen bodies take over in the direction of the fall. Fit the
