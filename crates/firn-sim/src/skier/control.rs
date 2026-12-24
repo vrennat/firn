@@ -605,9 +605,12 @@ impl Controller {
         );
         // Swinging the skis sideways: as fast as can still be stopped in time.
         let [quick, slowing] = t.swing;
-        let to_go = skid - f.skid;
-        let plan = fmin(quick * fabs(to_go), sqrt(2.0 * slowing * fabs(to_go)));
-        let rate = rate + to_go.signum() * plan * drift * (1.0 - winding) * ground;
+        let toward = |to_go: f64| {
+            to_go.signum() * fmin(quick * fabs(to_go), sqrt(2.0 * slowing * fabs(to_go)))
+        };
+        let late = lagging * (1.0 - drift) * (1.0 - f.deep);
+        let plan = toward(skid - f.skid) * drift * (1.0 - winding) - toward(f.skid) * late;
+        let rate = rate + plan * ground;
         // A pole dragged on one side turns the whole body toward that side. It
         // is the only steering that does not cost any fore-aft balance.
         let path = (h * f.speed + right * f.side_speed).normalize_or(h);
@@ -615,7 +618,9 @@ impl Controller {
         let chest_right = (-s.upper.pose.left()).reject_from(n).normalize_or(right);
         let reach = t.pole[1] * chest_right.dot(abeam);
         let glides = smoothstep(1.0, 3.0, f.feet_speed) * ground;
-        let wish = t.pole[2] * (rate - f.yaw_rate) * drift * (1.0 - winding);
+        // Pivots and skis that trail the path need it.
+        let needs = fmax(drift * (1.0 - winding), late);
+        let wish = t.pole[2] * (rate - f.yaw_rate) * needs;
         let most = t.pole[0] * glides * smoothstep(0.2, 0.5, reach);
         let drag = clamp(wish / fmax(reach, 0.2), -most, most);
         self.pole += (drag - self.pole) * ease(dt, 0.05);
