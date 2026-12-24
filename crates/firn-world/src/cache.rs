@@ -2,7 +2,26 @@
 //! placement and land maps, and apply weather independently of the seed.
 use crate::{M, Mountainside, N, World, maps, sample::Sample, snow};
 use std::io::Read;
-const MAGIC: &[u8; 8] = b"FIRN\x01\0\0\0";
+/// Name, layout version and a hash of what the mountain is made from, so that a
+/// saved copy of an older mountain is built again. Raise the version when the
+/// layout or the generator's code changes.
+const MAGIC: &[u8; 8] = &magic(2);
+
+const fn magic(version: u8) -> [u8; 8] {
+    let mut hash = 0x811c_9dc5_u32;
+    let sources = [crate::MOUNTAIN.as_bytes(), crate::TARGETS.as_bytes()];
+    let mut i = 0;
+    while i < sources.len() {
+        let mut k = 0;
+        while k < sources[i].len() {
+            hash = (hash ^ sources[i][k] as u32).wrapping_mul(0x0100_0193);
+            k += 1;
+        }
+        i += 1;
+    }
+    let [a, b, c, _] = hash.to_le_bytes();
+    [b'F', b'I', b'R', b'N', version, a, b, c]
+}
 const PAYLOAD: usize = 4 * N * N + M * M + maps::H * maps::H * 16;
 
 fn checksum(data: &[u8]) -> u32 {

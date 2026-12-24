@@ -1,4 +1,4 @@
-use crate::{M, N, World, generate::GROOM, weights};
+use crate::{M, N, World, generate::GROOM, sample::Sample, weights};
 use firn_sim::{
     math::{TAU, atan2, cos, sin},
     snow::{ContactProfile, SnowColumn, SnowTuning, SurfaceKind},
@@ -100,6 +100,46 @@ fn schedule(jobs: &mut [Job], preset: &WeatherPreset, tuning: &SnowTuning, worke
     solve(jobs, preset, tuning)
 }
 
+/// Lays the snow over the ground. Wind and sluffs carry it into the hollows, so
+/// a deep pack hides bumps that a thin one still shows.
+fn settle(grid: &mut [Sample], ground: &[f32], relief: &[(f32, f32)]) {
+    let mut cover = Vec::with_capacity(grid.len());
+    for (k, p) in grid.iter_mut().enumerate() {
+        let mut depth = 0.;
+        let mut amplitude = 0.;
+        for (i, w) in weights((k % N * 2) as f64, (k / N * 2) as f64, 4., M) {
+            depth += relief[i].0 * w as f32;
+            amplitude += relief[i].1 * w as f32;
+        }
+        p.y = ground[k] + depth;
+        p.amplitude = amplitude;
+        cover.push((depth / FILL_DEPTH).min(1.));
+    }
+    let mut from: Vec<f32> = grid.iter().map(|p| p.y).collect();
+    let mut to = from.clone();
+    for _ in 0..FILL_PASSES {
+        for along in [1, N] {
+            for j in 1..N - 1 {
+                for k in j * N + 1..j * N + N - 1 {
+                    let mean = 0.25 * (from[k - along] + from[k + along]) + 0.5 * from[k];
+                    to[k] = from[k] + cover[k] * (mean - from[k]);
+                }
+            }
+            std::mem::swap(&mut from, &mut to);
+        }
+    }
+    for ((p, y), &g) in grid.iter_mut().zip(from).zip(ground) {
+        p.y = y.max(g);
+    }
+}
+
+/// Snow this deep moves freely enough to fill the ground's small hollows.
+const FILL_DEPTH: f32 = 0.8;
+/// Rounds of smoothing on the 2 m grid. Eight blur over about 4 m, which hides
+/// bumps the size of a ski and keeps rolls the size of a turn. The ground itself
+/// is fitted to surveys of bare summer slopes.
+const FILL_PASSES: usize = 8;
+
 impl World {
     pub fn archetype_count(&self) -> usize {
         self.snow.archetypes
@@ -196,16 +236,7 @@ impl World {
             };
             relief.push((p.depth as f32, ripple))
         }
-        for (k, p) in self.grid.iter_mut().enumerate() {
-            let mut depth = 0.;
-            let mut amplitude = 0.;
-            for (i, w) in weights((k % N * 2) as f64, (k / N * 2) as f64, 4., M) {
-                depth += relief[i].0 * w as f32;
-                amplitude += relief[i].1 * w as f32;
-            }
-            p.y = self.side.ground[k] + depth;
-            p.amplitude = amplitude;
-        }
+        settle(&mut self.grid, &self.side.ground, &relief);
         self.snow = snow;
         self.update_drops()
     }
@@ -344,16 +375,7 @@ impl WeatherBake {
             };
             relief.push((p.depth as f32, ripple))
         }
-        for (k, p) in self.world.grid.iter_mut().enumerate() {
-            let mut depth = 0.;
-            let mut amplitude = 0.;
-            for (i, w) in weights((k % N * 2) as f64, (k / N * 2) as f64, 4., M) {
-                depth += relief[i].0 * w as f32;
-                amplitude += relief[i].1 * w as f32;
-            }
-            p.y = self.world.side.ground[k] + depth;
-            p.amplitude = amplitude;
-        }
+        settle(&mut self.world.grid, &self.world.side.ground, &relief);
         self.world.snow = self.snow;
         self.world.update_drops();
         self.world
