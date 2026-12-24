@@ -117,6 +117,9 @@ impl HandleEngine {
         {
             return false;
         }
+        // Consume the old notification before startup so a concurrent reset survives.
+        self.stop();
+        self.needs_restart.store(false, Ordering::Release);
         self.last_retry = Some(Instant::now());
 
         let mut err: *mut NSError = std::ptr::null_mut();
@@ -126,13 +129,11 @@ impl HandleEngine {
             unsafe { msg_send![&*self.engine, startAndReturnError: &mut err] }
         };
         if !started.as_bool() {
-            self.running = false;
-            self.player = None;
             return false;
         }
-
+        self.running = true;
         let Some(player) = create_continuous_player(&self.engine) else {
-            self.running = false;
+            self.stop();
             return false;
         };
 
@@ -144,15 +145,11 @@ impl HandleEngine {
                 msg_send![&*player, startAtTime: CH_HAPTIC_TIME_IMMEDIATE, error: &mut start_err]
             }
         };
-        if !ok.as_bool() {
-            self.running = false;
-            self.player = None;
+        self.player = Some(player);
+        if !ok.as_bool() || self.needs_restart.load(Ordering::Acquire) {
+            self.stop();
             return false;
         }
-
-        self.player = Some(player);
-        self.running = true;
-        self.needs_restart.store(false, Ordering::Release);
         self.last_intensity = -1.0;
         self.last_sharpness = -1.0;
         true
@@ -162,8 +159,11 @@ impl HandleEngine {
         let (intensity, sharpness) = side_to_core_haptics(side);
         if intensity <= 0.005 {
             if self.running && self.last_intensity > 0.005 {
-                let _ = self.send_dynamic(0.0, 0.0);
-                self.last_intensity = 0.0;
+                if self.send_dynamic(0.0, 0.0) {
+                    self.last_intensity = 0.0;
+                } else {
+                    self.stop();
+                }
             }
             return;
         }
@@ -179,10 +179,8 @@ impl HandleEngine {
             self.last_intensity = intensity;
             self.last_sharpness = sharpness;
         } else {
-            // Mark for clean recovery on the next activity frame.
-            self.needs_restart.store(true, Ordering::Release);
-            self.running = false;
-            self.player = None;
+            // A continuous player can keep rumbling after a failed parameter update.
+            self.stop();
         }
     }
 
@@ -545,14 +543,8 @@ fn create_continuous_player(engine: &AnyObject) -> Option<Retained<AnyObject>> {
     };
     let params = NSArray::from_slice(&[&*p_int, &*p_sharp]);
 
-    // SAFETY: `GCHapticDurationInfinite` is exported by GameController; cap to a finite positive
-    // fallback if a system reports non-positive.
-    let inf_dur = unsafe { f64::from(GCHapticDurationInfinite) };
-    let duration = if inf_dur.is_finite() && inf_dur > 1.0 {
-        inf_dur
-    } else {
-        3600.0
-    };
+    // SAFETY: GameController exports this float sentinel for controller events.
+    let duration = unsafe { f64::from(GCHapticDurationInfinite) };
 
     let event: Retained<AnyObject> = {
         // SAFETY: `CHHapticEvent` implements `initWithEventType:parameters:relativeTime:duration:`.
