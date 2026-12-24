@@ -540,7 +540,29 @@ impl ReplayBuffer {
 
     /// Freezes the entire currently buffered window into an immutable [`ReplayClip`].
     pub fn freeze_clip(&self) -> ReplayClip {
-        let snapshots: Vec<SnapshotSlot> = self.snapshots.iter().cloned().collect();
+        self.freeze(None)
+    }
+
+    /// Include the terminal pose so events after the last sample remain reachable.
+    pub(crate) fn freeze_through(&self, current: &Snapshot) -> ReplayClip {
+        let tail = self
+            .snapshots
+            .back()
+            .filter(|last| {
+                last.record_time < self.record_time && self.last_sim_time == Some(current.time)
+            })
+            .map(|_| current);
+        self.freeze(tail)
+    }
+
+    fn freeze(&self, tail: Option<&Snapshot>) -> ReplayClip {
+        let mut snapshots = Vec::with_capacity(self.snapshots.len() + usize::from(tail.is_some()));
+        snapshots.extend(self.snapshots.iter().cloned());
+        if let Some(snapshot) = tail {
+            let mut slot = SnapshotSlot::default();
+            slot.write_from(self.record_time, self.segment_id, snapshot);
+            snapshots.push(slot);
+        }
         let events: Vec<TimedEvent> = self.events.iter().copied().collect();
         let spray: Vec<TimedThrown> = self.spray.iter().copied().collect();
         let marks: Vec<TimedMark> = self.marks.iter().copied().collect();

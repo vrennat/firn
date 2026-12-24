@@ -365,3 +365,23 @@ fn loading_ignores_stale_navigation_but_allows_quit() {
     game.apply_command(UiCommand::Quit);
     assert!(game.quit_requested);
 }
+
+#[test]
+fn one_tick_clip_reaches_the_last_event() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    let input = InputFrame {
+        buttons: Buttons::POLE_PUSH,
+        ..Default::default()
+    };
+    game.step_frame(0.001, input, DVec2::ZERO, MenuActions::default());
+    game.enter_replay();
+    let clip = game.replay_player.as_ref().unwrap().clip();
+    assert_eq!(clip.end_time(), 0.001);
+    assert_eq!(clip.snapshots.last().unwrap().snapshot.tick, 1);
+    assert!(
+        clip.events
+            .iter()
+            .any(|e| e.record_time == clip.end_time() && e.event == SimEvent::PolePush)
+    );
+}
