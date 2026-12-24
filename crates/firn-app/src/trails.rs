@@ -752,7 +752,6 @@ mod tests {
     fn a_trench_has_straight_walls_at_any_angle_to_the_grid() {
         for degrees in [4_f32, 8., 14., 27., 45., 70.] {
             let angle = degrees.to_radians();
-            let (sin, cos) = angle.sin_cos();
             let cells = soften(&trench(angle), PADDED);
             // The depth along lines inside, on the wall and outside.
             for (across, depth) in [(0., 0.2), (3., 0.1), (5.5, 0.)] {
