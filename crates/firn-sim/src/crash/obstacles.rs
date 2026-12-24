@@ -47,6 +47,7 @@ impl Ragdoll {
         h: f64,
     ) -> [DVec3; 2] {
         let mut torque = [DVec3::ZERO; 2];
+        let mut hardest: f64 = 0.;
         for i in self.order {
             let (a, z) = snow::segment(i);
             let r = self.tune.radii.get(i).copied().unwrap_or(0.055);
@@ -84,7 +85,7 @@ impl Ragdoll {
                         });
                     }
                     if i < SKI && speed > self.tune.limp_speed {
-                        self.limp = self.tune.limp_seconds;
+                        hardest = hardest.max(speed);
                     }
                 }
             };
@@ -103,6 +104,11 @@ impl Ragdoll {
                     meet(&ball, Some(rail.matter()));
                 }
             }
+        }
+        if hardest > 0. {
+            self.hits += 1;
+            self.worst = self.worst.max(hardest);
+            self.stun(hardest);
         }
         torque
     }

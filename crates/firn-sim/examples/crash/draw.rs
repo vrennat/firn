@@ -202,7 +202,7 @@ pub fn picture(
         for (i, band) in out.chunks_mut(W * BAND * 3).enumerate() {
             let ray = &ray;
             scope.spawn(move || {
-                for (n, pixel) in band.chunks_exact_mut(3).enumerate() {
+                for (n, pixel) in band.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                     ray(i * W * BAND + n, pixel);
                 }
             });
@@ -217,13 +217,13 @@ pub fn save(path: &str, cells: &[Vec<u8>], columns: usize) {
     let mut all = vec![255; W * columns * H * rows * 3];
     for (i, cell) in cells.iter().enumerate() {
         let (left, top) = (i % columns * W, i / columns * H);
-        for (y, row) in cell.chunks_exact(W * 3).enumerate() {
+        for (y, row) in cell.as_chunks::<{ W * 3 }>().0.iter().enumerate() {
             let at = ((top + y) * W * columns + left) * 3;
             all[at..at + W * 3].copy_from_slice(row);
             all[at] = 0;
         }
     }
     let mut file = std::fs::File::create(path).unwrap();
-    write!(file, "P6 {} {} 255\n", W * columns, H * rows).unwrap();
+    writeln!(file, "P6 {} {} 255", W * columns, H * rows).unwrap();
     file.write_all(&all).unwrap();
 }

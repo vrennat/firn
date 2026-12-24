@@ -42,6 +42,7 @@ impl SnapshotSlot {
         dst.boots = src.boots;
         dst.skis = src.skis;
         dst.ragdoll = src.ragdoll;
+        dst.rise = src.rise;
         dst.com = src.com;
         dst.velocity = src.velocity;
         dst.control = src.control;

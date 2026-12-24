@@ -147,6 +147,8 @@ pub enum SimEvent {
         exit: Exit,
     },
     Restart,
+    /// On the skis again after a fall, without a restart.
+    BackUp,
 }
 
 /// State at the end of a tick.
@@ -170,6 +172,9 @@ pub struct Snapshot {
     pub control: ControlSnap,
     #[serde(default)]
     pub grind: GrindSnap,
+    /// How far a fallen skier is on the way up, 0 to 1.
+    #[serde(default)]
+    pub rise: f64,
     /// Events since the last tick.
     pub events: Vec<SimEvent>,
 }

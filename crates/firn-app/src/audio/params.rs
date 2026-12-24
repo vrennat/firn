@@ -435,7 +435,7 @@ impl SoundEvent {
                 speed: 0.0,
                 off: true,
             }),
-            SimEvent::Restart => None,
+            SimEvent::Restart | SimEvent::BackUp => None,
         }
     }
 }

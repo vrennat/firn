@@ -139,7 +139,11 @@ fn main() {
         Some("list") => {
             heading();
             for case in &all {
-                row(&case.name, &[fall(case, |_, _| {})]);
+                let one = fall(case, |_, _| {});
+                row(&case.name, &[one]);
+                if one.0.bent > 5. {
+                    println!("    {:?}", one.0.worst);
+                }
             }
         }
         _ => {

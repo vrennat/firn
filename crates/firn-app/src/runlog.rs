@@ -333,6 +333,7 @@ fn events(out: &mut String, s: &Snapshot) {
             SimEvent::RailOn { speed, .. } => write!(out, "rail:{speed:.1}"),
             SimEvent::RailOff { exit, .. } => write!(out, "off:{exit:?}"),
             SimEvent::Restart => write!(out, "restart"),
+            SimEvent::BackUp => write!(out, "up"),
         };
     }
 }

@@ -433,7 +433,8 @@ pub struct Seen {
     pub entry: f64,
     /// Degrees past what a person can do, the worst of all joints, and which.
     pub bent: f64,
-    pub joint: usize,
+    /// Which joint that was, how it was bent, and when, as a share of the way up.
+    pub worst: (Option<Bone>, [f64; 3], f64),
     /// Deepest one part was inside another, m, and the share of frames with
     /// more than 2 cm.
     pub inside: f64,
@@ -444,6 +445,8 @@ pub struct Seen {
     /// Deepest under the snow it lies on, m, skis included, and the share of
     /// frames with more than 3 cm.
     pub buried: f64,
+    /// Which part that was (skis are 15 and 16), and when, s.
+    pub deepest: (usize, f64),
     pub buried_share: f64,
     /// Whole turns of the chest, and its fastest spin, rad/s.
     pub turns: f64,
@@ -496,7 +499,7 @@ impl Seen {
         self.gain = fmax(self.gain, speed - self.slowest);
         self.height = fmax(self.height, s.com.y - ground.height(s.com.x, s.com.z));
         self.lost = s.skis.iter().filter(|k| !k.attached).count();
-        for (i, (a, b, side, limits)) in HUMAN.into_iter().enumerate() {
+        for (a, b, side, limits) in HUMAN {
             if a == b {
                 continue;
             }
@@ -505,7 +508,8 @@ impl Seen {
                 let v = v.to_degrees();
                 let off = fmax(low - v, v - high);
                 if off > self.bent {
-                    (self.bent, self.joint) = (off, i);
+                    self.bent = off;
+                    self.worst = (Some(b), bend.map(f64::to_degrees), s.rise);
                 }
             }
         }
@@ -540,23 +544,27 @@ impl Seen {
             }
         }
         // Under the snow means deeper than the pit it has pressed there.
-        let mut buried: f64 = 0.;
-        let mut under = |p: DVec3, r: f64| {
+        let mut buried = (0., 0);
+        let mut under = |part: usize, p: DVec3, r: f64| {
             let snow = ground.surface(p.x, p.z);
             let deep = (snow.height - p.y) * snow.normal().y + r;
-            buried = fmax(buried, deep - f64::from(tiles.cell(p.x, p.z).packed));
+            let deep = deep - f64::from(tiles.cell(p.x, p.z).packed);
+            if deep > buried.0 {
+                buried = (deep, part);
+            }
         };
         for a in 0..RAGDOLL_BODIES {
             let (ends, r) = limb(a);
             for p in ends {
-                under(p, r);
+                under(a, p, r);
             }
         }
         for k in 0..2 {
             for i in 0..9 {
                 let z = f64::from(i) * 0.2 - 0.8;
                 let rise = fmax(z.abs() - 0.6, 0.) * 0.3;
-                under(s.skis[k].pose.point(DVec3::new(0., rise + 0.01, z)), 0.);
+                let p = s.skis[k].pose.point(DVec3::new(0., rise + 0.01, z));
+                under(RAGDOLL_BODIES + k, p, 0.);
             }
         }
         let share = |now: &mut f64, on: bool, frames: f64| {
@@ -564,9 +572,12 @@ impl Seen {
         };
         share(&mut self.inside_share, inside > 0.02, self.frames);
         share(&mut self.pierced_share, pierced > 0.02, self.frames);
-        share(&mut self.buried_share, buried > 0.03, self.frames);
+        share(&mut self.buried_share, buried.0 > 0.03, self.frames);
         self.inside = fmax(self.inside, inside);
         self.pierced = fmax(self.pierced, pierced);
-        self.buried = fmax(self.buried, buried);
+        if buried.0 > self.buried {
+            self.buried = buried.0;
+            self.deepest = (buried.1, self.time);
+        }
     }
 }

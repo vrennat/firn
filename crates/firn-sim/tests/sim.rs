@@ -165,6 +165,7 @@ fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
     assert!((back - Lane::TOP).abs() < 2.5, "back at {back}");
 
     // After a fall it counts where the skier fell, not where they slid to.
+    sim.falls.get_up = false;
     let upright = ski(&mut sim, 1500, Buttons::default());
     sim.skier.pelvis.velocity.x += 9.0;
     sim.skier.upper.velocity.x += 9.0;
@@ -259,7 +260,7 @@ fn the_edge_of_the_map_throws_the_skier_back_over_it() {
         let crashed = |e: &SimEvent| matches!(e, SimEvent::Crash { .. });
         crashes += s.events.iter().filter(|e| crashed(e)).count();
         high = high.max(s.com.y - hill.height(s.com.x, s.com.z));
-        if sim.fall().is_some_and(|f| f.at_rest()) {
+        if crashes > 0 && sim.fall().is_none() {
             landed = f64::from(i) / 1000.0;
             break;
         }
@@ -270,7 +271,7 @@ fn the_edge_of_the_map_throws_the_skier_back_over_it() {
         down.z
     );
     assert_eq!(crashes, 1, "one bang");
-    assert!(landed > 0.0, "comes to rest");
+    assert!(landed > 0.0, "gets up again");
     assert!((30.0..150.0).contains(&high), "{high:.0} m up");
     assert!(down.z < -90.0, "only {:.0} m from the edge", 30.0 - down.z);
 

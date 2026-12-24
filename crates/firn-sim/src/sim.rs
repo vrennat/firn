@@ -57,8 +57,10 @@ pub struct FallTuning {
     pub girth: f64,
     /// Slower than this, a skier pushes off a tree instead of falling, m/s.
     pub bump: f64,
-    /// Seconds the restart button is held.
+    /// Seconds the restart button is held. A tap is enough after a fall.
     pub hold: f64,
+    /// Gets up again without being asked to.
+    pub get_up: bool,
     pub push: PushTuning,
 }
 
@@ -102,6 +104,7 @@ impl Default for FallTuning {
             girth: 0.20,
             bump: 1.5,
             hold: 0.35,
+            get_up: true,
             push: PushTuning::default(),
         }
     }
@@ -143,6 +146,8 @@ pub struct Sim {
     /// The button was tapped again during a stroke.
     push_again: bool,
     last_buttons: Buttons,
+    /// A stick or trigger is well off its rest.
+    leaning: bool,
     turning_right: Option<bool>,
     /// Time left before another fracture starts a new crack on each ski.
     cracking: [f64; 2],
@@ -183,6 +188,7 @@ impl Sim {
             poling: None,
             push_again: false,
             last_buttons: Buttons::default(),
+            leaning: false,
             turning_right: None,
             cracking: [0.0; 2],
             trail: [MarkState::default(); 2],
@@ -385,9 +391,18 @@ impl Sim {
         if pressed(Buttons::SET_PIN, old) && self.fall.is_none() {
             self.pin = Some(self.here());
         }
+        let strong = fmax(
+            fmax(fabs(input.steer()), fabs(input.stance())),
+            fmax(input.left(), input.right()),
+        ) > 0.5;
+        let was = core::mem::replace(&mut self.leaning, strong);
+        let eager = pressed(Buttons::POLE_PUSH, old) || strong && !was;
         if input.buttons.has(Buttons::RESTART) {
             let before = self.held;
             self.held += TICK;
+            if self.fall.is_some() && pressed(Buttons::RESTART, old) {
+                self.held = self.falls.hold;
+            }
             if before < self.falls.hold && self.held >= self.falls.hold {
                 let to = self.pin.unwrap_or_else(|| {
                     let (last, at) = if self.thrown {
@@ -409,10 +424,14 @@ impl Sim {
 
         self.mind_the_edge(terrain);
         if let Some(fall) = &mut self.fall {
+            if eager {
+                fall.hurry();
+            }
             let events = &mut self.snapshot.events;
             fall.step(terrain, &mut self.tiles, &mut self.spray, TICK, |e| {
                 events.push(e);
             });
+            self.get_up(terrain);
         } else {
             self.push_off(input, pressed(Buttons::POLE_PUSH, old));
             self.ski(terrain, input);
@@ -420,6 +439,34 @@ impl Sim {
         self.spray
             .step(terrain, &mut self.tiles, self.setup.wind, TICK);
         self.publish(terrain);
+    }
+
+    /// Lets the fallen skier rise when they can, and ski on from there.
+    fn get_up(&mut self, terrain: &dyn Terrain) {
+        let Some(fall) = &mut self.fall else {
+            return;
+        };
+        if let Some(spawn) = fall.up() {
+            if self.thrown {
+                self.stable = [spawn; 4];
+            }
+            self.stand(terrain, spawn);
+            self.snapshot.events.push(SimEvent::BackUp);
+        } else if self.falls.get_up
+            && let Some(speed) = fall.ready()
+            && let Some(spawn) = fall.place(terrain, speed)
+        {
+            let mut s = self.skier.clone();
+            s.place(terrain, spawn.x, spawn.z, spawn.heading, spawn.speed);
+            let stance = CrashStart {
+                upper: s.upper,
+                pelvis: s.pelvis,
+                feet: s.feet,
+                attached: [true; 2],
+                seed: 0,
+            };
+            fall.begin_rise(terrain, spawn, &stance);
+        }
     }
 
     /// Strokes with both poles while the button is held. A tap during a stroke
@@ -673,6 +720,7 @@ impl Sim {
         } else {
             SkierMode::Skiing
         };
+        out.rise = 0.0;
         out.pelvis = s.pelvis.pose;
         out.upper = s.upper.pose;
         out.com = s.com();
