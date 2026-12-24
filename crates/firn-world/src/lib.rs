@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 pub use firn_sim;
 mod generate;
+mod markers;
 mod mountain;
 pub mod park;
 #[cfg(feature = "fit")]
@@ -10,6 +11,7 @@ pub mod real;
 mod sample;
 pub mod stats;
 pub use generate::{Jump, Lip, Relief, Stamp};
+pub use markers::Marker;
 pub use mountain::{Descent, Kind, Mountain, VALLEY, mountain, mountains};
 use park::Park;
 use std::sync::Arc;

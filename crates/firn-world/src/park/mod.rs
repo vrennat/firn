@@ -8,10 +8,12 @@
 
 pub mod flight;
 pub mod line;
+pub mod paint;
 pub mod parts;
 mod pipe;
 pub mod trial;
 
+use crate::Marker;
 use crate::generate::{BUILT, CLEAR, GROOM, TRAIL, noise};
 use crate::sample::cubic;
 use firn_sim::math::{fabs, fmax, lerp, smoothstep};
@@ -155,16 +157,6 @@ fn profiles(tuning: &SnowTuning) -> [ContactProfile; 3] {
         SnowPreset::SettledPowder.over_base(0.2, SnowPreset::FirmGroomed),
     ]
     .map(|column| ContactProfile::from_column(&column, tuning))
-}
-
-/// A pair of these marks a lip. Nothing for a skier to hit.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Marker {
-    pub x: f64,
-    pub z: f64,
-    /// Which way is away from the skier's path: -1 to their right, 1 to their left.
-    pub out: f64,
-    pub cliff: bool,
 }
 
 pub struct Park {
@@ -329,7 +321,7 @@ impl Park {
     }
 
     /// The marked edge of every lip, a pair at a time.
-    pub fn markers(&self) -> Vec<Marker> {
+    pub(crate) fn markers(&self) -> Vec<Marker> {
         let mut all = Vec::new();
         for track in &self.tracks {
             for f in &track.line.features {
@@ -343,7 +335,7 @@ impl Park {
                     all.push(Marker {
                         x: track.middle(f.at) + f.side + out * half,
                         z: f.at,
-                        out,
+                        out: (out, 0.0),
                         cliff,
                     });
                 }

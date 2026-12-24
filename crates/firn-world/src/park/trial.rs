@@ -113,12 +113,13 @@ fn swing(track: &Track, sim: &Sim, half: f64, turn_at: f64, side: &mut f64) -> f
     clamp(-1.6 * off, -1.0, 1.0)
 }
 
-fn stick(steer: f64) -> InputFrame {
+/// Full speed ahead with the steering at `steer`, -1 to 1.
+pub fn stick(steer: f64) -> InputFrame {
     InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default())
 }
 
 /// Steers through the parts that need it, and lines up for the next one.
-struct Rider<'a> {
+pub struct Rider<'a> {
     track: &'a Track,
     side: f64,
     /// Adds to how high up the walls of a pipe the skier goes.
@@ -126,7 +127,7 @@ struct Rider<'a> {
 }
 
 impl<'a> Rider<'a> {
-    fn new(track: &'a Track, bold: f64) -> Self {
+    pub fn new(track: &'a Track, bold: f64) -> Self {
         Self {
             track,
             side: 1.0,
@@ -134,7 +135,7 @@ impl<'a> Rider<'a> {
         }
     }
     /// None for hands off, as on every takeoff.
-    fn steer(&mut self, sim: &Sim) -> Option<f64> {
+    pub fn steer(&mut self, sim: &Sim) -> Option<f64> {
         let (track, z) = (self.track, sim.snapshot().com.z);
         let on = track
             .features()
