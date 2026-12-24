@@ -386,7 +386,7 @@ fn draw_overview(
         }
     }
 
-    let panel_w = (420.0 * scale).clamp(320.0, screen.width() * 0.39);
+    let panel_w = (420.0 * scale).min(screen.width() * 0.39).max(320.0);
     let panel_x = screen.left() + 24.0 * scale - slide;
     let panel_y = screen.top() + 20.0 * scale;
     let panel_h = screen.height() - 78.0 * scale;
@@ -2029,5 +2029,30 @@ fn shot_kind_name(kind: ShotKind) -> &'static str {
         ShotKind::LandingFromBelow => "LANDING FROM BELOW",
         ShotKind::SkiTip => "SKI TIP",
         ShotKind::Helmet => "HELMET CAM",
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn narrow_overview_layout_draws_with_valid_panel_bounds() {
+    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    session.apply_command(UiCommand::GoOverview);
+    let ctx = egui::Context::default();
+    let theme = UiTheme::load_embedded();
+    for width in [640.0, 800.0, 1280.0] {
+        let mut output = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 580.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                let scale = UiTheme::scale_for(ctx.content_rect());
+                theme.apply_to_ctx(ctx, scale);
+                draw_screen(ctx, &theme, &mut session, InputDevice::KeyboardMouse, scale);
+            },
+        );
+        let shapes = output.shapes.len();
+        output.textures_delta.clear();
+        assert!(shapes > 0);
     }
 }
