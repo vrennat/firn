@@ -89,6 +89,8 @@ pub struct Skier {
     /// Push of the snow on the poles, N. The caller sets the skating push each
     /// tick and the skier adds the drag of a pole it steers with.
     pub poles: DVec3,
+    /// In a stroke of the poles or swinging them back.
+    pub poling: bool,
     /// 0 upright, 1 tucked.
     pub tuck: f64,
 }
@@ -126,6 +128,7 @@ impl Skier {
             drive: Drive::default(),
             outside: Outside::default(),
             poles: DVec3::ZERO,
+            poling: false,
             tuck: 0.0,
         }
     }

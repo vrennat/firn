@@ -557,7 +557,7 @@ option only for now". Scheme B was built and removed.
 | --- | --- |
 | Stick left-right | Turn commitment: edge angle, lean and steering |
 | Stick up-down | Fore-aft stance |
-| Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 10 m/s. From 4 to 8 m/s on this turns into a tuck, which opens as far as the skier turns. Not with the left trigger held |
+| Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
 | Left trigger | Slow down. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
 | Right stick up | Stand tall. In the air: stretch out, only for the look |
