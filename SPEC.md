@@ -638,6 +638,15 @@ skier on a 35° slope, with friction 0.03 and air at 1.0 kg/m³, reaches about
 In the air the controller uses limb motion to line the skis up with the
 landing. It has limited authority.
 
+**Curved walls** (`skier/ride.rs`). On a pipe, a bowl or a quarterpipe, and in the
+air above one, the skier stands square to the wall, stretches the legs against the
+pull of the bend and folds them over the lip, and turns in the air so that the skis
+come down pointing back into the pipe. The stick still decides which way and how
+much, but a turn that would miss the lip or the next wall is held back. The hidden
+hand turns the body and may move it toward or away from the wall by up to 0.25 g in
+the air. It never pushes along the pipe: speed comes from the slope and the legs.
+Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`).
+
 ### 8.6 Crashes
 
 - **Binding release.** A ski releases when twist or forward-lean torque at the
@@ -814,6 +823,9 @@ and the renderer call the same function.
   15% of the height 3 to 5 m apart, and at most 16 mm high.
 - Each steep start opens on its own graded, banked floor of 25 to 35° for the
   first 100 m or so, clear of trees and rocks, then takes on its own shape.
+- Pipes, bowls, quarterpipes and hips are exact curves laid over the grid
+  (`firn-sim/src/transition.rs`), because a 2 m grid cannot hold a wall of 82°.
+  Skis touch the curve itself. They have their own mesh, dye lines and ski lines.
 
 "Sculpted" is delivered as the stamp list and a small in-app editor: pick a
 stamp, place it on the terrain, adjust, save. vrennat does the real sculpting

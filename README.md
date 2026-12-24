@@ -71,6 +71,8 @@ steering mistakes. See [docs/parks.md](docs/parks.md):
 
 ```bash
 cargo run --release -p firn-world --example park
+cargo run --release -p firn-world --example walls      # robots in the pipes of Halfmoon
+cargo run --release -p firn-sim --example pipe         # 60 rides down a plain superpipe
 ```
 
 The game has four mountains and room for more: [docs/places.md](docs/places.md) lists
