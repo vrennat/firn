@@ -175,7 +175,7 @@ impl Grooves {
             let normal = left.normalize_or_zero();
             let uv = (mid * RATE).as_vec2() / N as f32;
             let uv = uv - uv.floor();
-            let span = (axis.length() * 0.5 + width + 0.14) / SIDE;
+            let span = (axis.length() * 0.5 + width + 0.25) / SIDE;
             let offsets = |u: f32| {
                 if u < span {
                     1.

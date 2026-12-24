@@ -8,7 +8,7 @@
 fn detail(p: vec2f) -> vec4f {
     let d = textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0);
     let depth = d.x * d.x * .38;
-    let rim = d.y * .037 * (1. - smoothstep(.0, .01, depth));
+    let rim = d.y * .027 * (1. - smoothstep(.0, .01, depth));
     return vec4f(rim - depth, d.z, rim, depth);
 }
 
@@ -78,7 +78,7 @@ fn mark(p: vec2i, l: i32) -> vec4f {
         let corners=detail(xz+u+u.yx)+detail(xz+u-u.yx)+detail(xz-u+u.yx)+detail(xz-u-u.yx);
         let avg=(localCut*4.+crossCut*2.+corners)/16.;
         let broad=smoothstep(.010,.037,avg.w);
-        displacement=mix(.07,.73,broad)*avg.x*min(1.,.060/spacing);
+        displacement=mix(.07,.52,broad)*avg.x*min(1.,.060/spacing);
     }
     let height = mix(cut.x, displacement, blend);
     let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
@@ -152,7 +152,8 @@ fn history(p: vec2f) -> f32 {
     let ripple = sin(p.y * 15. + drift * 6.) * wind;
     let bump = (grain * (.057+.043*powder+.096*crust+.12*rock) + frame.groom.xy * (.093 * ribs) + vec2f(0., .18 * ripple)) * fine
     + (vec2f(noise(p * 2.1), noise(p * 2.4 + 4.))-.5) * (.044 + .028 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
-    let n = normalize(t.normal - vec3f(slope.x, 0., slope.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
+    let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
+    let n = normalize(t.normal - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
     let wrapped = saturate((dot(n, sun) + .16) / 1.16);
     let cavity = saturate(track * .96 + cut.w * 4.);
     let lit = sunlight(t.p, n) * shade;

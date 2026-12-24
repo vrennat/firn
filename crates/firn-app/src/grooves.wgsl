@@ -10,7 +10,7 @@ struct Slice {
 @vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
 @location(2) profile: vec4f, @location(3) relative: vec4f) -> Slice {
     let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
-    let local = uv * (abs(path.zw) * .5 + across.z + .11);
+    let local = uv * (abs(path.zw) * .5 + across.z + .23);
     let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
     return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local);
 }
@@ -42,12 +42,14 @@ struct Slice {
     let scraped = 1. - smoothstep(base * .68, base + .013, abs(x));
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
     let track = mix(mix(carve, scraped, skid), channel, soft);
-    let blend = 1. - smoothstep(.004, .021, abs(y));
+    let blend = 1. - smoothstep(.009, .028, abs(y));
     let depth = mix(min(deep, .014) * (.42 + .58 * saturate(tilt / deep)), max(0., tilt), soft) * track;
     let outside = side * x;
     let rimX = mix(mix(width + .014, base + .022, skid), width + .062, soft);
     let rim = 1. - smoothstep(.0, mix(.024, .056, soft), abs(outside - rimX));
     let polish = saturate(.28 + s.contact.w / 110000. + skid * .27);
-    let mask = (1. - smoothstep(base + .053, base + .105, abs(x))) * blend;
+    // Cover the entire derivative footprint of the mechanical cut.
+    // A tighter mask lets one corner of a 5 cm cell poke through the wall.
+    let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;
     return vec4f(sqrt(depth / .38) * blend, rim * blend * min(1., deep * 7.), track * polish * blend, mask);
 }
