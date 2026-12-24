@@ -440,6 +440,9 @@ impl Sim {
             fall.step(terrain, &mut self.tiles, &mut self.spray, TICK, |e| {
                 events.push(e);
             });
+            for mark in fall.marks() {
+                self.marks.push(mark);
+            }
             self.get_up(terrain);
         } else {
             self.push_off(input, pressed(Buttons::POLE_PUSH, old));

@@ -9,12 +9,14 @@ use serde::{Deserialize, Serialize};
 
 mod apart;
 mod joints;
+mod marks;
 mod muscles;
 mod obstacles;
 mod rig;
 mod rise;
 mod snow;
 pub mod trial;
+pub use marks::press;
 use muscles::Mind;
 use rig::Joint;
 use rise::Rise;
@@ -311,6 +313,7 @@ pub struct Ragdoll {
     overload: [f64; 2],
     work: f64,
     displaced: f64,
+    trace: marks::Trace,
 }
 
 impl Ragdoll {
@@ -329,6 +332,10 @@ impl Ragdoll {
     }
     pub fn motor_work(&self) -> f64 {
         self.work
+    }
+    /// Marks on the snow since the last call, oldest first.
+    pub fn marks(&mut self) -> alloc::vec::Vec<crate::snow::SkiMark> {
+        self.trace.marks.drain()
     }
     pub fn displaced_mass(&self) -> f64 {
         self.displaced

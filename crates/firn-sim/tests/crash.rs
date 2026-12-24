@@ -1,6 +1,6 @@
 use firn_sim::{
     crash::{
-        CrashStart, CrashTuning, Ragdoll,
+        CrashStart, CrashTuning, Ragdoll, press,
         trial::{Case, Cause, Seen, cases},
     },
     glam::{DQuat, DVec3},
@@ -9,7 +9,7 @@ use firn_sim::{
     sim::{Setup, Sim, Spawn, TICK},
     ski::Body,
     snapshot::{SimEvent, SkierMode, Snapshot},
-    snow::{ContactProfile, SnowPreset, SnowTiles, Spray, SurfaceDesc},
+    snow::{BODY, ContactProfile, SkiMark, SnowPreset, SnowTiles, Spray, SurfaceDesc},
     terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain},
     test_hill::{LANES, Plane, TestHill},
 };
@@ -841,4 +841,72 @@ fn a_tap_on_restart_does_not_wait_for_the_fall() {
         again += usize::from(events.contains(&SimEvent::Restart));
     }
     assert_eq!(again, 0);
+}
+
+/// A fall on level snow: what it did to the snow, and its marks with the body
+/// that left each.
+fn marked(snow: SnowPreset) -> (SnowTiles, Vec<(SkiMark, Body)>) {
+    let plane = Plane::preset(0., snow);
+    let mut rag = Ragdoll::from_skier(&launch(1.));
+    let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+    let mut marks = Vec::new();
+    for _ in 0..4000 {
+        rag.step(&plane, &mut tiles, &mut spray, 0.001, |_| {});
+        for m in rag.marks() {
+            marks.push((m, rag.bodies()[usize::from(m.ski - BODY)]));
+        }
+    }
+    (tiles, marks)
+}
+
+#[test]
+fn a_fallen_body_marks_the_snow_where_it_touches_it() {
+    for (snow, deepest) in [
+        (SnowPreset::ColdPowder, 0.48),
+        (SnowPreset::FirmGroomed, 0.1),
+        (SnowPreset::Ice, 0.02),
+    ] {
+        let (_, marks) = marked(snow);
+        let mut parts = [0; 17];
+        for (m, body) in &marks {
+            let ski = m.ski >= BODY + 15;
+            let at = m.position + m.along * f64::from(m.length) * 0.5;
+            let away = (at - body.pose.p).with_y(0.).length();
+            assert!(away < if ski { 1. } else { 0.45 }, "{snow:?} {away} {m:?}");
+            assert!(m.depth[0] > 0. && m.depth[0] <= deepest, "{snow:?} {m:?}");
+            assert!(m.length < 0.6, "{m:?}");
+            parts[usize::from(m.ski - BODY)] += 1;
+        }
+        let limbs = parts[..15].iter().filter(|n| **n > 0).count();
+        assert!(
+            limbs >= 8 && parts[15] + parts[16] > 0,
+            "{snow:?} {parts:?}"
+        );
+        let again = marked(snow).1;
+        assert!(marks.iter().map(|m| m.0).eq(again.iter().map(|m| m.0)));
+    }
+}
+
+#[test]
+fn the_marks_of_a_fall_dig_the_same_trough_again() {
+    let (tiles, marks) = marked(SnowPreset::ColdPowder);
+    let mut copy = SnowTiles::default();
+    for (m, _) in &marks {
+        press(&mut copy, m);
+    }
+    let [mut dug, mut found, mut extra] = [0; 3];
+    for x in -400..400 {
+        for z in -400..400 {
+            let p = DVec3::new(f64::from(x), 0., f64::from(z)) * 0.05;
+            let [was, is] = [&tiles, &copy].map(|t| t.cell(p.x, p.z).packed);
+            extra += u32::from(is > 0.1 && was < 0.05);
+            if was > 0.1 {
+                dug += 1;
+                found += u32::from(is > was * 0.6);
+            }
+        }
+    }
+    assert!(dug > 1000, "{dug}");
+    assert!(found * 10 > dug * 8, "{found} of {dug}");
+    assert!(extra * 20 < dug, "{extra} beside {dug}");
 }

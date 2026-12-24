@@ -8,6 +8,8 @@ use crate::terrain::Terrain;
 #[derive(Clone, Copy, Default)]
 struct Print {
     body: usize,
+    /// Which of the points of the body this is.
+    point: usize,
     local: DVec3,
     from: DVec3,
     n: DVec3,
@@ -95,7 +97,7 @@ impl Ragdoll {
                     h,
                     i,
                     b,
-                    local,
+                    (k, local),
                     r,
                     free,
                 );
@@ -115,7 +117,7 @@ impl Contacts {
         h: f64,
         i: usize,
         b: &mut Body,
-        local: DVec3,
+        (point, local): (usize, DVec3),
         r: f64,
         free: bool,
     ) {
@@ -203,6 +205,7 @@ impl Contacts {
         }
         let print = Print {
             body: i,
+            point,
             mu,
             ice: f64::from(p.surface.weight(SurfaceKind::Ice)),
             powder: f64::from(p.surface.weight(SurfaceKind::Powder)),
@@ -333,6 +336,7 @@ impl Contacts {
         spray: &mut Spray,
         h: f64,
     ) {
+        rag.trace.lift(h);
         for print in self.prints[..self.counts[0]]
             .iter()
             .chain(&self.skis[..self.counts[1]])
@@ -372,6 +376,9 @@ impl Contacts {
             }
             let d = depth.max(print.depth.min(max_d)).min(max_d);
             if d > 0. {
+                let part = (print.body, print.point, &rag.bodies[print.body]);
+                let speed = print.slip.length();
+                (rag.trace).touch(terrain, part, end, d, print.radius, speed);
                 rag.displaced += print.mark(
                     end,
                     d,
@@ -418,13 +425,7 @@ impl Print {
         let side = self.n.cross(self.slip).normalize_or(DVec3::X) * if mirrored { -1. } else { 1. };
         let span = side * self.radius.max(CELL);
         let steps = (ceil(travel.length() / CELL) as usize).max(1);
-        let width = if self.radius >= 0.12 {
-            2
-        } else if self.radius > 0.08 {
-            1
-        } else {
-            0
-        };
+        let width = marks::reach(self.radius);
         // A sliding body scuffs the surface even on very stiff snow.
         let d = if self.firm && self.body < SKI {
             d.max(t.firm_sink * (self.speed / 4.).min(1.))
