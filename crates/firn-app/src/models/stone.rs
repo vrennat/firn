@@ -1,0 +1,201 @@
+//! Rock and ice, one metre high.
+use super::kit::*;
+use glam::Mat3;
+
+/// The colours of the mountain's own cliffs, from its dark beds to its warm ones.
+fn stone(grain: f32) -> Colour {
+    mix(
+        [0.04, 0.052, 0.082, 0.3],
+        [0.3, 0.23, 0.18, 0.42],
+        grain * grain,
+    )
+}
+fn chalk(grain: f32) -> Colour {
+    mix([0.36, 0.37, 0.42, 0.3], [0.8, 0.75, 0.64, 0.3], grain)
+}
+fn lava(grain: f32) -> Colour {
+    mix(
+        [0.012, 0.011, 0.016, 0.1],
+        [0.085, 0.04, 0.032, 0.14],
+        grain * grain,
+    )
+}
+fn ice(grain: f32) -> Colour {
+    mix([0.035, 0.25, 0.5, 0.05], [0.42, 0.78, 0.95, 0.1], grain)
+}
+
+/// Turned to `yaw`, its beds dipping by `dip` along x and `roll` along z.
+fn pose(yaw: f32, dip: f32, roll: f32) -> Mat3 {
+    Mat3::from_rotation_z(dip) * Mat3::from_rotation_x(roll) * Mat3::from_rotation_y(yaw)
+}
+pub fn crag(k: &mut Kit, black: bool, lod: usize) {
+    let paint: fn(f32) -> Colour = if black { lava } else { stone };
+    let snow = if black {
+        [0.05, 0.045, 0.05, 0.5]
+    } else {
+        SNOW
+    };
+    // All its blocks come from one bed and dip the same way.
+    let (dip, roll) = (k.range(-0.3, 0.3), k.range(-0.2, 0.2));
+    let cuts = if lod == 0 { 9 } else { 4 };
+    let blocks = [
+        (0., 0., 0.56, 0.5, 0.42),
+        (-0.52, 0.06, 0.3, 0.36, 0.3),
+        (0.5, -0.05, 0.36, 0.42, 0.3),
+        (0.18, 0.4, 0.26, 0.2, 0.2),
+        (-0.3, 0.42, 0.18, 0.14, 0.16),
+    ];
+    for (x, z, w, h, d) in blocks.into_iter().take(if lod == 0 { 5 } else { 3 }) {
+        let grow = k.range(0.85, 1.12);
+        let turn = pose(k.range(-0.5, 0.5), dip, roll);
+        let mid = v(x + k.range(-0.05, 0.05), h * 0.82 * grow, z);
+        k.chunk(mid, v(w, h * grow, d), turn, cuts, 0.16, &paint, snow);
+    }
+}
+/// Blades of rock that stand on edge in a row along x.
+pub fn fin(k: &mut Kit) {
+    let dip = k.range(0.16, 0.34) * if k.range(0., 1.) < 0.5 { -1. } else { 1. };
+    for i in 0..5 {
+        let x = -0.62 + 0.31 * i as f32;
+        let tall = 0.52 * (1. - 0.9 * (x * x)) * k.range(0.72, 1.06);
+        let half = v(k.range(0.15, 0.21), tall, k.range(0.11, 0.17));
+        let turn = pose(k.range(-0.25, 0.25), dip, k.range(-0.06, 0.06));
+        let mid = v(x, tall * 0.8, k.range(-0.03, 0.03));
+        k.chunk(mid, half, turn, 6, 0.42, &stone, SNOW);
+    }
+    for x in [-0.42, 0.1, 0.55] {
+        let half = v(0.2, 0.13, 0.15);
+        let turn = pose(k.range(-0.5, 0.5), dip * 0.6, 0.);
+        let z = 0.17 * if k.range(0., 1.) < 0.5 { -1. } else { 1. };
+        k.chunk(v(x, 0.07, z), half, turn, 6, 0.1, &stone, SNOW);
+    }
+}
+/// A tower that thins to a point.
+pub fn needle(k: &mut Kit, white: bool) {
+    let paint: fn(f32) -> Colour = if white { chalk } else { stone };
+    let dip = k.range(-0.09, 0.09);
+    // Block on block, each a little narrower and turned.
+    let mut y = -0.12;
+    let count = if white { 6 } else { 5 };
+    for i in 0..count {
+        let t = i as f32 / count as f32;
+        let h = 0.12 * k.range(0.85, 1.15) * if white { 0.84 } else { 1. };
+        let w = 0.17 * (1. - 0.72 * t);
+        let turn = pose(k.range(0., 1.5), dip, k.range(-0.05, 0.05));
+        let x = -dip * (y + h) + k.range(-0.012, 0.012);
+        k.chunk(
+            v(x, y + h, 0.),
+            v(w, h * 1.12, w * 0.9),
+            turn,
+            6,
+            0.2,
+            &paint,
+            SNOW,
+        );
+        y += 2. * h;
+    }
+    for (x, z, h) in [
+        (0.13, 0.06, 0.26),
+        (-0.13, -0.03, 0.17),
+        (0.02, -0.13, 0.12),
+    ] {
+        let h = h * k.range(0.8, 1.2);
+        let turn = pose(k.range(0., 1.5), dip, 0.);
+        k.chunk(
+            v(x, h * 0.75, z),
+            v(0.09, h, 0.085),
+            turn,
+            6,
+            0.45,
+            &paint,
+            SNOW,
+        );
+    }
+}
+/// A frozen waterfall over a band of rock 1.7 m wide. It looks along +z.
+pub fn icefall(k: &mut Kit) {
+    for x in [-0.66, -0.2, 0.26, 0.7] {
+        let half = v(0.3, k.range(0.52, 0.6), 0.24);
+        let turn = pose(k.range(-0.2, 0.2), 0.08, 0.);
+        k.chunk(v(x, 0.42, -0.08), half, turn, 6, 0.08, &stone, SNOW);
+    }
+    for i in 0..17 {
+        let x = -0.66 + 1.32 * (i as f32 + k.range(-0.3, 0.3)) / 16.;
+        let edge = 1. - (x / 0.75).powi(2);
+        let front = 0.2 + 0.13 * edge + k.range(-0.03, 0.03);
+        let high = 0.99 + k.range(-0.05, 0.02);
+        let low = if i % 4 == 1 { k.range(0.3, 0.6) } else { -0.12 };
+        let r = k.range(0.045, 0.085);
+        let shade = ice(k.range(0., 1.));
+        let mid = (high + low) * 0.5;
+        let bulge = v(x + k.range(-0.02, 0.02), mid, front + 0.05);
+        k.bar(v(x, high, front - 0.12), bulge, r * 0.8, r * 1.1, 6, shade);
+        let foot = if low > 0. { 0.004 } else { r * 1.35 };
+        k.bar(bulge, v(x, low, front + 0.05), r * 1.1, foot, 6, shade);
+    }
+    // The frozen apron at its foot and a lip of snow over the edge.
+    for i in 0..5 {
+        let x = -0.5 + 0.25 * i as f32;
+        let tint = mix(ice(0.7), SNOW, 0.45);
+        let size = v(0.2, k.range(0.05, 0.12), 0.16);
+        k.blob(v(x, -0.02, 0.42), size, tint, tint);
+        k.blob(v(x, 1., 0.12), v(0.19, 0.05, 0.14), SNOW, SNOW);
+    }
+}
+/// A block broken from a glacier.
+pub fn serac(k: &mut Kit) {
+    let pale = |g: f32| mix(ice(0.45), [0.75, 0.9, 1., 0.5], g);
+    let (dip, roll) = (k.range(-0.22, 0.22), k.range(-0.15, 0.15));
+    k.chunk(
+        v(-0.06, 0.4, 0.),
+        v(0.42, 0.55, 0.36),
+        pose(0.2, dip, roll),
+        7,
+        0.1,
+        &pale,
+        SNOW,
+    );
+    let turn = pose(1., -dip, roll);
+    k.chunk(
+        v(0.4, 0.16, 0.12),
+        v(0.25, 0.28, 0.24),
+        turn,
+        7,
+        0.1,
+        &pale,
+        SNOW,
+    );
+}
+/// Flat stones piled up by hand, 1.3 m high in metres.
+pub fn cairn(k: &mut Kit) {
+    let grey = |g: f32| mix(MASONRY, SILVER, g);
+    let mut y = -0.25;
+    let mut r = 0.8;
+    while r > 0.16 {
+        let n = if r > 0.5 {
+            4
+        } else if r > 0.32 {
+            3
+        } else {
+            1
+        };
+        let h = k.range(0.12, 0.17);
+        for i in 0..n {
+            let a = (i as f32 + k.range(-0.15, 0.15)) * std::f32::consts::TAU / n as f32 + y * 5.;
+            let out = if n == 1 { 0. } else { r * 0.52 };
+            let turn = pose(a, k.range(-0.09, 0.09), k.range(-0.09, 0.09));
+            let half = v(r * 0.62, h, r * 0.5);
+            k.chunk(
+                v(a.cos() * out, y + h, a.sin() * out),
+                half,
+                turn,
+                6,
+                0.,
+                &grey,
+                SNOW,
+            );
+        }
+        y += 1.8 * h;
+        r *= 0.8;
+    }
+}

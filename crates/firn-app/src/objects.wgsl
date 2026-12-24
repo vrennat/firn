@@ -49,11 +49,13 @@ struct Object {
     let rot = mat2x2f(axis.xy, vec2f(-axis.y, axis.x));
     let xz = rot * pos.xz;
     let sway=sin(frame.eye.w*1.52+atlas.w+pos.y)*.0045*pos.y*pos.y*atlas.y;
-    let p = origin.xyz + vec3f(xz.x+sway, pos.y, xz.y+.32*sway) * origin.w;
+    var p = origin.xyz + vec3f(xz.x+sway, pos.y, xz.y+.32*sway) * origin.w;
+    // A cable is never thinner than a pixel.
+    if atlas.y<0. {p=origin.xyz+pos+n*max(0.,length(origin.xyz+pos)*.00045-.03);}
     let bare=atlas.z*step(.85,color.w);
     let tint=mix(color.rgb,vec3f(.012,.074,.056),bare);
     let normal = rot * n.xz;
-    return Object(frame.vp * vec4f(p, 1), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(.065, atlas.z, color.w*(1.-bare), 0), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
+    return Object(frame.vp * vec4f(p, 1), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(.065, atlas.z, max(color.w,0.)*(1.-bare), max(-color.w,0.)), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
 }
 
 fn atlasSample(t: Object) -> vec4f {
@@ -132,5 +134,9 @@ struct Paint {
             vec3f(1., .87, .66) * light * shine * (1. + t.surface.y) + vec3f(.3, .53, 1.) * rim * edge;
     }
     // Spare resolved alpha carries background coverage through MSAA.
-    return Paint(vec4f(air(t.p, col), step(-1.5, t.bill.z)), coverage(t));
+    // The same haze as on the ground behind it.
+    let dist=length(t.p);
+    var hazed=air(t.p, col);
+    if dist>180. {hazed=mix(hazed,farAir(t.p,col),smoothstep(180.,510.,dist));}
+    return Paint(vec4f(hazed, step(-1.5, t.bill.z)), coverage(t));
 }

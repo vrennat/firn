@@ -336,6 +336,7 @@ impl Mountain {
             let path: Vec<_> = metres(way.path[0], &way.path).collect();
             way.run.sculpt(&mut land, &path, 0.);
         }
+        crate::shapes::sculpt(self, &mut land.h, n);
         for jump in &self.jumps {
             jump.sculpt(&mut land, self.lip(jump));
         }

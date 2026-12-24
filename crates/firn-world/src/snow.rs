@@ -279,7 +279,7 @@ impl World {
         }
         settle(&mut self.grid, &self.side, &relief);
         self.snow = snow;
-        self.update_drops()
+        self.settle()
     }
 
     /// Starts an incremental weather bake that yields bit-for-bit identical snow

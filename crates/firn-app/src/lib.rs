@@ -481,5 +481,6 @@ mod powder;
 mod range;
 #[cfg(not(target_arch = "wasm32"))]
 mod runlog;
+mod scenery;
 mod settings;
 mod timing;
