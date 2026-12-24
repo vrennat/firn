@@ -161,7 +161,14 @@ impl Objects {
             } else {
                 1.
             };
-            let fade = near * ((850. - dist) / 100.).clamp(0., 1.);
+            // Small rocks sit on the full-resolution height field. Once
+            // the terrain spacing exceeds their diameter, let the cliff
+            // shader take over before their bases detach from the ground.
+            let fade = if tree {
+                near * ((850. - dist) / 100.).clamp(0., 1.)
+            } else {
+                ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
+            };
             let mut low = 0.;
             for (k, edge) in [22., 49., 95., 1200.].into_iter().enumerate() {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
