@@ -14,11 +14,15 @@ do not change it later.
 4. Check it:
 
    ```sh
-   cargo test --release -p firn-world --lib          # names any mistake in the file
    cargo xtask world <id>                            # maps and views in evidence/<id>
+   cargo test --release -p firn-world --lib          # names any mistake in the file
    PLACE=<id> cargo run --release -p firn-world --example descents # and jumps, lines
    cargo run --release -p firn-app -- --capture drop-1 --mountain <id> --out DIR
    ```
+
+   `cargo xtask world <id>` also writes `data/mountains/<id>.map`, the small
+   model that the menu shows. Commit it. Run the command again when the shape has
+   changed, or the tests will ask for it. `cargo xtask world all` does every place.
 
 A world is built the first time somebody goes there, in 1 to 3 seconds, and saved
 as `cache/<id>.bin`. It is built again when its files or the builder change.
@@ -31,7 +35,7 @@ above the sea. Unknown fields are errors.
 
 | Field | Meaning |
 | --- | --- |
-| `name`, `about` | What the menu shows. `about` is one short line |
+| `name`, `about` | What the menu shows. `about` is one or two short sentences |
 | `credit` | Who measured the ground, for real elevation data |
 | `kind` | `Mountain` or `Park` |
 | `size` | Length of each side of the square. A multiple of 32, from 320 to 4800 |
@@ -71,6 +75,31 @@ jumps, in that order.
 The land outside the square, the weather and the haze were made for a valley at
 1642 m. They move up or down with the lower of `heights`, so any place has snow
 in its valley.
+
+## In the menu
+
+The list of mountains shows, for each place, its model with the lines on it, the
+name, `kind`, top height, vertical, length, `about`, the names of the drops and the
+`credit`. All of it comes from these files, so a new place needs no other work. The
+model is turned so that the lines run towards the viewer.
+
+A `.map` file holds 161 by 161 posts, rows from north to south. First come their
+heights as little-endian `u16`, in steps of 0.1 m from 100 m below the lower of
+`heights`. Then comes a byte for each: three bits for forest, three for rock and
+two for groomed snow. That is 78 KB for a place of any size.
+
+## What it costs
+
+| | Mount Firn (3.2 km) |
+| --- | --- |
+| First visit, building the ground | 1.6 s |
+| Later visits, reading it from `cache/` | 0.16 s |
+| Laying the snow, every time | 0.3 s |
+| Saved world | 13 MB |
+
+Only one place is in memory at a time: 98 MB for Mount Firn. macOS keeps memory
+that was freed for a while, so the process grows by about 13 MB with every change
+of place or snow and levels off near 1 GB after a hundred.
 
 ## Keeping a place as it is
 
