@@ -300,7 +300,7 @@ impl Game {
                 invert_look_y: self.session.settings.invert_look_y,
                 look_sensitivity: f64::from(self.session.settings.look_sensitivity),
                 deadzone: f64::from(self.session.settings.stick_deadzone),
-                riding: self.session.screen == Screen::Skiing,
+                riding: self.session.wants_active_haptics(),
             },
         );
         if had_pad && !self.input.gamepad_connected() {

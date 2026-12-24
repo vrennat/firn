@@ -74,18 +74,11 @@ fn patterns() -> Vec<(String, Input)> {
     };
     let part = |part: &str| -> Option<(usize, InputFrame)> {
         let (n, axes) = part.split_once('*')?;
-        let axes: Vec<f64> = axes.split('/').filter_map(|x| x.parse().ok()).collect();
-        let [steer, stance, right, left, _] = axes[..] else {
-            return None;
+        let axes: Vec<i64> = axes.split('/').filter_map(|x| x.parse().ok()).collect();
+        let frame = InputFrame {
+            buttons: Buttons::default(),
+            ..InputFrame::from_log(&axes)?
         };
-        let (stick, trigger) = (f64::from(i16::MAX), f64::from(u16::MAX));
-        let frame = InputFrame::from_axes(
-            steer / stick,
-            stance / stick,
-            right / trigger,
-            left / trigger,
-            Buttons::default(),
-        );
         Some((n.parse().ok()?, frame))
     };
     let text = std::fs::read_to_string(&file).expect("recorded input");
@@ -271,15 +264,15 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
             loads.push(load);
         }
         if trace && i % 100 == 0 || sim.fall().is_some() && trace {
-            show(world, &sim, t, frame.left());
+            show(world, &sim, t, frame.slow());
         }
         if why && i % 10 == 0 {
             let f = &k.control.sense;
             let deg = f64::to_degrees;
             before.push_back([
                 steer,
-                frame.right(),
-                frame.left(),
+                frame.go(),
+                frame.slow(),
                 deg(f.lean),
                 deg(k.control.lean),
                 now,

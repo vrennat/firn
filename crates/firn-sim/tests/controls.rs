@@ -34,7 +34,8 @@ fn triggers_change_pressure_then_hold_a_different_height() {
     let hill = Plane::preset(15., SnowPreset::FirmGroomed);
     let measure = |extend, flex| {
         let mut sim = glide(&hill, SkiPreset::AllMountain);
-        let input = InputFrame::from_axes(0., 0., extend, flex, Buttons::default());
+        let input =
+            InputFrame::from_axes(0., 0., 0., flex, Buttons::default()).with_body(extend, 0.);
         let mut load = 0.;
         for tick in 0..1200 {
             sim.step(&hill, &input);
@@ -91,7 +92,8 @@ fn pressure_tightens_the_line_and_flex_releases_it() {
         let hill = Plane::preset(slope, snow);
         let turn = |fore, extend, flex| {
             let mut sim = glide(&hill, ski);
-            let input = InputFrame::from_axes(0.45 * side, fore, extend, flex, Buttons::default());
+            let input = InputFrame::from_axes(0.45 * side, fore, 0., flex, Buttons::default())
+                .with_body(extend, 0.);
             for _ in 0..1750 {
                 sim.step(&hill, &input);
             }
@@ -165,7 +167,7 @@ fn a_skid_stays_level_when_loading_the_edges_at_speed() {
         }
         let start = sim.snapshot().com;
         let flex = InputFrame::from_axes(side, 0., 0., 1., Buttons::default());
-        let set = InputFrame::from_axes(side, 0., 1., 0., Buttons::default());
+        let set = InputFrame::from_axes(side, 0., 0., 0., Buttons::default()).with_body(1., 0.);
         let mut swung = false;
         let mut pitch = 0_f64;
         for _ in 0..9000 {
@@ -218,7 +220,7 @@ fn holding_a_stop_settles_across_the_slope_until_steering_away() {
         );
         let glide = InputFrame::default();
         let flex = InputFrame::from_axes(side, 0., 0., 1., Buttons::default());
-        let set = InputFrame::from_axes(side, 0., 1., 0., Buttons::default());
+        let set = InputFrame::from_axes(side, 0., 0., 0., Buttons::default()).with_body(1., 0.);
         let go = InputFrame::from_axes(-side, 0., 0., 0., Buttons::default());
         for tick in 0..9500 {
             let input = match tick {

@@ -414,8 +414,8 @@ impl Sim {
             }
         }
         let speed = self.skier.velocity().length();
-        let able = speed < t.fastest && self.air < 0.05 && input.left() < 0.5;
-        let wanted = input.buttons.has(Buttons::POLE_PUSH) || self.push_again;
+        let able = speed < t.fastest && self.air < 0.05 && input.slow() < 0.5;
+        let wanted = input.go() > 0.5 || self.push_again;
         if self.poling.is_none() {
             self.push_again = false;
             if wanted && able {
@@ -704,6 +704,7 @@ impl Sim {
             },
             stick: c.turn,
             draw: c.draw,
+            side: c.side,
             ..out.control
         };
         out.grind = s.grind.snap(terrain);

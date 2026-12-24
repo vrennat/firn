@@ -21,16 +21,13 @@ pub(super) fn draw_controls(
     };
     let rows: [(PromptGlyph, &str); 12] = [
         (PromptGlyph::Turn, "Turn: tip and steer the skis"),
-        (PromptGlyph::Lean, "Lean forward or back"),
-        (PromptGlyph::Extend, "Stand tall. In the air: stretch out"),
+        (PromptGlyph::Go, "Go: push off, then tuck for speed"),
+        (PromptGlyph::Slow, "Slow down. While turning: hard stop"),
         (
-            PromptGlyph::Flex,
-            "Wedge. Turning: hard stop. In the air: grab",
+            PromptGlyph::Crouch,
+            "Crouch, let go to pop. In the air: grab",
         ),
-        (
-            PromptGlyph::Confirm,
-            "Push off with your poles, hold to keep going",
-        ),
+        (PromptGlyph::Stand, "Stand tall. In the air: stretch out"),
         (PromptGlyph::HoldRestart, restart),
         (PromptGlyph::SetPin, "Drop a pin to restart from"),
         (PromptGlyph::Look, "Look around"),

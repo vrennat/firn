@@ -11,7 +11,7 @@ use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use firn_sim::input::{Buttons, InputFrame};
+use firn_sim::input::InputFrame;
 use firn_sim::sim::{Setup, Spawn, TICK};
 use firn_sim::skier::SkierTuning;
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
@@ -145,7 +145,7 @@ impl RunLog {
         self.out = None;
         let Some(sim) = game.ride.sim() else { return };
         let header = Header {
-            version: 1,
+            version: 2,
             place: game.ride.place().into(),
             mountain: game.recorded_mountain(),
             drop_index: game.settings.drop_index,
@@ -236,13 +236,15 @@ fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
     for (i, (input, n)) in inputs.iter().enumerate() {
         let _ = write!(
             out,
-            "{}{n}*{}/{}/{}/{}/{}",
+            "{}{n}*{}/{}/{}/{}/{}/{}/{}",
             if i > 0 { ";" } else { "" },
             input.steer,
             input.stance,
-            input.right_trigger,
-            input.left_trigger,
-            input.buttons.0
+            input.go,
+            input.slow,
+            input.buttons.0,
+            input.body,
+            input.side
         );
     }
     let last = inputs[inputs.len() - 1].0;
@@ -251,8 +253,8 @@ fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
         ",{:.2},{:.2},{:.2},{:.2},{},",
         last.steer(),
         last.stance(),
-        last.right(),
-        last.left(),
+        last.go(),
+        last.slow(),
         match s.mode {
             SkierMode::Skiing => "ski",
             SkierMode::Airborne => "air",
@@ -531,14 +533,8 @@ pub fn review(path: &Path) -> Result<(), String> {
 
 fn read_input(text: &str) -> Option<(usize, InputFrame)> {
     let (n, rest) = text.split_once('*')?;
-    let mut parts = rest.split('/');
-    let frame = InputFrame {
-        steer: parts.next()?.parse().ok()?,
-        stance: parts.next()?.parse().ok()?,
-        right_trigger: parts.next()?.parse().ok()?,
-        left_trigger: parts.next()?.parse().ok()?,
-        buttons: Buttons(parts.next()?.parse().ok()?),
-    };
+    let numbers: Option<Vec<i64>> = rest.split('/').map(|v| v.parse().ok()).collect();
+    let frame = InputFrame::from_log(&numbers?)?;
     Some((n.parse().ok().filter(|n| *n <= 1000)?, frame))
 }
 
