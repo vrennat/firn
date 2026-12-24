@@ -30,6 +30,13 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     return vec4f(sqrt(depth / .38 * bowl), lip * min(.4, depth * 5.), bowl * mix(.45, .6, soft), mask);
 }
 
+// How much a ski runs on its whole base and on neither edge, 0 to 1, from the
+// depth of both edges. Edges take 1 to 6 degrees to take over, so the line of
+// one joins the line of the other through a faint band as wide as the ski.
+fn flatness(edges: vec2f, width: f32) -> f32 {
+    return 1. - smoothstep(.02, .11, abs(edges.x - edges.y) / (2. * width));
+}
+
 // Maximum blending unions overlapping slices. Separate positive and
 // negative lobes keep a later cut from inheriting a bright raised rim.
 @fragment fn imprint(s: Slice) -> @location(0) vec4f {
@@ -68,9 +75,11 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     let cut = 1. - smoothstep(.001, .019, offset);
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
     let track = mix(cut, channel, soft);
+    let flat_base = flatness(s.contact.xy, width) * (1. - skid) * (1. - soft);
+    let bed = flat_base * (1. - smoothstep(width * .7, width + .012, abs(x)));
     let blur=skid*(1.-soft);
     let blend = 1. - smoothstep(.009, .028+.075*blur, abs(y));
-    let depth = mix(min(deep, .0045), max(0., tilt), soft) * track;
+    let depth = mix(min(deep, .0045) * (1. - flat_base), max(0., tilt), soft) * track + .0012 * bed;
     let outside = side * x;
     let rimX = mix(mix(width + .019, base + .022, skid), width + .062, soft);
     let rim = 1. - smoothstep(.0, mix(.024, .056, soft), abs(outside - rimX));
@@ -80,8 +89,10 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     let tail=max(0.,abs(y)-.009);
     let endPolish=saturate(1.-tail*tail*5.6);
     let polished=line*(1.-.129*skid)*mix(blend,endPolish,blur);
-    let imprint=mix(polished,channel*blend,soft);
-    let lip = mix(.068 * polish * (1.-skid*.8), min(1.,deep * 7.),soft);
+    // Polish shows from .79 up, see `detail` in snow.wgsl.
+    let base_polish = (.79 * step(.001, bed) + .067 * bed) * blend;
+    let imprint=max(mix(polished,channel*blend,soft) * (1. - .21 * flat_base), base_polish);
+    let lip = mix(.068 * polish * (1.-skid*.8) * (1. - flat_base), min(1.,deep * 7.),soft);
     // Cover the entire derivative footprint of the mechanical cut.
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.
     let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;
@@ -107,10 +118,12 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     let side = select(-1., 1., s.contact.x > s.contact.y);
     let soft = smoothstep(.026, .078, .5 * (s.contact.x + s.contact.y));
     let skid = s.contact.z;
-    var middle = width * side * (1. - max(skid, soft));
-    var half = mix(mix(.016, width + .02, skid), width + .01, soft);
+    let flat_base = flatness(s.contact.xy, width) * (1. - skid) * (1. - soft);
+    var middle = width * side * (1. - max(max(skid, soft), flat_base));
+    var half = mix(mix(mix(.016, width, flat_base), width + .02, skid), width + .01, soft);
     // As `detail` in snow.wgsl shades the full profile.
     var strength = .85 * mix(.76 * smoothstep(.79, .97, 1. - .129 * skid), .39, soft);
+    strength *= mix(1., .3, flat_base);
     if s.pole > 0. {
         middle = 0.;
         half = width;
