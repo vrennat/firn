@@ -1,0 +1,1004 @@
+//! What stands on a mountain besides the forest and the loose rocks: groves,
+//! crags, huts, lifts, birds. A place lists it under `scenery`, by rule or one
+//! by one. `docs/scenery.md` explains how.
+use crate::{
+    Mountain, World,
+    generate::{BUILT, GROOM, noise},
+    mountain::metres,
+};
+use firn_sim::{
+    math::{Pcg32, cos, sin, smoothstep},
+    terrain::{Obstacle, ObstacleKind, Terrain},
+};
+use glam::{DVec2, DVec3};
+use serde::{Deserialize, Serialize};
+
+/// Plants, rocks and ice are one metre high at size 1. Things people made have
+/// their real size at size 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Model {
+    // Plants.
+    Fir,
+    Sapling,
+    Dwarf,
+    Bush,
+    Straw,
+    Snag,
+    OldPine,
+    Birch,
+    Log,
+    Stump,
+    // Rock and ice.
+    Crag,
+    Fin,
+    Needle,
+    Chalk,
+    Lava,
+    Icefall,
+    Serac,
+    // Shelter.
+    Hut,
+    RimeHut,
+    Refuge,
+    Barn,
+    Chalet,
+    Church,
+    // Signs of people.
+    Bell,
+    Mast,
+    Cairn,
+    Cross,
+    Sign,
+    Pole,
+    Lantern,
+    PaperLantern,
+    SnowBridge,
+    SlatFence,
+    Footbridge,
+    // Lifts.
+    Station,
+    Pylon,
+    Chair,
+    FallenChair,
+    GondolaTower,
+    Cabin,
+}
+
+/// A part of a model that stops a skier, in units of the model.
+#[derive(Clone, Copy, Debug)]
+pub enum Solid {
+    /// Upright and round: x, z, radius, height.
+    Post(f64, f64, f64, f64),
+    /// x, y, z, radius.
+    Ball(f64, f64, f64, f64),
+}
+
+impl Model {
+    pub const ALL: [Self; 40] = {
+        use Model::*;
+        [
+            Fir,
+            Sapling,
+            Dwarf,
+            Bush,
+            Straw,
+            Snag,
+            OldPine,
+            Birch,
+            Log,
+            Stump,
+            Crag,
+            Fin,
+            Needle,
+            Chalk,
+            Lava,
+            Icefall,
+            Serac,
+            Hut,
+            RimeHut,
+            Refuge,
+            Barn,
+            Chalet,
+            Church,
+            Bell,
+            Mast,
+            Cairn,
+            Cross,
+            Sign,
+            Pole,
+            Lantern,
+            PaperLantern,
+            SnowBridge,
+            SlatFence,
+            Footbridge,
+            Station,
+            Pylon,
+            Chair,
+            FallenChair,
+            GondolaTower,
+            Cabin,
+        ]
+    };
+    /// Empty for what a skier brushes through or cannot reach.
+    pub fn solids(self) -> &'static [Solid] {
+        use Solid::{Ball, Post};
+        match self {
+            // A fir is an ordinary tree. The rest of this row bends.
+            Self::Fir | Self::Sapling | Self::Bush | Self::Straw | Self::Pole => &[],
+            Self::Chair | Self::Cabin => &[],
+            Self::Dwarf => &[Post(0., 0., 0.16, 0.75)],
+            Self::Snag => &[Post(0., 0., 0.045, 0.9)],
+            Self::OldPine => &[Post(0., 0., 0.06, 0.8)],
+            Self::Birch => &[Post(0., 0., 0.016, 0.9)],
+            Self::Log => &[
+                Ball(-3.2, 0.25, 0., 0.33),
+                Ball(-2.4, 0.25, 0., 0.33),
+                Ball(-1.6, 0.25, 0., 0.33),
+                Ball(-0.8, 0.25, 0., 0.33),
+                Ball(0., 0.25, 0., 0.33),
+                Ball(0.8, 0.25, 0., 0.33),
+                Ball(1.6, 0.25, 0., 0.33),
+                Ball(2.4, 0.25, 0., 0.33),
+                Ball(3.2, 0.25, 0., 0.33),
+            ],
+            Self::Stump => &[Post(0., 0., 0.34, 0.6)],
+            Self::Crag | Self::Lava => &[
+                Ball(-0.42, 0.22, 0., 0.46),
+                Ball(0.42, 0.22, 0., 0.46),
+                Ball(0., 0.3, 0., 0.56),
+                Ball(0., 0.6, 0., 0.38),
+            ],
+            Self::Fin => &[
+                Ball(-0.62, 0.1, 0., 0.2),
+                Ball(-0.31, 0.14, 0., 0.23),
+                Ball(0., 0.14, 0., 0.24),
+                Ball(0.31, 0.14, 0., 0.23),
+                Ball(0.62, 0.1, 0., 0.2),
+                Ball(-0.3, 0.45, 0., 0.2),
+                Ball(0., 0.5, 0., 0.2),
+                Ball(0.3, 0.45, 0., 0.2),
+            ],
+            Self::Needle | Self::Chalk => &[
+                Ball(0., 0., 0., 0.21),
+                Ball(0., 0.2, 0., 0.18),
+                Ball(0., 0.4, 0., 0.15),
+            ],
+            Self::Icefall => &[
+                Ball(-0.68, 0.1, 0., 0.24),
+                Ball(-0.34, 0.1, 0., 0.27),
+                Ball(0., 0.1, 0., 0.28),
+                Ball(0.34, 0.1, 0., 0.27),
+                Ball(0.68, 0.1, 0., 0.24),
+            ],
+            Self::Serac => &[Ball(-0.2, 0.3, 0., 0.46), Ball(0.25, 0.3, 0., 0.42)],
+            Self::Hut | Self::RimeHut => &[
+                Post(-2.4, -1.1, 1.55, 4.5),
+                Post(0., -1.1, 1.55, 5.),
+                Post(2.4, -1.1, 1.55, 4.5),
+                Post(-2.4, 1.1, 1.55, 4.5),
+                Post(0., 1.1, 1.55, 5.),
+                Post(2.4, 1.1, 1.55, 4.5),
+            ],
+            Self::Refuge => &[
+                Post(-5.6, -1.9, 2.4, 9.),
+                Post(-1.9, -1.9, 2.4, 9.),
+                Post(1.9, -1.9, 2.4, 9.),
+                Post(5.6, -1.9, 2.4, 9.),
+                Post(-5.6, 1.9, 2.4, 9.),
+                Post(-1.9, 1.9, 2.4, 9.),
+                Post(1.9, 1.9, 2.4, 9.),
+                Post(5.6, 1.9, 2.4, 9.),
+            ],
+            Self::Barn => &[
+                Post(-1.5, -0.9, 1.3, 4.),
+                Post(1.5, -0.9, 1.3, 4.),
+                Post(-1.5, 0.9, 1.3, 4.),
+                Post(1.5, 0.9, 1.3, 4.),
+            ],
+            Self::Chalet => &[
+                Post(-2.6, -1.8, 2.2, 7.),
+                Post(2.6, -1.8, 2.2, 7.),
+                Post(0., 0., 2.6, 8.),
+                Post(-2.6, 1.8, 2.2, 7.),
+                Post(2.6, 1.8, 2.2, 7.),
+            ],
+            Self::Church => &[
+                Post(-6.4, 0., 2.6, 19.),
+                Post(-3., 0., 3.1, 8.),
+                Post(0., 0., 3.1, 8.),
+                Post(3., 0., 3.1, 8.),
+                Post(5.6, 0., 3., 8.),
+            ],
+            Self::Bell => &[
+                Post(-1.45, 0., 0.24, 4.6),
+                Post(1.45, 0., 0.24, 4.6),
+                Ball(-1.45, 0., 0., 0.85),
+                Ball(1.45, 0., 0., 0.85),
+            ],
+            Self::Mast => &[Post(0., 0., 0.95, 30.)],
+            Self::Cairn => &[Ball(0., 0.2, 0., 0.7), Ball(0., 0.9, 0., 0.45)],
+            Self::Cross => &[Post(0., 0., 0.14, 4.6), Ball(0., 0., 0., 0.7)],
+            Self::Sign | Self::Lantern | Self::PaperLantern => &[Post(0., 0., 0.09, 3.)],
+            Self::SnowBridge => &[
+                Post(-1.7, 0., 0.3, 3.),
+                Post(-0.85, 0., 0.3, 3.),
+                Post(0., 0., 0.3, 3.),
+                Post(0.85, 0., 0.3, 3.),
+                Post(1.7, 0., 0.3, 3.),
+            ],
+            Self::SlatFence => &[
+                Post(-1.4, 0., 0.12, 1.4),
+                Post(-0.7, 0., 0.12, 1.4),
+                Post(0., 0., 0.12, 1.4),
+                Post(0.7, 0., 0.12, 1.4),
+                Post(1.4, 0., 0.12, 1.4),
+            ],
+            Self::Footbridge => &[
+                Ball(-5.6, 0.3, 0., 1.1),
+                Ball(-3.8, 0.8, 0., 1.),
+                Ball(-1.9, 1.05, 0., 1.),
+                Ball(0., 1.15, 0., 1.),
+                Ball(1.9, 1.05, 0., 1.),
+                Ball(3.8, 0.8, 0., 1.),
+                Ball(5.6, 0.3, 0., 1.1),
+            ],
+            Self::Station => &[
+                Post(-2.4, -2.6, 0.35, 6.),
+                Post(2.4, -2.6, 0.35, 6.),
+                Post(-2.4, 2.6, 0.35, 6.),
+                Post(2.4, 2.6, 0.35, 6.),
+                Post(3.6, -3.8, 1.7, 3.4),
+            ],
+            Self::Pylon => &[Post(0., 0., 0.4, 11.)],
+            Self::FallenChair => &[Ball(-0.4, 0.3, 0., 0.45), Ball(0.4, 0.3, 0., 0.45)],
+            Self::GondolaTower => &[Post(0., 0., 0.75, 20.)],
+        }
+    }
+    /// Clear ground around it, in units of the model, where no tree grows.
+    fn room(self) -> f64 {
+        match self {
+            Self::Refuge | Self::Church => 13.,
+            Self::Hut | Self::RimeHut | Self::Chalet | Self::Station | Self::Footbridge => 8.5,
+            Self::Barn | Self::Mast => 5.,
+            Self::Icefall => 1.6,
+            Self::Crag | Self::Lava | Self::Fin => 1.1,
+            Self::Needle | Self::Chalk | Self::OldPine => 0.55,
+            _ => {
+                if self.solids().is_empty() {
+                    0.
+                } else {
+                    2.5
+                }
+            }
+        }
+    }
+    /// Half of the level ground that is dug out for it, in units of the model.
+    pub(crate) fn pad(self) -> Option<f64> {
+        Some(match self {
+            Self::Refuge => 10.,
+            Self::Church => 9.,
+            Self::Chalet => 5.5,
+            Self::Hut | Self::RimeHut | Self::Station => 4.5,
+            Self::Barn => 3.5,
+            _ => return None,
+        })
+    }
+    /// Farthest any solid part reaches from the middle, in units of the model.
+    fn reach(self) -> f64 {
+        let far = |s: &Solid| match *s {
+            Solid::Post(x, z, r, _) | Solid::Ball(x, _, z, r) => x.hypot(z) + r,
+        };
+        self.solids().iter().map(far).fold(0., f64::max)
+    }
+}
+
+/// Where something stands.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Spot {
+    /// Metres east and south, like everything else.
+    At(f64, f64),
+    /// Number of the drop from 0, metres down its line, and metres to the left
+    /// (+) or right of it, as for jumps.
+    By(usize, usize, f64),
+}
+
+/// One thing put down by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    pub what: Model,
+    pub at: Spot,
+    /// Which way its front looks, degrees to the right of straight down the line,
+    /// or of south for a spot that is not beside a line.
+    #[serde(default)]
+    pub turn: f64,
+    #[serde(default = "one")]
+    pub size: f64,
+    /// Metres it is set into the snow (or lifted, below zero).
+    #[serde(default)]
+    pub sink: f64,
+}
+/// The same thing again and again beside a line, on both sides if `side` is
+/// given for both.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Row {
+    pub what: Model,
+    pub line: usize,
+    pub from: usize,
+    pub to: usize,
+    pub every: usize,
+    /// Metres left (+) or right of the line. More than one is taken in turn.
+    pub sides: Vec<f64>,
+    #[serde(default)]
+    pub turn: f64,
+    #[serde(default = "one")]
+    pub size: f64,
+}
+
+/// Things strewn about by rule.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scatter {
+    /// What, and how often each compared to the others.
+    pub what: Vec<(Model, f64)>,
+    /// How many to a hectare where they stand thickest.
+    pub per_hectare: f64,
+    pub size: (f64, f64),
+    /// Height above the sea, m.
+    #[serde(default = "anywhere")]
+    pub height: (f64, f64),
+    /// Steepness of the ground, degrees.
+    #[serde(default = "any_slope")]
+    pub slope: (f64, f64),
+    /// From -1 on a crest swept by the wind to 1 in a hollow.
+    #[serde(default = "any_shelter")]
+    pub shelter: (f64, f64),
+    /// Width of the groups they stand in, m, and the share of the ground that
+    /// the groups cover.
+    #[serde(default = "even")]
+    pub groups: (f64, f64),
+    /// Nearest to and farthest from the middle of a marked line, m.
+    #[serde(default = "beyond")]
+    pub off_line: (f64, f64),
+}
+
+/// Shapes of the snow beside a line, for light and shadow to fall on.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Shape {
+    /// A crest: where its middle is, length, half width and height, m. It runs
+    /// along the line, turned by some degrees, and is steep on the near side.
+    Rib(Spot, f64, f64, f64, f64),
+    /// A round, flat-topped rise: where, radius and height, m.
+    Knoll(Spot, f64, f64),
+    /// A winding bed beside a line: number of the drop, from and to along it,
+    /// metres to the side, half width and depth.
+    Creek(usize, usize, usize, f64, f64, f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LiftKind {
+    /// Rusty, still, with old chairs on it.
+    Disused,
+    /// Cabins go up on one side and down on the other.
+    Gondola,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lift {
+    pub kind: LiftKind,
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub towers: usize,
+    /// Height of the rope at a tower, m.
+    pub height: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flock {
+    pub at: Spot,
+    /// Metres above the snow.
+    pub height: f64,
+    /// Of the circles they fly, m.
+    pub radius: f64,
+    pub birds: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Haze {
+    /// Thin and grey from a chimney.
+    Smoke,
+    /// White and thick, from warm water or a vent.
+    Steam,
+    /// Snow that the wind tears off a crest.
+    Spindrift,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plume {
+    pub what: Haze,
+    pub at: Spot,
+    /// Metres above the snow.
+    #[serde(default)]
+    pub height: f64,
+    #[serde(default = "one")]
+    pub size: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Scenery {
+    pub scatter: Vec<Scatter>,
+    pub places: Vec<Place>,
+    pub rows: Vec<Row>,
+    pub shapes: Vec<Shape>,
+    pub lifts: Vec<Lift>,
+    pub flocks: Vec<Flock>,
+    pub plumes: Vec<Plume>,
+    /// Height of the drifts that the wind lays beside the marked lines, m.
+    pub drifts: f64,
+}
+
+impl Scenery {
+    /// `lengths` are those of the drops' lines, in steps of a metre.
+    pub(crate) fn check(&self, lengths: &[usize]) -> Result<(), String> {
+        let on = |line: usize, at: usize| lengths.get(line).is_some_and(|n| at + 2 < *n);
+        let found = |s: &Spot| match *s {
+            Spot::At(x, z) => x.is_finite() && z.is_finite(),
+            Spot::By(line, at, side) => on(line, at) && side.is_finite(),
+        };
+        let bad = |what: &dyn std::fmt::Debug| Err(format!("scenery: {what:?} does not fit"));
+        for s in &self.scatter {
+            let spans = [s.size, s.height, s.slope, s.shelter, s.off_line];
+            let shares = s.what.iter().all(|w| w.1 > 0.);
+            if s.what.is_empty()
+                || !shares
+                || !(0.01..=2500.).contains(&s.per_hectare)
+                || s.size.0 <= 0.
+                || spans.iter().any(|(a, b)| a > b)
+            {
+                return bad(s);
+            }
+        }
+        for p in &self.places {
+            if !found(&p.at) || p.size <= 0. {
+                return bad(p);
+            }
+        }
+        for r in &self.rows {
+            if r.from >= r.to || !on(r.line, r.to) || r.sides.is_empty() || r.size <= 0. {
+                return bad(r);
+            }
+        }
+        for s in &self.shapes {
+            let fits = match s {
+                Shape::Rib(at, length, width, _, _) => found(at) && *length > 0. && *width > 0.,
+                Shape::Knoll(at, radius, _) => found(at) && *radius > 0.,
+                Shape::Creek(line, from, to, _, width, _) => {
+                    from < to && on(*line, *to) && *width > 0.
+                }
+            };
+            if !fits {
+                return bad(s);
+            }
+        }
+        for l in &self.lifts {
+            if l.from == l.to || l.height <= 5. {
+                return bad(l);
+            }
+        }
+        for f in &self.flocks {
+            if !found(&f.at) || f.radius <= 0. {
+                return bad(f);
+            }
+        }
+        for p in &self.plumes {
+            if !found(&p.at) || p.size <= 0. {
+                return bad(p);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn one() -> f64 {
+    1.
+}
+fn anywhere() -> (f64, f64) {
+    (-1e4, 1e4)
+}
+fn any_slope() -> (f64, f64) {
+    (0., 40.)
+}
+fn any_shelter() -> (f64, f64) {
+    (-1., 1.)
+}
+fn even() -> (f64, f64) {
+    (0., 1.)
+}
+fn beyond() -> (f64, f64) {
+    (40., 1e4)
+}
+
+/// Something that stands on the mountain, ready to draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thing {
+    pub model: Model,
+    /// Its foot, on the snow.
+    pub position: DVec3,
+    /// Level direction in which its front looks.
+    pub front: DVec2,
+    pub size: f64,
+    pub sink: f64,
+    /// Seed for the drawn shape.
+    pub variant: u32,
+}
+impl Thing {
+    /// From the space of the model to the mountain.
+    pub fn point(&self, p: DVec3) -> DVec3 {
+        let (s, c) = (-self.front.x, self.front.y);
+        let turned = DVec3::new(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
+        self.position + turned * self.size
+    }
+}
+
+/// A lift with its rope in place.
+#[derive(Clone, Debug)]
+pub struct Rope {
+    pub kind: LiftKind,
+    /// The middle between both ropes at the stations and towers, from the bottom.
+    pub posts: Vec<DVec3>,
+    /// How far each of those is above the snow, m.
+    tops: Vec<f64>,
+}
+impl Rope {
+    /// Metres from the middle to either rope.
+    pub fn gauge(&self) -> f64 {
+        match self.kind {
+            LiftKind::Disused => 2.1,
+            LiftKind::Gondola => 3.4,
+        }
+    }
+    /// Level direction uphill.
+    pub fn along(&self) -> DVec2 {
+        let d = self.posts[self.posts.len() - 1] - self.posts[0];
+        DVec2::new(d.x, d.z).normalize_or(DVec2::Y)
+    }
+    pub fn length(&self) -> f64 {
+        self.posts.windows(2).map(|w| w[0].distance(w[1])).sum()
+    }
+    /// The middle between the ropes `at` metres from the bottom.
+    pub fn point(&self, mut at: f64) -> DVec3 {
+        for w in self.posts.windows(2) {
+            let span = w[0].distance(w[1]);
+            if at <= span {
+                let t = (at / span).clamp(0., 1.);
+                // A slack rope hangs lower the longer the span.
+                let sag = span * span * 0.00042;
+                return w[0].lerp(w[1], t) - DVec3::Y * (4. * sag * t * (1. - t));
+            }
+            at -= span;
+        }
+        self.posts[self.posts.len() - 1]
+    }
+}
+
+/// Every place on the marked lines and how far it is to the nearest.
+pub(crate) struct Lines {
+    m: usize,
+    /// Metres to the nearest line, capped at `FAR`.
+    off: Vec<f32>,
+    keep: Vec<bool>,
+}
+const FAR: f64 = 96.;
+/// Room for a skier on either side of a line, m.
+pub const OPEN: f64 = 12.5;
+impl Lines {
+    pub fn new(mountain: &Mountain, m: usize) -> Self {
+        let mut lines = Self {
+            m,
+            off: vec![FAR as f32; m * m],
+            keep: vec![false; m * m],
+        };
+        let posts = |c: f64, r: f64| {
+            (((c - r) / 4.).ceil().max(0.) as usize)..=(((c + r) / 4.) as usize).min(m - 1)
+        };
+        let ways = mountain.ways.iter().map(|w| metres(w.path[0], &w.path));
+        let drops = (0..mountain.drops.len()).map(|i| mountain.route(i));
+        let all: Vec<_> = drops
+            .flat_map(|r| r.step_by(4))
+            .chain(ways.flat_map(|w| w.step_by(4)))
+            .collect();
+        for (x, z) in all {
+            for b in posts(z, FAR) {
+                for a in posts(x, FAR) {
+                    let d = (a as f64 * 4. - x).hypot(b as f64 * 4. - z) as f32;
+                    let best = &mut lines.off[b * m + a];
+                    *best = best.min(d);
+                }
+            }
+        }
+        for jump in mountain.jumps() {
+            let ((x, z), (dx, dz)) = mountain.lip(jump);
+            for b in posts(z, 80.) {
+                for a in posts(x, 80.) {
+                    let (p, q) = (a as f64 * 4. - x, b as f64 * 4. - z);
+                    let run = p * dx + q * dz;
+                    let side = (p * dz - q * dx).abs();
+                    if (-44. ..74.).contains(&run) && side < 1.6 * jump.width + 3. {
+                        lines.keep[b * m + a] = true;
+                    }
+                }
+            }
+        }
+        lines
+    }
+    fn posts(&self, x: f64, z: f64) -> [(usize, f64); 4] {
+        crate::weights(x, z, 4., self.m)
+    }
+    /// Metres to the nearest line.
+    pub fn off(&self, x: f64, z: f64) -> f64 {
+        let near = self.posts(x, z);
+        near.iter().map(|&(k, w)| w * f64::from(self.off[k])).sum()
+    }
+    /// The way in to a jump or where it lands.
+    fn jump(&self, x: f64, z: f64) -> bool {
+        self.posts(x, z)
+            .iter()
+            .any(|&(k, w)| w > 0. && self.keep[k])
+    }
+}
+
+/// Direction of a line at a point along it, and the point.
+pub(crate) fn beside(mountain: &Mountain, line: usize, at: usize, side: f64) -> (DVec2, DVec2) {
+    let from = at.saturating_sub(12);
+    let part: Vec<_> = mountain.route(line).skip(from).take(25).collect();
+    let (Some(a), Some(b)) = (part.first(), part.last()) else {
+        return (DVec2::ZERO, DVec2::Y);
+    };
+    let down = DVec2::new(b.0 - a.0, b.1 - a.1).normalize_or(DVec2::Y);
+    let (x, z) = part[(at - from).min(part.len() - 1)];
+    (DVec2::new(x + down.y * side, z - down.x * side), down)
+}
+impl Spot {
+    /// The spot, and which way is down the line there.
+    pub fn find(self, mountain: &Mountain) -> (DVec2, DVec2) {
+        match self {
+            Self::At(x, z) => (DVec2::new(x, z), DVec2::Y),
+            Self::By(line, at, side) => beside(mountain, line, at, side),
+        }
+    }
+}
+/// `down` turned to the right by some degrees, for someone looking down.
+pub(crate) fn turned(down: DVec2, degrees: f64) -> DVec2 {
+    let a = degrees.to_radians();
+    let right = DVec2::new(-down.y, down.x);
+    down * cos(a) + right * sin(a)
+}
+
+const BIN: f64 = 32.;
+
+/// Everything from a [`Scenery`], put down on one mountain.
+#[derive(Default)]
+pub(crate) struct Props {
+    pub things: Vec<Thing>,
+    /// What a skier can hit. Rows of the same length for each thing.
+    pub solids: Vec<Obstacle>,
+    pub ropes: Vec<Rope>,
+    /// Feet of flocks and plumes on the snow.
+    pub flocks: Vec<(Flock, DVec3)>,
+    pub plumes: Vec<(Plume, DVec3)>,
+    /// Circles that the forest keeps out of, and strips under lifts.
+    rooms: Vec<(DVec2, f64)>,
+    side: usize,
+    bins: Vec<Vec<u32>>,
+    solid_bins: Vec<Vec<u32>>,
+    widest: f64,
+}
+
+impl Props {
+    /// Puts everything on the bare ground of `world`.
+    pub fn build(world: &World) -> Self {
+        let mountain = world.mountain();
+        let (size, seed) = (world.size(), mountain.seed);
+        let height = &|x, z| world.height(x, z);
+        let scenery = &mountain.scenery;
+        let side = (size / BIN) as usize;
+        let mut p = Self {
+            side,
+            bins: vec![vec![]; side * side],
+            solid_bins: vec![vec![]; side * side],
+            ..Self::default()
+        };
+        let mut rng = Pcg32::new(seed, 91);
+        let inside = |p: DVec2| p.min_element() > 2. && p.max_element() < size - 2.;
+        let mut put = |p: &mut Self, model: Model, at: DVec2, front, size, sink| {
+            if !inside(at) {
+                return;
+            }
+            p.rooms.push((at, model.room() * size));
+            p.things.push(Thing {
+                model,
+                position: DVec3::new(at.x, height(at.x, at.y), at.y),
+                front,
+                size,
+                sink,
+                variant: rng.next_u32() >> 1,
+            });
+        };
+        for place in &scenery.places {
+            let (at, down) = place.at.find(mountain);
+            put(
+                &mut p,
+                place.what,
+                at,
+                turned(down, place.turn),
+                place.size,
+                place.sink,
+            );
+        }
+        for row in &scenery.rows {
+            for (k, at) in (row.from..row.to).step_by(row.every.max(1)).enumerate() {
+                let side = row.sides[k % row.sides.len()];
+                let (at, down) = beside(mountain, row.line, at, side);
+                put(&mut p, row.what, at, turned(down, row.turn), row.size, 0.);
+            }
+        }
+        for lift in &scenery.lifts {
+            p.string(lift, &mut put, height);
+        }
+        let lines = Lines::new(mountain, world.side.m());
+        for (i, rule) in scenery.scatter.iter().enumerate() {
+            p.strew(rule, seed ^ (0x51 * (i as u64 + 1)), world, &lines);
+        }
+        for f in &scenery.flocks {
+            let (at, _) = f.at.find(mountain);
+            p.flocks
+                .push((*f, DVec3::new(at.x, height(at.x, at.y), at.y)));
+        }
+        for f in &scenery.plumes {
+            let (at, _) = f.at.find(mountain);
+            p.plumes
+                .push((*f, DVec3::new(at.x, height(at.x, at.y), at.y)));
+        }
+        for (k, t) in p.things.iter().enumerate() {
+            p.bins[bin(side, t.position)].push(k as u32);
+        }
+        p.stand();
+        for (k, o) in p.solids.iter().enumerate() {
+            p.widest = p.widest.max(o.radius);
+            p.solid_bins[bin(side, o.position)].push(k as u32);
+        }
+        p
+    }
+    /// Towers, stations and ropes of a lift.
+    fn string(
+        &mut self,
+        lift: &Lift,
+        put: &mut impl FnMut(&mut Self, Model, DVec2, DVec2, f64, f64),
+        height: &dyn Fn(f64, f64) -> f64,
+    ) {
+        let (a, b) = (DVec2::from(lift.from), DVec2::from(lift.to));
+        let up = (b - a).normalize_or(DVec2::NEG_Y);
+        let (tower, tall) = match lift.kind {
+            LiftKind::Disused => (Model::Pylon, 10.),
+            LiftKind::Gondola => (Model::GondolaTower, 18.),
+        };
+        let (mut posts, mut tops) = (vec![], vec![]);
+        let last = lift.towers + 1;
+        for k in 0..=last {
+            let at = a.lerp(b, k as f64 / last as f64);
+            let ends = k == 0 || k == last;
+            let top = if ends { 4.6 } else { lift.height };
+            tops.push(top);
+            posts.push(DVec3::new(at.x, height(at.x, at.y) + top, at.y));
+            if ends {
+                put(
+                    self,
+                    Model::Station,
+                    at,
+                    if k == 0 { up } else { -up },
+                    1.,
+                    0.,
+                );
+            } else {
+                put(self, tower, at, up, lift.height / tall, 0.);
+            }
+        }
+        // The forest is cut back under the ropes.
+        let steps = (a.distance(b) / 6.) as usize;
+        for k in 0..=steps {
+            self.rooms.push((a.lerp(b, k as f64 / steps as f64), 6.5));
+        }
+        self.ropes.push(Rope {
+            kind: lift.kind,
+            posts,
+            tops,
+        });
+    }
+    fn strew(&mut self, rule: &Scatter, seed: u64, world: &World, lines: &Lines) {
+        let size = world.size();
+        let starts: Vec<_> = world.mountain().drops.iter().map(|d| d.at).collect();
+        let total: f64 = rule.what.iter().map(|w| w.1).sum();
+        let pitch = (10000. / rule.per_hectare).sqrt();
+        let (width, share) = rule.groups;
+        let group = |x: f64, z: f64| {
+            noise(seed, x / width, z / width)
+                + 0.35 * noise(seed ^ 9, x / width * 2.7, z / width * 2.7)
+        };
+        // The noise above this covers `share` of the ground.
+        let edge = if width > 0. && share < 1. {
+            let mut rng = Pcg32::new(seed, 5);
+            let mut all: Vec<f64> = (0..4000)
+                .map(|_| group(rng.range(0., size), rng.range(0., size)))
+                .collect();
+            all.sort_by(f64::total_cmp);
+            all[((1. - share.max(0.)) * 3999.) as usize]
+        } else {
+            f64::MIN
+        };
+        let standing = self.rooms.clone();
+        let mut near = vec![vec![]; self.side * self.side];
+        for (at, r) in standing {
+            let cells = |v: f64| {
+                let c = |v: f64| ((v / BIN) as usize).min(self.side - 1);
+                c(v - r)..=c(v + r)
+            };
+            for j in cells(at.y) {
+                for i in cells(at.x) {
+                    near[j * self.side + i].push((at, r));
+                }
+            }
+        }
+        let count = (size / pitch) as usize;
+        let mut rng = Pcg32::new(seed, 13);
+        for k in 0..count * count {
+            let x = ((k % count) as f64 + rng.range(0.2, 0.8)) * pitch;
+            let z = ((k / count) as f64 + rng.range(0.2, 0.8)) * pitch;
+            let (chance, pick, grow, angle) = (rng.unit(), rng.unit(), rng.unit(), rng.unit());
+            let variant = rng.next_u32() >> 1;
+            let off = lines.off(x, z);
+            if off < rule.off_line.0 || off > rule.off_line.1 || lines.jump(x, z) {
+                continue;
+            }
+            if edge > f64::MIN && chance >= smoothstep(edge - 0.02, edge + 0.22, group(x, z)) {
+                continue;
+            }
+            let mut pick = pick * total;
+            let mut model = rule.what[0].0;
+            for &(m, w) in &rule.what {
+                model = m;
+                pick -= w;
+                if pick < 0. {
+                    break;
+                }
+            }
+            let scale = rule.size.0 + (rule.size.1 - rule.size.0) * grow * grow;
+            let solid = model == Model::Fir || !model.solids().is_empty();
+            if solid && off < OPEN + model.reach() * scale {
+                continue;
+            }
+            let close = |r: f64| starts.iter().any(|s| (x - s.0).hypot(z - s.1) < r);
+            let mask = world.side.mask[world.nearest(x, z)];
+            if close(if solid { 48. } else { 9. }) || mask & (GROOM | BUILT) != 0 {
+                continue;
+            }
+            let here = world.land(x, z);
+            let slope = f64::from(here.slope).to_degrees();
+            let y = world.height(x, z);
+            let blurred = y + 34. * noise(seed ^ 3, x / 60., z / 60.);
+            let shelter = here.exposure.iter().map(|&e| -f64::from(e)).sum::<f64>() / 8. / 127.;
+            let within = |v: f64, (a, b): (f64, f64)| (a..=b).contains(&v);
+            if !within(slope, rule.slope)
+                || !within(blurred, rule.height)
+                || !within(shelter, rule.shelter)
+            {
+                continue;
+            }
+            let at = DVec2::new(x, z);
+            let cell = bin(self.side, DVec3::new(x, 0., z));
+            if near[cell]
+                .iter()
+                .any(|&(p, r)| at.distance(p) < r + model.reach() * scale)
+            {
+                continue;
+            }
+            let angle = angle * core::f64::consts::TAU;
+            self.things.push(Thing {
+                model,
+                position: DVec3::new(x, y, z),
+                front: DVec2::new(sin(angle), cos(angle)),
+                size: scale,
+                sink: 0.,
+                variant,
+            });
+        }
+    }
+    /// Works out what can be hit from where the things stand.
+    fn stand(&mut self) {
+        self.solids.clear();
+        for t in &self.things {
+            if t.model == Model::Fir {
+                self.solids.push(Obstacle {
+                    kind: ObstacleKind::Tree,
+                    position: t.position - DVec3::Y * 0.3,
+                    radius: (0.026 * t.size).clamp(0.09, 0.45),
+                    height: t.size,
+                    variant: t.variant,
+                });
+            }
+            let foot = t.position - DVec3::Y * t.sink;
+            for solid in t.model.solids() {
+                let part = |kind, x, y, z, radius: f64, height: f64| Obstacle {
+                    kind,
+                    position: t.point(DVec3::new(x, y, z)) - t.position + foot,
+                    radius: radius * t.size,
+                    height: height * t.size,
+                    variant: Obstacle::PART,
+                };
+                self.solids.push(match *solid {
+                    Solid::Post(x, z, r, h) => part(ObstacleKind::Tree, x, 0., z, r, h),
+                    Solid::Ball(x, y, z, r) => part(ObstacleKind::Rock, x, y, z, r, 0.),
+                });
+            }
+        }
+    }
+    /// Lifts everything onto new snow.
+    pub fn settle(&mut self, height: &dyn Fn(f64, f64) -> f64) {
+        for t in &mut self.things {
+            t.position.y = height(t.position.x, t.position.z);
+        }
+        for rope in &mut self.ropes {
+            for (post, top) in rope.posts.iter_mut().zip(&rope.tops) {
+                post.y = height(post.x, post.z) + top;
+            }
+        }
+        let feet = self.flocks.iter_mut().map(|f| &mut f.1);
+        for foot in feet.chain(self.plumes.iter_mut().map(|p| &mut p.1)) {
+            foot.y = height(foot.x, foot.z);
+        }
+        self.stand();
+    }
+    /// Whether the forest has to leave this spot free.
+    pub fn taken(&self, x: f64, z: f64) -> bool {
+        let at = DVec2::new(x, z);
+        self.rooms
+            .iter()
+            .any(|&(p, r)| at.distance_squared(p) < r * r)
+    }
+    fn cells(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = usize> + use<> {
+        let side = self.side;
+        let c = move |v: f64| ((v / BIN) as usize).min(side - 1);
+        let (i, j) = (c(x - r)..=c(x + r), c(z - r)..=c(z + r));
+        j.flat_map(move |j| i.clone().map(move |i| j * side + i))
+    }
+    pub fn things(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Thing)) {
+        for cell in self.cells(x, z, r) {
+            for &k in &self.bins[cell] {
+                let t = &self.things[k as usize];
+                if (t.position.x - x).hypot(t.position.z - z) <= r {
+                    visit(t);
+                }
+            }
+        }
+    }
+    pub fn solids(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
+        if self.solids.is_empty() {
+            return;
+        }
+        for cell in self.cells(x, z, r + self.widest) {
+            for &k in &self.solid_bins[cell] {
+                let o = &self.solids[k as usize];
+                let (a, b) = (o.position.x - x, o.position.z - z);
+                if a * a + b * b <= (r + o.radius).powi(2) {
+                    visit(o);
+                }
+            }
+        }
+    }
+}
+fn bin(side: usize, p: DVec3) -> usize {
+    let c = |v: f64| ((v / BIN) as usize).min(side - 1);
+    c(p.z) * side + c(p.x)
+}

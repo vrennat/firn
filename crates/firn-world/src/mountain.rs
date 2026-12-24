@@ -2,6 +2,7 @@
 //! below in the order the game shows them. `docs/mountains.md` explains the files.
 use crate::generate::{Entry, Jump, Line, Relief, Run, Stamp, curve};
 use crate::sample::{Sample, sample};
+use crate::scenery::Scenery;
 use firn_sim::math::lerp;
 use serde::Deserialize;
 use std::sync::{Arc, LazyLock};
@@ -67,12 +68,13 @@ pub fn mountain(id: &str) -> Option<&'static Arc<Mountain>> {
 /// builder: nobody has to remember to raise a version.
 const fn key(text: &str, heights: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    let parts: [&[u8]; 8] = [
+    let parts: [&[u8]; 9] = [
         include_bytes!("generate.rs"),
         include_bytes!("mountain.rs"),
         include_bytes!("maps.rs"),
         include_bytes!("sample.rs"),
         include_bytes!("cache.rs"),
+        include_bytes!("shapes.rs"),
         crate::TARGETS.as_bytes(),
         text.as_bytes(),
         heights,
@@ -147,6 +149,9 @@ pub struct Mountain {
     pub(crate) bands: Vec<f64>,
     #[serde(default)]
     pub stamps: Vec<Stamp>,
+    /// What stands on it besides the forest and loose rocks.
+    #[serde(default)]
+    pub scenery: Scenery,
     #[serde(skip)]
     pub(crate) stored: Vec<f32>,
     #[serde(skip)]
@@ -364,7 +369,10 @@ impl Mountain {
                 return fail(format!("{j:?} is not beside a line"));
             }
         }
-        Ok(())
+        let lengths: Vec<_> = (0..self.drops.len())
+            .map(|i| self.route(i).count())
+            .collect();
+        self.scenery.check(&lengths)
     }
 
     /// How much higher the valley lies than that of the first mountain, m. The

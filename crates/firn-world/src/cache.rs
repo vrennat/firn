@@ -146,6 +146,7 @@ impl World {
             side,
             horizon,
             placement: Default::default(),
+            props: Default::default(),
             drops: vec![],
         }
     }

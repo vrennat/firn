@@ -164,6 +164,9 @@ impl Placement {
             if mountain.drops.iter().any(|d| near(d.at)) {
                 continue;
             }
+            if world.props.taken(x, z) {
+                continue;
+            }
             let y = crate::sample::sample(&world.grid, n, x, z).height;
             let (list, kind, radius, height) = if tree {
                 (
