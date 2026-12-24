@@ -11,8 +11,11 @@ pub struct PopTuning {
     /// one.
     pub least: f64,
     pub fill: f64,
-    /// Seconds the legs push.
+    /// Seconds the legs may push, how hard on top of the weight, g, and how fast the
+    /// body leaves its feet after a full crouch, m/s.
     pub push: f64,
+    pub strength: f64,
+    pub speed: f64,
     /// A stick past the first is a crouch, and back inside the second lets it go.
     pub stick: [f64; 2],
 }
@@ -22,7 +25,9 @@ impl Default for PopTuning {
         Self {
             least: 0.55,
             fill: 0.35,
-            push: 0.22,
+            push: 0.3,
+            strength: 3.5,
+            speed: 4.4,
             stick: [0.5, 0.3],
         }
     }
@@ -34,6 +39,8 @@ pub struct Legs {
     /// 0 to 1, and quickly.
     pub extend: f64,
     pub crouch: f64,
+    /// Of a pop, 0 when there is none.
+    pub pop: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -66,6 +73,7 @@ impl Pop {
         Legs {
             extend: fmax(fmax(body, 0.0), popping),
             crouch: if popping > 0.0 { 0.0 } else { crouch },
+            pop: popping,
         }
     }
 }
