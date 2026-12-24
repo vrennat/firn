@@ -4,7 +4,10 @@ mod kit;
 mod plants;
 mod stone;
 use crate::mesh::*;
-use firn_sim::math::Pcg32;
+use firn_sim::{
+    math::Pcg32,
+    terrain::{Obstacle, ObstacleKind},
+};
 use firn_world::scenery::Model;
 use glam::Vec3;
 pub const RADII: [f32; 3] = [0.117, 0.145, 0.093];
@@ -85,6 +88,18 @@ fn bough(
         }
         prev = curr;
     }
+}
+/// How far the branches of a tree reach from its trunk `y` above its foot, m.
+pub fn branches(tree: &Obstacle, y: f64) -> f64 {
+    let share = y / tree.height.max(0.1);
+    if tree.kind != ObstacleKind::Tree || !tree.is_whole() || !(0.04..1.).contains(&share) {
+        return 0.;
+    }
+    let shape = tree.variant as usize % 3;
+    let t = ((share - 0.13) / 0.845).clamp(0., 1.);
+    let whorl = 1. - 0.87 * t.powf([1.18, 0.89, 1.67][shape]);
+    // The longest of them are a good tenth longer than most.
+    tree.height * f64::from(RADII[shape]) * whorl * 1.2
 }
 pub fn prop(shape: usize, lod: usize) -> PropMesh {
     let mut m = PropMesh::default();

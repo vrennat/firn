@@ -5,10 +5,12 @@
 use firn_sim::{
     math::{smoothstep, wrap_angle},
     snapshot::{SkierMode, Snapshot},
-    terrain::{ObstacleKind, Terrain},
+    terrain::{Obstacle, ObstacleKind, Terrain},
 };
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
+
+use crate::models::branches;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,6 +36,9 @@ pub struct Tuning {
     pub room: f64,
     /// Never closer than this, m.
     pub near: f64,
+    /// Slower than this it keeps the view while the camera of the skier would stand
+    /// in a tree, m/s.
+    pub leave: f64,
 }
 
 impl Default for Tuning {
@@ -51,6 +56,7 @@ impl Default for Tuning {
             floor: 1.1,
             room: 0.45,
             near: 3.,
+            leave: 4.,
         }
     }
 }
@@ -102,7 +108,9 @@ impl Witness {
         )
     }
 
-    /// Follows the fall. `last` is the eye and the way of the last picture.
+    /// Follows the fall. `last` is the eye and the way of the last picture, `next`
+    /// the eye of the view that takes over, from the middle of the body.
+    #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
         t: &Tuning,
@@ -110,6 +118,7 @@ impl Witness {
         terrain: &dyn Terrain,
         dt: f64,
         last: [DVec3; 2],
+        next: DVec3,
         look: DVec2,
     ) {
         let down = s.mode == SkierMode::Crashed;
@@ -146,7 +155,10 @@ impl Witness {
         } else {
             (self.live + dt / t.ease[2]).min(1.)
         };
-        let step = if down { dt } else { -dt };
+        // Beside the tree that ended the ride, the view behind the skier is full of
+        // branches until they glide on.
+        let stays = down || speed < t.leave && among_branches(terrain, s.com + next, t.room);
+        let step = if stays { dt } else { -dt };
         self.weight = (self.weight + step / secs).clamp(0., 1.);
 
         // A body that stops dead lets the camera run on a little.
@@ -234,6 +246,9 @@ fn clear(terrain: &dyn Terrain, at: DVec3, eye: DVec3, room: f64) -> f64 {
         let v = o.position - at;
         let flat = line.x * line.x + line.z * line.z;
         let t = ((v.x * line.x + v.z * line.z) / flat.max(1e-3)).clamp(0.15, 1.1);
+        for share in [0.4, 0.6, 0.8, 1.] {
+            free = free.min(beside(o, at + line * share) - room);
+        }
         let gap = v - line * t;
         let r = if o.kind == ObstacleKind::Rock {
             gap.length()
@@ -247,11 +262,27 @@ fn clear(terrain: &dyn Terrain, at: DVec3, eye: DVec3, room: f64) -> f64 {
     free
 }
 
+/// Room between a place and the branches of a tree, m.
+fn beside(tree: &Obstacle, p: DVec3) -> f64 {
+    let v = p - tree.position;
+    match branches(tree, v.y) {
+        0. => f64::MAX,
+        reach => v.x.hypot(v.z) - reach,
+    }
+}
+
+fn among_branches(terrain: &dyn Terrain, p: DVec3, room: f64) -> bool {
+    let mut among = false;
+    terrain.obstacles(p.x, p.z, 6., &mut |o| among |= beside(o, p) < room);
+    among
+}
+
 #[cfg(test)]
 mod tests {
+    use super::among_branches;
     use crate::camera::{Camera, Mode};
     use firn_sim::{
-        crash::trial::cases,
+        crash::trial::{Cause, cases},
         input::InputFrame,
         sim::{Setup, Sim, Spawn},
         snapshot::SkierMode,
@@ -332,5 +363,42 @@ mod tests {
             }
         }
         assert!(poor.is_empty(), "body out of the picture: {poor:?}");
+    }
+
+    /// The player saw the branches from inside after riding into a tree. The skier gets up
+    /// beside the trunk and stands there, or glides on slowly.
+    #[test]
+    fn no_view_from_inside_a_tree() {
+        let dt = 1. / 60.;
+        let (mut inside, mut frames, mut falls) = (0, 0, 0);
+        for case in cases().iter().filter(|c| c.cause == Cause::Tree) {
+            let ground = case.ground();
+            let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+            sim.topple(&case.start);
+            sim.step(&ground, &InputFrame::default());
+            let mut camera = Camera::default();
+            let (mut within, mut after) = (0, 0);
+            for tick in 1..12_000 {
+                sim.step(&ground, &InputFrame::default());
+                if tick % 17 != 0 {
+                    continue;
+                }
+                let s = sim.snapshot();
+                let v = camera.update(s, &ground, dt, InputFrame::default(), DVec2::ZERO);
+                after += usize::from(s.mode != SkierMode::Crashed);
+                if after > 120 {
+                    break;
+                }
+                if tick > 1000 && s.velocity.length() < 4. {
+                    frames += 1;
+                    within += usize::from(among_branches(&ground, v.eye, 0.));
+                }
+            }
+            inside += within;
+            falls += usize::from(within > 6);
+        }
+        println!("in branches for {inside} of {frames} frames, in {falls} falls");
+        assert!(frames > 500, "{frames}");
+        assert!(inside * 100 < frames, "{inside} of {frames}, {falls} falls");
     }
 }

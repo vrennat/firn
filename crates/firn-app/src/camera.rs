@@ -253,6 +253,8 @@ pub struct Camera {
     last_velocity: DVec3,
     glass: f64,
     witness: fall::Witness,
+    /// Eye of the view in use from the middle of the body, before a fall takes over.
+    next: DVec3,
     flight: flight::Flight,
     overview_eye: DVec3,
     overview_target: DVec3,
@@ -289,6 +291,7 @@ impl Default for Camera {
             last_velocity: DVec3::ZERO,
             glass: 0.0,
             witness: fall::Witness::default(),
+            next: DVec3::ZERO,
             flight: flight::Flight::default(),
             overview_eye: DVec3::ZERO,
             overview_target: DVec3::ZERO,
@@ -470,7 +473,7 @@ impl Camera {
         self.feel(s, dt);
         if self.mode != Mode::Scout && self.ready {
             let (c, last) = (self.cfg.fall, [self.free, self.way]);
-            self.witness.step(&c, s, terrain, dt, last, look);
+            self.witness.step(&c, s, terrain, dt, last, self.next, look);
         }
         self.flight.step(&self.cfg.air, s, terrain, dt);
         let rig = self.rig();
@@ -493,6 +496,7 @@ impl Camera {
                 self.follow(s, terrain, dt, slope, &rig, calm)
             };
         }
+        self.next = eye - s.com;
         if share > 0. {
             (eye, direction) = self.witness.mix(s.com, [eye, direction]);
         }
