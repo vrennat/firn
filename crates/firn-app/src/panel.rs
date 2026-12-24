@@ -2,14 +2,14 @@
 //! edge), live `SkierTuning` and `SnowTuning` editing, A/B parameter slots with
 //! one-key swap restarting from the same state, and input recording to/from file.
 
-use crate::{camera, render::Renderer, ride::Ride, settings};
-use egui::{Color32, Pos2, Stroke, Ui, pos2, vec2};
-use firn_sim::{
-    sim::{Recording, Spawn},
-    skier::SkierTuning,
-    snapshot::Snapshot,
-    snow::SnowTuning,
+use crate::{
+    camera,
+    render::Renderer,
+    ride::{RecordedRun, Ride},
+    settings,
 };
+use egui::{Color32, Pos2, Stroke, Ui, pos2, vec2};
+use firn_sim::{sim::Spawn, skier::SkierTuning, snapshot::Snapshot, snow::SnowTuning};
 use ron::Value;
 use std::collections::VecDeque;
 
@@ -267,8 +267,8 @@ impl TuningPanel {
         Some(slot.spawn)
     }
 
-    /// Saves a `Recording` to `self.record_path`.
-    pub fn save_recording_to_file(&mut self, rec: &Recording) {
+    /// Saves a `RecordedRun` to `self.record_path`.
+    pub fn save_recording_to_file(&mut self, rec: &RecordedRun) {
         match ron::to_string(rec) {
             Ok(text) => match std::fs::write(&self.record_path, text) {
                 Ok(()) => self.status = format!("Saved {}", self.record_path),
@@ -278,10 +278,10 @@ impl TuningPanel {
         }
     }
 
-    /// Loads a `Recording` from `self.record_path`.
-    pub fn load_recording_from_file(&mut self) -> Option<Recording> {
+    /// Loads a `RecordedRun` from `self.record_path`.
+    pub fn load_recording_from_file(&mut self) -> Option<RecordedRun> {
         match std::fs::read_to_string(&self.record_path) {
-            Ok(text) => match ron::from_str::<Recording>(&text) {
+            Ok(text) => match ron::from_str::<RecordedRun>(&text) {
                 Ok(rec) => {
                     self.status = format!("Playing {}", self.record_path);
                     Some(rec)

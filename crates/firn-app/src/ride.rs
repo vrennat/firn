@@ -140,6 +140,16 @@ pub fn drop_spawn(world: &World, drop_index: usize) -> Result<Spawn, String> {
     })
 }
 
+/// The simulation recording deliberately contains only setup, spawn and inputs.
+/// Live tuning and the baked mountain are also needed for exact app playback.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RecordedRun {
+    pub recording: Recording,
+    skier: SkierTuning,
+    snow: SnowTuning,
+    pub mountain: Option<(u64, crate::game::WeatherKey)>,
+}
+
 /// Active input playback state for exact tick-by-tick recording replay.
 struct PlaybackState {
     frames: Vec<InputFrame>,
@@ -158,9 +168,9 @@ pub struct Ride {
     /// Marks tapped when drained for the renderer, so the replay buffer receives
     /// them without starving the groove stamp pass.
     replay_marks: Vec<SkiMark>,
-    recording: Option<Recording>,
+    recording: Option<RecordedRun>,
     #[cfg(not(target_arch = "wasm32"))]
-    last_recording: Option<Recording>,
+    last_recording: Option<RecordedRun>,
     playback: Option<PlaybackState>,
 }
 
@@ -433,18 +443,23 @@ impl Ride {
     // ---- Exact input recording & playback (SPEC 5.4, 14) ----
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn start_recording(&mut self) {
+    pub fn start_recording(&mut self, mountain: Option<(u64, crate::game::WeatherKey)>) {
         let Some(sim) = self.sim() else { return };
         let spawn = sim.here();
         let setup = sim.setup;
         let tune = sim.skier.tune.clone();
         let snow = sim.snow.clone();
-        self.reset_sim(spawn, setup, tune, snow);
-        self.recording = Some(Recording::new(spawn, setup));
+        self.reset_sim(spawn, setup, tune.clone(), snow.clone());
+        self.recording = Some(RecordedRun {
+            recording: Recording::new(spawn, setup),
+            skier: tune,
+            snow,
+            mountain,
+        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn stop_recording(&mut self) -> Option<Recording> {
+    pub fn stop_recording(&mut self) -> Option<RecordedRun> {
         let rec = self.recording.take();
         if let Some(r) = &rec {
             self.last_recording = Some(r.clone());
@@ -458,23 +473,33 @@ impl Ride {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn last_recording(&self) -> Option<&Recording> {
+    pub fn last_recording(&self) -> Option<&RecordedRun> {
         self.recording.as_ref().or(self.last_recording.as_ref())
     }
 
     /// Begins exact tick-by-tick playback of a [`Recording`], resetting the sim
     /// to the recording's exact `spawn` and `setup`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn start_playback(&mut self, recording: Recording) {
+    pub fn start_playback(&mut self, run: RecordedRun) -> Result<(), &'static str> {
+        let recording = &run.recording;
+        // A tiny RON run count can otherwise expand to billions of ticks.
+        const MAX_TICKS: usize = 3_600_000;
+        if recording.ticks().nth(MAX_TICKS).is_some() {
+            return Err("Input recording exceeds one hour");
+        }
         let frames: Vec<InputFrame> = recording.ticks().collect();
         if frames.is_empty() {
-            return;
+            return Err("Empty input recording");
         }
-        let tune = self.sim().map(|s| s.skier.tune.clone()).unwrap_or_default();
-        let snow = self.sim().map(|s| s.snow.clone()).unwrap_or_default();
-        self.last_recording = Some(recording.clone());
-        self.reset_sim(recording.spawn, recording.setup, tune, snow);
+        self.reset_sim(
+            recording.spawn,
+            recording.setup,
+            run.skier.clone(),
+            run.snow.clone(),
+        );
+        self.last_recording = Some(run);
         self.playback = Some(PlaybackState { frames, cursor: 0 });
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -515,7 +540,7 @@ impl Ride {
             f
         } else {
             if let Some(rec) = &mut self.recording {
-                rec.push(input);
+                rec.recording.push(input);
             }
             input
         };
@@ -691,7 +716,7 @@ mod tests {
             SkierTuning::default(),
             SnowTuning::default(),
         );
-        ride.start_recording();
+        ride.start_recording(None);
         // Ski for 0.25 s, then set pin.
         for _ in 0..15 {
             ride.advance(1.0 / 60.0, InputFrame::default());
@@ -727,7 +752,7 @@ mod tests {
         let rec = ride.stop_recording().unwrap();
         let final_snap = ride.snapshot().clone();
         // Exact playback must reproduce the exact final tick and pelvis pose.
-        ride.start_playback(rec);
+        ride.start_playback(rec).unwrap();
         while ride.is_playing_back() {
             ride.advance(1.0 / 60.0, InputFrame::default());
         }

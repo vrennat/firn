@@ -372,6 +372,10 @@ impl Game {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_panel_actions(&mut self, actions: crate::panel::PanelActions) {
+        if actions.skier_edited || actions.snow_edited || actions.rebake_snow {
+            self.session.ride.end_input_session();
+            self.session.sync_settings_to_subsystems();
+        }
         if actions.skier_edited
             && let Some(sim) = self.session.ride.sim_mut()
         {
@@ -383,9 +387,8 @@ impl Game {
             sim.snow = self.session.snow_tune.clone();
         }
         if actions.rebake_snow {
-            let preset = self.session.active_weather();
-            if let Some(world) = self.session.ride.hill.world_mut() {
-                world.apply_conditions(&preset, &self.session.snow_tune);
+            if self.session.ride.hill.world().is_some() {
+                self.session.rebake();
                 self.tuning.status = "Re-baked snowpack with edited SnowTuning".into();
             }
         }
@@ -413,13 +416,15 @@ impl Game {
             self.renderer.camera_cut();
         }
         if actions.start_record {
-            self.session.ride.start_recording();
+            self.session
+                .ride
+                .start_recording(self.session.recorded_mountain());
             self.tuning.status = "Recording inputs...".into();
         }
         if actions.stop_record
             && let Some(rec) = self.session.ride.stop_recording()
         {
-            let count = rec.ticks().count();
+            let count = rec.recording.ticks().count();
             self.tuning.status = format!("Recorded {count} ticks");
         }
         if actions.save_record
@@ -430,9 +435,14 @@ impl Game {
         if actions.load_and_play
             && let Some(rec) = self.tuning.load_recording_from_file()
         {
-            self.session.ride.start_playback(rec);
-            self.session.camera.reset_cut();
-            self.renderer.camera_cut();
+            if rec.mountain != self.session.recorded_mountain() {
+                self.tuning.status = "Select the recorded mountain and conditions first".into();
+            } else if let Err(err) = self.session.ride.start_playback(rec) {
+                self.tuning.status = err.into();
+            } else {
+                self.session.camera.reset_cut();
+                self.renderer.camera_cut();
+            }
         }
         if actions.stop_playback {
             self.session.ride.stop_playback();

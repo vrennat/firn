@@ -102,8 +102,8 @@ impl OverviewTab {
 }
 
 /// Fingerprint of the weather & snow tuning currently baked into the loaded `World`.
-#[derive(Clone, Debug, PartialEq)]
-struct WeatherKey {
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WeatherKey {
     weather_index: usize,
     custom: CustomWeather,
     snow_tune: SnowTuning,
@@ -387,6 +387,24 @@ impl GameSession {
         Ok(session)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn recorded_mountain(&self) -> Option<(u64, WeatherKey)> {
+        Some((self.ride.hill.world()?.seed(), self.weather_key.clone()?))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn rebake(&mut self) {
+        let preset = self.active_weather();
+        if let Some(world) = self.ride.hill.world_mut() {
+            world.apply_conditions(&preset, &self.snow_tune);
+            self.weather_key = Some(WeatherKey {
+                weather_index: self.settings.weather_index,
+                custom: self.settings.custom_weather,
+                snow_tune: self.snow_tune.clone(),
+            });
+        }
+    }
+
     pub fn active_weather(&self) -> WeatherPreset {
         active_weather_preset(&self.weather_presets, &self.settings)
     }
@@ -464,10 +482,22 @@ impl GameSession {
         if self.ride.is_playing_back() {
             return;
         }
+        let wind = wind_from_preset(&preset);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ride.is_recording()
+            && self.ride.sim().is_some_and(|s| {
+                s.setup.assist != self.settings.assist
+                    || s.setup.scheme != self.settings.scheme
+                    || s.setup.wind != wind
+            })
+        {
+            self.ride.stop_recording();
+            self.show_banner("Recording ended before settings changed", 2.0);
+        }
         if let Some(sim) = self.ride.sim_mut() {
             sim.setup.assist = self.settings.assist;
             sim.setup.scheme = self.settings.scheme;
-            sim.setup.wind = wind_from_preset(&preset);
+            sim.setup.wind = wind;
         }
     }
 
@@ -1561,7 +1591,7 @@ mod tests {
     fn playback_survives_settings_refresh_and_presents_the_final_tick() {
         let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
         game.apply_command(UiCommand::DropTestHill);
-        game.ride.start_recording();
+        game.ride.start_recording(None);
         let input = InputFrame::from_axes(0.45, 0.1, 0.8, 0.0, Buttons::POLE_PUSH);
         for _ in 0..5 {
             game.step_frame(0.02, input, DVec2::ZERO, MenuActions::default());
@@ -1570,7 +1600,9 @@ mod tests {
         let recording = game.ride.stop_recording().unwrap();
         let data = ron::to_string(&recording).unwrap();
         game.settings.scheme = ControlScheme::PopDrift;
-        game.ride.start_playback(ron::from_str(&data).unwrap());
+        game.ride
+            .start_playback(ron::from_str(&data).unwrap())
+            .unwrap();
         while game.ride.is_playing_back() {
             game.sync_settings_to_subsystems();
             game.step_frame(
@@ -1691,5 +1723,33 @@ mod tests {
         );
         game.step_frame(0.05, hold, DVec2::ZERO, MenuActions::default());
         assert!(game.restart_hold_progress > 0.0);
+    }
+
+    #[test]
+    fn recorded_run_survives_a_tuning_change() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        game.ride.start_recording(None);
+        for _ in 0..4 {
+            game.step_frame(
+                0.05,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+        }
+        let expected = game.ride.snapshot().pelvis;
+        let rec = game.ride.stop_recording().unwrap();
+        game.ride.sim_mut().unwrap().skier.tune.leg[1] -= 0.08;
+        game.ride.start_playback(rec).unwrap();
+        while game.ride.is_playing_back() {
+            game.step_frame(
+                0.05,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+        }
+        assert_eq!(game.ride.snapshot().pelvis, expected);
     }
 }
