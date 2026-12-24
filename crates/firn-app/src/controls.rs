@@ -6,6 +6,9 @@ use glam::DVec2;
 use std::collections::HashSet;
 use winit::keyboard::KeyCode::{self, *};
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 /// Which input family the player touched most recently; drives button prompt glyphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InputDevice {
@@ -124,10 +127,6 @@ impl PadSnapshot {
             .zip(old.axes())
             .any(|(now, was)| now.abs() > 0.1 && ((now - was).abs() > 0.04 || was.abs() <= 0.1))
     }
-
-    fn neutral(self) -> bool {
-        !self.buttons().contains(&true) && self.axes().iter().all(|a| a.abs() <= 0.1)
-    }
 }
 
 pub struct Controls {
@@ -140,9 +139,11 @@ pub struct Controls {
     mouse_look: DVec2,
     active_pad: Option<usize>,
     pads: Vec<(usize, PadSnapshot)>,
-    wait_for_neutral: bool,
+    wait_for_release: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pad: Option<gilrs::Gilrs>,
+    #[cfg(target_os = "macos")]
+    mac: Option<macos::MacPads>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) web_pad: Option<web_sys::Gamepad>,
 }
@@ -166,9 +167,11 @@ impl Controls {
             last_device: InputDevice::KeyboardMouse,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
-            wait_for_neutral: false,
+            wait_for_release: false,
             #[cfg(not(target_arch = "wasm32"))]
             pad,
+            #[cfg(target_os = "macos")]
+            mac: macos::MacPads::new(),
             #[cfg(target_arch = "wasm32")]
             web_pad: None,
             active_pad: None,
@@ -213,7 +216,7 @@ impl Controls {
 
     /// Clears held keyboard state on window focus loss so no keys stick.
     pub fn clear_on_focus_loss(&mut self) {
-        self.wait_for_neutral = true;
+        self.wait_for_release = true;
         self.keys.clear();
         self.pressed.clear();
         self.prev_pad = PadSnapshot::default();
@@ -251,8 +254,10 @@ impl Controls {
         if id.is_none() {
             self.note_keyboard_or_mouse();
         }
-        if self.wait_for_neutral {
-            self.wait_for_neutral = pads.iter().any(|(_, s)| !s.neutral());
+        if self.wait_for_release {
+            // Buttons only: a stick that never quite centres must not lock the
+            // player out.
+            self.wait_for_release = pads.iter().any(|(_, s)| s.buttons().contains(&true));
             return PadSnapshot::default();
         }
         if active.is_some() {
@@ -263,9 +268,23 @@ impl Controls {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn poll_pad(&mut self) -> PadSnapshot {
+        #[allow(unused_mut)]
+        let mut pads = self.poll_gilrs();
+        // Both see the same pads. Apple's framework is the one that can read them all.
+        #[cfg(target_os = "macos")]
+        if let Some(found) = self.mac.as_mut().map(macos::MacPads::poll)
+            && !found.is_empty()
+        {
+            pads = found;
+        }
+        self.select_pad(&pads)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_gilrs(&mut self) -> Vec<(usize, PadSnapshot)> {
         use gilrs::{Axis::*, Button::*, EventType};
         let Some(pad) = self.pad.as_mut() else {
-            return self.select_pad(&[]);
+            return Vec::new();
         };
         let mut taps = Vec::new();
         while let Some(ev) = pad.next_event() {
@@ -306,7 +325,7 @@ impl Controls {
             };
             snapshots.push((usize::from(id), snap));
         }
-        self.select_pad(&snapshots)
+        snapshots
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -482,8 +501,10 @@ mod tests {
             last_device: InputDevice::KeyboardMouse,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
-            wait_for_neutral: false,
+            wait_for_release: false,
             pad: None,
+            #[cfg(target_os = "macos")]
+            mac: None,
             active_pad: None,
         }
     }
@@ -623,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_loss_requires_neutral_pad_before_resuming() {
+    fn focus_loss_requires_released_buttons_before_resuming() {
         let mut c = test_controls(HashSet::new());
         let held = PadSnapshot {
             west: true,
@@ -632,7 +653,12 @@ mod tests {
         c.select_pad(&[(2, held)]);
         c.clear_on_focus_loss();
         assert!(!c.select_pad(&[(2, held)]).west);
-        c.select_pad(&[(2, PadSnapshot::default())]);
+        // A stick resting off centre does not count as held.
+        let drifting = PadSnapshot {
+            lx: 0.2,
+            ..Default::default()
+        };
+        c.select_pad(&[(2, drifting)]);
         assert!(c.select_pad(&[(2, held)]).west);
     }
 }

@@ -1,7 +1,8 @@
 //! macOS controller rumble backend using Apple's `GameController` and
 //! `CoreHaptics` frameworks via `objc2`, `objc2-foundation`, and `block2`.
 //!
-//! This is the only file in the workspace that contains `unsafe` code. Every
+//! This and `controls/macos.rs` are the only files in the workspace that contain
+//! `unsafe` code. Every
 //! `unsafe` block is kept minimal and paired with a `SAFETY:` justification.
 //! Supports stereo left/right handle localities when available, falling back to
 //! `GCHapticsLocalityDefault`, and recovers transparently after sleep, focus
