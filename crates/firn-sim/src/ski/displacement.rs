@@ -150,6 +150,10 @@ fn launch(
     let run = fmin(along.abs(), 28.);
     let cut = fmin(slip.abs(), 12.);
     let out = 0.3 + run * (0.035 + 0.04 * bank.abs()) + 0.82 * cut;
-    let lift = (0.25 + run * (0.065 + 0.04 * bank.abs()) + 0.24 * cut) * (0.56 + 0.6 * soft);
+    // A hard edge cuts a thin sheet even on packed snow. Its upward
+    // speed follows the cross-ski motion. Ice breaks into lower chips.
+    let chip = smoothstep(500., 600., density);
+    let lift = (0.25 + run * (0.065 + 0.04 * bank.abs())) * (0.56 + 0.6 * soft)
+        + cut * (0.24 + 0.04 * soft - 0.1 * chip);
     forward * (0.38 * along) + side * out + normal * fmin(lift, 4.5)
 }

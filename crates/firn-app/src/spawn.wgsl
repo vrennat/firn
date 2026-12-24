@@ -57,37 +57,48 @@ fn random(k: u32) -> f32 {
         let root = mix(mix(seed.lastA.xyz, seed.lastB.xyz, along), mix(seed.a.xyz, seed.b.xyz, along), phase);
         let mass = saturate(sqrt(seed.b.w * 50.));
         let powder = 1. - smoothstep(110., 315., seed.v.w);
-        // Supply 4 continuous cloud copies per seed to Powder::splat when volume is active.
-        let cloud = sub == 0u || (cfg.wind.w > .5 && sub < 4u);
-        // A slow glide brushes up a little dust. Only fast, energetic
-        // throws sustain a high plume. Avoid a standing cloud along the boots.
-        let energy = smoothstep(1.8, 8., length(seed.v.xyz));
-        let life = select(.41 + .59 * r.z, .50 + powder * 1.23, cloud);
-        if t >= life || t < 0. || random(k + 9472u)>mass {
+        // Keep the measured velocity, including its downhill component.
+        // Scatter grains along and away from the cutting edge, so carving
+        // harder opens the fan without turning a glide into a fountain.
+        let edge = seed.a.xyz - seed.b.xyz;
+        let axis = edge * inverseSqrt(max(dot(edge, edge), .0001));
+        let alongSki = dot(seed.v.xyz, axis) * axis;
+        let across = seed.v.xyz - alongSki;
+        let energy = smoothstep(.7, 5., length(across));
+        // Only powder feeds the volume. In dense snow keep the other
+        // samples for grains, even while an earlier cloud is still aloft.
+        let volume = cfg.wind.w > .5 && powder > .45;
+        let sheets = select(1u, 2u, powder > .45 || energy > .7);
+        let cloud = sub < select(sheets, 4u, volume);
+        let life = select(.32 + .42 * r.z, .32 + powder * (.55 + .45 * energy), cloud);
+        if t >= life || t < 0. || (!cloud && random(k + 9472u) > mass) {
             dust[i] = Dust(vec4f(0), vec4f(0), vec4f(0));
             return;
         }
-        let loft = cfg.wind.z * (.16 + powder * (.40 + .62 * energy));
-        let spread = (r - .5) * vec3f(4.1, 3.4, 2.4) * loft;
-        let tau = select(.54, .37, cloud);
-        let drag = tau * (1. - exp(-t / tau));
-        var vel = seed.v.xyz + spread;
-        // Dense granular snow skips low. In powder, the turbulent wake
-        // carries fines above the ballistic fan, even from a buried edge.
-        vel.y = mix(min(1.46, .31*vel.y), vel.y, powder) + loft * select(1.36, 1.13, cloud);
-        p = root - cfg.eye.xyz + vel * drag;
-        velocity = vel * exp(-t / tau) - vec3f(0., select(10.8, 1.08, cloud) * t, 0.);
-        p.y += .032 + powder * .062 - select(5.4, .54, cloud) * t * t;
-        p.x += windXZ.x * (t - drag);
-        p.z += windXZ.y * (t - drag);
-        let fade = (1. - smoothstep(.42, 1., t / life));
-        radius = (.0028 + r.y * r.y * .0056) * fade;
-        alpha = (.37 + .48*r.x) * (1.-powder*.24) * fade;
+
+        // Closed form of Spray::step with the same density-dependent
+        // air resistance. Fines settle more slowly and follow the wind.
+        let grainTau = .12 + .9 * min(seed.v.w / 500., 1.);
+        let tau = select(grainTau, mix(.32, .19, powder), cloud);
+        let fall = select(9.81, mix(6., 1.6, powder), cloud);
+        let terminal = vec3f(windXZ.x, -fall * tau, windXZ.y);
+        let decay = exp(-t / tau);
+        let drag = tau * (1. - decay);
+        let fan = cfg.wind.z * (r.y - .5);
+        let scatter = axis * (random(k + 3378u) - .5) * min(4., length(across) * .5);
+        let vel = alongSki * (.82 + .36 * r.x) + across * (1. + .82 * fan) + scatter
+            + vec3f(0., (r.z - .5) * (.34 + .7 * powder), 0.);
+        p = root - cfg.eye.xyz + vel * drag + terminal * (t - drag);
+        velocity = mix(terminal, vel, decay);
+        let fade = 1. - smoothstep(.28, 1., t / life);
+        radius = (.004 + r.y * r.y * .007) * fade;
+        alpha = (.42 + .44 * r.x) * fade;
         if cloud {
             haze = 1.;
-            suspend = cfg.wind.w * step(.45, powder);
-            radius = (.178 + min(.47, t) * (.43 + r.x * .94)) * loft;
-            alpha = (.012 + .18 * powder) * (.24 + .76 * energy) * fade;
+            suspend = select(0., 1., volume);
+            radius = (.09 + min(.55, t) * (.29 + r.x * .53)) * cfg.wind.z;
+            alpha = select(.06 + .15 * energy + .10 * powder, .012 + .15 * powder, volume)
+                * (.36 + .64 * energy) * fade;
         }
         // Allocate one coarse fragment per compact impact amongst
         // the fines. Gravity, not suspension, brings it back down.
@@ -99,8 +110,13 @@ fn random(k: u32) -> f32 {
             radius = (.016 + .039*r.z*r.z)*fade;
             alpha = fade;
         }
-        radius *= .56 + .44 * mass;
-        alpha *= mass;
+        // Grains have already been sampled in proportion to mass.
+        // Keep the few that survive a light carve visible at a distance.
+        radius *= .65 + .35 * mass;
+        if !cloud {
+            radius *= 1. + .53 * energy * (1. - powder);
+        }
+        alpha *= select(.45 + .55 * mass, mass, cloud);
     } else {
         let cloud = i >= counts.x * counts.y + counts.z;
         let swirl = vec2f(cos(time * 0.7 + r.y * 20.), sin(time * 0.6 + r.x * 17.)) * 0.45;

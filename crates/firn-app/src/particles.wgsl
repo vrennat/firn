@@ -73,7 +73,8 @@ fn hg(mu: f32, g: f32) -> f32 {
     let mu = dot(normalize(d.p.xyz), frame.sun.xyz);
     let phase = hg(mu, 0.62) * 3.8;
     let color = frame.ambient.xyz * 1.38 + (lit * .69 + phase * mix(1.0, .38, saturate(d.info.y))) * frame.direct.xyz;
-    return Sprite(frame.vp * vec4f(p, 1.), uv, vec4f(d.info.xyz, r), color);
+    let mist = d.info.y == 1. && spindrift == 0.;
+    return Sprite(frame.vp * vec4f(p, 1.), uv, vec4f(d.info.xyz, r), color * select(1., 1.23, mist));
 }
 
 @fragment fn mist(t: Sprite) -> @location(0) vec4f {

@@ -116,3 +116,47 @@ fn returning_to_a_pin_leaves_pending_snow_at_the_old_footprint() {
     assert_eq!(sim.tiles.net_mass(), 0.);
     assert_eq!(sim.spray.airborne_mass(), 0.);
 }
+
+#[test]
+fn a_hard_stop_throws_a_low_fan_on_the_downhill_side() {
+    let hill = Plane::preset(20., SnowPreset::FirmGroomed);
+    let n = hill.surface(0., 0.).normal();
+    let downhill = DVec3::Z.reject_from(n).normalize();
+    let throw = |left| {
+        let spawn = Spawn {
+            heading: DVec3::Z,
+            speed: 16.,
+            ..Spawn::default()
+        };
+        let mut sim = Sim::new(&hill, spawn, Setup::default());
+        let input = InputFrame::from_axes(left, 0., 0., left, Default::default());
+        let mut mass = 0.;
+        let mut momentum = DVec3::ZERO;
+        let glide = InputFrame::default();
+        for tick in 0..1600 {
+            sim.step(&hill, if tick < 500 { &glide } else { &input });
+            for shot in sim.spray.drain_new() {
+                if tick >= 1100 {
+                    let p = shot.parcel;
+                    mass += p.mass;
+                    momentum += p.velocity * p.mass;
+                }
+            }
+        }
+        assert!(mass > 0.);
+        let v = momentum / mass;
+        println!(
+            "LT {left}, {mass:.4} kg, {:.2} m/s up, {:.2} m/s down the hill",
+            v.dot(n),
+            v.dot(downhill)
+        );
+        (mass, v)
+    };
+    let (light, straight) = throw(0.);
+    let (heavy, stop) = throw(1.);
+    assert!(heavy > 5. * light);
+    assert!(stop.dot(downhill) > 5.);
+    assert!(straight.dot(n) < 1.2);
+    // Enough lift to clear the boots, below waist height on packed snow.
+    assert!((2.3..3.8).contains(&stop.dot(n)));
+}
