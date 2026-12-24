@@ -1103,3 +1103,104 @@ fn turning_does_not_spin_the_rider() {
     }
     assert!(bad.is_empty(), "whips round or falls: {bad:?}");
 }
+
+#[test]
+fn replay_syncs_snow_marks_without_leaking_future_tracks() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    for i in 0..90 {
+        let steer = if (i / 20) % 2 == 0 { 0.65 } else { -0.65 };
+        let input = InputFrame::from_axes(steer, 0.1, 0.35, 0.0, Buttons::default());
+        game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
+        let marks = game.ride.marks();
+        game.record_live_marks(&marks);
+        let _ = game.ride.take_replay_marks();
+        let _ = game.take_pending_spray();
+    }
+    assert!(game.replay_buffer.mark_count() > 0);
+    let end_mark = game
+        .replay_buffer
+        .freeze_clip()
+        .marks
+        .into_iter()
+        .rev()
+        .map(|m| m.mark)
+        .find(|m| m.depth[0].max(m.depth[1]) > 0.001)
+        .expect("recorded end mark with positive depth");
+    let edge_sign = if end_mark.depth[0] >= end_mark.depth[1] {
+        1.0
+    } else {
+        -1.0
+    };
+    let end_sample =
+        end_mark.position + end_mark.across * (edge_sign * f64::from(end_mark.half_width));
+
+    // Entering replay resets clip/grooves and isolates replay_tiles to start of clip.
+    game.enter_replay();
+    assert!(game.take_reset_clip_snow());
+    let (reset_grooves, initial_marks) = game.take_pending_marks();
+    assert!(reset_grooves);
+    assert!(
+        game.replay_tiles().is_some(),
+        "replay must maintain its own SnowTiles"
+    );
+    let start_end_cell = game
+        .replay_tiles()
+        .unwrap()
+        .cell(end_sample.x, end_sample.z);
+    assert!(
+        start_end_cell.packed < 1e-4,
+        "future track leaked into replay start: {start_end_cell:?}"
+    );
+
+    // Stepping forward appends marks incrementally without resetting grooves.
+    let mut forward_marks = initial_marks;
+    let mut saw_incremental = false;
+    for _ in 0..45 {
+        game.step_frame(
+            1.0 / 60.0,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        let (reset, batch) = game.take_pending_marks();
+        if !reset && !batch.is_empty() {
+            saw_incremental = true;
+        }
+        forward_marks.extend(batch);
+    }
+    assert!(
+        saw_incremental && !forward_marks.is_empty(),
+        "expected incremental replay marks while stepping forward"
+    );
+
+    // Pause, then scrub to end and verify the end mark populates inside replay_tiles.
+    game.apply_command(UiCommand::ReplayTogglePause);
+    let clip_end = game.replay_player.as_ref().unwrap().clip().end_time();
+    game.apply_command(UiCommand::ReplayScrub(clip_end));
+    game.step_frame(
+        1.0 / 60.0,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let (scrub_reset, scrub_marks) = game.take_pending_marks();
+    assert!(scrub_reset && game.take_reset_clip_snow());
+    assert!(!scrub_marks.is_empty());
+    assert!(
+        game.replay_tiles()
+            .unwrap()
+            .cell(end_sample.x, end_sample.z)
+            .packed
+            > 0.0,
+        "expected end mark {end_mark:?} packed at {end_sample:?}"
+    );
+
+    // Exiting replay clears replay_tiles and restores live snow + groove backfill.
+    game.apply_command(UiCommand::ExitReplay);
+    assert!(game.replay_tiles().is_none());
+    assert!(game.take_reset_clip_snow());
+    let (exit_reset, backfill) = game.take_pending_marks();
+    assert!(exit_reset);
+    assert!(!backfill.is_empty());
+}

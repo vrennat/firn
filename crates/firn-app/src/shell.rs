@@ -388,17 +388,32 @@ impl Game {
             if clear_spray || !spray.is_empty() {
                 self.renderer.emit_spray(&self.gpu, clear_spray, &spray);
             }
-            self.renderer.draw(
+            let reset_clip_snow = self.session.take_reset_clip_snow();
+            let (reset_grooves, mut queued_marks) = self.session.take_pending_marks();
+            let override_marks = if self.session.screen == Screen::Replay {
+                Some(std::mem::take(&mut queued_marks))
+            } else if !queued_marks.is_empty() {
+                queued_marks.extend(self.session.ride.marks());
+                Some(queued_marks)
+            } else {
+                None
+            };
+            let replay_tiles = self.session.replay_tiles.as_mut();
+            self.renderer.draw_with_snow(
                 &self.gpu,
                 &target,
                 [self.cfg.width, self.cfg.height],
                 &mut self.session.ride,
                 &snap,
                 view,
+                reset_clip_snow,
+                reset_grooves,
+                override_marks,
+                replay_tiles,
             );
             let marks = self.session.ride.take_replay_marks();
             if self.session.screen == Screen::Skiing {
-                self.session.replay_buffer.record_marks(&marks);
+                self.session.record_live_marks(&marks);
             }
             #[cfg(not(target_arch = "wasm32"))]
             self.runs

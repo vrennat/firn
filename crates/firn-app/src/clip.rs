@@ -16,6 +16,24 @@ const N: i32 = 128;
 const R: i32 = 60;
 const LEVELS: usize = 10;
 const CACHE: i32 = 4096;
+const ARCHIVE_MIPS: u32 = 8;
+
+/// Byte offset and edge length of one mip level inside `Clip::memory_cpu`.
+fn archive_mip_info(mip: u32) -> (usize, usize) {
+    let mut off = 0usize;
+    let mut side = CACHE as usize;
+    for _ in 0..mip {
+        off += side * side;
+        side = (side / 2).max(1);
+    }
+    (off, side)
+}
+
+fn archive_total_bytes() -> usize {
+    let (off, side) = archive_mip_info(ARCHIVE_MIPS - 1);
+    off + side * side
+}
+
 pub struct Clip {
     pub index: Buffer,
     ranges: Vec<Range<u32>>,
@@ -27,6 +45,7 @@ pub struct Clip {
     material: Texture,
     deform: Texture,
     memory: Texture,
+    memory_cpu: Vec<u8>,
     grains: TextureView,
 }
 #[derive(Clone, Copy)]
@@ -184,7 +203,117 @@ impl Clip {
             ),
             material: make("snow weights", 128, 20, TextureFormat::Rgba8Unorm),
             deform: make("tracks", 128, 10, TextureFormat::Rgba32Float),
-            memory: make("valley tracks", CACHE as u32, 1, TextureFormat::R8Unorm),
+            memory: d.create_texture(&TextureDescriptor {
+                label: Some("valley tracks"),
+                size: Extent3d {
+                    width: CACHE as u32,
+                    height: CACHE as u32,
+                    depth_or_array_layers: 1,
+                },
+                dimension: TextureDimension::D2,
+                format: TextureFormat::R8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                mip_level_count: ARCHIVE_MIPS,
+                sample_count: 1,
+                view_formats: &[],
+            }),
+            memory_cpu: vec![0u8; archive_total_bytes()],
+        }
+    }
+
+    /// Wipes the long-lived track archive (all mips) and forces all clipmap
+    /// deformation rings to refill cleanly on the next `update()`.
+    pub fn reset_snow(&mut self, q: &Queue) {
+        self.memory_cpu.fill(0);
+        for mip in 0..ARCHIVE_MIPS {
+            let (off, side) = archive_mip_info(mip);
+            let bytes = side * side;
+            q.write_texture(
+                TexelCopyTextureInfo {
+                    mip_level: mip,
+                    origin: Origin3d::ZERO,
+                    ..self.memory.as_image_copy()
+                },
+                &self.memory_cpu[off..off + bytes],
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(side as u32),
+                    rows_per_image: None,
+                },
+                Extent3d {
+                    width: side as u32,
+                    height: side as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        self.centre = [None; LEVELS];
+    }
+
+    fn upload_archive_patch(&mut self, q: &Queue, r: Rect, cells: &[u8; 16]) {
+        let side0 = CACHE as usize;
+        let x0 = r.lo.x.rem_euclid(CACHE) as usize;
+        let z0 = r.lo.y.rem_euclid(CACHE) as usize;
+        for j in 0..4usize {
+            let z = (z0 + j) % side0;
+            for i in 0..4usize {
+                let x = (x0 + i) % side0;
+                self.memory_cpu[z * side0 + x] = cells[j * 4 + i];
+            }
+        }
+        upload(q, &self.memory, r, 0, cells);
+        // Propagate the 4x4 box filter cleanly upward through mips 1..ARCHIVE_MIPS.
+        let mut lo = IVec2::new(x0 as i32, z0 as i32);
+        let mut hi = lo + IVec2::splat(4);
+        for mip in 1..ARCHIVE_MIPS {
+            let (prev_off, prev_side) = archive_mip_info(mip - 1);
+            let (cur_off, cur_side) = archive_mip_info(mip);
+            let mlo = lo.div_euclid(IVec2::splat(2));
+            let mhi = (hi + IVec2::ONE).div_euclid(IVec2::splat(2));
+            let w = (mhi.x - mlo.x) as usize;
+            let h = (mhi.y - mlo.y) as usize;
+            let mut patch = vec![0u8; w * h];
+            for j in 0..h {
+                let mz = (mlo.y + j as i32).rem_euclid(cur_side as i32) as usize;
+                let pz0 = (mz * 2) % prev_side;
+                let pz1 = (pz0 + 1) % prev_side;
+                for i in 0..w {
+                    let mx = (mlo.x + i as i32).rem_euclid(cur_side as i32) as usize;
+                    let px0 = (mx * 2) % prev_side;
+                    let px1 = (px0 + 1) % prev_side;
+                    let s = u32::from(self.memory_cpu[prev_off + pz0 * prev_side + px0])
+                        + u32::from(self.memory_cpu[prev_off + pz0 * prev_side + px1])
+                        + u32::from(self.memory_cpu[prev_off + pz1 * prev_side + px0])
+                        + u32::from(self.memory_cpu[prev_off + pz1 * prev_side + px1]);
+                    let v = ((s + 2) / 4) as u8;
+                    self.memory_cpu[cur_off + mz * cur_side + mx] = v;
+                    patch[j * w + i] = v;
+                }
+            }
+            q.write_texture(
+                TexelCopyTextureInfo {
+                    mip_level: mip,
+                    origin: Origin3d {
+                        x: mlo.x.rem_euclid(cur_side as i32) as u32,
+                        y: mlo.y.rem_euclid(cur_side as i32) as u32,
+                        z: 0,
+                    },
+                    ..self.memory.as_image_copy()
+                },
+                &patch,
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w as u32),
+                    rows_per_image: None,
+                },
+                Extent3d {
+                    width: w as u32,
+                    height: h as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            lo = mlo;
+            hi = mhi;
         }
     }
     pub fn group(
@@ -328,17 +457,20 @@ impl Clip {
         medium: bool,
     ) -> [Vec4; LEVELS] {
         self.first = usize::from(medium);
+        if tiles.take_cleared() {
+            self.reset_snow(q);
+        }
         let dirty = tiles.drain_dirty();
-        // The 80 cm archive is sampled per fragment, independent of the
-        // vertex spacing. A run occupies at most one mountain (3276.8 m).
+        // The 80 cm archive is sampled per fragment with mipmaps, independent
+        // of the vertex spacing. A run occupies at most one mountain (3276.8 m).
         for key in &dirty {
             let r = Rect::square(IVec2::new(key.x, key.z) * 4, 4);
             let cells = std::array::from_fn::<_, 16, _>(|i| {
                 let p = (r.lo + IVec2::new(i as i32 % 4, i as i32 / 4)).as_dvec2() * 0.8 + 0.4;
                 let (c, h) = tiles.tracks[1].sample(p.x, p.y);
-                (255. * (c * 2.8).min(1.) * (0.45 + (-h * 12.).clamp(0., 0.55))) as u8
+                (255. * (c * 1.85).min(1.) * (0.35 + (-h * 10.).clamp(0., 0.65))) as u8
             });
-            upload(q, &self.memory, r, 0, &cells);
+            self.upload_archive_patch(q, r, &cells);
         }
         let centre = (view.eye + view.direction * 2.8).xz();
         let mut levels = [Vec4::ZERO; LEVELS];
@@ -384,8 +516,15 @@ impl Clip {
         levels
     }
     pub fn draw(&self, p: &mut RenderPass) {
+        self.draw_range(p, LEVELS - 1);
+    }
+    pub fn draw_range(&self, p: &mut RenderPass, max_level: usize) {
         p.set_index_buffer(self.index.slice(..), IndexFormat::Uint16);
-        self.rings(|range, layer| p.draw_indexed(range, 0, layer..layer + 1));
+        self.rings(|range, layer| {
+            if (layer as usize) <= max_level {
+                p.draw_indexed(range, 0, layer..layer + 1);
+            }
+        });
     }
     pub fn rings(&self, mut draw: impl FnMut(Range<u32>, u32)) {
         for (l, &k) in self.rings.iter().enumerate().skip(self.first) {

@@ -19,10 +19,16 @@ impl GameSession {
         self.pending_spray.clear();
         self.clear_spray_needed = true;
         self.replay_spray_cursor = None;
+        self.pending_marks.clear();
+        self.reset_grooves_needed = true;
+        self.reset_clip_snow_needed = true;
+        self.replay_tiles = None;
+        self.replay_marks_cursor = None;
         let first_frame = player.step(0.0, &*self.ride.hill);
         self.replay_player = Some(player);
         if let Some(frame) = first_frame {
             self.queue_replay_spray(&frame);
+            self.queue_replay_marks(&frame);
             self.last_view = View::from_replay(&frame);
             self.last_snapshot = frame.snapshot.clone();
             self.last_replay_frame = Some(frame);
@@ -124,6 +130,9 @@ impl GameSession {
         if restarted {
             self.pending_spray.clear();
             self.clear_spray_needed = true;
+            self.pending_marks.clear();
+            self.reset_grooves_needed = true;
+            self.last_mark_record_time = self.replay_buffer.record_time();
         } else if !thrown.is_empty() {
             self.replay_buffer.record_spray_span(spray_t0, &thrown);
             let span_dt = (self.replay_buffer.record_time() - spray_t0).clamp(0.0, 0.05);
@@ -267,11 +276,67 @@ impl GameSession {
                     self.camera_cut_needed = true;
                 }
                 self.queue_replay_spray(&frame);
+                self.queue_replay_marks(&frame);
                 self.last_view = View::from_replay(&frame);
                 self.last_snapshot = frame.snapshot.clone();
                 self.last_replay_frame = Some(frame);
             }
         }
+    }
+
+    fn queue_replay_marks(&mut self, frame: &ReplayFrame) {
+        const GROOVE_BACKFILL_RADIUS_M: f64 = 22.0;
+        let Some(player) = &self.replay_player else {
+            return;
+        };
+        let clip = player.clip();
+        let Some(sampled) = clip.sample_snapshot(frame.replay_time) else {
+            return;
+        };
+        let seg = sampled.segment_id;
+        let now_t = frame.replay_time;
+        let jumped = match self.replay_marks_cursor {
+            None => true,
+            Some((prev_seg, prev_t)) => {
+                self.replay_tiles.is_none() || frame.cut || prev_seg != seg || now_t < prev_t - 1e-9
+            }
+        };
+        if jumped {
+            let mut tiles = firn_sim::snow::SnowTiles::new(1500);
+            let all = clip.marks_up_to(now_t, seg);
+            let center = DVec2::new(frame.snapshot.com.x, frame.snapshot.com.z);
+            let r2 = GROOVE_BACKFILL_RADIUS_M * GROOVE_BACKFILL_RADIUS_M;
+            self.pending_marks.clear();
+            for mark in all {
+                stamp_mark_into_tiles(&mut tiles, &mark);
+                let mxz = DVec2::new(mark.position.x, mark.position.z);
+                if (mxz - center).length_squared() <= r2 {
+                    self.pending_marks.push(mark);
+                }
+            }
+            self.replay_tiles = Some(tiles);
+            self.reset_grooves_needed = true;
+            self.reset_clip_snow_needed = true;
+            self.replay_marks_cursor = Some((seg, now_t));
+            return;
+        }
+        let Some((_, prev_t)) = self.replay_marks_cursor else {
+            return;
+        };
+        self.replay_marks_cursor = Some((seg, now_t));
+        if now_t <= prev_t {
+            return;
+        }
+        let added = clip.marks_in(prev_t, now_t, seg);
+        if added.is_empty() {
+            return;
+        }
+        if let Some(tiles) = &mut self.replay_tiles {
+            for mark in &added {
+                stamp_mark_into_tiles(tiles, mark);
+            }
+        }
+        self.pending_marks.extend(added);
     }
 
     fn queue_replay_spray(&mut self, frame: &ReplayFrame) {
@@ -311,6 +376,42 @@ impl GameSession {
         if self.pending_spray.len() > 768 {
             let drop = self.pending_spray.len() - 768;
             self.pending_spray.drain(..drop);
+        }
+    }
+}
+
+/// Mirrors a recorded `SkiMark` into a replay-local `SnowTiles` instance so
+/// coarse clipmap rings and the 80 cm mipmapped archive never leak future tracks.
+fn stamp_mark_into_tiles(tiles: &mut firn_sim::snow::SnowTiles, mark: &firn_sim::snow::SkiMark) {
+    let max_depth = mark.depth[0].max(mark.depth[1]);
+    if max_depth <= 0.0 {
+        return;
+    }
+    let hw = f64::from(mark.half_width).max(0.01);
+    let hl = f64::from(mark.length).max(0.01) * 0.5;
+    let scraped = (0.45 + mark.pressure / 120_000.0 + mark.slip.abs() * 0.25).clamp(0.0, 1.0);
+    // Sample left edge, center, and right edge at both ends of short slices.
+    let along_steps = if hl > 0.035 { [-hl, hl] } else { [0.0, 0.0] };
+    let n_along = if hl > 0.035 { 2 } else { 1 };
+    for &ds in &along_steps[..n_along] {
+        for &(du, edge_d) in &[
+            (-hw, mark.depth[1]),
+            (0.0, 0.5 * (mark.depth[0] + mark.depth[1])),
+            (hw, mark.depth[0]),
+        ] {
+            let depth = edge_d.max(0.0);
+            if depth <= 0.0 {
+                continue;
+            }
+            let p = mark.position + mark.along * ds + mark.across * du;
+            tiles.edit(p.x, p.z, |cell| {
+                if depth > cell.packed {
+                    cell.packed = depth;
+                }
+                if scraped > cell.scraped {
+                    cell.scraped = scraped;
+                }
+            });
         }
     }
 }

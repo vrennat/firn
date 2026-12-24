@@ -261,7 +261,11 @@ impl Renderer {
                 tex(true, false),
                 tex(true, false),
                 tex(true, false),
-                tex(false, false),
+                BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
                 BindingType::Texture {
                     sample_type: TextureSampleType::Float { filterable: true },
                     view_dimension: TextureViewDimension::D2,
@@ -435,6 +439,22 @@ impl Renderer {
         s: &Snapshot,
         view: View,
     ) {
+        self.draw_with_snow(g, target, size, ride, s, view, false, false, None, None);
+    }
+
+    pub fn draw_with_snow(
+        &mut self,
+        g: &Gpu,
+        target: &TextureView,
+        size: [u32; 2],
+        ride: &mut Ride,
+        s: &Snapshot,
+        view: View,
+        reset_clip_snow: bool,
+        reset_grooves: bool,
+        override_marks: Option<Vec<firn_sim::snow::SkiMark>>,
+        override_tiles: Option<&mut firn_sim::snow::SnowTiles>,
+    ) {
         let scale = if self.cfg.era {
             (540. / size[1] as f32).min(1.)
         } else {
@@ -443,9 +463,19 @@ impl Renderer {
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
+        if reset_clip_snow {
+            self.clip.reset_snow(&g.queue);
+        }
+        if reset_grooves {
+            self.grooves.reset();
+        }
+        let marks = match override_marks {
+            Some(m) => m,
+            None => ride.marks(),
+        };
         let grooves = self
             .grooves
-            .stamp(g, &mut enc, s.com, ride.marks(), self.timer.as_ref());
+            .stamp(g, &mut enc, s.com, marks, self.timer.as_ref());
         let tangent = ride.hill.tangent(s.com.z);
         let groom = Vec4::new(
             tangent.y as f32,
@@ -458,7 +488,8 @@ impl Renderer {
             .filter(|v| v.y.abs() < 0.99999)
             .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         self.ranges.prepare(g, &ride.hill, sun, &mut self.light);
-        let (hill, tiles, spray, extras) = ride.snow();
+        let (hill, live_tiles, spray, extras) = ride.snow();
+        let tiles = override_tiles.unwrap_or(live_tiles);
         self.particles.emit(&g.queue, spray, s.time);
         self.animate(s, hill);
         self.objects

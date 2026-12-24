@@ -21,6 +21,20 @@ fn detail(p: vec2f) -> vec4f {
     return vec4f(rim - depth, polish, rim, depth);
 }
 
+// Smooth grazing-angle taps so 12.5 mm carved edges do not shimmer when a pixel
+// covers more than one imprint texel.
+fn detail_filtered(p: vec2f, footprint: f32) -> vec4f {
+    let c = detail(p);
+    if footprint <= frame.grooves.w * 1.3 {
+        return c;
+    }
+    let r = min(footprint * 0.42, 0.075);
+    let t = vec2f(r * 0.866, r * 0.5);
+    let s = detail(p + t) + detail(p - t) + detail(p + vec2f(-t.y, t.x)) + detail(p - vec2f(-t.y, t.x));
+    let k = smoothstep(frame.grooves.w * 1.3, frame.grooves.w * 5.0, footprint) * 0.7;
+    return mix(c, s * 0.25, k);
+}
+
 fn weight(p: vec2f) -> f32 {
     let r = abs(p - frame.grooves.xy);
     return (1. - smoothstep(15., 18.9, max(r.x, r.y))) * textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0).w;
@@ -175,13 +189,9 @@ fn fracture(w:vec3f)->vec4f{
     return vec4f(facet+.28*grit,smoothstep(0.,.16,distances.y-distances.x));
 }
 
-fn history(p: vec2f) -> f32 {
-    let uv = p / .8 - .5;
-    let i = vec2i(floor(uv));
-    let f = fract(uv);
-    let mask = vec2i(4095);
-    return mix(mix(textureLoad(archive, i&mask, 0).x, textureLoad(archive, (i + vec2i(1, 0))&mask, 0).x, f.x),
-    mix(textureLoad(archive, (i + vec2i(0, 1))&mask, 0).x, textureLoad(archive, (i + 1)&mask, 0).x, f.x), f.y);
+fn history(p: vec2f, footprint: f32) -> f32 {
+    let lod = clamp(log2(max(footprint / 0.8, 1.0)), 0.0, 7.0);
+    return textureSampleLevel(archive, bilinear, p / 3276.8, lod).x;
 }
 
 @fragment fn snow(t: Tile) -> @location(0) vec4f {return surfaceColor(t);}
@@ -212,11 +222,13 @@ fn surfaceColor(t:Tile)->vec4f{
         let key=frame.direct.rgb*lit*smoothstep(-.15,.76,dot(n,sun));
         let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
         landscape=alpineFace(w,n,lit,snow);
+        let arch=history(p,footprint);
+        let farTrack=smoothstep(.05,.62,arch)*(1.-smoothstep(260.,820.,dist));
+        landscape*=mix(vec3f(1.),vec3f(.76,.85,.96),farTrack*.58);
         if far>=1. {
-            let etched=smoothstep(.01,.43,history(p));
             var haze=rangeAir(t.p,landscape,n);
             if dist<510. {haze=mix(air(t.p,landscape),haze,smoothstep(180.,510.,dist));}
-            return vec4f(haze*(1.-etched*vec3f(.72,.5,.22)),1.);
+            return vec4f(haze,1.);
         }
     }
     var cut=t.cut;
@@ -224,15 +236,17 @@ fn surfaceColor(t:Tile)->vec4f{
     var slope=vec2f(0.);
     let blend=weight(p);
     if blend>0. {
-        cut=mix(cut,detail(p),blend);
-        let dx=vec2f(frame.grooves.w,0);
+        cut=mix(cut,detail_filtered(p,footprint),blend);
+        let dx=vec2f(max(frame.grooves.w,footprint*.22),0);
         let dz=dx.yx;
-        slope=vec2f(detail(p+dx).x-detail(p-dx).x,detail(p+dz).x-detail(p-dz).x)*blend/(2.*dx.x);
-        let wall=detail(p+normalize(sun.xz)*.033).x-cut.x;
+        slope=vec2f(detail_filtered(p+dx,footprint).x-detail_filtered(p-dx,footprint).x,detail_filtered(p+dz,footprint).x-detail_filtered(p-dz,footprint).x)*blend/(2.*dx.x);
+        let wall=detail_filtered(p+normalize(sun.xz)*.033,footprint).x-cut.x;
         shade=1.-blend*smoothstep(.003,.023,wall-.033*sun.y);
     }
     var track=cut.y;
-    if dist>14. {track=mix(track,history(p),smoothstep(14.,28.,dist)*(1.-blend));}
+    if dist>16. {track=mix(track,history(p,footprint),smoothstep(16.,34.,dist)*(1.-blend));}
+    let trackVis=1.-smoothstep(1.2,5.5,footprint)*.65;
+    track*=trackVis;
     let powder = t.a.x;
     let cord = t.a.y;
     let wind = t.a.z;
@@ -242,8 +256,9 @@ fn surfaceColor(t:Tile)->vec4f{
     let hoar = t.b.z;
     let big=field(p*.57);
     let small=field(p*1.41+17.);
-    // A steep print exposes compacted snow, not cliff rock.
-    let broken=(1.-blend)*smoothstep(.001,.022,t.cut.w+t.cut.z);
+    // Only deep impact craters/berms activate Voronoi rubble shading so
+    // shallow ski tracks do not pop across the 15-19 m groove window edge.
+    let broken=(1.-blend*.85)*smoothstep(.045,.14,t.cut.w+t.cut.z*1.4);
     let rock=max(t.b.w,(1.-broken)*(1.-smoothstep(.58,.79,t.normal.y+.105*(small.y-.5))));
     let rubble=broken*(1.-smoothstep(3.,11.,dist));
     var block=vec4f(0.,0.,0.,1.);
@@ -286,7 +301,8 @@ fn surfaceColor(t:Tile)->vec4f{
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color *= 1.+rubble*(.37*block.y-.16*(1.-block.w));
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
-    let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
+    let distTrack = smoothstep(16., 60., dist) * smoothstep(.05, .62, track) * (1. - smoothstep(260., 820., dist));
+    color *= mix(vec3f(1.), vec3f(.76, .85, .96), distTrack * .58);
     // Dipping beds intersect subvertical joints. Project independently
     // of the horizontal snow UV so vertical walls retain their detail.
     if rock>.01 {
@@ -309,6 +325,5 @@ fn surfaceColor(t:Tile)->vec4f{
         color=mix(color,face,cover);
     }
     let haze=air(t.p,mix(color,landscape,far));
-    let shaded=haze * (1. - etched * vec3f(.72, .5, .22));
-    return vec4f(shaded, 1);
+    return vec4f(haze, 1);
 }
