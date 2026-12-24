@@ -34,7 +34,18 @@ impl Mesh {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Rig {
     origin: Vec4,
-    bones: [Mat4; MAX_BONES],
+    /// Unit dual quaternions `[real, dual]` for each bone (`x, y, z, w`).
+    bones: [[Vec4; 2]; MAX_BONES],
+}
+
+fn mat4_to_dual_quat(m: Mat4) -> [Vec4; 2] {
+    let mut q = glam::Quat::from_mat4(&m).normalize();
+    if q.w < 0.0 {
+        q = -q;
+    }
+    let t = m.w_axis.truncate();
+    let dq = glam::Quat::from_xyzw(t.x, t.y, t.z, 0.0) * q * 0.5;
+    [Vec4::from(q), Vec4::from(dq)]
 }
 pub struct Objects {
     fringe: Vec<firn_sim::terrain::Obstacle>,
@@ -139,9 +150,11 @@ impl Objects {
     ) {
         let mut rig = Rig {
             origin: (pose.origin - eye).as_vec3().extend(pose.snow_cling),
-            bones: [Mat4::IDENTITY; MAX_BONES],
+            bones: [[Vec4::W, Vec4::ZERO]; MAX_BONES],
         };
-        rig.bones[..pose.bones.len()].copy_from_slice(&pose.bones);
+        for (dst, &m) in rig.bones.iter_mut().zip(&pose.bones) {
+            *dst = mat4_to_dual_quat(m);
+        }
         g.queue.write_buffer(&self.rig, 0, bytemuck::bytes_of(&rig));
         let mut batches: [Vec<[Vec4; 3]>; 24] = Default::default();
         let mut add = |o: &firn_sim::terrain::Obstacle| {
