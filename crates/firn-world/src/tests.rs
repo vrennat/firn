@@ -501,7 +501,7 @@ fn a_place_can_have_its_own_size_ground_and_directions() {
 /// A step in the hill becomes one even way down, with its ends in place.
 #[test]
 fn a_line_can_keep_between_two_falls() {
-    // Level to the east, then 40 m down within 50 m, then nearly level again.
+    // Nearly level to the east, then 160 m down in 200 m, then nearly level again.
     let step: Vec<u8> = (0..81 * 81)
         .flat_map(|k| {
             let x = f64::from(k % 81) * 8.;
@@ -614,6 +614,28 @@ fn mistakes_in_a_place_are_named() {
     assert!(error("even: 20", pitch).contains("\"West\""));
 }
 
+/// A line with a `pitch` keeps to it on the finished mountain: no hidden step, no
+/// climb, and nothing to hit in the middle, whatever detail and scenery add.
+fn check_graded(w: &World, drop: usize) {
+    let m = w.mountain();
+    let Some((low, high)) = m.drops[drop].run.and_then(|r| r.pitch) else {
+        return;
+    };
+    let name = format!("{}: {}", m.id, m.drops[drop].name);
+    let path: Vec<_> = m.route(drop).collect();
+    let y: Vec<_> = path.iter().map(|p| w.height(p.0, p.1)).collect();
+    // The first metres turn from the start onto the line.
+    for k in (30..path.len() - 20).step_by(5) {
+        let (x, z) = path[k];
+        w.obstacles(x, z, 6., &mut |_| panic!("{name} is blocked at {k} m"));
+        let fall = ((y[k] - y[k + 20]) / 20.).atan().to_degrees();
+        assert!(
+            fall < high + 8. && fall > low - 9.,
+            "{name} falls {fall:.0} degrees at {k} m, not {low} to {high}"
+        );
+    }
+}
+
 /// What holds for every mountain and park, whatever its shape.
 #[test]
 fn every_place_is_sound() {
@@ -634,6 +656,9 @@ fn every_place_is_sound() {
             let (x, z) = m.route(i).last().unwrap();
             let fall = at.y - w.height(x, z);
             assert!(fall > 20., "{}: {} falls {fall} m", m.id, d.name);
+        }
+        for i in 0..m.drops.len() {
+            check_graded(&w, i);
         }
     }
 }

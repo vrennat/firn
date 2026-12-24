@@ -718,21 +718,26 @@ fn grade(heights: &[f64], (gentle, steep): (f64, f64)) -> Vec<f64> {
             .map(|k| lerp(fill[k], cut[k], share(k)))
             .collect()
     };
-    let (mut cut, mut fill) = (heights.to_vec(), heights.to_vec());
-    for k in 0..last {
-        let (up, down) = (last - 1 - k, k + 1);
-        cut[up] = cut[up].min(cut[up + 1] + high);
-        fill[down] = fill[down].max(fill[down - 1] - high);
+    let mut y = heights.to_vec();
+    // Going over from filling to cutting adds a little fall of its own, less each time.
+    for _ in 0..6 {
+        let (mut cut, mut fill) = (y.clone(), y);
+        for k in 0..last {
+            let (up, down) = (last - 1 - k, k + 1);
+            cut[up] = cut[up].min(cut[up + 1] + high);
+            fill[down] = fill[down].max(fill[down - 1] - high);
+        }
+        y = mix(cut, fill);
+        let (mut cut, mut fill) = (y.clone(), y);
+        for k in 0..last {
+            let (up, down) = (last - 1 - k, k + 1);
+            cut[down] = cut[down].min(cut[down - 1] - low);
+            fill[up] = fill[up].max(fill[up + 1] + low);
+        }
+        // Here it is the cut that keeps the start, and the fill that keeps the end.
+        y = mix(fill, cut);
     }
-    let mild = mix(cut, fill);
-    let (mut cut, mut fill) = (mild.clone(), mild);
-    for k in 0..last {
-        let (up, down) = (last - 1 - k, k + 1);
-        cut[down] = cut[down].min(cut[down - 1] - low);
-        fill[up] = fill[up].max(fill[up + 1] + low);
-    }
-    // Here it is the cut that keeps the start, and the fill that keeps the end.
-    mix(fill, cut)
+    y
 }
 
 impl Run {
