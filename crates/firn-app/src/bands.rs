@@ -46,6 +46,15 @@ pub fn wipes(m: &SkiMark) -> bool {
     m.ski < POLES && m.length > 0.085
 }
 
+/// Below this tilt a ski starts to print its whole base, as in `flatness` in
+/// grooves.wgsl.
+const FLAT: f32 = 0.11;
+
+/// The tangent of the angle between the base of a ski and the snow.
+fn tilt(depth: [f32; 2], half_width: f32) -> f32 {
+    (depth[0] - depth[1]).abs() / (2. * half_width)
+}
+
 /// How much of a movement went across the ski, 0 to 1.
 pub fn aside(moved: DVec2, along: DVec2) -> f64 {
     moved
@@ -187,12 +196,16 @@ impl Bands {
         let off = chord.normalize_or_zero().perp_dot(end - start).abs();
         let most = if m.ski >= POLES { 0.012 } else { 0.03 };
         let deeper = (0..2).any(|i| (m.depth[i] - first[i]).abs() > most);
-        if joined && chord.length() < LONG && off < BEND && !deeper {
-            // Keep the deepest and hardest of what the band stands for.
+        let [before, now] = [first, m.depth].map(|d| tilt(d, m.half_width));
+        // While a ski changes edges, its print changes with every degree.
+        let rolls = m.ski < POLES && (before - now).abs() > 0.02 && before.min(now) < FLAT;
+        if joined && chord.length() < LONG && off < BEND && !deeper && !rolls {
+            // Keep the deepest and hardest of what the band stands for. Both
+            // depths come from one slice, as they say how the ski was tilted.
             let mut m = *m;
             m.pressure = m.pressure.max(last.pressure);
-            for i in 0..2 {
-                m.depth[i] = m.depth[i].max(last.depth[i]);
+            if last.depth[0].max(last.depth[1]) > m.depth[0].max(m.depth[1]) {
+                m.depth = last.depth;
             }
             self.pens[pen].line = Some((start, first, m));
         } else {

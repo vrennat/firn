@@ -485,6 +485,71 @@ mod tests {
         }
     }
 
+    /// A ski runs along Z and rolls from its left edge to its right one, flat
+    /// in the middle of the square.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_ski_that_changes_edges_leaves_a_faint_band_between_the_two_lines() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&g.device);
+        let mut bands = Bands::default();
+        // After 3 m it jumps, which ends the last line.
+        let marks = (0..110)
+            .chain([400])
+            .map(|i| {
+                let z = 0.2 + f64::from(i) * 0.026;
+                let side = 0.063 * 0.2 * (1.6 - z);
+                SkiMark {
+                    position: DVec3::new(1.6, 0., z),
+                    along: DVec3::Z,
+                    across: DVec3::X,
+                    half_width: 0.063,
+                    length: 0.026,
+                    depth: [0.013 + side, 0.013 - side].map(|d| d as f32),
+                    slip: 0.2,
+                    pressure: 2_000.,
+                    ski: 0,
+                }
+            })
+            .collect();
+        let mut look = |marks| {
+            let mut e = g.device.create_command_encoder(&Default::default());
+            map.stamp(&g, &mut e, DVec2::ZERO, marks, &mut bands, None);
+            g.queue.submit([e.finish()]);
+            let shot = square(&g, &map);
+            map.reset();
+            shot
+        };
+        for (when, shot) in [("new", look(marks)), ("old", look(vec![]))] {
+            let row =
+                |z: usize| -> Vec<f32> { (0..256).map(|x| dark(&shot[z * 256 + x])).collect() };
+            // How dark each row is, and where the middle of that is.
+            let sums: Vec<_> = (30..226)
+                .map(|z| {
+                    let row = row(z);
+                    let sum: f32 = row.iter().sum();
+                    let moment: f32 = row.iter().zip(0u16..).map(|(v, x)| v * f32::from(x)).sum();
+                    (sum, moment / sum)
+                })
+                .collect();
+            let most = sums.iter().map(|s| s.0).fold(0., f32::max);
+            for (z, pair) in sums.windows(2).enumerate() {
+                let [(sum, at), (_, next)] = [pair[0], pair[1]];
+                assert!(sum > 0.4 * most, "{when}, {z}: {sum} of {most}");
+                assert!((next - at).abs() < 1.5, "{when}, {z}: {at} to {next}");
+            }
+            let moved = (sums[0].1 - sums[195].1).abs();
+            assert!(moved > 8., "{when}: the edges are {moved} apart");
+            let (flat, edge) = (row(128), row(30));
+            let line = edge.iter().copied().fold(0., f32::max);
+            let base = &flat[125..132];
+            assert!(
+                base.iter().all(|v| (0.15..0.6).contains(&(v / line))),
+                "{when}: {base:?} beside a line of {line}"
+            );
+        }
+    }
+
     // The test uses both ends of the same texture row, crossing the
     // toroidal seam at world X = 0. Read only those two small intervals.
     fn cross_section(g: &Gpu, map: &Grooves) -> Vec<[u8; 4]> {
