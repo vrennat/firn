@@ -61,6 +61,8 @@ pub struct SkierTuning {
     /// walking pace and from 10 m/s. Slow skis cannot turn as tightly as a full
     /// stick asks.
     pub trust: [f64; 2],
+    /// The same during a hard stop.
+    pub stop_trust: f64,
     /// Sinkage at which the ski starts and finishes banking on its sides, m.
     pub sidewall_depth: [f64; 2],
     /// Full-stick angle used to budget side force on buried skis, rad.
@@ -265,7 +267,8 @@ impl Default for SkierTuning {
             tilt: [0.05, 0.7],
             course: [0.8, 0.12, 9.0],
             swing_from: [0.35, 0.6],
-            trust: [0.1, 0.5],
+            trust: [0.1, 0.25],
+            stop_trust: 0.5,
             sidewall_depth: [0.008, 0.024],
             bank_edge: 0.8,
             bank_steer: 0.5,
@@ -282,7 +285,7 @@ impl Default for SkierTuning {
             edge_margin: 0.02,
             turn_rate: 5.0,
             commitment: [0.60, 0.40],
-            balance: [8.24, 0.2],
+            balance: [8.24, 0.15],
             lean_start: 2.5,
             cross: [0.1, 0.35],
             lean_rate: [3.0, 3.6, 0.456],
@@ -309,7 +312,7 @@ impl Default for SkierTuning {
             rise_time: 0.465,
             extend_time: 0.12,
             leg_spring: [130.0, 24.1],
-            leg_each: 391.0,
+            leg_each: 600.0,
             leg_limits: [0.50, 0.90],
             leg_spare: 0.0084,
             leg_force: 2200.0,
@@ -320,7 +323,7 @@ impl Default for SkierTuning {
             boot_roll: 285.0,
             boot_flex: 200.0,
             knee_angulation: 0.25,
-            edge_servo: [2150.0, 26.9],
+            edge_servo: [2150.0, 45.0],
             caught: [0.162, 0.345],
             edge_trim: [5.78, 0.15],
             yaw_servo: [123.0, 21.0],

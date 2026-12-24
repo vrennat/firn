@@ -598,6 +598,8 @@ impl Controller {
         };
         let [slow, quick] = t.trust;
         let trust = lerp(slow, quick, smoothstep(5.0, 10.0, f.feet_speed));
+        // Skis set across the slide push back as hard as they are edged.
+        let trust = lerp(trust, fmax(trust, t.stop_trust), drift);
         // A slow sideslip already has a loaded uphill edge. Let it
         // engage as we release the trigger, even at walking speed.
         let trust = fmax(trust, 0.3 * steady * smoothstep(0.5, 1.5, slipping));
