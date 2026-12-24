@@ -123,6 +123,9 @@ pub struct Controller {
     last_crouch: f64,
     last_feet: DVec3,
     started: bool,
+    /// How far the sidewalls have sunk into the snow, from clear to buried.
+    #[serde(default)]
+    buried: f64,
     /// Largest share of any joint limit in use last tick, 1 when saturated.
     pub effort: f64,
 }
@@ -285,8 +288,12 @@ impl Controller {
                 sense.grip += (clamp(to, 0.2, 1.8) - sense.grip) * ease(dt, time) * w;
             }
         }
-        // In deep snow the skis float and the edges hardly count.
         let depth = fmax(s.skis[0].report.depth_mid, s.skis[1].report.depth_mid);
+        // The sidewall meets snow well before the ski floats in powder.
+        let [start, full] = s.tune.sidewall_depth;
+        let bank = smoothstep(start, fmax(full, start + 0.001), depth);
+        self.buried += (bank - self.buried) * ease(dt, 0.06);
+        // In deep snow the skis float and the edges hardly count.
         let deep = smoothstep(0.04, 0.16, depth);
         sense.deep += (deep - sense.deep) * ease(dt, 0.08);
         self.started = true;
@@ -355,7 +362,16 @@ impl Controller {
         let g_ahead = -G * h.y;
         let v2 = f.speed * f.speed;
         let radius = s.skis[0].shape.radius;
-        let stick_edge = fabs(self.turn) * t.most_edge;
+        // A buried ski pushes against snow even with the base flat. Leave
+        // room for balance corrections. Pivots keep their own pressure plan.
+        let raw = assist == Assist::Raw;
+        let buried = if raw {
+            0.0
+        } else {
+            self.buried * (1.0 - drift)
+        };
+        let most_edge = lerp(t.most_edge, clamp(t.bank_edge, 0.0, t.most_edge), buried);
+        let stick_edge = fabs(self.turn) * most_edge;
         // What that edge holds with some grip in hand, per kilogram.
         let bite = Bite::new(t, f.grip, f.deep);
         // Grip felt for a moment is no reason to lean further.
@@ -415,13 +431,18 @@ impl Controller {
             over * fmax(push * over, 0.0),
             smoothstep(t.cross[0], t.cross[1], fabs(self.turn)) * (1.0 - drift),
         );
+        // Limit the extra turn on buried skis without taking away any
+        // of the grip needed to hold a traverse.
+        let budget = fmin(hold(most_edge), cap);
+        let limit = fmax(budget, fabs(line));
+        let bank = clamp(line + self.turn * budget, -limit, limit);
+        let push = lerp(push, bank, buried);
         let turn = push - line;
 
         // --- Lean ---
         let z_now = f.offset.z;
         let z = fmax(z_now, 0.35);
         let (y, y_rate) = (f.offset.x, f.offset_rate.x);
-        let raw = assist == Assist::Raw;
         let lean_want = if raw { self.turn } else { atan2(push, gn) };
         self.lean = lean_want;
         // The body cannot jump to a new lean. Tip toward it as fast as can still
@@ -516,6 +537,7 @@ impl Controller {
         // the edge for that, but never let go of the snow. Coming back from the
         // other side has no such limit. With the stick over, both edges roll
         // into the turn at once and the outside foot tips the body after them.
+        let correction = side_push;
         let opening = t.first_edge * fmin(2.0 * fabs(self.turn), 1.0);
         let first_edge = lerp(
             -gn * bite.at(t.counter_edge),
@@ -530,12 +552,19 @@ impl Controller {
             let share = if y <= 0.0 { t.least_push } else { 5.0 };
             side_push = fmin(side_push, bound(share) - first_edge);
         }
+        // A buried ski can still push against its sidewall when rolled
+        // flat. Let it countersteer instead of insisting on the opening edge.
+        side_push = lerp(side_push, correction, buried);
         let needed = side_push + g_right;
         // The snow must push the body as the legs ask, and the feet as well. The
         // two can differ in sign: a turn starts with the legs pushing the body
         // in while the feet drift out from under it.
         let feet_part = 1.0 - mass / s.mass();
-        let total = push_wish * (1.0 - feet_part) + side_push / gn * feet_part;
+        // Sidewall pressure already opposes the feet sliding out from
+        // under the body. Feeding the fast load shift into the edge as well
+        // can steer the feet away from a falling skier. Keep the static lean.
+        let support = lerp(push_wish, y / z, buried);
+        let total = support * (1.0 - feet_part) + side_push / gn * feet_part;
         let side = if total < 0.0 { -1.0 } else { 1.0 };
         let total = fabs(total);
         let share = fmax(side_push * side, 0.0) / gn;
@@ -553,7 +582,8 @@ impl Controller {
         let mut edge = grip_edge + margin;
         if inward > natural {
             let arc = fmin(acos(natural / inward), stick_edge);
-            edge = lerp(fmax(edge, arc), edge, sliding);
+            let release_arc = lerp(sliding, 1.0, buried);
+            edge = lerp(fmax(edge, arc), edge, release_arc);
         }
         let outward = f.speed * tan(clamp(f.skid, -1.2, 1.2)) * side;
         let [gain, limit] = t.slip_edge;
@@ -648,6 +678,9 @@ impl Controller {
         // skier and dives, so point it a little into the turn and hold it there.
         let point = t.deep_point * f.deep * clamp(needed / 5.0, -1.0, 1.0);
         let firmly = lerp(1.0, t.deep_steer, f.deep);
+        // Twisting against buried skis winds up the torso. Keep the
+        // differential damping below so the skis still track each other.
+        let firmly = lerp(firmly, t.bank_steer, buried);
         let steer = firmly
             * t.yaw_servo[0]
             * ((skid + point - f.skid) * follow - self.astray)

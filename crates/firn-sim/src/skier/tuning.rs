@@ -19,6 +19,12 @@ pub enum Assist {
 pub struct SkierTuning {
     /// Edge angle at full stick, rad.
     pub most_edge: f64,
+    /// Sinkage at which the ski starts and finishes banking on its sides, m.
+    pub sidewall_depth: [f64; 2],
+    /// Full-stick angle used to budget side force on buried skis, rad.
+    pub bank_edge: f64,
+    /// Share of common steering torque used while banking.
+    pub bank_steer: f64,
     /// Largest lean the controller will ask for, as sideways over normal force.
     pub most_side: f64,
     /// Sideways force an edge holds on groomed snow, over load: about this
@@ -203,6 +209,9 @@ impl Default for SkierTuning {
     fn default() -> Self {
         Self {
             most_edge: 1.20,
+            sidewall_depth: [0.008, 0.024],
+            bank_edge: 0.45,
+            bank_steer: 0.5,
             most_side: 0.95,
             hold: 0.95,
             deep_hold: 0.705,
