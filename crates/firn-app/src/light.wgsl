@@ -56,6 +56,17 @@ fn skyOn(n: vec3f) -> f32 {
     let bounce = dot(n, normalize(vec3f(-frame.sun.x, .85, -frame.sun.z)));
     return mix(.49 + .28 * n.y + .34 * bounce, .33 + .28 * n.y + .72 * bounce, frame.look.x);
 }
+// The sun mirrored in the snow. `facing` is the cosine between the slope and
+// the direction half way from the eye to the sun, `patches` a noise from 0 to 1.
+// Hard snow is no mirror: glazed patches flash, the frost between them does not,
+// and the glare fades out over many degrees. The classic one is an even strip.
+fn glare(facing: f32, gloss: f32, patches: f32) -> vec3f {
+    let g = saturate(gloss);
+    if frame.look.x < .5 {return vec3f(pow(facing, mix(24., 155., g)) * (.14 + gloss * 2.));}
+    let skirt = pow(facing, mix(16., 34., g)) * (.07 + .17 * g);
+    let core = pow(facing, mix(50., 170., g)) * .30 * g;
+    return frame.direct.rgb * (skirt + core) * (.25 + 1.6 * smoothstep(.34, .72, patches));
+}
 // Under cloud the air between is as grey as the sky.
 fn murk(mist: vec3f) -> vec3f {return mix(mist, vec3f(.39, .5, .73), frame.sun.w * frame.look.x);}
 
@@ -102,7 +113,7 @@ fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f)->vec3f{
     let cover=smoothstep(.59,.735,settle-.047*close);
     let grain=.34*seam+.33*bed+.33*joint+.23*chip;
     let stone=mix(vec3f(.046,.061,.094),vec3f(.30,.235,.187),grain);
-    let bevel=(.54+.48*smoothstep(.22,.68,bed)+.21*joint+.54*chip)*(1.-.34*cleft);
+    let bevel=(.54+.48*smoothstep(.22,.68,bed)+.21*joint+.54*chip)*(1.-mix(.34,.12,frame.look.x)*cleft);
     let bounce=frame.ambient.rgb*(.94+.65*n.y);
     let key=frame.direct.rgb*lit*(.21+.96*saturate(dot(n,frame.sun.xyz)));
     let face=mix(stone*bevel*(bounce+key),snow*(1.+.19*chip),cover);

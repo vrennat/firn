@@ -355,15 +355,19 @@ fn surfaceColor(t:Tile)->vec4f{
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
     let gloss = ice + (.36+.65*scour.z) * crust + track * .58 + .12 * cord;
-    let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
+    let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5*scour.x+.32*small.r+.18*(grain.x+.5));
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
     let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
-    let sparkle = max(crystals(w, t.normal, v, sun, pixel, 10., crystal, radius),
-        max(crystals(w, t.normal, v, sun, pixel, 2.9, crystal, radius),
-            crystals(w, t.normal, v, sun, pixel, .8, crystal, radius)));
+    // A third of the cost of snow, and nothing sparkles in the shade.
+    var sparkle = 0.;
+    if glow > .01 && frame.direct.w > 0. {
+        sparkle = max(crystals(w, t.normal, v, sun, pixel, 10., crystal, radius),
+            max(crystals(w, t.normal, v, sun, pixel, 2.9, crystal, radius),
+                crystals(w, t.normal, v, sun, pixel, .8, crystal, radius)));
+    }
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), vec3f(.30, .16, .04), deep));
-    color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
+    color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine;
     color += vec3f(1.0, 0.93, 0.82) * pow(saturate(dot(v, -sun)), 3.0) * lit * (0.06 + 0.14 * powder) * (1. - rock);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color *= 1.+.10*crumb.y;

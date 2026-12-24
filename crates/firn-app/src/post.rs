@@ -309,7 +309,7 @@ impl Post {
                 c.clarity,
                 c.sharpen,
                 c.grain,
-                take.glass * c.glass,
+                if c.old { 0. } else { take.glass * c.glass },
                 if c.old { 0. } else { c.meter },
                 c.grey,
                 c.meter_range,

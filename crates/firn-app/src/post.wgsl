@@ -189,9 +189,10 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
             let r = scatter2(c + f32(k) * 71.);
             let more = scatter2(c + 19.7);
             let at = (c + .5 + (r - .5) * .7) / grid;
-            let edge = saturate(length((at - .5) * vec2f(1.1, 1.3)) * 1.7);
-            let there = smoothstep(0., .25, amount * (.35 + .65 * edge) - more.x);
-            let d = length((uv - at) * grid) / (.16 + .3 * more.y);
+            // None where the skier is.
+            let clear = smoothstep(.16, .5, length((at - vec2f(.5, .7)) * vec2f(1.2, 1.)));
+            let there = smoothstep(0., .25, amount * clear - more.x);
+            let d = length((uv - at) * grid) / (.1 + .22 * more.y);
             cover = max(cover, there * (1. - smoothstep(.55, 1., d)) * (.55 + .45 * more.y));
         }
     }
@@ -285,7 +286,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     c += cfg.bloom.y * around.rgb + rays * cfg.bloom.z;
     if cfg.picture.w > .01 {
         let stuck = flakes(q.uv, size.x / size.y, cfg.picture.w);
-        c = mix(c, exp2(around.a) * vec3f(1.02, 1.08, 1.2) + .06, .62 * stuck);
+        c = mix(c, max(exp2(around.a), .45) * vec3f(1.02, 1.08, 1.2) + .06, .62 * stuck);
     }
     let d = q.uv - .5;
     c *= cfg.film.x * (1. - cfg.film.w * dot(d, d)) * exp2(stops()) * cfg.white.rgb;

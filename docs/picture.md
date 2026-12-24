@@ -58,12 +58,13 @@ an estimate for 3024 × 1964 on an M2 Max. Measured was only the sum: see Speed.
 | 12 | Camera that gives way: arm sway, drone that comes round late | 3 | Small | 0 | **Done.** Springs without overshoot |
 | 13 | Snow on the glass | 2 | Small | 0 when clean | **Done.** After deep snow at speed or a fall, few flakes in the middle, blown off within seconds |
 | 14 | Better enlarging of a smaller picture | 2 | Small | 0.3 ms when smaller | **Done.** Five-tap Catmull-Rom, limited to the four nearest pixels |
-| 15 | Sun flare, streaks, glow | 2 | None | 0 | Had it. The ring it drew over the snow is now faint |
-| 16 | Vignette | 1 | None | 0 | Had it, kept weak |
-| 17 | Grain | 1 | None | 0 | Built, off. Half a step of noise stays, it hides bands in a clear sky |
-| 18 | Shadow maps with more texels, or a third cascade | 2 | Medium | 1 ms+ | Not now. Shadows at the skis are clean at 1536² |
-| 19 | Better ambient occlusion | 2 | Large | 1 ms+ | Not now. Half-size occlusion and contact shadows are there. Contact shadows now fall only where the sun does; they used to draw straight edges on shaded slopes |
-| 20 | Temporal anti-aliasing and upscaling | 2 | Large | 1 ms+ | No. It smears spray, poles and thin tips, and 4× MSAA is cheap on this chip |
+| 15 | Sun mirrored in hard snow | 3 | Small | 0 | **Done** (`glare`). It was an even white strip with hard sides. Now glazed patches flash and it fades out over many degrees |
+| 16 | Sun flare, streaks, glow | 2 | None | 0 | Had it. The ring it drew over the snow is now faint |
+| 17 | Vignette | 1 | None | 0 | Had it, kept weak |
+| 18 | Grain | 1 | None | 0 | Built, off. Half a step of noise stays, it hides bands in a clear sky |
+| 19 | Shadow maps with more texels, or a third cascade | 2 | Medium | 1 ms+ | Not now. Shadows at the skis are clean at 1536² |
+| 20 | Better ambient occlusion | 2 | Large | 1 ms+ | Not now. Half-size occlusion and contact shadows are there. Contact shadows now fall only where the sun does; they used to draw straight edges on shaded slopes |
+| 21 | Temporal anti-aliasing and upscaling | 2 | Large | 1 ms+ | No. It smears spray, poles and thin tips, and 4× MSAA is cheap on this chip |
 
 ## What not to do
 
@@ -147,6 +148,37 @@ busy, jump between them. So (`pace.rs`):
   more than 14.5 ms for 60 frames a second, or 8.1 ms for 120. To hold 120 it
   shrinks to 0.8 at most. If that is not enough, the game shows an even 60 at
   full size. It grows back within seconds.
+
+## Speed
+
+Measured on this Mac at 3024 × 1964 with `--capture run` and `TIMES`, on
+seconds 12 to 30 of one Bluebird run. Up to ten other programs were building at
+the same time, so the 95th percentiles say more about them than about the game.
+Graphics time in ms:
+
+| | Frames | p25 | p50 | p95 | Medians of the rounds |
+| --- | --- | --- | --- | --- | --- |
+| Classic chase | 2,448 | 8.3 | 8.6 | 10.0 | 8.5, 8.5, 8.8 |
+| New chase | 2,448 | 8.2 | 8.6 | 10.8 | 8.5, 8.5, 8.6 |
+| Before this work, chase | 4,080 | 7.2 | 8.3 | 24.2 | 9.2, 8.5, 8.7, 7.8, 7.8 |
+| Now, Action cam | 4,080 | 8.4 | 9.3 | 24.6 | 11.6, 10.4, 9.0, 9.0, 8.9 |
+
+The new picture costs the same as the old one in the same view. The Action cam
+costs about 1 ms more than the old chase view. Probably that is the far
+mountains, which now fill a third of the picture: their shader calls `noise`
+about 15 times per pixel. That is the next thing to make cheaper.
+
+Where the time goes, found by leaving parts out (p25, 1,887 to 2,516 frames each):
+
+| Part | ms |
+| --- | --- |
+| Whole last pass (blur, sharpening, local contrast, glow, film) | 1.7 |
+| Shading near snow | 1.7 |
+| of it sparkles, now left out in the shade | 0.7 |
+| of it sun shadows | 0.5 |
+
+On the processor a 16 ms step of the skier takes 4 to 8 ms and the snow grid 1.3
+to 1.9 ms (medians, with the machine that busy). Nothing here made those faster.
 
 ## Sources
 
