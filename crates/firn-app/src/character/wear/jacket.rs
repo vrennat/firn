@@ -178,13 +178,14 @@ const RACER: Cut = Cut {
     front: Front::Zip,
     pockets: &[],
     piping: 0.006,
-    // Dark sides, and lines that run from the collar down the sleeves.
+    // Dark sides and yoke, and lines that run down the sleeves.
     panels: |s| {
         if s.arm >= 0. {
             let line = s.p.z + 0.012;
             return (0.022 - line.abs(), line.abs() - 0.036);
         }
         let side = s.p.x.abs() - 0.125 - 0.10 * (1.2 - s.p.y).clamp(0., 0.25);
+        let side = side.max(s.p.y - 1.495);
         (side, side + 0.013)
     },
 };

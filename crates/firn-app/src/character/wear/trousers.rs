@@ -12,7 +12,7 @@ use std::f32::consts::{PI, TAU};
 struct Cut {
     /// Room at the hips, thigh, knee, calf and hem.
     room: [f32; 5],
-    /// Height of the hem over the ankle, m.
+    /// Height of the hem over the ankle in front, m. It hangs lower behind.
     hem: f32,
     weave: Weave,
     folds: f32,
@@ -34,7 +34,7 @@ struct Spot {
 
 const SHELL: Cut = Cut {
     room: [0.026, 0.030, 0.030, 0.038, 0.050],
-    hem: 0.048,
+    hem: 0.026,
     weave: Weave::Shell,
     folds: 0.013,
     bib: false,
@@ -53,7 +53,7 @@ const SHELL: Cut = Cut {
 
 const BAGGY: Cut = Cut {
     room: [0.038, 0.050, 0.056, 0.066, 0.074],
-    hem: 0.036,
+    hem: 0.014,
     weave: Weave::Shell,
     folds: 0.018,
     bib: false,
@@ -63,7 +63,7 @@ const BAGGY: Cut = Cut {
 
 const SLIM: Cut = Cut {
     room: [0.014, 0.015, 0.017, 0.026, 0.040],
-    hem: 0.066,
+    hem: 0.044,
     weave: Weave::Shell,
     folds: 0.008,
     bib: false,
@@ -77,7 +77,7 @@ const SLIM: Cut = Cut {
 
 const BIB: Cut = Cut {
     room: [0.034, 0.042, 0.044, 0.052, 0.060],
-    hem: 0.042,
+    hem: 0.020,
     weave: Weave::Shell,
     folds: 0.015,
     bib: true,
@@ -274,7 +274,7 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
     };
     let round = |t: f32| {
         // Always wide enough for the boot, which does not shrink with the skier.
-        let boot = 0.100 * step(1.22, 1.5, t);
+        let boot = 0.100 * step(1.22, 1.5, t) + 0.010 * step(1.55, 1.8, t);
         (fig.leg_girth(t) + room(t)).max(boot)
     };
     let centre = |t: f32| {
@@ -294,7 +294,9 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
             // Fuller at knee and heel, and gathered over the boot.
             let knee = 0.010 * step(0.22, 0., (t - 1.02).abs()) * co.max(0.) * size;
             let sag = 0.012 * step(1.45, 1.75, t) * (TAU * t * 5.).sin() * cut.room[4] / 0.06;
+            let heel = 0.026 * step(1.55, hem, t) * (0.5 - 0.5 * co) * size;
             centre(t) + across * si * (r + sag * 0.6) + Vec3::Z * co * (r * 1.06 + knee + sag)
+                - Vec3::Y * heel
         },
         |r, a, p| {
             let t = if r == 0 { start } else { ts[r - 1] };

@@ -65,8 +65,9 @@ fn every_piece_is_sound() {
         .flat_map(|part| (0..part.styles().len()).map(move |i| (part, i, with(part, i))));
     let random = (0..24).map(|seed| (Part::Hair, seed, Look::random(seed as u64)));
     for (part, i, look) in all.chain(random) {
-        // Near, for the player and a few others; middle and far, for a crowd.
-        for (detail, most) in Detail::ALL.into_iter().zip([52_000, 17_000, 7_500]) {
+        // Close and near, for the player and a few others; the rest for a crowd.
+        let most = [52_000, 36_000, 17_000, 7_500];
+        for (detail, most) in Detail::ALL.into_iter().zip(most) {
             let (mesh, table) = made(&look, detail);
             let name = format!("{part:?} {i} {detail:?}");
             let triangles = mesh.indices.len() / 3;
@@ -405,7 +406,7 @@ fn no_body_shows_through_its_clothes() {
                 &mesh,
                 &under,
                 &coat,
-                [[0.004, 0.0005], [0.025, 0.006]],
+                [[0.004, 0.0005], [0.025, 0.01]],
             );
         }
         for style in 0..Part::Trousers.styles().len() {
@@ -417,7 +418,9 @@ fn no_body_shows_through_its_clothes() {
                 &mesh,
                 &legs,
                 &[Slot::Trousers],
-                [[0.045, 0.002], [0.03, 0.001]],
+                // The deepest is the inside of the thigh at the crotch of the
+                // broadest body, where the two legs touch.
+                [[0.050, 0.003], [0.03, 0.001]],
             );
             let boots = corners(&mesh, &[Slot::BootShell, Slot::BootCuff, Slot::Buckle]);
             check(

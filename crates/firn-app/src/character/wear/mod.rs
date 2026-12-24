@@ -60,13 +60,16 @@ pub fn styles(part: Part) -> &'static [Style] {
 /// How finely a skier is made. Farther skiers need fewer triangles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Detail {
+    /// For looking at clothes: the wardrobe, photographs, slow replays.
+    Close,
+    /// The player's own skier while skiing.
     Near,
     Middle,
     Far,
 }
 
 impl Detail {
-    pub const ALL: [Self; 3] = [Self::Near, Self::Middle, Self::Far];
+    pub const ALL: [Self; 4] = [Self::Close, Self::Near, Self::Middle, Self::Far];
 }
 
 /// Colours and stuff of every slot, as the shader reads it.
@@ -95,7 +98,8 @@ impl Maker<'_> {
     /// Columns or rows at this level of detail.
     pub fn n(&self, near: usize) -> usize {
         match self.detail {
-            Detail::Near => near,
+            Detail::Close => near,
+            Detail::Near => (near * 3 / 4).max(4),
             Detail::Middle => (near * 5 / 9).max(4),
             Detail::Far => (near * 3 / 10).max(3),
         }
@@ -103,7 +107,7 @@ impl Maker<'_> {
 
     /// Whether small things such as buckles and laces are worth making.
     pub fn small(&self) -> bool {
-        self.detail == Detail::Near
+        matches!(self.detail, Detail::Close | Detail::Near)
     }
 
     pub fn paint(&mut self, slot: Slot, material: Material) {
@@ -204,10 +208,12 @@ impl Maker<'_> {
             *low = low.min(v.position[1]);
             *high = high.max(v.position[1]);
         }
-        // Skis lie flat: their patterns keep their size.
+        let [tail, tip] = [self.ski.tail() as f32, self.ski.tip() as f32];
         for (material, (low, high)) in self.table.iter_mut().zip(spans) {
-            if low < high {
-                material.fit(low, if high < 0.1 { low + 0.4 } else { high });
+            if high < 0.1 {
+                material.fit_flat(tail, tip);
+            } else if low < high {
+                material.fit(low, high);
             }
         }
     }

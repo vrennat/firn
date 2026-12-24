@@ -2,7 +2,7 @@
 //! and turned into triangles. Every part of the skier is made with these.
 
 use super::material::Slot;
-use crate::character::skeleton::{BONE_COUNT, Bone};
+use crate::character::skeleton::Bone;
 use crate::mesh::{EDGE_RANGE, SkinMesh, SkinVertex};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -24,46 +24,18 @@ impl Hold {
 
     /// Shares need not sum to 1, and a bone may be named twice.
     pub fn of(pairs: &[(Bone, f32)]) -> Self {
-        let mut all = [0.; BONE_COUNT];
+        let mut all = Pull::default();
         for &(bone, share) in pairs {
-            all[bone as usize] += share.max(0.);
+            all.add(bone as u8, share.max(0.));
         }
-        Self::strongest(&all)
+        all.strongest()
     }
 
     pub fn mix(self, other: Self, t: f32) -> Self {
-        let mut all = [0.; BONE_COUNT];
-        self.add_to(&mut all, 1. - t);
-        other.add_to(&mut all, t);
-        Self::strongest(&all)
-    }
-
-    fn add_to(&self, all: &mut [f32; BONE_COUNT], by: f32) {
-        for (&bone, &share) in self.bone.iter().zip(&self.share) {
-            all[usize::from(bone)] += share * by;
-        }
-    }
-
-    fn strongest(all: &[f32; BONE_COUNT]) -> Self {
-        let mut out = Self::default();
-        for (bone, &share) in all.iter().enumerate() {
-            if share > out.share[3] {
-                let mut i = 3;
-                while i > 0 && share > out.share[i - 1] {
-                    out.bone[i] = out.bone[i - 1];
-                    out.share[i] = out.share[i - 1];
-                    i -= 1;
-                }
-                out.bone[i] = bone as u8;
-                out.share[i] = share;
-            }
-        }
-        let sum: f32 = out.share.iter().sum();
-        if sum <= 1e-6 {
-            return Self::one(Bone::Pelvis);
-        }
-        out.share = out.share.map(|s| s / sum);
-        out
+        let mut all = Pull::default();
+        all.add_hold(&self, 1. - t);
+        all.add_hold(&other, t);
+        all.strongest()
     }
 
     /// Bones and shares out of 255, which sum to exactly 255.
@@ -71,6 +43,60 @@ impl Hold {
         let mut share = self.share.map(|s| (s * 255.).round() as i32);
         share[0] += 255 - share.iter().sum::<i32>();
         (self.bone, share.map(|s| s.clamp(0, 255) as u8))
+    }
+}
+
+/// The sum of several holds. A handful of bones meet in one place at most.
+#[derive(Default)]
+struct Pull {
+    bone: [u8; 12],
+    share: [f32; 12],
+    count: usize,
+}
+
+impl Pull {
+    fn add(&mut self, bone: u8, share: f32) {
+        if share <= 0. {
+            return;
+        }
+        match self.bone[..self.count].iter().position(|&b| b == bone) {
+            Some(i) => self.share[i] += share,
+            None if self.count < self.bone.len() => {
+                self.bone[self.count] = bone;
+                self.share[self.count] = share;
+                self.count += 1;
+            }
+            None => {}
+        }
+    }
+
+    fn add_hold(&mut self, hold: &Hold, by: f32) {
+        for i in 0..4 {
+            self.add(hold.bone[i], hold.share[i] * by);
+        }
+    }
+
+    /// The four that pull hardest, made to sum to 1.
+    fn strongest(&self) -> Hold {
+        let mut out = Hold::default();
+        for (&bone, &share) in self.bone.iter().zip(&self.share).take(self.count) {
+            if share > out.share[3] {
+                let mut i = 3;
+                while i > 0 && share > out.share[i - 1] {
+                    out.bone[i] = out.bone[i - 1];
+                    out.share[i] = out.share[i - 1];
+                    i -= 1;
+                }
+                out.bone[i] = bone;
+                out.share[i] = share;
+            }
+        }
+        let sum: f32 = out.share.iter().sum();
+        if sum <= 1e-6 {
+            return Hold::one(Bone::Pelvis);
+        }
+        out.share = out.share.map(|s| s / sum);
+        out
     }
 }
 
@@ -593,7 +619,8 @@ impl Surface {
     pub fn soften_hold(&mut self, times: usize, amount: impl Fn(&Node) -> f32) {
         let amounts: Vec<f32> = self.nodes.iter().map(&amount).collect();
         for _ in 0..times {
-            let mut all = vec![None::<Box<[f32; BONE_COUNT]>>; self.nodes.len()];
+            let mut all: Vec<Pull> = Vec::new();
+            all.resize_with(self.nodes.len(), Pull::default);
             for q in &self.quads {
                 for i in 0..4 {
                     let (a, b) = (q[i], q[(i + 1) % 4]);
@@ -606,16 +633,14 @@ impl Surface {
                     );
                     for (to, from) in [(a, b), (b, a)] {
                         if amounts[to] > 0. {
-                            let sum = all[to].get_or_insert_with(|| Box::new([0.; BONE_COUNT]));
-                            self.nodes[from].hold.add_to(sum, 1.);
+                            all[to].add_hold(&self.nodes[from].hold, 1.);
                         }
                     }
                 }
             }
             for (i, sum) in all.into_iter().enumerate() {
-                if let Some(sum) = sum {
-                    let around = Hold::strongest(&sum);
-                    self.nodes[i].hold = self.nodes[i].hold.mix(around, amounts[i]);
+                if sum.count > 0 {
+                    self.nodes[i].hold = self.nodes[i].hold.mix(sum.strongest(), amounts[i]);
                 }
             }
             for i in 0..self.nodes.len() {

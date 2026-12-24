@@ -74,7 +74,7 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
     let p = skier.origin.xyz + turned(real, pos) + moved;
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
-    return Body(frame.vp * vec4f(p, 1.), p, turned(real, n.xyz), pos, cloth, edge * vec4f(.25, .25, .25, 1.),
+    return Body(onScreen(p), p, turned(real, n.xyz), pos, cloth, edge * vec4f(.25, .25, .25, 1.),
         vec3f(n.w, f32(slot.y) / 255., squeeze), slot.x);
 }
 
@@ -112,11 +112,43 @@ fn inside(d: f32, w: f32) -> f32 {
     return saturate(d / max(w, 1e-5) + .5);
 }
 
+// Drawings on a ski: distance into the second and the third colour. `at.x` goes
+// across, positive on the outside of the pair, `at.y` along from the boot;
+// `ends` are tail and tip.
+fn topsheet(design: u32, at: vec2f, ends: vec2f) -> vec2f {
+    let s = at.y;
+    switch design {
+        case 0u: {
+            let d = s + .9 * at.x;
+            let bands = max(.13 - abs(d - .52), .09 - abs(d + .46));
+            return vec2f(bands, max(.012 - abs(d - .355), .012 - abs(d + .335)));
+        }
+        case 1u: {
+            let d = s + 1.3 * abs(at.x);
+            let front = max(.020 - abs(d - .38), .030 - abs(d - .47));
+            let back = max(.020 - abs(d + .38), .030 - abs(d + .47));
+            return vec2f(max(front, d - .56), max(back, -.56 - d));
+        }
+        case 2u: {
+            return vec2f(at.x, .003 - abs(at.x));
+        }
+        case 3u: {
+            let start = min(s - ends.x - .10, ends.y - .16 - s) * .3;
+            let thin = max(.0032 - abs(at.x - .007), .0032 - abs(at.x - .019));
+            return vec2f(min(.0085 - abs(at.x + .017), start), min(thin, start));
+        }
+        default: {
+            let d = max(s - ends.y + .30, ends.x + .20 - s) + .8 * at.x * sign(s);
+            return vec2f(d, .008 - abs(d + .026));
+        }
+    }
+}
+
 // Colours of a piece. `at` is metres around and along it, `bind` its place on
-// the standing skier, `w` the width of a pixel, m.
-fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32) -> vec3f {
+// the standing skier, `w` the width of a pixel and `line` that of its edges, m.
+fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line: vec2f) -> vec3f {
     let kind = u32(m.pattern + .5);
-    let size = m.span.z;
+    let size = abs(m.span.z);
     let q = at / size;
     let soft = w / size;
     var c = m.main;
@@ -144,7 +176,8 @@ fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32) -> ve
             three = saturate((b - .90) / max(f, .012) + .5);
         }
         case 4u: {
-            let t = saturate((bind.y - m.span.x) / max(m.span.y - m.span.x, .01));
+            let along = select(bind.y, at.y, m.span.z < 0.);
+            let t = saturate((along - m.span.x) / max(m.span.y - m.span.x, .01));
             // Rasterised, like a print.
             let dots = (hash(floor(at * 420.)) - .5) * .10 * saturate(.0024 / max(w, 1e-5));
             two = smoothstep(.72, .12, t + dots);
@@ -182,9 +215,14 @@ fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32) -> ve
     }
     c = mix(c, m.second, two);
     c = mix(c, m.trim, three);
-    c = mix(c, m.second, inside(edge.x, w));
+    c = mix(c, m.second, inside(edge.x, line.x));
+    if m.span.z < 0. {
+        let lines = topsheet(u32(max(m.span.w, 0.) + .5), at, m.span.xy);
+        c = mix(c, m.second, inside(lines.x, w));
+        return mix(c, m.trim, inside(lines.y, w));
+    }
     let trim = select(edge.y, m.span.w - abs(edge.y), m.span.w >= 0.);
-    return mix(c, m.trim, inside(trim, w));
+    return mix(c, m.trim, inside(trim, line.y));
 }
 
 // Height of the small folds and of the weave, m.
@@ -249,8 +287,11 @@ struct Shade {
     let dx = dpdx(t.p);
     let dy = dpdy(t.p);
     // Width of a pixel on the cloth, m.
-    let w = max(length(fwidth(t.cloth)) * .7, 1e-5);
-    let line = max(max(fwidth(t.edge.x), fwidth(t.edge.y)), 1e-5);
+    let pixel = length(fwidth(t.p));
+    // Never far from its width in the world: at a crown the coordinates run
+    // together, and where two pieces meet they jump.
+    let w = clamp(length(fwidth(t.cloth)) * .7, 1e-5, 2. * pixel);
+    let line = clamp(fwidth(t.edge), vec4f(1e-5), vec4f(1.5 * pixel));
     let flat_n = normalize(t.n);
     var n = flat_n;
     let open = saturate(t.state.x);
@@ -281,16 +322,16 @@ struct Shade {
         }
     }
 
-    var dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, max(w, line));
+    var dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)));
     var gloss = saturate(m.gloss);
     let seam = abs(t.edge.z);
     if m.seam > 0. {
         // A dark join with a row of stitches beside it.
-        let join = inside(m.seam * .5 - seam, line) * saturate(1.6 - w * 260.);
+        let join = inside(m.seam * .5 - seam, line.z) * saturate(1.6 - w * 260.);
         dye *= 1. - .62 * join;
         if weave == SHELL || weave == NYLON || weave == LEATHER {
             let run = abs(fract((t.cloth.x + t.cloth.y) / .0085) - .5) * 2.;
-            let stitch = inside(.0007 - abs(seam - .0042), line) * step(.35, run) * saturate(1.4 - w * 700.);
+            let stitch = inside(.0007 - abs(seam - .0042), line.z) * step(.35, run) * saturate(1.4 - w * 700.);
             dye = mix(dye, dye * .45 + .22, stitch);
         }
     }
@@ -313,6 +354,9 @@ struct Shade {
         snow = saturate(max(deep, dust));
         n = normalize(mix(n, flat_n + (vec3f(grain(s * 70.), grain(s * 70. + 9.), grain(s * 70. + 21.)) - .5) * .9, deep * .8));
     }
+    // Only fresh snow is as white as that: white plastic keeps its shape.
+    let bright = max(dye.x, max(dye.y, dye.z));
+    dye *= 1. - .24 * bright * bright * bright;
     dye = mix(dye, vec3f(.90, .94, .99), snow);
     gloss *= 1. - snow;
 

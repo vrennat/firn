@@ -74,6 +74,20 @@ impl Trunk {
         slice.at(angle) + slice.out(angle) * lift
     }
 
+    /// `p`, or the nearest place level with it that is `gap` outside.
+    pub fn outside(&self, p: Vec3, gap: f32) -> Vec3 {
+        let slice = self.at(p.y).grown(gap);
+        let (x, z) = (p.x, p.z - slice.z);
+        let deep = if z > 0. { slice.front } else { slice.back };
+        let power = 2. / slice.square;
+        let reach = (x / slice.side).abs().powf(power) + (z / deep).abs().powf(power);
+        if reach >= 1. || reach < 1e-6 {
+            return p;
+        }
+        let grow = reach.powf(-1. / power);
+        Vec3::new(x * grow, p.y, slice.z + z * grow)
+    }
+
     /// The angle at which a level line in direction `x` over `z` meets the edge.
     pub fn angle(&self, y: f32, x: f32, front: bool) -> f32 {
         let slice = self.at(y);

@@ -5,7 +5,7 @@ use super::figure::SIDES;
 use super::head::{Dome, Head, fold};
 use super::headwear;
 use super::material::{Material, Slot, Weave, shade};
-use super::{Maker, Style, jacket};
+use super::{Detail, Maker, Style, jacket};
 use crate::character::look::Part;
 use crate::character::skeleton::Bone;
 use glam::{Quat, Vec2, Vec3};
@@ -59,15 +59,16 @@ fn paint(m: &mut Maker<'_>, gloss: f32) {
     );
 }
 
-/// Hair on the head itself. Flat under a hat.
-fn cap(m: &Maker<'_>, s: &mut Surface, thick: f32, wild: f32, low: f32) {
+/// Hair on the head itself, down to `low` at the nape. Flat under a hat, and
+/// tucked in where longer hair lies over it.
+fn cap(m: &Maker<'_>, s: &mut Surface, thick: f32, wild: f32, low: f32, under: bool) {
     let h = Head::new(m);
     let hidden = headwear::covers_hair(m);
     let thick = if hidden { thick.min(0.004) } else { thick };
     let wild = if hidden { 0. } else { wild };
     let dome = Dome {
         centre: Vec3::new(0., 0.078, 0.),
-        half: [0.077, 0.107, 0.091, 0.101].map(|r| r + thick),
+        half: [0.077, 0.110, 0.091, 0.101].map(|r| r + thick),
     };
     // Hairline: high in front, down before the ears, low at the nape.
     let edge = |lon: f32| {
@@ -93,7 +94,16 @@ fn cap(m: &Maker<'_>, s: &mut Surface, thick: f32, wild: f32, low: f32) {
         let sweep = step(1.2, 0.2, a.abs()) * step(0., 0.25, up) * step(0.9, 0.4, up);
         let lift = (tuft * 1.6 + sweep * 1.2 * (1. + 0.4 * a.sin())) * thick * wild;
         let root = step(0.12, 0., up) * thick * 0.9;
-        Node::new(p + out * (lift - root), Slot::Hair, h.hold())
+        let tuck = if under { step(1.2, 1.6, a.abs()) } else { 0. };
+        let root = mix(root, step(0.3, 0.05, up) * (0.003 + thick * 0.3), tuck);
+        // The skull is squarer than an egg.
+        let p = p + out * (lift - root);
+        let p = if p.y < 0.176 {
+            h.skull.outside(p, 0.0025)
+        } else {
+            p
+        };
+        Node::new(p, Slot::Hair, h.hold())
             .cloth(a * 0.09 + up * 0.03, up * 0.2)
             .panels(-0.2, -0.004 - tuft * 0.01)
             .snow(0.7)
@@ -106,7 +116,7 @@ fn cap(m: &Maker<'_>, s: &mut Surface, thick: f32, wild: f32, low: f32) {
 fn crop(m: &mut Maker<'_>, thick: f32, wild: f32) {
     paint(m, 0.2);
     let mut s = Surface::default();
-    cap(m, &mut s, thick, wild, 0.012);
+    cap(m, &mut s, thick, wild, 0.012, false);
     m.add(&s);
 }
 
@@ -130,7 +140,7 @@ fn hang(t: f32) -> Hold {
 fn bob(m: &mut Maker<'_>) {
     paint(m, 0.4);
     let mut s = Surface::default();
-    cap(m, &mut s, 0.016, 0.2, 0.020);
+    cap(m, &mut s, 0.016, 0.2, 0.020, true);
     curtain(m, &mut s, -0.055, 0.012);
     m.add(&s);
 }
@@ -147,10 +157,11 @@ fn curtain(m: &Maker<'_>, s: &mut Surface, low: f32, curl: f32) {
             let u = c as f32 / (cols - 1) as f32 * 2. - 1.;
             let lon = PI + u * 1.95;
             let side = 1. - u.abs();
-            let y = mix(0.092, low + 0.010 * (1. - side), v);
+            let y = mix(0.105, low + 0.010 * (1. - side), v);
             let (si, co) = lon.sin_cos();
             let wave = 0.0035 * (lon * 11.).sin() * step(0.1, 0.8, v);
             let full = 0.012 * (PI * v).sin()
+                - 0.007 * step(0.14, 0., v)
                 - 0.6 * curl * step(0.6, 1., v)
                 - hat * step(0.3, 0., v)
                 - if inside { 0.009 } else { 0. };
@@ -173,7 +184,7 @@ fn curtain(m: &Maker<'_>, s: &mut Surface, low: f32, curl: f32) {
 fn long(m: &mut Maker<'_>) {
     paint(m, 0.42);
     let mut s = Surface::default();
-    cap(m, &mut s, 0.013, 0.2, 0.015);
+    cap(m, &mut s, 0.013, 0.2, 0.015, true);
     let h = Head::new(m);
     let clear = clearance(m);
     let (rows, cols) = (m.n(19), m.n(26));
@@ -183,12 +194,13 @@ fn long(m: &mut Maker<'_>) {
             let v = r as f32 / (rows - 1) as f32;
             let u = c as f32 / (cols - 1) as f32 * 2. - 1.;
             let lon = PI + u * mix(1.85, 0.95, step(0., 0.7, v));
-            let y = mix(0.095, -0.235 + 0.035 * u * u, v);
+            let y = mix(0.110, -0.235 + 0.035 * u * u, v);
             let (si, co) = lon.sin_cos();
             // Around the skull first, then out over the collar.
             let over = step(0.03, -0.09, y) * (clear + 0.030) + 0.012 * step(-0.1, -0.2, y);
             let strands = 0.004 * (lon * 9. + (v * 7.).sin()).sin() * step(0.1, 0.5, v);
-            let full = 0.010 * (PI * v).sin() + strands - if inside { 0.010 } else { 0. };
+            let full = 0.010 * (PI * v).sin() - 0.007 * step(0.12, 0., v) + strands
+                - if inside { 0.010 } else { 0. };
             let p = Vec3::new(
                 si * (0.088 + full + over * 0.25),
                 y,
@@ -207,7 +219,7 @@ fn long(m: &mut Maker<'_>) {
 fn ponytail(m: &mut Maker<'_>) {
     paint(m, 0.45);
     let mut s = Surface::default();
-    cap(m, &mut s, 0.007, 0.05, 0.022);
+    cap(m, &mut s, 0.007, 0.05, 0.022, false);
     let h = Head::new(m);
     let clear = clearance(m);
     // Low enough to come out under a hat.
@@ -297,7 +309,7 @@ fn plait(
 fn braids(m: &mut Maker<'_>) {
     paint(m, 0.35);
     let mut s = Surface::default();
-    cap(m, &mut s, 0.007, 0.05, 0.022);
+    cap(m, &mut s, 0.007, 0.05, 0.022, false);
     let h = Head::new(m);
     for sign in SIDES {
         // Forward over the shoulders, on the chest.
@@ -314,7 +326,10 @@ fn braids(m: &mut Maker<'_>) {
                 t,
             );
             let x = curve(&[(0., 0.080), (0.25, 0.094), (0.5, 0.098), (1., 0.084)], t);
-            Vec3::new(sign * x, y, z)
+            // Over collar and jacket.
+            let p = h.to(Vec3::new(sign * x, y, z));
+            let clear = m.outer.outside(p, 0.013 * h.size);
+            (p.lerp(clear, step(0.02, -0.03, y)) - h.origin) / h.size
         };
         let hold = |t: f32| {
             let chest = m.fig.trunk_hold(h.to(line(t)));
@@ -331,9 +346,13 @@ fn curls(m: &mut Maker<'_>) {
     let mut s = Surface::default();
     let h = Head::new(m);
     let hat = headwear::covers_hair(m);
-    cap(m, &mut s, 0.02, 0.3, 0.020);
+    cap(m, &mut s, 0.026, 0.2, 0.020, false);
     // Many small balls: a crown of them, or only what a hat lets out.
-    let count = if m.small() { 74 } else { 34 };
+    let count = match m.detail {
+        Detail::Close | Detail::Near => 96,
+        Detail::Middle => 40,
+        Detail::Far => 32,
+    };
     let dome = Dome {
         centre: Vec3::new(0., 0.078, -0.006),
         half: [0.098, 0.116, 0.092, 0.116],
@@ -350,12 +369,12 @@ fn curls(m: &mut Maker<'_>) {
             (p, mix(0.015, 0.021, wide))
         } else {
             let lat = mix(-0.55, 1.45, t.powf(0.8));
-            if lat < 0.42 && fold(lon).abs() < 1.15 {
+            if lat < 0.50 && fold(lon).abs() < 1.15 {
                 continue;
             }
             (dome.at(lon, lat), mix(0.021, 0.030, wide))
         };
-        let size = r * h.size * if m.small() { 1. } else { 1.35 };
+        let size = r * h.size * if m.small() { 1. } else { 1.4 };
         let turn = Quat::from_rotation_y(lon);
         s.lump(h.to(p), turn, Vec3::splat(size), 1., [5, 8], |u| {
             Node::new(Vec3::ZERO, Slot::Hair, h.hold())
@@ -372,7 +391,7 @@ fn locs(m: &mut Maker<'_>) {
     paint(m, 0.1);
     let mut s = Surface::default();
     let h = Head::new(m);
-    cap(m, &mut s, 0.010, 0.3, 0.020);
+    cap(m, &mut s, 0.010, 0.3, 0.020, true);
     let clear = clearance(m);
     let count = m.n(17);
     let rows = m.n(12);
@@ -384,13 +403,14 @@ fn locs(m: &mut Maker<'_>) {
         let path: Vec<_> = (0..rows)
             .map(|k| {
                 let t = k as f32 / (rows - 1) as f32;
-                let y = 0.085 - long * t;
+                let y = 0.120 - long * t;
                 let over = step(0.02, -0.08, y) * (clear * co.abs() + 0.022);
+                let root = 0.022 * step(0.16, 0., t);
                 let drift = 0.006 * (t * 5. + i as f32 * 1.9).sin() * t;
                 let p = Vec3::new(
-                    si * (0.093 + over * 0.4) + drift,
+                    si * (0.093 - root + over * 0.4) + drift,
                     y,
-                    co * (0.105 + over) + drift * 0.5,
+                    co * (0.105 - root + over) + drift * 0.5,
                 );
                 (h.to(p), 0.0092 * step(1.15, 0.85, t).max(0.6) * h.size)
             })

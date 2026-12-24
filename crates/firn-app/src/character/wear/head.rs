@@ -159,11 +159,7 @@ pub(super) fn head(m: &mut Maker<'_>, eyes: bool) {
             Vec3::new(0.007, 0.030, 0.018) * h.size,
             0.85,
             [m.n(7), m.n(9)],
-            |u| {
-                Node::new(Vec3::ZERO, Slot::Skin, h.hold())
-                    .panels(0.3 - Vec3::new(u.x * sign - 1., u.y, u.z).length(), -0.2)
-                    .snow(0.)
-            },
+            |_| Node::new(Vec3::ZERO, Slot::Skin, h.hold()).snow(0.),
         );
         if eyes && m.small() {
             let at = h.to(Vec3::new(sign * 0.031, 0.065, 0.0705));

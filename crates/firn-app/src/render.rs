@@ -401,6 +401,16 @@ impl Renderer {
         self.animator.fit(look.body);
     }
 
+    /// The player's skier as last posed.
+    pub fn own(&self) -> crate::character::draw::Shown {
+        crate::character::draw::Shown {
+            pose: self.pose.clone(),
+            look: self.look,
+            skis: self.animator.skis(),
+            fade: 1.,
+        }
+    }
+
     pub fn camera_cut(&mut self) {
         self.history = None;
     }
@@ -540,12 +550,7 @@ impl Renderer {
             extras,
             self.pose.origin,
         );
-        let own = crate::character::draw::Shown {
-            pose: self.pose.clone(),
-            look: self.look,
-            skis: self.animator.skis(),
-            fade: 1.,
-        };
+        let own = self.own();
         let shown = std::iter::once(&own).chain(&self.others);
         self.skiers.place(g, view.eye, vp, shown);
         let start = crate::shell::now();

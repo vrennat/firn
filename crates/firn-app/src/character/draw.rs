@@ -113,9 +113,9 @@ const REACH: f32 = 1.9;
 /// Farther skiers cast no shadow, m.
 const SHADOW: f32 = 85.;
 /// Distances at which the simpler meshes take over, m, for a lens of 45
-/// degrees. The skier is then about 330 and 100 pixels high in a window of
-/// 2000.
-const SIMPLER: [f32; 2] = [13., 42.];
+/// degrees. The skier is then about 1300, 330 and 100 pixels high in a window
+/// of 2000.
+const SIMPLER: [f32; 3] = [3.4, 13., 42.];
 
 impl Skiers {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
@@ -179,6 +179,9 @@ impl Skiers {
         // 1 for a lens of 45 degrees.
         let zoom = rows[1].truncate().length() * (std::f32::consts::PI / 8.).tan();
         self.count = 0;
+        // Clothes take a few milliseconds to make. The first skier, the
+        // player's own, gets them at once; the others wait for their turn.
+        let mut spare = 1;
         for skier in shown {
             if skier.fade <= 0. {
                 continue;
@@ -196,12 +199,12 @@ impl Skiers {
                 continue;
             }
             let far = at.length() / zoom.max(0.1);
-            place.detail = match SIMPLER.iter().position(|&d| far < d) {
-                Some(0) => Detail::Near,
-                Some(_) => Detail::Middle,
-                None => Detail::Far,
-            };
-            place.dress(&g.device, &skier.look, skier.skis);
+            let level = SIMPLER.iter().filter(|&&d| far > d).count();
+            place.detail = Detail::ALL[level];
+            let now = i == 0 || spare > 0;
+            if place.dress(&g.device, &skier.look, skier.skis, now) {
+                spare = 0;
+            }
             let mut data = Skier {
                 origin: at.extend(skier.pose.snow_cling),
                 state: Vec4::new(skier.fade.min(1.), 0., 0., 0.),
@@ -230,7 +233,9 @@ impl Skiers {
             if !(if stage == 0 { place.casts } else { place.seen }) {
                 continue;
             }
-            let Some(mesh) = &place.meshes[place.detail as usize] else {
+            // Until the right mesh is made another one will do.
+            let right = place.meshes[place.detail as usize].as_ref();
+            let Some(mesh) = right.or(place.meshes.iter().flatten().next()) else {
                 continue;
             };
             p.set_bind_group(2, &place.group, &[]);
@@ -269,25 +274,28 @@ impl Place {
     }
 
     /// Makes only what is missing: a mesh for a new shape, a table for new
-    /// colours.
-    fn dress(&mut self, d: &Device, look: &Look, skis: SkiPreset) {
+    /// colours. Without `now` a missing mesh stays missing and the old clothes
+    /// stay on. Tells whether a mesh was made.
+    fn dress(&mut self, d: &Device, look: &Look, skis: SkiPreset, now: bool) -> bool {
         let shape = Shape::of(look, skis);
-        if shape != self.shape {
-            self.meshes = Default::default();
+        let fits = shape == self.shape && self.meshes[self.detail as usize].is_some();
+        if fits && *look == self.look || !fits && !now {
+            return false;
         }
-        let mesh = &mut self.meshes[self.detail as usize];
-        if mesh.is_none() || *look != self.look {
-            let ski = SkiShape::preset(skis);
-            let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-            if mesh.is_none() {
-                let (made, table) = wear::build(look, &skeleton, &ski, self.detail);
-                *mesh = Some(Mesh::new(d, &made));
-                self.table = table;
-            } else {
-                self.table = wear::table(look, &skeleton, &ski);
+        let ski = SkiShape::preset(skis);
+        let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
+        if fits {
+            self.table = wear::table(look, &skeleton, &ski);
+        } else {
+            if shape != self.shape {
+                self.meshes = Default::default();
             }
+            let (made, table) = wear::build(look, &skeleton, &ski, self.detail);
+            self.meshes[self.detail as usize] = Some(Mesh::new(d, &made));
+            self.table = table;
         }
         self.shape = shape;
         self.look = *look;
+        !fits
     }
 }

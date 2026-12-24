@@ -123,6 +123,12 @@ impl Material {
         self.span = [low, high, size, self.span[3]];
     }
 
+    /// The same for a piece that lies flat: a fade runs along it, from `back`
+    /// to `front`. The sign of the size tells the shader.
+    pub fn fit_flat(&mut self, back: f32, front: f32) {
+        self.span = [back, front, -0.65, self.span[3]];
+    }
+
     /// The three colours of a choice, laid out in its pattern.
     pub fn of(choice: Choice, weave: Weave) -> Self {
         Self::new(choice.dyes.map(|d| d.linear()), weave).pattern(choice.pattern)
@@ -142,6 +148,10 @@ impl Material {
     pub fn piping(mut self, half: f32) -> Self {
         self.span[3] = half;
         self
+    }
+    /// A drawing for a piece that lies flat, in place of piping.
+    pub fn drawn(self, design: u8) -> Self {
+        self.piping(f32::from(design))
     }
     pub fn gloss(mut self, gloss: f32) -> Self {
         self.gloss = gloss;

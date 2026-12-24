@@ -6,7 +6,7 @@
 use super::cloth::{Hold, Node, Surface, mix, step};
 use super::figure::SIDES;
 use super::material::{Material, Slot, Weave, shade};
-use super::{Detail, Maker, Style};
+use super::{Maker, Style};
 use crate::character::look::Part;
 use crate::character::skeleton::Bone;
 use glam::{Vec2, Vec3};
@@ -89,7 +89,7 @@ fn glove(m: &Maker<'_>, cut: &Cut, s: &mut Surface, side: usize) {
     let to = |p: Vec3| origin + turn * (Vec3::new(p.x * out, p.y, p.z) * size);
     let hold = Hold::one(hand);
     let node = |slot: Slot| Node::new(Vec3::ZERO, slot, hold).snow(0.75).crease(0.15);
-    let near = m.detail == Detail::Near;
+    let near = m.small();
 
     // Palm and back of the hand: a box that narrows to the wrist.
     let rows = m.n(9);

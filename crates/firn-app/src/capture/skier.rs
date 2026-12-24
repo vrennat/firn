@@ -1,17 +1,19 @@
 //! Contact sheets of the skier: one row for each pose, one column for each side.
 //! `POSES=turn,crash VIEWS=front,chase firn-app --capture skier --out DIR --size 420x520`.
 //! `--size` is one picture of the sheet. `LOOKS=all` or a list of places in
-//! `data/looks.ron`, `random7` or text codes makes a row for each look, and
+//! `data/looks.ron`, `Jacket` for all jackets, `random7` or text codes makes a
+//! row for each look, and
 //! `COLUMNS=5` puts so many pictures side by side.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::camera::View;
-use crate::character::look::{Look, presets};
+use crate::character::look::{Look, Part, presets};
 use firn_sim::{
     math::Pose,
     pilot::{Pilot, Plan},
     sim::Spawn,
     skier::SkierTuning,
     snapshot::{SkierMode, Snapshot},
+    terrain::Terrain,
     test_hill::Lane,
 };
 use glam::DVec3;
@@ -154,9 +156,17 @@ impl Scene {
             "side" => from(0.1, -4.7, 0.45, 28., middle),
             "back" => from(-4.6, -0.4, 0.8, 28., middle),
             "close" => from(1.5, -0.95, 0.3, 32., s.upper.p + DVec3::Y * 0.17),
+            "face" => from(1.0, -0.6, 0.12, 24., s.upper.p + DVec3::Y * 0.36),
+            "nape" => from(-1.0, -0.8, 0.25, 26., s.upper.p + DVec3::Y * 0.3),
+            "feet" => from(1.7, -1.9, 1.5, 32., feet + front * 0.25),
+            "hands" => from(1.6, 1.6, 0.5, 20., middle + front * 0.42 + left * 0.33),
             "far" => from(-11., 5., 3., 28., middle),
             "chase" => self.chase,
-            _ => return Err(format!("unknown view {name}, expected one of {VIEWS:?}")),
+            _ => {
+                return Err(format!(
+                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, hands or far"
+                ));
+            }
         })
     }
 }
@@ -210,16 +220,72 @@ fn list(name: &str, all: &[&str]) -> Vec<String> {
     }
 }
 
-/// A place in the list of presets, `random` with a seed, or a text code.
-fn look(name: &str) -> Result<Look, String> {
+/// A place in the list of presets, the name of a part for all its styles,
+/// `random` with a seed, or a text code.
+fn look(name: &str) -> Result<Vec<Look>, String> {
     if let Some(seed) = name.strip_prefix("random") {
-        return Ok(Look::random(seed.parse().unwrap_or(0)));
+        return Ok(vec![Look::random(seed.parse().unwrap_or(0))]);
+    }
+    if name == "all" {
+        return Ok(presets().iter().map(|p| p.look).collect());
+    }
+    if let Some(part) = Part::ALL.into_iter().find(|p| p.label() == name) {
+        let with = |style| {
+            let mut look = Look::default();
+            // Nothing in front of what is to be seen.
+            if matches!(part, Part::Hair | Part::Face | Part::Eyewear | Part::Jacket) {
+                look.part_mut(Part::Scarf).style = 0;
+            }
+            if part == Part::Hair {
+                for (part, style) in [
+                    (Part::Headwear, 6),
+                    (Part::Eyewear, 4),
+                    (Part::Face, 0),
+                    (Part::Jacket, 4),
+                    (Part::Pack, 0),
+                ] {
+                    look.part_mut(part).style = style;
+                }
+            }
+            look.part_mut(part).style = style as u8;
+            look
+        };
+        return Ok((0..part.styles().len()).map(with).collect());
     }
     let preset = name.parse().ok().and_then(|i: usize| presets().get(i));
     match preset {
-        Some(preset) => Ok(preset.look),
-        None => Look::from_code(name).map_err(|e| format!("{name}: {e}")),
+        Some(preset) => Ok(vec![preset.look]),
+        None => Look::from_code(name)
+            .map(|l| vec![l])
+            .map_err(|e| format!("{name}: {e}")),
     }
+}
+
+/// With `CROWD=15` in the environment, so many other skiers beside and before
+/// the player's own, as far away as in a race. `FADE=0.5` makes them half there.
+pub(super) fn crowd(renderer: &mut Renderer, view: View, hill: &dyn Terrain) {
+    let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
+    let Some(count) = number("CROWD") else {
+        return;
+    };
+    let own = renderer.own();
+    let ahead = (view.direction * DVec3::new(1., 0., 1.)).normalize_or(DVec3::Z);
+    let left = DVec3::Y.cross(ahead);
+    let fade = number("FADE").unwrap_or(1.) as f32;
+    renderer.others = (0..count as usize)
+        .map(|i| {
+            let (row, seat) = (i / 5, i % 5);
+            let far = [2.2, 9., 24.][row.min(2)] + 1.3 * (seat % 2) as f64;
+            let side = (seat as f64 - 2.) * (1.5 + far * 0.13);
+            let mut other = own.clone();
+            let at = other.pose.origin + ahead * far + left * side;
+            let climb = hill.height(at.x, at.z) - hill.height(own.pose.origin.x, own.pose.origin.z);
+            other.pose.origin = at + DVec3::Y * climb;
+            other.look = Look::random(i as u64 + 3);
+            other.fade = fade;
+            other
+        })
+        .collect();
 }
 
 pub(super) fn run(
@@ -233,11 +299,11 @@ pub(super) fn run(
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let looks = match std::env::var("LOOKS").as_deref() {
-        Ok("all") => presets().iter().map(|p| p.look).collect(),
         Ok(_) => list("LOOKS", &[])
             .iter()
             .map(|n| look(n))
-            .collect::<Result<_, _>>()?,
+            .collect::<Result<Vec<_>, _>>()?
+            .concat(),
         Err(_) => vec![Look::default()],
     };
     let columns = std::env::var("COLUMNS").ok().and_then(|v| v.parse().ok());
@@ -249,8 +315,10 @@ pub(super) fn run(
         let mut scene = Scene::new(pose, &mut renderer)?;
         for name in &views {
             let view = scene.view(name)?;
-            // The second picture has settled light and shadows.
-            for _ in 0..2 {
+            // The second picture has settled light and shadows, and each skier
+            // of a crowd takes a picture to dress.
+            for _ in 0..2 + renderer.others.len() {
+                crowd(&mut renderer, view, &*scene.ride.hill);
                 renderer.camera_cut();
                 renderer.draw(
                     gpu,
