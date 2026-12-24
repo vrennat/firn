@@ -564,7 +564,11 @@ impl Camera {
         // individual mogul normals. Predict descent before filtering height.
         let ground =
             |offset: f64| terrain.height(p.x + yaw.sin() * offset, p.z + yaw.cos() * offset);
-        let pitch = ((ground(5.) - ground(-2.)) / 7.).atan();
+        let mut pitch = ((ground(5.) - ground(-2.)) / 7.).atan();
+        if rig.aloft > 0. {
+            // Over an edge the skier flies on, and the camera with them.
+            pitch = pitch.max(flight::path(s.velocity, 5.) - self.cfg.air.edge);
+        }
         if !self.ready {
             self.height = p.y;
             self.boom = 1.;
