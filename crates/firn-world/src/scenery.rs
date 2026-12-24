@@ -663,8 +663,6 @@ pub(crate) struct Lines {
     clear: Vec<bool>,
 }
 const FAR: f64 = 96.;
-/// Kept clear past a lip: four seconds and more for somebody who lands at 18 m/s, m.
-const LANDING: f64 = 105.;
 /// Room for a skier on either side of a line, m.
 pub const OPEN: f64 = 12.5;
 /// The same around the start of a drop, where also only `SPARSE` of all solid
@@ -720,12 +718,12 @@ impl Lines {
         }
         for jump in mountain.jumps() {
             let ((x, z), (dx, dz)) = mountain.lip(jump);
-            for b in posts(z, LANDING + 16.) {
-                for a in posts(x, LANDING + 16.) {
+            for b in posts(z, 96.) {
+                for a in posts(x, 96.) {
                     let (p, q) = (a as f64 * 4. - x, b as f64 * 4. - z);
                     let run = p * dx + q * dz;
                     let side = (p * dz - q * dx).abs() - 1.6 * jump.width - 3.;
-                    let past = (-44. - run).max(run - LANDING).max(0.);
+                    let past = (-44. - run).max(run - 74.).max(0.);
                     let free = &mut lines.free[b * m + a];
                     let away = smoothstep(0., 16., past.hypot(side.max(0.)));
                     *free = free.min(away as f32);
