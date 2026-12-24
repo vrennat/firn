@@ -467,8 +467,16 @@ mod tests {
             painted(&ctx, session, size, vec![press(true)]);
             painted(&ctx, session, size, vec![press(false)]).1
         };
-        // It comes after every mountain and park.
-        let hill = UiCommand::SelectPlace(firn_world::mountains().len());
+        // It comes after every mountain and park, too far down for this window.
+        // Keys have been there and gone back up, so the list is scrolled to it.
+        let last = firn_world::mountains().len();
+        let hill = UiCommand::SelectPlace(last);
+        session.places_focus = last;
+        session.scroll_to_focus = true;
+        for _ in 0..90 {
+            painted(&ctx, &mut session, size, vec![]);
+        }
+        session.places_focus = 0;
         assert_eq!(click(&mut session, "TEST HILL"), hill);
         session.apply_command(hill);
         assert_eq!(click(&mut session, "GO THERE"), UiCommand::ChoosePlace);

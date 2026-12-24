@@ -23,10 +23,10 @@
             shoulder: 1.1,
         ),
         ridge: 1.0,
-        sides: 12.0,
+        sides: 2.8,
         lanes: [
             (
-                name: "Short Fuse", tagline: "Slalom. Quick turns between single poles", level: Blue, x: 270, half: 15, drop: 71,
+                name: "Short Fuse", tagline: "Slalom. Quick turns between single poles", level: Blue, x: 290, half: 15, drop: 71,
                 parts: [
                     Slope(13, 24),
                     Slope(6, 190),
@@ -37,7 +37,7 @@
                 ],
             ),
             (
-                name: "Long Reach", tagline: "Giant slalom. Long turns between panels, twice as fast", level: Red, x: 540, half: 19, drop: 120,
+                name: "Long Reach", tagline: "Giant slalom. Long turns between panels, twice as fast", level: Red, x: 556, half: 19, drop: 120,
                 parts: [
                     Slope(16, 30),
                     Slope(9, 220),

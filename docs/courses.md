@@ -10,6 +10,9 @@ stays without any score.
   gate. The hill gets you going, the clock starts at the wand.
 - Ski between the two poles of every gate, red and blue in turn. The thick pole is
   the one to turn around, and the blue dye on the snow is a tidy way down.
+- A gate counts when the middle between your feet passes between the poles, or up to
+  0.25 m outside. So one ski on the wrong side of a pole is forgiven. In a real race
+  that is a straddle and a miss.
 - Poles bend over and spring back with a clack. Hitting one costs nothing.
 - A missed gate is shown at once and adds 2 seconds. The run goes on.
 - At two places on the way and at the finish you see how far you are behind (+) or
