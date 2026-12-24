@@ -33,6 +33,7 @@ use glam::{DQuat, DVec3, Mat4};
 use crate::mesh::SkinPose;
 
 use super::CharacterTuning;
+use super::fall::Strap;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
 use super::look::Body;
@@ -281,7 +282,12 @@ pub struct Animator {
     wrists: [DQuat; 2],
     /// Direction of the poles in the last frame, in the frame of the forearm.
     held: [DVec3; 2],
+    straps: [Strap; 2],
     ragdoll_blend: f64,
+    /// Seconds in which the stance of a skier comes back after a fall.
+    settle: f64,
+    /// Seconds left in which the skier brushes the snow off.
+    brush: f64,
     ski_offset: RigidTransform,
     at_pin: bool,
     last_ragdoll: [Pose; RAGDOLL_BODIES],
@@ -344,7 +350,10 @@ impl Animator {
             flight: Flight::default(),
             wrists: [DQuat::from_rotation_x(WRIST_REST); 2],
             held: [DQuat::from_rotation_x(WRIST_REST) * DVec3::NEG_Z; 2],
+            straps: Default::default(),
             ragdoll_blend: 0.0,
+            settle: tuning.ragdoll_blend_secs,
+            brush: 0.0,
             ski_offset: RigidTransform::IDENTITY,
             at_pin: false,
             last_ragdoll: [Pose::IDENTITY; RAGDOLL_BODIES],
@@ -475,10 +484,17 @@ impl Animator {
         let blend_secs = self.tuning.ragdoll_blend_secs.max(0.01);
         if snapshot.mode == SkierMode::Crashed {
             self.at_pin = false;
+            self.settle = blend_secs;
             self.ragdoll_blend = (self.ragdoll_blend + dt / blend_secs).min(1.0);
             self.last_ragdoll = snapshot.ragdoll;
         } else {
-            self.ragdoll_blend = (self.ragdoll_blend - dt / blend_secs).max(0.0);
+            if snapshot.events.contains(&SimEvent::BackUp) {
+                // On the skis by themselves: no cut to hide, and snow to lose.
+                self.settle = self.tuning.rise_blend_secs;
+                self.brush = self.tuning.brush_secs;
+                (self.shakeoff_delay, self.shakeoff_amp) = (0.25, 1.0);
+            }
+            self.ragdoll_blend = (self.ragdoll_blend - dt / self.settle.max(0.01)).max(0.0);
         }
         self.update_snow_cling(snapshot, dt);
         self.update_flight(snapshot, view, dt);
@@ -662,8 +678,13 @@ impl Animator {
         let on_powder = snapshot.skis[0].surface == SurfaceKind::Powder
             || snapshot.skis[1].surface == SurfaceKind::Powder;
 
-        if snapshot.mode == SkierMode::Crashed {
-            self.snow_cling = (self.snow_cling + 1.4 * dt).min(1.0);
+        self.brush = (self.brush - dt).max(0.0);
+        if snapshot.mode == SkierMode::Crashed && snapshot.rise < 0.3 {
+            // More of it the faster the body ploughs.
+            let speed = snapshot.velocity.length();
+            self.snow_cling = (self.snow_cling + 0.12 * speed.min(12.) * dt).min(1.0);
+        } else if snapshot.mode == SkierMode::Crashed || self.brush > 0.0 {
+            self.snow_cling = (self.snow_cling - 0.45 * dt).max(0.0);
         } else if on_powder && (avg_sink > 0.08 || avg_spray > 1.2) {
             let intensity =
                 ((avg_sink - 0.06) / 0.16).clamp(0.0, 1.0) + (avg_spray / 10.0).clamp(0.0, 0.6);
@@ -880,6 +901,15 @@ impl Animator {
                 (boot_fwd * 0.72 + pelvis_fwd * 0.28 + boot_left * (turn_drive + natural_out))
                     .normalize_or_zero();
 
+            let (thigh, shank) = if side_idx == 0 {
+                (RagdollBone::ThighL, RagdollBone::ShankL)
+            } else {
+                (RagdollBone::ThighR, RagdollBone::ShankR)
+            };
+            // In a fall the knee points where the fall has bent it.
+            let bent = rag[thigh as usize].q * DVec3::Z;
+            let knee_pole = knee_pole.lerp(bent, fall).normalize_or(boot_fwd);
+
             let sol = solve_two_bone(
                 hip_p,
                 boot_tf.p,
@@ -890,11 +920,6 @@ impl Animator {
                 true,
             );
 
-            let (thigh, shank) = if side_idx == 0 {
-                (RagdollBone::ThighL, RagdollBone::ShankL)
-            } else {
-                (RagdollBone::ThighR, RagdollBone::ShankR)
-            };
             let loose = if snapshot.mode == SkierMode::Crashed && snapshot.skis[side_idx].attached {
                 0.
             } else {
@@ -1371,7 +1396,16 @@ impl Animator {
             self.held[side_idx] = (lower.conjugate() * pole_dir).normalize_or(DVec3::NEG_Z);
             let pole_fwd = (hand_tf.q * DVec3::Z).normalize_or(spine3_tf.q * DVec3::Z);
             let pole_q = limb_frame(pole_dir, pole_fwd);
-            world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q.slerp(grip_q, fall));
+            let (length, strap) = (self.skeleton.pole_len, &mut self.straps[side_idx]);
+            let pole_q = if fall > 0. {
+                let grip = hand_tf.point(grip_offset);
+                let way = strap.swing(grip, length, spine3_tf.p, view.ground, dt);
+                pole_q.slerp(limb_frame(way, pole_fwd), fall)
+            } else {
+                strap.hold(grip_p, pole_q * DVec3::NEG_Y, length, snapshot.velocity);
+                pole_q
+            };
+            world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q);
         }
 
         // --- 5. SPRING BONES: SCARF, HOOD, JACKET HEM ---

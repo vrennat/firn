@@ -6,6 +6,7 @@
 
 pub mod animate;
 pub mod draw;
+mod fall;
 pub mod ik;
 mod joints;
 pub mod look;
@@ -58,6 +59,9 @@ pub struct CharacterTuning {
     pub hem_omega: f64,
     pub hem_zeta: f64,
     pub ragdoll_blend_secs: f64,
+    /// The same after getting up, and how long the skier brushes snow off then.
+    pub rise_blend_secs: f64,
+    pub brush_secs: f64,
     pub snow_cling_fade_secs: f64,
     pub micro_shake_scale: f64,
     pub breathing_hz: f64,
