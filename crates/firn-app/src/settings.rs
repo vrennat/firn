@@ -352,7 +352,9 @@ impl UserSettings {
         let Some(entries) = split_ron_struct_fields(src) else {
             return Self::default();
         };
-        let mut kept: Vec<String> = Vec::new();
+        // Retain the last decodable occurrence of each key. Duplicate keys
+        // would otherwise invalidate even the rebuilt, partially recovered RON.
+        let mut kept = std::collections::BTreeMap::new();
         for (key, raw_val) in entries {
             // CustomWeather is a sim contract with required fields. Recover
             // individual sliders here so older partial files remain useful.
@@ -386,13 +388,13 @@ impl UserSettings {
                     }
                 }
                 if let Ok(value) = ron::to_string(&weather) {
-                    kept.push(format!("{key}: {value}"));
+                    kept.insert(key, format!("{key}: {value}"));
                 }
                 continue;
             }
             let trial = format!("({key}: {raw_val})");
             if ron::from_str::<Self>(&trial).is_ok() {
-                kept.push(format!("{key}: {raw_val}"));
+                kept.insert(key, format!("{key}: {raw_val}"));
             } else if let Some(sub_entries) = split_ron_struct_fields(raw_val) {
                 let mut sub_kept: Vec<String> = Vec::new();
                 for (sk, sv) in sub_entries {
@@ -402,14 +404,14 @@ impl UserSettings {
                     }
                 }
                 if !sub_kept.is_empty() {
-                    kept.push(format!("{key}: ({})", sub_kept.join(", ")));
+                    kept.insert(key, format!("{key}: ({})", sub_kept.join(", ")));
                 }
             }
         }
         if kept.is_empty() {
             return Self::default();
         }
-        let rebuilt = format!("({})", kept.join(", "));
+        let rebuilt = format!("({})", kept.into_values().collect::<Vec<_>>().join(", "));
         ron::from_str::<Self>(&rebuilt)
             .unwrap_or_default()
             .sanitized()
@@ -446,7 +448,11 @@ impl UserSettings {
 fn split_ron_struct_fields(src: &str) -> Option<Vec<(&str, &str)>> {
     let trimmed = src.trim();
     let start = trimmed.find('(')?;
-    let end = trimmed.rfind(')')?;
+    // An interrupted write may end between fields or midway through a value.
+    let end = trimmed
+        .rfind(')')
+        .filter(|&i| trimmed[i + 1..].trim().is_empty())
+        .unwrap_or(trimmed.len());
     if end <= start {
         return None;
     }
@@ -653,6 +659,17 @@ pub fn default_storage() -> Box<dyn Storage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncated_settings_keep_complete_fields_and_version() {
+        let s = UserSettings::from_ron_recover("(schema_version: 19, fov: 78.0, rumble: ");
+        assert_eq!(s.schema_version, 19);
+        assert_eq!(s.fov, 78.0);
+        let s =
+            UserSettings::from_ron_recover("(fov: 70.0, hud: invalid, rumble: 0.25, fov: 79.0)");
+        assert_eq!(s.rumble, 0.25);
+        assert_eq!(s.fov, 79.0);
+    }
 
     #[test]
     fn settings_round_trip_through_memory_storage() {
