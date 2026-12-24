@@ -105,12 +105,14 @@ fn crystals(p: vec2f, v: vec3f, scale: f32, density: f32, radius: f32) -> f32 {
     let size = max(fwidth(q), vec2f(.0001));
     let dx = dpdx(q);
     let dy = dpdy(q);
+    // Evaluate derivatives uniformly, then reject unresolvable facets.
+    if h<1.-density || max(size.x,size.y)>=.26 {return 0.;}
     let signed = fract(q) - .18 - .64 * vec2f(hash(tile + 31.), hash(tile - 58.));
     let r = abs(vec2f(dot(signed, vec2f(dy.y, -dy.x)), dot(signed, vec2f(-dx.y, dx.x)))) / max(.00000001, abs(dx.x * dy.y - dx.y * dy.x));
     let shape = exp(-dot(r, r) * 1.6 / (radius * radius)) + .32 * smoothstep(.976,1.,h) * exp(-min(r.x, r.y) * 2.5 - max(r.x, r.y) * .32);
     let angle = dot(v, vec3f(h - .5, .42, hash(tile - 35.) - .5));
     let glow = smoothstep(.78, 1., cos(angle * 26. + h * 96.));
-    return shape * glow * step(1. - density, h) * (1. - smoothstep(.072, .26, max(size.x, size.y)));
+    return shape * glow * (1. - smoothstep(.072, .26, max(size.x, size.y)));
 }
 
 fn history(p: vec2f) -> f32 {
