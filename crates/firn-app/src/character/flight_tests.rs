@@ -1,7 +1,8 @@
 //! How the drawn skier moves from the lip to the snow.
 
+use super::look::Body;
 use super::pose_tests::on_snow;
-use super::{AnimView, Animator, Bone, CharacterTuning, animate::hinge_bend_angle};
+use super::{AnimView, Animator, Bone, CharacterTuning, SKI_BONES, animate::hinge_bend_angle};
 use crate::{mesh::SkinPose, runlog::Run};
 use firn_sim::{
     sim::TICK,
@@ -129,13 +130,15 @@ impl Seen {
 
 /// A plain drop onto flat ground from `height` metres at `speed`, from a second on
 /// the snow before it. `touch` changes what the simulation reports in the air.
-fn drop_from(
+pub(super) fn drop_from(
+    body: Body,
     height: f64,
     speed: f64,
     touch: impl Fn(f64, &mut Snapshot),
     mut see: impl FnMut(&Snapshot, &Animator, &SkinPose),
 ) -> Vec<Frame> {
     let mut anim = Animator::new(&CharacterTuning::default());
+    anim.fit(body);
     let edge = -0.5 * speed * DT;
     let ground = |_: f64, z: f64| if z <= edge { height } else { 0. };
     let view = AnimView {
@@ -184,7 +187,13 @@ fn drop_from(
 
 /// The same without a look at every frame.
 fn fall(secs: f64, touch: impl Fn(f64, &mut Snapshot)) -> Vec<Frame> {
-    drop_from(4.905 * secs * secs, 15., touch, |_, _, _| {})
+    drop_from(
+        Body::default(),
+        4.905 * secs * secs,
+        15.,
+        touch,
+        |_, _, _| {},
+    )
 }
 
 fn aloft(frames: &[Frame]) -> Vec<Frame> {
@@ -317,7 +326,7 @@ fn a_grab_holds_the_boot_and_lets_go_in_time() {
             s.control.draw = 1.;
             s.control.stick = stick;
         };
-        drop_from(height, 15., pulled, |s, anim, pose| {
+        drop_from(Body::default(), height, 15., pulled, |s, anim, pose| {
             if s.mode != SkierMode::Airborne {
                 return;
             }
@@ -362,28 +371,192 @@ fn boots_are_back_in_place_for_the_snow() {
             s.control.stick = 1.;
             s.control.draw = 1.;
         };
-        drop_from(4.905 * secs * secs, 15., held, |s, anim, pose| {
-            let skel = anim.skeleton();
-            let off = [Bone::BootL, Bone::BootR]
-                .into_iter()
-                .zip(&s.boots)
-                .map(|(bone, boot)| {
-                    let p = skel.world_bone_position(bone, pose.origin, &pose.bones);
-                    let q = skel.world_bone_rotation(bone, &pose.bones);
-                    (p - boot.p).length() + 0.3 * q.angle_between(boot.q)
-                })
-                .fold(0., f64::max);
-            if s.mode == SkierMode::Airborne {
-                most = most.max(off);
-                landing = Some(off);
-            } else if s.time < 1. - DT {
-                assert!(off < 0.002, "on the snow {off:.3} m off");
-            }
-        });
+        drop_from(
+            Body::default(),
+            4.905 * secs * secs,
+            15.,
+            held,
+            |s, anim, pose| {
+                let skel = anim.skeleton();
+                let off = [Bone::BootL, Bone::BootR]
+                    .into_iter()
+                    .zip(&s.boots)
+                    .map(|(bone, boot)| {
+                        let p = skel.world_bone_position(bone, pose.origin, &pose.bones);
+                        let q = skel.world_bone_rotation(bone, &pose.bones);
+                        (p - boot.p).length() + 0.3 * q.angle_between(boot.q)
+                    })
+                    .fold(0., f64::max);
+                if s.mode == SkierMode::Airborne {
+                    most = most.max(off);
+                    landing = Some(off);
+                } else if s.time < 1. - DT {
+                    assert!(off < 0.002, "on the snow {off:.3} m off");
+                }
+            },
+        );
         let landing = landing.unwrap();
         println!("{secs} s: {most:.3} m off at most, {landing:.3} at the snow");
         assert!(landing < 0.035, "{secs} s: {landing:.3} m at the snow");
         assert!(secs < 1. || most > 0.2, "the legs hardly move: {most:.3}");
+    }
+}
+
+/// Everything a player can ask of a skier in the air: stick and triggers.
+pub(super) const ASKED: [[f64; 2]; 8] = [
+    [0., 0.],
+    [1., 0.],
+    [-1., 0.],
+    [0., 1.],
+    [1., 1.],
+    [-1., 1.],
+    [1., -1.],
+    [-1., -1.],
+];
+
+/// Poses of flights with all of it.
+pub(super) fn poses(body: Body) -> Vec<SkinPose> {
+    let mut poses = vec![];
+    for (n, [stick, draw]) in ASKED.into_iter().enumerate() {
+        let secs = [1.1, 2.6][n % 2];
+        let mut frame = n;
+        let asked = |_: f64, s: &mut Snapshot| {
+            s.tick += 700 * n as u64;
+            s.control.stick = stick;
+            s.control.draw = draw;
+        };
+        drop_from(body, 4.905 * secs * secs, 15., asked, |s, _, pose| {
+            frame += 1;
+            if s.mode == SkierMode::Airborne && frame % 11 == 0 {
+                poses.push(pose.clone());
+            }
+        });
+    }
+    poses
+}
+
+#[test]
+fn skis_hands_and_poles_keep_clear_of_each_other() {
+    let skis: Vec<[Bone; SKI_BONES]> = (0..2)
+        .map(|side| std::array::from_fn(|seg| Bone::ski_bone(side, seg)))
+        .collect();
+    let limbs = [
+        ([Bone::Pelvis, Bone::Spine2], 0.15),
+        ([Bone::Spine2, Bone::Neck], 0.15),
+        ([Bone::ThighL, Bone::ShankL], 0.08),
+        ([Bone::ThighR, Bone::ShankR], 0.08),
+    ];
+    // How far `p` is from the line between two bones, m.
+    let beside = |p: DVec3, a: DVec3, b: DVec3| {
+        let along = b - a;
+        let share = ((p - a).dot(along) / along.length_squared()).clamp(0., 1.);
+        (p - a - along * share).length()
+    };
+    // The least room each thing has, m, and where that was.
+    let mut least: [(f64, String); 3] = std::array::from_fn(|_| (f64::MAX, String::new()));
+    for (n, [stick, draw]) in ASKED.into_iter().enumerate() {
+        for secs in [0.6, 1.2, 2.2, 3.5] {
+            let asked = |_: f64, s: &mut Snapshot| {
+                s.tick += 900 * n as u64;
+                s.control.stick = stick;
+                s.control.draw = draw;
+            };
+            let height = 4.905 * secs * secs;
+            drop_from(Body::default(), height, 15., asked, |s, anim, pose| {
+                if s.mode != SkierMode::Airborne {
+                    return;
+                }
+                let skel = anim.skeleton();
+                let at = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+                let rot = |b| skel.world_bone_rotation(b, &pose.bones);
+                let mut note = |what: usize, gap: f64, name: String| {
+                    if gap < least[what].0 {
+                        let t = s.time - 1.;
+                        least[what] = (
+                            gap,
+                            format!("{name}, stick {stick}, trigger {draw}, {t:.2} of {secs} s"),
+                        );
+                    }
+                };
+                // One ski in the frame of the other: 10 cm wide, 3 cm thick.
+                for a in skis[0] {
+                    for b in skis[1] {
+                        let p = rot(b).conjugate() * (at(a) - at(b));
+                        if p.z.abs() < 0.15 {
+                            let gap = (p.x.abs() - 0.10).max(p.y.abs() - 0.03);
+                            note(0, gap, format!("{a:?} and {b:?}"));
+                        }
+                    }
+                }
+                for (hand, pole) in [(Bone::HandL, Bone::PoleL), (Bone::HandR, Bone::PoleR)] {
+                    for ([a, b], thick) in limbs {
+                        let gap = beside(at(hand), at(a), at(b)) - thick;
+                        note(1, gap, format!("{hand:?} and {a:?}"));
+                        let (grip, way) = (at(pole), rot(pole) * DVec3::NEG_Y);
+                        for k in 3..=10 {
+                            let p = grip + way * (skel.pole_len * f64::from(k) / 10.);
+                            let gap = beside(p, at(a), at(b)) - thick * 0.8;
+                            note(2, gap, format!("{pole:?} and {a:?}"));
+                        }
+                    }
+                }
+            });
+        }
+    }
+    for (gap, place) in &least {
+        println!("{gap:.3} m between {place}");
+    }
+    for (gap, place) in least {
+        assert!(gap > 0., "{gap:.3} m between {place}");
+    }
+}
+
+/// A ski boot lets the shin lean forward a little and hardly to the side.
+#[test]
+fn ankles_stay_in_their_boots() {
+    let mut most = [
+        (0_f64, String::new()),
+        (0., String::new()),
+        (0., String::new()),
+    ];
+    for (n, [stick, draw]) in ASKED.into_iter().enumerate() {
+        for secs in [0.6, 1.2, 2.2, 3.5] {
+            let asked = |_: f64, s: &mut Snapshot| {
+                s.tick += 900 * n as u64;
+                s.control.stick = stick;
+                s.control.draw = draw;
+            };
+            let height = 4.905 * secs * secs;
+            drop_from(Body::default(), height, 15., asked, |s, anim, pose| {
+                let skel = anim.skeleton();
+                for (shank, boot) in [(Bone::ShankL, Bone::BootL), (Bone::ShankR, Bone::BootR)] {
+                    let rel = skel.world_bone_rotation(boot, &pose.bones).conjugate()
+                        * skel.world_bone_rotation(shank, &pose.bones);
+                    let up = rel * DVec3::Y;
+                    let ahead = rel * DVec3::Z;
+                    let angles = [up.z.atan2(up.y), up.x.atan2(up.y), ahead.x.atan2(ahead.z)];
+                    for (most, a) in most.iter_mut().zip(angles.map(f64::to_degrees)) {
+                        if a.abs() > most.0.abs() {
+                            let t = s.time - 1.;
+                            *most = (
+                                a,
+                                format!(
+                                    "{shank:?}, stick {stick}, trigger {draw}, {t:.2} of {secs} s"
+                                ),
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    }
+    // A hard landing on the snow bends them as far as 50 degrees.
+    for ((what, limit), (a, place)) in [("forward", 52.), ("side", 22.), ("twist", 24.)]
+        .iter()
+        .zip(&most)
+    {
+        println!("ankle {what} {a:.0} degrees at {place}");
+        assert!(a.abs() < *limit, "ankle {what} {a:.0} degrees at {place}");
     }
 }
 

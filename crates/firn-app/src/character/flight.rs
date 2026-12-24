@@ -13,7 +13,7 @@ use firn_sim::snapshot::{SkierMode, Snapshot};
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
-use super::skeleton::RigidTransform;
+use super::skeleton::{Bone, RigidTransform, Skeleton};
 use super::springs::DampedSpring1;
 use crate::fall::touchdown;
 
@@ -149,10 +149,17 @@ pub struct FlightTuning {
     pub free_hand: [f64; 3],
     /// Where it holds the boot, from the ankle: outwards, up and forward, m.
     pub hold: [f64; 3],
+    /// The elbow of that arm this far outwards, or it goes through the ribs.
+    pub elbow: f64,
     /// Time to the snow needed for a grab, and at which it lets go, s.
     pub grab_secs: [f64; 2],
     pub shifty: Shifty,
     pub alive: Alive,
+    /// Trunk and thighs are this thick for hands and poles, clothes and all, m.
+    pub clear: [f64; 2],
+    /// A boot lets the shin lean forward this far, rad. What the legs would need
+    /// more is this share tips down, and the rest brings the boot ahead.
+    pub ankle: [f64; 2],
     /// How fast the legs and the trunk follow, 1/s.
     pub quick: [f64; 2],
     /// Leaning to the side in the air at which the arms start to fight for
@@ -198,6 +205,8 @@ pub struct Flight {
     /// Where the skis will meet the snow, and how much the eyes are on it.
     landing: Option<DVec3>,
     spot: f64,
+    /// The legs hang free: how much they may leave their place.
+    free: DampedSpring1,
     /// Left and right leg: outwards, up, ahead, turned left and tips up.
     legs: [Part<5>; 2],
     /// Hips down and back, turned left; chest forward, turned left, leaning right.
@@ -237,6 +246,18 @@ fn lip_ahead(c: &Load, s: &Snapshot, skis: DVec3, ground: &dyn Fn(f64, f64) -> f
     }
     let over = smoothstep(0.2 * c.drop[0], c.drop[0], drop(push));
     ahead * (1. - over) * smoothstep(5., 8., speed)
+}
+
+/// How far the shin leans forward in a boot at `p` when the leg hangs from
+/// `hip`, rad.
+fn lean(skel: &Skeleton, hip: DVec3, p: DVec3, q: DQuat) -> f64 {
+    let (thigh, shank) = (skel.thigh_len, skel.shank_len);
+    let to = q.conjugate() * (hip - p);
+    let far = to
+        .length()
+        .clamp((thigh - shank).abs() + 0.01, thigh + shank - 1e-3);
+    let bend = (shank * shank + far * far - thigh * thigh) / (2. * shank * far);
+    to.z.atan2(to.y) + bend.clamp(-1., 1.).acos()
 }
 
 impl Flight {
@@ -358,6 +379,7 @@ impl Flight {
         // Everything is back in its place before the skis touch.
         let hang = up * (1. - self.reach);
         let leg_rate = c.quick[0] * if off { 1. + self.reach } else { 3. };
+        self.free.step(hang, leg_rate, 1., dt);
         // The simulation keeps the skier upright until just before the snow, and
         // then turns them to the slope. This much of it is still to come.
         let way = s.velocity.with_y(0.).normalize_or(DVec3::Z);
@@ -473,10 +495,11 @@ impl Flight {
 
     /// The snapshot with boots and skis where this flight has them, or None when
     /// they are where the simulation has them.
-    pub fn carry(&self, s: &Snapshot, scale: f64) -> Option<Snapshot> {
+    pub fn carry(&self, c: &FlightTuning, skel: &Skeleton, s: &Snapshot) -> Option<Snapshot> {
         let legs = self.legs.each_ref().map(now);
         let lay = now(&self.lay);
-        if legs.iter().flatten().chain(&lay).all(|v| v.abs() < 1e-4) {
+        let offsets = legs.iter().flatten().chain(&lay);
+        if offsets.chain([&self.free.pos]).all(|v| v.abs() < 1e-4) {
             return None;
         }
         let mut own = s.clone();
@@ -503,8 +526,19 @@ impl Flight {
             let q = DQuat::from_axis_angle(hips * DVec3::Y, turn)
                 * boot.q
                 * DQuat::from_rotation_x(-tips);
-            let p = boot.p + hips * DVec3::new(sign * out, up, ahead) * scale;
-            let to = RigidTransform::new(p, q);
+            let p = boot.p + hips * DVec3::new(sign * out, up, ahead) * skel.scale;
+            let [down, back, _] = self.hips();
+            let thigh = [Bone::ThighL, Bone::ThighR][i];
+            let hip = s.pelvis.p
+                + hips
+                    * (skel.local_offset(Bone::Pelvis, thigh)
+                        - DVec3::new(0., down, back) * skel.scale);
+            let over = (lean(skel, hip, p, q) - c.ankle[0]).max(0.) * self.free.pos;
+            let swing = DQuat::from_axis_angle(q * DVec3::X, -over * (1. - c.ankle[1]));
+            let to = RigidTransform::new(
+                hip + swing * (p - hip),
+                q * DQuat::from_rotation_x(over * c.ankle[1]),
+            );
             (own.boots[i].p, own.boots[i].q) = (to.p, to.q);
             let ski = &mut own.skis[i];
             if ski.attached {

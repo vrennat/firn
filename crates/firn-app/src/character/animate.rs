@@ -33,6 +33,7 @@ use glam::{DQuat, DVec3, Mat4};
 use crate::mesh::SkinPose;
 
 use super::CharacterTuning;
+use super::clear::{self, Thick};
 use super::flight::Flight;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
@@ -320,7 +321,7 @@ impl Animator {
         self.flight
             .step(&self.tuning.flight, snapshot, pull, view.ground, dt);
         // From here on the legs may hang a little beside where they are.
-        let carried = self.flight.carry(snapshot, self.skeleton.scale);
+        let carried = (self.flight).carry(&self.tuning.flight, &self.skeleton, snapshot);
         let snapshot = carried.as_ref().unwrap_or(snapshot);
 
         // 2. Build procedural skiing skeleton poses.
@@ -683,9 +684,12 @@ impl Animator {
             let turn_drive = (-edge * self.tuning.knee_turn_drive).clamp(-0.38, 0.38);
             let turn_drive = turn_drive * (1. - flight.aloft);
             let natural_out = sign * 0.05;
-            let knee_pole =
-                (boot_fwd * 0.72 + pelvis_fwd * 0.28 + boot_left * (turn_drive + natural_out))
-                    .normalize_or_zero();
+            // In the air the whole leg turns with the ski.
+            let square = 0.28 * (1. - flight.aloft);
+            let knee_pole = (boot_fwd * (1. - square)
+                + pelvis_fwd * square
+                + boot_left * (turn_drive + natural_out))
+                .normalize_or_zero();
 
             let sol = solve_two_bone(
                 hip_p,
@@ -875,6 +879,21 @@ impl Animator {
         let stroke = snapshot.control.stroke;
         let arm_bump_lag_y = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.85).clamp(-0.08, 0.08);
 
+        // What hands and poles go round in the air.
+        let [trunk, thigh] = (self.tuning.flight.clear).map(|v| v * self.skeleton.scale);
+        let at = |bone: Bone| world[bone.idx()].p;
+        let body = [
+            (Bone::Pelvis, Bone::Spine2, trunk),
+            (Bone::Spine2, Bone::Neck, trunk),
+            (Bone::ThighL, Bone::ShankL, thigh),
+            (Bone::ThighR, Bone::ShankR, thigh),
+        ]
+        .map(|(from, to, thick)| Thick {
+            from: at(from),
+            to: at(to),
+            thick,
+        });
+
         for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
             let (b_clav, b_upper, b_fore, b_hand, b_pole) = if side_idx == 0 {
                 (
@@ -1005,6 +1024,11 @@ impl Animator {
                 dt,
             );
             let hand_target_world = spine3_tf.point(self.hand_springs[side_idx].pos);
+            let outwards = spine3_tf.q * DVec3::X * sign;
+            let hand_target_world = hand_target_world.lerp(
+                clear::hand(hand_target_world, &body, outwards),
+                flight.aloft,
+            );
 
             // Clavicle subtle shrug/protraction following arm target.
             let clav_p = spine3_tf.point(self.skeleton.local_offset(Bone::Spine3, b_clav));
@@ -1023,7 +1047,10 @@ impl Animator {
 
             // Elbow pole: points backward & outward in athletic stance, pulls in & down in tuck.
             let elbow_local_pole = DVec3::new(
-                sign * (0.015 + 0.38 * carve_depth + 0.16 * flail.max(flight.fight)),
+                sign * (0.015
+                    + 0.38 * carve_depth
+                    + 0.16 * flail.max(flight.fight)
+                    + self.tuning.flight.elbow * holds),
                 -0.62,
                 -0.74,
             )
@@ -1130,6 +1157,19 @@ impl Animator {
             } else {
                 trail_world_dir
             };
+
+            let trail_world_dir = trail_world_dir
+                .lerp(
+                    clear::pole(
+                        grip_p,
+                        trail_world_dir,
+                        self.skeleton.pole_len,
+                        &body,
+                        outwards,
+                    ),
+                    flight.aloft,
+                )
+                .normalize_or(trail_world_dir);
 
             let hard = 0.5 * (snapshot.skis[0].hardness + snapshot.skis[1].hardness);
             let sink = crate::poles::sink(hard, speed);

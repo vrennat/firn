@@ -5,6 +5,7 @@
 //! See `SPEC.md` section 10 and stage 7 in section 16.
 
 pub mod animate;
+mod clear;
 pub mod draw;
 mod flight;
 pub mod ik;
