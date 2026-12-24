@@ -734,7 +734,7 @@ impl Camera {
         let q = self.facing();
         let f = q * DVec3::Z;
         let push = f * input.stance() - q * DVec3::X * input.steer()
-            + DVec3::Y * (input.right() - input.left());
+            + DVec3::Y * (input.go() - input.slow());
         let mut eye = self.free + push * self.cfg.flight_speed * dt;
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + 0.28);
         (eye, f)

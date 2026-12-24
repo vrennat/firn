@@ -38,7 +38,7 @@ pub struct Pilot {
     side: f64,
     time: f64,
     random: u64,
-    held: [f64; 4],
+    held: [f64; 5],
     until: f64,
     /// The skis have been turned sideways to stop.
     swung: bool,
@@ -53,7 +53,7 @@ impl Pilot {
             side: if seed & 1 == 0 { 1.0 } else { -1.0 },
             time: 0.0,
             random: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
-            held: [0.0; 4],
+            held: [0.0; 5],
             until: 0.0,
             swung: false,
             turns: 0,
@@ -94,30 +94,34 @@ impl Pilot {
         let n = terrain.surface(foot.x, foot.z).normal();
         let down = DVec3::new(n.x, 0.0, n.z).normalize_or(heading);
         let speed = s.velocity.length();
-        let [steer, stance, right, left] = match self.plan {
-            Plan::Glide => [0.0; 4],
-            Plan::Schuss => [0.0, 0.5, 0.0, 1.0],
-            Plan::Hold(stick) => [if t > 1.0 { stick } else { 0.0 }, 0.0, 0.0, 0.0],
+        // Stick sideways and forward, go, slow, body.
+        let [steer, stance, go, slow, body] = match self.plan {
+            Plan::Glide => [0.0; 5],
+            Plan::Schuss => [0.0, 0.0, 1.0, 0.0, 0.0],
+            Plan::Hold(stick) => [if t > 1.0 { stick } else { 0.0 }, 0.0, 0.0, 0.0, 0.0],
             Plan::Links { stick, across } => {
-                [stick * self.link(heading, down, across), 0.0, 0.0, 0.0]
+                [stick * self.link(heading, down, across), 0.0, 0.0, 0.0, 0.0]
             }
             Plan::Stop => match t {
-                t if t < 0.5 => [0.0; 4],
+                t if t < 0.5 => [0.0; 5],
                 // Pivot until the skis are sideways, then set the edges.
                 _ if !self.swung && t < 1.7 => {
                     let v = DVec3::new(s.velocity.x, 0.0, s.velocity.z).normalize_or(heading);
                     self.swung = heading.dot(v) < 0.6;
-                    [self.side, 0.0, 0.0, 1.0]
+                    [self.side, 0.0, 0.0, 1.0, 0.0]
                 }
-                _ => [self.side, 0.0, 1.0, 0.0],
+                _ => [self.side, 0.0, 0.0, 0.0, 1.0],
             },
-            Plan::Slip => [0.0, 0.0, 0.0, f64::from((1.0..2.0).contains(&t))],
+            Plan::Slip => [0.0, 0.0, 0.0, f64::from((1.0..2.0).contains(&t)), 0.0],
             Plan::Random => {
                 if t >= self.until {
                     self.until = t + 0.15 + 1.2 * self.roll();
                     let push = |v: f64| if v > 0.6 { (v - 0.6) / 0.4 } else { 0.0 };
                     let [a, b, c, d] = [self.roll(), self.roll(), self.roll(), self.roll()];
-                    self.held = [2.0 * a - 1.0, 1.4 * b - 0.7, push(c), push(d)];
+                    // Any of the three may be down, and the body goes both ways.
+                    let e = self.roll();
+                    let body = push(e) - push(1.0 - e);
+                    self.held = [2.0 * a - 1.0, 1.4 * b - 0.7, push(c), push(d), body];
                 }
                 self.held
             }
@@ -137,13 +141,13 @@ impl Pilot {
                 let stick = 0.45 + 0.55 * check;
                 let flex = check * clamp(0.63 + 0.05 * over, 0.0, 0.78);
                 if speed < 2.0 && heading.dot(down) < 0.3 {
-                    [heading.cross(down).y.signum() * -0.6, 0.2, 0.0, 0.5]
+                    [heading.cross(down).y.signum() * -0.6, 0.2, 0.0, 0.5, 0.0]
                 } else {
-                    [stick * side, 0.0, 0.0, flex]
+                    [stick * side, 0.0, 0.0, flex, 0.0]
                 }
             }
         };
-        InputFrame::from_axes(steer, stance, right, left, Buttons::default())
+        InputFrame::from_axes(steer, stance, go, slow, Buttons::default()).with_body(body, 0.0)
     }
 }
 

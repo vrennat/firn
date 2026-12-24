@@ -17,6 +17,7 @@ pub(super) fn mix(a: &Drive, b: &Drive, w: f64) -> Drive {
     let mut plan = a.plan;
     plan.upper = v(plan.upper, b.plan.upper);
     plan.guide *= 1.0 - w;
+    plan.lift *= 1.0 - w;
     Drive {
         force: [v(a.force[0], b.force[0]), v(a.force[1], b.force[1])],
         torque: [v(a.torque[0], b.torque[0]), v(a.torque[1], b.torque[1])],

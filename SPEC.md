@@ -557,26 +557,35 @@ option only for now". Scheme B was built and removed.
 | --- | --- |
 | Stick left-right | Turn commitment: edge angle, lean and steering |
 | Stick up-down | Fore-aft stance |
-| Right trigger | Extend legs and build pressure |
-| Left trigger | Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip. With the stick forward: a tuck. In the air: a hand on the boot, only for the look |
-| A | Push off with both poles, stroke after stroke while held, up to 9 m/s. Not with the left trigger held |
+| Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 10 m/s. From 4 to 8 m/s on this turns into a tuck, which opens as far as the skier turns. Not with the left trigger held |
+| Left trigger | Slow down. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
+| Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
+| Right stick up | Stand tall. In the air: stretch out, only for the look |
+| A | Go, as with the whole right trigger |
 | X (hold) | Restart at pin |
 | Y | Set pin |
-| Right stick | Camera |
+| LB and right stick | Camera |
+
+Playtest, 2026-12-24: "I odn't think L2 and R2 feel great on the ground. I think L2 and
+forward to bomb is weird. I also think maybe moving some stuff to the right stick
+could be helpful too?" and "the pushing offf with x still doesn't feel right". In their
+runs the old right trigger (stretch the legs) was down 0 to 3% of the time, the left one
+mostly together with the stick forward, and A was held at 10 to 25 m/s, where it did
+nothing. The rest of the layout is the agent's choice.
 
 Carving and skidding are not separate modes. Steering torque is
 always applied. A loaded, edged ski resists it and carves. An unloaded or flat
 ski pivots. So a hockey stop is one move: hold the left trigger and turn. The
 body comes up over the skis first, then they swing.
 
-Keyboard: A/D turn, W/S stance, Space extend, Shift wedge or stop. The screen shows
-how to turn and stop while skiing.
+Keyboard: A/D turn, W go, S or Shift slow down, Space crouch and pop, E stand tall,
+arrows look around, Enter go. The screen shows how to turn, go and stop while skiing.
 
 **On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
 "jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments
 the skier is eased sideways over it, and balance takes care of itself. A tap to a
-side lays the skis across or back, a held stick steps off, the right trigger pops
-off, the left one slows. Thin rails turn the skis across by themselves. Help acts
+side lays the skis across or back, a held stick steps off, a crouch let go pops
+off, the left trigger slows. Thin rails turn the skis across by themselves. Help acts
 only across the way ahead, so a rail never adds speed. Legs that touch the side of a
 rail are pushed off; only a hard hit (6 m/s) is a fall. Nothing is scored.
 `docs/rails.md` has the numbers.
@@ -592,7 +601,9 @@ The controller turns inputs into actuator targets:
    rest, within its limit. At low speed that caps the edge angle, as it does
    on real snow.
 4. Leg lengths keep both skis on the snow across the slope and absorb terrain
-   seen a short distance ahead.
+   seen a short distance ahead. The legs take a hard landing over all the bend
+   they have left, as hard as that needs, up to 5.5 body weights. Past that the
+   hidden hand holds the body up as well, as section 8.5 says.
 5. Load shifts to the outside ski on firm snow and evens out in deep snow.
 
 There is no assist setting. A hidden hand always helps. Playtest, 2026-12-23, on
@@ -615,6 +626,8 @@ more".
   the way across, they swing part of the way and throw snow. The hand helps
   there only as far as the skis have really swung.
 - It gives a wedge no help. The snow under the skis does all of the slowing.
+- When a hard stop ends, the skis come back along the path at half speed as
+  long as the body still leans over them. They no longer whip out from under it.
 - It turns skis that splay by more than 0.2 rad back toward each other. At
   walking pace an edged ski turns about its tip or tail harder than a leg can
   twist, and no glide pulls it straight. The two turns cancel out, so this
@@ -644,8 +657,30 @@ Drag is `0.5 * rho_air * CdA * v^2` with `CdA` starting at 0.65 m² upright and
 skier on a 35° slope, with friction 0.03 and air at 1.0 kg/m³, reaches about
 38 m/s upright and 61 m/s tucked.
 
-In the air the controller uses limb motion to line the skis up with the
-landing. It has limited authority.
+In the air the skier turns, but nothing bends the path. The controller works
+out where the skis will come down and the slope there, averaged over the few
+metres a landing takes. In a long flight the body stands up straight, and in the
+last 0.7 s it turns to that slope, no faster than 1.8 rad/s. The skis stay along
+the path. The stick swings them up to 13° to a side for style, and that comes
+back before the landing.
+
+**Big landings.** Only a really bad one should throw the skier: sideways skis,
+upside down, or flat ground from high up. A skier who comes in upright with the
+skis along the path gets help from the hidden hand. Over the last metre or two
+it takes speed out of the fall into the slope, down to 4 m/s and by at most 14
+m/s, and then holds the body where the legs alone cannot. It acts square to the
+slope, so it takes nothing from the speed along it and adds nothing. The steeper
+the slope, the more it may take: nothing on the flat, all of it from about 23°.
+Skis across the path or a skier upside down get no help, and a landing that
+still meets the snow at more than about 9 m/s is let go.
+
+A left trigger that was down in the air does nothing at the touch
+for 0.3 s and then becomes a brake again over half a second, or at once when it is
+let go and pressed again.
+
+**Must:** landing on a slope of 15 to 30° after a drop of 2 to 5 m holds with the
+stick anywhere, and so does a flight from a cliff of 15 to 35 m onto 28 to 45°.
+Landing on the flat from 6 m is a crash.
 
 **Curved walls** (`skier/ride.rs`). On a pipe, a bowl or a quarterpipe, and in the
 air above one, the skier stands square to the wall, stretches the legs against the
@@ -756,7 +791,7 @@ for everybody, and boots and skis keep their real size.
    bends the knees. Hands, hips and boots are never quite still and never alike,
    and every flight has its own small differences. The same controls as on the snow
    do something here: the stick swings the skis to its side and the shoulders the
-   other way, the left trigger holds a boot, the right one the stretched pose. The
+   other way, the right stick holds a boot, or up the stretched pose. The
    wind lifts the hem of the jacket.
    The simulation decides where the skier flies and lands. Only here the drawn legs
    and skis leave their place in it, by half a metre at most, and they are back
