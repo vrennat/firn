@@ -170,6 +170,16 @@ impl Grooves {
                 continue;
             }
             let axis = (end - start).as_vec2();
+            // Even at walking speed, a ski moving almost broadside
+            // sweeps a band. A speed threshold alone leaves isolated
+            // parallel cuts every time the solver emits a new slice.
+            let lateral = delta.perp_dot(along).abs();
+            let broadside = if (0.01..0.06).contains(&delta.length()) {
+                (lateral / delta.length()) as f32
+            } else {
+                0.
+            };
+            let slip = m.slip.abs().max(broadside * 1.25);
             let left = m.across.xz().as_vec2();
             let width = (left.length() * m.half_width).max(0.009);
             let normal = left.normalize_or_zero();
@@ -192,7 +202,7 @@ impl Grooves {
                     data.push([
                         Vec4::new(uv.x + x, uv.y + y, axis.x, axis.y),
                         Vec4::new(normal.x, normal.y, width, SIDE),
-                        Vec4::new(m.depth[0], m.depth[1], m.slip, m.pressure),
+                        Vec4::new(m.depth[0], m.depth[1], slip, m.pressure),
                         Vec4::new(rel.x, rel.y, 0., 0.),
                     ]);
                 }

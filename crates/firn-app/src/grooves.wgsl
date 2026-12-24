@@ -35,7 +35,10 @@ struct Slice {
     let side = select(-1., 1., s.contact.x>s.contact.y);
     let tilt = mix(s.contact.y, s.contact.x, saturate(.5 + .5 * x / width));
     let soft = smoothstep(.026, .078, .5 * (s.contact.x + s.contact.y));
-    let skid = smoothstep(.58, 1.25, abs(s.contact.z));
+    // The solver emits slices along the entire running length while
+    // sliding sideways. Overlap these before the first metre per second.
+    let wipe=smoothstep(.087,.124,length(s.axis));
+    let skid = smoothstep(mix(.58,.17,wipe), mix(1.25,.76,wipe), abs(s.contact.z));
     let base = width + skid * .048;
     let edge = width * side;
     // Encode a broad squared-distance lobe in the polish channel. It
@@ -48,14 +51,15 @@ struct Slice {
     let cut = 1. - smoothstep(.001, .019, offset);
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
     let track = mix(cut, channel, soft);
-    let blend = 1. - smoothstep(.009, .028, abs(y));
+    let blur=skid*(1.-soft);
+    let blend = 1. - smoothstep(.009, .028+.075*blur, abs(y));
     let depth = mix(min(deep, .0045), max(0., tilt), soft) * track;
     let outside = side * x;
     let rimX = mix(mix(width + .019, base + .022, skid), width + .062, soft);
     let rim = 1. - smoothstep(.0, mix(.024, .056, soft), abs(outside - rimX));
     let polish = saturate(.52 + s.contact.w / 110000. + skid * .15);
     let imprint = mix(line * (1. - .102 * skid), channel, soft);
-    let lip = mix(.068 * polish, min(1.,deep * 7.),soft);
+    let lip = mix(.068 * polish * (1.-skid*.8), min(1.,deep * 7.),soft);
     // Cover the entire derivative footprint of the mechanical cut.
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.
     let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;
