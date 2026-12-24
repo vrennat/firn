@@ -268,7 +268,9 @@ pub(super) fn score() -> Result<(), String> {
         let name = Path::new(file).file_stem().unwrap_or_default();
         let mut eye = Eye::parse(&view)?;
         let mut ride = fall.ride()?;
-        ride.sim_mut().ok_or("no simulation")?.topple(&fall.start);
+        let sim = ride.sim_mut().ok_or("no simulation")?;
+        sim.falls.get_up = press.is_infinite();
+        sim.topple(&fall.start);
         let zero = ride.snapshot().time;
         let way = (fall.start.pelvis.velocity.with_y(0.)).normalize_or(DVec3::Z);
         for s in &fall.lead {
@@ -354,7 +356,9 @@ pub(super) fn run(
             for _ in 0..1000 {
                 ride.advance(TICK, InputFrame::default());
             }
-            ride.sim_mut().ok_or("no simulation")?.topple(&fall.start);
+            let sim = ride.sim_mut().ok_or("no simulation")?;
+            sim.falls.get_up = press.is_infinite();
+            sim.topple(&fall.start);
             let zero = ride.snapshot().time;
             let way = (fall.start.pelvis.velocity.with_y(0.)).normalize_or(DVec3::Z);
             let dt = TICK * TICKS as f64;

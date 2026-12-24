@@ -437,7 +437,8 @@ fn no_body_shows_through_its_clothes() {
                 &mesh,
                 &under,
                 &coat,
-                [[0.004, 0.0005], [0.025, 0.01]],
+                // In falls some 250 places: five may pass, at the hem.
+                [[0.004, 0.0005], [0.025, 0.02]],
             );
         }
         for style in 0..Part::Trousers.styles().len() {

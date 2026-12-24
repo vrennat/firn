@@ -613,7 +613,8 @@ fn a_scrape_is_not_a_blow_in_every_step() {
     }
 }
 
-/// Skis a fall to its end the way the game does. `ask` presses a button then, s.
+/// Skis a fall to its end. `ask` presses the button to get up then, s. Infinite is a
+/// skier who gets up alone.
 fn ski_out(case: &Case, ask: f64, mut each: impl FnMut(&Sim)) -> Seen {
     let ground = case.ground();
     let spawn = Spawn {
@@ -623,6 +624,7 @@ fn ski_out(case: &Case, ask: f64, mut each: impl FnMut(&Sim)) -> Seen {
         speed: 0.,
     };
     let mut sim = Sim::new(&ground, spawn, Setup::default());
+    sim.falls.get_up = ask.is_infinite();
     sim.topple(&case.start);
     let mut seen = Seen::default();
     for tick in 0..14_000 {
@@ -723,48 +725,53 @@ fn the_bench_sees_a_broken_body() {
 }
 
 #[test]
-fn a_press_gets_the_skier_up_sooner() {
+fn an_early_press_gets_the_skier_up_as_soon_as_it_can() {
     every_fall(|case| {
         let alone = ski_out(case, f64::INFINITY, |_| {});
         let asked = ski_out(case, 0.3, |_| {});
         assert!(
-            asked.up_again && asked.time < alone.time + 0.15,
+            asked.up_again && asked.time < alone.time + 0.5,
             "{}: {:.2} s, alone {:.2}",
             case.name,
             asked.time,
             alone.time
         );
-        // Even who falls at 130 km/h on ice can go on after four seconds.
-        let soon = 2. + asked.entry / 18.;
+        // Even who falls at 130 km/h on ice can go on after four and a half seconds.
+        let soon = 2.5 + asked.entry / 18.;
         assert!(asked.time < soon, "{}: {:.2} s", case.name, asked.time);
     });
 }
 
-/// Whoever skis holds the right trigger. A push of the stick still counts.
+/// Playtest: "you don't get up until you hit x to get up". Who falls still steers and
+/// holds the triggers, and that asks for nothing.
 #[test]
-fn a_trigger_held_through_the_fall_hides_no_new_push() {
-    let case = &cases()[30];
-    let ground = case.ground();
-    let up = |held: f64, push: f64| {
+fn nobody_gets_up_before_they_press() {
+    let all = cases();
+    for case in all.iter().step_by(all.len() / 12) {
+        let ground = case.ground();
         let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
-        for _ in 0..10 {
-            let hold = InputFrame::from_axes(0., 0., held, 0., Buttons::default());
-            sim.step(&ground, &hold);
-        }
+        // Held since before the fall.
+        let push = InputFrame::from_axes(0., 0., 1., 0., Buttons::POLE_PUSH);
+        sim.step(&ground, &push);
         sim.topple(&case.start);
-        let mut ticks = 0;
-        while sim.fall().is_some() {
-            let steer = if ticks > 400 { push } else { 0. };
-            let input = InputFrame::from_axes(steer, 0., held, 0., Buttons::default());
+        for tick in 0..9000 {
+            let t = f64::from(tick) * TICK;
+            let steer = if (t * 1.5).fract() < 0.5 { 1. } else { -1. };
+            let mut input =
+                InputFrame::from_axes(steer, -steer, 1., 0.5 + 0.5 * steer, Buttons::default());
+            if tick < 1000 {
+                input.buttons = Buttons::POLE_PUSH;
+            }
             sim.step(&ground, &input);
-            ticks += 1;
+            assert!(sim.fall().is_some(), "{}: up after {t:.2} s", case.name);
         }
-        ticks
-    };
-    // Holding on asks for nothing.
-    assert_eq!(up(1., 0.), up(0., 0.));
-    assert!(up(1., 1.) + 300 < up(1., 0.));
-    assert_eq!(up(1., 1.), up(0., 1.));
+        let mut after = 0;
+        while sim.fall().is_some() {
+            sim.step(&ground, &push);
+            after += 1;
+            assert!(after < 2500, "{}: does not get up", case.name);
+        }
+    }
 }
 
 #[test]

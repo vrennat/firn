@@ -162,11 +162,13 @@ impl AttractPilot {
         self.clock += dt;
         if snap.mode == SkierMode::Crashed {
             self.crash_wait += dt;
-            if self.crash_wait > 10.0 {
-                // The skier gets up alone. This is for the one who cannot.
-                return InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::RESTART);
-            }
-            return InputFrame::default();
+            let press = match self.crash_wait {
+                // For the one who cannot get up.
+                10.0.. => Buttons::RESTART,
+                1.5..1.7 => Buttons::POLE_PUSH,
+                _ => Buttons::default(),
+            };
+            return InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, press);
         }
         self.crash_wait = 0.0;
         let steer = (self.clock * 1.15).sin() * 0.42;
