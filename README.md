@@ -71,19 +71,25 @@ steering mistakes. See [docs/parks.md](docs/parks.md):
 
 ```bash
 cargo run --release -p firn-world --example park
+```
+
+Two more ride the pipes and walls of Halfmoon, see
+[docs/mountains.md](docs/mountains.md):
+
+```bash
 cargo run --release -p firn-world --example walls      # robots in the pipes of Halfmoon
 cargo run --release -p firn-sim --example pipe         # 60 rides down a plain superpipe
 ```
 
-A fourth slides every rail and box of the park, straight and crooked. See
+The last slides every rail and box of the park, straight and crooked. See
 [docs/rails.md](docs/rails.md):
 
 ```bash
 cargo run --release -p firn-world --example rails
 ```
 
-The game has four mountains and room for more: [docs/places.md](docs/places.md) lists
-them and plans twelve, [docs/mountains.md](docs/mountains.md) explains their files.
+The game has four mountains and two parks, and room for more:
+[docs/places.md](docs/places.md) lists them and plans twelve, [docs/mountains.md](docs/mountains.md) explains their files.
 To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
 start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
 
@@ -119,6 +125,10 @@ Native hotkeys:
 Turning is all you need: let go to glide straight, and turn across the hill to
 slow down. `LT` / `Shift` on its own sets the skis in a wedge. To stop quickly,
 hold it together with a turn.
+
+On rails, ski up to one and the skier gets on by themselves; tap to the side to turn
+the skis, hold to step off, `RT` / `Space` to pop off. In a pipe, steer left up one
+wall and right up the next.
 
 ## Your skier
 
