@@ -103,20 +103,31 @@ impl Particles {
                 if p.density < 250. {
                     self.suspend_until = time + 1.8;
                 }
-                let edge = thrown.edge;
+                let mut edge = thrown.edge;
+                // Short contact spans come from body impacts. The ragdoll
+                // emits at the surface while its contact is already buried.
+                let span = edge[1] - edge[0];
+                let impact = span.length_squared() < 0.36;
+                let lift = if impact {
+                    p.position - (edge[0] + edge[1]) * 0.5
+                } else {
+                    glam::DVec3::ZERO
+                };
+                edge = edge.map(|point| point + lift);
                 // Demo turns can leave a gap of several metres between casts.
-                let before = if edge[0].distance(thrown.previous_edge[0]) > 0.25 + 60. * thrown.span
+                let before = if thrown.edge[0].distance(thrown.previous_edge[0])
+                    > 0.25 + 60. * thrown.span
                 {
                     edge
                 } else {
-                    thrown.previous_edge
+                    thrown.previous_edge.map(|point| point + lift)
                 };
                 let lag = (data_len - index - 1) as f64 * thrown.span * 0.5;
                 [
                     edge[0].as_vec3().extend((time - lag.min(0.05)) as f32),
                     edge[1].as_vec3().extend(p.mass as f32),
                     before[0].as_vec3().extend(thrown.span as f32),
-                    before[1].as_vec3().extend(0.),
+                    before[1].as_vec3().extend(f32::from(impact)),
                     p.velocity.as_vec3().extend(p.density as f32),
                 ]
             })

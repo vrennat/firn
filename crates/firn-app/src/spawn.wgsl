@@ -82,6 +82,16 @@ fn random(k: u32) -> f32 {
             radius = (.178 + min(.47, t) * (.43 + r.x * .94)) * loft;
             alpha = (.012 + .18 * powder) * (.24 + .76 * energy) * fade;
         }
+        // Allocate one coarse fragment per compact impact amongst
+        // the fines. Gravity, not suspension, brings it back down.
+        if seed.lastB.w > .5 && i%counts.y == 1u {
+            haze = 2.;
+            let kick = seed.v.xyz + (r-.5)*vec3f(3.,1.8,3.) + vec3f(0.,1.45,0.);
+            p = root - cfg.eye.xyz + kick * (.92*(1.-exp(-t/.92)));
+            p.y -= 4.905*t*t;
+            radius = (.016 + .039*r.z*r.z)*fade;
+            alpha = fade;
+        }
         radius *= .56 + .44 * mass;
         alpha *= mass;
     } else {
@@ -99,6 +109,6 @@ fn random(k: u32) -> f32 {
             radius = .017 + .024 * r.y;
         }
     }
-    alpha *= smoothstep(.45, 1.9, length(p)) * mix(1., smoothstep(1.5, 4.3, length(p)), haze);
+    alpha *= smoothstep(.45, 1.9, length(p)) * mix(1., smoothstep(1.5, 4.3, length(p)), select(0.,1.,haze==1.));
     dust[i] = Dust(vec4f(p, radius), vec4f(alpha, haze, r.x, time), vec4f(velocity, suspend));
 }

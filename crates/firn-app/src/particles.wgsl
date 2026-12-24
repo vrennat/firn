@@ -41,11 +41,11 @@ struct Sprite {
     let across = dir.y * right - dir.x * up;
     // Limit elongation relative to each grain. A fixed streak length
     // turns fine powder into long parallel strokes at chase distance.
-    let stretch = min(d.p.w * .72, length(flow) * .00072) * (1. - d.info.y);
+    let stretch = min(d.p.w * .72, length(flow) * .00072) * (1. - saturate(d.info.y));
     let p = d.p.xyz + (d.p.w + stretch) * axis * uv.x + d.p.w * across * uv.y;
     let lit = sunlight(d.p.xyz, vec3f(0, 1, 0));
     let back = pow(saturate(dot(normalize(d.p.xyz), frame.sun.xyz)), 5.);
-    let color = frame.ambient.xyz * 1.38 + (lit * .69 + back * mix(1.48, .48, d.info.y)) * frame.direct.xyz;
+    let color = frame.ambient.xyz * 1.38 + (lit * .69 + back * mix(1.48, .48, saturate(d.info.y))) * frame.direct.xyz;
     return Sprite(frame.vp * vec4f(p, 1.), uv, vec4f(d.info.xyz, d.p.w), color);
 }
 
@@ -55,6 +55,13 @@ struct Sprite {
     let shape = saturate(1. - dot(t.uv, t.uv));
     if t.info.y<.5 {
         return vec4f(t.light, t.info.x*shape*shape*soft);
+    }
+    if t.info.y>1.5 {
+        let q=t.uv;
+        let r=max(max(abs(q.x+.19*q.y),abs(q.y-.23*q.x)*1.2),.71*abs(q.x+q.y));
+        let bevel=select(.76,1.21,q.y>.38*q.x+t.info.z-.58);
+        let light=bevel*select(1.,.63,q.x-.34*q.y>.39);
+        return vec4f(t.light*light,t.info.x*soft*(1.-smoothstep(.80,.96,r)));
     }
     let p = t.uv * 2.8 + t.info.z * 50. + frame.eye.w * .29;
     let billow = noise(p) + .54 * noise(p * 3.1);

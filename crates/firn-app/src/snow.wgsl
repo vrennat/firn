@@ -125,22 +125,26 @@ fn crystals(w: vec3f, n: vec3f, v: vec3f, pixel: f32, scale: f32, density: f32, 
 // Fractured snow compresses into small angular plates. Include elevation
 // in the projection so steep crater walls don't stretch the cut texture.
 fn fracture(w:vec3f)->vec4f{
-    let p=vec2f(w.x+.48*w.z+.36*w.y,w.z-.39*w.x+.92*w.y)*13.;
-    let q=p+.36*(field(p*.65).xy-.5);
+    let q=w*16.+.42*(field((w.xz+w.y*.6)*17.).xyz-.5);
+    let cell=floor(q);
+    let f=fract(q);
     var distances=vec2f(4.);
     var facet=vec3f(0.);
-    for(var i=-1;i<=1;i++){
-        for(var j=-1;j<=1;j++){
-            let offset=vec2f(f32(i),f32(j));
-            let cell=floor(q)+offset;
-            let seed=vec2f(hash(cell),hash(cell+37.))-.5;
-            let d=offset+.5+.82*seed-fract(q);
-            let r=dot(d,d);
-            if r<distances.x {
-                distances.y=distances.x;
-                distances.x=r;
-                facet=vec3f(seed.x,hash(cell-16.)-.5,seed.y);
-            } else {distances.y=min(distances.y,r);}
+    for(var k=-1;k<=1;k++){
+        for(var i=-1;i<=1;i++){
+            for(var j=-1;j<=1;j++){
+                let offset=vec3f(f32(i),f32(j),f32(k));
+                let point=cell+offset;
+                let index=vec2i(point.xz+vec2f(17.,53.)*point.y)&vec2i(511);
+                let seed=textureLoad(grains,index,0).xyz-.5;
+                let d=offset+.5+.87*seed-f;
+                let r=dot(d,d);
+                if r<distances.x {
+                    distances.y=distances.x;
+                    distances.x=r;
+                    facet=seed;
+                } else {distances.y=min(distances.y,r);}
+            }
         }
     }
     return vec4f(facet,smoothstep(0.,.095,distances.y-distances.x));
