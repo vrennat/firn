@@ -169,7 +169,8 @@ impl ReplayPlayer {
         } else {
             real_dt.clamp(0.0, 0.1)
         };
-        self.real_clock += dt;
+        // The lens continues its subtle handheld motion on a paused shot.
+        self.real_clock += real_dt.clamp(0.0, 0.1);
 
         let auto_speed = self.plan.speed_at(self.replay_time);
         let playback_speed = if self.paused || !self.active {

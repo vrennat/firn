@@ -484,6 +484,7 @@ fn short_loop_preserves_time_and_delivers_each_event_once() {
         buf.record(&snap, &[], &[]);
     }
     let mut p = ReplayPlayer::new(buf.freeze_clip(), &hill, config);
+    p.set_reduced_motion(true);
     set_slow_motion(&mut p, Some(1.0));
     let first = p.step(0.015, &hill).unwrap();
     assert_eq!(first.snapshot.events, [SimEvent::PolePush]);
