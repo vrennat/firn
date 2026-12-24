@@ -69,8 +69,10 @@ wood have their real size at `size` 1.
 | Works | `SnowBridge` (avalanche barrier), `SlatFence`, `Footbridge`, `FallenChair` |
 | Of a lift, placed by `lifts` | `Station`, `Pylon`, `Chair`, `GondolaTower`, `Cabin` |
 
-A new kind needs a line in `Model` with what is solid about it
-(`crates/firn-world/src/scenery.rs`) and a mesh in `crates/firn-app/src/models`.
+A new kind needs a line in `Model` with what is solid about it, the half length and
+width of its foot (`foot`) and whether it `lies` (`crates/firn-world/src/scenery.rs`),
+and a mesh in `crates/firn-app/src/models`. Let whatever stands on the ground start a
+little below 0: only what is below 0 is drawn down to lower snow.
 `firn-app --capture models --out DIR` draws all of them.
 
 ## What the builder takes care of
@@ -81,6 +83,9 @@ A new kind needs a line in `Model` with what is solid about it
   grow over rises, so that chairs and cabins pass over a skier's head.
 - The forest leaves room around things and under ropes, and houses stand on level
   ground dug into the slope.
+- Nothing hangs over a slope. What stands goes on down to the lowest snow under its
+  foot, also where a skier hits it. What lies (`Log`, `Lumps`, `Dwarf`, `FallenChair`)
+  is tilted with the slope. The test `nothing_hangs_over_its_slope` measures it.
 - Drifts and ribs keep their edges under new snow. They fade out on pistes and in
   the opening of a drop, and leave a quarter of their height in the middle of a run.
 
@@ -92,7 +97,9 @@ place where a lift hangs low.
 
 `Model::solids` lists upright posts and balls that fill a thing roughly as it is
 drawn. A skier hits these. `Straw`, `Bush`, `Sapling` and `Pole` bend, and `Lumps` crumble. Everything
-else is out of reach.
+else is out of reach. Whole trees are drawn with the forest: whatever a skier can hit
+has to come out of `Terrain::forest` as well, or it is an invisible wall
+(`every_tree_that_can_be_hit_is_drawn`).
 
 ## Looking at it
 

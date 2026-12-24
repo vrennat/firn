@@ -1,7 +1,7 @@
 use crate::{light::*, mesh::*, models, post::HDR, render::*};
 use firn_sim::terrain::{ObstacleKind, Terrain};
 use firn_world::Marker;
-use glam::{DVec3, Mat4, Vec4};
+use glam::{DVec3, Mat4, Vec3Swizzles, Vec4};
 use std::ops::Range;
 use wgpu::{util::DeviceExt, *};
 
@@ -221,10 +221,8 @@ impl Objects {
                 }
             }
             let near = if tree {
-                // Fade a whole crown if the camera-to-rider segment enters it.
-                let arm = (rider - eye).as_vec3() * glam::Vec3::new(1., 0., 1.);
-                let gap = p - arm * (p.dot(arm) / arm.length_squared().max(0.01)).clamp(0., 1.);
-                ((gap.x.hypot(gap.z) - scale * models::RADII[shape] - 0.95) / 0.68).clamp(0., 1.)
+                let arm = (rider - eye).as_vec3();
+                clear_of(p, arm, scale * models::RADII[shape] + 0.95, 0.68)
             } else {
                 1.
             };
@@ -254,7 +252,7 @@ impl Objects {
                             layer,
                             f32::from(tree),
                             f32::from(tree && o.variant.is_multiple_of(13)),
-                            yaw,
+                            if tree { yaw } else { 0. },
                         ),
                     ]);
                 }
@@ -335,9 +333,33 @@ impl Objects {
     }
 }
 
+/// How much is seen of a plant at `p`: nothing if it stands within `room` of the
+/// line from the camera to the rider, `arm`, and all of it `soft` metres farther
+/// off. What stands beside or in front of the rider hides nobody, and they have to
+/// see it coming.
+pub fn clear_of(p: glam::Vec3, arm: glam::Vec3, room: f32, soft: f32) -> f32 {
+    let (p, arm) = (p.xz(), arm.xz());
+    let along = p.dot(arm) / arm.length_squared().max(0.01);
+    let gap = p.distance(arm * along.clamp(0., 1.));
+    let ahead = ((along - 0.8) / 0.15).clamp(0., 1.);
+    ((gap - room) / soft).clamp(ahead, 1.)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_tree_between_the_camera_and_the_rider_fades() {
+        let arm = glam::Vec3::new(0., -1.5, 5.);
+        let seen = |x: f32, z: f32| clear_of(glam::Vec3::new(x, -3., z), arm, 2., 0.7);
+        assert_eq!(seen(0.3, 2.5), 0.);
+        assert_eq!(seen(4., 2.5), 1.);
+        // Straight ahead and close beside the rider.
+        for (x, z) in [(0., 6.), (0.5, 5.4), (1.5, 5.), (0., 15.)] {
+            assert_eq!(seen(x, z), 1., "{x} {z}");
+        }
+    }
 
     #[test]
     fn a_pair_of_flags_stands_clear_of_every_lip() {

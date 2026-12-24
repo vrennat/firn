@@ -230,7 +230,7 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
         Church => built::church(k),
         Bell => built::bell(k),
         Mast => built::mast(k),
-        Cairn => stone::cairn(k),
+        Cairn => stone::cairn(k, 0.),
         Cross => built::cross(k),
         Sign => built::sign(k),
         Pole => built::pole(k),
@@ -314,6 +314,7 @@ pub fn flag(cloth: [f32; 3]) -> PropMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use firn_sim::terrain::Terrain;
     use std::collections::HashMap;
 
     #[test]
@@ -333,5 +334,115 @@ mod tests {
         }
         assert!(upper.y > 0.);
         assert!(edges.values().all(|&count| count == 2));
+    }
+
+    /// Undersides of the parts that reach the ground, in units of the model: their
+    /// faces that look down. Icicles, boughs and eaves may well
+    /// hang over the snow, so only the lowest of them count, but of rock all that
+    /// belong to a slanting underside.
+    fn soles(mesh: &PropMesh, rock: bool) -> Vec<[Vec3; 3]> {
+        fn root(part: &mut [usize], mut i: usize) -> usize {
+            while part[i] != i {
+                part[i] = part[part[i]];
+                i = part[i];
+            }
+            i
+        }
+        let (mut ids, mut part) = (HashMap::new(), vec![]);
+        let faces: Vec<_> = (mesh.indices.as_chunks::<3>().0.iter())
+            .map(|f| f.map(|i| mesh.vertices[i as usize]))
+            .collect();
+        let corners: Vec<_> = (faces.iter())
+            .map(|f| {
+                f.map(|v| {
+                    let key = v.position.map(|x| (x * 4096.).round() as i32);
+                    *ids.entry(key).or_insert_with(|| {
+                        part.push(part.len());
+                        part.len() - 1
+                    })
+                })
+            })
+            .collect();
+        for c in &corners {
+            for i in 1..3 {
+                let (a, b) = (root(&mut part, c[0]), root(&mut part, c[i]));
+                part[a] = b;
+            }
+        }
+        let mut low = HashMap::new();
+        for (f, c) in faces.iter().zip(&corners) {
+            let low = low.entry(root(&mut part, c[0])).or_insert(f32::MAX);
+            *low = f.iter().fold(*low, |low, v| low.min(v.position[1]));
+        }
+        let mut soles = vec![];
+        for (f, c) in faces.iter().zip(&corners) {
+            let low = low[&root(&mut part, c[0])];
+            let face = f.map(|v| Vec3::from(v.position));
+            let most = low + if rock { 0.35 } else { 0.03 };
+            if low < 0.05 && f[0].normal[1] < -0.5 && face.iter().any(|p| p.y < most) {
+                soles.push(face);
+            }
+        }
+        soles
+    }
+
+    /// A thing is put down by the snow under its middle. On a steep slope its far
+    /// side then hangs in the air, unless it goes on into the ground.
+    #[test]
+    fn nothing_hangs_over_its_slope() {
+        use Model::*;
+        let mut feet = HashMap::new();
+        let mut worst = std::collections::BTreeMap::new();
+        for place in firn_world::mountains() {
+            let mut w = firn_world::World::build(place).unwrap();
+            for weather in [0, 3] {
+                let preset = &firn_sim::weather::presets()[weather];
+                w.apply_conditions(preset, &Default::default());
+                w.things(0., 0., 1e4, &mut |t| {
+                    if shapes(t.model) == 0 {
+                        return;
+                    }
+                    let shape = t.variant as usize % shapes(t.model);
+                    let rock = [Crag, Lava, Fin, Needle, Chalk, Icefall, Serac, Lumps];
+                    let soles = feet.entry((t.model as usize, shape)).or_insert_with(|| {
+                        (0..=edges(t.model).len())
+                            .flat_map(|lod| {
+                                let mesh = scenery(t.model, shape, lod);
+                                soles(&mesh, rock.contains(&t.model))
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    let (mut gap, mut deep) = (f64::MIN, 0f64);
+                    for face in &*soles {
+                        // One that runs down into the snow does not hang.
+                        let off = face
+                            .map(|p| {
+                                let at = t.point(p.as_dvec3());
+                                at.y - w.height(at.x, at.z)
+                            })
+                            .into_iter()
+                            .fold(f64::MAX, f64::min);
+                        (gap, deep) = (gap.max(off), deep.max(off / t.size));
+                    }
+                    let name = format!("{:?}", t.model);
+                    let worst: &mut (f64, usize, usize, f64, String) = worst
+                        .entry(name)
+                        .or_insert((f64::MIN, 0, 0, 0., String::new()));
+                    worst.1 += 1;
+                    worst.2 += usize::from(gap > 0.1);
+                    worst.3 = worst.3.max(deep);
+                    if gap > worst.0 {
+                        worst.0 = gap;
+                        let p = t.position;
+                        worst.4 = format!("{} {:.0} {:.0} size {:.1}", place.id, p.x, p.z, t.size);
+                    }
+                });
+            }
+        }
+        for (model, (gap, all, bad, deep, at)) in &worst {
+            println!("{model:12} {bad:5} of {all:5} hang, worst {gap:6.2} m at {at}; {deep:4.2}");
+        }
+        let bad: Vec<_> = worst.iter().filter(|(_, w)| w.0 > 0.1).collect();
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 }

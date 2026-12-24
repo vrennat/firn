@@ -220,6 +220,25 @@ impl Kit {
             }
         }
     }
+    /// A [`Self::chunk`] that goes on along its own beds until its whole underside
+    /// is in the ground, so that the snow may fall away under it.
+    pub fn rooted(
+        &mut self,
+        mid: Vec3,
+        half: Vec3,
+        pose: Mat3,
+        cuts: usize,
+        taper: f32,
+        stone: &dyn Fn(f32) -> Colour,
+        snow: Colour,
+    ) {
+        let up = pose.y_axis;
+        let edge = half.x * pose.x_axis.y.abs() + half.z * pose.z_axis.y.abs();
+        let under = mid.y - half.y * up.y + edge;
+        let more = ((under + 0.03) / up.y).max(0.) * 0.5;
+        let half = half + Vec3::Y * more;
+        self.chunk(mid - up * more, half, pose, cuts, taper, stone, snow);
+    }
     /// A pitched roof along x with thick snow, resting on walls `size.x` by
     /// `size.z`, its ridge `size.y` above `y`.
     pub fn roof(&mut self, y: f32, size: Vec3, over: f32, tile: Colour, snow: f32) {
