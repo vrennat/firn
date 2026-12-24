@@ -139,7 +139,6 @@ impl UiOverlay {
             );
             raw
         };
-        self.ctx.set_pixels_per_point(pixels_per_point);
         let theme = self.theme;
         // Layout warm-up pass so newly opened Areas / ScrollAreas compute exact bounds.
         // Always flush `textures_delta` so the font atlas stays synchronized with `self.paint`.

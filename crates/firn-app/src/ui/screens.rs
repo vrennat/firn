@@ -393,10 +393,12 @@ fn draw_overview(
     egui::Area::new(egui::Id::unique("overview_panel"))
         .fade_in(false)
         .fixed_pos(pos2(panel_x + 18.0 * scale, panel_y + 14.0 * scale))
+        .default_size(vec2(panel_w - 32.0 * scale, panel_h - 28.0 * scale))
         .show(ctx, |ui| {
             let inner_w = panel_w - 32.0 * scale;
             ui.set_min_width(inner_w);
             ui.set_max_width(inner_w);
+            ui.set_min_height(panel_h - 28.0 * scale);
 
             // Bold italic header.
             let (hdr_rect, _) = ui.allocate_exact_size(vec2(inner_w, 34.0 * scale), egui::Sense::hover());
@@ -434,8 +436,9 @@ fn draw_overview(
             ui.add_space(10.0 * scale);
 
             // Scrollable tab body leaving room for the fixed action footer.
-            let body_h = (panel_h - 178.0 * scale).max(160.0);
+            let body_h = (panel_h - 172.0 * scale).max(200.0);
             egui::ScrollArea::vertical()
+                .min_scrolled_height(body_h)
                 .max_height(body_h)
                 .show(ui, |ui| {
                     ui.set_width(inner_w - 8.0 * scale);
@@ -1525,10 +1528,12 @@ fn draw_settings(
     egui::Area::new(egui::Id::unique("settings_area"))
         .fade_in(false)
         .fixed_pos(pos2(panel_rect.left() + 26.0 * scale, panel_rect.top() + 18.0 * scale))
+        .default_size(vec2(panel_w - 52.0 * scale, panel_h - 36.0 * scale))
         .show(ctx, |ui| {
             let inner_w = panel_w - 52.0 * scale;
             ui.set_min_width(inner_w);
             ui.set_max_width(inner_w);
+            ui.set_min_height(panel_h - 36.0 * scale);
 
             let (hdr, _) = ui.allocate_exact_size(vec2(inner_w, 36.0 * scale), egui::Sense::hover());
             paint_italic_wordmark(
@@ -1555,8 +1560,10 @@ fn draw_settings(
             let s = &mut session.settings;
             let focus = session.settings_focus;
 
+            let body_h = (panel_h - 116.0 * scale).max(260.0);
             egui::ScrollArea::vertical()
-                .max_height((panel_h - 120.0 * scale).max(200.0))
+                .min_scrolled_height(body_h)
+                .max_height(body_h)
                 .show(ui, |ui| {
                     ui.columns(2, |cols| {
                         cols[0].spacing_mut().slider_width = 128.0 * scale;
