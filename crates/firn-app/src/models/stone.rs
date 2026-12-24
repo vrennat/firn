@@ -49,7 +49,7 @@ pub fn crag(k: &mut Kit, black: bool, lod: usize) {
         let grow = k.range(0.85, 1.12);
         let turn = pose(k.range(-0.5, 0.5), dip, roll);
         let mid = v(x + k.range(-0.05, 0.05), h * 0.82 * grow, z);
-        k.chunk(mid, v(w, h * grow, d), turn, cuts, 0.16, &paint, snow);
+        k.rooted(mid, v(w, h * grow, d), turn, cuts, 0.16, &paint, snow);
     }
 }
 /// Blades of rock that stand on edge in a row along x.
@@ -61,13 +61,13 @@ pub fn fin(k: &mut Kit) {
         let half = v(k.range(0.15, 0.21), tall, k.range(0.11, 0.17));
         let turn = pose(k.range(-0.25, 0.25), dip, k.range(-0.06, 0.06));
         let mid = v(x, tall * 0.8, k.range(-0.03, 0.03));
-        k.chunk(mid, half, turn, 6, 0.42, &stone, SNOW);
+        k.rooted(mid, half, turn, 6, 0.42, &stone, SNOW);
     }
     for x in [-0.42, 0.1, 0.55] {
         let half = v(0.2, 0.13, 0.15);
         let turn = pose(k.range(-0.5, 0.5), dip * 0.6, 0.);
         let z = 0.17 * if k.range(0., 1.) < 0.5 { -1. } else { 1. };
-        k.chunk(v(x, 0.07, z), half, turn, 6, 0.1, &stone, SNOW);
+        k.rooted(v(x, 0.07, z), half, turn, 6, 0.1, &stone, SNOW);
     }
 }
 /// A tower that thins to a point.
@@ -83,7 +83,7 @@ pub fn needle(k: &mut Kit, white: bool) {
         let w = 0.17 * (1. - 0.72 * t);
         let turn = pose(k.range(0., 1.5), dip, k.range(-0.05, 0.05));
         let x = -dip * (y + h) + k.range(-0.012, 0.012);
-        k.chunk(
+        k.rooted(
             v(x, y + h, 0.),
             v(w, h * 1.12, w * 0.9),
             turn,
@@ -101,7 +101,7 @@ pub fn needle(k: &mut Kit, white: bool) {
     ] {
         let h = h * k.range(0.8, 1.2);
         let turn = pose(k.range(0., 1.5), dip, 0.);
-        k.chunk(
+        k.rooted(
             v(x, h * 0.75, z),
             v(0.09, h, 0.085),
             turn,
@@ -130,7 +130,7 @@ pub fn icefall(k: &mut Kit) {
     for (x, z, w, h, d) in blocks {
         let half = v(w, h * k.range(0.94, 1.06), d);
         let turn = pose(k.range(-0.25, 0.25), 0.08, k.range(-0.05, 0.05));
-        k.chunk(v(x, h * 0.72, z), half, turn, 7, 0.1, &stone, SNOW);
+        k.rooted(v(x, h * 0.72, z), half, turn, 7, 0.1, &stone, SNOW);
     }
     for i in 0..17 {
         let x = -0.66 + 1.32 * (i as f32 + k.range(-0.3, 0.3)) / 16.;
@@ -159,7 +159,7 @@ pub fn icefall(k: &mut Kit) {
 pub fn serac(k: &mut Kit) {
     let pale = |g: f32| mix(ice(0.45), [0.75, 0.9, 1., 0.5], g);
     let (dip, roll) = (k.range(-0.22, 0.22), k.range(-0.15, 0.15));
-    k.chunk(
+    k.rooted(
         v(-0.06, 0.4, 0.),
         v(0.42, 0.55, 0.36),
         pose(0.2, dip, roll),
@@ -169,7 +169,7 @@ pub fn serac(k: &mut Kit) {
         SNOW,
     );
     let turn = pose(1., -dip, roll);
-    k.chunk(
+    k.rooted(
         v(0.4, 0.16, 0.12),
         v(0.25, 0.28, 0.24),
         turn,
@@ -193,9 +193,9 @@ pub fn lumps(k: &mut Kit) {
     }
 }
 /// Flat stones piled up by hand, 1.3 m high in metres.
-pub fn cairn(k: &mut Kit) {
+pub fn cairn(k: &mut Kit, sunk: f32) {
     let grey = |g: f32| mix(MASONRY, SILVER, g);
-    let mut y = -0.25;
+    let mut y = -0.25 - sunk;
     let mut r = 0.8;
     while r > 0.16 {
         let n = if r > 0.5 {
@@ -211,15 +211,12 @@ pub fn cairn(k: &mut Kit) {
             let out = if n == 1 { 0. } else { r * 0.52 };
             let turn = pose(a, k.range(-0.09, 0.09), k.range(-0.09, 0.09));
             let half = v(r * 0.62, h, r * 0.5);
-            k.chunk(
-                v(a.cos() * out, y + h, a.sin() * out),
-                half,
-                turn,
-                6,
-                0.,
-                &grey,
-                SNOW,
-            );
+            let mid = v(a.cos() * out, y + h, a.sin() * out);
+            if y < 0.1 {
+                k.rooted(mid, half, turn, 6, 0., &grey, SNOW);
+            } else {
+                k.chunk(mid, half, turn, 6, 0., &grey, SNOW);
+            }
         }
         y += 1.8 * h;
         r *= 0.8;

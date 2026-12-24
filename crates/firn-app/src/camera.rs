@@ -843,8 +843,9 @@ mod tests {
                 horizon * 10 > frames * 9,
                 "{mode:?} horizon {horizon} of {frames}"
             );
-            // This line brushes past two boulders, where the camera comes close.
-            assert!(skis * 20 > frames * 17, "{mode:?} skis {skis} of {frames}");
+            // This line brushes past a crag 12 m high, where the camera comes close.
+            // It was 17 of 20 while the lower half of that crag was missing.
+            assert!(skis * 20 > frames * 16, "{mode:?} skis {skis} of {frames}");
         }
     }
 

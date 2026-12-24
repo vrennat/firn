@@ -64,7 +64,7 @@ pub fn refuge(k: &mut Kit) {
         for i in 0..5 {
             let x = -5.6 + 2.8 * i as f32;
             if row == 0 && i == 2 {
-                k.pane(v(x, 1.2, 4.04), 1.5, 2.4, false, DOOR, PLANK);
+                k.pane(v(x, 1.25, 4.04), 1.5, 2.3, false, DOOR, PLANK);
                 continue;
             }
             let z = if row == 0 { 4.04 } else { 3.84 };
@@ -90,7 +90,7 @@ pub fn refuge(k: &mut Kit) {
     k.block(v(0., 0.16, 7.4), v(12.2, 0.14, 5.8), 0., SNOW);
     for i in 0..10 {
         let x = -6. + 12. * i as f32 / 9.;
-        k.bar(v(x, 0., 10.2), v(x, 1.15, 10.2), 0.05, 0.05, 4, TIMBER);
+        k.bar(v(x, 0.1, 10.2), v(x, 1.15, 10.2), 0.05, 0.05, 4, TIMBER);
         k.bar(v(x, 2.9, 5.3), v(x, 4., 5.3), 0.05, 0.05, 4, TIMBER);
     }
     k.block(v(0., 1.15, 10.2), v(12.3, 0.1, 0.12), 0., TIMBER);
@@ -182,8 +182,8 @@ pub fn church(k: &mut Kit) {
 pub fn bell(k: &mut Kit) {
     for x in [-1.45, 1.45] {
         let before = k.mesh.vertices.len();
-        super::stone::cairn(k);
-        k.shift(before, v(x, -0.3, 0.));
+        super::stone::cairn(k, 0.3);
+        k.shift(before, v(x, 0., 0.));
         k.block(v(x, 2.4, 0.), v(0.3, 4.4, 0.3), 0., PLANK);
         k.bar(v(x, 1.1, 0.95), v(x, 2.9, 0.), 0.09, 0.09, 4, PLANK);
         k.bar(v(x, 1.1, -0.95), v(x, 2.9, 0.), 0.09, 0.09, 4, PLANK);
@@ -258,7 +258,7 @@ pub fn mast(k: &mut Kit) {
 }
 
 pub fn cross(k: &mut Kit) {
-    super::stone::cairn(k);
+    super::stone::cairn(k, 0.);
     k.block(v(0., 2.5, 0.), v(0.26, 4.6, 0.26), 0., PLANK);
     k.block(v(0., 3.7, 0.), v(2.1, 0.26, 0.26), 0., PLANK);
     k.block(v(0., 3.88, 0.), v(2.1, 0.12, 0.3), 0., SNOW);
@@ -470,7 +470,6 @@ pub fn pylon(k: &mut Kit) {
         let y = 0.4 + 0.56 * i as f32;
         k.bar(v(-0.22, y, 0.3), v(0.22, y, 0.3), 0.02, 0.02, 3, STEEL);
     }
-    k.blob(v(0., 0.1, 0.), v(1., 0.5, 1.), SNOW, SNOW);
 }
 
 /// Two seats on a bar. It hangs from its origin, facing z.
@@ -532,7 +531,6 @@ pub fn gondola_tower(k: &mut Kit) {
     }
     k.block(v(0., 18.05, 0.), v(7.4, 0.2, 0.8), 0., SNOW);
     k.block(v(0., 9., 0.), v(1.1, 0.8, 1.1), 0.4, YELLOW);
-    k.blob(v(0., 0.1, 0.), v(1.9, 0.6, 1.9), SNOW, SNOW);
 }
 
 /// Hangs from its origin, 4.4 m high in all. It looks along z.

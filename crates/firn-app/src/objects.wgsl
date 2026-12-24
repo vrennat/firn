@@ -12,22 +12,32 @@ struct Object {
     @location(6) @interpolate(flat) bill: vec3f,
 }
 
+// Rise per metre east and south, packed into one number. 0 is level.
+fn slopeOf(packed: f32) -> vec2f {
+    let east = floor(packed / 2048.);
+    return select(vec2f(0.), (vec2f(east, packed - east * 2048.) - 1024.) / 256., packed > 0.);
+}
+
 @vertex fn prop(@location(0) pos: vec3f, @location(1) n: vec3f, @location(2) color: vec4f,
 @location(3) origin: vec4f, @location(4) axis: vec4f, @location(5) atlas: vec4f) -> Object {
     let rot = mat2x2f(axis.xy, vec2f(-axis.y, axis.x));
     let xz = rot * pos.xz;
     let sway=sin(frame.eye.w*1.52+atlas.w+pos.y)*.0045*pos.y*pos.y*atlas.y;
     var p = origin.xyz + vec3f(xz.x+sway, pos.y, xz.y+.32*sway) * origin.w;
+    // What stands on a slope goes on below its foot as far as the snow falls away.
+    if atlas.z<0. && pos.y<0. {p.y+=atlas.z;}
+    // What lies there follows it. Only it has a slope and does not sway.
+    if atlas.y==0. {p.y+=dot(p.xz-origin.xz,slopeOf(atlas.w));}
     // A cable is never thinner than a pixel.
     if atlas.y<0. {p=origin.xyz+pos+n*max(0.,length(origin.xyz+pos)*.00045-.03);}
-    let bare=atlas.z*step(.85,color.w);
+    let bare=max(atlas.z,0.)*step(.85,color.w);
     let tint=mix(color.rgb,vec3f(.012,.074,.056),bare);
     let normal = rot * n.xz;
     // From 2 up it is not snow that lies on it but how much it shines.
     let metal = color.w >= 2.;
     let snow = select(max(color.w, 0.) * (1. - bare), 0., metal);
     let shine = select(.065, color.w - 2., metal);
-    return Object(onScreen(p), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(shine, atlas.z, snow, max(-color.w, 0.)), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
+    return Object(onScreen(p), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(shine, max(atlas.z,0.), snow, max(-color.w, 0.)), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
 }
 
 fn atlasSample(t: Object) -> vec4f {
