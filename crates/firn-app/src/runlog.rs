@@ -544,6 +544,7 @@ mod tests {
     use crate::controls::MenuActions;
     use crate::game::UiCommand;
     use crate::settings::{TEST_HILL, UserSettings};
+    use firn_sim::input::Buttons;
     use firn_sim::test_hill::Lane;
     use glam::DVec2;
 

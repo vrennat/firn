@@ -25,6 +25,9 @@ use crate::math::{G, atan2, clamp, cos, exp, fabs, fmax, fmin, sin, sqrt};
 use crate::skier::{Drive, Hand, Pop, Skier};
 use crate::terrain::Terrain;
 
+/// How long after the last touch a crouch let go is still a pop, s.
+const LATE: f64 = 0.08;
+
 /// Ticks between two looks for a rail ahead.
 const LOOK: u32 = 12;
 
@@ -106,6 +109,8 @@ pub struct Grind {
     pub s: f64,
     /// Crouch and let go, on a rail as on the snow.
     legs: Pop,
+    /// Seconds for which a crouch let go still counts.
+    stands: f64,
     /// How far the stance for a rail has replaced skiing, 0 to 1.
     pub weight: f64,
     /// Where the skis should point by now off the way ahead, + to the left, rad
@@ -232,8 +237,16 @@ impl Grind {
         self.time += dt;
         self.rest = fmax(self.rest - dt, 0.0);
         self.scrub = input.slow();
-        let stands = self.touching() || s.control.sense.contact.iter().sum::<f64>() > 0.5;
-        let extend = self.legs.step(&s.tune.pop, input.body(), stands, dt).extend > 0.5;
+        // Just off the end of a rail is not too late.
+        self.stands = if self.touching() || s.control.sense.contact.iter().sum::<f64>() > 0.5 {
+            LATE
+        } else {
+            fmax(self.stands - dt, 0.0)
+        };
+        let legs = self
+            .legs
+            .step(&s.tune.pop, input.body(), self.stands > 0.0, dt);
+        let extend = legs.extend > 0.5;
         self.asked = if extend && !self.extended {
             self.tune.memory
         } else {

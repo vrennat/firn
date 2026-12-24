@@ -82,11 +82,11 @@ pub struct PushTuning {
 impl Default for PushTuning {
     fn default() -> Self {
         Self {
-            force: [420.0, 700.0],
+            force: [750.0, 1200.0],
             deep: 0.2,
             stroke: 0.5,
             every: 0.85,
-            fastest: 9.0,
+            fastest: 10.0,
         }
     }
 }
