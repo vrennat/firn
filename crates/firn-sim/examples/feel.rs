@@ -39,6 +39,7 @@ fn main() {
         ("firm 20", 20.0, SnowPreset::FirmGroomed),
         ("firm 30", 30.0, SnowPreset::FirmGroomed),
         ("hard 20", 20.0, SnowPreset::Hardpack),
+        ("ice 20", 20.0, SnowPreset::Ice),
         ("powder 20", 20.0, SnowPreset::SettledPowder),
         ("powder 30", 30.0, SnowPreset::SettledPowder),
     ];
@@ -58,16 +59,18 @@ fn main() {
     let ticks = |t: f64| (t / TICK) as usize;
 
     println!("Hard stop: left trigger and full stick, then right trigger once sideways.");
-    println!("            from   time   metres  angle  push g  shake g");
+    println!("L: the left trigger alone, held throughout.");
+    println!("            from   time   metres  angle  push g  shake g  hand g");
     for (name, slope, snow) in hills {
         let hill = Plane::preset(slope, snow);
-        for speed in [10.0, 20.0] {
+        for (speed, both) in [(10.0, true), (20.0, true), (10.0, false), (20.0, false)] {
             let mut sim = start(&hill, speed);
             let (from, mut swung, mut end) = (sim.snapshot().com, false, None);
             let (mut angle, mut push, mut square, mut n) = (0.0, 0.0, 0.0, 0.0);
+            let mut hand = 0.0;
             for i in 0..ticks(12.0) {
                 swung |= sim.skier.control.sense.skid.abs() > 0.9 || i > 1200;
-                let input = if swung {
+                let input = if swung && both {
                     stick(1.0, 1.0, 0.0)
                 } else {
                     stick(1.0, 0.0, 1.0)
@@ -82,6 +85,7 @@ fn main() {
                     let g = (before - now) / TICK / G;
                     angle += sim.skier.control.sense.skid.to_degrees().abs();
                     push += g;
+                    hand += sim.skier.outside.hand.guide.length() / G;
                     square += g * g;
                     n += 1.0;
                 }
@@ -92,13 +96,19 @@ fn main() {
             }
             let (angle, push) = (angle / n, push / n);
             println!(
-                "{name:10} {speed:4.0}   {}   {:6.1}  {angle:5.0}  {push:6.2}  {:6.2}  {}",
+                "{name:10} {speed:4.0} {} {}   {:6.1}  {angle:5.0}  {push:6.2}  {:6.2}  {:6.2}  {}",
+                if both { " " } else { "L" },
                 time(end),
                 (sim.snapshot().com - from).length(),
                 (square / n - push * push).max(0.0).sqrt(),
+                hand / n,
                 sim.fall().map_or("", |_| "FELL"),
             );
         }
+    }
+
+    if std::env::var("ONLY").is_ok_and(|only| only == "stop") {
+        return;
     }
 
     println!("\nTurn: straight down, then the stick over and held.");
