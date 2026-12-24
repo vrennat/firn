@@ -1012,7 +1012,7 @@ fn draw_skiing(
     }
 
     // 6. Crash banner with instant Replay & Restart buttons.
-    if session.last_snapshot.mode == SkierMode::Crashed {
+    if !session.scout_from_overview && session.last_snapshot.mode == SkierMode::Crashed {
         let bw = 420.0 * scale;
         let bh = 96.0 * scale;
         let rect = Rect::from_center_size(

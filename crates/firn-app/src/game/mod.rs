@@ -531,6 +531,21 @@ impl GameSession {
         self.status_banner = Some((msg.into(), secs));
     }
 
+    fn prepare_test_hill(&mut self, setup: Setup) {
+        let old = std::mem::replace(
+            &mut self.ride,
+            Ride::real_test_hill(
+                Lane::Groomed,
+                setup,
+                self.skier_tune.clone(),
+                self.snow_tune.clone(),
+            ),
+        );
+        if let Some(world) = old.into_world() {
+            self.cached_world = Some(world);
+        }
+    }
+
     /// Re-applies current `UserSettings` weather/drop/ski and enters `Skiing`.
     /// If the world needs a fresh weather bake, runs asynchronously via `Loading`.
     pub fn begin_drop_in(&mut self) {
@@ -544,18 +559,7 @@ impl GameSession {
 
         // Drop index 6 is the Test Hill.
         if self.settings.drop_index >= 6 {
-            let old = std::mem::replace(
-                &mut self.ride,
-                Ride::real_test_hill(
-                    Lane::Groomed,
-                    setup,
-                    self.skier_tune.clone(),
-                    self.snow_tune.clone(),
-                ),
-            );
-            if let Some(world) = old.into_world() {
-                self.cached_world = Some(world);
-            }
+            self.prepare_test_hill(setup);
             self.finish_enter_skiing();
             return;
         }
@@ -635,18 +639,7 @@ impl GameSession {
             snow_tune: self.snow_tune.clone(),
         };
         if self.settings.drop_index >= 6 {
-            let old = std::mem::replace(
-                &mut self.ride,
-                Ride::real_test_hill(
-                    Lane::Groomed,
-                    setup,
-                    self.skier_tune.clone(),
-                    self.snow_tune.clone(),
-                ),
-            );
-            if let Some(w) = old.into_world() {
-                self.cached_world = Some(w);
-            }
+            self.prepare_test_hill(setup);
             self.finish_enter_skiing();
             return Ok(());
         }
@@ -726,6 +719,14 @@ impl GameSession {
 
     /// Enters Scout free-flight camera above the currently selected drop point.
     pub fn enter_scout_from_overview(&mut self) {
+        if self.settings.drop_index == 6 {
+            self.prepare_test_hill(build_setup(&self.settings, &self.active_weather()));
+        } else if self.ride.hill.world().is_none() {
+            self.set_screen(Screen::Title);
+            return;
+        }
+        self.last_snapshot = self.ride.snapshot().clone();
+        self.last_snapshot.events.clear();
         self.play_ui(UiSound::Select);
         self.scout_from_overview = true;
         if let Some(world) = self.ride.hill.world() {
@@ -1183,11 +1184,18 @@ impl GameSession {
                 if self.scout_from_overview && self.camera.mode == CamMode::Scout {
                     if actions.back {
                         self.scout_from_overview = false;
+                        self.camera
+                            .set_mode(CamMode::from_preset(self.settings.camera));
+                        self.restore_world_if_needed();
                         self.play_ui(UiSound::Back);
                         self.set_screen(Screen::Overview);
                         return;
                     }
-                    if actions.confirm {
+                    // Space is vertical flight here. Enter and pad A also set POLE_PUSH.
+                    if actions.confirm
+                        && (input.right_trigger != u16::MAX
+                            || input.buttons.has(Buttons::POLE_PUSH))
+                    {
                         self.begin_drop_in();
                         return;
                     }

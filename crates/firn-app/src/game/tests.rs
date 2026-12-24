@@ -447,3 +447,36 @@ fn leaving_replay_restores_the_live_view_immediately() {
     assert_eq!(game.last_view.eye, eye);
     assert!(game.replay_player.is_none());
 }
+
+#[test]
+fn scout_can_ascend_then_back_out_without_dropping() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::GoOverview);
+    game.apply_command(UiCommand::SelectDrop(6));
+    game.apply_command(UiCommand::ScoutDrop);
+    let rise = InputFrame {
+        right_trigger: u16::MAX,
+        ..Default::default()
+    };
+    game.step_frame(
+        0.02,
+        rise,
+        DVec2::ZERO,
+        MenuActions {
+            confirm: true,
+            ..Default::default()
+        },
+    );
+    assert!(game.scout_from_overview);
+    game.step_frame(
+        0.02,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            back: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.screen, Screen::Overview);
+    assert_ne!(game.camera.mode, CamMode::Scout);
+}
