@@ -19,7 +19,7 @@
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
-use super::{ANKLE, Assist, Skier, WAIST};
+use super::{ANKLE, Assist, Skier, SkierTuning, WAIST};
 use crate::input::{ControlScheme, InputFrame};
 use crate::math::{
     G, acos, asin, atan, atan2, clamp, cos, exp, fabs, fmax, fmin, lerp, look_rotation, sin,
@@ -124,9 +124,9 @@ struct Bite {
 impl Bite {
     /// A groomed ski hangs on its edge. A ski in deep snow is pushed square to
     /// its base, so its edge angle is the direction of the force.
-    fn new(hold: f64, deep: f64) -> Self {
+    fn new(t: &SkierTuning, grip: f64, deep: f64) -> Self {
         Self {
-            hold: lerp(hold, 1.0, deep),
+            hold: lerp(t.hold, t.deep_hold, deep) * grip,
             fade: lerp(0.25, 0.0, deep),
         }
     }
@@ -250,8 +250,11 @@ impl Controller {
                 let looks = clamp(r.side_limit / (r.load * firm), 0.25, 1.05);
                 // What it holds right now is better evidence than how it looks:
                 // at least that much, and no more once it slips.
-                let holds = fabs(r.side) / (r.load * Bite::new(s.tune.hold, 0.0).at(edge));
-                let (to, time) = if holds > sense.grip {
+                let holds = fabs(r.side) / (r.load * Bite::new(&s.tune, 1.0, sense.deep).at(edge));
+                let (to, time) = if sense.deep > 0.5 {
+                    // Deep snow gives way under any load, so it always tells.
+                    (holds, s.tune.deep_learn)
+                } else if holds > sense.grip {
                     (holds, 0.10)
                 } else if fabs(r.slip_speed) > 0.2 {
                     (holds, 0.12)
@@ -334,9 +337,9 @@ impl Controller {
         let radius = s.skis[0].shape.radius;
         let stick_edge = fabs(self.turn) * t.most_edge;
         // What that edge holds with some grip in hand, per kilogram.
-        let bite = Bite::new(t.hold * f.grip, f.deep);
+        let bite = Bite::new(t, f.grip, f.deep);
         // Grip felt for a moment is no reason to lean further.
-        let safe = Bite::new(t.hold * fmin(f.grip, 1.0), f.deep);
+        let safe = Bite::new(t, fmin(f.grip, 1.0), f.deep);
         let hold = |edge: f64| gn * safe.at(edge) / t.grip_reserve;
         let cap = fmin(t.most_side * gn, hold(t.most_edge));
         let carve = v2 / (radius * fmax(cos(stick_edge), 0.2));

@@ -25,6 +25,9 @@ pub struct SkierTuning {
     /// times tan(edge) for a low edge.
     /// From `examples/edge_hold.rs`.
     pub hold: f64,
+    /// The same in deep snow, and how long the skier takes to feel it, s.
+    pub deep_hold: f64,
+    pub deep_learn: f64,
     /// How much more edge than the turn needs, as a ratio of grip.
     pub grip_reserve: f64,
     /// Sideways speed under which a braking skier stands back up, m/s.
@@ -151,6 +154,8 @@ impl Default for SkierTuning {
             most_edge: 1.20,
             most_side: 0.95,
             hold: 0.95,
+            deep_hold: 0.8,
+            deep_learn: 0.2,
             grip_reserve: 1.2,
             brake_fade: 4.0,
             brake_side: 0.75,
