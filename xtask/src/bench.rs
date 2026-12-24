@@ -15,7 +15,10 @@ use firn_sim::pilot::{Pilot, Plan};
 use firn_sim::sim::{Recording, Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
 use firn_sim::snow::SnowPreset;
+use firn_sim::terrain::Terrain;
 use firn_sim::test_hill::Plane;
+use firn_sim::trials::Trial;
+use firn_world::{Mountain, World};
 use glam::DVec3;
 
 const DEFAULT_RUNS: usize = 30;
@@ -92,11 +95,16 @@ const CASES: &[BenchCase] = &[
 ];
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    let mut spikes = false;
     let mut runs = DEFAULT_RUNS;
     let mut ticks = TICKS_PER_RUN;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--spikes" => {
+                spikes = true;
+                i += 1;
+            }
             "--runs" if i + 1 < args.len() => {
                 runs = args[i + 1]
                     .parse::<usize>()
@@ -113,6 +121,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             other => return Err(format!("unknown bench flag: {other}")),
         }
+    }
+
+    let out_dir = Path::new("evidence/bench");
+    fs::create_dir_all(out_dir).map_err(|e| format!("create evidence/bench: {e}"))?;
+    if spikes {
+        mountain_trace(runs, out_dir)?;
     }
 
     println!(
@@ -171,6 +185,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             black_box(sim.snapshot().com);
         }
 
+        let mut trace = spikes.then(|| TickTrace::new(ticks, runs));
         let mut tick_us = Vec::with_capacity(runs * ticks);
         let mut run_means = Vec::with_capacity(runs);
 
@@ -184,16 +199,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 sim.restart(&hill, spawn);
             }
             let run_start = Instant::now();
-            for inp in &inputs {
+            for (i, inp) in inputs.iter().enumerate() {
                 let t0 = Instant::now();
                 sim.step(&hill, black_box(inp));
-                tick_us.push(t0.elapsed().as_nanos() as f64 * 1e-3);
+                let us = t0.elapsed().as_nanos() as f64 * 1e-3;
+                tick_us.push(us);
+                if let Some(trace) = &mut trace {
+                    trace.record(i, us, &sim);
+                }
             }
             let mean_us = run_start.elapsed().as_secs_f64() * 1e6 / inputs.len() as f64;
             run_means.push(mean_us);
             black_box(sim.snapshot().com);
         }
 
+        if let Some(trace) = trace {
+            trace.write(out_dir, case.name, 0)?;
+        }
         tick_us.sort_by(f64::total_cmp);
         let p50 = percentile(&tick_us, 0.50);
         let p95 = percentile(&tick_us, 0.95);
@@ -241,8 +263,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
         );
     }
 
-    let out_dir = Path::new("evidence/bench");
-    fs::create_dir_all(out_dir).map_err(|e| format!("create evidence/bench: {e}"))?;
     let csv_path = out_dir.join("sim_bench.csv");
     fs::write(&csv_path, csv).map_err(|e| format!("write {}: {e}", csv_path.display()))?;
     println!("\nWrote {}", csv_path.display());
@@ -283,4 +303,109 @@ fn mean_sd_range(vals: &[f64]) -> (f64, f64, f64, f64) {
     let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
     let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     (mean, var.sqrt(), min, max)
+}
+
+/// `bench --spikes` groups repeated timings by input tick, so a scheduler
+/// interruption can be distinguished from work that recurs on every descent.
+/// Keep clocks and formatting out of the simulation and CSV I/O out of the run.
+struct TickTrace {
+    times: Vec<Vec<f64>>,
+    work: Vec<([usize; 2], usize, usize, usize, DVec3)>,
+}
+
+impl TickTrace {
+    fn new(ticks: usize, runs: usize) -> Self {
+        Self {
+            times: (0..ticks).map(|_| Vec::with_capacity(runs)).collect(),
+            work: Vec::with_capacity(ticks),
+        }
+    }
+
+    fn record(&mut self, i: usize, us: f64, sim: &Sim) {
+        let skis = sim.skier.skis.each_ref();
+        let work = (
+            skis.map(|k| k.report.iterations),
+            skis.iter().map(|k| k.samples()).sum(),
+            sim.tiles.len(),
+            sim.spray.parcels.len(),
+            sim.snapshot().com,
+        );
+        if self.times[i].is_empty() {
+            self.work.push(work);
+        } else {
+            assert_eq!(work, self.work[i], "replay diverged at tick {}", i + 1);
+        }
+        self.times[i].push(us);
+    }
+
+    fn write(self, dir: &Path, name: &str, warm_frames: usize) -> Result<(), String> {
+        let mut csv = String::from(
+            "tick,frame,p50_us,max_us,left_iters,right_iters,samples,tiles,parcels,x,y,z\n",
+        );
+        for (i, (mut times, ([l, r], samples, tiles, parcels, p))) in
+            self.times.into_iter().zip(self.work).enumerate()
+        {
+            times.sort_unstable_by(f64::total_cmp);
+            let tick = i + 1;
+            let frame = (tick * 60).div_ceil(1000) as isize - 1 - warm_frames as isize;
+            writeln!(
+                csv,
+                "{tick},{frame},{:.3},{:.3},{l},{r},{samples},{tiles},{parcels},{},{},{}",
+                percentile(&times, 0.5),
+                percentile(&times, 1.),
+                p.x,
+                p.y,
+                p.z
+            )
+            .unwrap();
+        }
+        fs::write(dir.join(format!("{name}_ticks.csv")), csv).map_err(|e| e.to_string())
+    }
+}
+
+/// Match capture/robot.rs's robot-mountain-links start and 60 Hz drains.
+fn mountain_trace(runs: usize, dir: &Path) -> Result<(), String> {
+    const WARM: usize = 45 + 30;
+    const FRAMES: usize = WARM + 600;
+    let trial = Trial::named("links-firm").unwrap();
+    let preset = &firn_sim::weather::presets()[0];
+    let mut world = World::from_bytes(&fs::read("cache/world.bin").map_err(|e| e.to_string())?)?;
+    world.apply_conditions(preset, &Default::default());
+    let z = 2800.;
+    let x = Mountain::parse(firn_world::MOUNTAIN)?.piste_x(z);
+    let n = world.surface(x, z).normal();
+    let down = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
+    let spawn = Spawn {
+        x,
+        z,
+        heading: glam::DQuat::from_rotation_y(trial.start) * down,
+        speed: trial.speed,
+    };
+    let wind = preset.hours.last().map_or(DVec3::ZERO, |h| {
+        let speed = h.wind.max(0.);
+        DVec3::new(-h.wind_from.sin() * speed, 0., h.wind_from.cos() * speed)
+    });
+    let setup = Setup {
+        ski: SkiPreset::AllMountain,
+        seed: preset.seed,
+        wind,
+        ..Setup::default()
+    };
+    let mut trace = TickTrace::new(FRAMES * 1000 / 60, runs);
+    for _ in 0..runs {
+        let mut sim = Sim::new(&world, spawn, setup);
+        let mut pilot = Pilot::new(trial.plan, 42);
+        for frame in 0..FRAMES {
+            for i in frame * 1000 / 60..(frame + 1) * 1000 / 60 {
+                let start = Instant::now();
+                let input = pilot.drive(&sim, &world);
+                sim.step(&world, &input);
+                trace.record(i, start.elapsed().as_secs_f64() * 1e6, &sim);
+            }
+            sim.marks.drain();
+            sim.spray.drain_new();
+            sim.tiles.drain_dirty();
+        }
+    }
+    trace.write(dir, "mountain_links", WARM)
 }
