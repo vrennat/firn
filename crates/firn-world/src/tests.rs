@@ -175,11 +175,13 @@ fn placement() {
             .trees()
             .iter()
             .chain(w.rocks())
+            .chain(&w.props.solids)
             .copied()
             .filter(|o| (o.position.x - x).hypot(o.position.z - z) <= r + o.radius)
             .collect();
-        got.sort_by_key(|o| o.variant);
-        expected.sort_by_key(|o| o.variant);
+        let place = |o: &Obstacle| o.position.to_array().map(f64::to_bits);
+        got.sort_by_key(place);
+        expected.sort_by_key(place);
         assert_eq!(got, expected)
     }
 }
@@ -613,3 +615,5 @@ fn every_place_file_is_in_the_game() {
         assert!(mountain(id).is_some(), "{id} is missing in mountain.rs");
     }
 }
+
+mod scenery;

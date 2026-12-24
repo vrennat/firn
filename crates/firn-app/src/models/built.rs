@@ -449,7 +449,7 @@ pub fn station(k: &mut Kit) {
 
 /// Rusty tower of the old chairlift, 10 m high, its arms along x.
 pub fn pylon(k: &mut Kit) {
-    k.bar(v(0., -1.2, 0.), v(0., 10., 0.), 0.36, 0.24, 7, RUST);
+    k.bar(v(0., -8., 0.), v(0., 10., 0.), 0.4, 0.24, 7, RUST);
     k.block(v(0., 9.9, 0.), v(4.8, 0.3, 0.34), 0., RUST);
     for x in [-2.1, 2.1] {
         k.bar(v(0., 8.6, 0.), v(x * 0.8, 9.8, 0.), 0.07, 0.07, 4, RUST);
@@ -514,7 +514,7 @@ pub fn fallen_chair(k: &mut Kit) {
 
 /// Slim new tower, 18 m high, its arms along x.
 pub fn gondola_tower(k: &mut Kit) {
-    k.bar(v(0., -1.5, 0.), v(0., 17.6, 0.), 0.72, 0.42, 9, PLASTER);
+    k.bar(v(0., -18., 0.), v(0., 17.6, 0.), 0.88, 0.42, 9, PLASTER);
     k.block(v(0., 17.7, 0.), v(7.6, 0.5, 0.7), 0., STEEL);
     for x in [-3.4, 3.4] {
         k.block(v(x, 17.95, 0.), v(0.3, 0.45, 4.4), 0., STEEL);

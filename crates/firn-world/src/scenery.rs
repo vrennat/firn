@@ -7,7 +7,7 @@ use crate::{
     mountain::metres,
 };
 use firn_sim::{
-    math::{Pcg32, cos, sin, smoothstep},
+    math::{Pcg32, cos, lerp, sin, smoothstep},
     terrain::{Obstacle, ObstacleKind, Terrain},
 };
 use glam::{DVec2, DVec3};
@@ -557,6 +557,11 @@ impl Thing {
     }
 }
 
+/// Metres from a station of a lift to its nearest tower.
+pub const RAMP: f64 = 26.;
+/// Most that a tower grows to carry its ropes over a rise, for one of 1 m.
+const HIGHER: f64 = 0.6;
+
 /// A lift with its rope in place.
 #[derive(Clone, Debug)]
 pub struct Rope {
@@ -565,6 +570,8 @@ pub struct Rope {
     pub posts: Vec<DVec3>,
     /// How far each of those is above the snow, m.
     tops: Vec<f64>,
+    /// By how much each tower is higher than the lift asks for, m.
+    raised: Vec<f64>,
 }
 impl Rope {
     /// Metres from the middle to either rope.
@@ -572,6 +579,50 @@ impl Rope {
         match self.kind {
             LiftKind::Disused => 2.1,
             LiftKind::Gondola => 3.4,
+        }
+    }
+    /// How far a chair or a cabin reaches down from the ropes, m.
+    fn hang(&self) -> f64 {
+        match self.kind {
+            LiftKind::Disused => 3.,
+            LiftKind::Gondola => 4.6,
+        }
+    }
+    /// Raises the towers where the ground between them comes too near to what
+    /// hangs on the ropes. A skier passes under it, higher where a line crosses.
+    fn lift_over(&mut self, lines: &Lines, height: &dyn Fn(f64, f64) -> f64, most: f64) {
+        let aside = DVec2::new(-self.along().y, self.along().x) * self.gauge();
+        let last = self.posts.len() - 1;
+        for _ in 0..24 {
+            let mut start = 0.;
+            for k in 0..last {
+                let span = self.posts[k].distance(self.posts[k + 1]);
+                let (mut worst, mut at) = (0., 0.);
+                for i in 1..(span / 3.) as usize {
+                    let p = self.point(start + i as f64 * 3.);
+                    for q in [DVec2::new(p.x, p.z) + aside, DVec2::new(p.x, p.z) - aside] {
+                        let room = if lines.off(q.x, q.y) < OPEN + 4. {
+                            6.
+                        } else {
+                            4.
+                        };
+                        let lack = height(q.x, q.y) + room + self.hang() - p.y;
+                        if lack > worst {
+                            (worst, at) = (lack, i as f64 * 3. / span);
+                        }
+                    }
+                }
+                // The slopes behind the stations are for getting on and off.
+                if worst > 0. && k > 0 && k + 1 < last {
+                    for (post, share) in [(k, 1. - at), (k + 1, at)] {
+                        let more = (worst * share + 0.05).min(most - self.raised[post]).max(0.);
+                        self.raised[post] += more;
+                        self.posts[post].y += more;
+                        self.tops[post] += more;
+                    }
+                }
+                start += self.posts[k].distance(self.posts[k + 1]);
+            }
         }
     }
     /// Level direction uphill.
@@ -589,7 +640,7 @@ impl Rope {
             if at <= span {
                 let t = (at / span).clamp(0., 1.);
                 // A slack rope hangs lower the longer the span.
-                let sag = span * span * 0.00042;
+                let sag = span * span * 0.0002;
                 return w[0].lerp(w[1], t) - DVec3::Y * (4. * sag * t * (1. - t));
             }
             at -= span;
@@ -759,6 +810,10 @@ impl Props {
             for (k, at) in (row.from..row.to).step_by(row.every.max(1)).enumerate() {
                 let side = row.sides[k % row.sides.len()];
                 let (at, down) = beside(mountain, row.line, at, side);
+                // A row leaves a gap where a jump starts and lands.
+                if !row.what.solids().is_empty() && lines.free(at.x, at.y) < 0.6 {
+                    continue;
+                }
                 put(&mut p, row.what, at, turned(down, row.turn), row.size, 0.);
             }
         }
@@ -805,42 +860,57 @@ impl Props {
         };
         let (mut posts, mut tops) = (vec![], vec![]);
         let last = lift.towers + 1;
+        let long = a.distance(b);
         for k in 0..=last {
             let ends = k == 0 || k == last;
-            // A tower steps along the rope until it stands clear of every line.
+            // The first and the last tower lift the ropes right behind the stations.
+            let along = match k {
+                0 => 0.,
+                k if k == last => long,
+                k => lerp(RAMP, long - RAMP, (k - 1) as f64 / (last - 2).max(1) as f64),
+            };
+            // A tower steps along the ropes until it stands clear of every line
+            // and jump. Where it finds no room there is a longer span.
             let steps = (0..=12).flat_map(|i| [f64::from(i) * 4., f64::from(i) * -4.]);
-            let spot = |step: f64| a.lerp(b, k as f64 / last as f64) + up * step;
-            let clear = |p: &DVec2| lines.off(p.x, p.y) > OPEN + 2.;
+            let spot = |step: f64| a + up * (along + step);
+            let clear = |p: &DVec2| lines.off(p.x, p.y) > OPEN + 2. && lines.free(p.x, p.y) > 0.9;
             let at = match ends {
                 true => spot(0.),
-                false => steps.map(spot).find(clear).unwrap_or(spot(0.)),
+                false => match steps.map(spot).find(clear) {
+                    Some(at) => at,
+                    None => continue,
+                },
             };
             let top = if ends { 4.6 } else { lift.height };
             tops.push(top);
             posts.push(DVec3::new(at.x, height(at.x, at.y) + top, at.y));
-            if ends {
-                put(
-                    self,
-                    Model::Station,
-                    at,
-                    if k == 0 { up } else { -up },
-                    1.,
-                    0.,
-                );
+        }
+        let mut rope = Rope {
+            kind: lift.kind,
+            raised: vec![0.; tops.len()],
+            posts,
+            tops,
+        };
+        rope.lift_over(lines, height, HIGHER * lift.height);
+        let last = rope.posts.len() - 1;
+        for (k, (post, raised)) in rope.posts.iter().zip(&rope.raised).enumerate() {
+            let at = DVec2::new(post.x, post.z);
+            if k == 0 || k == last {
+                let front = if k == 0 { up } else { -up };
+                put(self, Model::Station, at, front, 1., 0.);
             } else {
-                put(self, tower, at, up, lift.height / tall, 0.);
+                // Taller ones stand on longer legs, so that the arms fit the ropes.
+                let size = (lift.height / tall).min(1.);
+                let legs = lift.height - size * tall + raised;
+                put(self, tower, at, up, size, -legs);
             }
         }
+        self.ropes.push(rope);
         // The forest is cut back under the ropes.
         let steps = (a.distance(b) / 6.) as usize;
         for k in 0..=steps {
             self.rooms.push((a.lerp(b, k as f64 / steps as f64), 6.5));
         }
-        self.ropes.push(Rope {
-            kind: lift.kind,
-            posts,
-            tops,
-        });
     }
     fn strew(&mut self, rule: &Scatter, seed: u64, world: &World, lines: &Lines) {
         let size = world.size();
@@ -954,6 +1024,8 @@ impl Props {
                 });
             }
             let foot = t.position - DVec3::Y * t.sink;
+            // What is lifted stands on longer legs.
+            let legs = (-t.sink).max(0.);
             for solid in t.model.solids() {
                 let part = |kind, x, y, z, radius: f64, height: f64| Obstacle {
                     kind,
@@ -963,7 +1035,12 @@ impl Props {
                     variant: Obstacle::PART,
                 };
                 self.solids.push(match *solid {
-                    Solid::Post(x, z, r, h) => part(ObstacleKind::Tree, x, 0., z, r, h),
+                    Solid::Post(x, z, r, h) => {
+                        let mut post = part(ObstacleKind::Tree, x, 0., z, r, h);
+                        post.position.y -= legs;
+                        post.height += legs;
+                        post
+                    }
                     Solid::Ball(x, y, z, r) => part(ObstacleKind::Rock, x, y, z, r, 0.),
                 });
             }

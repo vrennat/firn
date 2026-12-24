@@ -2,13 +2,13 @@
 //! drifts. In the middle of a line only a quarter of the drifts is left, as a swell.
 use crate::{
     Mountain,
-    generate::{CARVED, noise},
+    generate::{CARVED, GROOM, noise},
     scenery::{Lines, Model, OPEN, Scenery, Shape, beside, turned},
 };
 use firn_sim::math::{lerp, sin, smoothstep};
 use glam::DVec2;
 
-/// How much of the drifts is left in the middle of a line.
+/// How much of the drifts is left in the middle of a line, below its opening.
 const UNDERFOOT: f64 = 0.25;
 
 /// Heights every 2 m, `n` to a row, and what was done to the ground every 4 m.
@@ -49,7 +49,7 @@ pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
     }
     let lines = Lines::new(mountain, land.n.div_ceil(2));
     if scenery.drifts > 0. {
-        drift(&lines, scenery.drifts, seed, land);
+        drift(mountain, &lines, land);
     }
     for shape in &scenery.shapes {
         match *shape {
@@ -144,9 +144,21 @@ fn open(lines: &Lines, p: DVec2) -> f64 {
 /// Long, low crests that run down the slope at a slant, steep on their west side,
 /// which lies in shade while the sun is low. A skier crosses them slowly, so that
 /// they are felt as a gentle swell.
-fn drift(lines: &Lines, height: f64, seed: u64, land: &mut Snowscape) {
+fn drift(mountain: &Mountain, lines: &Lines, land: &mut Snowscape) {
+    let (height, seed) = (mountain.scenery.drifts, mountain.seed);
+    let starts: Vec<_> = mountain.drops.iter().map(|d| DVec2::from(d.at)).collect();
     let n = land.n;
     let bed = land.h.to_vec();
+    let m = n.div_ceil(2);
+    // The groomer has levelled the pistes. 0 on one, 1 some metres beside it.
+    let wild: Vec<f32> = (0..m * m)
+        .map(|k| {
+            let around = |c: usize| c.saturating_sub(4)..(c + 5).min(m);
+            let near = around(k / m).flat_map(|j| around(k % m).map(move |i| j * m + i));
+            let groomed = near.filter(|&k| land.mask[k] & GROOM != 0).count();
+            1. - smoothstep(0., 12., groomed as f64) as f32
+        })
+        .collect();
     for j in 2..n - 2 {
         for i in 2..n - 2 {
             let k = j * n + i;
@@ -158,7 +170,11 @@ fn drift(lines: &Lines, height: f64, seed: u64, land: &mut Snowscape) {
             }
             let steep = f64::from((bed[k + 2] - bed[k - 2]).hypot(bed[k + 2 * n] - bed[k - 2 * n]));
             let gentle = smoothstep(0.95, 0.6, steep / 8.);
-            let share = UNDERFOOT + (1. - UNDERFOOT) * smoothstep(8., 20., off);
+            // The opening of a drop stays as even as its run made it.
+            let start = starts.iter().map(|s| s.distance(DVec2::new(x, z)));
+            let opening = smoothstep(480., 400., start.fold(f64::MAX, f64::min));
+            let beside = smoothstep(lerp(8., 24., opening), lerp(20., 40., opening), off);
+            let share = lerp(UNDERFOOT * (1. - opening), 1., beside);
             let (a, b) = (0.43 * x - 0.9 * z, -0.9 * x - 0.43 * z);
             let warp = 9. * noise(seed ^ 61, x / 47., z / 47.);
             let t = (b + warp) / 23. + 0.9 * noise(seed ^ 62, a / 60., b / 70.);
@@ -166,7 +182,9 @@ fn drift(lines: &Lines, height: f64, seed: u64, land: &mut Snowscape) {
             // A long climb and a short fall.
             let wave = smoothstep(0., 0.8, t) * smoothstep(1., 0.82, t);
             let patch = smoothstep(-0.5, 0.3, noise(seed ^ 63, a / 38., b / 60.));
-            let part = share * side * gentle * patch * lines.free(x, z);
+            let near = crate::weights(x, z, 4., m);
+            let wild: f64 = near.iter().map(|&(k, w)| f64::from(wild[k]) * w).sum();
+            let part = share * side * gentle * patch * wild * lines.free(x, z);
             land.h[k] += (height * part * (wave - 0.4)) as f32;
             if part > 0.15 {
                 land.keep(k);

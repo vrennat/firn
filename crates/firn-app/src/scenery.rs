@@ -3,7 +3,7 @@
 //! pipelines and the instance layout of `objects.rs`.
 use crate::{light::Light, models, objects::Mesh, render::*, ride::Ride, wisps::Wisps};
 use firn_sim::math::Pcg32;
-use firn_world::scenery::{LiftKind, Model, Rope, Thing};
+use firn_world::scenery::{LiftKind, Model, RAMP, Rope, Thing};
 use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
 use std::{f64::consts::TAU, ops::Range};
 use wgpu::*;
@@ -347,6 +347,10 @@ impl Scenery {
                 }
                 let at = (number as f64 * spacing + 9. + pace * time).rem_euclid(long);
                 let at = if up { at } else { long - at };
+                // The old lift stopped with nothing hanging low at its ends.
+                if model == Model::Chair && (at < RAMP || at > long - RAMP) {
+                    continue;
+                }
                 let front = if up { along } else { -along };
                 // Both ropes carry their load on the right of its way.
                 let side = DVec2::new(-front.y, front.x) * rope.gauge();
