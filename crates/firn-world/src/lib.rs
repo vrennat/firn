@@ -11,6 +11,7 @@ mod sample;
 pub mod stats;
 pub use generate::{Jump, Lip, Relief, Stamp};
 pub use mountain::{Descent, Kind, Mountain, VALLEY, mountain, mountains};
+use park::Park;
 use std::sync::Arc;
 
 /// Bare ground at posts 2 m apart, `n` to a side, and what was done to it at
@@ -19,6 +20,8 @@ pub struct Mountainside {
     mountain: Arc<Mountain>,
     ground: Vec<f32>,
     mask: Vec<u8>,
+    /// The fine ground of a terrain park, all of the same square.
+    park: Option<Box<Park>>,
 }
 impl Mountainside {
     fn n(&self) -> usize {
@@ -37,6 +40,7 @@ mod maps;
 mod snow;
 pub use cache::{WorldDecode, is_current};
 use firn_sim::{
+    sim::Spawn,
     snow::{ContactProfile, SurfaceDesc},
     terrain::{Bounds, Obstacle, SurfacePoint, Terrain},
 };
@@ -77,6 +81,14 @@ fn weights(x: f64, z: f64, step: f64, n: usize) -> [(usize, f64); 4] {
         (k + n, (1. - u) * v),
         (k + n + 1, u * v),
     ]
+}
+/// The snow of a park's lanes and a share `open` of what the weather left.
+type Parts<'a, const N: usize> = [(&'a ContactProfile, f64); N];
+fn mixed<'a>(lanes: Parts<'a, 4>, weather: Parts<'a, 4>, open: f64) -> Parts<'a, 8> {
+    std::array::from_fn(|i| match i.checked_sub(4) {
+        Some(i) => (weather[i].0, weather[i].1 * open),
+        None => lanes[i],
+    })
 }
 impl World {
     /// Builds bare ground. Apply the chosen conditions before starting a run.
@@ -149,6 +161,10 @@ impl World {
     pub fn piste(&self, x: f64, z: f64) -> bool {
         self.side.mask[self.nearest(x, z)] & generate::TRAIL != 0
     }
+    /// The lanes, if this is a terrain park.
+    pub fn park(&self) -> Option<&Park> {
+        self.side.park.as_deref()
+    }
     pub fn drop_points(&self) -> &[DropPoint] {
         &self.drops
     }
@@ -162,10 +178,20 @@ impl World {
 impl Terrain for World {
     #[inline]
     fn surface(&self, x: f64, z: f64) -> SurfacePoint {
-        sample::sample(&self.grid, self.side.n(), x, z)
+        match &self.side.park {
+            Some(park) => park.surface(x, z),
+            None => sample::sample(&self.grid, self.side.n(), x, z),
+        }
     }
     fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
         let p = self.snow.parts(x, z);
+        if let Some(park) = &self.side.park {
+            let (lanes, open) = park.snow(x, z);
+            if open < 1. {
+                out.blend_from(&mixed(lanes, p, open));
+                return;
+            }
+        }
         if p.iter().all(|q| std::ptr::eq(q.0, p[0].0)) {
             out.clone_from(p[0].0)
         } else {
@@ -174,6 +200,13 @@ impl Terrain for World {
     }
     fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
         let parts = self.snow.parts(x, z);
+        if let Some(park) = &self.side.park {
+            let (lanes, open) = park.snow(x, z);
+            if open < 1. {
+                let parts = mixed(lanes, parts, open);
+                return SurfaceDesc::blend(&parts.map(|(p, w)| (&p.surface, w as f32)));
+            }
+        }
         if parts.iter().all(|q| std::ptr::eq(q.0, parts[0].0)) {
             parts[0].0.surface
         } else {
@@ -187,6 +220,9 @@ impl Terrain for World {
             max_x: self.size(),
             max_z: self.size(),
         }
+    }
+    fn again(&self, x: f64, z: f64) -> Option<Spawn> {
+        self.park()?.again(x, z)
     }
     fn valley(&self) -> Option<f64> {
         Some(self.mountain().heights.0)

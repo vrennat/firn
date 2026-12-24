@@ -1,8 +1,9 @@
 //! The jump test bench: robot skiers ride every part of the park and tell how
 //! it went. Used by `examples/park.rs` and the tests.
 
+use super::Track;
 use super::line::{Feature, Sort};
-use super::{Park, Track};
+use crate::World;
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::{G, atan2, clamp};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
@@ -42,12 +43,21 @@ impl Entry {
     /// Too slow and too fast, and every small steering mistake.
     pub fn all() -> Vec<Self> {
         let mut all: Vec<Self> = [0.85, 0.925, 1.0, 1.075, 1.15]
-            .map(|pace| Self { pace, ..Self::default() })
+            .map(|pace| Self {
+                pace,
+                ..Self::default()
+            })
             .into();
         for side in [-1.0, 1.0] {
             let own = Self::default();
-            all.push(Self { aside: 1.5 * side, ..own });
-            all.push(Self { aim: 3.0 * side, ..own });
+            all.push(Self {
+                aside: 1.5 * side,
+                ..own
+            });
+            all.push(Self {
+                aim: 3.0 * side,
+                ..own
+            });
             all.push(Self { tap: side, ..own });
         }
         all
@@ -85,7 +95,7 @@ fn follow(track: &Track, sim: &Sim) -> f64 {
     let s = sim.snapshot();
     let v = DVec3::new(s.velocity.x, 0.0, s.velocity.z);
     let ahead = clamp(0.75 * v.length(), 5.0, 14.0);
-    let (dx, dz) = (track.middle(s.com.z + ahead) - s.com.x, ahead);
+    let (dx, dz) = (track.way(s.com.z + ahead) - s.com.x, ahead);
     let off = atan2(dx, dz) - atan2(v.x, v.z);
     // Left on the map is a negative stick.
     clamp(-3.0 * off, -1.0, 1.0)
@@ -124,7 +134,7 @@ impl<'a> Rider<'a> {
             return Some(0.5 * follow(track, sim));
         }
         match self.feature.sort {
-            Sort::Turns { .. } => Some(follow(track, sim)),
+            Sort::Turns { .. } | Sort::Hit { .. } => Some(follow(track, sim)),
             Sort::Pipe { half, .. } => {
                 let inside = self.feature.at..self.feature.end - 20.0;
                 Some(if inside.contains(&sim.snapshot().com.z) {
@@ -165,14 +175,17 @@ impl Watch {
         }
     }
 
-    fn look(&mut self, park: &Park, track: &Track, sim: &Sim) {
+    fn look(&mut self, world: &World, track: &Track, sim: &Sim) {
         let s = sim.snapshot();
         let foot = (s.boots[0].p + s.boots[1].p) * 0.5;
         let past = foot.z - self.lip;
         if past > 0.0 {
             let middle = track.middle(foot.z);
             self.told.wide = self.told.wide.max((foot.x - middle).abs());
-            self.told.up = self.told.up.max(foot.y - 0.1 - park.height(middle, foot.z));
+            self.told.up = self
+                .told
+                .up
+                .max(foot.y - 0.1 - world.height(middle, foot.z));
         }
         if self.told.speed == 0.0 && past >= 0.0 {
             self.told.speed = s.velocity.length();
@@ -190,7 +203,7 @@ impl Watch {
         self.landed += TICK;
         if load < 20.0 {
             self.air += TICK;
-            self.high = self.high.max(foot.y - 0.1 - park.height(foot.x, foot.z));
+            self.high = self.high.max(foot.y - 0.1 - world.height(foot.x, foot.z));
         } else {
             if past > 0.0 && self.air > self.told.air.max(0.12) {
                 self.told.air = self.air;
@@ -227,28 +240,35 @@ impl Feature {
     }
 }
 
-fn sim(park: &Park, spawn: Spawn, ski: SkiPreset) -> Sim {
-    let setup = Setup { ski, ..Setup::default() };
-    Sim::with_tuning(park, spawn, setup, SkierTuning::default())
+fn sim(world: &World, spawn: Spawn, ski: SkiPreset) -> Sim {
+    let setup = Setup {
+        ski,
+        ..Setup::default()
+    };
+    Sim::with_tuning(world, spawn, setup, SkierTuning::default())
 }
 
 /// Skis one part, from a little above it to a little below.
-pub fn attempt(park: &Park, track: &Track, index: usize, entry: &Entry) -> Told {
+pub fn attempt(world: &World, track: &Track, index: usize, entry: &Entry) -> Told {
     let feature = &track.features()[index];
     let run_in = track.run_in(index);
     let close = feature.start - 14.0;
     // A part right behind another is reached over that one.
     let after = |f: &Feature| f.end > close;
     let chained = index > 0 && after(&track.features()[index - 1]);
-    let z = if chained { run_in.z } else { run_in.z.max(close) };
+    let z = if chained {
+        run_in.z
+    } else {
+        run_in.z.max(close)
+    };
     let heading = glam::DQuat::from_rotation_y(entry.aim.to_radians()) * run_in.heading;
     let spawn = Spawn {
-        x: track.middle(z) + entry.aside,
+        x: track.way(z) + entry.aside,
         z,
         heading,
         speed: track.pace(z) * entry.pace,
     };
-    let mut sim = sim(park, spawn, entry.ski);
+    let mut sim = sim(world, spawn, entry.ski);
     let mut watch = Watch::new(feature, &sim);
     let mut rider = Rider::new(feature);
     let tap = feature.at - 0.5 * feature.speed;
@@ -262,8 +282,8 @@ pub fn attempt(park: &Park, track: &Track, index: usize, entry: &Entry) -> Told 
         } else {
             0.0
         };
-        sim.step(park, &stick(steer));
-        watch.look(park, track, &sim);
+        sim.step(world, &stick(steer));
+        watch.look(world, track, &sim);
         if watch.told.fell.is_some() {
             break;
         }
@@ -278,8 +298,8 @@ pub fn attempt(park: &Park, track: &Track, index: usize, entry: &Entry) -> Told 
 /// Glides down a whole lane from its start without pushing. Hands off, but for
 /// keeping to the track in banked turns and over rough snow. Tells how each part went, up to the first fall,
 /// and the seconds it took.
-pub fn lap(park: &Park, track: &Track, ski: SkiPreset) -> (Vec<Told>, f64) {
-    let mut sim = sim(park, track.start(), ski);
+pub fn lap(world: &World, track: &Track, ski: SkiPreset) -> (Vec<Told>, f64) {
+    let mut sim = sim(world, track.start(), ski);
     let mut told = Vec::new();
     let mut time = 0.0;
     for feature in track.features() {
@@ -287,9 +307,9 @@ pub fn lap(park: &Park, track: &Track, ski: SkiPreset) -> (Vec<Told>, f64) {
         let mut rider = Rider::new(feature);
         while time < 150.0 {
             let steer = rider.steer(track, &sim, 0.0).unwrap_or(0.0);
-            sim.step(park, &stick(steer));
+            sim.step(world, &stick(steer));
             time += TICK;
-            watch.look(park, track, &sim);
+            watch.look(world, track, &sim);
             watch.told.through = feature.done(&sim);
             if watch.told.through || watch.told.fell.is_some() {
                 break;

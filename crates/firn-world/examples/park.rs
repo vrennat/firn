@@ -4,22 +4,35 @@
 //! `LANE=2` skis one lane, `ALL=1` prints every try, `PLAN=1` only the shapes,
 //! `PARK=file` reads another park, and `SKI=powder` changes the skis.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use firn_sim::ski::SkiPreset;
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
+use firn_sim::weather::presets;
+use firn_world::park::Track;
 use firn_world::park::line::{Feature, Sort};
 use firn_world::park::trial::{Entry, Told, attempt, lap};
-use firn_world::park::{PARK, Park, Plan, Track};
+use firn_world::{Mountain, World, mountain};
 
 fn main() {
     let set = |name: &str| std::env::var(name).ok();
-    let text = set("PARK").map_or(PARK.to_string(), |f| std::fs::read_to_string(f).expect("park"));
+    let number = |name: &str| set(name).and_then(|v| v.parse::<usize>().ok());
+    let place = match set("PARK") {
+        Some(file) => {
+            let text = std::fs::read_to_string(&file).expect("a park file");
+            Arc::new(Mountain::parse("park", &text, &[]).expect("a park"))
+        }
+        None => mountain("park").expect("a park").clone(),
+    };
     let started = std::time::Instant::now();
-    let park = Park::build(Plan::parse(&text).expect("park"), &SnowTuning::default());
+    let mut world = World::build(&place).expect("a world");
+    let weather = number("WEATHER").unwrap_or(0);
+    world.apply_conditions(&presets()[weather], &SnowTuning::default());
     eprintln!("built in {:.2} s", started.elapsed().as_secs_f64());
-    let only = set("LANE").and_then(|l| l.parse::<usize>().ok());
+    let park = world.park().expect("lanes");
+    let only = number("LANE");
     let ski = match set("SKI").as_deref() {
         Some("carver") => SkiPreset::Carver,
         Some("powder") => SkiPreset::Powder,
@@ -37,8 +50,10 @@ fn main() {
             track.plan.name,
             2.0 * track.plan.half
         );
-        let heights: Vec<f64> = (0..8).map(|t| park.height(track.x, f64::from(t) * 91.0)).collect();
-        println!("    axis {:.0}, heights {heights:.0?}", track.x);
+        let heights: Vec<f64> = (0..=7)
+            .map(|t| world.height(track.plan.x, f64::from(t) * 100.0))
+            .collect();
+        println!("    x {:.0}, heights {heights:.0?}", track.plan.x);
         for f in track.features() {
             println!("    {}", plan(f));
         }
@@ -53,30 +68,44 @@ fn main() {
             tries.map(move |e| (t, f, Entry { ski, ..e }))
         })
         .collect();
-    let told = share(&jobs, |(track, f, entry)| attempt(&park, track, *f, entry));
+    let told = share(&jobs, |(track, f, entry)| attempt(&world, track, *f, entry));
     println!("\n{HEAD}");
     let mut falls = 0;
-    for (jobs, told) in jobs.chunks(Entry::all().len()).zip(told.chunks(Entry::all().len())) {
+    for (jobs, told) in jobs
+        .chunks(Entry::all().len())
+        .zip(told.chunks(Entry::all().len()))
+    {
         let (track, f, _) = jobs[0];
         let feature = &track.features()[f];
         println!("{}", row(feature, told));
         falls += told.iter().filter(|t| t.fell.is_some()).count();
         if set("ALL").is_some() {
             for ((_, _, e), t) in jobs.iter().zip(told) {
-                println!("      pace {:.2} aside {:4.1} aim {:4.1} tap {:2.0} | {}", e.pace, e.aside, e.aim, e.tap, one(t));
+                println!(
+                    "      pace {:.2} aside {:4.1} aim {:4.1} tap {:2.0} | {}",
+                    e.pace,
+                    e.aside,
+                    e.aim,
+                    e.tap,
+                    one(t)
+                );
             }
         }
     }
     println!("falls {falls} of {}\n", jobs.len());
     let tracks: Vec<&Track> = lanes().map(|(_, t)| t).collect();
-    for (track, (told, time)) in tracks.iter().zip(share(&tracks, |t| lap(&park, t, ski))) {
+    for (track, (told, time)) in tracks.iter().zip(share(&tracks, |t| lap(&world, t, ski))) {
         let end = match told.last() {
             Some(t) if t.through => "clean",
             Some(t) if t.fell.is_some() => "FELL",
             _ => "stuck",
         };
         let pace: Vec<String> = told.iter().map(|t| format!("{:.2}", t.pace)).collect();
-        println!("{:18} {time:4.0} s {end:5} pace {}", track.plan.name, pace.join(" "));
+        println!(
+            "{:18} {time:4.0} s {end:5} pace {}",
+            track.plan.name,
+            pace.join(" ")
+        );
     }
 }
 
@@ -85,9 +114,16 @@ fn plan(f: &Feature) -> String {
     let rest = match &f.sort {
         Sort::Jump(j) => format!(
             "lip {:3.0} deg {:.1} m high, air {:.2} s, {:4.1} m out and {:4.1} down, lands {:.0} to {:.0} m",
-            j.angle.to_degrees(), j.rise, j.air, j.distance, j.drop, j.landing[0], j.landing[1]
+            j.angle.to_degrees(),
+            j.rise,
+            j.air,
+            j.distance,
+            j.drop,
+            j.landing[0],
+            j.landing[1]
         ),
-        Sort::Rollers => String::new(),
+        Sort::Rollers | Sort::Garden => String::new(),
+        Sort::Hit { height, air } => format!("{height:.1} m high, air {air:.2} s"),
         Sort::Turns { radius } => format!("radius {radius:.0} m"),
         Sort::Pipe { height, half } => format!("{height:.1} m walls, {:.0} m wide", 2.0 * half),
         Sort::Wall { height } => format!("{height:.1} m high"),
@@ -99,7 +135,10 @@ const HEAD: &str = "                    at the plan's speed                     
 
 fn one(t: &Told) -> String {
     let end = match t.fell {
-        Some(at) => format!("FELL at {at:.0} m, {}", if t.ski_off { "ski off" } else { "body down" }),
+        Some(at) => format!(
+            "FELL at {at:.0} m, {}",
+            if t.ski_off { "ski off" } else { "body down" }
+        ),
         None if t.through => "ok".into(),
         None => "stuck".into(),
     };
@@ -115,7 +154,10 @@ fn row(f: &Feature, told: &[Told]) -> String {
         _ => "          ".into(),
     };
     let fell = told.iter().filter(|t| t.fell.is_some()).count();
-    let stuck = told.iter().filter(|t| t.fell.is_none() && !t.through).count();
+    let stuck = told
+        .iter()
+        .filter(|t| t.fell.is_none() && !t.through)
+        .count();
     let worst = told.iter().map(|t| t.fall).fold(0.0, f64::max);
     let load = told.iter().map(|t| t.load).fold(0.0, f64::max);
     format!(
@@ -129,7 +171,10 @@ fn row(f: &Feature, told: &[Told]) -> String {
 /// Runs jobs on a few threads and keeps their order.
 fn share<J: Sync, R: Send>(jobs: &[J], run: impl Fn(&J) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
-    let threads = std::env::var("THREADS").ok().and_then(|t| t.parse().ok()).unwrap_or(5);
+    let threads = std::env::var("THREADS")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(5);
     let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
@@ -143,7 +188,10 @@ fn share<J: Sync, R: Send>(jobs: &[J], run: impl Fn(&J) -> R + Sync) -> Vec<R> {
                 })
             })
             .collect();
-        workers.into_iter().flat_map(|w| w.join().expect("a run")).collect()
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("a run"))
+            .collect()
     });
     done.sort_by_key(|d| d.0);
     done.into_iter().map(|d| d.1).collect()

@@ -1,18 +1,20 @@
 //! What a park lane is made of. Each part takes a few numbers. Its shape is
 //! worked out from the speed skiers arrive at.
 
-use serde::{Deserialize, Serialize};
+pub use super::pipe::{Pipe, Wall};
+use serde::Deserialize;
 
 /// A lane from the top down.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Lane {
     pub name: String,
     pub tagline: String,
     pub level: Level,
-    /// Half width of the floor, m.
+    /// The middle, from the west edge of the place, and half the width of the
+    /// floor, m.
+    pub x: f64,
     pub half: f64,
-    /// Ground between this floor and the one before it, m.
-    pub gap: f64,
     /// Ungroomed snow, rough beside the jumps.
     #[serde(default)]
     pub natural: bool,
@@ -20,7 +22,7 @@ pub struct Lane {
 }
 
 /// How hard a lane is, by the colours of ski maps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Level {
     Green,
     Blue,
@@ -28,20 +30,24 @@ pub enum Level {
     Black,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Part {
     /// Plain slope: degrees down, and metres.
     Slope(f64, f64),
     Jump(Jump),
     Rollers(Rollers),
     Turns(Turns),
+    Hits(Hits),
+    Garden(Garden),
     Pipe(Pipe),
     Wall(Wall),
 }
 
 /// Anything with a lip and a landing: tables, gaps, steps, hips, spines, wind
 /// lips, cliffs and the big air. They differ only in these numbers.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Jump {
     pub name: String,
     /// Direction the lip throws a skier in, degrees above level.
@@ -73,7 +79,8 @@ pub struct Jump {
 }
 
 /// Waves to pump or float over.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rollers {
     pub name: String,
     pub count: usize,
@@ -86,7 +93,8 @@ pub struct Rollers {
 }
 
 /// A snaking trough with banked walls. Every speed finds its own height.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Turns {
     pub name: String,
     pub count: usize,
@@ -97,27 +105,28 @@ pub struct Turns {
     pub sweep: f64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Pipe {
+/// Small kickers on the banks of a shallow gully, left and right in turn. A
+/// skier weaves from one to the next and lands back in the gully.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hits {
+    pub name: String,
+    pub count: usize,
+    pub pitch: f64,
+    /// Seconds from one to the next.
+    pub beat: f64,
+    /// Distance from the middle, and half the width of a lip, m.
+    pub side: f64,
+    pub width: f64,
+    /// They throw a skier as high over the slope as this fall is deep, m.
+    pub soft: f64,
+}
+
+/// Firm, even snow for rails and boxes.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Garden {
     pub name: String,
     pub pitch: f64,
     pub length: f64,
-    /// Width of the flat floor, height of the walls and radius of the bend
-    /// between them, m, and the steepest the walls get, degrees.
-    pub floor: f64,
-    pub height: f64,
-    pub bend: f64,
-    pub steep: f64,
-}
-
-/// A quarterpipe across the lane.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Wall {
-    pub name: String,
-    /// Half width and radius of the bend, m, and the steepest it gets, degrees.
-    pub width: f64,
-    pub bend: f64,
-    pub steep: f64,
-    /// Height as a share of what the arriving skier can climb.
-    pub reach: f64,
 }

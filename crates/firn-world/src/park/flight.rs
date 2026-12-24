@@ -9,7 +9,7 @@
 //! small angle feels like stepping off a kerb of one height, however fast they
 //! were going.
 
-use firn_sim::math::{G, asin, atan2, cos, fmax, fmin, sin, sqrt, tan};
+use firn_sim::math::{G, asin, atan2, cos, exp, fmax, fmin, sin, sqrt, tan};
 use firn_sim::ski::{SkiPreset, SkiShape, SolverTuning};
 use firn_sim::skier::{Skier, SkierTuning};
 
@@ -31,15 +31,16 @@ pub struct Glider {
 
 impl Glider {
     /// The skier of the game, upright, with nobody touching the controls, on
-    /// snow of this friction.
-    pub fn skier(friction: f64) -> Self {
+    /// snow of this friction, `height` metres above the sea.
+    pub fn skier(friction: f64, height: f64) -> Self {
         let tune = SkierTuning::default();
         let area = tune.drag_area[0];
         let shape = SkiShape::preset(SkiPreset::AllMountain);
         let mass = Skier::new(&shape, tune, &SolverTuning::default()).mass();
         Self {
             friction,
-            drag: 0.5 * 1.2 * area / mass,
+            // The air of `Skier::step`.
+            drag: 0.5 * 1.225 * exp(-height / 9000.0) * area / mass,
         }
     }
 
@@ -212,7 +213,7 @@ mod tests {
 
     #[test]
     fn every_speed_lands_as_softly() {
-        let glider = Glider::skier(0.04);
+        let glider = Glider::skier(0.04, 1700.0);
         for (speed, lip, air, soft) in [(9.0, 0.05, 0.55, 0.4), (19.0, 0.2, 1.6, 0.8)] {
             let landing = Landing::shape(&glider, speed, lip, air, soft, [0.83, 1.2]);
             for (i, pair) in landing.heights.windows(2).enumerate() {
@@ -232,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_glide_settles_at_the_speed_where_drag_holds_the_slope() {
-        let glider = Glider::skier(0.04);
+        let glider = Glider::skier(0.04, 1700.0);
         let angle = -10.0_f64.to_radians();
         let mut speed = 3.0;
         for _ in 0..2000 {

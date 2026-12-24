@@ -1,20 +1,22 @@
 //! Walks a skier down a lane and shapes the ground under them as they go, so
 //! that every part is built for the speed they really arrive at.
 
-use super::flight::{Flying, Glider, Landing, STEP};
-use super::parts::{Jump, Lane, Part, Pipe, Rollers, Turns, Wall};
-use firn_sim::math::{G, PI, atan, clamp, cos, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt, tan};
+use super::flight::{Flying, Glider, Landing, STEP, impact};
+use super::parts::{Garden, Hits, Jump, Lane, Part, Pipe, Rollers, Turns};
+use firn_sim::math::{
+    G, PI, asin, atan, clamp, cos, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt, tan,
+};
 use serde::Deserialize;
 
 /// Numbers that hold for every part.
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Build {
-    /// Speed at the top of a lane, m/s.
+    /// Where the lanes start, m down the hill, and the speed there, m/s.
+    pub start: f64,
     pub push: f64,
     /// Friction of a glide over groomed and over natural snow.
     pub friction: [f64; 2],
-    /// Height from the top of the hill to the bottom, m.
-    pub drop: f64,
     /// Most the ground presses back in a bend on the way to a lip, and anywhere
     /// else, in g on top of standing.
     pub press: [f64; 2],
@@ -30,7 +32,7 @@ pub struct Build {
 }
 
 /// The ground across the lane at one place.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Section {
     /// Height of the middle, and of the floor beside a takeoff, m.
     pub mid: f64,
@@ -45,14 +47,14 @@ pub struct Section {
 #[derive(Clone, Debug)]
 pub struct Across {
     /// Where it starts and ends, m, and how gently.
-    from: f64,
-    to: f64,
-    ease: [f64; 2],
-    form: Form,
+    pub(super) from: f64,
+    pub(super) to: f64,
+    pub(super) ease: [f64; 2],
+    pub(super) form: Form,
 }
 
 #[derive(Clone, Debug)]
-enum Form {
+pub(super) enum Form {
     /// Falls to the left: slope.
     Hip(f64),
     /// Falls away on both sides: slope.
@@ -60,6 +62,41 @@ enum Form {
     /// Banked trough: radius across and half width.
     Trough(f64, f64),
     Pipe(Pipe),
+    Kick(Kick),
+}
+
+/// A small kicker on top of the slope.
+#[derive(Clone, Debug)]
+pub(super) struct Kick {
+    /// Metres down the lane, and left of the middle.
+    pub lip: f64,
+    pub side: f64,
+    pub half: f64,
+    /// Slope of the lip over that of the ground, metres it bends up over, and
+    /// metres it is straight.
+    pub slope: f64,
+    pub ramp: f64,
+    pub straight: f64,
+}
+
+impl Kick {
+    fn top(&self) -> f64 {
+        self.slope * (0.5 * self.ramp + self.straight)
+    }
+    fn height(&self, along: f64, side: f64) -> f64 {
+        let past = along - self.lip;
+        let bent = fmin(past + self.straight, 0.0) / self.ramp + 1.0;
+        let rise = if past > 0.0 {
+            self.top() * (1.0 - smoothstep(0.0, 1.5 + 1.2 * self.top(), past))
+        } else if bent > 0.0 {
+            let bend = self.ramp * (bent.powi(3) - 0.5 * bent.powi(4));
+            self.slope * (bend + fmax(past + self.straight, 0.0))
+        } else {
+            return 0.0;
+        };
+        let fade = fmax(1.3 * rise, 0.8);
+        rise * (1.0 - smoothstep(self.half, self.half + fade, fabs(side - self.side)))
+    }
 }
 
 impl Across {
@@ -95,39 +132,14 @@ impl Across {
                     let crest = edge - round;
                     let low = fmin(u, crest);
                     let t = clamp(u - crest, 0.0, round);
-                    let top = low * low / (2.0 * radius)
-                        + crest / radius * (t - t * t / (2.0 * round));
+                    let top =
+                        low * low / (2.0 * radius) + crest / radius * (t - t * t / (2.0 * round));
                     top * (1.0 - smoothstep(edge - 0.5 * round, edge + 5.0, u))
                 }
                 Form::Pipe(pipe) => pipe.across(u),
+                Form::Kick(kick) => kick.height(along, side),
             }
     }
-}
-
-impl Pipe {
-    /// Height of the wall `u` metres from the middle.
-    fn across(&self, u: f64) -> f64 {
-        let steep = self.steep.to_radians();
-        let out = fmax(u - 0.5 * self.floor, 0.0);
-        let (reach, rise) = (self.bend * sin(steep), self.bend * (1.0 - cos(steep)));
-        if out <= reach {
-            self.bend - sqrt(self.bend * self.bend - out * out)
-        } else {
-            fmin_smooth(rise + (out - reach) * tan(steep), self.height, 0.25)
-        }
-    }
-    /// Distance from the middle to the top of the wall, m.
-    pub fn half(&self) -> f64 {
-        let steep = self.steep.to_radians();
-        let rise = self.bend * (1.0 - cos(steep));
-        0.5 * self.floor + self.bend * sin(steep) + (self.height - rise) / tan(steep)
-    }
-}
-
-/// The smaller of two numbers, with the corner rounded over `round`.
-fn fmin_smooth(a: f64, b: f64, round: f64) -> f64 {
-    let d = a - b;
-    0.5 * (a + b - sqrt(d * d + round * round))
 }
 
 /// What a skier does at a part, for one who only glides.
@@ -142,6 +154,8 @@ pub struct Feature {
     /// Speed there, m/s, and half the width of the lip, m.
     pub speed: f64,
     pub half: f64,
+    /// How far left of the middle it is, m.
+    pub side: f64,
     pub sort: Sort,
 }
 
@@ -150,6 +164,8 @@ pub enum Sort {
     Jump(Planned),
     Rollers,
     Turns { radius: f64 },
+    Hit { height: f64, air: f64 },
+    Garden,
     Pipe { height: f64, half: f64 },
     Wall { height: f64 },
 }
@@ -172,53 +188,59 @@ pub struct Planned {
 }
 
 /// A finished lane, 0 m high at the top.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Line {
     pub sections: Vec<Section>,
     pub across: Vec<Across>,
     pub features: Vec<Feature>,
-    /// Speed of the gliding skier at each section, m/s.
+    /// Speed of the gliding skier at each section, m/s, and how far left of the
+    /// middle the way down goes there, m.
     pub speeds: Vec<f64>,
+    pub ways: Vec<f64>,
 }
 
-struct Walk<'a> {
-    build: &'a Build,
-    glider: Glider,
-    lane: &'a Lane,
-    speed: f64,
+/// The skier on the way down, and the lane so far.
+pub(super) struct Walk<'a> {
+    pub build: &'a Build,
+    pub glider: Glider,
+    pub lane: &'a Lane,
+    pub speed: f64,
     /// Radians above level.
-    angle: f64,
-    line: Line,
+    pub angle: f64,
+    pub line: Line,
 }
 
 impl Line {
-    /// `length` is how far down the ground must reach, m.
-    pub fn build(lane: &Lane, build: &Build, length: f64) -> Self {
+    /// Reaches `length` metres down the hill and about `drop` metres lower, at
+    /// a place whose middle is `height` metres above the sea.
+    pub fn build(lane: &Lane, build: &Build, length: f64, drop: f64, height: f64) -> Self {
+        let friction = build.friction[usize::from(lane.natural)];
         let mut walk = Walk {
             build,
-            glider: Glider::skier(build.friction[usize::from(lane.natural)]),
+            glider: Glider::skier(friction, height),
             lane,
             speed: build.push,
             angle: -2.0_f64.to_radians(),
-            line: Self {
-                sections: Vec::new(),
-                across: Vec::new(),
-                features: Vec::new(),
-                speeds: Vec::new(),
-            },
+            line: Self::default(),
         };
-        walk.push(0.0);
+        // A shelf along the top joins the lanes.
+        let shelf = (build.start / STEP) as usize;
+        for i in 0..=shelf {
+            walk.push(-((i as f64) * STEP) * tan(-walk.angle));
+        }
         for part in &lane.parts {
             match part {
                 Part::Slope(pitch, length) => walk.slope(-pitch.to_radians(), *length),
                 Part::Jump(jump) => walk.jump(jump),
                 Part::Rollers(rollers) => walk.rollers(rollers),
                 Part::Turns(turns) => walk.turns(turns),
+                Part::Hits(hits) => walk.hits(hits),
+                Part::Garden(garden) => walk.garden(garden),
                 Part::Pipe(pipe) => walk.pipe(pipe),
                 Part::Wall(wall) => walk.wall(wall),
             }
         }
-        walk.finish(length);
+        walk.finish(length, drop);
         walk.line
     }
 
@@ -244,13 +266,13 @@ impl Line {
 }
 
 impl Walk<'_> {
-    fn z(&self) -> f64 {
+    pub(super) fn z(&self) -> f64 {
         (self.line.sections.len() - 1) as f64 * STEP
     }
-    fn height(&self) -> f64 {
+    pub(super) fn height(&self) -> f64 {
         self.line.sections.last().map_or(0.0, |s| s.mid)
     }
-    fn push(&mut self, mid: f64) {
+    pub(super) fn push(&mut self, mid: f64) {
         self.line.sections.push(Section {
             mid,
             side: mid,
@@ -258,9 +280,10 @@ impl Walk<'_> {
             shift: 0.0,
         });
         self.line.speeds.push(self.speed);
+        self.line.ways.push(0.0);
     }
     /// One step on, ending at the given angle.
-    fn go(&mut self, angle: f64) {
+    pub(super) fn go(&mut self, angle: f64) {
         let run = STEP / cos(angle);
         let bend = (angle - self.angle) / run;
         self.speed = self.glider.glide(self.speed, angle, bend, run);
@@ -270,7 +293,7 @@ impl Walk<'_> {
     }
     /// Turns to a new angle over a distance that keeps the push of the snow
     /// within `press` g.
-    fn bend(&mut self, to: f64, press: f64) {
+    pub(super) fn bend(&mut self, to: f64, press: f64) {
         let from = self.angle;
         let turn = fabs(to - from);
         // The curve is half as sharp again in the middle.
@@ -282,12 +305,12 @@ impl Walk<'_> {
             self.go(lerp(from, to, smoothstep(0.0, 1.0, t)));
         }
     }
-    fn straight(&mut self, length: f64) {
+    pub(super) fn straight(&mut self, length: f64) {
         for _ in 0..(length / STEP).round() as usize {
             self.go(self.angle);
         }
     }
-    fn slope(&mut self, angle: f64, length: f64) {
+    pub(super) fn slope(&mut self, angle: f64, length: f64) {
         let start = self.z();
         self.bend(angle, self.build.press[1]);
         let left = length - (self.z() - start);
@@ -324,7 +347,11 @@ impl Walk<'_> {
             self.speed = speed;
             let deck = if jump.cliff {
                 // Straight down, then out along the foot of the rock.
-                lerp(0.0, landing.heights[0] - 0.35 * (1.0 - t), smoothstep(0.0, 1.5, x))
+                lerp(
+                    0.0,
+                    landing.heights[0] - 0.35 * (1.0 - t),
+                    smoothstep(0.0, 1.5, x),
+                )
             } else {
                 line * behind - sunk
             };
@@ -362,6 +389,7 @@ impl Walk<'_> {
             end: z(end),
             speed,
             half: jump.width,
+            side: 0.0,
             sort: Sort::Jump(Planned {
                 angle,
                 air: jump.air,
@@ -376,7 +404,7 @@ impl Walk<'_> {
     }
 
     /// Rounds the ground from section `from` on, but keeps both ends.
-    fn settle(&mut self, from: usize, passes: usize) {
+    pub(super) fn settle(&mut self, from: usize, passes: usize) {
         let end = self.line.sections.len() - 1;
         for _ in 0..passes {
             let mut last = self.line.sections[from - 1].mid;
@@ -465,6 +493,7 @@ impl Walk<'_> {
             end: self.z(),
             speed,
             half: self.lane.half,
+            side: 0.0,
             sort: Sort::Rollers,
         });
     }
@@ -503,89 +532,95 @@ impl Walk<'_> {
             end: self.z(),
             speed,
             half: TROUGH,
+            side: 0.0,
             sort: Sort::Turns { radius: t.radius },
         });
     }
 
-    fn pipe(&mut self, pipe: &Pipe) {
-        self.slope(-pipe.pitch.to_radians(), 6.0);
+    fn hits(&mut self, h: &Hits) {
+        self.slope(-h.pitch.to_radians(), 4.0);
         let (start, speed) = (self.z(), self.speed);
-        self.straight(pipe.length);
+        let first = self.line.sections.len();
+        let apart = speed * h.beat;
+        let steps = ((h.count as f64 + 0.5) * apart / STEP).round() as usize;
+        for _ in 0..steps {
+            self.go(self.angle);
+        }
+        let k = PI / apart;
+        for i in 0..steps {
+            let x = (i + 1) as f64 * STEP;
+            let ends = smoothstep(0.0, 0.7 * apart, x)
+                * (1.0 - smoothstep(-0.6 * apart, 0.0, x - steps as f64 * STEP));
+            self.line.ways[first + i] = h.side * cos(k * (x - 0.8 * apart)) * ends;
+        }
+        for i in 0..h.count {
+            let lip = start + (0.8 + i as f64) * apart;
+            let side = if i % 2 == 0 { h.side } else { -h.side };
+            let speed = self.line.speeds[(lip / STEP) as usize];
+            // Off the slope at the angle that brings a skier back as softly.
+            let angle = asin(fmin(impact(h.soft) / speed, 0.6));
+            let air = 2.0 * impact(h.soft) / (G * cos(self.angle));
+            let ramp = 1.5 * angle * speed * speed / (self.build.press[0] * G);
+            let kick = Kick {
+                lip,
+                side,
+                half: h.width,
+                slope: tan(angle),
+                ramp,
+                straight: 0.1 * speed,
+            };
+            self.line.features.push(Feature {
+                name: format!("{} {}", h.name, i + 1),
+                start: lip - ramp - 0.1 * speed,
+                at: lip,
+                end: lip + 1.3 * air * speed,
+                speed,
+                half: h.width,
+                side,
+                sort: Sort::Hit {
+                    height: kick.top(),
+                    air,
+                },
+            });
+            self.line.across.push(Across {
+                from: lip - ramp - speed,
+                to: lip + speed,
+                ease: [1.0, 1.0],
+                form: Form::Kick(kick),
+            });
+        }
+        // The gully: its sides rise to where the hits stand and on to the edge.
+        let edge = self.lane.half - 2.0;
         self.line.across.push(Across {
-            from: start,
-            to: self.z(),
-            ease: [22.0, 26.0],
-            form: Form::Pipe(pipe.clone()),
-        });
-        self.line.features.push(Feature {
-            name: pipe.name.clone(),
-            start,
-            at: start + 22.0,
-            end: self.z(),
-            speed,
-            half: pipe.half(),
-            sort: Sort::Pipe {
-                height: pipe.height,
-                half: pipe.half(),
-            },
+            from: start - 12.0,
+            to: self.z() + 16.0,
+            ease: [20.0, 24.0],
+            form: Form::Trough(h.side / tan(10.0_f64.to_radians()), edge),
         });
     }
 
-    fn wall(&mut self, wall: &Wall) {
-        let first = self.line.sections.len() - 1;
-        let (start, speed, slope) = (self.z(), self.speed, self.angle);
-        let foot = self.height();
-        let height = wall.reach * speed * speed / (2.0 * G);
-        // Along the bend, then straight up to the edge.
-        let steep = wall.steep.to_radians();
-        let mut x = 0.0;
-        let mut top = foot;
-        while self.height() - foot < height {
-            x += STEP;
-            let over = wall.bend * (sin(steep) - sin(slope));
-            let angle = if x < over {
-                firn_sim::math::asin(sin(slope) + x / wall.bend)
-            } else {
-                steep
-            };
-            self.go(angle);
-            top = self.height();
-        }
-        let lip = self.line.sections.len() - 1;
-        // A deck to stop on, then down the back.
-        for i in 1..=(14.0 / STEP) as usize {
-            let x = i as f64 * STEP;
-            self.speed = 1.0;
-            self.push(top - (height + 1.0) * smoothstep(5.0, 14.0, x));
-        }
-        self.angle = 0.0;
-        self.settle(lip + 2, 2);
-        let end = self.line.sections.len() - 1;
-        // Beside the wall the floor goes straight on.
-        let last = self.line.sections[end].mid;
-        for i in first..end {
-            let t = (i - first) as f64 / (end - first) as f64;
-            let s = &mut self.line.sections[i];
-            s.side = lerp(foot, last, t);
-            s.half = wall.width;
-        }
+    fn garden(&mut self, garden: &Garden) {
+        self.slope(-garden.pitch.to_radians(), 4.0);
+        let (start, speed) = (self.z(), self.speed);
+        self.straight(garden.length);
         self.line.features.push(Feature {
-            name: wall.name.clone(),
+            name: garden.name.clone(),
             start,
-            at: lip as f64 * STEP,
-            end: end as f64 * STEP,
+            at: start,
+            end: self.z(),
             speed,
-            half: wall.width,
-            sort: Sort::Wall { height },
+            half: self.lane.half,
+            side: 0.0,
+            sort: Sort::Garden,
         });
     }
 
     /// Down to the bottom of the hill, and up a bank there to stop on.
-    fn finish(&mut self, length: f64) {
+    fn finish(&mut self, length: f64, drop: f64) {
         let bank = 60.0;
         let up = 7.0_f64.to_radians();
         let left = fmax(length - bank - self.z(), 1.0);
-        let level = atan((-self.build.drop - self.height()) / left);
+        let level = atan((-drop - self.height()) / left);
         let pitch = clamp(level, -14.0_f64.to_radians(), -4.0_f64.to_radians());
         self.slope(pitch, left);
         self.bend(up, self.build.press[1]);
@@ -594,6 +629,7 @@ impl Walk<'_> {
         }
         self.line.sections.truncate((length / STEP) as usize + 1);
         self.line.speeds.truncate(self.line.sections.len());
+        self.line.ways.truncate(self.line.sections.len());
     }
 }
 
