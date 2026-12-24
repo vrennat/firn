@@ -251,30 +251,36 @@ impl GameSession {
         if let Some(d) = initial_drop {
             settings.drop_index = d.min(6);
         }
+        let mut session = Self::with_test_hill(settings);
+        let mut loader = WorldLoader::new();
+        loader.start_initial_load(session.active_weather(), session.snow_tune.clone());
+        session.loader = Some(loader);
+        session.screen = Screen::Loading {
+            next: PostLoadTarget::Title,
+        };
+        session.transition_t = 0.0;
+        session
+    }
+
+    // Interactive loading and headless scenarios start with identical
+    // controls, presentation and replay state.
+    fn with_test_hill(settings: UserSettings) -> Self {
         let weather_presets = weather_presets();
         let snow_tune = SnowTuning::default();
         let skier_tune = SkierTuning::default();
         let replay_cfg =
             ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON).unwrap_or_default();
 
-        // Placeholder Test Hill ride while the mountain loads asynchronously.
-        let placeholder = Ride::real_test_hill(
-            Lane::Groomed,
-            Setup::default(),
-            skier_tune.clone(),
-            snow_tune.clone(),
+        let setup = build_setup(
+            &settings,
+            &active_weather_preset(&weather_presets, &settings),
         );
-        let last_snapshot = placeholder.snapshot().clone();
-
-        let mut loader = WorldLoader::new();
-        let preset = active_weather_preset(&weather_presets, &settings);
-        loader.start_initial_load(preset, snow_tune.clone());
-
+        let ride =
+            Ride::real_test_hill(Lane::Groomed, setup, skier_tune.clone(), snow_tune.clone());
+        let last_snapshot = ride.snapshot().clone();
         let mut session = Self {
-            screen: Screen::Loading {
-                next: PostLoadTarget::Title,
-            },
-            ride: placeholder,
+            screen: Screen::Title,
+            ride,
             camera: Camera::default(),
             settings,
             render_cfg: RenderSettings::default(),
@@ -293,7 +299,7 @@ impl GameSession {
             restart_hold_progress: 0.0,
             crash_timer: 0.0,
             pin_toast_timer: 0.0,
-            transition_t: 0.0,
+            transition_t: 1.0,
             status_banner: None,
             camera_cut_needed: true,
             quit_requested: false,
@@ -305,7 +311,7 @@ impl GameSession {
             settings_focus: 0,
             custom_focus: 0,
             scroll_overview: false,
-            loader: Some(loader),
+            loader: None,
             weather_key: None,
             attract: AttractPilot::default(),
             cached_world: None,
@@ -322,80 +328,12 @@ impl GameSession {
     /// Creates a synchronously loaded session (for headless scenarios and tests).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_sync(settings: UserSettings, use_mountain: bool) -> Result<Self, String> {
-        let settings = settings.sanitized();
-        let weather_presets = weather_presets();
-        let snow_tune = SnowTuning::default();
-        let skier_tune = SkierTuning::default();
-        let replay_cfg =
-            ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON).unwrap_or_default();
-
-        let (ride, drop_infos, weather_key) = if use_mountain {
-            let preset = active_weather_preset(&weather_presets, &settings);
-            let world = loader::load_or_generate_sync(&preset, &snow_tune)?;
-            let infos = runs::build_drop_infos(&world);
-            let spawn = drop_spawn(&world, settings.drop_index.min(5))?;
-            let setup = build_setup(&settings, &preset);
-            let ride =
-                Ride::real_mountain(world, spawn, setup, skier_tune.clone(), snow_tune.clone())?;
-            let key = WeatherKey {
-                weather_index: settings.weather_index,
-                custom: settings.custom_weather,
-                snow_tune: snow_tune.clone(),
-            };
-            (ride, infos, Some(key))
-        } else {
-            let preset = active_weather_preset(&weather_presets, &settings);
-            let setup = build_setup(&settings, &preset);
-            let ride =
-                Ride::real_test_hill(Lane::Groomed, setup, skier_tune.clone(), snow_tune.clone());
-            (ride, fallback_drop_infos(), None)
-        };
-
-        let last_snapshot = ride.snapshot().clone();
-        let mut session = Self {
-            screen: Screen::Title,
-            ride,
-            camera: Camera::default(),
-            settings,
-            render_cfg: RenderSettings::default(),
-            skier_tune,
-            snow_tune,
-            replay_buffer: ReplayBuffer::new(&replay_cfg),
-            replay_player: None,
-            last_replay_frame: None,
-            trail: Trail::default(),
-            overlay: LineOverlay::Speed,
-            last_snapshot,
-            last_view: View::default(),
-            live_view: View::default(),
-            drop_infos,
-            weather_presets,
-            restart_hold_progress: 0.0,
-            crash_timer: 0.0,
-            pin_toast_timer: 0.0,
-            transition_t: 1.0,
-            status_banner: None,
-            camera_cut_needed: true,
-            quit_requested: false,
-            settings_dirty: false,
-            scout_from_overview: false,
-            title_focus: 0,
-            overview_tab: OverviewTab::DropPoint,
-            pause_focus: 0,
-            settings_focus: 0,
-            custom_focus: 0,
-            scroll_overview: false,
-            loader: None,
-            weather_key,
-            attract: AttractPilot::default(),
-            cached_world: None,
-            ui_sounds: Vec::new(),
-            replay_cfg,
-            load_error: None,
-            menu_buttons: Buttons::default(),
-            menu_extend: false,
-        };
-        session.sync_settings_to_subsystems();
+        let mut session = Self::with_test_hill(settings.sanitized());
+        if use_mountain {
+            let world =
+                loader::load_or_generate_sync(&session.active_weather(), &session.snow_tune)?;
+            session.install_world(world)?;
+        }
         session.last_view = session.camera.update(
             &session.last_snapshot,
             &*session.ride.hill,

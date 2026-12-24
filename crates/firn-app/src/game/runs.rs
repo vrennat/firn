@@ -280,6 +280,27 @@ impl GameSession {
         }
     }
 
+    pub(super) fn install_world(&mut self, world: World) -> Result<(), String> {
+        let spawn = drop_spawn(&world, self.settings.drop_index.min(5))?;
+        let drop_infos = build_drop_infos(&world);
+        self.ride = Ride::real_mountain(
+            world,
+            spawn,
+            build_setup(&self.settings, &self.active_weather()),
+            self.skier_tune.clone(),
+            self.snow_tune.clone(),
+        )?;
+        self.drop_infos = drop_infos;
+        self.load_error = None;
+        self.weather_key = Some(WeatherKey {
+            weather_index: self.settings.weather_index,
+            custom: self.settings.custom_weather,
+            snow_tune: self.snow_tune.clone(),
+        });
+        self.last_snapshot = self.ride.snapshot().clone();
+        Ok(())
+    }
+
     pub(super) fn step_loading(&mut self, next: PostLoadTarget) {
         let Some(loader) = self.loader.as_mut() else {
             // Start a retry only on the loading screen. Quitting beforehand
@@ -293,36 +314,15 @@ impl GameSession {
         };
         if let Some(res) = loader.poll() {
             self.loader = None;
-            let res = res.and_then(|world| {
-                let spawn = drop_spawn(&world, self.settings.drop_index.min(5))?;
-                self.drop_infos = build_drop_infos(&world);
-                Ride::real_mountain(
-                    world,
-                    spawn,
-                    build_setup(&self.settings, &self.active_weather()),
-                    self.skier_tune.clone(),
-                    self.snow_tune.clone(),
-                )
-            });
-            match res {
-                Ok(ride) => {
-                    self.load_error = None;
-                    self.ride = ride;
-                    self.weather_key = Some(WeatherKey {
-                        weather_index: self.settings.weather_index,
-                        custom: self.settings.custom_weather,
-                        snow_tune: self.snow_tune.clone(),
-                    });
-                    self.last_snapshot = self.ride.snapshot().clone();
-                    match next {
-                        PostLoadTarget::Title => {
-                            self.camera.set_mode(CamMode::Chase);
-                            self.camera.reset_cut();
-                            self.set_screen(Screen::Title);
-                        }
-                        PostLoadTarget::DropIn => self.finish_enter_skiing(),
+            match res.and_then(|world| self.install_world(world)) {
+                Ok(()) => match next {
+                    PostLoadTarget::Title => {
+                        self.camera.set_mode(CamMode::Chase);
+                        self.camera.reset_cut();
+                        self.set_screen(Screen::Title);
                     }
-                }
+                    PostLoadTarget::DropIn => self.finish_enter_skiing(),
+                },
                 Err(err) => {
                     log::error!("world load error: {err}");
                     self.load_error = Some(err);
@@ -333,7 +333,7 @@ impl GameSession {
     }
 }
 
-pub(super) fn build_drop_infos(world: &World) -> Vec<DropInfo> {
+fn build_drop_infos(world: &World) -> Vec<DropInfo> {
     let valley_y = world.ground().iter().copied().fold(f32::INFINITY, f32::min) as f64;
     let mut infos: Vec<DropInfo> = world
         .drop_points()
