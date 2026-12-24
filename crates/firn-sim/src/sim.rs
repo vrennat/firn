@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::crash::{CrashStart, Ragdoll};
 use crate::input::{Buttons, InputFrame};
-use crate::math::{Pcg32, Pose, TAU, clamp, cos, fabs, fmax, fmin, sin, smoothstep, sqrt};
+use crate::math::{PI, Pcg32, Pose, TAU, clamp, cos, fabs, fmax, fmin, sin, smoothstep, sqrt};
 use crate::ski::{Ski, SkiPreset, SkiShape, SolverTuning};
 use crate::skier::{Scene, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
@@ -57,8 +57,36 @@ pub struct FallTuning {
     pub bump: f64,
     /// Seconds the restart button is held.
     pub hold: f64,
-    /// Pole push: force, N, its length, s, and the fastest speed it works at, m/s.
-    pub pole: [f64; 3],
+    pub push: PushTuning,
+}
+
+/// Pushing off with both poles, one stroke after the other while the button
+/// is held.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PushTuning {
+    /// The hardest push of a stroke, N: on firm snow, and in snow so deep that
+    /// the skis plough.
+    pub force: [f64; 2],
+    /// Sinkage from which snow counts as that deep, m.
+    pub deep: f64,
+    /// Seconds the poles push, and seconds from one stroke to the next.
+    pub stroke: f64,
+    pub every: f64,
+    /// The skis outrun the poles at this speed, m/s. The push fades up to it.
+    pub fastest: f64,
+}
+
+impl Default for PushTuning {
+    fn default() -> Self {
+        Self {
+            force: [420.0, 700.0],
+            deep: 0.2,
+            stroke: 0.5,
+            every: 0.85,
+            fastest: 9.0,
+        }
+    }
 }
 
 impl Default for FallTuning {
@@ -72,7 +100,7 @@ impl Default for FallTuning {
             girth: 0.20,
             bump: 1.5,
             hold: 0.35,
-            pole: [170.0, 0.45, 5.0],
+            push: PushTuning::default(),
         }
     }
 }
@@ -105,7 +133,9 @@ pub struct Sim {
     strain: [f64; 2],
     air: f64,
     held: f64,
-    poling: f64,
+    poling: Option<f64>,
+    /// The button was tapped again during a stroke.
+    push_again: bool,
     last_buttons: Buttons,
     turning_right: Option<bool>,
     /// Time left before another fracture starts a new crack on each ski.
@@ -142,7 +172,8 @@ impl Sim {
             strain: [0.0; 2],
             air: 0.0,
             held: 0.0,
-            poling: 0.0,
+            poling: None,
+            push_again: false,
             last_buttons: Buttons::default(),
             turning_right: None,
             cracking: [0.0; 2],
@@ -308,7 +339,8 @@ impl Sim {
         self.strain = [0.0; 2];
         self.air = 0.0;
         self.held = 0.0;
-        self.poling = 0.0;
+        self.poling = None;
+        self.push_again = false;
         self.turning_right = None;
         self.cracking = [0.0; 2];
         self.trail = [MarkState::default(); 2];
@@ -351,27 +383,49 @@ impl Sim {
                 events.push(e);
             });
         } else {
-            self.ski(terrain, input, pressed(Buttons::POLE_PUSH, old));
+            self.push_off(input, pressed(Buttons::POLE_PUSH, old));
+            self.ski(terrain, input);
         }
         self.spray
             .step(terrain, &mut self.tiles, self.setup.wind, TICK);
         self.publish(terrain);
     }
 
-    fn ski(&mut self, terrain: &dyn Terrain, input: &InputFrame, push: bool) {
-        let [force, length, fastest] = self.falls.pole;
+    /// Strokes with both poles while the button is held. A tap during a stroke
+    /// asks for one more.
+    fn push_off(&mut self, input: &InputFrame, tapped: bool) {
+        let t = self.falls.push;
+        if let Some(at) = &mut self.poling {
+            *at += TICK;
+            self.push_again |= tapped;
+            if *at >= t.every {
+                self.poling = None;
+            }
+        }
         let speed = self.skier.velocity().length();
-        if push && self.poling <= 0.0 && speed < fastest && self.air < 0.05 {
-            self.poling = length;
-            self.snapshot.events.push(SimEvent::PolePush);
+        let able = speed < t.fastest && self.air < 0.05 && input.left() < 0.5;
+        let wanted = input.buttons.has(Buttons::POLE_PUSH) || self.push_again;
+        if self.poling.is_none() {
+            self.push_again = false;
+            if wanted && able {
+                self.poling = Some(0.0);
+                self.snapshot.events.push(SimEvent::PolePush);
+            }
         }
-        self.skier.poles = DVec3::ZERO;
-        if self.poling > 0.0 {
-            self.poling -= TICK;
-            let sense = &self.skier.control.sense;
-            let fade = 1.0 - clamp(speed / fastest, 0.0, 1.0);
-            self.skier.poles = sense.heading * (force * sqrt(fade));
-        }
+        self.skier.poles = match self.poling {
+            Some(at) if at < t.stroke && self.air < 0.05 => {
+                let fade = 1.0 - clamp(speed / t.fastest, 0.0, 1.0);
+                let sink = self.skier.skis.iter().map(|k| k.report.depth_mid);
+                let deep = clamp(0.5 * sink.sum::<f64>() / t.deep, 0.0, 1.0);
+                let force = t.force[0] + (t.force[1] - t.force[0]) * deep;
+                let push = force * sin(PI * at / t.stroke) * sqrt(fade);
+                self.skier.control.sense.heading * push
+            }
+            _ => DVec3::ZERO,
+        };
+    }
+
+    fn ski(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
         let mut scene = Scene {
             terrain,
             tiles: &mut self.tiles,
@@ -550,6 +604,7 @@ impl Sim {
     }
 
     fn publish(&mut self, terrain: &dyn Terrain) {
+        let push = self.falls.push;
         let out = &mut self.snapshot;
         if let Some(fall) = &self.fall {
             fall.write_snapshot(out);
@@ -613,6 +668,11 @@ impl Sim {
             effort: c.effort,
             tuck: s.tuck,
             pole: c.pole,
+            stroke: match self.poling {
+                Some(at) if at < push.stroke => at / push.stroke,
+                Some(at) => 1.0 + (at - push.stroke) / fmax(push.every - push.stroke, TICK),
+                None => 0.0,
+            },
             ..out.control
         };
     }

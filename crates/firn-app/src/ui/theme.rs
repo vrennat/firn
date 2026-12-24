@@ -168,6 +168,26 @@ pub fn paint_accent_bar(
     paint_slant_rect(painter, right_rect, slant * 0.45, secondary, Stroke::NONE);
 }
 
+/// Space after a letter of a wordmark, for a height of 1.
+const GLYPH_GAP: f32 = 0.16;
+
+/// Width of a letter of a wordmark, for a height of 1.
+fn glyph_width(upper: char) -> f32 {
+    0.62 * match upper {
+        'I' | '1' => 0.45,
+        'M' | 'W' => 1.15,
+        '/' | '-' | ' ' => 0.55,
+        _ => 1.0,
+    }
+}
+
+/// The height, up to `height`, at which a wordmark is no wider than `room`.
+pub fn wordmark_height(text: &str, height: f32, room: f32) -> f32 {
+    let wide = |ch: char| glyph_width(ch.to_ascii_uppercase()) + GLYPH_GAP;
+    let width: f32 = text.chars().map(wide).sum();
+    height.min(room / width.max(1.0))
+}
+
 /// Paints a custom bold-italic geometric display wordmark using only vector
 /// strokes (no external font files). Sharp at both 720p and Retina DPI.
 pub fn paint_italic_wordmark(
@@ -178,8 +198,7 @@ pub fn paint_italic_wordmark(
     color: Color32,
     shadow: Color32,
 ) -> f32 {
-    let char_w = height * 0.62;
-    let gap = height * 0.16;
+    let gap = height * GLYPH_GAP;
     let shear = 0.22;
     let thick = (height * 0.155).clamp(2.2, 11.0);
     let mut x = origin.x;
@@ -188,15 +207,10 @@ pub fn paint_italic_wordmark(
     for ch in text.chars() {
         let up = ch.to_ascii_uppercase();
         if up == ' ' {
-            x += char_w * 0.55;
+            x += glyph_width(up) * height;
             continue;
         }
-        let w = match up {
-            'I' | '1' => char_w * 0.45,
-            'M' | 'W' => char_w * 1.15,
-            '/' | '-' => char_w * 0.55,
-            _ => char_w,
-        };
+        let w = glyph_width(up) * height;
         for path in join_segments(glyph_segments(up)) {
             paths.push(
                 path.into_iter()

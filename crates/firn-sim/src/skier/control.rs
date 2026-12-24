@@ -93,6 +93,8 @@ pub struct Drive {
     pub plan: Plan,
     /// A pole tip pressed into the snow: where, and the snow's drag on it.
     pub pole: (DVec3, DVec3),
+    /// Torque that turns the left foot, and the right one the other way.
+    pub parallel: DVec3,
     pub heading: DVec3,
     pub tuck: f64,
 }
@@ -145,6 +147,14 @@ pub struct Controller {
     /// How far the skis are set in a wedge, 0 to 1.
     #[serde(default)]
     pub wedge: f64,
+    /// The left trigger is held, and it means a side stop rather than a wedge.
+    #[serde(default)]
+    braking: bool,
+    #[serde(default)]
+    sideways: bool,
+    /// The same as a smooth share, 0 to 1.
+    #[serde(default)]
+    aside: f64,
     /// Push of the snow on the dragged pole, N. Positive on the right hand's.
     pub pole: f64,
     last_feet: DVec3,
@@ -474,7 +484,20 @@ impl Controller {
         let (extend, flex) = (input.right(), input.left());
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.
-        let pivoting = smoothstep(0.0, 0.5, fabs(stick));
+        // One way to stop at a time. A thumb that is not quite steady must not
+        // trade a wedge for a side stop and back.
+        let [keep, start, change] = t.sideways;
+        let bent = fabs(stick);
+        self.sideways = flex > 0.02
+            && match self.braking {
+                false => bent > start || fabs(f.skid) > 0.4,
+                true if self.sideways => bent > keep || fabs(f.skid) > 0.3,
+                true => bent > change,
+            };
+        self.braking = flex > 0.02;
+        let to = f64::from(u8::from(self.sideways || !self.braking));
+        self.aside += (to - self.aside) * ease(dt, 0.08);
+        let pivoting = smoothstep(0.0, 0.5, bent) * self.aside;
         let stopping = flex * pivoting;
         // Skis swung sideways under a body that leans far over leave it nothing
         // to stand on. Come up first, then swing them.
@@ -502,7 +525,7 @@ impl Controller {
         let level = sqrt(h.y * h.y + right.y * right.y);
         let downhill = smoothstep(0.45, 0.8, (0.05 - h.y) / fmax(level, 0.05));
         let forward = smoothstep(0.2, 0.6, input.stance());
-        let straight = 1.0 - smoothstep(0.1, 0.4, fmax(fabs(stick), fabs(f.skid)));
+        let straight = (1.0 - self.aside) * (1.0 - smoothstep(0.3, 0.6, fabs(f.skid)));
         let to = flex * downhill * straight * (1.0 - forward) * ground;
         self.wedge += (to - self.wedge) * ease(dt, 0.12);
         let wedge = self.wedge;
@@ -1134,6 +1157,23 @@ impl Controller {
             torque[i] = foot.pose.forward() * roll - axis[i] * yaws[i];
         }
 
+        // Skis at rest splay: no glide pulls them straight, and an edged ski
+        // turns about its tip or tail harder than a leg can twist. The hidden
+        // hand turns both back toward each other, which moves nobody.
+        let ahead_of = s.feet.each_ref().map(|foot| foot.pose.forward());
+        let splay = atan2(
+            ahead_of[1].cross(ahead_of[0]).dot(n),
+            ahead_of[1].dot(ahead_of[0]),
+        ) + 2.0 * toes_in;
+        let [firm, damped, room, most] = t.parallel;
+        let astray = splay - clamp(splay, -room, room);
+        let closing = (s.feet[0].spin - s.feet[1].spin).dot(n);
+        let parallel = if astray == 0.0 {
+            0.0
+        } else {
+            clamp(-firm * astray - damped * closing, -most, most)
+        };
+
         // --- Hold the feet apart and level with each other ---
         let deep = f.deep;
         let gap = s.ankle(0) - s.ankle(1);
@@ -1251,6 +1291,7 @@ impl Controller {
             ],
             torque,
             pole,
+            parallel: n * parallel,
             heading: h,
             tuck,
             ..Drive::default()

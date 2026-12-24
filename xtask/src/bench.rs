@@ -4,7 +4,7 @@
 //! (16.67 ticks/frame), and run-to-run spread across firm snow, deep powder,
 //! boilerplate ice, repeated tracks, and tile-boundary crossings with sample sizes.
 //!
-//! `--spikes --runs 5` also replays robot-mountain-links from cache/world.bin.
+//! `--spikes --runs 5` also replays robot-mountain-links on the first mountain.
 //! Compare p50 and max for the same input in evidence/bench/*_ticks.csv.
 //! Frames are zero-based and negative during capture warm-up. Run the standard
 //! benchmark separately for aggregate timings without diagnostic bookkeeping.
@@ -23,7 +23,7 @@ use firn_sim::snow::SnowPreset;
 use firn_sim::terrain::Terrain;
 use firn_sim::test_hill::Plane;
 use firn_sim::trials::Trial;
-use firn_world::{Mountain, World};
+use firn_world::World;
 use glam::DVec3;
 
 const DEFAULT_RUNS: usize = 30;
@@ -393,13 +393,10 @@ fn mountain_trace(runs: usize, dir: &Path) -> Result<(), String> {
     const FRAMES: usize = WARM + 600;
     let trial = Trial::named("links-firm").unwrap();
     let preset = &firn_sim::weather::presets()[0];
-    let bytes = fs::read("cache/world.bin")
-        .map_err(|e| format!("bench --spikes needs cache/world.bin: {e}"))?;
-    let mut world = World::from_bytes(&bytes)?;
-    drop(bytes);
+    let mut world = World::build(&firn_world::mountains()[0])?;
     world.apply_conditions(preset, &Default::default());
     let z = 2800.;
-    let x = Mountain::parse(firn_world::MOUNTAIN)?.piste_x(z);
+    let x = world.mountain().piste_x(z).ok_or("no piste")?;
     let n = world.surface(x, z).normal();
     let down = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
     let spawn = Spawn {

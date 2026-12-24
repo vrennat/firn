@@ -9,18 +9,20 @@
 use std::fmt::Write as _;
 use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Setup, Spawn, TICK};
 use firn_sim::skier::SkierTuning;
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::SnowTuning;
+use firn_world::Mountain;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::character::skeleton::Bone;
 use crate::game::{GameSession, Screen, WeatherKey};
-use crate::ride::Ride;
+use crate::ride::{Ride, place_of};
 
 /// Older runs are deleted past this many.
 const KEEP: usize = 40;
@@ -55,12 +57,31 @@ pub const PARTS: [(&str, Bone); 22] = [
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Header {
     pub version: u32,
+    /// Where it was. Left out while there was one mountain and the Test Hill.
+    #[serde(default)]
+    pub place: String,
     /// Seed and weather of the mountain, or none on the test hill.
     pub mountain: Option<(u64, WeatherKey)>,
     pub drop_index: usize,
     pub setup: Setup,
     pub skier: SkierTuning,
     pub snow: SnowTuning,
+}
+
+impl Header {
+    /// The mountain and weather to ski it on again, or none for the Test Hill.
+    pub fn mountain(&self) -> Result<Option<(&'static Arc<Mountain>, &WeatherKey)>, String> {
+        let Some((_, weather)) = &self.mountain else {
+            return Ok(None);
+        };
+        let place = place_of(&self.place, true);
+        match firn_world::mountain(place) {
+            Some(mountain) => Ok(Some((mountain, weather))),
+            None => Err(format!(
+                "this run was on {place}, which is not in this game"
+            )),
+        }
+    }
 }
 
 /// The skier was put on the snow here.
@@ -125,6 +146,7 @@ impl RunLog {
         let Some(sim) = game.ride.sim() else { return };
         let header = Header {
             version: 1,
+            place: game.ride.place().into(),
             mountain: game.recorded_mountain(),
             drop_index: game.settings.drop_index,
             setup: sim.setup,
@@ -421,10 +443,10 @@ pub fn review(path: &Path) -> Result<(), String> {
     let first = run.legs.first().ok_or("the run is empty")?.0.spawn;
     let now = SkierTuning::default();
     for (name, skier) in [("then", &h.skier), ("now", &now)] {
-        let mut ride = match &h.mountain {
-            Some((_, key)) => {
-                let world = crate::game::loader::load_or_generate_sync(&key.preset(), &h.snow)?;
-                Ride::real_mountain(world, first, h.setup, skier.clone(), h.snow.clone())?
+        let mut ride = match h.mountain()? {
+            Some((place, key)) => {
+                let world = crate::game::loader::load_or_build(place, &key.preset(), &h.snow)?;
+                Ride::real_mountain(world, first, h.setup, skier.clone(), h.snow.clone())
             }
             None => Ride::real_test_hill(
                 firn_sim::test_hill::Lane::Groomed,
@@ -482,7 +504,7 @@ mod tests {
     use super::*;
     use crate::controls::MenuActions;
     use crate::game::UiCommand;
-    use crate::settings::UserSettings;
+    use crate::settings::{TEST_HILL, UserSettings};
     use firn_sim::test_hill::Lane;
     use glam::DVec2;
 
@@ -554,6 +576,8 @@ mod tests {
         let run = Run::parse(&text).unwrap();
         assert_eq!(run.legs.len(), 2);
         let h = &run.header;
+        assert_eq!(h.place, TEST_HILL);
+        assert!(h.mountain().unwrap().is_none());
         let mut ride =
             Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone());
         let mut path = Vec::new();
@@ -561,6 +585,28 @@ mod tests {
         let first = run.legs[0].1.len();
         assert_eq!(path[first - 1].com, ends[0]);
         assert_eq!(path[path.len() - 1].com, ends[1]);
+    }
+
+    #[test]
+    fn a_run_says_which_mountain_it_was_on() {
+        let key = ron::to_string(&WeatherKey::default()).unwrap();
+        let header = |place: &str| {
+            let (setup, skier) = (Setup::default(), SkierTuning::default());
+            let text = format!(
+                "# (version:1,{place}mountain:Some((27,{key})),drop_index:2,setup:{},skier:{},snow:{})",
+                ron::to_string(&setup).unwrap(),
+                ron::to_string(&skier).unwrap(),
+                ron::to_string(&SnowTuning::default()).unwrap(),
+            );
+            Run::parse(&text).unwrap().header
+        };
+        // Written while there was one mountain.
+        let old = header("");
+        assert_eq!(old.mountain().unwrap().unwrap().0.id, "firn");
+        let new = header("place:\"firn\",");
+        assert_eq!(new.mountain().unwrap().unwrap().0.id, "firn");
+        let gone = header("place:\"atlantis\",");
+        assert!(gone.mountain().err().unwrap().contains("atlantis"));
     }
 
     #[test]

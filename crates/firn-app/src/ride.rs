@@ -14,12 +14,18 @@ use firn_sim::{
     test_hill::{Lane, TestHill},
     weather::WeatherPreset,
 };
-use firn_world::{Mountain, World};
+#[cfg(not(target_arch = "wasm32"))]
+use firn_world::Mountain;
+use firn_world::World;
 use glam::DVec3;
+
+use crate::settings::TEST_HILL;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
 
 pub enum Hill {
     Fixture(TestHill),
-    Mountain(Box<(World, Mountain)>),
+    Mountain(Box<World>),
 }
 
 impl std::ops::Deref for Hill {
@@ -27,24 +33,23 @@ impl std::ops::Deref for Hill {
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Fixture(h) => h,
-            Self::Mountain(w) => &w.0,
+            Self::Mountain(w) => &**w,
         }
     }
 }
 
 impl Hill {
-    pub fn tangent(&self, z: f64) -> glam::DVec2 {
+    /// Which way the groomer went past here.
+    pub fn grain(&self, x: f64, z: f64) -> glam::DVec2 {
         match self {
             Self::Fixture(_) => glam::DVec2::Y,
-            Self::Mountain(w) => {
-                glam::DVec2::new(w.1.piste_x(z + 1.) - w.1.piste_x(z - 1.), 2.).normalize()
-            }
+            Self::Mountain(w) => w.mountain().grain(x, z).into(),
         }
     }
 
     pub fn world(&self) -> Option<&World> {
         match self {
-            Self::Mountain(w) => Some(&w.0),
+            Self::Mountain(w) => Some(w),
             Self::Fixture(_) => None,
         }
     }
@@ -132,10 +137,23 @@ pub fn drop_spawn(world: &World, drop_index: usize) -> Result<Spawn, String> {
     })
 }
 
+/// The place written down with a run. While there was one mountain there was no
+/// name, only whether the run was on it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn place_of(name: &str, mountain: bool) -> &str {
+    match name {
+        "" if mountain => &firn_world::mountains()[0].id,
+        "" => TEST_HILL,
+        name => name,
+    }
+}
+
 /// The simulation recording deliberately contains only setup, spawn and inputs.
 /// Live tuning and the baked mountain are also needed for exact app playback.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RecordedRun {
+    #[serde(default)]
+    pub place: String,
     pub recording: Recording,
     #[serde(default)]
     pub pin: Option<Spawn>,
@@ -234,18 +252,13 @@ impl Ride {
 
     /// Kinematic mountain fixture (used by `capture.rs` and camera tests).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn mountain(drop: usize, start: Option<(f64, f64)>) -> Result<Self, String> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let cached = std::fs::read("cache/world.bin")
-            .ok()
-            .and_then(|data| World::from_bytes(&data).ok());
-        #[cfg(target_arch = "wasm32")]
-        let cached = None::<World>;
-        let mut world = match cached {
-            Some(w) => w,
-            None => World::generate(firn_world::DEFAULT_SEED)?,
-        };
-        world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+    pub fn mountain(
+        place: &Arc<Mountain>,
+        drop: usize,
+        start: Option<(f64, f64)>,
+    ) -> Result<Self, String> {
+        let preset = &firn_sim::weather::presets()[0];
+        let world = crate::game::loader::load_or_build(place, preset, &Default::default())?;
         let p = world
             .drop_points()
             .get(drop)
@@ -261,7 +274,7 @@ impl Ride {
             speed: 2.5,
         };
         Ok(Self {
-            hill: Hill::Mountain(Box::new((world, Mountain::parse(firn_world::MOUNTAIN)?))),
+            hill: Hill::Mountain(Box::new(world)),
             backdrop: vec![],
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
@@ -288,13 +301,12 @@ impl Ride {
         setup: Setup,
         skier_tune: SkierTuning,
         snow_tune: SnowTuning,
-    ) -> Result<Self, String> {
+    ) -> Self {
         let mut sim = Sim::with_tuning(&world, spawn, setup, skier_tune);
         sim.snow = snow_tune;
         let previous = sim.snapshot().clone();
-        let mountain = Mountain::parse(firn_world::MOUNTAIN)?;
-        Ok(Self {
-            hill: Hill::Mountain(Box::new((world, mountain))),
+        Self {
+            hill: Hill::Mountain(Box::new(world)),
             backdrop: vec![],
             previous,
             sim: Driver::Sim(Box::new(sim)),
@@ -312,7 +324,7 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
-        })
+        }
     }
 
     /// Real physics simulation on the Test Hill.
@@ -462,6 +474,11 @@ impl Ride {
         }
     }
 
+    /// The mountain or park under the skier, or [`TEST_HILL`].
+    pub fn place(&self) -> &str {
+        self.hill.world().map_or(TEST_HILL, |w| &w.mountain().id)
+    }
+
     /// Changes whenever the renderer has to draw the hill afresh.
     pub fn ground(&self) -> u64 {
         self.ground
@@ -473,7 +490,7 @@ impl Ride {
         match &mut self.hill {
             Hill::Mountain(w) => {
                 self.ground = next_ground();
-                Some(&mut w.0)
+                Some(w)
             }
             Hill::Fixture(_) => None,
         }
@@ -483,7 +500,7 @@ impl Ride {
     /// mountain never needs to be regenerated when switching drops or weather.
     pub fn into_world(self) -> Option<World> {
         match self.hill {
-            Hill::Mountain(w) => Some(w.0),
+            Hill::Mountain(w) => Some(*w),
             Hill::Fixture(_) => None,
         }
     }
@@ -542,6 +559,7 @@ impl Ride {
             sim.set_pin(pin);
         }
         self.recording = Some(RecordedRun {
+            place: self.place().into(),
             pin,
             recording: Recording::new(spawn, setup),
             skier: tune,

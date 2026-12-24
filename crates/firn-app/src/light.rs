@@ -47,13 +47,15 @@ pub fn stages(d: &Device, groups: &[&BindGroupLayout]) -> PipelineLayout {
         immediate_size: 0,
     })
 }
+/// The Test Hill: far below any mountain, and no map.
+const OPEN: Vec4 = Vec4::new(-1870., 3200., 0., 0.);
 pub struct Light {
     pub views: [TextureView; 2],
     atlas: TextureView,
     clear: TextureView,
     pub layout: BindGroupLayout,
     pub group: BindGroup,
-    pub bounds: Vec4,
+    pub place: Vec4,
 }
 impl Light {
     pub fn new(d: &Device) -> Self {
@@ -102,18 +104,19 @@ impl Light {
             atlas,
             layout,
             group,
-            bounds: Vec4::ZERO,
+            place: OPEN,
         }
     }
     /// No distant shadows: for a hill without a baked map.
     pub fn open_sky(&mut self, d: &Device) {
         self.group = Self::bind_map(d, &self.layout, &self.atlas, &self.clear);
-        self.bounds = Vec4::ZERO;
+        self.place = OPEN;
     }
-    /// Red channel stores blocked sunlight. Bounds are min XZ and reciprocal extent.
-    pub fn baked(&mut self, d: &Device, map: &TextureView, bounds: Vec4) {
+    /// The map holds blocked sunlight, forest and pistes over a square of `size`
+    /// metres that lies `lift` metres higher than the first mountain.
+    pub fn baked(&mut self, d: &Device, map: &TextureView, lift: f32, size: f32) {
         self.group = Self::bind_map(d, &self.layout, &self.atlas, map);
-        self.bounds = bounds;
+        self.place = Vec4::new(lift, size, 1. / size, 1. / size);
     }
     fn bind_map(
         d: &Device,

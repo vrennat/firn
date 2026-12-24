@@ -172,6 +172,13 @@ pub struct SkierTuning {
     /// in, rad, how far each ski rolls onto its inside edge, rad, the room left
     /// between the tips, m, and the most the legs push the feet apart, N.
     pub wedge: [f64; 4],
+    /// How firmly skis that splay are turned back toward each other: N·m/rad,
+    /// N·m·s/rad, the angle between them left alone, rad, and at most N·m.
+    pub parallel: [f64; 4],
+    /// How far the stick is over, 0 to 1, for the left trigger to mean a side
+    /// stop rather than a wedge: least to stay in one, to start with one, and to
+    /// change to one from a wedge.
+    pub sideways: [f64; 3],
     /// Shares of that angle and edge in soft snow, where a full wedge pumps the
     /// feet in and out until they cross.
     pub wedge_soft: [f64; 2],
@@ -343,6 +350,8 @@ impl Default for SkierTuning {
             leg_each: 600.0,
             light: [0.15, 0.5],
             wedge: [0.35, 0.5, 0.1, 800.0],
+            parallel: [900.0, 25.0, 0.2, 300.0],
+            sideways: [0.12, 0.3, 0.6],
             wedge_soft: [1.0, 0.1],
             slash: 0.45,
             slashed: [0.03, 0.25],
