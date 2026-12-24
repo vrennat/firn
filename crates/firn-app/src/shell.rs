@@ -433,7 +433,9 @@ impl Game {
             self.tuning.save_recording_to_file(&rec);
         }
         if actions.load_and_play
-            && let Some(rec) = self.tuning.load_recording_from_file()
+            && let Some(rec) = self
+                .tuning
+                .load_recording_from_file(&self.session.ride, self.session.recorded_mountain())
         {
             if rec.mountain != self.session.recorded_mountain() {
                 self.tuning.status = "Select the recorded mountain and conditions first".into();

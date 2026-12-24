@@ -145,8 +145,8 @@ pub fn drop_spawn(world: &World, drop_index: usize) -> Result<Spawn, String> {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RecordedRun {
     pub recording: Recording,
-    skier: SkierTuning,
-    snow: SnowTuning,
+    pub skier: SkierTuning,
+    pub snow: SnowTuning,
     pub mountain: Option<(u64, crate::game::WeatherKey)>,
 }
 
