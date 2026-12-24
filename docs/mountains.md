@@ -18,6 +18,8 @@ do not change it later.
    cargo xtask world <id>                            # maps and views in evidence/<id>
    PLACE=<id> cargo run --release -p firn-world --example descents # and jumps, lines
    cargo run --release -p firn-app -- --capture drop-1 --mountain <id> --out DIR
+   cargo run --release -p firn-app -- --capture over-south --mountain <id> --out DIR # all of it
+   cargo run --release -p firn-app -- --capture line-1 --mountain <id> --out DIR # on the way down
    ```
 
 A world is built the first time somebody goes there, in 1 to 3 seconds, and saved

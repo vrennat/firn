@@ -24,27 +24,31 @@ Four things decide whether a place earns its spot:
 | 2 | The Kiln | Mountain | A lone volcano, skied off every side | Mount Edgecumbe, Alaska (real ground) | Built |
 | 3 | Stormglass | Mountain | Two ice-cut ravines with steep headwalls | Mount Washington, New Hampshire (real ground) | Built |
 | 4 | Paperwood | Mountain | Birch forest in deep storm snow | The low, snowy forest hills of northern Japan | Built |
-| 5 | The first park | Park | Lines of jumps, made by the `park` session | Resort slopestyle parks | With `park` |
-| 6 | Switchyard | Park | A race course that splits and joins | Arcade downhill racers, ski cross | Next |
-| 7 | Whalebone | Mountain | A fluted wall of spines above the sea | Coast ranges of south-east Alaska (real ground) | Planned |
-| 8 | Nightjar | Mountain | Lamps, a village and its streets at night | Night skiing, street stages of old snow games | Planned |
-| 9 | Moonpool | Park | Half-pipes and bowls in blue ice | Super-pipes, skate bowls | Planned |
+| 5 | Terrain Park | Park | Lanes of jumps for every level, and a rail garden | Resort slopestyle parks | With `park` and `grinds` |
+| 6 | Halfmoon | Park | A super-pipe, a small pipe, a bowl, a gully, a spine | Super-pipes, skate bowls | With `half-pipe` |
+| 7 | Switchyard | Park | A race course that splits and joins | Arcade downhill racers, ski cross | Next |
+| 8 | Whalebone | Mountain | A fluted wall of spines above the sea | Coast ranges of south-east Alaska (real ground) | Planned |
+| 9 | Nightjar | Mountain | Lamps, a village and its streets at night | Night skiing, street stages of old snow games | Planned |
 | 10 | Plumb Line | Mountain | Long, straight couloirs between towers | Granite walls of the Alps (real ground) | Planned |
 | 11 | Big Top | Park | Mega ramps with landings as big as hills | Big-air contests, ramp games | Planned |
 | 12 | Slow Thunder | Mountain | One glacier, one descent, twenty minutes | The long glacier runs of the Alps, endless-descent games | Planned |
+
+`park`, `grinds` and `half-pipe` own the shape of places 5 and 6. This list only
+counts them and passes on ideas.
 
 How they differ, side by side:
 
 | Place | Shape | Height | Steepness | Snow | Trees | Light | Pace |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Mount Firn | Wide face, bowls, chutes | 1,150 m | 20 to 40° | Any | Lower third | Midday sun | 3 to 5 min, all moods |
-| The Kiln | Cone with a crater | 820 m | 28 to 38°, very even | Differs by side: sun, shade, wind | None | Low sun, long shadow of the cone | 80 s laps, fast and open |
-| Stormglass | Two deep bowls under a dome | 1,130 m | 40° for 200 m, then 15 to 20° | Wind-packed and icy up high | Dense below, narrow trails | Bowls in shade, summit in sun | Slow and careful, then flowing |
-| Paperwood | Stream-cut forest hill | 780 m | 17 to 26° | Deep and soft | Everywhere, spaced to ski | Flat storm light | Bouncy, quick turns |
+| The Kiln | Cone with a crater | 820 m | 28 to 38°, very even | Differs by side: sun, shade, wind | None | Sun from the south, long shadow of the cone | 80 to 145 s laps, fast and open |
+| Stormglass | Two deep bowls under a dome | 1,130 m | 38 to 42° for 200 m, then 10 to 25° | Wind-packed and icy up high | Dense below, narrow trails | Bowls in shade, summit in sun | Slow and careful, then flowing |
+| Paperwood | Stream-cut forest hill | 780 m | 16 to 29° | Deep and soft | Everywhere, spaced to ski | Low sun through the trunks | Bouncy, quick turns |
+| Terrain Park | Side-by-side lanes | 210 m | 7 to 12° between jumps | Groomed | A strip | Clear day | One feature after another |
+| Halfmoon | Pipes and bowls | Small | 17° floor, upright walls | Firm | Few | Clear day | Rhythm: wall to wall |
 | Switchyard | Walled lanes, bridges | 450 m | 12 to 22° | Groomed | Lining the lanes | Clear morning | Flat out, 90 s |
 | Whalebone | Ribs and flutes | 1,100 m | 40 to 48°, long flat run-out | Sticky, deep, sheds as you ski | None | Sun from the side, sea glare | One committed minute |
 | Nightjar | Rounded hill, streets | 600 m | 10 to 20° | Firm groomed | Gardens and avenues | Night, lamps, aurora | Cruising, tricks on walls |
-| Moonpool | Pipes and bowls | 250 m | 15° floor, upright walls | Firm, blue ice | None | Dusk, lit from below | Rhythm: wall to wall |
 | Plumb Line | Slots between towers | 1,400 m | 42 to 45°, straight | Cold chalk | None | Deep shade, a strip of sun | Held breath, 2 min |
 | Big Top | In-runs and landings | 300 m | 30 to 38° landings | Groomed | None | Floodlit night | One jump, 10 s of flight |
 | Slow Thunder | Winding glacier to a town | 2,600 m | 8 to 25° | Changes on the way down | Last quarter | Day turns to evening | Twenty minutes, no stops |
@@ -59,19 +63,20 @@ How they differ, side by side:
   around. The gate through the low side of the crater is ours.
 - **Why it is different.** Every other place has a top and a bottom. This one has
   sides. The sun softens one, the wind packs the next, the shade keeps the third
-  cold, so the weather picks the drop. Nothing grows on it: you see the whole line
-  and the whole sea of ice from the start.
+  cold, so the weather picks the drop. Nothing grows on it, so nothing hides how big
+  it is: black lava, white snow and a sea of ice all the way around.
 
 | Drop | What it is |
 | --- | --- |
 | Glaze | The broad sunny side, even and wide, for big round turns |
 | Bellows | The windward side, steepest and smoothest, down to the ice |
-| Long Flue | A gully from the rim to the flats: ride the walls like a pipe |
+| Long Flue | A gully from the rim to the ice: ride the walls like a pipe |
 | Coldside | Ribs and shallow gullies on the shaded side |
-| Crucible | Into the crater, across its floor and out through the gate |
-| Potter's Road | Groomed. Half way around the cone, sun to shade |
+| Crucible | Into the crater, past its steam vents and out through the gate |
+| Potter's Road | Groomed. Around the far side of the cone, from sun to shade |
 
-Worth finding: the steam vents in the crater, the high point of the rim.
+Worth finding: the three steam vents in the crater, the hut under rime on the rim, the
+blocks of ice where the sea broke.
 
 ### Stormglass
 
@@ -85,13 +90,14 @@ Worth finding: the steam vents in the crater, the high point of the rim.
 
 | Drop | What it is |
 | --- | --- |
-| Fair Weather | The easy way: summit dome, wide snowfields, one steep step, forest |
+| Fair Weather | The easy way: summit dome, cairns, wide snowfields, forest |
 | Falling Glass | Over the lip and down the headwall into the bowl |
 | Cold Front | A long shaded gully beside the bowl, then its own trail |
 | High Pressure | The ridge between the ravines, with both in view |
 | Splinter | A narrow gully into the second ravine, the steepest start |
 
-Worth finding: the icefall beside the headwall, the hut on the bowl floor.
+Worth finding: the curtains of ice beside the headwall, the refuge in the hidden bowl,
+the bell on the summit.
 
 ### Paperwood
 
@@ -103,20 +109,31 @@ Worth finding: the icefall beside the headwall, the hut on the bowl floor.
 
 | Drop | What it is |
 | --- | --- |
-| Blank Page | A wide untouched glade with rollers |
+| Blank Page | A wide untouched glade |
 | Inkwell | A winding stream bed with high soft banks, a natural half-pipe |
 | Dog-Ear | A rib that splits three times: long way round or straight through |
 | Deckle Edge | The steep rib on the far side, with pillows to drop off |
-| Watermark | Groomed. Winds across every stream to the bottom |
+| Watermark | Groomed. Winds through the birches to the valley |
 
-Worth finding: the warm pool in the woods, the lantern row in the Inkwell.
+Worth finding: the warm pool and its hut in the woods, the paper lanterns down the
+Inkwell.
+
+## The two parks being built
+
+Ideas from this list for their owners, to take or leave:
+
+- **Terrain Park** (`park`, `grinds`): a name of its own, like the mountains have. A
+  rail garden with one long line that links five rails without touching snow, and one
+  odd thing to slide that nobody expects: a fallen tree, a bridge rail, a picnic table.
+- **Halfmoon** (`half-pipe`): blue ice that shines under the snow. Bowls in a row that
+  flow into one another, so that speed from one buys the next. A pipe that bends.
 
 ## Next, in this order
 
 The order puts what needs only ground and lines first, and what needs new light,
 buildings or bigger maps later.
 
-### 6. Switchyard (park)
+### 7. Switchyard (park)
 
 Three lanes that fork, cross on bridges and join five times between start gate and
 finish. The inside of a fork is shorter and harder: a gap to clear, a tight bank, a
@@ -125,7 +142,7 @@ and from ski cross. *Drops:* Express (fewest turns, two gaps), Local (all banks,
 no gaps), Freight (the wide outside, highest speed), Sidings (every shortcut in one
 line). *Needs:* ways that belong to no drop, gates, a clock.
 
-### 7. Whalebone (mountain)
+### 8. Whalebone (mountain)
 
 Snow ribs as high as houses run straight down a wall to a frozen fjord. You ski the
 crest of one, drop to the flute beside it when it gets thin and climb the next with
@@ -135,22 +152,14 @@ them. *Drops:* Jawbone (the longest rib), Baleen (many thin flutes), Ambergris (
 one wide ramp, easiest), Harpoon (straight to the ice). *Needs:* snow that slides
 off with the skier, at least for show.
 
-### 8. Nightjar (mountain)
+### 9. Nightjar (mountain)
 
 A round hill above a small town after dark. Lamps mark the groomed runs, windows
 light the lanes, and the last kilometre goes through the streets: stairs, a covered
 bridge, a market square, the frozen harbour. *Drops:* Lamplighter (the lit
-boulevard), Rooftops (from roof to roof), Back Alley (narrow, with stairs and
-banks), Quiet Fields (unlit, by the light of the sky). *Needs:* night light,
-buildings that collide.
-
-### 9. Moonpool (park)
-
-A long pipe with 6 m walls, a second that bends, and at the end a row of bowls
-that flow into one another. Blue ice shines under the snow. *Drops:* Tideline (the
-straight pipe), Undertow (the bent one), Lagoon (bowls and hips), Skimmer (a small
-pipe to learn in). *Needs:* ground steeper than a height grid holds at 2 m posts,
-or walls eased to 70°.
+boulevard), Rooftops (from roof to roof), Back Alley (narrow, with stairs, handrails
+and banks), Quiet Fields (unlit, by the light of the sky). *Needs:* night light,
+buildings that collide, the rails of `grinds`.
 
 ### 10. Plumb Line (mountain)
 
