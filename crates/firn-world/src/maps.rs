@@ -132,6 +132,9 @@ pub(crate) struct Placement {
     side: usize,
     bins: Vec<Vec<(ObstacleKind, usize)>>,
 }
+/// Where a loose rock still lies, as a slope in radians: 43 degrees.
+const STEEPEST: f32 = 0.75;
+
 impl Placement {
     pub fn build(world: &World) -> Self {
         let (n, m) = (world.side.n(), world.side.m());
@@ -160,8 +163,15 @@ impl Placement {
             if !tree && u >= (land.tree_density * 0.38 + 0.0006 + 0.055 * land.rock) {
                 continue;
             }
-            let near = |(a, b): (f64, f64)| (x - a).powi(2) + (z - b).powi(2) < 45. * 45.;
+            // Loose rocks do not stay on a face. Their snow caps would hang in the air.
+            if !tree && land.slope > STEEPEST {
+                continue;
+            }
+            let near = |(a, b): (f64, f64)| (x - a).hypot(z - b) < if tree { 45. } else { 90. };
             if mountain.drops.iter().any(|d| near(d.at)) {
+                continue;
+            }
+            if world.props.taken(x, z) {
                 continue;
             }
             let y = crate::sample::sample(&world.grid, n, x, z).height;

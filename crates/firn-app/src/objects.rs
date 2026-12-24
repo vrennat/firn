@@ -5,13 +5,13 @@ use glam::{DVec3, Mat4, Vec4};
 use std::ops::Range;
 use wgpu::{util::DeviceExt, *};
 
-struct Mesh {
+pub(crate) struct Mesh {
     vertices: Buffer,
     indices: Buffer,
     count: u32,
 }
 impl Mesh {
-    fn new<V: bytemuck::Pod>(d: &Device, v: &[V], idx: &[u32]) -> Self {
+    pub fn new<V: bytemuck::Pod>(d: &Device, v: &[V], idx: &[u32]) -> Self {
         let upload = |data, usage| {
             d.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -25,7 +25,7 @@ impl Mesh {
             count: idx.len() as u32,
         }
     }
-    fn draw(&self, p: &mut RenderPass, range: Range<u32>) {
+    pub fn draw(&self, p: &mut RenderPass, range: Range<u32>) {
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), IndexFormat::Uint32);
         p.draw_indexed(0..self.count, 0, range);
@@ -83,6 +83,7 @@ pub struct Objects {
     fringe_cell: Option<glam::IVec2>,
     /// The flags and the number of the hill they stand on.
     flags: (u64, Vec<Flag>),
+    pub scenery: crate::scenery::Scenery,
     skin: Mesh,
     rig: Buffer,
     pose: BindGroup,
@@ -183,6 +184,7 @@ impl Objects {
             fringe: Vec::new(),
             fringe_cell: None,
             flags: (0, Vec::new()),
+            scenery: crate::scenery::Scenery::new(d, scene, light),
             skin: Mesh::new(d, &skin.vertices, &skin.indices),
             rig,
             pose,
@@ -222,6 +224,8 @@ impl Objects {
         hill: &dyn Terrain,
         extras: &[firn_sim::terrain::Obstacle],
         pose: &SkinPose,
+        wind: DVec3,
+        time: f64,
     ) {
         let mut rig = Rig {
             origin: (pose.origin - eye).as_vec3().extend(pose.snow_cling),
@@ -244,7 +248,10 @@ impl Objects {
             b.clear();
         }
         let batches = &mut self.batches_scratch;
-        let mut add = |o: &firn_sim::terrain::Obstacle| {
+        let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
+            if !o.is_whole() {
+                return;
+            }
             let tree = o.kind == ObstacleKind::Tree;
             let p = (o.position - eye).as_vec3();
             let scale = if tree { o.height } else { o.radius } as f32;
@@ -276,7 +283,7 @@ impl Objects {
                 near * ((850. - dist) / 100.).clamp(0., 1.)
             } else {
                 ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
-            };
+            } * seen;
             let mut low = 0.;
             for (k, edge) in [22., 49., 95., 1200.].into_iter().enumerate() {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
@@ -302,15 +309,27 @@ impl Objects {
                 low = high;
             }
         };
-        hill.obstacles(eye.x, eye.z, 850., &mut add);
+        hill.obstacles(eye.x, eye.z, 850., &mut |o| add(o, 1.));
         let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
         if self.fringe_cell != Some(cell) {
             self.fringe_cell = Some(cell);
             self.fringe.clear();
             crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
         }
-        self.fringe.iter().for_each(&mut add);
-        extras.iter().for_each(add);
+        self.fringe.iter().for_each(|o| add(o, 1.));
+        extras.iter().for_each(|o| add(o, 1.));
+        self.scenery.saplings(eye, &mut |t, seen| {
+            let sapling = firn_sim::terrain::Obstacle {
+                kind: ObstacleKind::Tree,
+                position: t.position - DVec3::Y * 0.06 * t.size,
+                radius: 0.,
+                height: t.size,
+                variant: t.variant,
+            };
+            add(&sapling, seen);
+        });
+        self.scenery
+            .update(g, eye, &planes, pose.origin, wind, time);
         for flag in &self.flags.1 {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
@@ -362,6 +381,7 @@ impl Objects {
                 mesh.draw(p, r.clone());
             }
         }
+        self.scenery.draw(p, stage);
     }
 }
 

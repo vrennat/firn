@@ -128,16 +128,26 @@ fn drop_lines() {
     let w = world();
     assert_eq!(w.drop_points().len(), 6);
     let mut finishes = 0;
-    for d in w.drop_points() {
+    for (i, d) in w.drop_points().iter().enumerate() {
         let mut p = d.position;
         println!("{} {:?} {:?}", d.name, p, d.facing);
         assert!(p.y > 2750. && d.facing.z > 0. && d.facing.y < 0.);
         w.obstacles(p.x, p.z, 35., &mut |_| panic!("blocked drop"));
         let mut v = DVec3::ZERO;
-        // Unsteered point constrained to the snow with quadratic drag.
+        // A point on the snow with quadratic drag that is drawn towards its line a
+        // little further down. Left alone it runs beside the piste for hundreds of
+        // metres, and small changes of the ground decide whether it leaves the map.
+        let line: Vec<_> = w.mountain().route(i).collect();
+        let (mut at, mut astray) = (0, 0_f64);
         for _ in 0..30000 {
             let n = w.surface(p.x, p.z).normal();
-            v += 0.02 * (-9.81 * DVec3::Y - 0.005 * v.length() * v);
+            let off = |k: usize| (line[k].0 - p.x).hypot(line[k].1 - p.z);
+            let window = at..(at + 60).min(line.len());
+            at = window.min_by(|&a, &b| off(a).total_cmp(&off(b))).unwrap();
+            astray = astray.max(off(at));
+            let (x, z) = line[(at + 25).min(line.len() - 1)];
+            let ahead = DVec3::new(x - p.x, 0., z - p.z).normalize_or_zero();
+            v += 0.02 * (-9.81 * DVec3::Y - 0.005 * v.length() * v + 5. * ahead);
             v -= n * v.dot(n);
             p += v * 0.02;
             assert!(w.bounds().contains(p.x, p.z), "{} left at {p:?}", d.name);
@@ -147,7 +157,8 @@ fn drop_lines() {
                 break;
             }
         }
-        println!("{} ended at {p:?}", d.name);
+        println!("{} ended at {p:?}, {astray} m off its line", d.name);
+        assert!(astray < 125., "{} strays {astray} m", d.name);
     }
     assert_eq!(finishes, 6)
 }
@@ -175,11 +186,13 @@ fn placement() {
             .trees()
             .iter()
             .chain(w.rocks())
+            .chain(&w.props.solids)
             .copied()
             .filter(|o| (o.position.x - x).hypot(o.position.z - z) <= r + o.radius)
             .collect();
-        got.sort_by_key(|o| o.variant);
-        expected.sort_by_key(|o| o.variant);
+        let place = |o: &Obstacle| o.position.to_array().map(f64::to_bits);
+        got.sort_by_key(place);
+        expected.sort_by_key(place);
         assert_eq!(got, expected)
     }
 }
@@ -621,3 +634,5 @@ fn every_place_file_is_in_the_game() {
         assert!(mountain(id).is_some(), "{id} is missing in mountain.rs");
     }
 }
+
+mod scenery;

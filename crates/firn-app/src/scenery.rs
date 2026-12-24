@@ -1,0 +1,426 @@
+//! Draws what stands on the mountain besides the forest and the loose rocks:
+//! crags, huts, lifts and birds from `firn_world::scenery`. It shares the
+//! pipelines and the instance layout of `objects.rs`.
+use crate::{light::Light, models, objects::Mesh, render::*, ride::Ride, wisps::Wisps};
+use firn_sim::math::Pcg32;
+use firn_world::scenery::{LiftKind, Model, RAMP, Rope, Thing};
+use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
+use std::{f64::consts::TAU, ops::Range};
+use wgpu::*;
+
+pub type Instance = [Vec4; 3];
+
+/// Cells that are looked through each frame, m.
+const CELL: f64 = 128.;
+/// Beyond this nothing casts a shadow, m.
+const SHADOW: f32 = 96.;
+/// Metres between the chairs of an old lift and the cabins of a new one.
+const SPACING: [f64; 2] = [22., 74.];
+/// Of the cabins, m/s.
+const PACE: f64 = 5.5;
+
+struct Kind {
+    /// Meshes of each shape, from fine to coarse.
+    shapes: Vec<Vec<usize>>,
+    /// A ball around it, in units of the model: height of its middle and radius.
+    middle: f32,
+    radius: f32,
+}
+#[derive(Default)]
+struct Cell {
+    things: Vec<Thing>,
+    middle: Vec3,
+    /// Of the farthest place from which anything in the cell is still seen.
+    reach: f32,
+}
+struct Cable {
+    rope: Rope,
+    mesh: Mesh,
+    start: DVec3,
+}
+struct Bird {
+    middle: DVec3,
+    radius: f64,
+    phase: f64,
+    pace: f64,
+}
+
+pub struct Scenery {
+    meshes: Vec<Mesh>,
+    kinds: Vec<Kind>,
+    birds: usize,
+    cells: Vec<Cell>,
+    cables: Vec<Cable>,
+    flock: Vec<Bird>,
+    wisps: Wisps,
+    /// Instances of each mesh, those that cast shadows first.
+    lists: Vec<[Vec<Instance>; 2]>,
+    data: Vec<Instance>,
+    instances: Buffer,
+    /// Mesh, its instances, and how many of them cast shadows. A cable has a
+    /// number after the last of the meshes.
+    draws: Vec<(usize, Range<u32>, u32)>,
+    ground: Option<u64>,
+}
+
+/// How far off a thing is still worth drawing, m.
+fn reach(model: Model, tall: f32) -> f32 {
+    use Model::*;
+    match model {
+        // Their light shows from far away.
+        Lantern | PaperLantern => 1100.,
+        Hut | RimeHut | Refuge | Barn | Chalet | Church => 5000.,
+        Mast | GondolaTower | Pylon | Station | Bell | Cabin => 3200.,
+        Bush | Straw | Sapling | Stump => 190. * tall.max(0.5),
+        Lumps => 95.,
+        Crag | Lava | Fin | Needle | Chalk | Icefall | Serac => 170. * tall,
+        _ => 240. * tall,
+    }
+}
+fn plant(model: Model) -> bool {
+    matches!(
+        model,
+        Model::Dwarf | Model::Bush | Model::Snag | Model::OldPine | Model::Birch
+    )
+}
+
+impl Scenery {
+    pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
+        let mut meshes = vec![];
+        let kinds = Model::ALL.map(|model| {
+            let (mut low, mut high, mut wide) = (0f32, 0f32, 0f32);
+            let shapes = (0..models::shapes(model))
+                .map(|shape| {
+                    let lods = 0..=models::edges(model).len();
+                    lods.map(|lod| {
+                        let m = models::scenery(model, shape, lod);
+                        for v in &m.vertices {
+                            let [x, y, z] = v.position;
+                            (low, high) = (low.min(y), high.max(y));
+                            wide = wide.max(x.hypot(z));
+                        }
+                        meshes.push(Mesh::new(d, &m.vertices, &m.indices));
+                        meshes.len() - 1
+                    })
+                    .collect()
+                })
+                .collect();
+            Kind {
+                shapes,
+                middle: (low + high) * 0.5,
+                radius: wide.hypot((high - low) * 0.5),
+            }
+        });
+        let birds = meshes.len();
+        for pose in 0..3 {
+            let m = models::bird(pose);
+            meshes.push(Mesh::new(d, &m.vertices, &m.indices));
+        }
+        Self {
+            lists: vec![Default::default(); meshes.len()],
+            meshes,
+            kinds: kinds.into(),
+            birds,
+            cells: vec![],
+            cables: vec![],
+            flock: vec![],
+            wisps: Wisps::new(d, scene, light),
+            data: vec![],
+            instances: buffer(d, 48, BufferUsages::VERTEX),
+            draws: vec![],
+            ground: None,
+        }
+    }
+    /// Takes over what stands on another hill, or on new snow.
+    pub fn place(&mut self, d: &Device, ride: &Ride) {
+        if self.ground.replace(ride.ground()) == Some(ride.ground()) {
+            return;
+        }
+        self.cells.clear();
+        self.cables.clear();
+        self.flock.clear();
+        let Some(world) = ride.hill.world() else {
+            self.wisps.place(d, &[]);
+            return;
+        };
+        self.wisps.place(d, world.plumes());
+        let mut all = vec![];
+        world.things(0., 0., 1e4, &mut |t| all.push(*t));
+        self.show(&all);
+        for rope in world.ropes() {
+            let start = rope.posts[0];
+            let m = models::cable(rope, start);
+            self.cables.push(Cable {
+                rope: rope.clone(),
+                mesh: Mesh::new(d, &m.vertices, &m.indices),
+                start,
+            });
+        }
+        let mut rng = Pcg32::new(7, 3);
+        for (flock, foot) in world.flocks() {
+            for _ in 0..flock.birds {
+                let spread = DVec3::new(rng.range(-7., 7.), rng.range(-5., 9.), rng.range(-7., 7.));
+                self.flock.push(Bird {
+                    middle: foot + DVec3::Y * flock.height + spread,
+                    radius: flock.radius * rng.range(0.7, 1.2),
+                    phase: rng.range(0., TAU),
+                    pace: rng.range(8., 11.),
+                });
+            }
+        }
+    }
+    /// Puts things down. Only a sheet of models calls this itself.
+    pub fn show(&mut self, things: &[Thing]) {
+        let mut cells = std::collections::BTreeMap::<_, Vec<Thing>>::new();
+        for t in things {
+            let cell = (DVec2::new(t.position.x, t.position.z) / CELL)
+                .floor()
+                .as_ivec2();
+            cells.entry(cell.to_array()).or_default().push(*t);
+        }
+        self.cells = cells
+            .into_values()
+            .map(|things| {
+                let sum: DVec3 = things.iter().map(|t| t.position).sum();
+                let middle = sum / things.len() as f64;
+                let far = |t: &Thing| {
+                    reach(t.model, self.tall(t)) + (t.position - middle).length() as f32
+                };
+                Cell {
+                    reach: things.iter().map(far).fold(0., f32::max),
+                    middle: middle.as_vec3(),
+                    things,
+                }
+            })
+            .collect();
+    }
+    fn tall(&self, t: &Thing) -> f32 {
+        let kind = &self.kinds[t.model as usize];
+        // A sapling is drawn with the forest and is as high as its size.
+        let unit = if kind.shapes.is_empty() {
+            1.
+        } else {
+            kind.middle + kind.radius
+        };
+        unit * t.size as f32
+    }
+    /// Calls `visit` for the saplings near the eye, which are drawn with the forest.
+    pub fn saplings(&self, eye: DVec3, visit: &mut dyn FnMut(&Thing, f32)) {
+        for cell in &self.cells {
+            if cell.middle.distance(eye.as_vec3()) > cell.reach {
+                continue;
+            }
+            for t in &cell.things {
+                if t.model == Model::Sapling {
+                    let far = reach(t.model, t.size as f32);
+                    let dist = (t.position - eye).length() as f32;
+                    let fade = ((far - dist) / (0.14 * far)).clamp(0., 1.);
+                    if fade > 0. {
+                        visit(t, fade);
+                    }
+                }
+            }
+        }
+    }
+    /// Sorts out what is seen. `planes` bound the view, `skier` is where the
+    /// skier stands, `wind` blows the smoke and `time` moves the lifts and the birds.
+    pub fn update(
+        &mut self,
+        g: &Gpu,
+        eye: DVec3,
+        planes: &[Vec4; 5],
+        skier: DVec3,
+        wind: DVec3,
+        time: f64,
+    ) {
+        let wind = Vec2::new(wind.x as f32, wind.z as f32);
+        self.wisps.update(&g.queue, eye, wind);
+        for [near, far] in &mut self.lists {
+            near.clear();
+            far.clear();
+        }
+        let hidden = |c: Vec3, r: f32| planes.iter().any(|p| p.truncate().dot(c) + p.w < -r);
+        let arm = (skier - eye).as_vec3();
+        let arm = Vec2::new(arm.x, arm.z);
+        for cell in &self.cells {
+            if cell.middle.distance(eye.as_vec3()) > cell.reach {
+                continue;
+            }
+            for t in &cell.things {
+                let kind = &self.kinds[t.model as usize];
+                if kind.shapes.is_empty() {
+                    continue;
+                }
+                let scale = t.size as f32;
+                let p = (t.position - DVec3::Y * t.sink - eye).as_vec3();
+                let dist = p.length();
+                let far = reach(t.model, (kind.middle + kind.radius) * scale);
+                let round = kind.radius * scale;
+                if dist > far {
+                    continue;
+                }
+                let casts = dist < SHADOW + round;
+                if !casts && hidden(p + Vec3::Y * kind.middle * scale, round) {
+                    continue;
+                }
+                let mut fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
+                if plant(t.model) {
+                    // Nothing hides the skier from the camera behind them.
+                    let q = Vec2::new(p.x, p.z);
+                    let near = arm * (q.dot(arm) / arm.length_squared().max(0.01)).clamp(0., 1.);
+                    fade *= ((q.distance(near) - 0.3 * scale) / 0.7).clamp(0., 1.);
+                }
+                let shape = &kind.shapes[t.variant as usize % kind.shapes.len()];
+                let turn = [t.front.y as f32, -t.front.x as f32];
+                let sway = f32::from(plant(t.model));
+                let edges = models::edges(t.model)
+                    .iter()
+                    .copied()
+                    .chain([f32::INFINITY]);
+                let mut low = 0.;
+                for (lod, edge) in edges.enumerate() {
+                    let edge = edge * scale;
+                    let part = ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
+                    let high = if edge.is_finite() { fade * part } else { fade };
+                    if high > low {
+                        self.lists[shape[lod]][usize::from(!casts)].push([
+                            p.extend(scale),
+                            Vec4::new(turn[0], turn[1], low, high),
+                            Vec4::new(-1., sway, 0., (t.variant % 628) as f32 * 0.01),
+                        ]);
+                    }
+                    low = high;
+                }
+            }
+        }
+        self.hang(eye, &hidden, time);
+        self.fly(eye, time);
+        self.data.clear();
+        self.draws.clear();
+        for (mesh, [near, far]) in self.lists.iter().enumerate() {
+            let start = self.data.len() as u32;
+            self.data.extend_from_slice(near);
+            self.data.extend_from_slice(far);
+            if self.data.len() as u32 > start {
+                let casting = near.len() as u32;
+                self.draws
+                    .push((mesh, start..self.data.len() as u32, casting));
+            }
+        }
+        for (k, cable) in self.cables.iter().enumerate() {
+            let start = self.data.len() as u32;
+            self.data.push([
+                (cable.start - eye).as_vec3().extend(1.),
+                Vec4::new(1., 0., 0., 1.),
+                // A thin line keeps its width on the screen.
+                Vec4::new(-1., -1., 0., 0.),
+            ]);
+            self.draws
+                .push((self.meshes.len() + k, start..start + 1, 0));
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&self.data);
+        if bytes.len() as u64 > self.instances.size() {
+            let size = bytes.len().next_power_of_two();
+            self.instances = buffer(&g.device, size, BufferUsages::VERTEX);
+        }
+        if !bytes.is_empty() {
+            g.queue.write_buffer(&self.instances, 0, bytes);
+        }
+    }
+    /// Chairs and cabins on their ropes.
+    fn hang(&mut self, eye: DVec3, hidden: &dyn Fn(Vec3, f32) -> bool, time: f64) {
+        for Cable { rope, .. } in &self.cables {
+            let (model, spacing, pace) = match rope.kind {
+                LiftKind::Disused => (Model::Chair, SPACING[0], 0.),
+                LiftKind::Gondola => (Model::Cabin, SPACING[1], PACE),
+            };
+            let kind = &self.kinds[model as usize];
+            let long = rope.length();
+            let along = rope.along();
+            let count = (long / spacing) as usize;
+            let far = reach(model, 4.);
+            for k in 0..2 * count {
+                let up = k % 2 == 0;
+                let number = k / 2;
+                // Some of the old chairs have come down.
+                if model == Model::Chair && (k * 7 + number * 3) % 11 < 4 {
+                    continue;
+                }
+                let at = (number as f64 * spacing + 9. + pace * time).rem_euclid(long);
+                let at = if up { at } else { long - at };
+                // The old lift stopped with nothing hanging low at its ends.
+                if model == Model::Chair && (at < RAMP || at > long - RAMP) {
+                    continue;
+                }
+                let front = if up { along } else { -along };
+                // Both ropes carry their load on the right of its way.
+                let side = DVec2::new(-front.y, front.x) * rope.gauge();
+                let p = rope.point(at) + DVec3::new(side.x, 0., side.y);
+                let p = (p - eye).as_vec3();
+                let dist = p.length();
+                if dist > far || dist > SHADOW && hidden(p, 5.) {
+                    continue;
+                }
+                let fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
+                let swing = 0.05 * (time * 0.7 + k as f64).sin();
+                let turn = (front + DVec2::new(-front.y, front.x) * swing).normalize();
+                self.lists[kind.shapes[0][0]][usize::from(dist > SHADOW)].push([
+                    p.extend(1.),
+                    Vec4::new(turn.y as f32, -turn.x as f32, 0., fade),
+                    Vec4::new(-1., 0., 0., 0.),
+                ]);
+            }
+        }
+    }
+    fn fly(&mut self, eye: DVec3, time: f64) {
+        for (k, b) in self.flock.iter().enumerate() {
+            // They drift in and out while they circle.
+            let slow = 0.13 * time + b.phase;
+            let r = b.radius * (1. + 0.28 * slow.sin());
+            let a = b.phase + b.pace * time / b.radius;
+            let y = 4. * (0.23 * time + 2. * b.phase).sin();
+            let p = b.middle + DVec3::new(a.cos() * r, y, a.sin() * r);
+            let p = (p - eye).as_vec3();
+            let dist = p.length();
+            if dist > 900. {
+                continue;
+            }
+            let front = DVec2::new(-a.sin(), a.cos());
+            // A few strokes, then a glide.
+            let beat = time * 3.1 + b.phase * 5.;
+            let pose = if (beat * 0.13).sin() > 0.1 {
+                1
+            } else {
+                [0, 1, 2, 1][(beat * 4. / 1.4) as usize % 4]
+            };
+            let size = 1.25 + 0.3 * (k % 3) as f32;
+            self.lists[self.birds + pose][1].push([
+                p.extend(size),
+                Vec4::new(front.y as f32, -front.x as f32, 0., 1.),
+                Vec4::new(-1., 0., 0., 0.),
+            ]);
+        }
+    }
+    /// The pipeline for props is set already. `stage` counts as in `objects.rs`.
+    pub fn draw(&self, p: &mut RenderPass, stage: usize) {
+        p.set_vertex_buffer(1, self.instances.slice(..));
+        for (mesh, all, casting) in &self.draws {
+            let range = if stage == 0 {
+                all.start..all.start + casting
+            } else {
+                all.clone()
+            };
+            if range.is_empty() {
+                continue;
+            }
+            let mesh = match mesh.checked_sub(self.meshes.len()) {
+                Some(k) => &self.cables[k].mesh,
+                None => &self.meshes[*mesh],
+            };
+            mesh.draw(p, range);
+        }
+        if stage == 2 {
+            self.wisps.draw(p);
+        }
+    }
+}

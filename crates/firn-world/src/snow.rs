@@ -1,6 +1,6 @@
 use crate::{
     Mountainside, World,
-    generate::{BUILT, GROOM},
+    generate::{BUILT, CARVED, GROOM},
     sample::Sample,
     weights,
 };
@@ -110,7 +110,8 @@ fn schedule(jobs: &mut [Job], preset: &WeatherPreset, tuning: &SnowTuning, worke
 }
 
 /// Lays the snow over the ground. Wind and sluffs carry it into the hollows, so
-/// a deep pack hides bumps that a thin one still shows. Built jumps keep their shape.
+/// a deep pack hides bumps that a thin one still shows. Built jumps and wind drifts
+/// keep their shape.
 fn settle(grid: &mut [Sample], side: &Mountainside, relief: &[(f32, f32)]) {
     let (n, m) = (side.n(), side.m());
     let (ground, mask) = (&side.ground, &side.mask);
@@ -122,7 +123,7 @@ fn settle(grid: &mut [Sample], side: &Mountainside, relief: &[(f32, f32)]) {
         for (i, w) in weights((k % n * 2) as f64, (k / n * 2) as f64, 4., m) {
             depth += relief[i].0 * w as f32;
             amplitude += relief[i].1 * w as f32;
-            loose += f32::from(mask[i] & BUILT == 0) * w as f32;
+            loose += f32::from(mask[i] & (BUILT | CARVED) == 0) * w as f32;
         }
         p.y = ground[k] + depth;
         p.amplitude = amplitude;
@@ -279,7 +280,7 @@ impl World {
         }
         settle(&mut self.grid, &self.side, &relief);
         self.snow = snow;
-        self.update_drops()
+        self.settle()
     }
 
     /// Starts an incremental weather bake that yields bit-for-bit identical snow
