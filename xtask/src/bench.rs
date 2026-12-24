@@ -3,6 +3,11 @@
 //! Measures per-tick p50, p95, p99, worst tick, 60 fps frame-equivalent budget
 //! (16.67 ticks/frame), and run-to-run spread across firm snow, deep powder,
 //! boilerplate ice, repeated tracks, and tile-boundary crossings with sample sizes.
+//!
+//! `--spikes --runs 5` also replays robot-mountain-links from cache/world.bin.
+//! Compare p50 and max for the same input in evidence/bench/*_ticks.csv.
+//! Frames are zero-based and negative during capture warm-up. Run the standard
+//! benchmark separately for aggregate timings without diagnostic bookkeeping.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -305,12 +310,21 @@ fn mean_sd_range(vals: &[f64]) -> (f64, f64, f64, f64) {
     (mean, var.sqrt(), min, max)
 }
 
+#[derive(Debug, PartialEq)]
+struct TickWork {
+    iterations: [usize; 2],
+    samples: usize,
+    tiles: usize,
+    parcels: usize,
+    com: DVec3,
+}
+
 /// `bench --spikes` groups repeated timings by input tick, so a scheduler
 /// interruption can be distinguished from work that recurs on every descent.
 /// Keep clocks and formatting out of the simulation and CSV I/O out of the run.
 struct TickTrace {
     times: Vec<Vec<f64>>,
-    work: Vec<([usize; 2], usize, usize, usize, DVec3)>,
+    work: Vec<TickWork>,
 }
 
 impl TickTrace {
@@ -323,13 +337,13 @@ impl TickTrace {
 
     fn record(&mut self, i: usize, us: f64, sim: &Sim) {
         let skis = sim.skier.skis.each_ref();
-        let work = (
-            skis.map(|k| k.report.iterations),
-            skis.iter().map(|k| k.samples()).sum(),
-            sim.tiles.len(),
-            sim.spray.parcels.len(),
-            sim.snapshot().com,
-        );
+        let work = TickWork {
+            iterations: skis.map(|k| k.report.iterations),
+            samples: skis.iter().map(|k| k.samples()).sum(),
+            tiles: sim.tiles.len(),
+            parcels: sim.spray.parcels.len(),
+            com: sim.snapshot().com,
+        };
         if self.times[i].is_empty() {
             self.work.push(work);
         } else {
@@ -342,12 +356,17 @@ impl TickTrace {
         let mut csv = String::from(
             "tick,frame,p50_us,max_us,left_iters,right_iters,samples,tiles,parcels,x,y,z\n",
         );
-        for (i, (mut times, ([l, r], samples, tiles, parcels, p))) in
-            self.times.into_iter().zip(self.work).enumerate()
-        {
+        for (i, (mut times, work)) in self.times.into_iter().zip(self.work).enumerate() {
+            let TickWork {
+                iterations: [l, r],
+                samples,
+                tiles,
+                parcels,
+                com: p,
+            } = work;
             times.sort_unstable_by(f64::total_cmp);
             let tick = i + 1;
-            let frame = (tick * 60).div_ceil(1000) as isize - 1 - warm_frames as isize;
+            let frame = capture_frame(tick, warm_frames);
             writeln!(
                 csv,
                 "{tick},{frame},{:.3},{:.3},{l},{r},{samples},{tiles},{parcels},{},{},{}",
@@ -363,13 +382,21 @@ impl TickTrace {
     }
 }
 
+// Tick numbers start at one. At 60 Hz, frames take 16, 17, 17 ticks.
+fn capture_frame(tick: usize, warm_frames: usize) -> isize {
+    (tick * 60).div_ceil(1000) as isize - 1 - warm_frames as isize
+}
+
 /// Match capture/robot.rs's robot-mountain-links start and 60 Hz drains.
 fn mountain_trace(runs: usize, dir: &Path) -> Result<(), String> {
     const WARM: usize = 45 + 30;
     const FRAMES: usize = WARM + 600;
     let trial = Trial::named("links-firm").unwrap();
     let preset = &firn_sim::weather::presets()[0];
-    let mut world = World::from_bytes(&fs::read("cache/world.bin").map_err(|e| e.to_string())?)?;
+    let bytes = fs::read("cache/world.bin")
+        .map_err(|e| format!("bench --spikes needs cache/world.bin: {e}"))?;
+    let mut world = World::from_bytes(&bytes)?;
+    drop(bytes);
     world.apply_conditions(preset, &Default::default());
     let z = 2800.;
     let x = Mountain::parse(firn_world::MOUNTAIN)?.piste_x(z);
@@ -408,4 +435,19 @@ fn mountain_trace(runs: usize, dir: &Path) -> Result<(), String> {
         }
     }
     trace.write(dir, "mountain_links", WARM)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticks_match_the_capture_frame_after_warmup() {
+        for frame in 0..675 {
+            for tick in frame * 1000 / 60 + 1..=(frame + 1) * 1000 / 60 {
+                assert_eq!(capture_frame(tick, 75), frame as isize - 75);
+            }
+        }
+        assert_eq!(capture_frame(10_968, 75), 583);
+    }
 }
