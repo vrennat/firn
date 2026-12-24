@@ -638,3 +638,34 @@ fn transient_save_failure_keeps_pending_settings_for_retry() {
     assert_eq!(UserSettings::load(&storage).drop_index, 5);
     assert!(!game.settings_dirty);
 }
+
+#[test]
+fn menu_operations_end_playback_with_the_players_own_pin() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    game.start_recording();
+    game.step_frame(
+        0.02,
+        Default::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let tape = game.ride.stop_recording().unwrap();
+    game.step_frame(
+        0.02,
+        InputFrame {
+            buttons: Buttons::SET_PIN,
+            ..Default::default()
+        },
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let pin = game.ride.pin().unwrap();
+    for action in [UiCommand::ClearTracks, UiCommand::RestartRun] {
+        game.start_playback(tape.clone()).unwrap();
+        assert!(game.ride.pin().is_none());
+        game.apply_command(action);
+        assert_eq!(game.ride.pin(), Some(pin));
+        assert!(!game.ride.is_playing_back());
+    }
+}

@@ -100,8 +100,9 @@ impl GameSession {
             }
             UiCommand::RestartRun => {
                 self.play_ui(UiSound::Drop);
-                let target = self.ride.pin().or_else(|| Some(self.ride.spawn()));
-                self.ride.restart(target);
+                #[cfg(not(target_arch = "wasm32"))]
+                self.end_input_session();
+                self.ride.restart(self.ride.pin());
                 self.replay_player = None;
                 self.last_replay_frame = None;
                 self.last_snapshot = self.ride.snapshot().clone();
@@ -121,6 +122,8 @@ impl GameSession {
             UiCommand::EnterReplay => self.enter_replay(),
             UiCommand::ClearTracks => {
                 self.play_ui(UiSound::Select);
+                #[cfg(not(target_arch = "wasm32"))]
+                self.end_input_session();
                 self.ride.clear_tracks();
                 self.trail.clear();
                 self.show_banner("Fresh snow — tracks cleared", 2.2);
