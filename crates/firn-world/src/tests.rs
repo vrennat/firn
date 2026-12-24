@@ -361,3 +361,59 @@ fn clear_entries() {
         }
     }
 }
+
+#[test]
+fn runs_are_open_to_the_valley() {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    for (i, d) in w.drop_points().iter().enumerate() {
+        for (x, z) in m.route(i) {
+            w.obstacles(x, z, 12., &mut |_| panic!("{} blocked at {x},{z}", d.name));
+        }
+    }
+}
+
+/// A skier at 20 m/s has to be able to follow the ground all the way down.
+#[test]
+fn runs_are_even_to_the_valley() {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    for (i, d) in w.drop_points().iter().enumerate() {
+        let path: Vec<_> = m.route(i).collect();
+        let pitch = |k: usize| {
+            let ((a, b), (c, e)) = (path[k - 3], path[k + 3]);
+            let fall = w.height(a, b) - w.height(c, e);
+            (fall / (c - a).hypot(e - b)).atan().to_degrees()
+        };
+        for k in 3..path.len() - 15 {
+            let (x, z) = path[k];
+            let bend = (pitch(k + 12) - pitch(k)).abs();
+            assert!(bend < 9., "{} bends {bend} degrees at {x},{z}", d.name);
+            // A jump may take up one side. The middle and the other stay open.
+            let slope = |side: f64| w.surface(x + side, z).normal().y.acos().to_degrees();
+            let slope = slope(0.).max(slope(-12.).min(slope(12.)));
+            assert!(slope < 47., "{}: {slope} degrees at {x},{z}", d.name);
+        }
+    }
+}
+
+#[test]
+fn jumps_keep_their_lips_under_snow() {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    for line in 0..6 {
+        assert!(m.jumps().iter().filter(|j| j.line == line).count() >= 5);
+    }
+    for jump in m.jumps() {
+        let ((x, z), (dx, dz)) = m.lip(jump);
+        let pitch = |a: f64, b: f64| {
+            let y = |d: f64| w.height(x + dx * d, z + dz * d);
+            ((y(a) - y(b)) / (b - a)).atan().to_degrees()
+        };
+        let edge = pitch(0., 4.) - pitch(-4., 0.);
+        assert!(edge > 10., "{jump:?} breaks over by only {edge} degrees");
+        w.obstacles(x + dx * 25., z + dz * 25., 8., &mut |_| {
+            panic!("{jump:?} lands on something")
+        });
+    }
+}

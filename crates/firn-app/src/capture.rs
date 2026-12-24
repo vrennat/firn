@@ -60,7 +60,20 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return logged::run(out, &gpu, &texture, renderer);
     }
+    // A lip as a skier sees it from 35 m up the line, numbered down the list.
+    let lip = match name.strip_prefix("jump-") {
+        Some(number) => {
+            let mountain = firn_world::Mountain::parse(firn_world::MOUNTAIN)?;
+            let number = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+            let jump = number
+                .and_then(|n| mountain.jumps().get(n))
+                .ok_or("unknown jump")?;
+            Some((jump.line, mountain.lip(jump)))
+        }
+        None => None,
+    };
     let mut ride = match name {
+        _ if let Some((line, (at, _))) = lip => Ride::mountain(line, Some(at))?,
         "groomed-carve" | "sled" | "vista" | "hill-north" | "hill-south" | "hill-east"
         | "hill-west" => Ride::new(Lane::Groomed),
         "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
@@ -90,7 +103,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut view = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
     for _ in 0..if name == "far-tracks" {
         1536
-    } else if name.starts_with("drop-") {
+    } else if name.starts_with("drop-") || lip.is_some() {
         60
     } else if name == "powder-trench" {
         165
@@ -143,6 +156,13 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         let launch = &m.0.drop_points()[i];
         view.eye = launch.position + DVec3::Y * 4.8;
         view.direction = DVec3::new([0.34, 0.04, -0.04, -0.24, 0., 0.13][i], -0.39, 1.).normalize();
+        view.fov = 60.;
+        view.roll = 0.;
+    }
+    if let Some((_, ((x, z), (dx, dz)))) = lip {
+        let (x, z) = (x - dx * 35., z - dz * 35.);
+        view.eye = DVec3::new(x, ride.hill.height(x, z) + 3., z);
+        view.direction = DVec3::new(dx, -0.42, dz).normalize();
         view.fov = 60.;
         view.roll = 0.;
     }

@@ -13,6 +13,10 @@ pub struct Mountain {
     pub lines_of_descent: [Vec<(f64, f64)>; 6],
     #[serde(default)]
     entries: [Option<Entry>; 6],
+    #[serde(default)]
+    runs: [Option<Run>; 6],
+    #[serde(default)]
+    jumps: Vec<Jump>,
     face: Vec<(f64, f64)>,
     shoulder: Vec<(f64, f64)>,
     lines: Vec<Line>,
@@ -25,6 +29,43 @@ struct Entry {
     width: f64,
     bank: f64,
     profile: Vec<(f64, f64)>,
+}
+
+/// The way down from the end of an entry to the valley.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Run {
+    /// Half width of the skied floor, m. The banks blend out over as much again.
+    width: f64,
+    /// Rise of the floor at its edge, m.
+    bank: f64,
+    /// How far along the line bumps and steps are evened out, m.
+    even: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Lip {
+    /// Curves upward and throws the skier.
+    Kicker,
+    /// Level with the hill, then falls away.
+    Drop,
+}
+
+/// Somewhere to leave the ground, beside the middle of a line so that there is
+/// always a way past.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Jump {
+    /// Index of the line of descent, and how far down it the lip is, m.
+    pub line: usize,
+    pub at: usize,
+    /// Metres from the line to the middle of the lip, + left of a skier.
+    pub side: f64,
+    /// Half width, m.
+    pub width: f64,
+    /// Height of the lip over the hill, m.
+    pub height: f64,
+    /// Length of the way up to it, m.
+    pub ramp: f64,
+    pub lip: Lip,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -60,6 +101,8 @@ pub struct Relief {
 pub const GROOM: u8 = 1;
 pub const CLEAR: u8 = 2;
 pub const TRAIL: u8 = 4;
+/// Shaped and packed by hand, so that loose snow does not round it off.
+pub const BUILT: u8 = 8;
 
 // Lattice value noise, rotated on successive octaves to hide the axes.
 pub(crate) fn noise(seed: u64, x: f64, z: f64) -> f64 {
@@ -131,6 +174,18 @@ impl Mountain {
                     || e.profile[0].0 >= 0.
                     || e.profile[e.profile.len() - 2].0 <= 0.
             })
+            || m.runs
+                .iter()
+                .flatten()
+                .any(|r| r.width <= 0. || r.even <= 0. || !r.bank.is_finite())
+            || m.jumps.iter().any(|j| {
+                j.line >= 6
+                    || j.at + 2 >= m.route(j.line).count()
+                    || [j.width, j.height, j.ramp]
+                        .iter()
+                        .any(|v| *v <= 0. || !v.is_finite())
+                    || !j.side.is_finite()
+            })
             || !valid(&m.face, false)
             || !valid(&m.shoulder, false)
             || m.lines
@@ -174,6 +229,19 @@ impl Mountain {
                     )
                 })
             })
+    }
+    pub fn jumps(&self) -> &[Jump] {
+        &self.jumps
+    }
+    /// The middle of the lip and the direction a skier takes it in, as (x, z).
+    pub fn lip(&self, jump: &Jump) -> ((f64, f64), (f64, f64)) {
+        let from = jump.at.saturating_sub(20);
+        let part: Vec<_> = self.route(jump.line).skip(from).take(41).collect();
+        let (a, b) = (part[0], part[part.len() - 1]);
+        let (x, z) = part[jump.at - from];
+        let length = (b.0 - a.0).hypot(b.1 - a.1);
+        let (dx, dz) = ((b.0 - a.0) / length, (b.1 - a.1) / length);
+        ((x + dz * jump.side, z - dx * jump.side), (dx, dz))
     }
     fn skeleton(&self, seed: u64, r: Relief) -> Vec<f32> {
         let mut h = Vec::with_capacity(C * C);
@@ -329,6 +397,18 @@ impl Mountain {
             if let Some(entry) = entry {
                 entry.sculpt(&mut h, &mut mask, (x, z), self.lines_of_descent[i][0], seed);
             }
+        }
+        for (i, run) in self.runs.iter().enumerate() {
+            if let Some(run) = run {
+                let entry = self.entries[i].as_ref();
+                let from = entry.map_or(0., |e| e.profile[e.profile.len() - 2].0);
+                let (_, x, z) = self.drops[i];
+                let path: Vec<_> = std::iter::once((x, z)).chain(self.route(i)).collect();
+                run.sculpt(&mut h, &mut mask, &path, from);
+            }
+        }
+        for jump in &self.jumps {
+            jump.sculpt(&mut h, &mut mask, self.lip(jump));
         }
         drain(&mut h, N);
         Mountainside {
@@ -610,6 +690,153 @@ impl Entry {
                         mask[j / 2 * M + i / 2] |= CLEAR;
                     }
                 }
+            }
+        }
+    }
+}
+
+impl Jump {
+    /// Raises the snow to a lip with a landing below it, steeper than the hill,
+    /// so that the skier comes down along the snow and not onto it.
+    fn sculpt(&self, h: &mut [f32], mask: &mut [u8], (at, d): ((f64, f64), (f64, f64))) {
+        const FACE: f64 = 3.;
+        let (landing, length) = match self.lip {
+            Lip::Kicker => (0.25, 30.),
+            Lip::Drop => (0.5, 34.),
+        };
+        let reach = 70. + 2. * self.width;
+        let posts = |c: f64| {
+            ((c - reach) * 0.5).max(0.) as usize..=(((c + reach) * 0.5) as usize).min(N - 1)
+        };
+        for j in posts(at.1) {
+            for i in posts(at.0) {
+                let (a, b) = (i as f64 * 2. - at.0, j as f64 * 2. - at.1);
+                let run = a * d.0 + b * d.1;
+                let side = (a * d.1 - b * d.0).abs() / self.width;
+                let up = (1. + run / self.ramp).clamp(0., 1.);
+                let up = match self.lip {
+                    Lip::Kicker => up * up,
+                    Lip::Drop => ease(0., 1., up),
+                };
+                let tail = landing * (1. - run / length).clamp(0., 1.);
+                let down = lerp(tail, 1., ease(FACE, 0., run));
+                let rise = self.height * up * down * ease(1.5, 1., side);
+                if rise > 0. {
+                    h[j * N + i] += rise as f32;
+                }
+                // Nothing to hit on the way in or where the skier comes down.
+                if side < 1.6 && (-40. ..70.).contains(&run) && i % 2 == 0 && j % 2 == 0 {
+                    mask[j / 2 * M + i / 2] |= CLEAR;
+                    if (-self.ramp..12.).contains(&run) {
+                        mask[j / 2 * M + i / 2] |= BUILT;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Gaussian mean of samples a metre apart. Past the ends the values carry on in
+/// a straight line, so that the first and last stay where they are.
+fn even_out(values: &[f64], spread: f64) -> Vec<f64> {
+    let reach = (3. * spread).ceil() as isize;
+    let weights: Vec<f64> = (-reach..=reach)
+        .map(|k| libm::exp(-0.5 * (k as f64 / spread).powi(2)))
+        .collect();
+    let total: f64 = weights.iter().sum();
+    let last = values.len() as isize - 1;
+    let at = |k: isize| {
+        let end = k.clamp(0, last);
+        let mirror = (2 * end - k).clamp(0, last);
+        if end == k {
+            values[k as usize]
+        } else {
+            2. * values[end as usize] - values[mirror as usize]
+        }
+    };
+    (0..=last)
+        .map(|i| {
+            let sum: f64 = (-reach..=reach)
+                .zip(&weights)
+                .map(|(k, w)| w * at(i + k))
+                .sum();
+            sum / total
+        })
+        .collect()
+}
+
+impl Run {
+    /// Shapes the ground along `path`, in steps of about a metre, from `from`
+    /// metres on. Keeps the height of the hill over long stretches.
+    fn sculpt(&self, h: &mut [f32], mask: &mut [u8], path: &[(f64, f64)], from: f64) {
+        // Round the corners of the line.
+        let (xs, zs): (Vec<_>, Vec<_>) = path.iter().copied().unzip();
+        let (xs, zs) = (even_out(&xs, 20.), even_out(&zs, 20.));
+        // The height of the hill, averaged over the floor.
+        let along = |k: usize| {
+            let (a, b) = (k.saturating_sub(1), (k + 1).min(xs.len() - 1));
+            let (dx, dz) = (xs[b] - xs[a], zs[b] - zs[a]);
+            let length = dx.hypot(dz).max(1e-9);
+            (dx / length, dz / length)
+        };
+        let ground = |x: f64, z: f64| {
+            crate::weights(x, z, 2., N)
+                .iter()
+                .map(|&(k, w)| h[k] as f64 * w)
+                .sum::<f64>()
+        };
+        let heights: Vec<f64> = (0..xs.len())
+            .map(|k| {
+                let (dx, dz) = along(k);
+                let sum: f64 = (-4..=4)
+                    .map(|i| {
+                        let side = i as f64 * 0.2 * self.width;
+                        ground(xs[k] - dz * side, zs[k] + dx * side)
+                    })
+                    .sum();
+                sum / 9.
+            })
+            .collect();
+        let floor = even_out(&heights, self.even);
+
+        // The nearest point of the line to each post beside it.
+        let reach = 2. * self.width;
+        let posts = |c: f64| {
+            ((c - reach).max(0.) * 0.5).ceil() as usize..=(((c + reach) * 0.5) as usize).min(N - 1)
+        };
+        let mut near = std::collections::BTreeMap::new();
+        for k in 0..xs.len() {
+            for j in posts(zs[k]) {
+                for i in posts(xs[k]) {
+                    let d = (i as f64 * 2. - xs[k]).hypot(j as f64 * 2. - zs[k]);
+                    let best = near.entry(j * N + i).or_insert((d, k));
+                    if d < best.0 {
+                        *best = (d, k);
+                    }
+                }
+            }
+        }
+        let end = path.len() as f64;
+        for (post, (d, k)) in near {
+            let run = k as f64;
+            let side = d / self.width;
+            let weight =
+                ease(from, from + 120., run) * ease(end, end - 120., run) * ease(2., 1., side);
+            if weight <= 0. {
+                continue;
+            }
+            // Round off the bank beyond the edge of the floor.
+            let bank = side * side - 2. * (side - 1.).max(0.).powi(2);
+            // Between samples the floor falls away evenly.
+            let (dx, dz) = along(k);
+            let (i, j) = (post % N, post / N);
+            let past = (i as f64 * 2. - xs[k]) * dx + (j as f64 * 2. - zs[k]) * dz;
+            let (a, b) = (k.saturating_sub(1), (k + 1).min(floor.len() - 1));
+            let grade = (floor[b] - floor[a]) / (xs[b] - xs[a]).hypot(zs[b] - zs[a]).max(1e-9);
+            let bed = floor[k] + grade * past.clamp(-1., 1.) + self.bank * bank;
+            h[post] = lerp(h[post] as f64, bed, weight) as f32;
+            if i % 2 == 0 && j % 2 == 0 && side <= 1.2 {
+                mask[j / 2 * M + i / 2] |= CLEAR;
             }
         }
     }

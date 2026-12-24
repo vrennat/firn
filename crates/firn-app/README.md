@@ -48,6 +48,7 @@ cargo xtask capture powder --size 3024x1964 --tier medium --frames 96 --out evid
 | Terrain | Scenes |
 | --- | --- |
 | World launches | `drop-1` through `drop-6` |
+| Jumps | `jump-1` and on, in the order of `jumps` in `data/mountain.ron` |
 | World panoramas | `summit-` and `valley-` followed by `north`, `east`, `south` or `west` |
 | World details | `couloir`, `forest`, `piste`, `powder`, `backlit-spray`, `character`, `valley` |
 | Test Hill | `sled`, `groomed-carve`, `powder-trench`, `far-tracks`, `ice`, `vista` |

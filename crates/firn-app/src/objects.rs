@@ -1,5 +1,6 @@
 use crate::{light::*, mesh::*, models, post::HDR, render::*};
 use firn_sim::terrain::{ObstacleKind, Terrain};
+use firn_world::{Jump, Lip, Mountain};
 use glam::{DVec3, Mat4, Vec4};
 use std::ops::Range;
 use wgpu::{util::DeviceExt, *};
@@ -47,9 +48,40 @@ fn mat4_to_dual_quat(m: Mat4) -> [Vec4; 2] {
     let dq = glam::Quat::from_xyzw(t.x, t.y, t.z, 0.0) * q * 0.5;
     [Vec4::from(q), Vec4::from(dq)]
 }
+/// One of the pair that marks a lip. Nothing for a skier to hit.
+#[derive(Clone, Copy, Debug)]
+struct Flag {
+    foot: DVec3,
+    /// Level direction the cloth points in.
+    out: glam::Vec2,
+    lip: Lip,
+}
+
+/// Shapes and detail levels of trees and rocks. The flags come after them.
+const PROPS: usize = 24;
+/// Linear RGB of the flags at a kicker and at a drop.
+const CLOTH: [[f32; 3]; 2] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24]];
+
+fn flags(mountain: &Mountain) -> Vec<Flag> {
+    let pair = |jump: &Jump| {
+        let ((x, z), (dx, dz)) = mountain.lip(jump);
+        [-1., 1.].map(|side| {
+            let out = glam::DVec2::new(dz, -dx) * side;
+            let far = jump.width * 1.05;
+            Flag {
+                foot: DVec3::new(x + out.x * far, 0., z + out.y * far),
+                out: out.as_vec2(),
+                lip: jump.lip,
+            }
+        })
+    };
+    mountain.jumps().iter().flat_map(pair).collect()
+}
+
 pub struct Objects {
     fringe: Vec<firn_sim::terrain::Obstacle>,
     fringe_cell: Option<glam::IVec2>,
+    flags: Vec<Flag>,
     skin: Mesh,
     rig: Buffer,
     pose: BindGroup,
@@ -57,7 +89,7 @@ pub struct Objects {
     props: Vec<Mesh>,
     instances: Buffer,
     batches: Vec<Range<u32>>,
-    batches_scratch: [Vec<[Vec4; 3]>; 24],
+    batches_scratch: [Vec<[Vec4; 3]>; PROPS + CLOTH.len()],
     data_scratch: Vec<[Vec4; 3]>,
     pipes: [[RenderPipeline; 2]; 3],
 }
@@ -139,15 +171,17 @@ impl Objects {
                 make("prop", &[Some(prop.clone()), Some(inst.clone())], None),
             ]
         });
-        let props = (0..24)
+        let props = (0..PROPS)
             .map(|i| {
                 let mesh = models::prop(i / 4, i % 4);
                 Self::upload_prop(d, &mesh)
             })
+            .chain(CLOTH.map(|cloth| Self::upload_prop(d, &models::flag(cloth))))
             .collect();
         Self {
             fringe: Vec::new(),
             fringe_cell: None,
+            flags: Vec::new(),
             skin: Mesh::new(d, &skin.vertices, &skin.indices),
             rig,
             pose,
@@ -162,6 +196,19 @@ impl Objects {
     }
     fn upload_prop(d: &Device, m: &PropMesh) -> Mesh {
         Mesh::new(d, &m.vertices, &m.indices)
+    }
+    /// Stands the flags in the snow of the hill about to be drawn.
+    pub fn place_flags(&mut self, hill: &crate::ride::Hill) {
+        let crate::ride::Hill::Mountain(m) = hill else {
+            self.flags.clear();
+            return;
+        };
+        if self.flags.is_empty() {
+            self.flags = flags(&m.1);
+        }
+        for flag in &mut self.flags {
+            flag.foot.y = m.0.height(flag.foot.x, flag.foot.z);
+        }
     }
     pub fn update(
         &mut self,
@@ -261,6 +308,17 @@ impl Objects {
         }
         self.fringe.iter().for_each(&mut add);
         extras.iter().for_each(add);
+        for flag in &self.flags {
+            let p = (flag.foot - eye).as_vec3();
+            let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
+            if fade > 0. {
+                batches[PROPS + usize::from(flag.lip == Lip::Drop)].push([
+                    p.extend(1.),
+                    Vec4::new(flag.out.x, flag.out.y, 0., fade),
+                    Vec4::new(-1., 0., 0., 0.),
+                ]);
+            }
+        }
         self.data_scratch.clear();
         self.batches.clear();
         for b in &self.batches_scratch {
@@ -300,6 +358,31 @@ impl Objects {
             if !r.is_empty() {
                 mesh.draw(p, r.clone());
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pair_of_flags_stands_clear_of_every_lip() {
+        let m = Mountain::parse(firn_world::MOUNTAIN).unwrap();
+        let flags = flags(&m);
+        assert_eq!(flags.len(), 2 * m.jumps().len());
+        for (jump, pair) in m.jumps().iter().zip(flags.as_chunks::<2>().0) {
+            let [a, b] = pair.map(|f| f.foot);
+            let gap = (a - b).length();
+            assert!((gap - 2.1 * jump.width).abs() < 1e-6);
+            // The cloth points away from the skier's path.
+            let across = (b - a).normalize();
+            assert!(
+                pair[1]
+                    .out
+                    .dot(glam::Vec2::new(across.x as f32, across.z as f32))
+                    > 0.99
+            );
         }
     }
 }

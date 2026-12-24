@@ -5,7 +5,7 @@ use std::io::Read;
 /// Name, layout version and a hash of what the mountain is made from, so that a
 /// saved copy of an older mountain is built again. Raise the version when the
 /// layout or the generator's code changes.
-const MAGIC: &[u8; 8] = &magic(3);
+const MAGIC: &[u8; 8] = &magic(4);
 
 const fn magic(version: u8) -> [u8; 8] {
     let mut hash = 0x811c_9dc5_u32;
@@ -73,7 +73,7 @@ fn parse_raw(bytes: &[u8]) -> Result<(Mountainside, Vec<maps::Horizon>), String>
         ground.push(y)
     }
     let (m, rays) = src.split_at(M * M);
-    if m.iter().any(|&b| b > 7) {
+    if m.iter().any(|&b| b > 15) {
         return Err("invalid mask".into());
     }
     let horizon = rays.as_chunks::<16>().0.to_vec();

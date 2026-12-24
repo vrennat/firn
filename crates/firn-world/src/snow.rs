@@ -1,4 +1,9 @@
-use crate::{M, N, World, generate::GROOM, sample::Sample, weights};
+use crate::{
+    M, N, World,
+    generate::{BUILT, GROOM},
+    sample::Sample,
+    weights,
+};
 use firn_sim::{
     math::{TAU, atan2, cos, sin},
     snow::{ContactProfile, SnowColumn, SnowTuning, SurfaceKind},
@@ -101,19 +106,21 @@ fn schedule(jobs: &mut [Job], preset: &WeatherPreset, tuning: &SnowTuning, worke
 }
 
 /// Lays the snow over the ground. Wind and sluffs carry it into the hollows, so
-/// a deep pack hides bumps that a thin one still shows.
-fn settle(grid: &mut [Sample], ground: &[f32], relief: &[(f32, f32)]) {
+/// a deep pack hides bumps that a thin one still shows. Built jumps keep their shape.
+fn settle(grid: &mut [Sample], ground: &[f32], relief: &[(f32, f32)], mask: &[u8]) {
     let mut cover = Vec::with_capacity(grid.len());
     for (k, p) in grid.iter_mut().enumerate() {
         let mut depth = 0.;
         let mut amplitude = 0.;
+        let mut loose = 0.;
         for (i, w) in weights((k % N * 2) as f64, (k / N * 2) as f64, 4., M) {
             depth += relief[i].0 * w as f32;
             amplitude += relief[i].1 * w as f32;
+            loose += f32::from(mask[i] & BUILT == 0) * w as f32;
         }
         p.y = ground[k] + depth;
         p.amplitude = amplitude;
-        cover.push((depth / FILL_DEPTH).min(1.));
+        cover.push((depth / FILL_DEPTH).min(1.) * loose);
     }
     let mut from: Vec<f32> = grid.iter().map(|p| p.y).collect();
     let mut to = from.clone();
@@ -236,7 +243,7 @@ impl World {
             };
             relief.push((p.depth as f32, ripple))
         }
-        settle(&mut self.grid, &self.side.ground, &relief);
+        settle(&mut self.grid, &self.side.ground, &relief, &self.side.mask);
         self.snow = snow;
         self.update_drops()
     }
@@ -375,7 +382,8 @@ impl WeatherBake {
             };
             relief.push((p.depth as f32, ripple))
         }
-        settle(&mut self.world.grid, &self.world.side.ground, &relief);
+        let side = &self.world.side;
+        settle(&mut self.world.grid, &side.ground, &relief, &side.mask);
         self.world.snow = self.snow;
         self.world.update_drops();
         self.world

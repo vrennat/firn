@@ -492,6 +492,7 @@ impl Renderer {
             .filter(|v| v.y.abs() < 0.99999)
             .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         self.ranges.prepare(g, ride, sun, &mut self.light);
+        self.objects.place_flags(&ride.hill);
         let vp = view.matrix(w as f32 / h as f32);
         let wind_raw = ride.wind();
         let (hill, live_tiles, spray, extras) = ride.snow();

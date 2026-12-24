@@ -171,6 +171,30 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
     m
 }
 
+/// A bamboo pole with a pennant towards +X that faces -Z, in metres.
+pub fn flag(cloth: [f32; 3]) -> PropMesh {
+    let mut m = PropMesh::default();
+    let cane = [0.42, 0.25, 0.09, 0.];
+    ring(&mut m, 1, 5, [0.028, -0.4], [0.02, 2.3], cane);
+    let [r, g, b] = cloth;
+    let cloth = [r, g, b, 0.];
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+    // A bend in the cloth catches the light. The back has its own normals.
+    for z in [-0.004, 0.004] {
+        let (a, b) = (at(0., 2.26, z), at(0., 1.56, z));
+        let (c, d) = (at(0.5, 2.18, z + 0.07), at(0.5, 1.64, z + 0.07));
+        let tip = at(0.95, 1.91, z);
+        for [u, v, w] in [[a, c, b], [b, c, d], [c, tip, d]] {
+            if z < 0. {
+                tri(&mut m, u, v, w, cloth);
+            } else {
+                tri(&mut m, u, w, v, cloth);
+            }
+        }
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

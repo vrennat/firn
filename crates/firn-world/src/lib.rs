@@ -6,7 +6,7 @@ mod generate;
 pub mod real;
 mod sample;
 pub mod stats;
-pub use generate::{Mountain, Relief, Stamp};
+pub use generate::{Jump, Lip, Mountain, Relief, Stamp};
 pub const N: usize = 1601;
 pub const M: usize = 801;
 pub const DEFAULT_SEED: u64 = 27;
