@@ -583,6 +583,7 @@ impl Sim {
     fn mark(&mut self, terrain: &dyn Terrain, i: usize) {
         let ski = &self.skier.skis[i];
         let pose = self.skier.feet[i].pose;
+        let hardness = self.snapshot.skis[i].hardness as f32;
         let trail = &mut self.trail[i];
         if !ski.report.contact {
             trail.tail = None;
@@ -611,11 +612,19 @@ impl Sim {
             let step = (b - a) / f64::from(parts);
             for k in 0..parts {
                 let s = a + (f64::from(k) + 0.5) * step;
-                self.marks.push(slice(ski, &pose, terrain, s, step, i));
+                self.marks
+                    .push(slice(ski, &pose, terrain, s, step, hardness, i));
             }
         } else if moved > 0.02 {
-            self.marks
-                .push(slice(ski, &pose, terrain, tail, moved.min(0.08), i));
+            self.marks.push(slice(
+                ski,
+                &pose,
+                terrain,
+                tail,
+                moved.min(0.08),
+                hardness,
+                i,
+            ));
         } else {
             return;
         }
@@ -700,7 +709,15 @@ impl Sim {
 }
 
 /// One slice of the ski base against the undisturbed surface.
-fn slice(ski: &Ski, pose: &Pose, terrain: &dyn Terrain, s: f64, length: f64, i: usize) -> SkiMark {
+fn slice(
+    ski: &Ski,
+    pose: &Pose,
+    terrain: &dyn Terrain,
+    s: f64,
+    length: f64,
+    hardness: f32,
+    i: usize,
+) -> SkiMark {
     let (height, twist) = ski.deflection(s);
     let half = ski.shape.half_width(s);
     let middle = pose.point(DVec3::new(0.0, height, s));
@@ -720,6 +737,7 @@ fn slice(ski: &Ski, pose: &Pose, terrain: &dyn Terrain, s: f64, length: f64, i: 
         depth,
         slip: r.slip_speed as f32,
         pressure: (r.load / (ski.shape.area() * 0.7)) as f32,
+        hardness,
         ski: i as u8,
     }
 }

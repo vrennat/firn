@@ -435,7 +435,7 @@ stage 2 comparison only.
 | Groove record | 5 mm sideways, 0.1 mm deep, a sample every 2 cm of travel | A few ski lengths | The cut each edge leaves on firm snow, so the tail rides in the shovel's groove |
 | Contact tiles | 5 cm cells, 64 × 64 per tile | The session | Height change, mass change, compaction, flags (crust broken, scraped, debris) |
 | Shelf | The same 5 cm cells, packed to a twentieth of the size | The session, 40,000 tiles | Tiles nobody has touched for a while |
-| Ski lines | Bands of up to half a metre, 36 bytes each | The session, 2 million | Where each ski and pole went, how wide, how deep and how polished. For drawing only |
+| Ski lines | Bands of up to half a metre, 40 bytes each | The session, 2 million | Where each ski and pole went, how wide, how deep, how polished and in how hard snow. For drawing only |
 
 Starting design for the groove record: a ring buffer of samples per edge,
 queried by the stations behind. A fine scrolling grid under each ski is an

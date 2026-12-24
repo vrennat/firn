@@ -17,7 +17,7 @@ const WIPE: f64 = 0.12;
 pub const SLICES: u32 = 10;
 /// Edge of a square of the map that lists its own bands, m.
 const SQUARE: f64 = 6.4;
-/// Bands kept before the oldest squares are forgotten, about 50 MB.
+/// Bands kept before the oldest squares are forgotten, about 80 MB.
 const MOST: usize = 2_000_000;
 
 /// A straight piece of a track.
@@ -34,6 +34,8 @@ pub struct Band {
     pub skid: f32,
     /// Pa. A pole has [`POLE`] instead.
     pub pressure: f32,
+    /// How hard the snow is, 0 to 1 for ice.
+    pub hardness: f32,
 }
 
 /// The pressure of a band that a pole left.
@@ -53,6 +55,12 @@ const FLAT: f32 = 0.11;
 /// The tangent of the angle between the base of a ski and the snow.
 fn tilt(depth: [f32; 2], half_width: f32) -> f32 {
     (depth[0] - depth[1]).abs() / (2. * half_width)
+}
+
+/// How much snow of this hardness is ice, which skis scratch and do not press,
+/// 0 to 1. Groomed snow has 0.78 at most.
+pub fn ice(hardness: f32) -> f32 {
+    smoothstep(0.8, 0.95, hardness.into()) as f32
 }
 
 /// How much of a movement went across the ski, 0 to 1.
@@ -89,6 +97,7 @@ impl Band {
             skid: smoothstep(sliding(0.58, 0.17), sliding(1.25, 0.76), slip)
                 .max(smoothstep(0.17, 0.6, aside)) as f32,
             pressure: if m.ski >= POLES { POLE } else { m.pressure },
+            hardness: m.hardness,
         }
     }
 }
@@ -199,7 +208,8 @@ impl Bands {
         let [before, now] = [first, m.depth].map(|d| tilt(d, m.half_width));
         // While a ski changes edges, its print changes with every degree.
         let rolls = m.ski < POLES && (before - now).abs() > 0.02 && before.min(now) < FLAT;
-        if joined && chord.length() < LONG && off < BEND && !deeper && !rolls {
+        let harder = (m.hardness - last.hardness).abs() > 0.05;
+        if joined && chord.length() < LONG && off < BEND && !deeper && !rolls && !harder {
             // Keep the deepest and hardest of what the band stands for. Both
             // depths come from one slice, as they say how the ski was tilted.
             let mut m = *m;
@@ -323,6 +333,7 @@ mod tests {
             depth: [0.004, 0.001],
             slip: 0.2,
             pressure: 60_000.,
+            hardness: 0.7,
             ski: 0,
         }
     }

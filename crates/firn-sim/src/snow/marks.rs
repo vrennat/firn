@@ -34,6 +34,8 @@ pub struct SkiMark {
     pub slip: f32,
     /// Pressure on the base, Pa. High pressure polishes the groove.
     pub pressure: f32,
+    /// How hard the snow is, 0 to 1 for ice. Only for drawing.
+    pub hardness: f32,
     pub ski: u8,
 }
 
