@@ -143,7 +143,7 @@ impl UiOverlay {
         // Layout warm-up pass so newly opened Areas / ScrollAreas compute exact bounds.
         // Always flush `textures_delta` so the font atlas stays synchronized with `self.paint`.
         self.headless_time += 0.25;
-        let warmup = self.ctx.run_pass(make_raw(self.headless_time), |ctx| {
+        let mut warmup = self.ctx.run_pass(make_raw(self.headless_time), |ctx| {
             let scale = UiTheme::scale_for(ctx.content_rect());
             theme.apply_to_ctx(ctx, scale);
             let _ = screens::draw_screen(ctx, &theme, session, device, scale);
@@ -157,6 +157,7 @@ impl UiOverlay {
         for id in &warmup.textures_delta.free {
             self.paint.free_texture(id);
         }
+        warmup.textures_delta.clear();
         self.headless_time += 0.25;
         let _ = self.run_and_paint(
             gpu,
@@ -182,7 +183,7 @@ impl UiOverlay {
     ) -> egui::PlatformOutput {
         let mut cmd = UiCommand::None;
         let theme = self.theme;
-        let output = self.ctx.run_pass(raw, |ctx| {
+        let mut output = self.ctx.run_pass(raw, |ctx| {
             let scale = UiTheme::scale_for(ctx.content_rect());
             theme.apply_to_ctx(ctx, scale);
             cmd = screens::draw_screen(ctx, &theme, session, device, scale);
@@ -216,6 +217,7 @@ impl UiOverlay {
         for id in &output.textures_delta.free {
             self.paint.free_texture(id);
         }
+        output.textures_delta.clear();
         output.platform_output
     }
 }
