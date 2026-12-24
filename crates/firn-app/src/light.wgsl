@@ -13,7 +13,8 @@ struct Frame {
     groom: vec4f,
     previous: mat4x4f,
     sky: array<vec4f, 32>,
-    viewport: vec4f
+    viewport: vec4f,
+    skiContacts: array<array<vec4f,2>,2>
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

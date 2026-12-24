@@ -40,6 +40,27 @@ fn mark(p: vec2i, l: i32) -> vec4f {
     return textureLoad(tracks, p&vec2i(127), l, 0);
 }
 
+// The filtered groove on its own can cover the binding and tail in
+// deep powder. Part the top layer around the current ski, tapering
+// into the undisturbed snow at the tip and the recorded cut behind.
+fn partSnow(p:vec3f)->f32 {
+    var y=p.y;
+    for(var i=0;i<2;i++){
+        let base=frame.skiContacts[i][0];
+        let d=p.xz-base.xz;
+        if base.w<=.009 || dot(d,d)>1.44 {continue;}
+        let axis=frame.skiContacts[i][1];
+        let along=dot(d,axis.xz);
+        let lateral=abs(dot(d,vec2f(axis.z,-axis.x)));
+        let s=along*axis.w;
+        let end=smoothstep(-1.10,-.73,s)*(1.-smoothstep(.23,.82,s));
+        let amount=end*(1.-smoothstep(.064,.147,lateral))*smoothstep(.009,.048,base.w);
+        let surface=base.y+along*axis.y-.003;
+        y=min(y,p.y-amount*clamp(p.y-surface,0.,base.w*1.45));
+    }
+    return y;
+}
+
 @vertex fn land(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> Tile {return terrainVertex(i,layer);}
 fn terrainVertex(i:u32,layer:u32)->Tile{
     let l = i32(layer);
@@ -93,7 +114,10 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     let height = mix(cut.x, displacement, blend);
     let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
     let skirt=select(0.,150.*smoothstep(49.,59.,f32(edge)),l==9);
-    let p = vec3f(xz.x - frame.eye.x, altitude + height-skirt, xz.y - frame.eye.z);
+    var p = vec3f(xz.x - frame.eye.x, altitude + height-skirt, xz.y - frame.eye.z);
+    if l<=2 && (frame.skiContacts[0][0].w>0. || frame.skiContacts[1][0].w>0.) {
+        p.y=mix(partSnow(p),p.y,smoothstep(.20,.40,origin.z*(1.+morph)));
+    }
     slope = mix(slope, data.yz, blend);
     return Tile(frame.vp * vec4f(p, 1), p, normalize(vec3f(-slope.x, 1, -slope.y)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), cut, data.w);
 }

@@ -164,6 +164,28 @@ pub fn depth_view(
         stencil_ops: None,
     })
 }
+// Retain the simulation's exact binding height. The fine track is
+// permanent, but clearance around a loaded ski only lasts until it passes.
+fn ski_contacts(s: &Snapshot, eye: glam::DVec3) -> [[Vec4; 2]; 2] {
+    s.skis.map(|ski| {
+        let dir = ski.pose.q * glam::DVec3::Z;
+        let horizontal = dir.x.hypot(dir.z);
+        if s.mode != firn_sim::snapshot::SkierMode::Skiing
+            || !ski.attached
+            || ski.load <= 0.
+            || ski.sinkage <= 0.009
+            || horizontal < 0.4
+        {
+            return [Vec4::ZERO; 2];
+        }
+        let base = (ski.pose.p - eye).as_vec3().extend(ski.sinkage as f32);
+        let axis = (dir / horizontal)
+            .as_vec3()
+            .extend(horizontal.recip() as f32);
+        [base, axis]
+    })
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Frame {
@@ -182,6 +204,7 @@ struct Frame {
     previous: Mat4,
     sky: [Vec4; 32],
     viewport: Vec4,
+    ski_contacts: [[Vec4; 2]; 2],
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -410,6 +433,7 @@ impl Renderer {
             * (0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25));
         let mut frame = Frame {
             sky,
+            ski_contacts: ski_contacts(s, view.eye),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,
@@ -534,5 +558,38 @@ impl Renderer {
         if let Some(t) = &mut self.timer {
             t.finish(g);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use firn_sim::snapshot::SkierMode;
+    use glam::{DQuat, DVec3};
+
+    #[test]
+    fn clearance_follows_the_loaded_base_only() {
+        let eye = DVec3::new(1550., 2550., 1980.);
+        let mut s = Snapshot::default();
+        let ski = &mut s.skis[0];
+        ski.attached = true;
+        ski.load = 480.;
+        ski.sinkage = 0.12;
+        ski.pose.p = eye + DVec3::new(0.01, -2., 4.);
+        ski.pose.q = DQuat::from_rotation_x(0.5);
+        let [base, axis] = ski_contacts(&s, eye)[0];
+        assert_eq!(base, Vec4::new(0.01, -2., 4., 0.12));
+        assert!((axis.y + 0.5_f32.tan()).abs() < 1e-6);
+        assert_eq!(ski_contacts(&s, eye)[1], [Vec4::ZERO; 2]);
+        for mode in [SkierMode::Crashed, SkierMode::Airborne] {
+            s.mode = mode;
+            assert_eq!(ski_contacts(&s, eye)[0], [Vec4::ZERO; 2]);
+        }
+        s.mode = SkierMode::Skiing;
+        s.skis[0].load = 0.;
+        assert_eq!(ski_contacts(&s, eye)[0], [Vec4::ZERO; 2]);
+        s.skis[0].load = 400.;
+        s.skis[0].attached = false;
+        assert_eq!(ski_contacts(&s, eye)[0], [Vec4::ZERO; 2]);
     }
 }
