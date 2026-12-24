@@ -17,6 +17,7 @@ stays without any score.
 - A missed gate is shown at once and adds 2 seconds. The run goes on.
 - At two places on the way and at the finish you see how far you are behind (+) or
   ahead of (-) your best run, which is kept for the next time you play.
+- A fall ends the run: the clock goes away until you restart.
 - Hold restart to stand in the start gate again, with the clock ready.
 
 A missed gate costs time and does not end the run, so that a run with one mistake is
@@ -26,7 +27,11 @@ two or three gates on purpose are 1.5 to 5 s slower than those that make them al
 Ten runs of the same good robot, pushing all the way, whose line wanders by up to
 0.35 m each time in other places: Short Fuse 45.13 to 56.57 s (mean 48.4, standard
 deviation 3.7 s), four of ten without a miss. Long Reach 36.99 to 37.28 s (mean 37.1,
-0.1 s), all clean. A robot that never pushes makes every gate, in 57.6 and 45.3 s.
+0.1 s), all clean. "Clean" goes by the easy
+rule for gates above. Of 72 robots with different lines 38 are clean on Short Fuse and
+39 on Long Reach. If the middle between the feet had to be 0.2 m inside the pole, it
+would be 27 and 33, and the best clean runs a second slower: 45.3 instead of 44.5 s and
+37.6 instead of 36.5 s. A robot that never pushes makes every gate, in 57.6 and 45.3 s.
 
 ## How far apart gates stand
 
