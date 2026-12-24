@@ -114,7 +114,7 @@ impl GameSession {
                 setup,
                 self.skier_tune.clone(),
                 self.snow_tune.clone(),
-            )?;
+            );
         }
         if self.ride.hill.world().is_none() {
             return Err("Mountain unavailable".into());
@@ -144,7 +144,7 @@ impl GameSession {
             Some(world) => self
                 .settings
                 .mountain_pin
-                .filter(|(seed, _)| *seed == world.seed())
+                .filter(|(seed, _)| *seed == world.mountain().seed)
                 .map(|(_, p)| p),
             None => self.settings.test_hill_pin,
         };
@@ -201,7 +201,7 @@ impl GameSession {
         (seed, spawn): (Option<u64>, firn_sim::sim::Spawn),
     ) {
         // Both slots share a start, but mountain and fixture coordinates are unrelated.
-        let spawn = if seed == self.ride.hill.world().map(World::seed)
+        let spawn = if seed == self.ride.hill.world().map(|w| w.mountain().seed)
             && self.ride.hill.bounds().contains(spawn.x, spawn.z)
         {
             spawn
@@ -284,16 +284,14 @@ impl GameSession {
         {
             let preset = self.active_weather();
             let setup = build_setup(&self.settings, &preset);
-            if let Ok(spawn) = drop_spawn(&world, self.settings.drop_index.min(5))
-                && let Ok(ride) = Ride::real_mountain(
+            if let Ok(spawn) = drop_spawn(&world, self.settings.drop_index.min(5)) {
+                self.ride = Ride::real_mountain(
                     world,
                     spawn,
                     setup,
                     self.skier_tune.clone(),
                     self.snow_tune.clone(),
-                )
-            {
-                self.ride = ride;
+                );
             }
         }
     }
@@ -307,7 +305,7 @@ impl GameSession {
             build_setup(&self.settings, &self.active_weather()),
             self.skier_tune.clone(),
             self.snow_tune.clone(),
-        )?;
+        );
         self.drop_infos = drop_infos;
         self.load_error = None;
         self.weather_key = Some(WeatherKey {
@@ -325,7 +323,11 @@ impl GameSession {
             // must not launch another background generation.
             if !self.quit_requested {
                 let mut loader = WorldLoader::new();
-                loader.start_initial_load(self.active_weather(), self.snow_tune.clone());
+                loader.start_initial_load(
+                    mountains()[0].clone(),
+                    self.active_weather(),
+                    self.snow_tune.clone(),
+                );
                 self.loader = Some(loader);
             }
             return;
@@ -353,65 +355,45 @@ impl GameSession {
 
 fn build_drop_infos(world: &World) -> Vec<DropInfo> {
     let valley_y = world.ground().iter().copied().fold(f32::INFINITY, f32::min) as f64;
-    let mut infos: Vec<DropInfo> = world
-        .drop_points()
-        .iter()
-        .enumerate()
-        .map(|(i, dp)| {
-            let s = world.surface(dp.position.x, dp.position.z);
-            let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees().round() as i32;
-            DropInfo {
-                name: dp.name.clone(),
-                elevation_m: dp.position.y.round() as i32,
-                vertical_m: (dp.position.y - valley_y).max(0.0).round() as i32,
-                pitch_deg: pitch,
-                tagline: DROP_TAGLINES
-                    .get(i)
-                    .copied()
-                    .unwrap_or("Alpine freeride face"),
-                is_test_hill: false,
-            }
-        })
-        .collect();
-    infos.push(DropInfo {
-        name: "Test Hill".into(),
-        elevation_m: 220,
-        vertical_m: 205,
-        pitch_deg: 25,
-        tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully",
-        is_test_hill: true,
-    });
-    infos
+    let about = |(dp, drop): (&firn_world::DropPoint, &firn_world::Descent)| {
+        let s = world.surface(dp.position.x, dp.position.z);
+        let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees().round() as i32;
+        DropInfo {
+            name: dp.name.clone(),
+            elevation_m: dp.position.y.round() as i32,
+            vertical_m: (dp.position.y - valley_y).max(0.0).round() as i32,
+            pitch_deg: pitch,
+            tagline: drop.note.clone(),
+            is_test_hill: false,
+        }
+    };
+    let drops = world.drop_points().iter().zip(&world.mountain().drops);
+    drops.map(about).chain([test_hill_info()]).collect()
 }
 
+/// What is shown until the mountain is loaded.
 pub(super) fn fallback_drop_infos() -> Vec<DropInfo> {
-    let names = [
-        "Summit Bowl",
-        "North Couloir",
-        "Spine Ridge",
-        "Blue Amphitheatre",
-        "Pillow Glades",
-        "Piste Express",
-    ];
-    let mut infos: Vec<DropInfo> = names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| DropInfo {
-            name: (*name).into(),
-            elevation_m: 2800 - i as i32 * 40,
-            vertical_m: 1180 - i as i32 * 40,
-            pitch_deg: 32,
-            tagline: DROP_TAGLINES[i],
-            is_test_hill: false,
-        })
-        .collect();
-    infos.push(DropInfo {
+    let mountain = &mountains()[0];
+    let (low, high) = mountain.heights;
+    let about = |drop: &firn_world::Descent| DropInfo {
+        name: drop.name.clone(),
+        elevation_m: high as i32,
+        vertical_m: (high - low) as i32,
+        pitch_deg: 30,
+        tagline: drop.note.clone(),
+        is_test_hill: false,
+    };
+    let drops = mountain.drops.iter().map(about);
+    drops.chain([test_hill_info()]).collect()
+}
+
+fn test_hill_info() -> DropInfo {
+    DropInfo {
         name: "Test Hill".into(),
         elevation_m: 220,
         vertical_m: 205,
         pitch_deg: 25,
-        tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully",
+        tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully".into(),
         is_test_hill: true,
-    });
-    infos
+    }
 }

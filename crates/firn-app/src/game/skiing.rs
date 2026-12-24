@@ -147,7 +147,7 @@ impl GameSession {
             && Some(pin) != old_pin
         {
             if let Some(world) = self.ride.hill.world() {
-                self.settings.mountain_pin = Some((world.seed(), pin));
+                self.settings.mountain_pin = Some((world.mountain().seed, pin));
             } else {
                 self.settings.test_hill_pin = Some(pin);
             }

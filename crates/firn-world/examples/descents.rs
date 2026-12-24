@@ -1,7 +1,10 @@
 //! A robot skis each suggested line from its drop point to the valley, and gets
 //! up after every fall: `cargo run --release --example descents`.
-//! `WEATHER` picks a preset, `DROPS=1,4` limits the lines, `PACE=12,18` sets the
-//! speeds it aims for, m/s.
+//! `PLACE` picks a mountain or park by the name of its file and `WEATHER` a
+//! preset, `DROPS=1,4` limits the lines, `PACE=12,18` sets the speeds it aims
+//! for, m/s.
+
+mod place;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -11,7 +14,7 @@ use firn_sim::skier::SkierTuning;
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::weather::presets;
-use firn_world::{DEFAULT_SEED, MOUNTAIN, Mountain, World};
+use firn_world::World;
 use glam::DVec3;
 
 /// Longest descent, s.
@@ -78,10 +81,10 @@ fn main() {
         let text = std::env::var(name).unwrap_or_else(|_| all.into());
         text.split(',').filter_map(|v| v.parse().ok()).collect()
     };
-    let mut world = World::generate(DEFAULT_SEED).expect("mountain");
+    let mountain = place::place();
+    let mut world = World::build(mountain).expect("mountain");
     let preset = &presets()[list("WEATHER", "2")[0] as usize];
     world.apply_conditions(preset, &SnowTuning::default());
-    let mountain = Mountain::parse(MOUNTAIN).expect("mountain");
     let wind = preset.hours.last().map_or(DVec3::ZERO, |h| {
         DVec3::new(-h.wind_from.sin(), 0.0, h.wind_from.cos()) * h.wind
     });
@@ -91,9 +94,10 @@ fn main() {
         ..Setup::default()
     };
     let paces = list("PACE", "12,18");
-    let jobs: Vec<(usize, f64)> = list("DROPS", "1,2,3,4,5,6")
-        .iter()
-        .flat_map(|d| paces.iter().map(|p| (*d as usize - 1, *p)))
+    let drops = list("DROPS", "");
+    let jobs: Vec<(usize, f64)> = (0..mountain.drops.len())
+        .filter(|d| drops.is_empty() || drops.contains(&(*d as f64 + 1.0)))
+        .flat_map(|d| paces.iter().map(move |p| (d, *p)))
         .collect();
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, usize::from);

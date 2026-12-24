@@ -12,6 +12,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut out = None;
     let mut frames = 0usize;
     let mut tier = None;
+    let mut place = &firn_world::mountains()[0];
     for pair in args.chunks(2) {
         match pair {
             [flag, n] if flag == "--frames" => {
@@ -19,6 +20,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             }
             [flag, value] if flag == "--tier" && matches!(value.as_str(), "high" | "medium") => {
                 tier = Some(value == "medium")
+            }
+            [flag, id] if flag == "--mountain" => {
+                place = firn_world::mountain(id).ok_or_else(|| format!("no mountain {id}"))?
             }
             [flag, value] if flag == "--out" => out = Some(std::path::Path::new(value)),
             [flag, value] if flag == "--size" => {
@@ -63,38 +67,39 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     // A lip as a skier sees it from 35 m up the line, numbered down the list.
     let lip = match name.strip_prefix("jump-") {
         Some(number) => {
-            let mountain = firn_world::Mountain::parse(firn_world::MOUNTAIN)?;
             let number = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
             let jump = number
-                .and_then(|n| mountain.jumps().get(n))
+                .and_then(|n| place.jumps().get(n))
                 .ok_or("unknown jump")?;
-            Some((jump.line, mountain.lip(jump)))
+            Some((jump.line, place.lip(jump)))
         }
         None => None,
     };
     let mut ride = match name {
-        _ if let Some((line, (at, _))) = lip => Ride::mountain(line, Some(at))?,
+        _ if let Some((line, (at, _))) = lip => Ride::mountain(place, line, Some(at))?,
         "groomed-carve" | "sled" | "vista" | "hill-north" | "hill-south" | "hill-east"
         | "hill-west" => Ride::new(Lane::Groomed),
         "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
         "ice" => Ride::new(Lane::Ice),
-        "couloir" => Ride::mountain(1, Some((893., 530.)))?,
-        "forest" => Ride::mountain(0, Some((1831., 2301.)))?,
-        "piste" => Ride::mountain(5, Some((2850., 1080.)))?,
-        "backlit-spray" => Ride::mountain(3, Some((1505., 2990.)))?,
-        "character" => Ride::mountain(5, None)?,
-        "powder" => Ride::mountain(3, Some((1280., 1770.)))?,
-        "summit-north" | "summit-east" | "summit-south" | "summit-west" => Ride::mountain(2, None)?,
+        "couloir" => Ride::mountain(place, 1, Some((893., 530.)))?,
+        "forest" => Ride::mountain(place, 0, Some((1831., 2301.)))?,
+        "piste" => Ride::mountain(place, 5, Some((2850., 1080.)))?,
+        "backlit-spray" => Ride::mountain(place, 3, Some((1505., 2990.)))?,
+        "character" => Ride::mountain(place, 5, None)?,
+        "powder" => Ride::mountain(place, 3, Some((1280., 1770.)))?,
+        "summit-north" | "summit-east" | "summit-south" | "summit-west" => {
+            Ride::mountain(place, 2, None)?
+        }
         "valley" | "valley-north" | "valley-south" | "valley-east" | "valley-west" => {
-            Ride::mountain(3, Some((1580., 3020.)))?
+            Ride::mountain(place, 3, Some((1580., 3020.)))?
         }
         _ => {
             let i = name
                 .strip_prefix("drop-")
                 .and_then(|d| d.parse::<usize>().ok())
-                .filter(|i| (1..=6).contains(i))
+                .filter(|i| (1..=place.drops.len()).contains(i))
                 .ok_or("unknown scene")?;
-            Ride::mountain(i - 1, None)?
+            Ride::mountain(place, i - 1, None)?
         }
     };
     let mut camera = Camera::default();
@@ -149,13 +154,12 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.fov = 62.;
     }
     if let Some(number) = name.strip_prefix("drop-") {
-        let crate::ride::Hill::Mountain(m) = &ride.hill else {
-            unreachable!()
-        };
         let i = number.parse::<usize>().unwrap() - 1;
-        let launch = &m.0.drop_points()[i];
-        view.eye = launch.position + DVec3::Y * 4.8;
-        view.direction = DVec3::new([0.34, 0.04, -0.04, -0.24, 0., 0.13][i], -0.39, 1.).normalize();
+        let (x, z) = place.drops[i].at;
+        let (u, v) = place.drops[i].line[0];
+        view.eye = DVec3::new(x, ride.hill.height(x, z) + 4.8, z);
+        let ahead = DVec3::new(u - x, 0., v - z).normalize();
+        view.direction = (ahead - DVec3::Y * 0.39).normalize();
         view.fov = 60.;
         view.roll = 0.;
     }
@@ -387,7 +391,7 @@ mod tests {
         let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
         let format = TextureFormat::Rgba8UnormSrgb;
         let mut hill = Ride::new(Lane::Groomed);
-        let mut mountain = Ride::mountain(5, None).unwrap();
+        let mut mountain = Ride::mountain(&firn_world::mountains()[0], 5, None).unwrap();
         let mut hill_shot = |r: &mut Renderer| picture(&gpu, r, &mut hill, 52., 158.);
         let mut mountain_shot = |r: &mut Renderer| picture(&gpu, r, &mut mountain, 2850., 1080.);
         let (mut a, mut b) = (Renderer::new(&gpu, format), Renderer::new(&gpu, format));
