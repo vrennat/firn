@@ -235,17 +235,12 @@ impl TuningPanel {
         cam: &mut camera::Settings,
     ) -> Option<(Option<u64>, Spawn)> {
         let next = 1 - self.active_slot;
-        let slot = self.slots[next].as_ref()?.clone();
-        self.active_slot = next;
-        *skier = slot.skier;
-        *snow = slot.snow;
-        *render = slot.render;
-        *cam = slot.camera;
+        let start = self.apply_slot(next, skier, snow, render, cam)?;
         self.status = format!(
             "Swapped to Slot {} & restarted",
             if next == 0 { "A" } else { "B" }
         );
-        Some(slot.start)
+        Some(start)
     }
 
     pub fn apply_slot(
