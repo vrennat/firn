@@ -8,6 +8,36 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub const DEFAULT_SETTINGS_RON: &str = include_str!("../../../data/settings.ron");
 /// Storage key used for user settings across native and browser backends.
 pub const SETTINGS_KEY: &str = "settings.ron";
+/// Storage key used for the player's saved session pin across native and browser backends.
+pub const PIN_KEY: &str = "pin.ron";
+
+/// Persisted session pin saved to user config / `localStorage` (SPEC section 14).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedPin {
+    pub is_test_hill: bool,
+    pub spawn: firn_sim::sim::Spawn,
+}
+
+impl SavedPin {
+    pub fn load(storage: &dyn Storage) -> Option<Self> {
+        let text = storage.load(PIN_KEY)?;
+        let pin: Self = ron::from_str(&text).ok()?;
+        if pin.spawn.x.is_finite()
+            && pin.spawn.z.is_finite()
+            && pin.spawn.heading.is_finite()
+            && pin.spawn.speed.is_finite()
+        {
+            Some(pin)
+        } else {
+            None
+        }
+    }
+
+    pub fn save(&self, storage: &dyn Storage) -> Result<(), String> {
+        let data = ron::ser::to_string(self).map_err(|e| e.to_string())?;
+        storage.save(PIN_KEY, &data)
+    }
+}
 
 /// Rendering parameters loaded from `data/render.ron`. Kept intact for the
 /// renderer and capture pipelines.
@@ -658,5 +688,22 @@ mod tests {
         assert_eq!(clean.volumes.master, 0.0);
         assert_eq!(clean.drop_index, 6);
         assert_eq!(clean.weather_index, 4);
+    }
+
+    #[test]
+    fn saved_pin_round_trips_through_storage() {
+        let store = MemoryStorage::default();
+        assert_eq!(SavedPin::load(&store), None);
+        let pin = SavedPin {
+            is_test_hill: false,
+            spawn: firn_sim::sim::Spawn {
+                x: 1520.5,
+                z: 842.25,
+                heading: glam::DVec3::new(0.2, 0.0, 0.98),
+                speed: 0.0,
+            },
+        };
+        pin.save(&store).unwrap();
+        assert_eq!(SavedPin::load(&store), Some(pin));
     }
 }

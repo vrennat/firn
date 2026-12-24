@@ -1,5 +1,6 @@
 //! Non-blocking mountain loader, disk cache (`cache/world.bin`), and background
-//! weather snowpack baking so world generation never freezes the window.
+//! or frame-stepped weather snowpack baking so world loading never freezes the
+//! window or browser tab (SPEC sections 11.2 and Stage 12).
 
 use firn_sim::{snow::SnowTuning, weather::WeatherPreset};
 use firn_world::World;
@@ -23,13 +24,64 @@ impl Default for LoadProgress {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+struct WebWorldInbox {
+    bytes: Option<Vec<u8>>,
+    download_fraction: f32,
+    download_stage: Option<String>,
+    download_error: Option<String>,
+}
+
+#[cfg(target_arch = "wasm32")]
+std::thread_local! {
+    static WEB_WORLD_INBOX: std::cell::RefCell<WebWorldInbox> =
+        std::cell::RefCell::new(WebWorldInbox::default());
+}
+
+/// Supplies pre-built `world.bin` bytes downloaded by the browser Web Worker.
+/// The browser build never generates the mountain client-side.
+#[cfg(target_arch = "wasm32")]
+pub fn provide_world_bytes(bytes: Vec<u8>) {
+    WEB_WORLD_INBOX.with(|cell| {
+        let mut inbox = cell.borrow_mut();
+        inbox.bytes = Some(bytes);
+        inbox.download_fraction = 1.0;
+        inbox.download_stage = Some("Mountain asset received".into());
+        inbox.download_error = None;
+    });
+}
+
+/// Updates download/decompression progress reported by the browser Web Worker.
+#[cfg(target_arch = "wasm32")]
+pub fn set_download_progress(fraction: f32, stage: String) {
+    WEB_WORLD_INBOX.with(|cell| {
+        let mut inbox = cell.borrow_mut();
+        inbox.download_fraction = fraction.clamp(0.0, 1.0);
+        inbox.download_stage = Some(stage);
+    });
+}
+
+/// Reports a fatal asset fetch error from the browser Web Worker.
+#[cfg(target_arch = "wasm32")]
+pub fn set_download_error(err: String) {
+    WEB_WORLD_INBOX.with(|cell| {
+        cell.borrow_mut().download_error = Some(err);
+    });
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 enum JobOutcome {
     Running,
     Done(Result<Box<World>, String>),
 }
 
-/// Asynchronous world generator / cache loader / weather applier.
+/// Asynchronous world loader / weather applier.
+///
+/// - Native: runs on a background OS thread.
+/// - `wasm32`: consumes pre-built `world.bin` fetched & decompressed in a Web
+///   Worker, then advances `WorldDecode` and `WeatherBake` in small ~8 ms
+///   time-sliced steps across animation frames so the tab stays responsive.
 pub struct WorldLoader {
     progress: Arc<Mutex<LoadProgress>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -40,16 +92,19 @@ pub struct WorldLoader {
 
 #[cfg(target_arch = "wasm32")]
 enum WasmJob {
-    Generate {
+    WaitingForBytes {
         preset: WeatherPreset,
         snow_tune: SnowTuning,
-        frames_waited: u8,
     },
-    ApplyWeather {
-        world: Box<World>,
+    Decoding {
+        decoder: Box<firn_world::WorldDecode>,
         preset: WeatherPreset,
         snow_tune: SnowTuning,
-        frames_waited: u8,
+    },
+    Baking {
+        baker: Box<firn_world::WeatherBake>,
+        preset_name: String,
+        base_fraction: f32,
     },
 }
 
@@ -81,10 +136,10 @@ impl WorldLoader {
         }
     }
 
-    /// Starts loading `cache/world.bin` (or generating + caching the mountain)
-    /// and baking `preset` without blocking the UI thread.
+    /// Starts loading `cache/world.bin` (native) or consuming the Web Worker's
+    /// pre-built `world.bin` (`wasm32`) and baking `preset` without blocking the UI.
     pub fn start_initial_load(&mut self, preset: WeatherPreset, snow_tune: SnowTuning) {
-        Self::set_progress(&self.progress, 0.08, "Checking mountain cache...");
+        Self::set_progress(&self.progress, 0.05, "Loading mountain asset...");
         #[cfg(not(target_arch = "wasm32"))]
         {
             let progress = Arc::clone(&self.progress);
@@ -101,15 +156,12 @@ impl WorldLoader {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.pending = Some(WasmJob::Generate {
-                preset,
-                snow_tune,
-                frames_waited: 0,
-            });
+            self.pending = Some(WasmJob::WaitingForBytes { preset, snow_tune });
         }
     }
 
-    /// Re-bakes weather conditions onto an existing [`World`] off the UI thread.
+    /// Re-bakes weather conditions onto an existing [`World`] off the UI thread
+    /// (native) or in ~8 ms frame slices (`wasm32`).
     pub fn start_weather_bake(
         &mut self,
         world: World,
@@ -117,7 +169,7 @@ impl WorldLoader {
         snow_tune: SnowTuning,
     ) {
         let label = format!("Building {} snowpack...", preset.name);
-        Self::set_progress(&self.progress, 0.20, label);
+        Self::set_progress(&self.progress, 0.12, label);
         #[cfg(not(target_arch = "wasm32"))]
         {
             let progress = Arc::clone(&self.progress);
@@ -135,11 +187,12 @@ impl WorldLoader {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.pending = Some(WasmJob::ApplyWeather {
-                world: Box::new(world),
-                preset,
-                snow_tune,
-                frames_waited: 0,
+            let preset_name = preset.name.clone();
+            let baker = Box::new(world.begin_conditions(preset, snow_tune));
+            self.pending = Some(WasmJob::Baking {
+                baker,
+                preset_name,
+                base_fraction: 0.12,
             });
         }
     }
@@ -161,40 +214,108 @@ impl WorldLoader {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            // Yield two frames so the progress screen draws before synchronous wasm work.
-            let ready = match self.pending.as_mut()? {
-                WasmJob::Generate { frames_waited, .. }
-                | WasmJob::ApplyWeather { frames_waited, .. } => {
-                    *frames_waited += 1;
-                    *frames_waited >= 2
+            const FRAME_BUDGET_S: f64 = 0.008;
+            let job = self.pending.take()?;
+            match job {
+                WasmJob::WaitingForBytes { preset, snow_tune } => {
+                    let (bytes, dl_frac, dl_stage, dl_err) = WEB_WORLD_INBOX.with(|cell| {
+                        let mut inbox = cell.borrow_mut();
+                        (
+                            inbox.bytes.take(),
+                            inbox.download_fraction,
+                            inbox.download_stage.clone(),
+                            inbox.download_error.take(),
+                        )
+                    });
+                    if let Some(err) = dl_err {
+                        return Some(Err(err));
+                    }
+                    if let Some(raw) = bytes {
+                        Self::set_progress(&self.progress, 0.35, "Unpacking mountain terrain...");
+                        match World::begin_from_bytes(&raw) {
+                            Ok(decoder) => {
+                                self.pending = Some(WasmJob::Decoding {
+                                    decoder: Box::new(decoder),
+                                    preset,
+                                    snow_tune,
+                                });
+                                None
+                            }
+                            Err(e) => Some(Err(format!("world.bin decode failed: {e}"))),
+                        }
+                    } else {
+                        let stage = dl_stage.unwrap_or_else(|| "Downloading mountain...".into());
+                        Self::set_progress(&self.progress, 0.05 + dl_frac * 0.28, stage);
+                        self.pending = Some(WasmJob::WaitingForBytes { preset, snow_tune });
+                        None
+                    }
                 }
-            };
-            if !ready {
-                return None;
-            }
-            match self.pending.take()? {
-                WasmJob::Generate {
-                    preset, snow_tune, ..
-                } => {
-                    Self::set_progress(&self.progress, 0.55, "Generating mountain...");
-                    let mut world = match World::generate(firn_world::DEFAULT_SEED) {
-                        Ok(w) => w,
-                        Err(e) => return Some(Err(e)),
-                    };
-                    Self::set_progress(&self.progress, 0.85, "Building snowpack...");
-                    world.apply_conditions(&preset, &snow_tune);
-                    Self::set_progress(&self.progress, 1.0, "Ready");
-                    Some(Ok(world))
-                }
-                WasmJob::ApplyWeather {
-                    mut world,
+                WasmJob::Decoding {
+                    mut decoder,
                     preset,
                     snow_tune,
-                    ..
                 } => {
-                    world.apply_conditions(&preset, &snow_tune);
-                    Self::set_progress(&self.progress, 1.0, "Ready");
-                    Some(Ok(*world))
+                    if let Some(world) = decoder.step() {
+                        let preset_name = preset.name.clone();
+                        Self::set_progress(
+                            &self.progress,
+                            0.55,
+                            format!("Simulating {preset_name} snowpack..."),
+                        );
+                        let baker = Box::new(world.begin_conditions(preset, snow_tune));
+                        self.pending = Some(WasmJob::Baking {
+                            baker,
+                            preset_name,
+                            base_fraction: 0.55,
+                        });
+                    } else {
+                        let frac = 0.35 + decoder.progress() * 0.18;
+                        Self::set_progress(
+                            &self.progress,
+                            frac,
+                            "Building terrain & forest maps...",
+                        );
+                        self.pending = Some(WasmJob::Decoding {
+                            decoder,
+                            preset,
+                            snow_tune,
+                        });
+                    }
+                    None
+                }
+                WasmJob::Baking {
+                    mut baker,
+                    preset_name,
+                    base_fraction,
+                } => {
+                    let start = crate::shell::now();
+                    let mut done = false;
+                    while !done {
+                        done = baker.step(4);
+                        if crate::shell::now() - start >= FRAME_BUDGET_S {
+                            break;
+                        }
+                    }
+                    if done {
+                        Self::set_progress(&self.progress, 0.96, "Finalizing snowpack...");
+                        let world = baker.finish();
+                        Self::set_progress(&self.progress, 1.0, "Mountain ready");
+                        Some(Ok(world))
+                    } else {
+                        let p = baker.progress();
+                        let frac = base_fraction + p * (0.95 - base_fraction);
+                        Self::set_progress(
+                            &self.progress,
+                            frac,
+                            format!("Simulating {} snowpack ({:.0}%)...", preset_name, p * 100.0),
+                        );
+                        self.pending = Some(WasmJob::Baking {
+                            baker,
+                            preset_name,
+                            base_fraction,
+                        });
+                        None
+                    }
                 }
             }
         }
@@ -217,12 +338,9 @@ fn load_or_generate_with_progress(
     preset: &WeatherPreset,
     snow_tune: &SnowTuning,
 ) -> Result<World, String> {
-    #[cfg(not(target_arch = "wasm32"))]
     let cached = std::fs::read(CACHE_PATH)
         .ok()
         .and_then(|bytes| World::from_bytes(&bytes).ok());
-    #[cfg(target_arch = "wasm32")]
-    let cached = None::<World>;
 
     let mut world = match cached {
         Some(w) => {
@@ -232,14 +350,11 @@ fn load_or_generate_with_progress(
         None => {
             WorldLoader::set_progress(progress, 0.25, "Generating 3.2 km mountain...");
             let w = World::generate(firn_world::DEFAULT_SEED)?;
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                WorldLoader::set_progress(progress, 0.55, "Caching mountain to disk...");
-                let _ = std::fs::create_dir_all("cache");
-                let tmp = format!("{CACHE_PATH}.tmp");
-                if std::fs::write(&tmp, w.to_bytes()).is_ok() {
-                    let _ = std::fs::rename(&tmp, CACHE_PATH);
-                }
+            WorldLoader::set_progress(progress, 0.55, "Caching mountain to disk...");
+            let _ = std::fs::create_dir_all("cache");
+            let tmp = format!("{CACHE_PATH}.tmp");
+            if std::fs::write(&tmp, w.to_bytes()).is_ok() {
+                let _ = std::fs::rename(&tmp, CACHE_PATH);
             }
             w
         }
