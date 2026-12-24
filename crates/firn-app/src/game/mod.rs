@@ -7,7 +7,7 @@ mod menus;
 pub(crate) use menus::weather_sliders;
 mod runs;
 mod skiing;
-use runs::{build_drop_infos, fallback_drop_infos};
+use runs::fallback_drop_infos;
 pub mod trail;
 
 use crate::{
@@ -332,7 +332,7 @@ impl GameSession {
         let (ride, drop_infos, weather_key) = if use_mountain {
             let preset = active_weather_preset(&weather_presets, &settings);
             let world = loader::load_or_generate_sync(&preset, &snow_tune)?;
-            let infos = build_drop_infos(&world);
+            let infos = runs::build_drop_infos(&world);
             let spawn = drop_spawn(&world, settings.drop_index.min(5))?;
             let setup = build_setup(&settings, &preset);
             let ride =
