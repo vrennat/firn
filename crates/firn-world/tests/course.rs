@@ -110,6 +110,27 @@ fn holding_restart_arms_the_clock_again() {
     assert_eq!(told.iter().filter(|e| **e == Event::Start).count(), 2);
 }
 
+#[test]
+fn a_new_run_from_the_menu_stops_the_old_clock() {
+    let course = &hill().mountain().courses[1];
+    let run = || {
+        let (setup, tuning) = (Setup::default(), SkierTuning::default());
+        Sim::with_tuning(hill(), course.spawn(), setup, tuning)
+    };
+    let (mut race, mut near) = (Race::default(), 0.0);
+    let mut sim = run();
+    for _ in 0..6000 {
+        let input = robots()[0].input(course, sim.snapshot(), &mut near);
+        sim.step(hill(), &input);
+        race.look(course, sim.snapshot(), &mut |_| {});
+    }
+    assert_eq!(race.state, State::Racing);
+    let mut sim = run();
+    sim.step(hill(), &InputFrame::default());
+    race.look(course, sim.snapshot(), &mut |_| {});
+    assert_eq!((race.state, race.clock, race.next), (State::Ready, 0.0, 0));
+}
+
 /// Poles go over when a skier hits them and stand up again.
 #[test]
 fn poles_bend_and_spring_back() {

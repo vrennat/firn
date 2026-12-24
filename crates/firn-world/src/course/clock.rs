@@ -71,7 +71,9 @@ impl Race {
     pub fn look(&mut self, course: &Course, snap: &Snapshot, tell: &mut dyn FnMut(Event)) {
         let feet = (snap.boots[0].p + snap.boots[1].p) * 0.5;
         let at = (feet.x, feet.z);
-        let again = snap.events.iter().any(|e| matches!(e, SimEvent::Restart));
+        // A new run from the menu starts its time over.
+        let again = snap.events.iter().any(|e| matches!(e, SimEvent::Restart))
+            || self.last.is_some_and(|l| snap.time < l.2);
         let near = if again {
             0.0
         } else {

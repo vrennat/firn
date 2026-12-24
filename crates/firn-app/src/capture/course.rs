@@ -5,7 +5,7 @@ use super::{Gpu, Renderer, read_pixels, save};
 use crate::{
     camera::View,
     controls::{InputDevice, MenuActions},
-    game::GameSession,
+    game::{GameSession, UiCommand},
     settings::{CameraPreset, UserSettings},
     ui::UiOverlay,
 };
@@ -67,7 +67,6 @@ pub(super) fn run(
     let target = texture.create_view(&Default::default());
     let mut ui = UiOverlay::new_headless(gpu, texture.format());
     let mut session = GameSession::new_sync(settings, true)?;
-    session.drop_in_sync()?;
     let mut draw = |label: &str, session: &mut GameSession, own: Option<View>| {
         renderer.cfg = session.render_cfg;
         if session.take_camera_cut() {
@@ -95,6 +94,19 @@ pub(super) fn run(
         )
     };
 
+    for (label, page) in [
+        ("00-places", UiCommand::GoPlaces),
+        ("00-start", UiCommand::GoOverview),
+    ] {
+        session.apply_command(page);
+        for _ in 0..30 {
+            let still = InputFrame::default();
+            session.step_frame(DT, still, DVec2::ZERO, MenuActions::default());
+        }
+        draw("", &mut session, None)?;
+        draw(label, &mut session, None)?;
+    }
+    session.drop_in_sync()?;
     let mut near = 0.;
     let mut shots: Vec<(f64, String)> = vec![(course.start + 3., "02-wand".into())];
     let before = |g: f64| course.gates.get(g as usize - 1).map(|gate| gate.at - 12.);
