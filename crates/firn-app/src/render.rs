@@ -181,6 +181,7 @@ struct Frame {
     groom: Vec4,
     previous: Mat4,
     sky: [Vec4; 32],
+    viewport: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -409,6 +410,7 @@ impl Renderer {
             * (0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25));
         let mut frame = Frame {
             sky,
+            viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,
             vp,

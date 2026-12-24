@@ -12,7 +12,8 @@ struct Frame {
     grooves: vec4f,
     groom: vec4f,
     previous: mat4x4f,
-    sky: array<vec4f, 32>
+    sky: array<vec4f, 32>,
+    viewport: vec4f
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

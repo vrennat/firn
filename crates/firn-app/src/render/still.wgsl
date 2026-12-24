@@ -28,8 +28,9 @@ fn peak(i:u32)->Summit{
 // Intersection of the pixel ray with a camera-relative triangle. Clamp
 // to its boundary for partly covered pixels whose centres miss the face.
 fn weights(pixel:vec2f,a:vec3f,b:vec3f,c:vec3f)->vec3f{
-    let aspect=length(frame.inverse[0].xyz)/length(frame.inverse[1].xyz);
-    let uv=pixel/(frame.groom.w*vec2f(aspect,1.));
+    // A banked camera mixes the projection's X and Y basis lengths.
+    // Reconstruct the same ray used for rasterization, even at roll.
+    let uv=pixel*frame.viewport.zw;
     let ray=(frame.inverse*vec4f(uv*vec2f(2,-2)+vec2f(-1,1),0,1)).xyz;
     let u=b-a;
     let v=c-a;

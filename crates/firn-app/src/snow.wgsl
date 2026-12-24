@@ -172,7 +172,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
     let clip = frame.vp * vec4f(t.p, 1.);
     let old = frame.previous * clip;
-    let viewport = frame.groom.w * vec2f(length(frame.inverse[0].xyz) / length(frame.inverse[1].xyz), 1.);
+    let viewport = frame.viewport.xy;
     let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
     let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * .52;
     let ribFilter=1. - smoothstep(.65, 3.12, fwidth(lines) + shutter);
