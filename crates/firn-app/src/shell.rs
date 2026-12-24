@@ -2,7 +2,7 @@
 
 use crate::{
     audio::{Ambience, AudioConfig, AudioEngine},
-    controls::{Controls, MenuActions},
+    controls::Controls,
     game::{GameSession, Screen},
     haptics::{HapticsConfig, HapticsController},
     render::{Gpu, Renderer},
@@ -200,13 +200,8 @@ impl Game {
     fn resize(&mut self) {
         let max_dim = self.gpu.device.limits().max_texture_dimension_2d.max(1);
         let size = self.window.inner_size();
-        let width = size.width.clamp(1, max_dim);
-        let height = size.height.clamp(1, max_dim);
-        if self.cfg.width == width && self.cfg.height == height {
-            return;
-        }
-        self.cfg.width = width;
-        self.cfg.height = height;
+        self.cfg.width = size.width.clamp(1, max_dim);
+        self.cfg.height = size.height.clamp(1, max_dim);
         self.surface.configure(&self.gpu.device, &self.cfg);
     }
 
@@ -261,6 +256,7 @@ impl Game {
         self.previous = time;
         self.budget.adapt(dt, &mut self.session.render_cfg);
 
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let (mut sim_input, look, mut actions) = self.input.poll_frame(
             dt,
             self.session.settings.invert_look_x,
@@ -270,11 +266,15 @@ impl Game {
             self.unlock_audio();
         }
 
-        // Prevent held keys from driving the sim when an egui text field has keyboard focus.
-        if self.ui.wants_keyboard_input() {
+        // Prevent held keys from driving the sim when an egui text field in the
+        // native tuning panel has keyboard focus.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tuning_open && self.ui.wants_keyboard_input() {
             sim_input = InputFrame::default();
-            actions = MenuActions::default();
+            actions = crate::controls::MenuActions::default();
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = self.ui.wants_keyboard_input();
 
         #[cfg(not(target_arch = "wasm32"))]
         if actions.tuning_toggle {
@@ -654,9 +654,13 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let block_keys = g.tuning_open && g.ui.wants_keyboard_input();
+                    #[cfg(target_arch = "wasm32")]
+                    let block_keys = false;
                     if event.state.is_pressed() {
-                        if !consumed || !g.ui.wants_keyboard_input() {
-                            g.input.keys.insert(key);
+                        if !consumed || !block_keys {
+                            g.input.press_key(key);
                         }
                     } else {
                         g.input.keys.remove(&key);
@@ -665,7 +669,7 @@ impl ApplicationHandler for App {
                     if event.state.is_pressed()
                         && !event.repeat
                         && matches!(key, KeyCode::Minus | KeyCode::Equal)
-                        && !g.ui.wants_keyboard_input()
+                        && !block_keys
                     {
                         let delta = if key == KeyCode::Minus { -0.05 } else { 0.05 };
                         g.session.settings.volumes.master =
@@ -707,7 +711,10 @@ pub fn run(smoke: Option<f64>, drop: Option<usize>) -> Result<(), String> {
 /// saving a rendered PNG (3D scene + console UI) at each step to `out_dir`.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
-    use crate::{controls::InputDevice, game::UiCommand};
+    use crate::{
+        controls::{InputDevice, MenuActions},
+        game::UiCommand,
+    };
     use firn_sim::{
         input::Buttons,
         snapshot::{SimEvent, SkierMode},

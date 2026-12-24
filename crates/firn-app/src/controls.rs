@@ -92,6 +92,7 @@ struct PadSnapshot {
 
 pub struct Controls {
     pub keys: HashSet<KeyCode>,
+    just_pressed_keys: HashSet<KeyCode>,
     prev_keys: HashSet<KeyCode>,
     prev_pad: PadSnapshot,
     nav: NavRepeat,
@@ -128,6 +129,7 @@ impl Controls {
 
         Self {
             keys: HashSet::new(),
+            just_pressed_keys: HashSet::new(),
             prev_keys: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
@@ -161,9 +163,17 @@ impl Controls {
         self.last_device = InputDevice::KeyboardMouse;
     }
 
+    /// Records a physical key press so fast taps within one frame are never lost.
+    pub fn press_key(&mut self, key: KeyCode) {
+        if self.keys.insert(key) {
+            self.just_pressed_keys.insert(key);
+        }
+    }
+
     /// Clears held keyboard state on window focus loss so no keys stick.
     pub fn clear_on_focus_loss(&mut self) {
         self.keys.clear();
+        self.just_pressed_keys.clear();
         self.prev_keys.clear();
         self.mouse_look = DVec2::ZERO;
         self.nav = NavRepeat::default();
@@ -398,7 +408,10 @@ impl Controls {
         }
         let (frame, look) = self.axes_from(pad, invert_look_x, invert_look_y);
 
-        let key_edge = |code: KeyCode| self.keys.contains(&code) && !self.prev_keys.contains(&code);
+        let key_edge = |code: KeyCode| {
+            self.just_pressed_keys.contains(&code)
+                || (self.keys.contains(&code) && !self.prev_keys.contains(&code))
+        };
         let pad_edge = |now: bool, prev: bool| now && !prev;
 
         let raw_nav = [
@@ -444,6 +457,7 @@ impl Controls {
         };
 
         self.prev_keys.clone_from(&self.keys);
+        self.just_pressed_keys.clear();
         self.prev_pad = pad;
         self.mouse_look = DVec2::ZERO;
         (frame, look, actions)
@@ -466,6 +480,7 @@ mod tests {
     fn test_controls(keys: HashSet<KeyCode>) -> Controls {
         Controls {
             keys,
+            just_pressed_keys: HashSet::new(),
             prev_keys: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
