@@ -112,7 +112,6 @@ impl GameSession {
 
         let old_pin = self.ride.pin();
         let playback = self.ride.is_playing_back();
-        let spray_t0 = self.replay_buffer.record_time();
         let snap = self.ride.advance_observed(dt_clamped, sim_input, |tick| {
             if tick.events.contains(&SimEvent::Restart) {
                 self.replay_buffer.clear();
@@ -120,23 +119,19 @@ impl GameSession {
             self.replay_buffer.record(tick, &[], &[]);
         });
         let restarted = snap.events.iter().any(|e| matches!(e, SimEvent::Restart));
-        let thrown = self.ride.snow().2.drain_new();
         if restarted {
             self.pending_spray.clear();
             self.clear_spray_needed = true;
-        } else if !thrown.is_empty() {
-            self.replay_buffer.record_spray_span(spray_t0, &thrown);
-            let span_dt = (self.replay_buffer.record_time() - spray_t0).clamp(0.0, 0.05);
-            let n = thrown.len();
-            for (i, item) in thrown.into_iter().enumerate() {
-                let frac = (i + 1) as f64 / n as f64;
-                let sim_t = snap.time - span_dt * (1.0 - frac);
-                self.pending_spray.push((sim_t, item));
-            }
-            if self.pending_spray.len() > 768 {
-                let drop = self.pending_spray.len() - 768;
-                self.pending_spray.drain(..drop);
-            }
+        }
+        let now = self.ride.snapshot().time;
+        let start = self.pending_spray.len();
+        self.pending_spray
+            .extend(self.ride.snow().2.drain_timed(now));
+        self.replay_buffer
+            .record_spray(&self.pending_spray[start..]);
+        if self.pending_spray.len() > 768 {
+            let drop = self.pending_spray.len() - 768;
+            self.pending_spray.drain(..drop);
         }
         if !playback
             && let Some(pin) = self.ride.pin()

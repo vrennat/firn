@@ -69,6 +69,7 @@ impl Sled {
         self.body.velocity = forward * speed;
         self.body.spin = DVec3::ZERO;
         for ski in &mut self.skis {
+            ski.settle_snow(&mut self.tiles);
             ski.reset();
         }
     }

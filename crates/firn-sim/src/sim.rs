@@ -206,6 +206,11 @@ impl Sim {
 
     fn stand(&mut self, terrain: &dyn Terrain, spawn: Spawn) {
         let heading = DVec3::new(spawn.heading.x, 0.0, spawn.heading.z).normalize_or(DVec3::Z);
+        for ski in &mut self.skier.skis {
+            ski.settle_snow(&mut self.tiles);
+        }
+        // A camera cut drops queued drawings, never the airborne mass.
+        self.spray.drain_new();
         self.skier
             .place(terrain, spawn.x, spawn.z, heading, spawn.speed);
         self.fall = None;
@@ -395,6 +400,9 @@ impl Sim {
                 attached,
                 seed: self.setup.seed ^ self.snapshot.tick,
             }));
+            for ski in &mut self.skier.skis {
+                ski.settle_snow(&mut self.tiles);
+            }
             return;
         }
         if self.snapshot.tick.is_multiple_of(700)

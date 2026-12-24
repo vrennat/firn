@@ -42,6 +42,11 @@ pub struct Spray {
     pub parcels: Vec<Parcel>,
     /// Parcels thrown since the last [`Spray::drain_new`], for drawing.
     new: Vec<Thrown>,
+    /// End of the tick that produced each throw, relative to the last drain.
+    #[serde(default)]
+    released: Vec<f64>,
+    #[serde(default)]
+    elapsed: f64,
 }
 
 impl Spray {
@@ -66,6 +71,8 @@ impl Spray {
     }
 
     pub fn step(&mut self, terrain: &dyn Terrain, tiles: &mut SnowTiles, wind: DVec3, dt: f64) {
+        self.elapsed += dt;
+        self.released.resize(self.new.len(), self.elapsed);
         let mut i = 0;
         while i < self.parcels.len() {
             let p = &mut self.parcels[i];
@@ -97,6 +104,19 @@ impl Spray {
     }
 
     pub fn drain_new(&mut self) -> Vec<Thrown> {
+        self.elapsed = 0.;
+        self.released.clear();
         core::mem::take(&mut self.new)
+    }
+
+    /// Drain for drawing, preserving simultaneous releases even when a
+    /// rendering frame spans several batches. `now` is the last physics tick.
+    pub fn drain_timed(&mut self, now: f64) -> impl ExactSizeIterator<Item = (f64, Thrown)> {
+        let elapsed = core::mem::take(&mut self.elapsed);
+        self.released.resize(self.new.len(), elapsed);
+        self.released
+            .drain(..)
+            .zip(self.new.drain(..))
+            .map(move |(at, shot)| (now - (elapsed - at), shot))
     }
 }

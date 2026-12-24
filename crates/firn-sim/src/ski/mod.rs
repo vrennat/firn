@@ -2,6 +2,7 @@
 //! (SPEC section 7).
 
 pub mod beam;
+mod displacement;
 pub mod shape;
 pub mod sled;
 pub mod solver;

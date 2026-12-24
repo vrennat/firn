@@ -6,7 +6,7 @@ use crate::{
     render::*,
     settings::Settings,
 };
-use firn_sim::snow::Spray;
+use firn_sim::snow::{Spray, Thrown};
 use glam::{Vec3, Vec4};
 use wgpu::*;
 const CAP: usize = 768;
@@ -91,23 +91,30 @@ impl Particles {
             count: 0,
         }
     }
+    pub fn clear(&mut self) {
+        self.suspend_until = 0.;
+        self.count = 0;
+        self.cursor = 0;
+    }
+
     pub fn emit(&mut self, q: &Queue, spray: &mut Spray, time: f64) {
-        let new = spray.drain_new();
-        let start = new.len().saturating_sub(CAP);
-        let data_len = new.len() - start;
-        let data: Vec<_> = new[start..]
-            .iter()
-            .enumerate()
-            .map(|(index, thrown)| {
+        self.emit_timed(q, spray.drain_timed(time));
+    }
+
+    pub fn emit_timed(&mut self, q: &Queue, items: impl ExactSizeIterator<Item = (f64, Thrown)>) {
+        let start = items.len().saturating_sub(CAP);
+        let data: Vec<_> = items
+            .skip(start)
+            .map(|(time, thrown)| {
                 let p = thrown.parcel;
                 if p.density < 250. {
-                    self.suspend_until = time + 1.8;
+                    self.suspend_until = self.suspend_until.max(time + 1.8);
                 }
                 let mut edge = thrown.edge;
                 // Short contact spans come from body impacts. The ragdoll
                 // emits at the surface while its contact is already buried.
                 let span = edge[1] - edge[0];
-                let impact = span.length_squared() < 0.36;
+                let impact = thrown.span < 0.006 && span.length_squared() < 0.36;
                 let lift = if impact {
                     p.position - (edge[0] + edge[1]) * 0.5
                 } else {
@@ -122,9 +129,8 @@ impl Particles {
                 } else {
                     thrown.previous_edge.map(|point| point + lift)
                 };
-                let lag = (data_len - index - 1) as f64 * thrown.span * 0.5;
                 [
-                    edge[0].as_vec3().extend((time - lag.min(0.05)) as f32),
+                    edge[0].as_vec3().extend(time as f32),
                     edge[1].as_vec3().extend(p.mass as f32),
                     before[0].as_vec3().extend(thrown.span as f32),
                     before[1].as_vec3().extend(f32::from(impact)),

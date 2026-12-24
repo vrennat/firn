@@ -475,33 +475,18 @@ impl ReplayBuffer {
         }
     }
 
-    pub(crate) fn record_time(&self) -> f64 {
-        self.record_time
-    }
-
-    /// Records spray parcels drained after a frame of physics ticks, spreading
-    /// timestamps across `(start_time, self.record_time]` within the existing
-    /// pre-allocated ring budget.
-    pub(crate) fn record_spray_span(&mut self, start_time: f64, thrown: &[Thrown]) {
-        if thrown.is_empty() || self.spray.capacity() == 0 {
+    /// Stamp the frame's batches with the same relative times as live skiing.
+    pub(crate) fn record_spray(&mut self, items: &[(f64, Thrown)]) {
+        let Some(now) = self.last_sim_time else {
             return;
-        }
-        let end_time = self.record_time;
-        let seg = self.segment_id;
-        let lo = start_time.min(end_time);
-        let n = thrown.len();
-        for (i, &item) in thrown.iter().enumerate() {
-            let frac = (i + 1) as f64 / n as f64;
-            let t = lo + (end_time - lo) * frac;
+        };
+        for &(time, thrown) in items {
+            let record_time = self.record_time - (now - time);
             self.spray.push_copy(TimedThrown {
-                record_time: t,
-                segment_id: seg,
-                thrown: item,
+                record_time: record_time.max(0.),
+                segment_id: self.segment_id,
+                thrown,
             });
-        }
-        let cutoff = end_time - self.duration_s;
-        if cutoff > 0.0 {
-            self.spray.drop_oldest_while(|s| s.record_time < cutoff);
         }
     }
 

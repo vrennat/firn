@@ -19,13 +19,14 @@ use glam::{DMat3, DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 use super::beam::{BAND, Banded, Beam, DOF, Interp, MAX_DOF, factor, multiply, solve_many};
+use super::displacement::Displacement;
 use super::shape::{CLAMP, SkiShape};
 use crate::math::{G, Pose, clamp, exp, fabs, fmax, fmin, sqrt};
 #[cfg(test)]
 use crate::snow::contact::strip;
 use crate::snow::contact::{Ground, StripLaw, StripLoad, strip_with_loads};
 use crate::snow::profile::Loading;
-use crate::snow::{CELL, ContactProfile, Parcel, SnowTiles, SnowTuning, Spray, Thrown};
+use crate::snow::{CELL, ContactProfile, SnowTiles, SnowTuning, Spray};
 use crate::terrain::Terrain;
 
 /// Slices remembered per ski. At 2 cm that is about 5 m of groove.
@@ -397,16 +398,13 @@ pub struct Ski {
     hold: Hold,
     front_profile: ContactProfile,
     back_profile: ContactProfile,
-    /// Snow waiting to be thrown, kg, front and back, and its density times mass.
-    pending: [f64; 2],
-    pending_density: [f64; 2],
+    displacement: Displacement,
     /// Bend at the start of the step being solved.
     bend_start: [[f64; MAX_DOF]; 2],
     /// Slices replaced by the step being solved, so it can be undone.
     undo: Vec<(usize, Slice)>,
     /// Snow force and torque about the boot centre, world, from the last solve.
     wrench: [DVec3; 2],
-    pending_age: f64,
     pub report: SkiReport,
     samples: usize,
     work: Box<Work>,
@@ -454,12 +452,10 @@ impl Ski {
             hold: Hold::default(),
             front_profile: ContactProfile::default(),
             back_profile: ContactProfile::default(),
-            pending: [0.0; 2],
-            pending_density: [0.0; 2],
+            displacement: Displacement::default(),
             bend_start: [[0.0; MAX_DOF]; 2],
             undo: Vec::with_capacity(RING),
             wrench: [DVec3::ZERO; 2],
-            pending_age: 0.0,
             report: SkiReport::default(),
             samples: 0,
             work: Box::new(Work::new()),
@@ -476,6 +472,10 @@ impl Ski {
         self.bend = [[0.0; MAX_DOF]; 2];
         self.bend_rate = [[0.0; MAX_DOF]; 2];
         self.glide = 0.0;
+        self.path = 0.;
+        self.stretch = 0.;
+        self.wrench = [DVec3::ZERO; 2];
+        self.displacement = Displacement::default();
         self.hold = Hold::default();
         self.report = SkiReport::default();
         self.samples = 0;
@@ -488,7 +488,12 @@ impl Ski {
 
     /// Snow lifted but not yet thrown, kg. Part of the conserved total.
     pub fn pending_mass(&self) -> f64 {
-        self.pending[0] + self.pending[1]
+        self.displacement.mass()
+    }
+
+    /// Return lifted snow to its source before moving the ski.
+    pub(crate) fn settle_snow(&mut self, tiles: &mut SnowTiles) {
+        self.displacement.settle(tiles);
     }
 
     /// Bent base height above the boot plane, and twist, at `s`.
@@ -1869,7 +1874,7 @@ fn attempt(
                 ski.bend_rate[e][i] = (ski.bend[e][i] - ski.bend_start[e][i]) / dt;
             }
         }
-        commit(ski, body, tiles, spray, snow, tuning, dt);
+        commit(ski, body, terrain, tiles, spray, snow, tuning, dt);
         ski.report.unbalanced = unbalanced;
     }
     (passes, true)
@@ -2091,6 +2096,7 @@ fn add_congruent(a: &mut [[f64; 6]; 6], k: &[[f64; 6]; 6], rot: &DMat3, lever: D
 fn commit(
     ski: &mut Ski,
     body: &Body,
+    terrain: &dyn Terrain,
     tiles: &mut SnowTiles,
     spray: &mut Spray,
     snow: &SnowTuning,
@@ -2108,7 +2114,7 @@ fn commit(
     ski.trace.clear();
     let (mut used, mut capacity) = (0.0, 0.0);
     let (mut lean_sum, mut lean_weight) = (0.0, 0.0);
-    let mut lifted = [0.0; 2];
+    let mut lifted = 0.;
     let mut shear_side = 0.0;
     let mut normal_sum = DVec3::ZERO;
     let mut burial = f64::NEG_INFINITY;
@@ -2189,10 +2195,9 @@ fn commit(
         let passed = fabs(slice.stamped_s - st.s) > 0.24;
         let deeper = deep > slice.stamped_depth + fmax(0.002, 0.1 * slice.stamped_depth);
         if !tuning.elastic && (passed || deeper || shifted > 0.02 * 0.02 && fabs(st.slip) > 0.3) {
-            let side = usize::from(st.s < 0.0);
             let mass = stamp(slice, st, tiles, snow);
-            lifted[side] += mass;
-            ski.pending_density[side] += mass * st.rho;
+            lifted += mass;
+            ski.displacement.lift(st.s, st.centre, mass, st.rho);
             slice.stamped_at = st.centre;
             slice.stamped_depth = deep;
             slice.stamped_s = st.s;
@@ -2228,16 +2233,9 @@ fn commit(
     report.side_limit = capacity;
     report.shovel_burial = burial;
 
-    throw(
-        ski,
-        &pose,
-        boot_velocity,
-        lateral,
-        lifted,
-        tiles,
-        spray,
-        dt,
-        &mut report,
+    report.spray_rate = lifted / dt;
+    ski.displacement.release(
+        &ski.shape, body, pose, &report, n, terrain, tiles, spray, dt,
     );
     ski.report = report;
 }
@@ -2291,77 +2289,6 @@ fn stamp(slice: &Slice, st: &Station, tiles: &mut SnowTiles, snow: &SnowTuning) 
         });
     }
     moved
-}
-
-/// Turns lifted snow into berms at low speed and spray at high speed.
-fn throw(
-    ski: &mut Ski,
-    pose: &Pose,
-    velocity: DVec3,
-    lateral: DVec3,
-    lifted: [f64; 2],
-    tiles: &mut SnowTiles,
-    spray: &mut Spray,
-    dt: f64,
-    report: &mut SkiReport,
-) {
-    report.spray_rate = (lifted[0] + lifted[1]) / dt;
-    ski.pending[0] += lifted[0];
-    ski.pending[1] += lifted[1];
-    ski.pending_age += dt;
-    if ski.pending_age < 0.014 {
-        return;
-    }
-    ski.pending_age = 0.0;
-    let speed = velocity.length();
-    let slip = report.slip_speed;
-    // Snow leaves on the side the ski slides toward. An edged ski faces the
-    // outside of the turn and pushes snow that way. A flat one sheds both ways.
-    let to_left = clamp(
-        0.5 + 0.5 * clamp(slip / 0.4, -1.0, 1.0) + 3.0 * report.edge_angle,
-        0.0,
-        1.0,
-    );
-    for i in 0..2 {
-        let whole = ski.pending[i];
-        if whole < 1.0e-5 {
-            continue;
-        }
-        let rho = ski.pending_density[i] / whole;
-        ski.pending[i] = 0.0;
-        ski.pending_density[i] = 0.0;
-        for (side, share) in [(1.0, to_left), (-1.0, 1.0 - to_left)] {
-            let mass = whole * share;
-            if mass <= 0.0 {
-                continue;
-            }
-            let s = if i == 0 { 0.35 } else { -0.30 };
-            let at = pose.point(DVec3::new(0.0, 0.03, s))
-                + lateral * side * (0.5 * ski.shape.waist + 0.05);
-            if speed < 2.5 {
-                tiles.deposit(at.x, at.z, mass, 0.08, 200.0);
-                continue;
-            }
-            let out = 0.8 + 0.55 * fabs(slip) + 0.10 * speed;
-            let up = 0.6 + 0.16 * speed + 0.25 * fabs(slip);
-            let edge = [
-                pose.point(DVec3::new(0.0, 0.0, 0.7)),
-                pose.point(DVec3::new(0.0, 0.0, -0.7)),
-            ];
-            spray.throw(Thrown {
-                parcel: Parcel {
-                    position: at,
-                    velocity: velocity * 0.55 + lateral * side * out + DVec3::Y * up,
-                    mass,
-                    density: rho,
-                    age: 0.0,
-                },
-                edge,
-                previous_edge: [edge[0] - velocity * 0.014, edge[1] - velocity * 0.014],
-                span: 0.014,
-            });
-        }
-    }
 }
 
 #[cfg(test)]
