@@ -220,8 +220,11 @@ pub(super) fn draw_skiing(
         );
     }
 
-    // 6. Crash banner with instant Replay & Restart buttons.
-    if !session.scout_from_overview && session.last_snapshot.mode == SkierMode::Crashed {
+    // 6. Crash banner with instant Replay & Restart buttons. Not for a slip that
+    // is over in a second, and gone as soon as the skier gets up.
+    let down = session.last_snapshot.mode == SkierMode::Crashed;
+    let long = session.crash_timer > 1.3 && session.last_snapshot.rise == 0.0;
+    if !session.scout_from_overview && down && long {
         let bw = 420.0 * scale;
         let bh = 96.0 * scale;
         let rect = Rect::from_center_size(
@@ -283,7 +286,8 @@ pub(super) fn draw_skiing(
             device,
             session.pad_style(),
             &[
-                (PromptGlyph::HoldRestart, "Restart"),
+                (PromptGlyph::Confirm, "Get Up"),
+                (PromptGlyph::TapRestart, "Restart Now"),
                 (PromptGlyph::ActionY, "Watch Replay"),
                 (PromptGlyph::LookBack, "Look Back"),
                 (PromptGlyph::Pause, "Pause"),

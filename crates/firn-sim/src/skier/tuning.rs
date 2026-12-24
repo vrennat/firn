@@ -354,7 +354,7 @@ impl Default for SkierTuning {
             absorb: 4.5,
             flight: FlightTuning::default(),
             pop: PopTuning::default(),
-            tuck_from: [4.0, 8.0],
+            tuck_from: [8.5, 11.0],
             rise_time: 0.465,
             extend_time: 0.12,
             leg_spring: [130.0, 24.1],

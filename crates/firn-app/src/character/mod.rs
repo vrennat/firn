@@ -7,6 +7,7 @@
 pub mod animate;
 mod clear;
 pub mod draw;
+mod fall;
 mod flight;
 pub mod ik;
 mod joints;
@@ -65,6 +66,9 @@ pub struct CharacterTuning {
     /// how much it shakes, and how much farther it may open, rad.
     pub hem_wind: [f64; 3],
     pub ragdoll_blend_secs: f64,
+    /// The same after getting up, and how long the skier brushes snow off then.
+    pub rise_blend_secs: f64,
+    pub brush_secs: f64,
     pub snow_cling_fade_secs: f64,
     pub micro_shake_scale: f64,
     pub breathing_hz: f64,

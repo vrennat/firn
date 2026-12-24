@@ -3,7 +3,10 @@
 //! are joined into bands about half a metre long, small enough to keep, so an
 //! old track can be printed again as sharply as a new one.
 use crate::poles::FIRST as POLES;
-use firn_sim::{math::smoothstep, snow::SkiMark};
+use firn_sim::{
+    math::smoothstep,
+    snow::{BODY, SkiMark},
+};
 use glam::{DVec2, IVec2, Vec3Swizzles};
 use std::collections::HashMap;
 
@@ -30,9 +33,10 @@ pub struct Band {
     pub half_width: f32,
     /// Below the untouched snow on the left and the right of `path`, m.
     pub depth: [f32; 2],
-    /// How much the ski wiped the snow and did not cut it, 0 to 1.
+    /// How much the ski wiped the snow and did not cut it, 0 to 1. For a body,
+    /// how much it slid and did not just lie there.
     pub skid: f32,
-    /// Pa. A pole has [`POLE`] instead.
+    /// Pa. A pole has [`POLE`] instead, and a fallen body [`LIMB`].
     pub pressure: f32,
     /// How hard the snow is, 0 to 1 for ice.
     pub hardness: f32,
@@ -40,6 +44,9 @@ pub struct Band {
 
 /// The pressure of a band that a pole left.
 pub const POLE: f32 = -1.;
+
+/// The pressure of a band that a part of a fallen body left.
+pub const LIMB: f32 = -2.;
 
 /// Whether this is a tenth of a ski that slides sideways, and not the bit of
 /// track that a tail leaves. The solver makes those 8 cm long at most, and the
@@ -171,6 +178,10 @@ impl Bands {
 
     pub fn add(&mut self, marks: &[SkiMark]) {
         for m in marks {
+            if m.ski >= BODY {
+                self.keep(limb(m));
+                continue;
+            }
             let pen = usize::from(m.ski).min(3);
             if wipes(m) {
                 self.skid(pen, m);
@@ -310,6 +321,19 @@ pub fn single(m: &SkiMark, sweep: DVec2, aside: f64) -> Band {
     let wide = f64::from(m.half_width) * m.across.xz().length();
     let print = (sweep + half * 2.).length();
     Band::new([at - sweep - half, at + half], wide, print, m, aside)
+}
+
+/// A mark of a body. It goes from one end to the other already.
+pub fn limb(m: &SkiMark) -> Band {
+    Band {
+        at: m.position.xz().as_vec2().to_array(),
+        path: (m.along.xz() * f64::from(m.length)).as_vec2().to_array(),
+        half_width: m.half_width,
+        depth: m.depth,
+        skid: smoothstep(0.2, 2., m.slip.into()) as f32,
+        pressure: LIMB,
+        hardness: m.hardness,
+    }
 }
 
 /// Slices of a clean track, joined. Each overlaps the one before by half.

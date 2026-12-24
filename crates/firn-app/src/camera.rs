@@ -1,6 +1,7 @@
 //! Cameras: the views to ski with, scout free-flight, uphill look-back, 3D
 //! mountain overview, attract, and replay conversion (SPEC section 13.1).
 
+mod fall;
 mod flight;
 pub mod lens;
 pub mod rig;
@@ -39,6 +40,8 @@ pub struct Settings {
     pub chest: Rig,
     pub ski: Rig,
     pub drone: Rig,
+    /// Every view during a fall.
+    pub fall: fall::Tuning,
     /// The chase view as it was before 2026-12-24, for the old look.
     pub old: Rig,
 }
@@ -234,6 +237,8 @@ pub struct Camera {
     angles: DVec2,
     velocity: DVec2,
     free: DVec3,
+    /// The way the last picture looked.
+    way: DVec3,
     trauma: f64,
     landing: f64,
     ready: bool,
@@ -247,6 +252,7 @@ pub struct Camera {
     drift: DVec3,
     last_velocity: DVec3,
     glass: f64,
+    witness: fall::Witness,
     flight: flight::Flight,
     overview_eye: DVec3,
     overview_target: DVec3,
@@ -270,6 +276,7 @@ impl Default for Camera {
             angles: DVec2::ZERO,
             velocity: DVec2::ZERO,
             free: DVec3::ZERO,
+            way: DVec3::Z,
             trauma: 0.0,
             landing: 0.0,
             ready: false,
@@ -281,6 +288,7 @@ impl Default for Camera {
             drift: DVec3::ZERO,
             last_velocity: DVec3::ZERO,
             glass: 0.0,
+            witness: fall::Witness::default(),
             flight: flight::Flight::default(),
             overview_eye: DVec3::ZERO,
             overview_target: DVec3::ZERO,
@@ -312,6 +320,7 @@ impl Camera {
         self.trauma = 0.0;
         self.landing = 0.0;
         self.glass = 0.0;
+        self.witness = Default::default();
         self.flight = Default::default();
     }
 
@@ -459,34 +468,41 @@ impl Camera {
     ) -> View {
         let dt = dt.min(0.05);
         self.feel(s, dt);
-        self.flight.step(&self.cfg.air, s, terrain, dt);
-        let mut rig = self.rig();
-        if rig.worn && s.mode == SkierMode::Crashed {
-            // A tumbling picture makes people sick. Step back and watch.
-            rig = self.cfg.close;
+        if self.mode != Mode::Scout && self.ready {
+            let (c, last) = (self.cfg.fall, [self.free, self.way]);
+            self.witness.step(&c, s, terrain, dt, last, look);
         }
+        self.flight.step(&self.cfg.air, s, terrain, dt);
+        let rig = self.rig();
+        let share = self.witness.weight();
         let speed = s.velocity.length();
         let calm = if self.reduced_motion { 0.0 } else { 1.0 };
-        let eye;
-        let direction;
+        let mut eye;
+        let mut direction;
         if self.mode == Mode::Scout {
             (eye, direction) = self.fly(terrain, dt, input, look);
         } else {
             let slope = self.turn(s, terrain, dt, look, &rig);
+            if share >= 1. {
+                // Nothing to swing round to when the skier stands again.
+                (self.angles.x, self.velocity.x) = (self.witness.yaw(), 0.);
+            }
             (eye, direction) = if rig.worn {
                 self.ride_along(s, dt, slope, &rig)
             } else {
                 self.follow(s, terrain, dt, slope, &rig, calm)
             };
         }
+        if share > 0. {
+            (eye, direction) = self.witness.mix(s.com, [eye, direction]);
+        }
         self.ready = true;
         let jolt = rig.shake * self.trauma.powi(2) * self.shake * calm;
-        let mut eye = eye;
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + rig.floor);
-        self.free = eye;
+        (self.free, self.way) = (eye, direction);
         eye += jolt * DVec3::new((113. * s.time).sin(), (87. * s.time).sin(), 0.);
         let shot = Shot {
-            bend: rig.lens.bend * self.curve,
+            bend: (rig.lens.bend + (self.cfg.fall.bend - rig.lens.bend) * share) * self.curve,
             shutter: rig.shutter,
             stops: rig.stops,
             glass: self.glass * calm,
@@ -503,11 +519,13 @@ impl Camera {
         let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
         let widen = rig.lens.widen * calm * (speed / 32.).min(1.)
             + self.cfg.air.wide * calm * self.flight.share(rig.aloft);
+        let widen = widen * (1. - share);
+        let fov = rig.lens.fov + (self.cfg.fall.fov - rig.lens.fov) * share;
         View {
             eye,
             direction,
             roll: (rig.roll * s.control.edge_target + jolt * (69. * s.time).sin()) * calm,
-            fov: (rig.lens.fov + wider + widen).clamp(25., 115.),
+            fov: (fov + wider + widen).clamp(25., 115.),
             shot,
         }
     }
@@ -525,7 +543,10 @@ impl Camera {
                 SimEvent::BodyImpact { speed, .. } | SimEvent::ObstacleHit { speed, .. } => {
                     self.trauma = (speed / 9.).min(1.)
                 }
-                SimEvent::Crash { .. } => self.trauma = 1.,
+                // A slip is no bang.
+                SimEvent::Crash { .. } => {
+                    self.trauma = smoothstep(2., 16., s.velocity.length());
+                }
                 _ => {}
             }
         }
@@ -533,13 +554,14 @@ impl Camera {
         let deep = s.skis.iter().map(|k| k.sinkage).fold(0., f64::max);
         let speed = s.velocity.length();
         let hit = firn_sim::math::smoothstep(0.16, 0.45, deep) * (speed / 18.).min(1.);
-        let hit = if s.mode == SkierMode::Crashed && speed > 1. {
-            1.
+        // In a fall it steps back out of the snow, and has to show the skier.
+        let (hit, dry) = if s.mode == SkierMode::Crashed {
+            (0., 3.5)
         } else {
-            hit * 0.5
+            (hit * 0.5, 0.16 + 0.02 * speed)
         };
         self.glass += (hit - self.glass).max(0.) * (1. - (-1.6 * dt).exp());
-        self.glass *= (-(0.16 + 0.02 * speed) * dt).exp();
+        self.glass *= (-dry * dt).exp();
     }
 
     /// Swings the camera round to the way the skier travels, not where his skis

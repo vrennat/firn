@@ -8,6 +8,8 @@ use crate::terrain::Terrain;
 #[derive(Clone, Copy, Default)]
 struct Print {
     body: usize,
+    /// Which of the points of the body this is.
+    point: usize,
     local: DVec3,
     from: DVec3,
     n: DVec3,
@@ -19,7 +21,8 @@ struct Print {
     broken: bool,
     firm: bool,
     mu: f64,
-    drag: f64,
+    ice: f64,
+    powder: f64,
 }
 
 #[derive(Default)]
@@ -94,7 +97,7 @@ impl Ragdoll {
                     h,
                     i,
                     b,
-                    local,
+                    (k, local),
                     r,
                     free,
                 );
@@ -114,7 +117,7 @@ impl Contacts {
         h: f64,
         i: usize,
         b: &mut Body,
-        local: DVec3,
+        (point, local): (usize, DVec3),
         r: f64,
         free: bool,
     ) {
@@ -202,10 +205,10 @@ impl Contacts {
         }
         let print = Print {
             body: i,
+            point,
             mu,
-            drag: 8. + 3. * f64::from(p.surface.weight(SurfaceKind::Powder))
-                - (1.75 + 5.25 * crate::math::smoothstep(0.8, 0.7, n.y))
-                    * f64::from(p.surface.weight(SurfaceKind::Ice)),
+            ice: f64::from(p.surface.weight(SurfaceKind::Ice)),
+            powder: f64::from(p.surface.weight(SurfaceKind::Powder)),
             local,
             from,
             n,
@@ -227,28 +230,51 @@ impl Contacts {
         self.counts[index] += 1;
     }
 
-    // Dampen the connected rig about its centre of mass. A shared scale
-    // keeps internal motion from changing the slide speed or direction.
-    pub fn damp(&self, rag: &mut Ragdoll, old: &[Body; N], h: f64) {
+    /// Slows the slide of the whole body, how it rolls and how its limbs fly
+    /// about, each in its own way, so that none of them changes the others.
+    pub fn damp(&self, rag: &mut Ragdoll, terrain: &dyn Terrain, old: &[Body; N], h: f64) {
+        let t = rag.tune.clone();
         let skis = &self.skis[..self.counts[1]];
         let contact = self.prints[..self.counts[0]]
             .first()
             .or_else(|| skis.iter().find(|p| rag.linked(p.body)));
-        let mut mass = 0.;
+        let w = rag.whole();
         let mut before = DVec3::ZERO;
-        let mut centre = DVec3::ZERO;
         for i in rag.order {
             if rag.linked(i) {
-                let b = rag.bodies[i];
-                mass += b.mass;
-                before += old[i].velocity * b.mass;
-                centre += b.velocity * b.mass;
+                before += old[i].velocity * old[i].mass;
             }
         }
-        centre /= mass;
-        let mut slide = centre;
+        before /= w.mass;
+        let touch = f64::from(u8::from(contact.is_some()));
+        rag.grip += (touch - rag.grip) * (h / 0.12).min(1.);
+        let mut slide = w.velocity;
+        let mut spin = w.spin;
         if let Some(p) = contact {
-            slide = p.brake(centre, before / mass, p.drag * h);
+            let late = (rag.elapsed - t.patience[0]).max(0.) * t.patience[1]
+                + if rag.asked {
+                    t.rise.dig * before.length()
+                } else {
+                    0.
+                };
+            // Nobody stays on a wall. They go on to where one can stand.
+            let [wall, slope] = t.walls;
+            let hold = if rag.elapsed < t.timeout {
+                crate::math::smoothstep(wall, slope, p.n.y)
+            } else {
+                1.
+            };
+            let loss = (p.loss(&t.slides, before.length()) + late) * rag.grip * hold;
+            slide = p.brake(slide, before, loss * h);
+            // The snow holds on below the middle of the body: over it goes.
+            let high = (w.com.y - terrain.height(w.com.x, w.com.z)) * p.n.y;
+            let trip = -p.n * (high.clamp(0., 1.) * t.trip);
+            let caught = slide - w.velocity;
+            let turn = trip.cross((caught - p.n * caught.dot(p.n)) * w.mass);
+            // Its own weight keeps a body that lies flat from rolling.
+            let weight = w.mass * crate::math::G * p.n.y * t.lying * h;
+            let left = (turn.length() - weight).max(0.);
+            spin += w.inertia.inverse() * (turn.normalize_or_zero() * left);
             // Damp the last of the sinking motion once the body is down.
             if p.body < SKI && slide.length_squared() < 1. {
                 slide /= 1. + 80. * h;
@@ -258,24 +284,33 @@ impl Contacts {
             .last_contact
             .is_some_and(|time| rag.elapsed - time < 0.35)
         {
-            // Brief skips between impacts shouldn't accelerate the slide.
-            slide = centre.clamp_length_max(before.length() / mass);
+            // Brief skips between impacts shouldn't accelerate the slide. The
+            // body still falls, or it would hang in the air.
+            let flat = slide
+                .with_y(0.)
+                .clamp_length_max(before.with_y(0.).length());
+            slide = flat.with_y(slide.y);
         }
-        let mut scale = 1. / (1. + h * if contact.is_some() { 2.5 } else { 0.8 });
+        let k = usize::from(contact.is_none());
+        let mut limbs = 1. / (1. + h * t.limb_damping[k]);
+        let still = contact.is_some() && slide.length_squared() < 1.;
+        let roll = 1. / (1. + h * (t.roll_damping[k] + if still { 4. } else { 0. }));
         for i in rag.order {
             if rag.linked(i) {
-                let speed = (rag.bodies[i].velocity - centre).length();
-                if speed * scale > 4. {
-                    scale = 4. / speed;
-                }
+                let b = &rag.bodies[i];
+                let own = b.velocity - w.velocity - w.spin.cross(b.pose.p - w.com);
+                limbs = limbs.min(t.limb_speed / own.length().max(1e-9));
             }
         }
+        let spin = spin.clamp_length_max(t.roll_speed) * roll;
         for i in rag.order {
             let linked = rag.linked(i);
             let b = &mut rag.bodies[i];
             if linked {
-                b.velocity = slide + (b.velocity - centre) * scale;
-                b.spin = b.spin.clamp_length_max(8.) * scale;
+                let r = b.pose.p - w.com;
+                let own = b.velocity - w.velocity - w.spin.cross(r);
+                b.velocity = slide + spin.cross(r) + own * limbs;
+                b.spin = spin + (b.spin - w.spin).clamp_length_max(14.) * limbs;
             } else {
                 // Brake arms dig in even when the rails carry very little load.
                 if let Some(p) = skis.iter().find(|p| p.body == i) {
@@ -284,10 +319,11 @@ impl Contacts {
                         old[i].velocity,
                         (6. + 0.045 * b.velocity.length_squared()) * h,
                     );
+                    b.spin /= 1. + 3. * h;
                 }
-                b.velocity = b.velocity.clamp_length_max(16.);
+                b.velocity = b.velocity.clamp_length_max(24.);
                 b.velocity /= 1. + h * 0.12 * (b.velocity.length() - 8.).max(0.);
-                b.spin = b.spin.clamp_length_max(5.) / (1. + 2. * h);
+                b.spin = b.spin.clamp_length_max(9.) / (1. + 0.4 * h);
             }
         }
     }
@@ -300,6 +336,7 @@ impl Contacts {
         spray: &mut Spray,
         h: f64,
     ) {
+        rag.trace.lift(h);
         for print in self.prints[..self.counts[0]]
             .iter()
             .chain(&self.skis[..self.counts[1]])
@@ -339,6 +376,9 @@ impl Contacts {
             }
             let d = depth.max(print.depth.min(max_d)).min(max_d);
             if d > 0. {
+                let part = (print.body, print.point, &rag.bodies[print.body]);
+                let speed = print.slip.length();
+                (rag.trace).touch(terrain, part, end, d, print.radius, speed);
                 rag.displaced += print.mark(
                     end,
                     d,
@@ -355,6 +395,13 @@ impl Contacts {
 }
 
 impl Print {
+    /// How much speed this snow takes from a body on it, m/s².
+    fn loss(&self, [firm, powder, ice]: &[Slide; 3], speed: f64) -> f64 {
+        let steep = crate::math::smoothstep(0.92, 0.72, self.n.y);
+        let of = |s: &Slide| (s.least + s.rise * speed - s.steep * steep).max(0.);
+        lerp(lerp(of(firm), of(powder), self.powder), of(ice), self.ice)
+    }
+
     // Limit bounce and ensure a minimum deceleration along the snow.
     // Keep any stronger braking already supplied by the contact solve.
     fn brake(&self, v: DVec3, old: DVec3, loss: f64) -> DVec3 {
@@ -378,13 +425,7 @@ impl Print {
         let side = self.n.cross(self.slip).normalize_or(DVec3::X) * if mirrored { -1. } else { 1. };
         let span = side * self.radius.max(CELL);
         let steps = (ceil(travel.length() / CELL) as usize).max(1);
-        let width = if self.radius >= 0.12 {
-            2
-        } else if self.radius > 0.08 {
-            1
-        } else {
-            0
-        };
+        let width = marks::reach(self.radius);
         // A sliding body scuffs the surface even on very stiff snow.
         let d = if self.firm && self.body < SKI {
             d.max(t.firm_sink * (self.speed / 4.).min(1.))

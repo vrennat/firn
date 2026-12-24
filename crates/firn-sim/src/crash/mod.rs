@@ -7,11 +7,20 @@ use crate::snow::ContactProfile;
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
+mod apart;
 mod joints;
+mod marks;
+mod muscles;
 mod obstacles;
 mod rig;
+mod rise;
 mod snow;
+pub mod trial;
+pub use marks::press;
+use muscles::Mind;
 use rig::Joint;
+use rise::Rise;
+pub use rise::RiseTuning;
 
 const SKI: usize = RAGDOLL_BODIES;
 const N: usize = SKI + 2;
@@ -19,7 +28,7 @@ const SHANK: [usize; 2] = [11, 13];
 const ANKLE: DVec3 = DVec3::new(0., 0.14, -0.03);
 
 /// Foot pose origins are on the ski base, including for an open binding.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CrashStart {
     pub upper: Body,
     pub pelvis: Body,
@@ -28,7 +37,44 @@ pub struct CrashStart {
     pub seed: u64,
 }
 
-/// Angles in radians. Ball limits are [swing half angle, twist half angle].
+/// How the skier acts in a fall. Speeds in m/s, spins in rad/s, times in s.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MindTuning {
+    /// Holds the last stance until the first time, and has let go at the second.
+    pub brace: [f64; 2],
+    /// Whole-body spin from which the skier makes themselves small.
+    pub rolling: [f64; 2],
+    /// Time to notice that, and to find the strength again after a blow.
+    pub notice: f64,
+    pub recover: f64,
+    /// Turning the feet ahead while sliding: N m for a radian, N m for a
+    /// rad/s against it, and the most of it, N m.
+    pub turn: [f64; 3],
+}
+
+impl Default for MindTuning {
+    fn default() -> Self {
+        Self {
+            brace: [0.12, 0.45],
+            rolling: [2.5, 5.],
+            notice: 0.10,
+            recover: 0.45,
+            turn: [120., 50., 150.],
+        }
+    }
+}
+
+/// How fast snow of one kind stops a body on it, whatever the slope: m/s² at a
+/// standstill, more for every m/s, and less for steep slopes.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Slide {
+    pub least: f64,
+    pub rise: f64,
+    pub steep: f64,
+}
+
+/// Angles in radians, about the axes of the part nearer to the pelvis.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CrashTuning {
@@ -36,35 +82,56 @@ pub struct CrashTuning {
     pub iterations: usize,
     pub masses: [f64; N],
     pub radii: [f64; SKI],
-    pub spine: [f64; 2],
-    pub neck: [f64; 2],
-    pub shoulder: [f64; 2],
-    pub wrist: [f64; 2],
-    pub hip: [f64; 2],
-    pub ankle: [f64; 2],
-    pub knee: f64,
-    pub elbow: f64,
-    /// Lower and upper spine, neck, shoulder, elbow, wrist, hip, knee, ankle.
-    pub tuck_pitch: [f64; 9],
-    /// Relative spring, damping and torque scales in tuck_pitch order.
-    pub motor_gain: [f64; 9],
-    pub shoulder_turn: f64,
-    pub hip_splay: f64,
-    /// Neutral pitch for spine, shoulder, hip, boot.
-    pub neutral_pitch: [f64; 4],
-    pub motor_stiffness: f64,
-    pub motor_damping: f64,
-    pub motor_torque: f64,
+    /// Room each limb takes against the other limbs, m.
+    pub widths: [f64; N],
+    /// Each limit: pitch of the middle, how far back and forward from there, in
+    /// and out, and how far it turns to each side.
+    pub spine: [f64; 6],
+    pub neck: [f64; 6],
+    pub shoulder: [f64; 6],
+    pub wrist: [f64; 6],
+    pub hip: [f64; 6],
+    pub boot: [f64; 6],
+    pub knee: [f64; 2],
+    pub elbow: [f64; 2],
+    /// Pull of the muscles, N m for a radian, damping, N m s, and the most
+    /// torque: spine, neck, shoulder, elbow, wrist, hip, knee, boot, and none.
+    pub muscles: [[f64; 3]; 9],
+    /// The most work of all muscles together, W.
     pub motor_power: f64,
+    pub mind: MindTuning,
+    pub rise: RiseTuning,
+    /// A blow this hard, m/s, takes the strength away for a moment.
     pub limp_speed: f64,
-    pub limp_seconds: f64,
     pub twist_release: f64,
     pub lean_release: f64,
     pub release_seconds: f64,
+    /// How much harder the bindings hold at walking speed.
+    pub slow_hold: f64,
+    /// How fast the spring of a binding throws the ski off, m/s, and its spin.
+    pub pop: [f64; 2],
     pub friction: f64,
     pub ice_friction: f64,
     pub static_gain: f64,
     pub grip_speed: f64,
+    /// Groomed snow, powder and ice.
+    pub slides: [Slide; 3],
+    /// After this many seconds every slide slows down more and more, m/s³.
+    pub patience: [f64; 2],
+    /// Damping of limbs against the body, and of the whole body rolling, 1/s:
+    /// on the snow and in the air.
+    pub limb_damping: [f64; 2],
+    pub roll_damping: [f64; 2],
+    /// Fastest limb against the body, m/s, and fastest roll, rad/s.
+    pub limb_speed: f64,
+    pub roll_speed: f64,
+    /// How much the snow that slows the body also throws it over, 0 to 1.
+    pub trip: f64,
+    /// Half as wide as a body lies on the snow, m. Less torque does not roll it.
+    pub lying: f64,
+    /// Upward part of the slope's normal where nothing holds a body, and from
+    /// where on everything does. 0.6 is 53 degrees steep.
+    pub walls: [f64; 2],
     pub brake: f64,
     pub brake_arm: f64,
     pub edge_grip: f64,
@@ -90,6 +157,12 @@ pub struct CrashTuning {
     pub timeout: f64,
 }
 
+impl CrashTuning {
+    fn width(&self, i: usize) -> f64 {
+        self.widths[i]
+    }
+}
+
 impl Default for CrashTuning {
     fn default() -> Self {
         Self {
@@ -102,32 +175,67 @@ impl Default for CrashTuning {
                 0.145, 0.135, 0.16, 0.12, 0.07, 0.06, 0.055, 0.07, 0.06, 0.055, 0.095, 0.085,
                 0.095, 0.085, 0.10,
             ],
-            spine: [0.46, 0.40],
-            neck: [0.78, 1.15],
-            shoulder: [1.85, 1.15],
-            wrist: [0.54, 0.45],
-            hip: [1.37, 0.72],
-            ankle: [0.46, 0.26],
-            knee: 2.45,
-            elbow: 2.52,
-            tuck_pitch: [0.42, 0.36, 0.43, -0.83, -1.95, -0.1, -1.28, 1.68, -0.25],
-            motor_gain: [2., 2., 0.65, 0.65, 0.42, 0.08, 1.4, 1.3, 1.],
-            shoulder_turn: 0.32,
-            hip_splay: 0.16,
-            neutral_pitch: [0.12, -0.76, -0.68, -0.26],
-            motor_stiffness: 20.,
-            motor_damping: 2.1,
-            motor_torque: 16.,
-            motor_power: 90.,
-            limp_speed: 7.,
-            limp_seconds: 0.32,
+            widths: [
+                0.13, 0.12, 0.14, 0.115, 0.055, 0.05, 0.05, 0.055, 0.05, 0.05, 0.08, 0.075, 0.08,
+                0.075, 0.09, 0.03, 0.03,
+            ],
+            spine: [0., -0.26, 0.45, 0.28, 0.28, 0.24],
+            neck: [0., -0.78, 0.68, 0.45, 0.45, 1.05],
+            shoulder: [-0.85, -1.55, 1.40, 0.50, 1.55, 0.95],
+            wrist: [0., -0.5, 0.5, 0.3, 0.3, 0.4],
+            hip: [-0.87, -1.12, 1.08, 0.30, 0.72, 0.60],
+            boot: [-0.26, -0.24, 0.24, 0.12, 0.12, 0.10],
+            knee: [0.05, 2.40],
+            elbow: [-2.40, -0.08],
+            muscles: [
+                [260., 22., 170.],
+                [60., 4., 40.],
+                [70., 7., 55.],
+                [45., 2.6, 40.],
+                [6., 0.25, 6.],
+                [240., 28., 170.],
+                [160., 12., 130.],
+                [500., 14., 260.],
+                [0.; 3],
+            ],
+            motor_power: 700.,
+            mind: MindTuning::default(),
+            rise: RiseTuning::default(),
+            limp_speed: 6.,
             twist_release: 70.,
             lean_release: 280.,
             release_seconds: 0.015,
+            slow_hold: 3.,
+            pop: [2.2, 3.5],
             friction: 0.36,
             ice_friction: 0.095,
             static_gain: 0.65,
             grip_speed: 1.8,
+            slides: [
+                Slide {
+                    least: 4.5,
+                    rise: 0.14,
+                    steep: 2.5,
+                },
+                Slide {
+                    least: 6.5,
+                    rise: 0.25,
+                    steep: 2.5,
+                },
+                Slide {
+                    least: 3.0,
+                    rise: 0.06,
+                    steep: 2.0,
+                },
+            ],
+            patience: [3., 1.5],
+            limb_damping: [3.5, 1.5],
+            roll_damping: [0.7, 0.15],
+            limb_speed: 6.,
+            roll_speed: 9.,
+            trip: 0.8,
+            lying: 0.08,
+            walls: [0.55, 0.68],
             brake: 0.55,
             brake_arm: 0.12,
             edge_grip: 0.72,
@@ -141,7 +249,7 @@ impl Default for CrashTuning {
             displace_max: 0.6,
             firm_stiffness: 1e6,
             firm_sink: 0.003,
-            soft_sink: 0.48,
+            soft_sink: 0.28,
             spray_lift: 0.75,
             spray_carry: 0.32,
             spray_max_speed: 8.,
@@ -187,12 +295,25 @@ pub struct Ragdoll {
     elapsed: f64,
     quiet: f64,
     last_contact: Option<f64>,
-    limp: f64,
+    /// Speed of the whole body, m/s, before the last step.
+    speed: f64,
+    /// How firmly the body lies on the snow, 0 to 1.
+    grip: f64,
+    mind: Mind,
+    /// The hardest blow so far, m/s, and how many trees and rocks were hit.
+    worst: f64,
+    hits: usize,
+    /// How long the body has been lying or sliding quietly.
+    rested: f64,
+    /// The player asked to go on.
+    asked: bool,
+    rise: Option<Rise>,
     /// Against the ground, and against trees and rocks.
     blows: [Blows; 2],
     overload: [f64; 2],
     work: f64,
     displaced: f64,
+    trace: marks::Trace,
 }
 
 impl Ragdoll {
@@ -211,6 +332,10 @@ impl Ragdoll {
     }
     pub fn motor_work(&self) -> f64 {
         self.work
+    }
+    /// Marks on the snow since the last call, oldest first.
+    pub fn marks(&mut self) -> alloc::vec::Vec<crate::snow::SkiMark> {
+        self.trace.marks.drain()
     }
     pub fn displaced_mass(&self) -> f64 {
         self.displaced
@@ -235,6 +360,7 @@ impl Ragdoll {
     /// Fill only crash-owned fields. Time, tick and event collection belong to the caller.
     pub fn write_snapshot(&self, out: &mut Snapshot) {
         out.mode = SkierMode::Crashed;
+        out.rise = self.rising();
         out.ragdoll = core::array::from_fn(|i| self.bodies[i].pose);
         out.pelvis = out.ragdoll[0];
         out.upper = out.ragdoll[2];
@@ -288,7 +414,12 @@ impl Ragdoll {
         self.elapsed = 0.;
         self.quiet = 0.;
         self.last_contact = None;
-        self.limp = 2.;
+        self.rise = None;
+        self.asked = false;
+        self.rested = 0.;
+        self.hits += 1;
+        self.mind.tone = 0.;
+        self.tune.mind.recover = 2.;
         self.tune.timeout = 25.;
         self.tune.air_drag = 0.0006;
     }
@@ -303,7 +434,17 @@ impl Ragdoll {
         dt: f64,
         mut event: impl FnMut(SimEvent),
     ) {
-        if !dt.is_finite() || dt <= 0. || self.finished() {
+        if !dt.is_finite() || dt <= 0. {
+            return;
+        }
+        if self.rise.is_some() {
+            self.elapsed += dt;
+            return self.climb(terrain, dt);
+        }
+        if self.finished() {
+            self.elapsed += dt;
+            self.rested += dt;
+            self.mind.tone += (1. - self.mind.tone) * (dt / self.tune.mind.recover).min(1.);
             return;
         }
         if self.elapsed == 0. {
@@ -320,7 +461,6 @@ impl Ragdoll {
             let old = self.bodies;
             let work = self.work;
             self.elapsed += h;
-            self.limp = (self.limp - h).max(0.);
             for b in &mut self.blows {
                 b.fade(h);
             }
@@ -328,8 +468,9 @@ impl Ragdoll {
                 b.velocity.y -= G * h;
                 b.velocity /= 1. + h * self.tune.air_drag * b.velocity.length();
             }
-            self.motors(h);
+            self.act(terrain, h);
             let contacts = self.contacts(terrain, tiles, h);
+            self.worst = self.worst.max(contacts.peak);
             if contacts.peak > self.tune.impact_speed {
                 if self.blows[0].new_blow(contacts.peak) {
                     event(SimEvent::BodyImpact {
@@ -338,12 +479,11 @@ impl Ragdoll {
                     });
                 }
                 if contacts.peak > self.tune.limp_speed {
-                    self.limp = self.tune.limp_seconds;
+                    self.stun(contacts.peak);
                 }
             }
-            self.separate(h);
             let joint = self.solve(h);
-            contacts.damp(self, &old, h);
+            contacts.damp(self, terrain, &old, h);
             let hit = self.obstacles(terrain, &old, &mut event, h);
             contacts.commit(self, terrain, tiles, spray, h);
             self.limit_energy(&old, self.work - work);
@@ -352,6 +492,7 @@ impl Ragdoll {
                 let external = q * (contacts.torque[i] + hit[i]);
                 let constraint = q * joint[i];
                 if self.binding(i, external, constraint, h) {
+                    self.throw_ski(i);
                     event(SimEvent::BindingRelease { ski: i });
                 }
             }
@@ -375,8 +516,12 @@ impl Ragdoll {
         if !self.attached[i] {
             return false;
         }
-        let over =
-            |v: DVec3| v.y.abs() > self.tune.twist_release || v.x.abs() > self.tune.lean_release;
+        // Nobody walks out of a binding in a slow slip.
+        let slow = 1. - crate::math::smoothstep(2., 7., self.speed);
+        let hold = 1. + self.tune.slow_hold * slow;
+        let over = |v: DVec3| {
+            v.y.abs() > self.tune.twist_release * hold || v.x.abs() > self.tune.lean_release * hold
+        };
         if over(external) || over(constraint) {
             self.overload[i] += h;
         } else {
@@ -387,6 +532,26 @@ impl Ragdoll {
             return true;
         }
         false
+    }
+
+    /// A blow knocks the strength out for a moment.
+    fn stun(&mut self, speed: f64) {
+        let left = (self.tune.limp_speed / speed - 0.5).clamp(0., 1.);
+        self.mind.tone = self.mind.tone.min(left);
+    }
+
+    /// The spring of the binding throws the ski up and out, and the leg back.
+    fn throw_ski(&mut self, i: usize) {
+        let [speed, spin] = self.tune.pop;
+        let [leg, ski] = self.bodies.get_disjoint_mut([SHANK[i], SKI + i]).unwrap();
+        let before = leg.kinetic() + ski.kinetic();
+        let side = if i == 0 { 1. } else { -1. };
+        let way = (ski.pose.up() * -0.45 + ski.pose.left() * (0.7 * side) + DVec3::Y * 0.8)
+            .normalize_or(DVec3::Y);
+        ski.velocity += way * speed;
+        leg.velocity -= way * (speed * ski.mass / leg.mass);
+        ski.spin += (ski.pose.left() * -0.8 + ski.pose.up() * side) * spin;
+        self.work += (leg.kinetic() + ski.kinetic() - before).max(0.);
     }
 
     // Split corrections and finite XPBD iteration can do spurious work.
@@ -447,6 +612,7 @@ mod tests {
         };
         for (axis, threshold) in [(DVec3::Y, 70.), (-DVec3::X, 280.)] {
             let mut rag = Ragdoll::from_skier(&start);
+            rag.speed = 10.;
             let mut trip = |load| rag.binding(0, axis * load, DVec3::ZERO, 0.001);
             for _ in 0..14 {
                 assert!(!trip(threshold + 1.));

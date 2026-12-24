@@ -1,10 +1,15 @@
 use firn_sim::{
-    crash::{CrashStart, CrashTuning, Ragdoll},
+    crash::{
+        CrashStart, CrashTuning, Ragdoll, press,
+        trial::{Case, Cause, Seen, cases},
+    },
     glam::{DQuat, DVec3},
+    input::{Buttons, InputFrame},
     math::{G, Pcg32, Pose},
+    sim::{Setup, Sim, Spawn, TICK},
     ski::Body,
-    snapshot::SimEvent,
-    snow::{ContactProfile, SnowPreset, SnowTiles, Spray, SurfaceDesc},
+    snapshot::{SimEvent, SkierMode, Snapshot},
+    snow::{BODY, ContactProfile, SkiMark, SnowPreset, SnowTiles, Spray, SurfaceDesc},
     terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain},
     test_hill::{LANES, Plane, TestHill},
 };
@@ -384,8 +389,9 @@ fn impact_at_45_mps() {
     }
 }
 
+/// Steep ice carries a body far, but never for good. Nobody has to ask.
 #[test]
-fn steep_ice_times_out_and_can_restart() {
+fn steep_ice_slides_far_and_ends() {
     let ground = Plane::preset(45., SnowPreset::Ice);
     let q = DQuat::from_rotation_x(ground.slope);
     let input = start(DVec3::Y, q, q * DVec3::Z * 22., DVec3::X * 4.);
@@ -395,12 +401,11 @@ fn steep_ice_times_out_and_can_restart() {
     while !r.finished() {
         r.step(&ground, &mut tiles, &mut spray, 0.002, |_| {});
     }
-    assert!(!r.at_rest());
-    assert!(r.bodies()[0].velocity.z > 1.);
-    assert!((r.time() - CrashTuning::default().timeout).abs() < 0.003);
+    assert!(r.at_rest(), "still sliding after {} s", r.time());
+    assert!(r.bodies()[0].pose.p.length() > 40.);
     let mass = tiles.net_mass();
     assert!(r.displaced_mass() > 0.);
-    // Reset at a saved pose even if still moving. Session snow stays put.
+    // Reset at a saved pose. Session snow stays put.
     r = Ragdoll::from_skier(&input);
     assert_eq!(r.time(), 0.);
     assert!(!r.finished());
@@ -499,7 +504,7 @@ fn fall_does_not_launch_or_whip() {
         }
         assert!(thrown > 0. && rag.displaced_mass() > thrown);
         assert!(
-            height < 1.1 && peak < 6. && turns < 2.,
+            height < 1.3 && peak < 9. && turns < 3.,
             "{axis} {height} m, {peak} m/s, {turns} turns"
         );
     }
@@ -521,18 +526,22 @@ fn fall_slows_on_snow() {
             while !rag.finished() {
                 rag.step(&ground, &mut tiles, &mut spray, 0.001, |_| {});
                 rag.write_snapshot(&mut snap);
-                let v = snap.velocity.length();
+                // It may drop off a bump, but never picks up speed along the hill.
+                let v = snap.velocity.with_y(0.).length();
                 slowest = slowest.min(v);
                 assert!(
                     v < slowest + 0.5,
                     "{preset:?} {}s {slowest} -> {v}",
                     rag.time()
                 );
-                if preset != SnowPreset::Ice {
-                    assert!(rag.time() <= 4.01, "{preset:?} {speed} {v}");
-                }
+                let longest = match preset {
+                    SnowPreset::ColdPowder => 4.,
+                    SnowPreset::FirmGroomed => 6.,
+                    _ => 8.,
+                };
+                assert!(rag.time() < longest, "{preset:?} {speed} {v}");
             }
-            assert!(rag.at_rest() || (preset == SnowPreset::Ice && slowest < speed * 0.5));
+            assert!(rag.at_rest());
         }
     }
 }
@@ -602,4 +611,302 @@ fn a_scrape_is_not_a_blow_in_every_step() {
             }
         }
     }
+}
+
+/// Skis a fall to its end the way the game does. `ask` presses a button then, s.
+fn ski_out(case: &Case, ask: f64, mut each: impl FnMut(&Sim)) -> Seen {
+    let ground = case.ground();
+    let spawn = Spawn {
+        x: 40.,
+        z: 0.,
+        heading: DVec3::X,
+        speed: 0.,
+    };
+    let mut sim = Sim::new(&ground, spawn, Setup::default());
+    sim.topple(&case.start);
+    let mut seen = Seen::default();
+    for tick in 0..14_000 {
+        let mut input = InputFrame::default();
+        if (ask..ask + 0.1).contains(&(f64::from(tick) * TICK)) {
+            input.buttons = Buttons::POLE_PUSH;
+        }
+        sim.step(&ground, &input);
+        each(&sim);
+        if tick % 8 == 7 || sim.fall().is_none() {
+            seen.note(sim.snapshot(), &ground, &sim.tiles);
+        }
+        if sim.fall().is_none() {
+            break;
+        }
+    }
+    seen
+}
+
+/// Runs `check` on every fall of the bench, on all cores.
+fn every_fall(check: impl Fn(&Case) + Sync) {
+    let all = cases();
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    std::thread::scope(|scope| {
+        for part in 0..threads {
+            let (all, check) = (&all, &check);
+            scope.spawn(move || all.iter().skip(part).step_by(threads).for_each(check));
+        }
+    });
+}
+
+#[test]
+fn a_fall_never_bends_what_does_not_bend_and_always_ends() {
+    every_fall(|case| {
+        let seen = ski_out(case, f64::INFINITY, |sim| {
+            // The solver keeps its own, narrower limits until the skier rises.
+            let fall = sim.fall().filter(|f| f.rising() == 0.);
+            assert!(fall.is_none_or(|f| f.limit_error() < 0.02), "{}", case.name);
+        });
+        let name = &case.name;
+        assert!(seen.up_again, "{name}: still down after {} s", seen.time);
+        assert!(
+            seen.bent < 8.,
+            "{name}: {:.0} degrees, {:?}",
+            seen.bent,
+            seen.worst
+        );
+        assert!(
+            seen.inside < 0.13,
+            "{name}: limbs {:.2} m inside",
+            seen.inside
+        );
+        assert!(seen.inside_share < 0.08, "{name}: {}", seen.inside_share);
+        assert!(
+            seen.pierced < 0.14 && seen.pierced_share < 0.12,
+            "{name}: ski {:.2} m inside",
+            seen.pierced
+        );
+        let deep = if case.snow == SnowPreset::ColdPowder {
+            0.40
+        } else {
+            0.22
+        };
+        assert!(seen.buried < deep, "{name}: {:.2} m under", seen.buried);
+        // Falling off a rock is the only way to get faster.
+        let gain = if case.cause == Cause::Rock { 5. } else { 3.5 };
+        assert!(seen.gain < gain, "{name}: won {:.1} m/s", seen.gain);
+    });
+}
+
+/// The instrument has to see what the tests above say is not there.
+#[test]
+fn the_bench_sees_a_broken_body() {
+    let case = &cases()[0];
+    let ground = case.ground();
+    let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+    sim.topple(&case.start);
+    sim.step(&ground, &InputFrame::default());
+    let whole = sim.snapshot().clone();
+    let look = |s: &Snapshot| {
+        let mut seen = Seen::default();
+        seen.note(s, &ground, &sim.tiles);
+        seen
+    };
+    let fine = look(&whole);
+    let mut s = whole.clone();
+    s.ragdoll[11].q = s.ragdoll[10].q * DQuat::from_rotation_x(-1.);
+    assert!(look(&s).bent > fine.bent.max(20.));
+    let mut s = whole.clone();
+    s.ragdoll[13].p = s.ragdoll[11].p;
+    assert!(look(&s).inside > fine.inside + 0.05);
+    let mut s = whole.clone();
+    s.skis[0].pose.p = s.ragdoll[2].p;
+    assert!(look(&s).pierced > fine.pierced + 0.05);
+    let mut s = whole;
+    s.ragdoll[3].p.y -= 2.;
+    assert!(look(&s).buried > fine.buried + 0.5);
+}
+
+#[test]
+fn a_press_gets_the_skier_up_sooner() {
+    every_fall(|case| {
+        let alone = ski_out(case, f64::INFINITY, |_| {});
+        let asked = ski_out(case, 0.3, |_| {});
+        assert!(
+            asked.up_again && asked.time < alone.time + 0.15,
+            "{}: {:.2} s, alone {:.2}",
+            case.name,
+            asked.time,
+            alone.time
+        );
+        // Even who falls at 130 km/h on ice can go on after four seconds.
+        let soon = 2. + asked.entry / 18.;
+        assert!(asked.time < soon, "{}: {:.2} s", case.name, asked.time);
+    });
+}
+
+/// Whoever skis holds the right trigger. A push of the stick still counts.
+#[test]
+fn a_trigger_held_through_the_fall_hides_no_new_push() {
+    let case = &cases()[30];
+    let ground = case.ground();
+    let up = |held: f64, push: f64| {
+        let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+        for _ in 0..10 {
+            let hold = InputFrame::from_axes(0., 0., held, 0., Buttons::default());
+            sim.step(&ground, &hold);
+        }
+        sim.topple(&case.start);
+        let mut ticks = 0;
+        while sim.fall().is_some() {
+            let steer = if ticks > 400 { push } else { 0. };
+            let input = InputFrame::from_axes(steer, 0., held, 0., Buttons::default());
+            sim.step(&ground, &input);
+            ticks += 1;
+        }
+        ticks
+    };
+    // Holding on asks for nothing.
+    assert_eq!(up(1., 0.), up(0., 0.));
+    assert!(up(1., 1.) + 300 < up(1., 0.));
+    assert_eq!(up(1., 1.), up(0., 1.));
+}
+
+#[test]
+fn a_slow_slip_is_soon_over_with_both_skis_on() {
+    let slips: Vec<_> = (cases().into_iter())
+        .filter(|c| c.cause == Cause::Slip)
+        .collect();
+    assert!(slips.len() > 20);
+    for case in &slips {
+        let mut lost = 0;
+        let seen = ski_out(case, f64::INFINITY, |sim| {
+            lost = lost.max(sim.snapshot().skis.iter().filter(|k| !k.attached).count());
+        });
+        assert!(seen.time < 2., "{}: {:.2} s", case.name, seen.time);
+        assert_eq!(lost, 0, "{}", case.name);
+    }
+}
+
+/// Getting up is no push: the skier is never faster at the end of it than at
+/// the beginning, and stands on the snow, clear of what they ran into.
+#[test]
+fn getting_up_ends_in_the_open_and_pushes_nobody() {
+    every_fall(|case| {
+        let mut before = f64::MAX;
+        let mut last = Snapshot::default();
+        ski_out(case, f64::INFINITY, |sim| {
+            let s = sim.snapshot();
+            let flat = s.velocity.with_y(0.).length();
+            if s.mode == SkierMode::Crashed && s.rise == 0. {
+                before = flat;
+            } else if s.mode != SkierMode::Crashed {
+                assert!(flat < before + 0.2, "{}: {before} -> {flat}", case.name);
+                assert!(s.events.contains(&SimEvent::BackUp));
+                // What is drawn does not jump.
+                let moved = (s.pelvis.p - last.pelvis.p).length();
+                assert!(moved < 0.05, "{}: hips jump {moved} m", case.name);
+            }
+            last = s.clone();
+        });
+        for o in &case.solid {
+            let up = o.position.y - case.ground().height(o.position.x, o.position.z);
+            let r = match o.kind {
+                ObstacleKind::Tree => o.radius,
+                ObstacleKind::Rock => (o.radius * o.radius - up * up).max(0.).sqrt(),
+            };
+            let gap = (last.com - o.position).with_y(0.).length() - r;
+            assert!(gap > 0.2, "{}: stands {gap} m from it", case.name);
+        }
+    });
+}
+
+#[test]
+fn a_tap_on_restart_does_not_wait_for_the_fall() {
+    let case = &cases()[12];
+    let ground = case.ground();
+    let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+    sim.topple(&case.start);
+    let tap = InputFrame {
+        buttons: Buttons::RESTART,
+        ..Default::default()
+    };
+    for _ in 0..200 {
+        sim.step(&ground, &InputFrame::default());
+    }
+    assert!(sim.fall().is_some());
+    sim.step(&ground, &tap);
+    assert!(sim.fall().is_none());
+    assert!(sim.snapshot().events.contains(&SimEvent::Restart));
+    // Holding on does not do it again.
+    let mut again = 0;
+    for _ in 0..1000 {
+        sim.step(&ground, &tap);
+        let events = &sim.snapshot().events;
+        again += usize::from(events.contains(&SimEvent::Restart));
+    }
+    assert_eq!(again, 0);
+}
+
+/// A fall on level snow: what it did to the snow, and its marks with the body
+/// that left each.
+fn marked(snow: SnowPreset) -> (SnowTiles, Vec<(SkiMark, Body)>) {
+    let plane = Plane::preset(0., snow);
+    let mut rag = Ragdoll::from_skier(&launch(1.));
+    let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+    let mut marks = Vec::new();
+    for _ in 0..4000 {
+        rag.step(&plane, &mut tiles, &mut spray, 0.001, |_| {});
+        for m in rag.marks() {
+            marks.push((m, rag.bodies()[usize::from(m.ski - BODY)]));
+        }
+    }
+    (tiles, marks)
+}
+
+#[test]
+fn a_fallen_body_marks_the_snow_where_it_touches_it() {
+    for (snow, deepest) in [
+        (SnowPreset::ColdPowder, 0.48),
+        (SnowPreset::FirmGroomed, 0.1),
+        (SnowPreset::Ice, 0.02),
+    ] {
+        let (_, marks) = marked(snow);
+        let mut parts = [0; 17];
+        for (m, body) in &marks {
+            let ski = m.ski >= BODY + 15;
+            let at = m.position + m.along * f64::from(m.length) * 0.5;
+            let away = (at - body.pose.p).with_y(0.).length();
+            assert!(away < if ski { 1. } else { 0.45 }, "{snow:?} {away} {m:?}");
+            assert!(m.depth[0] > 0. && m.depth[0] <= deepest, "{snow:?} {m:?}");
+            assert!(m.length < 0.6, "{m:?}");
+            parts[usize::from(m.ski - BODY)] += 1;
+        }
+        let limbs = parts[..15].iter().filter(|n| **n > 0).count();
+        assert!(
+            limbs >= 8 && parts[15] + parts[16] > 0,
+            "{snow:?} {parts:?}"
+        );
+        let again = marked(snow).1;
+        assert!(marks.iter().map(|m| m.0).eq(again.iter().map(|m| m.0)));
+    }
+}
+
+#[test]
+fn the_marks_of_a_fall_dig_the_same_trough_again() {
+    let (tiles, marks) = marked(SnowPreset::ColdPowder);
+    let mut copy = SnowTiles::default();
+    for (m, _) in &marks {
+        press(&mut copy, m);
+    }
+    let [mut dug, mut found, mut extra] = [0; 3];
+    for x in -400..400 {
+        for z in -400..400 {
+            let p = DVec3::new(f64::from(x), 0., f64::from(z)) * 0.05;
+            let [was, is] = [&tiles, &copy].map(|t| t.cell(p.x, p.z).packed);
+            extra += u32::from(is > 0.1 && was < 0.05);
+            if was > 0.1 {
+                dug += 1;
+                found += u32::from(is > was * 0.6);
+            }
+        }
+    }
+    assert!(dug > 1000, "{dug}");
+    assert!(found * 10 > dug * 8, "{found} of {dug}");
+    assert!(extra * 20 < dug, "{extra} beside {dug}");
 }

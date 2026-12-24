@@ -110,6 +110,9 @@ pub struct Controller {
     pub side: f64,
     #[serde(default)]
     pop: Pop,
+    /// 0 while the poles push, back to 1 soon after.
+    #[serde(default)]
+    glide: f64,
     pub sense: Sense,
     /// Stick after the human reaction limit, -1 to 1.
     pub turn: f64,
@@ -568,7 +571,13 @@ impl Controller {
         // slower lean and edge changes of a powder turn.
         let hard_skid = bracing * (1.0 - mired);
         let fast = smoothstep(t.tuck_from[0], t.tuck_from[1], f.speed);
-        let tuck = go * (1.0 - fabs(stick)) * fast * (1.0 - slowing);
+        // Nobody tucks and pushes with the poles at once.
+        self.glide = if s.poling {
+            0.0
+        } else {
+            fmin(self.glide + dt / 0.4, 1.0)
+        };
+        let tuck = go * (1.0 - fabs(stick)) * fast * (1.0 - slowing) * self.glide;
         let down = fmax(flex, fmax(tuck, legs.crouch)) * (1.0 - extend);
         let [low, rest, high] = t.leg;
         let wanted = if ground < 0.5 {

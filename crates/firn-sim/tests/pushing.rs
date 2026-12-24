@@ -109,6 +109,39 @@ fn tapping_works_as_well_as_holding() {
     assert!(tapped[3] > 0.9 * held[3], "{tapped:.1?} against {held:.1?}");
 }
 
+/// Around the speed where the poles stop helping, going must not switch between a push
+/// and a tuck: the player's arms and back jerked there.
+#[test]
+fn a_push_and_a_tuck_never_mix() {
+    for (slope, snow) in [
+        (0.0, SnowPreset::FirmGroomed),
+        (3.0, SnowPreset::FirmGroomed),
+        (5.0, SnowPreset::SettledPowder),
+        (14.0, SnowPreset::FirmGroomed),
+    ] {
+        let hill = Plane::preset(slope, snow);
+        let mut sim = stand(&hill, 0.0, SkiPreset::Powder);
+        let (mut mixed, mut strokes, mut fast) = (0.0_f64, 0, 0);
+        for _ in 0..25_000 {
+            sim.step(&hill, &button(true));
+            let s = sim.snapshot();
+            if s.control.stroke > 0.0 {
+                mixed = mixed.max(s.control.tuck);
+            }
+            let speed = s.velocity.length();
+            let pushed = s.events.contains(&SimEvent::PolePush);
+            strokes += usize::from(pushed);
+            fast += usize::from(pushed && speed > 8.5);
+        }
+        println!("{slope} degrees: {strokes} strokes, tuck during one {mixed:.2}");
+        assert!(sim.fall().is_none() && strokes > 1 && fast == 0, "{slope}");
+        assert!(
+            mixed < 0.1,
+            "{slope} degrees: tucked {mixed:.2} in a stroke"
+        );
+    }
+}
+
 /// One tap is one stroke, and the next one does not start by itself.
 #[test]
 fn one_tap_is_one_stroke() {

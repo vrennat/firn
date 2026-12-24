@@ -30,7 +30,7 @@ autonomous agent run can build the whole game from it.
 | Look | GameCube/PS2: smooth terrain, bloom, sparkling snow | 2026-12-23 |
 | Terrain | Generated then sculpted; generator informed by real mountain data | 2026-12-23 |
 | Conditions | Weather builds a layered snowpack that differs by slope and aspect | 2026-12-23 |
-| Crashes | Ragdoll that craters the snow, can lose skis, quick restart | 2026-12-23 |
+| Crashes | A body with muscles that craters the snow, can lose skis, gets up by itself, quick restart | 2026-12-23 |
 | Platforms | Mac first; Steam, web and mobile are of interest | 2026-12-23 |
 | Prototype goal | Turning feels great | 2026-12-23 |
 | Build | One autonomous run should be able to build the whole game from this spec | 2026-12-23 |
@@ -435,7 +435,7 @@ stage 2 comparison only.
 | Groove record | 5 mm sideways, 0.1 mm deep, a sample every 2 cm of travel | A few ski lengths | The cut each edge leaves on firm snow, so the tail rides in the shovel's groove |
 | Contact tiles | 5 cm cells, 64 × 64 per tile | The session | Height change, mass change, compaction, flags (crust broken, scraped, debris) |
 | Shelf | The same 5 cm cells, packed to a twentieth of the size | The session, 40,000 tiles | Tiles nobody has touched for a while |
-| Ski lines | Bands of up to half a metre, 40 bytes each | The session, 2 million | Where each ski and pole went, how wide, how deep, how polished and in how hard snow. For drawing only |
+| Ski lines | Bands of up to half a metre, 40 bytes each | The session, 2 million | Where each ski, pole and part of a fallen body went, how wide, how deep, how polished and in how hard snow. For drawing only |
 
 Starting design for the groove record: a ring buffer of samples per edge,
 queried by the stations behind. A fine scrolling grid under each ski is an
@@ -557,12 +557,13 @@ option only for now". Scheme B was built and removed.
 | --- | --- |
 | Stick left-right | Turn commitment: edge angle, lean and steering |
 | Stick up-down | Fore-aft stance |
-| Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 10 m/s. From 4 to 8 m/s on this turns into a tuck, which opens as far as the skier turns. Not with the left trigger held |
+| Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
 | Left trigger | Slow down. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
 | Right stick up | Stand tall. In the air: stretch out, only for the look |
 | A | Go, as with the whole right trigger |
-| X (hold) | Restart at pin |
+| X (hold) | Restart at pin. A tap is enough after a fall |
+| After a fall | Any new press or push of a stick gets the skier up sooner |
 | Y | Set pin |
 | LB and right stick | Camera |
 
@@ -700,22 +701,35 @@ Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`
   are 70 N·m and 280 N·m.
 - **Fall.** Torso or head load on the snow, a body angle past recovery, or a
   hard hit on a tree or rock starts a crash.
-- **Ragdoll.** Fifteen bodies take over in the direction of the fall. Fit the
-  joint limits before transferring momentum. Keep snow penetration corrections
-  out of the velocities. Weak motors pull toward a protective tuck and go limp
-  after a hard hit. Damp spin and limb motion about the centre of mass so the
-  body rolls at most once or twice on an ordinary slope.
-- **Slide.** The body digs a trench and throws spray from its slip through the
-  snow. Limit bounce and add drag on contact. A 15–25 m/s fall on a slope up to
-  30° should settle within about four seconds, sooner in powder. Steep ice can
-  take longer. Allow a moving slide to time out after eight seconds.
-- **Skis.** A released ski tumbles freely. Limit its leaving speed and let the
-  brake bite on contact so it travels at most about 20 m on ordinary slopes.
+- **Body.** Fifteen bodies and two skis take over with the speed and spin they
+  had. The joints stop where human ones do, and limbs, trunk and skis keep out of
+  each other. Penetration corrections stay out of the velocities.
+- **Muscles.** The skier is never just limp. The legs first hold on to the turn
+  while the arms go out for the snow (0.35 s). A body that rolls tucks in and
+  covers the head. One that slides turns its feet downhill and lies on a hip, or
+  on its belly. A hard blow takes the strength away for a moment. Muscles add no
+  more than a set power, and turn the body only while it touches snow.
+- **Snow.** It brakes the body from below its middle, so somebody who is caught
+  while upright goes over, and somebody who lies flat slides. Groomed snow, powder
+  and ice each take speed in their own way: a fall at 20 to 30 m/s slides about 22 m
+  in powder, 38 m on groomed snow and 64 m on ice, over slopes up to 40°. Nothing holds on a wall steeper than about 50°. The
+  body digs a trench and throws spray from its slip.
+- **Skis.** A binding that opens throws the ski off to its side. It tumbles freely
+  and brakes so that it stays near.
+- **Getting up.** Nobody has to ask. When the body has come to rest, or slides slowly
+  with both skis on, the skier stands up over them in 0.7 to 1.3 s, on a free spot,
+  pointing down the hill. Skis that came off slide back under the boots. Who still
+  stands over the skis after a stumble goes on at once with 80% of the speed.
+  Getting up never adds speed.
+- **No waiting.** Any new press digs the skier in and gets them up sooner: after a
+  fall at 60 km/h in about 1.8 s instead of 3.2. A tap on X restarts at once.
+- **It always ends**, after eight seconds of sliding at the latest.
+- The same fall goes the same way every time, bit for bit, getting up included.
 - **Edge of the map.** Crossing it throws the body high and far back in with a
   burst of snow and a boom. A warning shows for the last 90 m. The run goes on
   from where the body lands, or from the pin.
-- **Restart.** Hold X at any time: return to the last stable spot, or to the
-  pin. Tracks and craters stay.
+- **Restart.** Hold X at any time, or tap it in a fall: return to the last stable
+  spot, or to the pin. Tracks and craters stay.
 
 ### 8.7 Robot skiers
 
@@ -801,7 +815,9 @@ for everybody, and boots and skis keep their real size.
    correct more the closer the skier is to falling off.
 8. **Layers:** tuck with speed, micro-shake from contact forces.
 9. **Spring bones** trail and settle.
-10. **Ragdoll:** bones follow the ragdoll bodies, blended in over 0.15 s.
+10. **Falls:** bones follow the bodies of the fall, blended in over 0.15 s and out
+    over 0.4 s. Poles swing from their straps, stay above the snow and out of the
+    chest. Back on the skis the skier shakes the snow off.
 
 Snow clings to clothes after a crash and fades. Goggles reflect the sky.
 
@@ -1000,6 +1016,7 @@ drawn, or it is out of reach.
 | Sparkle | View-dependent hashed glints, stable with distance. Density and size follow grain type: most on surface hoar and cold new snow, none when wet. |
 | Surface type | Roughness, tint and detail normal per snow type: matte powder, striped corduroy, glossy blue ice, rippled wind-pack, dull wet snow |
 | Tracks | Normals from the deformed height; cavity darkening; glossier where compacted; short screen-space contact shadows on rims. A pixel that covers a long strip of snow at a flat angle takes up to 8 samples along it, so thin lines do not break into dots |
+| Falls | Every part of the body and both skis mark the snow where they touch it (`crash/marks.rs`, `smear` in `grooves.wgsl`): a trough with clods around it in soft snow, a shallow combed smear with crumbs on firm, flat white scratches on ice. Marks stay for the session, and a replay digs the same trough |
 | Weather | The contact profile's surface descriptors drive all of the above |
 
 ### 12.5 Light, sky and air
@@ -1093,6 +1110,11 @@ bent its picture is, and its shutter.
 - **Ski height:** low beside the tails. **Drone:** high behind, comes round late.
 - Also: scout (free flight at a drop point), look-back (frames the face and your
   line), replay, where the camera button goes through all of the above.
+
+In a fall every view steps back within half a second to one place: 5 m behind and
+to one side, the whole body in the picture, clear of snow, trees and rocks. It
+turns slowly, never with the skier, and keeps drops off the lens. When the skier
+stands it goes back behind them.
 
 All follow the direction of travel, not ski yaw, so stops and slashes stay in
 frame. They leave out part of the slope's steepness, so that the horizon stays in
@@ -1384,8 +1406,9 @@ Ragdoll, binding release, body-snow contact, tree and rock collision, restart.
 
 Exit: 1,000 random crashes with finite states, bounded energy and conserved
 snow mass. Check stop time, height, speed gains, limb motion, turns and ski
-travel with `cargo run -p firn-sim --example crash -- score`. Ordinary falls
-settle, loose skis stop, and restart works even during a slide on steep ice.
+travel with `cargo run --release -p firn-sim --example crash`, which measures 264
+falls. Every one of them ends with the skier on the skis again, no joint more than
+8° past what a person can do, loose skis stop, and restart works at any time.
 
 ### Stage 11: game shell and feel
 
