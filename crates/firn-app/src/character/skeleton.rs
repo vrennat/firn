@@ -373,9 +373,10 @@ impl Skeleton {
         let mut bind = [RigidTransform::IDENTITY; BONE_COUNT];
 
         // Core vertical stack (y = 0 is ski base; ankle at y = 0.14, z = -0.03).
-        let pelvis_p = DVec3::new(0.0, 1.04, -0.03);
-        let spine1_p = DVec3::new(0.0, 1.16, -0.025);
-        let spine2_p = DVec3::new(0.0, 1.30, -0.02);
+        // Hip offset matches firn_sim::skier::HIP = (+/-0.105, -0.035, 0.0).
+        let pelvis_p = DVec3::new(0.0, 1.075, -0.03);
+        let spine1_p = DVec3::new(0.0, 1.175, -0.025);
+        let spine2_p = DVec3::new(0.0, 1.305, -0.02);
         let spine3_p = DVec3::new(0.0, 1.44, -0.015);
         let neck_p = DVec3::new(0.0, 1.56, -0.01);
         let head_p = DVec3::new(0.0, 1.65, 0.0);
@@ -390,8 +391,8 @@ impl Skeleton {
         // Legs: hip -> knee -> ankle, thigh = 0.45 m, shank = 0.45 m (max reach = 0.90 m,
         // matching SPEC section 8.2).
         for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
-            let hip_p = DVec3::new(sign * 0.115, 1.04, -0.03);
-            let knee_p = DVec3::new(sign * 0.130, 0.59, -0.025);
+            let hip_p = DVec3::new(sign * 0.105, 1.04, -0.03);
+            let knee_p = DVec3::new(sign * 0.125, 0.59, -0.025);
             let boot_p = DVec3::new(sign * 0.145, 0.14, -0.03);
 
             let thigh_q = limb_frame(knee_p - hip_p, DVec3::Z);
@@ -467,12 +468,13 @@ impl Skeleton {
         bind[Bone::Pack.idx()] =
             RigidTransform::new(DVec3::new(0.0, 1.34, -0.175), DQuat::IDENTITY);
 
-        // Scarf trailing from right-rear collar down over the left-back shoulder.
+        // Scarf trailing from rear collar down over the left shoulder, aligned
+        // directly with the mesh ribbon routing outside the backpack.
         let scarf_positions = [
-            DVec3::new(0.09, 1.54, -0.09),
-            DVec3::new(0.11, 1.44, -0.16),
-            DVec3::new(0.13, 1.33, -0.22),
-            DVec3::new(0.14, 1.21, -0.27),
+            DVec3::new(0.14, 1.54, -0.09),
+            DVec3::new(0.20, 1.45, -0.18),
+            DVec3::new(0.25, 1.35, -0.27),
+            DVec3::new(0.29, 1.24, -0.35),
         ];
         for (k, &p) in scarf_positions.iter().enumerate() {
             let b = Bone::ALL[Bone::Scarf0.idx() + k];

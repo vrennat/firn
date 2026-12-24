@@ -16,19 +16,24 @@ pub struct Particles {
     powder: crate::powder::Powder,
     suspend_until: f64,
     seeds: Buffer,
-    output: Buffer,
+    billboards: Buffer,
+    indirect: Buffer,
     params: Buffer,
     compute: ComputePipeline,
     inputs: BindGroup,
     draw: RenderPipeline,
     cursor: usize,
     count: usize,
+    cached_id: u64,
+    cached_draw_group: Option<BindGroup>,
 }
 impl Particles {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
         let seeds = buffer(d, CAP * 80, BufferUsages::STORAGE);
         let output = buffer(d, (CAP * COPIES + WEATHER) * 48, BufferUsages::STORAGE);
-        let params = buffer(d, 48, BufferUsages::UNIFORM);
+        let billboards = buffer(d, (CAP * COPIES + WEATHER) * 48, BufferUsages::STORAGE);
+        let indirect = buffer(d, 16, BufferUsages::INDIRECT | BufferUsages::STORAGE);
+        let params = buffer(d, 64, BufferUsages::UNIFORM);
         let module = shader(d, include_str!("spawn.wgsl"));
         let compute = d.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("snow transport"),
@@ -45,6 +50,8 @@ impl Particles {
                 params.as_entire_binding(),
                 seeds.as_entire_binding(),
                 output.as_entire_binding(),
+                billboards.as_entire_binding(),
+                indirect.as_entire_binding(),
             ],
         );
         let resources = layout(
@@ -82,13 +89,16 @@ impl Particles {
             powder: crate::powder::Powder::new(d, scene, light, &output),
             suspend_until: 0.,
             seeds,
-            output,
+            billboards,
+            indirect,
             params,
             compute,
             inputs,
             draw,
             cursor: 0,
             count: 0,
+            cached_id: 0,
+            cached_draw_group: None,
         }
     }
     pub fn clear(&mut self) {
@@ -154,7 +164,7 @@ impl Particles {
         self.count = (self.count + data.len()).min(CAP);
     }
     pub fn run(
-        &self,
+        &mut self,
         g: &Gpu,
         enc: &mut CommandEncoder,
         t: &Targets,
@@ -163,6 +173,7 @@ impl Particles {
         eye: Vec4,
         height: f32,
         c: Settings,
+        wind_xz: [f32; 2],
         centre: Vec3,
         sun: Vec4,
         timer: Option<&crate::timing::Timer>,
@@ -194,9 +205,12 @@ impl Particles {
                 count as f32,
             ),
             Vec3::new(c.wind, height, c.plume).extend(f32::from(volume)),
+            Vec4::new(wind_xz[0], wind_xz[1], 0., 0.),
         ];
         g.queue
             .write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
+        g.queue
+            .write_buffer(&self.indirect, 0, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
         {
             let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
                 timestamp_writes: timer.and_then(|t| t.compute(6)),
@@ -211,14 +225,18 @@ impl Particles {
                 g, enc, t, scene, light, centre, sun, self.count, copies, timer,
             );
         }
-        let group = bind(
-            &g.device,
-            &self.draw.get_bind_group_layout(2),
-            &[
-                self.output.as_entire_binding(),
-                BindingResource::TextureView(&t.depth),
-            ],
-        );
+        if self.cached_id != t.id {
+            self.cached_draw_group = Some(bind(
+                &g.device,
+                &self.draw.get_bind_group_layout(2),
+                &[
+                    self.billboards.as_entire_binding(),
+                    BindingResource::TextureView(&t.depth),
+                ],
+            ));
+            self.cached_id = t.id;
+        }
+        let group = self.cached_draw_group.as_ref().unwrap();
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             timestamp_writes: timer.and_then(|t| t.writes(7)),
             color_attachments: &[attachment(&t.hdr, None, LoadOp::Load)],
@@ -227,7 +245,7 @@ impl Particles {
         pass.set_pipeline(&self.draw);
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, &light.group, &[]);
-        pass.set_bind_group(2, &group, &[]);
-        pass.draw(0..6, 0..count as u32);
+        pass.set_bind_group(2, group, &[]);
+        pass.draw_indirect(&self.indirect, 0);
     }
 }

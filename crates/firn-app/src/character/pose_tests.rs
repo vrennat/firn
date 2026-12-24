@@ -67,7 +67,32 @@ fn rendered_limits_hold_for_opposing_and_random_bodies() {
             assert!(twist(q) <= PI / 12. + 1e-5);
             let bend = (q * DVec3::Y).y.clamp(-1., 1.).acos();
             max_bend = max_bend.max(bend);
-            assert!(bend <= lim.spine_roll + 1e-5);
+            // Unwind the parent's cumulative Y twist so the segment swing is
+            // measured in the pelvis-aligned pitch/roll plane.
+            let prev = relative(Bone::Pelvis, a);
+            let pn = prev.w.hypot(prev.y);
+            let prev_tw = if pn < 1e-8 {
+                DQuat::IDENTITY
+            } else {
+                DQuat::from_xyzw(0., prev.y / pn, 0., prev.w / pn)
+            };
+            let aligned = prev_tw * q * prev_tw.conjugate();
+            let n = aligned.w.hypot(aligned.y);
+            let sw = if n < 1e-8 {
+                aligned.to_scaled_axis()
+            } else {
+                let tw = DQuat::from_xyzw(0., aligned.y / n, 0., aligned.w / n);
+                (aligned * tw.conjugate()).to_scaled_axis()
+            };
+            let mp = if sw.x >= 0.0 {
+                lim.spine_pitch.1
+            } else {
+                -lim.spine_pitch.0
+            };
+            assert!(
+                (sw.x / mp).hypot(sw.z / lim.spine_roll) <= 1.0 + 1e-4,
+                "frame {i}, {b:?} spine bend {sw:?}"
+            );
         }
         let head = relative(Bone::Spine3, Bone::Head);
         let f = head * DVec3::Z;

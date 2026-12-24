@@ -387,6 +387,21 @@ impl MeshBuilder {
         let vert_start = self.vertices.len();
         let idx_start = self.indices.len();
 
+        // Share vertices across adjacent quads with identical colour/material so
+        // colour blocks stay razor-sharp while cutting vertex duplication.
+        let mut cache: Vec<Vec<([f32; 3], [f32; 4], u32)>> = vec![Vec::new(); rings.len() * segs];
+        let mut get_vert =
+            |mb: &mut Self, r_i: usize, k_i: usize, pt: RingPoint, col: [f32; 3], mat: MatProps| {
+                let ma = mat.to_array();
+                let slot = &mut cache[r_i * segs + k_i];
+                if let Some(&(_, _, id)) = slot.iter().find(|&&(c, m, _)| c == col && m == ma) {
+                    return id;
+                }
+                let id = mb.push_vert(pt.pos, col, mat, pt.weights);
+                slot.push((col, ma, id));
+                id
+            };
+
         for r in 0..(rings.len() - 1) {
             for k in 0..segs {
                 let k1 = (k + 1) % segs;
@@ -398,10 +413,10 @@ impl MeshBuilder {
                 // early-2000s colour blocks without blurry vertex interpolation.
                 let col = a.color;
                 let mat = a.mat;
-                let i0 = self.push_vert(a.pos, col, mat, a.weights);
-                let i1 = self.push_vert(b.pos, col, mat, b.weights);
-                let i2 = self.push_vert(c.pos, col, mat, c.weights);
-                let i3 = self.push_vert(d.pos, col, mat, d.weights);
+                let i0 = get_vert(self, r, k, a, col, mat);
+                let i1 = get_vert(self, r, k1, b, col, mat);
+                let i2 = get_vert(self, r + 1, k1, c, col, mat);
+                let i3 = get_vert(self, r + 1, k, d, col, mat);
                 self.push_tri(i0, i1, i2);
                 self.push_tri(i0, i2, i3);
             }
@@ -627,21 +642,23 @@ pub fn build_character_mesh(
 /// Freeride ski jacket from full flared hem (`y = 0.87`) to wind collar (`y = 1.62`),
 /// with razor-sharp early-2000s colour blocking.
 fn build_jacket_torso(mb: &mut MeshBuilder, pal: &OutfitPalette) {
-    // Full flared freeride jacket skirt clears hip joints cleanly in deep tucks & carves.
+    // Athletic freeride jacket silhouette matched to shoulder pivots (x = +/-0.215).
+    // Ends cleanly at hip level (y = 0.96) with flare + hip weights so bending
+    // thighs in deep tucks and carves never pierce the jacket skirt.
     let stations: [(f32, f32, f32, f32, f32); 13] = [
-        (0.875, -0.025, 0.242, 0.168, 0.86), // lower hem rim
-        (0.935, -0.025, 0.238, 0.164, 0.86), // hem trim top
-        (1.015, -0.025, 0.218, 0.150, 0.86), // hip skirt
-        (1.100, -0.022, 0.200, 0.142, 0.86), // waist
-        (1.190, -0.018, 0.210, 0.148, 0.84), // lower chest
-        (1.255, -0.015, 0.224, 0.154, 0.83), // chevron lower edge
-        (1.310, -0.013, 0.236, 0.156, 0.82), // chevron upper edge
-        (1.400, -0.012, 0.252, 0.155, 0.80), // upper chest
-        (1.485, -0.015, 0.258, 0.146, 0.78), // broad athletic shoulders
-        (1.535, -0.015, 0.175, 0.118, 0.84), // trapezius
-        (1.560, -0.010, 0.106, 0.098, 0.92), // collar base
-        (1.618, -0.006, 0.098, 0.094, 0.94), // collar top
-        (1.614, -0.008, 0.072, 0.070, 0.95), // collar inner tuck
+        (0.960, -0.025, 0.216, 0.148, 0.84), // lower hem rim (clears thighs)
+        (0.995, -0.025, 0.210, 0.144, 0.84), // hem trim top
+        (1.055, -0.025, 0.194, 0.134, 0.85), // hip skirt
+        (1.125, -0.022, 0.174, 0.122, 0.86), // waist
+        (1.205, -0.018, 0.180, 0.126, 0.84), // lower chest
+        (1.265, -0.015, 0.188, 0.130, 0.83), // chevron lower edge
+        (1.315, -0.013, 0.194, 0.132, 0.82), // chevron upper edge
+        (1.400, -0.012, 0.200, 0.132, 0.80), // upper chest
+        (1.485, -0.015, 0.208, 0.124, 0.80), // athletic shoulders (inside +/-0.215 pivots)
+        (1.535, -0.015, 0.156, 0.106, 0.84), // trapezius
+        (1.560, -0.010, 0.102, 0.094, 0.92), // collar base
+        (1.622, -0.006, 0.096, 0.092, 0.94), // collar top
+        (1.618, -0.008, 0.072, 0.070, 0.95), // collar inner tuck
     ];
     let segs = 16;
     let mut rings = Vec::with_capacity(stations.len());
@@ -686,18 +703,25 @@ fn build_jacket_torso(mb: &mut MeshBuilder, pal: &OutfitPalette) {
                     }
                 };
 
-                let w = if y < 0.98 {
-                    // Subtle hem spring motion blended with Pelvis so hem drapes around hips
-                    // cleanly during deep tucks without separating from the lower back.
-                    let hem_amt = sstep(0.99, 0.875, y) * 0.48;
-                    let core_amt = 1.0 - hem_amt;
+                let w = if y < 1.06 {
+                    // Blend front/side skirt slightly with the thighs so deep flexion
+                    // moves the hem with the legs instead of exposing pants through the skirt.
+                    let hem_amt = sstep(1.06, 0.96, y) * 0.34;
+                    let thigh_amt = sstep(1.06, 0.96, y) * front.max(0.0) * 0.38;
+                    let core_amt = (1.0 - hem_amt - thigh_amt).max(0.2);
                     let w_front = front.max(0.0);
                     let w_back = (-front).max(0.0);
                     let w_left = side.max(0.0);
                     let w_right = (-side).max(0.0);
+                    let thigh = if side >= 0.0 {
+                        Bone::ThighL
+                    } else {
+                        Bone::ThighR
+                    };
                     SkinWeights::from_pairs(&[
-                        (Bone::Pelvis, core_amt * 0.65),
-                        (Bone::Spine1, core_amt * 0.35),
+                        (Bone::Pelvis, core_amt * 0.72),
+                        (Bone::Spine1, core_amt * 0.28),
+                        (thigh, thigh_amt),
                         (Bone::HemFront, hem_amt * w_front),
                         (Bone::HemBack, hem_amt * w_back),
                         (Bone::HemLeft, hem_amt * w_left),
@@ -709,17 +733,19 @@ fn build_jacket_torso(mb: &mut MeshBuilder, pal: &OutfitPalette) {
                 } else if y < 1.30 {
                     let t = sstep(1.15, 1.30, y);
                     SkinWeights::from_pairs(&[(Bone::Spine1, 1.0 - t), (Bone::Spine2, t)])
-                } else if y < 1.48 {
+                } else if y < 1.53 {
                     let t = sstep(1.30, 1.46, y);
                     let mut pairs = vec![(Bone::Spine2, 1.0 - t), (Bone::Spine3, t)];
-                    if pos.x.abs() > 0.15 && y > 1.38 {
-                        let clav = if pos.x > 0.0 {
-                            Bone::ClavicleL
+                    if pos.x.abs() > 0.14 && y > 1.40 {
+                        let (clav, arm) = if pos.x > 0.0 {
+                            (Bone::ClavicleL, Bone::UpperArmL)
                         } else {
-                            Bone::ClavicleR
+                            (Bone::ClavicleR, Bone::UpperArmR)
                         };
-                        let ct = sstep(0.15, 0.25, pos.x.abs()) * 0.30;
+                        let ct = sstep(0.14, 0.205, pos.x.abs()) * 0.25;
+                        let at = sstep(0.16, 0.205, pos.x.abs()) * sstep(1.42, 1.49, y) * 0.22;
                         pairs.push((clav, ct));
+                        pairs.push((arm, at));
                     }
                     SkinWeights::from_pairs(&pairs)
                 } else if y < 1.56 {
@@ -740,16 +766,16 @@ fn build_jacket_torso(mb: &mut MeshBuilder, pal: &OutfitPalette) {
 
     mb.add_crisp_loft(&rings, true, true);
 
-    // Narrow 3D centre-front waterproof zipper placket (crisp silhouette without painting chest black).
+    // Narrow 3D centre-front waterproof zipper placket seated flush on the jacket front.
     for &(y, z, bone_a, bone_b) in &[
-        (1.06f32, 0.125f32, Bone::Pelvis, Bone::Spine1),
-        (1.24, 0.138, Bone::Spine1, Bone::Spine2),
-        (1.42, 0.144, Bone::Spine2, Bone::Spine3),
+        (1.09f32, 0.104f32, Bone::Pelvis, Bone::Spine1),
+        (1.24, 0.114, Bone::Spine1, Bone::Spine2),
+        (1.42, 0.117, Bone::Spine2, Bone::Spine3),
     ] {
         mb.add_box(
             Vec3::new(0.0, y, z),
             Quat::IDENTITY,
-            Vec3::new(0.011, 0.092, 0.007),
+            Vec3::new(0.009, 0.085, 0.005),
             [0.03, 0.034, 0.045],
             MatProps::PLASTIC,
             SkinWeights::from_pairs(&[(bone_a, 0.5), (bone_b, 0.5)]),
@@ -757,36 +783,36 @@ fn build_jacket_torso(mb: &mut MeshBuilder, pal: &OutfitPalette) {
     }
 }
 
-/// Sleek angled hand-warmer pockets & chest pass pocket positioned cleanly on the jacket.
+/// Sleek angled hand-warmer pockets & chest pass pocket seated flush on the jacket.
 fn build_jacket_pockets(mb: &mut MeshBuilder, pal: &OutfitPalette) {
     let w_waist = SkinWeights::from_pairs(&[(Bone::Spine1, 0.72), (Bone::Pelvis, 0.28)]);
     let w_chest = SkinWeights::from_pairs(&[(Bone::Spine2, 0.45), (Bone::Spine3, 0.55)]);
 
     for sign in [1.0f32, -1.0f32] {
-        // Hand-warmer pocket higher up on lower ribs (never clips thighs in a tuck!).
-        let rot = Quat::from_rotation_y(sign * 0.34) * Quat::from_rotation_z(-sign * 0.14);
+        // Hand-warmer pocket higher up on lower ribs (flush to torso superellipse).
+        let rot = Quat::from_rotation_y(sign * 0.42) * Quat::from_rotation_z(-sign * 0.12);
         mb.add_box(
-            Vec3::new(sign * 0.125, 1.085, 0.118),
+            Vec3::new(sign * 0.098, 1.135, 0.086),
             rot,
-            Vec3::new(0.048, 0.052, 0.012),
+            Vec3::new(0.042, 0.044, 0.008),
             pal.jacket_secondary,
             MatProps::FABRIC,
             w_waist,
         );
         mb.add_box(
-            Vec3::new(sign * 0.125, 1.132, 0.125),
+            Vec3::new(sign * 0.098, 1.174, 0.090),
             rot,
-            Vec3::new(0.050, 0.011, 0.010),
+            Vec3::new(0.044, 0.008, 0.007),
             pal.jacket_accent,
             MatProps::FABRIC,
             w_waist,
         );
     }
-    // Diagonal ski-pass pocket on left upper chest (clear of backpack straps).
+    // Diagonal ski-pass pocket on left upper chest (flush & clear of backpack straps).
     mb.add_box(
-        Vec3::new(0.155, 1.355, 0.118),
-        Quat::from_rotation_y(0.55),
-        Vec3::new(0.036, 0.042, 0.010),
+        Vec3::new(0.122, 1.355, 0.094),
+        Quat::from_rotation_y(0.56),
+        Vec3::new(0.030, 0.036, 0.007),
         pal.jacket_secondary,
         MatProps::FABRIC,
         w_chest,
@@ -868,22 +894,22 @@ fn build_scarf(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPalette) {
     }
     mb.add_crisp_loft(&wrap_rings, true, true);
 
-    // Trailing scarf tail offset cleanly to the left (+X = +0.16..+0.28) outside the pack!
-    let b0 = skel.bind[Bone::Scarf0.idx()].p.as_vec3() + Vec3::new(0.05, 0.0, 0.0);
-    let b1 = skel.bind[Bone::Scarf1.idx()].p.as_vec3() + Vec3::new(0.09, 0.01, -0.02);
-    let b2 = skel.bind[Bone::Scarf2.idx()].p.as_vec3() + Vec3::new(0.12, 0.02, -0.05);
-    let b3 = skel.bind[Bone::Scarf3.idx()].p.as_vec3() + Vec3::new(0.15, 0.03, -0.08);
+    // Trailing scarf tail aligned directly with Scarf0..Scarf3 bind pivots!
+    let b0 = skel.bind[Bone::Scarf0.idx()].p.as_vec3();
+    let b1 = skel.bind[Bone::Scarf1.idx()].p.as_vec3();
+    let b2 = skel.bind[Bone::Scarf2.idx()].p.as_vec3();
+    let b3 = skel.bind[Bone::Scarf3.idx()].p.as_vec3();
     let tip = b3 + (b3 - b2).normalize() * 0.16;
 
     let spine = [
-        (b0, 0.048f32, 0.014f32, 0.0f32),
-        (b0.lerp(b1, 0.5), 0.054, 0.013, 0.5),
-        (b1, 0.060, 0.012, 1.0),
-        (b1.lerp(b2, 0.5), 0.064, 0.012, 1.5),
-        (b2, 0.068, 0.011, 2.0),
-        (b2.lerp(b3, 0.5), 0.072, 0.011, 2.5),
-        (b3, 0.072, 0.010, 3.0),
-        (tip, 0.062, 0.008, 3.4),
+        (b0, 0.046f32, 0.013f32, 0.0f32),
+        (b0.lerp(b1, 0.5), 0.052, 0.012, 0.5),
+        (b1, 0.056, 0.011, 1.0),
+        (b1.lerp(b2, 0.5), 0.060, 0.011, 1.5),
+        (b2, 0.064, 0.010, 2.0),
+        (b2.lerp(b3, 0.5), 0.066, 0.010, 2.5),
+        (b3, 0.066, 0.009, 3.0),
+        (tip, 0.056, 0.007, 3.4),
     ];
     let tail_segs = 8;
     let mut tail_rings = Vec::with_capacity(spine.len());
@@ -897,12 +923,17 @@ fn build_scarf(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPalette) {
         let u_axis = (Vec3::X - t_dir * Vec3::X.dot(t_dir)).normalize();
         let v_axis = t_dir.cross(u_axis).normalize();
 
-        let seg_i = (u.floor() as usize).min(2);
-        let frac = (u - seg_i as f32).clamp(0.0, 1.0);
-        let w = SkinWeights::from_pairs(&[
-            (scarf_bones[seg_i], 1.0 - frac),
-            (scarf_bones[seg_i + 1], frac),
-        ]);
+        let w = if i == 0 {
+            // Anchor root directly to Spine3 so the tail never detaches from the collar wrap.
+            SkinWeights::from_pairs(&[(Bone::Spine3, 0.60), (Bone::Scarf0, 0.40)])
+        } else {
+            let seg_i = (u.floor() as usize).min(2);
+            let frac = (u - seg_i as f32).clamp(0.0, 1.0);
+            SkinWeights::from_pairs(&[
+                (scarf_bones[seg_i], 1.0 - frac),
+                (scarf_bones[seg_i + 1], frac),
+            ])
+        };
         let is_stripe = i == 2 || i == 5;
         let col = if is_stripe {
             pal.scarf_stripe
@@ -963,23 +994,23 @@ fn build_backpack(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPalette) {
     }
     mb.add_crisp_loft(&rings, true, true);
 
-    // Sleek, thin shoulder straps hugging the upper chest cleanly (no chunky floating bars).
+    // Sleek, thin shoulder straps hugging the upper chest superellipse flush.
     let w_strap = SkinWeights::from_pairs(&[(Bone::Spine3, 0.75), (Bone::Pack, 0.25)]);
     for sign in [1.0f32, -1.0f32] {
         mb.add_box(
-            Vec3::new(sign * 0.105, 1.425, 0.132),
-            Quat::from_rotation_x(-0.16) * Quat::from_rotation_y(sign * 0.22),
-            Vec3::new(0.016, 0.095, 0.006),
+            Vec3::new(sign * 0.088, 1.422, 0.100),
+            Quat::from_rotation_x(0.05) * Quat::from_rotation_y(sign * 0.28),
+            Vec3::new(0.014, 0.088, 0.005),
             pal.pack_primary,
             MatProps::FABRIC,
             w_strap,
         );
     }
-    // Thin low-profile sternum clip.
+    // Thin low-profile sternum clip seated flush between the straps.
     mb.add_box(
-        Vec3::new(0.0, 1.385, 0.146),
+        Vec3::new(0.0, 1.385, 0.118),
         Quat::IDENTITY,
-        Vec3::new(0.096, 0.008, 0.005),
+        Vec3::new(0.082, 0.007, 0.004),
         pal.pack_accent,
         MatProps::PLASTIC,
         w_strap,
@@ -993,26 +1024,26 @@ fn build_head_helmet_goggles(mb: &mut MeshBuilder, skel: &Skeleton, pal: &Outfit
     let w_head = SkinWeights::single(Bone::Head);
     let w_neck = SkinWeights::from_pairs(&[(Bone::Neck, 0.55), (Bone::Head, 0.45)]);
 
-    // 1. Lower face & chin balaclava/gaiter.
+    // 1. Lower face & chin balaclava/gaiter (substantial neck seating head solidly on collar).
     let gaiter_col = [0.032, 0.036, 0.045];
     mb.add_ellipsoid(
-        head + Vec3::new(0.0, 0.068, 0.014),
+        head + Vec3::new(0.0, 0.062, 0.012),
         Quat::IDENTITY,
-        Vec3::new(0.088, 0.102, 0.102),
+        Vec3::new(0.082, 0.098, 0.096),
         8,
         12,
         |_| (gaiter_col, MatProps::FABRIC),
         w_head,
     );
-    let neck_rings: Vec<Vec<RingPoint>> = [0.0f32, 0.045, 0.085]
+    let neck_rings: Vec<Vec<RingPoint>> = [0.0f32, 0.045, 0.092]
         .iter()
         .map(|&dy| {
             make_ring(
                 skel.bind[Bone::Neck.idx()].p.as_vec3() + Vec3::new(0.0, dy, 0.002),
                 Vec3::Z,
                 Vec3::X,
-                0.068,
-                0.066,
+                0.074,
+                0.072,
                 10,
                 0.95,
                 |_, _| (gaiter_col, MatProps::FABRIC, w_neck),
@@ -1021,17 +1052,17 @@ fn build_head_helmet_goggles(mb: &mut MeshBuilder, skel: &Skeleton, pal: &Outfit
         .collect();
     mb.add_loft(&neck_rings, true, true);
 
-    // 2. Crisp colour-blocked freeride helmet shell.
+    // 2. Proportionate freeride helmet shell (22.5-23.5 cm wide).
     let helmet_stations: [(f32, f32, f32, f32, f32); 9] = [
-        (0.036, -0.024, 0.118, 0.118, 0.90),
-        (0.072, -0.018, 0.128, 0.130, 0.88),
-        (0.114, -0.006, 0.134, 0.142, 0.86),
-        (0.150, -0.004, 0.132, 0.140, 0.86),
-        (0.184, -0.010, 0.116, 0.126, 0.88),
-        (0.210, -0.014, 0.090, 0.098, 0.90),
-        (0.228, -0.016, 0.054, 0.060, 0.92),
-        (0.236, -0.016, 0.022, 0.024, 0.95),
-        (0.238, -0.016, 0.006, 0.006, 0.95),
+        (0.040, -0.020, 0.104, 0.108, 0.90),
+        (0.074, -0.015, 0.111, 0.118, 0.88),
+        (0.112, -0.006, 0.114, 0.124, 0.86),
+        (0.148, -0.004, 0.112, 0.122, 0.86),
+        (0.180, -0.010, 0.100, 0.110, 0.88),
+        (0.205, -0.014, 0.078, 0.086, 0.90),
+        (0.222, -0.016, 0.048, 0.054, 0.92),
+        (0.230, -0.016, 0.020, 0.022, 0.95),
+        (0.233, -0.016, 0.006, 0.006, 0.95),
     ];
     let h_segs = 16;
     let mut h_rings = Vec::with_capacity(helmet_stations.len());
@@ -1138,34 +1169,34 @@ fn build_head_helmet_goggles(mb: &mut MeshBuilder, skel: &Skeleton, pal: &Outfit
 
     build_goggle_band(
         mb,
-        0.045,
-        0.095,
-        0.132,
-        0.88,
+        0.041,
+        0.088,
+        0.120,
+        0.86,
         pal.goggle_frame,
         MatProps::PLASTIC,
     );
     build_goggle_band(
         mb,
-        0.036,
+        0.033,
+        0.114,
         0.126,
-        0.140,
-        0.80,
+        0.78,
         pal.goggle_lens,
         MatProps::LENS,
     );
 
     // 4. Elastic goggle strap around helmet + rear retainer clip.
     let strap_segs = 18;
-    let strap_rings: Vec<Vec<RingPoint>> = [-0.017f32, 0.017]
+    let strap_rings: Vec<Vec<RingPoint>> = [-0.015f32, 0.015]
         .iter()
         .map(|&dy| {
             make_ring(
                 Vec3::new(0.0, g_y + dy, head.z - 0.012),
                 Vec3::Z,
                 Vec3::X,
-                0.143,
-                0.136,
+                0.126,
+                0.118,
                 strap_segs,
                 0.88,
                 |theta, _| {
@@ -1182,9 +1213,9 @@ fn build_head_helmet_goggles(mb: &mut MeshBuilder, skel: &Skeleton, pal: &Outfit
         .collect();
     mb.add_crisp_loft(&strap_rings, false, false);
     mb.add_box(
-        head + Vec3::new(0.0, 0.088, -0.155),
+        head + Vec3::new(0.0, 0.088, -0.138),
         Quat::IDENTITY,
-        Vec3::new(0.016, 0.024, 0.010),
+        Vec3::new(0.015, 0.022, 0.009),
         pal.goggle_frame,
         MatProps::PLASTIC,
         w_head,
@@ -1226,21 +1257,21 @@ fn build_arms_and_gloves(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPale
             col: [f32; 3],
         }
 
-        // Taper smoothly into torso inside the shoulder socket so no boxy cap ever shows!
+        // Rounded deltoid cap tapering smoothly into torso so shoulders have zero flat step.
         let arm_stations = [
             ArmStation {
-                pos: shldr - upper_dir * 0.025 + Vec3::new(-sign * 0.065, -0.015, 0.0),
+                pos: shldr - upper_dir * 0.030 + Vec3::new(-sign * 0.072, -0.004, 0.0),
                 tangent: upper_dir,
-                r_fwd: 0.066,
-                r_side: 0.062,
-                w: SkinWeights::from_pairs(&[(Bone::Spine3, 0.65), (b_clav, 0.35)]),
+                r_fwd: 0.056,
+                r_side: 0.052,
+                w: SkinWeights::from_pairs(&[(Bone::Spine3, 0.72), (b_clav, 0.28)]),
                 col: pal.jacket_primary,
             },
             ArmStation {
-                pos: shldr + Vec3::new(-sign * 0.015, -0.005, 0.0),
+                pos: shldr + Vec3::new(-sign * 0.014, 0.008, 0.0),
                 tangent: upper_dir,
-                r_fwd: 0.088,
-                r_side: 0.084,
+                r_fwd: 0.074,
+                r_side: 0.070,
                 w: SkinWeights::from_pairs(&[
                     (b_upper, 0.55),
                     (b_clav, 0.30),
@@ -1251,16 +1282,16 @@ fn build_arms_and_gloves(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPale
             ArmStation {
                 pos: shldr.lerp(elbow, 0.28),
                 tangent: upper_dir,
-                r_fwd: 0.078,
-                r_side: 0.076,
+                r_fwd: 0.068,
+                r_side: 0.065,
                 w: SkinWeights::from_pairs(&[(b_upper, 0.92), (b_clav, 0.08)]),
                 col: pal.jacket_primary,
             },
             ArmStation {
                 pos: shldr.lerp(elbow, 0.66),
                 tangent: upper_dir,
-                r_fwd: 0.070,
-                r_side: 0.068,
+                r_fwd: 0.063,
+                r_side: 0.060,
                 w: SkinWeights::from_pairs(&[(b_upper, 0.88), (b_fore, 0.12)]),
                 col: pal.jacket_secondary,
             },
@@ -1268,49 +1299,49 @@ fn build_arms_and_gloves(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPale
             ArmStation {
                 pos: shldr.lerp(elbow, 0.88),
                 tangent: (upper_dir + fore_dir).normalize(),
-                r_fwd: 0.071,
-                r_side: 0.066,
+                r_fwd: 0.064,
+                r_side: 0.059,
                 w: SkinWeights::from_pairs(&[(b_upper, 0.68), (b_fore, 0.32)]),
                 col: pal.jacket_accent,
             },
             ArmStation {
                 pos: elbow,
                 tangent: (upper_dir + fore_dir).normalize(),
-                r_fwd: 0.072,
-                r_side: 0.065,
+                r_fwd: 0.065,
+                r_side: 0.058,
                 w: SkinWeights::from_pairs(&[(b_upper, 0.50), (b_fore, 0.50)]),
                 col: pal.jacket_secondary,
             },
             ArmStation {
                 pos: elbow.lerp(wrist, 0.14),
                 tangent: (upper_dir + fore_dir).normalize(),
-                r_fwd: 0.068,
-                r_side: 0.063,
+                r_fwd: 0.062,
+                r_side: 0.056,
                 w: SkinWeights::from_pairs(&[(b_upper, 0.28), (b_fore, 0.72)]),
                 col: pal.jacket_primary,
             },
             ArmStation {
                 pos: elbow.lerp(wrist, 0.52),
                 tangent: fore_dir,
-                r_fwd: 0.062,
-                r_side: 0.059,
+                r_fwd: 0.057,
+                r_side: 0.054,
                 w: SkinWeights::single(b_fore),
                 col: pal.jacket_primary,
             },
             ArmStation {
                 pos: elbow.lerp(wrist, 0.80),
                 tangent: fore_dir,
-                r_fwd: 0.061,
-                r_side: 0.058,
+                r_fwd: 0.055,
+                r_side: 0.052,
                 w: SkinWeights::from_pairs(&[(b_fore, 0.85), (b_hand, 0.15)]),
                 col: pal.jacket_accent,
             },
             ArmStation {
-                pos: wrist - fore_dir * 0.015,
+                pos: wrist - fore_dir * 0.022,
                 tangent: fore_dir,
-                r_fwd: 0.056,
-                r_side: 0.054,
-                w: SkinWeights::from_pairs(&[(b_fore, 0.60), (b_hand, 0.40)]),
+                r_fwd: 0.052,
+                r_side: 0.049,
+                w: SkinWeights::from_pairs(&[(b_fore, 0.65), (b_hand, 0.35)]),
                 col: pal.jacket_secondary,
             },
         ];
@@ -1342,29 +1373,29 @@ fn build_arms_and_gloves(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPale
 
         let glove_stations: [(f32, f32, f32, [f32; 3], SkinWeights); 6] = [
             (
-                -0.038,
-                0.064,
-                0.062,
+                -0.024,
+                0.058,
+                0.056,
                 pal.jacket_secondary,
                 SkinWeights::from_pairs(&[(b_fore, 0.45), (b_hand, 0.55)]),
             ),
             (
-                0.008,
-                0.060,
-                0.058,
+                0.012,
+                0.056,
+                0.053,
                 pal.glove,
                 SkinWeights::from_pairs(&[(b_fore, 0.15), (b_hand, 0.85)]),
             ),
-            (0.058, 0.054, 0.044, pal.glove, SkinWeights::single(b_hand)),
-            (0.108, 0.052, 0.036, pal.glove, SkinWeights::single(b_hand)),
+            (0.058, 0.051, 0.042, pal.glove, SkinWeights::single(b_hand)),
+            (0.106, 0.048, 0.035, pal.glove, SkinWeights::single(b_hand)),
             (
-                0.142,
-                0.044,
-                0.028,
+                0.138,
+                0.041,
+                0.026,
                 pal.jacket_accent,
                 SkinWeights::single(b_hand),
             ),
-            (0.165, 0.026, 0.018, pal.glove, SkinWeights::single(b_hand)),
+            (0.160, 0.024, 0.016, pal.glove, SkinWeights::single(b_hand)),
         ];
         let mut g_rings = Vec::with_capacity(glove_stations.len());
         for &(dist, rf, rs, col, w) in &glove_stations {
@@ -1381,8 +1412,7 @@ fn build_arms_and_gloves(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPale
         }
         mb.add_crisp_loft(&g_rings, true, true);
 
-        let thumb_p =
-            wrist + hand_down * 0.075 + hand_fwd * 0.035 + Vec3::new(-sign * 0.032, 0.0, 0.0);
+        let thumb_p = wrist + hand_down * 0.072 + hand_fwd * 0.032 + hand_side * (-sign * 0.030);
         mb.add_ellipsoid(
             thumb_p,
             hand_q * Quat::from_rotation_x(0.45),
@@ -1400,10 +1430,10 @@ fn build_arms_and_gloves(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPale
 fn build_pelvis_and_pants(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPalette) {
     let pelvis_p = skel.bind[Bone::Pelvis.idx()].p.as_vec3();
     let p_stations: [(f32, f32, f32); 4] = [
-        (-0.12, 0.188, 0.128),
-        (-0.04, 0.196, 0.136),
-        (0.03, 0.188, 0.130),
-        (0.08, 0.174, 0.122),
+        (-0.145, 0.168, 0.114),
+        (-0.075, 0.174, 0.120),
+        (-0.005, 0.168, 0.116),
+        (0.045, 0.158, 0.108),
     ];
     let mut p_rings = Vec::with_capacity(p_stations.len());
     for &(dy, rx, rz) in &p_stations {
@@ -1447,22 +1477,22 @@ fn build_pelvis_and_pants(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPal
         let thigh_dir = (knee - hip).normalize();
         let shank_dir = (boot - knee).normalize();
 
-        // Top ring tapers INWARD & medial inside the jacket skirt so it never pokes through!
+        // Athletic ski pants tapering cleanly to the flared gaiter cuff over the boot.
         let leg_stations: [(Vec3, Vec3, f32, f32, f32, SkinWeights, bool); 11] = [
             (
-                hip + Vec3::new(-sign * 0.032, 0.005, 0.0),
+                hip + Vec3::new(-sign * 0.028, 0.005, 0.0),
                 thigh_dir,
-                0.088,
                 0.082,
+                0.078,
                 0.0,
                 SkinWeights::from_pairs(&[(Bone::Pelvis, 0.78), (b_thigh, 0.22)]),
                 false,
             ),
             (
-                hip.lerp(knee, 0.18) + Vec3::new(-sign * 0.010, 0.0, 0.0),
+                hip.lerp(knee, 0.18) + Vec3::new(-sign * 0.008, 0.0, 0.0),
                 thigh_dir,
-                0.106,
-                0.100,
+                0.096,
+                0.092,
                 0.002,
                 SkinWeights::from_pairs(&[(Bone::Pelvis, 0.28), (b_thigh, 0.72)]),
                 false,
@@ -1470,8 +1500,8 @@ fn build_pelvis_and_pants(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPal
             (
                 hip.lerp(knee, 0.48),
                 thigh_dir,
-                0.102,
-                0.098,
+                0.092,
+                0.088,
                 0.004,
                 SkinWeights::single(b_thigh),
                 false,
@@ -1479,8 +1509,8 @@ fn build_pelvis_and_pants(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPal
             (
                 hip.lerp(knee, 0.76),
                 thigh_dir,
-                0.094,
-                0.090,
+                0.086,
+                0.082,
                 0.008,
                 SkinWeights::from_pairs(&[(b_thigh, 0.90), (b_shank, 0.10)]),
                 false,
@@ -1489,35 +1519,35 @@ fn build_pelvis_and_pants(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPal
             (
                 hip.lerp(knee, 0.90),
                 (thigh_dir + shank_dir).normalize(),
-                0.098,
-                0.090,
-                0.015,
+                0.088,
+                0.082,
+                0.014,
                 SkinWeights::from_pairs(&[(b_thigh, 0.70), (b_shank, 0.30)]),
                 true,
             ),
             (
                 knee,
                 (thigh_dir + shank_dir).normalize(),
-                0.102,
-                0.090,
-                0.022,
+                0.092,
+                0.082,
+                0.020,
                 SkinWeights::from_pairs(&[(b_thigh, 0.50), (b_shank, 0.50)]),
                 true,
             ),
             (
                 knee.lerp(boot, 0.12),
                 (thigh_dir + shank_dir).normalize(),
-                0.096,
-                0.088,
-                0.015,
+                0.086,
+                0.080,
+                0.014,
                 SkinWeights::from_pairs(&[(b_thigh, 0.28), (b_shank, 0.72)]),
                 true,
             ),
             (
                 knee.lerp(boot, 0.38),
                 shank_dir,
-                0.088,
-                0.086,
+                0.082,
+                0.078,
                 0.005,
                 SkinWeights::single(b_shank),
                 false,
@@ -1525,8 +1555,8 @@ fn build_pelvis_and_pants(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPal
             (
                 knee.lerp(boot, 0.64),
                 shank_dir,
-                0.090,
-                0.088,
+                0.084,
+                0.080,
                 0.004,
                 SkinWeights::from_pairs(&[(b_shank, 0.88), (b_boot, 0.12)]),
                 false,
@@ -1535,8 +1565,8 @@ fn build_pelvis_and_pants(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPal
             (
                 boot + Vec3::new(0.0, 0.125, 0.006),
                 shank_dir,
-                0.096,
-                0.092,
+                0.090,
+                0.086,
                 0.008,
                 SkinWeights::from_pairs(&[(b_shank, 0.65), (b_boot, 0.35)]),
                 false,
@@ -1544,8 +1574,8 @@ fn build_pelvis_and_pants(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPal
             (
                 boot + Vec3::new(0.0, 0.085, 0.010),
                 shank_dir,
-                0.098,
-                0.094,
+                0.092,
+                0.088,
                 0.010,
                 SkinWeights::from_pairs(&[(b_shank, 0.55), (b_boot, 0.45)]),
                 false,
@@ -1606,32 +1636,20 @@ fn build_boots(mb: &mut MeshBuilder, skel: &Skeleton, pal: &OutfitPalette) {
         let ankle = skel.bind[b_boot.idx()].p.as_vec3();
         let w_boot = SkinWeights::single(b_boot);
 
+        // Keep the rigid plastic boot shell 100% bound to the boot bone; only the
+        // soft upper liner/power-strap lip yields slightly to shin flex.
         let cuff_stations: [(f32, f32, f32, f32, [f32; 3], SkinWeights); 5] = [
             (-0.04, 0.005, 0.068, 0.056, pal.boot_primary, w_boot),
             (0.02, 0.012, 0.072, 0.060, pal.boot_primary, w_boot),
-            (
-                0.08,
-                0.022,
-                0.074,
-                0.062,
-                pal.boot_primary,
-                SkinWeights::from_pairs(&[(b_boot, 0.85), (b_shank, 0.15)]),
-            ),
-            (
-                0.135,
-                0.032,
-                0.076,
-                0.064,
-                pal.boot_accent,
-                SkinWeights::from_pairs(&[(b_boot, 0.65), (b_shank, 0.35)]),
-            ),
+            (0.08, 0.022, 0.074, 0.062, pal.boot_primary, w_boot),
+            (0.135, 0.032, 0.076, 0.064, pal.boot_accent, w_boot),
             (
                 0.165,
                 0.038,
                 0.070,
                 0.058,
                 [0.04, 0.04, 0.05],
-                SkinWeights::from_pairs(&[(b_boot, 0.55), (b_shank, 0.45)]),
+                SkinWeights::from_pairs(&[(b_boot, 0.85), (b_shank, 0.15)]),
             ),
         ];
         let mut cuff_rings = Vec::with_capacity(cuff_stations.len());

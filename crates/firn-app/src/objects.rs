@@ -34,7 +34,18 @@ impl Mesh {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Rig {
     origin: Vec4,
-    bones: [Mat4; MAX_BONES],
+    /// Unit dual quaternions `[real, dual]` for each bone (`x, y, z, w`).
+    bones: [[Vec4; 2]; MAX_BONES],
+}
+
+fn mat4_to_dual_quat(m: Mat4) -> [Vec4; 2] {
+    let mut q = glam::Quat::from_mat4(&m).normalize();
+    if q.w < 0.0 {
+        q = -q;
+    }
+    let t = m.w_axis.truncate();
+    let dq = glam::Quat::from_xyzw(t.x, t.y, t.z, 0.0) * q * 0.5;
+    [Vec4::from(q), Vec4::from(dq)]
 }
 pub struct Objects {
     fringe: Vec<firn_sim::terrain::Obstacle>,
@@ -46,20 +57,41 @@ pub struct Objects {
     props: Vec<Mesh>,
     instances: Buffer,
     batches: Vec<Range<u32>>,
+    batches_scratch: [Vec<[Vec4; 3]>; 24],
+    data_scratch: Vec<[Vec4; 3]>,
     pipes: [[RenderPipeline; 2]; 3],
 }
 impl Objects {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light, skin: &SkinMesh) -> Self {
         let d = &g.device;
         let atlas = crate::impostors::atlas(g);
+        let tree_sampler = d.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge,
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            ..Default::default()
+        });
         let rig = buffer(d, size_of::<Rig>(), BufferUsages::UNIFORM);
-        let bones = layout(d, &[uniform(), tex(true, false)]);
+        let bones = layout(
+            d,
+            &[
+                uniform(),
+                BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                BindingType::Sampler(SamplerBindingType::Filtering),
+            ],
+        );
         let pose = bind(
             d,
             &bones,
             &[
                 rig.as_entire_binding(),
                 BindingResource::TextureView(&atlas),
+                BindingResource::Sampler(&tree_sampler),
             ],
         );
         let dummy = layout(d, &[]);
@@ -89,8 +121,8 @@ impl Objects {
                 d,
                 &[scene, if forward { &light.layout } else { &dummy }, &bones],
             );
-            let make = |vs, buffers: &[Option<VertexBufferLayout>]| {
-                pipeline(
+            let make = |vs, buffers: &[Option<VertexBufferLayout>], cull: Option<Face>| {
+                pipeline_culled(
                     d,
                     &module,
                     Some(&pl),
@@ -99,11 +131,12 @@ impl Objects {
                     buffers,
                     Some((CompareFunction::GreaterEqual, !forward)),
                     if i == 0 { 1 } else { 4 },
+                    cull,
                 )
             };
             [
-                make("skin", &[Some(body.clone())]),
-                make("prop", &[Some(prop.clone()), Some(inst.clone())]),
+                make("skin", &[Some(body.clone())], Some(Face::Back)),
+                make("prop", &[Some(prop.clone()), Some(inst.clone())], None),
             ]
         });
         let props = (0..24)
@@ -122,6 +155,8 @@ impl Objects {
             props,
             instances: buffer(d, 48, BufferUsages::VERTEX),
             batches: vec![],
+            batches_scratch: Default::default(),
+            data_scratch: Vec::new(),
             pipes,
         }
     }
@@ -133,17 +168,32 @@ impl Objects {
         g: &Gpu,
         eye: DVec3,
         direction: DVec3,
+        vp: Mat4,
         hill: &dyn Terrain,
         extras: &[firn_sim::terrain::Obstacle],
         pose: &SkinPose,
     ) {
         let mut rig = Rig {
             origin: (pose.origin - eye).as_vec3().extend(pose.snow_cling),
-            bones: [Mat4::IDENTITY; MAX_BONES],
+            bones: [[Vec4::W, Vec4::ZERO]; MAX_BONES],
         };
-        rig.bones[..pose.bones.len()].copy_from_slice(&pose.bones);
+        for (dst, &m) in rig.bones.iter_mut().zip(&pose.bones) {
+            *dst = mat4_to_dual_quat(m);
+        }
         g.queue.write_buffer(&self.rig, 0, bytemuck::bytes_of(&rig));
-        let mut batches: [Vec<[Vec4; 3]>; 24] = Default::default();
+        // Extract 5 valid planes (L, R, B, T, near) from the reverse-Z infinite perspective VP.
+        let r0 = vp.row(0);
+        let r1 = vp.row(1);
+        let r2 = vp.row(2);
+        let r3 = vp.row(3);
+        let planes = [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 - r2].map(|pl| {
+            let n = pl.truncate().length().max(1e-6);
+            pl / n
+        });
+        for b in &mut self.batches_scratch {
+            b.clear();
+        }
+        let batches = &mut self.batches_scratch;
         let mut add = |o: &firn_sim::terrain::Obstacle| {
             let tree = o.kind == ObstacleKind::Tree;
             let p = (o.position - eye).as_vec3();
@@ -152,6 +202,14 @@ impl Objects {
             let dist = p.length();
             if dist > 210. && p.dot(direction.as_vec3()) < -scale {
                 return;
+            }
+            // Keep obstacles within the far shadow cascade (+/-88 m) even if off-screen.
+            if dist > 95. {
+                let c = p + glam::Vec3::Y * (scale * 0.5);
+                let r = scale * if tree { 0.65 } else { 1.15 } + 0.5;
+                if planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {
+                    return;
+                }
             }
             let near = if tree {
                 // Fade a whole crown if the camera-to-rider segment enters it.
@@ -203,14 +261,14 @@ impl Objects {
         }
         self.fringe.iter().for_each(&mut add);
         extras.iter().for_each(add);
-        let mut data = Vec::new();
+        self.data_scratch.clear();
         self.batches.clear();
-        for b in batches {
-            let start = data.len() as u32;
-            data.extend(b);
-            self.batches.push(start..data.len() as u32);
+        for b in &self.batches_scratch {
+            let start = self.data_scratch.len() as u32;
+            self.data_scratch.extend_from_slice(b);
+            self.batches.push(start..self.data_scratch.len() as u32);
         }
-        let bytes = bytemuck::cast_slice(&data);
+        let bytes = bytemuck::cast_slice(&self.data_scratch);
         if bytes.len() as u64 > self.instances.size() {
             self.instances = buffer(
                 &g.device,

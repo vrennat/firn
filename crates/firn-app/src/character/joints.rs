@@ -30,8 +30,20 @@ impl Spine {
         // At a half turn neither direction is preferable. Unwind approaching
         // that ambiguity so crossing it can't jump from one stop to the other.
         let room = (std::f64::consts::PI - twist.abs()).min(3. * limits.spine_yaw);
+        let max_pitch = if bend.x >= 0.0 {
+            3.0 * limits.spine_pitch.1
+        } else {
+            -3.0 * limits.spine_pitch.0
+        }
+        .max(1e-4);
+        let max_roll = (3.0 * limits.spine_roll).max(1e-4);
+        let r = (bend.x / max_pitch).hypot(bend.z / max_roll);
+        if r > 1.0 {
+            bend.x /= r;
+            bend.z /= r;
+        }
         Self {
-            bend: bend.clamp_length_max(3. * limits.spine_roll),
+            bend,
             twist: (twist + posture.y).clamp(-room, room),
         }
     }

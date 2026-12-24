@@ -30,12 +30,14 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         "slip" | "skid" => ("slip", 114),
         "powder" => ("links-powder", 116),
         "impact" | "crash" => ("random", 0),
+        "edge" if terrain == "mountain" => ("links-firm", 0),
         "glide" | "profile" | "tuck" => ("turn-firm", 54),
         _ => return Err("unknown pilot action".into()),
     };
     let trial = Trial::named(trial).unwrap();
     let powder = action == "powder";
-    let crash = frames == 0;
+    let edge = action == "edge";
+    let crash = frames == 0 && !edge;
     let setup = Setup {
         ski: if powder {
             SkiPreset::Powder
@@ -75,10 +77,12 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
             ride
         }
         "mountain" => {
-            let preset = &presets()[0];
+            let preset = &presets()[if edge { 2 } else { 0 }];
             let world = load_or_generate_sync(preset, &snow)?;
             (spawn.x, spawn.z) = if powder || crash {
                 (1570., 610.)
+            } else if edge {
+                (3165., 1626.)
             } else if action == "links" {
                 // The lower piste gives the pilot room for three full
                 // changes of direction before the runout.
@@ -89,7 +93,12 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
             };
             let n = world.surface(spawn.x, spawn.z).normal();
             let down = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
-            spawn.heading = glam::DQuat::from_rotation_y(trial.start) * down;
+            spawn.heading = if edge {
+                spawn.speed = 20.;
+                DVec3::X
+            } else {
+                glam::DQuat::from_rotation_y(trial.start) * down
+            };
             let setup = Setup {
                 wind: crate::ride::wind_from_preset(preset),
                 seed: preset.seed,
@@ -100,7 +109,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         _ => return Err("unknown pilot terrain".into()),
     };
     let plan = match action {
-        "glide" | "profile" => Plan::Glide,
+        "glide" | "profile" | "edge" => Plan::Glide,
         "tuck" => Plan::Schuss,
         _ => trial.plan,
     };
@@ -161,7 +170,16 @@ pub(super) fn run(
         if s.mode == SkierMode::Crashed && crash.is_none() {
             crash = Some(frame);
             if end == 0 {
-                end = frame + if name.ends_with("-impact") { 10 } else { 42 };
+                end = frame
+                    + if name.ends_with("-impact") {
+                        10
+                    } else if name.ends_with("-edge") {
+                        // `LATER=seconds` looks at another moment of the flight.
+                        let later = std::env::var("LATER").ok().and_then(|s| s.parse().ok());
+                        (later.unwrap_or(0.25) * 60.) as usize
+                    } else {
+                        42
+                    };
             }
             eprintln!("fell at frame {frame}");
         }

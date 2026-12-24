@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::crash::{CrashStart, Ragdoll};
 use crate::input::{Buttons, InputFrame};
-use crate::math::{Pose, clamp, fabs, fmax, sqrt};
+use crate::math::{Pcg32, Pose, TAU, clamp, cos, fabs, fmax, fmin, sin, smoothstep, sqrt};
 use crate::ski::{Ski, SkiPreset, SkiShape, SolverTuning};
 use crate::skier::{Scene, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
-use crate::snow::{Marks, SkiMark, SnowTiles, SnowTuning, Spray};
+use crate::snow::{Marks, Parcel, SkiMark, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
 
 /// Seconds per tick.
@@ -97,6 +97,8 @@ pub struct Sim {
     fall: Option<Ragdoll>,
     snapshot: Snapshot,
     pin: Option<Spawn>,
+    /// The edge of the map threw the skier, who goes on from where they land.
+    thrown: bool,
     /// Good places to restart, newest last.
     stable: [Spawn; 4],
     /// Seconds each binding has been overloaded in twist and in lean.
@@ -135,6 +137,7 @@ impl Sim {
             fall: None,
             snapshot: Snapshot::default(),
             pin: None,
+            thrown: false,
             stable: [spawn; 4],
             strain: [0.0; 2],
             air: 0.0,
@@ -194,6 +197,93 @@ impl Sim {
         self.snapshot.events.push(SimEvent::Restart);
     }
 
+    /// Past the edge of the map there is nothing to ski on. It blows the skier
+    /// back over the mountain, high and far. Playtest, 2026-12-23: "a hard map edge
+    /// that explodes the character through the air across the map".
+    fn mind_the_edge(&mut self, terrain: &dyn Terrain) {
+        let (map, at) = (terrain.bounds(), self.snapshot.com);
+        if map.contains(at.x, at.z) {
+            return;
+        }
+        let back = DVec3::new(
+            clamp(at.x, map.min_x, map.max_x) - at.x,
+            0.0,
+            clamp(at.z, map.min_z, map.max_z) - at.z,
+        )
+        .normalize_or(DVec3::Z);
+        // Still on the way back in from the last time.
+        if self.fall.is_some() && self.snapshot.velocity.dot(back) > 5.0 {
+            return;
+        }
+        // A small map would be crossed in one go, and the far edge is as bad.
+        let across = fmin(
+            50.0,
+            0.045 * fmin(map.max_x - map.min_x, map.max_z - map.min_z),
+        );
+        let away = back * across + DVec3::Y * 42.0;
+        let mut fall = self.fall.take().unwrap_or_else(|| self.tumble([true; 2]));
+        fall.blast(away);
+        self.fall = Some(fall);
+        self.thrown = true;
+
+        let mut rng = Pcg32::new(self.setup.seed ^ self.snapshot.tick, 77);
+        // Three rings: a tall column, a fountain round it and a low skirt.
+        for i in 0..144 {
+            let ring = f64::from(i % 3);
+            let turn = TAU * (f64::from(i) + 0.5 * rng.unit()) / 144.0;
+            let out = DVec3::new(cos(turn), 0.0, sin(turn));
+            let foot = at + out * (0.6 + 1.1 * ring);
+            let foot = foot.with_y(terrain.height(foot.x, foot.z) + 0.4);
+            let side = DVec3::new(-out.z, 0.0, out.x) * 0.5;
+            let up = (27.0 - 10.0 * ring) * (0.35 + 0.65 * rng.unit());
+            let wide = (2.0 + 6.0 * ring) * (0.6 + 0.4 * rng.unit());
+            self.spray.throw(Thrown {
+                parcel: Parcel {
+                    position: foot,
+                    velocity: out * wide + DVec3::Y * up + back * 4.0,
+                    mass: 6.0,
+                    density: 150.0,
+                    age: 0.0,
+                },
+                edge: [foot - side, foot + side],
+                previous_edge: [foot - side, foot + side],
+                span: 0.05,
+            });
+        }
+    }
+
+    /// Where a thrown skier came down, facing downhill.
+    fn landing(&self, terrain: &dyn Terrain) -> Spawn {
+        let (map, at) = (terrain.bounds(), self.snapshot.com);
+        let inside = |p: f64, low: f64, high: f64| {
+            let room = fmin(60.0, 0.2 * (high - low));
+            clamp(p, low + room, high - room)
+        };
+        let x = inside(at.x, map.min_x, map.max_x);
+        let z = inside(at.z, map.min_z, map.max_z);
+        let ground = terrain.surface(x, z);
+        Spawn {
+            x,
+            z,
+            heading: DVec3::new(-ground.dhdx, 0.0, -ground.dhdz).normalize_or(DVec3::Z),
+            speed: 0.0,
+        }
+    }
+
+    fn tumble(&mut self, attached: [bool; 2]) -> Ragdoll {
+        for ski in &mut self.skier.skis {
+            ski.settle_snow(&mut self.tiles);
+        }
+        let s = &self.skier;
+        Ragdoll::from_skier(&CrashStart {
+            upper: s.upper,
+            pelvis: s.pelvis,
+            feet: s.feet,
+            attached,
+            seed: self.setup.seed ^ self.snapshot.tick,
+        })
+    }
+
     /// Fresh snow everywhere.
     pub fn clear_tracks(&mut self) {
         self.tiles.clear();
@@ -214,6 +304,7 @@ impl Sim {
         self.skier
             .place(terrain, spawn.x, spawn.z, heading, spawn.speed);
         self.fall = None;
+        self.thrown = false;
         self.strain = [0.0; 2];
         self.air = 0.0;
         self.held = 0.0;
@@ -239,6 +330,11 @@ impl Sim {
             self.held += TICK;
             if before < self.falls.hold && self.held >= self.falls.hold {
                 let to = self.pin.unwrap_or(self.stable[0]);
+                let to = if self.thrown && self.pin.is_none() {
+                    self.landing(terrain)
+                } else {
+                    to
+                };
                 self.restart(terrain, to);
                 // Holding on does not restart again.
                 self.held = self.falls.hold;
@@ -248,6 +344,7 @@ impl Sim {
             self.held = 0.0;
         }
 
+        self.mind_the_edge(terrain);
         if let Some(fall) = &mut self.fall {
             let events = &mut self.snapshot.events;
             fall.step(terrain, &mut self.tiles, &mut self.spray, TICK, |e| {
@@ -334,7 +431,9 @@ impl Sim {
             self.turning_right = Some(right);
         }
 
-        // Bindings.
+        // Bindings. Shuffling round on the spot twists the skis hard too, but
+        // nobody steps out of them that way.
+        let moving = smoothstep(1.5, 4.0, v.length());
         let mut attached = [true; 2];
         for i in 0..2 {
             let pose = &s.feet[i].pose;
@@ -342,7 +441,7 @@ impl Sim {
             let strain = fmax(
                 fabs(torque.dot(pose.up())) / self.falls.twist,
                 fabs(torque.dot(pose.left())) / self.falls.lean,
-            );
+            ) * moving;
             // A binding gives before it opens, so a short knock passes: twice
             // the setting for `time`, or a little over it for longer.
             self.strain[i] = fmax(self.strain[i] + (strain - 1.0) * TICK, 0.0);
@@ -393,16 +492,7 @@ impl Sim {
             });
         }
         if fell {
-            self.fall = Some(Ragdoll::from_skier(&CrashStart {
-                upper: s.upper,
-                pelvis: s.pelvis,
-                feet: s.feet,
-                attached,
-                seed: self.setup.seed ^ self.snapshot.tick,
-            }));
-            for ski in &mut self.skier.skis {
-                ski.settle_snow(&mut self.tiles);
-            }
+            self.fall = Some(self.tumble(attached));
             return;
         }
         if self.snapshot.tick.is_multiple_of(700)

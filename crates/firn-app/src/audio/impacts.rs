@@ -142,6 +142,17 @@ impl Bank {
             }
             SoundEvent::BindingRelease { ski } => (Kind::Release, c.release, side(ski != 0)),
             SoundEvent::Crash { energy } => {
+                // Only the edge of the map hits this hard. Under the fall goes
+                // a boom: the heaviest thuds together, with the top cut off.
+                if energy >= 50_000. {
+                    for (kind, gain, hz) in [
+                        (Kind::Rock, 1., 260.),
+                        (Kind::Tree, 1., 420.),
+                        (Kind::Body, 1., 900.),
+                    ] {
+                        self.play(kind, gain, 0., Some(hz));
+                    }
+                }
                 (Kind::Fall, c.crash * strength(energy, c.energy).sqrt(), 0.)
             }
             SoundEvent::BodyImpact {

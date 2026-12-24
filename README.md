@@ -72,7 +72,7 @@ to the device last used. There is one control setup:
 | Turn (tip and steer skis) | Left Stick Left/Right | Left Stick Left/Right | `A` / `D` |
 | Lean forward / back | Left Stick Up/Down | Left Stick Up/Down | `W` / `S` |
 | Extend legs (press skis) | `RT` | `R2` | `Space` |
-| Flex legs (lighten skis to pivot) | `LT` | `L2` | `Shift` |
+| Hard stop: hold while turning (flexes the legs) | `LT` | `L2` | `Shift` |
 | Pole push (when slow) | `A` | Cross | `Enter` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
@@ -90,8 +90,8 @@ Native hotkeys:
 - `F11` — toggle fullscreen
 - `-` / `=` — lower / raise master volume
 
-To stop quickly: flex (`LT` / `Shift`) to lighten the skis, turn hard to pivot
-them sideways, then extend (`RT` / `Space`) to set the edges.
+Turning is all you need: let go to glide straight, and turn across the hill to
+slow down. To stop quickly, hold `LT` / `Shift` together with a turn.
 
 ## Settings and run logs
 

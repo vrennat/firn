@@ -39,6 +39,8 @@ autonomous agent run can build the whole game from it.
 | Borrowed from the Downhill review | Keep fine ski tracks, volumetric powder, steadied camera with low sun, visibly flexing legs. Add cinematic replays, a bigger backdrop (river-eroded far ranges) and controller rumble on Mac | 2026-12-23 |
 | Controls and help | One setup, nothing to choose, then tune that | 2026-12-23 |
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
+| Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
+| Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
 
 Two of these pull against each other, so here is how the agent read them:
 
@@ -560,10 +562,11 @@ option only for now". Scheme B was built and removed.
 
 Carving and skidding are not separate modes. Steering torque is
 always applied. A loaded, edged ski resists it and carves. An unloaded or flat
-ski pivots. So a hockey stop is: left trigger to unload, full stick to pivot,
-right trigger to set the edges.
+ski pivots. So a hockey stop is one move: hold the left trigger and turn. The
+body comes up over the skis first, then they swing.
 
-Keyboard: A/D turn, W/S stance, Space extend, Shift flex.
+Keyboard: A/D turn, W/S stance, Space extend, Shift flex. The screen shows
+how to turn and stop while skiing.
 
 ### 8.4 Balance controller and steadying hand
 
@@ -594,8 +597,9 @@ more".
 - It bends the path. A full stick asks for 1 g sideways on any snow, turning no
   faster than 1.2 rad/s. The hand adds what the snow does not give, up to 0.2 g.
   More than that takes the load off the skis, and the skier falls inward.
-- It helps a hard stop toward 0.7 g, adding up to 0.8 g. In deep snow, where
-  skis cannot be swung sideways, a hard stop is a slash across the hill.
+- It helps a hard stop toward 0.7 g, adding up to 0.8 g but at most half of what
+  the snow gives, so ice stays slippery. In soft snow, where skis cannot be
+  swung sideways, a hard stop is a slash across the hill and gets all the help.
 
 The last three were added by the agent on 2026-12-23 under vrennat's rule above,
 after measuring that a full stick in powder took 6 s to turn the path 45°.
@@ -627,11 +631,20 @@ landing. It has limited authority.
   checked against a binding standard before being called real.
 - **Fall.** Torso or head load on the snow, a body angle past recovery, or a
   hard hit on a tree or rock starts a crash.
-- **Ragdoll.** Fifteen bodies with human joint limits take over from the
-  current pose and velocities. Weak motors pull toward a protective tuck, and
-  go limp after a hard hit. Each body presses into the snow with the same
-  contact law, so it leaves craters and throws spray.
-- **Skis.** A released ski is a free body that slides away on the same snow.
+- **Ragdoll.** Fifteen bodies take over in the direction of the fall. Fit the
+  joint limits before transferring momentum. Keep snow penetration corrections
+  out of the velocities. Weak motors pull toward a protective tuck and go limp
+  after a hard hit. Damp spin and limb motion about the centre of mass so the
+  body rolls at most once or twice on an ordinary slope.
+- **Slide.** The body digs a trench and throws spray from its slip through the
+  snow. Limit bounce and add drag on contact. A 15–25 m/s fall on a slope up to
+  30° should settle within about four seconds, sooner in powder. Steep ice can
+  take longer. Allow a moving slide to time out after eight seconds.
+- **Skis.** A released ski tumbles freely. Limit its leaving speed and let the
+  brake bite on contact so it travels at most about 20 m on ordinary slopes.
+- **Edge of the map.** Crossing it throws the body high and far back in with a
+  burst of snow and a boom. A warning shows for the last 90 m. The run goes on
+  from where the body lands, or from the pin.
 - **Restart.** Hold X at any time: return to the last stable spot, or to the
   pin. Tracks and craters stay.
 
@@ -902,7 +915,8 @@ Mac build without rumble and log it.
   or the controller in use disconnects.
 - **Pin:** Y sets it where you stand. Holding X returns to it. An option clears
   all tracks for fresh snow.
-- **Look back and replay:** frame the face with your line on it; replay the
+- **Look back and replay:** frame the face with your line on it, still readable
+  from across the valley; replay the
   last run from recorded poses with a few camera angles. An optional overlay
   colours the line by speed, load or slip.
 - **Conditions:**
@@ -1122,9 +1136,10 @@ Exit:
 
 Ragdoll, binding release, body-snow contact, tree and rock collision, restart.
 
-Exit: 1,000 random crashes with no invalid numbers and bounded energy; every
-ragdoll comes to rest; crater mass is conserved; a released ski slides and
-stops; restart works from any state.
+Exit: 1,000 random crashes with finite states, bounded energy and conserved
+snow mass. Check stop time, height, speed gains, limb motion, turns and ski
+travel with `cargo run -p firn-sim --example crash -- score`. Ordinary falls
+settle, loose skis stop, and restart works even during a slide on steep ice.
 
 ### Stage 11: game shell and feel
 

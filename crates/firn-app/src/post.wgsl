@@ -3,7 +3,8 @@ struct Options {
     film: vec4f,
     output: vec4f,
     sun: vec4f,
-    previous: mat4x4f
+    previous: mat4x4f,
+    dof: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> cfg: Options;
@@ -73,7 +74,29 @@ fn blur(p: vec2f, r: f32) -> vec3f {
     let travel = (prev - q.uv) * size * clamp(cfg.output.y, 0., .5);
     let span = length(travel);
     var c = center.rgb;
-    if center.a > .99 && span > .75 && reproject.w > 0. {
+    if cfg.dof.y > 0.001 && cfg.output.w <= 0.5 {
+        let focus = cfg.dof.x;
+        let lin_d = 0.06 / max(z, 1e-5);
+        let coc = clamp(abs(lin_d - focus) / max(lin_d, 0.5) * cfg.dof.y, 0.0, 6.0);
+        if coc > 0.4 {
+            var acc = c;
+            var wsum = 1.0;
+            for (var i = 0; i < 8; i++) {
+                let a = f32(i) * 2.3999632;
+                let r = sqrt((f32(i) + 0.5) / 8.0) * coc;
+                let off = vec2f(cos(a), sin(a)) * r / size;
+                let uv = clamp(q.uv + off, vec2f(0.0), vec2f(1.0));
+                let tz = textureLoad(depth, clamp(vec2i(uv * size), vec2i(0), vec2i(size) - 1), 0);
+                let td = 0.06 / max(tz, 1e-5);
+                let tcoc = clamp(abs(td - focus) / max(td, 0.5) * cfg.dof.y, 0.0, 6.0);
+                // Prevent blurred background from bleeding across an in-focus foreground edge.
+                let w = select(saturate(tcoc / max(coc, 0.5)), 1.0, td < lin_d);
+                acc += textureSampleLevel(source, linear, uv, 0).rgb * w;
+                wsum += w;
+            }
+            c = acc / wsum;
+        }
+    } else if center.a > .99 && span > .75 && reproject.w > 0. {
         let stride = travel * min(.20, 2. / span) / size;
         for (var k = -2; k <= 2; k++) {
             if k != 0 {

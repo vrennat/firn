@@ -15,6 +15,11 @@ struct Sprite {
     @location(2) light: vec3f,
 }
 
+fn hg(mu: f32, g: f32) -> f32 {
+    let g2 = g * g;
+    return (1. - g2) / max(0.05, 4. * 3.14159265 * pow(max(0.001, 1. + g2 - 2. * g * mu), 1.5));
+}
+
 @vertex fn billboard(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Sprite {
     var d = dust[instance];
     if d.velocity.w < 0. {
@@ -43,18 +48,40 @@ struct Sprite {
     }
     let axis = dir.x * right + dir.y * up;
     let across = dir.y * right - dir.x * up;
-    // Limit elongation relative to each grain. A fixed streak length
-    // turns fine powder into long parallel strokes at chase distance.
-    let stretch = min(d.p.w * .72, length(flow) * .00072) * (1. - saturate(d.info.y));
-    let p = d.p.xyz + (d.p.w + stretch) * axis * uv.x + d.p.w * across * uv.y;
+    // Clamp sub-pixel grains to ~0.85 px with area-preserving alpha fade so
+    // fine spray shimmers smoothly instead of flickering between pixel centres.
+    let centerClip = frame.vp * vec4f(d.p.xyz, 1.);
+    let pxWorld = max(0., centerClip.w) * length(frame.inverse[1].xyz) * frame.viewport.w;
+    var r = d.p.w;
+    if d.info.y < .5 && pxWorld > 0. {
+        let minR = pxWorld * 0.85;
+        if r < minR {
+            let ratio = r / minR;
+            d.info.x *= clamp(ratio * ratio, 0.05, 1.0);
+            r = minR;
+        }
+    }
+    // Elongate wind-blown spindrift wisps along wind; cap grain streaks relative to radius.
+    let spindrift = step(d.velocity.w, -0.5);
+    let stretch = select(
+        min(r * .72, length(flow) * .00072) * (1. - saturate(d.info.y)),
+        r * 1.15,
+        spindrift > 0.5
+    );
+    let p = d.p.xyz + (r + stretch) * axis * uv.x + r * across * uv.y;
     let lit = sunlight(d.p.xyz, vec3f(0, 1, 0));
-    let back = pow(saturate(dot(normalize(d.p.xyz), frame.sun.xyz)), 5.);
-    let color = frame.ambient.xyz * 1.38 + (lit * .69 + back * mix(1.48, .48, saturate(d.info.y))) * frame.direct.xyz;
-    return Sprite(frame.vp * vec4f(p, 1.), uv, vec4f(d.info.xyz, d.p.w), color);
+    let mu = dot(normalize(d.p.xyz), frame.sun.xyz);
+    let phase = hg(mu, 0.62) * 3.8;
+    let color = frame.ambient.xyz * 1.38 + (lit * .69 + phase * mix(1.0, .38, saturate(d.info.y))) * frame.direct.xyz;
+    return Sprite(frame.vp * vec4f(p, 1.), uv, vec4f(d.info.xyz, r), color);
 }
 
 @fragment fn mist(t: Sprite) -> @location(0) vec4f {
-    let z = textureLoad(depth, vec2i(t.pos.xy), 0);
+    let px = vec2i(t.pos.xy);
+    let z = min(
+        min(textureLoad(depth, px, 0), textureLoad(depth, px, 1)),
+        min(textureLoad(depth, px, 2), textureLoad(depth, px, 3))
+    );
     let soft = saturate((.06 / max(z, 1e-6) - 1. / t.pos.w) / (.035 + t.info.w * .86));
     let shape = saturate(1. - dot(t.uv, t.uv));
     if t.info.y<.5 {

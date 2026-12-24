@@ -501,6 +501,49 @@ impl ReplayBuffer {
         }
     }
 
+    /// Records marks drained after a frame of physics ticks, spreading
+    /// timestamps across `(start_time, self.record_time]` so slow-mo replay
+    /// lays grooves smoothly behind the skis.
+    pub(crate) fn record_marks_span(&mut self, start_time: f64, marks: &[SkiMark]) {
+        if marks.is_empty() || self.marks.capacity() == 0 {
+            return;
+        }
+        let end_time = self.record_time;
+        let seg = self.segment_id;
+        let lo = start_time.min(end_time);
+        let n = marks.len();
+        for (i, &mark) in marks.iter().enumerate() {
+            let frac = (i + 1) as f64 / n as f64;
+            let t = lo + (end_time - lo) * frac;
+            self.marks.push_copy(TimedMark {
+                record_time: t,
+                segment_id: seg,
+                mark,
+            });
+        }
+        let cutoff = end_time - self.duration_s;
+        if cutoff > 0.0 {
+            self.marks.drop_oldest_while(|m| m.record_time < cutoff);
+        }
+    }
+
+    /// Returns marks from the latest continuous segment within `radius` m (XZ)
+    /// of `center_xz`, preserving chronological order for groove backfill.
+    pub(crate) fn recent_marks_near(&self, center_xz: glam::DVec2, radius: f64) -> Vec<SkiMark> {
+        let r2 = radius * radius;
+        let seg = self.segment_id;
+        self.marks
+            .iter()
+            .filter(|m| {
+                m.segment_id == seg
+                    && (glam::DVec2::new(m.mark.position.x, m.mark.position.z) - center_xz)
+                        .length_squared()
+                        <= r2
+            })
+            .map(|m| m.mark)
+            .collect()
+    }
+
     /// Samples an interpolated snapshot at `record_time` using [`Snapshot::mix`].
     /// Never interpolates across a restart, teleport or crash boundary.
     pub fn sample_snapshot(&self, record_time: f64) -> Option<SampledFrame> {

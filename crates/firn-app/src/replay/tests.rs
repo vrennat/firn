@@ -562,3 +562,50 @@ fn free_orbit_stays_in_radius_above_uphill_snow() {
         );
     }
 }
+
+#[test]
+fn record_marks_span_spreads_timestamps_and_stays_under_cap() {
+    let cfg = ReplayConfig::default();
+    let mut buf = ReplayBuffer::new(&cfg);
+    let mem_before = buf.memory_usage();
+    assert!(mem_before.total_bytes <= mem_before.cap_bytes);
+    assert!(mem_before.mark_capacity >= 32_768);
+
+    let mut s = Snapshot {
+        tick: 1,
+        time: 0.0,
+        mode: SkierMode::Skiing,
+        ..Snapshot::default()
+    };
+    buf.record(&s, &[], &[]);
+    let t0 = buf.record_time();
+    s.tick = 17;
+    s.time = 0.016;
+    buf.record(&s, &[], &[]);
+    let t1 = buf.record_time();
+
+    let marks: Vec<_> = (0..4)
+        .map(|i| firn_sim::snow::SkiMark {
+            position: DVec3::new(0.0, 0.0, i as f64 * 0.2),
+            along: DVec3::Z,
+            across: DVec3::X,
+            half_width: 0.05,
+            length: 0.1,
+            depth: [0.02, 0.0],
+            pressure: 40_000.0,
+            ..Default::default()
+        })
+        .collect();
+    buf.record_marks_span(t0, &marks);
+
+    let clip = buf.freeze_clip();
+    assert_eq!(clip.marks.len(), 4);
+    assert!(clip.marks[0].record_time > t0);
+    assert!((clip.marks[3].record_time - t1).abs() < 1e-12);
+    assert!(
+        clip.marks
+            .windows(2)
+            .all(|w| w[1].record_time > w[0].record_time)
+    );
+    assert_eq!(buf.memory_usage(), mem_before);
+}

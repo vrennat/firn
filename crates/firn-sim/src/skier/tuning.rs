@@ -25,7 +25,14 @@ pub struct SkierTuning {
     pub tilt: [f64; 2],
     /// Stick centred: how hard the skier leans to stay on the line they were on,
     /// per second, and how far ahead they look at the way it is bending, s.
-    pub course: [f64; 2],
+    pub course: [f64; 3],
+    /// A hard stop swings the skis once the body leans less than the first of
+    /// these, rad, and not at all past the second.
+    pub swing_from: [f64; 2],
+    /// Sideways push to lean on beyond what the snow already gives, in g, at
+    /// walking pace and from 10 m/s. Slow skis cannot turn as tightly as a full
+    /// stick asks.
+    pub trust: [f64; 2],
     /// Sinkage at which the ski starts and finishes banking on its sides, m.
     pub sidewall_depth: [f64; 2],
     /// Full-stick angle used to budget side force on buried skis, rad.
@@ -228,7 +235,9 @@ impl Default for SkierTuning {
             glide_edge: [0.1, 0.15],
             upright: 1.0,
             tilt: [0.05, 0.7],
-            course: [0.8, 0.12],
+            course: [0.8, 0.12, 9.0],
+            swing_from: [0.35, 0.6],
+            trust: [0.1, 0.5],
             sidewall_depth: [0.008, 0.024],
             bank_edge: 0.8,
             bank_steer: 0.5,

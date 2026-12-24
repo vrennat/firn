@@ -97,6 +97,7 @@ impl GameSession {
                 self.last_snapshot.events.clear();
                 self.pending_spray.clear();
                 self.clear_spray_needed = true;
+                self.reset_replay_snow_state(false);
                 self.camera.reset_cut();
                 self.title_focus = 0;
                 self.set_screen(Screen::Title);
@@ -152,6 +153,8 @@ impl GameSession {
                 self.last_snapshot.events.push(SimEvent::Restart);
                 self.replay_buffer.clear();
                 self.replay_buffer.record(&self.last_snapshot, &[], &[]);
+                self.last_mark_record_time = 0.0;
+                self.reset_replay_snow_state(false);
                 self.trail.record(&self.last_snapshot);
                 self.stats.record(&self.last_snapshot);
                 self.sync_settings_to_subsystems();
@@ -178,6 +181,7 @@ impl GameSession {
                 self.trail.clear();
                 self.pending_spray.clear();
                 self.clear_spray_needed = true;
+                self.reset_replay_snow_state(false);
                 self.show_banner("Fresh snow — tracks cleared", 2.2);
             }
             UiCommand::ClearPin => {

@@ -38,7 +38,7 @@ impl Default for ReplayConfig {
             hard_memory_cap_bytes: 24 * 1024 * 1024,
             max_events: 2048,
             max_spray: 16_384,
-            max_marks: 32_768,
+            max_marks: 65_536,
             teleport_margin_m: 2.5,
             max_plausible_speed_ms: 110.0,
             director: DirectorConfig::default(),

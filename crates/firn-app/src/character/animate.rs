@@ -628,8 +628,8 @@ impl Animator {
 
         // Asymmetric uneven snow hikes the pelvis toward the higher ski (+Z roll raises +X left hip).
         let target_hip_hike = (boot_diff_y * self.tuning.bump_hip_roll_gain
-            + 0.48 * turn * (1. - tuck))
-            .clamp(-0.27, 0.27);
+            + 0.42 * turn * (1. - tuck))
+            .clamp(-0.22, 0.22);
         self.hip_hike_roll.step(target_hip_hike, 18.0, 1.0, dt);
 
         // Pelvis absorbs landing compression monotonically (single follow-through, zero bounce)
@@ -968,9 +968,9 @@ impl Animator {
                 local_target += DVec3::new(sign * hand_shakeoff, -hand_shakeoff.abs() * 0.6, 0.0);
             }
 
-            // Tuck overrides toward tight aerodynamic hands in front of chest/chin.
+            // Tuck overrides toward compact aerodynamic hands below the chin / in front of chest.
             if tuck > 0.01 {
-                let tuck_target = DVec3::new(sign * 0.115, 0.31, 0.28);
+                let tuck_target = DVec3::new(sign * 0.125, 0.06, 0.34);
                 local_target = local_target.lerp(tuck_target, tuck);
             }
 
@@ -1118,7 +1118,8 @@ impl Animator {
                 &self.tuning,
                 dt,
             );
-            let pole_q = limb_frame(pole_dir, spine3_tf.q * DVec3::Z);
+            let pole_fwd = (hand_tf.q * DVec3::Z).normalize_or(spine3_tf.q * DVec3::Z);
+            let pole_q = limb_frame(pole_dir, pole_fwd);
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q.slerp(grip_q, fall));
         }
 
