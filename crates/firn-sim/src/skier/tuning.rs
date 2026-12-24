@@ -60,6 +60,8 @@ pub struct SkierTuning {
     pub edge_margin: f64,
     /// How fast the wanted turn may change, per second of full range.
     pub turn_rate: f64,
+    /// How much fore-aft stance and leg extension tighten a part-stick turn.
+    pub commitment: [f64; 2],
     /// How fast balance errors are closed, 1/s, and how far ahead the edges look
     /// to make up for the time a ski takes to answer, s.
     pub balance: [f64; 2],
@@ -94,6 +96,8 @@ pub struct SkierTuning {
     pub press: [f64; 3],
     /// Time the edge command takes to answer, s.
     pub edge_time: f64,
+    /// Rate of rolling a loaded ski between edges, rad/s.
+    pub edge_rate: f64,
     /// Farthest the load may sit from the boot along a flat and an edged ski, m.
     pub press_reach: [f64; 2],
     /// Most the hips bend or straighten to catch a fore-aft fall, rad.
@@ -112,6 +116,8 @@ pub struct SkierTuning {
     pub body_height: f64,
     /// Time the body takes to stand up from low, s.
     pub rise_time: f64,
+    /// Response time of a deliberate leg extension, s.
+    pub extend_time: f64,
     /// Height spring and damping, per kilogram of body.
     pub leg_spring: [f64; 2],
     /// Damping of one foot against the other, N·s/m.
@@ -222,7 +228,7 @@ impl Default for SkierTuning {
             glide_edge: [0.1, 0.15],
             upright: 1.0,
             tilt: [0.05, 0.7],
-            course: [0.8, 0.5],
+            course: [0.8, 0.12],
             sidewall_depth: [0.008, 0.024],
             bank_edge: 0.8,
             bank_steer: 0.5,
@@ -232,18 +238,19 @@ impl Default for SkierTuning {
             deep_learn: 0.217,
             grip_reserve: 1.2,
             brake_fade: 3.85,
-            brake_side: 0.70,
-            slip: [1.91, 0.199, 2.0],
+            brake_side: 0.85,
+            slip: [1.91, 0.42, 3.0],
             creep: [0.05, 0.0922],
             slip_speed: 2.5,
             edge_margin: 0.02,
             turn_rate: 5.0,
+            commitment: [0.60, 0.40],
             balance: [8.24, 0.2],
-            lean_start: 1.0,
+            lean_start: 2.5,
             cross: [0.1, 0.35],
-            lean_rate: [3.0, 3.0, 0.456],
+            lean_rate: [3.0, 3.6, 0.456],
             counter_edge: 0.0467,
-            first_edge: -0.08,
+            first_edge: 0.08,
             least_push: 0.166,
             tail_trim: 0.149,
             deep_trim: 0.0335,
@@ -253,6 +260,7 @@ impl Default for SkierTuning {
             deep_press: 3.26,
             press: [0.266, 0.0309, 0.0854],
             edge_time: 0.0369,
+            edge_rate: 1.45,
             press_reach: [0.365, 0.448],
             hip_bend: 0.287,
             stance: [20.0, 13.3],
@@ -262,6 +270,7 @@ impl Default for SkierTuning {
             leg_long: 0.833,
             body_height: 0.25,
             rise_time: 0.465,
+            extend_time: 0.12,
             leg_spring: [130.0, 24.1],
             leg_each: 391.0,
             leg_limits: [0.50, 0.90],
@@ -273,7 +282,7 @@ impl Default for SkierTuning {
             twist: 80.0,
             boot_roll: 285.0,
             boot_flex: 200.0,
-            knee_angulation: 0.199,
+            knee_angulation: 0.25,
             edge_servo: [2150.0, 26.9],
             caught: [0.162, 0.345],
             edge_trim: [5.78, 0.15],
@@ -295,7 +304,7 @@ impl Default for SkierTuning {
             steady: SteadyTuning::default(),
             fore_rate: 4.0,
             sense: 0.0143,
-            skid: [0.0256, 1.10],
+            skid: [0.0256, 1.24],
             pivot_lean: 0.0591,
             pivot_flat: 1.36,
             pivot_push: 0.22,

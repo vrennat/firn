@@ -3,10 +3,9 @@
 //! The player chose this on 2026-12-23: a skier who feels good matters more than
 //! one held up by muscles alone. It keeps the body at the lean the controller
 //! plans, faces hips and chest where they belong and stops the skis whipping
-//! round. It never pushes the skier along: what it does to the body it takes
-//! back from the feet, so speed and line still come from the snow. Slower than
-//! a walk it holds the skis still and steps them round, as a skier does with
-//! poles and small steps, so nobody is left sliding backward up the hill.
+//! round. It reacts against the feet to move the body. When snow alone
+//! cannot hold a turn or check a skid it can also bend the path or slow
+//! the skier. None of these external forces may push along the path.
 
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -80,14 +79,12 @@ pub struct Hand {
     pub pelvis: DVec3,
     pub upper: DVec3,
     pub skis: DVec3,
-    /// Force on both feet together that stops them sliding backward, N. The only
-    /// push from outside, and it only ever slows the skis.
+    /// Force on both feet together that arrests backward travel, N.
     pub hold: DVec3,
     /// Pull on the whole skier alike, m/s², so it cannot tip them over. Across
     /// the path it bends the turn, and back along it helps them stop.
     pub guide: DVec3,
-    /// Push on the body alone, N, straight across the skis, when it is about to
-    /// topple out of the lean it means to have.
+    /// Push on the body alone, N, when it is about to topple.
     pub catch: DVec3,
 }
 
@@ -112,26 +109,31 @@ impl Guide {
         stop: [f64; 2],
         dt: f64,
     ) -> DVec3 {
-        let path = (f.heading * f.speed + f.right * f.side_speed).normalize_or(f.heading);
+        let speed = f.travel.length();
+        let path = f.travel.normalize_or(f.heading);
         let right = path.cross(f.normal);
         let soon = 1.0 - exp(-dt / t.guide_time);
-        let own = [f.feet.dot(right), -f.feet.dot(path)];
+        let own = [f.acceleration.dot(right), -f.acceleration.dot(path)];
         let [pull, quick, most] = t.bend;
-        let moving = smoothstep(1.5, 4.0, f.feet_speed);
-        let wish = turn * fmin(pull * G, quick * f.feet_speed);
+        let moving = smoothstep(1.5, 4.0, speed);
+        let wish = turn * fmin(pull * G, quick * speed);
         let side = turn.signum();
         let [slow, most_slow] = t.brake;
-        let ending = smoothstep(0.3, 2.0, f.feet_speed);
+        let ending = smoothstep(0.3, 2.0, speed);
+        // signum(+0.0) is +1. A centred stick must never request right turns.
+        let authority = smoothstep(0.0, 0.25, turn.abs());
         let to = [
-            side * clamp((wish - self.own[0]) * side, 0.0, most * G) * moving * (1.0 - stop[0]),
+            side * clamp((wish - self.own[0]) * side, 0.0, most * G * authority)
+                * moving
+                * (1.0 - stop[0]),
             clamp(slow * G - self.own[1], 0.0, most_slow * G) * ending * fmax(stop[0], stop[1]),
         ];
-        let ground = fmin(f.contact[0] + f.contact[1], 1.0);
+        let ground = smoothstep(0.0, 0.25, f.support);
         for i in 0..2 {
             self.own[i] += (own[i] - self.own[i]) * soon;
             self.adds[i] += (to[i] * ground - self.adds[i]) * soon;
         }
-        right * self.adds[0] - path * self.adds[1]
+        (right * self.adds[0] - path * self.adds[1]) * ground
     }
 }
 
@@ -170,11 +172,12 @@ pub fn steady(t: &SteadyTuning, f: &Sense, drive: &Drive, given: [DVec3; 2], mas
     // Left alone the skis come round until they point across the hill.
     let uphill = f.heading.y;
     let downhill_side = -f.right.y;
-    let settle = if uphill > 0.0 {
-        downhill_side.signum() * smoothstep(0.02, 0.12, uphill)
-    } else {
-        0.0
-    };
+    // During a sideslip, keep the tips from dropping into the fall
+    // line. A skier already facing downhill can still glide away.
+    let across = smoothstep(0.05, 0.25, downhill_side.abs());
+    let settle = downhill_side.signum()
+        * clamp(10.0 * uphill, -1.0, 1.0)
+        * if uphill > 0.0 { 1.0 } else { across };
     let round = if plan.turn.abs() > 0.1 {
         plan.turn
     } else {
@@ -192,8 +195,15 @@ pub fn steady(t: &SteadyTuning, f: &Sense, drive: &Drive, given: [DVec3; 2], mas
     } else {
         -astray.signum() * reach * fmax(firm * astray.abs() + damp * worse, 0.0)
     };
-    let catch = mass * clamp(catch, -most * G, most * G) * drive.grounded;
-    let back = fmax(-f.speed, 0.0) * (1.0 - smoothstep(3.0, 6.0, f.feet_speed));
+    // In a skid, straight across the skis can be along the path. Remove
+    // only the component which would accelerate the centre of mass. Use
+    // actual snow support here, even while the legs ride through a bounce.
+    let ground = smoothstep(0.0, 0.25, f.support);
+    let catch = f.right * (mass * clamp(catch, -most * G, most * G) * ground);
+    let path = f.travel.normalize_or_zero();
+    let catch = catch - path * fmax(catch.dot(path), 0.0);
+    let back = fmax(-fmax(f.speed, f.travel.dot(f.heading)), 0.0)
+        * (1.0 - smoothstep(3.0, 6.0, f.feet_speed));
     Hand {
         push: f.right * push(t.side, plan.sway[0], f.offset_rate.x)
             + f.heading * push(t.fore, plan.sway[1], f.offset_rate.y),
@@ -201,8 +211,8 @@ pub fn steady(t: &SteadyTuning, f: &Sense, drive: &Drive, given: [DVec3; 2], mas
         upper: (plan.upper - given[1]).clamp_length_max(t.body),
         // Turning right is clockwise from above.
         skis: -f.normal * (lerp(turn, step, standing) * drive.grounded),
-        hold: f.heading * (fmin(back * t.hold[0], t.hold[1]) * drive.grounded),
+        hold: f.heading * (fmin(back * t.hold[0], t.hold[1]) * ground),
         guide: plan.guide,
-        catch: f.right * catch,
+        catch,
     }
 }

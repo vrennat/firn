@@ -300,6 +300,13 @@ fn nothing_pushes_from_outside() {
             + s.outside.hand.hold
             + s.outside.hand.catch
             + s.outside.hand.guide * s.mass();
+        // Evaluate the force against the velocity it was applied to.
+        // Across the skis is not necessarily across the path during a skid.
+        let hand = &s.outside.hand;
+        for force in [hand.hold, hand.catch, hand.guide * s.mass()] {
+            let power = force.dot(before.velocity());
+            assert!(power < 1e-7, "steadying hand added {power} W");
+        }
         let change = (s.velocity() - before.velocity()) * (s.mass() / TICK);
         let miss = (change - push).length();
         assert!(miss < 1.0, "{miss:.2} N from nowhere");

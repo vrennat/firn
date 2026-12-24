@@ -308,6 +308,78 @@ fn restart_at_distant_pin_rises_from_crouch_over_locked_boots() {
 }
 
 #[test]
+fn held_controls_remain_visible_after_cruise_adapts() {
+    use firn_sim::{
+        input::{Buttons, InputFrame},
+        sim::{Sim, Spawn},
+        snow::SnowPreset,
+        terrain::Terrain,
+        test_hill::Plane,
+    };
+
+    let hill = Plane::preset(15., SnowPreset::FirmGroomed);
+    let n = hill.surface(0., 0.).normal();
+    let view = AnimView {
+        dt: 0.016,
+        look_ahead: None,
+        ground: &|x, z| hill.height(x, z),
+    };
+    let pose = |stance, extend, flex| {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading: DVec3::Z,
+                speed: 10.,
+                ..Spawn::default()
+            },
+            Default::default(),
+        );
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let held = InputFrame::from_axes(0., stance, extend, flex, Buttons::default());
+        let mut height = 0.;
+        let mut pitch = 0.;
+        let mut knee = 0.;
+        // Allow three time constants for the cruise correction to settle.
+        for frame in 0..200 {
+            let input = if frame < 45 {
+                InputFrame::default()
+            } else {
+                held
+            };
+            for _ in 0..16 {
+                sim.step(&hill, &input);
+            }
+            let snap = sim.snapshot();
+            assert_eq!(snap.mode, SkierMode::Skiing);
+            let pose = anim.update(snap, &view);
+            if frame >= 180 {
+                let skel = anim.skeleton();
+                let hips = skel.world_bone_position(Bone::Pelvis, pose.origin, &pose.bones);
+                let feet = 0.5 * (snap.boots[0].p + snap.boots[1].p);
+                let chest = skel.world_bone_rotation(Bone::Spine3, &pose.bones) * DVec3::Y;
+                let thigh = skel.world_bone_rotation(Bone::ThighL, &pose.bones);
+                let shin = skel.world_bone_rotation(Bone::ShankL, &pose.bones);
+                knee += thigh.angle_between(shin).to_degrees() / 20.;
+                height += (hips - feet).dot(n) / 20.;
+                pitch += chest.dot(DVec3::X.cross(n)).asin().to_degrees() / 20.;
+            }
+        }
+        (height, pitch, knee)
+    };
+    let (rest, _, relaxed) = pose(0., 0., 0.);
+    let (up, _, extended) = pose(0., 1., 0.);
+    let (down, _, flexed) = pose(0., 0., 1.);
+    let (_, fore, _) = pose(1., 0., 0.);
+    let (_, aft, _) = pose(-1., 0., 0.);
+    eprintln!(
+        "held hips {down:.3} / {rest:.3} / {up:.3} m, knees {flexed:.1} / {relaxed:.1} / {extended:.1} deg, chest {aft:.1} to {fore:.1} deg"
+    );
+    assert!(up - rest > 0.025 && rest - down > 0.07);
+    assert!(extended < relaxed - 8. && flexed > relaxed + 15.);
+    assert!(fore - aft > 10.);
+}
+
+#[test]
 fn real_turns_and_tuck_keep_boot_frames_locked() {
     use firn_sim::{
         pilot::{Pilot, Plan},

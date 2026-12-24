@@ -596,7 +596,13 @@ impl Animator {
 
         // --- 1. TALL CRUISING STANCE, BUMP SUSPENSION & LANDING COMPRESSION ---
         let max_leg_len = self.skeleton.thigh_len + self.skeleton.shank_len;
-        let cruise_target_d = max_leg_len * self.tuning.cruise_leg_ratio;
+        // A held extension should still straighten the knees after the
+        // cruise baseline catches up. Only use the remaining soft reach.
+        let [left, right] = snapshot.control.leg_extension;
+        let tall = smoothstep(0.62, 0.93, (left + right) * 0.5);
+        let cruise = self.tuning.cruise_leg_ratio;
+        let spare = (self.tuning.leg_soft_ratio - cruise).max(0.);
+        let cruise_target_d = max_leg_len * (cruise + tall * spare);
 
         // Slowly adapt the cruising baseline (tau = 0.75 s) so fast +/-8 cm bumps pass
         // straight through into knee/hip flexion rather than getting cancelled out!
@@ -752,7 +758,9 @@ impl Animator {
         // forward pitch at the shoulders to leave room for the neck.
         let chest = snapshot.pelvis.inv_point(snapshot.upper.p);
         let chest_pitch = chest.z.atan2(chest.y).clamp(-0.3, 0.65);
-        let ready = (0.025 - 0.92 * chest_pitch) * (1. - tuck);
+        // Keep the deliberate fore-aft shift visible through the posture
+        // correction that normally holds the shoulders upright.
+        let ready = (0.025 + 0.12 * snapshot.control.stance - 0.92 * chest_pitch) * (1. - tuck);
         let posture = DVec3::new(
             ready
                 + rise * 0.35

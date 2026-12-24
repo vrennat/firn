@@ -204,6 +204,8 @@ impl Skier {
             b.spin = DVec3::ZERO;
         }
         self.control = Controller::default();
+        self.drive = Drive::default();
+        self.tuck = 0.0;
         self.legs = [Leg::default(); 2];
         self.outside = Outside::default();
         self.poles = DVec3::ZERO;

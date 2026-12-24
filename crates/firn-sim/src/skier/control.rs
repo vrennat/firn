@@ -44,6 +44,16 @@ pub struct Sense {
     pub lean: f64,
     /// Acceleration of the feet, world, m/s², less what the hidden hand adds.
     pub feet: DVec3,
+    /// Centre-of-mass velocity in the slope plane, m/s. Unlike ankle motion,
+    /// this is unaffected by moving the skis under the body.
+    #[serde(default)]
+    pub travel: DVec3,
+    /// Acceleration from gravity, snow, air and poles, m/s².
+    #[serde(default)]
+    pub acceleration: DVec3,
+    /// Last measured snow load as a fraction of standing load.
+    #[serde(default)]
+    pub support: f64,
     /// Speed of the feet along the skis and to the right, m/s.
     pub speed: f64,
     pub side_speed: f64,
@@ -94,6 +104,9 @@ pub struct Controller {
     pub skid: f64,
     /// How far the skis are being swung sideways on purpose, 0 to 1.
     drift: f64,
+    /// How recently the skier tipped across a loaded ski, 0 to 1.
+    #[serde(default)]
+    transfer: f64,
     /// Fore-aft shift used to steer, m.
     pub press: f64,
     /// Wanted leg length, m.
@@ -282,11 +295,21 @@ impl Controller {
         let least = 0.3 - 0.7 * fabs(sense.side_speed);
         sense.skid = atan2(-sense.side_speed, fmax(sense.speed, least));
 
+        // Separate the path from the fast motions of the feet. A shove between
+        // hips and boots should never cause a course correction.
+        sense.travel = s.velocity().reject_from(n);
+        let snow = s.skis[0].report.force + s.skis[1].report.force;
+        let external = (snow + s.outside.drag + s.poles) / s.mass() - DVec3::Y * G;
+        sense.acceleration += (external - sense.acceleration) * ease(dt, s.tune.sense);
+        sense.support = fmax(0.0, snow.dot(n) / (s.mass() * G * n.y));
+
         // How much this snow holds, from the feel of the loaded ski.
         if first {
             sense.grip = 1.0;
             self.centred = 1.0;
         }
+        // Both skis must update the same estimate, in either order.
+        let mut update = 0.0;
         for i in 0..2 {
             let r = &s.skis[i].report;
             let edge = fabs(sense.edge[i]);
@@ -309,9 +332,10 @@ impl Controller {
                     (looks, 1.0)
                 };
                 let w = clamp(r.load / 850.0, 0.0, 1.0);
-                sense.grip += (clamp(to, 0.2, 1.8) - sense.grip) * ease(dt, time) * w;
+                update += (clamp(to, 0.2, 1.8) - sense.grip) * ease(dt, time) * w;
             }
         }
+        sense.grip += update;
         let depth = fmax(s.skis[0].report.depth_mid, s.skis[1].report.depth_mid);
         // The sidewall meets snow well before the ski floats in powder.
         let [start, full] = s.tune.sidewall_depth;
@@ -329,8 +353,9 @@ impl Controller {
     /// small error in the push: it bends the path, gravity then pulls harder
     /// across the skis, and holding against that bends it further.
     fn keep_course(&mut self, f: &Sense, t: &SkierTuning, dt: f64) -> f64 {
-        let across = f.right * f.speed - f.heading * f.side_speed;
-        let path = f.heading * f.speed + f.right * f.side_speed;
+        let path = f.travel;
+        let speed = path.length();
+        let across = path.cross(f.normal);
         if fabs(self.turn) > 0.03 {
             self.centred = 0.0;
         } else {
@@ -339,17 +364,17 @@ impl Controller {
         // Coming out of a turn, the new line is where the path straightens. A run
         // that has not turned yet has its line from the start.
         let settled = smoothstep(0.3, 1.0, self.centred);
-        if settled < 1.0 || self.course.length_squared() < 0.5 || f.feet_speed < 1.5 {
+        if settled < 1.0 || self.course.length_squared() < 0.5 || speed < 1.5 {
             self.course = path.normalize_or(f.heading);
         }
-        let moving = smoothstep(1.5, 4.0, f.feet_speed);
+        let moving = smoothstep(1.5, 4.0, speed);
         let along = self.course - f.normal * self.course.dot(f.normal);
         let along = along.normalize_or(f.heading);
         let off = atan2(along.dot(across), along.dot(path));
-        let bending = f.feet.dot(across) / fmax(across.length_squared(), 1.0);
+        let bending = f.acceleration.dot(across) / fmax(across.length_squared(), 1.0);
         let steady = 1.0 - smoothstep(0.0, 0.1, fabs(self.turn));
         let [pull, ahead] = t.course;
-        f.feet_speed * pull * (clamp(off, -0.4, 0.4) - ahead * bending) * moving * steady
+        speed * pull * (clamp(off, -0.4, 0.4) - ahead * bending) * moving * steady
     }
 
     #[allow(clippy::too_many_lines)]
@@ -377,12 +402,15 @@ impl Controller {
         // The right trigger stretches the legs. The left one shortens them, which
         // takes weight off the skis and lets them slip or swing.
         let (extend, flex) = (input.right(), input.left());
-        let drift = flex * fabs(stick);
-        // A pivot, once made, lasts as long as the stick is held.
+        // The stick already sets the pivot angle. Let part-travel LT
+        // free the skis at ordinary steering angles as well as full lock.
+        let drift = flex * (1.0 - (1.0 - fabs(stick)) * (1.0 - fabs(stick)));
         let swung = smoothstep(0.35, 0.6, f.skid * self.turn.signum());
         let swung = fmax(swung, f.deep);
+        // Extend onto an established skid to stop. Releasing LT alone
+        // progressively lets the edges hook back up, even with stick held.
         let kept = fmin(self.drift, swung * smoothstep(0.4, 0.7, fabs(stick)));
-        self.drift = fmax(drift, kept);
+        self.drift = fmax(drift, kept * exp(-dt * (1.0 - extend) / 0.22));
         // Buried skis cannot be swung sideways: trying throws the skier. There a
         // hard stop is a slash across the hill instead.
         let drift = self.drift * (1.0 - f.deep);
@@ -408,20 +436,36 @@ impl Controller {
         // room for balance corrections. Pivots keep their own pressure plan.
         let buried = self.buried * (1.0 - drift);
         let most_edge = lerp(t.most_edge, clamp(t.bank_edge, 0.0, t.most_edge), buried);
-        let stick_edge = fabs(self.turn) * most_edge;
+        // Pressing the shovels or standing on the outside leg commits
+        // more edge to the same turn. Weight back makes a longer arc.
+        // Taper at both ends so stance alone cannot steer and full stick
+        // still means full commitment. A deliberate pivot keeps its angle.
+        let extension = fmax(self.leg - rest, 0.0);
+        let pressure = extension / fmax(high - rest, 0.01);
+        let [tips, legs] = t.commitment;
+        let bias = clamp(tips * self.stance + legs * pressure, -1.0, 1.0);
+        let intent = self.turn * (1.0 + (1.0 - fabs(self.turn)) * bias * (1.0 - self.drift));
+        let stick_edge = fabs(intent) * most_edge;
         // What that edge holds with some grip in hand, per kilogram.
         let bite = Bite::new(t, f.grip, f.deep);
         // Grip felt for a moment is no reason to lean further.
         let safe = Bite::new(t, fmin(f.grip, 1.0), f.deep);
         let hold = |edge: f64| gn * safe.at(edge) / t.grip_reserve;
-        let cap = fmin(t.most_side * gn, hold(t.most_edge));
+        // Back off the force ceiling with the grip. Driving a ski ever
+        // steeper to make up for ice eventually tips the whole skier.
+        let cap = fmin(t.most_side * gn * fmin(1.0, f.grip), hold(t.most_edge));
         let carve = v2 / (radius * fmax(cos(stick_edge), 0.2));
         // Skis already sideways brake instead, as hard as they are edged. Ease
         // off near the end, or the body falls when the push stops.
         let sideways = f.side_speed * self.turn.signum();
         let brake =
             fmin(hold(stick_edge), t.brake_side * gn) * clamp(-sideways / t.brake_fade, 0.0, 1.0);
-        let carve = fmin(fmax(carve, brake), hold(stick_edge));
+        // When even the widest arc the sidecut can make would exceed the
+        // available grip, the ski drifts. Let it use its full measured bite
+        // at the requested angle. There is no arc to save grip for then.
+        let wide = smoothstep(0.7 * gn, 1.4 * gn, v2 / radius) * (1.0 - buried) * (1.0 - drift);
+        let grip = lerp(hold(stick_edge), gn * bite.at(stick_edge), wide);
+        let carve = fmin(fmax(carve, brake), grip);
         // Skis being swung sideways push back only a little until they are
         // there. Leaning in for more would edge them, and they would carve
         // straight on.
@@ -430,7 +474,10 @@ impl Controller {
         let carve = lerp(carve, fmin(t.pivot_push * gn, carve), pivot);
         // Skis that lag behind the path need some push left to steer them with.
         // Letting go of the slope any faster would leave them sliding sideways.
-        let lagging = smoothstep(t.lag[0], t.lag[1], -f.skid * self.turn.signum());
+        // A deliberate sideslip has no turn to catch up with. In particular,
+        // signum(0.0) would treat it as a right turn on only one traverse.
+        let lagging = smoothstep(t.lag[0], t.lag[1], -f.skid * self.turn.signum())
+            * smoothstep(0.0, 0.1, fabs(self.turn));
         let carve = self.turn.signum() * carve * (1.0 - lagging);
         // Sideways push from the snow, per kilogram. With the stick centred the
         // skis hold the line across the slope, and the left trigger sets how
@@ -456,9 +503,9 @@ impl Controller {
             cap,
         );
         let line = clamp(line + self.keep_course(&f, t, dt) * (1.0 - flex), -cap, cap);
-        let most = fmin(fmax(hold(stick_edge), fabs(line)), cap);
-        // Holding against the slope and braking share the same grip.
-        let most = lerp(most, fmin(most, t.brake_side * gn), drift);
+        // The stick asks for a change of direction on top of holding the
+        // traverse. Only their sum needs to fit within the available grip.
+        let most = lerp(cap, fmin(cap, t.brake_side * gn), drift);
         let push = clamp(carve + line, -most, most);
         // Turning down the hill, gravity may bend the path more than asked, but
         // skis left on their old edges still steer the other way. With the stick
@@ -473,7 +520,7 @@ impl Controller {
         // of the grip needed to hold a traverse.
         let budget = fmin(hold(most_edge), cap);
         let limit = fmax(budget, fabs(line));
-        let bank = clamp(line + self.turn * budget, -limit, limit);
+        let bank = clamp(line + intent * budget, -limit, limit);
         let push = lerp(push, bank, buried);
         let turn = push - line;
 
@@ -494,10 +541,19 @@ impl Controller {
         let fast = fmin(brisk * fabs(to_go), sqrt(1.6 * most * fabs(to_go)));
         let fast = to_go.signum() * fast;
         let old = self.tipping[0];
-        // Starting to tip can be quicker than stopping again: the feet drift out
-        // from under the body at once, but have to turn to catch it.
-        let gains = fast.signum() * (fast - old) > 0.0 && old * fast >= 0.0;
-        let most = if gains { most * t.lean_start } else { most };
+        // Crossing from an opposing lean takes time. Keep both legs moving
+        // together until the new outside ski takes the load.
+        let crossing = smoothstep(0.0, 0.1, -now * self.turn);
+        self.transfer = fmax(crossing, self.transfer * exp(-dt / 0.45));
+        let transfer = smoothstep(0.1, 0.5, self.transfer) * ground * (1.0 - drift);
+        // From neutral, unloaded legs can tip quickly at the start, but
+        // deceleration and changes of direction need time to catch the body.
+        // Use a continuous gain even when a small sway takes the rate past zero.
+        let along = old * fast.signum();
+        let gains =
+            smoothstep(0.0, 0.15, fabs(fast) - along) * (1.0 - smoothstep(0.0, 0.15, -along));
+        let open = gains * (1.0 - transfer) * (1.0 - drift);
+        let most = most * lerp(1.0, t.lean_start, open);
         let tip = old + clamp(fast - old, -most * dt, most * dt);
         // Never plan far from what the body is really doing.
         let tip = clamp(tip, now_rate - slack, now_rate + slack);
@@ -525,7 +581,7 @@ impl Controller {
             // would run it into its stop.
             let reach = fmin(
                 leg + t.body_height,
-                t.leg_long + 0.20 - 0.20 * s2 - 0.24 * s2 * s2,
+                t.leg_long + 0.20 + extension - 0.20 * s2 - 0.24 * s2 * s2,
             );
             // Standing ahead of or behind the feet uses up some of it.
             let reach = sqrt(fmax(reach * reach - f.offset.y * f.offset.y, 0.09));
@@ -542,7 +598,8 @@ impl Controller {
         }
         let tall = place(now)[1];
         let climb = if tall > self.height {
-            (tall - self.height) / t.rise_time
+            let rise = lerp(t.rise_time, t.extend_time, extend);
+            (tall - self.height) / fmax(rise, dt)
         } else {
             self.height = tall;
             fmin(per_lean[1] * now_rate, 0.0)
@@ -669,7 +726,10 @@ impl Controller {
             let across = fabs(slide) / (fabs(f.speed) + fabs(slide) + 0.5);
             edge *= 1.0 - smoothstep(t.caught[0], t.caught[1], across);
         }
-        self.edge += (edge - self.edge) * ease(dt, t.edge_time);
+        // Roll through the transition at a rate the legs can follow.
+        let roll = (edge - self.edge) * ease(dt, t.edge_time);
+        let limit = t.edge_rate * dt;
+        self.edge += lerp(roll, clamp(roll, -limit, limit), transfer);
 
         // --- Steering ---
         let moving = smoothstep(0.5, 2.5, f.speed.abs() + fabs(outward) * 0.5);
@@ -686,8 +746,12 @@ impl Controller {
         let follow = 1.0 - across;
         // How far they have swung from where the slip began.
         self.astray = clamp((self.astray + f.yaw_rate * dt) * across, -0.4, 0.4);
-        let stopping = [drift * turned, self.drift * f.deep];
-        let guide = self.guide.step(&t.steady, &f, self.turn, stopping, dt);
+        // Start scrubbing speed as soon as the bases slide diagonally.
+        // Waiting until the pivot is complete gives even a strong skid a
+        // long dead spot, especially with a half-deflected stick.
+        let sliding = smoothstep(0.18, 0.95, f.skid * self.turn.signum());
+        let stopping = [drift * sliding, self.drift * f.deep];
+        let guide = self.guide.step(&t.steady, &f, intent, stopping, dt);
         let bent = self.guide.adds[0] / fmax(f.feet_speed, 2.0);
         let rate = lerp(
             self.turn * 1.2,
@@ -865,7 +929,10 @@ impl Controller {
             -0.5 * G,
             2.0 * G,
         );
-        let up = gn + rise;
+        // Soften the legs as the skis pass under the hips. The spring
+        // takes the load back as they compress.
+        let release = transfer * (1.0 - smoothstep(0.0, 0.18, fabs(self.edge)));
+        let up = gn * (1.0 - 0.62 * release) + rise;
         let mut force = right * (sideways * up) + n * up + h * (a_ahead + ahead - g_ahead - wind);
         force *= mass * ground;
 

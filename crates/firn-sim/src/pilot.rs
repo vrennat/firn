@@ -5,7 +5,7 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::input::{Buttons, InputFrame};
-use crate::math::{asin, clamp, cos, fabs, fmax, sin};
+use crate::math::{G, asin, clamp, cos, fabs, fmax, sin};
 use crate::sim::{Sim, TICK};
 use crate::snapshot::SimEvent;
 use crate::terrain::Terrain;
@@ -124,14 +124,22 @@ impl Pilot {
             Plan::Reach { x, z, speed: want } => {
                 let to = DVec3::new(x - foot.x, 0.0, z - foot.z);
                 let line = to.normalize_or(down);
-                // Wider turns when too fast, straighter when slow.
-                let across = clamp(0.5 + 0.09 * (speed - want), 0.12, 1.25);
-                let side = self.link(heading, line, across);
-                let stick = clamp(0.35 + 0.04 * (speed - want), 0.25, 0.8);
+                // Finish a turn when the skier travels across the line. The
+                // tips can swing across long before a skid changes the path.
+                let path = DVec3::new(s.velocity.x, 0.0, s.velocity.z).normalize_or(heading);
+                let over = speed - want;
+                let across = clamp(0.33 + 0.03 * over, 0.18, 1.1);
+                let side = self.link(path, line, across);
+                // Allow time to roll over and pivot before gravity takes
+                // the skier past the target. Ease out of the skid when slow.
+                let gravity = G * n.dot(path);
+                let check = clamp((over + 0.45 * gravity + 0.25) / 1.8, 0.0, 1.0);
+                let stick = 0.45 + 0.55 * check;
+                let flex = check * clamp(0.63 + 0.05 * over, 0.0, 0.78);
                 if speed < 2.0 && heading.dot(down) < 0.3 {
                     [heading.cross(down).y.signum() * -0.6, 0.2, 0.0, 0.5]
                 } else {
-                    [stick * side, 0.0, 0.0, 0.0]
+                    [stick * side, 0.0, 0.0, flex]
                 }
             }
         };
