@@ -251,6 +251,17 @@ fn balance_and_tuck_change_the_rendered_pose() {
             anim.skeleton()
                 .world_bone_position(b, pose.origin, &pose.bones)
         };
+        if tuck > 0.99 {
+            let chest = Pose::new(
+                position(Bone::Spine3),
+                anim.skeleton()
+                    .world_bone_rotation(Bone::Spine3, &pose.bones),
+            );
+            for elbow in [Bone::ForearmL, Bone::ForearmR] {
+                let p = chest.inv_point(position(elbow));
+                assert!(p.x.abs() > 0.19 && p.z > 0.18, "elbow inside jacket {p:?}");
+            }
+        }
         [
             position(Bone::HandL),
             position(Bone::HandR),

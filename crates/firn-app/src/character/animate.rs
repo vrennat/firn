@@ -754,7 +754,11 @@ impl Animator {
         let chest_pitch = chest.z.atan2(chest.y).clamp(-0.3, 0.65);
         let ready = (0.025 - 0.92 * chest_pitch) * (1. - tuck);
         let posture = DVec3::new(
-            ready + rise * 0.35 + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012,
+            ready
+                + rise * 0.35
+                + tuck * (0.42 - 0.65 * chest_pitch)
+                + self.torso_pitch_lag.pos
+                + breath * 0.012,
             -upright_factor * 0.034 * (t * 2.1).sin(),
             -self.hip_hike_roll.pos * 0.65,
         );
@@ -958,7 +962,7 @@ impl Animator {
 
             // Tuck overrides toward tight aerodynamic hands in front of chest/chin.
             if tuck > 0.01 {
-                let tuck_target = DVec3::new(sign * 0.115, 0.21, 0.30);
+                let tuck_target = DVec3::new(sign * 0.115, 0.31, 0.28);
                 local_target = local_target.lerp(tuck_target, tuck);
             }
 
@@ -999,10 +1003,13 @@ impl Animator {
 
             // Elbow pole: points backward & outward in athletic stance, pulls in & down in tuck.
             let elbow_local_pole = DVec3::new(
-                sign * (0.015 + 0.38 * carve_depth + 0.16 * flail) * (1.0 - 0.65 * tuck),
+                sign * (0.015 + 0.38 * carve_depth + 0.16 * flail),
                 -0.62,
                 -0.74,
             )
+            // In a tuck chest-forward points toward the snow. Keep elbows
+            // outside the ribs as the hands come together under the chin.
+            .lerp(DVec3::new(sign * 0.35, -0.80, 0.38), tuck)
             .normalize();
             let elbow_pole_world = spine3_tf.q * elbow_local_pole;
 
@@ -1065,7 +1072,7 @@ impl Animator {
                     + trail_out * 0.22)
                     .normalize();
                 let tucked =
-                    (trail_back * 0.96 + DVec3::NEG_Y * 0.14 + trail_out * 0.14).normalize();
+                    (trail_back * 0.96 + DVec3::NEG_Y * 0.14 + trail_out * 0.26).normalize();
                 natural.lerp(tucked, tuck).normalize()
             } else if airborne {
                 (DVec3::NEG_Y * 0.55 + trail_back * 0.52 + trail_out * 0.65).normalize()
