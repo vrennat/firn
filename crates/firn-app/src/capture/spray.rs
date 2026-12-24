@@ -294,7 +294,18 @@ pub(super) fn run(
         }
         found = true;
         for side in [false, true] {
-            strip(scene, side, shade, out, gpu, texture, &mut renderer)?;
+            let eye = if side { "side" } else { "chase" };
+            let dark = if shade { "-shade" } else { "" };
+            let label = format!("{}-{eye}{dark}", scene.name);
+            strip(
+                scene,
+                side,
+                &label,
+                gpu,
+                texture,
+                &mut renderer,
+                |i, rgba| save(&out.join(format!("{label}-{i}.png")), texture.size(), rgba),
+            )?;
         }
     }
     found.then_some(()).ok_or("unknown spray scene".into())
@@ -303,11 +314,11 @@ pub(super) fn run(
 fn strip(
     scene: &Scene,
     side: bool,
-    shade: bool,
-    out: &Path,
+    label: &str,
     gpu: &Gpu,
     texture: &wgpu::Texture,
     renderer: &mut Renderer,
+    mut keep: impl FnMut(usize, &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut ride = start(scene, renderer)?;
     let mut pilot = Pilot::new(scene.plan, 42);
@@ -318,12 +329,6 @@ fn strip(
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let stats = std::env::var("STATS").is_ok();
-    let label = format!(
-        "{}-{}{}",
-        scene.name,
-        if side { "side" } else { "chase" },
-        if shade { "-shade" } else { "" }
-    );
     let mut origin = (scene.from == Moment::Start).then_some(0.);
     let mut front = DVec3::Z;
     let (mut flew, mut shot) = (0, 0);
@@ -390,8 +395,7 @@ fn strip(
                 mean(&|p| p.parcel.density),
             );
         }
-        let pixels = read_pixels(gpu, texture, extent);
-        save(&out.join(format!("{label}-{shot}.png")), extent, &pixels)?;
+        keep(shot, &read_pixels(gpu, texture, extent))?;
         shot += 1;
         if shot == SHOTS {
             return Ok(());
@@ -399,4 +403,71 @@ fn strip(
     }
     eprintln!("{label}: stopped after {shot} pictures");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wgpu::*;
+
+    /// One pixel on the thin edge of a ski once became so bright that the bloom
+    /// grew it into a white ball as wide as the skier.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn no_skier_flares_into_a_white_ball() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let (width, height) = (1600, 1000);
+        let texture = gpu.device.create_texture(&TextureDescriptor {
+            label: None,
+            size: Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            mip_level_count: 1,
+            sample_count: 1,
+            view_formats: &[],
+        });
+        for (name, side) in [
+            ("turns-crust", true),
+            ("landing", false),
+            ("stop-ice", false),
+        ] {
+            let scene = SCENES.iter().find(|s| s.name == name).unwrap();
+            let mut renderer = Renderer::new(&gpu, texture.format());
+            crate::capture::daylight(&mut renderer);
+            strip(
+                scene,
+                side,
+                name,
+                &gpu,
+                &texture,
+                &mut renderer,
+                |i, rgba| {
+                    // A patch 24 pixels wide, all of it pure white.
+                    let white = |x: u32, y: u32| {
+                        let at = ((y * width + x) * 4) as usize;
+                        rgba[at..at + 3].iter().all(|v| *v >= 252)
+                    };
+                    let patch = |x: u32, y: u32| {
+                        (0..5).all(|j| (0..5).all(|i| white(x + i * 6, y + j * 6)))
+                    };
+                    let found = (height * 3 / 10..height * 85 / 100)
+                        .step_by(4)
+                        .flat_map(|y| {
+                            (width * 15 / 100..width * 85 / 100)
+                                .step_by(4)
+                                .map(move |x| (x, y))
+                        })
+                        .find(|(x, y)| patch(*x, *y));
+                    assert_eq!(found, None, "{name} picture {i}");
+                    Ok(())
+                },
+            )
+            .unwrap();
+        }
+    }
 }
