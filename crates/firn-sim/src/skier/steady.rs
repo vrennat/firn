@@ -45,6 +45,7 @@ pub struct SteadyTuning {
     /// to that, and the most it adds for each newton the snow gives. By that
     /// last one ice still stops a skier later than firm snow. Soft snow, where
     /// skis cannot be set sideways, gets all of the help.
+    #[serde(deserialize_with = "super::tuning::brake")]
     pub brake: [f64; 3],
     /// Catching a body that leans further from its plan than the first number,
     /// rad: how firmly, 1/s², how well damped, 1/s, and the hardest push, in g.

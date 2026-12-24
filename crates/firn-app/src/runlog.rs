@@ -479,6 +479,20 @@ mod tests {
     use firn_sim::test_hill::Lane;
     use glam::DVec2;
 
+    #[test]
+    fn old_runs_keep_recorded_gains_and_get_the_new_limits() {
+        let old: SkierTuning =
+            ron::from_str("(course:(0.9,0.5),steady:(brake:(0.6,0.7)))").unwrap();
+        let defaults = SkierTuning::default();
+        assert_eq!(old.course, [0.9, 0.5, defaults.course[2]]);
+        assert_eq!(old.steady.brake, [0.6, 0.7, defaults.steady.brake[2]]);
+        let new: SkierTuning =
+            ron::from_str("(course:(0.9,0.5,1.0),steady:(brake:(0.6,0.7,0.3)))").unwrap();
+        assert_eq!(new.course, [0.9, 0.5, 1.0]);
+        assert_eq!(new.steady.brake, [0.6, 0.7, 0.3]);
+        assert!(ron::from_str::<SkierTuning>("(course:(0.5,))").is_err());
+    }
+
     /// A log is only worth keeping if the run can be skied again from it.
     #[test]
     fn a_logged_run_skis_again_exactly() {

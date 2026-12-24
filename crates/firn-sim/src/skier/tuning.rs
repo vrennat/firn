@@ -4,6 +4,32 @@ use serde::{Deserialize, Serialize};
 
 use super::SteadyTuning;
 
+// Version 1 runs predate the third value in both the course and brake
+// settings. Keep their recorded gains and fill in only the missing limit.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Gains {
+    Current([f64; 3]),
+    Original([f64; 2]),
+}
+
+impl Gains {
+    fn with_limit(self, limit: f64) -> [f64; 3] {
+        match self {
+            Self::Current(values) => values,
+            Self::Original([a, b]) => [a, b, limit],
+        }
+    }
+}
+
+fn course<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 3], D::Error> {
+    Ok(Gains::deserialize(d)?.with_limit(SkierTuning::default().course[2]))
+}
+
+pub(super) fn brake<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 3], D::Error> {
+    Ok(Gains::deserialize(d)?.with_limit(SteadyTuning::default().brake[2]))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SkierTuning {
@@ -25,6 +51,8 @@ pub struct SkierTuning {
     pub tilt: [f64; 2],
     /// Stick centred: how hard the skier leans to stay on the line they were on,
     /// per second, and how far ahead they look at the way it is bending, s.
+    /// The third value limits the correction in g.
+    #[serde(deserialize_with = "course")]
     pub course: [f64; 3],
     /// A hard stop swings the skis once the body leans less than the first of
     /// these, rad, and not at all past the second.
