@@ -26,7 +26,10 @@ Useful flags:
 - `--test-hill` — drop straight in on the Test Hill
 - `--review <path/to/run.csv>` — replay a logged run with its original tuning and this build's tuning
 - `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario
-- `--capture <scene> --out DIR` — render an offscreen capture scene
+- `--capture <scene> --out DIR` — render an offscreen capture scene. `--capture run`
+  draws moments of a logged run, from any view and in any light: the variables
+  (`RUN`, `AT`, `EYE`, `SUN`, `MURK`, `OLD`, `STRIP`, `TIMES`) are explained in
+  `crates/firn-app/src/capture/logged.rs`
 
 ### Browser (WebGPU)
 
@@ -78,7 +81,7 @@ to the device last used. There is one control setup:
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
 | Look around | Right Stick | Right Stick | Arrow keys / Right-drag |
-| Change camera | `RB` | `R1` | `C` |
+| Change camera, also in a replay | `RB` (replay: D-pad up) | `R1` (replay: D-pad up) | `C` |
 | Look back at your line | `View` | `Create` | `L` or `Tab` |
 | Pause / Back | `Start` / `B` | `Options` / Circle | `Esc` (`Backspace` for Back) |
 | Menu tabs | `LB` / `RB` | `L1` / `R1` | `Q` / `E` |
@@ -88,6 +91,7 @@ Native hotkeys:
 
 - `F1` — toggle live tuning panel and GPU pass timings
 - `F2` — A/B swap tuning slots from the same start
+- `V` — flip between the new and the classic picture
 - `F11` — toggle fullscreen
 - `-` / `=` — lower / raise master volume
 
