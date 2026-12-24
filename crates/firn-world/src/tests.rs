@@ -278,8 +278,16 @@ fn suggested_lines_follow_the_fall_line() {
     for (i, d) in w.drop_points().iter().enumerate() {
         let mut low = d.position.y;
         let mut rise = 0.0_f64;
+        let mut previous = d.position;
         for (x, z) in m.route(i) {
             let height = w.height(x, z);
+            let step = (previous.x - x).hypot(previous.z - z);
+            assert!(
+                previous.y - height < 1.2 * step,
+                "{} crosses a cliff at {x},{z}",
+                d.name
+            );
+            previous = DVec3::new(x, height, z);
             low = low.min(height);
             rise = rise.max(height - low);
         }
@@ -302,7 +310,7 @@ fn check_entries(check: impl Fn(&str, f64, SurfacePoint, SurfacePoint)) {
             let (mut x, mut z) = (d.position.x, d.position.z);
             let mut route = m.route(i);
             let mut distance = 0.;
-            while distance < 100. {
+            while distance < 400. {
                 let s = w.surface(x, z);
                 let (u, v) = if marked {
                     route.next().unwrap()
@@ -310,8 +318,8 @@ fn check_entries(check: impl Fn(&str, f64, SurfacePoint, SurfacePoint)) {
                     let n = s.normal().with_y(0.).normalize();
                     (x + n.x, z + n.z)
                 };
-                distance += (u - x).hypot(v - z);
                 check(&d.name, distance, s, w.surface(u, v));
+                distance += (u - x).hypot(v - z);
                 (x, z) = (u, v);
             }
         }
@@ -320,10 +328,15 @@ fn check_entries(check: impl Fn(&str, f64, SurfacePoint, SurfacePoint)) {
 
 #[test]
 fn opening_pitch() {
-    check_entries(|name, distance, _, s| {
+    check_entries(|name, distance, s, _| {
         let slope = s.normal().y.acos().to_degrees();
+        let pitch = if distance <= 100. {
+            25.0..=35.
+        } else {
+            0.0..=50.
+        };
         assert!(
-            (25.0..=35.).contains(&slope),
+            pitch.contains(&slope),
             "{name} at {distance} m: {slope} degrees"
         );
     });
@@ -335,4 +348,15 @@ fn opening_roll() {
         let roll = a.normal().angle_between(b.normal()).to_degrees();
         assert!(roll < 2., "{name} at {distance} m: {roll} degree roll");
     });
+}
+
+#[test]
+fn clear_entries() {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    for (i, d) in w.drop_points().iter().enumerate() {
+        for (x, z) in m.route(i).take(400) {
+            w.obstacles(x, z, 3., &mut |_| panic!("{} blocked at {x},{z}", d.name));
+        }
+    }
 }

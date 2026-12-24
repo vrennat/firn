@@ -327,7 +327,7 @@ impl Mountain {
         for (i, entry) in self.entries.iter().enumerate() {
             let (_, x, z) = self.drops[i];
             if let Some(entry) = entry {
-                entry.sculpt(&mut h, (x, z), self.lines_of_descent[i][0], seed);
+                entry.sculpt(&mut h, &mut mask, (x, z), self.lines_of_descent[i][0], seed);
             }
         }
         drain(&mut h, N);
@@ -458,23 +458,25 @@ impl Mountain {
                     Smooth(..) => (),
                     Couloir(..) => {
                         let bend = if cx > 1600. {
-                            12. + 32. * sin(1.45 * v)
+                            26. * (ease(-0.39, 0.19, v) - 0.5) - 11. * ease(0.23, 0.7, v)
                         } else {
-                            3. + 19. * sin(1.4 * v)
+                            0.
                         };
-                        let d = dx - bend;
+                        let d = dx - 19. * sin(2.1 * v) - 6. * sin(6. * v) - bend;
                         let fan = ease(0.15, 1., v);
-                        let width = 16. + 1.9 * sin(6.3 * v) + fan * 46.;
+                        let width = 8. + 1.9 * sin(6.3 * v) + fan * 54.;
                         let along = ease(-1.12, -0.74, v) * ease(1.25, 0.57, v);
                         let slot = (d.abs() - width).max(0.);
                         let rock = a
                             * (0.93 + 0.18 * noise(seed, x / 26., z / 36.))
                             * ease(0., 12., slot)
                             * (1. - fan);
+                        let notch = 3.5 * ease(0.09, 0., (v + 0.86).abs()) * ease(16., 4., d.abs());
                         let bed = target - a - 0.941 * dz
                             + 0.00154 * dz.max(0.).powi(2)
                             + rock
-                            + 0.003 * d.clamp(-width, width).powi(2);
+                            + notch
+                            + 0.007 * d.clamp(-width, width).powi(2);
                         y = lerp(y, bed, along * ease(w + 12., 10., slot) * 0.966);
                         if slot < 15. && v.abs() < 1.2 {
                             flags = CLEAR
@@ -567,7 +569,14 @@ impl Mountain {
 impl Entry {
     // Grade along the first bearing. Join the surrounding banks across
     // the slope and return to the natural bed over the last segment.
-    fn sculpt(&self, h: &mut [f32], (x, z): (f64, f64), (u, v): (f64, f64), seed: u64) {
+    fn sculpt(
+        &self,
+        h: &mut [f32],
+        mask: &mut [u8],
+        (x, z): (f64, f64),
+        (u, v): (f64, f64),
+        seed: u64,
+    ) {
         let length = (u - x).hypot(v - z);
         let (dx, dz) = ((u - x) / length, (v - z) / length);
         let p = &self.profile;
@@ -575,23 +584,30 @@ impl Entry {
         let end = p[p.len() - 1].0;
         let blend = p[p.len() - 2].0;
         let w = self.width;
-        let range = |a: f64, b: f64| (a * 0.5) as usize..=((b * 0.5) as usize).min(N - 1);
-        for j in range(z + start - 2. * w, z + end + 2. * w) {
+        let range = |centre: f64, direction: f64| {
+            let a = centre + start * direction;
+            let b = centre + end * direction;
+            ((a.min(b) - 2. * w) * 0.5) as usize..=(((a.max(b) + 2. * w) * 0.5) as usize).min(N - 1)
+        };
+        for j in range(z, dz) {
             let b = j as f64 * 2. - z;
-            for i in range(
-                x + start.min(end * dx) - 2. * w,
-                x + (-start).max(end * dx) + 2. * w,
-            ) {
+            for i in range(x, dx) {
                 let a = i as f64 * 2. - x;
                 let run = a * dx + b * dz;
                 let side = (a * dz - b * dx) / w;
-                let weight =
-                    ease(start, -10., run) * ease(end, blend, run) * ease(2., 1., side.abs());
+                let weight = ease(start, 0.2 * start, run)
+                    * ease(end, blend, run)
+                    * ease(2., 1., side.abs());
                 if weight > 0. {
-                    let drift = 0.35 * noise(seed, a / 39., b / 46.);
-                    let bed = curve(p, run, false) + self.bank * side * side + drift;
+                    let drift = 0.35 * noise(seed, (x + a) / 39., (z + b) / 46.);
+                    // Round off the bank beyond the edge of the floor.
+                    let bank = side * side - 2. * (side.abs() - 1.).max(0.).powi(2);
+                    let bed = curve(p, run, false) + self.bank * bank + drift;
                     let k = j * N + i;
                     h[k] = lerp(h[k] as f64, bed, weight) as f32;
+                    if i % 2 == 0 && j % 2 == 0 && side.abs() <= 1. && run >= 0. {
+                        mask[j / 2 * M + i / 2] |= CLEAR;
+                    }
                 }
             }
         }
