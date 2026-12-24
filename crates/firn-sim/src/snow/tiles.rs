@@ -131,6 +131,9 @@ pub struct SnowTiles {
     pub capacity: usize,
     /// Mass of loose snow in evicted tiles, kg. Part of the conserved total.
     pub evicted_mass: f64,
+    /// Set by `clear()` so the renderer wipes its long-lived track archive.
+    #[serde(skip)]
+    cleared: bool,
 }
 
 impl Default for SnowTiles {
@@ -148,6 +151,7 @@ impl SnowTiles {
             clock: 0,
             capacity,
             evicted_mass: 0.0,
+            cleared: false,
         }
     }
 
@@ -158,6 +162,12 @@ impl SnowTiles {
         self.tracks = [TrackLevel::new(0.2), TrackLevel::new(0.8)];
         self.evicted_mass = 0.0;
         self.dirty = keys;
+        self.cleared = true;
+    }
+
+    /// Returns `true` once after `clear()` so GPU track archives reset cleanly.
+    pub fn take_cleared(&mut self) -> bool {
+        core::mem::replace(&mut self.cleared, false)
     }
 
     pub fn tile(&self, key: TileKey) -> Option<&Tile> {

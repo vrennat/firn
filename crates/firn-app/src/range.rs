@@ -269,7 +269,7 @@ impl Range {
             d,
             concat!(include_str!("light.wgsl"), include_str!("range.wgsl")),
         );
-        let pipe = pipeline(
+        let pipe = pipeline_culled(
             d,
             &module,
             Some(layout),
@@ -282,6 +282,7 @@ impl Range {
             })],
             Some((CompareFunction::Greater, true)),
             4,
+            Some(Face::Back),
         );
         Self {
             pipe,

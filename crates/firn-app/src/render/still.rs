@@ -29,7 +29,7 @@ impl Renderer {
             ),
         );
         let make = |v, f, cmp, write| {
-            pipeline(
+            pipeline_culled(
                 d,
                 &m,
                 Some(&pl),
@@ -38,6 +38,7 @@ impl Renderer {
                 &[],
                 Some((cmp, write)),
                 4,
+                Some(Face::Back),
             )
         };
         self.still = Some(Still {

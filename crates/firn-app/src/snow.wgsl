@@ -21,6 +21,20 @@ fn detail(p: vec2f) -> vec4f {
     return vec4f(rim - depth, polish, rim, depth);
 }
 
+// Smooth grazing-angle taps so 12.5 mm carved edges do not shimmer when a pixel
+// covers more than one imprint texel.
+fn detail_filtered(p: vec2f, footprint: f32) -> vec4f {
+    let c = detail(p);
+    if footprint <= frame.grooves.w * 1.3 {
+        return c;
+    }
+    let r = min(footprint * 0.42, 0.075);
+    let t = vec2f(r * 0.866, r * 0.5);
+    let s = detail(p + t) + detail(p - t) + detail(p + vec2f(-t.y, t.x)) + detail(p - vec2f(-t.y, t.x));
+    let k = smoothstep(frame.grooves.w * 1.3, frame.grooves.w * 5.0, footprint) * 0.7;
+    return mix(c, s * 0.25, k);
+}
+
 fn weight(p: vec2f) -> f32 {
     let r = abs(p - frame.grooves.xy);
     return (1. - smoothstep(15., 18.9, max(r.x, r.y))) * textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0).w;
@@ -62,6 +76,59 @@ fn partSnow(p:vec3f)->f32 {
 }
 
 @vertex fn land(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> Tile {return terrainVertex(i,layer);}
+
+// Lean position-only vertex entry point for shadow cascades and depth prepass
+// (skips material loads, Sobel track gradients, and surface normals).
+@vertex fn land_depth(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> @builtin(position) vec4f {
+    let l = i32(layer);
+    let origin = frame.levels[l];
+    let local = vec2i(vec2u(i%128u, i / 128u)) - 60;
+    let edge = max(abs(local.x), abs(local.y));
+    let morph = select(smoothstep(45., 59., f32(edge)), 0., l == 9);
+    let cell = vec2i(origin.xy) + local;
+    let parent = cell>>vec2u(1);
+    let uv = cell&vec2i(127);
+    let here = textureLoad(base, uv, l, 0);
+    let coarse = min(9, l + 1);
+    let next = textureLoad(base, parent&vec2i(127), coarse, 0);
+    let xz = mix(vec2f(cell), vec2f(parent * 2), morph) * origin.z + 0.025;
+    let m = mark(cell, l);
+    var fine = m;
+    if l == 0 {
+        let east = mark(cell + vec2i(1, 0), l);
+        let west = mark(cell - vec2i(1, 0), l);
+        let north = mark(cell - vec2i(0, 1), l);
+        let south = mark(cell + vec2i(0, 1), l);
+        let ne = mark(cell + vec2i(1, 1), l);
+        let nw = mark(cell + vec2i(-1, 1), l);
+        let se = mark(cell + vec2i(1, -1), l);
+        let sw = mark(cell - vec2i(1, 1), l);
+        let average = (4. * m + 2. * (east + west + north + south) + ne + nw + se + sw) / 16.;
+        let rim = max(0., average.w - m.w) * 0.43;
+        fine = mix(m, average, 0.87) + vec4f(rim, 0., rim, 0.);
+    }
+    let cut_x = mix(fine.x, mark(parent, coarse).x, morph);
+    let blend = weight(xz);
+    var displacement = 0.;
+    if blend > 0. {
+        let localCut = detail(xz);
+        let spacing = origin.z * (1. + morph);
+        let u = vec2f(spacing * .52, 0.);
+        let crossCut = detail(xz + u) + detail(xz - u) + detail(xz + u.yx) + detail(xz - u.yx);
+        let corners = detail(xz + u + u.yx) + detail(xz + u - u.yx) + detail(xz - u + u.yx) + detail(xz - u - u.yx);
+        let avg = (localCut * 4. + crossCut * 2. + corners) / 16.;
+        let broad = smoothstep(.010, .037, avg.w);
+        displacement = mix(.07, .52, broad) * avg.x * min(1., .060 / spacing);
+    }
+    let height = mix(cut_x, displacement, blend);
+    let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
+    let skirt = select(0., 150. * smoothstep(49., 59., f32(edge)), l == 9);
+    var p = vec3f(xz.x - frame.eye.x, altitude + height - skirt, xz.y - frame.eye.z);
+    if l <= 2 && (frame.skiContacts[0][0].w > 0. || frame.skiContacts[1][0].w > 0.) {
+        p.y = mix(partSnow(p), p.y, smoothstep(.20, .40, origin.z * (1. + morph)));
+    }
+    return frame.vp * vec4f(p, 1);
+}
 fn terrainVertex(i:u32,layer:u32)->Tile{
     let l = i32(layer);
     let origin = frame.levels[l];
@@ -125,19 +192,30 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
 // One world-anchored facet per cell. Project its offset on the local
 // tangent plane. Differentiating the interpolated XZ instead gives a
 // singular Jacobian along partially covered triangles and lights whole cells.
-fn crystals(w: vec3f, n: vec3f, v: vec3f, pixel: f32, scale: f32, density: f32, radius: f32) -> f32 {
+// On steep slopes (n.y < 0.72), blend XY/ZY coordinates to prevent stretching.
+fn crystals(w: vec3f, n: vec3f, v: vec3f, sun: vec3f, pixel: f32, scale: f32, density: f32, radius: f32) -> f32 {
     let footprint = pixel * scale / max(.08, dot(n,v));
     if footprint >= .19 || density <= 0. {return 0.;}
-    let q = w.xz * scale;
+    let plane = select(
+        select(w.zy, w.xy, abs(n.z) >= abs(n.x)),
+        w.xz,
+        abs(n.y) >= 0.72
+    );
+    let q = plane * scale;
     let cell = floor(q);
     let h = hash(cell);
     if h < 1.-density {return 0.;}
-    let angle = dot(v, vec3f(h - .5, .42, hash(cell - 35.) - .5));
+    let halfVec = normalize(v + sun);
+    let angle = dot(halfVec, vec3f(h - .5, .42, hash(cell - 35.) - .5));
     let glow = smoothstep(.78, 1., cos(angle * 26. + h * 96.));
     if glow == 0. {return 0.;}
     let uv = fract(q);
     let dxz = (uv - .22 - .56 * vec2f(hash(cell + 31.), hash(cell - 58.))) / scale;
-    let delta = vec3f(dxz.x, -dot(n.xz, dxz) / max(.25,n.y), dxz.y);
+    let delta = select(
+        select(vec3f(0., dxz.y, dxz.x), vec3f(dxz.x, dxz.y, 0.), abs(n.z) >= abs(n.x)),
+        vec3f(dxz.x, -dot(n.xz, dxz) / max(.25, n.y), dxz.y),
+        abs(n.y) >= 0.72
+    );
     let screen = delta - dot(delta,v)*v;
     let r = abs(vec2f(dot(screen, normalize(frame.inverse[0].xyz)), dot(screen, normalize(frame.inverse[1].xyz)))) / max(.00001, pixel);
     let core = exp(-dot(r,r) * 1.65 / (radius * radius));
@@ -175,13 +253,9 @@ fn fracture(w:vec3f)->vec4f{
     return vec4f(facet+.28*grit,smoothstep(0.,.16,distances.y-distances.x));
 }
 
-fn history(p: vec2f) -> f32 {
-    let uv = p / .8 - .5;
-    let i = vec2i(floor(uv));
-    let f = fract(uv);
-    let mask = vec2i(4095);
-    return mix(mix(textureLoad(archive, i&mask, 0).x, textureLoad(archive, (i + vec2i(1, 0))&mask, 0).x, f.x),
-    mix(textureLoad(archive, (i + vec2i(0, 1))&mask, 0).x, textureLoad(archive, (i + 1)&mask, 0).x, f.x), f.y);
+fn history(p: vec2f, footprint: f32) -> f32 {
+    let lod = clamp(log2(max(footprint / 0.8, 1.0)), 0.0, 7.0);
+    return textureSampleLevel(archive, bilinear, p / 3276.8, lod).x;
 }
 
 @fragment fn snow(t: Tile) -> @location(0) vec4f {return surfaceColor(t);}
@@ -212,11 +286,13 @@ fn surfaceColor(t:Tile)->vec4f{
         let key=frame.direct.rgb*lit*smoothstep(-.15,.76,dot(n,sun));
         let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
         landscape=alpineFace(w,n,lit,snow);
+        let arch=history(p,footprint);
+        let farTrack=smoothstep(.05,.62,arch)*(1.-smoothstep(260.,820.,dist));
+        landscape*=mix(vec3f(1.),vec3f(.76,.85,.96),farTrack*.58);
         if far>=1. {
-            let etched=smoothstep(.01,.43,history(p));
             var haze=rangeAir(t.p,landscape,n);
             if dist<510. {haze=mix(air(t.p,landscape),haze,smoothstep(180.,510.,dist));}
-            return vec4f(haze*(1.-etched*vec3f(.72,.5,.22)),1.);
+            return vec4f(haze,1.);
         }
     }
     var cut=t.cut;
@@ -224,15 +300,17 @@ fn surfaceColor(t:Tile)->vec4f{
     var slope=vec2f(0.);
     let blend=weight(p);
     if blend>0. {
-        cut=mix(cut,detail(p),blend);
-        let dx=vec2f(frame.grooves.w,0);
+        cut=mix(cut,detail_filtered(p,footprint),blend);
+        let dx=vec2f(max(frame.grooves.w,footprint*.22),0);
         let dz=dx.yx;
-        slope=vec2f(detail(p+dx).x-detail(p-dx).x,detail(p+dz).x-detail(p-dz).x)*blend/(2.*dx.x);
-        let wall=detail(p+normalize(sun.xz)*.033).x-cut.x;
+        slope=vec2f(detail_filtered(p+dx,footprint).x-detail_filtered(p-dx,footprint).x,detail_filtered(p+dz,footprint).x-detail_filtered(p-dz,footprint).x)*blend/(2.*dx.x);
+        let wall=detail_filtered(p+normalize(sun.xz)*.033,footprint).x-cut.x;
         shade=1.-blend*smoothstep(.003,.023,wall-.033*sun.y);
     }
     var track=cut.y;
-    if dist>14. {track=mix(track,history(p),smoothstep(14.,28.,dist)*(1.-blend));}
+    if dist>16. {track=mix(track,history(p,footprint),smoothstep(16.,34.,dist)*(1.-blend));}
+    let trackVis=1.-smoothstep(1.2,5.5,footprint)*.65;
+    track*=trackVis;
     let powder = t.a.x;
     let cord = t.a.y;
     let wind = t.a.z;
@@ -242,8 +320,9 @@ fn surfaceColor(t:Tile)->vec4f{
     let hoar = t.b.z;
     let big=field(p*.57);
     let small=field(p*1.41+17.);
-    // A steep print exposes compacted snow, not cliff rock.
-    let broken=(1.-blend)*smoothstep(.001,.022,t.cut.w+t.cut.z);
+    // Only deep impact craters/berms activate Voronoi rubble shading so
+    // shallow ski tracks do not pop across the 15-19 m groove window edge.
+    let broken=(1.-blend*.85)*smoothstep(.045,.14,t.cut.w+t.cut.z*1.4);
     let rock=max(t.b.w,(1.-broken)*(1.-smoothstep(.58,.79,t.normal.y+.105*(small.y-.5))));
     let rubble=broken*(1.-smoothstep(3.,11.,dist));
     var block=vec4f(0.,0.,0.,1.);
@@ -268,7 +347,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken);
     let lit = sunlight(t.p, n) * shade;
     let glow = lit * smoothstep(.03, .66, wrapped) * (1. - .88 * cavity);
-    let bounce=dot(n,vec3f(.46,.77,-.43));
+    let bounce = dot(n, normalize(vec3f(-sun.x, 0.85, -sun.z)));
     let sky = frame.ambient.rgb * (.49 + .28 * n.y + .34*bounce + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
     let light = frame.direct.rgb * glow;
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
@@ -278,15 +357,17 @@ fn surfaceColor(t:Tile)->vec4f{
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
     let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
-    let sparkle = max(crystals(w, t.normal, v, pixel, 10., crystal, radius),
-        max(crystals(w, t.normal, v, pixel, 2.9, crystal, radius),
-            crystals(w, t.normal, v, pixel, .8, crystal, radius)));
+    let sparkle = max(crystals(w, t.normal, v, sun, pixel, 10., crystal, radius),
+        max(crystals(w, t.normal, v, sun, pixel, 2.9, crystal, radius),
+            crystals(w, t.normal, v, sun, pixel, .8, crystal, radius)));
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - .34 * cavity);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
+    color += vec3f(1.0, 0.93, 0.82) * pow(saturate(dot(v, -sun)), 3.0) * lit * (0.06 + 0.14 * powder) * (1. - rock);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color *= 1.+rubble*(.37*block.y-.16*(1.-block.w));
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
-    let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
+    let distTrack = smoothstep(16., 60., dist) * smoothstep(.05, .62, track) * (1. - smoothstep(260., 820., dist));
+    color *= mix(vec3f(1.), vec3f(.76, .85, .96), distTrack * .58);
     // Dipping beds intersect subvertical joints. Project independently
     // of the horizontal snow UV so vertical walls retain their detail.
     if rock>.01 {
@@ -309,6 +390,5 @@ fn surfaceColor(t:Tile)->vec4f{
         color=mix(color,face,cover);
     }
     let haze=air(t.p,mix(color,landscape,far));
-    let shaded=haze * (1. - etched * vec3f(.72, .5, .22));
-    return vec4f(shaded, 1);
+    return vec4f(haze, 1);
 }

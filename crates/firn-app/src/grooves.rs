@@ -44,6 +44,7 @@ impl Grooves {
             address_mode_v: AddressMode::Repeat,
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
             ..Default::default()
         });
         let max = BlendComponent {
@@ -85,6 +86,12 @@ impl Grooves {
             origin: None,
             zeros: vec![],
         }
+    }
+    /// Forces the next `stamp()` call to clear the entire toroidal groove map
+    /// and break segment continuity with prior live or replay marks.
+    pub fn reset(&mut self) {
+        self.origin = None;
+        self.last = [None; 2];
     }
     fn clear(&mut self, q: &Queue, axis: usize, mut start: i32, mut count: i32) {
         while count > 0 {
