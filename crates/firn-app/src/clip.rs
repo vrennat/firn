@@ -5,7 +5,7 @@ use crate::{
     render::{bind, texture},
 };
 use firn_sim::{
-    snow::{CELL, SnowTiles},
+    snow::{CELL, SnowTiles, TILE_CELLS, TileKey},
     terrain::Terrain,
 };
 use glam::{DVec2, IVec2, Vec3Swizzles, Vec4};
@@ -119,6 +119,12 @@ fn upload<T: bytemuck::Pod>(q: &Queue, t: &Texture, r: Rect, l: usize, data: &[T
         },
     );
 }
+// A dirty patch is a subset of one tile even after wrapping.
+// Both finest levels sample cell centres offset 25 mm from the origin.
+fn patch_index(i: i32, j: i32, l: usize) -> usize {
+    let at = |n: i32| ((n as usize) << l) & (TILE_CELLS - 1);
+    at(j) * TILE_CELLS + at(i)
+}
 impl Clip {
     pub fn new(d: &Device, q: &Queue) -> Self {
         let mut indices = vec![];
@@ -222,6 +228,12 @@ impl Clip {
                 }
             });
         }
+        let patch = if !base && l < 2 {
+            let key = (r.lo << l as u32).div_euclid(IVec2::splat(TILE_CELLS as i32));
+            tiles.tile(TileKey { x: key.x, z: key.y })
+        } else {
+            None
+        };
         r.split(|r| {
             let n = (r.hi - r.lo).element_product() as usize;
             let mut ground = Vec::with_capacity(if base { n } else { 0 });
@@ -266,7 +278,10 @@ impl Clip {
                         }
                     }
                     let mark = if l < 2 {
-                        let c = tiles.cell(x, z);
+                        let c = match patch {
+                            Some(tile) => tile.cells[patch_index(i, j, l)],
+                            None => tiles.cell(x, z),
+                        };
                         [
                             c.height_change(),
                             c.scraped.max((c.packed * 80.).min(1.)),
@@ -369,6 +384,18 @@ impl Clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn direct_dirty_offsets_match_simulation_even_across_zero() {
+        for l in 0..=1 {
+            let xz = |i: i32| (i << l) as f64 * CELL + CELL * 0.5;
+            for i in -128..129 {
+                for j in -65..66 {
+                    let (_, index) = firn_sim::snow::tiles::locate(xz(i), xz(j), CELL);
+                    assert_eq!(patch_index(i, j, l), index);
+                }
+            }
+        }
+    }
     #[test]
     fn wraps_negative_strips_once() {
         let a = Rect::square(IVec2::new(-80, -1), N);
