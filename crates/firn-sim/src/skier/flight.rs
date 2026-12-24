@@ -46,6 +46,12 @@ pub struct FlightTuning {
     /// Hardest it brakes the fall just before the touch, and the body alone
     /// once the skis are down and the legs cannot do it, in g.
     pub cushion: [f64; 2],
+    /// Time in the air over which the left trigger turns from a brake into a
+    /// grab, s.
+    pub held: [f64; 2],
+    /// How long after the touch it stays one, and how long it then takes to brake
+    /// in full, s.
+    pub again: [f64; 2],
 }
 
 impl Default for FlightTuning {
@@ -64,6 +70,8 @@ impl Default for FlightTuning {
             steep: [0.1, 0.4],
             worst: [8.0, 9.5],
             cushion: [9.0, 12.0],
+            held: [0.2, 0.4],
+            again: [0.3, 0.5],
         }
     }
 }
@@ -192,6 +200,30 @@ fn turned(from: DVec3, to: DVec3, most: f64, share: f64) -> DVec3 {
         return to;
     }
     from.lerp(to, fmin(step / angle, 1.0)).normalize()
+}
+
+/// In the air the left trigger is a grab. Still down at the touch, it would throw
+/// the skis into a hard stop in the middle of the landing, so it only becomes a
+/// brake again once that is over, or when it has been let go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    aloft: f64,
+    /// Time until it brakes in full, s.
+    wait: f64,
+}
+
+impl Held {
+    /// How much of a trigger pulled by `pull` is meant as a brake.
+    pub fn step(&mut self, t: &FlightTuning, pull: f64, on_snow: bool, dt: f64) -> f64 {
+        let [settle, fade] = t.again;
+        self.aloft = if on_snow { 0.0 } else { self.aloft + dt };
+        let jump = smoothstep(t.held[0], t.held[1], self.aloft);
+        self.wait = fmax(self.wait - dt, (settle + fade) * jump);
+        if pull < 0.02 {
+            self.wait = 0.0;
+        }
+        pull * (1.0 - clamp(self.wait / fade, 0.0, 1.0))
+    }
 }
 
 /// How long until something at `at` with speed `v` falls onto the ground, s.

@@ -617,6 +617,9 @@ struct Flight {
     astray: f64,
     /// Speed into the slope on landing, m/s.
     hit: f64,
+    /// Furthest the skis are off the path in the half second after the touch,
+    /// degrees.
+    swung: f64,
     fell: bool,
 }
 
@@ -625,6 +628,11 @@ fn jump(hill: &Jump, steer: f64) -> Flight {
 }
 
 fn jump_at(hill: &Jump, speed: f64, steer: f64) -> Flight {
+    jump_grabbing(hill, speed, steer, 0.0)
+}
+
+/// The same with the left trigger down from the air to a second after the touch.
+fn jump_grabbing(hill: &Jump, speed: f64, steer: f64, grab: f64) -> Flight {
     let spawn = Spawn {
         z: -1.2 * speed,
         ..start(DVec3::Z, speed)
@@ -635,10 +643,16 @@ fn jump_at(hill: &Jump, speed: f64, steer: f64) -> Flight {
     };
     let mut sim = Sim::new(hill, spawn, setup);
     let (mut air, mut astray, mut landed, mut hit) = (0.0, 0.0, 0.0, 0.0);
+    let mut swung = 0.0f64;
     while landed < 2.5 && sim.fall().is_none() {
         let past = sim.snapshot().com.z > 0.0;
         let falling = sim.snapshot().velocity;
-        sim.step(hill, &stick(if past { steer } else { 0.0 }, 0.0, 0.0));
+        let left = if air > 0.15 && landed < 1.0 {
+            grab
+        } else {
+            0.0
+        };
+        sim.step(hill, &stick(if past { steer } else { 0.0 }, 0.0, left));
         let s = &sim.skier;
         let loaded = s.skis.iter().any(|ski| ski.report.load > 0.0);
         if landed > 0.0 || air > 0.2 && loaded {
@@ -647,6 +661,9 @@ fn jump_at(hill: &Jump, speed: f64, steer: f64) -> Flight {
                 hit = -falling.dot(hill.surface(c.x, c.z).normal());
             }
             landed += TICK;
+            if landed < 0.5 {
+                swung = swung.max(s.control.sense.skid.abs().to_degrees());
+            }
         } else if past && !loaded {
             air += TICK;
             astray = s.control.sense.skid.abs().to_degrees();
@@ -656,6 +673,7 @@ fn jump_at(hill: &Jump, speed: f64, steer: f64) -> Flight {
         air,
         astray,
         hit,
+        swung,
         fell: sim.fall().is_some(),
     }
 }
@@ -713,6 +731,39 @@ fn big_flights_onto_steep_slopes_land() {
         println!("{snow:?} hop onto the flat: down at {:.1} m/s", f.hit);
         assert!(!f.fell, "{snow:?}: tipped over at {:.1} m/s", f.hit);
     }
+}
+
+/// In the air the left trigger is a grab, and nobody lets go of it at the very
+/// moment of the touch. It must not throw the skis into a hard stop there.
+#[test]
+fn a_grab_held_through_the_landing_costs_no_falls() {
+    let mut falls = [0, 0];
+    for snow in [
+        SnowPreset::ColdPowder,
+        SnowPreset::FirmGroomed,
+        SnowPreset::Hardpack,
+    ] {
+        for (drop, landing) in [(4.0, 25.0), (15.0, 28.0), (25.0, 36.0)] {
+            for steer in [0.0, 0.7, 1.0] {
+                let hill = Jump::new(snow, 15.0, drop, landing);
+                let [free, held] = [0.0, 1.0].map(|grab| jump_grabbing(&hill, 20.0, steer, grab));
+                let how = format!("{snow:?} {drop} m onto {landing}, stick {steer}");
+                println!(
+                    "{how}: skis {:.0} off the path, with a grab {:.0}",
+                    free.swung, held.swung
+                );
+                falls[0] += i32::from(free.fell);
+                falls[1] += i32::from(held.fell);
+                assert!(
+                    held.swung < free.swung + 12.0,
+                    "{how}: skis {:.0} degrees across the landing",
+                    held.swung
+                );
+            }
+        }
+    }
+    println!("{} falls of 27, with a grab {}", falls[0], falls[1]);
+    assert!(falls[1] <= falls[0], "falls without and with: {falls:?}");
 }
 
 /// The player let go of a hard stop on Boilerplate and went the other way. The skis

@@ -19,7 +19,7 @@
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
-use super::flight::Flight;
+use super::flight::{Flight, Held};
 use super::steady::{Guide, Plan};
 use super::{ANKLE, Skier, SkierTuning};
 use crate::input::InputFrame;
@@ -188,6 +188,8 @@ pub struct Controller {
     pub effort: f64,
     #[serde(default)]
     pub flight: Flight,
+    #[serde(default)]
+    held: Held,
     /// Height of the lower boot over the snow, m.
     #[serde(default)]
     gap: f64,
@@ -481,7 +483,9 @@ impl Controller {
         // A held stop ends with the skier standing across the slope.
         // Ease out of the pivot onto the uphill edges. A centred stick
         // with LT still means sideslip, and steering alone steps around.
-        let stopping = fmax(input.left(), self.drift * input.right());
+        let extend = input.right();
+        let flex = self.held.step(&t.flight, input.left(), ground >= 0.5, dt);
+        let stopping = fmax(flex, self.drift * extend);
         let downhill = fmax(0.025, sqrt(h.y * h.y + right.y * right.y));
         let across = smoothstep(0.25, 0.9, right.y * stick.signum() / downhill);
         let plant = stopping
@@ -496,8 +500,7 @@ impl Controller {
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
         // The right trigger stretches the legs. The left one shortens them, which
         // takes weight off the skis and lets them slip or swing.
-        let (extend, flex) = (input.right(), input.left());
-        self.draw = flex - extend;
+        self.draw = input.left() - input.right();
         let given = extend;
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.

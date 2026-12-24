@@ -665,6 +665,10 @@ the slope, the more it may take: nothing on the flat, all of it from about 23°.
 Skis across the path or a skier upside down get no help, and a landing that
 still meets the snow at more than about 9 m/s is let go.
 
+In the air the left trigger is a grab. Still held at the touch, it does nothing
+for 0.3 s and then becomes a brake again over half a second, or at once when it is
+let go and pressed again.
+
 **Must:** landing on a slope of 15 to 30° after a drop of 2 to 5 m holds with the
 stick anywhere, and so does a flight from a cliff of 15 to 35 m onto 28 to 45°.
 Landing on the flat from 6 m is a crash.
