@@ -415,14 +415,18 @@ impl GameSession {
 
     /// True when gameplay audio should be muted/paused (pause, loading, settings from pause).
     pub fn wants_paused_audio(&self) -> bool {
-        matches!(
-            self.screen,
-            Screen::Pause
-                | Screen::Loading { .. }
-                | Screen::Settings {
-                    return_to: SettingsReturn::Pause
-                }
-        )
+        self.replay_player
+            .as_ref()
+            .is_some_and(ReplayPlayer::is_paused)
+            || matches!(
+                self.screen,
+                Screen::Pause
+                    | Screen::LookBack
+                    | Screen::Loading { .. }
+                    | Screen::Settings {
+                        return_to: SettingsReturn::Pause
+                    }
+            )
     }
 
     /// Saves settings via `storage` whenever modified.
@@ -736,7 +740,7 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.replay_player = None;
                     self.last_replay_frame = None;
-                    self.last_snapshot = self.ride.snapshot().clone();
+                    self.last_snapshot = self.ride.advance(0.0, InputFrame::default());
                     self.set_screen(Screen::Skiing);
                 }
                 _ => {}
@@ -873,6 +877,8 @@ impl GameSession {
     /// opened from Pause), zero simulation ticks run and `Ride` remainder is
     /// completely untouched.
     pub fn step_frame(&mut self, dt: f64, input: InputFrame, look: DVec2, actions: MenuActions) {
+        // A retained pose can span many redraws. Events belong to one frame.
+        self.last_snapshot.events.clear();
         let dt_clamped = dt.clamp(0.0, 0.05);
         if self.settings.reduced_motion {
             self.transition_t = 1.0;
@@ -1648,5 +1654,39 @@ mod tests {
             .collect();
         assert_eq!(pushes.len(), 1);
         assert_eq!(pushes[0].record_time, 0.001);
+    }
+
+    #[test]
+    fn look_back_and_pause_do_not_repeat_pole_push() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        game.step_frame(
+            0.01,
+            InputFrame {
+                buttons: Buttons::POLE_PUSH,
+                ..Default::default()
+            },
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        assert!(game.last_snapshot.events.contains(&SimEvent::PolePush));
+        for action in [
+            MenuActions {
+                look_back: true,
+                ..Default::default()
+            },
+            MenuActions::default(),
+            MenuActions {
+                back: true,
+                ..Default::default()
+            },
+            MenuActions {
+                pause: true,
+                ..Default::default()
+            },
+        ] {
+            game.step_frame(0.01, Default::default(), DVec2::ZERO, action);
+            assert!(game.last_snapshot.events.is_empty());
+        }
     }
 }
