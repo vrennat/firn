@@ -1,7 +1,7 @@
 use firn_sim::{
     crash::{CrashStart, CrashTuning, Ragdoll},
     glam::{DQuat, DVec3},
-    math::{Pcg32, Pose},
+    math::{G, Pcg32, Pose},
     ski::Body,
     snapshot::SimEvent,
     snow::{ContactProfile, SnowPreset, SnowTiles, Spray, SurfaceDesc},
@@ -207,8 +207,12 @@ fn trial(id: usize, hill: &TestHill) -> (usize, f64, bool) {
         } else {
             t.friction
         };
+        // Still sliding when time ran out is honest only where friction could
+        // not have stopped a body that came in this fast.
+        let brakes: f64 = G * (mu - slope) / (1.0 + slope * slope).sqrt();
+        let came_in = v.length() + (2.0f64 * G * 12.0).sqrt();
         assert!(
-            slope > mu && b.velocity.length() > 0.1,
+            brakes * r.time() < came_in && b.velocity.length() > 0.1,
             "{id} timeout slope {slope} mu {mu} v {:?} skis {:?}",
             b.velocity,
             r.attached()
