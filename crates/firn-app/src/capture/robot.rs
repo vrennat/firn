@@ -27,7 +27,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         "overview" | "distant" if terrain == "mountain" => ("links-firm", 1),
         "links" => ("links-firm", 45),
         "carve" => ("links-firm", 105),
-        "slip" => ("slip", 114),
+        "slip" | "skid" => ("slip", 114),
         "powder" => ("links-powder", 116),
         "impact" | "crash" => ("random", 0),
         "glide" | "profile" => ("turn-firm", 54),
@@ -161,6 +161,19 @@ pub(super) fn run(
             eprintln!("fell at frame {frame}");
         }
         let view = match name {
+            "robot-mountain-skid" | "robot-hill-skid" => {
+                let mid = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+                let n = ride.hill.surface(mid.x, mid.z).normal();
+                let down = (n * n.y - DVec3::Y).normalize_or(DVec3::Z);
+                let at = mid - down * 0.63;
+                let offset = n * 3.1 - down * 1.75;
+                crate::camera::View {
+                    eye: at + offset,
+                    direction: -offset.normalize(),
+                    fov: 44.,
+                    roll: 0.,
+                }
+            }
             "robot-mountain-profile" | "robot-hill-profile" => {
                 let front = s.velocity.normalize_or(DVec3::Z);
                 let left = DVec3::Y.cross(front).normalize_or(DVec3::X);
