@@ -990,9 +990,9 @@ from the age of its parcel, so nothing is stored from frame to frame and replays
 look like the run.
 
 - **Pieces.** Puffs, fine dust, single grains and very few small clods. A puff is
-  a handful of snow of 5 to 20 cm with a torn outline. It leaves the ski packed
-  and white and thins as it spreads. Where it is thin it is grains with air
-  between, never grey haze. Puffs are drawn from far to near.
+  a handful of snow with a torn outline. It leaves the ski packed and white,
+  some 5 to 10 cm in radius, and thins as it spreads to at most 40 cm. Where it
+  is thin it is grains with air between, never grey haze. Puffs are drawn from far to near.
 - **Motion.** Full gravity and air drag. The sheet leaves low and flat at the
   bottom, high and fast at the top. Wind carries it. Pieces land on the snow
   as drawn, trenches included, and sink into it. All of a throw is down about
