@@ -41,6 +41,7 @@ autonomous agent run can build the whole game from it.
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
+| Multiplayer | Drop in, drop out free roam plus parties. On by default, on Cloudflare, and everyone's tracks can be felt. See [docs/multiplayer.md](docs/multiplayer.md) | 2026-12-24 |
 
 Two of these pull against each other, so here is how the agent read them:
 
@@ -1195,10 +1196,12 @@ same starting state.
 
 ## 18. Out of scope
 
-Avalanches and sluff (the layer data leaves room), scoring, tricks,
-multiplayer, online features, music, Steam packaging, phone builds, touch
-controls, a modelled character, commissioned audio, weather that changes during a
-run, photo mode.
+Avalanches and sluff (the layer data leaves room), scoring, tricks, music, Steam
+packaging, phone builds, touch controls, a modelled character, commissioned
+audio, weather that changes during a run, photo mode.
+
+Multiplayer was on this list. It now has its own plan and stages in
+[docs/multiplayer.md](docs/multiplayer.md) and is not part of section 16.
 
 ## 19. Open questions
 
