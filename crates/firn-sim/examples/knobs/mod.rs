@@ -29,7 +29,7 @@ pub const KNOBS: &[Knob] = knobs![
     0.2 waist_servo[0], 0.2 waist_servo[1], 0.3 waist_twist[0], 0.3 waist_twist[1],
     0.2 pelvis_servo[0], 0.2 pelvis_servo[1], 0.3 pelvis_twist[0], 0.3 pelvis_twist[1],
     0.1 body_roll[0], 0.1 body_roll[1], 0.2 counter,
-    0.4 edge_margin, 0.2 brake_fade,  0.3 pivot_lean, 0.2 pivot_flat, 0.3 pivot_back,   0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
+    0.4 edge_margin, 0.2 brake_fade,  0.3 pivot_lean, 0.3 pivot_flat, 0.3 pivot_push, 0.2 pivot_press, 0.2 lag[0], 0.2 lag[1], 0.3 pivot_back,   0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
 ];
 
 /// Gains that can be set by hand but are never searched.

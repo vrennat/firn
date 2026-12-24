@@ -353,8 +353,17 @@ impl Controller {
         let sideways = f.side_speed * self.turn.signum();
         let brake =
             fmin(hold(stick_edge), t.brake_side * gn) * clamp(-sideways / t.brake_fade, 0.0, 1.0);
-        let carve = fmax(carve, brake);
-        let carve = self.turn.signum() * fmin(carve, hold(stick_edge));
+        let carve = fmin(fmax(carve, brake), hold(stick_edge));
+        // Skis being swung sideways push back only a little until they are
+        // there. Leaning in for more would edge them, and they would carve
+        // straight on.
+        let turned = smoothstep(0.6, 1.0, f.skid * self.turn.signum());
+        let pivot = drift * (1.0 - turned);
+        let carve = lerp(carve, fmin(t.pivot_push * gn, carve), pivot);
+        // Skis that lag behind the path need some push left to steer them with.
+        // Letting go of the slope any faster would leave them sliding sideways.
+        let lagging = smoothstep(t.lag[0], t.lag[1], -f.skid * self.turn.signum());
+        let carve = self.turn.signum() * carve * (1.0 - lagging);
         // Sideways push from the snow, per kilogram. With the stick centred the
         // skis hold the line across the slope, and the release trigger sets how
         // fast they slip down it. Aiming for a speed keeps the body near the
@@ -524,8 +533,7 @@ impl Controller {
         }
         // To swing the skis sideways, flatten them first. They slide out from
         // under the body, which tips it the right way faster than edges can.
-        let turned = smoothstep(0.6, 1.0, f.skid * self.turn.signum());
-        edge *= 1.0 - t.pivot_flat * drift * (1.0 - turned);
+        edge *= 1.0 - t.pivot_flat * pivot;
         // Skis sliding sideways must not dig in the leading edge.
         let slide = f.side_speed;
         if edge * slide > 0.0 {
@@ -637,7 +645,7 @@ impl Controller {
             + t.stance_travel * self.stance
             + self.press
             // What is ahead of the feet before a pivot is downhill of them after.
-            - t.pivot_back * drift * (1.0 - turned);
+            - t.pivot_back * pivot;
         let ahead = t.stance[0] * (x_want - f.offset.y) - t.stance[1] * x_rate;
 
         // Height: hold the relaxed leg length, but bend the inside leg and drop
@@ -759,7 +767,10 @@ impl Controller {
         // turns everything at once. The body soon tips the other way, so it only
         // bridges the time until the body itself has moved.
         let [by_rate, by_skid, most, free] = t.quick_press;
-        let over = f.skid - clamp(f.skid, -free, free);
+        let astray = f.skid - skid;
+        let free = free * (1.0 - drift);
+        let over = astray - clamp(astray, -free, free);
+        let most = lerp(most, t.pivot_press, pivot);
         let swing = by_rate * (f.yaw_rate - rate) + by_skid * over * follow;
         let ahead =
             clamp(-swing * sideways.signum(), -most, most) * smoothstep(0.05, 0.25, fabs(sideways));

@@ -159,6 +159,13 @@ pub struct SkierTuning {
     pub pivot_lean: f64,
     /// How far the edges are let go while swinging, 0 to 1.
     pub pivot_flat: f64,
+    /// Sideways push while the skis swing, over normal force, and how far along
+    /// the skis the load moves to swing them, m.
+    pub pivot_push: f64,
+    pub pivot_press: f64,
+    /// How far the skis may lag behind the path, rad, before a turn starts to
+    /// wait for them, and before it waits altogether.
+    pub lag: [f64; 2],
     /// How far the body moves back over the feet for a pivot, m.
     pub pivot_back: f64,
     /// Edge added per m/s of unwanted slip, rad, and its limit.
@@ -238,6 +245,9 @@ impl Default for SkierTuning {
             skid: [0.0256, 1.30],
             pivot_lean: 0.0591,
             pivot_flat: 1.36,
+            pivot_push: 0.22,
+            pivot_press: 0.20,
+            lag: [0.10, 0.35],
             pivot_back: 0.0797,
             slip_edge: [0.121, 0.138],
         }
