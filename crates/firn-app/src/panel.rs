@@ -409,7 +409,7 @@ impl TuningPanel {
                     for (idx, key) in [(0, "A"), (1, "B")] {
                         if ui.button(format!("Save {key}")).clicked() {
                             let spawn = ride.sim().map_or_else(|| ride.spawn(), |sim| sim.here());
-                            let seed = ride.hill.world().map(|w| w.seed());
+                            let seed = ride.hill.world().map(|w| w.mountain().seed);
                             self.save_slot(idx, skier_tune, snow_tune, r.cfg, *c, (seed, spawn));
                         }
                         if ui

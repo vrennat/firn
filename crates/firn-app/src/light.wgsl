@@ -36,14 +36,15 @@ fn noise(p: vec2f) -> f32 {
 @group(1) @binding(1) var comparison: sampler_comparison;
 @group(1) @binding(2) var horizon: texture_2d<f32>;
 
-fn terrainMap(p:vec3f)->vec2f{
-    let uv=(p.xz+frame.eye.xz-frame.baked.xy)*frame.baked.zw;
-    if any(uv<vec2f(0)) || any(uv>vec2f(1.)) || frame.baked.z==0. {return vec2f(0);}
+// Shadow of the land, forest and pistes, inside the map of a mountain.
+fn terrainMap(p:vec3f)->vec3f{
+    let uv=(p.xz+frame.eye.xz)*frame.baked.zw;
+    if any(uv<vec2f(0)) || any(uv>vec2f(1.)) || frame.baked.z==0. {return vec3f(0);}
     let xy=uv*(vec2f(textureDimensions(horizon))-1.);
     let i=min(vec2i(floor(xy)),vec2i(textureDimensions(horizon))-2);
     let t=xy-vec2f(i);
-    let a=mix(textureLoad(horizon,i,0).rg,textureLoad(horizon,i+vec2i(1,0),0).rg,t.x);
-    let b=mix(textureLoad(horizon,i+vec2i(0,1),0).rg,textureLoad(horizon,i+1,0).rg,t.x);
+    let a=mix(textureLoad(horizon,i,0).rgb,textureLoad(horizon,i+vec2i(1,0),0).rgb,t.x);
+    let b=mix(textureLoad(horizon,i+vec2i(0,1),0).rgb,textureLoad(horizon,i+1,0).rgb,t.x);
     return mix(a,b,t.y);
 }
 fn terrainLight(p:vec3f)->f32{return 1.-terrainMap(p).x;}
@@ -85,7 +86,9 @@ fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f)->vec3f{
 fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
     let d=length(p);
     let w=p+frame.eye.xyz;
-    let altitude=w.y+select(1870.,0.,frame.baked.z>0.);
+    // Heights as on the first mountain. This place lies `baked.x` higher.
+    let altitude=w.y-frame.baked.x;
+    let size=frame.baked.y;
     // Rotate every octave so clearings have no shared grid axes.
     let q=mat2x2f(.8,.6,-.6,.8)*w.xz;
     let field=noise(q*.0026);
@@ -94,10 +97,10 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
         let distant=smoothstep(720.,2300.,d);
         let tuft=mix(noise(w.xz*.183),noise(q*.075),distant);
         let stands=field*.48+.34*noise(w.xz*.008+field)+.13*noise(q*.024)+.05*tuft;
-        let edge=max(abs(w.x-1600.),abs(w.z-1600.));
-        let habitat=mix(terrainMap(p).y,.65,smoothstep(1450.,1800.,edge));
-        let run=abs(w.x-2800.-94.*sin(w.z*.005)-49.*sin(w.z*.011));
-        let piste=smoothstep(28.,54.,run+tuft*13.);
+        let edge=max(abs(w.x-size*.5),abs(w.z-size*.5))-size*.5;
+        let land=terrainMap(p);
+        let habitat=mix(land.y,.65,smoothstep(-150.,200.,edge));
+        let piste=1.-smoothstep(.12,.5,land.z-tuft*.2);
         let density=stands+.19*habitat+.13*n.y+.095*n.x;
         let limit=1.-smoothstep(2010.,2350.,altitude+230.*(field-.5)+tuft*65.);
         let forest=limit*smoothstep(.54,.67,density)*piste*smoothstep(385.,780.,d);
@@ -105,9 +108,9 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
         let snow=.018+.067*tuft*tuft+.045*noise(q*.019);
         let canopy=(vec3f(.024,.068,.092)+snow*vec3f(.68,.84,1.))*(.32+aspect*1.24)+base*.046;
         c=mix(c,canopy,forest);
-        if w.z>3290. && frame.baked.z>0. {
-            let x=w.x-1480.;
-            let river=w.z-3810.-148.*sin(x*.003)-54.*sin(x*.0067);
+        if w.z>size+90. && frame.baked.z>0. {
+            let x=w.x-size*.5+120.;
+            let river=w.z-size-610.-148.*sin(x*.003)-54.*sin(x*.0067);
             let bank=abs(river)-33.-230.*smoothstep(0.,1.,1.-abs(x/1720.))+103.*(stands-.5)+55.*(noise(q*.011)-.5)+11.*(tuft-.5);
             let scud=noise(w.xz*vec2f(.003,.034)+stands*1.4);
             let frost=.16*field+.31*scud+.42*smoothstep(-120.,9.,bank);
