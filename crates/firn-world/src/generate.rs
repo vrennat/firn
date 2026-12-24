@@ -5,6 +5,7 @@ use crate::{
     mountain::{Ground, POST, Ridge, Wear, metres},
 };
 use firn_sim::math::{cos, lerp, sin, smoothstep as ease};
+use firn_sim::transition::Shape;
 use serde::{Deserialize, Serialize};
 use std::{collections::BinaryHeap, sync::Arc};
 
@@ -239,6 +240,11 @@ impl Mountain {
         let (mut coarse, wear) = match &self.ground {
             Ground::Ridge(ridge) => (ridge.skeleton(c, seed, r), Wear { rain: 5, slides: 4 }),
             Ground::Stored(wear) => (self.stored(c), *wear),
+            Ground::Slope(points) => {
+                let row = |j: usize| curve(points, (j * POST) as f64, false) as f32;
+                let rows = (0..c * c).map(|k| row(k / c)).collect();
+                (rows, Wear { rain: 0, slides: 0 })
+            }
         };
         erode(&mut coarse, c, wear);
         tell(ERODED);
@@ -246,7 +252,7 @@ impl Mountain {
         let stretch = self.size as f64 / 3200.;
         let calm = |z| match self.ground {
             Ground::Ridge(_) => ease(3090. * stretch, 2540. * stretch, z),
-            Ground::Stored(_) => 1.,
+            Ground::Stored(_) | Ground::Slope(_) => 1.,
         };
         let mut h = Vec::with_capacity(n * n);
         for j in 0..n {
@@ -347,6 +353,11 @@ impl Mountain {
             jump.sculpt(&mut land, self.lip(jump));
         }
         drain(&mut land.h, n);
+        // Last, as the grid under a pipe is level with its deck and would look like
+        // a dam across the way in.
+        for shape in &self.curved.list {
+            bed(&mut land, shape);
+        }
         Mountainside {
             mountain: self.clone(),
             ground: land.h,
@@ -381,7 +392,7 @@ impl Mountain {
         // The land the stamp is made to fit: the face of a ridge, or what is there.
         let height = |z: f64, from_crest: f64| match &self.ground {
             Ground::Ridge(ridge) => curve(&ridge.face, z - from_crest, false),
-            Ground::Stored(_) => (crate::weights(cx, z, 2., n).iter())
+            Ground::Stored(_) | Ground::Slope(_) => (crate::weights(cx, z, 2., n).iter())
                 .map(|&(k, w)| h[k] as f64 * w)
                 .sum(),
         };
@@ -429,7 +440,7 @@ impl Mountain {
             let bench = |z| self.piste_x(z).unwrap_or(cx);
             let shelf = match &self.ground {
                 Ground::Ridge(ridge) => curve(&ridge.shoulder, z, false),
-                Ground::Stored(_) => target,
+                Ground::Stored(_) | Ground::Slope(_) => target,
             };
             let turn = (bench(z) - cx) / 138.;
             let tangent = (bench(z + 1.) - bench(z - 1.)) * 0.5;
@@ -587,6 +598,31 @@ impl Mountain {
                 if i % 2 == 0 && j % 2 == 0 {
                     mask[j / 2 * m + i / 2] |= flags;
                 }
+            }
+        }
+    }
+}
+
+/// Prepares the grid for a curved wall that will lie over it: level with its deck,
+/// firm, groomed and free of trees.
+fn bed(land: &mut Grid, shape: &Shape) {
+    let Grid { h, mask, n, m } = land;
+    for j in 0..*n {
+        for i in 0..*n {
+            let (x, z) = (i as f64 * 2., j as f64 * 2.);
+            let k = j * *n + i;
+            if let Some((y, _)) = shape.bed(x, z, h[k] as f64) {
+                h[k] = y as f32;
+            }
+            if i % 2 == 0 && j % 2 == 0 {
+                let flags = if shape.covers(x, z, 6.) {
+                    GROOM | CLEAR | TRAIL | BUILT
+                } else if shape.covers(x, z, 14.) {
+                    CLEAR
+                } else {
+                    0
+                };
+                mask[j / 2 * *m + i / 2] |= flags;
             }
         }
     }

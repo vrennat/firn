@@ -1,0 +1,130 @@
+// Pipes, bowls and curved walls. The hill is one even slope, and everything that is
+// skied for its own sake is a shape laid over it. `docs/mountains.md` explains
+// `shapes`. Heights in `at` are those of the floor where the shape begins.
+(
+    name: "Halfmoon",
+    about: "Pipes and curved walls: a superpipe, a small one, a riverbed and a bowl",
+    kind: Park,
+    size: 512,
+    heights: (1691, 1794),
+    seed: 57,
+    trees: (full: 2100, none: 2300, density: 1.0),
+    ground: Slope([
+        (0, 1790.0), (20, 1788.6), (40, 1787.2), (60, 1783.5), (80, 1776.2), (100, 1770.1), (120, 1763.9), (140, 1757.8), (160, 1751.7), (180, 1745.6), (200, 1739.5), (220, 1733.4), (240, 1727.3), (260, 1721.1), (280, 1715.0), (300, 1708.9), (320, 1705.4), (340, 1703.3), (360, 1701.5), (380, 1699.8), (400, 1698.0), (420, 1697.7), (440, 1697.8), (460, 1699.9), (480, 1702.0), (500, 1704.1), (512, 1705.4),
+    ]),
+    relief: Some((detail: 0, ridge: 0, rock: 0)),
+    shapes: [
+        // The full size: 6.7 m walls, 19.8 m from lip to lip and 17 degrees, as the
+        // rules of the World Cup ask (FIS, "HP Venue Requirements").
+        (
+            name: "Superpipe",
+            at: (200, 88, 1773.73),
+            bearing: 180,
+            pitch: 17,
+            form: Pipe(floor: 5.2, length: 190),
+            wall: (height: 6.7, radius: 6.6, steep: 82, ease: 1.2, lip: 0.16),
+            deck: 8,
+            ends: (18, 14),
+        ),
+        (
+            name: "Mini Pipe",
+            at: (268, 92, 1772.50),
+            bearing: 180,
+            pitch: 15,
+            form: Pipe(floor: 4.4, length: 170),
+            wall: (height: 3.5, radius: 3.9, steep: 76, ease: 0.8, lip: 0.2),
+            deck: 6,
+            ends: (14, 12),
+        ),
+        // A stream bed: soft edges, gentler walls, and it swings from side to side.
+        (
+            name: "Old Riverbed",
+            at: (46, 86, 1770.34),
+            bearing: 150,
+            pitch: 14.8,
+            form: Pipe(floor: 5.0, length: 215, wander: Some((5, 110))),
+            wall: (height: 4.8, radius: 7.0, steep: 54, ease: 1.8, lip: 1.8),
+            deck: 4,
+            ends: (26, 30),
+        ),
+        // Two rounded backs of snow with a wall on either side.
+        (
+            name: "Spine",
+            at: (345, 312, 1706.80),
+            bearing: 180,
+            pitch: 6,
+            form: Pipe(floor: 9.0, length: 62, twin: Some(23.0)),
+            wall: (height: 2.6, radius: 4.4, steep: 52, ease: 1.4, lip: 0.5),
+            deck: 5,
+            ends: (20, 18),
+        ),
+        // A wedge below the superpipe: up one face, over the corner, down the other.
+        (
+            name: "Wedge",
+            at: (206, 322, 1705.17),
+            bearing: 180,
+            pitch: 7,
+            form: Hip(angle: 38, length: 16, nose: 2),
+            wall: (height: 3.2, radius: 4.4, steep: 60, ease: 1.3, lip: 0.4),
+            deck: 5,
+            ends: (8, 14),
+        ),
+        (
+            name: "Moon Bowl",
+            at: (268, 352, 1702.23),
+            bearing: 180,
+            pitch: 5,
+            form: Bowl(floor: 11, open: (38, 42)),
+            wall: (height: 3.6, radius: 4.8, steep: 64, ease: 1.2, lip: 0.3),
+            deck: 6,
+            ends: (9, 9),
+        ),
+        (
+            name: "Last Wall",
+            at: (345, 428, 1697.74),
+            bearing: 180,
+            pitch: 2,
+            form: Quarter(width: 22, floor: 14),
+            wall: (height: 4.9, radius: 5.2, steep: 76, ease: 1.3, lip: 0.18),
+            deck: 8,
+            ends: (12, 12),
+        ),
+    ],
+    drops: [
+        (
+            name: "Superpipe",
+            note: "Walls of 6.7 m. Hold toward the pipe on each wall and let the lip throw you",
+            at: (200, 60),
+            line: [(200, 84), (200, 290), (200, 330), (212, 470)],
+            run: Some((width: 9, bank: 0, even: 20, groomed: true)),
+        ),
+        (
+            name: "Drop In",
+            note: "From the deck, over the lip and down the wall",
+            at: (212.2, 118),
+            facing: Some(248),
+            line: [(200, 124), (200, 290), (200, 330), (212, 470)],
+        ),
+        (
+            name: "Mini Pipe",
+            note: "Half the height and just as round",
+            at: (268, 80),
+            line: [(268, 90), (268, 262), (268, 380), (262, 470)],
+            run: Some((width: 8, bank: 0, even: 20, groomed: true)),
+        ),
+        (
+            name: "Old Riverbed",
+            note: "Soft walls through the trees, swinging left and right",
+            at: (37, 70),
+            line: [(46, 86), (153, 272), (170, 330), (185, 470)],
+            run: Some((width: 9, bank: 0, even: 20, groomed: true)),
+        ),
+        (
+            name: "Banks",
+            note: "Over the spine and up the last wall",
+            at: (345, 240),
+            line: [(345, 310), (345, 380), (345, 420)],
+            run: Some((width: 12, bank: 0, even: 20, groomed: true)),
+        ),
+    ],
+)

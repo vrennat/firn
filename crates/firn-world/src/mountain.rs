@@ -3,6 +3,7 @@
 use crate::generate::{Entry, Jump, Line, Relief, Run, Stamp, curve};
 use crate::sample::{Sample, sample};
 use firn_sim::math::lerp;
+use firn_sim::transition::{self, Shapes};
 use serde::Deserialize;
 use std::sync::{Arc, LazyLock};
 
@@ -37,7 +38,7 @@ macro_rules! place {
 
 /// Every mountain and park. Settings and run logs from before there was a choice
 /// mean the first.
-const PLACES: [Source; 1] = [place!("firn")];
+const PLACES: [Source; 2] = [place!("firn"), place!("halfmoon")];
 
 struct Source {
     id: &'static str,
@@ -67,12 +68,13 @@ pub fn mountain(id: &str) -> Option<&'static Arc<Mountain>> {
 /// builder: nobody has to remember to raise a version.
 const fn key(text: &str, heights: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    let parts: [&[u8]; 8] = [
+    let parts: [&[u8]; 9] = [
         include_bytes!("generate.rs"),
         include_bytes!("mountain.rs"),
         include_bytes!("maps.rs"),
         include_bytes!("sample.rs"),
         include_bytes!("cache.rs"),
+        include_bytes!("../../firn-sim/src/transition.rs"),
         crate::TARGETS.as_bytes(),
         text.as_bytes(),
         heights,
@@ -147,6 +149,12 @@ pub struct Mountain {
     pub(crate) bands: Vec<f64>,
     #[serde(default)]
     pub stamps: Vec<Stamp>,
+    /// Pipes, bowls, quarterpipes and hips: curved walls that are too steep and
+    /// too crisp for the grid. They are laid over it.
+    #[serde(default)]
+    pub(crate) shapes: Vec<transition::Plan>,
+    #[serde(skip)]
+    pub(crate) curved: Shapes,
     #[serde(skip)]
     pub(crate) stored: Vec<f32>,
     #[serde(skip)]
@@ -161,6 +169,10 @@ pub struct Descent {
     /// One line about it.
     pub note: String,
     pub at: (f64, f64),
+    /// Compass bearing the skier looks in at the start, degrees. Straight down the
+    /// hill if left out.
+    #[serde(default)]
+    pub facing: Option<f64>,
     /// Corners of the suggested line after the start, in any direction.
     pub line: Vec<(f64, f64)>,
     /// The line keeps to the `Piste` stamp between its corners.
@@ -202,6 +214,8 @@ pub(crate) enum Ground {
     Ridge(Ridge),
     /// A stored grid: real elevation data, or drawn by other code.
     Stored(Wear),
+    /// One even hill, as (south, height) points from north to south.
+    Slope(Vec<(f64, f64)>),
 }
 
 #[derive(Clone, Deserialize)]
@@ -249,6 +263,7 @@ impl Mountain {
         m.id = id.into();
         m.key = key;
         m.check()?;
+        m.curved = Shapes::new(&m.shapes)?;
         let (low, high) = m.heights;
         let posts = heights.as_chunks::<2>().0.iter();
         let height = |b: &[u8; 2]| lerp(low, high, f64::from(u16::from_le_bytes(*b)) / 65535.);
@@ -260,7 +275,7 @@ impl Mountain {
         let posts = self.stored.len();
         let side = posts.isqrt();
         let fits = match self.ground {
-            Ground::Ridge(_) => posts == 0,
+            Ground::Ridge(_) | Ground::Slope(_) => posts == 0,
             Ground::Stored(_) => side >= 2 && side * side == posts,
         };
         if fits {
@@ -323,6 +338,9 @@ impl Mountain {
         {
             return fail("a Piste needs a Ridge. Use a groomed run instead".into());
         }
+        if matches!(&self.ground, Ground::Slope(p) if !rising(p)) {
+            return fail("the slope needs two points or more, from north to south".into());
+        }
         if self.drops.is_empty() {
             return fail("needs a drop".into());
         }
@@ -382,7 +400,7 @@ impl Mountain {
     pub fn piste_x(&self, z: f64) -> Option<f64> {
         match &self.ground {
             Ground::Ridge(r) => Some(r.piste_x(z)),
-            Ground::Stored(_) => None,
+            Ground::Stored(_) | Ground::Slope(_) => None,
         }
     }
     /// Which way the groomer went past here, as a unit (x, z).

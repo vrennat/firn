@@ -40,6 +40,7 @@ pub use cache::{WorldDecode, is_current};
 use firn_sim::{
     snow::{ContactProfile, SurfaceDesc},
     terrain::{Bounds, Obstacle, SurfacePoint, Terrain},
+    transition::Shapes,
 };
 use glam::DVec3;
 pub use maps::Land;
@@ -119,7 +120,17 @@ impl World {
             .map(|drop| {
                 let (x, z) = drop.at;
                 let s = self.surface(x, z);
-                let facing = (-DVec3::Y + s.normal() * s.normal().y).normalize_or(DVec3::Z);
+                let fall = -DVec3::Y + s.normal() * s.normal().y;
+                let facing = match drop.facing {
+                    Some(bearing) => {
+                        let bearing = bearing.to_radians();
+                        let (east, north) =
+                            (firn_sim::math::sin(bearing), firn_sim::math::cos(bearing));
+                        DVec3::new(east, 0., -north).reject_from(s.normal())
+                    }
+                    None => fall,
+                };
+                let facing = facing.normalize_or(DVec3::Z);
                 DropPoint {
                     name: drop.name.clone(),
                     position: DVec3::new(x, s.height, z),
@@ -173,7 +184,12 @@ impl World {
 impl Terrain for World {
     #[inline]
     fn surface(&self, x: f64, z: f64) -> SurfacePoint {
-        sample::sample(&self.grid, self.side.n(), x, z)
+        let hill = sample::sample(&self.grid, self.side.n(), x, z);
+        self.side.mountain.curved.over(hill, x, z)
+    }
+    fn shapes(&self) -> Option<&Shapes> {
+        let shapes = &self.side.mountain.curved;
+        (!shapes.list.is_empty()).then_some(shapes)
     }
     fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
         let p = self.snow.parts(x, z);
