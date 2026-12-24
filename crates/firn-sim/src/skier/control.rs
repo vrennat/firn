@@ -66,58 +66,6 @@ pub struct Drive {
     pub tuck: f64,
 }
 
-/// The planned way into and out of a lean.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-struct Path {
-    /// Lean and its rate, rad and rad/s.
-    lean: [f64; 2],
-    /// Body to the right of the feet and above them: value, rate, acceleration.
-    out: [f64; 3],
-    up: [f64; 3],
-}
-
-impl Path {
-    fn at(lean: f64, height: f64) -> Self {
-        Self {
-            lean: [lean, 0.0],
-            out: [height * tan(lean), 0.0, 0.0],
-            up: [height, 0.0, 0.0],
-        }
-    }
-
-    /// Moves toward `to` from a body at lean `real`. `reach` gives the body's distance from the feet at a
-    /// lean.
-    fn follow(
-        &mut self,
-        to: f64,
-        real: f64,
-        [rate, most, leash]: [f64; 3],
-        dt: f64,
-        reach: impl Fn(f64) -> f64,
-    ) {
-        let [lean, speed] = self.lean;
-        // Never far from the real lean, or the body arrives with too much speed.
-        let lean = clamp(lean, real - leash, real + leash);
-        // As fast as the wanted rate, but no faster than can still be stopped.
-        let left = to - lean;
-        let fast = fmin(rate * fabs(left), sqrt(1.6 * most * fabs(left)));
-        let change = left.signum() * fast - speed;
-        let speed = speed + clamp(change * ease(dt, 0.04), -most * dt, most * dt);
-        let lean = lean + speed * dt;
-        self.lean = [lean, speed];
-        let r = reach(lean);
-        for (track, now) in [
-            (&mut self.out, r * sin(lean)),
-            (&mut self.up, r * cos(lean)),
-        ] {
-            let v = (now - track[0]) / dt;
-            // Smoothed, because the reach has a corner in it.
-            let v = track[1] + (v - track[1]) * ease(dt, 0.02);
-            *track = [now, v, (v - track[1]) / dt];
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Controller {
     pub sense: Sense,
@@ -136,7 +84,8 @@ pub struct Controller {
     pub press: f64,
     /// Wanted leg length, m.
     pub leg: f64,
-    path: Path,
+    /// How fast the body should be tipping, rad/s, and its smoothed change.
+    tipping: [f64; 2],
     /// Height above the feet the legs hold now, m.
     height: f64,
     /// How far short the boots fall of the fore-aft balance needed, -1 to 1.
@@ -365,42 +314,51 @@ impl Controller {
         let raw = assist == Assist::Raw;
         let lean_want = if raw { self.turn } else { atan2(push, gn) };
         self.lean = lean_want;
-        // The body cannot jump to a new lean, so plan a smooth way there. One
-        // lean fixes both how far inside the feet the body is and how low,
+        // The body cannot jump to a new lean. Tip toward it as fast as can still
+        // be stopped in time.
+        let now = atan2(y, z);
+        let now_rate = (y_rate * z - y * f.offset_rate.z) / (y * y + z * z);
+        let [brisk, most, slack] = t.lean_rate;
+        let to_go = lean_want - now;
+        let fast = fmin(brisk * fabs(to_go), sqrt(1.6 * most * fabs(to_go)));
+        let fast = to_go.signum() * fast;
+        let old = self.tipping[0];
+        let tip = old + clamp(fast - old, -most * dt, most * dt);
+        // Never plan far from what the body is really doing.
+        let tip = clamp(tip, now_rate - slack, now_rate + slack);
+        let change = clamp((tip - old) / dt, -most, most);
+        self.tipping = [
+            tip,
+            self.tipping[1] + (change - self.tipping[1]) * ease(dt, 0.03),
+        ];
+        // One lean fixes both how far inside the feet the body is and how low,
         // because the outside leg can only get so long.
-        if first {
-            self.path = Path::at(atan2(y, z), z);
-        }
         let leg = self.leg;
-        let reach = |lean: f64| {
+        let place = |lean: f64| {
             let s2 = sin(lean) * sin(lean);
             let long = t.leg_long + 0.5 * fmax(leg - t.leg[1], 0.0);
-            fmin(
+            let reach = fmin(
                 leg + t.body_height,
                 long + 0.20 - 0.20 * s2 - 0.24 * s2 * s2,
-            )
+            );
+            [reach * sin(lean), reach * cos(lean)]
         };
-        self.path
-            .follow(lean_want, atan2(y, z), t.lean_rate, dt, reach);
-        let mut plan = self.path;
-        // The body can only stand as tall as its real lean leaves leg for.
-        let now = atan2(y, z);
-        let tall = reach(now) * cos(now);
-        if plan.up[0] > tall {
-            plan.up = [tall, clamp(-y * y_rate / z, -1.0, 1.0), 0.0];
-        }
+        let (ahead, behind) = (place(now + 0.02), place(now - 0.02));
+        let per_lean = [0, 1].map(|i| (ahead[i] - behind[i]) / 0.04);
+        let out = [per_lean[0] * tip, per_lean[0] * self.tipping[1]];
         // Drop at once but rise slowly: standing up between turns would leave
         // the skis light just when they must catch the body.
         if first {
             self.height = z;
         }
-        if plan.up[0] > self.height {
-            let up = (plan.up[0] - self.height) / t.rise_time;
-            self.height += up * dt;
-            plan.up = [self.height, up, 0.0];
+        let tall = place(now)[1];
+        let climb = if tall > self.height {
+            (tall - self.height) / t.rise_time
         } else {
-            self.height = plan.up[0];
-        }
+            self.height = tall;
+            fmin(per_lean[1] * now_rate, 0.0)
+        };
+        self.height += fmax(climb, 0.0) * dt;
         // The point the body is falling toward, `y + y'/w`, runs away from its
         // support at rate `w`. Support comes from two places: the load point
         // `p` between the feet, and the feet turning back under the body,
@@ -408,8 +366,8 @@ impl Controller {
         let [close, lead] = t.balance;
         let w = sqrt(gn / z);
         let falling = y + y_rate / w;
-        let wanted = plan.out[0] + plan.out[1] / w;
-        let coming = plan.out[1] + plan.out[2] / w;
+        let wanted = y + out[0] / w;
+        let coming = out[0] + out[1] / w;
         let half = 0.5 * t.stance_width[0];
         let error = falling - wanted;
         let load_at = if raw {
@@ -475,6 +433,9 @@ impl Controller {
         let mut edge = side * fmin(edge, 1.3);
         if raw {
             edge = self.turn * t.most_edge;
+        }
+        if first {
+            self.edge = 0.5 * (f.edge[0] + f.edge[1]);
         }
         self.edge += (edge - self.edge) * ease(dt, t.edge_time);
 
@@ -573,8 +534,7 @@ impl Controller {
         let over = fmax(length[long] - t.leg_limits[1] + 0.03, 0.0);
         let [k, c] = t.leg_spring;
         let rise = clamp(
-            plan.up[2] + k * (plan.up[0] - z_now) + c * (plan.up[1] - f.offset_rate.z)
-                - 4.0 * k * over,
+            k * (self.height - z_now) + c * (climb - f.offset_rate.z) - 4.0 * k * over,
             -0.5 * G,
             2.0 * G,
         );

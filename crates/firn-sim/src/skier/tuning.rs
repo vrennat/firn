@@ -35,7 +35,7 @@ pub struct SkierTuning {
     /// to make up for the time a ski takes to answer, s.
     pub balance: [f64; 2],
     /// How briskly the body moves to a new lean, 1/s, and the most its rate
-    /// changes, rad/s², and how far the plan may run ahead of the body, rad.
+    /// changes, rad/s², and how far it may run ahead of the body's, rad/s.
     pub lean_rate: [f64; 3],
     /// Most edge used against the turn to start leaning into it, rad.
     pub counter_edge: f64,
@@ -128,7 +128,7 @@ impl Default for SkierTuning {
             edge_margin: 0.03,
             turn_rate: 5.0,
             balance: [5.0, 0.10],
-            lean_rate: [5.0, 6.0, 0.15],
+            lean_rate: [3.5, 2.5, 0.5],
             counter_edge: 0.05,
             least_push: 0.4,
             tail_trim: 0.03,

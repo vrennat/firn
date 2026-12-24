@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use block2::RcBlock;
+use block2::{Block, RcBlock};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{msg_send, sel};
@@ -245,7 +245,8 @@ impl HandleEngine {
             // SAFETY: `self.engine` is a valid `CHHapticEngine`; passing a null completion handler
             // to `stopWithCompletionHandler:` is explicitly permitted by the CoreHaptics header.
             unsafe {
-                let nil_handler: *const AnyObject = std::ptr::null();
+                // Typed as a block: debug builds check the method's signature.
+                let nil_handler: Option<&Block<dyn Fn(*mut NSError)>> = None;
                 let _: () = msg_send![&*self.engine, stopWithCompletionHandler: nil_handler];
             }
         }

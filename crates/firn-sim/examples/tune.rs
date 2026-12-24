@@ -34,7 +34,7 @@ const KNOBS: &[Knob] = knobs![
     0.3 edge_time, 0.2 press_reach[0], 0.2 press_reach[1], 0.3 hip_bend,
     0.2 stance[0], 0.2 stance[1], 0.3 stance_centre, 0.02 leg_long, 0.3 rise_time,
     0.2 leg_spring[0], 0.2 leg_spring[1], 0.4 leg_each,
-    0.2 edge_servo[0], 0.2 edge_servo[1], 0.3 yaw_servo[0], 0.3 yaw_servo[1],
+    0.5 edge_servo[0], 0.3 edge_servo[1], 0.3 boot_roll, 0.2 knee_angulation, 0.3 yaw_servo[0], 0.3 yaw_servo[1],
     0.2 waist_servo[0], 0.2 waist_servo[1], 0.3 waist_twist[0], 0.3 waist_twist[1],
     0.2 pelvis_servo[0], 0.2 pelvis_servo[1], 0.3 pelvis_twist[0], 0.3 pelvis_twist[1],
     0.1 body_roll[0], 0.1 body_roll[1], 0.2 counter, 0.1 hold, 0.1 grip_reserve,
@@ -306,7 +306,8 @@ fn main() {
 
     let mut dice = Dice(0x1234_5678_9abc_def1);
     let (mut mean, mut sigma): (Vec<f64>, f64) = (vec![0.0; n], 0.5);
-    let (mut c, mut pc, mut ps): (Vec<f64>, Vec<f64>, Vec<f64>) = (vec![1.0; n], vec![0.0; n], vec![0.0; n]);
+    let (mut c, mut pc, mut ps): (Vec<f64>, Vec<f64>, Vec<f64>) =
+        (vec![1.0; n], vec![0.0; n], vec![0.0; n]);
     let mut generation = 0u64;
     while clock.elapsed().as_secs_f64() < minutes * 60.0 {
         generation += 1;
