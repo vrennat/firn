@@ -14,7 +14,6 @@ a separate checkout and is merged into `main`.
 | Terrain park and jumps | `work/park` | Agent |
 | Rails and boxes | `work/grinds` | Agent |
 | Half pipes and bowls | `work/half-pipe` | Agent |
-| Choosing between mountains | `work/many-mountains` | Agent |
 | New mountains, twelve in the end | `work/new-mountains` | Agent |
 | Scenery | `work/scenery` | Agent |
 | Camera, lens and picture quality | `work/camera-look` | Agent |
