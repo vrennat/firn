@@ -483,3 +483,4 @@ mod runlog;
 mod scenery;
 mod settings;
 mod timing;
+mod wisps;

@@ -184,7 +184,7 @@ impl Objects {
             fringe: Vec::new(),
             fringe_cell: None,
             flags: (0, Vec::new()),
-            scenery: crate::scenery::Scenery::new(d),
+            scenery: crate::scenery::Scenery::new(d, scene, light),
             skin: Mesh::new(d, &skin.vertices, &skin.indices),
             rig,
             pose,
@@ -224,6 +224,7 @@ impl Objects {
         hill: &dyn Terrain,
         extras: &[firn_sim::terrain::Obstacle],
         pose: &SkinPose,
+        wind: DVec3,
         time: f64,
     ) {
         let mut rig = Rig {
@@ -327,7 +328,8 @@ impl Objects {
             };
             add(&sapling, seen);
         });
-        self.scenery.update(g, eye, &planes, pose.origin, time);
+        self.scenery
+            .update(g, eye, &planes, pose.origin, wind, time);
         for flag in &self.flags.1 {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);

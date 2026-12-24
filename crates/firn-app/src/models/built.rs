@@ -57,8 +57,8 @@ pub fn refuge(k: &mut Kit) {
     k.block(v(0., 0.7, 0.), v(14.9, 4., 8.), 0., MASONRY);
     k.roof(5.3, size, 1.1, RUST, 0.6);
     for x in [-4.6, 3.8] {
-        k.block(v(x, 8.3, -1.4), v(1.1, 2.8, 1.1), 0., MASONRY);
-        k.block(v(x, 9.8, -1.4), v(1.3, 0.25, 1.3), 0., SNOW);
+        k.block(v(x, 9.2, -1.2), v(1.2, 4.2, 1.2), 0., MASONRY);
+        k.block(v(x, 11.4, -1.2), v(1.4, 0.25, 1.4), 0., SNOW);
     }
     for (row, y) in [(0, 1.5), (1, 4.1)] {
         for i in 0..5 {

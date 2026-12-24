@@ -1,7 +1,7 @@
 //! Draws what stands on the mountain besides the forest and the loose rocks:
 //! crags, huts, lifts and birds from `firn_world::scenery`. It shares the
 //! pipelines and the instance layout of `objects.rs`.
-use crate::{models, objects::Mesh, render::*, ride::Ride};
+use crate::{light::Light, models, objects::Mesh, render::*, ride::Ride, wisps::Wisps};
 use firn_sim::math::Pcg32;
 use firn_world::scenery::{LiftKind, Model, Rope, Thing};
 use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
@@ -52,6 +52,7 @@ pub struct Scenery {
     cells: Vec<Cell>,
     cables: Vec<Cable>,
     flock: Vec<Bird>,
+    wisps: Wisps,
     /// Instances of each mesh, those that cast shadows first.
     lists: Vec<[Vec<Instance>; 2]>,
     data: Vec<Instance>,
@@ -71,7 +72,7 @@ fn reach(model: Model, tall: f32) -> f32 {
         Hut | RimeHut | Refuge | Barn | Chalet | Church => 5000.,
         Mast | GondolaTower | Pylon | Station | Bell | Cabin => 3200.,
         Bush | Straw | Sapling | Stump => 190. * tall.max(0.5),
-        Crag | Lava | Fin | Needle | Chalk | Icefall | Serac => 210. * tall,
+        Crag | Lava | Fin | Needle | Chalk | Icefall | Serac => 170. * tall,
         _ => 240. * tall,
     }
 }
@@ -83,7 +84,7 @@ fn plant(model: Model) -> bool {
 }
 
 impl Scenery {
-    pub fn new(d: &Device) -> Self {
+    pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
         let mut meshes = vec![];
         let kinds = Model::ALL.map(|model| {
             let (mut low, mut high, mut wide) = (0f32, 0f32, 0f32);
@@ -122,6 +123,7 @@ impl Scenery {
             cells: vec![],
             cables: vec![],
             flock: vec![],
+            wisps: Wisps::new(d, scene, light),
             data: vec![],
             instances: buffer(d, 48, BufferUsages::VERTEX),
             draws: vec![],
@@ -137,8 +139,10 @@ impl Scenery {
         self.cables.clear();
         self.flock.clear();
         let Some(world) = ride.hill.world() else {
+            self.wisps.place(d, &[]);
             return;
         };
+        self.wisps.place(d, world.plumes());
         let mut all = vec![];
         world.things(0., 0., 1e4, &mut |t| all.push(*t));
         self.show(&all);
@@ -218,8 +222,18 @@ impl Scenery {
         }
     }
     /// Sorts out what is seen. `planes` bound the view, `skier` is where the
-    /// skier stands and `time` moves the lifts and the birds.
-    pub fn update(&mut self, g: &Gpu, eye: DVec3, planes: &[Vec4; 5], skier: DVec3, time: f64) {
+    /// skier stands, `wind` blows the smoke and `time` moves the lifts and the birds.
+    pub fn update(
+        &mut self,
+        g: &Gpu,
+        eye: DVec3,
+        planes: &[Vec4; 5],
+        skier: DVec3,
+        wind: DVec3,
+        time: f64,
+    ) {
+        let wind = Vec2::new(wind.x as f32, wind.z as f32);
+        self.wisps.update(&g.queue, eye, wind);
         for [near, far] in &mut self.lists {
             near.clear();
             far.clear();
@@ -399,6 +413,9 @@ impl Scenery {
                 None => &self.meshes[*mesh],
             };
             mesh.draw(p, range);
+        }
+        if stage == 2 {
+            self.wisps.draw(p);
         }
     }
 }
