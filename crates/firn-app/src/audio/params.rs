@@ -4,6 +4,7 @@
 //! transport to the audio thread. One-shot events from [`Snapshot::events`] and UI
 //! actions travel through a bounded [`EventQueue`].
 
+use firn_sim::grind::Matter;
 use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
 
@@ -107,6 +108,8 @@ pub struct SkiSoundState {
     /// Snow hardness, `0.0` (bottomless powder) to `1.0` (boilerplate ice).
     pub hardness: f32,
     pub surface: SurfaceKind,
+    /// It slides on a rail made of this, and `load` is the push of the rail.
+    pub rail: Option<Matter>,
     /// Stereo pan, `-1.0` (left) to `+1.0` (right).
     pub pan: f32,
 }
@@ -127,6 +130,7 @@ impl SkiSoundState {
             spray_rate: clamp_finite(self.spray_rate, 0.0, 100.0),
             hardness: clamp_finite(self.hardness, 0.0, 1.0),
             surface: self.surface,
+            rail: self.rail,
             pan: clamp_finite(self.pan, -1.0, 1.0),
         }
     }
@@ -198,6 +202,11 @@ impl SoundState {
                 head_right_z,
                 airborne,
             );
+            let push = snap.grind.load[i] as f32;
+            if snap.grind.on && ski_snap.attached && !crashed {
+                skis[i].rail = Some(snap.grind.matter);
+                skis[i].load = clamp_finite(push, 0.0, 8000.0);
+            }
         }
 
         Self {
@@ -276,6 +285,7 @@ fn ski_state_from_snap(
         spray_rate: clamp_finite(ski.spray_rate as f32, 0.0, 100.0),
         hardness: clamp_finite(ski.hardness as f32, 0.0, 1.0),
         surface: ski.surface,
+        rail: None,
         pan,
     }
 }
@@ -335,6 +345,12 @@ pub enum SoundEvent {
         speed: f32,
         softness: f32,
         pan: f32,
+    },
+    /// Skis or a body against a rail, or skis leaving one.
+    Rail {
+        matter: Matter,
+        speed: f32,
+        off: bool,
     },
     Ui(UiSound),
 }
@@ -405,6 +421,17 @@ impl SoundEvent {
                 speed: clamp_finite(speed as f32, 0.0, 50.0),
                 softness,
                 pan: pan_for(position),
+            }),
+            SimEvent::RailOn { matter, speed } => Some(Self::Rail {
+                matter,
+                speed: clamp_finite(speed as f32, 0.0, 40.0),
+                off: false,
+            }),
+            // The end of a rail is heard as the slide stops, a push off it too.
+            SimEvent::RailOff { matter, .. } => Some(Self::Rail {
+                matter,
+                speed: 0.0,
+                off: true,
             }),
             SimEvent::Restart => None,
         }

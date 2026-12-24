@@ -1,10 +1,11 @@
 //! Bounded one-shot playback. Each family remembers its last actual take.
-use super::config::{ImpactsConfig, UiConfig};
+use super::config::{ImpactsConfig, RailConfig, UiConfig};
 use super::dsp::{OnePoleLp, TakeRng, pan_gains};
 use super::params::UiSound;
 use super::params::{SoundEvent, clamp_finite};
 use super::playback::{Clip, Cursor, clip};
 use super::synth::DEFAULT_SAMPLE_RATE;
+use firn_sim::grind::Matter;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Kind {
@@ -23,6 +24,8 @@ pub(super) enum Kind {
     Select,
     Back,
     Drop,
+    Clank,
+    Clack,
 }
 
 macro_rules! takes {
@@ -53,6 +56,8 @@ impl Kind {
             Self::Select => takes!("select"),
             Self::Back => takes!("back"),
             Self::Drop => takes!("drop"),
+            Self::Clank => takes!("clank"),
+            Self::Clack => takes!("clack"),
         }
     }
 }
@@ -64,7 +69,7 @@ struct Shot {
     filter: Option<OnePoleLp>,
 }
 
-const KINDS: usize = Kind::Drop as usize + 1;
+const KINDS: usize = Kind::Clack as usize + 1;
 pub(super) struct Bank {
     slots: [Option<Shot>; 24],
     rng: TakeRng,
@@ -153,6 +158,22 @@ impl Bank {
         self.play(kind, gain, 0., None);
     }
 
+    /// Skis or a body on a rail.
+    pub fn rail(&mut self, matter: Matter, speed: f32, off: bool, c: &RailConfig) {
+        let kind = match matter {
+            Matter::Steel => Kind::Clank,
+            Matter::Plastic => Kind::Clack,
+            Matter::Wood => Kind::Tree,
+        };
+        let full = c.knock[matter as usize];
+        if off {
+            self.play(kind, full * c.off, 0., Some(c.off_hz));
+        } else {
+            let hard = clamp_finite(speed / c.knock_speed, clamp_finite(c.least, 0., 1.), 1.);
+            self.play(kind, full * hard, 0., None);
+        }
+    }
+
     pub fn event(&mut self, event: SoundEvent, c: &ImpactsConfig) {
         let strength =
             |x: f32, full: f32| clamp_finite(x / full, clamp_finite(c.minimum, 0., 1.), 1.);
@@ -212,7 +233,10 @@ impl Bank {
                 };
                 (kind, gain * strength(speed, c.impact_speed), pan)
             }
-            SoundEvent::CrustBreak { .. } | SoundEvent::Takeoff | SoundEvent::Ui(_) => return,
+            SoundEvent::CrustBreak { .. }
+            | SoundEvent::Takeoff
+            | SoundEvent::Rail { .. }
+            | SoundEvent::Ui(_) => return,
         };
         self.play(kind, level, pan, None);
     }
@@ -243,7 +267,7 @@ fn consecutive_contacts_use_different_recordings() {
     let mut bank = Bank::new(48000.);
     for kind in [
         Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
-        Drop,
+        Drop, Clank, Clack,
     ] {
         let mut last = bank.choose(kind);
         for _ in 0..100 {
@@ -259,7 +283,7 @@ fn no_knock_repeats_fast_enough_to_become_a_tone() {
     use Kind::*;
     for kind in [
         Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
-        Drop,
+        Drop, Clank, Clack,
     ] {
         let mut bank = Bank::new(48000.);
         let mut played = 0;

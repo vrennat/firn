@@ -37,6 +37,18 @@ AudioConfig(
         spray_gain: 0.25, // Extra displaced snow under load.
         muffle: 0.87, // Fraction of edge and glide lost at full depth.
     ),
+    rail: RailConfig(
+        slide: (0.62, 0.55, 0.60), // Steel, plastic and wood under both skis.
+        knock: (0.62, 0.66, 0.66), // Coming down on each of them.
+        off: 0.42, // Leaving, as a share of that.
+        full_speed: 16.0, // m/s for the full slide.
+        full_load: 420.0, // N on one ski for full contact.
+        low_hz: 1500.0, // Dull at walking speed.
+        high_hz: 9000.0, // And bright when fast.
+        knock_speed: 3.0, // m/s into the rail for a full knock.
+        least: 0.45, // Quietest knock as a share of the full one.
+        off_hz: 3200.0, // Duller when the tails let go.
+    ),
     wind: WindConfig(
         gain: 0.45, // Full-speed air rush.
         onset: 2.0, // m/s below which only environmental air remains.
