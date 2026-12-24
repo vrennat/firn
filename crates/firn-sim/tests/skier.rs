@@ -466,3 +466,51 @@ fn both_schemes_and_all_skis_link_turns() {
         }
     }
 }
+
+#[test]
+fn gliding_slightly_off_the_fall_line_stays_quiet() {
+    // A perfectly aligned start on a uniform plane can hide an unstable
+    // lateral controller. Start a fraction of a degree across soft snow.
+    let hill = Plane::preset(31.0, SnowPreset::SettledPowder);
+    for side in [-1.0, 1.0] {
+        let mut sim = stand(&hill, aim(side * 0.005), 2.5, Setup::default());
+        let mut peak_edge = 0.0_f64;
+        let mut peak_twist = 0.0_f64;
+        for _ in 0..seconds(4.0) {
+            sim.step(&hill, &InputFrame::default());
+            let s = &sim.skier;
+            let f = &s.control.sense;
+            let chest = s.upper.pose.forward();
+            let twist = chest.dot(f.right).atan2(chest.dot(f.heading));
+            peak_edge = peak_edge.max(s.control.edge.abs().to_degrees());
+            peak_twist = peak_twist.max(twist.abs().to_degrees());
+            assert!(sim.fall().is_none());
+            assert_eq!(s.poles, DVec3::ZERO);
+            assert_eq!(s.outside.assist, DVec3::ZERO);
+        }
+        assert!(
+            peak_edge < 5.0 && peak_twist < 5.0,
+            "side {side}: peak edge request {peak_edge:.2}°, twist {peak_twist:.2}°"
+        );
+    }
+}
+
+#[test]
+fn a_buried_ski_still_turns_on_stick_alone() {
+    // Damping the neutral oscillation would be easy if the skier never turned.
+    let hill = Plane::preset(31.0, SnowPreset::SettledPowder);
+    for side in [-1.0, 1.0] {
+        let mut sim = stand(&hill, DVec3::Z, 2.5, Setup::default());
+        for i in 0..seconds(4.0) {
+            let steer = if i < seconds(1.0) { 0.0 } else { side };
+            sim.step(&hill, &stick(steer, 0.0, 0.0));
+            assert!(sim.fall().is_none());
+            assert_eq!(sim.skier.poles, DVec3::ZERO);
+            assert_eq!(sim.skier.outside.assist, DVec3::ZERO);
+        }
+        let v = sim.snapshot().velocity;
+        let turn = (-side * v.x).atan2(v.z).to_degrees();
+        println!("side {side}: path turned {turn:.2}°");
+        assert!(turn > 10.0, "side {side}: path turned {turn:.2}°");
+    }
+}
