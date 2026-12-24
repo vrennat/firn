@@ -604,6 +604,11 @@ The controller turns inputs into actuator targets:
    seen a short distance ahead. The legs take a hard landing over all the bend
    they have left, as hard as that needs, up to 5.5 body weights. Past that the
    hidden hand holds the body up as well, as section 8.5 says.
+   Where the ground bends up at speed, as at the foot of a steep face, the hand
+   steps in from 1.5 g on top of standing and holds hips and chest up to twice
+   as firmly (500 instead of 250 N·m), or the waist folds. It pushes square to
+   the snow, by at most 12 g and never along the path, so a cliff that ends on
+   the flat is still a crash at 40 m/s. On curved walls it leaves this alone.
 5. Load shifts to the outside ski on firm snow and evens out in deep snow.
 
 There is no assist setting. A hidden hand always helps. Playtest, 2026-12-23, on

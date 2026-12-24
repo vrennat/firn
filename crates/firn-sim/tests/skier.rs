@@ -733,6 +733,83 @@ fn big_flights_onto_steep_slopes_land() {
     }
 }
 
+/// The foot of a steep face. The player sank onto the hip twice where it flattened at
+/// 30 m/s: the bend alone wants four or five times the skier's weight.
+#[test]
+fn a_face_that_flattens_at_speed_does_not_fold_the_skier() {
+    for snow in [
+        SnowPreset::ColdPowder,
+        SnowPreset::FirmGroomed,
+        SnowPreset::Hardpack,
+    ] {
+        for (from, to, over, speed) in [(38.0, 12.0, 11.0, 32.0), (60.0, 38.0, 9.0, 26.0)] {
+            let hill = Jump::shaped(snow, |z| match z {
+                z if z < 0.0 => tan(from),
+                z if z < over => tan(from + (to - from) * z / over),
+                _ => tan(to),
+            });
+            for steer in [0.0, 0.5, 1.0] {
+                let spawn = Spawn {
+                    z: -0.6 * speed,
+                    ..start(DVec3::Z, speed)
+                };
+                let setup = Setup {
+                    ski: SkiPreset::Powder,
+                    ..Setup::default()
+                };
+                let mut sim = Sim::new(&hill, spawn, setup);
+                let (mut low, mut along) = (f64::MAX, 0.0f64);
+                for _ in 0..seconds(3.0) {
+                    let past = sim.snapshot().com.z > -5.0;
+                    let path = sim.skier.velocity().normalize_or_zero();
+                    sim.step(&hill, &stick(if past { steer } else { 0.0 }, 0.0, 0.0));
+                    low = low.min(sim.skier.control.sense.offset.z);
+                    along = along.max(sim.skier.outside.hand.catch.dot(path));
+                }
+                let how = format!("{snow:?} {from} to {to} degrees at {speed} m/s, stick {steer}");
+                println!(
+                    "{how}: hips down to {low:.2} m, hand along the path {along:.1} N{}",
+                    if sim.fall().is_some() { ", fell" } else { "" }
+                );
+                assert!(sim.fall().is_none(), "{how}: fell");
+                assert!(along < 10.0, "{how}: the hand pushed on with {along:.0} N");
+            }
+        }
+    }
+}
+
+/// The hand has its limits: a cliff that ends on the flat stops anybody.
+#[test]
+fn the_foot_of_a_cliff_at_speed_is_a_crash() {
+    for snow in [
+        SnowPreset::ColdPowder,
+        SnowPreset::FirmGroomed,
+        SnowPreset::Hardpack,
+    ] {
+        for (from, over) in [(75.0, 3.0), (75.0, 8.0), (60.0, 3.0), (60.0, 8.0)] {
+            let hill = Jump::shaped(snow, |z| match z {
+                z if z < 0.0 => tan(from),
+                z if z < over => tan(from * (1.0 - z / over)),
+                _ => 0.0,
+            });
+            for steer in [0.0, 0.5, 1.0] {
+                let spawn = Spawn {
+                    z: -4.0,
+                    ..start(DVec3::Z, 40.0)
+                };
+                let mut sim = Sim::new(&hill, spawn, Setup::default());
+                for _ in 0..seconds(2.0) {
+                    sim.step(&hill, &stick(steer, 0.0, 0.0));
+                }
+                assert!(
+                    sim.fall().is_some(),
+                    "{snow:?}: skied away from the foot of {from} degrees over {over} m"
+                );
+            }
+        }
+    }
+}
+
 /// In the air the left trigger is a grab, and nobody lets go of it at the very
 /// moment of the touch. It must not throw the skis into a hard stop there.
 #[test]
