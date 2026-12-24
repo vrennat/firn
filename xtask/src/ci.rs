@@ -19,6 +19,22 @@ pub fn run(_args: &[String]) -> Result<(), String> {
     sh(
         "cargo",
         &[
+            "clippy",
+            "--target",
+            "wasm32-unknown-unknown",
+            "-p",
+            "firn-sim",
+            "-p",
+            "firn-app",
+            "--lib",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )?;
+    sh(
+        "cargo",
+        &[
             "build",
             "--target",
             "wasm32-unknown-unknown",
