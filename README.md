@@ -66,6 +66,13 @@ cargo run --release -p firn-sim --example feel       # stopping, turning, linkin
 cargo run --release -p firn-world --example mountain # falls, hop and beat
 ```
 
+A third skis every jump of the terrain park at different speeds and with small
+steering mistakes. See [docs/parks.md](docs/parks.md):
+
+```bash
+cargo run --release -p firn-world --example park
+```
+
 ## Controls
 
 Gamepad (Xbox / PlayStation) and keyboard/mouse are both supported; prompts switch

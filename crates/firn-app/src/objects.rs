@@ -1,6 +1,6 @@
 use crate::{light::*, mesh::*, models, post::HDR, render::*};
 use firn_sim::terrain::{ObstacleKind, Terrain};
-use firn_world::{Jump, Lip, Mountain};
+use firn_world::Marker;
 use glam::{DVec3, Mat4, Vec4};
 use std::ops::Range;
 use wgpu::{util::DeviceExt, *};
@@ -48,13 +48,13 @@ fn mat4_to_dual_quat(m: Mat4) -> [Vec4; 2] {
     let dq = glam::Quat::from_xyzw(t.x, t.y, t.z, 0.0) * q * 0.5;
     [Vec4::from(q), Vec4::from(dq)]
 }
-/// One of the pair that marks a lip. Nothing for a skier to hit.
+/// A marker standing in the snow.
 #[derive(Clone, Copy, Debug)]
 struct Flag {
     foot: DVec3,
     /// Level direction the cloth points in.
     out: glam::Vec2,
-    lip: Lip,
+    cliff: bool,
 }
 
 /// Shapes and detail levels of trees and rocks. The flags come after them.
@@ -62,20 +62,12 @@ const PROPS: usize = 24;
 /// Linear RGB of the flags at a kicker and at a drop.
 const CLOTH: [[f32; 3]; 2] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24]];
 
-fn flags(mountain: &Mountain) -> Vec<Flag> {
-    let pair = |jump: &Jump| {
-        let ((x, z), (dx, dz)) = mountain.lip(jump);
-        [-1., 1.].map(|side| {
-            let out = glam::DVec2::new(dz, -dx) * side;
-            let far = jump.width * 1.05;
-            Flag {
-                foot: DVec3::new(x + out.x * far, 0., z + out.y * far),
-                out: out.as_vec2(),
-                lip: jump.lip,
-            }
-        })
-    };
-    mountain.jumps().iter().flat_map(pair).collect()
+fn flag(m: &Marker) -> Flag {
+    Flag {
+        foot: DVec3::new(m.x, 0., m.z),
+        out: glam::DVec2::from(m.out).as_vec2(),
+        cliff: m.cliff,
+    }
 }
 
 pub struct Objects {
@@ -209,7 +201,7 @@ impl Objects {
         let world = ride.hill.world();
         self.flags = (
             ride.ground(),
-            world.map_or(Vec::new(), |w| flags(w.mountain())),
+            world.map_or(Vec::new(), |w| w.markers().iter().map(flag).collect()),
         );
         for flag in &mut self.flags.1 {
             flag.foot.y = ride.hill.height(flag.foot.x, flag.foot.z);
@@ -334,7 +326,7 @@ impl Objects {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
-                batches[PROPS + usize::from(flag.lip == Lip::Drop)].push([
+                batches[PROPS + usize::from(flag.cliff)].push([
                     p.extend(1.),
                     Vec4::new(flag.out.x, flag.out.y, 0., fade),
                     Vec4::new(-1., 0., 0., 0.),
@@ -392,7 +384,7 @@ mod tests {
     #[test]
     fn a_pair_of_flags_stands_clear_of_every_lip() {
         let m = &firn_world::mountains()[0];
-        let flags = flags(m);
+        let flags: Vec<_> = m.markers().map(|m| flag(&m)).collect();
         assert_eq!(flags.len(), 2 * m.jumps().len());
         for (jump, pair) in m.jumps().iter().zip(flags.as_chunks::<2>().0) {
             let [a, b] = pair.map(|f| f.foot);

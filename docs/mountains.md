@@ -43,7 +43,7 @@ above the sea. Unknown fields are errors.
 | `seed` | Rock, forest and detail follow from this |
 | `sun` | Degrees added to the compass bearing of the sun. 0 if left out |
 | `trees` | `full` forest below one height, `none` above the other, `density` (1 is usual), and `south: Some((from, to))` where it thins out to the south |
-| `ground` | `Ridge((..))` or `Stored((rain: 40, slides: 20))`, see below |
+| `ground` | `Ridge((..))`, `Stored((rain: 40, slides: 20))` or `Lanes((..))`, see below |
 | `relief` | `Some((detail, ridge, rock))`, how strong the invented detail is. Fitted to real mountains if left out |
 | `drops` | Places to start: `name`, `note`, `at`, `line`, and optionally `on_piste`, `entry` and `run` |
 | `ways` | Shaped ways without a start, as `(path, run)`: branches and shortcuts |
@@ -69,8 +69,11 @@ are smoothed), `clear` (no trees or rocks this far to each side) and
   `heights` and 65535 for the second. The game uses a post every 8 m, so
   `size / 8 + 1` posts to a side is best. Any other number is resampled. `rain`
   and `slides` are rounds of erosion, and 0 leaves the shape alone.
+- `Lanes` is a terrain park: lanes of jumps side by side down a small hill, see
+  [parks.md](parks.md). Every lane becomes a drop, so leave out `drops`, `ways`,
+  `jumps`, `bands` and `stamps`.
 
-Both kinds then get the same erosion, detail, stamps, entries, runs, ways and
+The first two then get the same erosion, detail, stamps, entries, runs, ways and
 jumps, in that order.
 
 The land outside the square, the weather and the haze were made for a valley at

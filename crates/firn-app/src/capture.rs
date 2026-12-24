@@ -1,6 +1,7 @@
 mod lines;
 mod logged;
 mod models;
+mod park;
 mod robot;
 use crate::{
     camera::Camera,
@@ -70,6 +71,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         let line = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
         let line = line.ok_or("lines count from 1")?;
         return lines::run(place, line, out, frames, &gpu, &texture, renderer);
+    }
+    if name.starts_with("park-") {
+        return park::run(name, place, out, &gpu, &texture, renderer);
     }
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
