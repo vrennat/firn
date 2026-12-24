@@ -480,3 +480,36 @@ fn scout_can_ascend_then_back_out_without_dropping() {
     assert_eq!(game.screen, Screen::Overview);
     assert_ne!(game.camera.mode, CamMode::Scout);
 }
+
+#[test]
+fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    for (_, k) in &mut game.snow_tune.stiffness {
+        *k *= 0.6;
+    }
+    game.apply_command(UiCommand::DropTestHill);
+    game.ride.start_recording(None);
+    for _ in 0..8 {
+        game.step_frame(
+            0.025,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    }
+    let end = game.ride.snapshot().clone();
+    let tape = game.ride.stop_recording().unwrap();
+    game.snow_tune = SnowTuning::default();
+    game.apply_command(UiCommand::DropTestHill);
+    game.ride.start_playback(tape).unwrap();
+    while game.ride.is_playing_back() {
+        game.step_frame(
+            0.05,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    }
+    assert_eq!(end.pelvis, game.ride.snapshot().pelvis);
+    assert_eq!(&end, game.ride.snapshot());
+}

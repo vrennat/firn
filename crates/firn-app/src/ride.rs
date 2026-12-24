@@ -375,6 +375,11 @@ impl Ride {
     /// slot) at `spawn`, preserving the mountain terrain.
     pub fn reset_sim(&mut self, spawn: Spawn, setup: Setup, tune: SkierTuning, snow: SnowTuning) {
         self.spawn = spawn;
+        // Test Hill bakes its contact profiles from the tune at construction.
+        // Record and playback must both start from that same profile.
+        if let Hill::Fixture(hill) = &mut self.hill {
+            *hill = TestHill::new(&snow);
+        }
         self.replay_marks.clear();
         let mut sim = Sim::with_tuning(&*self.hill, spawn, setup, tune);
         sim.snow = snow;
