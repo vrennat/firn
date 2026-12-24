@@ -4,9 +4,11 @@ use crate::{
     audio::{Ambience, AudioConfig, AudioEngine},
     controls::{Controls, MenuActions},
     game::{GameSession, Screen},
-    haptics::{HapticsConfig, HapticsController, default_sink},
+    haptics::{HapticsConfig, HapticsController},
     render::{Gpu, Renderer},
-    settings::{Reload, Settings as RenderSettings, Storage, UserSettings, default_storage},
+    settings::{
+        Reload, SavedPin, Settings as RenderSettings, Storage, UserSettings, default_storage,
+    },
     ui::UiOverlay,
 };
 use firn_sim::input::InputFrame;
@@ -78,6 +80,10 @@ struct Game {
     audio: Option<AudioEngine>,
     haptics: HapticsController,
     input: Controls,
+    saved_pin: Option<SavedPin>,
+    pin_restored: bool,
+    pointer_dragging: bool,
+    last_cursor: Option<(f64, f64)>,
     #[cfg(not(target_arch = "wasm32"))]
     tuning: crate::panel::TuningPanel,
     #[cfg(not(target_arch = "wasm32"))]
@@ -91,14 +97,19 @@ struct Game {
 }
 
 impl Game {
-    async fn new(window: Arc<Window>, initial_drop: Option<usize>) -> Self {
+    async fn new(window: Arc<Window>, initial_drop: Option<usize>) -> Result<Self, String> {
         let instance = wgpu::Instance::default();
-        let surface = instance.create_surface(window.clone()).unwrap();
-        let gpu = Gpu::new(&instance, Some(&surface)).await;
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|e| format!("failed to create WebGPU surface: {e}"))?;
+        let gpu = Gpu::try_new(&instance, Some(&surface)).await?;
+        let max_dim = gpu.device.limits().max_texture_dimension_2d.max(1);
         let size = window.inner_size();
+        let width = size.width.clamp(1, max_dim);
+        let height = size.height.clamp(1, max_dim);
         let mut cfg = surface
-            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
-            .unwrap();
+            .get_default_config(&gpu.adapter, width, height)
+            .ok_or_else(|| "surface incompatible with WebGPU adapter".to_string())?;
         if let Some(fmt) = surface
             .get_capabilities(&gpu.adapter)
             .formats
@@ -113,16 +124,22 @@ impl Game {
 
         let storage = default_storage();
         let user_settings = UserSettings::load(&*storage);
+        let saved_pin = SavedPin::load(&*storage);
         let session = GameSession::new_async(user_settings, initial_drop);
 
         let haptics_cfg =
             HapticsConfig::from_ron(crate::haptics::DEFAULT_HAPTICS_RON).unwrap_or_default();
-        let mut haptics = HapticsController::new(default_sink(), haptics_cfg);
+        #[cfg(not(target_arch = "wasm32"))]
+        let sink = crate::haptics::default_sink();
+        #[cfg(target_arch = "wasm32")]
+        let sink: Box<dyn crate::haptics::HapticsSink> =
+            Box::new(crate::web_runtime::WebGamepadSink::new());
+        let mut haptics = HapticsController::new(sink, haptics_cfg);
         haptics.set_strength(session.settings.rumble);
         haptics.set_paused(true);
 
         window.request_redraw();
-        Self {
+        Ok(Self {
             window,
             surface,
             cfg,
@@ -134,6 +151,10 @@ impl Game {
             audio: None,
             haptics,
             input: Controls::new(),
+            saved_pin,
+            pin_restored: false,
+            pointer_dragging: false,
+            last_cursor: None,
             #[cfg(not(target_arch = "wasm32"))]
             tuning: crate::panel::TuningPanel::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -144,7 +165,7 @@ impl Game {
             reload: Default::default(),
             check: 0.,
             budget: Budget::default(),
-        }
+        })
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -158,7 +179,9 @@ impl Game {
     }
 
     fn unlock_audio(&mut self) {
-        if self.audio.is_none() {
+        if let Some(engine) = &mut self.audio {
+            engine.unlock();
+        } else {
             let mut engine = AudioEngine::new(
                 AudioConfig::from_ron(crate::audio::config::DEFAULT_AUDIO_RON).unwrap_or_default(),
             );
@@ -175,10 +198,45 @@ impl Game {
     }
 
     fn resize(&mut self) {
+        let max_dim = self.gpu.device.limits().max_texture_dimension_2d.max(1);
         let size = self.window.inner_size();
-        self.cfg.width = size.width.max(1);
-        self.cfg.height = size.height.max(1);
+        let width = size.width.clamp(1, max_dim);
+        let height = size.height.clamp(1, max_dim);
+        if self.cfg.width == width && self.cfg.height == height {
+            return;
+        }
+        self.cfg.width = width;
+        self.cfg.height = height;
         self.surface.configure(&self.gpu.device, &self.cfg);
+    }
+
+    fn sync_persisted_pin(&mut self) {
+        if matches!(self.session.screen, Screen::Loading { .. }) {
+            return;
+        }
+        let is_test_hill = self.session.ride.hill.world().is_none();
+        if !self.pin_restored {
+            if let Some(saved) = self.saved_pin
+                && saved.is_test_hill == is_test_hill
+                && self.session.ride.pin().is_none()
+                && let Some(sim) = self.session.ride.sim_mut()
+            {
+                sim.set_pin(Some(saved.spawn));
+            }
+            self.pin_restored = true;
+        }
+        if let Some(live_pin) = self.session.ride.pin() {
+            let current = SavedPin {
+                is_test_hill,
+                spawn: live_pin,
+            };
+            if self.saved_pin != Some(current) {
+                if let Err(e) = current.save(&*self.storage) {
+                    log::warn!("failed to save pin: {e}");
+                }
+                self.saved_pin = Some(current);
+            }
+        }
     }
 
     fn draw(&mut self, el: &ActiveEventLoop) {
@@ -227,7 +285,12 @@ impl Game {
             self.perform_ab_swap();
         }
 
+        #[cfg(target_arch = "wasm32")]
+        let sim_t0 = now();
         self.session.step_frame(dt, sim_input, look, actions);
+        #[cfg(target_arch = "wasm32")]
+        let sim_ms = (now() - sim_t0) * 1000.0;
+        self.sync_persisted_pin();
         self.renderer.cfg = self.session.render_cfg;
         #[cfg(not(target_arch = "wasm32"))]
         if self.session.take_camera_cut() {
@@ -275,6 +338,8 @@ impl Game {
         }
 
         let target = frame.texture.create_view(&Default::default());
+        #[cfg(target_arch = "wasm32")]
+        let draw_t0 = now();
         if !matches!(self.session.screen, Screen::Loading { .. }) {
             let snap = self.session.last_snapshot.clone();
             let view = self.session.last_view;
@@ -287,6 +352,8 @@ impl Game {
                 view,
             );
         }
+        #[cfg(target_arch = "wasm32")]
+        let draw_ms = (now() - draw_t0) * 1000.0;
 
         // Draw console UI + optional native tuning panel in one unified egui pass.
         #[cfg(not(target_arch = "wasm32"))]
@@ -335,6 +402,30 @@ impl Game {
         self.apply_panel_actions(panel_actions);
 
         self.session.flush_settings(&*self.storage);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let screen_name = match self.session.screen {
+                Screen::Loading { .. } => "Loading",
+                Screen::Title => "Title",
+                Screen::Overview => "Overview",
+                Screen::Skiing => "Skiing",
+                Screen::LookBack => "LookBack",
+                Screen::Replay => "Replay",
+                Screen::Pause => "Pause",
+                Screen::Settings { .. } => "Settings",
+            };
+            let prog = self.session.load_progress();
+            crate::web_runtime::notify_progress(prog.fraction, &prog.stage, screen_name);
+            let audio_active = self.audio.as_ref().is_some_and(AudioEngine::is_active);
+            crate::web_runtime::record_frame(
+                screen_name,
+                sim_ms,
+                draw_ms,
+                dt * 1000.0,
+                &self.session.last_snapshot,
+                audio_active,
+            );
+        }
         self.window.pre_present_notify();
         self.gpu.queue.present(frame);
 
@@ -449,9 +540,9 @@ impl ApplicationHandler for App {
             return;
         }
         self.started = true;
-        let attrs = Window::default_attributes()
-            .with_title("Firn")
-            .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+        let attrs = Window::default_attributes().with_title("Firn");
+        #[cfg(not(target_arch = "wasm32"))]
+        let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
         #[cfg(target_arch = "wasm32")]
         let attrs = {
             use wasm_bindgen::JsCast;
@@ -463,7 +554,10 @@ impl ApplicationHandler for App {
                 .query_selector("canvas")
                 .unwrap()
                 .map(|e| e.dyn_into().unwrap());
-            attrs.with_append(canvas.is_none()).with_canvas(canvas)
+            attrs
+                .with_append(canvas.is_none())
+                .with_canvas(canvas)
+                .with_prevent_default(false)
         };
         let window = Arc::new(el.create_window(attrs).unwrap());
         let slot = self.game.clone();
@@ -471,16 +565,25 @@ impl ApplicationHandler for App {
         let smoke = self.smoke.is_some();
         let drop = self.drop;
         let init = async move {
-            let game = Game::new(window, drop).await;
-            #[cfg(not(target_arch = "wasm32"))]
-            let game = {
-                let mut game = game;
-                if smoke {
-                    game.toggle_panel();
+            match Game::new(window, drop).await {
+                Ok(game) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let game = {
+                        let mut game = game;
+                        if smoke {
+                            game.toggle_panel();
+                        }
+                        game
+                    };
+                    *slot.borrow_mut() = Some(game);
                 }
-                game
-            };
-            *slot.borrow_mut() = Some(game);
+                Err(err) => {
+                    #[cfg(target_arch = "wasm32")]
+                    crate::web_runtime::report_error(&err);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    panic!("{err}");
+                }
+            }
         };
         #[cfg(not(target_arch = "wasm32"))]
         pollster::block_on(init);
@@ -521,11 +624,31 @@ impl ApplicationHandler for App {
                     el.exit();
                 }
             }
-            WindowEvent::Resized(_) => g.resize(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => g.resize(),
+            WindowEvent::MouseInput { state, button, .. } => {
+                if button == winit::event::MouseButton::Right {
+                    g.pointer_dragging = state == ElementState::Pressed && !consumed;
+                    if !g.pointer_dragging {
+                        g.last_cursor = None;
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if g.pointer_dragging {
+                    if let Some((lx, ly)) = g.last_cursor {
+                        let dx = (position.x - lx) * 0.012;
+                        let dy = -(position.y - ly) * 0.012;
+                        g.input.add_mouse_look(dx, dy);
+                    }
+                    g.last_cursor = Some((position.x, position.y));
+                }
+            }
             WindowEvent::Focused(focused) => {
                 g.focused = focused;
                 g.haptics.set_focused(focused);
                 if !focused {
+                    g.pointer_dragging = false;
+                    g.last_cursor = None;
                     g.input.clear_on_focus_loss();
                 }
             }

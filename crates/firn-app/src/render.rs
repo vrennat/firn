@@ -8,14 +8,17 @@ pub struct Gpu {
     pub queue: Queue,
 }
 impl Gpu {
-    pub async fn new(instance: &Instance, surface: Option<&Surface<'_>>) -> Self {
+    pub async fn try_new(
+        instance: &Instance,
+        surface: Option<&Surface<'_>>,
+    ) -> Result<Self, String> {
         let adapter = instance
             .request_adapter(&RequestAdapterOptions {
                 compatible_surface: surface,
                 ..Default::default()
             })
             .await
-            .expect("WebGPU adapter");
+            .map_err(|e| format!("WebGPU adapter unavailable: {e}"))?;
         let (device, queue) = adapter
             .request_device(&DeviceDescriptor {
                 required_features: if cfg!(target_arch = "wasm32") {
@@ -26,12 +29,19 @@ impl Gpu {
                 ..Default::default()
             })
             .await
-            .unwrap();
-        Self {
+            .map_err(|e| format!("WebGPU device request failed: {e}"))?;
+        Ok(Self {
             adapter,
             device,
             queue,
-        }
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn new(instance: &Instance, surface: Option<&Surface<'_>>) -> Self {
+        Self::try_new(instance, surface)
+            .await
+            .expect("WebGPU adapter")
     }
 }
 use crate::clip::Clip;
