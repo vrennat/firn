@@ -1208,6 +1208,7 @@ fn hold(stations: &[Station], velocity: &DVec3, forward: DVec3, snow: &SnowTunin
 }
 
 /// Rigid motion of the boot as beam unknowns: columns (Y, pitch, roll).
+#[cfg(test)]
 #[inline]
 fn node_motion(beam: &Beam, i: usize) -> [f64; 3] {
     let node = i / DOF;
@@ -1786,36 +1787,57 @@ impl Reduced {
         }
         // Contact stiffness times rigid motion: beam rows, boot columns.
         let mut cols = [[0.0; 6]; MAX_DOF];
-        for i in 0..n {
-            let here = node_motion(beam, i);
-            for c in 0..3 {
-                cols[i][c] += part.band[e][i][0] * here[c];
-            }
-            for j in 1..BAND.min(i + 1) {
-                let v = part.band[e][i][j];
-                let there = node_motion(beam, i - j);
-                for c in 0..3 {
-                    cols[i][c] += v * there[c];
-                    cols[i - j][c] += v * here[c];
+        // At node s, a rigid displacement gives (Y - s*pitch, -pitch,
+        // roll). Each row sees only its node and the two adjacent nodes.
+        // Accumulate from the diagonal down, then up, as in multiply().
+        let band = &part.band[e];
+        for (node, &s) in beam.nodes.iter().enumerate() {
+            let a = node * DOF;
+            let rows = &band[a..a + DOF];
+            for r in 0..DOF {
+                let i = a + r;
+                let col = &mut cols[i];
+                let mut add = |dof, z: f64, k| match dof {
+                    0 => {
+                        col[0] += k;
+                        col[1] -= z * k;
+                    }
+                    1 => col[1] -= k,
+                    _ => col[2] += k,
+                };
+                for j in (0..=r).rev() {
+                    add(j, s, rows[r][r - j]);
                 }
+                if node > 0 {
+                    for j in (0..DOF).rev() {
+                        add(j, beam.nodes[node - 1], rows[r][r + DOF - j]);
+                    }
+                }
+                for j in r + 1..DOF {
+                    add(j, s, rows[j][j - r]);
+                }
+                if node < beam.n {
+                    for j in 0..DOF {
+                        add(j, beam.nodes[node + 1], band[a + DOF + j][DOF + j - r]);
+                    }
+                }
+                col[3] = part.side[e][i][0];
+                col[4] = part.side[e][i][1];
+                col[5] = left[i];
             }
-            cols[i][3] = part.side[e][i][0];
-            cols[i][4] = part.side[e][i][1];
-            cols[i][5] = left[i];
-        }
-        // Contact on the boot rows: T^T K T, and T^T times the side terms.
-        for i in 0..n {
-            let t = node_motion(beam, i);
-            for c in 0..5 {
-                let v = cols[i][c];
-                part.rigid[1][COL[c]] += t[0] * v;
-                part.rigid[3][COL[c]] += t[1] * v;
-                part.rigid[5][COL[c]] += t[2] * v;
+            // Contact on the boot rows: T^T K T and the side terms.
+            for (c, j) in COL.into_iter().enumerate() {
+                part.rigid[1][j] += cols[a][c];
+                part.rigid[3][j] -= s * cols[a][c];
+                part.rigid[3][j] -= cols[a + 1][c];
+                part.rigid[5][j] += cols[a + 2][c];
             }
-            // Sideways rows feel the boot's own motion through the beam shape.
-            for c in 0..3 {
-                part.rigid[0][COL[c]] += part.side_out[e][i][0] * t[c];
-                part.rigid[4][COL[c]] += part.side_out[e][i][1] * t[c];
+            let side = &part.side_out[e];
+            for (c, j) in [0, 4].into_iter().enumerate() {
+                part.rigid[j][1] += side[a][c];
+                part.rigid[j][3] -= side[a][c] * s;
+                part.rigid[j][3] -= side[a + 1][c];
+                part.rigid[j][5] += side[a + 2][c];
             }
         }
         factor(&mut self.matrix, DOF, n);
