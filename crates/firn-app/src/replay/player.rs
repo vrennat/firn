@@ -6,11 +6,11 @@ use firn_sim::snapshot::Snapshot;
 use firn_sim::terrain::Terrain;
 use glam::{DQuat, DVec3};
 
-use super::buffer::{ReplayClip, snapshot_anchor};
+use super::buffer::ReplayClip;
 use super::config::ReplayConfig;
 use super::director::{
-    Director, ShotKind, ShotPlan, handheld_offset, horizontal_travel, safe_look_rotation,
-    skier_chest_world,
+    Director, ShotKind, ShotPlan, handheld_offset, horizontal_travel, point_clear_of_obstacles,
+    safe_look_rotation, skier_chest_world,
 };
 
 /// Per-frame output returned by [`ReplayPlayer::step`] for rendering and post-processing.
@@ -91,6 +91,7 @@ pub struct ReplayPlayer {
     active: bool,
     pending_cut: bool,
     last_shot_index: usize,
+    last_segment: Option<u32>,
     orbit: FreeOrbitState,
     kinematics: CameraKinematics,
 }
@@ -120,6 +121,7 @@ impl ReplayPlayer {
             active: true,
             pending_cut: true,
             last_shot_index: 0,
+            last_segment: None,
             orbit,
             kinematics: CameraKinematics::default(),
         }
@@ -162,8 +164,13 @@ impl ReplayPlayer {
         if self.clip.is_empty() {
             return None;
         }
-        let dt = real_dt.clamp(0.0, 0.1);
-        self.real_clock += dt;
+        let dt = if self.paused || !self.active {
+            0.0
+        } else {
+            real_dt.clamp(0.0, 0.1)
+        };
+        // The lens continues its subtle handheld motion on a paused shot.
+        self.real_clock += real_dt.clamp(0.0, 0.1);
 
         let auto_speed = self.plan.speed_at(self.replay_time);
         let playback_speed = if self.paused || !self.active {
@@ -174,22 +181,49 @@ impl ReplayPlayer {
 
         let start = self.clip.start_time();
         let end = self.clip.end_time();
-        if playback_speed > 0.0 && dt > 0.0 {
-            self.replay_time += dt * playback_speed;
-            if self.replay_time > end {
-                // Loop cleanly back to the start with an explicit cut flag.
-                self.replay_time = start;
-                self.pending_cut = true;
+        let before = self.replay_time;
+        let elapsed = dt * playback_speed;
+        let duration = end - start;
+        let wrapped = duration > 0.0 && before + elapsed > end;
+        self.replay_time = if wrapped {
+            self.pending_cut = true;
+            start + (before - start + elapsed) % duration
+        } else {
+            (before + elapsed).min(end)
+        };
+
+        let mut sampled = self.clip.sample_snapshot(self.replay_time)?;
+        // Emit only events traversed by playback, never those skipped by a seek.
+        // For sub-frame loops coalesce repeated copies of the same impulse.
+        if elapsed > 0.0 && duration > 0.0 {
+            let events = &self.clip.events;
+            let split = events.partition_point(|e| e.record_time <= before);
+            let limit = events.partition_point(|e| e.record_time <= self.replay_time);
+            let out = &mut sampled.snapshot.events;
+            if wrapped {
+                out.extend(
+                    events[split..]
+                        .iter()
+                        .filter(|e| e.record_time <= end)
+                        .map(|e| e.event),
+                );
+                let prefix = if elapsed >= duration { split } else { limit };
+                out.extend(
+                    events[..prefix]
+                        .iter()
+                        .filter(|e| e.record_time >= start)
+                        .map(|e| e.event),
+                );
+            } else {
+                out.extend(events[split..limit].iter().map(|e| e.event));
             }
         }
-        self.replay_time = clamp(self.replay_time, start, end);
-
-        let sampled = self.clip.sample_snapshot(self.replay_time)?;
         let shot_index = self.plan.shot_index_at(self.replay_time);
         let shot = self.plan.shots.get(shot_index)?.clone();
         let shot_kind = shot.kind;
 
-        let mut cut = self.pending_cut || sampled.crossed_cut;
+        let mut cut = self.pending_cut || self.last_segment != Some(sampled.segment_id);
+        self.last_segment = Some(sampled.segment_id);
         if !self.orbit.enabled && shot_index != self.last_shot_index {
             cut = true;
         }
@@ -237,13 +271,60 @@ impl ReplayPlayer {
             (p, (cam_rot * h_rot).normalize())
         };
 
+        // Shot planning samples only a few points. Spring motion, sway and
+        // manual orbit can all put the actual lens inside a trunk between them.
+        let margin = self.config.director.obstacle_clearance_m;
+        let mut eye = final_pos;
+        let mut rotation = final_rot;
+        if !point_clear_of_obstacles(eye, margin, terrain) {
+            let target = skier_chest_world(&sampled.snapshot);
+            let arm = eye - target;
+            let floor = if self.orbit.enabled {
+                self.config.director.min_ground_clearance_m
+            } else {
+                self.director.clearance_for(shot_kind)
+            };
+            // Try nearby angles first, retaining orbit distance and elevation.
+            let mut clear = false;
+            for step in 1..=36 {
+                let angle = (step as f64 * 5.0).to_radians();
+                for yaw in [angle, -angle] {
+                    let candidate = target + DQuat::from_rotation_y(yaw) * arm;
+                    if candidate.y >= terrain.height(candidate.x, candidate.z) + floor
+                        && point_clear_of_obstacles(candidate, margin, terrain)
+                    {
+                        eye = candidate;
+                        clear = true;
+                        break;
+                    }
+                }
+                if clear {
+                    break;
+                }
+            }
+            if !clear {
+                // Enclosed by obstacles. Rise just above the highest local top.
+                terrain.obstacles(eye.x, eye.z, margin, &mut |o| {
+                    eye.y = eye
+                        .y
+                        .max(o.position.y + o.height.max(o.radius) + margin + 0.01);
+                });
+            }
+            rotation = safe_look_rotation(target - eye, DVec3::Y);
+            cut = true;
+        }
+
         Some(ReplayFrame {
             replay_time: self.replay_time,
             playback_speed,
-            camera_position: final_pos,
-            camera_orientation: final_rot,
+            camera_position: eye,
+            camera_orientation: rotation,
             fov_y_rad: fov_y_rad as f32,
-            focus_distance,
+            focus_distance: if eye == final_pos {
+                focus_distance
+            } else {
+                eye.distance(skier_chest_world(&sampled.snapshot)) as f32
+            },
             aperture,
             cut,
             shot_index,
@@ -263,7 +344,11 @@ impl ReplayPlayer {
         min_clear: f64,
         terrain: &dyn Terrain,
     ) -> (DVec3, DQuat, f64, f32, f32) {
-        if cut || !self.kinematics.initialized || dt <= 1e-6 {
+        if !cut && self.kinematics.initialized && dt == 0.0 {
+            let k = self.kinematics;
+            return (k.pos, k.rot, k.fov_y_rad, k.focus_distance, ideal.aperture);
+        }
+        if cut || !self.kinematics.initialized {
             let max_v = self.config.director.max_camera_speed_ms;
             let init_vel = if cut_vel.length() > max_v {
                 cut_vel.normalize() * max_v
@@ -360,14 +445,29 @@ impl ReplayPlayer {
         let target = skier_chest_world(snap);
         let travel = horizontal_travel(snap);
         let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
-        let c_p = cos(self.orbit.pitch);
-        let offset = (travel * cos(self.orbit.yaw) + left * sin(self.orbit.yaw))
-            * (self.orbit.distance * c_p)
-            + DVec3::Y * (self.orbit.distance * sin(self.orbit.pitch));
-        let mut pos = target + offset;
-        let min_y = terrain.height(pos.x, pos.z) + self.config.director.min_ground_clearance_m;
-        if pos.y < min_y {
-            pos.y = min_y;
+        let horizontal = travel * cos(self.orbit.yaw) + left * sin(self.orbit.yaw);
+        let eye = |pitch| {
+            target + (horizontal * cos(pitch) + DVec3::Y * sin(pitch)) * self.orbit.distance
+        };
+        let floor =
+            |p: DVec3| terrain.height(p.x, p.z) + self.config.director.min_ground_clearance_m;
+        let mut pos = eye(self.orbit.pitch);
+        if pos.y < floor(pos) {
+            // Search the orbit itself. A vertical lift would violate maximum zoom.
+            let mut low = self.orbit.pitch;
+            let mut high = self.config.free_orbit.max_pitch_rad;
+            for _ in 0..14 {
+                let mid = (low + high) * 0.5;
+                let candidate = eye(mid);
+                if candidate.y < floor(candidate) {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            pos = eye(high);
+            // If even maximum pitch is buried, ground clearance takes priority.
+            pos.y = pos.y.max(floor(pos));
         }
         let rot = safe_look_rotation(target - pos, DVec3::Y);
         let focus = (target - pos).length().clamp(0.4, 250.0) as f32;
@@ -459,7 +559,7 @@ pub fn enter_free_orbit(player: &mut ReplayPlayer) {
         if let Some(frame) = player.clip.sample_snapshot(player.replay_time)
             && player.kinematics.initialized
         {
-            let target = snapshot_anchor(&frame.snapshot);
+            let target = skier_chest_world(&frame.snapshot);
             let offset = player.kinematics.pos - target;
             let dist = offset.length();
             if dist > 0.5 {
@@ -496,7 +596,7 @@ pub fn orbit_camera(player: &mut ReplayPlayer, yaw_delta: f64, pitch_delta: f64,
         enter_free_orbit(player);
     }
     let fc = &player.config.free_orbit;
-    player.orbit.yaw += yaw_delta;
+    player.orbit.yaw = firn_sim::math::wrap_angle(player.orbit.yaw + yaw_delta);
     player.orbit.pitch = clamp(
         player.orbit.pitch + pitch_delta,
         fc.min_pitch_rad,

@@ -342,8 +342,10 @@ fn sink_lifecycle_handles_hotplug_pause_focus_and_sleep_recovery() {
     assert_eq!(ctrl.sink().recovered_count, 3);
 
     // 7. Controller vanishes mid-run -> no panic, clean silence.
+    assert_ne!(ctrl.last_frame(), HapticFrame::ZERO);
     ctrl.sink_mut().connected = false;
-    ctrl.update(&snap, 1.0 / 60.0);
+    assert_eq!(ctrl.update(&snap, 1.0 / 60.0), HapticFrame::ZERO);
+    assert_eq!(ctrl.last_frame(), HapticFrame::ZERO);
 
     // 8. SilentSink sanity check.
     let mut silent = SilentSink::new();
@@ -361,4 +363,18 @@ fn macos_sink_constructs_and_polls_safely_without_controller() {
     sink.on_resume();
     sink.stop();
     assert_eq!(sink.backend_name(), "macos-corehaptics");
+}
+
+#[test]
+fn increasing_rumble_after_mute_resumes_stopped_sink_once() {
+    let fake = FakeHapticDevice {
+        connected: true,
+        ..Default::default()
+    };
+    let mut ctrl = HapticsController::new(fake, HapticsConfig::default());
+    for strength in [0.0, 0.0, 0.5, 0.5] {
+        ctrl.set_strength(strength);
+    }
+    assert_eq!(ctrl.sink().recovered_count, 1);
+    assert_eq!(ctrl.sink().stop_count, 1);
 }

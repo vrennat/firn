@@ -38,8 +38,8 @@ The browser build **never generates the mountain client-side**:
    - **Resize & DPR**: `winit` observes `#firn-canvas` (`100vw × 100vh`) via `ResizeObserver` and `devicePixelRatio` changes; surface dimensions are clamped to `device.limits().max_texture_dimension_2d`.
    - **Focus & pointer**: Clicking focuses `#firn-canvas`, right-drag orbits/looks, context menu and page-scrolling keys are suppressed while focused, and held keys + gamepad rumble stop immediately on `blur` / `visibilitychange`.
    - **Audio**: `cpal` (`wasm-bindgen` feature) defers `AudioContext` creation/resume until the first user input event (mouse, touch, keyboard, or gamepad).
-   - **Gamepad & Rumble**: Standard Gamepad API polling (`controls.rs`) plus `WebGamepadSink` (`lib.rs`) driving `GamepadHapticActuator.playEffect("dual-rumble", ...)` with `.pulse(...)` fallback and `.reset()` on pause/blur.
-   - **Persistence**: `UserSettings` (`firn:settings.ron`) and `SavedPin` (`firn:pin.ron`) persist in `localStorage`.
+   - **Gamepad & Rumble**: Standard Gamepad API polling (`controls.rs`) plus `WebSink` (`haptics/web.rs`) driving `GamepadHapticActuator.playEffect("dual-rumble", ...)` on the controller in use, with `.reset()` on pause/blur.
+   - **Persistence**: `UserSettings` (`firn:settings.ron`), including the saved restart points, persists in `localStorage`.
 
 ## Bundle Size
 

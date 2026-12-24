@@ -1,0 +1,250 @@
+//! Live skiing, look-back and cinematic playback.
+
+use super::*;
+
+impl GameSession {
+    /// Freezes the current replay clip (preserving the skiing approach before a
+    /// crash so crash replays show the full lead-in) and enters `Screen::Replay`.
+    pub fn enter_replay(&mut self) {
+        let clip = self.replay_buffer.freeze_through(self.ride.snapshot());
+        if clip.is_empty() {
+            self.show_banner("No run recorded yet", 2.0);
+            return;
+        }
+        if !matches!(self.screen, Screen::Replay | Screen::LookBack) {
+            self.live_view = self.last_view;
+        }
+        let mut player = ReplayPlayer::new(clip, &*self.ride.hill, self.replay_cfg.clone());
+        player.set_reduced_motion(self.settings.reduced_motion);
+        if let Some(frame) = player.step(0.0, &*self.ride.hill) {
+            self.last_view = View::from_replay(&frame);
+            self.last_snapshot = frame.snapshot.clone();
+            self.last_replay_frame = Some(frame);
+        }
+        self.replay_player = Some(player);
+        self.play_ui(UiSound::Select);
+        self.set_screen(Screen::Replay);
+    }
+
+    /// Enters Look-Back mode framing the uphill face and skied trail.
+    pub fn enter_look_back(&mut self) {
+        self.live_view = self.last_view;
+        self.camera.reset_look_back();
+        self.play_ui(UiSound::Select);
+        self.set_screen(Screen::LookBack);
+    }
+
+    pub(super) fn step_skiing(
+        &mut self,
+        dt_clamped: f64,
+        input: InputFrame,
+        look: DVec2,
+        actions: MenuActions,
+        camera_confirm: bool,
+    ) {
+        // Scout launched from overview: Back returns to overview, Confirm drops in!
+        if self.scout_from_overview && self.camera.mode == CamMode::Scout {
+            if actions.back {
+                self.scout_from_overview = false;
+                self.camera
+                    .set_mode(CamMode::from_preset(self.settings.camera));
+                self.restore_world_if_needed();
+                self.play_ui(UiSound::Back);
+                self.set_screen(Screen::Overview);
+                return;
+            }
+            if camera_confirm {
+                self.begin_drop_in();
+                return;
+            }
+            self.last_view = self.camera.update(
+                &self.last_snapshot,
+                &*self.ride.hill,
+                dt_clamped,
+                input,
+                look,
+            );
+            return;
+        }
+
+        if actions.pause {
+            self.pause_focus = 0;
+            self.play_ui(UiSound::Back);
+            self.set_screen(Screen::Pause);
+            return;
+        }
+        if actions.look_back {
+            self.enter_look_back();
+            return;
+        }
+        if actions.camera_cycle {
+            self.camera.cycle_ski_mode();
+            self.play_ui(UiSound::Move);
+            self.show_banner(format!("Camera: {}", self.camera.mode.label()), 1.4);
+        }
+
+        // After a crash has settled, Y/North launches instant Replay!
+        if self.last_snapshot.mode == SkierMode::Crashed
+            && self.crash_timer > 0.6
+            && actions.action_y
+        {
+            self.enter_replay();
+            return;
+        }
+
+        let in_scout = self.camera.mode == CamMode::Scout;
+        let sim_input = if in_scout {
+            InputFrame::default()
+        } else {
+            InputFrame {
+                buttons: Buttons(input.buttons.0 & !self.menu_buttons.0),
+                right_trigger: if self.menu_extend {
+                    0
+                } else {
+                    input.right_trigger
+                },
+                ..input
+            }
+        };
+
+        let old_pin = self.ride.pin();
+        let playback = self.ride.is_playing_back();
+        let snap = self.ride.advance_with_ticks(dt_clamped, sim_input, |tick| {
+            if tick.events.contains(&SimEvent::Restart) {
+                self.replay_buffer.clear();
+            }
+            self.replay_buffer.record(tick, &[], &[]);
+        });
+        if !playback
+            && let Some(pin) = self.ride.pin()
+            && Some(pin) != old_pin
+        {
+            if let Some(world) = self.ride.hill.world() {
+                self.settings.mountain_pin = Some((world.seed(), pin));
+            } else {
+                self.settings.test_hill_pin = Some(pin);
+            }
+            self.settings_dirty = true;
+            self.pin_toast_timer = 1.6;
+            self.play_ui(UiSound::Select);
+        }
+        self.restart_hold_progress = self.ride.restart_progress();
+        if playback && !self.ride.is_playing_back() {
+            self.restore_pin();
+            self.sync_settings_to_subsystems();
+        }
+        if snap.events.iter().any(|e| matches!(e, SimEvent::Restart)) {
+            self.crash_timer = 0.0;
+            self.restart_hold_progress = 0.0;
+            self.camera.reset_cut();
+            self.camera_cut_needed = true;
+        }
+        if snap.mode == SkierMode::Crashed {
+            self.crash_timer += dt_clamped;
+        } else {
+            self.crash_timer = 0.0;
+        }
+
+        self.trail.record(&snap);
+        self.last_snapshot = snap;
+
+        self.last_view = self.camera.update(
+            &self.last_snapshot,
+            &*self.ride.hill,
+            dt_clamped,
+            input,
+            look,
+        );
+    }
+
+    pub(super) fn step_look_back(
+        &mut self,
+        dt_clamped: f64,
+        input: InputFrame,
+        look: DVec2,
+        actions: MenuActions,
+        camera_confirm: bool,
+    ) {
+        if actions.back || actions.look_back {
+            self.apply_command(UiCommand::Back);
+            return;
+        }
+        if actions.action_y || camera_confirm {
+            self.apply_command(UiCommand::CycleOverlay);
+        }
+        if actions.action_x {
+            self.enter_replay();
+            return;
+        }
+        let orbit = DVec2::new(look.x + input.steer() * 0.9, look.y + input.stance() * 0.7);
+        let zoom = input.right() - input.left();
+        self.last_view = self.camera.look_back_view(
+            &self.trail,
+            self.last_snapshot.com,
+            &*self.ride.hill,
+            orbit,
+            zoom,
+            dt_clamped,
+        );
+    }
+
+    pub(super) fn step_replay(
+        &mut self,
+        dt_clamped: f64,
+        input: InputFrame,
+        look: DVec2,
+        actions: MenuActions,
+        camera_confirm: bool,
+    ) {
+        if actions.back {
+            self.apply_command(UiCommand::ExitReplay);
+            return;
+        }
+        if camera_confirm
+            || (actions.confirm
+                && !self
+                    .replay_player
+                    .as_ref()
+                    .is_some_and(ReplayPlayer::is_free_orbit))
+        {
+            self.apply_command(UiCommand::ReplayTogglePause);
+        }
+        if actions.slow_mo {
+            self.apply_command(UiCommand::ReplayToggleSlowMo);
+        }
+        if actions.tab_next {
+            self.apply_command(UiCommand::ReplayNextShot);
+        }
+        if actions.tab_prev {
+            self.apply_command(UiCommand::ReplayPrevShot);
+        }
+        if actions.free_orbit {
+            self.apply_command(UiCommand::ReplayToggleOrbit);
+        }
+        if let Some(player) = &mut self.replay_player {
+            if player.is_free_orbit() {
+                let yaw = (look.x + input.steer()) * dt_clamped * 1.8;
+                let pitch = (look.y + input.stance()) * dt_clamped * 1.2;
+                let zoom = (input.left() - input.right()) * dt_clamped * 9.0;
+                if yaw.abs() > 1e-5 || pitch.abs() > 1e-5 || zoom.abs() > 1e-5 {
+                    orbit_camera(player, yaw, pitch, zoom);
+                }
+            } else {
+                if actions.left {
+                    scrub_delta(player, -0.75);
+                }
+                if actions.right {
+                    scrub_delta(player, 0.75);
+                }
+            }
+            if let Some(frame) = player.step(dt_clamped, &*self.ride.hill) {
+                if frame.cut {
+                    self.camera_cut_needed = true;
+                }
+                self.last_view = View::from_replay(&frame);
+                self.last_snapshot = frame.snapshot.clone();
+                self.last_replay_frame = Some(frame);
+            }
+        }
+    }
+}

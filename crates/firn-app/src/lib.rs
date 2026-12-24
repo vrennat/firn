@@ -67,7 +67,6 @@ pub fn run() -> Result<(), String> {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web_runtime {
-    use crate::haptics::{HapticFrame, HapticsSink};
     use firn_sim::input::{Buttons, InputFrame};
     use firn_sim::sim::{Recording, Setup, Sim, Spawn};
     use firn_sim::ski::SkiPreset;
@@ -96,68 +95,11 @@ export function js_now_ms() {
   }
   return Date.now();
 }
-export function js_gamepad_rumble(strong, weak, duration_ms) {
-  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return false;
-  let acted = false;
-  try {
-    const pads = navigator.getGamepads();
-    for (let i = 0; i < pads.length; i++) {
-      const gp = pads[i];
-      if (!gp || !gp.connected) continue;
-      const act = gp.vibrationActuator;
-      if (!act) continue;
-      if (typeof act.playEffect === 'function') {
-        act.playEffect('dual-rumble', {
-          startDelay: 0,
-          duration: duration_ms,
-          strongMagnitude: Math.max(0, Math.min(1, strong)),
-          weakMagnitude: Math.max(0, Math.min(1, weak)),
-        }).catch(() => {});
-        acted = true;
-      } else if (typeof act.pulse === 'function') {
-        const mag = Math.max(strong, weak);
-        act.pulse(Math.max(0, Math.min(1, mag)), duration_ms).catch(() => {});
-        acted = true;
-      }
-    }
-  } catch (_) {}
-  return acted;
-}
-export function js_gamepad_stop() {
-  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
-  try {
-    const pads = navigator.getGamepads();
-    for (let i = 0; i < pads.length; i++) {
-      const gp = pads[i];
-      if (!gp || !gp.connected || !gp.vibrationActuator) continue;
-      const act = gp.vibrationActuator;
-      if (typeof act.reset === 'function') {
-        act.reset().catch(() => {});
-      } else if (typeof act.playEffect === 'function') {
-        act.playEffect('dual-rumble', { startDelay: 0, duration: 0, strongMagnitude: 0, weakMagnitude: 0 }).catch(() => {});
-      }
-    }
-  } catch (_) {}
-}
-export function js_has_rumble_gamepad() {
-  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return false;
-  try {
-    const pads = navigator.getGamepads();
-    for (let i = 0; i < pads.length; i++) {
-      const gp = pads[i];
-      if (gp && gp.connected && gp.vibrationActuator) return true;
-    }
-  } catch (_) {}
-  return false;
-}
 ")]
     extern "C" {
         fn js_notify_progress(fraction: f32, stage: &str, screen: &str);
         fn js_report_error(message: &str);
         fn js_now_ms() -> f64;
-        fn js_gamepad_rumble(strong: f64, weak: f64, duration_ms: f64) -> bool;
-        fn js_gamepad_stop();
-        fn js_has_rumble_gamepad() -> bool;
     }
 
     pub fn notify_progress(fraction: f32, stage: &str, screen: &str) {
@@ -166,67 +108,6 @@ export function js_has_rumble_gamepad() {
 
     pub fn report_error(message: &str) {
         js_report_error(message);
-    }
-
-    /// Browser Gamepad API haptics sink driving `vibrationActuator.playEffect("dual-rumble")`.
-    pub struct WebGamepadSink {
-        connected: bool,
-        last_sent_ms: f64,
-        was_active: bool,
-    }
-
-    impl WebGamepadSink {
-        pub fn new() -> Self {
-            Self {
-                connected: false,
-                last_sent_ms: 0.0,
-                was_active: false,
-            }
-        }
-    }
-
-    impl HapticsSink for WebGamepadSink {
-        fn set(&mut self, frame: HapticFrame) {
-            let strong = f64::from(frame.left.low.max(frame.right.low));
-            let weak = f64::from(frame.left.high.max(frame.right.high));
-            if strong < 0.01 && weak < 0.01 {
-                if self.was_active {
-                    self.stop();
-                }
-                return;
-            }
-            let now = js_now_ms();
-            // Refresh actuator every ~45 ms with an 80 ms envelope to avoid flooding promises.
-            if now - self.last_sent_ms < 45.0 && self.was_active {
-                return;
-            }
-            self.last_sent_ms = now;
-            self.connected = js_gamepad_rumble(strong, weak, 80.0);
-            self.was_active = self.connected;
-        }
-
-        fn stop(&mut self) {
-            if self.was_active {
-                js_gamepad_stop();
-                self.was_active = false;
-            }
-        }
-
-        fn on_resume(&mut self) {
-            self.connected = js_has_rumble_gamepad();
-        }
-
-        fn poll(&mut self) {
-            self.connected = js_has_rumble_gamepad();
-        }
-
-        fn is_connected(&self) -> bool {
-            self.connected
-        }
-
-        fn backend_name(&self) -> &'static str {
-            "web-gamepad"
-        }
     }
 
     #[derive(Default)]

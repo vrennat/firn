@@ -2,6 +2,7 @@
 //! wordmarks (zero bundled fonts), cobalt-navy panels, electric cyan & alpine
 //! gold accents, and responsive sizing for 720p through Retina displays.
 
+use egui::emath::GuiRounding;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -95,7 +96,8 @@ impl UiTheme {
     /// Configures egui's global visuals to match our cobalt-slate alpine theme.
     pub fn apply_to_ctx(&self, ctx: &egui::Context, scale: f32) {
         let mut style = (*ctx.global_style()).clone();
-        style.spacing.item_spacing = vec2(8.0 * scale, 6.0 * scale);
+        // Trailing space in a scroll area inherits this offset from the last widget.
+        style.spacing.item_spacing = vec2(8.0 * scale, 6.0 * scale).round_ui();
         style.spacing.button_padding = vec2(12.0 * scale, 6.0 * scale);
         style.spacing.slider_width = 160.0 * scale;
         style.visuals.dark_mode = true;

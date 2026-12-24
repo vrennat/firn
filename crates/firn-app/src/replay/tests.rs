@@ -467,3 +467,98 @@ fn player_controls_and_reduced_motion_work() {
     assert!(!f_end.active);
     assert_eq!(f_end.playback_speed, 0.0);
 }
+
+#[test]
+fn short_loop_preserves_time_and_delivers_each_event_once() {
+    let hill = TestHill::default();
+    let config = ReplayConfig::default();
+    let mut buf = ReplayBuffer::new(&config);
+    for i in 0..=3 {
+        let mut snap = Snapshot {
+            time: f64::from(i) * 0.01,
+            ..Default::default()
+        };
+        if i == 1 {
+            snap.events.push(SimEvent::PolePush);
+        }
+        buf.record(&snap, &[], &[]);
+    }
+    let mut p = ReplayPlayer::new(buf.freeze_clip(), &hill, config);
+    p.set_reduced_motion(true);
+    set_slow_motion(&mut p, Some(1.0));
+    let first = p.step(0.015, &hill).unwrap();
+    assert_eq!(first.snapshot.events, [SimEvent::PolePush]);
+    pause(&mut p);
+    let still = p.step(0.02, &hill).unwrap();
+    assert!(still.snapshot.events.is_empty());
+    assert_eq!(first.camera_position, still.camera_position);
+    play(&mut p);
+    let second = p.step(0.02, &hill).unwrap();
+    assert!((second.replay_time - 0.005).abs() < 1e-9);
+    assert!(second.cut);
+}
+
+#[test]
+fn tiny_budget_does_not_exceed_or_inflate_configured_cap() {
+    for bytes in [0, 4096, 12288, 32768] {
+        let mut buf = ReplayBuffer::new(&ReplayConfig {
+            hard_memory_cap_bytes: bytes,
+            ..Default::default()
+        });
+        buf.record(&Snapshot::default(), &[], &[]);
+        assert!(buf.memory_usage().total_bytes <= bytes);
+    }
+}
+
+#[test]
+fn orbit_avoids_tree_at_requested_eye() {
+    let mut hill = ForestHill {
+        base: TestHill::default(),
+        obstacles: vec![],
+    };
+    let cfg = ReplayConfig::default();
+    let clip = record_demo_run(&hill.base, Lane::Groomed, 0.3, &cfg).freeze_clip();
+    let mut player = ReplayPlayer::new(clip, &hill, cfg.clone());
+    enter_free_orbit(&mut player);
+    let eye = player.step(0.0, &hill).unwrap().camera_position;
+    hill.obstacles.push(Obstacle {
+        kind: ObstacleKind::Tree,
+        position: eye - DVec3::Y * 2.0,
+        height: 10.0,
+        radius: 0.4,
+        variant: 0,
+    });
+    let frame = player.step(0.0, &hill).unwrap();
+    assert!(point_clear_of_obstacles(
+        frame.camera_position,
+        cfg.director.obstacle_clearance_m,
+        &hill
+    ));
+}
+
+#[test]
+fn free_orbit_stays_in_radius_above_uphill_snow() {
+    let hill = TestHill::default();
+    let cfg = ReplayConfig::default();
+    let mut sim = DemoSim::new(Lane::Groomed.centre(), 375.0, 14.0);
+    let mut buffer = ReplayBuffer::new(&cfg);
+    for _ in 0..20 {
+        sim.step(&hill);
+        buffer.record(sim.snapshot(), &[], &[]);
+    }
+    let clip = buffer.freeze_clip();
+    let mut p = ReplayPlayer::new(clip, &hill, cfg.clone());
+    enter_free_orbit(&mut p);
+    for _ in 0..24 {
+        orbit_camera(&mut p, std::f64::consts::PI / 12.0, -2., 100.);
+        let frame = p.step(0.0, &hill).unwrap();
+        let target = super::director::skier_chest_world(&frame.snapshot);
+        let eye = frame.camera_position;
+        assert!(eye.y >= hill.height(eye.x, eye.z) + cfg.director.min_ground_clearance_m - 1e-9);
+        assert!(
+            eye.distance(target) <= cfg.free_orbit.max_distance_m + 1e-9,
+            "{}",
+            eye.distance(target)
+        );
+    }
+}

@@ -7,8 +7,6 @@
 //! `GCHapticsLocalityDefault`, and recovers transparently after sleep, focus
 //! loss, or controller hot-plug.
 
-use std::ffi::CStr;
-use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -117,6 +115,9 @@ impl HandleEngine {
         {
             return false;
         }
+        // Consume the old notification before startup so a concurrent reset survives.
+        self.stop();
+        self.needs_restart.store(false, Ordering::Release);
         self.last_retry = Some(Instant::now());
 
         let mut err: *mut NSError = std::ptr::null_mut();
@@ -126,13 +127,11 @@ impl HandleEngine {
             unsafe { msg_send![&*self.engine, startAndReturnError: &mut err] }
         };
         if !started.as_bool() {
-            self.running = false;
-            self.player = None;
             return false;
         }
-
+        self.running = true;
         let Some(player) = create_continuous_player(&self.engine) else {
-            self.running = false;
+            self.stop();
             return false;
         };
 
@@ -144,15 +143,11 @@ impl HandleEngine {
                 msg_send![&*player, startAtTime: CH_HAPTIC_TIME_IMMEDIATE, error: &mut start_err]
             }
         };
-        if !ok.as_bool() {
-            self.running = false;
-            self.player = None;
+        self.player = Some(player);
+        if !ok.as_bool() || self.needs_restart.load(Ordering::Acquire) {
+            self.stop();
             return false;
         }
-
-        self.player = Some(player);
-        self.running = true;
-        self.needs_restart.store(false, Ordering::Release);
         self.last_intensity = -1.0;
         self.last_sharpness = -1.0;
         true
@@ -162,8 +157,11 @@ impl HandleEngine {
         let (intensity, sharpness) = side_to_core_haptics(side);
         if intensity <= 0.005 {
             if self.running && self.last_intensity > 0.005 {
-                let _ = self.send_dynamic(0.0, 0.2);
-                self.last_intensity = 0.0;
+                if self.send_dynamic(0.0, 0.0) {
+                    self.last_intensity = 0.0;
+                } else {
+                    self.stop();
+                }
             }
             return;
         }
@@ -179,10 +177,8 @@ impl HandleEngine {
             self.last_intensity = intensity;
             self.last_sharpness = sharpness;
         } else {
-            // Mark for clean recovery on the next activity frame.
-            self.needs_restart.store(true, Ordering::Release);
-            self.running = false;
-            self.player = None;
+            // A continuous player can keep rumbling after a failed parameter update.
+            self.stop();
         }
     }
 
@@ -208,7 +204,7 @@ impl HandleEngine {
                 let b: Retained<AnyObject> = msg_send![
                     b,
                     initWithParameterID: CHHapticDynamicParameterIDHapticSharpnessControl,
-                    value: sharpness.clamp(0.0, 1.0),
+                    value: sharpness.clamp(-1.0, 1.0),
                     relativeTime: CH_HAPTIC_TIME_IMMEDIATE
                 ];
                 (a, b)
@@ -274,7 +270,7 @@ enum EngineRig {
 
 /// macOS `GameController` + `CoreHaptics` implementation of [`HapticsSink`].
 pub struct MacOsSink {
-    controller_ptr: Option<usize>,
+    controller: Option<Retained<AnyObject>>,
     device_name: Option<String>,
     rig: Option<EngineRig>,
     stopped: bool,
@@ -284,7 +280,7 @@ pub struct MacOsSink {
 impl MacOsSink {
     pub fn new() -> Self {
         let mut sink = Self {
-            controller_ptr: None,
+            controller: None,
             device_name: None,
             rig: None,
             stopped: false,
@@ -297,24 +293,25 @@ impl MacOsSink {
     fn poll_now(&mut self) {
         self.last_poll = Some(Instant::now());
         let found = find_active_controller();
-        let new_ptr = found.as_ref().map(|(ptr, _, _)| *ptr);
+        let new_ptr = found.as_ref().map(|(ctrl, _, _)| Retained::as_ptr(ctrl));
 
-        if new_ptr == self.controller_ptr {
+        if new_ptr == self.controller.as_ref().map(Retained::as_ptr) {
             return;
         }
 
         // Controller changed or disconnected: cleanly tear down previous engines first.
         self.rig = None;
-        self.controller_ptr = None;
+        self.controller = None;
         self.device_name = None;
 
-        let Some((ptr, name, haptics)) = found else {
+        let Some((controller, name, haptics)) = found else {
             return;
         };
 
         if let Some(rig) = build_rig(&haptics) {
             log::info!("macOS CoreHaptics attached to controller '{name}'");
-            self.controller_ptr = Some(ptr);
+            // Keep the address unique across disconnect and reconnect between polls.
+            self.controller = Some(controller);
             self.device_name = Some(name);
             self.rig = Some(rig);
         }
@@ -418,15 +415,16 @@ fn side_to_core_haptics(side: SideRumble) -> (f32, f32) {
     let high = side.high.clamp(0.0, 1.0);
     let intensity = (low * low + high * high).sqrt().min(1.0);
     let sharpness = if low + high > 1e-4 {
-        (0.08 + 0.88 * (high / (low + high))).clamp(0.0, 1.0)
+        // SharpnessControl is a signed adjustment to the event’s base of 0.5.
+        0.88 * (high / (low + high) - 0.5)
     } else {
-        0.2
+        0.0
     };
     (intensity, sharpness)
 }
 
 /// Queries `GCController` for the active controller that exposes `GCDeviceHaptics`.
-fn find_active_controller() -> Option<(usize, String, Retained<AnyObject>)> {
+fn find_active_controller() -> Option<(Retained<AnyObject>, String, Retained<AnyObject>)> {
     let cls = AnyClass::get(c"GCController")?;
 
     // Check `GCController.current` first, then fall back to `GCController.controllers`.
@@ -441,10 +439,9 @@ fn find_active_controller() -> Option<(usize, String, Retained<AnyObject>)> {
             }
         }
     };
-    if let Some(ctrl) = current
-        && let Some(found) = extract_haptics(&ctrl)
-    {
-        return Some(found);
+    if let Some(ctrl) = current {
+        // If the active pad cannot rumble, don't vibrate another player's pad.
+        return extract_haptics(ctrl);
     }
 
     let list: Retained<NSArray<AnyObject>> = {
@@ -453,22 +450,23 @@ fn find_active_controller() -> Option<(usize, String, Retained<AnyObject>)> {
     };
     for i in 0..list.count() {
         let ctrl = list.objectAtIndex(i);
-        if let Some(found) = extract_haptics(&ctrl) {
+        if let Some(found) = extract_haptics(ctrl) {
             return Some(found);
         }
     }
     None
 }
 
-fn extract_haptics(ctrl: &AnyObject) -> Option<(usize, String, Retained<AnyObject>)> {
+fn extract_haptics(
+    ctrl: Retained<AnyObject>,
+) -> Option<(Retained<AnyObject>, String, Retained<AnyObject>)> {
     let haptics: Option<Retained<AnyObject>> = {
         // SAFETY: `ctrl` is a `GCController` whose `haptics` property returns nullable `GCDeviceHaptics*`.
-        unsafe { msg_send![ctrl, haptics] }
+        unsafe { msg_send![&*ctrl, haptics] }
     };
     let haptics = haptics?;
-    let name = controller_vendor_name(ctrl).unwrap_or_else(|| "Game Controller".to_owned());
-    let ptr = (ctrl as *const AnyObject) as usize;
-    Some((ptr, name, haptics))
+    let name = controller_vendor_name(&ctrl).unwrap_or_else(|| "Game Controller".to_owned());
+    Some((ctrl, name, haptics))
 }
 
 fn controller_vendor_name(ctrl: &AnyObject) -> Option<String> {
@@ -476,18 +474,7 @@ fn controller_vendor_name(ctrl: &AnyObject) -> Option<String> {
         // SAFETY: `ctrl` conforms to `GCDevice` which provides nullable `vendorName` (`NSString*`).
         unsafe { msg_send![ctrl, vendorName] }
     };
-    let ns = ns?;
-    let cstr_ptr = {
-        // SAFETY: `ns` is a valid `NSString`; `UTF8String` returns a NUL-terminated UTF-8 pointer
-        // valid for the lifetime of `ns`.
-        unsafe {
-            let p: *const std::ffi::c_char = msg_send![&*ns, UTF8String];
-            NonNull::new(p as *mut std::ffi::c_char)
-        }
-    }?;
-    // SAFETY: `UTF8String` guarantees a NUL-terminated C string while `ns` is alive.
-    let s = unsafe { CStr::from_ptr(cstr_ptr.as_ptr()) };
-    Some(s.to_string_lossy().into_owned())
+    ns.map(|name| name.to_string())
 }
 
 fn build_rig(device_haptics: &AnyObject) -> Option<EngineRig> {
@@ -544,14 +531,8 @@ fn create_continuous_player(engine: &AnyObject) -> Option<Retained<AnyObject>> {
     };
     let params = NSArray::from_slice(&[&*p_int, &*p_sharp]);
 
-    // SAFETY: `GCHapticDurationInfinite` is exported by GameController; cap to a finite positive
-    // fallback if a system reports non-positive.
-    let inf_dur = unsafe { f64::from(GCHapticDurationInfinite) };
-    let duration = if inf_dur.is_finite() && inf_dur > 1.0 {
-        inf_dur
-    } else {
-        3600.0
-    };
+    // SAFETY: GameController exports this float sentinel for controller events.
+    let duration = unsafe { f64::from(GCHapticDurationInfinite) };
 
     let event: Retained<AnyObject> = {
         // SAFETY: `CHHapticEvent` implements `initWithEventType:parameters:relativeTime:duration:`.
@@ -585,4 +566,12 @@ fn create_continuous_player(engine: &AnyObject) -> Option<Retained<AnyObject>> {
         unsafe { msg_send![engine, createPlayerWithPattern: &*pattern, error: &mut player_err] }
     };
     player
+}
+
+#[test]
+fn dynamic_sharpness_offsets_the_neutral_event_in_both_directions() {
+    let offset = |low, high| side_to_core_haptics(SideRumble { low, high }).1;
+    assert!(offset(1.0, 0.0) < 0.0);
+    assert_eq!(offset(0.5, 0.5), 0.0);
+    assert!(offset(0.0, 1.0) > 0.0);
 }

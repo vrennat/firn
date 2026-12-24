@@ -140,6 +140,18 @@ pub fn drop_spawn(world: &World, drop_index: usize) -> Result<Spawn, String> {
     })
 }
 
+/// The simulation recording deliberately contains only setup, spawn and inputs.
+/// Live tuning and the baked mountain are also needed for exact app playback.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RecordedRun {
+    pub recording: Recording,
+    #[serde(default)]
+    pub pin: Option<Spawn>,
+    pub skier: SkierTuning,
+    pub snow: SnowTuning,
+    pub mountain: Option<(u64, crate::game::WeatherKey)>,
+}
+
 /// Active input playback state for exact tick-by-tick recording replay.
 struct PlaybackState {
     frames: Vec<InputFrame>,
@@ -152,13 +164,15 @@ pub struct Ride {
     sim: Driver,
     previous: Snapshot,
     remainder: f64,
+    restart_ticks: u64,
+    pending_buttons: firn_sim::input::Buttons,
     spawn: Spawn,
     /// Marks tapped when drained for the renderer, so the replay buffer receives
     /// them without starving the groove stamp pass.
     replay_marks: Vec<SkiMark>,
-    recording: Option<Recording>,
+    recording: Option<RecordedRun>,
     #[cfg(not(target_arch = "wasm32"))]
-    last_recording: Option<Recording>,
+    last_recording: Option<RecordedRun>,
     playback: Option<PlaybackState>,
 }
 
@@ -190,6 +204,8 @@ impl Ride {
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
+            restart_ticks: 0,
+            pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
             recording: None,
@@ -232,6 +248,8 @@ impl Ride {
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
+            restart_ticks: 0,
+            pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
             recording: None,
@@ -258,6 +276,8 @@ impl Ride {
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
+            restart_ticks: 0,
+            pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
             recording: None,
@@ -291,6 +311,8 @@ impl Ride {
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
+            restart_ticks: 0,
+            pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
             recording: None,
@@ -332,12 +354,17 @@ impl Ride {
     /// Preserves existing tracks and snow deformation.
     pub fn restart(&mut self, spawn: Option<Spawn>) {
         let target = spawn.unwrap_or(self.spawn);
-        self.spawn = target;
+        // A menu restart is not a recorded tick. End the tape before teleporting.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_input_session();
+        self.replay_marks.clear();
         match &mut self.sim {
             Driver::Sim(sim) => {
                 sim.restart(&*self.hill, target);
                 self.previous.clone_from(sim.snapshot());
                 self.remainder = 0.0;
+                self.restart_ticks = 0;
+                self.pending_buttons = Default::default();
             }
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(_) => {}
@@ -348,17 +375,34 @@ impl Ride {
     /// slot) at `spawn`, preserving the mountain terrain.
     pub fn reset_sim(&mut self, spawn: Spawn, setup: Setup, tune: SkierTuning, snow: SnowTuning) {
         self.spawn = spawn;
+        // Test Hill bakes its contact profiles from the tune at construction.
+        // Record and playback must both start from that same profile.
+        if let Hill::Fixture(hill) = &mut self.hill {
+            *hill = TestHill::new(&snow);
+        }
+        self.replay_marks.clear();
         let mut sim = Sim::with_tuning(&*self.hill, spawn, setup, tune);
         sim.snow = snow;
         self.previous = sim.snapshot().clone();
         self.sim = Driver::Sim(Box::new(sim));
         self.remainder = 0.0;
+        self.restart_ticks = 0;
+        self.pending_buttons = Default::default();
         self.playback = None;
         self.recording = None;
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn end_input_session(&mut self) {
+        self.stop_recording();
+        self.stop_playback();
+    }
+
     /// Clears all snow deformation, spray and tracks for fresh snow.
     pub fn clear_tracks(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_input_session();
+        self.replay_marks.clear();
         if let Some(sim) = self.sim_mut() {
             sim.clear_tracks();
         }
@@ -406,18 +450,28 @@ impl Ride {
     // ---- Exact input recording & playback (SPEC 5.4, 14) ----
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn start_recording(&mut self) {
+    pub fn start_recording(&mut self, mountain: Option<(u64, crate::game::WeatherKey)>) {
         let Some(sim) = self.sim() else { return };
         let spawn = sim.here();
+        let pin = sim.pin();
         let setup = sim.setup;
         let tune = sim.skier.tune.clone();
         let snow = sim.snow.clone();
-        self.reset_sim(spawn, setup, tune, snow);
-        self.recording = Some(Recording::new(spawn, setup));
+        self.reset_sim(spawn, setup, tune.clone(), snow.clone());
+        if let Some(sim) = self.sim_mut() {
+            sim.set_pin(pin);
+        }
+        self.recording = Some(RecordedRun {
+            pin,
+            recording: Recording::new(spawn, setup),
+            skier: tune,
+            snow,
+            mountain,
+        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn stop_recording(&mut self) -> Option<Recording> {
+    pub fn stop_recording(&mut self) -> Option<RecordedRun> {
         let rec = self.recording.take();
         if let Some(r) = &rec {
             self.last_recording = Some(r.clone());
@@ -431,23 +485,36 @@ impl Ride {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn last_recording(&self) -> Option<&Recording> {
+    pub fn last_recording(&self) -> Option<&RecordedRun> {
         self.recording.as_ref().or(self.last_recording.as_ref())
     }
 
     /// Begins exact tick-by-tick playback of a [`Recording`], resetting the sim
     /// to the recording's exact `spawn` and `setup`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn start_playback(&mut self, recording: Recording) {
+    pub fn start_playback(&mut self, run: RecordedRun) -> Result<(), &'static str> {
+        let recording = &run.recording;
+        // A tiny RON run count can otherwise expand to billions of ticks.
+        const MAX_TICKS: usize = 3_600_000;
+        if recording.ticks().nth(MAX_TICKS).is_some() {
+            return Err("Input recording exceeds one hour");
+        }
         let frames: Vec<InputFrame> = recording.ticks().collect();
         if frames.is_empty() {
-            return;
+            return Err("Empty input recording");
         }
-        let tune = self.sim().map(|s| s.skier.tune.clone()).unwrap_or_default();
-        let snow = self.sim().map(|s| s.snow.clone()).unwrap_or_default();
-        self.last_recording = Some(recording.clone());
-        self.reset_sim(recording.spawn, recording.setup, tune, snow);
+        self.reset_sim(
+            recording.spawn,
+            recording.setup,
+            run.skier.clone(),
+            run.snow.clone(),
+        );
+        if let Some(sim) = self.sim_mut() {
+            sim.set_pin(run.pin);
+        }
+        self.last_recording = Some(run);
         self.playback = Some(PlaybackState { frames, cursor: 0 });
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -455,7 +522,6 @@ impl Ride {
         self.playback = None;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn is_playing_back(&self) -> bool {
         self.playback.is_some()
     }
@@ -463,6 +529,17 @@ impl Ride {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn playback_progress(&self) -> Option<(usize, usize)> {
         self.playback.as_ref().map(|p| (p.cursor, p.frames.len()))
+    }
+
+    // Sim latches a completed hold until the button is released.
+    pub(crate) fn restart_progress(&self) -> f32 {
+        let seconds = self.restart_ticks as f64 * TICK;
+        let limit = self.sim().map_or(0.35, |sim| sim.falls.hold);
+        if seconds < limit {
+            (seconds / limit) as f32
+        } else {
+            0.0
+        }
     }
 
     /// Steps one tick. Returns `true` if a recording playback just reached its end.
@@ -478,10 +555,15 @@ impl Ride {
             f
         } else {
             if let Some(rec) = &mut self.recording {
-                rec.push(input);
+                rec.recording.push(input);
             }
             input
         };
+        if tick_input.buttons.has(firn_sim::input::Buttons::RESTART) {
+            self.restart_ticks += 1;
+        } else {
+            self.restart_ticks = 0;
+        }
         self.previous.clone_from(self.sim.snapshot());
         self.sim.step(&*self.hill, tick_input);
         if self
@@ -495,6 +577,10 @@ impl Ride {
             self.previous.clone_from(self.sim.snapshot());
         }
         playback_finished
+    }
+
+    pub(crate) fn clear_pending_buttons(&mut self) {
+        self.pending_buttons = Default::default();
     }
 
     /// Advances the simulation by `dt` seconds (capped at 50 ms) at 1,000 Hz,
@@ -511,8 +597,17 @@ impl Ride {
         input: InputFrame,
         mut after_tick: impl FnMut(),
     ) -> Snapshot {
+        self.advance_with_ticks(dt, input, |_| after_tick())
+    }
+
+    pub(crate) fn advance_with_ticks(
+        &mut self,
+        dt: f64,
+        input: InputFrame,
+        mut after_tick: impl FnMut(&Snapshot),
+    ) -> Snapshot {
         let clamped = dt.clamp(0., 0.05);
-        if clamped == 0.0 {
+        if !clamped.is_finite() || clamped == 0.0 {
             let mut s = self
                 .previous
                 .mix(self.sim.snapshot(), self.remainder / TICK);
@@ -520,15 +615,25 @@ impl Ride {
             return s;
         }
         self.remainder += clamped;
-        let ticks = (self.remainder / TICK).floor() as usize;
-        self.remainder -= ticks as f64 * TICK;
+        // Round only sub-picosecond errors at whole tick boundaries.
+        let ticks = ((self.remainder + 1e-13) / TICK).floor() as usize;
+        self.remainder = (self.remainder - ticks as f64 * TICK).max(0.0);
+        if ticks == 0 && self.playback.is_none() {
+            self.pending_buttons = self.pending_buttons.with(input.buttons);
+        }
         let mut events = Vec::new();
         for _ in 0..ticks {
-            let finished = self.step(input);
+            let buttons = input
+                .buttons
+                .with(std::mem::take(&mut self.pending_buttons));
+            let finished = self.step(InputFrame { buttons, ..input });
             events.extend_from_slice(&self.sim.snapshot().events);
-            after_tick();
+            after_tick(self.sim.snapshot());
             if finished {
+                // With no next playback tick, draw the actual end pose.
+                self.previous.clone_from(self.sim.snapshot());
                 self.remainder = 0.0;
+                self.pending_buttons = Default::default();
                 break;
             }
         }
@@ -630,7 +735,7 @@ mod tests {
             SkierTuning::default(),
             SnowTuning::default(),
         );
-        ride.start_recording();
+        ride.start_recording(None);
         // Ski for 0.25 s, then set pin.
         for _ in 0..15 {
             ride.advance(1.0 / 60.0, InputFrame::default());
@@ -666,7 +771,7 @@ mod tests {
         let rec = ride.stop_recording().unwrap();
         let final_snap = ride.snapshot().clone();
         // Exact playback must reproduce the exact final tick and pelvis pose.
-        ride.start_playback(rec);
+        ride.start_playback(rec).unwrap();
         while ride.is_playing_back() {
             ride.advance(1.0 / 60.0, InputFrame::default());
         }
@@ -681,5 +786,36 @@ mod tests {
         let w = wind_from_preset(storm);
         assert!(w.length() > 5.0, "storm wind should be strong: {w:?}");
         assert_eq!(w.y, 0.0);
+    }
+
+    #[test]
+    fn whole_seconds_have_the_same_tick_count_at_common_refresh_rates() {
+        for hz in [30, 60, 90, 120, 144, 240] {
+            let mut r = Ride::new(Lane::Groomed);
+            let start = r.snapshot().tick;
+            for _ in 0..hz {
+                r.advance(1.0 / f64::from(hz), InputFrame::default());
+            }
+            assert_eq!(r.snapshot().tick - start, 1000, "{hz} Hz");
+        }
+    }
+
+    #[test]
+    fn pin_tap_between_ticks_survives_until_next_tick() {
+        let mut ride = Ride::real_test_hill(
+            Lane::Groomed,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        ride.advance(
+            0.0004,
+            InputFrame {
+                buttons: Buttons::SET_PIN,
+                ..Default::default()
+            },
+        );
+        ride.advance(0.0006, InputFrame::default());
+        assert!(ride.pin().is_some());
     }
 }

@@ -87,22 +87,64 @@ struct PadSnapshot {
     dpad_down: bool,
     dpad_left: bool,
     dpad_right: bool,
-    any_active: bool,
+}
+
+impl PadSnapshot {
+    fn buttons(self) -> [bool; 12] {
+        [
+            self.south,
+            self.east,
+            self.west,
+            self.north,
+            self.lb,
+            self.rb,
+            self.start,
+            self.select,
+            self.dpad_up,
+            self.dpad_down,
+            self.dpad_left,
+            self.dpad_right,
+        ]
+    }
+
+    fn axes(self) -> [f64; 6] {
+        [self.lx, self.ly, self.rx, self.ry, self.rt, self.lt]
+    }
+
+    fn pressed(self, old: Self) -> bool {
+        self.buttons()
+            .into_iter()
+            .zip(old.buttons())
+            .any(|(now, was)| now && !was)
+    }
+
+    fn moved(self, old: Self) -> bool {
+        self.axes()
+            .into_iter()
+            .zip(old.axes())
+            .any(|(now, was)| now.abs() > 0.1 && ((now - was).abs() > 0.04 || was.abs() <= 0.1))
+    }
+
+    fn neutral(self) -> bool {
+        !self.buttons().contains(&true) && self.axes().iter().all(|a| a.abs() <= 0.1)
+    }
 }
 
 pub struct Controls {
-    pub keys: HashSet<KeyCode>,
-    just_pressed_keys: HashSet<KeyCode>,
+    keys: HashSet<KeyCode>,
+    pressed: HashSet<KeyCode>,
     prev_keys: HashSet<KeyCode>,
     prev_pad: PadSnapshot,
     nav: NavRepeat,
     last_device: InputDevice,
-    connected_name: Option<String>,
     mouse_look: DVec2,
+    active_pad: Option<usize>,
+    pads: Vec<(usize, PadSnapshot)>,
+    wait_for_neutral: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pad: Option<gilrs::Gilrs>,
-    #[cfg(not(target_arch = "wasm32"))]
-    active_pad: Option<gilrs::GamepadId>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) web_pad: Option<web_sys::Gamepad>,
 }
 
 impl Default for Controls {
@@ -114,32 +156,22 @@ impl Default for Controls {
 impl Controls {
     pub fn new() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        let mut pad = gilrs::Gilrs::new().ok();
-        #[cfg(not(target_arch = "wasm32"))]
-        let (active_pad, connected_name) = pad
-            .as_mut()
-            .and_then(|g| {
-                g.gamepads()
-                    .find(|(_, gp)| gp.is_connected())
-                    .map(|(id, gp)| (Some(id), Some(gp.name().to_string())))
-            })
-            .unwrap_or((None, None));
-        #[cfg(target_arch = "wasm32")]
-        let connected_name = None;
-
+        let pad = gilrs::Gilrs::new().ok();
         Self {
             keys: HashSet::new(),
-            just_pressed_keys: HashSet::new(),
             prev_keys: HashSet::new(),
+            pressed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
-            connected_name,
             mouse_look: DVec2::ZERO,
+            pads: Vec::new(),
+            wait_for_neutral: false,
             #[cfg(not(target_arch = "wasm32"))]
             pad,
-            #[cfg(not(target_arch = "wasm32"))]
-            active_pad,
+            #[cfg(target_arch = "wasm32")]
+            web_pad: None,
+            active_pad: None,
         }
     }
 
@@ -153,7 +185,23 @@ impl Controls {
 
     #[cfg(test)]
     pub fn gamepad_connected(&self) -> bool {
-        self.connected_name.is_some()
+        self.active_pad.is_some()
+    }
+
+    pub fn key_event(&mut self, key: KeyCode, down: bool) {
+        if down {
+            if self.keys.insert(key) {
+                self.note_keyboard_or_mouse();
+                self.pressed.insert(key);
+            }
+        } else {
+            self.keys.remove(&key);
+            self.prev_keys.remove(&key);
+        }
+    }
+
+    fn held_or_tapped(&self, key: KeyCode) -> bool {
+        self.keys.contains(&key) || self.pressed.contains(&key)
     }
 
     /// Accumulates relative pointer drag deltas for mouse camera look.
@@ -163,138 +211,119 @@ impl Controls {
         self.last_device = InputDevice::KeyboardMouse;
     }
 
-    /// Records a physical key press so fast taps within one frame are never lost.
-    pub fn press_key(&mut self, key: KeyCode) {
-        if self.keys.insert(key) {
-            self.just_pressed_keys.insert(key);
-        }
-    }
-
     /// Clears held keyboard state on window focus loss so no keys stick.
     pub fn clear_on_focus_loss(&mut self) {
+        self.wait_for_neutral = true;
         self.keys.clear();
-        self.just_pressed_keys.clear();
+        self.pressed.clear();
+        self.prev_pad = PadSnapshot::default();
         self.prev_keys.clear();
         self.mouse_look = DVec2::ZERO;
         self.nav = NavRepeat::default();
+    }
+
+    // Select from complete snapshots on both platforms. A hot-plug, a
+    // release, or a resting axis must not take over an ongoing turn.
+    fn select_pad(&mut self, pads: &[(usize, PadSnapshot)]) -> PadSnapshot {
+        let previous = |id| {
+            self.pads
+                .iter()
+                .find(|(i, _)| *i == id)
+                .map(|(_, s)| *s)
+                .unwrap_or_default()
+        };
+        // A one-frame button edge must survive simultaneous stick motion.
+        let active = pads
+            .iter()
+            .find(|(id, s)| s.pressed(previous(*id)))
+            .or_else(|| pads.iter().find(|(id, s)| s.moved(previous(*id))));
+        let selected = active
+            .or_else(|| pads.iter().find(|(id, _)| Some(*id) == self.active_pad))
+            .or_else(|| pads.first());
+        let id = selected.map(|(id, _)| *id);
+        self.prev_pad = id.map(previous).unwrap_or_default();
+        if self.active_pad != id {
+            self.nav = NavRepeat::default();
+        }
+        self.active_pad = id;
+        self.pads.clear();
+        self.pads.extend_from_slice(pads);
+        if id.is_none() {
+            self.note_keyboard_or_mouse();
+        }
+        if self.wait_for_neutral {
+            self.wait_for_neutral = pads.iter().any(|(_, s)| !s.neutral());
+            return PadSnapshot::default();
+        }
+        if active.is_some() {
+            self.last_device = InputDevice::Gamepad;
+        }
+        selected.map(|(_, s)| *s).unwrap_or_default()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn poll_pad(&mut self) -> PadSnapshot {
         use gilrs::{Axis::*, Button::*, EventType};
         let Some(pad) = self.pad.as_mut() else {
-            self.connected_name = None;
-            self.active_pad = None;
-            return PadSnapshot::default();
+            return self.select_pad(&[]);
         };
-
-        // Drain hot-plug and input events cleanly.
+        let mut taps = Vec::new();
         while let Some(ev) = pad.next_event() {
             match ev.event {
-                EventType::Connected => {
-                    self.active_pad = Some(ev.id);
-                    self.connected_name = Some(pad.gamepad(ev.id).name().to_string());
-                }
+                EventType::ButtonPressed(button, _) => taps.push((ev.id, button)),
                 EventType::Disconnected => {
-                    if self.active_pad == Some(ev.id) {
-                        self.active_pad = None;
-                        self.connected_name = None;
-                    }
-                }
-                EventType::ButtonPressed(_, _) | EventType::AxisChanged(_, _, _) => {
-                    self.active_pad = Some(ev.id);
-                    self.connected_name = Some(pad.gamepad(ev.id).name().to_string());
+                    taps.retain(|(id, _)| *id != ev.id);
+                    self.pads.retain(|(id, _)| *id != usize::from(ev.id));
                 }
                 _ => {}
             }
         }
+        let mut snapshots = Vec::new();
+        for (id, p) in pad.gamepads() {
+            let a = |axis| f64::from(p.value(axis));
+            let bv = |btn| p.button_data(btn).map_or(0., |d| f64::from(d.value()));
+            let bp = |btn| p.is_pressed(btn) || bv(btn) > 0.5 || taps.contains(&(id, btn));
 
-        // Fall back to any connected gamepad if active one vanished.
-        let gp = self
-            .active_pad
-            .map(|id| pad.gamepad(id))
-            .filter(|g| g.is_connected())
-            .or_else(|| {
-                pad.gamepads()
-                    .find(|(_, g)| g.is_connected())
-                    .map(|(id, g)| {
-                        self.active_pad = Some(id);
-                        self.connected_name = Some(g.name().to_string());
-                        g
-                    })
-            });
-
-        let Some(p) = gp else {
-            self.active_pad = None;
-            self.connected_name = None;
-            return PadSnapshot::default();
-        };
-
-        let a = |axis| f64::from(p.value(axis));
-        let bv = |btn| p.button_data(btn).map_or(0., |d| f64::from(d.value()));
-        let bp = |btn| p.is_pressed(btn) || bv(btn) > 0.5;
-
-        let snap = PadSnapshot {
-            lx: a(LeftStickX),
-            ly: a(LeftStickY),
-            rx: a(RightStickX),
-            ry: a(RightStickY),
-            rt: bv(RightTrigger2),
-            lt: bv(LeftTrigger2),
-            south: bp(South),
-            east: bp(East),
-            west: bp(West),
-            north: bp(North),
-            lb: bp(LeftTrigger),
-            rb: bp(RightTrigger),
-            start: bp(Start),
-            select: bp(Select),
-            dpad_up: bp(DPadUp),
-            dpad_down: bp(DPadDown),
-            dpad_left: bp(DPadLeft),
-            dpad_right: bp(DPadRight),
-            any_active: false,
-        };
-        let active = snap.lx.abs() > 0.25
-            || snap.ly.abs() > 0.25
-            || snap.rx.abs() > 0.25
-            || snap.ry.abs() > 0.25
-            || snap.rt > 0.2
-            || snap.lt > 0.2
-            || snap.south
-            || snap.east
-            || snap.west
-            || snap.north
-            || snap.lb
-            || snap.rb
-            || snap.start
-            || snap.select
-            || snap.dpad_up
-            || snap.dpad_down
-            || snap.dpad_left
-            || snap.dpad_right;
-        if active {
-            self.last_device = InputDevice::Gamepad;
+            let snap = PadSnapshot {
+                lx: a(LeftStickX),
+                ly: a(LeftStickY),
+                rx: a(RightStickX),
+                ry: a(RightStickY),
+                rt: bv(RightTrigger2),
+                lt: bv(LeftTrigger2),
+                south: bp(South),
+                east: bp(East),
+                west: bp(West),
+                north: bp(North),
+                lb: bp(LeftTrigger),
+                rb: bp(RightTrigger),
+                start: bp(Start),
+                select: bp(Select),
+                dpad_up: bp(DPadUp),
+                dpad_down: bp(DPadDown),
+                dpad_left: bp(DPadLeft),
+                dpad_right: bp(DPadRight),
+            };
+            snapshots.push((usize::from(id), snap));
         }
-        PadSnapshot {
-            any_active: active,
-            ..snap
-        }
+        self.select_pad(&snapshots)
     }
 
     #[cfg(target_arch = "wasm32")]
     fn poll_pad(&mut self) -> PadSnapshot {
         use wasm_bindgen::JsCast;
+        self.web_pad = None;
         let Some(win) = web_sys::window() else {
             return PadSnapshot::default();
         };
+        let mut snapshots = Vec::new();
         if let Ok(pads) = win.navigator().get_gamepads() {
-            for entry in pads.iter() {
+            for (id, entry) in pads.iter().enumerate() {
                 if let Ok(p) = entry.dyn_into::<web_sys::Gamepad>() {
                     if !p.connected() {
                         continue;
                     }
-                    self.connected_name = Some(p.id());
+
                     let a = |i| p.axes().get(i).as_f64().unwrap_or_default();
                     let bv = |i| {
                         p.buttons()
@@ -322,43 +351,24 @@ impl Controls {
                         dpad_down: bp(13),
                         dpad_left: bp(14),
                         dpad_right: bp(15),
-                        any_active: false,
                     };
-                    let active = snap.lx.abs() > 0.25
-                        || snap.ly.abs() > 0.25
-                        || snap.rx.abs() > 0.25
-                        || snap.ry.abs() > 0.25
-                        || snap.rt > 0.2
-                        || snap.lt > 0.2
-                        || snap.south
-                        || snap.east
-                        || snap.west
-                        || snap.north
-                        || snap.lb
-                        || snap.rb
-                        || snap.start
-                        || snap.select
-                        || snap.dpad_up
-                        || snap.dpad_down
-                        || snap.dpad_left
-                        || snap.dpad_right;
-                    if active {
-                        self.last_device = InputDevice::Gamepad;
-                    }
-                    return PadSnapshot {
-                        any_active: active,
-                        ..snap
-                    };
+                    snapshots.push((id, snap));
                 }
             }
+            let selected = self.select_pad(&snapshots);
+            self.web_pad = self
+                .active_pad
+                .and_then(|id| pads.get(id as u32).dyn_into().ok());
+            return selected;
         }
-        self.connected_name = None;
-        PadSnapshot::default()
+        self.select_pad(&[])
     }
 
     fn axes_from(&self, pad: PadSnapshot, invert_x: bool, invert_y: bool) -> (InputFrame, DVec2) {
-        let k = |key| if self.keys.contains(&key) { 1. } else { 0. };
+        let k = |key| if self.held_or_tapped(key) { 1. } else { 0. };
         let stick = |x: f64| x.signum() * (x.abs() - 0.1).max(0.) / 0.9;
+        // Some controllers report a small positive value at rest.
+        let trigger = |x: f64| ((x - 0.05) / 0.95).clamp(0.0, 1.0);
         let mut buttons = Buttons::default();
         if pad.south || k(Enter) > 0.5 {
             buttons = buttons.with(Buttons::POLE_PUSH);
@@ -380,11 +390,11 @@ impl Controls {
             InputFrame::from_axes(
                 stick(pad.lx) + k(KeyD) - k(KeyA),
                 stick(pad.ly) + k(KeyW) - k(KeyS),
-                pad.rt + k(Space),
-                pad.lt + k(ShiftLeft) + k(ShiftRight),
+                trigger(pad.rt) + k(Space),
+                trigger(pad.lt) + k(ShiftLeft) + k(ShiftRight),
                 buttons,
             ),
-            look,
+            look.clamp(-DVec2::ONE, DVec2::ONE),
         )
     }
 
@@ -403,37 +413,31 @@ impl Controls {
         invert_look_y: bool,
     ) -> (InputFrame, DVec2, MenuActions) {
         let pad = self.poll_pad();
-        if !self.keys.is_empty() && !pad.any_active {
-            self.last_device = InputDevice::KeyboardMouse;
-        }
         let (frame, look) = self.axes_from(pad, invert_look_x, invert_look_y);
 
-        let key_edge = |code: KeyCode| {
-            self.just_pressed_keys.contains(&code)
-                || (self.keys.contains(&code) && !self.prev_keys.contains(&code))
-        };
         let pad_edge = |now: bool, prev: bool| now && !prev;
 
         let raw_nav = [
-            self.keys.contains(&ArrowUp)
-                || self.keys.contains(&KeyW)
+            self.held_or_tapped(ArrowUp)
+                || self.held_or_tapped(KeyW)
                 || pad.dpad_up
                 || pad.ly > 0.55,
-            self.keys.contains(&ArrowDown)
-                || self.keys.contains(&KeyS)
+            self.held_or_tapped(ArrowDown)
+                || self.held_or_tapped(KeyS)
                 || pad.dpad_down
                 || pad.ly < -0.55,
-            self.keys.contains(&ArrowLeft)
-                || self.keys.contains(&KeyA)
+            self.held_or_tapped(ArrowLeft)
+                || self.held_or_tapped(KeyA)
                 || pad.dpad_left
                 || pad.lx < -0.55,
-            self.keys.contains(&ArrowRight)
-                || self.keys.contains(&KeyD)
+            self.held_or_tapped(ArrowRight)
+                || self.held_or_tapped(KeyD)
                 || pad.dpad_right
                 || pad.lx > 0.55,
         ];
         let [up, down, left, right] = self.nav.update(raw_nav, dt.clamp(0.0, 0.1));
 
+        let key_edge = |code: KeyCode| self.held_or_tapped(code) && !self.prev_keys.contains(&code);
         let actions = MenuActions {
             up,
             down,
@@ -456,20 +460,11 @@ impl Controls {
             ab_swap: key_edge(F2),
         };
 
+        self.pressed.clear();
         self.prev_keys.clone_from(&self.keys);
-        self.just_pressed_keys.clear();
-        self.prev_pad = pad;
         self.mouse_look = DVec2::ZERO;
-        (frame, look, actions)
-    }
 
-    /// Simulates a hot-plug state change in tests without requiring physical hardware.
-    #[cfg(test)]
-    pub fn test_simulate_hotplug(&mut self, name: Option<&str>) {
-        self.connected_name = name.map(String::from);
-        if name.is_some() {
-            self.last_device = InputDevice::Gamepad;
-        }
+        (frame, look, actions)
     }
 }
 
@@ -480,13 +475,14 @@ mod tests {
     fn test_controls(keys: HashSet<KeyCode>) -> Controls {
         Controls {
             keys,
-            just_pressed_keys: HashSet::new(),
             prev_keys: HashSet::new(),
+            pressed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
-            connected_name: None,
             mouse_look: DVec2::ZERO,
+            pads: Vec::new(),
+            wait_for_neutral: false,
             pad: None,
             active_pad: None,
         }
@@ -533,12 +529,110 @@ mod tests {
         assert_eq!(frame, InputFrame::default());
 
         assert!(!controls.gamepad_connected());
-        controls.test_simulate_hotplug(Some("DualSense Wireless Controller"));
+        controls.select_pad(&[(
+            0,
+            PadSnapshot {
+                south: true,
+                ..Default::default()
+            },
+        )]);
         assert!(controls.gamepad_connected());
         assert_eq!(controls.last_device(), InputDevice::Gamepad);
         controls.note_keyboard_or_mouse();
         assert_eq!(controls.last_device(), InputDevice::KeyboardMouse);
-        controls.test_simulate_hotplug(None);
+        controls.select_pad(&[]);
         assert!(!controls.gamepad_connected());
+    }
+
+    #[test]
+    fn trigger_rest_noise_is_silent_and_combined_look_is_bounded() {
+        let controls = test_controls(HashSet::from([ArrowRight]));
+        let (frame, look) = controls.axes_from(
+            PadSnapshot {
+                rt: 0.04,
+                lt: 0.02,
+                rx: 1.0,
+                ..Default::default()
+            },
+            false,
+            false,
+        );
+        assert_eq!(frame, InputFrame::default());
+        assert_eq!(look, DVec2::X);
+    }
+
+    #[test]
+    fn keyboard_tap_completed_before_redraw_is_consumed_once() {
+        let mut controls = test_controls(HashSet::new());
+        controls.key_event(KeyP, true);
+        controls.key_event(KeyP, false);
+        let sample = controls.poll_frame(0.01, false, false);
+        assert!(sample.0.buttons.has(Buttons::SET_PIN) && sample.2.action_y);
+        assert_eq!(
+            controls.poll_frame(0.01, false, false).0,
+            InputFrame::default()
+        );
+    }
+
+    #[test]
+    fn a_second_pad_requires_intent_and_gets_its_own_button_edges() {
+        let mut c = test_controls(HashSet::new());
+        let held = PadSnapshot {
+            south: true,
+            ..Default::default()
+        };
+        let noise = PadSnapshot {
+            lx: 0.02,
+            rt: 0.01,
+            ..Default::default()
+        };
+        assert!(c.select_pad(&[(0, held)]).south);
+        c.note_keyboard_or_mouse();
+        assert!(c.select_pad(&[(0, held), (1, noise)]).south);
+        assert_eq!(c.last_device(), InputDevice::KeyboardMouse);
+        assert!(c.select_pad(&[(0, held), (1, held)]).south);
+        assert!(!c.prev_pad.south);
+        assert_eq!(c.active_pad, Some(1));
+        assert_eq!(c.last_device(), InputDevice::Gamepad);
+        c.select_pad(&[(0, held)]);
+        assert!(c.prev_pad.south);
+        assert_eq!(c.active_pad, Some(0));
+        c.select_pad(&[]);
+        assert_eq!(c.last_device(), InputDevice::KeyboardMouse);
+    }
+
+    #[test]
+    fn a_discrete_press_wins_over_another_pads_moving_stick() {
+        let mut c = test_controls(HashSet::new());
+        let turning = |lx| {
+            (
+                0,
+                PadSnapshot {
+                    lx,
+                    ..Default::default()
+                },
+            )
+        };
+        c.select_pad(&[turning(0.2), (1, PadSnapshot::default())]);
+        let pause = PadSnapshot {
+            start: true,
+            ..Default::default()
+        };
+        assert!(c.select_pad(&[turning(0.5), (1, pause)]).start);
+        assert!(!c.prev_pad.start);
+    }
+
+    #[test]
+    fn focus_loss_requires_neutral_pad_before_resuming() {
+        let mut c = test_controls(HashSet::new());
+        let held = PadSnapshot {
+            west: true,
+            ..Default::default()
+        };
+        c.select_pad(&[(2, held)]);
+        c.clear_on_focus_loss();
+        assert!(!c.select_pad(&[(2, held)]).west);
+        c.select_pad(&[(2, PadSnapshot::default())]);
+        assert!(c.select_pad(&[(2, held)]).west);
     }
 }

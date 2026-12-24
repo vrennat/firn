@@ -8,36 +8,6 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub const DEFAULT_SETTINGS_RON: &str = include_str!("../../../data/settings.ron");
 /// Storage key used for user settings across native and browser backends.
 pub const SETTINGS_KEY: &str = "settings.ron";
-/// Storage key used for the player's saved session pin across native and browser backends.
-pub const PIN_KEY: &str = "pin.ron";
-
-/// Persisted session pin saved to user config / `localStorage` (SPEC section 14).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SavedPin {
-    pub is_test_hill: bool,
-    pub spawn: firn_sim::sim::Spawn,
-}
-
-impl SavedPin {
-    pub fn load(storage: &dyn Storage) -> Option<Self> {
-        let text = storage.load(PIN_KEY)?;
-        let pin: Self = ron::from_str(&text).ok()?;
-        if pin.spawn.x.is_finite()
-            && pin.spawn.z.is_finite()
-            && pin.spawn.heading.is_finite()
-            && pin.spawn.speed.is_finite()
-        {
-            Some(pin)
-        } else {
-            None
-        }
-    }
-
-    pub fn save(&self, storage: &dyn Storage) -> Result<(), String> {
-        let data = ron::ser::to_string(self).map_err(|e| e.to_string())?;
-        storage.save(PIN_KEY, &data)
-    }
-}
 
 /// Rendering parameters loaded from `data/render.ron`. Kept intact for the
 /// renderer and capture pipelines.
@@ -302,6 +272,9 @@ pub struct UserSettings {
     pub weather_index: usize,
     pub custom_weather: CustomWeather,
     pub time_of_day: TimeOfDay,
+    /// Terrain coordinates persist across weather changes, never across worlds.
+    pub mountain_pin: Option<(u64, firn_sim::sim::Spawn)>,
+    pub test_hill_pin: Option<firn_sim::sim::Spawn>,
 }
 
 impl Default for UserSettings {
@@ -324,6 +297,8 @@ impl Default for UserSettings {
             weather_index: 0,
             custom_weather: CustomWeather::default(),
             time_of_day: TimeOfDay::LowSun,
+            mountain_pin: None,
+            test_hill_pin: None,
         };
         if cfg!(target_arch = "wasm32") {
             s.tier = GraphicsTier::Medium;
@@ -335,7 +310,7 @@ impl Default for UserSettings {
 impl UserSettings {
     /// Clamps every numeric and indexed field into valid ranges.
     pub fn sanitized(mut self) -> Self {
-        self.schema_version = 1;
+        self.schema_version = self.schema_version.max(1);
         self.fov = if self.fov.is_finite() {
             self.fov.clamp(42.0, 95.0)
         } else {
@@ -349,13 +324,21 @@ impl UserSettings {
         self.volumes = self.volumes.sanitized();
         self.drop_index = self.drop_index.min(6);
         self.weather_index = self.weather_index.min(4);
-        self.custom_weather.storm_snowfall_mm =
-            self.custom_weather.storm_snowfall_mm.clamp(0.0, 120.0);
-        self.custom_weather.storm_temp_c = self.custom_weather.storm_temp_c.clamp(-20.0, 2.0);
-        self.custom_weather.wind_ms = self.custom_weather.wind_ms.clamp(0.0, 25.0);
-        self.custom_weather.days_since_storm = self.custom_weather.days_since_storm.clamp(0.0, 7.0);
-        self.custom_weather.sun = self.custom_weather.sun.clamp(0.0, 1.0);
-        self.custom_weather.rain_mm = self.custom_weather.rain_mm.clamp(0.0, 40.0);
+        let range = |v: f64, default: f64, min: f64, max: f64| {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                default
+            }
+        };
+        let w = &mut self.custom_weather;
+        let d = CustomWeather::default();
+        w.storm_snowfall_mm = range(w.storm_snowfall_mm, d.storm_snowfall_mm, 0.0, 120.0);
+        w.storm_temp_c = range(w.storm_temp_c, d.storm_temp_c, -20.0, 2.0);
+        w.wind_ms = range(w.wind_ms, d.wind_ms, 0.0, 25.0);
+        w.days_since_storm = range(w.days_since_storm, d.days_since_storm, 0.0, 7.0);
+        w.sun = range(w.sun, d.sun, 0.0, 1.0);
+        w.rain_mm = range(w.rain_mm, d.rain_mm, 0.0, 40.0);
         self
     }
 
@@ -369,28 +352,72 @@ impl UserSettings {
         let Some(entries) = split_ron_struct_fields(src) else {
             return Self::default();
         };
-        let mut kept: Vec<String> = Vec::new();
+        // Retain the last decodable occurrence of each key. Duplicate keys
+        // would otherwise invalidate even the rebuilt, partially recovered RON.
+        let mut kept = std::collections::BTreeMap::new();
         for (key, raw_val) in entries {
+            // CustomWeather is a sim contract with required fields. Recover
+            // individual sliders here so older partial files remain useful.
+            if key == "custom_weather"
+                && let Some(fields) = split_ron_struct_fields(raw_val)
+            {
+                let mut weather = CustomWeather::default();
+                for (field, raw) in fields {
+                    match field {
+                        "seed" => weather.seed = ron::from_str(raw).unwrap_or(weather.seed),
+                        "storm_snowfall_mm" => {
+                            weather.storm_snowfall_mm =
+                                ron::from_str(raw).unwrap_or(weather.storm_snowfall_mm)
+                        }
+                        "storm_temp_c" => {
+                            weather.storm_temp_c =
+                                ron::from_str(raw).unwrap_or(weather.storm_temp_c)
+                        }
+                        "wind_ms" => {
+                            weather.wind_ms = ron::from_str(raw).unwrap_or(weather.wind_ms)
+                        }
+                        "days_since_storm" => {
+                            weather.days_since_storm =
+                                ron::from_str(raw).unwrap_or(weather.days_since_storm)
+                        }
+                        "sun" => weather.sun = ron::from_str(raw).unwrap_or(weather.sun),
+                        "rain_mm" => {
+                            weather.rain_mm = ron::from_str(raw).unwrap_or(weather.rain_mm)
+                        }
+                        _ => {}
+                    }
+                }
+                if let Ok(value) = ron::to_string(&weather) {
+                    kept.insert(key, format!("{key}: {value}"));
+                }
+                continue;
+            }
             let trial = format!("({key}: {raw_val})");
             if ron::from_str::<Self>(&trial).is_ok() {
-                kept.push(format!("{key}: {raw_val}"));
+                kept.insert(key, format!("{key}: {raw_val}"));
             } else if let Some(sub_entries) = split_ron_struct_fields(raw_val) {
-                let mut sub_kept: Vec<String> = Vec::new();
+                let mut sub_kept = std::collections::BTreeMap::new();
                 for (sk, sv) in sub_entries {
                     let sub_trial = format!("({key}: ({sk}: {sv}))");
                     if ron::from_str::<Self>(&sub_trial).is_ok() {
-                        sub_kept.push(format!("{sk}: {sv}"));
+                        sub_kept.insert(sk, format!("{sk}: {sv}"));
                     }
                 }
                 if !sub_kept.is_empty() {
-                    kept.push(format!("{key}: ({})", sub_kept.join(", ")));
+                    kept.insert(
+                        key,
+                        format!(
+                            "{key}: ({})",
+                            sub_kept.into_values().collect::<Vec<_>>().join(", ")
+                        ),
+                    );
                 }
             }
         }
         if kept.is_empty() {
             return Self::default();
         }
-        let rebuilt = format!("({})", kept.join(", "));
+        let rebuilt = format!("({})", kept.into_values().collect::<Vec<_>>().join(", "));
         ron::from_str::<Self>(&rebuilt)
             .unwrap_or_default()
             .sanitized()
@@ -411,6 +438,12 @@ impl UserSettings {
     }
 
     pub fn save(&self, storage: &dyn Storage) -> Result<(), String> {
+        if self.schema_version > 1 {
+            return Err(format!(
+                "Settings version {} is newer than this build",
+                self.schema_version
+            ));
+        }
         let data = self.to_ron()?;
         storage.save(SETTINGS_KEY, &data)
     }
@@ -421,7 +454,11 @@ impl UserSettings {
 fn split_ron_struct_fields(src: &str) -> Option<Vec<(&str, &str)>> {
     let trimmed = src.trim();
     let start = trimmed.find('(')?;
-    let end = trimmed.rfind(')')?;
+    // An interrupted write may end between fields or midway through a value.
+    let end = trimmed
+        .rfind(')')
+        .filter(|&i| trimmed[i + 1..].trim().is_empty())
+        .unwrap_or(trimmed.len());
     if end <= start {
         return None;
     }
@@ -540,9 +577,30 @@ impl Storage for FileStorage {
     fn save(&self, key: &str, data: &str) -> Result<(), String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let target = self.path_for(key);
-        let tmp = target.with_extension("tmp");
-        std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &target).map_err(|e| e.to_string())
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        // Each writer owns its staging file until rename. Sharing one
+        // lets a concurrent save continue writing into the live file.
+        let (tmp, mut file) = loop {
+            let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+            let tmp = target.with_extension(format!("{}.{}.tmp", std::process::id(), seq));
+            match std::fs::File::create_new(&tmp) {
+                Ok(file) => break (tmp, file),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        };
+        let result = file
+            .write_all(data.as_bytes())
+            .and_then(|_| file.sync_all());
+        drop(file);
+        result
+            .and_then(|_| std::fs::rename(&tmp, &target))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                e.to_string()
+            })
     }
 }
 
@@ -607,6 +665,28 @@ pub fn default_storage() -> Box<dyn Storage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_duplicate_does_not_discard_schema_protection() {
+        let s = UserSettings::from_ron_recover(
+            "(schema_version: 19, volumes: (wind: 0.1, wind: 0.5, snow: bad), fov: 75.0)",
+        );
+        assert_eq!(s.schema_version, 19);
+        assert_eq!(s.fov, 75.);
+        assert_eq!(s.volumes.wind, 0.5);
+        assert!(s.save(&MemoryStorage::default()).is_err());
+    }
+
+    #[test]
+    fn truncated_settings_keep_complete_fields_and_version() {
+        let s = UserSettings::from_ron_recover("(schema_version: 19, fov: 78.0, rumble: ");
+        assert_eq!(s.schema_version, 19);
+        assert_eq!(s.fov, 78.0);
+        let s =
+            UserSettings::from_ron_recover("(fov: 70.0, hud: invalid, rumble: 0.25, fov: 79.0)");
+        assert_eq!(s.rumble, 0.25);
+        assert_eq!(s.fov, 79.0);
+    }
 
     #[test]
     fn settings_round_trip_through_memory_storage() {
@@ -691,19 +771,46 @@ mod tests {
     }
 
     #[test]
-    fn saved_pin_round_trips_through_storage() {
-        let store = MemoryStorage::default();
-        assert_eq!(SavedPin::load(&store), None);
-        let pin = SavedPin {
-            is_test_hill: false,
-            spawn: firn_sim::sim::Spawn {
-                x: 1520.5,
-                z: 842.25,
-                heading: glam::DVec3::new(0.2, 0.0, 0.98),
-                speed: 0.0,
-            },
+    fn future_settings_are_not_overwritten_by_this_build() {
+        let storage = MemoryStorage::default();
+        let future = "(schema_version: 55, fov: 63.0, future_mode: true)";
+        storage.save(SETTINGS_KEY, future).unwrap();
+        let s = UserSettings::load(&storage);
+        assert_eq!(s.fov, 63.0);
+        assert!(s.save(&storage).is_err());
+        assert_eq!(storage.load(SETTINGS_KEY).as_deref(), Some(future));
+    }
+
+    #[test]
+    fn atomic_save_does_not_overwrite_another_writers_temp() {
+        let store = FileStorage {
+            dir: format!("settings-test-{}", std::process::id()).into(),
         };
-        pin.save(&store).unwrap();
-        assert_eq!(SavedPin::load(&store), Some(pin));
+        std::fs::create_dir(&store.dir).unwrap();
+        let other = store.path_for(SETTINGS_KEY).with_extension("tmp");
+        std::fs::write(&other, "in progress").unwrap();
+        store.save(SETTINGS_KEY, "ours").unwrap();
+        let original = std::fs::read_to_string(&other).ok();
+        let saved = store.load(SETTINGS_KEY);
+        if other.exists() {
+            std::fs::remove_file(&other).unwrap();
+        }
+        std::fs::remove_file(store.path_for(SETTINGS_KEY)).unwrap();
+        std::fs::remove_dir(store.dir).unwrap();
+        assert_eq!(saved.as_deref(), Some("ours"));
+        assert_eq!(original.as_deref(), Some("in progress"));
+    }
+
+    #[test]
+    fn partial_custom_weather_keeps_valid_fields_and_replaces_nan() {
+        let settings = UserSettings::from_ron_recover(
+            "(custom_weather:(wind_ms: 12.0, sun: NaN), rumble: 0.4)",
+        );
+        assert_eq!(settings.custom_weather.wind_ms, 12.0);
+        assert_eq!(settings.custom_weather.sun, CustomWeather::default().sun);
+        assert_eq!(settings.rumble, 0.4);
+        let mut bad = UserSettings::default();
+        bad.custom_weather.wind_ms = f64::NAN;
+        assert!(bad.sanitized().custom_weather.wind_ms.is_finite());
     }
 }

@@ -1,7 +1,13 @@
 //! Top-level game flow, state machine, attract pilot, replay/look-back wiring,
 //! and pause-exact session controller (SPEC section 14).
 
+mod commands;
 pub mod loader;
+mod menus;
+pub(crate) use menus::weather_sliders;
+mod runs;
+mod skiing;
+use runs::fallback_drop_infos;
 pub mod trail;
 
 use crate::{
@@ -9,8 +15,8 @@ use crate::{
     camera::{Camera, Mode as CamMode, View},
     controls::MenuActions,
     replay::{
-        ReplayBuffer, ReplayClip, ReplayConfig, ReplayFrame, ReplayPlayer, enter_free_orbit,
-        exit_free_orbit, next_shot, orbit_camera, prev_shot, scrub, scrub_delta,
+        ReplayBuffer, ReplayConfig, ReplayFrame, ReplayPlayer, enter_free_orbit, exit_free_orbit,
+        next_shot, orbit_camera, prev_shot, scrub, scrub_delta,
         toggle_pause as replay_toggle_pause, toggle_slow_motion,
     },
     ride::{Ride, drop_spawn, wind_from_preset},
@@ -102,8 +108,8 @@ impl OverviewTab {
 }
 
 /// Fingerprint of the weather & snow tuning currently baked into the loaded `World`.
-#[derive(Clone, Debug, PartialEq)]
-struct WeatherKey {
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WeatherKey {
     weather_index: usize,
     custom: CustomWeather,
     snow_tune: SnowTuning,
@@ -205,6 +211,7 @@ pub struct GameSession {
     pub overlay: LineOverlay,
     pub last_snapshot: Snapshot,
     pub last_view: View,
+    live_view: View,
     pub drop_infos: Vec<DropInfo>,
     pub weather_presets: Vec<WeatherPreset>,
     pub restart_hold_progress: f32,
@@ -219,17 +226,21 @@ pub struct GameSession {
     // Menu focus indices for seamless gamepad/keyboard navigation
     pub title_focus: usize,
     pub overview_tab: OverviewTab,
+    /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
+    pub(crate) custom_focus: usize,
+    pub(crate) scroll_overview: bool,
     pub pause_focus: usize,
     pub settings_focus: usize,
     // Internals
-    loader: WorldLoader,
+    loader: Option<WorldLoader>,
     weather_key: Option<WeatherKey>,
     attract: AttractPilot,
     cached_world: Option<World>,
     ui_sounds: Vec<UiSound>,
     replay_cfg: ReplayConfig,
     load_error: Option<String>,
-    prev_pin_button: bool,
+    menu_buttons: Buttons,
+    menu_extend: bool,
 }
 
 impl GameSession {
@@ -240,102 +251,32 @@ impl GameSession {
         if let Some(d) = initial_drop {
             settings.drop_index = d.min(6);
         }
-        let weather_presets = weather_presets();
-        let snow_tune = SnowTuning::default();
-        let skier_tune = SkierTuning::default();
-        let replay_cfg =
-            ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON).unwrap_or_default();
-
-        // Placeholder Test Hill ride while the mountain loads asynchronously.
-        let placeholder = Ride::real_test_hill(
-            Lane::Groomed,
-            Setup::default(),
-            skier_tune.clone(),
-            snow_tune.clone(),
-        );
-        let last_snapshot = placeholder.snapshot().clone();
-
+        let mut session = Self::with_test_hill(settings);
         let mut loader = WorldLoader::new();
-        let preset = active_weather_preset(&weather_presets, &settings);
-        loader.start_initial_load(preset, snow_tune.clone());
-
-        let mut session = Self {
-            screen: Screen::Loading {
-                next: PostLoadTarget::Title,
-            },
-            ride: placeholder,
-            camera: Camera::default(),
-            settings,
-            render_cfg: RenderSettings::default(),
-            skier_tune,
-            snow_tune,
-            replay_buffer: ReplayBuffer::new(&replay_cfg),
-            replay_player: None,
-            last_replay_frame: None,
-            trail: Trail::default(),
-            overlay: LineOverlay::Speed,
-            last_snapshot,
-            last_view: View::default(),
-            drop_infos: fallback_drop_infos(),
-            weather_presets,
-            restart_hold_progress: 0.0,
-            crash_timer: 0.0,
-            pin_toast_timer: 0.0,
-            transition_t: 0.0,
-            status_banner: None,
-            camera_cut_needed: true,
-            quit_requested: false,
-            settings_dirty: false,
-            scout_from_overview: false,
-            title_focus: 0,
-            overview_tab: OverviewTab::DropPoint,
-            pause_focus: 0,
-            settings_focus: 0,
-            loader,
-            weather_key: None,
-            attract: AttractPilot::default(),
-            cached_world: None,
-            ui_sounds: Vec::new(),
-            replay_cfg,
-            load_error: None,
-            prev_pin_button: false,
+        loader.start_initial_load(session.active_weather(), session.snow_tune.clone());
+        session.loader = Some(loader);
+        session.screen = Screen::Loading {
+            next: PostLoadTarget::Title,
         };
-        session.sync_settings_to_subsystems();
+        session.transition_t = 0.0;
         session
     }
 
-    /// Creates a synchronously loaded session (for headless scenarios and tests).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn new_sync(settings: UserSettings, use_mountain: bool) -> Result<Self, String> {
-        let settings = settings.sanitized();
+    // Interactive loading and headless scenarios start with identical
+    // controls, presentation and replay state.
+    fn with_test_hill(settings: UserSettings) -> Self {
         let weather_presets = weather_presets();
         let snow_tune = SnowTuning::default();
         let skier_tune = SkierTuning::default();
         let replay_cfg =
             ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON).unwrap_or_default();
 
-        let (ride, drop_infos, weather_key) = if use_mountain {
-            let preset = active_weather_preset(&weather_presets, &settings);
-            let world = loader::load_or_generate_sync(&preset, &snow_tune)?;
-            let infos = build_drop_infos(&world);
-            let spawn = drop_spawn(&world, settings.drop_index.min(5))?;
-            let setup = build_setup(&settings, &preset);
-            let ride =
-                Ride::real_mountain(world, spawn, setup, skier_tune.clone(), snow_tune.clone())?;
-            let key = WeatherKey {
-                weather_index: settings.weather_index,
-                custom: settings.custom_weather,
-                snow_tune: snow_tune.clone(),
-            };
-            (ride, infos, Some(key))
-        } else {
-            let preset = active_weather_preset(&weather_presets, &settings);
-            let setup = build_setup(&settings, &preset);
-            let ride =
-                Ride::real_test_hill(Lane::Groomed, setup, skier_tune.clone(), snow_tune.clone());
-            (ride, fallback_drop_infos(), None)
-        };
-
+        let setup = build_setup(
+            &settings,
+            &active_weather_preset(&weather_presets, &settings),
+        );
+        let ride =
+            Ride::real_test_hill(Lane::Groomed, setup, skier_tune.clone(), snow_tune.clone());
         let last_snapshot = ride.snapshot().clone();
         let mut session = Self {
             screen: Screen::Title,
@@ -352,7 +293,8 @@ impl GameSession {
             overlay: LineOverlay::Speed,
             last_snapshot,
             last_view: View::default(),
-            drop_infos,
+            live_view: View::default(),
+            drop_infos: fallback_drop_infos(),
             weather_presets,
             restart_hold_progress: 0.0,
             crash_timer: 0.0,
@@ -367,16 +309,31 @@ impl GameSession {
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
             settings_focus: 0,
-            loader: WorldLoader::new(),
-            weather_key,
+            custom_focus: 0,
+            scroll_overview: false,
+            loader: None,
+            weather_key: None,
             attract: AttractPilot::default(),
             cached_world: None,
             ui_sounds: Vec::new(),
             replay_cfg,
             load_error: None,
-            prev_pin_button: false,
+            menu_buttons: Buttons::default(),
+            menu_extend: false,
         };
         session.sync_settings_to_subsystems();
+        session
+    }
+
+    /// Creates a synchronously loaded session (for headless scenarios and tests).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_sync(settings: UserSettings, use_mountain: bool) -> Result<Self, String> {
+        let mut session = Self::with_test_hill(settings.sanitized());
+        if use_mountain {
+            let world =
+                loader::load_or_generate_sync(&session.active_weather(), &session.snow_tune)?;
+            session.install_world(world)?;
+        }
         session.last_view = session.camera.update(
             &session.last_snapshot,
             &*session.ride.hill,
@@ -387,12 +344,33 @@ impl GameSession {
         Ok(session)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn recorded_mountain(&self) -> Option<(u64, WeatherKey)> {
+        Some((self.ride.hill.world()?.seed(), self.weather_key.clone()?))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn rebake(&mut self) {
+        let preset = self.active_weather();
+        if let Some(world) = self.ride.hill.world_mut() {
+            world.apply_conditions(&preset, &self.snow_tune);
+            self.weather_key = Some(WeatherKey {
+                weather_index: self.settings.weather_index,
+                custom: self.settings.custom_weather,
+                snow_tune: self.snow_tune.clone(),
+            });
+        }
+    }
+
     pub fn active_weather(&self) -> WeatherPreset {
         active_weather_preset(&self.weather_presets, &self.settings)
     }
 
     pub fn load_progress(&self) -> LoadProgress {
-        self.loader.progress()
+        self.loader
+            .as_ref()
+            .map(WorldLoader::progress)
+            .unwrap_or_default()
     }
 
     pub fn load_error(&self) -> Option<&str> {
@@ -415,14 +393,18 @@ impl GameSession {
 
     /// True when gameplay audio should be muted/paused (pause, loading, settings from pause).
     pub fn wants_paused_audio(&self) -> bool {
-        matches!(
-            self.screen,
-            Screen::Pause
-                | Screen::Loading { .. }
-                | Screen::Settings {
-                    return_to: SettingsReturn::Pause
-                }
-        )
+        self.replay_player
+            .as_ref()
+            .is_some_and(ReplayPlayer::is_paused)
+            || matches!(
+                self.screen,
+                Screen::Pause
+                    | Screen::LookBack
+                    | Screen::Loading { .. }
+                    | Screen::Settings {
+                        return_to: SettingsReturn::Pause
+                    }
+            )
     }
 
     /// Saves settings via `storage` whenever modified.
@@ -431,6 +413,10 @@ impl GameSession {
             self.settings = self.settings.clone().sanitized();
             if let Err(e) = self.settings.save(storage) {
                 log::warn!("failed to save settings: {e}");
+                // A newer schema cannot become writable by retrying this build.
+                if self.settings.schema_version <= 1 {
+                    return;
+                }
             }
             self.settings_dirty = false;
         }
@@ -457,15 +443,34 @@ impl GameSession {
         if let Some(player) = &mut self.replay_player {
             player.set_reduced_motion(self.settings.reduced_motion);
         }
+        if self.ride.is_playing_back() {
+            return;
+        }
+        let wind = wind_from_preset(&preset);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ride.is_recording()
+            && self.ride.sim().is_some_and(|s| {
+                s.setup.assist != self.settings.assist
+                    || s.setup.scheme != self.settings.scheme
+                    || s.setup.wind != wind
+            })
+        {
+            self.ride.stop_recording();
+            self.show_banner("Recording ended before settings changed", 2.0);
+        }
         if let Some(sim) = self.ride.sim_mut() {
             sim.setup.assist = self.settings.assist;
             sim.setup.scheme = self.settings.scheme;
-            sim.setup.wind = wind_from_preset(&preset);
+            sim.setup.wind = wind;
         }
     }
 
     fn set_screen(&mut self, next: Screen) {
         if self.screen != next {
+            if self.screen == Screen::Replay {
+                self.replay_player = None;
+                self.last_replay_frame = None;
+            }
             self.screen = next;
             self.transition_t = if self.settings.reduced_motion {
                 1.0
@@ -484,392 +489,27 @@ impl GameSession {
         self.status_banner = Some((msg.into(), secs));
     }
 
-    /// Re-applies current `UserSettings` weather/drop/ski and enters `Skiing`.
-    /// If the world needs a fresh weather bake, runs asynchronously via `Loading`.
-    pub fn begin_drop_in(&mut self) {
-        self.play_ui(UiSound::Drop);
-        self.scout_from_overview = false;
-        let preset = self.active_weather();
-        let setup = build_setup(&self.settings, &preset);
-
-        // Drop index 6 is the Test Hill.
-        if self.settings.drop_index >= 6 {
-            let old = std::mem::replace(
-                &mut self.ride,
-                Ride::real_test_hill(
-                    Lane::Groomed,
-                    setup,
-                    self.skier_tune.clone(),
-                    self.snow_tune.clone(),
-                ),
-            );
-            if let Some(world) = old.into_world() {
-                self.cached_world = Some(world);
-            }
-            self.finish_enter_skiing();
-            return;
-        }
-
-        let desired_key = WeatherKey {
-            weather_index: self.settings.weather_index,
-            custom: self.settings.custom_weather,
-            snow_tune: self.snow_tune.clone(),
-        };
-
-        // Recover our cached World if we were on Test Hill.
-        if self.ride.hill.world().is_none()
-            && let Some(world) = self.cached_world.take()
-            && let Ok(spawn) = drop_spawn(&world, self.settings.drop_index.min(5))
-            && let Ok(new_ride) = Ride::real_mountain(
-                world,
-                spawn,
-                setup,
-                self.skier_tune.clone(),
-                self.snow_tune.clone(),
-            )
-        {
-            self.ride = new_ride;
-        }
-
-        // If weather changed, bake asynchronously without freezing the window.
-        if self.weather_key.as_ref() != Some(&desired_key) && self.ride.hill.world().is_some() {
-            let placeholder = Ride::real_test_hill(
-                Lane::Groomed,
-                setup,
-                self.skier_tune.clone(),
-                self.snow_tune.clone(),
-            );
-            let old = std::mem::replace(&mut self.ride, placeholder);
-            if let Some(world) = old.into_world() {
-                self.loader
-                    .start_weather_bake(world, preset, self.snow_tune.clone());
-                self.set_screen(Screen::Loading {
-                    next: PostLoadTarget::DropIn,
-                });
-                return;
-            }
-        }
-
-        // Same weather: simply reset skier to the chosen drop point.
-        if let Some(world) = self.ride.hill.world()
-            && let Ok(spawn) = drop_spawn(world, self.settings.drop_index.min(5))
-        {
-            self.ride.reset_sim(
-                spawn,
-                setup,
-                self.skier_tune.clone(),
-                self.snow_tune.clone(),
-            );
-        }
-        self.finish_enter_skiing();
-    }
-
-    /// Synchronous drop-in helper used by headless scenarios (`cargo xtask scenario shell`).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn drop_in_sync(&mut self) -> Result<(), String> {
-        let preset = self.active_weather();
-        let setup = build_setup(&self.settings, &preset);
-        let desired_key = WeatherKey {
-            weather_index: self.settings.weather_index,
-            custom: self.settings.custom_weather,
-            snow_tune: self.snow_tune.clone(),
-        };
-        if self.settings.drop_index >= 6 {
-            let old = std::mem::replace(
-                &mut self.ride,
-                Ride::real_test_hill(
-                    Lane::Groomed,
-                    setup,
-                    self.skier_tune.clone(),
-                    self.snow_tune.clone(),
-                ),
-            );
-            if let Some(w) = old.into_world() {
-                self.cached_world = Some(w);
-            }
-            self.finish_enter_skiing();
-            return Ok(());
-        }
-        if self.ride.hill.world().is_none()
-            && let Some(world) = self.cached_world.take()
-        {
-            let spawn = drop_spawn(&world, self.settings.drop_index.min(5))?;
-            self.ride = Ride::real_mountain(
-                world,
-                spawn,
-                setup,
-                self.skier_tune.clone(),
-                self.snow_tune.clone(),
-            )?;
-        }
-        if self.weather_key.as_ref() != Some(&desired_key)
-            && let Some(world) = self.ride.hill.world_mut()
-        {
-            world.apply_conditions(&preset, &self.snow_tune);
-            self.drop_infos = build_drop_infos(world);
-            self.weather_key = Some(desired_key);
-        }
-        if let Some(world) = self.ride.hill.world() {
-            let spawn = drop_spawn(world, self.settings.drop_index.min(5))?;
-            self.ride.reset_sim(
-                spawn,
-                setup,
-                self.skier_tune.clone(),
-                self.snow_tune.clone(),
-            );
-        }
-        self.finish_enter_skiing();
-        Ok(())
-    }
-
-    fn finish_enter_skiing(&mut self) {
-        self.sync_settings_to_subsystems();
-        self.replay_buffer.clear();
-        self.replay_player = None;
-        self.last_replay_frame = None;
-        self.trail.clear();
-        self.restart_hold_progress = 0.0;
-        self.crash_timer = 0.0;
-        self.camera
-            .set_mode(CamMode::from_preset(self.settings.camera));
-        self.camera.reset_cut();
-        self.last_snapshot = self.ride.snapshot().clone();
-        self.trail.record(&self.last_snapshot);
-        self.replay_buffer.record(&self.last_snapshot, &[], &[]);
-        self.set_screen(Screen::Skiing);
-    }
-
-    /// Enters Scout free-flight camera above the currently selected drop point.
-    pub fn enter_scout_from_overview(&mut self) {
-        self.play_ui(UiSound::Select);
-        self.scout_from_overview = true;
-        if let Some(world) = self.ride.hill.world() {
-            let idx = self.settings.drop_index.min(5);
-            if let Some(dp) = world.drop_points().get(idx) {
-                self.camera.snap_scout_to(dp.position, dp.facing);
-            }
-        } else {
-            let pos = self.last_snapshot.com;
-            self.camera.snap_scout_to(pos, DVec3::Z);
-        }
-        self.set_screen(Screen::Skiing);
-    }
-
-    /// Freezes the current replay clip (preserving the skiing approach before a
-    /// crash so crash replays show the full lead-in) and enters `Screen::Replay`.
-    pub fn enter_replay(&mut self) {
-        let clip = freeze_since_last_restart(&self.replay_buffer);
-        if clip.is_empty() {
-            self.show_banner("No run recorded yet", 2.0);
-            return;
-        }
-        let mut player = ReplayPlayer::new(clip, &*self.ride.hill, self.replay_cfg.clone());
-        player.set_reduced_motion(self.settings.reduced_motion);
-        if let Some(frame) = player.step(0.0, &*self.ride.hill) {
-            self.last_view = View::from_replay(&frame);
-            self.last_snapshot = frame.snapshot.clone();
-            self.last_replay_frame = Some(frame);
-        }
-        self.replay_player = Some(player);
-        self.play_ui(UiSound::Select);
-        self.set_screen(Screen::Replay);
-    }
-
-    /// Enters Look-Back mode framing the uphill face and skied trail.
-    pub fn enter_look_back(&mut self) {
-        self.camera.reset_look_back();
-        self.play_ui(UiSound::Select);
-        self.set_screen(Screen::LookBack);
-    }
-
-    /// Executes a UI command produced by pointer clicks or keyboard/gamepad menus.
-    pub fn apply_command(&mut self, cmd: UiCommand) {
-        match cmd {
-            UiCommand::None => {}
-            UiCommand::GoOverview => {
-                self.play_ui(UiSound::Select);
-                self.restore_world_if_needed();
-                self.set_screen(Screen::Overview);
-            }
-            UiCommand::DropTestHill => {
-                self.settings.drop_index = 6;
-                self.settings_dirty = true;
-                self.begin_drop_in();
-            }
-            UiCommand::OpenSettings => {
-                self.play_ui(UiSound::Select);
-                let return_to = match self.screen {
-                    Screen::Title => SettingsReturn::Title,
-                    Screen::Overview => SettingsReturn::Overview,
-                    _ => SettingsReturn::Pause,
-                };
-                self.settings_focus = 0;
-                self.set_screen(Screen::Settings { return_to });
-            }
-            UiCommand::Back => match self.screen {
-                Screen::Overview => {
-                    self.play_ui(UiSound::Back);
-                    self.set_screen(Screen::Title);
-                }
-                Screen::Settings { return_to } => {
-                    self.play_ui(UiSound::Back);
-                    self.settings_dirty = true;
-                    let target = match return_to {
-                        SettingsReturn::Title => Screen::Title,
-                        SettingsReturn::Overview => Screen::Overview,
-                        SettingsReturn::Pause => Screen::Pause,
-                    };
-                    self.set_screen(target);
-                }
-                Screen::Pause => {
-                    self.play_ui(UiSound::Back);
-                    self.set_screen(Screen::Skiing);
-                }
-                Screen::LookBack => {
-                    self.play_ui(UiSound::Back);
-                    self.set_screen(Screen::Skiing);
-                }
-                Screen::Replay => {
-                    self.play_ui(UiSound::Back);
-                    self.replay_player = None;
-                    self.last_replay_frame = None;
-                    self.last_snapshot = self.ride.snapshot().clone();
-                    self.set_screen(Screen::Skiing);
-                }
-                _ => {}
-            },
-            UiCommand::Quit => {
-                self.quit_requested = true;
-            }
-            UiCommand::DropIn => self.begin_drop_in(),
-            UiCommand::ScoutDrop => self.enter_scout_from_overview(),
-            UiCommand::SelectDrop(i) => {
-                self.settings.drop_index = i.min(6);
-                self.settings_dirty = true;
-                self.play_ui(UiSound::Move);
-            }
-            UiCommand::SelectOverviewTab(tab) => {
-                if self.overview_tab != tab {
-                    self.overview_tab = tab;
-                    self.play_ui(UiSound::Move);
-                }
-            }
-            UiCommand::SelectWeather(i) => {
-                self.settings.weather_index = i.min(4);
-                self.settings_dirty = true;
-                self.sync_settings_to_subsystems();
-                self.play_ui(UiSound::Move);
-            }
-            UiCommand::SelectSki(ski) => {
-                self.settings.ski = ski;
-                self.settings_dirty = true;
-                self.play_ui(UiSound::Move);
-            }
-            UiCommand::SelectTimeOfDay(tod) => {
-                self.settings.time_of_day = tod;
-                self.settings_dirty = true;
-                self.sync_settings_to_subsystems();
-                self.play_ui(UiSound::Move);
-            }
-            UiCommand::Resume => {
-                self.play_ui(UiSound::Select);
-                self.set_screen(Screen::Skiing);
-            }
-            UiCommand::RestartRun => {
-                self.play_ui(UiSound::Drop);
-                let target = self.ride.pin().or_else(|| Some(self.ride.spawn()));
-                self.ride.restart(target);
-                self.last_snapshot = self.ride.snapshot().clone();
-                self.crash_timer = 0.0;
-                self.restart_hold_progress = 0.0;
-                self.camera.reset_cut();
-                self.set_screen(Screen::Skiing);
-            }
-            UiCommand::EnterLookBack => self.enter_look_back(),
-            UiCommand::EnterReplay => self.enter_replay(),
-            UiCommand::ClearTracks => {
-                self.play_ui(UiSound::Select);
-                self.ride.clear_tracks();
-                self.trail.clear();
-                self.show_banner("Fresh snow — tracks cleared", 2.2);
-            }
-            UiCommand::CycleOverlay => {
-                self.overlay = self.overlay.cycle();
-                self.play_ui(UiSound::Move);
-            }
-            UiCommand::ReplayTogglePause => {
-                if let Some(p) = &mut self.replay_player {
-                    replay_toggle_pause(p);
-                    self.play_ui(UiSound::Select);
-                }
-            }
-            UiCommand::ReplayToggleSlowMo => {
-                if let Some(p) = &mut self.replay_player {
-                    toggle_slow_motion(p);
-                    self.play_ui(UiSound::Move);
-                }
-            }
-            UiCommand::ReplayNextShot => {
-                if let Some(p) = &mut self.replay_player {
-                    next_shot(p);
-                    self.play_ui(UiSound::Move);
-                }
-            }
-            UiCommand::ReplayPrevShot => {
-                if let Some(p) = &mut self.replay_player {
-                    prev_shot(p);
-                    self.play_ui(UiSound::Move);
-                }
-            }
-            UiCommand::ReplayToggleOrbit => {
-                if let Some(p) = &mut self.replay_player {
-                    if p.is_free_orbit() {
-                        exit_free_orbit(p);
-                    } else {
-                        enter_free_orbit(p);
-                    }
-                    self.play_ui(UiSound::Move);
-                }
-            }
-            UiCommand::ReplayScrub(t) => {
-                if let Some(p) = &mut self.replay_player {
-                    scrub(p, t);
-                }
-            }
-            UiCommand::ExitReplay => self.apply_command(UiCommand::Back),
-            UiCommand::SaveSettings => {
-                self.settings_dirty = true;
-                self.sync_settings_to_subsystems();
-            }
-        }
-    }
-
-    fn restore_world_if_needed(&mut self) {
-        if self.ride.hill.world().is_none()
-            && let Some(world) = self.cached_world.take()
-        {
-            let preset = self.active_weather();
-            let setup = build_setup(&self.settings, &preset);
-            if let Ok(spawn) = drop_spawn(&world, self.settings.drop_index.min(5))
-                && let Ok(ride) = Ride::real_mountain(
-                    world,
-                    spawn,
-                    setup,
-                    self.skier_tune.clone(),
-                    self.snow_tune.clone(),
-                )
-            {
-                self.ride = ride;
-            }
-        }
-    }
-
     /// Advances the entire session by one frame (`dt` seconds).
     ///
     /// Guarantees **pause exactness**: while in `Screen::Pause` (or `Settings`
     /// opened from Pause), zero simulation ticks run and `Ride` remainder is
     /// completely untouched.
     pub fn step_frame(&mut self, dt: f64, input: InputFrame, look: DVec2, actions: MenuActions) {
+        // A retained pose can span many redraws. Events belong to one frame.
+        self.last_snapshot.events.clear();
+        // Shared menu/ski buttons (A, X, Y, Enter and Space) must be
+        // released after navigation before they can act on the skier.
+        if self.screen != Screen::Skiing || self.scout_from_overview {
+            self.menu_buttons = input.buttons;
+            self.menu_extend = actions.confirm && input.right_trigger == u16::MAX
+                || self.menu_extend && input.right_trigger != 0;
+        }
+        self.menu_buttons.0 &= input.buttons.0;
+        self.menu_extend &= input.right_trigger != 0;
+        // Space doubles as menu confirm but controls elevation or zoom in camera views.
+        // Enter and pad A also set POLE_PUSH, even with a trigger held.
+        let camera_confirm = actions.confirm
+            && (input.right_trigger != u16::MAX || input.buttons.has(Buttons::POLE_PUSH));
         let dt_clamped = dt.clamp(0.0, 0.05);
         if self.settings.reduced_motion {
             self.transition_t = 1.0;
@@ -887,473 +527,17 @@ impl GameSession {
         }
 
         match self.screen {
-            Screen::Loading { next } => {
-                if let Some(res) = self.loader.poll() {
-                    match res {
-                        Ok(world) => {
-                            self.drop_infos = build_drop_infos(&world);
-                            let preset = self.active_weather();
-                            let setup = build_setup(&self.settings, &preset);
-                            let idx = self.settings.drop_index.min(5);
-                            let spawn = drop_spawn(&world, idx).unwrap_or_default();
-                            if let Ok(ride) = Ride::real_mountain(
-                                world,
-                                spawn,
-                                setup,
-                                self.skier_tune.clone(),
-                                self.snow_tune.clone(),
-                            ) {
-                                self.ride = ride;
-                                self.weather_key = Some(WeatherKey {
-                                    weather_index: self.settings.weather_index,
-                                    custom: self.settings.custom_weather,
-                                    snow_tune: self.snow_tune.clone(),
-                                });
-                                self.last_snapshot = self.ride.snapshot().clone();
-                            }
-                            match next {
-                                PostLoadTarget::Title => {
-                                    self.camera.set_mode(CamMode::Chase);
-                                    self.camera.reset_cut();
-                                    self.set_screen(Screen::Title);
-                                }
-                                PostLoadTarget::DropIn => self.finish_enter_skiing(),
-                            }
-                        }
-                        Err(err) => {
-                            log::error!("world load error: {err}");
-                            self.load_error = Some(err);
-                            self.set_screen(Screen::Title);
-                        }
-                    }
-                }
-            }
-
-            Screen::Title => {
-                // Live attract scene: real physics skier carving down the mountain.
-                let pilot_input = self.attract.input(&self.last_snapshot, dt_clamped);
-                let snap = self.ride.advance(dt_clamped, pilot_input);
-                if snap.com.z > 2950.0 {
-                    let spawn = self.ride.spawn();
-                    self.ride.restart(Some(spawn));
-                }
-                self.last_snapshot = snap;
-                self.camera.set_mode(CamMode::Chase);
-                self.last_view = self.camera.update(
-                    &self.last_snapshot,
-                    &*self.ride.hill,
-                    dt_clamped,
-                    InputFrame::default(),
-                    DVec2::ZERO,
-                );
-
-                // Keyboard / gamepad navigation on Title.
-                let count = if cfg!(target_arch = "wasm32") { 3 } else { 4 };
-                if actions.up {
-                    self.title_focus = (self.title_focus + count - 1) % count;
-                    self.play_ui(UiSound::Move);
-                }
-                if actions.down {
-                    self.title_focus = (self.title_focus + 1) % count;
-                    self.play_ui(UiSound::Move);
-                }
-                if actions.confirm {
-                    match self.title_focus {
-                        0 => self.apply_command(UiCommand::GoOverview),
-                        1 => self.apply_command(UiCommand::DropTestHill),
-                        2 => self.apply_command(UiCommand::OpenSettings),
-                        _ => self.apply_command(UiCommand::Quit),
-                    }
-                }
-            }
-
-            Screen::Overview => {
-                // Frame the selected drop point live on the 3D mountain.
-                if let Some(world) = self.ride.hill.world() {
-                    self.last_view = self.camera.overview_view(
-                        world,
-                        self.settings.drop_index.min(5),
-                        look,
-                        dt_clamped,
-                    );
-                } else {
-                    self.last_view = self.camera.update(
-                        &self.last_snapshot,
-                        &*self.ride.hill,
-                        dt_clamped,
-                        InputFrame::default(),
-                        look,
-                    );
-                }
-
-                if actions.tab_prev {
-                    self.overview_tab = self.overview_tab.prev();
-                    self.play_ui(UiSound::Move);
-                }
-                if actions.tab_next {
-                    self.overview_tab = self.overview_tab.next();
-                    self.play_ui(UiSound::Move);
-                }
-                if actions.back {
-                    self.apply_command(UiCommand::Back);
-                } else if actions.action_y {
-                    self.apply_command(UiCommand::ScoutDrop);
-                } else if actions.confirm {
-                    self.apply_command(UiCommand::DropIn);
-                } else {
-                    match self.overview_tab {
-                        OverviewTab::DropPoint => {
-                            if actions.up {
-                                self.settings.drop_index = (self.settings.drop_index + 6) % 7;
-                                self.settings_dirty = true;
-                                self.play_ui(UiSound::Move);
-                            }
-                            if actions.down {
-                                self.settings.drop_index = (self.settings.drop_index + 1) % 7;
-                                self.settings_dirty = true;
-                                self.play_ui(UiSound::Move);
-                            }
-                        }
-                        OverviewTab::Conditions => {
-                            if actions.up {
-                                self.settings.weather_index = (self.settings.weather_index + 4) % 5;
-                                self.settings_dirty = true;
-                                self.sync_settings_to_subsystems();
-                                self.play_ui(UiSound::Move);
-                            }
-                            if actions.down {
-                                self.settings.weather_index = (self.settings.weather_index + 1) % 5;
-                                self.settings_dirty = true;
-                                self.sync_settings_to_subsystems();
-                                self.play_ui(UiSound::Move);
-                            }
-                        }
-                        OverviewTab::GearAndLight => {
-                            if actions.left || actions.right {
-                                let idx = SkiPreset::ALL
-                                    .iter()
-                                    .position(|&s| s == self.settings.ski)
-                                    .unwrap_or(1);
-                                let next = if actions.right {
-                                    (idx + 1) % SkiPreset::ALL.len()
-                                } else {
-                                    (idx + SkiPreset::ALL.len() - 1) % SkiPreset::ALL.len()
-                                };
-                                self.settings.ski = SkiPreset::ALL[next];
-                                self.settings_dirty = true;
-                                self.play_ui(UiSound::Move);
-                            }
-                            if actions.up || actions.down {
-                                let idx = TimeOfDay::ALL
-                                    .iter()
-                                    .position(|&t| t == self.settings.time_of_day)
-                                    .unwrap_or(3);
-                                let next = if actions.down {
-                                    (idx + 1) % TimeOfDay::ALL.len()
-                                } else {
-                                    (idx + TimeOfDay::ALL.len() - 1) % TimeOfDay::ALL.len()
-                                };
-                                self.settings.time_of_day = TimeOfDay::ALL[next];
-                                self.settings_dirty = true;
-                                self.sync_settings_to_subsystems();
-                                self.play_ui(UiSound::Move);
-                            }
-                        }
-                    }
-                }
-            }
-
-            Screen::Skiing => {
-                // Scout launched from overview: Back returns to overview, Confirm drops in!
-                if self.scout_from_overview && self.camera.mode == CamMode::Scout {
-                    if actions.back {
-                        self.scout_from_overview = false;
-                        self.play_ui(UiSound::Back);
-                        self.set_screen(Screen::Overview);
-                        return;
-                    }
-                    if actions.confirm {
-                        self.begin_drop_in();
-                        return;
-                    }
-                    self.last_view = self.camera.update(
-                        &self.last_snapshot,
-                        &*self.ride.hill,
-                        dt_clamped,
-                        input,
-                        look,
-                    );
-                    return;
-                }
-
-                if actions.pause {
-                    self.pause_focus = 0;
-                    self.play_ui(UiSound::Back);
-                    self.set_screen(Screen::Pause);
-                    return;
-                }
-                if actions.look_back {
-                    self.enter_look_back();
-                    return;
-                }
-                if actions.camera_cycle {
-                    self.camera.cycle_ski_mode();
-                    self.play_ui(UiSound::Move);
-                    self.show_banner(format!("Camera: {}", self.camera.mode.label()), 1.4);
-                }
-
-                // After a crash has settled, Y/North launches instant Replay!
-                if self.last_snapshot.mode == SkierMode::Crashed
-                    && self.crash_timer > 0.6
-                    && actions.action_y
-                {
-                    self.enter_replay();
-                    return;
-                }
-
-                let in_scout = self.camera.mode == CamMode::Scout;
-                let sim_input = if in_scout {
-                    InputFrame::default()
-                } else {
-                    input
-                };
-
-                // Track hold-to-restart ring progress (mirrors Sim::falls.hold = 0.35 s).
-                let hold_limit = self.ride.sim().map_or(0.35, |s| s.falls.hold);
-                if sim_input.buttons.has(Buttons::RESTART) {
-                    self.restart_hold_progress =
-                        (self.restart_hold_progress + (dt_clamped / hold_limit) as f32).min(1.0);
-                } else {
-                    self.restart_hold_progress = 0.0;
-                }
-
-                let pin_now = sim_input.buttons.has(Buttons::SET_PIN);
-                if pin_now && !self.prev_pin_button && self.last_snapshot.mode != SkierMode::Crashed
-                {
-                    self.pin_toast_timer = 1.6;
-                    self.play_ui(UiSound::Select);
-                }
-                self.prev_pin_button = pin_now;
-
-                // Advance real 1000 Hz physics!
-                let snap = self.ride.advance(dt_clamped, sim_input);
-                if snap.events.iter().any(|e| matches!(e, SimEvent::Restart)) {
-                    self.crash_timer = 0.0;
-                    self.restart_hold_progress = 0.0;
-                    self.camera.reset_cut();
-                    self.camera_cut_needed = true;
-                }
-                if snap.mode == SkierMode::Crashed {
-                    self.crash_timer += dt_clamped;
-                } else {
-                    self.crash_timer = 0.0;
-                }
-
-                let marks = self.ride.take_replay_marks();
-                self.replay_buffer.record(&snap, &[], &marks);
-                self.trail.record(&snap);
-                self.last_snapshot = snap;
-
-                self.last_view = self.camera.update(
-                    &self.last_snapshot,
-                    &*self.ride.hill,
-                    dt_clamped,
-                    input,
-                    look,
-                );
-            }
-
+            Screen::Loading { next } => self.step_loading(next),
+            Screen::Title => self.step_title(dt_clamped, actions),
+            Screen::Overview => self.step_overview(dt_clamped, look, actions),
+            Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),
             Screen::LookBack => {
-                if actions.back || actions.look_back {
-                    self.apply_command(UiCommand::Back);
-                    return;
-                }
-                if actions.action_y || actions.confirm {
-                    self.apply_command(UiCommand::CycleOverlay);
-                }
-                if actions.action_x {
-                    self.enter_replay();
-                    return;
-                }
-                let orbit = DVec2::new(look.x + input.steer() * 0.9, look.y + input.stance() * 0.7);
-                let zoom = input.right() - input.left();
-                self.last_view = self.camera.look_back_view(
-                    &self.trail,
-                    self.last_snapshot.com,
-                    &*self.ride.hill,
-                    orbit,
-                    zoom,
-                    dt_clamped,
-                );
+                self.step_look_back(dt_clamped, input, look, actions, camera_confirm)
             }
-
-            Screen::Replay => {
-                if actions.back {
-                    self.apply_command(UiCommand::ExitReplay);
-                    return;
-                }
-                if actions.confirm {
-                    self.apply_command(UiCommand::ReplayTogglePause);
-                }
-                if actions.slow_mo {
-                    self.apply_command(UiCommand::ReplayToggleSlowMo);
-                }
-                if actions.tab_next {
-                    self.apply_command(UiCommand::ReplayNextShot);
-                }
-                if actions.tab_prev {
-                    self.apply_command(UiCommand::ReplayPrevShot);
-                }
-                if actions.free_orbit {
-                    self.apply_command(UiCommand::ReplayToggleOrbit);
-                }
-                if let Some(player) = &mut self.replay_player {
-                    if player.is_free_orbit() {
-                        let yaw = (look.x + input.steer()) * dt_clamped * 1.8;
-                        let pitch = (look.y + input.stance()) * dt_clamped * 1.2;
-                        let zoom = (input.left() - input.right()) * dt_clamped * 9.0;
-                        if yaw.abs() > 1e-5 || pitch.abs() > 1e-5 || zoom.abs() > 1e-5 {
-                            orbit_camera(player, yaw, pitch, zoom);
-                        }
-                    } else {
-                        if actions.left {
-                            scrub_delta(player, -0.75);
-                        }
-                        if actions.right {
-                            scrub_delta(player, 0.75);
-                        }
-                    }
-                    if let Some(frame) = player.step(dt_clamped, &*self.ride.hill) {
-                        if frame.cut {
-                            self.camera_cut_needed = true;
-                        }
-                        self.last_view = View::from_replay(&frame);
-                        self.last_snapshot = frame.snapshot.clone();
-                        self.last_replay_frame = Some(frame);
-                    }
-                }
-            }
-
-            Screen::Pause => {
-                // Exact pause: DO NOT step `self.ride` or mutate its remainder!
-                let count = if cfg!(target_arch = "wasm32") { 7 } else { 8 };
-                if actions.pause || actions.back {
-                    self.apply_command(UiCommand::Resume);
-                    return;
-                }
-                if actions.up {
-                    self.pause_focus = (self.pause_focus + count - 1) % count;
-                    self.play_ui(UiSound::Move);
-                }
-                if actions.down {
-                    self.pause_focus = (self.pause_focus + 1) % count;
-                    self.play_ui(UiSound::Move);
-                }
-                if actions.confirm {
-                    match self.pause_focus {
-                        0 => self.apply_command(UiCommand::Resume),
-                        1 => self.apply_command(UiCommand::RestartRun),
-                        2 => self.apply_command(UiCommand::EnterLookBack),
-                        3 => self.apply_command(UiCommand::EnterReplay),
-                        4 => self.apply_command(UiCommand::GoOverview),
-                        5 => self.apply_command(UiCommand::ClearTracks),
-                        6 => self.apply_command(UiCommand::OpenSettings),
-                        _ => self.apply_command(UiCommand::Quit),
-                    }
-                }
-            }
-
-            Screen::Settings { return_to } => {
-                // Keep live attract view gently animated only when opened from Title.
-                if return_to == SettingsReturn::Title {
-                    let pilot_input = self.attract.input(&self.last_snapshot, dt_clamped);
-                    self.last_snapshot = self.ride.advance(dt_clamped, pilot_input);
-                    self.last_view = self.camera.update(
-                        &self.last_snapshot,
-                        &*self.ride.hill,
-                        dt_clamped,
-                        InputFrame::default(),
-                        DVec2::ZERO,
-                    );
-                }
-                if actions.back {
-                    self.apply_command(UiCommand::Back);
-                    return;
-                }
-                const ROW_COUNT: usize = 14;
-                if actions.up {
-                    self.settings_focus = (self.settings_focus + ROW_COUNT - 1) % ROW_COUNT;
-                    self.play_ui(UiSound::Move);
-                }
-                if actions.down {
-                    self.settings_focus = (self.settings_focus + 1) % ROW_COUNT;
-                    self.play_ui(UiSound::Move);
-                }
-                if actions.left || actions.right || actions.confirm {
-                    let dir: i32 = if actions.left { -1 } else { 1 };
-                    self.adjust_setting_row(self.settings_focus, dir);
-                }
-            }
+            Screen::Replay => self.step_replay(dt_clamped, input, look, actions, camera_confirm),
+            Screen::Pause => self.step_pause(actions),
+            Screen::Settings { return_to } => self.step_settings(return_to, dt_clamped, actions),
         }
-    }
-
-    fn adjust_setting_row(&mut self, row: usize, dir: i32) {
-        let step = 0.05 * dir as f32;
-        match row {
-            0 => {
-                let all = [Assist::Raw, Assist::SkilledLegs, Assist::TrainingWheels];
-                let i = all
-                    .iter()
-                    .position(|&a| a == self.settings.assist)
-                    .unwrap_or(1);
-                self.settings.assist = all[(i as i32 + dir).rem_euclid(3) as usize];
-            }
-            1 => {
-                self.settings.scheme = match self.settings.scheme {
-                    ControlScheme::ExtendFlex => ControlScheme::PopDrift,
-                    ControlScheme::PopDrift => ControlScheme::ExtendFlex,
-                };
-            }
-            2 => {
-                let i = CameraPreset::ALL
-                    .iter()
-                    .position(|&c| c == self.settings.camera)
-                    .unwrap_or(0);
-                self.settings.camera = CameraPreset::ALL[(i as i32 + dir).rem_euclid(3) as usize];
-                self.camera
-                    .set_mode(CamMode::from_preset(self.settings.camera));
-            }
-            3 => {
-                self.settings.fov = (self.settings.fov + 2.0 * dir as f32).clamp(42.0, 95.0);
-            }
-            4 => {
-                self.settings.tier = match self.settings.tier {
-                    GraphicsTier::High => GraphicsTier::Medium,
-                    GraphicsTier::Medium => GraphicsTier::High,
-                };
-            }
-            5 => self.settings.volumes.master = (self.settings.volumes.master + step).clamp(0., 1.),
-            6 => self.settings.volumes.snow = (self.settings.volumes.snow + step).clamp(0., 1.),
-            7 => self.settings.volumes.wind = (self.settings.volumes.wind + step).clamp(0., 1.),
-            8 => {
-                self.settings.volumes.ambience =
-                    (self.settings.volumes.ambience + step).clamp(0., 1.)
-            }
-            9 => self.settings.volumes.ui = (self.settings.volumes.ui + step).clamp(0., 1.),
-            10 => self.settings.rumble = (self.settings.rumble + step).clamp(0., 1.),
-            11 => {
-                self.settings.hud = match self.settings.hud {
-                    HudMode::Off => HudMode::Minimal,
-                    HudMode::Minimal => HudMode::Off,
-                };
-            }
-            12 => self.settings.reduced_motion = !self.settings.reduced_motion,
-            13 => self.settings.invert_look_y = !self.settings.invert_look_y,
-            _ => return,
-        }
-        self.settings_dirty = true;
-        self.sync_settings_to_subsystems();
-        self.play_ui(UiSound::Move);
     }
 }
 
@@ -1375,217 +559,5 @@ fn build_setup(settings: &UserSettings, preset: &WeatherPreset) -> Setup {
     }
 }
 
-fn build_drop_infos(world: &World) -> Vec<DropInfo> {
-    let valley_y = world.ground().iter().copied().fold(f32::INFINITY, f32::min) as f64;
-    let mut infos: Vec<DropInfo> = world
-        .drop_points()
-        .iter()
-        .enumerate()
-        .map(|(i, dp)| {
-            let s = world.surface(dp.position.x, dp.position.z);
-            let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees().round() as i32;
-            DropInfo {
-                name: dp.name.clone(),
-                elevation_m: dp.position.y.round() as i32,
-                vertical_m: (dp.position.y - valley_y).max(0.0).round() as i32,
-                pitch_deg: pitch,
-                tagline: DROP_TAGLINES
-                    .get(i)
-                    .copied()
-                    .unwrap_or("Alpine freeride face"),
-                is_test_hill: false,
-            }
-        })
-        .collect();
-    infos.push(DropInfo {
-        name: "Test Hill".into(),
-        elevation_m: 220,
-        vertical_m: 205,
-        pitch_deg: 25,
-        tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully",
-        is_test_hill: true,
-    });
-    infos
-}
-
-fn fallback_drop_infos() -> Vec<DropInfo> {
-    let names = [
-        "Summit Bowl",
-        "North Couloir",
-        "Spine Ridge",
-        "Blue Amphitheatre",
-        "Pillow Glades",
-        "Piste Express",
-    ];
-    let mut infos: Vec<DropInfo> = names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| DropInfo {
-            name: (*name).into(),
-            elevation_m: 2800 - i as i32 * 40,
-            vertical_m: 1180 - i as i32 * 40,
-            pitch_deg: 32,
-            tagline: DROP_TAGLINES[i],
-            is_test_hill: false,
-        })
-        .collect();
-    infos.push(DropInfo {
-        name: "Test Hill".into(),
-        elevation_m: 220,
-        vertical_m: 205,
-        pitch_deg: 25,
-        tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully",
-        is_test_hill: true,
-    });
-    infos
-}
-
-/// Freezes the replay buffer from the last `SimEvent::Restart` onward, so a
-/// crash replay keeps both the skiing approach AND the ragdoll impact.
-fn freeze_since_last_restart(buf: &ReplayBuffer) -> ReplayClip {
-    let full = buf.freeze_clip();
-    if full.is_empty() {
-        return full;
-    }
-    let last_restart_time = full
-        .events
-        .iter()
-        .rev()
-        .find(|e| matches!(e.event, SimEvent::Restart))
-        .map(|e| e.record_time);
-    let Some(cutoff) = last_restart_time else {
-        return full;
-    };
-    let clipped = ReplayClip {
-        snapshots: full
-            .snapshots
-            .iter()
-            .filter(|s| s.record_time >= cutoff)
-            .cloned()
-            .collect(),
-        events: full
-            .events
-            .iter()
-            .copied()
-            .filter(|e| e.record_time >= cutoff)
-            .collect(),
-        spray: full
-            .spray
-            .iter()
-            .copied()
-            .filter(|s| s.record_time >= cutoff)
-            .collect(),
-        marks: full
-            .marks
-            .iter()
-            .copied()
-            .filter(|m| m.record_time >= cutoff)
-            .collect(),
-    };
-    if clipped.duration() >= 1.5 && clipped.snapshots.len() >= 10 {
-        clipped
-    } else {
-        full
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::settings::MemoryStorage;
-
-    #[test]
-    fn state_transitions_cover_full_flow_and_pause_is_exact() {
-        let mut session = GameSession::new_sync(UserSettings::default(), false).unwrap();
-        assert_eq!(session.screen, Screen::Title);
-        assert!(!session.wants_active_haptics());
-
-        // Title -> Overview -> Drop In -> Skiing
-        session.apply_command(UiCommand::GoOverview);
-        assert_eq!(session.screen, Screen::Overview);
-        assert!(!session.wants_active_haptics());
-
-        session.settings.drop_index = 6; // Test Hill for fast unit test
-        session.begin_drop_in();
-        assert_eq!(session.screen, Screen::Skiing);
-        assert!(session.wants_active_haptics());
-
-        // Ski for 0.5 s
-        let carve = InputFrame::from_axes(0.3, 0.1, 0.2, 0.0, Buttons::default());
-        for _ in 0..30 {
-            session.step_frame(1.0 / 60.0, carve, DVec2::ZERO, MenuActions::default());
-        }
-        let before_pause = session.ride.snapshot().clone();
-
-        // Pause for 5 seconds of frames: simulation must NOT advance by even 1 tick!
-        session.step_frame(
-            1.0 / 60.0,
-            InputFrame::default(),
-            DVec2::ZERO,
-            MenuActions {
-                pause: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!(session.screen, Screen::Pause);
-        assert!(!session.wants_active_haptics());
-        assert!(session.wants_paused_audio());
-
-        for _ in 0..300 {
-            session.step_frame(1.0 / 60.0, carve, DVec2::ZERO, MenuActions::default());
-        }
-        assert_eq!(session.ride.snapshot().tick, before_pause.tick);
-        assert_eq!(session.ride.snapshot().pelvis, before_pause.pelvis);
-
-        // Pause -> Settings -> Back -> Pause -> Resume
-        session.apply_command(UiCommand::OpenSettings);
-        assert_eq!(
-            session.screen,
-            Screen::Settings {
-                return_to: SettingsReturn::Pause
-            }
-        );
-        session.apply_command(UiCommand::Back);
-        assert_eq!(session.screen, Screen::Pause);
-        session.apply_command(UiCommand::Resume);
-        assert_eq!(session.screen, Screen::Skiing);
-
-        // Pin via InputFrame, ski on, return via hold RESTART
-        session.step_frame(
-            1.0 / 60.0,
-            InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::SET_PIN),
-            DVec2::ZERO,
-            MenuActions::default(),
-        );
-        assert!(session.ride.pin().is_some());
-
-        // Look-Back & Replay transitions
-        session.apply_command(UiCommand::EnterLookBack);
-        assert_eq!(session.screen, Screen::LookBack);
-        assert!(!session.wants_active_haptics());
-        let before_overlay = session.overlay;
-        session.apply_command(UiCommand::CycleOverlay);
-        assert_ne!(session.overlay, before_overlay);
-
-        session.apply_command(UiCommand::EnterReplay);
-        assert_eq!(session.screen, Screen::Replay);
-        assert!(session.replay_player.is_some());
-        session.step_frame(
-            1.0 / 60.0,
-            InputFrame::default(),
-            DVec2::ZERO,
-            MenuActions::default(),
-        );
-        assert!(session.last_replay_frame.is_some());
-
-        session.apply_command(UiCommand::ExitReplay);
-        assert_eq!(session.screen, Screen::Skiing);
-
-        // Settings persistence check
-        let store = MemoryStorage::default();
-        session.settings.fov = 65.0;
-        session.settings_dirty = true;
-        session.flush_settings(&store);
-        assert_eq!(UserSettings::load(&store).fov, 65.0);
-    }
-}
+mod tests;

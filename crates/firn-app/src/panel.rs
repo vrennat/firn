@@ -2,14 +2,14 @@
 //! edge), live `SkierTuning` and `SnowTuning` editing, A/B parameter slots with
 //! one-key swap restarting from the same state, and input recording to/from file.
 
-use crate::{camera, render::Renderer, ride::Ride, settings};
-use egui::{Color32, Pos2, Stroke, Ui, pos2, vec2};
-use firn_sim::{
-    sim::{Recording, Spawn},
-    skier::SkierTuning,
-    snapshot::Snapshot,
-    snow::SnowTuning,
+use crate::{
+    camera,
+    render::Renderer,
+    ride::{RecordedRun, Ride},
+    settings,
 };
+use egui::{Color32, Pos2, Stroke, Ui, pos2, vec2};
+use firn_sim::{sim::Spawn, skier::SkierTuning, snapshot::Snapshot, snow::SnowTuning};
 use ron::Value;
 use std::collections::VecDeque;
 
@@ -32,7 +32,7 @@ struct SlotSnapshot {
     snow: SnowTuning,
     render: settings::Settings,
     camera: camera::Settings,
-    spawn: Spawn,
+    start: (Option<u64>, Spawn),
 }
 
 /// Actions requested from the tuning panel back to the shell.
@@ -206,20 +206,20 @@ impl TuningPanel {
         snow: &SnowTuning,
         render: settings::Settings,
         cam: camera::Settings,
-        spawn: Spawn,
+        start: (Option<u64>, Spawn),
     ) {
         let i = idx.min(1);
         // Keep the same starting spawn across A and B when one already exists so
         // A/B comparisons always restart from the exact same spot.
-        let shared_spawn = self.slots[1 - i]
+        let start = self.slots[1 - i]
             .as_ref()
-            .map_or(spawn, |other| other.spawn);
+            .map_or(start, |other| other.start);
         self.slots[i] = Some(SlotSnapshot {
             skier: skier.clone(),
             snow: snow.clone(),
             render,
             camera: cam,
-            spawn: shared_spawn,
+            start,
         });
         self.active_slot = i;
         self.status = format!("Saved Slot {}", if i == 0 { "A" } else { "B" });
@@ -233,19 +233,14 @@ impl TuningPanel {
         snow: &mut SnowTuning,
         render: &mut settings::Settings,
         cam: &mut camera::Settings,
-    ) -> Option<Spawn> {
+    ) -> Option<(Option<u64>, Spawn)> {
         let next = 1 - self.active_slot;
-        let slot = self.slots[next].as_ref()?.clone();
-        self.active_slot = next;
-        *skier = slot.skier;
-        *snow = slot.snow;
-        *render = slot.render;
-        *cam = slot.camera;
+        let start = self.apply_slot(next, skier, snow, render, cam)?;
         self.status = format!(
             "Swapped to Slot {} & restarted",
             if next == 0 { "A" } else { "B" }
         );
-        Some(slot.spawn)
+        Some(start)
     }
 
     pub fn apply_slot(
@@ -255,7 +250,7 @@ impl TuningPanel {
         snow: &mut SnowTuning,
         render: &mut settings::Settings,
         cam: &mut camera::Settings,
-    ) -> Option<Spawn> {
+    ) -> Option<(Option<u64>, Spawn)> {
         let i = idx.min(1);
         let slot = self.slots[i].as_ref()?.clone();
         self.active_slot = i;
@@ -264,11 +259,11 @@ impl TuningPanel {
         *render = slot.render;
         *cam = slot.camera;
         self.status = format!("Loaded Slot {} & restarted", if i == 0 { "A" } else { "B" });
-        Some(slot.spawn)
+        Some(slot.start)
     }
 
-    /// Saves a `Recording` to `self.record_path`.
-    pub fn save_recording_to_file(&mut self, rec: &Recording) {
+    /// Saves a `RecordedRun` to `self.record_path`.
+    pub fn save_recording_to_file(&mut self, rec: &RecordedRun) {
         match ron::to_string(rec) {
             Ok(text) => match std::fs::write(&self.record_path, text) {
                 Ok(()) => self.status = format!("Saved {}", self.record_path),
@@ -278,15 +273,32 @@ impl TuningPanel {
         }
     }
 
-    /// Loads a `Recording` from `self.record_path`.
-    pub fn load_recording_from_file(&mut self) -> Option<Recording> {
+    /// Loads a `RecordedRun` from `self.record_path`.
+    pub fn load_recording_from_file(
+        &mut self,
+        ride: &Ride,
+        mountain: Option<(u64, crate::game::WeatherKey)>,
+    ) -> Option<RecordedRun> {
         match std::fs::read_to_string(&self.record_path) {
-            Ok(text) => match ron::from_str::<Recording>(&text) {
+            Ok(text) => match ron::from_str::<RecordedRun>(&text) {
                 Ok(rec) => {
                     self.status = format!("Playing {}", self.record_path);
                     Some(rec)
                 }
                 Err(e) => {
+                    // Old files stored only sim input. They require the original
+                    // terrain and live tuning to be selected by the player.
+                    if let Ok(recording) = ron::from_str::<firn_sim::sim::Recording>(&text) {
+                        let sim = ride.sim()?;
+                        self.status = "Legacy recording uses current terrain and tuning".into();
+                        return Some(RecordedRun {
+                            pin: None,
+                            recording,
+                            skier: sim.skier.tune.clone(),
+                            snow: sim.snow.clone(),
+                            mountain,
+                        });
+                    }
                     self.status = format!("Parse error: {e}");
                     None
                 }
@@ -397,7 +409,8 @@ impl TuningPanel {
                     for (idx, key) in [(0, "A"), (1, "B")] {
                         if ui.button(format!("Save {key}")).clicked() {
                             let spawn = ride.sim().map_or_else(|| ride.spawn(), |sim| sim.here());
-                            self.save_slot(idx, skier_tune, snow_tune, r.cfg, *c, spawn);
+                            let seed = ride.hill.world().map(|w| w.seed());
+                            self.save_slot(idx, skier_tune, snow_tune, r.cfg, *c, (seed, spawn));
                         }
                         if ui
                             .add_enabled(
@@ -594,22 +607,46 @@ mod tests {
         let mut cam = camera::Settings::default();
 
         skier.most_edge = 1.05;
-        panel.save_slot(0, &skier, &snow, render, cam, spawn);
+        panel.save_slot(0, &skier, &snow, render, cam, (None, spawn));
 
         skier.most_edge = 1.25;
         let other_spawn = Spawn { x: 999.0, ..spawn };
-        panel.save_slot(1, &skier, &snow, render, cam, other_spawn);
+        panel.save_slot(1, &skier, &snow, render, cam, (None, other_spawn));
 
         let sp = panel
             .swap_ab(&mut skier, &mut snow, &mut render, &mut cam)
             .expect("slot A must exist");
-        assert_eq!(sp, spawn, "both A and B must restart from identical spawn");
+        assert_eq!(
+            sp,
+            (None, spawn),
+            "both A and B must restart from identical spawn"
+        );
         assert!((skier.most_edge - 1.05).abs() < 1e-9);
 
         let sp2 = panel
             .swap_ab(&mut skier, &mut snow, &mut render, &mut cam)
             .expect("slot B must exist");
-        assert_eq!(sp2, spawn);
+        assert_eq!(sp2, (None, spawn));
         assert!((skier.most_edge - 1.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn legacy_inputs_load_with_current_tuning() {
+        let ride = Ride::real_test_hill(
+            firn_sim::test_hill::Lane::Groomed,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        let mut rec = firn_sim::sim::Recording::new(ride.spawn(), Default::default());
+        rec.push(Default::default());
+        let mut panel = TuningPanel {
+            record_path: format!("legacy-test-{}.ron", std::process::id()),
+            ..Default::default()
+        };
+        std::fs::write(&panel.record_path, ron::to_string(&rec).unwrap()).unwrap();
+        let loaded = panel.load_recording_from_file(&ride, None);
+        std::fs::remove_file(&panel.record_path).unwrap();
+        assert_eq!(loaded.unwrap().recording, rec);
     }
 }

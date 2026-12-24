@@ -24,6 +24,10 @@ pub struct UiOverlay {
     headless_time: f64,
 }
 
+fn captures_keyboard(ctx: &egui::Context) -> bool {
+    ctx.text_edit_focused()
+}
+
 impl UiOverlay {
     /// Creates a windowed UI overlay bound to `window`.
     pub fn new_windowed(gpu: &Gpu, window: &Window, format: TextureFormat) -> Self {
@@ -71,7 +75,7 @@ impl UiOverlay {
     }
 
     pub fn wants_keyboard_input(&self) -> bool {
-        self.ctx.egui_wants_keyboard_input()
+        captures_keyboard(&self.ctx)
     }
 
     /// Renders the game UI (plus optional extra overlay like the native tuning
@@ -85,11 +89,30 @@ impl UiOverlay {
         device: InputDevice,
         extra: impl FnMut(&egui::Context, &mut GameSession),
     ) -> UiCommand {
-        let raw = self
+        let mut raw = self
             .winit_state
             .as_mut()
             .expect("windowed overlay")
             .take_egui_input(window);
+        // The shell already handled navigation. Do not also activate or edit
+        // the last clicked egui button or slider with the same keystroke.
+        if !self.wants_keyboard_input() {
+            raw.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::ArrowLeft
+                            | egui::Key::ArrowRight
+                            | egui::Key::ArrowDown
+                            | egui::Key::ArrowUp
+                            | egui::Key::Enter
+                            | egui::Key::Space
+                            | egui::Key::Tab,
+                        ..
+                    }
+                )
+            });
+        }
         let size = window.inner_size();
         let platform_output = self.run_and_paint(
             gpu,
@@ -143,7 +166,7 @@ impl UiOverlay {
         // Layout warm-up pass so newly opened Areas / ScrollAreas compute exact bounds.
         // Always flush `textures_delta` so the font atlas stays synchronized with `self.paint`.
         self.headless_time += 0.25;
-        let warmup = self.ctx.run_pass(make_raw(self.headless_time), |ctx| {
+        let mut warmup = self.ctx.run_pass(make_raw(self.headless_time), |ctx| {
             let scale = UiTheme::scale_for(ctx.content_rect());
             theme.apply_to_ctx(ctx, scale);
             let _ = screens::draw_screen(ctx, &theme, session, device, scale);
@@ -157,6 +180,7 @@ impl UiOverlay {
         for id in &warmup.textures_delta.free {
             self.paint.free_texture(id);
         }
+        warmup.textures_delta.clear();
         self.headless_time += 0.25;
         let _ = self.run_and_paint(
             gpu,
@@ -182,7 +206,7 @@ impl UiOverlay {
     ) -> egui::PlatformOutput {
         let mut cmd = UiCommand::None;
         let theme = self.theme;
-        let output = self.ctx.run_pass(raw, |ctx| {
+        let mut output = self.ctx.run_pass(raw, |ctx| {
             let scale = UiTheme::scale_for(ctx.content_rect());
             theme.apply_to_ctx(ctx, scale);
             cmd = screens::draw_screen(ctx, &theme, session, device, scale);
@@ -216,6 +240,21 @@ impl UiOverlay {
         for id in &output.textures_delta.free {
             self.paint.free_texture(id);
         }
+        output.textures_delta.clear();
         output.platform_output
     }
+}
+
+#[test]
+fn non_text_widget_focus_does_not_swallow_game_controls() {
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        egui::Area::new(egui::Id::unique("focus")).show(ctx, |ui| {
+            ui.button("Resume").request_focus();
+            assert!(!captures_keyboard(ctx));
+            ui.text_edit_singleline(&mut String::new()).request_focus();
+            assert!(captures_keyboard(ctx));
+        });
+    });
+    output.textures_delta.clear();
 }

@@ -116,7 +116,6 @@ struct FixedRing<T> {
 
 impl<T: Default + Clone> FixedRing<T> {
     fn with_capacity(cap: usize) -> Self {
-        let cap = cap.max(1);
         Self {
             slots: vec![T::default(); cap],
             head: 0,
@@ -161,7 +160,9 @@ impl<T: Default + Clone> FixedRing<T> {
     where
         T: Copy,
     {
-        *self.push_slot() = value;
+        if self.capacity() > 0 {
+            *self.push_slot() = value;
+        }
     }
 
     #[inline]
@@ -258,8 +259,8 @@ pub struct ReplayBuffer {
     record_time: f64,
     /// Last sim snapshot timestamp seen by [`Self::record`].
     last_sim_time: Option<f64>,
-    /// Last recorded snapshot time on `record_time`.
-    last_sample_record_time: Option<f64>,
+    /// Next sample deadline, independent of tick rounding.
+    next_sample_record_time: Option<f64>,
     last_pos: Option<DVec3>,
     last_mode: Option<SkierMode>,
     segment_id: u32,
@@ -271,54 +272,26 @@ impl ReplayBuffer {
         let duration_s = config.duration_s.max(1.0);
         let sample_hz = config.sample_hz.clamp(15, 240);
         let sample_dt = 1.0 / f64::from(sample_hz);
-        let cap = config
-            .hard_memory_cap_bytes
-            .max(size_of::<SnapshotSlot>() * 4);
-
+        let cap = config.hard_memory_cap_bytes;
         let snap_sz = size_of::<SnapshotSlot>();
         let event_sz = size_of::<TimedEvent>();
         let spray_sz = size_of::<TimedThrown>();
         let mark_sz = size_of::<TimedMark>();
 
-        let mut snap_cap = ((duration_s * f64::from(sample_hz)).ceil() as usize + 4).max(4);
-        let mut event_cap = config.max_events.max(32);
-        let mut spray_cap = config.max_spray.max(64);
-        let mut mark_cap = config.max_marks.max(64);
-
-        let total = |s, e, sp, m| s * snap_sz + e * event_sz + sp * spray_sz + m * mark_sz;
-
-        // Enforce hard memory cap: first trim auxiliary rings, then snapshots if needed.
-        if total(snap_cap, event_cap, spray_cap, mark_cap) > cap {
-            let min_aux = 32 * event_sz + 64 * spray_sz + 64 * mark_sz;
-            if snap_cap * snap_sz + min_aux > cap {
-                let avail_for_snaps = cap.saturating_sub(min_aux);
-                snap_cap = (avail_for_snaps / snap_sz).max(2);
-                event_cap = 32;
-                spray_cap = 64;
-                mark_cap = 64;
-            } else {
-                let avail_aux = cap - snap_cap * snap_sz;
-                let desired_aux = event_cap * event_sz + spray_cap * spray_sz + mark_cap * mark_sz;
-                let ratio = (avail_aux as f64) / (desired_aux.max(1) as f64);
-                event_cap = ((event_cap as f64 * ratio) as usize).max(16);
-                spray_cap = ((spray_cap as f64 * ratio) as usize).max(32);
-                mark_cap = ((mark_cap as f64 * ratio) as usize).max(32);
-            }
-            // Final tight trim in case of rounding.
-            while total(snap_cap, event_cap, spray_cap, mark_cap) > cap {
-                if mark_cap > 16 {
-                    mark_cap -= 1;
-                } else if spray_cap > 16 {
-                    spray_cap -= 1;
-                } else if event_cap > 8 {
-                    event_cap -= 1;
-                } else if snap_cap > 2 {
-                    snap_cap -= 1;
-                } else {
-                    break;
-                }
-            }
-        }
+        // Keep room for events and effects if at least two poses still fit.
+        let reserve =
+            (32 * event_sz + 64 * spray_sz + 64 * mark_sz).min(cap.saturating_sub(2 * snap_sz));
+        let requested = (duration_s * f64::from(sample_hz)).ceil() as usize;
+        let snap_cap = requested.saturating_add(4).min((cap - reserve) / snap_sz);
+        let mut remaining = cap - snap_cap * snap_sz;
+        let event_cap = config.max_events.min(remaining / event_sz);
+        remaining -= event_cap * event_sz;
+        let spray_bytes = config.max_spray.saturating_mul(spray_sz);
+        let mark_bytes = config.max_marks.saturating_mul(mark_sz);
+        let ratio = (remaining as f64 / (spray_bytes as f64 + mark_bytes as f64).max(1.0)).min(1.0);
+        let spray_cap = ((config.max_spray as f64 * ratio) as usize).min(remaining / spray_sz);
+        remaining -= spray_cap * spray_sz;
+        let mark_cap = config.max_marks.min(remaining / mark_sz);
 
         Self {
             duration_s,
@@ -332,7 +305,7 @@ impl ReplayBuffer {
             marks: FixedRing::with_capacity(mark_cap),
             record_time: 0.0,
             last_sim_time: None,
-            last_sample_record_time: None,
+            next_sample_record_time: None,
             last_pos: None,
             last_mode: None,
             segment_id: 0,
@@ -365,7 +338,7 @@ impl ReplayBuffer {
         self.marks.clear();
         self.record_time = 0.0;
         self.last_sim_time = None;
-        self.last_sample_record_time = None;
+        self.next_sample_record_time = None;
         self.last_pos = None;
         self.last_mode = None;
         self.segment_id = 0;
@@ -410,6 +383,9 @@ impl ReplayBuffer {
     ///
     /// Performs **zero heap allocations** in steady state.
     pub fn record(&mut self, snap: &Snapshot, thrown: &[Thrown], marks: &[SkiMark]) {
+        if self.snapshots.capacity() == 0 {
+            return;
+        }
         let pos = snapshot_anchor(snap);
         let mut is_cut = false;
         let has_restart = snap.events.iter().any(|e| matches!(e, SimEvent::Restart));
@@ -462,23 +438,25 @@ impl ReplayBuffer {
                 thrown: item,
             });
         }
-        for &mark in marks {
-            self.marks.push_copy(TimedMark {
-                record_time: t,
-                segment_id: seg,
-                mark,
-            });
-        }
+        self.record_marks(marks);
 
         // Fixed-rate snapshot capture, always forcing an exact frame on a cut or mode change.
         let mode_changed = self.last_mode.is_some_and(|m| m != snap.mode);
-        let due = match self.last_sample_record_time {
+        let due = match self.next_sample_record_time {
             None => true,
-            Some(prev) => is_cut || mode_changed || (t - prev) >= self.sample_dt - 1e-9,
+            Some(next) => is_cut || mode_changed || t >= next - 1e-9,
         };
         if due {
             self.snapshots.push_slot().write_from(t, seg, snap);
-            self.last_sample_record_time = Some(t);
+            let next = self.next_sample_record_time.unwrap_or(t);
+            if is_cut || t >= next - 1e-9 {
+                let base = if is_cut || t - next >= self.sample_dt {
+                    t
+                } else {
+                    next
+                };
+                self.next_sample_record_time = Some(base + self.sample_dt);
+            }
         }
 
         self.last_sim_time = Some(snap.time);
@@ -494,6 +472,17 @@ impl ReplayBuffer {
             self.events.drop_oldest_while(|e| e.record_time < cutoff);
             self.spray.drop_oldest_while(|s| s.record_time < cutoff);
             self.marks.drop_oldest_while(|m| m.record_time < cutoff);
+        }
+    }
+
+    /// Renderer drains marks once per draw, after the last physics tick.
+    pub(crate) fn record_marks(&mut self, marks: &[SkiMark]) {
+        for &mark in marks {
+            self.marks.push_copy(TimedMark {
+                record_time: self.record_time,
+                segment_id: self.segment_id,
+                mark,
+            });
         }
     }
 
@@ -551,7 +540,29 @@ impl ReplayBuffer {
 
     /// Freezes the entire currently buffered window into an immutable [`ReplayClip`].
     pub fn freeze_clip(&self) -> ReplayClip {
-        let snapshots: Vec<SnapshotSlot> = self.snapshots.iter().cloned().collect();
+        self.freeze(None)
+    }
+
+    /// Include the terminal pose so events after the last sample remain reachable.
+    pub(crate) fn freeze_through(&self, current: &Snapshot) -> ReplayClip {
+        let tail = self
+            .snapshots
+            .back()
+            .filter(|last| {
+                last.record_time < self.record_time && self.last_sim_time == Some(current.time)
+            })
+            .map(|_| current);
+        self.freeze(tail)
+    }
+
+    fn freeze(&self, tail: Option<&Snapshot>) -> ReplayClip {
+        let mut snapshots = Vec::with_capacity(self.snapshots.len() + usize::from(tail.is_some()));
+        snapshots.extend(self.snapshots.iter().cloned());
+        if let Some(snapshot) = tail {
+            let mut slot = SnapshotSlot::default();
+            slot.write_from(self.record_time, self.segment_id, snapshot);
+            snapshots.push(slot);
+        }
         let events: Vec<TimedEvent> = self.events.iter().copied().collect();
         let spray: Vec<TimedThrown> = self.spray.iter().copied().collect();
         let marks: Vec<TimedMark> = self.marks.iter().copied().collect();
@@ -725,7 +736,7 @@ fn interpolate_pair(a: &SnapshotSlot, b: &SnapshotSlot, record_time: f64) -> Sam
 
     // Never smear across a restart, teleport, or crash/ragdoll transition.
     if a.segment_id != b.segment_id || a.snapshot.mode != b.snapshot.mode {
-        let chosen = if alpha >= 0.5 { b } else { a };
+        let chosen = if record_time >= b.record_time { b } else { a };
         return SampledFrame {
             record_time: chosen.record_time,
             segment_id: chosen.segment_id,
