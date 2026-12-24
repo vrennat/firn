@@ -15,7 +15,7 @@ use std::path::Path;
 
 const DT: f64 = 1. / 60.;
 const FAR: [f64; 6] = [10., 30., 80., 200., 500., 1500.];
-/// How high the player's camera is over the snow, m.
+/// How high the player's camera is over the snow, m. `EYE` changes it.
 const EYE: f64 = 2.6;
 
 pub(super) fn env(name: &str, or: f64) -> f64 {
@@ -124,7 +124,7 @@ pub(super) fn run(
                 continue;
             }
             let look = DVec3::new(aim.x - at.x, 0., aim.z - at.z).normalize_or(DVec3::Z);
-            let eye = at.with_y(ride.hill.height(at.x, at.z) + EYE);
+            let eye = at.with_y(ride.hill.height(at.x, at.z) + env("EYE", EYE));
             let direction = (aim.with_y(ride.hill.height(aim.x, aim.z)) - eye).normalize();
             // The skier stands behind the camera.
             let behind = at - look * 4.;
@@ -141,7 +141,8 @@ pub(super) fn run(
                 roll: 0.,
             };
             renderer.camera_cut();
-            for _ in 0..3 {
+            // Old tiles come in over a few frames.
+            for _ in 0..12 {
                 let s = ride.snapshot().clone();
                 renderer.draw(gpu, &target, size, &mut ride, &s, view);
                 finish().map_err(|e| e.to_string())?;

@@ -488,4 +488,112 @@ mod tests {
         assert!(powder[40..].iter().any(|p| p[1] > 200));
         assert!(powder[32][0] > powder[37][0] && powder[37][0] > powder[40][0]);
     }
+
+    /// Slices of a carve through the origin, about 9 degrees off the grid.
+    fn carve() -> Vec<SkiMark> {
+        let along = DVec3::new(0.15, 0., 1.).normalize();
+        let slice = |i: i32| SkiMark {
+            position: along * (f64::from(i) * 0.023),
+            along,
+            across: DVec3::Y.cross(along),
+            half_width: 0.05,
+            length: 0.023,
+            depth: [0.004, 0.001],
+            pressure: 60_000.,
+            ..Default::default()
+        };
+        (-900..900).map(slice).collect()
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn an_old_track_is_as_sharp_as_a_new_one_when_the_skier_comes_back() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&gpu.device);
+        let mut bands = Bands::default();
+        let mut stamp = |map: &mut Grooves, x: f64, marks| {
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            map.stamp(&gpu, &mut e, DVec2::X * x, marks, &mut bands, None);
+            gpu.queue.submit([e.finish()]);
+            cross_section(&gpu, map)
+        };
+        let new = stamp(&mut map, 0., carve());
+        assert!(new.iter().any(|p| p[2] > 200), "{new:?}");
+        let same = |old: Vec<[u8; 4]>| {
+            for (a, b) in new.iter().zip(&old) {
+                let off = (0..4).map(|i| a[i].abs_diff(b[i])).max();
+                assert!(off < Some(40), "{new:?}\n{old:?}");
+            }
+        };
+        // Back after a restart far away, and after a slow walk out and in.
+        assert!(stamp(&mut map, 300., vec![]).iter().all(|p| p[2] == 0));
+        same(stamp(&mut map, 0., vec![]));
+        for x in [9., 18., 27., 18., 9.] {
+            stamp(&mut map, x, vec![]);
+        }
+        same(stamp(&mut map, 0., vec![]));
+        // And on a map that never saw it.
+        map.reset();
+        same(stamp(&mut map, 0., vec![]));
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_thin_line_gets_fainter_on_coarser_maps_and_never_dotted() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&gpu.device);
+        let mut bands = Bands::default();
+        for i in 0..=PAUSE {
+            let marks = if i == 0 { carve() } else { vec![] };
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            map.stamp(&gpu, &mut e, DVec2::ZERO, marks, &mut bands, None);
+            gpu.queue.submit([e.finish()]);
+        }
+        let mut widths = vec![];
+        for (layer, rate) in LINES.iter().enumerate() {
+            // From the origin on, where the line leans to larger X.
+            let out = buffer(&gpu.device, 256 * 32, BufferUsages::MAP_READ);
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            e.copy_texture_to_buffer(
+                TexelCopyTextureInfo {
+                    origin: Origin3d {
+                        x: 0,
+                        y: 8,
+                        z: layer as u32,
+                    },
+                    ..map.lines[layer].texture.as_image_copy()
+                },
+                TexelCopyBufferInfo {
+                    buffer: &out,
+                    layout: TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(256),
+                        rows_per_image: None,
+                    },
+                },
+                Extent3d {
+                    width: 256,
+                    height: 32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            gpu.queue.submit([e.finish()]);
+            out.map_async(MapMode::Read, .., |r| r.unwrap());
+            gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+            let bytes = out.get_mapped_range(..).unwrap();
+            let rows: Vec<f64> = bytes
+                .chunks(256)
+                .map(|row| row.iter().map(|v| f64::from(*v)).sum::<f64>() / 255. / rate)
+                .collect();
+            let mean = rows.iter().sum::<f64>() / rows.len() as f64;
+            for row in &rows {
+                assert!((row / mean - 1.).abs() < 0.3, "layer {layer}: {rows:?}");
+            }
+            widths.push(mean);
+        }
+        // The same amount of dark at every size of texel.
+        for w in &widths {
+            assert!((w / widths[0] - 1.).abs() < 0.25, "{widths:?}");
+        }
+    }
 }

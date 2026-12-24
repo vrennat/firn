@@ -24,6 +24,9 @@ const ARCHIVE: usize = 5120;
 const MIPS: u32 = 8;
 /// Frames between two updates of the archive, which only shows far away.
 const PAUSE: u32 = 30;
+/// Old tiles smoothed in one frame, when skiing and after a jump elsewhere.
+const STEP: usize = 12;
+const JUMP: usize = 160;
 
 /// Height change and loose snow, or height change and [`stain`], as `f16`.
 type Texel = [u16; 2];
@@ -54,6 +57,8 @@ fn stain(c: &Cell) -> f32 {
 struct Averages {
     mid: Box<[Texel]>,
     coarse: [u8; COARSE * COARSE],
+    /// The first and the last column and row with a track on them.
+    extent: [IVec2; 2],
 }
 
 impl Averages {
@@ -79,6 +84,7 @@ impl Averages {
         Self {
             mid: sum.map(|s| s.map(|v| half(v * share))).into(),
             coarse: coarse.map(|v| (v * share * 255. + 0.5) as u8),
+            extent: extent(cells),
         }
     }
 }
@@ -205,6 +211,8 @@ struct Session {
 
 pub struct Trails {
     near: Window,
+    /// Tiles with tracks that `near` still lacks.
+    coming: Vec<IVec2>,
     mid: Window,
     archive: Texture,
     /// Every mip of the archive, the finest first.
@@ -222,6 +230,7 @@ impl Trails {
     pub fn new(d: &Device) -> Self {
         Self {
             near: Window::new(d, "5 cm relief", TILE_CELLS),
+            coming: Vec::new(),
             mid: Window::new(d, "20 cm relief", MID),
             archive: d.create_texture(&TextureDescriptor {
                 label: Some("valley tracks"),
@@ -280,6 +289,7 @@ impl Trails {
 
     fn redraw(&mut self, q: &Queue) {
         self.near.lo = None;
+        self.coming.clear();
         self.mid.lo = None;
         self.waiting.clear();
         self.memory.fill(0);
@@ -318,24 +328,23 @@ impl Trails {
         for key in tiles.drain_dirty() {
             let averages = tiles.copy(key, &mut cells).then(|| Averages::of(&cells));
             let key = IVec2::new(key.x, key.z);
-            dirty.push((key, averages.as_ref().map_or(!0, |_| touches(&cells))));
+            let all = [IVec2::ZERO, IVec2::splat(TILE_CELLS as i32)];
+            dirty.push((key, averages.as_ref().map_or(all, |a| a.extent)));
             let kept = &mut self.session().averages;
             match averages {
                 Some(tile) => kept.insert(key, tile),
                 None => kept.remove(&key),
             };
         }
-        let mut near = self.near.scroll(viewer);
+        let mut near = Vec::new();
+        let new = self.near.scroll(viewer);
         let mut mid = self.mid.scroll(viewer);
-        for &(key, edges) in &dirty {
-            // Rounding off reaches one cell into the next tile.
-            for (i, step) in [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]
-                .iter()
-                .enumerate()
-            {
-                let key = key + IVec2::from(*step);
-                if edges & 1 << i != 0 && self.near.has(key) && !near.contains(&key) {
-                    near.push(key);
+        for &(key, extent) in &dirty {
+            for i in 0..9 {
+                let side = IVec2::new(i % 3 - 1, i / 3 - 1);
+                let other = key + side;
+                if self.near.has(other) && reaches(extent, side) && !near.contains(&other) {
+                    near.push(other);
                 }
             }
             if self.mid.has(key) && !mid.contains(&key) {
@@ -347,14 +356,29 @@ impl Trails {
         } else {
             &self.live
         };
+        // Wipe what the map held of other ground at once. The tracks there come
+        // in from the near side, a few in each frame.
+        let budget = if new.len() > N { JUMP } else { STEP };
+        for key in new {
+            self.near.write(q, key, None);
+            let tracked = (0..9).any(|i| {
+                let side = IVec2::new(i % 3 - 1, i / 3 - 1);
+                let near = session.averages.get(&(key - side));
+                near.is_some_and(|a| reaches(a.extent, side))
+            });
+            if tracked {
+                self.coming.push(key);
+            }
+        }
+        self.coming
+            .retain(|k| self.near.has(*k) && !near.contains(k));
+        let off = |k: &IVec2| ((k.as_dvec2() + 0.5) * TILE).distance_squared(viewer);
+        (self.coming).sort_by(|a, b| off(b).total_cmp(&off(a)));
+        let rest = self.coming.len().saturating_sub(budget);
+        near.extend(self.coming.drain(rest..));
         let mut open = Open::default();
         for key in near {
-            let any = (0..9).any(|i| {
-                let near = key + IVec2::new(i % 3 - 1, i / 3 - 1);
-                session.averages.contains_key(&near)
-            });
-            let data = any.then(|| open.soften(tiles, key));
-            self.near.write(q, key, data.as_deref());
+            self.near.write(q, key, Some(&open.read(tiles, key)));
         }
         for key in mid {
             let data = session.averages.get(&key).map(|a| &*a.mid);
@@ -408,16 +432,26 @@ fn tile(key: IVec2) -> TileKey {
     TileKey { x: key.x, z: key.y }
 }
 
-/// Bit 0, and one more for each side of the tile that has a track on it: west,
-/// east, north, south.
-fn touches(cells: &[Cell]) -> u8 {
-    const LAST: usize = TILE_CELLS - 1;
-    let on = |i: usize| cells[i].packed + cells[i].loose > 0.;
-    let side = |at: fn(usize) -> usize| (0..TILE_CELLS).any(|i| on(at(i)));
-    1 | u8::from(side(|i| i * TILE_CELLS)) << 1
-        | u8::from(side(|i| i * TILE_CELLS + LAST)) << 2
-        | u8::from(side(|i| i)) << 3
-        | u8::from(side(|i| LAST * TILE_CELLS + i)) << 4
+/// The first and the last column and row of a tile with a track on them.
+fn extent(cells: &[Cell]) -> [IVec2; 2] {
+    let mut out = [IVec2::MAX, IVec2::MIN];
+    for (i, c) in cells.iter().enumerate() {
+        if c.packed + c.loose > 0. {
+            let at = IVec2::new((i % TILE_CELLS) as i32, (i / TILE_CELLS) as i32);
+            out = [out[0].min(at), out[1].max(at)];
+        }
+    }
+    out
+}
+
+/// Whether the smoothed copy of the tile `side` of this one depends on it.
+fn reaches([first, last]: [IVec2; 2], side: IVec2) -> bool {
+    let (n, reach) = (TILE_CELLS as i32, REACH as i32);
+    (0..2).all(|i| match side[i] {
+        -1 => first[i] < reach,
+        0 => true,
+        _ => last[i] >= n - reach,
+    })
 }
 
 /// Where a mip starts in the memory of the archive, and its side.
@@ -435,6 +469,10 @@ fn quarter(memory: &[u8], at: usize, wide: usize) -> u8 {
     ((sum + 2) / 4) as u8
 }
 
+/// Cells around a tile that its smoothed copy depends on.
+const REACH: usize = 8;
+const PADDED: usize = TILE_CELLS + 2 * REACH;
+
 /// Tiles read so far, so that neighbours do not unpack them again.
 #[derive(Default)]
 struct Open {
@@ -442,14 +480,10 @@ struct Open {
 }
 
 impl Open {
-    /// The cells of a tile, height change and loose snow. A ski either presses
-    /// a cell or misses it, so a deep trench has a wall that jumps a whole
-    /// cell wherever it crosses the grid. Snow that soft slumps, so round it
-    /// off. Shallow marks stay as they are.
-    fn soften(&mut self, tiles: &SnowTiles, key: IVec2) -> Vec<Texel> {
-        const M: usize = TILE_CELLS + 2;
-        const LAST: usize = TILE_CELLS - 1;
-        let mut raw = vec![[0.; 2]; M * M];
+    /// The cells of a tile, height change and loose snow, as snow that soft
+    /// lies. See [`soften`].
+    fn read(&mut self, tiles: &SnowTiles, key: IVec2) -> Vec<Texel> {
+        let mut raw = vec![[0.; 2]; PADDED * PADDED];
         for i in 0..9 {
             let side = IVec2::new(i % 3 - 1, i / 3 - 1);
             let cells = self.tiles.entry(key + side).or_insert_with(|| {
@@ -459,34 +493,131 @@ impl Open {
             let Some(cells) = cells else { continue };
             // Where a row or column of the neighbour goes in the padded square.
             let range = |s: i32| match s {
-                -1 => (LAST, 0, 1),
-                0 => (0, 1, TILE_CELLS),
-                _ => (0, M - 1, 1),
+                -1 => (TILE_CELLS - REACH, 0, REACH),
+                0 => (0, REACH, TILE_CELLS),
+                _ => (0, REACH + TILE_CELLS, REACH),
             };
             let (from_x, to_x, across) = range(side.x);
             let (from_z, to_z, down) = range(side.y);
             for z in 0..down {
                 let row = &cells[(from_z + z) * TILE_CELLS + from_x..][..across];
-                let out = &mut raw[(to_z + z) * M + to_x..][..across];
+                let out = &mut raw[(to_z + z) * PADDED + to_x..][..across];
                 for (out, c) in out.iter_mut().zip(row) {
                     *out = [c.packed, c.loose];
                 }
             }
         }
-        let mut all = Vec::with_capacity(TILE_CELLS * TILE_CELLS);
-        for z in 1..=TILE_CELLS {
-            for x in 1..=TILE_CELLS {
-                let at = z * M + x;
-                let mean: [f32; 2] = std::array::from_fn(|k| {
-                    let row = |i: usize| raw[i - 1][k] + 2. * raw[i][k] + raw[i + 1][k];
-                    (row(at - M) + 2. * row(at) + row(at + M)) / 16.
-                });
-                let soft = ((mean[0].max(mean[1]) - 0.006) / 0.014).clamp(0., 1.);
-                let [packed, loose]: [f32; 2] =
-                    std::array::from_fn(|k| raw[at][k] + (mean[k] - raw[at][k]) * soft);
-                all.push([half(loose - packed), half(loose)]);
+        let cells = soften(&raw);
+        let texel = |[packed, loose]: [f32; 2]| [half(loose - packed), half(loose)];
+        cells.into_iter().map(texel).collect()
+    }
+}
+
+/// Weighs every value of a padded square with its neighbours in both
+/// directions. The outermost ones stay as they are.
+fn blur<const N: usize, const W: usize>(of: &[[f32; N]], weights: [f32; W]) -> Vec<[f32; N]> {
+    let mut out = of.to_vec();
+    for step in [1, PADDED] {
+        let from = out.clone();
+        let edge = W / 2 * step;
+        for at in edge..from.len() - edge {
+            let near = weights.iter().zip(from[at - edge..].iter().step_by(step));
+            out[at] = near.fold([0.; N], |sum, (w, v)| {
+                std::array::from_fn(|k| sum[k] + w * v[k])
+            });
+        }
+    }
+    out
+}
+
+/// A ski either presses a cell or misses it, so a trench that crosses the grid
+/// at an angle has walls like a saw, and the saw is what shows from afar. Snow
+/// that soft slumps. Average along the trench, never across it, so that its
+/// walls get smooth and stay steep. Shallow marks stay as they are.
+fn soften(raw: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let inner = || {
+        (REACH..REACH + TILE_CELLS)
+            .flat_map(|z| (REACH..REACH + TILE_CELLS).map(move |x| z * PADDED + x))
+    };
+    if raw.iter().all(|c| c[0].max(c[1]) < 0.006) {
+        return inner().map(|at| raw[at]).collect();
+    }
+    let mean = blur(raw, [0.25, 0.5, 0.25]);
+    // Where the snow falls away most, whichever way, over five cells.
+    let height = |at: usize| mean[at][1] - mean[at][0];
+    let mut fall = vec![[0.; 3]; raw.len()];
+    for at in PADDED..raw.len() - PADDED {
+        let x = height(at + 1) - height(at - 1);
+        let z = height(at + PADDED) - height(at - PADDED);
+        fall[at] = [x * x, x * z, z * z];
+    }
+    let fall = blur(&fall, [1., 4., 6., 4., 1.].map(|w| w / 16.));
+    let mix =
+        |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    inner()
+        .map(|at| {
+            let soft = ((mean[at][0].max(mean[at][1]) - 0.006) / 0.014).clamp(0., 1.);
+            if soft == 0. {
+                return raw[at];
+            }
+            let [xx, xz, zz] = fall[at];
+            let turn = (2. * xz).atan2(xx - zz) * 0.5;
+            // One where the ground falls to two sides only, zero in a crater.
+            let trench = (xx - zz).hypot(2. * xz) / (xx + zz).max(1e-12);
+            let step = 1.5 * trench * trench;
+            let along = [-turn.sin() * step, turn.cos() * step];
+            let mut sum = [0.; 2];
+            for i in -4..=4_i32 {
+                let weight = (5 - i.abs()) as f32 / 25.;
+                let [x, z] = along.map(|v| v * i as f32 + REACH as f32);
+                let (left, up) = (x.floor(), z.floor());
+                let corner = at - REACH * (PADDED + 1) + up as usize * PADDED + left as usize;
+                let row = |i: usize| mix(mean[i], mean[i + 1], x - left);
+                let v = mix(row(corner), row(corner + PADDED), z - up);
+                sum = std::array::from_fn(|k| sum[k] + weight * v[k]);
+            }
+            mix(raw[at], sum, soft)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A trench 30 cm wide and 20 cm deep at an angle to the grid.
+    fn trench(angle: f32) -> Vec<[f32; 2]> {
+        let (sin, cos) = angle.sin_cos();
+        (0..PADDED * PADDED)
+            .map(|i| {
+                let [x, z] = [i % PADDED, i / PADDED].map(|v| v as f32 - PADDED as f32 / 2. + 0.5);
+                let across = x * cos - z * sin;
+                [f32::from(across.abs() < 3.) * 0.2, 0.]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_trench_has_straight_walls_at_any_angle_to_the_grid() {
+        for degrees in [4_f32, 8., 14., 27., 45., 70.] {
+            let angle = degrees.to_radians();
+            let (sin, cos) = angle.sin_cos();
+            let cells = soften(&trench(angle));
+            // The depth along lines inside, on the wall and outside.
+            for (across, depth) in [(0., 0.2), (3., 0.1), (5.5, 0.)] {
+                let along = |t: f32| {
+                    let [x, z] = [across * cos + t * sin, -across * sin + t * cos]
+                        .map(|v| v + TILE_CELLS as f32 / 2. - 0.5);
+                    let at = |x: f32, z: f32| cells[z as usize * TILE_CELLS + x as usize][0];
+                    let (u, v) = (x.fract(), z.fract());
+                    (at(x, z) * (1. - u) + at(x + 1., z) * u) * (1. - v)
+                        + (at(x, z + 1.) * (1. - u) + at(x + 1., z + 1.) * u) * v
+                };
+                for t in -20..=20 {
+                    let off = (along(t as f32) - depth).abs();
+                    assert!(off < 0.02, "{degrees} deg, {across} cells: {off} at {t}");
+                }
             }
         }
-        all
     }
 }

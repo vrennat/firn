@@ -238,6 +238,17 @@ fn crumbs(w:vec3f)->vec3f{
 struct Foot {
     thin: f32,
     long: vec2f,
+    length: f32,
+}
+
+// How many samples cover the length of the pixel, `gap` apart.
+fn samples(f: Foot, gap: f32) -> f32 {
+    return clamp(ceil(f.length / gap), 1., 8.);
+}
+
+// Where sample `i` of `n` lies.
+fn spread(p: vec2f, f: Foot, i: f32, n: f32) -> vec2f {
+    return p + f.long * ((i + .5) / n - .5);
 }
 
 fn foot(p: vec2f) -> Foot {
@@ -245,7 +256,7 @@ fn foot(p: vec2f) -> Foot {
     let y = dpdy(p);
     let long = select(y, x, dot(x, x) > dot(y, y));
     let size = max(1e-5, length(long));
-    return Foot(clamp(abs(x.x * y.y - x.y * y.x) / size, size * .02, size), long);
+    return Foot(clamp(abs(x.x * y.y - x.y * y.x) / size, size * .02, size), long, size);
 }
 
 // The tracks as lines, from the finest map that reaches this far.
@@ -254,15 +265,14 @@ fn line(p: vec2f, f: Foot) -> f32 {
     let reach = max(r.x, r.y);
     let out = smoothstep(500., 580., reach);
     if out >= 1. {return 0.;}
-    let along = length(f.long);
-    let taps = clamp(ceil(along / (2. * f.thin)), 1., 4.);
+    let taps = samples(f, 2. * f.thin);
     // Full at half the way to the edge of each map, gone at the edge.
-    let level = clamp(max(log2(reach / 17.), log2(max(f.thin, along / taps * .5) / .025)), 0., 4.);
+    let level = clamp(max(log2(reach / 17.), log2(max(f.thin, f.length / taps * .5) / .025)), 0., 4.);
     let l = min(i32(level), 3);
     let k = smoothstep(.55, 1., level - f32(l));
     var sum = 0.;
     for (var i = 0.; i < taps; i += 1.) {
-        let q = p + f.long * ((i + .5) / taps - .5);
+        let q = spread(p, f, i, taps);
         sum += mix(textureSampleLevel(lines, bilinear, q / frame.lines[l].z, l, 0.).x,
             textureSampleLevel(lines, bilinear, q / frame.lines[l + 1].z, l + 1, 0.).x, k);
     }
@@ -273,13 +283,12 @@ fn line(p: vec2f, f: Foot) -> f32 {
 // Averages of averages: with distance a trail gets thinner and fainter.
 fn stain(p: vec2f, f: Foot, drawn: f32) -> f32 {
     let r = abs(p - frame.relief.zw);
-    let far = max(smoothstep(.2, .5, f.thin), smoothstep(260., 300., max(r.x, r.y)));
-    let along = length(f.long);
-    let taps = clamp(ceil(along / max(f.thin * 2., .2)), 1., 4.);
-    let lod = max(0., log2(max(f.thin, along / taps * .5) / .8));
+    let far = max(max(smoothstep(.2, .5, f.thin), smoothstep(1.8, 2.6, f.length)), smoothstep(260., 300., max(r.x, r.y)));
+    let taps = samples(f, max(f.thin * 2., .3));
+    let lod = max(0., log2(max(f.thin, f.length / taps * .5) / .8));
     var sum = 0.;
     for (var i = 0.; i < taps; i += 1.) {
-        let q = p + f.long * ((i + .5) / taps - .5);
+        let q = spread(p, f, i, taps);
         if far < 1. {sum += block(q).y * (1. - far);}
         if far > 0. {sum += textureSampleLevel(archive, bilinear, q / ARCHIVE, lod).x * far;}
     }
@@ -346,21 +355,31 @@ fn surfaceColor(t:Tile)->vec4f{
     // The cells show shape and colour as long as pixels are finer than they are.
     let hill=normalize(vec3f(-t.ground.y,1.,-t.ground.z));
     let range=abs(p-frame.relief.xy);
-    let blur=max(max(smoothstep(.05,.11,pixelFoot.thin),smoothstep(.4,.8,length(pixelFoot.long))),smoothstep(66.,75.,max(range.x,range.y)));
-    let worn=block(p);
+    let blur=max(max(smoothstep(.05,.11,pixelFoot.thin),smoothstep(.5,.8,pixelFoot.length)),smoothstep(66.,75.,max(range.x,range.y)));
+    var worn=block(p);
+    if pixelFoot.length>.3 {
+        let n=samples(pixelFoot,.4);
+        for(var i=0.;i<n;i+=1.) {worn=max(worn,abs(block(spread(p,pixelFoot,i,n))));}
+    }
     var dug=Dug();
     if worn.x!=0. || worn.y>0. {
         if blur<1. {
-            let taps=clamp(ceil(length(pixelFoot.long)/.12),1.,4.);
+            let taps=samples(pixelFoot,.1);
             for(var i=0.;i<taps;i+=1.) {
-                let d=tent(p+pixelFoot.long*((i+.5)/taps-.5),false);
+                let d=tent(spread(p,pixelFoot,i,taps),false);
                 dug.height+=d.height/taps;
                 dug.loose+=d.loose/taps;
                 dug.slope+=d.slope/taps;
             }
         }
         if blur>0. {
-            let d=tent(p,true);
+            var d=Dug();
+            let taps=samples(pixelFoot,.4);
+            for(var i=0.;i<taps;i+=1.) {
+                let e=tent(spread(p,pixelFoot,i,taps),true);
+                d.height+=e.height/taps;
+                d.slope+=e.slope/taps;
+            }
             dug=Dug(mix(dug.height,d.height,blur),dug.loose*(1.-blur),mix(dug.slope,d.slope,blur));
         }
     }
@@ -437,7 +456,8 @@ fn surfaceColor(t:Tile)->vec4f{
     let light = frame.direct.rgb * glow;
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
-    let gloss = ice + (.36+.65*scour.z) * crust + track * .58 + .12 * cord;
+    // The walls of a trench hide the sky that its floor would mirror.
+    let gloss = ice + (.36+.65*scour.z) * crust + track * (.58 - .45 * deep) + .12 * cord;
     let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
@@ -448,7 +468,7 @@ fn surfaceColor(t:Tile)->vec4f{
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), vec3f(.30, .16, .04), deep));
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
     color += vec3f(1.0, 0.93, 0.82) * pow(saturate(dot(v, -sun)), 3.0) * lit * (0.06 + 0.14 * powder) * (1. - rock);
-    color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.25 + .75 * lit);
+    color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit);
     color *= 1.+.10*crumb.y;
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     if blur>0. {color*=mix(vec3f(1.),stainTint(stain(p,pixelFoot,drawn),dist),blur);}
