@@ -224,7 +224,7 @@ impl Game {
             self.toggle_panel();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if actions.ab_swap {
+        if actions.ab_swap && !matches!(self.session.screen, Screen::Loading { .. }) {
             self.perform_ab_swap();
         }
 
@@ -313,7 +313,7 @@ impl Game {
                 device,
                 |ctx, session| {
                     #[cfg(not(target_arch = "wasm32"))]
-                    if tuning_open {
+                    if tuning_open && !matches!(session.screen, Screen::Loading { .. }) {
                         let snap = session.last_snapshot.clone();
                         let view = session.last_view;
                         panel_actions = tuning.show(

@@ -527,6 +527,9 @@ impl GameSession {
     /// Re-applies current `UserSettings` weather/drop/ski and enters `Skiing`.
     /// If the world needs a fresh weather bake, runs asynchronously via `Loading`.
     pub fn begin_drop_in(&mut self) {
+        if matches!(self.screen, Screen::Loading { .. }) {
+            return;
+        }
         self.play_ui(UiSound::Drop);
         self.scout_from_overview = false;
         let preset = self.active_weather();
@@ -746,6 +749,10 @@ impl GameSession {
 
     /// Executes a UI command produced by pointer clicks or keyboard/gamepad menus.
     pub fn apply_command(&mut self, cmd: UiCommand) {
+        // The pending job owns the world and its selected conditions.
+        if matches!(self.screen, Screen::Loading { .. }) && cmd != UiCommand::Quit {
+            return;
+        }
         match cmd {
             UiCommand::None => {}
             UiCommand::GoOverview => {
@@ -1895,5 +1902,18 @@ mod tests {
         game.settings.camera = CameraPreset::First;
         game.apply_command(UiCommand::SaveSettings);
         assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::First));
+    }
+
+    #[test]
+    fn loading_ignores_stale_navigation_but_allows_quit() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        let loading = Screen::Loading {
+            next: PostLoadTarget::DropIn,
+        };
+        game.screen = loading;
+        game.apply_command(UiCommand::DropTestHill);
+        assert_eq!(game.screen, loading);
+        game.apply_command(UiCommand::Quit);
+        assert!(game.quit_requested);
     }
 }
