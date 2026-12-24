@@ -397,13 +397,67 @@ pub(super) fn run(
 mod tests {
     use super::*;
 
+    const SIZE: [u32; 2] = [800, 800];
+    /// Pixels from one sample of a patch to the next, and samples each way.
+    const PATCH: [u32; 2] = [4, 6];
+
+    /// Burnt-out snow in full sun measured 0. Pixels of 300 on the edge of a ski,
+    /// where white is about 1, measured 41 to 140, and pixels of 3000 up to 254.
+    const FLARE: u32 = 30;
+
+    /// How far a patch of the picture is white only because of the glow: 0 for
+    /// snow in the sun, which is white by itself, up to 255 for a white ball
+    /// over something black. `None` where the patch is not all pure white.
+    fn flare(shown: &[u8], plain: &[u8], [x, y]: [u32; 2]) -> Option<u32> {
+        let [step, n] = PATCH;
+        let mut sum = 0;
+        for k in 0..n * n {
+            let at = (((y + k / n * step) * SIZE[0] + x + k % n * step) * 4) as usize;
+            if shown[at..at + 3].iter().any(|v| *v < 252) {
+                return None;
+            }
+            sum += 255 - u32::from(*plain[at..at + 3].iter().min().unwrap());
+        }
+        Some(sum / (n * n))
+    }
+
+    /// The worst patch 20 pixels wide in the part of the picture that has the
+    /// skier in it.
+    fn worst(shown: &[u8], plain: &[u8]) -> Option<(u32, [u32; 2])> {
+        let places = (200..SIZE[1] - 80)
+            .step_by(4)
+            .flat_map(|y| (80..SIZE[0] - 80).step_by(4).map(move |x| [x, y]));
+        places
+            .filter_map(|p| flare(shown, plain, p).map(|f| (f, p)))
+            .max()
+    }
+
+    /// Without this the test below could pass because it sees nothing.
+    #[test]
+    fn a_flare_is_told_from_snow_in_the_sun() {
+        let of = |v: u8| vec![v; (SIZE[0] * SIZE[1] * 4) as usize];
+        // Both pictures white: snow. White over dark cloth: a ball.
+        assert_eq!(worst(&of(255), &of(255)).unwrap().0, 0);
+        assert!(worst(&of(255), &of(90)).unwrap().0 > FLARE);
+        assert_eq!(worst(&of(240), &of(90)), None);
+        // A ball no wider than the patch, in snow that is nearly white.
+        let (mut shown, mut plain) = (of(240), of(240));
+        for (x, y) in (400..424).flat_map(|x| (400..424).map(move |y| (x, y))) {
+            let at = ((y * SIZE[0] + x) * 4) as usize;
+            shown[at..at + 3].fill(255);
+            plain[at..at + 3].fill(120);
+        }
+        let (glow, [x, y]) = worst(&shown, &plain).unwrap();
+        assert!(glow > FLARE && (400..404).contains(&x) && (400..404).contains(&y));
+    }
+
     /// One far too bright pixel on a thin edge of a ski or helmet grows into a
     /// white ball as wide as the skier, because bright things bloom.
     #[test]
     #[ignore = "requires a WebGPU adapter"]
     fn no_part_of_a_skier_flares_into_a_white_ball() {
         let gpu = pollster::block_on(Gpu::new(&wgpu::Instance::default(), None));
-        let size @ [width, height] = [800, 800];
+        let [width, height] = SIZE;
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -439,21 +493,26 @@ mod tests {
                         let mut view = view;
                         view.eye += DVec3::new(0.0031, 0.0017, 0.0023) * f64::from(i);
                         renderer.camera_cut();
-                        let snapshot = &scene.snapshot;
-                        renderer.draw(&gpu, &target, size, &mut scene.ride, snapshot, view);
-                        let rgba = read_pixels(&gpu, &texture, texture.size());
-                        let white = |x: u32, y: u32| {
-                            let at = ((y * width + x) * 4) as usize;
-                            rgba[at..at + 3].iter().all(|v| *v >= 252)
+                        let mut draw = |renderer: &mut Renderer| {
+                            let s = &scene.snapshot;
+                            renderer.draw(&gpu, &target, SIZE, &mut scene.ride, s, view);
+                            read_pixels(&gpu, &texture, texture.size())
                         };
-                        // A patch 20 pixels wide, all of it pure white.
-                        let found = (200..height - 80).step_by(4).find_map(|y| {
-                            (80..width - 80).step_by(4).find_map(|x| {
-                                let all = (0..36).all(|k| white(x + k % 6 * 4, y + k / 6 * 4));
-                                all.then_some([x, y])
-                            })
-                        });
-                        assert_eq!(found, None, "{pose} {name} {i} in {}", look.code());
+                        let shown = draw(&mut renderer);
+                        if worst(&shown, &shown).is_none() {
+                            continue;
+                        }
+                        let cfg = &mut renderer.cfg;
+                        let glow = [&mut cfg.bloom, &mut cfg.streak].map(std::mem::take);
+                        renderer.camera_cut();
+                        let plain = draw(&mut renderer);
+                        [renderer.cfg.bloom, renderer.cfg.streak] = glow;
+                        let found = worst(&shown, &plain);
+                        assert!(
+                            found.is_none_or(|(glow, _)| glow < FLARE),
+                            "{pose} {name} {i}: glow of {found:?} in {}",
+                            look.code()
+                        );
                     }
                 }
             }
