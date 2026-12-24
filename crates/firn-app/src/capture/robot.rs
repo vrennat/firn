@@ -14,7 +14,7 @@ use firn_sim::{
     weather::presets,
 };
 use glam::DVec3;
-use std::{fs, io::BufWriter, path::Path};
+use std::{fmt::Write, fs, io::BufWriter, path::Path, time::Instant};
 
 const DT: f64 = 1. / 60.;
 
@@ -78,6 +78,11 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
             let n = world.surface(spawn.x, spawn.z).normal();
             let down = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
             spawn.heading = glam::DQuat::from_rotation_y(-trial.start) * down;
+            let setup = Setup {
+                wind: crate::ride::wind_from_preset(preset),
+                seed: preset.seed,
+                ..setup
+            };
             Ride::real_mountain(world, spawn, setup, tune, snow)?
         }
         _ => return Err("unknown pilot terrain".into()),
@@ -105,8 +110,36 @@ pub(super) fn run(
     let mut camera = Camera::default();
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let mut crash = None;
-    for frame in 1..=600 + frames {
-        let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), || {});
+    let mut csv = format!(
+        "frame,mode,speed_mps,ticks,worst_tick_us,sim_ms,clip_ms,cpu_ms,gpu_ms,frame_ms,{}\n",
+        crate::timing::NAMES.join(",")
+    );
+    let mut measured = 0;
+    eprintln!(
+        "{}x{} scale {} medium {}",
+        size[0], size[1], renderer.cfg.scale, renderer.cfg.medium
+    );
+    for frame in 1..=642 + frames {
+        let sample = end != 0 && frame > end + 30;
+        if sample {
+            renderer.timer = crate::timing::Timer::new(&gpu.device);
+        }
+        let mut ticks = 0;
+        let mut worst = 0.;
+        let start = Instant::now();
+        let mut last = start;
+        let s = ride.advance_driven(
+            DT,
+            |r| pilot.drive(r.sim().unwrap(), &*r.hill),
+            || {
+                let now = Instant::now();
+                worst = f64::max(worst, (now - last).as_secs_f64() * 1e6);
+                last = now;
+                ticks += 1;
+            },
+        );
+        let ms = || start.elapsed().as_secs_f64() * 1e3;
+        let sim = ms();
         if s.mode == SkierMode::Crashed && crash.is_none() {
             crash = Some(frame);
             if end == 0 {
@@ -116,9 +149,29 @@ pub(super) fn run(
         }
         let view = camera.update(&s, &*ride.hill, DT, Default::default(), Default::default());
         renderer.draw(gpu, &target, size, &mut ride, &s, view);
-        gpu.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .unwrap();
+        let cpu = ms();
+        let wait = || {
+            gpu.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap()
+        };
+        wait();
+        let whole = ms();
+        if sample {
+            // Resolve after the timed completion fence. A new timer each
+            // frame gives raw intervals without F1's rolling average.
+            let mut timer = renderer.timer.take().ok_or("GPU timestamps unavailable")?;
+            timer.resolve_ready(gpu);
+            wait();
+            let span = timer.span_ms().ok_or("missing GPU interval")?;
+            let passes = timer.sample().ok_or("missing GPU passes")?;
+            writeln!(csv,"{measured},{:?},{:.3},{ticks},{worst:.3},{sim:.5},{:.5},{cpu:.5},{span:.5},{whole:.5},{}",s.mode, s.velocity.length(), renderer.fill_ms, passes.map(|x|format!("{x:.5}")).join(",")).unwrap();
+            measured += 1;
+            if measured == frames {
+                return fs::write(out.join(format!("{name}-{}x{}.csv", size[0], size[1])), csv)
+                    .map_err(|e| e.to_string());
+            }
+        }
         if frame == end {
             let k = &s.skis;
             eprintln!(
@@ -141,7 +194,9 @@ pub(super) fn run(
                 .write_image_data(&pixels)
                 .map_err(|e| e.to_string())?;
             writer.finish().map_err(|e| e.to_string())?;
-            return Ok(());
+            if frames == 0 {
+                return Ok(());
+            }
         }
     }
     Err("pilot did not crash".into())
