@@ -1,0 +1,462 @@
+//! Contact sheets of the skier: one row for each pose, one column for each side.
+//! `POSES=turn,crash VIEWS=front,chase firn-app --capture skier --out DIR --size 420x520`.
+//! `--size` is one picture of the sheet. `LOOKS=all` or a list of places in
+//! `data/looks.ron`, `Jacket` for all jackets, `random7` or text codes makes a
+//! row for each look, and
+//! `COLUMNS=5` puts so many pictures side by side.
+use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
+use crate::camera::View;
+use crate::character::look::{Body, Look, Part, Pattern, presets};
+use firn_sim::{
+    math::Pose,
+    pilot::{Pilot, Plan},
+    sim::{Setup, Spawn},
+    ski::SkiPreset,
+    skier::SkierTuning,
+    snapshot::{SkierMode, Snapshot},
+    terrain::Terrain,
+    test_hill::Lane,
+};
+use glam::DVec3;
+use std::path::Path;
+
+const DT: f64 = 1. / 60.;
+
+pub(super) const POSES: [&str; 7] = ["stand", "glide", "turn", "tuck", "stop", "air", "crash"];
+/// Two more: the middle of a long jump, and just before its landing.
+const JUMP: [&str; 2] = ["flight", "reach"];
+pub(super) const VIEWS: [&str; 6] = ["front", "quarter", "side", "back", "close", "chase"];
+
+/// A moment of a real run, reached the same way every time.
+pub(super) struct Scene {
+    pub ride: Ride,
+    pub snapshot: Snapshot,
+    chase: View,
+}
+
+impl Scene {
+    pub fn new(pose: &str, renderer: &mut Renderer) -> Result<Self, String> {
+        let (plan, seconds, speed) = match pose {
+            "stand" => (Plan::Glide, 0.7, 0.),
+            "glide" | "air" | "flight" | "reach" => (Plan::Glide, 1.6, 9.),
+            "turn" => (Plan::Hold(0.55), 2.6, 12.),
+            "tuck" => (Plan::Schuss, 2., 13.),
+            "stop" => (Plan::Stop, 2.3, 10.),
+            "crash" => (Plan::Random, 12., 17.),
+            _ => {
+                return Err(format!(
+                    "unknown pose {pose}, expected one of {POSES:?} or {JUMP:?}"
+                ));
+            }
+        };
+        let mut tune = SkierTuning::default();
+        if pose == "crash" {
+            tune.balance = [0.; 2];
+            tune.steady.side[1] = 0.;
+            tune.steady.fore[1] = 0.;
+            tune.steady.body = 0.;
+            tune.steady.skis[2] = 0.;
+            tune.steady.step[2] = 0.;
+            tune.steady.hold[1] = 0.;
+        }
+        let mut ride = Ride::real_test_hill(Lane::Groomed, setup()?, tune, Default::default());
+        ride.restart(Some(Spawn {
+            x: Lane::Groomed.centre(),
+            z: if pose == "crash" { 194. } else { 45. },
+            speed,
+            heading: DVec3::Z,
+        }));
+        let mut pilot = Pilot::new(plan, 43);
+        let mut camera = Camera::default();
+        let mut snapshot = ride.snapshot().clone();
+        let mut chase = camera.update(
+            &snapshot,
+            &*ride.hill,
+            0.,
+            Default::default(),
+            Default::default(),
+        );
+        renderer.new_skier();
+        let mut fell = None;
+        for frame in 0..(seconds / DT) as usize {
+            snapshot = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
+            renderer.animate(&snapshot, &*ride.hill);
+            chase = camera.update(
+                &snapshot,
+                &*ride.hill,
+                DT,
+                Default::default(),
+                Default::default(),
+            );
+            if snapshot.mode == SkierMode::Crashed {
+                let since = *fell.get_or_insert(frame);
+                if frame - since > 34 {
+                    break;
+                }
+            }
+        }
+        if pose == "air" || JUMP.contains(&pose) {
+            // A clean jump off an edge that the Test Hill does not have.
+            let (up_speed, frames, fold) = match pose {
+                "air" => (5.4, 24, 0.14),
+                "flight" => (8.2, 66, 0.),
+                _ => (8.2, 300, 0.),
+            };
+            let start = snapshot.clone();
+            for i in 1..=frames {
+                let t = f64::from(i) * DT;
+                let mut s = start.clone();
+                s.mode = SkierMode::Airborne;
+                s.time += t;
+                s.tick += i as u64 * 17;
+                let rise = DVec3::Y * (up_speed * t - 4.9 * t * t);
+                let flat = start.velocity * DVec3::new(1., 0.3, 1.);
+                let move_by = flat * t + rise;
+                s.velocity = flat + DVec3::Y * (up_speed - 9.8 * t);
+                let up = |p: &mut Pose, more: f64| p.p += move_by + DVec3::Y * more;
+                let fold = fold * (t * 5.).min(1.);
+                up(&mut s.pelvis, 0.);
+                up(&mut s.upper, 0.);
+                s.boots.iter_mut().for_each(|b| up(b, fold));
+                s.skis.iter_mut().for_each(|k| {
+                    up(&mut k.pose, fold);
+                    k.load = 0.;
+                });
+                s.com += move_by;
+                renderer.animate(&s, &*ride.hill);
+                let ski = s.skis[0].pose.p;
+                let low = ski.y - ride.hill.height(ski.x, ski.z) < 0.5 && t > 0.5;
+                chase.eye += (move_by - rise * 0.4) * f64::from(low || i == frames);
+                snapshot = s;
+                if low {
+                    break;
+                }
+            }
+        }
+        Ok(Self {
+            ride,
+            snapshot,
+            chase,
+        })
+    }
+
+    pub fn view(&self, name: &str) -> Result<View, String> {
+        let s = &self.snapshot;
+        let fallen = s.mode == SkierMode::Crashed;
+        let front = if fallen {
+            s.velocity
+        } else {
+            s.pelvis.q * DVec3::Z
+        };
+        let front = (front * DVec3::new(1., 0., 1.)).normalize_or(DVec3::Z);
+        let left = DVec3::Y.cross(front);
+        let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+        let middle = if fallen {
+            s.pelvis.p
+        } else {
+            feet.lerp(s.upper.p, 0.62)
+        };
+        let from = |along: f64, side: f64, up: f64, fov: f64, at: DVec3| {
+            let offset = front * along + left * side + DVec3::Y * up;
+            let mut eye = at + offset;
+            eye.y = eye.y.max(self.ride.hill.height(eye.x, eye.z) + 0.25);
+            View {
+                eye,
+                direction: (at - eye).normalize(),
+                fov,
+                roll: 0.,
+            }
+        };
+        Ok(match name {
+            "front" => from(4.6, 0.25, 0.55, 28., middle),
+            "quarter" => from(3.4, -3.2, 0.7, 28., middle),
+            "side" => from(0.1, -4.7, 0.45, 28., middle),
+            "back" => from(-4.6, -0.4, 0.8, 28., middle),
+            "close" => from(1.5, -0.95, 0.3, 32., s.upper.p + DVec3::Y * 0.17),
+            "face" => from(1.0, -0.6, 0.12, 24., s.upper.p + DVec3::Y * 0.36),
+            "nape" => from(-1.0, -0.8, 0.25, 26., s.upper.p + DVec3::Y * 0.3),
+            "feet" => from(1.7, -1.9, 1.5, 32., feet + front * 0.25),
+            "calves" => from(-1.8, -0.7, 0.35, 24., feet + DVec3::Y * 0.2),
+            "hands" => from(1.6, 1.6, 0.5, 20., middle + front * 0.42 + left * 0.33),
+            "far" => from(-11., 5., 3., 28., middle),
+            "chase" => self.chase,
+            _ => {
+                return Err(format!(
+                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands or far"
+                ));
+            }
+        })
+    }
+}
+
+/// Pictures of one size put together in rows.
+pub(super) struct Sheet {
+    cell: [usize; 2],
+    columns: usize,
+    cells: Vec<Vec<u8>>,
+}
+
+impl Sheet {
+    pub fn new(cell: wgpu::Extent3d, columns: usize) -> Self {
+        Self {
+            cell: [cell.width as usize, cell.height as usize],
+            columns: columns.max(1),
+            cells: vec![],
+        }
+    }
+
+    pub fn push(&mut self, pixels: Vec<u8>) {
+        self.cells.push(pixels);
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let [w, h] = self.cell;
+        let columns = self.columns.min(self.cells.len().max(1));
+        let rows = self.cells.len().div_ceil(columns);
+        let mut all = vec![255; w * columns * h * rows * 4];
+        for (i, cell) in self.cells.iter().enumerate() {
+            let (left, top) = (i % columns * w, i / columns * h);
+            for (y, row) in cell.chunks_exact(w * 4).enumerate() {
+                let at = ((top + y) * w * columns + left) * 4;
+                all[at..at + w * 4].copy_from_slice(row);
+            }
+        }
+        let extent = wgpu::Extent3d {
+            width: (w * columns) as u32,
+            height: (h * rows) as u32,
+            depth_or_array_layers: 1,
+        };
+        save(path, extent, &all)
+    }
+}
+
+/// The skis to stand on: `SKI=Carver` or `SKI=Powder`.
+fn setup() -> Result<Setup, String> {
+    let mut setup = Setup::default();
+    if let Ok(name) = std::env::var("SKI") {
+        let ski = SkiPreset::ALL
+            .into_iter()
+            .find(|s| format!("{s:?}") == name);
+        setup.ski = ski.ok_or("unknown SKI")?;
+    }
+    Ok(setup)
+}
+
+/// A comma-separated list from the environment.
+fn list(name: &str, all: &[&str]) -> Vec<String> {
+    match std::env::var(name) {
+        Ok(v) => v.split(',').map(|s| s.trim().to_owned()).collect(),
+        Err(_) => all.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}
+
+/// A place in the list of presets, the name of a part for all its styles,
+/// `random` with a seed, `bodies`, `patterns`, or a text code.
+fn look(name: &str) -> Result<Vec<Look>, String> {
+    if let Some(seed) = name.strip_prefix("random") {
+        return Ok(vec![Look::random(seed.parse().unwrap_or(0))]);
+    }
+    if name == "bodies" {
+        // The corners of all bodies there can be.
+        let most = Body::STEPS - 1;
+        let body = |i: u8| Body {
+            height: most * (i & 1),
+            build: most * (i >> 1 & 1),
+            shape: most * (i >> 2),
+        };
+        let looks = (0..8).map(|i| Look {
+            body: body(i),
+            ..Look::default()
+        });
+        return Ok(looks.collect());
+    }
+    if name == "patterns" {
+        let looks = Pattern::ALL.into_iter().enumerate().map(|(i, pattern)| {
+            let mut look = presets()[i].look;
+            for part in [Part::Jacket, Part::Trousers, Part::Headwear, Part::Skis] {
+                look.part_mut(part).pattern = pattern;
+            }
+            look.part_mut(Part::Pack).style = 0;
+            look
+        });
+        return Ok(looks.collect());
+    }
+    if name == "all" {
+        return Ok(presets().iter().map(|p| p.look).collect());
+    }
+    if let Some(part) = Part::ALL.into_iter().find(|p| p.label() == name) {
+        let with = |style| {
+            let mut look = Look::default();
+            // Nothing in front of what is to be seen.
+            if matches!(part, Part::Hair | Part::Face | Part::Eyewear | Part::Jacket) {
+                look.part_mut(Part::Scarf).style = 0;
+            }
+            if part == Part::Hair {
+                for (part, style) in [
+                    (Part::Headwear, 6),
+                    (Part::Eyewear, 4),
+                    (Part::Face, 0),
+                    (Part::Jacket, 4),
+                    (Part::Pack, 0),
+                ] {
+                    look.part_mut(part).style = style;
+                }
+            }
+            look.part_mut(part).style = style as u8;
+            look
+        };
+        return Ok((0..part.styles().len()).map(with).collect());
+    }
+    let preset = name.parse().ok().and_then(|i: usize| presets().get(i));
+    match preset {
+        Some(preset) => Ok(vec![preset.look]),
+        None => Look::from_code(name)
+            .map(|l| vec![l])
+            .map_err(|e| format!("{name}: {e}")),
+    }
+}
+
+/// With `CROWD=15` in the environment, so many other skiers beside and before
+/// the player's own, as far away as in a race. `FADE=0.5` makes them half there.
+pub(super) fn crowd(renderer: &mut Renderer, view: View, hill: &dyn Terrain) {
+    let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
+    let Some(count) = number("CROWD") else {
+        return;
+    };
+    let own = renderer.own();
+    let ahead = (view.direction * DVec3::new(1., 0., 1.)).normalize_or(DVec3::Z);
+    let left = DVec3::Y.cross(ahead);
+    let fade = number("FADE").unwrap_or(1.) as f32;
+    renderer.others = (0..count as usize)
+        .map(|i| {
+            let (row, seat) = (i / 5, i % 5);
+            let far = [2.2, 9., 24.][row.min(2)] + 1.3 * (seat % 2) as f64;
+            let side = (seat as f64 - 2.) * (1.5 + far * 0.13);
+            let mut other = own.clone();
+            let at = other.pose.origin + ahead * far + left * side;
+            let climb = hill.height(at.x, at.z) - hill.height(own.pose.origin.x, own.pose.origin.z);
+            other.pose.origin = at + DVec3::Y * climb;
+            other.look = Look::random(i as u64 + 3);
+            other.fade = fade;
+            other
+        })
+        .collect();
+}
+
+pub(super) fn run(
+    out: &Path,
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    mut renderer: Renderer,
+) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let views = list("VIEWS", &VIEWS);
+    let target = texture.create_view(&Default::default());
+    let extent = texture.size();
+    let looks = match std::env::var("LOOKS").as_deref() {
+        Ok(_) => list("LOOKS", &[])
+            .iter()
+            .map(|n| look(n))
+            .collect::<Result<Vec<_>, _>>()?
+            .concat(),
+        Err(_) => vec![Look::default()],
+    };
+    let columns = std::env::var("COLUMNS").ok().and_then(|v| v.parse().ok());
+    let mut sheet = Sheet::new(extent, columns.unwrap_or(views.len()));
+    let poses = list("POSES", &POSES);
+    let rows = (poses.iter()).flat_map(|p| looks.iter().map(move |l| (p, l)));
+    for (pose, look) in rows {
+        renderer.wear(look);
+        let mut scene = Scene::new(pose, &mut renderer)?;
+        for name in &views {
+            let view = scene.view(name)?;
+            // The second picture has settled light and shadows, and each skier
+            // of a crowd takes a picture to dress.
+            for _ in 0..2 + renderer.others.len() {
+                crowd(&mut renderer, view, &*scene.ride.hill);
+                renderer.camera_cut();
+                renderer.draw(
+                    gpu,
+                    &target,
+                    [extent.width, extent.height],
+                    &mut scene.ride,
+                    &scene.snapshot,
+                    view,
+                );
+            }
+            sheet.push(read_pixels(gpu, texture, extent));
+        }
+    }
+    let path = out.join("skier.png");
+    sheet.save(&path)?;
+    println!("{}", path.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One far too bright pixel on a thin edge of a ski or helmet grows into a
+    /// white ball as wide as the skier, because bright things bloom.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn no_part_of_a_skier_flares_into_a_white_ball() {
+        let gpu = pollster::block_on(Gpu::new(&wgpu::Instance::default(), None));
+        let size @ [width, height] = [800, 800];
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            mip_level_count: 1,
+            sample_count: 1,
+            view_formats: &[],
+        });
+        let target = texture.create_view(&Default::default());
+        let mut renderer = Renderer::new(&gpu, texture.format());
+        let white = Look {
+            // The brightest skier there can be.
+            parts: Look::default().parts.map(|mut c| {
+                c.dyes = [crate::character::look::Dye(0); 3];
+                c
+            }),
+            ..Look::default()
+        };
+        for look in [Look::default(), white, Look::random(5), Look::random(12)] {
+            renderer.wear(&look);
+            for pose in ["turn", "tuck", "stop", "flight", "crash"] {
+                let mut scene = Scene::new(pose, &mut renderer).unwrap();
+                for name in ["quarter", "side", "back", "chase"] {
+                    let view = scene.view(name).unwrap();
+                    for i in 0..6 {
+                        // Thin edges fall on other samples every time.
+                        let mut view = view;
+                        view.eye += DVec3::new(0.0031, 0.0017, 0.0023) * f64::from(i);
+                        renderer.camera_cut();
+                        let snapshot = &scene.snapshot;
+                        renderer.draw(&gpu, &target, size, &mut scene.ride, snapshot, view);
+                        let rgba = read_pixels(&gpu, &texture, texture.size());
+                        let white = |x: u32, y: u32| {
+                            let at = ((y * width + x) * 4) as usize;
+                            rgba[at..at + 3].iter().all(|v| *v >= 252)
+                        };
+                        // A patch 20 pixels wide, all of it pure white.
+                        let found = (200..height - 80).step_by(4).find_map(|y| {
+                            (80..width - 80).step_by(4).find_map(|x| {
+                                let all = (0..36).all(|k| white(x + k % 6 * 4, y + k / 6 * 4));
+                                all.then_some([x, y])
+                            })
+                        });
+                        assert_eq!(found, None, "{pose} {name} {i} in {}", look.code());
+                    }
+                }
+            }
+        }
+    }
+}

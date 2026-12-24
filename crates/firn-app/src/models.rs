@@ -1,6 +1,11 @@
 //! Faceted mountain props.
+mod built;
+mod kit;
+mod plants;
+mod stone;
 use crate::mesh::*;
 use firn_sim::math::Pcg32;
+use firn_world::scenery::Model;
 use glam::Vec3;
 pub const RADII: [f32; 3] = [0.117, 0.145, 0.093];
 fn tri(m: &mut PropMesh, a: Vec3, b: Vec3, c: Vec3, color: [f32; 4]) {
@@ -169,6 +174,117 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
         }
     }
     m
+}
+
+/// How many different meshes a model has.
+pub fn shapes(model: Model) -> usize {
+    use Model::*;
+    match model {
+        // Drawn with the forest.
+        Fir | Sapling => 0,
+        Crag | Lava | Fin | Needle | Chalk | Bush | Snag | Birch | Dwarf | Lumps => 3,
+        OldPine | Icefall | Serac | Chalet => 2,
+        _ => 1,
+    }
+}
+/// How far off each coarser mesh takes over, m for a model of size 1.
+pub fn edges(model: Model) -> &'static [f32] {
+    use Model::*;
+    match model {
+        Birch => &[5., 16., 30.],
+        Crag | Lava => &[30.],
+        Dwarf => &[45.],
+        Bush => &[60.],
+        Snag | OldPine => &[14.],
+        _ => &[],
+    }
+}
+/// A mesh of a piece of scenery. `lod` counts from the finest.
+pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
+    use Model::*;
+    let mut kit = kit::Kit::new(model as u64 * 31 + shape as u64);
+    let k = &mut kit;
+    match model {
+        Fir | Sapling => {}
+        Dwarf => plants::dwarf(k, lod),
+        Bush => plants::bush(k, lod),
+        Straw => plants::straw(k),
+        Snag => plants::snag(k, lod),
+        OldPine => plants::old_pine(k, lod),
+        Birch => plants::birch(k, lod),
+        Log => plants::log(k),
+        Stump => plants::stump(k),
+        Crag => stone::crag(k, false, lod),
+        Lava => stone::crag(k, true, lod),
+        Fin => stone::fin(k),
+        Needle => stone::needle(k, false),
+        Chalk => stone::needle(k, true),
+        Icefall => stone::icefall(k),
+        Serac => stone::serac(k),
+        Lumps => stone::lumps(k),
+        Hut => built::hut(k, false),
+        RimeHut => built::hut(k, true),
+        Refuge => built::refuge(k),
+        Barn => built::barn(k),
+        Chalet => built::chalet(k, [kit::TIMBER, kit::PLANK][shape % 2]),
+        Church => built::church(k),
+        Bell => built::bell(k),
+        Mast => built::mast(k),
+        Cairn => stone::cairn(k),
+        Cross => built::cross(k),
+        Sign => built::sign(k),
+        Pole => built::pole(k),
+        Lantern => built::lantern(k),
+        PaperLantern => built::paper_lantern(k),
+        SnowBridge => built::snow_bridge(k),
+        SlatFence => built::slat_fence(k),
+        Footbridge => built::footbridge(k),
+        Station => built::station(k),
+        Pylon => built::pylon(k),
+        Chair => built::chair(k),
+        FallenChair => built::fallen_chair(k),
+        GondolaTower => built::gondola_tower(k),
+        Cabin => built::cabin(k),
+    }
+    kit.mesh
+}
+/// The ropes of a lift, from its lowest post.
+pub fn cable(rope: &firn_world::scenery::Rope, start: glam::DVec3) -> PropMesh {
+    let mut m = PropMesh::default();
+    let along = rope.along();
+    let side = glam::DVec3::new(-along.y, 0., along.x);
+    let long = rope.length();
+    let steps = (long / 11.).ceil() as usize;
+    const N: u32 = 4;
+    for s in [-1., 1.] {
+        let first = m.vertices.len() as u32;
+        for k in 0..=steps {
+            let at = |k: f64| rope.point((k / steps as f64 * long).clamp(0., long));
+            let p = at(k as f64) + side * s * rope.gauge() - start;
+            for i in 0..N {
+                let a = f64::from(i) * std::f64::consts::TAU / f64::from(N);
+                let normal = side * a.cos() + glam::DVec3::Y * a.sin();
+                m.vertices.push(PropVertex {
+                    position: (p + normal * 0.03).as_vec3().to_array(),
+                    normal: normal.as_vec3().to_array(),
+                    color: [0.03, 0.032, 0.045, 0.],
+                });
+            }
+        }
+        for k in 0..steps as u32 {
+            for i in 0..N {
+                let (a, b) = (first + k * N + i, first + k * N + (i + 1) % N);
+                m.indices.extend([a, b, a + N, a + N, b, b + N]);
+            }
+        }
+    }
+    m
+}
+/// A bird with its wings up, level or down.
+pub fn bird(pose: usize) -> PropMesh {
+    let mut k = kit::Kit::new(3);
+    built::bird(&mut k, [1., 0.12, -0.75][pose % 3]);
+    k.mesh
 }
 
 /// A bamboo pole with a pennant towards +X that faces -Z, in metres.

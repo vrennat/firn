@@ -1,6 +1,10 @@
+mod lines;
 mod logged;
+mod models;
 mod park;
 mod robot;
+mod skier;
+mod spray;
 use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
@@ -43,6 +47,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = Renderer::new(&gpu, format);
     crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
+    crate::settings::Reload::default().update("spray.ron", &mut renderer.particles.looks);
     renderer.cfg.medium = tier.unwrap_or(renderer.cfg.medium);
     let extent = Extent3d {
         width,
@@ -59,15 +64,29 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         sample_count: 1,
         view_formats: &[],
     });
+    if name == "models" {
+        return models::run(out, &gpu, &texture, renderer);
+    }
     if name.starts_with("robot-") {
         return robot::run(name, out, frames, &gpu, &texture, renderer);
+    }
+    if let Some(number) = name.strip_prefix("line-") {
+        let line = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+        let line = line.ok_or("lines count from 1")?;
+        return lines::run(place, line, out, frames, &gpu, &texture, renderer);
     }
     if name.starts_with("park-") {
         return park::run(name, place, out, &gpu, &texture, renderer);
     }
+    if name.starts_with("spray-") {
+        return spray::run(name, out, &gpu, &texture, renderer);
+    }
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return logged::run(out, &gpu, &texture, renderer);
+    }
+    if name == "skier" {
+        return skier::run(out, &gpu, &texture, renderer);
     }
     // A lip as a skier sees it from 35 m up the line, numbered down the list.
     let lip = match name.strip_prefix("jump-") {
@@ -80,7 +99,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         }
         None => None,
     };
+    // `over-south` shows the whole place from that side.
     let mut ride = match name {
+        "over-north" | "over-east" | "over-south" | "over-west" => Ride::mountain(place, 0, None)?,
         _ if let Some((line, (at, _))) = lip => Ride::mountain(place, line, Some(at))?,
         "groomed-carve" | "sled" | "vista" | "hill-north" | "hill-south" | "hill-east"
         | "hill-west" => Ride::new(Lane::Groomed),
@@ -125,7 +146,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     } {
         s = ride.advance(1. / 60., Default::default());
         renderer.animate(&s, &*ride.hill);
-        renderer.particles.emit(&gpu.queue, ride.snow().2, s.time);
+        let (hill, _, spray, _) = ride.snow();
+        renderer.particles.emit(&gpu.queue, hill, spray, s.time);
         view = camera.update(
             &s,
             &*ride.hill,
@@ -178,6 +200,21 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.fov = 60.;
         view.roll = 0.;
     }
+    if let Some(from) = name.strip_prefix("over-") {
+        let (low, high) = place.heights;
+        let half = 0.5 * place.size as f64;
+        let (dx, dz) = match from {
+            "north" => (0., -1.),
+            "east" => (1., 0.),
+            "west" => (-1., 0.),
+            _ => (0., 1.),
+        };
+        let middle = DVec3::new(half, low + 0.35 * (high - low), half);
+        view.eye = middle + DVec3::new(dx, 0.42, dz) * 2.3 * half;
+        view.direction = (middle - view.eye).normalize();
+        view.fov = 48.;
+        view.roll = 0.;
+    }
     let offset = match name {
         "character" => Some(DVec3::new(-1.49, 0.22, 2.06)),
         "powder" => Some(DVec3::new(1.5, 2.6, -4.4)),
@@ -207,6 +244,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     let target = texture.create_view(&Default::default());
     renderer.freeze(&gpu);
+    skier::crowd(&mut renderer, view, &*ride.hill);
     renderer.timer = crate::timing::Timer::new(&gpu.device);
     renderer.draw(&gpu, &target, size, &mut ride, &s, view);
     let cold = read_pixels(&gpu, &texture, extent);
@@ -279,6 +317,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
                 Default::default(),
                 Default::default(),
             );
+            skier::crowd(&mut renderer, view, &*ride.hill);
             renderer.draw(&gpu, &target, size, &mut ride, &s, view);
             gpu.device.poll(PollType::wait_indefinitely()).unwrap();
             if let Some(mut timer) = renderer.timer.take() {
@@ -306,6 +345,19 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Lights the scene for `TIME=Dawn` (what the player plays in, and the default) or
+/// another time of day. `SHADE=1` puts the sun behind the mountain instead.
+fn daylight(renderer: &mut Renderer) {
+    let time = std::env::var("TIME").ok();
+    let time = time.and_then(|name| ron::from_str(&name).ok());
+    let time = time.unwrap_or(crate::settings::TimeOfDay::Dawn);
+    let cfg = &mut renderer.cfg;
+    (cfg.sun, cfg.direct, cfg.ambient, cfg.exposure) = time.lighting();
+    if std::env::var("SHADE").is_ok() {
+        cfg.sun = [0.1, 0.17, -0.98];
+    }
 }
 
 fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {
@@ -356,6 +408,7 @@ fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::DVec3;
 
     const SIZE: [u32; 2] = [480, 300];
 
@@ -379,8 +432,8 @@ mod tests {
         let s = ride.advance(0., Default::default());
         let mut view =
             Camera::default().update(&s, &*ride.hill, 0., Default::default(), Default::default());
-        view.eye = glam::DVec3::new(x, ride.hill.height(x, z) + 4., z);
-        view.direction = glam::DVec3::new(0.45, -0.16, 0.9).normalize();
+        view.eye = DVec3::new(x, ride.hill.height(x, z) + 4., z);
+        view.direction = DVec3::new(0.45, -0.16, 0.9).normalize();
         view.roll = 0.;
         renderer.camera_cut();
         renderer.freeze(gpu);
@@ -392,7 +445,8 @@ mod tests {
     }
 
     /// After a mountain run the Test Hill once kept the mountain's far ground,
-    /// distant range and baked shadows.
+    /// distant range and baked shadows, and its thrown snow would come back when the
+    /// clock of the new run got to the same time.
     #[test]
     #[ignore = "requires a WebGPU adapter"]
     fn another_hill_leaves_nothing_of_the_last_one() {
@@ -400,12 +454,31 @@ mod tests {
         let format = TextureFormat::Rgba8UnormSrgb;
         let mut hill = Ride::new(Lane::Groomed);
         let mut mountain = Ride::mountain(&firn_world::mountains()[0], 5, None).unwrap();
+        // Snow thrown on the mountain, in the air at the time and place of the
+        // picture of the hill.
+        let at = DVec3::new(54.7, hill.hill.height(52., 158.) + 3., 163.4);
+        let thrown = firn_sim::snow::Thrown {
+            parcel: firn_sim::snow::Parcel {
+                position: at,
+                velocity: DVec3::Y,
+                mass: 0.3,
+                density: 120.,
+                age: 0.,
+            },
+            edge: [at + DVec3::X, at - DVec3::X],
+            previous_edge: [at + DVec3::X, at - DVec3::X],
+            span: 0.014,
+        };
+        let spray = [(hill.snapshot().time - 0.1, thrown)];
+        let ground = firn_sim::test_hill::TestHill::default();
         let mut hill_shot = |r: &mut Renderer| picture(&gpu, r, &mut hill, 52., 158.);
         let mut mountain_shot = |r: &mut Renderer| picture(&gpu, r, &mut mountain, 2850., 1080.);
         let (mut a, mut b) = (Renderer::new(&gpu, format), Renderer::new(&gpu, format));
         let fresh = hill_shot(&mut a);
         let mountain_later = mountain_shot(&mut a);
         let mountain_fresh = mountain_shot(&mut b);
+        b.particles
+            .emit_timed(&gpu.queue, &ground, spray.into_iter());
         let hill_later = hill_shot(&mut b);
         for (name, now, then) in [
             ("Test Hill", &hill_later, &fresh),

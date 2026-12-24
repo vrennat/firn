@@ -40,6 +40,7 @@ autonomous agent run can build the whole game from it.
 | Controls and help | One setup, nothing to choose, then tune that | 2026-12-23 |
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
+| Snow spray | Playtest: "the snow spray still doesn't look very good. And snow trails it looks like smoky stuff". Spray reads as snow at a glance, never as smoke. Solid pieces take the place of the volumetric powder above; that choice is the agent's (section 12.6) | 2026-12-24 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
 | Multiplayer | Drop in, drop out free roam plus parties. On by default, on Cloudflare, and everyone's tracks can be felt. See [docs/multiplayer.md](docs/multiplayer.md) | 2026-12-24 |
 
@@ -638,9 +639,10 @@ landing. It has limited authority.
 ### 8.6 Crashes
 
 - **Binding release.** A ski releases when twist or forward-lean torque at the
-  boot stays above a threshold for about 15 ms. Starting thresholds are 70 N·m
-  and 280 N·m. They are stand-ins for a mid release setting and should be
-  checked against a binding standard before being called real.
+  boot stays at twice a threshold for 30 ms, or a little above it for longer.
+  While skiing the thresholds are 300 N·m and 700 N·m, far above a real binding,
+  so that a hard stop at 60 mph on rough ice keeps the skis on. In a fall they
+  are 70 N·m and 280 N·m.
 - **Fall.** Torso or head load on the snow, a body angle past recovery, or a
   hard hit on a tree or rock starts a crash.
 - **Ragdoll.** Fifteen bodies take over in the direction of the fall. Fit the
@@ -685,16 +687,30 @@ validation and the title-screen attract mode.
 About 50 bones: pelvis, three spine bones, neck, head, collar, upper arm,
 forearm and hand on each side, thigh, shank and boot on each side, six bones
 along each ski so the ski visibly flexes, two poles, and spring bones for the
-jacket hem, hood and scarf.
+jacket hem, hood, hair and scarf.
 
-### 10.2 Mesh
+### 10.2 Parts and looks
 
-Generated in code at start-up: cross-section rings lofted along the bones,
-with up to four bone weights per vertex blended across joints. About 3,000 to
-6,000 triangles, chunky and readable. Helmet and goggles avoid modelling a
-face. Outfits are bold colour blocks, with three palettes. Skis, boots,
-bindings and poles are generated too. The loader boundary is kept simple so a
-modelled character can replace this later.
+Built in code from a look, which is data (`character/look`): a body (height,
+build, hips to shoulders), a skin tone, and for each of twelve parts a style, a
+pattern and up to three colours. The parts are hair, headwear, eyewear, face,
+jacket, trousers, gloves, boots, backpack, scarf, skis and poles. Each part has
+a module of its own under `character/wear`. A new style is one entry in the
+`STYLES` list of its part. Bodies are for drawing only; the physics is the same
+for everybody, and boots and skis keep their real size.
+
+- Up to four bone weights per vertex, blended as dual quaternions so that
+  shoulders, hips and knees keep their volume.
+- Four levels of detail: close-ups in the wardrobe (34,000 to 45,000
+  triangles), the player (21,000 to 31,000), nearby skiers (10,000 to 15,000)
+  and far ones (under 7,500). Each part builds its own simple version.
+- Colours, patterns and ski designs are worked out in `skier.wgsl` from a small
+  table, so a new colour needs no new mesh.
+- Ten ready-made looks are in `data/looks.ron`.
+- A look packs into a text code of 57 characters: a version, the look and a
+  check sum. Anything else is refused.
+- `Renderer::others` is a list of other skiers, set per frame, each with a pose,
+  a look, skis and a fade from 0 to 1.
 
 ### 10.3 Animation, every frame
 
@@ -711,9 +727,13 @@ modelled character can replace this later.
    before an edge change; the tip stays pinned to the snow while planted.
    Hands go forward in a tuck, wide in powder, and flail in proportion to how
    hard the controller is working.
-6. **Layers:** tuck with speed, micro-shake from contact forces.
-7. **Spring bones** trail and settle.
-8. **Ragdoll:** bones follow the ragdoll bodies, blended in over 0.15 s.
+6. **Flight:** the longer it lasts, the more the knees come up and the hips
+   fold; hands low in front, poles along the body, eyes on the place where the
+   skis will land. In the last 0.6 s the legs reach down and the arms open.
+   The arms swing only when the body lies on its side.
+7. **Layers:** tuck with speed, micro-shake from contact forces.
+8. **Spring bones** trail and settle.
+9. **Ragdoll:** bones follow the ragdoll bodies, blended in over 0.15 s.
 
 Snow clings to clothes after a crash and fades. Goggles reflect the sky.
 
@@ -734,6 +754,18 @@ The first is **Mount Firn**, a mountain face about 3.2 km square with about 1,20
 - One groomed piste from top to bottom with rollers, banked turns and a steep
   pitch.
 - A cat track, aprons below the steeps, and a valley runout.
+
+Three more are built, and `docs/places.md` plans twelve:
+
+- **The Kiln**, a lone volcano in a frozen sea, skied off every side and through its
+  crater. Shaped from real elevation data of Mount Edgecumbe, Alaska.
+- **Stormglass**, two icy ravines under a bare dome, with forest below. Shaped from
+  real elevation data of Mount Washington, New Hampshire.
+- **Paperwood**, a made-up birch forest hill with stream beds and ways that split.
+
+Each drop has a marked line. Its run keeps between a gentlest and a steepest fall
+where the file says so (`pitch`), has no tree or rock in the middle, and its jumps
+stand beside the line, never on it. A test holds every place to this.
 
 The **Terrain Park** (Playtest, 2026-12-24: "testing out different jumps") is a small
 hill of its own with nine lanes side by side: first tables, a flow line of rollers,
@@ -808,6 +840,27 @@ Three conifer shapes and several boulders, generated in code, faceted and
 snow-capped. Trunks are collision cylinders. Rock shows where snow is thin,
 and skiing on it grinds, slows and usually crashes.
 
+### 11.5 Scenery
+
+At any moment of a run there is something to look at near, in the middle distance
+and far away. Every drop has a character of its own and a landmark that shows from
+its start and is passed on the way. `docs/scenery.md` explains the data.
+
+| Drop | Character |
+| --- | --- |
+| 1 Bellwether | A great bell at the start, a rusty lift with red chairs that crosses the run, hay barns |
+| 2 Needle Gate | Two rock needles to ski between, then more of them, blades and an ice wall |
+| 3 Kestrel Comb | Rows of leaning blades, a radio mast, birds, a hut |
+| 4 Blue Amphitheatre | Blocks and curtains of blue ice, then a refuge with lights and smoke |
+| 5 Chalk Flute | Pale pillars, avalanche barriers, a creek with a footbridge |
+| 6 Lantern Road | Lanterns down the whole piste, a summit hut, a gondola that runs |
+
+A village, a church and a frozen lake lie in the valley. Groves, dead trees, bent
+firs, brushwood and boulders follow height, steepness and shelter. They stand in
+groups with ways through them. Solid things keep 12.5 m from the marked lines, 30 m
+around a start, and out of the way of jumps. What looks solid can be hit where it is
+drawn, or it is out of reach.
+
 ## 12. Rendering
 
 ### 12.1 Art direction
@@ -862,13 +915,36 @@ and skiing on it grinds, slows and usually crashes.
   and distant ranges. Ambient light comes from the sky.
 - Height fog with sun scatter. Light shafts are marched through the baked
   terrain shadow.
+- Shadows of fair-weather clouds drift over the mountain.
 - Storm days: flat light, falling snow, wind-blown spindrift on ridges.
 
 ### 12.6 Particles
 
-Compute-shader particles for spray, powder clouds, falling snow and spindrift.
-They are lit, shadowed, soft against depth, and glow when backlit. Powder
-clouds linger and billow.
+Thrown snow is drawn as solid pieces, not as a cloud. A compute shader works
+out where every piece is from the age of its parcel, so nothing is stored from
+frame to frame and replays look like the run.
+
+- **Pieces.** Ragged lumps of the sheet, chips, fine crystals and single
+  grains. A lump is a crowd of specks. As it ages the specks go one by one, so
+  it frays into grains and never fades to grey.
+- **Motion.** Full gravity and air drag. The sheet leaves low and flat at the
+  bottom, high and fast at the top. Wind carries it. Pieces land on the snow
+  as drawn, trenches included, and sink into it. All of a throw is down about
+  a second later.
+- **Light.** Lit like the slope, with real shadows both ways: the sheet
+  shades itself, the skier and the ground. Thin edges glow against the sun and
+  grains flash in it. In the shade spray is a little brighter than the slope.
+  Darker or evenly grey is wrong: that is smoke.
+- **By kind of snow** (`data/spray.ron`, reloads while the game runs). Powder:
+  a tall sheet, clumps and a low veil of crystals. Groomed: a thin, fast,
+  flat fan of grains. Ice: a few splinters that flash. Crust: plates. Corn:
+  heavy wet clumps that fly far. The simulation decides how much snow flies,
+  where and how fast. Dense snow cut from below powder looks packed.
+- **Landings and falls.** Both skis push snow out to the sides as they come
+  down, more the harder the landing and the softer the snow. The many blows of
+  a fall are joined to at most 14 bursts a frame that keep the snow and push.
+- **Weather.** Falling snow in two layers of depth. From 4 m/s of wind on,
+  ribbons of fine streaks run low over the slope.
 
 ### 12.7 Character, trees and post
 
@@ -884,7 +960,7 @@ clouds linger and billow.
 | Tier | Default on | Differences |
 | --- | --- | --- |
 | High | Mac native | Everything above |
-| Medium | Browser | 10 cm finest clipmap with 5 cm normals, a third of the particles, cheaper occlusion and shafts |
+| Medium | Browser | 10 cm finest clipmap with 5 cm normals, 40% of the particles, cheaper occlusion and shafts |
 | Low | Reserved for phones | Not built in this run |
 
 The browser build uses WebGPU only, with core features.
@@ -936,13 +1012,17 @@ Mac build without rumble and log it.
 
 - **Flow:** title, list of mountains (pick the place), overview (pick drop
   point, conditions, ski and time of day), drop in, ski. The title can also drop
-  straight in at the last choice. Pause offers resume, restart, remove pin, replay, look back, change
-  drop, clear tracks, controls, settings, quit to title and quit, beside the
-  run's time, top speed, vertical and distance.
+  straight in at the last choice. Pause offers resume, restart, remove pin,
+  replay, look back, change drop, clear tracks, skier, controls, settings, quit
+  to title and quit, beside the run's time, top speed, vertical and distance.
 - **List of mountains:** every mountain and park and the Test Hill, each with a
   small turning model, its lines, name, height, character and drops. It works
   without loading anything. The game remembers the last place, and the last drop
   and the pin of each place.
+- **Skier** (title and pause): a wardrobe. The skier turns slowly on a block of
+  snow in clear light, and the camera goes to the part being chosen. Ready-made
+  looks, body, skin, and style, pattern and colours of every part; random, undo,
+  and a text code to copy and paste. Changes are worn and saved at once.
 - **Dialogs:** clearing tracks, ending a run, quitting and resetting settings
   ask first, with Cancel focused.
 - **Automatic pause:** a live run pauses when the window loses focus (optional)

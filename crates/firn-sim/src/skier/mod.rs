@@ -6,6 +6,7 @@
 //! skier without pushing them along.
 
 mod control;
+mod flight;
 mod steady;
 mod tuning;
 
@@ -13,6 +14,7 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
+pub use flight::{Flight, FlightTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
 pub use tuning::SkierTuning;
 

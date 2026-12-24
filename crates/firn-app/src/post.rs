@@ -221,7 +221,7 @@ impl Post {
         let controls = [c.saturation, c.contrast];
         if self.last != controls {
             let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
-                timestamp_writes: timer.and_then(|t| t.compute(22)),
+                timestamp_writes: timer.and_then(|t| t.compute(7)),
                 ..Default::default()
             });
             pass.set_pipeline(&self.develop);

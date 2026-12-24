@@ -272,6 +272,14 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
     (vertices, indices)
 }
 
+/// Where trees stop on a mountain, in steps of 10 m from 500 m below the tree
+/// line of the first one, for the forest painted on far ground.
+fn tree_line(mountain: &firn_world::Mountain) -> u8 {
+    const FIRST: f64 = 2240.;
+    let above = mountain.tree_line() - mountain.lift() - FIRST;
+    ((above + 500.) / 10.).round().clamp(0., 250.) as u8
+}
+
 pub struct Range {
     pipe: RenderPipeline,
     pub mesh: Option<(Buffer, Buffer, u32)>,
@@ -332,6 +340,12 @@ impl Range {
             let azimuth = sun.x.atan2(-sun.z) as f64;
             let elevation = sun.y.asin() as f64;
             let mut data = Vec::with_capacity((n * n) as usize);
+            // How high trees grow, for the forest painted far away, in steps of
+            // 10 m. 50 is the first mountain's own line, 255 no tree at all.
+            let trees = match w.trees().is_empty() {
+                true => 255,
+                false => tree_line(w.mountain()),
+            };
             for i in 0..n * n {
                 let x = f64::from(i % n) * STEP;
                 let z = f64::from(i / n) * STEP;
@@ -340,7 +354,7 @@ impl Range {
                     ((1. - visible) * 255.) as u8,
                     (w.land(x, z).tree_density * 255.) as u8,
                     u8::from(w.piste(x, z)) * 255,
-                    0,
+                    trees,
                 ]);
             }
             let t = texture(

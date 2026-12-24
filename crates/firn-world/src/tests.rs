@@ -128,16 +128,26 @@ fn drop_lines() {
     let w = world();
     assert_eq!(w.drop_points().len(), 6);
     let mut finishes = 0;
-    for d in w.drop_points() {
+    for (i, d) in w.drop_points().iter().enumerate() {
         let mut p = d.position;
         println!("{} {:?} {:?}", d.name, p, d.facing);
         assert!(p.y > 2750. && d.facing.z > 0. && d.facing.y < 0.);
         w.obstacles(p.x, p.z, 35., &mut |_| panic!("blocked drop"));
         let mut v = DVec3::ZERO;
-        // Unsteered point constrained to the snow with quadratic drag.
+        // A point on the snow with quadratic drag that is drawn towards its line a
+        // little further down. Left alone it runs beside the piste for hundreds of
+        // metres, and small changes of the ground decide whether it leaves the map.
+        let line: Vec<_> = w.mountain().route(i).collect();
+        let (mut at, mut astray) = (0, 0_f64);
         for _ in 0..30000 {
             let n = w.surface(p.x, p.z).normal();
-            v += 0.02 * (-9.81 * DVec3::Y - 0.005 * v.length() * v);
+            let off = |k: usize| (line[k].0 - p.x).hypot(line[k].1 - p.z);
+            let window = at..(at + 60).min(line.len());
+            at = window.min_by(|&a, &b| off(a).total_cmp(&off(b))).unwrap();
+            astray = astray.max(off(at));
+            let (x, z) = line[(at + 25).min(line.len() - 1)];
+            let ahead = DVec3::new(x - p.x, 0., z - p.z).normalize_or_zero();
+            v += 0.02 * (-9.81 * DVec3::Y - 0.005 * v.length() * v + 5. * ahead);
             v -= n * v.dot(n);
             p += v * 0.02;
             assert!(w.bounds().contains(p.x, p.z), "{} left at {p:?}", d.name);
@@ -147,7 +157,8 @@ fn drop_lines() {
                 break;
             }
         }
-        println!("{} ended at {p:?}", d.name);
+        println!("{} ended at {p:?}, {astray} m off its line", d.name);
+        assert!(astray < 125., "{} strays {astray} m", d.name);
     }
     assert_eq!(finishes, 6)
 }
@@ -175,11 +186,13 @@ fn placement() {
             .trees()
             .iter()
             .chain(w.rocks())
+            .chain(&w.props.solids)
             .copied()
             .filter(|o| (o.position.x - x).hypot(o.position.z - z) <= r + o.radius)
             .collect();
-        got.sort_by_key(|o| o.variant);
-        expected.sort_by_key(|o| o.variant);
+        let place = |o: &Obstacle| o.position.to_array().map(f64::to_bits);
+        got.sort_by_key(place);
+        expected.sort_by_key(place);
         assert_eq!(got, expected)
     }
 }
@@ -498,6 +511,38 @@ fn a_place_can_have_its_own_size_ground_and_directions() {
     assert_eq!(near, w.trees().len() + w.rocks().len());
 }
 
+/// A step in the hill becomes one even way down, with its ends in place.
+#[test]
+fn a_line_can_keep_between_two_falls() {
+    // Nearly level to the east, then 160 m down in 200 m, then nearly level again.
+    let step: Vec<u8> = (0..81 * 81)
+        .flat_map(|k| {
+            let x = f64::from(k % 81) * 8.;
+            let y = 0.2 * (x / 640.) + 0.8 * ((x - 300.) / 200.).clamp(0., 1.);
+            ((y * 65535.) as u16).to_le_bytes()
+        })
+        .collect();
+    let falls = |run: &str| {
+        let text = PARK.replacen("even: 20, groomed: true", run, 1);
+        let m = Arc::new(Mountain::parse("dummy", &text, &step).unwrap());
+        let w = World::build(&m).unwrap();
+        let path: Vec<_> = m.route(0).collect();
+        let heights: Vec<_> = path.iter().map(|p| w.height(p.0, p.1)).collect();
+        let fall = |k: usize| ((heights[k] - heights[k + 10]) / 10.).atan().to_degrees();
+        // Away from the kicker at 200 m and from where the shaped floor ends.
+        let falls = (20..path.len() - 130).filter(|k| !(170..230).contains(k));
+        let (low, high) = falls
+            .map(fall)
+            .fold((90f64, 0f64), |(low, high), f| (low.min(f), high.max(f)));
+        (low, high, heights[0], heights[heights.len() - 1])
+    };
+    let (_, steep, start, end) = falls("even: 20");
+    assert!(steep > 34., "the step falls {steep} degrees");
+    let (low, high, top, bottom) = falls("even: 20, pitch: Some((8, 28))");
+    assert!(low > 5. && high < 31., "falls {low} to {high} degrees");
+    assert!((top - start).abs() < 3. && (bottom - end).abs() < 3.);
+}
+
 #[test]
 fn a_ridge_can_be_built_at_another_size() {
     let text = r#"(
@@ -578,6 +623,37 @@ fn mistakes_in_a_place_are_named() {
     assert!(error("line: 0", "line: 2").contains("beside a line"));
     assert!(error("seed: 5", "sed: 5").contains("sed"));
     assert!(error("(900, 1100)", "(1100, 900)").contains("heights"));
+    let pitch = "even: 20, pitch: Some((30, 10))";
+    assert!(error("even: 20", pitch).contains("\"West\""));
+}
+
+/// A line with a `pitch` keeps to it on the finished mountain: no hidden step, no
+/// climb, and nothing to hit on it, whatever detail and scenery add.
+fn check_graded(w: &World, drop: usize) {
+    let m = w.mountain();
+    let Some((low, high)) = m.drops[drop].run.and_then(|r| r.pitch) else {
+        return;
+    };
+    let name = format!("{}: {}", m.id, m.drops[drop].name);
+    let path: Vec<_> = m.route(drop).collect();
+    let y: Vec<_> = path.iter().map(|p| w.height(p.0, p.1)).collect();
+    let run = m.drops[drop].run.unwrap();
+    let mut wrong = std::collections::BTreeSet::new();
+    // The first metres turn from the start onto the line.
+    for k in (30..path.len() - 20).step_by(5) {
+        let (x, z) = path[k];
+        // The floor, less what a post of the grid is off.
+        let open = run.floor(k as f64).0 - 4.;
+        w.obstacles(x, z, open, &mut |o| {
+            let at = o.position;
+            wrong.insert(format!("something stands at {:.0}, {:.0}", at.x, at.z));
+        });
+        let fall = ((y[k] - y[k + 20]) / 20.).atan().to_degrees();
+        if fall > high + 8. || fall < low - 9. {
+            wrong.insert(format!("it falls {fall:.0} degrees at {k} m"));
+        }
+    }
+    assert!(wrong.is_empty(), "{name}: {wrong:#?}");
 }
 
 /// What holds for every mountain and park, whatever its shape.
@@ -601,6 +677,9 @@ fn every_place_is_sound() {
             let fall = at.y - w.height(x, z);
             assert!(fall > 20., "{}: {} falls {fall} m", m.id, d.name);
         }
+        for i in 0..m.drops.len() {
+            check_graded(&w, i);
+        }
         let old = format!("run `cargo xtask world {}` for a new picture of it", m.id);
         let small = m.miniature().expect(&old);
         let off = (0..small.heights.len()).map(|k| {
@@ -621,3 +700,5 @@ fn every_place_file_is_in_the_game() {
         assert!(mountain(id).is_some(), "{id} is missing in mountain.rs");
     }
 }
+
+mod scenery;

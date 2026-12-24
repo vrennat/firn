@@ -10,6 +10,8 @@ pub mod park;
 #[cfg(feature = "fit")]
 pub mod real;
 mod sample;
+pub mod scenery;
+mod shapes;
 pub mod stats;
 pub use generate::{Jump, Lip, Relief, Stamp};
 pub use markers::Marker;
@@ -46,7 +48,7 @@ pub use cache::{WorldDecode, is_current};
 use firn_sim::{
     sim::Spawn,
     snow::{ContactProfile, SurfaceDesc},
-    terrain::{Bounds, Obstacle, SurfacePoint, Terrain},
+    terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain},
 };
 use glam::DVec3;
 pub use maps::Land;
@@ -67,6 +69,7 @@ pub struct World {
     land: Vec<Land>,
     horizon: Vec<maps::Horizon>,
     placement: maps::Placement,
+    props: scenery::Props,
     grid: Vec<Sample>,
     snow: snow::Snow,
     drops: Vec<DropPoint>,
@@ -124,10 +127,18 @@ impl World {
         world.furnish();
         world
     }
-    /// Puts down trees, rocks and drop points.
+    /// Puts down trees, rocks, scenery and drop points.
     fn furnish(&mut self) {
+        self.props = scenery::Props::build(self);
         self.placement = maps::Placement::build(self);
         self.update_drops();
+    }
+    /// Lifts the scenery and the drop points onto new snow.
+    fn settle(&mut self) {
+        let mut props = std::mem::take(&mut self.props);
+        props.settle(&|x, z| self.height(x, z));
+        self.props = props;
+        self.update_drops()
     }
     fn update_drops(&mut self) {
         self.drops = (self.side.mountain.drops.iter())
@@ -188,6 +199,34 @@ impl World {
     pub fn rocks(&self) -> &[Obstacle] {
         &self.placement.rocks
     }
+    /// Calls `visit` with the foot and the height of everything that stands within
+    /// `r`: trees, rocks and scenery.
+    pub fn sights(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(DVec3, f64)) {
+        self.placement.visit(x, z, r, &mut |o| {
+            let height = match o.kind {
+                ObstacleKind::Tree => o.height,
+                ObstacleKind::Rock => o.radius,
+            };
+            visit(o.position, height)
+        });
+        self.props
+            .things(x, z, r, &mut |t| visit(t.position, t.size));
+    }
+    /// Calls `visit` for every piece of scenery that stands within `r`.
+    pub fn things(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&scenery::Thing)) {
+        self.props.things(x, z, r, visit)
+    }
+    pub fn ropes(&self) -> &[scenery::Rope] {
+        &self.props.ropes
+    }
+    /// Birds, with the snow below the middle of their circles.
+    pub fn flocks(&self) -> &[(scenery::Flock, DVec3)] {
+        &self.props.flocks
+    }
+    /// Smoke, steam and blown snow, with the snow below where they rise.
+    pub fn plumes(&self) -> &[(scenery::Plume, DVec3)] {
+        &self.props.plumes
+    }
 }
 impl Terrain for World {
     #[inline]
@@ -242,7 +281,8 @@ impl Terrain for World {
         Some(self.mountain().heights.0)
     }
     fn obstacles(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
-        self.placement.visit(x, z, r, visit)
+        self.placement.visit(x, z, r, visit);
+        self.props.solids(x, z, r, visit)
     }
 }
 
