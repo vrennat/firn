@@ -9,8 +9,8 @@ use crate::{
     camera::{Camera, Mode as CamMode, View},
     controls::MenuActions,
     replay::{
-        ReplayBuffer, ReplayClip, ReplayConfig, ReplayFrame, ReplayPlayer, enter_free_orbit,
-        exit_free_orbit, next_shot, orbit_camera, prev_shot, scrub, scrub_delta,
+        ReplayBuffer, ReplayConfig, ReplayFrame, ReplayPlayer, enter_free_orbit, exit_free_orbit,
+        next_shot, orbit_camera, prev_shot, scrub, scrub_delta,
         toggle_pause as replay_toggle_pause, toggle_slow_motion,
     },
     ride::{Ride, drop_spawn, wind_from_preset},
@@ -665,7 +665,7 @@ impl GameSession {
     /// Freezes the current replay clip (preserving the skiing approach before a
     /// crash so crash replays show the full lead-in) and enters `Screen::Replay`.
     pub fn enter_replay(&mut self) {
-        let clip = freeze_since_last_restart(&self.replay_buffer);
+        let clip = self.replay_buffer.freeze_clip();
         if clip.is_empty() {
             self.show_banner("No run recorded yet", 2.0);
             return;
@@ -786,7 +786,16 @@ impl GameSession {
                 self.play_ui(UiSound::Drop);
                 let target = self.ride.pin().or_else(|| Some(self.ride.spawn()));
                 self.ride.restart(target);
+                self.replay_player = None;
+                self.last_replay_frame = None;
                 self.last_snapshot = self.ride.snapshot().clone();
+                // Sim::restart appends to the previous tick's event list.
+                self.last_snapshot.events.clear();
+                self.last_snapshot.events.push(SimEvent::Restart);
+                self.replay_buffer.clear();
+                self.replay_buffer.record(&self.last_snapshot, &[], &[]);
+                self.trail.record(&self.last_snapshot);
+                self.sync_settings_to_subsystems();
                 self.crash_timer = 0.0;
                 self.restart_hold_progress = 0.0;
                 self.camera.reset_cut();
@@ -1147,6 +1156,9 @@ impl GameSession {
                 // Advance real 1000 Hz physics!
                 let playback = self.ride.is_playing_back();
                 let snap = self.ride.advance_with_ticks(dt_clamped, sim_input, |tick| {
+                    if tick.events.contains(&SimEvent::Restart) {
+                        self.replay_buffer.clear();
+                    }
                     self.replay_buffer.record(tick, &[], &[]);
                 });
                 if playback && !self.ride.is_playing_back() {
@@ -1453,55 +1465,6 @@ fn fallback_drop_infos() -> Vec<DropInfo> {
     infos
 }
 
-/// Freezes the replay buffer from the last `SimEvent::Restart` onward, so a
-/// crash replay keeps both the skiing approach AND the ragdoll impact.
-fn freeze_since_last_restart(buf: &ReplayBuffer) -> ReplayClip {
-    let full = buf.freeze_clip();
-    if full.is_empty() {
-        return full;
-    }
-    let last_restart_time = full
-        .events
-        .iter()
-        .rev()
-        .find(|e| matches!(e.event, SimEvent::Restart))
-        .map(|e| e.record_time);
-    let Some(cutoff) = last_restart_time else {
-        return full;
-    };
-    let clipped = ReplayClip {
-        snapshots: full
-            .snapshots
-            .iter()
-            .filter(|s| s.record_time >= cutoff)
-            .cloned()
-            .collect(),
-        events: full
-            .events
-            .iter()
-            .copied()
-            .filter(|e| e.record_time >= cutoff)
-            .collect(),
-        spray: full
-            .spray
-            .iter()
-            .copied()
-            .filter(|s| s.record_time >= cutoff)
-            .collect(),
-        marks: full
-            .marks
-            .iter()
-            .copied()
-            .filter(|m| m.record_time >= cutoff)
-            .collect(),
-    };
-    if clipped.duration() >= 1.5 && clipped.snapshots.len() >= 10 {
-        clipped
-    } else {
-        full
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1688,5 +1651,31 @@ mod tests {
             game.step_frame(0.01, Default::default(), DVec2::ZERO, action);
             assert!(game.last_snapshot.events.is_empty());
         }
+    }
+
+    #[test]
+    fn menu_restart_cuts_history_and_dismisses_replay() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        game.step_frame(
+            0.04,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        game.enter_replay();
+        game.apply_command(UiCommand::RestartRun);
+        assert!(game.replay_player.is_none() && game.last_replay_frame.is_none());
+        assert_eq!(game.trail.points().last().unwrap().segment, 1);
+        assert_eq!(
+            game.replay_buffer
+                .freeze_clip()
+                .events
+                .last()
+                .unwrap()
+                .event,
+            SimEvent::Restart
+        );
+        assert_eq!(game.screen, Screen::Skiing);
     }
 }

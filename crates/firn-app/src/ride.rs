@@ -337,7 +337,10 @@ impl Ride {
     /// Preserves existing tracks and snow deformation.
     pub fn restart(&mut self, spawn: Option<Spawn>) {
         let target = spawn.unwrap_or(self.spawn);
-        self.spawn = target;
+        // A menu restart is not a recorded tick. End the tape before teleporting.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_input_session();
+        self.replay_marks.clear();
         match &mut self.sim {
             Driver::Sim(sim) => {
                 sim.restart(&*self.hill, target);
@@ -365,8 +368,17 @@ impl Ride {
         self.recording = None;
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn end_input_session(&mut self) {
+        self.stop_recording();
+        self.stop_playback();
+    }
+
     /// Clears all snow deformation, spray and tracks for fresh snow.
     pub fn clear_tracks(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_input_session();
+        self.replay_marks.clear();
         if let Some(sim) = self.sim_mut() {
             sim.clear_tracks();
         }
