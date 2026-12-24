@@ -91,6 +91,7 @@ pub struct ReplayPlayer {
     active: bool,
     pending_cut: bool,
     last_shot_index: usize,
+    last_segment: Option<u32>,
     orbit: FreeOrbitState,
     kinematics: CameraKinematics,
 }
@@ -120,6 +121,7 @@ impl ReplayPlayer {
             active: true,
             pending_cut: true,
             last_shot_index: 0,
+            last_segment: None,
             orbit,
             kinematics: CameraKinematics::default(),
         }
@@ -162,7 +164,11 @@ impl ReplayPlayer {
         if self.clip.is_empty() {
             return None;
         }
-        let dt = real_dt.clamp(0.0, 0.1);
+        let dt = if self.paused || !self.active {
+            0.0
+        } else {
+            real_dt.clamp(0.0, 0.1)
+        };
         self.real_clock += dt;
 
         let auto_speed = self.plan.speed_at(self.replay_time);
@@ -174,22 +180,49 @@ impl ReplayPlayer {
 
         let start = self.clip.start_time();
         let end = self.clip.end_time();
-        if playback_speed > 0.0 && dt > 0.0 {
-            self.replay_time += dt * playback_speed;
-            if self.replay_time > end {
-                // Loop cleanly back to the start with an explicit cut flag.
-                self.replay_time = start;
-                self.pending_cut = true;
+        let before = self.replay_time;
+        let elapsed = dt * playback_speed;
+        let duration = end - start;
+        let wrapped = duration > 0.0 && before + elapsed > end;
+        self.replay_time = if wrapped {
+            self.pending_cut = true;
+            start + (before - start + elapsed) % duration
+        } else {
+            (before + elapsed).min(end)
+        };
+
+        let mut sampled = self.clip.sample_snapshot(self.replay_time)?;
+        // Emit only events traversed by playback, never those skipped by a seek.
+        // For sub-frame loops coalesce repeated copies of the same impulse.
+        if elapsed > 0.0 && duration > 0.0 {
+            let events = &self.clip.events;
+            let split = events.partition_point(|e| e.record_time <= before);
+            let limit = events.partition_point(|e| e.record_time <= self.replay_time);
+            let out = &mut sampled.snapshot.events;
+            if wrapped {
+                out.extend(
+                    events[split..]
+                        .iter()
+                        .filter(|e| e.record_time <= end)
+                        .map(|e| e.event),
+                );
+                let prefix = if elapsed >= duration { split } else { limit };
+                out.extend(
+                    events[..prefix]
+                        .iter()
+                        .filter(|e| e.record_time >= start)
+                        .map(|e| e.event),
+                );
+            } else {
+                out.extend(events[split..limit].iter().map(|e| e.event));
             }
         }
-        self.replay_time = clamp(self.replay_time, start, end);
-
-        let sampled = self.clip.sample_snapshot(self.replay_time)?;
         let shot_index = self.plan.shot_index_at(self.replay_time);
         let shot = self.plan.shots.get(shot_index)?.clone();
         let shot_kind = shot.kind;
 
-        let mut cut = self.pending_cut || sampled.crossed_cut;
+        let mut cut = self.pending_cut || self.last_segment != Some(sampled.segment_id);
+        self.last_segment = Some(sampled.segment_id);
         if !self.orbit.enabled && shot_index != self.last_shot_index {
             cut = true;
         }
@@ -263,7 +296,11 @@ impl ReplayPlayer {
         min_clear: f64,
         terrain: &dyn Terrain,
     ) -> (DVec3, DQuat, f64, f32, f32) {
-        if cut || !self.kinematics.initialized || dt <= 1e-6 {
+        if !cut && self.kinematics.initialized && dt == 0.0 {
+            let k = self.kinematics;
+            return (k.pos, k.rot, k.fov_y_rad, k.focus_distance, ideal.aperture);
+        }
+        if cut || !self.kinematics.initialized {
             let max_v = self.config.director.max_camera_speed_ms;
             let init_vel = if cut_vel.length() > max_v {
                 cut_vel.normalize() * max_v

@@ -738,7 +738,7 @@ fn interpolate_pair(a: &SnapshotSlot, b: &SnapshotSlot, record_time: f64) -> Sam
 
     // Never smear across a restart, teleport, or crash/ragdoll transition.
     if a.segment_id != b.segment_id || a.snapshot.mode != b.snapshot.mode {
-        let chosen = if alpha >= 0.5 { b } else { a };
+        let chosen = if record_time >= b.record_time { b } else { a };
         return SampledFrame {
             record_time: chosen.record_time,
             segment_id: chosen.segment_id,

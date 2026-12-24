@@ -467,3 +467,32 @@ fn player_controls_and_reduced_motion_work() {
     assert!(!f_end.active);
     assert_eq!(f_end.playback_speed, 0.0);
 }
+
+#[test]
+fn short_loop_preserves_time_and_delivers_each_event_once() {
+    let hill = TestHill::default();
+    let config = ReplayConfig::default();
+    let mut buf = ReplayBuffer::new(&config);
+    for i in 0..=3 {
+        let mut snap = Snapshot {
+            time: f64::from(i) * 0.01,
+            ..Default::default()
+        };
+        if i == 1 {
+            snap.events.push(SimEvent::PolePush);
+        }
+        buf.record(&snap, &[], &[]);
+    }
+    let mut p = ReplayPlayer::new(buf.freeze_clip(), &hill, config);
+    set_slow_motion(&mut p, Some(1.0));
+    let first = p.step(0.015, &hill).unwrap();
+    assert_eq!(first.snapshot.events, [SimEvent::PolePush]);
+    pause(&mut p);
+    let still = p.step(0.02, &hill).unwrap();
+    assert!(still.snapshot.events.is_empty());
+    assert_eq!(first.camera_position, still.camera_position);
+    play(&mut p);
+    let second = p.step(0.02, &hill).unwrap();
+    assert!((second.replay_time - 0.005).abs() < 1e-9);
+    assert!(second.cut);
+}
