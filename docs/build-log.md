@@ -130,6 +130,9 @@ Next after these: the two-Mac multiplayer trial, stage 1 of
 | A left trigger still held at a landing waits 0.3 s and then brakes again over half a second (`Held` in `skier/flight.rs`) | In the air it is a grab, and nobody lets go at the very moment of the touch. The skis swung up to 86 degrees across the path in the first half second of a landing at speed on hard snow, now 12. The right trigger has no such rule: 0 or 1 falls in 90 jumps with it held, before and after | Conductor asked; Agent (Claude) |
 | In a long flight the skier folds up and then reaches for the snow (`ea05d86`) | Playtest: "the model was wonky, flying through the air especially". Arms and legs followed `effort` and edge angles, which mean nothing in the air | the player reported; Agent (Claude) fixed |
 | In the air the drawn legs and skis leave the simulated ones by up to half a metre (`character/flight.rs`) | the player: getting airborne feels "inherently goofy". One stiff pose hung in the picture for 1.5 to 2.4 s of a long flight; now 0.2 s. Moving the simulated body instead would change how far people fly and how they land. 60 robot runs in the park with 97 s of flight are the same to the last bit | Agent (Claude) |
+| R2 goes and L2 slows; the right stick moves the body and looks around only with L1 held (`input.rs`, `skier/pop.rs`, `74d8b8f`). Draft 2 had R2 stretch the legs, L2 with the stick forward tuck, A push and the right stick turn the camera | Playtest: "I odn't think L2 and R2 feel great on the ground. I think L2 and forward to bomb is weird. I also think maybe moving some stuff to the right stick could be helpful too?" In 12 of their runs R2 was down 0 to 3% of the time and never took the skis off the snow. A tuck also no longer loosens the skis' grip, which came with the brake it was tied to | the player asked; Agent (Claude) chose the layout |
+| A crouch let go is a real push of the legs, up to 3.5 g and 4.4 m/s (`PopTuning`, `06d05c6`) | Without it no crouch left the snow at all. Skis on firm flat snow at 5 m/s now fly 0.46 s and the body rises 0.39 m after 0.6 s of crouch; on a 20° powder slope 0.46 s and 0.40 m; in deep snow on the flat nearly nothing. One run each, example `go` | Agent (Claude) |
+| The poles push with 750 N on firm and 1200 N in deep snow, up to 10 m/s, from 420, 700 and 9 (`PushTuning`, `06d05c6`) | Playtest: "the pushing offf with x still doesn't feel right - shoudl be a bit more effective". 1050 N and 1900 N were tried too: the skier fell over their skis in deep snow | the player asked; Agent (Claude) chose the numbers |
 
 ## Dependencies
 
@@ -237,8 +240,10 @@ deny `unsafe_op_in_unsafe_fn`:
   have not been re-run after commit `036c658`.
 - **Flight under a player's hands**: the moves in the air (2026-12-24) were checked
   in strips of nine of the player's flights and park jumps, and with scripted sticks and
-  triggers, not in a window. A left trigger still held at the touchdown brakes there,
-  as before; a player who holds a grab too long will find that out.
+  triggers, not in a window. Grabs moved from the left trigger to the right stick after that.
+- **The new triggers and right stick in a player's hands** (2026-12-24): robots and
+  tests only so far. Whether crouching with the right stick while steering with the left
+  is comfortable, and whether L1 to look around is missed, is the player's call.
 - **Wardrobe live**: checked through the scripted shell, tests and pictures. The
   mouse drag, the wheel, a real controller and the clipboard keys have not been
   tried in a window, and the browser version has only been compiled.
