@@ -206,7 +206,7 @@ pub struct Renderer {
     pub cfg: Settings,
     post: Post,
     effects: Effects,
-    history: Option<(Mat4, glam::DVec3)>,
+    history: Option<(Mat4, glam::DVec3, f64)>,
     prepass: RenderPipeline,
     targets: Option<Targets>,
     pub fill_ms: f64,
@@ -388,10 +388,17 @@ impl Renderer {
         self.fill_ms = (crate::shell::now() - start) * 1000.;
         let vp = view.matrix(w as f32 / h as f32);
         let lights = Light::matrices(sun, view.eye.as_vec3());
-        let previous = self.history.map_or(Mat4::IDENTITY, |(m, eye)| {
-            m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
-        });
-        self.history = Some((vp, view.eye));
+        // Never integrate a pause, teleport or skipped stretch of a replay into
+        // one shutter. Identity also disables temporal corduroy filtering.
+        let previous = self
+            .history
+            .filter(|(_, _, time)| {
+                self.cfg.motion_blur > 0. && s.time > *time && s.time - time <= 0.05
+            })
+            .map_or(Mat4::IDENTITY, |(m, eye, _)| {
+                m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
+            });
+        self.history = Some((vp, view.eye, s.time));
         if self.sky_lut.0 != sun.y {
             self.sky_lut = (sun.y, skylight(sun.y));
         }

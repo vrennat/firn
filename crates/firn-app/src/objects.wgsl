@@ -22,7 +22,7 @@ struct Object {
     let bone = rig.bones[j.x] * wt.x + rig.bones[j.y] * wt.y + rig.bones[j.z] * wt.z + rig.bones[j.w] * wt.w;
     let p = rig.origin.xyz + (bone * vec4f(pos, 1)).xyz;
     let normal = normalize((bone * vec4f(n, 0)).xyz);
-    return Object(frame.vp * vec4f(p, 1), p, normal, color.rgb, vec4f(mat.xy, mat.z * rig.origin.w * .47, mat.w), vec2f(0, 1), vec2f(0), vec3f(0, 0, -1));
+    return Object(frame.vp * vec4f(p, 1), p, normal, color.rgb, vec4f(mat.xy, mat.z * rig.origin.w * .47, mat.w), vec2f(0, 1), vec2f(0), vec3f(0, 0, -2));
 }
 
 @vertex fn prop(@location(0) pos: vec3f, @location(1) n: vec3f, @location(2) color: vec4f,
@@ -91,5 +91,6 @@ struct Paint {
     let dye = mix(pigment, vec3f(.94, .98, 1.), stuck);
     let col = dye * (mix(vec3f(.235,.293,.46), frame.ambient.rgb, frame.sun.w) + frame.direct.rgb * 1.22 * diffuse * light + t.surface.w) +
         vec3f(1., .87, .66) * light * shine * (1. + t.surface.y) + vec3f(.3, .53, 1.) * rim * (.09 + .48*t.surface.x);
-    return Paint(vec4f(air(t.p, col), 1), coverage(t));
+    // Spare resolved alpha carries background coverage through MSAA.
+    return Paint(vec4f(air(t.p, col), step(-1.5, t.bill.z)), coverage(t));
 }

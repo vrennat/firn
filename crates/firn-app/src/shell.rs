@@ -229,6 +229,9 @@ impl Game {
 
         self.session.step_frame(dt, sim_input, look, actions);
         self.renderer.cfg = self.session.render_cfg;
+        if self.session.settings.reduced_motion {
+            self.renderer.cfg.motion_blur = 0.;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if self.session.take_camera_cut() {
             self.renderer.camera_cut();
@@ -654,6 +657,9 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
                    device: InputDevice|
      -> Result<(), String> {
         renderer.cfg = session.render_cfg;
+        if session.settings.reduced_motion {
+            renderer.cfg.motion_blur = 0.;
+        }
         if session.take_camera_cut() {
             renderer.camera_cut();
         }

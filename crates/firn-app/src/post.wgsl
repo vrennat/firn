@@ -67,10 +67,20 @@ fn blur(p: vec2f, r: f32) -> vec3f {
     let z = textureLoad(depth, texel, 0);
     let reproject = cfg.previous * vec4f(q.uv * vec2f(2, -2) + vec2f(-1, 1), z, 1.);
     let prev = reproject.xy / max(.001, reproject.w) * vec2f(.5, -.5) + .5;
-    let velocity = clamp((prev - q.uv) * cfg.output.y, vec2f(-.012), vec2f(.012));
-    var c = sampleColor(q.uv) * .4;
-    for (var k = 1; k <= 3; k++) {
-        c += sampleColor(q.uv + velocity * (f32(k) / 3.)) * .2;
+    // A centered exposure of at most half a display interval. The subject
+    // travels with the camera, so depth reprojection is invalid on the rig.
+    let center = textureSampleLevel(source, linear, q.uv, 0);
+    let travel = (prev - q.uv) * size * clamp(cfg.output.y, 0., .5);
+    let span = length(travel);
+    var c = center.rgb;
+    if center.a > .99 && span > .75 && reproject.w > 0. {
+        let stride = travel * min(.20, 2. / span) / size;
+        for (var k = -2; k <= 2; k++) {
+            if k != 0 {
+                let tap = textureSampleLevel(source, linear, q.uv + stride * f32(k), 0);
+                c += (tap.rgb - center.rgb) * (.20 * smoothstep(.75, 1.5, span) * step(.99, tap.a));
+            }
+        }
     }
     let ao = textureSampleLevel(effects, linear, q.uv, 0).xy;
     if cfg.output.w > .5 {
