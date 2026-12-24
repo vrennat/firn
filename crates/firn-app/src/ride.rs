@@ -579,6 +579,10 @@ impl Ride {
         playback_finished
     }
 
+    pub(crate) fn clear_pending_buttons(&mut self) {
+        self.pending_buttons = Default::default();
+    }
+
     /// Advances the simulation by `dt` seconds (capped at 50 ms) at 1,000 Hz,
     /// collecting every event raised across all ticks and returning an
     /// interpolated snapshot for rendering.

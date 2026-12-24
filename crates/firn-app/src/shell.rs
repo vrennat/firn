@@ -527,6 +527,9 @@ impl ApplicationHandler for App {
                 g.haptics.set_focused(focused);
                 // Also discard buttons pressed while this window was inactive.
                 g.input.clear_on_focus_loss();
+                if !focused {
+                    g.session.ride.clear_pending_buttons();
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
@@ -1199,6 +1202,32 @@ fn read_pixels(gpu: &Gpu, texture: &wgpu::Texture, extent: wgpu::Extent3d) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn focus_loss_discards_a_press_queued_for_the_next_tick() {
+        use crate::game::UiCommand;
+        let mut session = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        session.apply_command(UiCommand::DropTestHill);
+        session.step_frame(
+            0.0005,
+            InputFrame {
+                buttons: firn_sim::input::Buttons::SET_PIN,
+                ..Default::default()
+            },
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        assert!(session.ride.pin().is_none());
+        session.ride.clear_pending_buttons();
+        session.step_frame(
+            0.0005,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        assert!(session.ride.pin().is_none());
+    }
 
     #[test]
     fn quality_is_quick_to_shed_and_slow_to_return() {
