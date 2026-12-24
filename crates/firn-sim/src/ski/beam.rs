@@ -48,6 +48,30 @@ pub struct Interp {
     pub t: [f64; 6],
 }
 
+impl Interp {
+    // Only the first two unknowns of each node bend. The third twists.
+    #[inline]
+    fn bending(&self, q: &[f64; MAX_DOF], weights: &[f64; 6]) -> f64 {
+        let v = &q[self.at..self.at + 6];
+        weights[0] * v[0] + weights[1] * v[1] + weights[3] * v[3] + weights[4] * v[4]
+    }
+
+    #[inline]
+    pub(super) fn bend(&self, q: &[f64; MAX_DOF]) -> f64 {
+        self.bending(q, &self.w)
+    }
+
+    #[inline]
+    pub(super) fn slope(&self, q: &[f64; MAX_DOF]) -> f64 {
+        self.bending(q, &self.dw)
+    }
+
+    #[inline]
+    pub(super) fn twist(&self, q: &[f64; MAX_DOF]) -> f64 {
+        self.t[2] * q[self.at + 2] + self.t[5] * q[self.at + 5]
+    }
+}
+
 impl Beam {
     pub fn new(shape: &SkiShape, front: bool, n: usize) -> Self {
         let n = n.min(MAX_NODES - 1);
@@ -150,37 +174,32 @@ impl Beam {
 /// `y += m * x` for a banded symmetric matrix.
 pub fn multiply(m: &Banded, n: usize, x: &[f64; MAX_DOF], y: &mut [f64; MAX_DOF]) {
     for i in 0..n {
-        y[i] += m[i][0] * x[i];
+        let mut row = y[i] + m[i][0] * x[i];
         for j in 1..BAND.min(i + 1) {
-            y[i] += m[i][j] * x[i - j];
+            row += m[i][j] * x[i - j];
             y[i - j] += m[i][j] * x[i];
         }
+        y[i] = row;
     }
 }
 
 /// `L D L^T` in place, skipping the first `skip` rows (the clamp).
 pub fn factor(m: &mut Banded, skip: usize, n: usize) {
     for i in skip..n {
-        for j in (1..BAND).rev() {
-            if i < skip + j {
-                continue;
+        let mut row = m[i];
+        let width = BAND.min(i - skip + 1);
+        for j in (1..width).rev() {
+            let c = &m[i - j];
+            let mut v = row[j];
+            for k in (j + 1)..width {
+                v -= row[k] * c[k - j] * m[i - k][0];
             }
-            let c = i - j;
-            let mut v = m[i][j];
-            for k in (j + 1)..BAND {
-                if i >= skip + k && k - j < BAND {
-                    v -= m[i][k] * m[c][k - j] * m[i - k][0];
-                }
-            }
-            m[i][j] = v / m[c][0];
+            row[j] = v / c[0];
         }
-        let mut d = m[i][0];
-        for k in 1..BAND {
-            if i >= skip + k {
-                d -= m[i][k] * m[i][k] * m[i - k][0];
-            }
+        for k in 1..width {
+            row[0] -= row[k] * row[k] * m[i - k][0];
         }
-        m[i][0] = d;
+        m[i] = row;
     }
 }
 

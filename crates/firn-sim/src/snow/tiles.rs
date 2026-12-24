@@ -183,6 +183,10 @@ impl SnowTiles {
         if let Some(tile) = self.tiles.get(&key) {
             return tile.cells[i];
         }
+        self.coarse_cell(x, z)
+    }
+
+    fn coarse_cell(&self, x: f64, z: f64) -> Cell {
         let (coverage, height) = self.tracks[0].sample(x, z);
         if coverage < 0.05 {
             return Cell::default();
@@ -263,11 +267,23 @@ impl SnowTiles {
         let size = CELL * TILE_CELLS as f64;
         let (x0, z0) = (f64::from(key.x) * size, f64::from(key.z) * size);
         let mut cells = alloc::vec![Cell::default(); TILE_CELLS * TILE_CELLS];
-        // Bring back what track memory remembers of an evicted tile.
-        for z in 0..TILE_CELLS {
-            for x in 0..TILE_CELLS {
-                cells[z * TILE_CELLS + x] =
-                    self.cell(x0 + (x as f64 + 0.5) * CELL, z0 + (z as f64 + 0.5) * CELL);
+        // Fine tiles align with the 20 cm track grid. Read each coarse
+        // cell once, including at negative tile coordinates.
+        let step = if self.tracks[0].cell == 4.0 * CELL {
+            4
+        } else {
+            1
+        };
+        if !self.tracks[0].tiles.is_empty() {
+            for z in (0..TILE_CELLS).step_by(step) {
+                for x in (0..TILE_CELLS).step_by(step) {
+                    let c = self
+                        .coarse_cell(x0 + (x as f64 + 0.5) * CELL, z0 + (z as f64 + 0.5) * CELL);
+                    for row in z..z + step {
+                        let start = row * TILE_CELLS + x;
+                        cells[start..start + step].fill(c);
+                    }
+                }
             }
         }
         self.tiles.insert(
@@ -285,20 +301,19 @@ impl SnowTiles {
     pub fn deposit(&mut self, x: f64, z: f64, mass: f64, radius: f64, density: f64) {
         let r = fmax(radius, CELL * 0.5);
         let n = libm::ceil(r / CELL) as i32;
-        let mut weights: Vec<(f64, f64, f64)> =
-            Vec::with_capacity(((2 * n + 1) * (2 * n + 1)) as usize);
-        let mut total = 0.0;
-        for j in -n..=n {
-            for i in -n..=n {
-                let (dx, dz) = (f64::from(i) * CELL, f64::from(j) * CELL);
-                let w = 1.0 - (dx * dx + dz * dz) / (r * r + CELL * CELL);
-                if w > 0.0 {
-                    weights.push((dx, dz, w));
-                    total += w;
-                }
-            }
-        }
-        for (dx, dz, w) in weights {
+        // Revisit the small footprint in the same order instead of
+        // allocating a temporary buffer for every landing.
+        let weights = || {
+            (-n..=n).flat_map(|j| {
+                (-n..=n).filter_map(move |i| {
+                    let (dx, dz) = (f64::from(i) * CELL, f64::from(j) * CELL);
+                    let w = 1.0 - (dx * dx + dz * dz) / (r * r + CELL * CELL);
+                    (w > 0.0).then_some((dx, dz, w))
+                })
+            })
+        };
+        let total: f64 = weights().map(|(_, _, w)| w).sum();
+        for (dx, dz, w) in weights() {
             let per_area = mass * w / total / (CELL * CELL);
             self.edit(x + dx, z + dz, |c| {
                 c.mass += per_area as f32;
@@ -363,6 +378,31 @@ mod tests {
         let far = tiles.tracks[1].sample(0.05, 1.0);
         assert!(far.0 > 0.05 && far.1 < -0.1, "{far:?}");
         assert!(tiles.cell(0.05, 1.0).packed > 0.02);
+    }
+
+    #[test]
+    fn restored_cells_match_coarse_samples_across_tile_boundaries() {
+        let mut tiles = SnowTiles::new(1);
+        for (x, z) in [(-13., -3.2), (3.2, 0.), (0., 12.8)] {
+            let (key, _) = locate(x, z, CELL);
+            let at =
+                |i: usize, axis: i32| (axis as f64 * TILE_CELLS as f64 + i as f64 + 0.5) * CELL;
+            for i in 0..TILE_CELLS {
+                tiles.edit(at(i, key.x), at(TILE_CELLS - 1 - i, key.z), |c| {
+                    c.packed = (i + 1) as f32 * 0.001
+                });
+            }
+            tiles.edit(50., 50., |c| c.packed = 0.3);
+            let mut expected = Vec::new();
+            for j in 0..TILE_CELLS {
+                for i in 0..TILE_CELLS {
+                    expected.push(tiles.cell(at(i, key.x), at(j, key.z)));
+                }
+            }
+            assert!(expected.iter().any(|c| c.packed > 0.));
+            tiles.edit(x, z, |_| {});
+            assert_eq!(tiles.tile(key).unwrap().cells, expected);
+        }
     }
 
     #[test]

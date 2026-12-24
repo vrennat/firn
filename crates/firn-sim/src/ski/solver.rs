@@ -12,6 +12,7 @@
 //! Newton's method handles it, usually in two to four passes. Snow memory is
 //! written once, after the solve.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use glam::{DMat3, DQuat, DVec3};
@@ -20,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use super::beam::{BAND, Banded, Beam, DOF, Interp, MAX_DOF, factor, multiply, solve_many};
 use super::shape::{CLAMP, SkiShape};
 use crate::math::{G, Pose, clamp, exp, fabs, fmax, fmin, sqrt};
-use crate::snow::contact::{Ground, StripLaw, strip};
+use crate::snow::contact::{Ground, StripLaw, StripLoad, strip};
+use crate::snow::profile::Loading;
 use crate::snow::{CELL, ContactProfile, Parcel, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
 
@@ -175,6 +177,10 @@ struct Station {
     /// 0 is the middle, 1 the front beam, 2 the back beam.
     part: u8,
     it: Interp,
+    start: (f64, f64),
+    contact_depth: f64,
+    paid: f64,
+    jacobian: Option<[[f64; 3]; 3]>,
     // Results of the last evaluation.
     centre: DVec3,
     depth: [f64; 2],
@@ -183,9 +189,7 @@ struct Station {
     rest: f64,
     rest_offset: f64,
     loading: bool,
-    fresh: f64,
     contact_width: f64,
-    offset: f64,
     stiffness: f64,
     normal: DVec3,
     side_axis: DVec3,
@@ -201,7 +205,6 @@ struct Station {
     capacity: f64,
     slip: f64,
     rho: f64,
-    mu: f64,
     crust_breaks: bool,
     /// Work spent pressing a square metre here from the surface down, J/m².
     pressed: f64,
@@ -209,6 +212,39 @@ struct Station {
 }
 
 impl Station {
+    /// The three old tracks and the profile stay fixed during Newton trials.
+    /// Use the highest possible contact across the whole width. An intact
+    /// crust or the elastic comparison can still carry load at the surface.
+    fn prepare_ground(
+        &mut self,
+        slice: &Slice,
+        profile: &ContactProfile,
+        t: &SnowTuning,
+        elastic: bool,
+    ) {
+        self.paid = 0.0;
+        let crust = profile.crust_break > 0.0 && !slice.crust_broken;
+        self.contact_depth = f64::INFINITY;
+        for (j, ground) in slice.ground.iter().enumerate() {
+            let mut depth = 0.0;
+            if ground.pack > 0.0 {
+                let top = profile.loading(ground.pack);
+                if j == STRIPS / 2 {
+                    self.paid = top.work;
+                }
+                if !elastic && !crust {
+                    // Unloading cannot press before the spring reaches
+                    // this depth. Loose debris can sit higher still.
+                    depth = fmin(ground.pack, ground.pack - top.p / (t.r_u * top.slope));
+                }
+            }
+            if ground.loose > 0.0 {
+                depth = fmin(depth, ground.pack - ground.loose);
+            }
+            self.contact_depth = fmin(self.contact_depth, depth);
+        }
+    }
+
     /// The base or the sidewall presses on snow.
     fn touches(&self) -> bool {
         self.force > 0.0 || self.grip != 0.0
@@ -361,6 +397,8 @@ pub struct Ski {
     wrench: [DVec3; 2],
     pending_age: f64,
     pub report: SkiReport,
+    samples: usize,
+    work: Box<Work>,
     /// Contact along the ski, tail to tip, for tests and graphs.
     pub trace: Vec<TracePoint>,
     pub record_trace: bool,
@@ -412,6 +450,8 @@ impl Ski {
             wrench: [DVec3::ZERO; 2],
             pending_age: 0.0,
             report: SkiReport::default(),
+            samples: 0,
+            work: Box::new(Work::new()),
             trace: Vec::new(),
             record_trace: false,
         }
@@ -427,6 +467,12 @@ impl Ski {
         self.glide = 0.0;
         self.hold = Hold::default();
         self.report = SkiReport::default();
+        self.samples = 0;
+    }
+
+    /// Station evaluations in the last body step, including rejected attempts.
+    pub fn samples(&self) -> usize {
+        self.samples
     }
 
     /// Snow lifted but not yet thrown, kg. Part of the conserved total.
@@ -446,8 +492,7 @@ impl Ski {
             (&self.back, &self.bend[1])
         };
         let it = beam.interp(s);
-        let dot = |c: &[f64; 6]| (0..6).map(|i| c[i] * q[it.at + i]).sum::<f64>();
-        (base + dot(&it.w), dot(&it.t))
+        (base + it.bend(q), it.twist(q))
     }
 
     #[inline]
@@ -478,29 +523,32 @@ impl Ski {
         t: &SnowTuning,
         tuning: &SolverTuning,
     ) {
-        self.stations.clear();
         let (tail, tip) = (self.shape.tail(), self.shape.tip());
         // Every slice under the ski needs its own place in the ring.
         let ds = fmax(tuning.slice, self.shape.length / (RING - 8) as f64);
         let first = libm::ceil((self.path + tail) / ds) as i64;
         let last = libm::floor((self.path + tip) / ds) as i64;
-        for index in first..=last {
+        // Only rewrite geometry here. evaluate overwrites the contact
+        // results on each trial, including the first one.
+        let indices = first..=last;
+        self.stations
+            .resize_with(indices.clone().count(), Station::default);
+        for (i, index) in indices.enumerate() {
             let s = index as f64 * ds - self.path;
             let shape = self.sample(s);
-            let mut st = Station {
-                slot: index.rem_euclid(RING as i64) as usize,
-                s,
-                // Ease in and out at the ends so a slice never pops.
-                weight: ds
-                    * clamp((s - tail) / ds + 0.5, 0.0, 1.0)
-                    * clamp((tip - s) / ds + 0.5, 0.0, 1.0),
-                half: shape.half,
-                taper: shape.taper,
-                base: shape.base,
-                slope: shape.slope,
-                thick: shape.thick,
-                ..Station::default()
-            };
+            let st = &mut self.stations[i];
+            st.slot = index.rem_euclid(RING as i64) as usize;
+            st.s = s;
+            // Ease in and out at the ends so a slice never pops.
+            st.weight =
+                ds * clamp((s - tail) / ds + 0.5, 0.0, 1.0) * clamp((tip - s) / ds + 0.5, 0.0, 1.0);
+            st.half = shape.half;
+            st.taper = shape.taper;
+            st.base = shape.base;
+            st.slope = shape.slope;
+            st.thick = shape.thick;
+            st.part = 0;
+            st.start = (0.0, 0.0);
             if s > CLAMP {
                 st.part = 1;
                 st.it = self.front.interp(s);
@@ -508,7 +556,11 @@ impl Ski {
                 st.part = 2;
                 st.it = self.back.interp(s);
             }
-            let (height, _) = self.deflection(s);
+            if st.part != 0 {
+                let q = &self.bend[usize::from(st.part) - 1];
+                st.start = (st.it.bend(q), st.it.twist(q));
+            }
+            let height = shape.base + st.start.0;
             let centre = pose.point(DVec3::new(0.0, height, s));
             let slice = &mut self.slices[st.slot];
             if slice.index != index {
@@ -531,7 +583,12 @@ impl Ski {
                     slice.loaded = false;
                 }
             }
-            self.stations.push(st);
+            let profile = if s >= 0.0 {
+                &self.front_profile
+            } else {
+                &self.back_profile
+            };
+            st.prepare_ground(slice, profile, t, tuning.elastic);
         }
     }
 }
@@ -563,6 +620,7 @@ fn read_ground(
 }
 
 /// Contact forces and stiffness of one ski, in ski axes about the boot centre.
+#[derive(Clone, Debug)]
 struct Assembly {
     /// Force and torque.
     wrench: [f64; 6],
@@ -632,6 +690,57 @@ struct Frame {
     spin: DVec3,
 }
 
+/// Initial loading with known endpoints. Adjacent strips and the
+/// sidewall share these. Preserve strip's rounding, including its
+/// moment divisions, so both paths give the same forces.
+#[inline]
+fn fresh_strip(
+    profile: &ContactProfile,
+    a: &Loading,
+    b: &Loading,
+    deep: f64,
+    shallow: f64,
+    width: f64,
+) -> StripLoad {
+    let span = fmax(deep - shallow, 1.0e-12);
+    let run = width / span;
+    let lo = fmax(0.0, shallow);
+    let d = deep - lo;
+    let w = if span < 1.0e-9 { width } else { d * run };
+    let force = if d < 0.2 * deep {
+        let mid = if lo == deep {
+            a.p
+        } else {
+            profile.pressure(0.5 * (deep + lo))
+        };
+        w * (a.p + 4.0 * mid + b.p) / 6.0
+    } else {
+        run * (a.work - b.work)
+    };
+    let slope = if d < 1.0e-6 {
+        a.slope * w
+    } else {
+        (a.p - b.p) / d * w
+    };
+    let sum = a.p + b.p;
+    let c = if sum > 0.0 {
+        w * (a.p + 2.0 * b.p) / (3.0 * sum)
+    } else {
+        0.5 * w
+    };
+    StripLoad {
+        force,
+        arm: if force > 0.0 { force * c / force } else { 0.0 },
+        slope,
+        slope_arm: if slope > 0.0 {
+            slope * (0.5 * w) / slope
+        } else {
+            0.0
+        },
+        fresh: w,
+    }
+}
+
 /// Evaluates every slice under a ski at a trial position.
 fn evaluate(
     ski: &mut Ski,
@@ -640,14 +749,19 @@ fn evaluate(
     snow: &SnowTuning,
     tuning: &SolverTuning,
     dt: f64,
-    out: &mut Assembly,
-) {
+) -> f64 {
+    let mut friction = 0.0;
+    let mut carried = 0.0;
+    let out = &mut ski.work.part;
     out.clear(ski.front.dofs().max(ski.back.dofs()));
     let mut law = StripLaw {
         r_u: snow.r_u,
         debris_k: snow.debris_k,
         crust: None,
     };
+    let mut last_normal = DVec3::ZERO;
+    let mut lateral_axis = frame.x;
+    let (mut nx, mut ny) = (0.0, 0.0);
     for st in &mut ski.stations {
         let slice = &ski.slices[st.slot];
         // Deflection, slope, twist, and how fast deflection and twist change.
@@ -655,17 +769,15 @@ fn evaluate(
             0 => (0.0, 0.0, 0.0, 0.0, 0.0),
             p => {
                 let q = &ski.bend[usize::from(p) - 1];
-                let q0 = &ski.bend_start[usize::from(p) - 1];
-                let (mut w, mut dw, mut t, mut w0, mut t0) = (0.0, 0.0, 0.0, 0.0, 0.0);
-                for i in 0..6 {
-                    let (v, v0) = (q[st.it.at + i], q0[st.it.at + i]);
-                    w += st.it.w[i] * v;
-                    dw += st.it.dw[i] * v;
-                    t += st.it.t[i] * v;
-                    w0 += st.it.w[i] * v0;
-                    t0 += st.it.t[i] * v0;
-                }
-                (w, dw, t, (w - w0) / dt, (t - t0) / dt)
+                let w = st.it.bend(q);
+                let t = st.it.twist(q);
+                (
+                    w,
+                    st.it.slope(q),
+                    t,
+                    (w - st.start.0) / dt,
+                    (t - st.start.1) / dt,
+                )
             }
         };
         let height = st.base + w;
@@ -679,23 +791,17 @@ fn evaluate(
         let face = if up.dot(n) < 0.0 { -1.0 } else { 1.0 };
         let across = (frame.x + frame.y * twist) * (c * face);
         let up = up * face;
-        let tilt = 1.0 / sqrt(1.0 + slope * slope);
-        let normal = (up - frame.z * (slope * face)) * tilt;
 
         let mid = (slice.origin - centre).dot(n);
         let lean = across.dot(n);
         let depth_left = mid - st.half * lean;
         let depth_right = mid + st.half * lean;
-        st.centre = centre;
         st.depth = [depth_left, depth_right];
-        st.normal = normal;
         st.side_axis = across;
+        st.jacobian = None;
         st.force = 0.0;
-        st.rest = 0.0;
         st.loading = false;
-        st.fresh = 0.0;
         st.grip = 0.0;
-        st.grip_rest = 0.0;
         st.slipping = false;
         st.failed = false;
         st.lateral = 0.0;
@@ -704,11 +810,7 @@ fn evaluate(
         st.pressed = 0.0;
         st.height = height;
         let deep = fmax(depth_left, depth_right);
-        let loose = slice
-            .ground
-            .iter()
-            .fold(0.0, |a: f64, g| fmax(a, g.loose - g.pack));
-        if deep <= -loose && deep <= 0.0 {
+        if deep <= st.contact_depth {
             continue;
         }
         let profile = if st.s >= 0.0 {
@@ -717,7 +819,6 @@ fn evaluate(
             &ski.back_profile
         };
         let mu = profile.mu;
-        st.mu = mu;
 
         // First loading, strip by strip from the deep edge.
         let right_deep = depth_right >= depth_left;
@@ -728,8 +829,10 @@ fn evaluate(
         let step = (deep - shallow) / STRIPS as f64;
         law.crust = (profile.crust_break > 0.0 && !slice.crust_broken)
             .then_some((profile.crust_k, profile.crust_break));
+        let deep_load = profile.loading(deep);
         let (mut f, mut m, mut k, mut km, mut kmm, mut fresh, mut touch) =
             (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut endpoint = (deep, deep_load);
         for j in 0..STRIPS {
             let d0 = deep - step * j as f64;
             let g = if right_deep {
@@ -749,7 +852,21 @@ fn evaluate(
             if d0 <= fmin(0.0, g.pack - g.loose) {
                 continue;
             }
-            let load = strip(profile, &law, g, d0, d0 - step, width);
+            let load = if law.crust.is_none() && g.pack == 0.0 && g.loose == 0.0 {
+                // Subtracting the step twice may round differently from
+                // subtracting twice the step. Share only identical depths.
+                let a = if d0 == endpoint.0 {
+                    endpoint.1
+                } else {
+                    profile.loading(d0)
+                };
+                let d1 = d0 - step;
+                let b = if d1 == d0 { a } else { profile.loading(d1) };
+                endpoint = (d1, b);
+                fresh_strip(profile, &a, &b, d0, d1, width)
+            } else {
+                strip(profile, &law, g, d0, d0 - step, width)
+            };
             let start = width * j as f64;
             let at = sign * (start + load.arm - st.half);
             let at_k = sign * (start + load.slope_arm - st.half);
@@ -777,10 +894,19 @@ fn evaluate(
             }
         }
         let offset = m / f;
+        let tilt = 1.0 / sqrt(1.0 + slope * slope);
+        let normal = (up - frame.z * (slope * face)) * tilt;
+        st.normal = normal;
+        st.centre = centre;
 
         // How force `F` and roll moment respond to slice motion (sideways, up,
         // roll), as `-dF` and `-dM`.
-        let (nx, ny) = (n.dot(frame.x), n.dot(frame.y));
+        // Adjacent slices on constant slopes share a lateral frame.
+        if n != last_normal {
+            (nx, ny) = (n.dot(frame.x), n.dot(frame.y));
+            lateral_axis = n.cross(frame.z).normalize_or(frame.x);
+            last_normal = n;
+        }
         let ny_roll = ny * face;
         let mut df = [k * nx, k * ny, km * ny_roll];
         let mut dm = [km * nx, km * ny, kmm * ny_roll];
@@ -800,7 +926,7 @@ fn evaluate(
         // How that share changes with motion, while part way.
         let mut share_rate = [0.0; 3];
         let (mut force, mut roll) = (f, m);
-        let deep_load = profile.loading(fmax(deep, 0.0));
+
         // Memory of a push in another direction means nothing to this face.
         let known = slice.loaded && slice.anchor_normal.dot(normal) > 0.7;
         if known && !tuning.elastic {
@@ -890,7 +1016,6 @@ fn evaluate(
 
         // Sideways: a bristle along the base, then the strength of the snow wall.
         let vs = slip_velocity.velocity + slip_velocity.spin.cross(r);
-        let lateral_axis = n.cross(frame.z).normalize_or(frame.x);
         let slip = vs.dot(lateral_axis);
         let e = fmax(deep, 0.0);
         let high = fmax(shallow, 0.0);
@@ -1005,10 +1130,10 @@ fn evaluate(
         let mut fix = 0.0;
         let reach_up = offset * lateral_axis.dot(up);
         let s = if side >= 0.0 { 1.0 } else { -1.0 };
-        let (carried, free_share, wall_share) =
+        let (supported, free_share, wall_share) =
             round_min(s * side, wall, tuning.corner * wall.max(1.0));
         if wall_share > 0.0 {
-            fix = s * fmax(carried, 0.0) - side;
+            fix = s * fmax(supported, 0.0) - side;
             total += lateral_axis * fix;
             st.failed = s * side > wall;
             let lost = 1.0 - free_share;
@@ -1027,19 +1152,13 @@ fn evaluate(
         total += frame.z * along_edge;
 
         // Snow already pressed by an earlier pass costs nothing to press again.
-        let before = slice.ground[STRIPS / 2].pack;
-        let paid = if before > 0.0 {
-            profile.loading(before).work
-        } else {
-            0.0
-        };
-        st.pressed = fmax(0.5 * (deep_load.work + high_load.work) - paid, 0.0);
+        st.pressed = fmax(0.5 * (deep_load.work + high_load.work) - st.paid, 0.0);
 
+        friction += mu * force * st.weight;
+        carried += force * st.weight;
         st.force = force;
         st.loading = loading;
-        st.fresh = fresh;
         st.contact_width = touch;
-        st.offset = offset;
         st.stiffness = k;
         st.grip = grip;
         st.grip_stiff = kt;
@@ -1091,6 +1210,32 @@ fn evaluate(
                 kr[i] += reach_up * (dw[i] - fl * df[i] - gl * dg[i]) * q;
             }
         }
+        st.jacobian = Some([kx, ky, kr]);
+        if st.part != 0 {
+            let end = usize::from(st.part) - 1;
+            let a = st.it.at;
+            let nodal = &mut out.nodal[end][a..a + BAND];
+            for i in 0..BAND {
+                nodal[i] += if i % DOF == 2 {
+                    st.it.t[i] * mr
+                } else {
+                    st.it.w[i] * fy
+                };
+            }
+        }
+    }
+    ski.hold = hold(&ski.stations, friction, frame.velocity.dot(frame.z), snow);
+    carried
+}
+
+// The last evaluation and rejected line-search trials need forces only.
+// Assemble the beam and boot matrices only if Newton will use them.
+fn assemble(stations: &[Station], out: &mut Assembly) {
+    for st in stations {
+        let Some([kx, ky, kr]) = st.jacobian else {
+            continue;
+        };
+        let height = st.height;
         let s = st.s;
         let r = &mut out.rigid;
         r[0][0] += kx[0];
@@ -1130,33 +1275,37 @@ fn evaluate(
             r[4][5] += kx[2] * s;
         } else {
             let e = usize::from(st.part) - 1;
-            let a = st.it.at;
-            // The banded solver is symmetric. The two off-diagonals differ only
-            // when the wall has failed.
+            // Each unknown bends or twists, never both. Assemble the
+            // symmetric band without multiplying the structural zeros.
             let cross = 0.5 * (ky[2] + kr[1]);
-            for i in 0..6 {
-                let (wi, ti) = (st.it.w[i], st.it.t[i]);
-                out.nodal[e][a + i] += wi * fy + ti * mr;
-                let into = wi * ky[0] + ti * kr[0];
-                out.side[e][a + i][0] += into;
-                out.side[e][a + i][1] += into * s;
-                let back = wi * kx[1] + ti * kx[2];
-                out.side_out[e][a + i][0] += back;
-                out.side_out[e][a + i][1] += back * s;
-                let (cw, ct) = (ky[1] * wi + cross * ti, cross * wi + kr[2] * ti);
+            let range = st.it.at..st.it.at + BAND;
+            let band = &mut out.band[e][range.clone()];
+            let side = &mut out.side[e][range.clone()];
+            let back = &mut out.side_out[e][range];
+            let [w0, w1, _, w3, w4, _] = st.it.w;
+            let [_, _, t2, _, _, t5] = st.it.t;
+            let weights = [w0, w1, t2, w3, w4, t5];
+            for i in 0..BAND {
+                let twist = i % DOF == 2;
+                let w = weights[i];
+                let into = w * if twist { kr[0] } else { ky[0] };
+                side[i][0] += into;
+                side[i][1] += into * s;
+                let from = w * if twist { kx[2] } else { kx[1] };
+                back[i][0] += from;
+                back[i][1] += from * s;
+                let cw = w * if twist { cross } else { ky[1] };
+                let ct = w * if twist { kr[2] } else { cross };
                 for j in 0..=i {
-                    out.band[e][a + i][i - j] += cw * st.it.w[j] + ct * st.it.t[j];
+                    band[i][i - j] += weights[j] * if j % DOF == 2 { ct } else { cw };
                 }
             }
         }
     }
-    ski.hold = hold(&ski.stations, &frame.velocity, frame.z, snow);
 }
 
 /// Adds up friction and ploughing along the ski.
-fn hold(stations: &[Station], velocity: &DVec3, forward: DVec3, snow: &SnowTuning) -> Hold {
-    let friction: f64 = stations.iter().map(|s| s.mu * s.force * s.weight).sum();
-    let along = velocity.dot(forward);
+fn hold(stations: &[Station], friction: f64, along: f64, snow: &SnowTuning) -> Hold {
     let mut out = Hold::default();
     let mut add = |i: usize, st: &Station, wider: f64| {
         if wider > 0.0 && st.pressed > 0.0 {
@@ -1185,6 +1334,7 @@ fn hold(stations: &[Station], velocity: &DVec3, forward: DVec3, snow: &SnowTunin
 }
 
 /// Rigid motion of the boot as beam unknowns: columns (Y, pitch, roll).
+#[cfg(test)]
 #[inline]
 fn node_motion(beam: &Beam, i: usize) -> [f64; 3] {
     let node = i / DOF;
@@ -1249,11 +1399,13 @@ pub fn step_body(
     tuning: &SolverTuning,
     dt: f64,
 ) -> usize {
+    for ski in skis.iter_mut() {
+        ski.samples = 0;
+        ski.work.total = Total::default();
+    }
     let mut done = 0.0;
     let mut passes = 0;
     let mut h = dt;
-    // Work and loads seen over the whole tick, for the report.
-    let mut parts: Vec<Total> = skis.iter().map(|_| Total::default()).collect();
     while done < dt * (1.0 - 1.0e-9) {
         let last = h <= dt / 15.0;
         let (n, ok) = attempt(
@@ -1262,15 +1414,15 @@ pub fn step_body(
         passes += n;
         if ok {
             done += h;
-            for (ski, total) in skis.iter().zip(&mut parts) {
-                total.add(&ski.report, h / dt);
+            for ski in skis.iter_mut() {
+                ski.work.total.add(&ski.report, h / dt);
             }
         } else {
             h *= 0.5;
         }
     }
-    for (ski, total) in skis.iter_mut().zip(&parts) {
-        total.finish(&mut ski.report);
+    for ski in skis.iter_mut() {
+        ski.work.total.finish(&mut ski.report);
         ski.report.iterations = passes;
     }
     passes
@@ -1314,7 +1466,10 @@ impl Total {
 }
 
 /// Work space for one ski while a step is being solved.
+#[derive(Clone, Debug)]
 struct Work {
+    total: Total,
+    saved: (f64, f64),
     part: Assembly,
     /// Force left on each beam unknown.
     left: [[f64; MAX_DOF]; 2],
@@ -1350,13 +1505,14 @@ fn attempt(
         Pose::new(com + start.velocity * dt - q * start.centre, q)
     };
     let mut any = false;
-    let saved: Vec<(f64, f64)> = skis.iter().map(|s| (s.path, s.glide)).collect();
     for ski in skis.iter_mut() {
+        ski.work.saved = (ski.path, ski.glide);
+        ski.work.last = [[0.0; MAX_DOF]; 2];
+        ski.work.best = [[0.0; MAX_DOF]; 2];
         let from = start.pose.point(ski.mount.p);
         let pose = Pose::new(ahead.point(ski.mount.p), ahead.q * ski.mount.q);
         ski.path += (pose.p - from).dot(pose.forward());
         ski.report = SkiReport::default();
-        ski.stations.clear();
         ski.undo.clear();
         ski.hold = Hold::default();
         ski.wrench = [DVec3::ZERO; 2];
@@ -1379,6 +1535,7 @@ fn attempt(
             }
             any = true;
         } else {
+            ski.stations.clear();
             for s in &mut ski.slices {
                 s.index = i64::MIN;
             }
@@ -1411,7 +1568,6 @@ fn attempt(
     let mut d = free;
     let mut best_d = d;
     let mut best = f64::INFINITY;
-    let mut work: Vec<Work> = skis.iter().map(|_| Work::new()).collect();
     let mut passes = 0;
     let mut last_step = [0.0; 6];
     // Work left along the last step, before it was taken. Zero on the first pass.
@@ -1440,11 +1596,10 @@ fn attempt(
         let mut beam_norm = 0.0;
         let mut slope = 0.0;
         let mut carried = 0.0;
-        for (ski, work) in skis.iter_mut().zip(&mut work) {
+        for ski in skis.iter_mut() {
             if ski.stations.is_empty() {
                 continue;
             }
-            let part = &mut work.part;
             let at = Pose::new(pose.point(ski.mount.p), pose.q * ski.mount.q);
             let m = DMat3::from_quat(at.q);
             let arm = at.p - (com + moved);
@@ -1461,8 +1616,10 @@ fn attempt(
                 spin: start.spin,
                 ..frame
             };
-            evaluate(ski, &frame, &old, snow, tuning, dt, part);
-            carried += ski.stations.iter().map(|s| s.force * s.weight).sum::<f64>();
+            ski.samples += ski.stations.len();
+            carried += evaluate(ski, &frame, &old, snow, tuning, dt);
+            let work = &mut *ski.work;
+            let part = &mut work.part;
 
             // Friction and ploughing along the ski, held by a bristle near zero
             // speed.
@@ -1533,7 +1690,8 @@ fn attempt(
         if norm < best {
             best = norm;
             best_d = d;
-            for (ski, work) in skis.iter().zip(&mut work) {
+            for ski in skis.iter_mut() {
+                let work = &mut *ski.work;
                 work.best = ski.bend;
             }
         }
@@ -1547,7 +1705,8 @@ fn attempt(
                 d[i] -= last_step[i] * (1.0 - keep);
                 last_step[i] *= keep;
             }
-            for (ski, work) in skis.iter_mut().zip(&mut work) {
+            for ski in skis.iter_mut() {
+                let work = &mut *ski.work;
                 for e in 0..2 {
                     for i in 0..MAX_DOF {
                         ski.bend[e][i] -= work.last[e][i] * (1.0 - keep);
@@ -1568,7 +1727,8 @@ fn attempt(
             }
             // Go back to the best answer and look at it once more.
             d = best_d;
-            for (ski, work) in skis.iter_mut().zip(&work) {
+            for ski in skis.iter_mut() {
+                let work = &*ski.work;
                 ski.bend = work.best;
             }
             last_look = true;
@@ -1582,10 +1742,12 @@ fn attempt(
         for i in 0..6 {
             a[i][i] += mass[i] / (dt * dt);
         }
-        for (ski, work) in skis.iter().zip(&mut work) {
+        for ski in skis.iter_mut() {
+            let work = &mut *ski.work;
             if ski.stations.is_empty() {
                 continue;
             }
+            assemble(&ski.stations, &mut work.part);
             let mut back = [0.0; 5];
             for e in 0..2 {
                 let beam = if e == 0 { &ski.front } else { &ski.back };
@@ -1612,7 +1774,8 @@ fn attempt(
             last_slope += step[i] * full[i];
         }
         last_step = step;
-        for (ski, work) in skis.iter_mut().zip(&mut work) {
+        for ski in skis.iter_mut() {
+            let work = &mut *ski.work;
             if ski.stations.is_empty() {
                 continue;
             }
@@ -1641,7 +1804,8 @@ fn attempt(
     }
 
     if !(converged || force_accept) {
-        for (ski, (path, glide)) in skis.iter_mut().zip(saved) {
+        for ski in skis.iter_mut() {
+            let (path, glide) = ski.work.saved;
             ski.path = path;
             ski.glide = glide;
             ski.bend = ski.bend_start;
@@ -1707,6 +1871,7 @@ fn relax(ski: &mut Ski) {
 const COL: [usize; 5] = [1, 3, 5, 0, 4];
 
 /// One beam after elimination.
+#[derive(Clone, Debug)]
 struct Reduced {
     n: usize,
     matrix: Banded,
@@ -1748,36 +1913,57 @@ impl Reduced {
         }
         // Contact stiffness times rigid motion: beam rows, boot columns.
         let mut cols = [[0.0; 6]; MAX_DOF];
-        for i in 0..n {
-            let here = node_motion(beam, i);
-            for c in 0..3 {
-                cols[i][c] += part.band[e][i][0] * here[c];
-            }
-            for j in 1..BAND.min(i + 1) {
-                let v = part.band[e][i][j];
-                let there = node_motion(beam, i - j);
-                for c in 0..3 {
-                    cols[i][c] += v * there[c];
-                    cols[i - j][c] += v * here[c];
+        // At node s, a rigid displacement gives (Y - s*pitch, -pitch,
+        // roll). Each row sees only its node and the two adjacent nodes.
+        // Accumulate from the diagonal down, then up, as in multiply().
+        let band = &part.band[e];
+        for (node, &s) in beam.nodes.iter().enumerate() {
+            let a = node * DOF;
+            let rows = &band[a..a + DOF];
+            for r in 0..DOF {
+                let i = a + r;
+                let col = &mut cols[i];
+                let mut add = |dof, z: f64, k| match dof {
+                    0 => {
+                        col[0] += k;
+                        col[1] -= z * k;
+                    }
+                    1 => col[1] -= k,
+                    _ => col[2] += k,
+                };
+                for j in (0..=r).rev() {
+                    add(j, s, rows[r][r - j]);
                 }
+                if node > 0 {
+                    for j in (0..DOF).rev() {
+                        add(j, beam.nodes[node - 1], rows[r][r + DOF - j]);
+                    }
+                }
+                for j in r + 1..DOF {
+                    add(j, s, rows[j][j - r]);
+                }
+                if node < beam.n {
+                    for j in 0..DOF {
+                        add(j, beam.nodes[node + 1], band[a + DOF + j][DOF + j - r]);
+                    }
+                }
+                col[3] = part.side[e][i][0];
+                col[4] = part.side[e][i][1];
+                col[5] = left[i];
             }
-            cols[i][3] = part.side[e][i][0];
-            cols[i][4] = part.side[e][i][1];
-            cols[i][5] = left[i];
-        }
-        // Contact on the boot rows: T^T K T, and T^T times the side terms.
-        for i in 0..n {
-            let t = node_motion(beam, i);
-            for c in 0..5 {
-                let v = cols[i][c];
-                part.rigid[1][COL[c]] += t[0] * v;
-                part.rigid[3][COL[c]] += t[1] * v;
-                part.rigid[5][COL[c]] += t[2] * v;
+            // Contact on the boot rows: T^T K T and the side terms.
+            for (c, j) in COL.into_iter().enumerate() {
+                part.rigid[1][j] += cols[a][c];
+                part.rigid[3][j] -= s * cols[a][c];
+                part.rigid[3][j] -= cols[a + 1][c];
+                part.rigid[5][j] += cols[a + 2][c];
             }
-            // Sideways rows feel the boot's own motion through the beam shape.
-            for c in 0..3 {
-                part.rigid[0][COL[c]] += part.side_out[e][i][0] * t[c];
-                part.rigid[4][COL[c]] += part.side_out[e][i][1] * t[c];
+            let side = &part.side_out[e];
+            for (c, j) in [0, 4].into_iter().enumerate() {
+                part.rigid[j][1] += side[a][c];
+                part.rigid[j][3] -= side[a][c] * s;
+                part.rigid[j][3] -= side[a + 1][c];
+                part.rigid[j][5] += side[a + 2][c];
             }
         }
         factor(&mut self.matrix, DOF, n);
@@ -1811,6 +1997,8 @@ impl Reduced {
 impl Work {
     fn new() -> Self {
         Self {
+            total: Total::default(),
+            saved: (0., 0.),
             part: Assembly::new(),
             left: [[0.0; MAX_DOF]; 2],
             beams: [Reduced::new(), Reduced::new()],
@@ -2147,6 +2335,76 @@ mod tests {
     use crate::test_hill::Plane;
     use std::println;
 
+    #[test]
+    fn contact_bound_accounts_for_return_debris_and_intact_crust() {
+        let snow = SnowTuning::default();
+        let plane = Plane::preset(0.0, SnowPreset::Crust);
+        let profile = &plane.profile;
+        let mut slice = Slice {
+            ground: [Pack {
+                pack: 0.01,
+                loose: 0.0,
+            }; STRIPS],
+            ..Slice::default()
+        };
+        let mut st = Station::default();
+        st.prepare_ground(&slice, profile, &snow, false);
+        assert_eq!(st.contact_depth, 0.0);
+        slice.crust_broken = true;
+        st.prepare_ground(&slice, profile, &snow, false);
+        assert!(st.contact_depth > 0.0 && st.contact_depth < 0.01);
+        assert_eq!(st.paid, profile.loading(0.01).work);
+        let law = StripLaw {
+            r_u: snow.r_u,
+            debris_k: snow.debris_k,
+            crust: None,
+        };
+        let force = |d| {
+            strip(
+                profile,
+                &law,
+                Ground {
+                    pack: 0.01,
+                    loose: 0.0,
+                },
+                d,
+                d,
+                0.03,
+            )
+            .force
+        };
+        assert_eq!(force(st.contact_depth), 0.0);
+        assert!(force(st.contact_depth + 1.0e-8) > 0.0);
+        st.prepare_ground(&slice, profile, &snow, true);
+        assert_eq!(st.contact_depth, 0.0);
+        slice.ground[0].loose = 0.02;
+        st.prepare_ground(&slice, profile, &snow, false);
+        assert_eq!(st.contact_depth, -0.01);
+        st.prepare_ground(&Slice::default(), profile, &snow, false);
+        assert_eq!((st.contact_depth, st.paid), (0.0, 0.0));
+    }
+
+    #[test]
+    fn fresh_loading_matches_general_strip() {
+        let law = StripLaw {
+            r_u: 15.,
+            debris_k: 6e4,
+            crust: None,
+        };
+        for preset in SnowPreset::ALL {
+            let plane = Plane::preset(0., preset);
+            let p = &plane.profile;
+            for d in [1e-13, 2e-10, 1e-7, 1e-6, 0.0002, 0.003, 0.02, 0.1] {
+                for lo in [0., -0.0003, -0.05, d * 0.8, d * 0.99, d] {
+                    assert_eq!(
+                        fresh_strip(p, &p.loading(d), &p.loading(lo), d, lo, 0.03),
+                        strip(p, &law, Ground::default(), d, lo, 0.03)
+                    );
+                }
+            }
+        }
+    }
+
     /// Rejecting a step must leave no trace in the snow's memory. A ski crosses
     /// old tracks at 40 m/s, so every step meets new slices.
     #[test]
@@ -2232,7 +2490,9 @@ mod tests {
         if let Some((e, i, v)) = bump {
             ski.bend[e][i] += v;
         }
-        evaluate(ski, &frame, &old, &sled.snow, &sled.solver, dt, out);
+        evaluate(ski, &frame, &old, &sled.snow, &sled.solver, dt);
+        assemble(&ski.stations, &mut ski.work.part);
+        core::mem::swap(out, &mut ski.work.part);
         ski.bend = saved;
     }
 
