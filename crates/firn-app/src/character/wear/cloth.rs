@@ -217,6 +217,14 @@ impl Surface {
         (self.quads).extend(other.quads.iter().map(|q| q.map(|i| i + base)));
     }
 
+    /// Moves a point, and all that are sewn to it, to `p`.
+    pub fn pull(&mut self, i: usize, p: Vec3) {
+        let root = self.twin[i];
+        for (node, _) in (self.nodes.iter_mut().zip(&self.twin)).filter(|(_, t)| **t == root) {
+            node.p = p;
+        }
+    }
+
     pub fn weld(&mut self, a: usize, b: usize) {
         self.twin[a] = self.twin[b];
     }
