@@ -43,8 +43,8 @@ fn half(v: f32) -> u16 {
     sign | (small >> 13) as u16
 }
 
-/// How much darker a cell looks, 0 to 1. Keep in step with `stain` in
-/// snow.wgsl, or trails change where one map hands over to the next.
+/// How much darker a cell looks, 0 to 1. Keep in step with `cavity` in
+/// snow.wgsl, or trails change where the cells hand over to their averages.
 fn stain(c: &Cell) -> f32 {
     let packed = f64::from(c.packed);
     let deep = smoothstep(0.02, 0.07, packed);

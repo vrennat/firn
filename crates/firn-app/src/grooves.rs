@@ -499,7 +499,7 @@ mod tests {
             half_width: 0.05,
             length: 0.023,
             depth: [0.004, 0.001],
-            pressure: 60_000.,
+            pressure: 9_000.,
             ..Default::default()
         };
         (-900..900).map(slice).collect()
@@ -591,7 +591,9 @@ mod tests {
             }
             widths.push(mean);
         }
-        // The same amount of dark at every size of texel.
+        // The same amount of dark at every size of texel, and enough to see
+        // however lightly the ski ran.
+        assert!(widths[0] > 0.015, "{widths:?}");
         for w in &widths {
             assert!((w / widths[0] - 1.).abs() < 0.25, "{widths:?}");
         }

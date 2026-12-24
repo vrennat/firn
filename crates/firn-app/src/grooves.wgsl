@@ -107,9 +107,8 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     let skid = s.contact.z;
     var middle = width * side * (1. - max(skid, soft));
     var half = mix(mix(.016, width + .02, skid), width + .01, soft);
-    let polish = saturate(.52 + s.contact.w / 110000. + skid * .15);
     // As `detail` in snow.wgsl shades the full profile.
-    var strength = .85 * mix(.76 * smoothstep(.79, .97, polish * (1. - .129 * skid)), .39 * polish, soft);
+    var strength = .85 * mix(.76 * smoothstep(.79, .97, 1. - .129 * skid), .39, soft);
     if s.pole > 0. {
         middle = 0.;
         half = width;

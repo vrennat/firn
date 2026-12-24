@@ -295,11 +295,12 @@ fn stain(p: vec2f, f: Foot, drawn: f32) -> f32 {
     return max(sum / taps, drawn);
 }
 
-// Packed snow lies in the shade of its own walls and reflects less, mostly red.
-// Looking back up, the whole line has to read on the face, so far away it gets
-// a little bolder than it is.
+// A track lies in the shade of its own walls, so it loses sun more than sky.
+// Looking back, the whole line has to read on the face: with distance it gets
+// bolder than an average of its snow would be.
 fn stainTint(amount: f32, dist: f32) -> vec3f {
-    return 1. - min(.75, amount * mix(1., 1.5, smoothstep(150., 600., dist))) * vec3f(1., .82, .52);
+    let bold = mix(1., 1.8, smoothstep(50., 450., dist));
+    return 1. - min(.75, amount * bold) * vec3f(1., .88, .67);
 }
 
 // Shade from the wall towards the sun, past the reach of the sharp shadow map.
