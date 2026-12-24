@@ -174,13 +174,13 @@ fn drift(mountain: &Mountain, lines: &Lines, land: &mut Snowscape) {
             let start = starts.iter().map(|s| s.distance(DVec2::new(x, z)));
             let opening = smoothstep(480., 400., start.fold(f64::MAX, f64::min));
             let beside = smoothstep(lerp(8., 24., opening), lerp(20., 40., opening), off);
-            let share = lerp(UNDERFOOT * (1. - opening), 1., beside);
+            let share = lerp(UNDERFOOT * (1. - opening), 1. - 0.5 * opening, beside);
             let (a, b) = (0.43 * x - 0.9 * z, -0.9 * x - 0.43 * z);
             let warp = 9. * noise(seed ^ 61, x / 47., z / 47.);
             let t = (b + warp) / 23. + 0.9 * noise(seed ^ 62, a / 60., b / 70.);
             let t = t - t.floor();
             // A long climb and a short fall.
-            let wave = smoothstep(0., 0.8, t) * smoothstep(1., 0.82, t);
+            let wave = smoothstep(0., 0.72, t) * smoothstep(1., 0.7, t);
             let patch = smoothstep(-0.5, 0.3, noise(seed ^ 63, a / 38., b / 60.));
             let near = crate::weights(x, z, 4., m);
             let wild: f64 = near.iter().map(|&(k, w)| f64::from(wild[k]) * w).sum();

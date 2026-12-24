@@ -116,7 +116,7 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
         let piste=1.-smoothstep(.12,.5,land.z-tuft*.2);
         let density=stands+.19*habitat+.13*n.y+.095*n.x;
         let limit=1.-smoothstep(2010.,2350.,altitude+230.*(field-.5)+tuft*65.);
-        let forest=limit*smoothstep(.54,.67,density)*piste*smoothstep(385.,780.,d);
+        let forest=limit*smoothstep(mix(.54,.575,wild),mix(.67,.612,wild),density)*piste*smoothstep(385.,780.,d);
         let aspect=saturate(dot(n,normalize(vec3f(-.78,.53,.35))));
         let snow=.018+.067*tuft*tuft+.045*noise(q*.019);
         let canopy=(vec3f(.024,.068,.092)+snow*vec3f(.68,.84,1.))*(.32+aspect*1.24)+base*.046;

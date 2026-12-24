@@ -660,6 +660,10 @@ pub(crate) struct Lines {
 const FAR: f64 = 96.;
 /// Room for a skier on either side of a line, m.
 pub const OPEN: f64 = 12.5;
+/// The same around the start of a drop, where also only `SPARSE` of all solid
+/// things are strewn.
+const WIDE: f64 = 30.;
+const SPARSE: f64 = 0.3;
 impl Lines {
     pub fn new(mountain: &Mountain, m: usize) -> Self {
         let mut lines = Self {
@@ -971,12 +975,20 @@ impl Props {
             }
             let scale = rule.size.0 + (rule.size.1 - rule.size.0) * grow * grow;
             let solid = model == Model::Fir || !model.solids().is_empty();
-            if solid && off < OPEN + model.reach() * scale {
-                continue;
+            let start = starts.iter().map(|s| (x - s.0).hypot(z - s.1));
+            let start = start.fold(f64::MAX, f64::min);
+            if solid {
+                // Who has just dropped in still looks for a line: around the starts
+                // there is more room, and only some of what stands further down.
+                let opening = smoothstep(340., 200., start);
+                let room = lerp(OPEN, WIDE, opening) + model.reach() * scale;
+                let left = lerp(1., SPARSE, opening);
+                if off < room || f64::from(variant % 1000) >= 1000. * left {
+                    continue;
+                }
             }
-            let close = |r: f64| starts.iter().any(|s| (x - s.0).hypot(z - s.1) < r);
             let mask = world.side.mask[world.nearest(x, z)];
-            if close(if solid { 48. } else { 9. }) || mask & (GROOM | BUILT) != 0 {
+            if start < if solid { 48. } else { 9. } || mask & (GROOM | BUILT) != 0 {
                 continue;
             }
             let here = world.land(x, z);
