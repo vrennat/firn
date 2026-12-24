@@ -8,7 +8,6 @@ a separate checkout and is merged into `main`.
 
 | In progress | Branch | Who |
 | --- | --- | --- |
-| Trench shading and pole marks | `work/powder-look` | Agent |
 | Physics and ski feel | `work/ski-feel` | Agent |
 | Snow spray and trails | `work/spray` | Agent |
 | Terrain park and jumps | `work/park` | Agent |
@@ -59,6 +58,8 @@ a separate checkout and is merged into `main`.
 | Each blow of a fall is raised once (`Blows`), and the sound player leaves out repeats of a knock closer than 70 ms | the player heard a high-pitched sound at the end of a run: 74 tree hits, one per solver step. Rut knocks and dragged sliders could do the same | the player reported; Agent (Claude) fixed |
 | A run's log no longer starts with the keys held before the restart | Logged runs did not ski again exactly; now they fall at the same tenth of a second | Agent (Claude) |
 | Drops 1 to 5 have a tree-free run 55 to 70 m wide to the valley, with 23 kickers and 19 drops marked by flags | the player: every drop but the sixth was "near impossible to ski". Built in the drop-points tab | the player asked; Agent (Claude) |
+| Powder trenches are drawn from neighbouring snow cells averaged together, and bare rock follows the slope of the hill, not of the dug wall | Playtest: "shadows in the powder look weird too". Walls jumped a whole 5 cm cell and steep trench walls were painted as rock. About 0.2 ms more CPU per frame | the player reported; Agent (Claude) fixed |
+| Pole tips mark the snow (`poles.rs`): a scratch on firm snow, a groove in powder, a hole when planted | Playtest: "the pole tips dragging in the snow should deform things". Drawn only; the skier does not feel it. The poles used to trail on the snow all the time; now the tips ride about 13 cm clear on the move and touch only when planted, when the physics drags one in a hard stop (`ControlSnap::pole`) and when standing | the player asked; Agent (Claude) |
 | Five steep starts have their own graded, banked entry (`cd92cb9`..`83541c4`) | Openings of 45 to 67° are now 26 to 34°. With the same skier, falls on starts 1 to 5 went from 98 to 32 in 110 runs | Agent (Astra) |
 | The stick is measured from where it rests (`b3acbac`) | the player's left stick rests off centre, which steered the skier with nobody touching it | Agent (Claude) |
 | Recorded foley replaces procedural synthesis (`assets/audio/*.wav`, `fce22ff`..`93e3999`) | Synthesis produced a speed-rising whine and less convincing snow texture. 55 embedded 48 kHz mono 16-bit PCM WAVs (~11 MiB) cut from 12 CC0 Freesound recordings; fixed-rate crossfaded loops and 3-take one-shots. Credits and SHA-256 hashes in [SOURCES.md](../assets/audio/SOURCES.md). `SPEC.md` 2 & 13.2 updated. | the player (2026-12-23) |

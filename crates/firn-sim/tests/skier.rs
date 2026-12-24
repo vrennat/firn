@@ -644,3 +644,31 @@ fn a_stop_in_deep_snow_shows() {
         assert!(share < 0.45, "the hand does {share:.2} of it");
     }
 }
+
+/// The drawn skier drags the pole that the snapshot says is pulled on.
+#[test]
+fn a_hard_stop_reports_the_pole_it_drags() {
+    let hill = Plane::preset(15.0, SnowPreset::FirmGroomed);
+    let most = |side: f64| {
+        let mut sim = stand(&hill, DVec3::Z, 14.0, Setup::default());
+        let (mut gliding, mut stopping) = (0.0f64, 0.0f64);
+        for i in 0..seconds(3.0) {
+            let on = if i < seconds(1.0) { 0.0 } else { 1.0 };
+            sim.step(&hill, &stick(side * on, 0.0, on));
+            let pull = sim.snapshot().control.pole;
+            let most = if on > 0.0 {
+                &mut stopping
+            } else {
+                &mut gliding
+            };
+            if pull.abs() > most.abs() {
+                *most = pull;
+            }
+        }
+        assert!(gliding.abs() < 1.0, "{gliding:.0} N while gliding");
+        stopping
+    };
+    let (right, left) = (most(1.0), most(-1.0));
+    println!("{right:.0} N turning right, {left:.0} N turning left");
+    assert!(right.abs() > 25.0 && left.abs() > 25.0 && right * left < 0.0);
+}
