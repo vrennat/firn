@@ -166,6 +166,34 @@ fn surfaceColor(t:Tile)->vec4f{
     let dist = length(t.p);
     let v = -t.p / dist;
     let sun = frame.sun.xyz;
+    let footprint=length(fwidth(p));
+    // Project last frame's pixel travel onto the local rib phase. The
+    // rib footprint is the sum of spatial and shutter-time footprints.
+    let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
+    let clip = frame.vp * vec4f(t.p, 1.);
+    let old = frame.previous * clip;
+    let viewport = frame.groom.w * vec2f(length(frame.inverse[0].xyz) / length(frame.inverse[1].xyz), 1.);
+    let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
+    let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * .52;
+    let ribFilter=1. - smoothstep(.65, 3.12, fwidth(lines) + shutter);
+    // Filter out the metre-scale material classification before it
+    // turns into isolated flecks. The archive still records long tracks.
+    let far=smoothstep(70.,175.,dist);
+    var landscape=vec3f(0.);
+    if far>0. {
+        let n=normalize(t.normal);
+        let lit=terrainLight(t.p);
+        let bounce=frame.ambient.rgb*(.71+.34*n.y+.15*n.x);
+        let key=frame.direct.rgb*lit*smoothstep(-.15,.76,dot(n,sun));
+        let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
+        landscape=alpineFace(w,n,lit,snow);
+        if far>=1. {
+            let etched=smoothstep(.01,.43,history(p));
+            var haze=rangeAir(t.p,landscape,n);
+            if dist<510. {haze=mix(air(t.p,landscape),haze,smoothstep(180.,510.,dist));}
+            return vec4f(haze*(1.-etched*vec3f(.72,.5,.22)),1.);
+        }
+    }
     var cut=t.cut;
     var shade=1.;
     var slope=vec2f(0.);
@@ -197,17 +225,8 @@ fn surfaceColor(t:Tile)->vec4f{
     if rubble>.001 {block=fracture(w);}
     let drift=big.r+.45*small.r;
     let grain=field(p*vec2f(68.-wind*36.,76.+24.*wind)+drift).xy-.5;
-    let footprint=length(fwidth(p));
     let fine = 1. - smoothstep(.005, .025, footprint);
-    // Project last frame's pixel travel onto the local rib phase. The
-    // rib footprint is the sum of spatial and shutter-time footprints.
-    let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
-    let clip = frame.vp * vec4f(t.p, 1.);
-    let old = frame.previous * clip;
-    let viewport = frame.groom.w * vec2f(length(frame.inverse[0].xyz) / length(frame.inverse[1].xyz), 1.);
-    let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
-    let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * .52;
-    let ribs = sin(lines) * cord * (1. - smoothstep(.65, 3.12, fwidth(lines) + shutter)) * (1. - track);
+    let ribs = sin(lines) * cord * ribFilter * (1. - track);
     // Wind scour leaves long asymmetric flutes and short crossing
     // capillaries. Both disappear before their wavelength is subpixel.
     let fetch=vec2f(.94*p.x+.34*p.y,.94*p.y-.34*p.x);
@@ -264,8 +283,7 @@ fn surfaceColor(t:Tile)->vec4f{
         let face=mix(stone*(sky*1.6+light),sky+frame.direct.rgb*(.42*lit),ledge);
         color=mix(color,face,cover);
     }
-    var haze=air(t.p,color);
-    if dist>180.{haze=mix(haze,rangeAir(t.p,color,n),smoothstep(180.,510.,dist));}
+    let haze=air(t.p,mix(color,landscape,far));
     let shaded=haze * (1. - etched * vec3f(.72, .5, .22));
     return vec4f(shaded, 1);
 }
