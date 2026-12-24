@@ -185,6 +185,8 @@ fn strewn_things_keep_to_their_rule() {
         ]",
     );
     let lines = lines(w.mountain());
+    // The way asks for 30 m of its own, and gets them although the rule says 20.
+    let way = &lines.last().unwrap().1;
     let (mut snags, mut bushes) = (0, 0);
     w.things(320., 320., 900., &mut |t| {
         if t.model == Model::Bush {
@@ -196,13 +198,18 @@ fn strewn_things_keep_to_their_rule() {
         let off = off.map(|p| p.distance(level(t.position)));
         let off = off.fold(f64::MAX, f64::min);
         assert!((18.0..62.).contains(&off), "{off} m from a line");
+        let off = way.iter().map(|p| p.distance(level(t.position)));
+        let off = off.fold(f64::MAX, f64::min);
+        assert!(off > 29., "{off} m from the way");
         assert!((4.0..=6.).contains(&t.size));
         // The edge of a rule wanders up and down by some metres.
         assert!((920.0..1060.).contains(&t.position.y));
         assert!(!w.groomed(t.position.x, t.position.z));
     });
     // 80 to a hectare would be 3277 on the whole place.
-    assert!(snags > 200, "{snags} snags");
+    // 183 are left of them: the rule's strip and heights, less the rooms at the two
+    // starts (44) and what the way keeps clear (24).
+    assert!((150..300).contains(&snags), "{snags} snags");
     assert!((200..1000).contains(&bushes), "{bushes} bushes");
 }
 
