@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use super::beam::{BAND, Banded, Beam, DOF, Interp, MAX_DOF, factor, multiply, solve_many};
 use super::shape::{CLAMP, SkiShape};
 use crate::math::{G, Pose, clamp, exp, fabs, fmax, fmin, sqrt};
-use crate::snow::contact::{Ground, StripLaw, strip};
+use crate::snow::contact::{Ground, StripLaw, StripLoad, strip};
+use crate::snow::profile::Loading;
 use crate::snow::{CELL, ContactProfile, Parcel, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
 
@@ -651,6 +652,38 @@ struct Frame {
     spin: DVec3,
 }
 
+/// Specialization of strip for initial loading that ends at the free
+/// surface. The sidewall needs the same deep endpoint. Keep the moment
+/// divisions in strip's order so rounding is identical.
+#[inline]
+fn clipped_edge(load: &Loading, deep: f64, shallow: f64, width: f64) -> StripLoad {
+    let span = fmax(deep - shallow, 1.0e-12);
+    let run = width / span;
+    let w = if span < 1.0e-9 { width } else { deep * run };
+    let force = run * load.work;
+    let slope = if deep < 1.0e-6 {
+        load.slope * w
+    } else {
+        load.p / deep * w
+    };
+    let c = if load.p > 0.0 {
+        w * load.p / (3.0 * load.p)
+    } else {
+        0.5 * w
+    };
+    StripLoad {
+        force,
+        arm: if force > 0.0 { force * c / force } else { 0.0 },
+        slope,
+        slope_arm: if slope > 0.0 {
+            slope * (0.5 * w) / slope
+        } else {
+            0.0
+        },
+        fresh: w,
+    }
+}
+
 /// Evaluates every slice under a ski at a trial position.
 fn evaluate(
     ski: &mut Ski,
@@ -736,6 +769,7 @@ fn evaluate(
         let step = (deep - shallow) / STRIPS as f64;
         law.crust = (profile.crust_break > 0.0 && !slice.crust_broken)
             .then_some((profile.crust_k, profile.crust_break));
+        let deep_load = profile.loading(deep);
         let (mut f, mut m, mut k, mut km, mut kmm, mut fresh, mut touch) =
             (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         for j in 0..STRIPS {
@@ -757,7 +791,12 @@ fn evaluate(
             if d0 <= fmin(0.0, g.pack - g.loose) {
                 continue;
             }
-            let load = strip(profile, &law, g, d0, d0 - step, width);
+            let load =
+                if j == 0 && d0 <= step && law.crust.is_none() && g.pack == 0.0 && g.loose == 0.0 {
+                    clipped_edge(&deep_load, deep, deep - step, width)
+                } else {
+                    strip(profile, &law, g, d0, d0 - step, width)
+                };
             let start = width * j as f64;
             let at = sign * (start + load.arm - st.half);
             let at_k = sign * (start + load.slope_arm - st.half);
@@ -812,7 +851,7 @@ fn evaluate(
         // How that share changes with motion, while part way.
         let mut share_rate = [0.0; 3];
         let (mut force, mut roll) = (f, m);
-        let deep_load = profile.loading(fmax(deep, 0.0));
+
         // Memory of a push in another direction means nothing to this face.
         let known = slice.loaded && slice.anchor_normal.dot(normal) > 0.7;
         if known && !tuning.elastic {
@@ -2228,6 +2267,27 @@ mod tests {
     use crate::snow::SnowPreset;
     use crate::test_hill::Plane;
     use std::println;
+
+    #[test]
+    fn clipped_edge_matches_general_strip() {
+        let law = StripLaw {
+            r_u: 15.,
+            debris_k: 6e4,
+            crust: None,
+        };
+        for preset in SnowPreset::ALL {
+            let plane = Plane::preset(0., preset);
+            let p = &plane.profile;
+            for d in [1e-13, 2e-10, 1e-7, 1e-6, 0.0002, 0.003, 0.02, 0.1] {
+                for lo in [0., -0.0003, -0.05] {
+                    assert_eq!(
+                        clipped_edge(&p.loading(d), d, lo, 0.03),
+                        strip(p, &law, Ground::default(), d, lo, 0.03)
+                    );
+                }
+            }
+        }
+    }
 
     /// Rejecting a step must leave no trace in the snow's memory. A ski crosses
     /// old tracks at 40 m/s, so every step meets new slices.
