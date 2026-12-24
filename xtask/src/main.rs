@@ -6,6 +6,7 @@ mod ci;
 mod scenario;
 mod scenarios;
 mod terrain_fit;
+mod web;
 mod world;
 
 use std::process::ExitCode;
@@ -33,9 +34,14 @@ fn main() -> ExitCode {
         Some("capture") => capture::run(rest),
         Some("scenario") => scenario::run(rest),
         Some("scenarios") => scenarios::run(rest),
+        Some("serve") => web::serve(rest),
         Some("terrain-fit") => terrain_fit::run(rest),
+        Some("web") => web::run(rest),
         Some("world") => world::run(rest),
-        _ => Err("commands: ci, bench, capture, scenario, scenarios, terrain-fit, world".into()),
+        _ => Err(
+            "commands: ci, bench, capture, scenario, scenarios, serve, terrain-fit, web, world"
+                .into(),
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
