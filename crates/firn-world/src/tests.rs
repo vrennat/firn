@@ -6,10 +6,11 @@ use firn_sim::{
 };
 use std::sync::OnceLock;
 
+/// The first mountain in winter.
 fn world() -> &'static World {
     static WORLD: OnceLock<World> = OnceLock::new();
     WORLD.get_or_init(|| {
-        let mut w = World::generate(DEFAULT_SEED).unwrap();
+        let mut w = World::build(&mountains()[0]).unwrap();
         w.apply_conditions(&winter(), &SnowTuning::default());
         w
     })
@@ -54,12 +55,13 @@ fn continuous_gradient_and_snow() {
         .iter()
         .position(|m| m.slope.to_degrees() >= 55.)
         .unwrap();
-    let x = (rock % M * 4) as f64;
-    let z = (rock / M * 4) as f64;
+    let (m, n) = (w.side.m(), w.posts());
+    let x = (rock % m * 4) as f64;
+    let z = (rock / m * 4) as f64;
     assert_eq!(w.appearance(x, z).dominant(), SurfaceKind::Rock);
     assert_eq!(
         w.height(x, z),
-        w.ground()[rock / M * 2 * N + rock % M * 2] as f64
+        w.ground()[rock / m * 2 * n + rock % m * 2] as f64
     );
     assert!(w.horizon(800., 1460., 0.) > 0.2);
     assert_eq!(w.horizon(800., 1460., 0.), w.horizon(800., 1460., TAU));
@@ -69,10 +71,11 @@ fn drainage_and_targets() {
     let w = world();
     let pit = [1., 1., 1., 1., 0., 1., 1., 1., 1.];
     assert_eq!(generate::downstream(&pit, 3, 4).0, 4);
-    for j in 1..N - 1 {
-        for i in 1..N - 1 {
-            let k = j * N + i;
-            assert_ne!(generate::downstream(w.ground(), N, k).0, k, "pit {i} {j}");
+    let n = w.posts();
+    for j in 1..n - 1 {
+        for i in 1..n - 1 {
+            let k = j * n + i;
+            assert_ne!(generate::downstream(w.ground(), n, k).0, k, "pit {i} {j}");
         }
     }
     let targets: stats::Targets = ron::from_str(TARGETS).unwrap();
@@ -155,7 +158,7 @@ fn placement() {
     for o in w.trees().iter().chain(w.rocks()) {
         assert!(!w.groomed(o.position.x, o.position.z));
         assert_eq!(
-            w.side.mask[nearest(o.position.x, o.position.z)] & generate::CLEAR,
+            w.side.mask[w.nearest(o.position.x, o.position.z)] & generate::CLEAR,
             0
         )
     }
@@ -184,27 +187,26 @@ fn placement() {
 fn deterministic_static_cache() {
     let w = world();
     let mut bytes = w.to_bytes();
-    assert!(World::generate(DEFAULT_SEED).unwrap().to_bytes() == bytes);
-    let loaded = World::from_bytes(&bytes).unwrap();
+    let m = w.mountain();
+    assert!(World::build(m).unwrap().to_bytes() == bytes);
+    let loaded = World::from_bytes(m, &bytes).unwrap();
     assert!(loaded.to_bytes() == bytes);
     assert_eq!(w.trees(), loaded.trees());
     assert_eq!(w.rocks(), loaded.rocks());
     assert_eq!(w.land(3., 832.).flow, loaded.land(3., 832.).flow);
     for n in [0, 9, 150, bytes.len() - 1] {
-        assert!(World::from_bytes(&bytes[..n]).is_err())
+        assert!(World::from_bytes(m, &bytes[..n]).is_err())
     }
     bytes[9999] ^= 1;
-    assert!(World::from_bytes(&bytes).is_err());
-    bytes[4] = 99;
-    assert!(World::from_bytes(&bytes).is_err())
+    assert!(World::from_bytes(m, &bytes).is_err());
 }
 
 #[test]
 fn named_pitches() {
     let w = world();
-    let m = Mountain::parse(MOUNTAIN).unwrap();
+    let m = w.mountain();
     let mut passed = 0;
-    for stamp in m.stamps {
+    for &stamp in &m.stamps {
         let (x, z, d, lo, hi) = match stamp {
             Stamp::Bowl(x, z, _, d, _) => (x, z, d, 30., 40.),
             Stamp::Couloir(x, z, _, d, _) => (x, z, d, 40., 50.),
@@ -258,9 +260,9 @@ fn winter() -> WeatherPreset {
 
 #[test]
 fn scheduling_preserves_snow() {
-    let mut w = World::from_bytes(&world().to_bytes()).unwrap();
+    let mut w = World::from_bytes(world().mountain(), &world().to_bytes()).unwrap();
     w.apply_with_workers(&winter(), &SnowTuning::default(), 1);
-    let serial = std::mem::replace(&mut w.snow, snow::Snow::bare());
+    let serial = std::mem::replace(&mut w.snow, snow::Snow::bare(1));
     let grid = std::mem::take(&mut w.grid);
     w.grid.resize(grid.len(), Sample::default());
     w.apply_with_workers(&winter(), &SnowTuning::default(), 4);
@@ -274,7 +276,7 @@ fn scheduling_preserves_snow() {
 #[test]
 fn suggested_lines_follow_the_fall_line() {
     let w = world();
-    let m = Mountain::parse(MOUNTAIN).unwrap();
+    let m = w.mountain();
     for (i, d) in w.drop_points().iter().enumerate() {
         let mut low = d.position.y;
         let mut rise = 0.0_f64;
@@ -305,7 +307,7 @@ fn suggested_lines_follow_the_fall_line() {
 // Follow both the suggested line and the direction a skier sees at each metre.
 fn check_entries(check: impl Fn(&str, f64, SurfacePoint, SurfacePoint)) {
     let w = world();
-    let m = Mountain::parse(MOUNTAIN).unwrap();
+    let m = w.mountain();
     for (i, d) in w.drop_points().iter().enumerate().take(5) {
         for marked in [false, true] {
             let (mut x, mut z) = (d.position.x, d.position.z);
@@ -354,7 +356,7 @@ fn opening_roll() {
 #[test]
 fn clear_entries() {
     let w = world();
-    let m = Mountain::parse(MOUNTAIN).unwrap();
+    let m = w.mountain();
     for (i, d) in w.drop_points().iter().enumerate() {
         for (x, z) in m.route(i).take(400) {
             w.obstacles(x, z, 3., &mut |_| panic!("{} blocked at {x},{z}", d.name));
@@ -365,7 +367,7 @@ fn clear_entries() {
 #[test]
 fn runs_are_open_to_the_valley() {
     let w = world();
-    let m = Mountain::parse(MOUNTAIN).unwrap();
+    let m = w.mountain();
     for (i, d) in w.drop_points().iter().enumerate() {
         for (x, z) in m.route(i) {
             w.obstacles(x, z, 12., &mut |_| panic!("{} blocked at {x},{z}", d.name));
@@ -377,7 +379,7 @@ fn runs_are_open_to_the_valley() {
 #[test]
 fn runs_are_even_to_the_valley() {
     let w = world();
-    let m = Mountain::parse(MOUNTAIN).unwrap();
+    let m = w.mountain();
     for (i, d) in w.drop_points().iter().enumerate() {
         let path: Vec<_> = m.route(i).collect();
         let pitch = |k: usize| {
@@ -400,7 +402,7 @@ fn runs_are_even_to_the_valley() {
 #[test]
 fn jumps_keep_their_lips_under_snow() {
     let w = world();
-    let m = Mountain::parse(MOUNTAIN).unwrap();
+    let m = w.mountain();
     for line in 0..6 {
         assert!(m.jumps().iter().filter(|j| j.line == line).count() >= 5);
     }
@@ -415,5 +417,199 @@ fn jumps_keep_their_lips_under_snow() {
         w.obstacles(x + dx * 25., z + dz * 25., 8., &mut |_| {
             panic!("{jump:?} lands on something")
         });
+    }
+}
+
+/// A small park on stored ground, unlike the first mountain in every way the
+/// format allows. It is not in the game.
+const PARK: &str = r#"(
+    name: "Dummy Park",
+    about: "A plain slope to the west",
+    credit: "Drawn by a test",
+    kind: Park,
+    size: 640,
+    heights: (900, 1100),
+    seed: 5,
+    sun: 90,
+    trees: (full: 1040, none: 1060, density: 0.5),
+    ground: Stored((rain: 0, slides: 0)),
+    relief: Some((detail: 0.1, ridge: 0, rock: 0)),
+    drops: [
+        (name: "West", note: "Groomed", at: (560, 320), line: [(400, 330), (60, 320)],
+         run: Some((width: 20, bank: 0, even: 20, groomed: true))),
+        (name: "Back", note: "Uphill on the map", at: (500, 560), line: [(300, 500), (60, 80)]),
+    ],
+    ways: [(path: [(480, 120), (320, 60), (80, 60)], run: (width: 8, bank: 0, even: 10, clear: Some(30)))],
+    jumps: [(line: 0, at: 200, side: 0, width: 6, height: 2, ramp: 15, lip: Kicker)],
+)"#;
+
+/// Heights that fall evenly from the east side to the west side.
+fn slope(side: usize) -> Vec<u8> {
+    (0..side * side)
+        .flat_map(|k| ((k % side * 65535 / (side - 1)) as u16).to_le_bytes())
+        .collect()
+}
+
+fn park() -> Arc<Mountain> {
+    Arc::new(Mountain::parse("dummy", PARK, &slope(81)).unwrap())
+}
+
+#[test]
+fn a_place_can_have_its_own_size_ground_and_directions() {
+    let m = park();
+    let mut w = World::build(&m).unwrap();
+    w.apply_conditions(&winter(), &SnowTuning::default());
+    assert_eq!((w.size(), w.posts()), (640., 321));
+    let b = w.bounds();
+    assert_eq!((b.max_x, b.max_z), (640., 640.));
+    // The stored heights came through, away from the shaped run.
+    for (x, z) in [(80., 160.), (320., 160.), (560., 160.)] {
+        let y = w.ground()[z as usize / 2 * 321 + x as usize / 2] as f64;
+        assert!((y - (900. + 200. * x / 640.)).abs() < 2., "{y} at {x},{z}");
+    }
+    let [west, back] = w.drop_points() else {
+        panic!("two drops")
+    };
+    assert!(west.facing.x < -0.9 && back.position.x == 500.);
+    for (i, d) in w.drop_points().iter().enumerate() {
+        let (x, z) = m.route(i).last().unwrap();
+        assert!(w.height(x, z) < d.position.y - 100., "{} goes down", d.name);
+    }
+    // Groomed where the run says so, and the groomer drove along it.
+    assert!(w.groomed(300., 326.) && w.piste(300., 326.) && !w.groomed(300., 400.));
+    let (dx, dz) = m.grain(300., 330.);
+    assert!(dx < -0.99 && dz.abs() < 0.1);
+    assert_eq!(w.appearance(300., 326.).dominant(), SurfaceKind::Groomed);
+    // Nothing stands near the way without a drop.
+    w.obstacles(260., 60., 27., &mut |_| panic!("blocked way"));
+    // Trees keep to this place's own tree line.
+    assert!(!w.trees().is_empty());
+    assert!(w.trees().iter().all(|t| t.position.y < 1062.));
+    // The number of stored posts does not matter.
+    let fine = Mountain::parse("fine", PARK, &slope(161)).unwrap();
+    let fine = World::build(&Arc::new(fine)).unwrap();
+    let off = fine.ground().iter().zip(w.ground());
+    assert!(off.map(|(a, b)| (a - b).abs()).fold(0., f32::max) < 1.);
+    // The jump stands on the line, across its own direction.
+    let ((x, z), (dx, dz)) = m.lip(&m.jumps()[0]);
+    assert!(w.height(x, z) - w.height(x + 6. * dx, z + 6. * dz) > 3.);
+    let mut near = 0;
+    w.obstacles(x, z, 900., &mut |_| near += 1);
+    assert_eq!(near, w.trees().len() + w.rocks().len());
+}
+
+#[test]
+fn a_ridge_can_be_built_at_another_size() {
+    let text = r#"(
+        name: "Little Ridge", about: "Half as long", kind: Mountain,
+        size: 1600, heights: (1000, 1500), seed: 9,
+        trees: (full: 1200, none: 1300),
+        ground: Ridge((
+            crest: [(0, 180), (800, 150), (1600, 200)],
+            crown: [(0, 1400), (800, 1480), (1600, 1380)],
+            face: [(0, 1450), (500, 1200), (1000, 1040), (1550, 1000)],
+            shoulder: [(0, 1420), (700, 1150), (1600, 1002)],
+            piste_path: [(1400, 0), (1420, 1600)],
+            lines: [(width: 150, relief: 40, path: [(500, 150), (520, 1500)])],
+            valley: 1000,
+        )),
+        drops: [(name: "Only", note: "Down", at: (520, 200), line: [(520, 1400)])],
+        stamps: [Bowl(520, 400, 150, 200, 20), Piste(1400, 60, 15, 40, 0.05)],
+    )"#;
+    let m = Arc::new(Mountain::parse("little", text, &[]).unwrap());
+    let w = World::build(&m).unwrap();
+    let (low, high) = range(&w);
+    assert!((985.0..1015.).contains(&low) && (1440.0..1540.).contains(&high));
+    assert!(w.piste(m.piste_x(800.).unwrap(), 800.) && w.height(520., 1400.) < 1080.);
+}
+
+fn range(w: &World) -> (f32, f32) {
+    let heights = w.ground().iter();
+    heights.fold((f32::MAX, f32::MIN), |(a, b), &y| (a.min(y), b.max(y)))
+}
+
+/// The sun of a place turns its warm and cold sides, not its wind.
+#[test]
+fn the_sun_can_stand_elsewhere() {
+    let corn = &firn_sim::weather::presets()[1];
+    let snow = |sun: &str| {
+        let text = PARK.replace("sun: 90", sun);
+        let m = Arc::new(Mountain::parse("dummy", &text, &slope(81)).unwrap());
+        let mut w = World::build(&m).unwrap();
+        w.apply_conditions(corn, &SnowTuning::default());
+        w.appearance(320., 200.)
+    };
+    // This slope faces west: in the sun when that is turned round to the west,
+    // in the shade all day when it is turned to the east.
+    let (sunny, shady) = (snow("sun: 90"), snow("sun: -90"));
+    println!("{sunny:?}\n{shady:?}");
+    assert!(sunny.depth < shady.depth - 0.01);
+}
+
+#[test]
+fn saved_worlds_are_only_used_for_what_they_were_made_from() {
+    let m = park();
+    let bytes = World::build(&m).unwrap().to_bytes();
+    assert!(is_current(&m, &bytes) && World::from_bytes(&m, &bytes).is_ok());
+    let other = |text: &str, heights: &[u8]| {
+        let m = Arc::new(Mountain::parse("dummy", text, heights).unwrap());
+        assert!(!is_current(&m, &bytes) && World::from_bytes(&m, &bytes).is_err());
+    };
+    other(&PARK.replace("height: 2,", "height: 3,"), &slope(81));
+    let mut dug = slope(81);
+    dug[4000] ^= 1;
+    other(PARK, &dug);
+    assert!(!is_current(&mountains()[0], &bytes));
+}
+
+#[test]
+fn mistakes_in_a_place_are_named() {
+    let error = |from: &str, to: &str| {
+        let text = PARK.replacen(from, to, 1);
+        assert_ne!(text, PARK, "{from}");
+        Mountain::parse("dummy", &text, &slope(81)).err().unwrap()
+    };
+    assert!(error("size: 640", "size: 650").contains("size"));
+    let odd = Mountain::parse("dummy", PARK, &slope(81)[2..])
+        .err()
+        .unwrap();
+    assert!(odd.contains("dummy.heights has 6560 posts"));
+    assert!(error("(60, 80)", "(60, -80)").contains("\"Back\""));
+    assert!(error("line: 0", "line: 2").contains("beside a line"));
+    assert!(error("seed: 5", "sed: 5").contains("sed"));
+    assert!(error("(900, 1100)", "(1100, 900)").contains("heights"));
+}
+
+/// What holds for every mountain and park, whatever its shape.
+#[test]
+fn every_place_is_sound() {
+    for m in mountains() {
+        let mut w = World::build(m).unwrap();
+        w.apply_conditions(&winter(), &SnowTuning::default());
+        let (low, high) = range(&w);
+        let (from, to) = m.heights;
+        assert!(
+            (f64::from(low) - from).abs() < 25. && (f64::from(high) - to).abs() < 25.,
+            "{}: heights should be ({low}, {high})",
+            m.id
+        );
+        for (i, d) in w.drop_points().iter().enumerate() {
+            let at = d.position;
+            let blocked = |_: &Obstacle| panic!("{}: {} is blocked", m.id, d.name);
+            w.obstacles(at.x, at.z, 20., &mut { blocked });
+            let (x, z) = m.route(i).last().unwrap();
+            let fall = at.y - w.height(x, z);
+            assert!(fall > 20., "{}: {} falls {fall} m", m.id, d.name);
+        }
+    }
+}
+
+#[test]
+fn every_place_file_is_in_the_game() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/mountains");
+    for file in std::fs::read_dir(dir).unwrap() {
+        let path = file.unwrap().path();
+        let id = path.file_stem().unwrap().to_str().unwrap();
+        assert!(mountain(id).is_some(), "{id} is missing in mountain.rs");
     }
 }

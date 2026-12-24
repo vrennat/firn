@@ -423,8 +423,9 @@ pub fn review(path: &Path) -> Result<(), String> {
     for (name, skier) in [("then", &h.skier), ("now", &now)] {
         let mut ride = match &h.mountain {
             Some((_, key)) => {
-                let world = crate::game::loader::load_or_generate_sync(&key.preset(), &h.snow)?;
-                Ride::real_mountain(world, first, h.setup, skier.clone(), h.snow.clone())?
+                let place = &firn_world::mountains()[0];
+                let world = crate::game::loader::load_or_build(place, &key.preset(), &h.snow)?;
+                Ride::real_mountain(world, first, h.setup, skier.clone(), h.snow.clone())
             }
             None => Ride::real_test_hill(
                 firn_sim::test_hill::Lane::Groomed,

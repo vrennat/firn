@@ -38,7 +38,7 @@ use firn_sim::{
     test_hill::Lane,
     weather::{CustomWeather, WeatherPreset, custom as custom_weather, presets as weather_presets},
 };
-use firn_world::World;
+use firn_world::{World, mountains};
 use glam::{DVec2, DVec3};
 
 use loader::{LoadProgress, WorldLoader};
@@ -132,18 +132,9 @@ pub struct DropInfo {
     pub elevation_m: i32,
     pub vertical_m: i32,
     pub pitch_deg: i32,
-    pub tagline: &'static str,
+    pub tagline: String,
     pub is_test_hill: bool,
 }
-
-const DROP_TAGLINES: [&str; 6] = [
-    "Wide summit apron into rolling bowls and glades",
-    "Steep alpine chute funneling onto a high-speed apron",
-    "Exposed wind-scoured spine ridge with sustained pitch",
-    "Classic freeride amphitheatre with open fall-line turns",
-    "Playful tree-line pillows and natural rollovers",
-    "Top-to-bottom groomed corduroy piste with banked turns",
-];
 
 /// Simple deterministic attract-mode pilot producing real [`InputFrame`]s so the
 /// Title screen showcases live real-physics skiing.
@@ -294,7 +285,11 @@ impl GameSession {
         }
         let mut session = Self::with_test_hill(settings);
         let mut loader = WorldLoader::new();
-        loader.start_initial_load(session.active_weather(), session.snow_tune.clone());
+        loader.start_initial_load(
+            mountains()[0].clone(),
+            session.active_weather(),
+            session.snow_tune.clone(),
+        );
         session.loader = Some(loader);
         session.screen = Screen::Loading {
             next: PostLoadTarget::Title,
@@ -387,8 +382,11 @@ impl GameSession {
     pub fn new_sync(settings: UserSettings, use_mountain: bool) -> Result<Self, String> {
         let mut session = Self::with_test_hill(settings.sanitized());
         if use_mountain {
-            let world =
-                loader::load_or_generate_sync(&session.active_weather(), &session.snow_tune)?;
+            let world = loader::load_or_build(
+                &mountains()[0],
+                &session.active_weather(),
+                &session.snow_tune,
+            )?;
             session.install_world(world)?;
         }
         session.last_view = session.camera.update(
@@ -403,7 +401,10 @@ impl GameSession {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn recorded_mountain(&self) -> Option<(u64, WeatherKey)> {
-        Some((self.ride.hill.world()?.seed(), self.weather_key.clone()?))
+        Some((
+            self.ride.hill.world()?.mountain().seed,
+            self.weather_key.clone()?,
+        ))
     }
 
     #[cfg(not(target_arch = "wasm32"))]

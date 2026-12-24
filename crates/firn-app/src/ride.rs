@@ -14,12 +14,16 @@ use firn_sim::{
     test_hill::{Lane, TestHill},
     weather::WeatherPreset,
 };
-use firn_world::{Mountain, World};
+#[cfg(not(target_arch = "wasm32"))]
+use firn_world::Mountain;
+use firn_world::World;
 use glam::DVec3;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
 
 pub enum Hill {
     Fixture(TestHill),
-    Mountain(Box<(World, Mountain)>),
+    Mountain(Box<World>),
 }
 
 impl std::ops::Deref for Hill {
@@ -27,24 +31,23 @@ impl std::ops::Deref for Hill {
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Fixture(h) => h,
-            Self::Mountain(w) => &w.0,
+            Self::Mountain(w) => &**w,
         }
     }
 }
 
 impl Hill {
-    pub fn tangent(&self, z: f64) -> glam::DVec2 {
+    /// Which way the groomer went past here.
+    pub fn grain(&self, x: f64, z: f64) -> glam::DVec2 {
         match self {
             Self::Fixture(_) => glam::DVec2::Y,
-            Self::Mountain(w) => {
-                glam::DVec2::new(w.1.piste_x(z + 1.) - w.1.piste_x(z - 1.), 2.).normalize()
-            }
+            Self::Mountain(w) => w.mountain().grain(x, z).into(),
         }
     }
 
     pub fn world(&self) -> Option<&World> {
         match self {
-            Self::Mountain(w) => Some(&w.0),
+            Self::Mountain(w) => Some(w),
             Self::Fixture(_) => None,
         }
     }
@@ -234,18 +237,13 @@ impl Ride {
 
     /// Kinematic mountain fixture (used by `capture.rs` and camera tests).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn mountain(drop: usize, start: Option<(f64, f64)>) -> Result<Self, String> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let cached = std::fs::read("cache/world.bin")
-            .ok()
-            .and_then(|data| World::from_bytes(&data).ok());
-        #[cfg(target_arch = "wasm32")]
-        let cached = None::<World>;
-        let mut world = match cached {
-            Some(w) => w,
-            None => World::generate(firn_world::DEFAULT_SEED)?,
-        };
-        world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+    pub fn mountain(
+        place: &Arc<Mountain>,
+        drop: usize,
+        start: Option<(f64, f64)>,
+    ) -> Result<Self, String> {
+        let preset = &firn_sim::weather::presets()[0];
+        let world = crate::game::loader::load_or_build(place, preset, &Default::default())?;
         let p = world
             .drop_points()
             .get(drop)
@@ -261,7 +259,7 @@ impl Ride {
             speed: 2.5,
         };
         Ok(Self {
-            hill: Hill::Mountain(Box::new((world, Mountain::parse(firn_world::MOUNTAIN)?))),
+            hill: Hill::Mountain(Box::new(world)),
             backdrop: vec![],
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
@@ -288,13 +286,12 @@ impl Ride {
         setup: Setup,
         skier_tune: SkierTuning,
         snow_tune: SnowTuning,
-    ) -> Result<Self, String> {
+    ) -> Self {
         let mut sim = Sim::with_tuning(&world, spawn, setup, skier_tune);
         sim.snow = snow_tune;
         let previous = sim.snapshot().clone();
-        let mountain = Mountain::parse(firn_world::MOUNTAIN)?;
-        Ok(Self {
-            hill: Hill::Mountain(Box::new((world, mountain))),
+        Self {
+            hill: Hill::Mountain(Box::new(world)),
             backdrop: vec![],
             previous,
             sim: Driver::Sim(Box::new(sim)),
@@ -312,7 +309,7 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
-        })
+        }
     }
 
     /// Real physics simulation on the Test Hill.
@@ -473,7 +470,7 @@ impl Ride {
         match &mut self.hill {
             Hill::Mountain(w) => {
                 self.ground = next_ground();
-                Some(&mut w.0)
+                Some(w)
             }
             Hill::Fixture(_) => None,
         }
@@ -483,7 +480,7 @@ impl Ride {
     /// mountain never needs to be regenerated when switching drops or weather.
     pub fn into_world(self) -> Option<World> {
         match self.hill {
-            Hill::Mountain(w) => Some(w.0),
+            Hill::Mountain(w) => Some(*w),
             Hill::Fixture(_) => None,
         }
     }

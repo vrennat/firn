@@ -162,7 +162,7 @@ summary). It is ignored by Git. `evidence/index.md` lists what is there.
 | `cargo xtask capture <scenario>` | Renders chosen frames off screen to PNG |
 | `cargo xtask bench` | Runs the performance protocol in section 15 |
 | `cargo xtask terrain-fit` | Downloads elevation tiles and fits generator targets |
-| `cargo xtask world` | Generates and caches the mountain |
+| `cargo xtask world [ID]` | Builds and caches a place, and draws maps of it |
 | `cargo xtask web` | Builds the browser bundle into `dist/` |
 
 A `.github/workflows/ci.yml` calls `cargo xtask ci`, so CI runs if vrennat ever
@@ -711,7 +711,12 @@ Snow clings to clothes after a crash and fades. Goggles reflect the sky.
 
 ### 11.1 Shape
 
-One mountain face about 3.2 km square with about 1,200 m of vertical:
+The game holds any number of places, mountains and terrain parks, each described
+by a file in `data/mountains` (Playtest, 2026-12-24: about a dozen in the end).
+`docs/mountains.md` explains the files. Each has its own size, heights, seed, sun,
+tree line, drops, lines and jumps.
+
+The first is **Mount Firn**, a mountain face about 3.2 km square with about 1,200 m of vertical:
 
 - A summit ridge with six drop points.
 - Open bowls at 30 to 40°, couloirs at 40 to 50°, cliff bands with drops of 3
@@ -727,9 +732,10 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
 
 ### 11.2 Generator
 
-`firn-world` builds the mountain from a seed and a description file:
+`firn-world` builds a place from its description file:
 
-1. **Skeleton:** ridge and valley lines with heights give the large shape.
+1. **Skeleton:** ridge and valley lines with heights give the large shape, or a
+   stored grid of heights does, from real elevation data or from other code.
 2. **Fractal detail** with domain warping, scaled by elevation and slope.
 3. **Erosion:** water and talus erosion on a coarse grid. Drainage stays
    continuous, so there are no closed pits.
@@ -742,7 +748,8 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
 7. **Placement:** trees and boulders by density map; drop points.
 8. **Validation:** statistics against the fitted targets, and robot skiers
    that must complete a line from every drop point.
-9. **Cache** to disk. The browser build loads a prebuilt world file.
+9. **Cache** to disk, one file per place. It is used only while the place's files
+   and the builder are the same. The browser build loads a prebuilt world file.
 
 The ground is a 2 m height grid plus deterministic fine detail. The physics
 and the renderer call the same function.

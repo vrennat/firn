@@ -3,7 +3,7 @@
 //! `EYE` is where the camera stands from the skis, m: along them, down the
 //! hill, and up.
 use super::{Gpu, Renderer, Ride, read_pixels, save};
-use crate::{game::loader::load_or_generate_sync, runlog::Run};
+use crate::{game::loader::load_or_build, runlog::Run};
 use firn_sim::{sim::TICK, test_hill::Lane};
 use glam::DVec3;
 use std::path::Path;
@@ -32,8 +32,8 @@ pub(super) fn run(
     let (start, inputs) = run.legs.into_iter().next().ok_or("the run is empty")?;
     let mut ride = match h.mountain {
         Some((_, key)) => {
-            let world = load_or_generate_sync(&key.preset(), &h.snow)?;
-            Ride::real_mountain(world, start.spawn, h.setup, h.skier.clone(), h.snow.clone())?
+            let world = load_or_build(&firn_world::mountains()[0], &key.preset(), &h.snow)?;
+            Ride::real_mountain(world, start.spawn, h.setup, h.skier.clone(), h.snow.clone())
         }
         None => Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone()),
     };
