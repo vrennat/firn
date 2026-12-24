@@ -196,6 +196,11 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Unverified
 
+- **Slow circles in deep powder may still cost more than normal skiing.** Holding one
+  way at walking pace buries the skis, and on 2026-12-24 that took the game from 60 to
+  22-40 frames a second: the solver did not know how stiff the snow on top of a rising
+  ski is, and overshot on every pass. Fixed in `ski/solver.rs`; from the same moment the
+  passes fell by about half (one replay, eight seconds). Not yet played on a quiet Mac.
 - **The camera comes close at big rocks.** Since rocks reach down to the snow below
   them (2026-12-24) the chase view shows the skis in 83% of the frames of the test
   line instead of 86%, because it no longer passes through the air under a crag. The
