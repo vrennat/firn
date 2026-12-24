@@ -404,25 +404,36 @@ mod tests {
                 &hill,
                 (0..5).map(throw).collect::<Vec<_>>().into_iter(),
             );
+            // Pieces above 25 cm, and the height that one in ten is above.
             let tall = |age: f64| {
                 let [lumps, grains] = heights(&gpu, &p, &hill, at, age);
-                let high = lumps.iter().chain(&grains).filter(|h| **h > 0.25).count();
+                let mut all = [&lumps[..], &grains].concat();
+                all.sort_by(f64::total_cmp);
+                let high = all.iter().filter(|h| **h > 0.25).count();
+                let top = all.get(all.len() * 9 / 10).copied().unwrap_or(0.);
                 println!(
-                    "{lane:?} {age} s: {} lumps, {} grains, {high} high",
+                    "{lane:?} {age} s: {} lumps, {} grains, {high} high, top {top:.2} m",
                     lumps.len(),
                     grains.len()
                 );
-                (lumps.len(), high)
+                (lumps.len(), high, top)
             };
-            let (lumps, early) = tall(0.2);
+            let (lumps, early, _) = tall(0.2);
             assert!(lumps > 15 && early > 40, "{lane:?} throws a sheet");
+            let peak = tall(0.3).2.max(tall(0.4).2);
             let mut before = early;
             for age in [0.5, 0.7, 0.9, 1.1] {
-                let (_, high) = tall(age);
+                let (_, high, _) = tall(age);
                 assert!(high <= before, "{lane:?} rises again at {age} s");
                 before = high;
             }
-            let (_, high) = tall(1.3);
+            // What is still there has fallen. Fading out in the air is smoke.
+            let top = tall(0.9).2;
+            assert!(
+                top < 0.5 * peak,
+                "{lane:?} hangs at {top:.2} of {peak:.2} m"
+            );
+            let (_, high, _) = tall(1.3);
             assert!(
                 high * 20 <= early,
                 "{lane:?}: {high} of {early} pieces still hang"
