@@ -24,6 +24,8 @@ pub struct SteadyTuning {
     /// Most torque that turns the hips and the chest to where they should
     /// face, N·m.
     pub body: f64,
+    /// The same where the ground bends up hard and would fold them, N·m.
+    pub brace: f64,
     /// Skis may point this far off the plan, rad, and turn this much faster or
     /// slower, rad/s, before the hand steps in.
     pub slack: [f64; 2],
@@ -63,6 +65,7 @@ impl Default for SteadyTuning {
             side: [30.0, 600.0],
             fore: [15.0, 400.0],
             body: 250.0,
+            brace: 500.0,
             slack: [0.12, 0.4],
             skis: [400.0, 80.0, 200.0],
             slow: [1.5, 3.0],
@@ -167,6 +170,8 @@ pub struct Plan {
     pub guide: DVec3,
     /// Pull on the body alone, square to the snow, m/s².
     pub lift: DVec3,
+    /// How much the ground bends up under the skier, 0 to 1.
+    pub brace: f64,
     /// The lean the body should have by now, rad, and how fast it changes, rad/s.
     pub lean: [f64; 2],
 }
@@ -225,11 +230,12 @@ pub fn steady(t: &SteadyTuning, f: &Sense, drive: &Drive, given: [DVec3; 2], mas
     let side_limit = t.side[1] * drive.grounded;
     let back = fmax(-fmax(f.speed, f.travel.dot(f.heading)), 0.0)
         * (1.0 - smoothstep(3.0, 6.0, f.feet_speed));
+    let most = lerp(t.body, fmax(t.brace, t.body), plan.brace);
     Hand {
         push: f.right * clamp(lateral, -side_limit, side_limit)
             + f.heading * push(t.fore, plan.sway[1], f.offset_rate.y),
-        pelvis: (drive.pelvis - given[0]).clamp_length_max(t.body),
-        upper: (plan.upper - given[1]).clamp_length_max(t.body),
+        pelvis: (drive.pelvis - given[0]).clamp_length_max(most),
+        upper: (plan.upper - given[1]).clamp_length_max(most),
         // Turning right is clockwise from above.
         skis: -f.normal * (lerp(turn, step, standing) * drive.grounded),
         hold: f.heading * (fmin(back * t.hold[0], t.hold[1]) * ground),

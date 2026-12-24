@@ -43,6 +43,9 @@ pub struct FlightTuning {
     pub steep: [f64; 2],
     /// The hand lets go of a landing that is still harder than this, m/s.
     pub worst: [f64; 2],
+    /// What the legs and waist take where the ground bends up under the skier
+    /// before the hand helps, in g.
+    pub legs: f64,
     /// Hardest it brakes the fall just before the touch, and the body alone
     /// once the skis are down and the legs cannot do it, in g.
     pub cushion: [f64; 2],
@@ -69,6 +72,7 @@ impl Default for FlightTuning {
             spare: [0.0, 14.0],
             steep: [0.1, 0.4],
             worst: [8.0, 9.5],
+            legs: 1.5,
             cushion: [9.0, 12.0],
             held: [0.2, 0.4],
             again: [0.3, 0.5],

@@ -1178,14 +1178,27 @@ impl Controller {
             2.0 * G,
             fmax(t.absorb, 2.0) * G,
         );
-        // What the legs cannot take, the hidden hand does.
+        // Ground that bends up at speed pushes on top of that, and folds the waist
+        // long before the legs run out. What they cannot take, the hidden hand
+        // does. On a curved wall the skier stands square and needs no help.
+        let bend = if s.ride.on() {
+            0.0
+        } else {
+            fmax(-self.tilting.dot(f.travel), 0.0)
+        };
+        let bent_up = clamp(bend / G, 0.0, 1.0);
+        let take = lerp(fmax(t.absorb, 2.0), t.flight.legs, bent_up) * G;
+        let helped = ground * ready * self.flight.bearable(&t.flight);
         let lift = clamp(
-            coming * coming / (2.0 * room) - fmax(t.absorb, 2.0) * G,
+            coming * coming / (2.0 * room) + bend - take,
             0.0,
             t.flight.cushion[1] * G,
-        ) * ground
-            * ready
-            * self.flight.bearable(&t.flight);
+        ) * helped;
+        let held = smoothstep(0.0, G, bend - t.flight.legs * G) * helped;
+        // In a bend the smoothed normal lags and leans down the path. The hand
+        // must not push that way.
+        let path = s.velocity().normalize_or_zero();
+        let lift = (n - path * fmax(n.dot(path), 0.0)) * lift;
         let rise = clamp(
             k * (self.height - z_now - over) + c * (climb - f.offset_rate.z),
             -0.5 * G,
@@ -1448,7 +1461,8 @@ impl Controller {
             // the hill, not stepping through another complete turn.
             turn: self.turn * (1.0 - self.drift),
             guide: guide + fall,
-            lift: n * lift,
+            lift,
+            brace: held,
             lean: [self.led, pace],
         };
         out
