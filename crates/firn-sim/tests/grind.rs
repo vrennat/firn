@@ -1,0 +1,366 @@
+//! Skis on rails, through `Sim`, with nothing but the keys a player has. How
+//! well robots do on a whole garden of rails is tested in `firn-world`.
+
+use firn_sim::glam::DVec3;
+use firn_sim::grind::{Exit, Leg, LipPlan, Mode, Plan, Rail, Style};
+use firn_sim::input::{Buttons, InputFrame};
+use firn_sim::math::G;
+use firn_sim::sim::{Setup, Sim, Spawn, TICK};
+use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
+use firn_sim::snow::{ContactProfile, SnowPreset, SurfaceDesc};
+use firn_sim::terrain::{Bounds, Obstacle, SurfacePoint, Terrain};
+use firn_sim::test_hill::Plane;
+
+/// A slope with rails and their heaps of snow on it.
+struct Garden {
+    slope: Plane,
+    rails: Vec<Rail>,
+}
+
+impl Garden {
+    fn new(degrees: f64, plans: &[(f64, f64, Plan)]) -> Self {
+        let slope = Plane::preset(degrees, SnowPreset::FirmGroomed);
+        let ground = |x: f64, z: f64| slope.surface(x, z).height;
+        let rails = (plans.iter())
+            .map(|(x, z, plan)| Rail::build(plan, &ground, *x, *z, DVec3::Z))
+            .collect();
+        Self { slope, rails }
+    }
+}
+
+impl Terrain for Garden {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        let mut p = self.slope.surface(x, z);
+        for rail in &self.rails {
+            let heap = rail.lip().snow(x, z);
+            p.height += heap.height;
+            p.dhdx += heap.dhdx;
+            p.dhdz += heap.dhdz;
+        }
+        p
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.slope.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.slope.appearance(x, z)
+    }
+    fn obstacles(&self, _x: f64, _z: f64, _r: f64, _visit: &mut dyn FnMut(&Obstacle)) {}
+    fn rails(&self) -> &[Rail] {
+        &self.rails
+    }
+    fn bounds(&self) -> Bounds {
+        self.slope.bounds()
+    }
+}
+
+fn plan(style: Style, width: f64, long: f64) -> Plan {
+    Plan {
+        name: "test".into(),
+        style,
+        width,
+        height: 0.4,
+        legs: vec![Leg {
+            long,
+            ..Leg::default()
+        }],
+        round: 0.9,
+        lip: LipPlan::default(),
+    }
+}
+
+/// One rail 14 m down a 6 degree slope.
+fn one(plan: Plan) -> Garden {
+    Garden::new(6.0, &[(0.0, 14.0, plan)])
+}
+
+fn start(x: f64, speed: f64) -> Spawn {
+    Spawn {
+        x,
+        z: 0.0,
+        heading: DVec3::Z,
+        speed,
+    }
+}
+
+fn keys(steer: f64, extend: f64) -> InputFrame {
+    InputFrame::from_axes(steer, 0.0, extend, 0.0, Buttons::default())
+}
+
+struct Ride {
+    snaps: Vec<Snapshot>,
+    exit: Option<Exit>,
+}
+
+/// Skis down until a second after the rail. `press` gets the metres along the
+/// rail and the seconds on it.
+fn ride(hill: &Garden, spawn: Spawn, press: impl Fn(f64, f64) -> InputFrame) -> Ride {
+    let mut sim = Sim::new(hill, spawn, Setup::default());
+    let (mut snaps, mut exit, mut on, mut after) = (Vec::new(), None, 0.0, 0.0);
+    while after < 1.0 && snaps.len() < 9000 {
+        let g = &sim.skier.grind;
+        let input = if g.mode == Mode::On {
+            on += TICK;
+            press(g.s, on)
+        } else {
+            InputFrame::default()
+        };
+        sim.step(hill, &input);
+        let snap = sim.snapshot().clone();
+        for event in &snap.events {
+            if let SimEvent::RailOff { exit: way, .. } = event {
+                exit = Some(*way);
+            }
+        }
+        if exit.is_some() {
+            after += TICK;
+        }
+        snaps.push(snap);
+    }
+    Ride { snaps, exit }
+}
+
+impl Ride {
+    fn on(&self) -> impl Iterator<Item = &Snapshot> {
+        self.snaps.iter().filter(|s| s.grind.on)
+    }
+    fn stood(&self) -> bool {
+        self.snaps.iter().all(|s| s.mode != SkierMode::Crashed)
+    }
+    /// Farthest the skis turned to the right and to the left, degrees.
+    fn across(&self) -> [f64; 2] {
+        self.on().fold([0.0, 0.0], |[a, b], s| {
+            let yaw = s.grind.yaw.to_degrees();
+            [a.min(yaw), b.max(yaw)]
+        })
+    }
+}
+
+#[test]
+fn skis_slide_the_whole_length_of_a_box() {
+    let ride = ride(&one(plan(Style::Box, 0.6, 9.0)), start(0.0, 9.0), |_, _| {
+        keys(0.0, 0.0)
+    });
+    assert_eq!(ride.exit, Some(Exit::End));
+    assert!(ride.stood());
+    let first = ride.on().next().unwrap().com.z;
+    let last = ride.on().last().unwrap().com.z;
+    assert!(last - first > 6.0, "{first} to {last}");
+    assert_eq!(ride.across().map(|a| (a / 10.0).round()), [0.0, 0.0]);
+}
+
+#[test]
+fn a_rail_never_pushes_along() {
+    // The rail lies flat, so all that a slide does to the speed is friction.
+    for (style, width) in [(Style::Box, 0.6), (Style::Tube, 0.1), (Style::Square, 0.1)] {
+        let mut flat = plan(style, width, 12.0);
+        flat.legs[0].up = 6.0;
+        let hill = one(flat);
+        for (x, speed) in [(0.0, 8.0), (0.35, 10.0), (-0.35, 12.0)] {
+            let ride = ride(&hill, start(x, speed), |_, _| keys(0.0, 0.0));
+            assert!(ride.stood() && ride.on().count() > 200);
+            // Energy of the way they went, from the moment both skis are down.
+            let energy = |s: &Snapshot| 0.5 * s.velocity.length_squared() + G * s.com.y;
+            let down: Vec<_> = ride.on().skip(150).map(energy).collect();
+            let [from, to] = [down[0], down[down.len() - 1]];
+            let mean = ride.on().map(|s| s.velocity.length()).sum::<f64>();
+            let mean = mean / ride.on().count() as f64;
+            let gained = (to - from) / mean;
+            // At least half of what the slipperiest rail alone must cost.
+            // Crouching or rising moves a little energy too.
+            let cost = 0.5 * 0.035 * G * down.len() as f64 * TICK;
+            assert!(
+                gained < -cost,
+                "{style:?} {x} {speed}: {gained:.2} {cost:.2} m/s"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_pull_toward_a_rail_does_not_change_the_speed_ahead() {
+    // Passing 60 cm beside the middle: with a rail there and without one.
+    let hill = one(plan(Style::Box, 0.6, 9.0));
+    let bare = Garden {
+        slope: hill.slope.clone(),
+        rails: Vec::new(),
+    };
+    let speed = |hill: &Garden| {
+        let mut sim = Sim::new(hill, start(0.6, 9.0), Setup::default());
+        for _ in 0..700 {
+            sim.step(hill, &InputFrame::default());
+        }
+        (sim.snapshot().velocity.length(), sim.snapshot().com.x)
+    };
+    let ((with, x), (without, _)) = (speed(&hill), speed(&bare));
+    assert!(x < 0.5, "not pulled over: {x}");
+    assert!(with <= without + 0.02, "{with} against {without} m/s");
+}
+
+#[test]
+fn a_tap_lays_the_skis_across_and_another_brings_them_back() {
+    let hill = one(plan(Style::Box, 0.6, 14.0));
+    let tap = |t: f64, at: f64| (at..at + 0.1).contains(&t);
+    // Left is a negative stick, and turns the skis to the left.
+    for side in [-1.0, 1.0] {
+        let ride = ride(&hill, start(0.0, 9.0), |_, t| {
+            let steer = if tap(t, 0.1) {
+                side
+            } else if tap(t, 0.7) {
+                -side
+            } else {
+                0.0
+            };
+            keys(steer, 0.0)
+        });
+        assert!(ride.stood());
+        let [right, left] = ride.across();
+        let (went, other) = if side < 0.0 {
+            (left, -right)
+        } else {
+            (-right, left)
+        };
+        assert!(went > 70.0 && other < 15.0, "{side}: {right} {left}");
+        let last = ride.on().last().unwrap().grind.yaw.to_degrees();
+        assert!(last.abs() < 20.0, "{side}: still {last} across at the end");
+    }
+}
+
+#[test]
+fn on_a_narrow_rail_the_skis_go_across_by_themselves_and_swap_in_the_air() {
+    let hill = one(plan(Style::Tube, 0.1, 16.0));
+    let held = ride(&hill, start(0.02, 9.0), |_, _| keys(0.0, 0.0));
+    let [right, left] = held.across();
+    assert!(held.stood() && right.abs().max(left) > 75.0);
+    let side = if left > 75.0 { 1.0 } else { -1.0 };
+    let swap = ride(&hill, start(0.02, 9.0), |_, t| {
+        keys(if (0.3..0.4).contains(&t) { side } else { 0.0 }, 0.0)
+    });
+    let [right, left] = swap.across();
+    assert!(
+        swap.stood() && right < -70.0 && left > 70.0,
+        "{right} {left}"
+    );
+    // Skis that point along a thin rail are never on it.
+    let straight = |s: &&Snapshot| s.grind.on && s.grind.yaw.abs() < 0.4 && s.grind.stance == 1.0;
+    let middle = &swap.snaps[..swap.snaps.len() - 1400];
+    assert_eq!(middle.iter().filter(straight).count(), 0);
+}
+
+/// Farthest the skis get over the slope after the rail, m.
+fn high(hill: &Garden, ride: &Ride) -> f64 {
+    let end = ride.snaps.iter().rposition(|s| s.grind.on).unwrap();
+    let over = |s: &Snapshot| {
+        let p = s.skis[0].pose.p;
+        p.y - hill.slope.surface(p.x, p.z).height
+    };
+    ride.snaps[end..].iter().map(over).fold(0.0, f64::max)
+}
+
+#[test]
+fn a_pop_leaves_upward_and_a_held_stick_steps_off_that_side() {
+    let hill = one(plan(Style::Box, 0.6, 14.0));
+    let glide = ride(&hill, start(0.0, 9.0), |_, _| keys(0.0, 0.0));
+    let pop = ride(&hill, start(0.0, 9.0), |s, _| {
+        keys(0.0, f64::from(s > 11.5))
+    });
+    assert!(glide.stood() && pop.stood());
+    let [low, top] = [&glide, &pop].map(|r| high(&hill, r));
+    assert!(top > low + 0.15, "{top} {low}");
+    // As good at the very end, where hands are always a little early or late.
+    for before in [0.02, 0.1, 0.2] {
+        let late = ride(&hill, start(0.0, 9.0), |s, _| {
+            keys(0.0, f64::from(s > 14.0 - 9.0 * before))
+        });
+        let top = high(&hill, &late);
+        assert!(late.stood() && top > low + 0.35, "{before}: {top} {low}");
+        let [a, b] = [&late, &glide].map(|r| {
+            let v = r.snaps.last().unwrap().velocity;
+            v.x.hypot(v.z)
+        });
+        assert!(a < b + 0.1, "{before}: {a} m/s with a pop, {b} without");
+    }
+
+    for side in [-1.0, 1.0] {
+        let step = ride(&hill, start(0.0, 7.0), |_, _| keys(side, 0.0));
+        assert_eq!(step.exit, Some(Exit::Side), "{side}");
+        // Left is +x here, and the stick is negative to the left.
+        let x = step.snaps.last().unwrap().com.x;
+        assert!(step.stood() && -side * x > 0.5, "{side}: {x}");
+    }
+}
+
+#[test]
+fn a_pop_asked_for_just_over_the_rail_still_comes() {
+    // The first landing after the lip, with Space down 60 ms before it and let go
+    // at once.
+    let hill = one(plan(Style::Box, 0.6, 14.0));
+    let run = |press: Option<usize>| {
+        let mut sim = Sim::new(&hill, start(0.0, 10.0), Setup::default());
+        let mut fast = f64::MIN;
+        let mut down = None;
+        for i in 0..2600 {
+            let extend = press.is_some_and(|p| (p..p + 40).contains(&i));
+            sim.step(&hill, &keys(0.0, f64::from(extend)));
+            // The skis may brush the rail before the weight comes onto it.
+            if down.is_some() || sim.skier.grind.load[0] > 500.0 {
+                down.get_or_insert(i);
+                if down.is_some_and(|d| i > d + 100) {
+                    fast = fast.max(sim.snapshot().velocity.y);
+                }
+            }
+        }
+        (down.unwrap(), fast)
+    };
+    let (down, glide) = run(None);
+    let (_, pop) = run(Some(down - 60));
+    assert!(pop > glide + 1.0, "{pop} against {glide} m/s");
+}
+
+#[test]
+fn a_rail_nobody_goes_for_changes_nothing() {
+    let slope = Garden::new(12.0, &[]);
+    let far = Garden::new(12.0, &[(40.0, 14.0, plan(Style::Tube, 0.1, 10.0))]);
+    let run = |hill: &Garden| {
+        let mut sim = Sim::new(hill, start(0.0, 8.0), Setup::default());
+        for i in 0..4000 {
+            let steer = if i % 1600 < 800 { 0.7 } else { -0.7 };
+            sim.step(hill, &keys(steer, 0.0));
+        }
+        sim.snapshot().clone()
+    };
+    assert_eq!(run(&slope), run(&far));
+}
+
+#[test]
+fn the_same_keys_give_the_same_slide() {
+    let hill = one(plan(Style::Tube, 0.1, 14.0));
+    let go = || {
+        ride(&hill, start(0.2, 10.0), |s, _| {
+            keys(0.0, f64::from(s > 8.0))
+        })
+    };
+    assert_eq!(go().snaps, go().snaps);
+}
+
+#[test]
+fn shins_against_the_side_of_a_wall_hurt() {
+    // Straight at the flank of a stone wall that lies across the way.
+    let slope = Plane::preset(6.0, SnowPreset::FirmGroomed);
+    let ground = |x: f64, z: f64| slope.surface(x, z).height;
+    let mut wall = plan(Style::Wall, 0.4, 10.0);
+    wall.height = 0.6;
+    let across = Rail::build(&wall, &ground, -5.0, 14.0, DVec3::X);
+    let hill = Garden {
+        slope: slope.clone(),
+        rails: vec![across],
+    };
+    let mut sim = Sim::new(&hill, start(0.0, 9.0), Setup::default());
+    for _ in 0..3000 {
+        sim.step(&hill, &InputFrame::default());
+        if sim.snapshot().mode == SkierMode::Crashed {
+            return;
+        }
+    }
+    panic!("skied through a wall to {}", sim.snapshot().com);
+}

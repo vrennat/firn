@@ -80,7 +80,8 @@ impl Grind {
         let path = f.bend * (self.speed * self.speed);
         let [low, ready, tall] = t.height;
         let (h, rising) = (d.dot(f.up), dv.dot(f.up));
-        let popping = self.hop.filter(|p| p.time < t.pop[1] && h < tall - 0.01);
+        let tucked = self.hop.is_some_and(|p| p.tucked);
+        let popping = (self.hop).filter(|p| !tucked && p.time < t.pop[1] && h < tall - 0.01);
         let to = if held > 0.5 { low } else { ready };
         let mut up = gn + path.dot(f.up) + t.up[0] * (to - h) - t.up[1] * rising;
         if let Some(hop) = popping {
@@ -109,7 +110,12 @@ impl Grind {
         let both = mass * feet_mass / (mass + feet_mass);
         // The feet reach down after a rail that falls away, and up over its start.
         let reach = if self.mode == Mode::On {
-            clamp(h + self.high, low, tall)
+            let lifted = if tucked {
+                t.lifted
+            } else {
+                t.lifted * smoothstep(0.3, 1.0, fabs(self.spin))
+            };
+            clamp(h + self.high - lifted, low - lifted, tall)
         } else {
             ready - self.lift
         };
@@ -121,7 +127,7 @@ impl Grind {
         let force = if popping.is_some() {
             stood
         } else {
-            hung.lerp(stood, held)
+            hung.lerp(stood, if tucked { 0.0 } else { held })
         };
 
         // The foot nearer to the body's weight carries more of it. A foot that
@@ -130,9 +136,12 @@ impl Grind {
         let mut share = 0.5 + 0.5 * clamp(d.dot(ski_left) / half, -0.9, 0.9);
         if held > 0.0 {
             let even = weight[0] / (weight[0] + weight[1]);
-            share = lerp(share, fmin(fmax(share, even - 0.5), even + 0.5), held);
+            let room = lerp(t.lame, 0.5, fmin(weight[0], weight[1]));
+            share = lerp(share, fmin(fmax(share, even - room), even + room), held);
         }
         let shares = [share, 1.0 - share];
+        let heels = fmax(-soon / gn * f.left.dot(ahead), 0.0);
+        let bend = t.bend.map(|b| b * fmax(1.0 - t.erect * heels, 0.0));
 
         // The feet keep their distance and stay level with each other.
         let apart = ankle[0] - ankle[1] - ski_left * (2.0 * half);
@@ -151,7 +160,7 @@ impl Grind {
             torque,
             pelvis: turn(
                 &s.pelvis,
-                self.body_pose(t.follow[0], t.bend[0]),
+                self.body_pose(t.follow[0], bend[0]),
                 spin * t.follow[0],
                 t.body,
             ),
@@ -161,7 +170,7 @@ impl Grind {
         };
         out.plan.upper = turn(
             &s.upper,
-            self.body_pose(t.follow[1], t.bend[1]),
+            self.body_pose(t.follow[1], bend[1]),
             spin * t.follow[1],
             t.body,
         );

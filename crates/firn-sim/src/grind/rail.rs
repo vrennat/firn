@@ -446,3 +446,95 @@ impl Rail {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    fn kinked() -> Rail {
+        let leg = |long, up, turn| Leg {
+            long,
+            up,
+            turn,
+            ..Leg::default()
+        };
+        let plan = Plan {
+            name: "kinked".into(),
+            style: Style::Square,
+            width: 0.1,
+            height: 0.4,
+            legs: vec![leg(5.0, 4.0, 0.0), leg(5.0, -6.0, 20.0), leg(4.0, 2.0, 0.0)],
+            round: round(),
+            lip: LipPlan::default(),
+        };
+        // Snow that falls 10 cm every metre to the south.
+        Rail::build(&plan, &|_, z| -0.1 * z, 3.0, 8.0, DVec3::Z)
+    }
+
+    #[test]
+    fn a_rail_goes_where_its_legs_say() {
+        let rail = kinked();
+        assert!((rail.length() - 14.0).abs() < 0.06);
+        let snow = (-0.1f64).atan();
+        for (s, up, turn) in [(2.5, 4.0, 0.0), (7.5, -6.0, 10.0), (12.0, 2.0, 20.0)] {
+            let along = rail.at(s).along;
+            let pitch = (along.y.asin() - snow).to_degrees();
+            let way = along.x.atan2(along.z).to_degrees();
+            assert!((pitch - up).abs() < 0.3, "{pitch} at {s}");
+            assert!((way - turn).abs() < 0.8, "{way} at {s}");
+        }
+        let mut before = rail.at(0.0);
+        for i in 1..=2800 {
+            let s = f64::from(i) * 0.005;
+            let f = rail.at(s);
+            // One smooth line whose frames stand square to it.
+            assert!((f.p - before.p).length() < 0.0051);
+            assert!(f.along.dot(before.along) > 0.9999);
+            let square = f.along.dot(f.up).abs() + f.left.dot(f.up).abs();
+            assert!(square < 1.0e-9 && f.up.y > 0.9);
+            // Found again from a point beside and over it.
+            let p = f.p + f.left * 0.2 + f.up * 0.3;
+            assert!((rail.nearest(p, None) - s).abs() < 0.01, "at {s}");
+            before = f;
+        }
+    }
+
+    #[test]
+    fn the_snow_before_a_rail_is_smooth_and_meets_it() {
+        let rail = kinked();
+        let lip = rail.lip();
+        let [west, north, east, south] = lip.bounds();
+        let h = 1.0e-5;
+        let (mut top, mut steps) = (0.0f64, 0);
+        let mut x = west - 0.2;
+        while x < east + 0.2 {
+            let mut z = north - 0.2;
+            while z < south + 0.2 {
+                let p = lip.snow(x, z);
+                let by_x = (lip.snow(x + h, z).height - lip.snow(x - h, z).height) / (2.0 * h);
+                let by_z = (lip.snow(x, z + h).height - lip.snow(x, z - h).height) / (2.0 * h);
+                assert!(
+                    (p.dhdx - by_x).abs() < 1.0e-3,
+                    "{} {by_x} at {x} {z}",
+                    p.dhdx
+                );
+                assert!(
+                    (p.dhdz - by_z).abs() < 1.0e-3,
+                    "{} {by_z} at {x} {z}",
+                    p.dhdz
+                );
+                top = top.max(p.height);
+                steps += 1;
+                z += 0.0613;
+            }
+            x += 0.0517;
+        }
+        assert!(steps > 5000 && top > 0.3, "{steps} {top}");
+        // Skis that leave it straight on pass a little over the start of the rail.
+        let edge = -0.1 * lip.top.z + lip.snow(lip.top.x, lip.top.z - 1.0e-6).height;
+        let climb = lip.snow(lip.top.x, lip.top.z - 1.0e-6).dhdz - 0.1;
+        let over = edge + climb * rail.plan.lip.gap - rail.at(0.0).p.y;
+        assert!((0.0..0.2).contains(&over), "{over}");
+    }
+}

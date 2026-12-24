@@ -29,6 +29,8 @@ pub struct GrindTuning {
     /// Half the distance between the feet: straight on a wide top, straight on
     /// a narrow one, and sideways, m.
     pub stance: [f64; 3],
+    /// Share of the weight a foot with nothing under it may still take.
+    pub lame: f64,
     /// The legs in the air over a rail: like `up`.
     pub reaching: [f64; 2],
     /// Half the width of a leg, m, and how hard it can hit a rail before the
@@ -49,6 +51,9 @@ pub struct GrindTuning {
     pub follow: [f64; 2],
     /// Forward bend of hips and chest, rad.
     pub bend: [f64; 2],
+    /// Share of that bend given up per rad of leaning back over the heels, where
+    /// a bent body would leave the legs no length.
+    pub erect: f64,
     /// Height of the body's centre over the ankles: on a rail, ready to land,
     /// and at most, m.
     pub height: [f64; 3],
@@ -80,6 +85,21 @@ pub struct GrindTuning {
     pub pop: [f64; 3],
     /// The same for stepping off the side.
     pub step_off: [f64; 2],
+    /// Upward speed for turning the other way on a narrow rail, m/s.
+    pub swap: f64,
+    /// Seconds on a rail before that, and how high the feet are lifted while the
+    /// skis turn in the air, m.
+    pub settle: f64,
+    pub lifted: f64,
+    /// A rail that bends toward that side comes after the skier. Seconds of it
+    /// that a hop makes up for.
+    pub inside: f64,
+    /// Seconds for which a pop asked for in the air is still done after touching
+    /// down.
+    pub memory: f64,
+    /// Seconds after the end of a rail in which a pop still counts, and the
+    /// upward speed for one that the end cut short, m/s.
+    pub late: [f64; 2],
     /// Seconds before the end at which the skis start to come straight again.
     pub unwind: f64,
     /// A body leaning further than this off the rail has lost it, rad.
@@ -101,6 +121,7 @@ impl Default for GrindTuning {
             steer: 0.06,
             above: 1.6,
             stance: [0.16, 0.08, 0.23],
+            lame: 0.2,
             reaching: [320.0, 34.0],
             shin: 0.08,
             trip: 3.0,
@@ -111,7 +132,8 @@ impl Default for GrindTuning {
             across: 84.0,
             follow: [0.6, 0.35],
             bend: [0.35, 0.75],
-            height: [0.90, 0.98, 1.10],
+            erect: 1.7,
+            height: [0.86, 0.98, 1.10],
             swing: [14.0, 90.0, 9.0],
             up: [130.0, 22.0],
             side: [60.0, 15.0],
@@ -126,6 +148,12 @@ impl Default for GrindTuning {
             sway: 0.10,
             pop: [3.0, 0.25, 1.5],
             step_off: [1.6, 1.3],
+            swap: 2.1,
+            settle: 0.12,
+            lifted: 0.08,
+            inside: 0.35,
+            memory: 0.2,
+            late: [0.08, 2.2],
             unwind: 0.16,
             lost: 0.75,
             blend: [0.10, 0.10],

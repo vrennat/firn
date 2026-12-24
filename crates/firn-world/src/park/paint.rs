@@ -1,9 +1,11 @@
 //! Dye sprayed on the snow of a park, so that lips and landings can be read in
 //! flat light: along both sides of a takeoff and across its lip, across the top
-//! of the landing, and on both sides of the place to come down.
+//! of the landing, on both sides of the place to come down, and at the way up to
+//! every rail.
 
 use super::line::{Feature, Sort};
 use super::{Park, Track};
+use crate::rails::Placed;
 use firn_sim::math::fmin;
 
 /// Spacing of the cells, m.
@@ -75,14 +77,36 @@ fn stripes(track: &Track, f: &Feature) -> Vec<Stripe> {
     all
 }
 
+/// The same for the small heap of snow in front of a rail: its edge and the last
+/// metres of its sides.
+fn before_a_rail(track: &Track, spot: &Placed) -> [Stripe; 3] {
+    let lip = &spot.rail.lip;
+    let edge = spot.at.1 - lip.gap;
+    let u = spot.at.0 - track.middle(edge);
+    let side = [edge - 0.45 * lip.run, edge];
+    [
+        ([edge - 0.5 * LIP, edge], [-lip.half, lip.half]),
+        (side, [-lip.half, 0.7 * SIDE - lip.half]),
+        (side, [lip.half - 0.7 * SIDE, lip.half]),
+    ]
+    .map(|(down, across)| Stripe {
+        down,
+        across: across.map(|v| u + v),
+    })
+}
+
 impl Park {
     pub fn paint(&self) -> Paint {
         let side = ((self.across - 1) as f64 * super::PATCH / CELL) as usize + 1;
         let mut cells = vec![[0; 2]; side * side];
         for track in &self.tracks {
-            for f in &track.line.features {
+            let lanes = track.line.features.iter().map(|f| {
                 let cliff = matches!(&f.sort, Sort::Jump(jump) if jump.cliff);
-                for stripe in stripes(track, f) {
+                (cliff, stripes(track, f))
+            });
+            let rails = (track.rails().iter()).map(|r| (false, before_a_rail(track, r).into()));
+            for (cliff, stripes) in lanes.chain(rails) {
+                for stripe in stripes {
                     let span = |[a, b]: [f64; 2]| {
                         let cell = |p: f64| (p / CELL).clamp(0.0, (side - 1) as f64) as usize;
                         cell(a - REACH)..=cell(b + REACH) + 1

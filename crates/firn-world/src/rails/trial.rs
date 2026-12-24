@@ -18,7 +18,7 @@ pub enum Trick {
     /// Hands off.
     #[default]
     Glide,
-    /// Taps left, then right twice: across, straight, and across the other way.
+    /// Taps left, then right twice: across, back, and across the other way.
     Turns,
     /// Pops off half way along.
     Pop,
@@ -26,6 +26,16 @@ pub enum Trick {
     PopLeft,
     /// Holds right until off the side.
     Hold,
+}
+
+impl Trick {
+    pub const ALL: [Self; 5] = [
+        Self::Glide,
+        Self::Turns,
+        Self::Pop,
+        Self::PopLeft,
+        Self::Hold,
+    ];
 }
 
 /// How a robot comes in.
@@ -95,6 +105,32 @@ impl Entry {
         }
         all
     }
+    /// Far off the line, at a sharp angle, much too slow or much too fast.
+    pub fn wild() -> Vec<Self> {
+        let mut all = Vec::new();
+        for (pace, aside, aim) in [
+            (0.5, 0.0, 0.0),
+            (1.5, 0.0, 0.0),
+            (1.0, 1.2, 0.0),
+            (1.0, -1.2, 0.0),
+            (1.0, 1.8, 0.0),
+            (1.0, -1.8, 0.0),
+            (1.0, 0.0, 20.0),
+            (1.0, 0.0, -20.0),
+            (1.2, 0.0, 30.0),
+            (1.2, 0.0, -30.0),
+            (1.3, 0.8, -15.0),
+            (1.3, -0.8, 15.0),
+        ] {
+            all.push(Self {
+                pace,
+                aside,
+                aim,
+                ..Self::default()
+            });
+        }
+        all
+    }
 }
 
 /// How one try went.
@@ -133,8 +169,8 @@ pub fn pace(world: &World, x: f64, z: f64) -> f64 {
     track.map_or(10.0, |t| t.pace(z))
 }
 
-/// The keys of a robot at a rail, `along` metres on it.
-fn keys(trick: Trick, along: f64, length: f64, on: f64) -> InputFrame {
+/// The keys of a robot at a rail, `along` metres and `on` seconds on it.
+pub fn keys(trick: Trick, along: f64, length: f64, on: f64) -> InputFrame {
     let half = 0.45 * length;
     let tap = |at: f64| (at..at + 0.12).contains(&on);
     let (steer, extend) = match trick {
@@ -152,6 +188,20 @@ fn keys(trick: Trick, along: f64, length: f64, on: f64) -> InputFrame {
     InputFrame::from_axes(steer, 0.0, extend, 0.0, Buttons::default())
 }
 
+/// Where a robot starts.
+pub fn approach(world: &World, index: usize, entry: &Entry) -> Spawn {
+    let start = world.rails()[index].at(0.0);
+    let along = DVec3::new(start.along.x, 0.0, start.along.z).normalize();
+    let way = DQuat::from_rotation_y(entry.aim.to_radians()) * along;
+    let at = start.p + DVec3::Y.cross(along) * entry.aside - way * RUN_IN;
+    Spawn {
+        x: at.x,
+        z: at.z,
+        heading: way,
+        speed: pace(world, at.x, at.z) * entry.pace,
+    }
+}
+
 /// Goes for one rail. `look` sees every tick.
 pub fn attempt(
     world: &World,
@@ -162,23 +212,13 @@ pub fn attempt(
     let rail = &world.rails()[index];
     let start = rail.at(0.0);
     let along = DVec3::new(start.along.x, 0.0, start.along.z).normalize();
-    let way = DQuat::from_rotation_y(entry.aim.to_radians()) * along;
-    let at = start.p + DVec3::Y.cross(along) * entry.aside - way * RUN_IN;
-    let spawn = Spawn {
-        x: at.x,
-        z: at.z,
-        heading: way,
-        speed: pace(world, at.x, at.z) * entry.pace,
-    };
+    let spawn = approach(world, index, entry);
     let setup = Setup {
         ski: entry.ski,
         ..Setup::default()
     };
     let mut sim = Sim::with_tuning(world, spawn, setup, SkierTuning::default());
     let weight = sim.skier.mass() * firn_sim::math::G;
-    if std::env::var("OFF").is_ok() {
-        sim.skier.grind.tune.reach = [0.0; 3];
-    }
     let mut told = Told::default();
     let (mut load, mut on, mut down, mut last) = (0.0, 0.0, 0.0, 0.0);
     for _ in 0..(14.0 / TICK) as usize {

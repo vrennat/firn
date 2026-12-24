@@ -80,7 +80,7 @@
                         (at: 62, side: 0, rail: (name: "Rainbow box", style: Box, width: 0.45, height: 0.45, legs: [(long: 11, up: 11, to: Some(-12))])),
                         (at: 62, side: 9, rail: (name: "Stone wall", style: Wall, width: 0.32, height: 0.6, legs: [(long: 12)])),
                         (at: 102, side: -9, rail: (name: "Fat tube", style: Tube, width: 0.22, height: 0.35, legs: [(long: 10)])),
-                        (at: 102, side: 0, rail: (name: "Curved rail", style: Square, width: 0.1, height: 0.4, legs: [(long: 3), (long: 10, turn: 18)])),
+                        (at: 102, side: 0, rail: (name: "Curved rail", style: Square, width: 0.1, height: 0.4, legs: [(long: 5), (long: 10, turn: 17)])),
                         (at: 102, side: 8, rail: (name: "Flat-down rail", style: Tube, width: 0.09, height: 0.45, legs: [(long: 6, up: 3), (long: 8, up: -4)])),
                         (at: 144, side: -9, rail: (name: "Flat-down box", style: Box, width: 0.5, height: 0.4, legs: [(long: 5, up: 3), (long: 7, up: -4)])),
                         (at: 144, side: 0, rail: (name: "Down rail", style: Tube, width: 0.09, height: 0.8, legs: [(long: 14, up: -2.5)])),

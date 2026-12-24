@@ -1,21 +1,11 @@
 //! Robots go for every rail of the garden. Prints how it went.
 //!
 //! `cargo run --release -p firn-world --example rails` for the table,
-//! `TRACE=3 AIM=5 ASIDE=0.2 PACE=1 TRICK=Turns` for one try, tick by tick.
+//! `TRACE=3 AIM=5 ASIDE=0.2 PACE=1 TRICK=1` for one try, tick by tick.
 use firn_sim::ski::SkiPreset;
 use firn_sim::terrain::Terrain;
 use firn_world::World;
 use firn_world::rails::trial::{Entry, Told, Trick, attempt, pace};
-
-fn tricks(name: &str) -> Trick {
-    match name {
-        "Turns" => Trick::Turns,
-        "Pop" => Trick::Pop,
-        "PopLeft" => Trick::PopLeft,
-        "Hold" => Trick::Hold,
-        _ => Trick::Glide,
-    }
-}
 
 fn trace(garden: &World, index: usize) {
     let number = |name: &str, or: f64| {
@@ -28,14 +18,14 @@ fn trace(garden: &World, index: usize) {
         pace: number("PACE", 1.0),
         aside: number("ASIDE", 0.0),
         aim: number("AIM", 0.0),
-        trick: tricks(&std::env::var("TRICK").unwrap_or_default()),
+        trick: Trick::ALL[number("TRICK", 0.0) as usize],
         ski: SkiPreset::ALL[number("SKI", 1.0) as usize],
     };
     let every = number("EVERY", 25.0) as u64;
     let rail = &garden.rails()[index];
     println!("{} {entry:?}", rail.plan.name);
     println!(
-        "   ms mode     s   side  high   yaw  lean  speed |  load     | w    | leg         | snow load   | body high"
+        "   ms mode     s   side  high   yaw  lean  speed |  load     | w    | leg         | snow load   | body up, left, ahead"
     );
     let told = attempt(garden, index, &entry, |sim, _| {
         let s = sim.snapshot();
@@ -48,8 +38,9 @@ fn trace(garden: &World, index: usize) {
         let f = rail.at(along);
         let off = feet - f.p;
         let ski = sim.skier.feet[0].pose.forward();
+        let body = s.com - feet;
         println!(
-            "{:5} {:5} {:6.2} {:6.2} {:5.2} {:5.0} {:5.2} {:6.2} | {:4.0} {:4.0} | {:.2} | {:.2} {:.2} | {:4.0} {:4.0} | {:.2} {:?}",
+            "{:5} {:5} {:6.2} {:6.2} {:5.2} {:5.0} {:5.2} {:6.2} | {:4.0} {:4.0} | {:.2} | {:.2} {:.2} | {:4.0} {:4.0} | {:.2} {:5.2} {:5.2} {:?}",
             s.tick,
             format!("{:?}", g.mode),
             along,
@@ -65,7 +56,9 @@ fn trace(garden: &World, index: usize) {
             sim.skier.legs[1].length,
             s.skis[0].load,
             s.skis[1].load,
-            (s.com - f.p).dot(f.up),
+            body.dot(f.up),
+            body.dot(f.left),
+            body.dot(f.along),
             g.moment,
         );
     });
@@ -153,7 +146,7 @@ fn main() {
             .collect()
     };
     println!(
-        "{:18} {:>5} | normal: on  reach  end fell | rough: on  reach  end fell | tricks: turns pop side hold",
+        "{:18} {:>5} | normal: on  reach  end fell | rough: on  reach  end fell | wild: on  reach  end fell | tricks: turns pop side hold",
         "rail", "m/s"
     );
     let count = garden.rails().len();
@@ -175,7 +168,10 @@ fn main() {
                             };
                             let tricks =
                                 [Trick::Turns, Trick::Pop, Trick::PopLeft, Trick::Hold].map(trick);
-                            (i, run(i, &Entry::normal()), run(i, &Entry::rough()), tricks)
+                            {
+                                let runs = [Entry::normal(), Entry::rough(), Entry::wild()];
+                                (i, runs.map(|e| run(i, &e)), tricks)
+                            }
                         })
                         .collect::<Vec<_>>()
                 })
@@ -185,12 +181,12 @@ fn main() {
     });
     let mut rows = rows;
     rows.sort_by_key(|r| r.0);
-    let mut all = [[0usize; 3]; 2];
-    for (i, normal, rough, tricks) in &rows {
+    let mut all = [[0usize; 3]; 3];
+    for (i, runs, tricks) in &rows {
         let rail = &garden.rails()[*i];
         let length = rail.length();
-        let (a, b) = (sum(normal, length), sum(rough, length));
-        for (k, r) in [&a, &b].into_iter().enumerate() {
+        let sums = [0, 1, 2].map(|k| sum(&runs[k], length));
+        for (k, r) in sums.iter().enumerate() {
             all[k][0] += r.got_on;
             all[k][1] += r.fell;
             all[k][2] += r.of;
@@ -211,15 +207,14 @@ fn main() {
             )
         };
         println!(
-            "{i:2} {:15} {:5.1} |  {} |  {} | {}",
+            "{i:2} {:15} {:5.1} |  {} | {}",
             rail.plan.name,
             pace(&garden, rail.at(0.0).p.x, rail.at(0.0).p.z),
-            row(&a),
-            row(&b),
+            sums.iter().map(row).collect::<Vec<_>>().join(" |  "),
             tricks.iter().map(show).collect::<Vec<_>>().join(" "),
         );
     }
-    for (name, [on, fell, of]) in ["normal", "rough"].iter().zip(all) {
+    for (name, [on, fell, of]) in ["normal", "rough", "wild"].iter().zip(all) {
         println!("{name}: on {on}/{of}, fell {fell}/{of}");
     }
 }
