@@ -653,7 +653,9 @@ impl Shape {
                 }
             }
             Form::Bowl { floor, open } => {
-                let r = fmax(sqrt(a * a + b * b), 1.0e-6);
+                // In the very middle every way leads to a wall. Take one.
+                let a = if a * a + b * b < 1.0e-12 { 1.0e-6 } else { a };
+                let r = sqrt(a * a + b * b);
                 let u = [r - floor, a / r, b / r];
                 // Degrees from straight down, and from straight up.
                 let angle = atan2(fabs(b), a) * 180.0 / PI;
@@ -767,7 +769,10 @@ impl Shape {
             flat,
             tall,
         };
-        let u = self.curve.nearest(here.u[0], p.y - floor, &seen);
+        let u = fmin(
+            self.curve.nearest(here.u[0], p.y - floor, &seen),
+            self.ridge(a, b),
+        );
         let (h, _) = self.curve.at(u);
         let in_by = (u - here.u[0]) / long;
         let up_by = floor + tilt * in_by + tall * h - p.y;
@@ -805,6 +810,22 @@ impl Shape {
             bend: self.curve.bend(along) * tall,
             steep: atan(tall * tan(self.curve.steep())),
         })
+    }
+
+    /// How far up the wall the snow of this side goes: between twin pipes, to a
+    /// millimetre before the ridge, where the other one's wall begins.
+    fn ridge(&self, a: f64, b: f64) -> f64 {
+        match self.plan.form {
+            Form::Pipe {
+                floor,
+                wander,
+                twin: Some(apart),
+                ..
+            } if fabs(Self::off_middle(a, b, wander)[0]) < 0.5 * apart => {
+                0.5 * (apart - floor) - 0.001
+            }
+            _ => f64::INFINITY,
+        }
     }
 
     /// Height for the grid under the shape, given the hill there: level with the
