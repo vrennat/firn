@@ -1,7 +1,12 @@
 use crate::{render::*, settings::Settings};
 use wgpu::*;
 pub const HDR: TextureFormat = TextureFormat::Rgba16Float;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TARGETS_GEN: AtomicU64 = AtomicU64::new(1);
+
 pub struct Targets {
+    pub id: u64,
     pub size: [u32; 2],
     pub depth: TextureView,
     pub msaa: TextureView,
@@ -26,6 +31,7 @@ impl Targets {
             .create_view(&Default::default())
         };
         Self {
+            id: TARGETS_GEN.fetch_add(1, Ordering::Relaxed),
             size,
             depth: make("z", w, h, TextureFormat::Depth32Float, 4),
             // Only the resolve target survives the forward pass.
@@ -66,6 +72,8 @@ pub struct Post {
     params: Buffer,
     sampler: Sampler,
     srgb: bool,
+    cached_id: u64,
+    cached_groups: Vec<BindGroup>,
 }
 impl Post {
     pub fn new(d: &Device, fmt: TextureFormat) -> Self {
@@ -82,7 +90,7 @@ impl Post {
             color: add,
             alpha: add,
         });
-        let params = buffer(d, 128, BufferUsages::UNIFORM);
+        let params = buffer(d, 144, BufferUsages::UNIFORM);
         let film = d
             .create_texture(&TextureDescriptor {
                 label: Some("film curve"),
@@ -137,7 +145,37 @@ impl Post {
                 ..Default::default()
             }),
             srgb: fmt.is_srgb(),
+            cached_id: 0,
+            cached_groups: Vec::new(),
         }
+    }
+    fn rebuild_groups(&mut self, d: &Device, t: &Targets) {
+        self.cached_groups.clear();
+        let make = |pipe: &RenderPipeline, source: &TextureView, extra: Option<&TextureView>| {
+            let mut entries = vec![
+                self.params.as_entire_binding(),
+                BindingResource::Sampler(&self.sampler),
+                BindingResource::TextureView(source),
+            ];
+            if let Some(view) = extra {
+                entries.push(BindingResource::TextureView(view));
+                entries.push(BindingResource::TextureView(&t.effects));
+                entries.push(BindingResource::TextureView(&t.depth));
+                entries.push(BindingResource::TextureView(&self.film));
+            }
+            bind(d, &pipe.get_bind_group_layout(0), &entries)
+        };
+        let chain = &t.pyramid;
+        self.cached_groups.push(make(&self.bright, &t.hdr, None));
+        for pair in chain.windows(2) {
+            self.cached_groups.push(make(&self.down, &pair[0], None));
+        }
+        for pair in chain.windows(2).rev() {
+            self.cached_groups.push(make(&self.up, &pair[1], None));
+        }
+        self.cached_groups
+            .push(make(&self.grade, &t.hdr, Some(&chain[0])));
+        self.cached_id = t.id;
     }
     pub fn run(
         &mut self,
@@ -148,6 +186,7 @@ impl Post {
         c: Settings,
         previous: glam::Mat4,
         sun: glam::Vec4,
+        dof: [f32; 2],
         timer: Option<&crate::timing::Timer>,
     ) {
         g.queue.write_buffer(
@@ -174,6 +213,11 @@ impl Post {
         );
         g.queue
             .write_buffer(&self.params, 64, bytemuck::bytes_of(&previous));
+        g.queue.write_buffer(
+            &self.params,
+            128,
+            bytemuck::cast_slice(&[dof[0], dof[1], 0., 0.]),
+        );
         let controls = [c.saturation, c.contrast];
         if self.last != controls {
             let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
@@ -185,24 +229,12 @@ impl Post {
             pass.dispatch_workgroups(8, 8, 8);
             self.last = controls;
         }
+        if self.cached_id != t.id {
+            self.rebuild_groups(&g.device, t);
+        }
         let mut slot = 8;
-        let mut apply = |pipe: &RenderPipeline,
-                         source: &TextureView,
-                         dest: &TextureView,
-                         add: bool,
-                         extra: Option<&TextureView>| {
-            let mut entries = vec![
-                self.params.as_entire_binding(),
-                BindingResource::Sampler(&self.sampler),
-                BindingResource::TextureView(source),
-            ];
-            if let Some(view) = extra {
-                entries.push(BindingResource::TextureView(view));
-                entries.push(BindingResource::TextureView(&t.effects));
-                entries.push(BindingResource::TextureView(&t.depth));
-                entries.push(BindingResource::TextureView(&self.film));
-            }
-            let group = bind(&g.device, &pipe.get_bind_group_layout(0), &entries);
+        let mut g_idx = 0;
+        let mut apply = |pipe: &RenderPipeline, dest: &TextureView, add: bool| {
             let load = if add {
                 LoadOp::Load
             } else {
@@ -214,23 +246,28 @@ impl Post {
                 ..Default::default()
             });
             pass.set_pipeline(pipe);
-            pass.set_bind_group(0, &group, &[]);
+            pass.set_bind_group(0, &self.cached_groups[g_idx], &[]);
             pass.draw(0..3, 0..1);
             slot += 1;
+            g_idx += 1;
         };
         let chain = &t.pyramid;
-        apply(&self.bright, &t.hdr, &chain[0], false, None);
+        apply(&self.bright, &chain[0], false);
         for pair in chain.windows(2) {
-            apply(&self.down, &pair[0], &pair[1], false, None);
+            apply(&self.down, &pair[1], false);
         }
         for pair in chain.windows(2).rev() {
-            apply(&self.up, &pair[1], &pair[0], true, None);
+            apply(&self.up, &pair[0], true);
         }
-        apply(&self.grade, &t.hdr, target, false, Some(&chain[0]));
+        apply(&self.grade, target, false);
     }
 }
 
-pub struct Effects(RenderPipeline);
+pub struct Effects {
+    pipe: RenderPipeline,
+    cached_id: u64,
+    cached_z: Option<BindGroup>,
+}
 impl Effects {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &crate::light::Light) -> Self {
         let z = crate::light::layout(
@@ -246,19 +283,23 @@ impl Effects {
             concat!(include_str!("light.wgsl"), include_str!("effects.wgsl")),
         );
         let layout = crate::light::stages(d, &[scene, &light.layout, &z]);
-        Self(pipeline(
-            d,
-            &m,
-            Some(&layout),
-            "dome",
-            Some(("effects", TextureFormat::Rg8Unorm.into())),
-            &[],
-            None,
-            1,
-        ))
+        Self {
+            pipe: pipeline(
+                d,
+                &m,
+                Some(&layout),
+                "dome",
+                Some(("effects", TextureFormat::Rg8Unorm.into())),
+                &[],
+                None,
+                1,
+            ),
+            cached_id: 0,
+            cached_z: None,
+        }
     }
     pub fn run(
-        &self,
+        &mut self,
         d: &Device,
         enc: &mut CommandEncoder,
         t: &Targets,
@@ -266,20 +307,24 @@ impl Effects {
         light: &crate::light::Light,
         timer: Option<&crate::timing::Timer>,
     ) {
-        let z = bind(
-            d,
-            &self.0.get_bind_group_layout(2),
-            &[BindingResource::TextureView(&t.depth)],
-        );
+        if self.cached_id != t.id {
+            self.cached_z = Some(bind(
+                d,
+                &self.pipe.get_bind_group_layout(2),
+                &[BindingResource::TextureView(&t.depth)],
+            ));
+            self.cached_id = t.id;
+        }
+        let z = self.cached_z.as_ref().unwrap();
         let mut p = enc.begin_render_pass(&RenderPassDescriptor {
             timestamp_writes: timer.and_then(|t| t.writes(5)),
             color_attachments: &[attachment(&t.effects, None, LoadOp::Clear(Color::BLACK))],
             ..Default::default()
         });
-        p.set_pipeline(&self.0);
+        p.set_pipeline(&self.pipe);
         p.set_bind_group(0, scene, &[]);
         p.set_bind_group(1, &light.group, &[]);
-        p.set_bind_group(2, &z, &[]);
+        p.set_bind_group(2, z, &[]);
         p.draw(0..3, 0..1);
     }
 }

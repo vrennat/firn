@@ -110,6 +110,19 @@ pub fn pipeline(
     depth: Option<(CompareFunction, bool)>,
     count: u32,
 ) -> RenderPipeline {
+    pipeline_culled(d, module, layout, vs, fs, buffers, depth, count, None)
+}
+pub fn pipeline_culled(
+    d: &Device,
+    module: &ShaderModule,
+    layout: Option<&PipelineLayout>,
+    vs: &str,
+    fs: Option<(&str, ColorTargetState)>,
+    buffers: &[Option<VertexBufferLayout>],
+    depth: Option<(CompareFunction, bool)>,
+    count: u32,
+    cull_mode: Option<Face>,
+) -> RenderPipeline {
     let targets = [fs.as_ref().map(|(_, state)| state.clone())];
     d.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(vs),
@@ -120,7 +133,10 @@ pub fn pipeline(
             compilation_options: Default::default(),
             buffers,
         },
-        primitive: Default::default(),
+        primitive: PrimitiveState {
+            cull_mode,
+            ..Default::default()
+        },
         multisample: MultisampleState {
             count,
             ..Default::default()
@@ -245,6 +261,7 @@ pub struct Renderer {
     targets: Option<Targets>,
     pub fill_ms: f64,
     sky_lut: (f32, [Vec4; 32]),
+    dof: [f32; 2],
 }
 impl Renderer {
     pub fn new(g: &Gpu, format: TextureFormat) -> Self {
@@ -281,7 +298,7 @@ impl Renderer {
         );
         let forward = stages(d, &[&scene, &light.layout]);
         let depth = stages(d, &[&scene]);
-        let terrain = pipeline(
+        let terrain = pipeline_culled(
             d,
             &module,
             Some(&forward),
@@ -290,6 +307,7 @@ impl Renderer {
             &[],
             Some((CompareFunction::GreaterEqual, false)),
             4,
+            Some(Face::Back),
         );
         let sky = pipeline(
             d,
@@ -301,25 +319,27 @@ impl Renderer {
             Some((CompareFunction::GreaterEqual, false)),
             4,
         );
-        let prepass = pipeline(
+        let prepass = pipeline_culled(
             d,
             &module,
             Some(&depth),
-            "land",
+            "land_depth",
             None,
             &[],
             Some((CompareFunction::Greater, true)),
             4,
+            Some(Face::Back),
         );
-        let caster = pipeline(
+        let caster = pipeline_culled(
             d,
             &module,
             Some(&depth),
-            "land",
+            "land_depth",
             None,
             &[],
             Some((CompareFunction::Greater, true)),
             1,
+            Some(Face::Back),
         );
         let frames = std::array::from_fn(|_| buffer(d, size_of::<Frame>(), BufferUsages::UNIFORM));
         let clip = Clip::new(d, &g.queue);
@@ -358,10 +378,22 @@ impl Renderer {
             targets: None,
             fill_ms: 0.,
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
+            dof: [0., 0.],
         }
     }
     pub fn camera_cut(&mut self) {
         self.history = None;
+    }
+
+    /// Configures replay depth-of-field (`coc_scale == 0` disables it cleanly).
+    pub fn set_dof(&mut self, focus_distance: f32, aperture: f32) {
+        if focus_distance > 0.1 && aperture > 0.1 {
+            // Larger f-stop number -> narrower blur; f/2.0 gives subtle cinematic bokeh.
+            let coc_scale = (24.0 / aperture).clamp(0.0, 12.0);
+            self.dof = [focus_distance, coc_scale];
+        } else {
+            self.dof = [0., 0.];
+        }
     }
 
     /// Emits timestamped spray parcels (from live skiing or replay playback)
@@ -488,18 +520,18 @@ impl Renderer {
             .filter(|v| v.y.abs() < 0.99999)
             .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         self.ranges.prepare(g, &ride.hill, sun, &mut self.light);
+        let vp = view.matrix(w as f32 / h as f32);
         let (hill, live_tiles, spray, extras) = ride.snow();
         let tiles = override_tiles.unwrap_or(live_tiles);
         self.particles.emit(&g.queue, spray, s.time);
         self.animate(s, hill);
         self.objects
-            .update(g, view.eye, view.direction, hill, extras, &self.pose);
+            .update(g, view.eye, view.direction, vp, hill, extras, &self.pose);
         let start = crate::shell::now();
         let levels = self
             .clip
             .update(&g.queue, hill, tiles, view, self.cfg.medium);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
-        let vp = view.matrix(w as f32 / h as f32);
         let lights = Light::matrices(sun, view.eye.as_vec3());
         // Never integrate a pause, teleport or skipped stretch of a replay into
         // one shutter. Identity also disables temporal corduroy filtering.
@@ -563,7 +595,7 @@ impl Renderer {
             });
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
-            self.clip.draw(&mut pass);
+            self.clip.draw_range(&mut pass, if i == 0 { 3 } else { 5 });
             self.objects
                 .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
         }
@@ -641,6 +673,7 @@ impl Renderer {
             self.cfg,
             previous,
             vp * sun.extend(0.),
+            self.dof,
             self.timer.as_ref(),
         );
         g.queue.submit([enc.finish()]);

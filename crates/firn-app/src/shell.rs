@@ -398,6 +398,14 @@ impl Game {
             } else {
                 None
             };
+            if self.session.screen == Screen::Replay
+                && !self.session.settings.reduced_motion
+                && let Some(rf) = &self.session.last_replay_frame
+            {
+                self.renderer.set_dof(rf.focus_distance, rf.aperture);
+            } else {
+                self.renderer.set_dof(0.0, 0.0);
+            }
             let replay_tiles = self.session.replay_tiles.as_mut();
             self.renderer.draw_with_snow(
                 &self.gpu,

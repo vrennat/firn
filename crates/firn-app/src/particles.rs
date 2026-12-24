@@ -23,6 +23,8 @@ pub struct Particles {
     draw: RenderPipeline,
     cursor: usize,
     count: usize,
+    cached_id: u64,
+    cached_draw_group: Option<BindGroup>,
 }
 impl Particles {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
@@ -89,6 +91,8 @@ impl Particles {
             draw,
             cursor: 0,
             count: 0,
+            cached_id: 0,
+            cached_draw_group: None,
         }
     }
     pub fn emit(&mut self, q: &Queue, spray: &mut Spray, time: f64) {
@@ -148,7 +152,7 @@ impl Particles {
         self.count = (self.count + data.len()).min(CAP);
     }
     pub fn run(
-        &self,
+        &mut self,
         g: &Gpu,
         enc: &mut CommandEncoder,
         t: &Targets,
@@ -205,14 +209,18 @@ impl Particles {
                 g, enc, t, scene, light, centre, sun, self.count, copies, timer,
             );
         }
-        let group = bind(
-            &g.device,
-            &self.draw.get_bind_group_layout(2),
-            &[
-                self.output.as_entire_binding(),
-                BindingResource::TextureView(&t.depth),
-            ],
-        );
+        if self.cached_id != t.id {
+            self.cached_draw_group = Some(bind(
+                &g.device,
+                &self.draw.get_bind_group_layout(2),
+                &[
+                    self.output.as_entire_binding(),
+                    BindingResource::TextureView(&t.depth),
+                ],
+            ));
+            self.cached_id = t.id;
+        }
+        let group = self.cached_draw_group.as_ref().unwrap();
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             timestamp_writes: timer.and_then(|t| t.writes(7)),
             color_attachments: &[attachment(&t.hdr, None, LoadOp::Load)],
@@ -221,7 +229,7 @@ impl Particles {
         pass.set_pipeline(&self.draw);
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, &light.group, &[]);
-        pass.set_bind_group(2, &group, &[]);
+        pass.set_bind_group(2, group, &[]);
         pass.draw(0..6, 0..count as u32);
     }
 }

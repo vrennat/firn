@@ -5,6 +5,7 @@ struct Rig {
 
 @group(2) @binding(0) var<uniform> rig: Rig;
 @group(2) @binding(1) var trees: texture_2d_array<f32>;
+@group(2) @binding(2) var treeSampler: sampler;
 
 struct Object {
     @invariant @builtin(position) pos: vec4f,
@@ -59,8 +60,8 @@ fn atlasSample(t: Object) -> vec4f {
     if t.bill.z < 0. {
         return vec4f(0);
     }
-    let texel = textureLoad(trees, vec2i(t.uv * vec2f(textureDimensions(trees))), i32(t.bill.z), 0);
-    if texel.w < .1 {
+    let texel = textureSampleLevel(trees, treeSampler, clamp(t.uv, vec2f(0.), vec2f(1.)), i32(t.bill.z), 0.);
+    if texel.w < .25 {
         discard;
     }
     return texel;

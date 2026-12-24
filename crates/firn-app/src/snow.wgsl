@@ -76,6 +76,59 @@ fn partSnow(p:vec3f)->f32 {
 }
 
 @vertex fn land(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> Tile {return terrainVertex(i,layer);}
+
+// Lean position-only vertex entry point for shadow cascades and depth prepass
+// (skips material loads, Sobel track gradients, and surface normals).
+@vertex fn land_depth(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> @builtin(position) vec4f {
+    let l = i32(layer);
+    let origin = frame.levels[l];
+    let local = vec2i(vec2u(i%128u, i / 128u)) - 60;
+    let edge = max(abs(local.x), abs(local.y));
+    let morph = select(smoothstep(45., 59., f32(edge)), 0., l == 9);
+    let cell = vec2i(origin.xy) + local;
+    let parent = cell>>vec2u(1);
+    let uv = cell&vec2i(127);
+    let here = textureLoad(base, uv, l, 0);
+    let coarse = min(9, l + 1);
+    let next = textureLoad(base, parent&vec2i(127), coarse, 0);
+    let xz = mix(vec2f(cell), vec2f(parent * 2), morph) * origin.z + 0.025;
+    let m = mark(cell, l);
+    var fine = m;
+    if l == 0 {
+        let east = mark(cell + vec2i(1, 0), l);
+        let west = mark(cell - vec2i(1, 0), l);
+        let north = mark(cell - vec2i(0, 1), l);
+        let south = mark(cell + vec2i(0, 1), l);
+        let ne = mark(cell + vec2i(1, 1), l);
+        let nw = mark(cell + vec2i(-1, 1), l);
+        let se = mark(cell + vec2i(1, -1), l);
+        let sw = mark(cell - vec2i(1, 1), l);
+        let average = (4. * m + 2. * (east + west + north + south) + ne + nw + se + sw) / 16.;
+        let rim = max(0., average.w - m.w) * 0.43;
+        fine = mix(m, average, 0.87) + vec4f(rim, 0., rim, 0.);
+    }
+    let cut_x = mix(fine.x, mark(parent, coarse).x, morph);
+    let blend = weight(xz);
+    var displacement = 0.;
+    if blend > 0. {
+        let localCut = detail(xz);
+        let spacing = origin.z * (1. + morph);
+        let u = vec2f(spacing * .52, 0.);
+        let crossCut = detail(xz + u) + detail(xz - u) + detail(xz + u.yx) + detail(xz - u.yx);
+        let corners = detail(xz + u + u.yx) + detail(xz + u - u.yx) + detail(xz - u + u.yx) + detail(xz - u - u.yx);
+        let avg = (localCut * 4. + crossCut * 2. + corners) / 16.;
+        let broad = smoothstep(.010, .037, avg.w);
+        displacement = mix(.07, .52, broad) * avg.x * min(1., .060 / spacing);
+    }
+    let height = mix(cut_x, displacement, blend);
+    let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
+    let skirt = select(0., 150. * smoothstep(49., 59., f32(edge)), l == 9);
+    var p = vec3f(xz.x - frame.eye.x, altitude + height - skirt, xz.y - frame.eye.z);
+    if l <= 2 && (frame.skiContacts[0][0].w > 0. || frame.skiContacts[1][0].w > 0.) {
+        p.y = mix(partSnow(p), p.y, smoothstep(.20, .40, origin.z * (1. + morph)));
+    }
+    return frame.vp * vec4f(p, 1);
+}
 fn terrainVertex(i:u32,layer:u32)->Tile{
     let l = i32(layer);
     let origin = frame.levels[l];

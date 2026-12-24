@@ -21,6 +21,9 @@ pub struct Powder {
     sampler: Sampler,
     march: RenderPipeline,
     overlay: RenderPipeline,
+    cached_id: u64,
+    cached_march_group: Option<BindGroup>,
+    cached_overlay_group: Option<BindGroup>,
 }
 impl Powder {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light, dust: &Buffer) -> Self {
@@ -147,10 +150,13 @@ impl Powder {
             sampler,
             march,
             overlay,
+            cached_id: 0,
+            cached_march_group: None,
+            cached_overlay_group: None,
         }
     }
     pub fn draw(
-        &self,
+        &mut self,
         g: &Gpu,
         enc: &mut CommandEncoder,
         t: &Targets,
@@ -182,9 +188,8 @@ impl Powder {
             p.set_bind_group(0, group, &[]);
             p.dispatch_workgroups(x, y, z);
         }
-        let view = &t.pyramid[0];
-        {
-            let group = bind(
+        if self.cached_id != t.id {
+            self.cached_march_group = Some(bind(
                 &g.device,
                 &self.march.get_bind_group_layout(2),
                 &[
@@ -194,7 +199,20 @@ impl Powder {
                     BindingResource::TextureView(&t.depth),
                     self.bounds.as_entire_binding(),
                 ],
-            );
+            ));
+            self.cached_overlay_group = Some(bind(
+                &g.device,
+                &self.overlay.get_bind_group_layout(0),
+                &[
+                    BindingResource::TextureView(&t.pyramid[0]),
+                    BindingResource::Sampler(&self.sampler),
+                ],
+            ));
+            self.cached_id = t.id;
+        }
+        let view = &t.pyramid[0];
+        {
+            let group = self.cached_march_group.as_ref().unwrap();
             let mut p = enc.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[attachment(view, None, LoadOp::Clear(Color::TRANSPARENT))],
                 timestamp_writes: timer.and_then(|t| t.writes(20)),
@@ -203,24 +221,17 @@ impl Powder {
             p.set_pipeline(&self.march);
             p.set_bind_group(0, scene, &[]);
             p.set_bind_group(1, &light.group, &[]);
-            p.set_bind_group(2, &group, &[]);
+            p.set_bind_group(2, group, &[]);
             p.draw(0..3, 0..1);
         }
-        let group = bind(
-            &g.device,
-            &self.overlay.get_bind_group_layout(0),
-            &[
-                BindingResource::TextureView(view),
-                BindingResource::Sampler(&self.sampler),
-            ],
-        );
+        let group = self.cached_overlay_group.as_ref().unwrap();
         let mut p = enc.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[attachment(&t.hdr, None, LoadOp::Load)],
             timestamp_writes: timer.and_then(|t| t.writes(21)),
             ..Default::default()
         });
         p.set_pipeline(&self.overlay);
-        p.set_bind_group(0, &group, &[]);
+        p.set_bind_group(0, group, &[]);
         p.draw(0..3, 0..1);
     }
 }
