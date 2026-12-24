@@ -970,8 +970,19 @@ impl Controller {
             to_go.signum() * fmin(quick * fabs(to_go), sqrt(2.0 * slowing * fabs(to_go)))
         };
         let late = lagging * (1.0 - drift) * (1.0 - f.deep);
+        // Coming out of a stop is the same the other way round. Skis that swing
+        // back under a body that still leans over them leave it behind, on legs
+        // at full stretch. So they wait for it, but never quite stop: skis held
+        // across the path are what the body leans on.
+        let [free, stuck, wait] = t.swing_back;
+        let over = f.lean * f.skid.signum();
+        let first_up = wait
+            * smoothstep(free, stuck, over)
+            * smoothstep(0.35, 0.7, fabs(f.skid))
+            * (1.0 - drift)
+            * ground;
         let plan = toward(skid - f.skid) * drift * (1.0 - winding) - toward(f.skid) * late;
-        let rate = rate + plan * ground;
+        let rate = (rate + plan * ground) * (1.0 - first_up);
         // A pole dragged on one side turns the whole body toward that side. It
         // is the only steering that does not cost any fore-aft balance.
         let path = (h * f.speed + right * f.side_speed).normalize_or(h);
@@ -1000,7 +1011,7 @@ impl Controller {
         let firmly = lerp(firmly, t.bank_steer, buried);
         let steer = firmly
             * t.yaw_servo[0]
-            * ((skid + point - f.skid) * follow - self.astray)
+            * ((skid + point - f.skid) * follow * (1.0 - first_up) - self.astray)
             * moving
             * ground;
         let steer = steer + firmly * t.yaw_servo[1] * (rate - f.yaw_rate);
@@ -1393,7 +1404,11 @@ impl Controller {
             sway: [out_rate, t.fore_rate * clamp(off, -0.25, 0.25)],
             upper: on_upper,
             // Winding up, the skis have to wait for the body.
-            skid: lerp(skid + point, f.skid, fmax(winding_up, 1.0 - follow)),
+            skid: lerp(
+                skid + point,
+                f.skid,
+                fmax(fmax(winding_up, first_up), 1.0 - follow),
+            ),
             yaw_rate: lerp(rate, f.yaw_rate, winding_up),
             // Below walking speed, holding a stop means standing across
             // the hill, not stepping through another complete turn.

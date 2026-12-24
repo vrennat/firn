@@ -715,6 +715,45 @@ fn big_flights_onto_steep_slopes_land() {
     }
 }
 
+/// The player let go of a hard stop on Boilerplate and went the other way. The skis
+/// whipped back along the path at 300 degrees a second under a body that still
+/// leaned 43 degrees, left it half a metre behind and the hip sank onto the snow.
+#[test]
+fn letting_go_of_a_hard_stop_stands_the_skier_up() {
+    for snow in [
+        SnowPreset::FirmGroomed,
+        SnowPreset::Hardpack,
+        SnowPreset::Ice,
+    ] {
+        for (speed, held) in [(17.0, 0.4), (17.0, 0.6), (22.0, 0.5), (22.0, 0.8)] {
+            for after in [0.0, 1.0, -1.0] {
+                let hill = Plane::preset(22.0, snow);
+                let mut sim = Sim::new(&hill, start(DVec3::Z, speed), Setup::default());
+                for i in 0..seconds(0.6 + held) {
+                    let brake = if i < seconds(0.6) { 0.0 } else { 1.0 };
+                    sim.step(&hill, &stick(-1.0, 0.0, brake));
+                }
+                let (mut low, mut most) = (f64::MAX, 0.0f64);
+                for i in 0..seconds(1.5) {
+                    let steer = if i < seconds(0.1) { 0.0 } else { after };
+                    sim.step(&hill, &stick(steer, 0.0, 0.0));
+                    let f = sim.skier.control.sense;
+                    low = low.min(f.offset.z);
+                    most = most.max(f.lean * after);
+                }
+                let f = sim.skier.control.sense;
+                let how = format!("{snow:?} from {speed} m/s, held {held} s, then stick {after}");
+                println!(
+                    "{how}: hips down to {low:.2} m, skis {:.0} off the path, leans {:.0}",
+                    f.skid.to_degrees(),
+                    most.to_degrees()
+                );
+                assert!(sim.fall().is_none(), "{how}: fell");
+            }
+        }
+    }
+}
+
 /// Nothing turns the path in the air. Skis that turned with the stick would land
 /// across it and throw the skier over them.
 #[test]

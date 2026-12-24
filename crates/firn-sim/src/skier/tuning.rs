@@ -57,6 +57,9 @@ pub struct SkierTuning {
     /// A hard stop swings the skis once the body leans less than the first of
     /// these, rad, and not at all past the second.
     pub swing_from: [f64; 2],
+    /// The same for skis that swing back along the path, rad, and how much of
+    /// the swing waits.
+    pub swing_back: [f64; 3],
     /// Sideways push to lean on beyond what the snow already gives, in g, at
     /// walking pace and from 10 m/s. Slow skis cannot turn as tightly as a full
     /// stick asks.
@@ -301,6 +304,7 @@ impl Default for SkierTuning {
             tilt: [0.05, 0.7],
             course: [0.8, 0.12, 9.0],
             swing_from: [0.35, 0.6],
+            swing_back: [0.55, 0.75, 0.5],
             trust: [0.1, 0.25],
             stop_trust: 0.5,
             sidewall_depth: [0.008, 0.024],
