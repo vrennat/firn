@@ -669,3 +669,24 @@ fn menu_operations_end_playback_with_the_players_own_pin() {
         assert!(!game.ride.is_playing_back());
     }
 }
+
+#[test]
+fn restart_from_replay_cuts_the_camera_to_the_spawn_immediately() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    for _ in 0..12 {
+        game.step_frame(
+            0.02,
+            Default::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    }
+    game.enter_replay();
+    let replay_eye = game.last_view.eye;
+    game.apply_command(UiCommand::RestartRun);
+    assert_ne!(game.last_view.eye, replay_eye);
+    let eye = game.last_view.eye;
+    game.step_frame(0.0, Default::default(), DVec2::ZERO, MenuActions::default());
+    assert!(game.last_view.eye.distance(eye) < 1e-8);
+}

@@ -116,6 +116,14 @@ impl GameSession {
                 self.crash_timer = 0.0;
                 self.restart_hold_progress = 0.0;
                 self.camera.reset_cut();
+                self.last_view = self.camera.update(
+                    &self.last_snapshot,
+                    &*self.ride.hill,
+                    0.0,
+                    InputFrame::default(),
+                    DVec2::ZERO,
+                );
+                self.camera_cut_needed = true;
                 self.set_screen(Screen::Skiing);
             }
             UiCommand::EnterLookBack => self.enter_look_back(),
