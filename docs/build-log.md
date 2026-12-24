@@ -1,14 +1,14 @@
 # Build log
 
-Next action: the player plays the build of 2026-12-24. Then the nine failing tests
-in `crates/firn-sim/tests/skier.rs` and the Stage 5 powder tests.
+Next action: Test Hill's far terrain and shadows, high-pitched sounds, then the
+last failing test in `crates/firn-sim/tests/skier.rs` and the Stage 5 powder
+tests.
 
 `main` holds everything finished. Work happens in worktrees under
 a separate checkout and is merged into `main`.
 
 | In progress | Branch | Who |
 | --- | --- | --- |
-| Physics engine review and fixes | `work/physics` | Astra (the player's tab) |
 | More drop points | `work/drop-points` | the player's tab |
 
 ## Status (SPEC section 16)
@@ -19,15 +19,15 @@ a separate checkout and is merged into `main`.
 | 1 Contact laboratory | Done | `e3e99b9`, `a5e7881`, `e852b21`. `firn-sim` unit tests (29/29), `contact_lab` (10/10), and `solver_audit` (5/5) pass. Whole-ski edge-hold tolerance widened from 2% to 8% (see Deviations). |
 | 2 Flexing ski and sled | Done | `a97d6fe`, `e3e99b9`, `a9f409c`, `9e63c3d`. `sled` tests (7/7) pass (cantilever, pressure distribution, carved arc radius, groove retention, elastic comparison, smooth washout, convergence, ice soak). |
 | 3 App shell | Done | `e883f09`, `c3c0932`, `5c0a7e1`. Windowed loop, fixed-step accumulator with interpolation, gamepad/keyboard, F1 tuning panel with graphs and A/B slots, offscreen capture. |
-| 4 Skier on firm snow | Partial | `d6fb747`, `70312cd`, `036c658`. Skier model, controller, hidden steadying hand, drag, chase camera, audio, haptics, and run logs are built. **6 of 15 active tests in `crates/firn-sim/tests/skier.rs` pass and 9 fail** (see Known faults); `long_soak` is ignored. |
+| 4 Skier on firm snow | Partial | `d6fb747`, `70312cd`, `036c658`. Skier model, controller, hidden steadying hand, drag, chase camera, audio, haptics, and run logs are built. **14 of 15 active tests in `crates/firn-sim/tests/skier.rs` pass and 1 fails** (see Known faults); `long_soak` is ignored. |
 | 5 Powder and mixed snow | Partial | Deep-snow contact, rocker/taper, crust breaking, spray parcels, and `links-powder` trial exist; `skier::a_buried_ski_still_turns_on_stick_alone` and `skier::all_skis_link_turns` pass. Dedicated Stage 5 exit tests (standing, float, pitch, tip dive, width, firm base, 8 powder turns, own track, seam, sweeps) were not written. |
 | 6 Terrain and snow rendering | Done | `65a2a07`..`4135891`. 10-ring clipmaps, 12.5 mm GPU groove map, track memory, snow shading and sparkle, 125 mm volumetric powder voxels (High), compute particles, cascades + baked horizon shadows, sky, fog, bloom, MSAA, Medium and era modes. Two `grooves` GPU unit tests are `#[ignore]`. |
-| 7 Character | Done | `37e8f1e`, `a13ef4f`, `4ec6294`. 47-bone skeleton, procedural skinned mesh, 3 outfit palettes, two-bone leg/arm IK, pole plants, head look, spring bones, 7-bone flexing skis, snow cling, ragdoll blend. Character unit/pose tests pass in `firn-app` (162/162 active tests pass). |
+| 7 Character | Done | `37e8f1e`, `a13ef4f`, `4ec6294`. 47-bone skeleton, procedural skinned mesh, 3 outfit palettes, two-bone leg/arm IK, pole plants, head look, spring bones, 7-bone flexing skis, snow cling, ragdoll blend. Character unit/pose tests pass in `firn-app` (167/167 active tests pass). |
 | 8 World | Partial | `46470fb`..`169d46d`, `cdd24e3`. Generator, erosion (pit-free), stamps in `data/mountain.ron`, derived maps, placement, binary cache, and real DEM fit (`unfitted: false` in `data/terrain_targets.ron` from 3 USGS 1 m San Juan NF crops and 2 swisstopo 0.5 m crops). Steep starts regraded (`83541c4`). `firn-world` tests (12/12) pass, but `drop_lines` tests a point mass, not a skier. No robot skier has gone from a start to the valley, and there is no in-app sculpt editor. |
 | 9 Snowpack and weather | Done | `e807699`, `2baadd1`. 1D layered snowpack, 15-minute stepping, 4 presets + custom, occupied archetype baking, groomer. `weather` tests (14/14) pass. |
 | 10 Crashes | Done | `850efcf`..`07725df`, `57a51ab`, `6bfc52b`..`d0c5cb9`. 15-body XPBD active ragdoll, sustained binding release, cratering snow contact, free sliding skis, obstacle sweeps, restart. `crash` (10/10) and `sim` (5/5) tests pass. Reworked after the player called the crashes "wacky and ridiculous": over five starts rebuilt from their run log, time to stop fell from 15.2 ± 8.7 to 2.1 ± 0.4 s and a loose ski's travel from 58 to 10 m. The player has not judged the new ones yet. |
-| 11 Game shell and feel | Partial | `923b119`, `068a27f`, `8d2de3f`, `fce22ff`..`ebce0a7`, `b657afa`. Title, overview, conditions, pause, 5-tab settings, controls card, confirmation dialogs, pin, look-back, cinematic replay, recorded foley, Mac/gilrs/web haptics, per-run CSV logger. `cargo xtask scenario shell` passes all 20 captures plus 1,000-tick mountain recording round trip; `firn-app` tests (162/162 active) pass. Mac rumble, fullscreen, and controller unplugging are not confirmed live. |
-| 12 Browser and hardening | Partial | `b923d5c`..`97a2dda`. `web/` shell, `xtask web` / `serve`, `wasm32` clippy and build pass. Earlier Chrome WebGPU smoke test, 65 s native-vs-WASM determinism match, and WASM bench are documented in [web.md](web.md), but have not been re-run since the steadying hand, menu rework, and ~11 MiB of embedded WAVs merged. `cargo xtask ci` is blocked by the 9 `skier.rs` test failures; browser `deep_powder` sim time exceeded the 6 ms budget. |
+| 11 Game shell and feel | Partial | `923b119`, `068a27f`, `8d2de3f`, `fce22ff`..`ebce0a7`, `b657afa`. Title, overview, conditions, pause, 5-tab settings, controls card, confirmation dialogs, pin, look-back, cinematic replay, recorded foley, Mac/gilrs/web haptics, per-run CSV logger. `cargo xtask scenario shell` passes all 20 captures plus 1,000-tick mountain recording round trip; `firn-app` tests (167/167 active) pass. Mac rumble, fullscreen, and controller unplugging are not confirmed live. |
+| 12 Browser and hardening | Partial | `b923d5c`..`97a2dda`. `web/` shell, `xtask web` / `serve`, `wasm32` clippy and build pass. Earlier Chrome WebGPU smoke test, 65 s native-vs-WASM determinism match, and WASM bench are documented in [web.md](web.md), but have not been re-run since the steadying hand, menu rework, and ~11 MiB of embedded WAVs merged. `cargo xtask ci` is blocked by one `skier.rs` test failure; browser `deep_powder` sim time exceeded the 6 ms budget. |
 
 ## Deviations from the spec
 
@@ -43,6 +43,9 @@ a separate checkout and is merged into `main`.
 | A hard stop waits for the body to come up before it swings the skis, and lean follows what the snow gives (`swing_from`, `trust`) | On 16 of the player's recorded key runs and their mirrors, from 4 starts in a storm, falls went from 35 to 19 in 128 | Agent (Claude) |
 | Bindings stay shut below about 1.5 m/s | Turning on the spot opened them | Agent (Claude) |
 | Far trails are bolder than near ones (`trailTint`) | The softer trails of `86cedf4` faded out between 260 and 820 m, so looking back did not show the line | Agent (Claude) |
+| The weight no longer bounces from ski to ski: more ankle damping (`edge_servo`), stiffer leg damping (`leg_each`), shorter look-ahead (`balance`) | Playtest: "the inner ski tends to wobble a lot on turning". In their run the load swapped sides about 9 times a second. On smooth firm snow at full stick the inside ski's load shake fell from 169 to 7 N, and in soft snow on Lantern Road its edge shake from 1.29 to 0.67°. `cargo run --release -p firn-sim --example wobble` measures it | the player reported; Agent (Claude) fixed |
+| The body leans at most 0.25 g past what the snow gives while turning, 0.5 g in a hard stop (`trust`, `stop_trust`) | `work/physics` alone fell 33 times in 128 on the player's keys. A full stick now takes 1.43 s to turn 45° at 8 m/s on firm 20° (was 1.33 s) | Agent (Claude) |
+| Depth and visible passes share one function for the snow's shape | Two copies differed by a hair on steep crater walls and left black holes | the player reported; Agent (Claude) fixed |
 | Five steep starts have their own graded, banked entry (`cd92cb9`..`83541c4`) | Openings of 45 to 67° are now 26 to 34°. With the same skier, falls on starts 1 to 5 went from 98 to 32 in 110 runs | Agent (Astra) |
 | The stick is measured from where it rests (`b3acbac`) | the player's left stick rests off centre, which steered the skier with nobody touching it | Agent (Claude) |
 | Recorded foley replaces procedural synthesis (`assets/audio/*.wav`, `fce22ff`..`93e3999`) | Synthesis produced a speed-rising whine and less convincing snow texture. 55 embedded 48 kHz mono 16-bit PCM WAVs (~11 MiB) cut from 12 CC0 Freesound recordings; fixed-rate crossfaded loops and 3-take one-shots. Credits and SHA-256 hashes in [SOURCES.md](../assets/audio/SOURCES.md). `SPEC.md` 2 & 13.2 updated. | the player (2026-12-23) |
@@ -108,34 +111,29 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Known faults
 
-1. **Nine failing tests in `crates/firn-sim/tests/skier.rs`** (they block
-   `cargo xtask ci` at `cargo test --workspace`), measured on 2026-12-24:
-   - `edge_change_is_quick_and_light` (0.24 s, wants 0.3 to 0.8 s)
-   - `flat_skis_slip_and_edges_stop_them` (slips at 0.86 m/s, wants over 1.0)
-   - `gliding_slightly_off_the_fall_line_stays_quiet` (edge request 12.6°, wants under 5°)
-   - `hockey_stop` (46.7 m, wants 35 m; stops are longer on purpose now)
-   - `mirrored_input_gives_a_mirrored_run` (1.47 m apart, wants 1 mm; was 35 mm)
-   - `skidded_turns_hold_speed_down_a_steep_slope` (27.6 m/s, wants 12 m/s)
-   - `ten_linked_carves` (8 turns, wants 10; was 6)
-   - `the_skis_answer_the_stick` (first moves after 68 ms, wants 50 ms; was 54 ms)
-   - `traverse_holds_its_line` (drops 1 m in 24 m, wants 50 m; was 32 m)
-2. **The skier still falls.** 53 of 308 runs of 15 s (7 starts, 4 weathers, 11
-   fixed stick patterns, one run each). It was 67 at `ebf099b`:
+1. **One failing test in `crates/firn-sim/tests/skier.rs`** (it blocks
+   `cargo xtask ci` at `cargo test --workspace`): `the_skis_answer_the_stick`.
+   With 60% stick at 9 m/s on 12° the skis start to tip within 50 ms, but take
+   0.7 s to reach 33° and creep on from there. The test wants 90% of the final
+   angle within 0.4 s. `trust` 0.5 g instead of 0.25 g does it, but falls more.
+2. **The skier still falls.** 43 of 308 runs of 15 s (7 starts, 4 weathers, 11
+   fixed stick patterns, one run each). It was 53 before `work/physics`:
 
    | Start | Bluebird | Corn | Storm | Boilerplate | Of 44 | Was |
    | --- | --- | --- | --- | --- | --- | --- |
-   | 1 Bellwether | 0 | 2 | 1 | 2 | 5 | 11 |
-   | 2 Needle Gate | 2 | 4 | 2 | 4 | 12 | 12 |
-   | 3 Kestrel Comb | 3 | 6 | 3 | 5 | 17 | 17 |
-   | 4 Blue Amphitheatre | 0 | 3 | 0 | 1 | 4 | 12 |
-   | 5 Chalk Flute | 2 | 3 | 2 | 3 | 10 | 11 |
-   | 6 Lantern Road | 1 | 1 | 0 | 1 | 3 | 2 |
-   | Test Hill | 0 | 1 | 1 | 0 | 2 | 2 |
+   | 1 Bellwether | 1 | 0 | 0 | 0 | 1 | 5 |
+   | 2 Needle Gate | 2 | 3 | 2 | 4 | 11 | 12 |
+   | 3 Kestrel Comb | 3 | 4 | 4 | 6 | 17 | 17 |
+   | 4 Blue Amphitheatre | 0 | 0 | 1 | 1 | 2 | 4 |
+   | 5 Chalk Flute | 1 | 3 | 1 | 4 | 9 | 10 |
+   | 6 Lantern Road | 1 | 0 | 0 | 1 | 2 | 3 |
+   | Test Hill | 1 | 0 | 0 | 0 | 1 | 2 |
 
-   `KEYS=file` makes the scorer replay recorded input and `WHY=1` prints what
-   led to each fall. Going over the edge of the map does not count.
-3. **Groomed snow still rattles.** Load swings of up to 174 N on 126 frames of
-   the player's runs, cause unknown. The bite on wind-packed snow is gone.
+   On the player's own recorded keys it is 12 of 128 (was 19). `KEYS=file` makes the
+   scorer replay recorded input and `WHY=1` prints what led to each fall. Going
+   over the edge of the map does not count.
+3. **Test Hill, from the player's run of 9:28 on 2026-12-24:** a wall and
+   straight-edged shadows in the distance, and high-pitched glitchy sounds.
 4. **Browser WASM `deep_powder` sim budget**: previously measured at
    19.75–20.51 ms/frame p95 in Chrome V8 (SPEC 15 target: 6 ms p95).
 
