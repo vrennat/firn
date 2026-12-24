@@ -309,17 +309,18 @@ fn kiln(real: Grid) -> Grid {
     // The gate: a way out of the crater, level across and falling to the east.
     let floor = out.at(2170., 2010.);
     let gate = [
-        (1740., 2085., floor + 46.),
-        (1880., 2040., floor + 27.),
-        (2040., 2000., floor + 12.),
+        (1740., 2085., floor + 90.),
+        (1880., 2040., floor + 58.),
+        (2040., 2000., floor + 29.),
         (2200., 2010., floor),
-        (2420., 2060., floor - 24.),
-        (2620., 2105., floor - 54.),
-        (2800., 2150., floor - 88.),
-        (2960., 2190., floor - 126.),
-        (3060., 2215., floor - 158.),
+        (2420., 2060., floor - 47.),
+        (2620., 2105., floor - 92.),
+        (2800., 2150., floor - 135.),
+        (2960., 2190., floor - 175.),
+        (3060., 2215., floor - 204.),
+        (3160., 2280., floor - 240.),
     ];
-    out.grade(&gate, 40., 62., 5.);
+    out.grade(&gate, 40., 78., 5.);
     out
 }
 
