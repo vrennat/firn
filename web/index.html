@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>FIRN — Freeride Skiing</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="firn-canvas" tabindex="0" aria-label="Firn freeride skiing viewport"></canvas>
+
+    <div id="loading-screen" role="status" aria-live="polite">
+      <div class="sheen-stripe" aria-hidden="true"></div>
+      <div class="sheen-stripe sheen-stripe-2" aria-hidden="true"></div>
+      <div class="boot-card">
+        <div class="wordmark">FIRN</div>
+        <div class="accent-bar" aria-hidden="true">
+          <span class="accent-cyan"></span>
+          <span class="accent-gold"></span>
+        </div>
+        <div class="progress-track">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+        <div class="progress-meta">
+          <span id="progress-stage">Checking WebGPU support…</span>
+          <span id="progress-pct">0%</span>
+        </div>
+        <p class="boot-hint">
+          Gamepad (one stick + triggers) or Keyboard (W/A/S/D, Space, Shift). Audio unlocks on first input.
+        </p>
+      </div>
+    </div>
+
+    <div id="error-screen" class="hidden" role="alert">
+      <div class="sheen-stripe" aria-hidden="true"></div>
+      <div class="error-card">
+        <div class="wordmark">FIRN</div>
+        <div class="accent-bar" aria-hidden="true">
+          <span class="accent-alert"></span>
+          <span class="accent-gold"></span>
+        </div>
+        <h1 id="error-title">WebGPU Required</h1>
+        <p id="error-message">
+          Firn renders its snowpack, clipmap terrain, and powder simulation directly with WebGPU.
+          This browser did not provide a WebGPU adapter.
+        </p>
+        <ul class="error-tips">
+          <li>Use a recent Chrome, Edge, or Chromium browser with hardware acceleration enabled.</li>
+          <li>On macOS, ensure Chrome is up to date and WebGPU is not disabled in <code>chrome://flags</code>.</li>
+          <li>If running in a VM or remote desktop, a GPU-backed WebGPU adapter is required.</li>
+        </ul>
+        <pre id="error-detail" class="error-detail hidden"></pre>
+      </div>
+    </div>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

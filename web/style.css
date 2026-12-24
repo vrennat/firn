@@ -1,0 +1,209 @@
+:root {
+  --bg-deep: #081124;
+  --panel-bg: rgba(8, 18, 40, 0.92);
+  --panel-border: rgba(92, 148, 214, 0.55);
+  --accent-cyan: #26daff;
+  --accent-gold: #ffb224;
+  --accent-alert: #ff4c56;
+  --text-primary: #f6faff;
+  --text-muted: #b0ccea;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-deep);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+#firn-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  outline: none;
+  touch-action: none;
+  background: var(--bg-deep);
+}
+
+#loading-screen,
+#error-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 22% 18%, #142d5a 0%, var(--bg-deep) 68%);
+  overflow: hidden;
+  transition: opacity 240ms ease-out, visibility 240ms ease-out;
+}
+
+#loading-screen.hidden,
+#error-screen.hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.sheen-stripe {
+  position: absolute;
+  top: -10%;
+  left: 56%;
+  width: 16vw;
+  height: 120%;
+  background: rgba(28, 72, 134, 0.24);
+  transform: skewX(-18deg);
+  pointer-events: none;
+}
+
+.sheen-stripe-2 {
+  left: 76%;
+  width: 6vw;
+  background: rgba(38, 218, 255, 0.08);
+}
+
+.boot-card,
+.error-card {
+  position: relative;
+  z-index: 2;
+  width: min(520px, 92vw);
+  padding: 28px 32px;
+  background: var(--panel-bg);
+  border: 1.5px solid var(--panel-border);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
+  clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+}
+
+.wordmark {
+  font-size: 52px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  color: var(--text-primary);
+  text-shadow: 3px 4px 0 rgba(0, 0, 0, 0.55);
+}
+
+.accent-bar {
+  display: flex;
+  gap: 8px;
+  height: 6px;
+  margin: 14px 0 22px;
+  transform: skewX(-18deg);
+}
+
+.accent-cyan {
+  flex: 4;
+  background: var(--accent-cyan);
+}
+
+.accent-gold {
+  flex: 1;
+  background: var(--accent-gold);
+}
+
+.accent-alert {
+  flex: 4;
+  background: var(--accent-alert);
+}
+
+.progress-track {
+  width: 100%;
+  height: 20px;
+  padding: 3px;
+  background: rgba(16, 32, 64, 0.96);
+  border: 1.5px solid rgba(90, 150, 215, 0.65);
+  transform: skewX(-14deg);
+}
+
+.progress-fill {
+  width: 4%;
+  height: 100%;
+  background: linear-gradient(90deg, #1bb6eb 0%, var(--accent-cyan) 75%, #9bf0ff 100%);
+  transition: width 100ms linear;
+}
+
+.progress-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+#progress-pct {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--accent-cyan);
+}
+
+.boot-hint {
+  margin: 18px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(176, 204, 234, 0.78);
+}
+
+.error-card h1 {
+  margin: 0 0 10px;
+  font-size: 24px;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-alert);
+}
+
+.error-card p {
+  margin: 0 0 14px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.error-tips {
+  margin: 0 0 14px;
+  padding-left: 18px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.error-tips code {
+  padding: 1px 5px;
+  background: rgba(38, 218, 255, 0.12);
+  color: var(--accent-cyan);
+  border-radius: 2px;
+}
+
+.error-detail {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  max-height: 140px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.4;
+  background: rgba(4, 10, 22, 0.85);
+  border-left: 3px solid var(--accent-alert);
+  color: #ffc5ca;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.error-detail.hidden {
+  display: none;
+}
