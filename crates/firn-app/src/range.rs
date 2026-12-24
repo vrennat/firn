@@ -332,6 +332,8 @@ impl Range {
             let azimuth = sun.x.atan2(-sun.z) as f64;
             let elevation = sun.y.asin() as f64;
             let mut data = Vec::with_capacity((n * n) as usize);
+            // No forest is painted on or around a place that has none.
+            let bare = u8::from(w.trees().is_empty()) * 255;
             for i in 0..n * n {
                 let x = f64::from(i % n) * STEP;
                 let z = f64::from(i / n) * STEP;
@@ -340,7 +342,7 @@ impl Range {
                     ((1. - visible) * 255.) as u8,
                     (w.land(x, z).tree_density * 255.) as u8,
                     u8::from(w.piste(x, z)) * 255,
-                    0,
+                    bare,
                 ]);
             }
             let t = texture(
