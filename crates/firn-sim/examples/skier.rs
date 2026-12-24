@@ -1,11 +1,13 @@
 //! Traces one run from `firn_sim::trials`:
 //! `cargo run --release --example skier -- <trial> [seconds] [seed]`.
 //! `EVERY` sets the milliseconds between lines, `FROM` the first time shown;
-//! `BAL=1` and `YAW=1` add forces and steering.
+//! `BAL=1` and `YAW=1` add forces and steering, `JITTER=1.2,-0.05` nudges the
+//! start as `tune` does, and `SET` changes gains.
+
+mod knobs;
 
 use firn_sim::pilot::Pilot;
 use firn_sim::sim::TICK;
-use firn_sim::skier::SkierTuning;
 use firn_sim::trials::{TRIALS, Trial};
 
 fn main() {
@@ -24,8 +26,14 @@ fn main() {
         return;
     };
     let (every, from) = (env("EVERY", 200), env("FROM", 0));
-    let plane = trial.hill(0.0);
-    let mut sim = trial.sim(&plane, 0.0, &SkierTuning::default());
+    let jitter: Vec<f64> = std::env::var("JITTER")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    let nudge = |i: usize| jitter.get(i).copied().unwrap_or(0.0);
+    let plane = trial.hill(nudge(0));
+    let mut sim = trial.sim(&plane, nudge(1), &knobs::tuned());
     let mut pilot = Pilot::new(trial.plan, arg(2).unwrap_or(2.0) as u64);
     println!(
         "  t   speed | turn edge* edgeL edgeR | lean* lean  skid yaw/s | loadL loadR sideL sideR | share x     y     z    leg | grip pitchU pitchP | effL effR | pos x,z drop"

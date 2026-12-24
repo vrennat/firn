@@ -38,6 +38,9 @@ pub struct SkierTuning {
     /// share of the slope's pull let through to start it; and the most extra
     /// push used to stop it, m/s².
     pub slip: [f64; 3],
+    /// Sideways drift that does not count as slipping: m/s, and more per m/s of
+    /// speed.
+    pub creep: [f64; 2],
     /// Slip speed with the skis fully released, m/s.
     pub slip_speed: f64,
     /// Extra edge kept in hand while carving, rad.
@@ -160,6 +163,7 @@ impl Default for SkierTuning {
             brake_fade: 4.0,
             brake_side: 0.75,
             slip: [2.0, 0.5, 2.0],
+            creep: [0.05, 0.10],
             slip_speed: 2.5,
             edge_margin: 0.03,
             turn_rate: 5.0,

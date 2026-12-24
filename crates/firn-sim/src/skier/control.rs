@@ -100,6 +100,8 @@ pub struct Controller {
     hip: f64,
     /// Smoothed turn rate of the skis, rad/s.
     turning: f64,
+    /// How far slipping skis have swung from where the slip began, rad.
+    astray: f64,
     /// Smoothed acceleration of the feet along the skis, m/s².
     ahead: f64,
     /// Scheme B: strength of the pop, 1 fading to 0.
@@ -356,9 +358,10 @@ impl Controller {
         // lean it needs to stop again.
         let steady = 1.0 - smoothstep(0.1, 0.5, fabs(self.turn));
         let uphill = -g_right.signum() * smoothstep(0.3, 1.5, fabs(g_right));
-        // A loaded edge always creeps a little. That is not slipping.
+        // An edged ski wants to carve uphill, so to go straight it points a
+        // little above its path. That is drift, not slipping.
         let slid = -f.side_speed * uphill;
-        let creep = 0.05 + 0.05 * fabs(f.speed);
+        let creep = t.creep[0] + t.creep[1] * fabs(f.speed);
         let slipping = slid - clamp(slid, -creep, creep);
         let [firmness, slowest, fastest] = t.slip;
         let catch = clamp(
@@ -530,6 +533,8 @@ impl Controller {
 
         // --- Steering ---
         let moving = smoothstep(0.5, 2.5, f.speed.abs() + fabs(outward) * 0.5);
+        // Slipping straight sideways, the snow steers the skis just as well.
+        let moving = fmax(moving, smoothstep(0.3, 1.2, fabs(f.side_speed)));
         let loose = 1.0 - smoothstep(0.5, 1.0, fabs(turn) / fmax(natural, 0.05));
         // Skis turned sideways slow the feet at once, and an upright body would
         // tip over them. Swing them only as far as the lean is ready for.
@@ -539,6 +544,8 @@ impl Controller {
         // Skis slipping sideways with the stick centred stay across the hill.
         let across = steady * fmax(release, smoothstep(0.5, 0.9, fabs(f.skid)));
         let follow = 1.0 - across;
+        // How far they have swung from where the slip began.
+        self.astray = clamp((self.astray + f.yaw_rate * dt) * across, -0.4, 0.4);
         let rate = lerp(
             self.turn * 1.2,
             clamp(needed * cos(f.skid) / fmax(f.feet_speed, 2.0), -2.5, 2.5) * follow,
@@ -548,7 +555,11 @@ impl Controller {
         // skier and dives, so point it a little into the turn and hold it there.
         let point = t.deep_point * f.deep * clamp(needed / 5.0, -1.0, 1.0);
         let firmly = lerp(1.0, t.deep_steer, f.deep);
-        let steer = firmly * t.yaw_servo[0] * (skid + point - f.skid) * moving * ground * follow;
+        let steer = firmly
+            * t.yaw_servo[0]
+            * ((skid + point - f.skid) * follow - self.astray)
+            * moving
+            * ground;
 
         // --- Posture ---
         let frame_spin = -n * f.yaw_rate * ground;
@@ -594,7 +605,8 @@ impl Controller {
         // error is steered by moving the load: back lets the tips swing out of
         // the turn, forward pulls them in.
         let [by_skid, by_rate, most] = t.press;
-        let nose_in = side * (by_skid * (f.skid - skid) * follow + by_rate * (f.yaw_rate - rate));
+        let nose_in = side
+            * (by_skid * ((f.skid - skid) * follow + self.astray) + by_rate * (f.yaw_rate - rate));
         // Deep snow holds the skis' heading harder, and takes more of it.
         let trim = lerp(-t.tail_trim, t.deep_trim, f.deep);
         let nose_in = nose_in * lerp(1.0, t.deep_press, f.deep);

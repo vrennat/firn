@@ -1,44 +1,33 @@
 //! Searches the skier's gains against a set of runs.
 //! `cargo run --release --example tune -- [minutes] [threads]`. Prints the best
 //! gains found; nothing is written back. `score` alone rates the defaults.
+//! `SET="slip[0]=3 sense=0.1"` changes gains first, and `SEEDS=8` averages that
+//! many nudged starts; `LIST=1` shows each. `ONLY=slip,stop` picks trials.
 //!
 //! A small covariance-adapting evolution strategy (sep-CMA-ES, Ros and Hansen
 //! 2008) over the logarithm of each gain.
+
+mod knobs;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use firn_sim::pilot::Report;
 use firn_sim::skier::SkierTuning;
-use firn_sim::trials::TRIALS;
+use firn_sim::trials::{TRIALS, Trial};
+use knobs::{KNOBS, tuned};
 
-type Knob = (&'static str, fn(&mut SkierTuning) -> &mut f64, f64);
-
-macro_rules! knobs {
-    ($($spread:literal $name:ident $([$i:literal])?),* $(,)?) => {
-        &[$((
-            concat!(stringify!($name) $(, "[", $i, "]")?),
-            |t: &mut SkierTuning| &mut t.$name $([$i])?,
-            $spread,
-        )),*]
-    };
+/// The trials to rate: all, or those whose names contain a part of `ONLY`.
+fn runs() -> &'static [&'static Trial] {
+    static RUNS: std::sync::OnceLock<Vec<&Trial>> = std::sync::OnceLock::new();
+    RUNS.get_or_init(|| {
+        let only = std::env::var("ONLY").unwrap_or_default();
+        TRIALS
+            .iter()
+            .filter(|t| only.is_empty() || only.split(',').any(|o| t.name.contains(o)))
+            .collect()
+    })
 }
-
-/// Each gain with how widely to search, as a share of its value. What the stick
-/// asks for (`hold`, `grip_reserve`, `most_side`, ...) must stay out of here: the
-/// search once "won" by never leaning at all.
-const KNOBS: &[Knob] = knobs![
-    0.3 balance[0], 0.3 balance[1], 0.3 lean_rate[0], 0.3 lean_rate[1], 0.3 lean_rate[2],
-    0.4 counter_edge, 0.4 first_edge, 0.3 slip[0], 0.3 least_push, 0.4 tail_trim, 0.4 deep_trim, 0.4 deep_press, 0.4 deep_point, 0.4 deep_steer, 0.3 deep_lean, 0.4 press[0], 0.4 press[1], 0.3 press[2],
-    0.3 edge_time, 0.2 press_reach[0], 0.2 press_reach[1], 0.3 hip_bend,
-    0.3 stance[0], 0.3 stance[1], 0.3 stance_centre, 0.02 leg_long, 0.3 rise_time,
-    0.2 leg_spring[0], 0.2 leg_spring[1], 0.4 leg_each,
-    0.5 edge_servo[0], 0.3 edge_servo[1], 0.3 boot_roll, 0.2 knee_angulation, 0.3 yaw_servo[0], 0.3 yaw_servo[1],
-    0.2 waist_servo[0], 0.2 waist_servo[1], 0.3 waist_twist[0], 0.3 waist_twist[1],
-    0.2 pelvis_servo[0], 0.2 pelvis_servo[1], 0.3 pelvis_twist[0], 0.3 pelvis_twist[1],
-    0.1 body_roll[0], 0.1 body_roll[1], 0.2 counter,
-    0.4 edge_margin, 0.2 brake_fade,  0.3 pivot_lean, 0.2 pivot_flat, 0.3 pivot_back,   0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
-];
 
 struct Dice(u64);
 impl Dice {
@@ -53,8 +42,13 @@ impl Dice {
     }
 }
 
+/// A start changed a little: degrees of slope, and share of speed.
+fn nudge(dice: &mut Dice) -> [f64; 2] {
+    [3.0 * dice.flat() - 1.5, 0.2 * dice.flat() - 0.1]
+}
+
 fn build(x: &[f64]) -> SkierTuning {
-    let mut t = SkierTuning::default();
+    let mut t = tuned();
     for ((_, at, spread), x) in KNOBS.iter().zip(x) {
         *at(&mut t) *= (x * spread).clamp(-1.6, 1.6).exp();
     }
@@ -64,7 +58,7 @@ fn build(x: &[f64]) -> SkierTuning {
 /// Rates every candidate on every run, spread over `threads`.
 fn score(all: &[SkierTuning], jitter: [f64; 2], seed: u64, threads: usize) -> Vec<Vec<Report>> {
     let next = AtomicUsize::new(0);
-    let jobs = all.len() * TRIALS.len();
+    let jobs = all.len() * runs().len();
     let parts: Vec<Vec<(usize, Report)>> = std::thread::scope(|scope| {
         let work: Vec<_> = (0..threads)
             .map(|_| {
@@ -75,8 +69,8 @@ fn score(all: &[SkierTuning], jitter: [f64; 2], seed: u64, threads: usize) -> Ve
                         if i >= jobs {
                             return done;
                         }
-                        let (a, b) = (i / TRIALS.len(), i % TRIALS.len());
-                        done.push((i, TRIALS[b].run(&all[a], jitter, seed)));
+                        let (a, b) = (i / runs().len(), i % runs().len());
+                        done.push((i, runs()[b].run(&all[a], jitter, seed)));
                     }
                 })
             })
@@ -85,9 +79,9 @@ fn score(all: &[SkierTuning], jitter: [f64; 2], seed: u64, threads: usize) -> Ve
             .map(|w| w.join().expect("worker"))
             .collect()
     });
-    let mut out = vec![vec![Report::default(); TRIALS.len()]; all.len()];
+    let mut out = vec![vec![Report::default(); runs().len()]; all.len()];
     for (i, r) in parts.into_iter().flatten() {
-        out[i / TRIALS.len()][i % TRIALS.len()] = r;
+        out[i / runs().len()][i % runs().len()] = r;
     }
     out
 }
@@ -95,17 +89,17 @@ fn score(all: &[SkierTuning], jitter: [f64; 2], seed: u64, threads: usize) -> Ve
 fn total(reports: &[Report]) -> f64 {
     reports
         .iter()
-        .zip(TRIALS)
+        .zip(runs())
         .map(|(r, run)| run.cost(r))
         .sum::<f64>()
-        / TRIALS.len() as f64
+        / runs().len() as f64
 }
 
 fn show(reports: &[Report]) {
     println!(
         "run             stood  asked turns speed |  lag light  skid rough strain slouch | braked answer    | cost"
     );
-    for (r, run) in reports.iter().zip(TRIALS) {
+    for (r, run) in reports.iter().zip(runs()) {
         println!(
             "{:14} {:6.2} {:6.1} {:5} {:5.1} | {:4.1} {:5.3} {:5.1} {:5.3} {:6.3} {:6.1} | {:5.1} {:4.2} {:4.2} | {:5.2}{}",
             run.name,
@@ -129,12 +123,51 @@ fn show(reports: &[Report]) {
     println!("total {:.3}", total(reports));
 }
 
+/// The same over nudged starts, because one run is mostly luck.
+fn average(tune: &SkierTuning, seeds: u64, threads: usize) {
+    let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+    let all: Vec<Vec<Report>> = (0..seeds)
+        .map(|seed| {
+            let jitter = nudge(&mut dice);
+            if std::env::var("LIST").is_ok() {
+                println!("seed {seed} JITTER={},{}", jitter[0], jitter[1]);
+            }
+            score(std::slice::from_ref(tune), jitter, seed, threads).remove(0)
+        })
+        .collect();
+    let n = seeds as f64;
+    println!("over {seeds} starts: stood, falls, turns, cost");
+    for (i, run) in runs().iter().enumerate() {
+        let mean = |f: &dyn Fn(&Report) -> f64| all.iter().map(|r| f(&r[i])).sum::<f64>() / n;
+        println!(
+            "{:14} {:6.2} {:3} {:5.1} {:6.2}",
+            run.name,
+            mean(&|r| r.stood / r.asked),
+            all.iter().filter(|r| r[i].stood < r[i].asked).count(),
+            mean(&|r| f64::from(r.turns)),
+            mean(&|r| run.cost(r)),
+        );
+        if std::env::var("LIST").is_ok() {
+            let stood: Vec<String> = all.iter().map(|r| format!("{:.1}", r[i].stood)).collect();
+            println!("    {}", stood.join(" "));
+        }
+    }
+    let totals: Vec<f64> = all.iter().map(|r| total(r)).collect();
+    let mean = totals.iter().sum::<f64>() / n;
+    let spread = (totals.iter().map(|t| (t - mean).powi(2)).sum::<f64>() / n).sqrt();
+    println!("average {mean:.3}, spread {spread:.3}");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let threads = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(8);
-    let defaults = SkierTuning::default();
+    let defaults = tuned();
     let clock = Instant::now();
     show(&score(std::slice::from_ref(&defaults), [0.0; 2], 2, threads)[0]);
+    let seeds = std::env::var("SEEDS").map_or(0, |s| s.parse().unwrap_or(0));
+    if seeds > 0 {
+        average(&defaults, seeds, threads);
+    }
     println!("{:.1} s", clock.elapsed().as_secs_f64());
     let Some(minutes) = args.first().and_then(|a| a.parse::<f64>().ok()) else {
         return;
@@ -178,7 +211,7 @@ fn main() {
         // Two different starts each, so luck counts for less.
         let mut costs = vec![0.0; all.len()];
         for k in 0..2 {
-            let jitter = [3.0 * dice.flat() - 1.5, 0.2 * dice.flat() - 0.1];
+            let jitter = nudge(&mut dice);
             let reports = score(&all, jitter, 2 * generation + k, threads);
             for (cost, r) in costs.iter_mut().zip(&reports) {
                 *cost += 0.5 * total(r);

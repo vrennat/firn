@@ -1,0 +1,51 @@
+//! The skier's gains by name, shared by the search and the trace.
+
+use firn_sim::skier::SkierTuning;
+
+pub type Knob = (&'static str, fn(&mut SkierTuning) -> &mut f64, f64);
+
+macro_rules! knobs {
+    ($($spread:literal $name:ident $([$i:literal])?),* $(,)?) => {
+        &[$((
+            concat!(stringify!($name) $(, "[", $i, "]")?),
+            |t: &mut SkierTuning| &mut t.$name $([$i])?,
+            $spread,
+        )),*]
+    };
+}
+
+/// Each gain to search, with how widely to search, as a share of its value. What the stick
+/// asks for (`hold`, `grip_reserve`, `most_side`, ...) must stay out of here: the
+/// search once "won" by never leaning at all.
+pub const KNOBS: &[Knob] = knobs![
+    0.3 balance[0], 0.3 balance[1], 0.3 lean_rate[0], 0.3 lean_rate[1], 0.3 lean_rate[2],
+    0.4 counter_edge, 0.4 first_edge, 0.3 slip[0], 0.3 least_push, 0.4 tail_trim, 0.4 deep_trim, 0.4 deep_press, 0.4 deep_point, 0.4 deep_steer, 0.3 deep_lean, 0.4 press[0], 0.4 press[1], 0.3 press[2],
+    0.3 edge_time, 0.2 press_reach[0], 0.2 press_reach[1], 0.3 hip_bend,
+    0.3 stance[0], 0.3 stance[1], 0.3 stance_centre, 0.02 leg_long, 0.3 rise_time,
+    0.2 leg_spring[0], 0.2 leg_spring[1], 0.4 leg_each,
+    0.5 edge_servo[0], 0.3 edge_servo[1], 0.3 boot_roll, 0.2 knee_angulation, 0.3 yaw_servo[0], 0.3 yaw_servo[1],
+    0.2 waist_servo[0], 0.2 waist_servo[1], 0.3 waist_twist[0], 0.3 waist_twist[1],
+    0.2 pelvis_servo[0], 0.2 pelvis_servo[1], 0.3 pelvis_twist[0], 0.3 pelvis_twist[1],
+    0.1 body_roll[0], 0.1 body_roll[1], 0.2 counter,
+    0.4 edge_margin, 0.2 brake_fade,  0.3 pivot_lean, 0.2 pivot_flat, 0.3 pivot_back,   0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
+];
+
+/// Gains that can be set by hand but are never searched.
+const FIXED: &[Knob] = knobs![
+    0.0 most_edge, 0.0 most_side, 0.0 hold, 0.0 deep_hold, 0.0 deep_learn, 0.0 grip_reserve, 0.0 brake_side, 0.0 slip[1], 0.0 slip[2], 0.0 creep[0], 0.0 creep[1], 0.0 slip_speed, 0.0 turn_rate, 0.0 stance_travel, 0.0 leg[0], 0.0 leg[1], 0.0 leg[2], 0.0 body_height, 0.0 leg_limits[0], 0.0 leg_limits[1], 0.0 leg_force, 0.0 leg_stop[0], 0.0 leg_stop[1], 0.0 hip_side, 0.0 hip_fore, 0.0 twist, 0.0 boot_flex, 0.0 stance_width[0], 0.0 stance_width[1], 0.0 stance_servo[0], 0.0 stance_servo[1], 0.0 waist_torque, 0.0 waist_joint[0], 0.0 waist_joint[1], 0.0 bend[0], 0.0 bend[1], 0.0 drag_area[0], 0.0 drag_area[1], 0.0 assist_torque, 0.0 skid[0], 0.0 skid[1],
+];
+
+/// The default gains with the changes named in `SET`, as `name=value name=value`.
+pub fn tuned() -> SkierTuning {
+    let mut t = SkierTuning::default();
+    for change in std::env::var("SET").unwrap_or_default().split_whitespace() {
+        let (name, value) = change.split_once('=').expect("name=value");
+        let (_, at, _) = KNOBS
+            .iter()
+            .chain(FIXED)
+            .find(|(n, ..)| n.replace(' ', "") == name)
+            .unwrap_or_else(|| panic!("no gain called {name}"));
+        *at(&mut t) = value.parse().expect("a number");
+    }
+    t
+}
