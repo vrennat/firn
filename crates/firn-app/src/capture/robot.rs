@@ -52,8 +52,14 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
     let snow = Default::default();
     let mut tune = SkierTuning::default();
     if crash {
-        // Without balance the skier soon goes down.
+        // Without balance or the steadying hand the skier soon goes down.
         tune.balance = [0.0; 2];
+        tune.steady.side[1] = 0.0;
+        tune.steady.fore[1] = 0.0;
+        tune.steady.body = 0.0;
+        tune.steady.skis[2] = 0.0;
+        tune.steady.step[2] = 0.0;
+        tune.steady.hold[1] = 0.0;
     }
     let ride = match terrain {
         "hill" => {

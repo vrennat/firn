@@ -1014,13 +1014,16 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
 
-    // 6. Crash: take the skier's balance away and pull hard on the stick.
-    let balance = |session: &mut GameSession, gains| {
-        if let Some(sim) = session.ride.sim_mut() {
-            sim.skier.tune.balance = gains;
-        }
-    };
-    balance(&mut session, [0.0; 2]);
+    // 6. Crash: take the skier's balance and steadying hand away and pull hard on the stick.
+    if let Some(sim) = session.ride.sim_mut() {
+        sim.skier.tune.balance = [0.0; 2];
+        sim.skier.tune.steady.side[1] = 0.0;
+        sim.skier.tune.steady.fore[1] = 0.0;
+        sim.skier.tune.steady.body = 0.0;
+        sim.skier.tune.steady.skis[2] = 0.0;
+        sim.skier.tune.steady.step[2] = 0.0;
+        sim.skier.tune.steady.hold[1] = 0.0;
+    }
     let mut crashed = session.last_snapshot.mode == SkierMode::Crashed;
     for f in 0..360 {
         if session.last_snapshot.mode == SkierMode::Crashed {
@@ -1070,8 +1073,12 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     {
         return Err("crash replay lost the approach, fall or impact event".into());
     }
-    let gains = session.skier_tune.balance;
-    balance(&mut session, gains);
+    let balance = session.skier_tune.balance;
+    let steady = session.skier_tune.steady;
+    if let Some(sim) = session.ride.sim_mut() {
+        sim.skier.tune.balance = balance;
+        sim.skier.tune.steady = steady;
+    }
     capture(
         "06-crash",
         &mut session,
