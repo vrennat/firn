@@ -284,9 +284,19 @@ impl Walk<'_> {
     }
     /// One step on, ending at the given angle.
     pub(super) fn go(&mut self, angle: f64) {
-        let run = STEP / cos(angle);
-        let bend = (angle - self.angle) / run;
-        self.speed = self.glider.glide(self.speed, angle, bend, run);
+        self.swerve(angle, 0.0, 0.0);
+    }
+    /// One step on for a skier who points `off` the fall line, as a slope, and
+    /// turns by `curve` radians a metre.
+    fn swerve(&mut self, angle: f64, off: f64, curve: f64) {
+        let run = STEP * sqrt(1.0 + off * off) / cos(angle);
+        // A turn presses on the snow as well.
+        let square = self.speed * self.speed;
+        let side = square * curve / G;
+        let press = (sqrt(1.0 + side * side) - 1.0) * G / square;
+        let bend = (angle - self.angle) / run + press;
+        let along = asin(sin(angle) / sqrt(1.0 + off * off));
+        self.speed = self.glider.glide(self.speed, along, bend, run);
         self.angle = angle;
         let height = self.height() + STEP * tan(angle);
         self.push(height);
@@ -502,12 +512,16 @@ impl Walk<'_> {
         self.slope(-t.pitch.to_radians(), 4.0);
         let (start, speed) = (self.z(), self.speed);
         let lean = tan(t.sweep.to_radians());
-        let k = 1.0 / (t.radius * lean);
+        // The radius at which the skier rides at the angle asked for.
+        let bank = tan(t.bank.to_radians());
+        let radius = speed * speed / (G * bank);
+        let k = 1.0 / (radius * lean);
         let swing = lean / k;
         let steps = (t.count as f64 * PI / k / STEP).round() as usize;
         let first = self.line.sections.len();
-        for _ in 0..steps {
-            self.go(self.angle);
+        for i in 0..steps {
+            let x = k * i as f64 * STEP;
+            self.swerve(self.angle, lean * cos(x), fabs(sin(x)) / radius);
         }
         let length = steps as f64 * STEP;
         for i in 0..steps {
@@ -518,7 +532,6 @@ impl Walk<'_> {
         }
         // At the usual speed the skier rides most of the way up the bank.
         let ride = 0.7 * TROUGH;
-        let bank = speed * speed / (t.radius * G);
         self.line.across.push(Across {
             from: start - 14.0,
             to: start + length + 14.0,
@@ -533,7 +546,7 @@ impl Walk<'_> {
             speed,
             half: TROUGH,
             side: 0.0,
-            sort: Sort::Turns { radius: t.radius },
+            sort: Sort::Turns { radius },
         });
     }
 
@@ -543,10 +556,20 @@ impl Walk<'_> {
         let first = self.line.sections.len();
         let apart = speed * h.beat;
         let steps = ((h.count as f64 + 0.5) * apart / STEP).round() as usize;
-        for _ in 0..steps {
-            self.go(self.angle);
-        }
         let k = PI / apart;
+        for i in 0..steps {
+            let x = k * (i as f64 * STEP - 0.8 * apart);
+            let (off, curve) = (h.side * k * sin(x), h.side * k * k * cos(x));
+            self.swerve(self.angle, fabs(off), fabs(curve));
+            // What a landing takes, a little below each lip.
+            let hop = (self.z() - start) / apart - 1.0;
+            let landed = hop >= 0.0 && hop.fract() * apart < STEP && hop < h.count as f64;
+            if landed {
+                let into = fmin(impact(h.soft) / self.speed, 0.6);
+                self.speed *= sqrt(1.0 - into * into);
+            }
+        }
+        let straight = |speed: f64| 0.1 * speed;
         for i in 0..steps {
             let x = (i + 1) as f64 * STEP;
             let ends = smoothstep(0.0, 0.7 * apart, x)
@@ -557,21 +580,34 @@ impl Walk<'_> {
             let lip = start + (0.8 + i as f64) * apart;
             let side = if i % 2 == 0 { h.side } else { -h.side };
             let speed = self.line.speeds[(lip / STEP) as usize];
-            // Off the slope at the angle that brings a skier back as softly.
-            let angle = asin(fmin(impact(h.soft) / speed, 0.6));
-            let air = 2.0 * impact(h.soft) / (G * cos(self.angle));
-            let ramp = 1.5 * angle * speed * speed / (self.build.press[0] * G);
+            let shape = |angle: f64| {
+                let ramp = 1.5 * angle * speed * speed / (self.build.press[0] * G);
+                (ramp, tan(angle) * (0.5 * ramp + straight(speed)))
+            };
+            // A skier comes down as hard as from the top of the hop.
+            let hop = |angle: f64| (speed * sin(angle)).powi(2) / (2.0 * G);
+            let (mut low, mut angle) = (0.0, 0.7);
+            for _ in 0..30 {
+                let middle = 0.5 * (low + angle);
+                if hop(middle) + shape(middle).1 < h.soft {
+                    low = middle;
+                } else {
+                    angle = middle;
+                }
+            }
+            let ramp = shape(angle).0;
+            let air = (speed * sin(angle) + impact(h.soft)) / (G * cos(self.angle));
             let kick = Kick {
                 lip,
                 side,
                 half: h.width,
                 slope: tan(angle),
                 ramp,
-                straight: 0.1 * speed,
+                straight: straight(speed),
             };
             self.line.features.push(Feature {
                 name: format!("{} {}", h.name, i + 1),
-                start: lip - ramp - 0.1 * speed,
+                start: lip - ramp - straight(speed),
                 at: lip,
                 end: lip + 1.3 * air * speed,
                 speed,

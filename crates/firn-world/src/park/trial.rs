@@ -117,33 +117,38 @@ fn stick(steer: f64) -> InputFrame {
     InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default())
 }
 
-/// Steers through the parts that need it.
+/// Steers through the parts that need it, and lines up for the next one.
 struct Rider<'a> {
-    feature: &'a Feature,
+    track: &'a Track,
     side: f64,
+    /// Adds to how high up the walls of a pipe the skier goes.
+    bold: f64,
 }
 
 impl<'a> Rider<'a> {
-    fn new(feature: &'a Feature) -> Self {
-        Self { feature, side: 1.0 }
-    }
-    /// `bold` adds to how high up a wall the skier goes. None for hands off.
-    fn steer(&mut self, track: &Track, sim: &Sim, bold: f64) -> Option<f64> {
-        // Rough snow turns a skier who never steers.
-        if track.plan.natural && sim.snapshot().com.z < self.feature.start {
-            return Some(0.5 * follow(track, sim));
+    fn new(track: &'a Track, bold: f64) -> Self {
+        Self {
+            track,
+            side: 1.0,
+            bold,
         }
-        match self.feature.sort {
-            Sort::Turns { .. } | Sort::Hit { .. } => Some(follow(track, sim)),
-            Sort::Pipe { half, .. } => {
-                let inside = self.feature.at..self.feature.end - 20.0;
-                Some(if inside.contains(&sim.snapshot().com.z) {
-                    swing(track, sim, half, 0.55 + 0.1 * bold, &mut self.side)
-                } else {
-                    follow(track, sim)
-                })
+    }
+    /// None for hands off, as on every takeoff.
+    fn steer(&mut self, sim: &Sim) -> Option<f64> {
+        let (track, z) = (self.track, sim.snapshot().com.z);
+        let on = track
+            .features()
+            .iter()
+            .find(|f| (f.start..f.end).contains(&z));
+        match on.map(|f| (f, &f.sort)) {
+            Some((_, Sort::Turns { .. } | Sort::Hit { .. })) => Some(follow(track, sim)),
+            Some((f, Sort::Pipe { half, .. })) if (f.at..f.end - 20.0).contains(&z) => {
+                let turn_at = 0.55 + 0.1 * self.bold;
+                Some(swing(track, sim, *half, turn_at, &mut self.side))
             }
-            _ => None,
+            Some((_, Sort::Pipe { .. })) => Some(follow(track, sim)),
+            Some(_) => None,
+            None => Some(0.5 * follow(track, sim)),
         }
     }
 }
@@ -270,18 +275,20 @@ pub fn attempt(world: &World, track: &Track, index: usize, entry: &Entry) -> Tol
     };
     let mut sim = sim(world, spawn, entry.ski);
     let mut watch = Watch::new(feature, &sim);
-    let mut rider = Rider::new(feature);
+    let mut rider = Rider::new(track, entry.aside);
+    // Mistakes stay as they are up to the lip.
+    let hands_off = !chained
+        && matches!(
+            feature.sort,
+            Sort::Jump(_) | Sort::Wall { .. } | Sort::Rollers | Sort::Garden
+        );
     let tap = feature.at - 0.5 * feature.speed;
     for _ in 0..(45.0 / TICK) as usize {
         let s = sim.snapshot();
         let since = (s.com.z - tap) / feature.speed;
-        let steer = if let Some(steer) = rider.steer(track, &sim, entry.aside) {
-            steer
-        } else if (0.0..0.1).contains(&since) {
-            -entry.tap
-        } else {
-            0.0
-        };
+        let tapped = f64::from((0.0..0.1).contains(&since)) * -entry.tap;
+        let steer = if hands_off { None } else { rider.steer(&sim) };
+        let steer = steer.unwrap_or(tapped);
         sim.step(world, &stick(steer));
         watch.look(world, track, &sim);
         if watch.told.fell.is_some() {
@@ -295,18 +302,18 @@ pub fn attempt(world: &World, track: &Track, index: usize, entry: &Entry) -> Tol
     watch.told
 }
 
-/// Glides down a whole lane from its start without pushing. Hands off, but for
-/// keeping to the track in banked turns and over rough snow. Tells how each part went, up to the first fall,
+/// Glides down a whole lane from its start without pushing, keeping to the track
+/// between the parts. Tells how each part went, up to the first fall,
 /// and the seconds it took.
 pub fn lap(world: &World, track: &Track, ski: SkiPreset) -> (Vec<Told>, f64) {
     let mut sim = sim(world, track.start(), ski);
     let mut told = Vec::new();
     let mut time = 0.0;
+    let mut rider = Rider::new(track, 0.0);
     for feature in track.features() {
         let mut watch = Watch::new(feature, &sim);
-        let mut rider = Rider::new(feature);
         while time < 150.0 {
-            let steer = rider.steer(track, &sim, 0.0).unwrap_or(0.0);
+            let steer = rider.steer(&sim).unwrap_or(0.0);
             sim.step(world, &stick(steer));
             time += TICK;
             watch.look(world, track, &sim);

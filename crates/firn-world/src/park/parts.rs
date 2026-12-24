@@ -99,9 +99,9 @@ pub struct Turns {
     pub name: String,
     pub count: usize,
     pub pitch: f64,
-    /// Tightest radius, m, and farthest the track points off the fall line,
-    /// degrees.
-    pub radius: f64,
+    /// How steep the snow is where the usual skier rides, and how far the track
+    /// points off the fall line, degrees.
+    pub bank: f64,
     pub sweep: f64,
 }
 
@@ -118,7 +118,7 @@ pub struct Hits {
     /// Distance from the middle, and half the width of a lip, m.
     pub side: f64,
     pub width: f64,
-    /// They throw a skier as high over the slope as this fall is deep, m.
+    /// They land as hard as stepping down this far onto the flat, m.
     pub soft: f64,
 }
 
