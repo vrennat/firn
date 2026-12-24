@@ -799,6 +799,14 @@ and dye, so they can be read in flat light. Holding restart goes back to the run
 of the part just tried. Robots ride every part as a test. `docs/parks.md` explains
 the file.
 
+**Halfmoon** (Playtest, 2026-12-24: "jumps and grinds and half pipes") is a place of
+curved walls: a superpipe after the FIS venue requirements (6.7 m walls, a 17° floor),
+with a second start that drops in over the lip, a mini pipe, a winding riverbed, a
+bowl, a spine, a wedge and a last wall. The walls are exact shapes laid over the grid.
+The player steers left up one wall and right up the next. Hidden help turns the body
+in the air and moves it toward or away from the wall by at most 0.25 g, never along
+the pipe. Away from curved walls the skier is unchanged, and a test holds it to that.
+
 A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
 rollover to 38°, a compression, a banked gully, moguls, a powder field over a
 firm base, an ice strip, a crust field, a seam between groomed and powder,

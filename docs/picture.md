@@ -163,6 +163,9 @@ Graphics time in ms:
 | Before this work, chase | 4,080 | 7.2 | 8.3 | 24.2 | 9.2, 8.5, 8.7, 7.8, 7.8 |
 | Now, Action cam | 4,080 | 8.4 | 9.3 | 24.6 | 11.6, 10.4, 9.0, 9.0, 8.9 |
 
+All of it was measured before the new skier, spray, scenery and tracks came in.
+The game with everything together has not been timed.
+
 The new picture costs the same as the old one in the same view. The Action cam
 costs about 1 ms more than the old chase view. Probably that is the far
 mountains, which now fill a third of the picture: their shader calls `noise`

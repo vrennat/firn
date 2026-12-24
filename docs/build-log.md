@@ -8,16 +8,8 @@ a separate checkout and is merged into `main`.
 
 | In progress | Branch | Who |
 | --- | --- | --- |
-| Physics and ski feel | `work/ski-feel` | Agent |
-| Snow spray | `work/spray` | Agent |
-| Distant and repeated trails | `work/powder-look` | Agent |
-| Terrain park and jumps | `work/park` | Agent |
-| Rails and boxes | `work/grinds` | Agent |
-| Half pipes and bowls | `work/half-pipe` | Agent |
-| New mountains, twelve in the end | `work/new-mountains` | Agent |
-| Scenery | `work/scenery` | Agent |
-| The skier, clothes and wardrobe | `work/skier-model` | Agent |
-| Cameras, light, sharpness and speed of the picture | `work/camera-look` | Agent |
+| Shallower marks on ice, marks of a fallen body, combed edges of powder turns | `work/powder-look` | Agent |
+| The hip that sinks after a hard stop | `work/ski-feel` | Agent |
 
 Next after these: the two-Mac multiplayer trial, stage 1 of
 [multiplayer.md](multiplayer.md).
