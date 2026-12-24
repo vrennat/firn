@@ -825,6 +825,24 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
     }
+    let crash_clip = session
+        .replay_buffer
+        .freeze_through(session.ride.snapshot());
+    if !crash_clip
+        .snapshots
+        .iter()
+        .any(|s| s.snapshot.mode != SkierMode::Crashed)
+        || !crash_clip
+            .snapshots
+            .iter()
+            .any(|s| s.snapshot.mode == SkierMode::Crashed)
+        || !crash_clip
+            .events
+            .iter()
+            .any(|e| matches!(e.event, SimEvent::Crash { .. }))
+    {
+        return Err("crash replay lost the approach, fall or impact event".into());
+    }
     session.settings.assist = saved_assist;
     session.sync_settings_to_subsystems();
     capture(
@@ -1035,11 +1053,77 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     )?;
 
     session.apply_command(UiCommand::Back);
+    verify_mountain_recording(&mut session)?;
     session.apply_command(UiCommand::Quit);
     if !session.quit_requested {
         return Err("quit command did not set quit_requested".into());
     }
     println!("scenario shell completed cleanly");
+    Ok(())
+}
+
+/// Exercise the same native recorder and playback entry points as the panel.
+/// Compare the full serialized tick, including signs of zero and discrete events.
+#[cfg(not(target_arch = "wasm32"))]
+fn verify_mountain_recording(session: &mut GameSession) -> Result<(), String> {
+    use firn_sim::{input::Buttons, sim::TICK, snapshot::SimEvent};
+    session.start_recording();
+    let mut ticks = Vec::new();
+    let mut restarts = 0;
+    for i in 0..1000 {
+        let buttons = match i {
+            10 => Buttons::POLE_PUSH,
+            125 => Buttons::SET_PIN,
+            250..850 => Buttons::RESTART,
+            _ => Buttons::default(),
+        };
+        let steer = if i < 500 { 0.23 } else { -0.14 };
+        let input = InputFrame::from_axes(steer, 0.1, 0.2, 0.0, buttons);
+        session.step_frame(TICK, input, DVec2::ZERO, MenuActions::default());
+        let tick = session.ride.snapshot();
+        restarts += usize::from(tick.events.contains(&SimEvent::Restart));
+        ticks.push(tick.clone());
+    }
+    if restarts != 1 {
+        return Err(format!("expected one recorded restart, got {restarts}"));
+    }
+    let tape = session
+        .ride
+        .stop_recording()
+        .ok_or("recording stopped early")?;
+    let text = ron::to_string(&tape).map_err(|e| e.to_string())?;
+    session.settings.scheme = match session.settings.scheme {
+        firn_sim::input::ControlScheme::PopDrift => firn_sim::input::ControlScheme::ExtendFlex,
+        _ => firn_sim::input::ControlScheme::PopDrift,
+    };
+    session.start_playback(ron::from_str(&text).map_err(|e| e.to_string())?)?;
+    for expected in &ticks {
+        if expected.tick % 100 == 0 {
+            session.sync_settings_to_subsystems();
+        }
+        session.step_frame(
+            TICK,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        let actual = session.ride.snapshot();
+        if ron::to_string(actual).map_err(|e| e.to_string())?
+            != ron::to_string(expected).map_err(|e| e.to_string())?
+        {
+            return Err(format!(
+                "mountain recording diverged at tick {}",
+                expected.tick
+            ));
+        }
+    }
+    if session.ride.is_playing_back() {
+        return Err("playback outlasted recorded ticks".into());
+    }
+    println!(
+        "matched {} complete mountain snapshots after input RON round trip",
+        ticks.len()
+    );
     Ok(())
 }
 
