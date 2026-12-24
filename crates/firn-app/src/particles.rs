@@ -21,10 +21,10 @@ use wgpu::*;
 
 /// Throws kept, and pieces drawn for each.
 const CAP: usize = 1024;
-const COPIES: usize = 48;
+const COPIES: usize = 64;
 const WEATHER: usize = 8192;
 /// Room for the soft puffs, which only some of the pieces are.
-const PUFFS: usize = 12288;
+const PUFFS: usize = 16384;
 const PUFF: usize = 64;
 const FLAKE: usize = 48;
 /// Cells that tell how thick the spray is, across, up and along, as in the

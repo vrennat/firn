@@ -463,7 +463,11 @@ mod tests {
         for firm in [looks.groomed, looks.ice, looks.wet] {
             assert_eq!(firm.dust, 0.);
             assert!(firm.air > looks.powder.air, "firm grains fly further");
-            assert!(firm.puff < 0.6 * looks.powder.puff && firm.rise < looks.powder.rise);
+            assert!(
+                firm.puff < 0.8 * looks.powder.puff
+                    && firm.dense < 0.5 * looks.powder.dense
+                    && firm.rise < looks.powder.rise
+            );
         }
         // Ice is a thin short scrape that flashes.
         assert!(looks.ice.body < 0.4 * looks.powder.body && looks.ice.hold < looks.groomed.hold);

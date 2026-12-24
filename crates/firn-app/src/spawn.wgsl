@@ -260,9 +260,9 @@ fn thrown(i: u32, copies: u32) {
         // It leaves the ski packed and white, and thins as it spreads. The same
         // snow over a wider puff covers less.
         let grown = .5 + 1.15 * sqrt(age) + select(0., .35, kind == DUST);
-        let radius = seed.shares.w * seed.v.w * (.65 + .7 * r.y) * grown;
+        let radius = seed.shares.w * seed.v.w * (.65 + .7 * r.y) * mix(.6, 1., load) * grown;
         let depth = seed.more.w * select(1., .3, kind == DUST) / (grown * grown)
-            * smoothstep(0., .035, t) * (1. - age * age) * (.6 + .4 * load);
+            * smoothstep(0., .035, t) * (1. - age) * (1. + .6 * age) * mix(.3, 1., load);
         soft(p, radius, depth, vec3f(r.x, age, wet), velocity);
         return;
     }
@@ -348,7 +348,7 @@ fn count() -> u32 {
     let out = -slope / max(steep, .0001) * steep / (steep + .35 * thick(p) + .2);
     // Snow is white: light that is scattered once is scattered on, not lost, so
     // deep inside it is dimmer but never dark.
-    let sun = max(exp(-.55 * through), .5 * exp(-.09 * through));
+    let sun = max(exp(-.5 * through), .62 * exp(-.06 * through));
     puffs[id.x].v.w = max(exp(-.4 * above), .55 * exp(-.05 * above));
     puffs[id.x].light = vec4f(out, sun);
     atomicAdd(&bins[slice(p)], 1u);

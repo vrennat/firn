@@ -15,7 +15,7 @@
 // run: how much of the snow is seen when the ski runs straight and cuts nothing.
 // life: time a grain can be seen, s.
 (
-    powder: (body: 0.42, clods: 0.02, dust: 0.10, puff: 0.15, dense: 0.95, hold: 0.62, clod: 0.009, grain: 0.0022,
+    powder: (body: 0.56, clods: 0.02, dust: 0.1, puff: 0.145, dense: 0.6, hold: 0.62, clod: 0.009, grain: 0.0022,
         air: 0.30, fan: 0.9, rise: 1.6, scatter: 0.16, glitter: 0.5, wet: 0.0, full: 0.05, run: 0.05, life: 0.9),
     groomed: (body: 0.5, clods: 0.015, dust: 0.0, puff: 0.11, dense: 0.22, hold: 0.4, clod: 0.005, grain: 0.0020,
         air: 0.50, fan: 1.0, rise: 1.0, scatter: 0.10, glitter: 0.8, wet: 0.0, full: 0.003, run: 0.08, life: 0.7),
@@ -27,7 +27,7 @@
         air: 0.55, fan: 1.0, rise: 1.1, scatter: 0.20, glitter: 0.9, wet: 0.0, full: 0.03, run: 0.1, life: 0.7),
     wet: (body: 0.42, clods: 0.14, dust: 0.0, puff: 0.085, dense: 0.42, hold: 0.42, clod: 0.009, grain: 0.0034,
         air: 1.0, fan: 0.9, rise: 1.5, scatter: 0.12, glitter: 0.6, wet: 0.55, full: 0.0007, run: 0.15, life: 0.7),
-    hoar: (body: 0.38, clods: 0.01, dust: 0.14, puff: 0.15, dense: 0.80, hold: 0.60, clod: 0.007, grain: 0.0028,
+    hoar: (body: 0.52, clods: 0.01, dust: 0.14, puff: 0.145, dense: 0.52, hold: 0.60, clod: 0.007, grain: 0.0028,
         air: 0.26, fan: 0.9, rise: 1.6, scatter: 0.22, glitter: 2.0, wet: 0.0, full: 0.04, run: 0.05, life: 0.9),
     rock: (body: 0.05, clods: 0.10, dust: 0.0, puff: 0.04, dense: 0.3, hold: 0.2, clod: 0.006, grain: 0.0022,
         air: 0.9, fan: 1.0, rise: 0.6, scatter: 0.2, glitter: 0.0, wet: 0.6, full: 0.01, run: 0.2, life: 0.5),
