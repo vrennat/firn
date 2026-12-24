@@ -165,6 +165,8 @@ pub struct Plan {
     pub turn: f64,
     /// Pull on the whole skier, m/s².
     pub guide: DVec3,
+    /// Pull on the body alone, square to the snow, m/s².
+    pub lift: DVec3,
     /// The lean the body should have by now, rad, and how fast it changes, rad/s.
     pub lean: [f64; 2],
 }
@@ -232,6 +234,6 @@ pub fn steady(t: &SteadyTuning, f: &Sense, drive: &Drive, given: [DVec3; 2], mas
         skis: -f.normal * (lerp(turn, step, standing) * drive.grounded),
         hold: f.heading * (fmin(back * t.hold[0], t.hold[1]) * ground),
         guide: plan.guide,
-        catch,
+        catch: catch + plan.lift * mass,
     }
 }

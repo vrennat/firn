@@ -328,12 +328,22 @@ impl Flight {
             smoothstep(c.open[0], c.open[1], far) * smoothstep(c.close[1], c.close[0], far);
 
         // --- What the player asks for ---
-        let asked = s.control.draw * up;
+        // The right stick down is a grab, and so is to a side, with that hand.
+        let beside = s.control.side.abs();
+        let asked = if beside > s.control.draw.abs() {
+            beside * up
+        } else {
+            s.control.draw * up
+        };
         let grab =
             asked > 0.4 && size > 0.3 && self.left > c.grab_secs[usize::from(self.grab.pos > 0.2)];
         if grab && self.grab.pos < 0.1 {
-            // The hand on the side of the stick, or the one of this flight.
-            let stick = s.control.stick;
+            // The hand on the side of the sticks, or the one of this flight.
+            let stick = if beside > 0.25 {
+                s.control.side
+            } else {
+                s.control.stick
+            };
             self.side = if stick.abs() > 0.25 {
                 -stick.signum()
             } else {

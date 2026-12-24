@@ -82,11 +82,11 @@ pub struct PushTuning {
 impl Default for PushTuning {
     fn default() -> Self {
         Self {
-            force: [420.0, 700.0],
+            force: [750.0, 1200.0],
             deep: 0.2,
             stroke: 0.5,
             every: 0.85,
-            fastest: 9.0,
+            fastest: 10.0,
         }
     }
 }
@@ -414,8 +414,8 @@ impl Sim {
             }
         }
         let speed = self.skier.velocity().length();
-        let able = speed < t.fastest && self.air < 0.05 && input.left() < 0.5;
-        let wanted = input.buttons.has(Buttons::POLE_PUSH) || self.push_again;
+        let able = speed < t.fastest && self.air < 0.05 && input.slow() < 0.5;
+        let wanted = input.go() > 0.5 || self.push_again;
         if self.poling.is_none() {
             self.push_again = false;
             if wanted && able {
@@ -704,6 +704,7 @@ impl Sim {
             },
             stick: c.turn,
             draw: c.draw,
+            side: c.side,
             ..out.control
         };
         out.grind = s.grind.snap(terrain);

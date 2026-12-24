@@ -104,14 +104,13 @@ to the device last used. There is one control setup:
 | Action | Xbox | PlayStation | Keyboard / Mouse |
 | --- | --- | --- | --- |
 | Turn (tip and steer skis) | Left Stick Left/Right | Left Stick Left/Right | `A` / `D` |
-| Lean forward / back | Left Stick Up/Down | Left Stick Up/Down | `W` / `S` |
-| Extend legs (press skis). In the air: stretch out | `RT` | `R2` | `Space` |
-| Slow down: a wedge. Held while turning: a hard stop. In the air: a grab | `LT` | `L2` | `Shift` |
-| Tuck to go faster | Stick up + `LT` | Stick up + `L2` | `W` + `Shift` |
-| Push off (hold to keep pushing) | `A` | Cross | `Enter` |
+| Go: push off when slow, tuck when fast | `RT` or `A` | `R2` or Cross | `W` or `Enter` |
+| Slow down: a wedge. Held while turning: a hard stop | `LT` | `L2` | `S` or `Shift` |
+| Crouch, let go to pop. In the air: grab | Right Stick Down | Right Stick Down | `Space` |
+| Stand tall. In the air: stretch out | Right Stick Up | Right Stick Up | `E` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
-| Look around | Right Stick | Right Stick | Arrow keys / Right-drag |
+| Look around | Hold `LB` + Right Stick | Hold `L1` + Right Stick | Arrow keys / Right-drag |
 | Change camera, also in a replay | `RB` (replay: D-pad up) | `R1` (replay: D-pad up) | `C` |
 | Look back at your line | `View` | `Create` | `L` or `Tab` |
 | Pause / Back | `Start` / `B` | `Options` / Circle | `Esc` (`Backspace` for Back) |
@@ -127,11 +126,12 @@ Native hotkeys:
 - `-` / `=` — lower / raise master volume
 
 Turning is all you need: let go to glide straight, and turn across the hill to
-slow down. `LT` / `Shift` on its own sets the skis in a wedge. To stop quickly,
-hold it together with a turn.
+slow down. `RT` / `W` goes faster. `LT` / `S` on its own sets the skis in a wedge.
+To stop quickly, hold it together with a turn. Crouch before a lip and let go on top
+of it to jump.
 
 On rails, ski up to one and the skier gets on by themselves; tap to the side to turn
-the skis, hold to step off, `RT` / `Space` to pop off. In a pipe, steer left up one
+the skis, hold to step off, crouch and let go to pop off. In a pipe, steer left up one
 wall and right up the next.
 
 ## Your skier

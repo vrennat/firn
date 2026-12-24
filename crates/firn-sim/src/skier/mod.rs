@@ -7,6 +7,7 @@
 
 mod control;
 mod flight;
+mod pop;
 mod ride;
 mod steady;
 mod tuning;
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
 pub use flight::{Flight, FlightTuning};
+pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
 pub use tuning::SkierTuning;

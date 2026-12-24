@@ -14,7 +14,7 @@ use firn_sim::test_hill::Plane;
 mod knobs;
 
 fn stick(steer: f64, right: f64, left: f64) -> InputFrame {
-    InputFrame::from_axes(steer, 0.0, right, left, Buttons::default())
+    InputFrame::from_axes(steer, 0.0, 0.0, left, Buttons::default()).with_body(right, 0.0)
 }
 
 fn level(v: DVec3) -> DVec3 {

@@ -360,7 +360,8 @@ fn held_controls_remain_visible_after_cruise_adapts() {
             Default::default(),
         );
         let mut anim = Animator::new(&CharacterTuning::default());
-        let held = InputFrame::from_axes(0., stance, extend, flex, Buttons::default());
+        let held =
+            InputFrame::from_axes(0., stance, 0., flex, Buttons::default()).with_body(extend, 0.);
         let mut height = 0.;
         let mut pitch = 0.;
         let mut knee = 0.;

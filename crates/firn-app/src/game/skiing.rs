@@ -103,11 +103,7 @@ impl GameSession {
         } else {
             InputFrame {
                 buttons: Buttons(input.buttons.0 & !self.menu_buttons.0),
-                right_trigger: if self.menu_extend {
-                    0
-                } else {
-                    input.right_trigger
-                },
+                body: if self.menu_space { 0 } else { input.body },
                 ..input
             }
         };
@@ -196,7 +192,7 @@ impl GameSession {
             return;
         }
         let orbit = DVec2::new(look.x + input.steer() * 0.9, look.y + input.stance() * 0.7);
-        let zoom = input.right() - input.left();
+        let zoom = input.go() - input.slow();
         self.last_view = self.camera.look_back_view(
             &self.trail,
             self.last_snapshot.com,
@@ -247,7 +243,7 @@ impl GameSession {
             if player.is_free_orbit() {
                 let yaw = (look.x + input.steer()) * dt_clamped * 1.8;
                 let pitch = (look.y + input.stance()) * dt_clamped * 1.2;
-                let zoom = (input.left() - input.right()) * dt_clamped * 9.0;
+                let zoom = (input.slow() - input.go()) * dt_clamped * 9.0;
                 if yaw.abs() > 1e-5 || pitch.abs() > 1e-5 || zoom.abs() > 1e-5 {
                     orbit_camera(player, yaw, pitch, zoom);
                 }
