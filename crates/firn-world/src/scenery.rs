@@ -169,6 +169,11 @@ impl Model {
                 Ball(0., 0.1, 0., 0.28),
                 Ball(0.34, 0.1, 0., 0.27),
                 Ball(0.68, 0.1, 0., 0.24),
+                Ball(-1., 0.05, -0.12, 0.25),
+                Ball(1., 0.05, -0.12, 0.25),
+                Ball(-0.5, 0.1, -0.45, 0.36),
+                Ball(0.2, 0.1, -0.48, 0.4),
+                Ball(0.72, 0.05, -0.44, 0.32),
             ],
             Self::Serac => &[Ball(-0.2, 0.3, 0., 0.46), Ball(0.25, 0.3, 0., 0.42)],
             Self::Hut | Self::RimeHut => &[
@@ -270,6 +275,15 @@ impl Model {
                     2.5
                 }
             }
+        }
+    }
+    /// The mouth of its chimney, if somebody keeps a fire there.
+    fn chimney(self) -> Option<DVec3> {
+        match self {
+            Self::Refuge => Some(DVec3::new(3.8, 11.4, -1.2)),
+            Self::Hut => Some(DVec3::new(1.9, 5.4, -0.9)),
+            Self::Chalet => Some(DVec3::new(2.6, 9., -1.)),
+            _ => None,
         }
     }
     /// Half of the level ground that is dug out for it, in units of the model.
@@ -589,7 +603,8 @@ pub(crate) struct Lines {
     m: usize,
     /// Metres to the nearest line, capped at `FAR`.
     off: Vec<f32>,
-    keep: Vec<bool>,
+    /// 0 on the way in to a jump and where it lands, 1 a little away from there.
+    free: Vec<f32>,
 }
 const FAR: f64 = 96.;
 /// Room for a skier on either side of a line, m.
@@ -599,7 +614,7 @@ impl Lines {
         let mut lines = Self {
             m,
             off: vec![FAR as f32; m * m],
-            keep: vec![false; m * m],
+            free: vec![1.; m * m],
         };
         let posts = |c: f64, r: f64| {
             (((c - r) / 4.).ceil().max(0.) as usize)..=(((c + r) / 4.) as usize).min(m - 1)
@@ -621,32 +636,31 @@ impl Lines {
         }
         for jump in mountain.jumps() {
             let ((x, z), (dx, dz)) = mountain.lip(jump);
-            for b in posts(z, 80.) {
-                for a in posts(x, 80.) {
+            for b in posts(z, 96.) {
+                for a in posts(x, 96.) {
                     let (p, q) = (a as f64 * 4. - x, b as f64 * 4. - z);
                     let run = p * dx + q * dz;
-                    let side = (p * dz - q * dx).abs();
-                    if (-44. ..74.).contains(&run) && side < 1.6 * jump.width + 3. {
-                        lines.keep[b * m + a] = true;
-                    }
+                    let side = (p * dz - q * dx).abs() - 1.6 * jump.width - 3.;
+                    let past = (-44. - run).max(run - 74.).max(0.);
+                    let free = &mut lines.free[b * m + a];
+                    let away = smoothstep(0., 16., past.hypot(side.max(0.)));
+                    *free = free.min(away as f32);
                 }
             }
         }
         lines
     }
-    fn posts(&self, x: f64, z: f64) -> [(usize, f64); 4] {
-        crate::weights(x, z, 4., self.m)
+    fn read(&self, map: &[f32], x: f64, z: f64) -> f64 {
+        let near = crate::weights(x, z, 4., self.m);
+        near.iter().map(|&(k, w)| w * f64::from(map[k])).sum()
     }
     /// Metres to the nearest line.
     pub fn off(&self, x: f64, z: f64) -> f64 {
-        let near = self.posts(x, z);
-        near.iter().map(|&(k, w)| w * f64::from(self.off[k])).sum()
+        self.read(&self.off, x, z)
     }
-    /// The way in to a jump or where it lands.
-    fn jump(&self, x: f64, z: f64) -> bool {
-        self.posts(x, z)
-            .iter()
-            .any(|&(k, w)| w > 0. && self.keep[k])
+    /// 0 on the way in to a jump or where it lands, 1 a little away from there.
+    pub fn free(&self, x: f64, z: f64) -> f64 {
+        self.read(&self.free, x, z)
     }
 }
 
@@ -689,6 +703,8 @@ pub(crate) struct Props {
     /// Feet of flocks and plumes on the snow.
     pub flocks: Vec<(Flock, DVec3)>,
     pub plumes: Vec<(Plume, DVec3)>,
+    /// How many plumes come from the data. Smoke from chimneys follows them.
+    open: usize,
     /// Circles that the forest keeps out of, and strips under lifts.
     rooms: Vec<(DVec2, f64)>,
     side: usize,
@@ -727,6 +743,7 @@ impl Props {
                 variant: rng.next_u32() >> 1,
             });
         };
+        let lines = Lines::new(mountain, world.side.m());
         for place in &scenery.places {
             let (at, down) = place.at.find(mountain);
             put(
@@ -746,9 +763,8 @@ impl Props {
             }
         }
         for lift in &scenery.lifts {
-            p.string(lift, &mut put, height);
+            p.string(lift, &lines, &mut put, height);
         }
-        let lines = Lines::new(mountain, world.side.m());
         for (i, rule) in scenery.scatter.iter().enumerate() {
             p.strew(rule, seed ^ (0x51 * (i as u64 + 1)), world, &lines);
         }
@@ -762,6 +778,7 @@ impl Props {
             p.plumes
                 .push((*f, DVec3::new(at.x, height(at.x, at.y), at.y)));
         }
+        p.open = p.plumes.len();
         for (k, t) in p.things.iter().enumerate() {
             p.bins[bin(side, t.position)].push(k as u32);
         }
@@ -776,6 +793,7 @@ impl Props {
     fn string(
         &mut self,
         lift: &Lift,
+        lines: &Lines,
         put: &mut impl FnMut(&mut Self, Model, DVec2, DVec2, f64, f64),
         height: &dyn Fn(f64, f64) -> f64,
     ) {
@@ -788,8 +806,15 @@ impl Props {
         let (mut posts, mut tops) = (vec![], vec![]);
         let last = lift.towers + 1;
         for k in 0..=last {
-            let at = a.lerp(b, k as f64 / last as f64);
             let ends = k == 0 || k == last;
+            // A tower steps along the rope until it stands clear of every line.
+            let steps = (0..=12).flat_map(|i| [f64::from(i) * 4., f64::from(i) * -4.]);
+            let spot = |step: f64| a.lerp(b, k as f64 / last as f64) + up * step;
+            let clear = |p: &DVec2| lines.off(p.x, p.y) > OPEN + 2.;
+            let at = match ends {
+                true => spot(0.),
+                false => steps.map(spot).find(clear).unwrap_or(spot(0.)),
+            };
             let top = if ends { 4.6 } else { lift.height };
             tops.push(top);
             posts.push(DVec3::new(at.x, height(at.x, at.y) + top, at.y));
@@ -859,7 +884,7 @@ impl Props {
             let (chance, pick, grow, angle) = (rng.unit(), rng.unit(), rng.unit(), rng.unit());
             let variant = rng.next_u32() >> 1;
             let off = lines.off(x, z);
-            if off < rule.off_line.0 || off > rule.off_line.1 || lines.jump(x, z) {
+            if off < rule.off_line.0 || off > rule.off_line.1 || lines.free(x, z) < 0.3 {
                 continue;
             }
             if edge > f64::MIN && chance >= smoothstep(edge - 0.02, edge + 0.22, group(x, z)) {
@@ -943,6 +968,7 @@ impl Props {
                 });
             }
         }
+        self.kindle();
     }
     /// Lifts everything onto new snow.
     pub fn settle(&mut self, height: &dyn Fn(f64, f64) -> f64) {
@@ -959,6 +985,27 @@ impl Props {
             foot.y = height(foot.x, foot.z);
         }
         self.stand();
+    }
+    /// Smoke over every house with a fire. It stands on its chimney, not on the snow.
+    fn kindle(&mut self) {
+        self.plumes.truncate(self.open);
+        for t in &self.things {
+            let Some(mouth) = t.model.chimney() else {
+                continue;
+            };
+            // Not everybody in the village is at home.
+            if t.model == Model::Chalet && t.variant % 5 < 2 {
+                continue;
+            }
+            let at = t.point(mouth) - DVec3::Y * t.sink;
+            let smoke = Plume {
+                what: Haze::Smoke,
+                at: Spot::At(at.x, at.z),
+                height: 0.,
+                size: if t.model == Model::Refuge { 1.3 } else { 1. },
+            };
+            self.plumes.push((smoke, at));
+        }
     }
     /// Whether the forest has to leave this spot free.
     pub fn taken(&self, x: f64, z: f64) -> bool {

@@ -1,26 +1,55 @@
 //! Shapes the snow beside the marked lines: crests, rises, creek beds and wind
-//! drifts. The middle of a line keeps the shape its run gave it.
+//! drifts. In the middle of a line only a quarter of the drifts is left, as a swell.
 use crate::{
     Mountain,
-    generate::noise,
+    generate::{CARVED, noise},
     scenery::{Lines, Model, OPEN, Scenery, Shape, beside, turned},
 };
 use firn_sim::math::{lerp, sin, smoothstep};
 use glam::DVec2;
 
 /// How much of the drifts is left in the middle of a line.
-const UNDERFOOT: f64 = 0.16;
+const UNDERFOOT: f64 = 0.25;
 
-/// `h` has posts every 2 m, `n` to a row.
-pub(crate) fn sculpt(mountain: &Mountain, h: &mut [f32], n: usize) {
+/// Heights every 2 m, `n` to a row, and what was done to the ground every 4 m.
+pub(crate) struct Snowscape<'a> {
+    pub h: &'a mut [f32],
+    pub mask: &'a mut [u8],
+    pub n: usize,
+}
+impl Snowscape<'_> {
+    /// Snow keeps the edges of the shape at post `k`.
+    fn keep(&mut self, k: usize) {
+        let m = self.n.div_ceil(2);
+        self.mask[k / self.n / 2 * m + k % self.n / 2] |= CARVED;
+    }
+    fn ground(&self, p: DVec2) -> f64 {
+        let near = crate::weights(p.x, p.y, 2., self.n);
+        near.iter().map(|&(k, w)| f64::from(self.h[k]) * w).sum()
+    }
+    /// Calls `visit` with every post within `reach` of `at` along each axis.
+    fn each(&mut self, at: DVec2, reach: f64, mut visit: impl FnMut(&mut Self, usize, DVec2)) {
+        let n = self.n;
+        let posts = |c: f64| {
+            (((c - reach) * 0.5).max(0.) as usize)..=(((c + reach) * 0.5) as usize).min(n - 1)
+        };
+        for j in posts(at.y) {
+            for i in posts(at.x) {
+                visit(self, j * n + i, DVec2::new(i as f64 * 2., j as f64 * 2.));
+            }
+        }
+    }
+}
+
+pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
     let scenery = &mountain.scenery;
     let seed = mountain.seed;
     if *scenery == Scenery::default() {
         return;
     }
-    let lines = Lines::new(mountain, n.div_ceil(2));
+    let lines = Lines::new(mountain, land.n.div_ceil(2));
     if scenery.drifts > 0. {
-        drift(&lines, scenery.drifts, seed, h, n);
+        drift(&lines, scenery.drifts, seed, land);
     }
     for shape in &scenery.shapes {
         match *shape {
@@ -33,7 +62,7 @@ pub(crate) fn sculpt(mountain: &Mountain, h: &mut [f32], n: usize) {
                 };
                 let axis = turned(down, turn);
                 let left = DVec2::new(axis.y, -axis.x);
-                each(at, length * 0.5 + 2. * width, n, |k, p| {
+                land.each(at, length * 0.5 + 2. * width, |land, k, p| {
                     let (run, side) = ((p - at).dot(axis), (p - at).dot(left) * near);
                     let wander = 0.32 * width * noise(seed ^ 57, run / 19., at.x);
                     let side = side + wander;
@@ -48,18 +77,21 @@ pub(crate) fn sculpt(mountain: &Mountain, h: &mut [f32], n: usize) {
                     let t = (1. - slope).max(0.);
                     // Straight to the crest, eased out at the foot.
                     let rise = height * crest * t * smoothstep(0., 0.35, t);
-                    h[k] += (rise * open(&lines, p)) as f32;
+                    land.h[k] += (rise * open(&lines, p)) as f32;
+                    if rise > 0.3 {
+                        land.keep(k);
+                    }
                 });
             }
             Shape::Knoll(spot, radius, height) => {
                 let (at, _) = spot.find(mountain);
-                let top = ground(h, n, at) + height;
-                each(at, 1.25 * radius, n, |k, p| {
+                let top = land.ground(at) + height;
+                land.each(at, 1.25 * radius, |land, k, p| {
                     let edge = radius * (1. + 0.14 * noise(seed ^ 59, p.x / 9., p.y / 9.));
                     let d = p.distance(at) / edge;
                     let t = smoothstep(1., 0.62, d) * open(&lines, p);
                     let level = top - 0.8 * d * d;
-                    h[k] = lerp(f64::from(h[k]), level, t) as f32;
+                    land.h[k] = lerp(f64::from(land.h[k]), level, t) as f32;
                 });
             }
             Shape::Creek(line, from, to, side, width, depth) => {
@@ -70,7 +102,7 @@ pub(crate) fn sculpt(mountain: &Mountain, h: &mut [f32], n: usize) {
                     let (p, _) = beside(mountain, line, at, side + bend);
                     let end = smoothstep(from as f64, from as f64 + 40., along)
                         * smoothstep(to as f64, to as f64 - 40., along);
-                    each(p, width, n, |k, q| {
+                    land.each(p, width, |_, k, q| {
                         let t = (1. - q.distance_squared(p) / (width * width)).max(0.);
                         // Undercut banks over a flat bed.
                         let cut = depth * end * smoothstep(0., 0.62, t);
@@ -79,7 +111,8 @@ pub(crate) fn sculpt(mountain: &Mountain, h: &mut [f32], n: usize) {
                     });
                 }
                 for (k, cut) in near {
-                    h[k] -= cut as f32;
+                    land.h[k] -= cut as f32;
+                    land.keep(k);
                 }
             }
         }
@@ -91,41 +124,29 @@ pub(crate) fn sculpt(mountain: &Mountain, h: &mut [f32], n: usize) {
     let ends = scenery.lifts.iter().flat_map(|l| [l.from, l.to]);
     let stations = ends.map(|at| (at.into(), Model::Station.pad().unwrap_or(0.)));
     for (at, radius) in houses.chain(stations) {
-        level(&lines, at, radius, h, n);
+        level(&lines, at, radius, land);
     }
 }
 
 /// Digs level ground for a house into the slope.
-fn level(lines: &Lines, at: DVec2, radius: f64, h: &mut [f32], n: usize) {
-    let floor = ground(h, n, at);
-    each(at, 1.9 * radius, n, |k, p| {
+fn level(lines: &Lines, at: DVec2, radius: f64, land: &mut Snowscape) {
+    let floor = land.ground(at);
+    land.each(at, 1.9 * radius, |land, k, p| {
         let t = smoothstep(1.9, 1., p.distance(at) / radius) * open(lines, p);
-        h[k] = lerp(f64::from(h[k]), floor, t) as f32;
+        land.h[k] = lerp(f64::from(land.h[k]), floor, t) as f32;
     });
 }
 
-/// 0 in the middle of a line, 1 beside it.
+/// 0 in the middle of a line and at a jump, 1 beside them.
 fn open(lines: &Lines, p: DVec2) -> f64 {
-    smoothstep(OPEN - 2., OPEN + 7., lines.off(p.x, p.y))
+    smoothstep(OPEN - 2., OPEN + 7., lines.off(p.x, p.y)) * lines.free(p.x, p.y)
 }
-fn ground(h: &[f32], n: usize, p: DVec2) -> f64 {
-    let near = crate::weights(p.x, p.y, 2., n);
-    near.iter().map(|&(k, w)| f64::from(h[k]) * w).sum()
-}
-/// Calls `visit` with every post within `reach` of `at` along each axis.
-fn each(at: DVec2, reach: f64, n: usize, mut visit: impl FnMut(usize, DVec2)) {
-    let posts =
-        |c: f64| (((c - reach) * 0.5).max(0.) as usize)..=(((c + reach) * 0.5) as usize).min(n - 1);
-    for j in posts(at.y) {
-        for i in posts(at.x) {
-            visit(j * n + i, DVec2::new(i as f64 * 2., j as f64 * 2.));
-        }
-    }
-}
-
-/// Long, low crests across the slope, blown steep on their lee side.
-fn drift(lines: &Lines, height: f64, seed: u64, h: &mut [f32], n: usize) {
-    let bed = h.to_vec();
+/// Long, low crests that run down the slope at a slant, steep on their west side,
+/// which lies in shade while the sun is low. A skier crosses them slowly, so that
+/// they are felt as a gentle swell.
+fn drift(lines: &Lines, height: f64, seed: u64, land: &mut Snowscape) {
+    let n = land.n;
+    let bed = land.h.to_vec();
     for j in 2..n - 2 {
         for i in 2..n - 2 {
             let k = j * n + i;
@@ -137,16 +158,19 @@ fn drift(lines: &Lines, height: f64, seed: u64, h: &mut [f32], n: usize) {
             }
             let steep = f64::from((bed[k + 2] - bed[k - 2]).hypot(bed[k + 2 * n] - bed[k - 2 * n]));
             let gentle = smoothstep(0.95, 0.6, steep / 8.);
-            let share = UNDERFOOT + (1. - UNDERFOOT) * smoothstep(8., 26., off);
-            // Crests lie across the wind, which comes over the ridge from the west.
-            let (a, b) = (0.86 * x + 0.5 * z, 0.86 * z - 0.5 * x);
-            let warp = 7. * noise(seed ^ 61, x / 47., z / 47.);
-            let t = (b + warp) / 27. + 0.7 * noise(seed ^ 62, a / 80., b / 55.);
+            let share = UNDERFOOT + (1. - UNDERFOOT) * smoothstep(8., 20., off);
+            let (a, b) = (0.43 * x - 0.9 * z, -0.9 * x - 0.43 * z);
+            let warp = 9. * noise(seed ^ 61, x / 47., z / 47.);
+            let t = (b + warp) / 23. + 0.9 * noise(seed ^ 62, a / 60., b / 70.);
             let t = t - t.floor();
             // A long climb and a short fall.
-            let wave = smoothstep(0., 0.74, t) * smoothstep(1., 0.8, t);
-            let patch = smoothstep(-0.45, 0.35, noise(seed ^ 63, a / 60., b / 38.));
-            h[k] += (height * share * side * gentle * patch * (wave - 0.4)) as f32;
+            let wave = smoothstep(0., 0.8, t) * smoothstep(1., 0.82, t);
+            let patch = smoothstep(-0.5, 0.3, noise(seed ^ 63, a / 38., b / 60.));
+            let part = share * side * gentle * patch * lines.free(x, z);
+            land.h[k] += (height * part * (wave - 0.4)) as f32;
+            if part > 0.15 {
+                land.keep(k);
+            }
         }
     }
 }

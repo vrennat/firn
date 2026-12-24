@@ -95,6 +95,8 @@ pub const CLEAR: u8 = 2;
 pub const TRAIL: u8 = 4;
 /// Shaped and packed by hand, so that loose snow does not round it off.
 pub const BUILT: u8 = 8;
+/// Shaped by the wind, so that new snow keeps its edges.
+pub const CARVED: u8 = 16;
 
 /// Land being shaped: heights every 2 m and a mask every 4 m, with the posts
 /// along each side.
@@ -332,7 +334,12 @@ impl Mountain {
             let path: Vec<_> = metres(way.path[0], &way.path).collect();
             way.run.sculpt(&mut land, &path, 0.);
         }
-        crate::shapes::sculpt(self, &mut land.h, n);
+        let scape = &mut crate::shapes::Snowscape {
+            h: &mut land.h,
+            mask: &mut land.mask,
+            n,
+        };
+        crate::shapes::sculpt(self, scape);
         for jump in &self.jumps {
             jump.sculpt(&mut land, self.lip(jump));
         }
