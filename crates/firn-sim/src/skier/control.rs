@@ -700,7 +700,7 @@ impl Controller {
         // One lean fixes both how far inside the feet the body is and how low,
         // because the outside leg can only get so long.
         let leg = self.leg;
-        let place = |lean: f64| {
+        let reach = |lean: f64| {
             let s2 = sin(lean) * sin(lean);
             // Leaned over, the outside leg is long already. Extending more
             // would run it into its stop.
@@ -709,25 +709,38 @@ impl Controller {
                 t.leg_long + 0.20 + extension - 0.20 * s2 - 0.24 * s2 * s2,
             );
             // Standing ahead of or behind the feet uses up some of it.
-            let reach = sqrt(fmax(reach * reach - f.offset.y * f.offset.y, 0.09));
-            [reach * sin(lean), reach * cos(lean)]
+            sqrt(fmax(reach * reach - f.offset.y * f.offset.y, 0.09))
         };
-        let (ahead, behind) = (place(now + 0.02), place(now - 0.02));
-        let per_lean = [0, 1].map(|i| (ahead[i] - behind[i]) / 0.04);
-        let out = [per_lean[0] * tip, per_lean[0] * self.tipping[1]];
+        let place = |lean: f64| [reach(lean) * sin(lean), reach(lean) * cos(lean)];
+        let per_lean = (place(now + 0.02)[0] - place(now - 0.02)[0]) / 0.04;
+        // On bent legs the same lean takes a shorter step.
+        let stood = place(now);
+        let bent = sqrt((y * y + z * z) / (stood[0] * stood[0] + stood[1] * stood[1]));
+        let per_lean = per_lean * fmin(bent, 1.0);
+        let out = [per_lean * tip, per_lean * self.tipping[1]];
         let out_rate = out[0];
         // Drop at once but rise slowly: standing up between turns would leave
         // the skis light just when they must catch the body.
         if first {
             self.height = z;
         }
-        let tall = place(now)[1];
+        // Go by how far the body is to the side of the feet. A body that sinks on
+        // bent legs leans further without moving over, and to take that for a
+        // lower stance would let it sink all the way to the snow.
+        let mut level = now;
+        for _ in 0..4 {
+            level = asin(clamp(y / reach(level), -t.lowest, t.lowest));
+        }
+        let tall = place(level)[1];
         let climb = if tall > self.height {
             let rise = lerp(t.rise_time, t.extend_time, extend);
             (tall - self.height) / fmax(rise, dt)
         } else {
             self.height = tall;
-            fmin(per_lean[1] * now_rate, 0.0)
+            // Down along the same arc.
+            let (ahead, behind) = (place(level + 0.02), place(level - 0.02));
+            let slope = (ahead[1] - behind[1]) / fmax(ahead[0] - behind[0], 0.01);
+            clamp(slope * y_rate, -2.0, 0.0)
         };
         self.height += fmax(climb, 0.0) * dt;
         // The point the body is falling toward, `y + y'/w`, runs away from its
@@ -1064,10 +1077,19 @@ impl Controller {
         // Past its reach, the outside leg stops pushing.
         let over = fmax(length[long] - t.leg_limits[1] + t.leg_spare, 0.0);
         let [k, c] = t.leg_spring;
+        // A hard landing is taken over all the bend the legs have left: as hard
+        // as that needs and no harder, up to what legs can do.
+        let coming = fmax(climb - f.offset_rate.z, 0.0);
+        let room = fmax(fmin(length[0], length[1]) - t.leg_limits[0] - 0.02, 0.02);
+        let catch = clamp(
+            coming * coming / (2.0 * room),
+            2.0 * G,
+            fmax(t.absorb, 2.0) * G,
+        );
         let rise = clamp(
             k * (self.height - z_now - over) + c * (climb - f.offset_rate.z),
             -0.5 * G,
-            2.0 * G,
+            catch,
         );
         // Soften the legs as the skis pass under the hips. The spring
         // takes the load back as they compress.

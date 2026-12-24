@@ -656,6 +656,29 @@ fn jump(hill: &Jump, steer: f64) -> Flight {
     }
 }
 
+/// Drops of 2 to 6 m onto a slope are for skiing away from, whatever the stick
+/// does, and the same drop onto flat ground is not.
+#[test]
+fn jumps_onto_a_slope_land_and_onto_the_flat_do_not() {
+    for snow in [SnowPreset::ColdPowder, SnowPreset::FirmGroomed] {
+        for (drop, landing) in [(2.0, 15.0), (3.0, 20.0), (4.0, 25.0), (5.0, 30.0)] {
+            for steer in [0.0, 1.0, -1.0] {
+                let f = jump(&Jump::new(snow, 15.0, drop, landing), steer);
+                println!(
+                    "{snow:?} {drop} m onto {landing}, stick {steer}: {:.1} s of air, down at {:.1} m/s",
+                    f.air, f.hit
+                );
+                assert!(
+                    !f.fell,
+                    "{snow:?}: fell off {drop} m onto {landing} degrees"
+                );
+            }
+        }
+        let f = jump(&Jump::new(snow, 15.0, 7.0, 0.0), 0.0);
+        assert!(f.fell, "{snow:?}: skied away from {:.1} m/s", f.hit);
+    }
+}
+
 /// Nothing turns the path in the air. Skis that turned with the stick would land
 /// across it and throw the skier over them.
 #[test]
@@ -739,6 +762,66 @@ fn a_long_flight_over_cliffs_is_calm() {
         assert!(quick < 15.0, "chest turned {quick:.0} degrees in 0.1 s");
         assert!(astray < 15.0, "came down {astray:.0} degrees off the path");
     }
+}
+
+/// Dips in a row across a slope, as an old traverse or a wind-worked face has.
+struct Dips {
+    hill: Plane,
+    deep: f64,
+    long: f64,
+}
+
+impl Terrain for Dips {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        let mut p = self.hill.surface(x, z);
+        let (k, u) = (std::f64::consts::TAU / self.long, x.abs() - 25.0);
+        if u > 0.0 {
+            p.height -= self.deep * 0.5 * (1.0 - (k * u).cos());
+            p.dhdx -= self.deep * 0.5 * k * (k * u).sin() * x.signum();
+        }
+        p
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.hill.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.hill.appearance(x, z)
+    }
+    fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
+    fn bounds(&self) -> Bounds {
+        self.hill.bounds()
+    }
+}
+
+/// A dip presses the skier down. A body that sinks on bent legs leans further
+/// without moving over, and the skier used to lower themselves to match that
+/// lean, which sank them more, until the hip was on the snow.
+#[test]
+fn a_dip_at_speed_does_not_swallow_the_skier() {
+    let mut fell = Vec::new();
+    for (slope, deep, long, steer) in [
+        (30.0, 1.0, 20.0, 0.0),
+        (30.0, 1.0, 20.0, 0.2),
+        (36.0, 1.0, 20.0, 0.0),
+        (36.0, 1.5, 30.0, 0.2),
+    ] {
+        let hill = Dips {
+            hill: Plane::preset(slope, SnowPreset::FirmGroomed),
+            deep,
+            long,
+        };
+        let mut sim = Sim::new(&hill, start(aim(1.35), 22.0), Setup::default());
+        let mut low = f64::MAX;
+        for _ in 0..seconds(5.0) {
+            sim.step(&hill, &stick(steer, 0.0, 0.0));
+            low = low.min(sim.skier.control.sense.offset.z);
+        }
+        println!("{slope} degrees, dips of {deep} m: body down to {low:.2} m over the feet");
+        if sim.fall().is_some() {
+            fell.push((slope, deep, steer));
+        }
+    }
+    assert!(fell.is_empty(), "fell in {fell:?}");
 }
 
 /// Over a roll the skis go light and only the tails touch. They must not tip
