@@ -65,19 +65,19 @@ fn random(k: u32) -> f32 {
         var vel = seed.v.xyz + spread;
         // Dense granular snow skips low. In powder, the turbulent wake
         // carries fines above the ballistic fan, even from a buried edge.
-        vel.y = mix(min(1.05, .24*vel.y), vel.y, powder) + loft * select(1.36, 1.47, cloud);
+        vel.y = mix(min(1.46, .31*vel.y), vel.y, powder) + loft * select(1.36, 1.13, cloud);
         p = root - cfg.eye.xyz + vel * drag;
         velocity = vel * exp(-t / tau) - vec3f(0., 10.8 * t, 0.);
-        p.y += .064 + powder * .062 - select(5.4, .54, cloud) * t * t;
+        p.y += .096 + powder * .03 - select(5.4, .54, cloud) * t * t;
         p.x += wind * (t - drag);
         let fade = (1. - smoothstep(.42, 1., t / life));
         radius = (.0022 + r.y * .0041) * fade;
-        alpha = (.34 + .42*r.x) * (1.-powder*.38) * fade;
+        alpha = (.34 + .42*r.x) * (1.-powder*.23) * fade;
         if cloud {
             haze = 1.;
             suspend = cfg.wind.w * step(.45, powder);
-            radius = (.154 + min(.57, t) * (.49 + r.x * .87)) * loft;
-            alpha = (.018 + .26 * powder) * fade;
+            radius = (.178 + min(.47, t) * (.43 + r.x * .94)) * loft;
+            alpha = (.018 + .324 * powder) * fade;
         }
         radius *= .56 + .44 * mass;
         alpha *= mass;
