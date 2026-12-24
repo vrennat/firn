@@ -551,6 +551,9 @@ fn soften(raw: &[[f32; 2]]) -> Vec<[f32; 2]> {
         let z = height(at + PADDED) - height(at - PADDED);
         fall[at] = [x * x, x * z, z * z];
     }
+    // Thrown snow comes down in clods, a row of them beside every turn.
+    let loose: Vec<_> = raw.iter().map(|c| [c[1]]).collect();
+    let loose = blur(&loose, [1., 6., 15., 20., 15., 6., 1.].map(|w| w / 64.));
     let fall = blur(&fall, [1., 4., 6., 4., 1.].map(|w| w / 16.));
     let mix =
         |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
@@ -576,6 +579,8 @@ fn soften(raw: &[[f32; 2]]) -> Vec<[f32; 2]> {
                 let v = mix(row(corner), row(corner + PADDED), z - up);
                 sum = std::array::from_fn(|k| sum[k] + weight * v[k]);
             }
+            let dug = (mean[at][0] / 0.02).min(1.);
+            sum[1] = loose[at][0] + (sum[1] - loose[at][0]) * dug;
             mix(raw[at], sum, soft)
         })
         .collect()
