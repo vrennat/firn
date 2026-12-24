@@ -404,10 +404,11 @@ impl Controller {
         let leg = self.leg;
         let place = |lean: f64| {
             let s2 = sin(lean) * sin(lean);
-            let long = t.leg_long + 0.5 * fmax(leg - t.leg[1], 0.0);
+            // Leaned over, the outside leg is long already. Extending more
+            // would run it into its stop.
             let reach = fmin(
                 leg + t.body_height,
-                long + 0.20 - 0.20 * s2 - 0.24 * s2 * s2,
+                t.leg_long + 0.20 - 0.20 * s2 - 0.24 * s2 * s2,
             );
             // Standing ahead of or behind the feet uses up some of it.
             let reach = sqrt(fmax(reach * reach - f.offset.y * f.offset.y, 0.09));

@@ -24,7 +24,9 @@ macro_rules! knobs {
     };
 }
 
-/// Each gain with how widely to search, as a share of its value.
+/// Each gain with how widely to search, as a share of its value. What the stick
+/// asks for (`hold`, `grip_reserve`, `most_side`, ...) must stay out of here: the
+/// search once "won" by never leaning at all.
 const KNOBS: &[Knob] = knobs![
     0.3 balance[0], 0.3 balance[1], 0.3 lean_rate[0], 0.3 lean_rate[1], 0.3 lean_rate[2],
     0.4 counter_edge, 0.4 first_edge, 0.3 slip[0], 0.3 least_push, 0.4 tail_trim, 0.4 deep_trim, 0.4 deep_press, 0.4 deep_point, 0.4 deep_steer, 0.3 deep_lean, 0.4 press[0], 0.4 press[1], 0.3 press[2],
@@ -34,8 +36,8 @@ const KNOBS: &[Knob] = knobs![
     0.5 edge_servo[0], 0.3 edge_servo[1], 0.3 boot_roll, 0.2 knee_angulation, 0.3 yaw_servo[0], 0.3 yaw_servo[1],
     0.2 waist_servo[0], 0.2 waist_servo[1], 0.3 waist_twist[0], 0.3 waist_twist[1],
     0.2 pelvis_servo[0], 0.2 pelvis_servo[1], 0.3 pelvis_twist[0], 0.3 pelvis_twist[1],
-    0.1 body_roll[0], 0.1 body_roll[1], 0.2 counter, 0.1 hold, 0.1 grip_reserve,
-    0.4 edge_margin, 0.2 brake_fade, 0.1 brake_side, 0.3 pivot_lean, 0.2 pivot_flat, 0.3 pivot_back, 0.3 slip_speed, 0.1 most_side, 0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
+    0.1 body_roll[0], 0.1 body_roll[1], 0.2 counter,
+    0.4 edge_margin, 0.2 brake_fade,  0.3 pivot_lean, 0.2 pivot_flat, 0.3 pivot_back,   0.3 slip_edge[0], 0.3 slip_edge[1], 0.2 sense,
 ];
 
 struct Dice(u64);
@@ -163,7 +165,6 @@ fn main() {
     let mut generation = 0u64;
     while clock.elapsed().as_secs_f64() < minutes * 60.0 {
         generation += 1;
-        let jitter = [3.0 * dice.flat() - 1.5, 0.2 * dice.flat() - 0.1];
         let z: Vec<Vec<f64>> = (0..lambda)
             .map(|_| (0..n).map(|_| dice.bell()).collect())
             .collect();
@@ -174,10 +175,15 @@ fn main() {
         };
         let mut all: Vec<SkierTuning> = z.iter().map(|z| build(&point(z))).collect();
         all.push(build(&mean));
-        let costs: Vec<f64> = score(&all, jitter, 2 + generation % 2, threads)
-            .iter()
-            .map(|r| total(r))
-            .collect();
+        // Two different starts each, so luck counts for less.
+        let mut costs = vec![0.0; all.len()];
+        for k in 0..2 {
+            let jitter = [3.0 * dice.flat() - 1.5, 0.2 * dice.flat() - 0.1];
+            let reports = score(&all, jitter, 2 * generation + k, threads);
+            for (cost, r) in costs.iter_mut().zip(&reports) {
+                *cost += 0.5 * total(r);
+            }
+        }
         let mut order: Vec<usize> = (0..lambda).collect();
         order.sort_by(|a, b| costs[*a].total_cmp(&costs[*b]));
         let zm: Vec<f64> = (0..n)

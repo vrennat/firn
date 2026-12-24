@@ -188,6 +188,11 @@ impl Trial {
                 cost += 4.0 * r.skid + 2.0 * fmax(r.answer[0] - 0.05, 0.0);
                 cost += 2.0 * fmin(fmax(r.answer[1] - 0.4, 0.0), 1.0);
             }
+            // Staying up by not turning is no answer.
+            Plan::Links { .. } => {
+                let turns = f64::from(r.turns) + 1.0;
+                cost += 4.0 * r.skid + 3.0 * fmax(1.0 - turns * 4.5 / r.asked, 0.0);
+            }
             _ => cost += 4.0 * r.skid,
         }
         cost

@@ -96,6 +96,25 @@ fn main() {
                     r[1].grip_used,
                 );
             }
+            if std::env::var("HOP").is_ok() {
+                for k in 0..2 {
+                    let foot = &s.feet[k];
+                    println!(
+                        "      ski {k}: up {:6.2} m/s spin roll {:6.1} pitch {:6.1} | boot roll {:6.1} snow roll {:6.1} | leg up {:5.0} snow up {:5.0} | edge {:5.1} depth {:4.1}/{:4.1}/{:4.1} mm",
+                        foot.velocity.dot(f.normal),
+                        foot.spin.dot(f.heading),
+                        foot.spin.dot(-f.right),
+                        s.legs[k].boot_torque.dot(f.heading),
+                        r[k].torque.dot(f.heading),
+                        s.legs[k].force.dot(f.normal),
+                        r[k].force.dot(f.normal),
+                        deg(f.edge[k]),
+                        r[k].depth_front * 1e3,
+                        r[k].depth_mid * 1e3,
+                        r[k].depth_back * 1e3,
+                    );
+                }
+            }
             if std::env::var("YAW").is_ok() {
                 for k in 0..2 {
                     let foot = &s.feet[k];
