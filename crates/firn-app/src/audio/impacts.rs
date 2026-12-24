@@ -69,8 +69,18 @@ pub(super) struct Bank {
     slots: [Option<Shot>; 24],
     rng: TakeRng,
     last: [usize; KINDS],
+    /// When each family last played on the left and on the right, in samples,
+    /// and how loud.
+    heard: [[Option<(u64, f32)>; 2]; KINDS],
+    clock: u64,
     sr: f32,
 }
+
+/// The same knock over and over is heard as a tone once it comes some 20
+/// times a second, whatever raised it. Closer repeats than this are left out
+/// unless they are clearly louder.
+const REPEAT_S: f32 = 0.07;
+const LOUDER: f32 = 1.5;
 
 impl Bank {
     pub fn new(sr: f32) -> Self {
@@ -78,6 +88,8 @@ impl Bank {
             slots: [None; 24],
             rng: TakeRng::new(301, 29),
             last: [3; KINDS],
+            heard: [[None; 2]; KINDS],
+            clock: 0,
             sr,
         }
     }
@@ -93,7 +105,26 @@ impl Bank {
         kind.clips()[*last]
     }
 
-    pub fn play(&mut self, kind: Kind, gain: f32, pan: f32, cutoff: Option<f32>) {
+    /// Plays a knock and says whether it did: see `REPEAT_S`.
+    pub fn play(&mut self, kind: Kind, gain: f32, pan: f32, cutoff: Option<f32>) -> bool {
+        if gain <= 0. || !gain.is_finite() {
+            return false;
+        }
+        let side = usize::from(pan > 0.);
+        if let Some((at, before)) = self.heard[kind as usize][side]
+            && ((self.clock - at) as f32) < REPEAT_S * self.sr
+            && gain < LOUDER * before
+        {
+            return false;
+        }
+        self.heard[kind as usize][side] = Some((self.clock, gain));
+        self.echo(kind, gain, pan, cutoff);
+        true
+    }
+
+    /// Plays without the limit on repeats. For sounds that follow one that
+    /// has passed it.
+    pub fn echo(&mut self, kind: Kind, gain: f32, pan: f32, cutoff: Option<f32>) {
         // Under overload prefer dropping a hit to cutting an audible transient.
         if gain <= 0. || !gain.is_finite() {
             return;
@@ -187,6 +218,7 @@ impl Bank {
     }
 
     pub fn next(&mut self) -> (f32, f32) {
+        self.clock += 1;
         let mut sum = (0., 0.);
         let step = f64::from(DEFAULT_SAMPLE_RATE / self.sr);
         for slot in &mut self.slots {
@@ -219,5 +251,29 @@ fn consecutive_contacts_use_different_recordings() {
             assert!(last != next, "repeat in {kind:?}");
             last = next;
         }
+    }
+}
+
+#[test]
+fn no_knock_repeats_fast_enough_to_become_a_tone() {
+    use Kind::*;
+    for kind in [
+        Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
+        Drop,
+    ] {
+        let mut bank = Bank::new(48000.);
+        let mut played = 0;
+        for _ in 0..1000 {
+            played += usize::from(bank.play(kind, 0.5, 0.2, None));
+            for _ in 0..48 {
+                bank.next();
+            }
+        }
+        assert!((10..=15).contains(&played), "{kind:?}: {played} a second");
+        // A real blow in the middle of a scrape still sounds, and so does the
+        // other ski.
+        assert!(!bank.play(kind, 0.5, 0.2, None));
+        assert!(bank.play(kind, 1., 0.2, None));
+        assert!(bank.play(kind, 0.5, -0.2, None));
     }
 }

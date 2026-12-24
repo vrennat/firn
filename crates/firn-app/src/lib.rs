@@ -475,6 +475,7 @@ mod options;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;
 mod particles;
+mod poles;
 mod post;
 mod range;
 #[cfg(not(target_arch = "wasm32"))]

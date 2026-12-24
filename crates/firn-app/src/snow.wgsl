@@ -47,11 +47,62 @@ struct Tile {
     @location(2) a: vec4f,
     @location(3) b: vec4f,
     @location(4) cut: vec4f,
-    @location(5) grain: f32,
+    // Grain size, how much the cut here is a trench in soft snow and not a
+    // mark on firm, and the slope before anyone skied it.
+    @location(5) ground: vec4f,
 }
 
 fn mark(p: vec2i, l: i32) -> vec4f {
     return textureLoad(tracks, p&vec2i(127), l, 0);
+}
+
+struct Cut {
+    at: vec4f,
+    slope: vec2f,
+    // How much this is a trench in soft snow and not a mark on firm, 0 to 1.
+    deep: f32,
+}
+
+// A vertex only sees its own cell, so it finds a steep wall a whole step too
+// early or too late, and the wall looks like a saw. Averaging the neighbours
+// in puts it where it is. Shallow marks keep their own depth.
+fn cutAt(cell: vec2i, l: i32) -> Cut {
+    if l > 4 {return Cut();}
+    let m = mark(cell, l);
+    let east = mark(cell + vec2i(1, 0), l);
+    let west = mark(cell - vec2i(1, 0), l);
+    let north = mark(cell - vec2i(0, 1), l);
+    let south = mark(cell + vec2i(0, 1), l);
+    let ne = mark(cell + vec2i(1, 1), l);
+    let nw = mark(cell + vec2i(-1, 1), l);
+    let se = mark(cell + vec2i(1, -1), l);
+    let sw = mark(cell - vec2i(1, 1), l);
+    let average = (4. * m + 2. * (east + west + north + south) + ne + nw + se + sw) / 16.;
+    let rim = max(0., average.w - m.w) * 0.43;
+    let shallow = select(m, mix(m, average, 0.87) + vec4f(rim, 0., rim, 0.), l == 0);
+    let depth = max(average.w, average.z);
+    let deep = smoothstep(.02, .07, depth);
+    let grad = vec2f(2. * (east.x - west.x) + ne.x + se.x - nw.x - sw.x, 2. * (south.x - north.x) + ne.x + nw.x - se.x - sw.x);
+    return Cut(mix(shallow, average, smoothstep(.006, .02, depth)), grad * .125 / frame.levels[l].z, deep);
+}
+
+// How a trench slopes at any point between the cells. Slopes blended across
+// the triangles instead would show the grid on every wall.
+fn trenchSlope(p: vec2f, l: i32) -> vec2f {
+    let size = frame.levels[l].z;
+    let q = p / size - .025 / size;
+    let cell = vec2i(floor(q + .5));
+    let f = q - vec2f(cell);
+    let wx = vec3f(.5 * (.5 - f.x) * (.5 - f.x), .75 - f.x * f.x, .5 * (.5 + f.x) * (.5 + f.x));
+    let wz = vec3f(.5 * (.5 - f.y) * (.5 - f.y), .75 - f.y * f.y, .5 * (.5 + f.y) * (.5 + f.y));
+    let dx = vec3f(f.x - .5, -2. * f.x, f.x + .5);
+    let dz = vec3f(f.y - .5, -2. * f.y, f.y + .5);
+    var slope = vec2f(0.);
+    for (var j = 0; j < 3; j++) {
+        let row = vec3f(mark(cell + vec2i(-1, j - 1), l).x, mark(cell + vec2i(0, j - 1), l).x, mark(cell + vec2i(1, j - 1), l).x);
+        slope += vec2f(dot(row, dx) * wz[j], dot(row, wx) * dz[j]);
+    }
+    return slope / size;
 }
 
 // The filtered groove on its own can cover the binding and tail in
@@ -96,28 +147,25 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     let coarse = min(9, l + 1);
     let next = textureLoad(base, parent&vec2i(127), coarse, 0);
     let data = mix(here, next, morph);
-    let m = mark(cell, l);
-    let east = mark(cell + vec2i(1, 0), l);
-    let west = mark(cell - vec2i(1, 0), l);
-    let north = mark(cell - vec2i(0, 1), l);
-    let south = mark(cell + vec2i(0, 1), l);
-    let ne = mark(cell + vec2i(1, 1), l);
-    let nw = mark(cell + vec2i(-1, 1), l);
-    let se = mark(cell + vec2i(1, -1), l);
-    let sw = mark(cell - vec2i(1, 1), l);
-    let average = (4. * m + 2. * (east + west + north + south) + ne + nw + se + sw) / 16.;
-    let rim = max(0., average.w - m.w) * 0.43;
-    let fine = select(m, mix(m, average, 0.87) + vec4f(rim, 0., rim, 0.), l == 0);
-    let cut = mix(fine, mark(parent, coarse), morph);
-    let grad = vec2f(2. * (east.x - west.x) + ne.x + se.x - nw.x - sw.x, 2. * (south.x - north.x) + ne.x + nw.x - se.x - sw.x);
-    var slope = data.yz + grad * (0.125 / origin.z) * (1. - morph);
+    var cells = cutAt(cell, l);
+    if morph > 0. {
+        // Exactly what the next ring draws, or the seam between them opens.
+        let next = cutAt(parent, coarse);
+        cells = Cut(mix(cells.at, next.at, morph), mix(cells.slope, next.slope, morph), mix(cells.deep, next.deep, morph));
+    }
+    let cut = cells.at;
+    let deep = cells.deep;
+    var slope = data.yz + cells.slope;
     if l == 1 && frame.effects.w > .5 && edge < 28 {
         let c = cell * 2;
-        slope = data.yz + 10. * vec2f(mark(c + vec2i(1, 0), 0).x - mark(c - vec2i(1, 0), 0).x, mark(c + vec2i(0, 1), 0).x - mark(c - vec2i(0, 1), 0).x);
+        let near = data.yz + 10. * vec2f(mark(c + vec2i(1, 0), 0).x - mark(c - vec2i(1, 0), 0).x, mark(c + vec2i(0, 1), 0).x - mark(c - vec2i(0, 1), 0).x);
+        slope = mix(near, slope, deep);
     }
     let xz = mix(vec2f(cell), vec2f(parent * 2), morph) * origin.z + 0.025;
     let localCut = detail(xz);
-    let blend = weight(xz);
+    // The imprint is a hand wide and knows nothing of the walls, so in a deep
+    // trench the cells give the shape and the imprint only its finer lines.
+    let blend = weight(xz) * (1. - deep);
     // A two-centimetre carve aliases badly on a 5–20 cm vertex grid.
     // Band-limit displacement alone. The fragment normal, gloss and
     // cavity keep the entire 12.5 mm profile, including on Medium.
@@ -140,7 +188,7 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
         p.y=mix(partSnow(p),p.y,smoothstep(.20,.40,origin.z*(1.+morph)));
     }
     slope = mix(slope, data.yz, blend);
-    return Tile(frame.vp * vec4f(p, 1), p, normalize(vec3f(-slope.x, 1, -slope.y)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), cut, data.w);
+    return Tile(frame.vp * vec4f(p, 1), p, normalize(vec3f(-slope.x, 1, -slope.y)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), cut, vec4f(data.w, deep, data.yz));
 }
 
 // One world-anchored facet per cell. Project its offset on the local
@@ -178,33 +226,11 @@ fn crystals(w: vec3f, n: vec3f, v: vec3f, sun: vec3f, pixel: f32, scale: f32, de
     return (core+rays) * glow * (1.-smoothstep(.34,.50,edge)) * (1.-smoothstep(.06,.19,footprint));
 }
 
-// Fractured snow compresses into small angular plates. Include elevation
-// in the projection so steep crater walls don't stretch the cut texture.
-fn fracture(w:vec3f)->vec4f{
-    let grit=field((w.xz+w.y*vec2f(.71,-.88))*72.).xyz-.5;
-    let q=w*16.+.60*(field((w.xz+w.y*.6)*17.).xyz-.5)+.12*grit;
-    let cell=floor(q);
-    let f=fract(q);
-    var distances=vec2f(4.);
-    var facet=vec3f(0.);
-    for(var k=-1;k<=1;k++){
-        for(var i=-1;i<=1;i++){
-            for(var j=-1;j<=1;j++){
-                let offset=vec3f(f32(i),f32(j),f32(k));
-                let point=cell+offset;
-                let index=vec2i(point.xz+vec2f(17.,53.)*point.y)&vec2i(511);
-                let seed=textureLoad(grains,index,0).xyz-.5;
-                let d=offset+.5+.87*seed-f;
-                let r=dot(d,d);
-                if r<distances.x {
-                    distances.y=distances.x;
-                    distances.x=r;
-                    facet=seed;
-                } else {distances.y=min(distances.y,r);}
-            }
-        }
-    }
-    return vec4f(facet+.28*grit,smoothstep(0.,.16,distances.y-distances.x));
+// Broken snow lies in soft crumbs a few centimetres across. Include elevation
+// in the projection so steep trench and crater walls do not stretch them.
+fn crumbs(w:vec3f)->vec3f{
+    let q=w.xz+w.y*vec2f(.71,-.88);
+    return (field(q*17.).xyz-.5)+.7*(field(q*43.+9.).xyz-.5);
 }
 
 // A trail is soft up close, where its shape shows, and bolder far away, where
@@ -257,14 +283,34 @@ fn surfaceColor(t:Tile)->vec4f{
     var cut=t.cut;
     var shade=1.;
     var slope=vec2f(0.);
-    let blend=weight(p);
-    if blend>0. {
-        cut=mix(cut,detail_filtered(p,footprint),blend);
+    let deep=t.ground.y;
+    var ground=t.normal;
+    if deep>.01 {
+        // The finest ring that reaches this far, short of where it hands over.
+        for(var l=0;l<2;l++) {
+            let r=abs(p/frame.levels[l].z-frame.levels[l].xy);
+            let inside=1.-smoothstep(40.,56.,max(r.x,r.y));
+            if inside>0. {
+                let dug=t.ground.zw+trenchSlope(p,l);
+                ground=mix(t.normal,normalize(vec3f(-dug.x,1.,-dug.y)),deep*inside);
+                break;
+            }
+        }
+    }
+    let printed=weight(p);
+    let blend=printed*(1.-deep);
+    if printed>0. {
+        let fine=detail_filtered(p,footprint);
+        // On the floor of a trench each ski still leaves its own ribbon.
+        let hill=normalize(vec3f(-t.ground.z,1.,-t.ground.w));
+        let bed=printed*deep*smoothstep(.72,.95,dot(ground,hill));
+        cut=mix(cut,fine,blend);
+        cut.y=max(cut.y*(1.-.5*deep),bed*smoothstep(.02,.09,fine.w));
         let dx=vec2f(max(frame.grooves.w,footprint*.22),0);
         let dz=dx.yx;
-        slope=vec2f(detail_filtered(p+dx,footprint).x-detail_filtered(p-dx,footprint).x,detail_filtered(p+dz,footprint).x-detail_filtered(p-dz,footprint).x)*blend/(2.*dx.x);
-        let wall=detail_filtered(p+normalize(sun.xz)*.033,footprint).x-cut.x;
-        shade=1.-blend*smoothstep(.003,.023,wall-.033*sun.y);
+        slope=vec2f(detail_filtered(p+dx,footprint).x-detail_filtered(p-dx,footprint).x,detail_filtered(p+dz,footprint).x-detail_filtered(p-dz,footprint).x)*(blend+.30*bed)/(2.*dx.x);
+        let wall=detail_filtered(p+normalize(sun.xz)*.033,footprint).x-fine.x;
+        shade=1.-(blend+.25*bed)*smoothstep(.003,.023,wall-.033*sun.y);
     }
     var track=cut.y;
     if dist>16. {track=mix(track,history(p,footprint),smoothstep(16.,34.,dist)*(1.-blend));}
@@ -279,13 +325,12 @@ fn surfaceColor(t:Tile)->vec4f{
     let hoar = t.b.z;
     let big=field(p*.57);
     let small=field(p*1.41+17.);
-    // Only deep impact craters/berms activate Voronoi rubble shading so
-    // shallow ski tracks do not pop across the 15-19 m groove window edge.
     let broken=(1.-blend*.85)*smoothstep(.045,.14,t.cut.w+t.cut.z*1.4);
-    let rock=max(t.b.w,(1.-broken)*(1.-smoothstep(.58,.79,t.normal.y+.105*(small.y-.5))));
-    let rubble=broken*(1.-smoothstep(3.,11.,dist));
-    var block=vec4f(0.,0.,0.,1.);
-    if rubble>.001 {block=fracture(w);}
+    // Bare rock shows where the hill is steep. The wall of a trench is snow.
+    let rock=max(t.b.w,(1.-broken)*(1.-smoothstep(.58,.79,inverseSqrt(1.+dot(t.ground.zw,t.ground.zw))+.105*(small.y-.5))));
+    let rubble=broken*(1.-smoothstep(4.,14.,dist));
+    var crumb=vec3f(0.);
+    if rubble>.001 {crumb=crumbs(w)*rubble;}
     let drift=big.r+.45*small.r;
     let grain=field(p*vec2f(68.-wind*36.,76.+24.*wind)+drift).xy-.5;
     let fine = 1. - smoothstep(.005, .025, footprint);
@@ -301,11 +346,11 @@ fn surfaceColor(t:Tile)->vec4f{
     let bump = dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
     + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
-    let n = normalize(t.normal + block.xyz*(.76*rubble) - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
+    let n = normalize(ground + crumb*.30 - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
     let wrapped = saturate((dot(n, sun) + .16) / 1.16);
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken);
-    let lit = sunlight(t.p, n) * shade;
-    let glow = lit * smoothstep(.03, .66, wrapped) * (1. - .88 * cavity);
+    let lit = softSunlight(t.p, n, deep) * shade;
+    let glow = lit * smoothstep(.03, .66, wrapped) * (1. - mix(.88, .30, deep) * cavity);
     let bounce = dot(n, normalize(vec3f(-sun.x, 0.85, -sun.z)));
     let sky = frame.ambient.rgb * (.49 + .28 * n.y + .34*bounce + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
     let light = frame.direct.rgb * glow;
@@ -314,16 +359,16 @@ fn surfaceColor(t:Tile)->vec4f{
     let gloss = ice + (.36+.65*scour.z) * crust + track * .58 + .12 * cord;
     let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
-    let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
+    let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
     let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
     let sparkle = max(crystals(w, t.normal, v, sun, pixel, 10., crystal, radius),
         max(crystals(w, t.normal, v, sun, pixel, 2.9, crystal, radius),
             crystals(w, t.normal, v, sun, pixel, .8, crystal, radius)));
-    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - .34 * cavity);
+    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), vec3f(.30, .16, .04), deep));
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
     color += vec3f(1.0, 0.93, 0.82) * pow(saturate(dot(v, -sun)), 3.0) * lit * (0.06 + 0.14 * powder) * (1. - rock);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
-    color *= 1.+rubble*(.37*block.y-.16*(1.-block.w));
+    color *= 1.+.10*crumb.y;
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     color *= mix(vec3f(1.), trailTint(track, dist), smoothstep(16., 60., dist));
     // Dipping beds intersect subvertical joints. Project independently
