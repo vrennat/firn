@@ -738,8 +738,8 @@ impl Controller {
         let per_lean = (place(now + 0.02)[0] - place(now - 0.02)[0]) / 0.04;
         // On bent legs the same lean takes a shorter step.
         let stood = place(now);
-        let bent = sqrt((y * y + z * z) / (stood[0] * stood[0] + stood[1] * stood[1]));
-        let per_lean = per_lean * fmin(bent, 1.0);
+        let folded = sqrt((y * y + z * z) / (stood[0] * stood[0] + stood[1] * stood[1]));
+        let per_lean = per_lean * fmin(folded, 1.0);
         let out = [per_lean * tip, per_lean * self.tipping[1]];
         let out_rate = out[0];
         // Drop at once but rise slowly: standing up between turns would leave
@@ -924,15 +924,15 @@ impl Controller {
         let stopping = [self.drift * (1.0 - mired) * sliding, slash];
         let guide = self.guide.step(&t.steady, &f, intent, stopping, dt);
         let bent = self.guide.adds[0] / fmax(f.feet_speed, 2.0);
-        let rate = lerp(
-            self.flight.swing(&t.flight, self.turn, f.skid),
-            clamp(
-                needed * cos(f.skid) / fmax(f.feet_speed, 2.0) + bent,
-                -2.5,
-                2.5,
-            ) * follow,
-            moving * ground,
-        );
+        let gliding = clamp(
+            needed * cos(f.skid) / fmax(f.feet_speed, 2.0) + bent,
+            -2.5,
+            2.5,
+        ) * follow;
+        // At a standstill the stick steps the skis round.
+        let on_snow = lerp(self.turn * 1.2, gliding, moving);
+        let in_air = self.flight.swing(&t.flight, self.turn, f.skid);
+        let rate = lerp(in_air, on_snow, ground);
         // Swinging the skis sideways: as fast as can still be stopped in time.
         let [quick, slowing] = t.swing;
         let toward = |to_go: f64| {
