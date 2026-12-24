@@ -158,6 +158,8 @@ impl PadSnapshot {
 #[derive(Clone, Copy, Debug, Default)]
 struct Rest {
     centre: DVec2,
+    /// It has come to rest once since the pad was connected.
+    known: bool,
     /// Where the stick last stopped, and for how long, in seconds.
     at: DVec2,
     still: f64,
@@ -165,7 +167,7 @@ struct Rest {
 
 impl Rest {
     /// The furthest off centre that is taken for rest.
-    const REACH: f64 = 0.35;
+    const REACH: f64 = 0.5;
     const TREMBLE: f64 = 0.02;
     const WAIT: f64 = 0.5;
 
@@ -178,13 +180,14 @@ impl Rest {
         self.still += dt;
         // On the snow a thumb may hold a gentle turn. There, only a stick that
         // stops nearer the true centre than its old rest is believed.
-        let reach = if riding {
+        let reach = if riding && self.known {
             self.centre.length() * 0.5
         } else {
             Self::REACH
         };
         if self.still >= Self::WAIT && self.at.length() < reach {
             self.centre = self.at;
+            self.known = true;
         }
         let from = raw - self.centre;
         from / (DVec2::ONE + self.centre * -from.signum())
@@ -203,6 +206,9 @@ pub struct Controls {
     pads: Vec<(usize, PadSnapshot)>,
     /// Left and right stick of the active pad.
     rest: [Rest; 2],
+    /// Where both sticks sat when the keyboard or mouse took over. A pad left on
+    /// the table stays out of it until a stick is moved from there.
+    parked: Option<[DVec2; 2]>,
     wait_for_release: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pad: Option<gilrs::Gilrs>,
@@ -232,6 +238,7 @@ impl Controls {
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
+            parked: None,
             wait_for_release: false,
             #[cfg(not(target_arch = "wasm32"))]
             pad,
@@ -451,9 +458,25 @@ impl Controls {
     /// The pad with both sticks measured from where they rest.
     fn centred(&mut self, mut pad: PadSnapshot, dt: f64, riding: bool) -> PadSnapshot {
         if self.active_pad.is_some() && !self.wait_for_release {
+            let raw = [DVec2::new(pad.lx, pad.ly), DVec2::new(pad.rx, pad.ry)];
             let [left, right] = &mut self.rest;
-            (pad.lx, pad.ly) = left.correct(DVec2::new(pad.lx, pad.ly), dt, riding).into();
-            (pad.rx, pad.ry) = right.correct(DVec2::new(pad.rx, pad.ry), dt, riding).into();
+            (pad.lx, pad.ly) = left.correct(raw[0], dt, riding).into();
+            (pad.rx, pad.ry) = right.correct(raw[1], dt, riding).into();
+            if self.last_device == InputDevice::KeyboardMouse {
+                let from = *self.parked.get_or_insert(raw);
+                if raw
+                    .iter()
+                    .zip(from)
+                    .any(|(now, was)| now.distance(was) > 0.12)
+                {
+                    self.last_device = InputDevice::Gamepad;
+                }
+            }
+            if self.last_device == InputDevice::KeyboardMouse {
+                (pad.lx, pad.ly, pad.rx, pad.ry) = (0.0, 0.0, 0.0, 0.0);
+            } else {
+                self.parked = None;
+            }
         }
         pad
     }
@@ -586,6 +609,7 @@ mod tests {
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
+            parked: None,
             wait_for_release: false,
             pad: None,
             #[cfg(target_os = "macos")]
@@ -737,6 +761,12 @@ mod tests {
             step(&mut c, rest.0, rest.1, true, 5.0),
             InputFrame::default()
         );
+        // A Mac finds the pad about a second late, when the ride may have begun.
+        let mut late = test_controls(HashSet::new());
+        assert_eq!(
+            step(&mut late, rest.0, rest.1, true, 1.0),
+            InputFrame::default()
+        );
         // The rim still means everything, on both sides.
         let full = |x, y| InputFrame::from_axes(x, y, 0.0, 0.0, Buttons::default());
         assert_eq!(step(&mut c, 1.0, rest.1, true, 0.1), full(1.0, 0.0));
@@ -748,6 +778,41 @@ mod tests {
         // Picked up off the table, the stick springs back to the middle.
         assert_eq!(step(&mut c, 0.01, 0.0, true, 1.0), InputFrame::default());
         assert_eq!(step(&mut c, 1.0, 0.0, true, 0.1), full(1.0, 0.0));
+    }
+
+    #[test]
+    fn a_pad_on_the_table_leaves_the_keyboard_alone() {
+        let mut c = test_controls(HashSet::new());
+        let frame = |c: &mut Controls, x: f64, y: f64| {
+            let pad = PadSnapshot {
+                lx: x,
+                ly: y,
+                ..PadSnapshot::default()
+            };
+            let pad = c.select_pad(&[(0, pad)]);
+            let pad = c.centred(pad, 1.0 / 60.0, true);
+            c.axes_from(pad, InputOptions::default()).0
+        };
+        let steer = |x| InputFrame::from_axes(x, 0.0, 0.0, 0.0, Buttons::default());
+        // Further over than anything taken for rest, as in the player's run.
+        let table = (-0.6, 0.4);
+        frame(&mut c, table.0, table.1);
+        for (key, turn) in [(KeyCode::KeyD, 1.0), (KeyCode::KeyA, -1.0)] {
+            c.key_event(key, true);
+            for i in 0..200 {
+                let tremble = 0.009 * f64::from(i % 2);
+                assert_eq!(frame(&mut c, table.0, table.1 + tremble), steer(turn));
+            }
+            c.key_event(key, false);
+            c.pressed.clear();
+            assert_eq!(frame(&mut c, table.0, table.1), steer(0.0));
+        }
+        // However slowly the stick is moved, it takes over again.
+        for i in 0..200 {
+            frame(&mut c, table.0 + f64::from(i) * 0.008, 0.0);
+        }
+        assert_eq!(c.last_device(), InputDevice::Gamepad);
+        assert_eq!(frame(&mut c, 1.0, 0.0), steer(1.0));
     }
 
     #[test]
