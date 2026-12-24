@@ -176,8 +176,8 @@ pub(super) fn run(
             let view = View {
                 eye,
                 direction,
-                fov: env("FOV", camera.cfg.fov),
-                roll: 0.,
+                fov: env("FOV", camera.cfg.chase.lens.fov),
+                ..View::default()
             };
             renderer.camera_cut();
             // Old tiles come in over a few frames.

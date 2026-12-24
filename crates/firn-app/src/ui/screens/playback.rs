@@ -222,12 +222,14 @@ pub(super) fn draw_replay(
         .as_ref()
         .map(|f| {
             if f.free_orbit {
-                "FREE ORBIT"
+                "FREE ORBIT".into()
+            } else if let Some(camera) = &session.replay_camera {
+                camera.mode.label().to_uppercase()
             } else {
-                shot_kind_name(f.shot_kind)
+                shot_kind_name(f.shot_kind).into()
             }
         })
-        .unwrap_or("DIRECTOR");
+        .unwrap_or_else(|| "DIRECTOR".into());
     let speed = session
         .last_replay_frame
         .as_ref()
@@ -341,6 +343,10 @@ pub(super) fn draw_replay(
                     if slant_tab(ui, theme, "NEXT SHOT", false, scale).clicked() {
                         cmd = UiCommand::ReplayNextShot;
                     }
+                    let own = session.replay_camera.is_some();
+                    if slant_tab(ui, theme, "VIEW", own, scale).clicked() {
+                        cmd = UiCommand::ReplayNextView;
+                    }
                     if slant_tab(ui, theme, "FREE ORBIT", player.is_free_orbit(), scale).clicked() {
                         cmd = UiCommand::ReplayToggleOrbit;
                     }
@@ -361,6 +367,7 @@ pub(super) fn draw_replay(
             (PromptGlyph::Scrub, "Scrub"),
             (PromptGlyph::SlowMo, "Slow-Mo"),
             (PromptGlyph::Tabs, "Shot"),
+            (PromptGlyph::ReplayView, "View"),
             (PromptGlyph::FreeOrbit, "Free Orbit"),
             (PromptGlyph::Back, "Exit"),
         ],

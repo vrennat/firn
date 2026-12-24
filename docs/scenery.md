@@ -6,7 +6,7 @@ is a field of the place's file, `data/mountains/<id>.ron`, and may be left out:
 
 ```ron
 scenery: (
-    drifts: 1.2,
+    drifts: 0.3,
     scatter: [
         (what: [(Birch, 1)], per_hectare: 80, size: (7, 13), slope: (0, 36), groups: (50, 0.6), off_line: (14, 90)),
     ],
@@ -35,7 +35,7 @@ straight down the line, or from south for `At`.
 
 | Field | Meaning |
 | --- | --- |
-| `drifts` | Height in metres of wind drifts beside the lines. None if left out |
+| `drifts` | Height in metres of wind drifts beside the lines. None if left out. Keep it near 0.3: on Boilerplate, higher ones trip a skier who stops hard at speed |
 | `scatter` | Things strewn by rule, see below |
 | `places` | One thing each: `what`, `at`, and optionally `turn`, `size` and `sink` (metres into the snow) |
 | `rows` | The same thing every few metres beside a line. `sides` are taken in turn |

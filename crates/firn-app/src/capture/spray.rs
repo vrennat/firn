@@ -279,7 +279,7 @@ fn beside(s: &Snapshot, front: DVec3, hill: &dyn Terrain) -> View {
         eye,
         direction: (at - eye).normalize(),
         fov: 50.,
-        roll: 0.,
+        ..Default::default()
     }
 }
 

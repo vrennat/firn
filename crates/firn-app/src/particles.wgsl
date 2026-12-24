@@ -110,7 +110,7 @@ fn piece(i: u32, instance: u32, right: vec3f, up: vec3f, push: vec3f) -> Piece {
     let side = dir.x * up - dir.y * right;
     let q = QUAD[i];
     let corner = p + (q.x * long * axis + q.y * side) * r + push * r;
-    out.pos = frame.vp * vec4f(corner, 1.);
+    out.pos = onScreen(corner);
     out.uv = q;
     out.p = corner;
     // Specks keep their size whatever the size of the lump, and are drawn out
@@ -285,7 +285,7 @@ struct Speck {
     }
     let right = normalize(frame.inverse[0].xyz);
     let up = normalize(frame.inverse[1].xyz);
-    let clip = frame.vp * vec4f(p, 1.);
+    let clip = straight(p);
     // Grains thinner than a pixel keep a pixel's width and cover less of it.
     let pixel = max(0., clip.w) * length(frame.inverse[1].xyz) * frame.viewport.w;
     let least = pixel * .95;
@@ -317,7 +317,7 @@ struct Speck {
     let spin = fract(random * 53.7 + frame.eye.w * (2.5 + 5. * fract(random * 13.3)));
     let flash = smoothstep(.93, 1., spin) * min(1., 3. * pixel / r);
     color += vec3f(1., .96, .84) * lit * f.v.w * 5. * flash * frame.direct.w / 16.;
-    return Speck(frame.vp * vec4f(corner, 1.), q, air(p, color), vec2f(cover, random));
+    return Speck(onScreen(corner), q, air(p, color), vec2f(cover, random));
 }
 
 @fragment fn grain_paint(t: Speck) -> Paint {

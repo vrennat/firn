@@ -148,6 +148,7 @@ impl DemoSim {
                 depth: [(sink - drop) as f32, (sink + drop) as f32],
                 slip: (0.6 * turn) as f32,
                 pressure: 6.0e4,
+                hardness: self.profile.surface.hardness,
                 ski: ski as u8,
             });
         }

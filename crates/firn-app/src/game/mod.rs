@@ -26,7 +26,10 @@ use crate::{
         toggle_pause as replay_toggle_pause, toggle_slow_motion,
     },
     ride::{Ride, drop_spawn, wind_from_preset},
-    settings::{Settings as RenderSettings, Storage, TEST_HILL, TimeOfDay, UserSettings},
+    settings::{
+        CameraPreset, Picture, Settings as RenderSettings, Storage, TEST_HILL, TimeOfDay,
+        UserSettings,
+    },
     ui::prompts::PadStyle,
 };
 use firn_sim::{
@@ -213,6 +216,10 @@ pub enum UiCommand {
     ReplayNextShot,
     ReplayPrevShot,
     ReplayToggleOrbit,
+    /// From the director's shots to the views to ski with, and back.
+    ReplayNextView,
+    /// Between the new and the classic picture.
+    FlipPicture,
     ReplayScrub(f64),
     ExitReplay,
     SaveSettings,
@@ -239,6 +246,8 @@ pub struct GameSession {
     pub overlay: LineOverlay,
     pub last_snapshot: Snapshot,
     pub last_view: View,
+    /// In a replay, the skier's own camera. None shows the director's shots.
+    pub replay_camera: Option<Camera>,
     live_view: View,
     pub drop_infos: Vec<DropInfo>,
     pub weather_presets: Vec<WeatherPreset>,
@@ -341,6 +350,7 @@ impl GameSession {
             overlay: LineOverlay::Speed,
             last_snapshot,
             last_view: View::default(),
+            replay_camera: None,
             live_view: View::default(),
             drop_infos,
             weather_presets,
@@ -573,6 +583,11 @@ impl GameSession {
 
         self.camera.user_fov = Some(f64::from(self.settings.fov));
         self.camera.reduced_motion = self.settings.reduced_motion;
+        self.camera.shake = f64::from(self.settings.camera_shake);
+        self.camera.curve = f64::from(self.settings.lens_curve);
+        self.camera.old = self.settings.picture == Picture::Classic;
+        self.render_cfg.old = self.camera.old;
+        self.render_cfg.glass = self.settings.lens_snow;
         if let Some(player) = &mut self.replay_player {
             player.set_reduced_motion(self.settings.reduced_motion);
         }
@@ -594,6 +609,7 @@ impl GameSession {
         if self.screen != next {
             if self.screen == Screen::Replay {
                 self.replay_player = None;
+                self.replay_camera = None;
                 self.last_replay_frame = None;
                 self.replay_spray_cursor = None;
                 self.pending_spray.clear();
@@ -692,6 +708,10 @@ impl GameSession {
             if *t <= 0.0 {
                 self.status_banner = None;
             }
+        }
+
+        if actions.picture {
+            self.apply_command(UiCommand::FlipPicture);
         }
 
         // The scene behind a dialog keeps moving, but only the dialog hears input.

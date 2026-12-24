@@ -366,8 +366,8 @@ impl Wardrobe {
         View {
             eye,
             direction: glam::DQuat::from_rotation_y(aside) * direct,
-            roll: 0.,
             fov: self.cfg.fov,
+            ..Default::default()
         }
     }
 }

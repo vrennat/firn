@@ -74,7 +74,7 @@
     ],
     // What stands on it: ice on the headwalls, a hut under rime, bent little trees.
     scenery: (
-        drifts: 1.2,
+        drifts: 0.3,
         scatter: [
             (what:[(Fir,1)],per_hectare:200,size:(5,15),height:(0,2280),slope:(0,37),groups:(44,0.5),off_line:(15.5,70)),
             (what:[(Sapling,1)],per_hectare:120,size:(0.8,3),height:(0,2350),groups:(28,0.4),off_line:(9,70)),

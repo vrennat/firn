@@ -31,7 +31,7 @@ fn weights(pixel:vec2f,a:vec3f,b:vec3f,c:vec3f)->vec3f{
     // A banked camera mixes the projection's X and Y basis lengths.
     // Reconstruct the same ray used for rasterization, even at roll.
     let uv=pixel*frame.viewport.zw;
-    let ray=(frame.inverse*vec4f(uv*vec2f(2,-2)+vec2f(-1,1),0,1)).xyz;
+    let ray=lookAlong(uv*vec2f(2,-2)+vec2f(-1,1));
     let u=b-a;
     let v=c-a;
     let q=cross(ray,v);
