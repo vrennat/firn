@@ -1,0 +1,78 @@
+// A race hill: two groomed pistes with a course on each. `docs/courses.md` explains
+// `courses`, `docs/parks.md` the lanes. `cargo run --release -p firn-world --example
+// course` lets robots race on both and prints their times.
+(
+    name: "Clatter Hill",
+    about: "Two race courses against the clock: quick gates, or long and fast",
+    kind: Park,
+    size: 832,
+    heights: (1679, 1802),
+    seed: 73,
+    sun: 70,
+    trees: (full: 1960, none: 2160, density: 1.0),
+    ground: Lanes((
+        build: (
+            start: 12.0,
+            push: 1.0,
+            friction: (0.04, 0.095),
+            press: (0.9, 0.5),
+            range: (0.8, 1.05, 1.35),
+            late: 2.3,
+            steady: (0.15, 2.0),
+            step: 0.35,
+            shoulder: 1.1,
+        ),
+        ridge: 1.0,
+        sides: 12.0,
+        lanes: [
+            (
+                name: "Short Fuse", tagline: "Slalom. Quick turns between single poles", level: Blue, x: 270, half: 15, drop: 71,
+                parts: [
+                    Slope(13, 24),
+                    Slope(6, 190),
+                    Slope(7, 190),
+                    Slope(5, 290),
+                    Slope(2, 30),
+                    Slope(-5, 60),
+                ],
+            ),
+            (
+                name: "Long Reach", tagline: "Giant slalom. Long turns between panels, twice as fast", level: Red, x: 540, half: 19, drop: 120,
+                parts: [
+                    Slope(16, 30),
+                    Slope(9, 220),
+                    Slope(11.5, 210),
+                    Slope(8, 255),
+                    Slope(2, 30),
+                    Slope(-6, 60),
+                ],
+            ),
+        ],
+    )),
+    courses: [
+        (
+            id: "short-fuse", drop: 0, style: Slalom,
+            wand: 4, first: 26, last: 24, gate: 5, half: 14, penalty: 2, splits: [7, 14],
+            set: [
+                Open(count: 6, step: 26, swing: 3.5),
+                Flush(count: 2, step: 26),
+                Open(count: 5, step: 31, swing: 4),
+                Delay(step: 36, out: 3.5),
+                Open(count: 1, step: 31, swing: 4),
+                Flush(count: 3, step: 28),
+                Open(count: 3, step: 30, swing: 3.5),
+            ],
+        ),
+        (
+            id: "long-reach", drop: 1, style: Giant,
+            wand: 4, first: 40, last: 38, gate: 6, half: 18, penalty: 2, splits: [5, 10],
+            set: [
+                Open(count: 5, step: 42, swing: 5.5),
+                Open(count: 4, step: 46, swing: 6),
+                Delay(step: 54, out: 5),
+                Open(count: 2, step: 46, swing: 6),
+                Open(count: 3, step: 45, swing: 5),
+            ],
+        ),
+    ],
+)

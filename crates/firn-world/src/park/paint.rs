@@ -7,6 +7,7 @@ use super::line::{Feature, Sort};
 use super::{Park, Track};
 use crate::rails::Placed;
 use firn_sim::math::fmin;
+use glam::DVec2;
 
 /// Spacing of the cells, m.
 pub const CELL: f64 = 0.25;
@@ -20,6 +21,32 @@ pub struct Paint {
     /// For the dye of lips and for that of cliffs: 0 is `REACH` outside, 128 on
     /// the edge and 255 `REACH` inside.
     pub cells: Vec<[u8; 2]>,
+}
+
+impl Paint {
+    /// A round spot of the blue dye with this radius, m.
+    pub(crate) fn spot(&mut self, at: DVec2, radius: f64) {
+        let last = (self.side - 1) as f64;
+        let span = |p: f64| {
+            let cell = |p: f64| (p / CELL).clamp(0.0, last) as usize;
+            cell(p - REACH)..=cell(p + REACH) + 1
+        };
+        for j in span(at.y) {
+            for i in span(at.x) {
+                let cell = DVec2::new(i as f64, j as f64) * CELL;
+                let level = level(radius - cell.distance(at));
+                if i < self.side && j < self.side {
+                    let dye = &mut self.cells[j * self.side + i][0];
+                    *dye = (*dye).max(level);
+                }
+            }
+        }
+    }
+}
+
+/// What a cell holds that is this far inside the dye, m.
+fn level(inside: f64) -> u8 {
+    (128.0 + 127.0 * (inside / REACH).clamp(-1.0, 1.0)) as u8
 }
 
 /// A stripe between two distances down the hill, m, and two to the left of the
@@ -129,10 +156,9 @@ impl Park {
                         let middle = track.middle(z);
                         for i in span(stripe.across.map(|u| u + middle)) {
                             let inside = stripe.inside(z, i as f64 * CELL - middle);
-                            let level = 128.0 + 127.0 * (inside / REACH).clamp(-1.0, 1.0);
                             if let Some(cell) = cells.get_mut(j * side + i) {
                                 let dye = &mut cell[usize::from(cliff)];
-                                *dye = (*dye).max(level as u8);
+                                *dye = (*dye).max(level(inside));
                             }
                         }
                     }

@@ -1,5 +1,6 @@
 //! What a place is made from. Each one is a file in `data/mountains`, listed
 //! below in the order the game shows them. `docs/mountains.md` explains the files.
+use crate::course::{self, Course};
 use crate::generate::{Entry, Jump, Line, Relief, Run, Stamp, curve};
 use crate::park::Plan;
 use crate::rails::Placed;
@@ -41,13 +42,14 @@ macro_rules! place {
 
 /// Every mountain and park. Settings and run logs from before there was a choice
 /// mean the first.
-const PLACES: [Source; 6] = [
+const PLACES: [Source; 7] = [
     place!("firn"),
     place!("kiln", heights),
     place!("stormglass", heights),
     place!("paperwood", heights),
     place!("park"),
     place!("halfmoon"),
+    place!("clatter"),
 ];
 
 struct Source {
@@ -177,6 +179,11 @@ pub struct Mountain {
     pub(crate) shapes: Vec<transition::Plan>,
     #[serde(skip)]
     pub(crate) curved: Shapes,
+    /// Race courses. They stand on the finished ground and do not change it.
+    #[serde(default, rename = "courses")]
+    pub(crate) plans: Vec<course::Plan>,
+    #[serde(skip)]
+    pub courses: Vec<Course>,
     /// What stands on it besides the forest and loose rocks.
     #[serde(default)]
     pub scenery: Scenery,
@@ -319,6 +326,7 @@ impl Mountain {
         }
         m.check()?;
         m.curved = Shapes::new(&m.shapes)?;
+        m.courses = course::build(&m)?;
         let (low, high) = m.heights;
         let posts = heights.as_chunks::<2>().0.iter();
         let height = |b: &[u8; 2]| lerp(low, high, f64::from(u16::from_le_bytes(*b)) / 65535.);
