@@ -100,6 +100,8 @@ pub struct SkierTuning {
     pub leg_each: f64,
     /// Leg travel stops and most muscle force, m and N.
     pub leg_limits: [f64; 2],
+    /// Length kept in hand before the outside leg reaches its stop, m.
+    pub leg_spare: f64,
     pub leg_force: f64,
     /// Structure behind the stops, N/m and N·s/m.
     pub leg_stop: [f64; 2],
@@ -113,8 +115,18 @@ pub struct SkierTuning {
     pub knee_angulation: f64,
     /// Edge servo, N·m/rad and N·m·s/rad.
     pub edge_servo: [f64; 2],
+    /// Sideways share of travel at which skis start to refuse, and fully refuse,
+    /// an edge they are sliding toward.
+    pub caught: [f64; 2],
+    /// How fast a lasting error in edge angle is corrected, 1/s, and by at most
+    /// how much, rad.
+    pub edge_trim: [f64; 2],
     /// Ski steering servo.
     pub yaw_servo: [f64; 2],
+    /// Boot pressure moved along the skis to stop them swinging, m per rad/s.
+    pub quick_press: f64,
+    /// How long the body can lend the skis its turning, s.
+    pub lend: f64,
     /// Distance between the feet on firm and deep snow, m.
     pub stance_width: [f64; 2],
     pub stance_servo: [f64; 2],
@@ -162,7 +174,7 @@ impl Default for SkierTuning {
             grip_reserve: 1.2,
             brake_fade: 4.0,
             brake_side: 0.75,
-            slip: [2.0, 0.5, 2.0],
+            slip: [2.0, 0.3, 2.0],
             creep: [0.05, 0.10],
             slip_speed: 2.5,
             edge_margin: 0.03,
@@ -171,7 +183,7 @@ impl Default for SkierTuning {
             lean_rate: [3.5, 2.5, 0.5],
             counter_edge: 0.05,
             first_edge: 0.01,
-            least_push: 0.4,
+            least_push: 0.2,
             tail_trim: 0.03,
             deep_trim: 0.03,
             deep_point: 0.05,
@@ -192,6 +204,7 @@ impl Default for SkierTuning {
             leg_spring: [140.0, 20.0],
             leg_each: 350.0,
             leg_limits: [0.50, 0.90],
+            leg_spare: 0.01,
             leg_force: 2200.0,
             leg_stop: [6.0e4, 1500.0],
             hip_side: 200.0,
@@ -201,14 +214,18 @@ impl Default for SkierTuning {
             boot_flex: 200.0,
             knee_angulation: 0.27,
             edge_servo: [1400.0, 28.0],
+            caught: [0.2, 0.4],
+            edge_trim: [4.0, 0.15],
             yaw_servo: [300.0, 45.0],
+            quick_press: 0.03,
+            lend: 1.5,
             stance_width: [0.36, 0.24],
             stance_servo: [3000.0, 170.0],
             waist_servo: [700.0, 62.0],
-            waist_twist: [60.0, 9.0],
+            waist_twist: [120.0, 16.0],
             waist_torque: 260.0,
             pelvis_servo: [420.0, 24.0],
-            pelvis_twist: [60.0, 5.0],
+            pelvis_twist: [250.0, 10.0],
             waist_joint: [1.5e5, 1300.0],
             bend: [0.62, 0.16],
             body_roll: [0.80, 0.45],

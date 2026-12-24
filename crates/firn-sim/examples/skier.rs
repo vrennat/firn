@@ -1,7 +1,8 @@
 //! Traces one run from `firn_sim::trials`:
 //! `cargo run --release --example skier -- <trial> [seconds] [seed]`.
 //! `EVERY` sets the milliseconds between lines, `FROM` the first time shown;
-//! `BAL=1` and `YAW=1` add forces and steering, `JITTER=1.2,-0.05` nudges the
+//! `BAL=1`, `YAW=1`, `HOP=1` and `POSE=1` add forces, steering, bouncing and
+//! posture, `JITTER=1.2,-0.05` nudges the
 //! start as `tune` does, and `SET` changes gains.
 
 mod knobs;
@@ -122,6 +123,38 @@ fn main() {
                         r[k].depth_back * 1e3,
                     );
                 }
+            }
+            if std::env::var("POSE").is_ok() {
+                let roll = |b: &firn_sim::math::Pose| {
+                    let up = b.up();
+                    deg(up.dot(f.right).atan2(up.dot(f.normal)))
+                };
+                let yaw = |b: &firn_sim::math::Pose| {
+                    let to = b.forward();
+                    deg(to.dot(f.right).atan2(to.dot(f.heading)))
+                };
+                let mid = (s.ankle(0) + s.ankle(1)) * 0.5;
+                let hips = (s.hip(0) + s.hip(1)) * 0.5 - mid;
+                let chest = s.upper.com() - mid;
+                let line = [0, 1].map(|k| {
+                    let leg = s.hip(k) - s.ankle(k);
+                    deg(leg.dot(f.right).atan2(leg.dot(f.normal)))
+                });
+                println!(
+                    "      pelvis roll {:6.1} yaw {:6.1} upper roll {:6.1} yaw {:6.1} | hips y {:5.2} z {:4.2} chest y {:5.2} z {:4.2} | leg lines {:5.1} {:5.1} | lengths {:4.2} {:4.2}",
+                    roll(&s.pelvis.pose),
+                    yaw(&s.pelvis.pose),
+                    roll(&s.upper.pose),
+                    yaw(&s.upper.pose),
+                    hips.dot(f.right),
+                    hips.dot(f.normal),
+                    chest.dot(f.right),
+                    chest.dot(f.normal),
+                    line[0],
+                    line[1],
+                    s.legs[0].length,
+                    s.legs[1].length,
+                );
             }
             if std::env::var("YAW").is_ok() {
                 for k in 0..2 {

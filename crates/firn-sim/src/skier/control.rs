@@ -100,6 +100,10 @@ pub struct Controller {
     hip: f64,
     /// Smoothed turn rate of the skis, rad/s.
     turning: f64,
+    /// The lasting part of the leg steering, N·m, which the body cannot lend.
+    lent: f64,
+    /// Lasting correction to each ski's edge angle, rad.
+    brace: [f64; 2],
     /// How far slipping skis have swung from where the slip began, rad.
     astray: f64,
     /// Smoothed acceleration of the feet along the skis, m/s².
@@ -527,7 +531,7 @@ impl Controller {
         let slide = f.side_speed;
         if edge * slide > 0.0 {
             let across = fabs(slide) / (fabs(f.speed) + fabs(slide) + 0.5);
-            edge *= 1.0 - smoothstep(0.2, 0.4, across);
+            edge *= 1.0 - smoothstep(t.caught[0], t.caught[1], across);
         }
         self.edge += (edge - self.edge) * ease(dt, t.edge_time);
 
@@ -560,6 +564,11 @@ impl Controller {
             * ((skid + point - f.skid) * follow - self.astray)
             * moving
             * ground;
+        let steer = steer + firmly * t.yaw_servo[1] * (rate - f.yaw_rate);
+        // Twisting the legs turns the upper body the other way, so it can only
+        // help for a moment. The lasting part has to come from the snow.
+        self.lent += (steer - self.lent) * ease(dt, t.lend);
+        let steer = steer - self.lent;
 
         // --- Posture ---
         let frame_spin = -n * f.yaw_rate * ground;
@@ -644,7 +653,7 @@ impl Controller {
         let rates = [rate_of(0), rate_of(1)];
         let long = usize::from(length[1] > length[0]);
         // Past its reach, the outside leg stops pushing.
-        let over = fmax(length[long] - t.leg_limits[1] + 0.01, 0.0);
+        let over = fmax(length[long] - t.leg_limits[1] + t.leg_spare, 0.0);
         let [k, c] = t.leg_spring;
         let rise = clamp(
             k * (self.height - z_now - over) + c * (climb - f.offset_rate.z),
@@ -657,6 +666,7 @@ impl Controller {
 
         // --- Torques on the feet ---
         let mut torque = [DVec3::ZERO; 2];
+        let mut yaws = [0.0; 2];
         for i in 0..2 {
             let foot = &s.feet[i];
             // The boot follows the leg to within the knee's sideways play.
@@ -667,13 +677,23 @@ impl Controller {
                 line + t.knee_angulation,
             );
             let roll_rate = foot.spin.dot(h);
-            let roll = t.edge_servo[0] * (to - f.edge[i]) - t.edge_servo[1] * roll_rate;
+            // Snow under a loaded edge keeps rolling the ski, so lean on the
+            // ankle until it sits where it should.
+            let miss = to - f.edge[i];
+            self.brace[i] = clamp(
+                self.brace[i] + t.edge_trim[0] * miss * dt,
+                -t.edge_trim[1],
+                t.edge_trim[1],
+            ) * f.contact[i];
+            let roll = t.edge_servo[0] * (miss + self.brace[i]) - t.edge_servo[1] * roll_rate;
             let toe = asin(clamp(foot.pose.forward().dot(right), -1.0, 1.0));
-            let yaw_rate = -foot.spin.dot(n);
-            let yaw = steer + firmly * t.yaw_servo[1] * (rate - yaw_rate) - 200.0 * toe;
+            // Each ski is damped on its own so that they stay parallel.
+            let apart = -foot.spin.dot(n) - f.yaw_rate;
+            let yaw = steer - t.yaw_servo[1] * apart - 200.0 * toe;
             // The body's own turning is braced against the skis.
             let yaw = yaw + 0.5 * turn_body.dot(n);
-            torque[i] = foot.pose.forward() * roll - axis[i] * clamp(yaw, -t.twist, t.twist);
+            yaws[i] = clamp(yaw, -t.twist, t.twist);
+            torque[i] = foot.pose.forward() * roll - axis[i] * yaws[i];
         }
 
         // --- Hold the feet apart and level with each other ---
@@ -737,6 +757,15 @@ impl Controller {
         let per_flex = fmax((hinge[0] * shares[0] + hinge[1] * shares[1]).dot(left), 0.3);
         let flexing =
             (moment(middle, force).dot(left) + fixed.dot(left) - turn_body.dot(left)) / per_flex;
+        // Pressing the front of the skis moves the snow's side push forward, which
+        // turns everything at once. The body soon tips the other way, so it only
+        // bridges the time until the body itself has moved.
+        let ahead = clamp(
+            -t.quick_press * (f.yaw_rate - rate) * sideways.signum(),
+            -0.12,
+            0.12,
+        ) * smoothstep(0.05, 0.25, fabs(sideways));
+        let flexing = flexing + ahead * force.dot(n) * moving;
         // Pressed too far forward or back, an edged ski lifts its other end out
         // of the groove and spins.
         let edged = smoothstep(0.05, 0.25, fabs(f.edge[loaded]));
@@ -791,7 +820,24 @@ impl Controller {
         // --- Waist: turn the upper body and carry its weight ---
         let joint = s.upper.pose.point(WAIST[1]);
         let carried = force * (s.upper.mass / mass);
-        out.waist = on_upper - (joint - s.upper.com()).cross(carried);
+        // Everything the legs pass to the body, as a turning force.
+        let passed = |out: &Drive| {
+            moment(arm[0], out.force[0]) + moment(arm[1], out.force[1])
+                - out.torque[0]
+                - out.torque[1]
+        };
+        // A side force ahead of or behind the body turns it, and so does
+        // pressing the boots forward on leaning legs. The legs twist the skis
+        // against that, or the skier would slowly wind up.
+        let winding = (passed(&out).dot(n) - yaws[0] - yaws[1]) * ground;
+        for i in 0..2 {
+            let to = clamp(yaws[i] - 0.5 * winding, -t.twist, t.twist);
+            out.torque[i] -= axis[i] * (to - yaws[i]);
+        }
+        // The pelvis gets the turning it needs and the heavy upper body takes
+        // what is left over. The other way round, a small error spins the light
+        // pelvis right round.
+        out.waist = passed(&out) - on_pelvis - (joint - s.upper.com()).cross(carried);
         // With nothing to stand on, the waist can only square the light pelvis
         // up with the heavy upper body.
         out.waist = out.waist * ground - (on_pelvis - on_upper * 0.1) * loose;
