@@ -223,6 +223,12 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
     for (i, frame) in input.iter().enumerate() {
         let t = i as f64 * TICK;
         let steer = frame.steer();
+        let at = sim.skier.com();
+        if !world.bounds().contains(at.x, at.z) {
+            // Skiing off the edge of the map is not a fall.
+            r.stood = input.len() as f64 * TICK;
+            break;
+        }
         sim.step(world, frame);
         let s = sim.snapshot();
         let k = &sim.skier;
