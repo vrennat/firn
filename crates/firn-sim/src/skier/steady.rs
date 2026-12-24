@@ -63,7 +63,7 @@ impl Default for SteadyTuning {
             slow: [1.5, 3.0],
             step: [1.2, 300.0, 300.0],
             hold: [900.0, 500.0],
-            bend: [1.0, 1.2, 0.8],
+            bend: [1.0, 1.2, 0.2],
             brake: [0.7, 0.8],
             catch: [0.05, 60.0, 12.0, 1.0],
             guide_time: 0.12,

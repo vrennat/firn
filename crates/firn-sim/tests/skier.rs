@@ -294,10 +294,12 @@ fn nothing_pushes_from_outside() {
             break;
         }
         let s = &sim.skier;
-        // Momentum changes only by gravity, snow, air and poles.
+        // Momentum changes only by gravity, snow, air, poles and the hand.
         let snow = s.skis[0].report.force + s.skis[1].report.force;
-        let push =
-            snow + s.outside.drag + s.outside.hand.hold + s.poles - DVec3::Y * (s.mass() * G);
+        let push = snow + s.outside.drag + s.poles - DVec3::Y * (s.mass() * G)
+            + s.outside.hand.hold
+            + s.outside.hand.catch
+            + s.outside.hand.guide * s.mass();
         let change = (s.velocity() - before.velocity()) * (s.mass() / TICK);
         let miss = (change - push).length();
         assert!(miss < 1.0, "{miss:.2} N from nowhere");
