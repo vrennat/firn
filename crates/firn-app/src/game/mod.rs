@@ -756,6 +756,8 @@ impl GameSession {
         match cmd {
             UiCommand::None => {}
             UiCommand::GoOverview => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.ride.end_input_session();
                 self.play_ui(UiSound::Select);
                 self.restore_world_if_needed();
                 self.set_screen(Screen::Overview);

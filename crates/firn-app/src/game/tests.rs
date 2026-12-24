@@ -385,3 +385,34 @@ fn one_tick_clip_reaches_the_last_event() {
             .any(|e| e.record_time == clip.end_time() && e.event == SimEvent::PolePush)
     );
 }
+
+#[test]
+fn leaving_a_run_stops_recording_before_attract_mode() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    game.ride.start_recording(None);
+    game.step_frame(
+        0.02,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    game.apply_command(UiCommand::GoOverview);
+    game.apply_command(UiCommand::Back);
+    game.step_frame(
+        0.02,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    assert!(!game.ride.is_recording());
+    assert_eq!(
+        game.ride
+            .last_recording()
+            .unwrap()
+            .recording
+            .ticks()
+            .count(),
+        20
+    );
+}
