@@ -257,9 +257,9 @@ fn snowLight(n: vec3f, lit: f32, wet: f32, least: f32) -> vec3f {
     let tilt = t.uv * .75 + (tex.zw - .5) * 1.1;
     let own = t.right * tilt.x + t.up * tilt.y + facing * (.35 + .5 * dome);
     let n = normalize(own * mix(.42, .2, old) + t.light.xyz * 1.25 + vec3f(0., .12, 0.));
-    // A low sun shines through the length of it. Dark against a bright slope it
+    // The last sun of the day shines through the length of it. Dark against a bright slope it
     // would be smoke.
-    let low = 1. - smoothstep(.12, .5, frame.sun.y);
+    let low = 1. - smoothstep(.13, .24, frame.sun.y);
     let sun = mix(t.light.w, sqrt(t.light.w), .7 * low);
     var color = snowLight(n, sun, t.how.w, .56 + .24 * low) * mix(.84, 1., t.sky);
     // Against the sun its thin edges glow.

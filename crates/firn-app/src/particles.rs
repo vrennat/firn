@@ -42,7 +42,7 @@ pub struct Particles {
     grid: Buffer,
     bins: Buffer,
     #[cfg(test)]
-    pieces: [Buffer; 2],
+    pieces: [Buffer; 3],
     params: Buffer,
     /// Places the pieces, lights the puffs, and sorts them in two steps.
     steps: [ComputePipeline; 4],
@@ -99,7 +99,7 @@ impl Particles {
         let cells = CELLS.iter().product::<usize>();
         let grid = buffer(d, 32 + 4 * cells, BufferUsages::STORAGE);
         let bins = buffer(d, BINS as usize, BufferUsages::STORAGE);
-        let order = buffer(d, PUFFS * 4, BufferUsages::STORAGE);
+        let order = buffer(d, PUFFS * 4, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
         let stored = |read_only| BindingType::Buffer {
             ty: BufferBindingType::Storage { read_only },
             has_dynamic_offset: false,
@@ -214,7 +214,7 @@ impl Particles {
             grain: make("grain", "grain_paint", &lit, HDR.into(), true, 4),
             drawn,
             #[cfg(test)]
-            pieces: [puffs, grains],
+            pieces: [puffs, grains, order],
             seeds,
             indirect,
             grid,
@@ -427,9 +427,61 @@ mod tests {
         test_hill::{Lane, TestHill},
     };
 
-    /// Heights of the puffs and of the grains above the snow, `age` seconds
-    /// after a ski threw them.
-    fn heights(g: &Gpu, p: &Particles, hill: &TestHill, at: DVec3, age: f64) -> [Vec<f64>; 2] {
+    /// What the graphics card made of a throw at `at`, seen from `eye`.
+    struct Placed {
+        eye: DVec3,
+        ahead: Vec3,
+        /// Place and radius, thickness and age, way and sky, facing and sun.
+        puffs: Vec<[Vec4; 4]>,
+        grains: Vec<Vec3>,
+        /// Puffs in the order they are drawn.
+        order: Vec<u32>,
+    }
+
+    impl Placed {
+        /// Heights of the puffs and of the grains above the snow.
+        fn heights(&self, hill: &TestHill) -> [Vec<f64>; 2] {
+            let over = |p: Vec3| {
+                let q = self.eye + p.as_dvec3();
+                q.y - hill.height(q.x, q.z)
+            };
+            [
+                self.puffs.iter().map(|p| over(p[0].truncate())).collect(),
+                self.grains.iter().map(|p| over(*p)).collect(),
+            ]
+        }
+    }
+
+    /// Throws 70 ms of a hard stop, up and to the side.
+    fn throw(g: &Gpu, p: &mut Particles, hill: &TestHill, at: DVec3, mass: f64) {
+        let edge = [at + DVec3::Z * 0.4, at - DVec3::Z * 0.4];
+        let throw = |i: u32| {
+            let parcel = Parcel {
+                position: at,
+                velocity: DVec3::new(4.5, 2.5, 1.),
+                mass,
+                density: 120.,
+                age: 0.,
+            };
+            let thrown = Thrown {
+                parcel,
+                edge,
+                previous_edge: edge,
+                span: 0.014,
+            };
+            (f64::from(i) * 0.014 - 0.056, thrown)
+        };
+        p.clear();
+        p.emit_timed(
+            &g.queue,
+            hill,
+            (0..5).map(throw).collect::<Vec<_>>().into_iter(),
+        );
+    }
+
+    /// Snow `age` seconds after a ski threw it at `at`, with a skier whose hip
+    /// is at `hip`.
+    fn placed(g: &Gpu, p: &Particles, hill: &TestHill, at: DVec3, age: f64, hip: DVec3) -> Placed {
         let cfg = Settings {
             snowfall: 0.,
             storm: 0.,
@@ -445,10 +497,9 @@ mod tests {
             ..Default::default()
         };
         let mut enc = g.device.create_command_encoder(&Default::default());
-        // Beside the spray, so that all of it is drawn.
         let subject = Subject {
-            hip: at - DVec3::X * 3.,
-            head: at + DVec3::new(-3., 1., 0.),
+            hip,
+            head: hip + DVec3::Y,
             velocity: DVec3::ZERO,
         };
         p.place(
@@ -456,14 +507,14 @@ mod tests {
             &mut enc,
             &view,
             age,
-            Vec3::new(0.6, 0.6, 0.5).normalize(),
+            sun(),
             &cfg,
             DVec3::X * 2.,
             subject,
             hill,
             None,
         );
-        let sources = [&p.indirect, &p.pieces[0], &p.pieces[1]];
+        let sources = [&p.indirect, &p.pieces[0], &p.pieces[1], &p.pieces[2]];
         let copies = sources.map(|from| {
             let to = buffer(&g.device, from.size() as usize, BufferUsages::MAP_READ);
             enc.copy_buffer_to_buffer(from, 0, &to, 0, from.size());
@@ -477,19 +528,30 @@ mod tests {
         let read = |b: &Buffer| -> Vec<u8> { b.get_mapped_range(..).unwrap().to_vec() };
         let draws = read(&copies[0]);
         let draws: &[u32] = bytemuck::cast_slice(&draws);
-        [1, 2].map(|i| {
-            let bytes = read(&copies[i]);
-            let size = [PUFF, FLAKE][i - 1];
-            bytes
-                .chunks_exact(size)
-                .take(draws[i * 4 - 3] as usize)
-                .map(|f| {
-                    let p: Vec3 = bytemuck::pod_read_unaligned(&f[..12]);
-                    let q = eye + p.as_dvec3();
-                    q.y - hill.height(q.x, q.z)
-                })
-                .collect()
-        })
+        let puffs = draws[1] as usize;
+        Placed {
+            eye,
+            ahead: view.direction.as_vec3(),
+            puffs: read(&copies[1])
+                .chunks_exact(PUFF)
+                .take(puffs)
+                .map(bytemuck::pod_read_unaligned)
+                .collect(),
+            grains: read(&copies[2])
+                .chunks_exact(FLAKE)
+                .take(draws[5] as usize)
+                .map(|f| bytemuck::pod_read_unaligned(&f[..12]))
+                .collect(),
+            order: read(&copies[3])
+                .chunks_exact(4)
+                .take(puffs)
+                .map(bytemuck::pod_read_unaligned)
+                .collect(),
+        }
+    }
+
+    fn sun() -> Vec3 {
+        Vec3::new(0.6, 0.6, 0.5).normalize()
     }
 
     /// The player took the old trail for smoke: it hung in the air. Snow goes up
@@ -504,33 +566,12 @@ mod tests {
         for (lane, mass) in [(Lane::Powder, 0.3), (Lane::Groomed, 0.01)] {
             let mut at = DVec3::new(lane.centre(), 0., 200.);
             at.y = hill.height(at.x, at.z) + 0.02;
-            let edge = [at + DVec3::Z * 0.4, at - DVec3::Z * 0.4];
-            p.clear();
-            // A hard stop: 14 ms of snow at a time, up and to the side.
-            let throw = |i: u32| {
-                let parcel = Parcel {
-                    position: at,
-                    velocity: DVec3::new(4.5, 2.5, 1.),
-                    mass,
-                    density: 120.,
-                    age: 0.,
-                };
-                let thrown = Thrown {
-                    parcel,
-                    edge,
-                    previous_edge: edge,
-                    span: 0.014,
-                };
-                (f64::from(i) * 0.014 - 0.056, thrown)
-            };
-            p.emit_timed(
-                &gpu.queue,
-                &hill,
-                (0..5).map(throw).collect::<Vec<_>>().into_iter(),
-            );
+            throw(&gpu, &mut p, &hill, at, mass);
+            // Beside the spray, so that all of it is drawn.
+            let hip = at - DVec3::X * 3.;
             // Pieces above 25 cm, and the height that one in ten is above.
             let tall = |age: f64| {
-                let [puffs, grains] = heights(&gpu, &p, &hill, at, age);
+                let [puffs, grains] = placed(&gpu, &p, &hill, at, age, hip).heights(&hill);
                 let mut all = [&puffs[..], &grains].concat();
                 all.sort_by(f64::total_cmp);
                 let high = all.iter().filter(|h| **h > 0.25).count();
@@ -563,5 +604,62 @@ mod tests {
                 "{lane:?}: {high} of {early} pieces still hang"
             );
         }
+    }
+
+    /// The player called flat white flakes goofy. Powder is a body with a sunny and a
+    /// shaded side, drawn from far to near, and thin where it covers the skier.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn powder_is_a_lit_body_that_lets_the_skier_show() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        at.y = hill.height(at.x, at.z) + 0.02;
+        throw(&gpu, &mut p, &hill, at, 0.3);
+        let aside = placed(&gpu, &p, &hill, at, 0.25, at - DVec3::X * 3.);
+
+        // From far to near, to the depth of a slice, and every puff once.
+        let deep = |i: &u32| aside.puffs[*i as usize][0].truncate().dot(aside.ahead);
+        let mut near = f32::MAX;
+        for i in &aside.order {
+            assert!(deep(i) < near * 1.03, "{} m after {near} m", deep(i));
+            near = near.min(deep(i));
+        }
+        let mut each = aside.order.clone();
+        each.sort_unstable();
+        assert!(aside.puffs.len() > 100 && each.iter().copied().eq(0..each.len() as u32));
+
+        // The third of the puffs next to the sun against the third behind them.
+        let mut lit: Vec<[f32; 2]> = (aside.puffs.iter())
+            .map(|p| [p[0].truncate().dot(sun()), p[3].w])
+            .collect();
+        lit.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let third = lit.len() / 3;
+        let light = |part: &[[f32; 2]]| part.iter().map(|p| p[1]).sum::<f32>() / part.len() as f32;
+        let (shaded, sunny) = (light(&lit[..third]), light(&lit[2 * third..]));
+        println!("sun on the near third {sunny:.2}, on the far third {shaded:.2}");
+        assert!(sunny > 1.25 * shaded, "{sunny:.2} against {shaded:.2}");
+
+        // The same snow with the skier right behind it.
+        let mut middle = Vec3::ZERO;
+        for p in &aside.puffs {
+            middle += p[0].truncate() / aside.puffs.len() as f32;
+        }
+        let hip = aside.eye + middle.as_dvec3() * 1.25 - DVec3::Y * 0.5;
+        let covered = placed(&gpu, &p, &hill, at, 0.25, hip);
+        let back = (hip + DVec3::Y * 0.5 - aside.eye).as_vec3();
+        let cover = |all: &Placed| -> f32 {
+            (all.puffs.iter())
+                .filter(|p| {
+                    let q = p[0].truncate();
+                    (q * back.length() / q.dot(back.normalize())).distance(back) < 0.2
+                })
+                .map(|p| p[1].x)
+                .sum()
+        };
+        let (shown, hidden) = (cover(&covered), cover(&aside));
+        println!("snow over the back {shown:.2}, without a skier there {hidden:.2}");
+        assert!(hidden > 2. && shown < 0.25 * hidden, "{shown} of {hidden}");
     }
 }
