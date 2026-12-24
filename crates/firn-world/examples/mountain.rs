@@ -61,6 +61,36 @@ struct Run {
     /// Seconds in the air, and speed at the fall, m/s.
     air: f64,
     speed: f64,
+    /// How hard the load on the skis jumps about, over body weight, and how
+    /// evenly it beats: 0 at random, 1 like a clock.
+    hop: f64,
+    beat: f64,
+}
+
+/// `hop` and `beat` from the load over body weight, 100 a second.
+fn rhythm(load: &[f64]) -> (f64, f64) {
+    let slow = 15;
+    let quick: Vec<f64> = (slow..load.len().saturating_sub(slow))
+        .map(|i| {
+            let around = &load[i - slow..=i + slow];
+            load[i] - around.iter().sum::<f64>() / around.len() as f64
+        })
+        .collect();
+    let power = quick.iter().map(|x| x * x).sum::<f64>() / quick.len().max(1) as f64;
+    // The same again after 0.06 to 0.5 s, over two seconds at a time.
+    let mut beats = Vec::new();
+    for part in quick.as_chunks::<200>().0 {
+        let own = part.iter().map(|x| x * x).sum::<f64>().max(1e-9);
+        let again = |lag: usize| {
+            let n = 200 - lag;
+            (0..n).map(|i| part[i] * part[i + lag]).sum::<f64>() / own * 200.0 / n as f64
+        };
+        // Past the first dip, so that a slow wave does not count as itself.
+        let dip = (2..50).find(|l| again(*l) < 0.0).unwrap_or(50);
+        beats.push((dip..50).map(again).fold(0.0, f64::max));
+    }
+    let mean = beats.iter().sum::<f64>() / beats.len().max(1) as f64;
+    (power.sqrt(), mean)
 }
 
 fn angle(a: DVec3, b: DVec3) -> f64 {
@@ -134,6 +164,7 @@ fn ski(world: &dyn Terrain, spawn: Spawn, stick: Stick, setup: Setup) -> Run {
     let trace = std::env::var("TRACE").is_ok();
     let mut r = Run::default();
     let (mut edged, mut asked, mut wags, mut last) = (0.0, 0.0, 0.0, None::<f64>);
+    let (mut load, mut loads) = (1.0, Vec::new());
     for i in 0..(SECONDS / TICK) as usize {
         let t = i as f64 * TICK;
         let steer = if t < 1.0 { 0.0 } else { stick(t) };
@@ -142,6 +173,12 @@ fn ski(world: &dyn Terrain, spawn: Spawn, stick: Stick, setup: Setup) -> Run {
             &InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default()),
         );
         let s = sim.snapshot();
+        let k = &sim.skier;
+        let now = k.skis.iter().map(|s| s.report.load).sum::<f64>() / (k.mass() * 9.81);
+        load += (now - load) * 0.1;
+        if i % 10 == 0 && t > 1.0 {
+            loads.push(load);
+        }
         if trace && i % 100 == 0 || sim.fall().is_some() && trace {
             show(world, &sim, t);
         }
@@ -181,6 +218,7 @@ fn ski(world: &dyn Terrain, spawn: Spawn, stick: Stick, setup: Setup) -> Run {
         }
     }
     r.swing /= r.stood.max(1.0);
+    (r.hop, r.beat) = rhythm(&loads);
     r.wag = f64::max(wags, 0.0) * 10.0 / r.stood.max(1.0);
     r
 }
@@ -246,7 +284,7 @@ fn main() {
         let n = all.len() as f64;
         let mean = |f: fn(&Run) -> f64| all.iter().map(f).sum::<f64>() / n;
         println!(
-            "{name:22} falls {:3}/{:<3} stood {:4.1} s  skid {:4.0}  chest off skis {:4.0}  chest swing {:4.0}/s  wags {:4.1}  air {:4.1} s  at {:2.0} m/s",
+            "{name:22} falls {:3}/{:<3} stood {:4.1} s  skid {:4.0}  chest off skis {:4.0}  chest swing {:4.0}/s  wags {:4.1}  air {:4.1} s  at {:2.0} m/s  hop {:4.2}  beat {:4.2}",
             all.iter().filter(|r| r.stood < SECONDS - 0.01).count(),
             all.len(),
             mean(|r| r.stood),
@@ -256,6 +294,8 @@ fn main() {
             mean(|r| r.wag),
             mean(|r| r.air),
             mean(|r| r.speed),
+            mean(|r| r.hop),
+            mean(|r| r.beat),
         );
     };
     let of = |keep: &dyn Fn(&(usize, &str, Stick)) -> bool| -> Vec<Run> {
