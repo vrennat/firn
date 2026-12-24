@@ -338,6 +338,8 @@ fn strip(
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let stats = std::env::var("STATS").is_ok();
+    // The same run without spray, to see what the spray itself costs.
+    let bare = std::env::var("BARE").is_ok();
     let mut origin = (scene.from == Moment::Start).then_some(0.);
     let mut front = DVec3::Z;
     let (mut flew, mut shot) = (0, 0);
@@ -364,7 +366,10 @@ fn strip(
             camera.update(&s, &*ride.hill, DT, Default::default(), Default::default())
         };
         let thrown: Vec<_> = ride.snow().2.drain_timed(s.time).collect();
-        renderer.emit_spray(gpu, &*ride.hill, false, &thrown);
+        if !bare {
+            renderer.emit_spray(gpu, &*ride.hill, false, &thrown);
+        }
+        let start = crate::shell::now();
         renderer.draw(
             gpu,
             &target,
@@ -375,6 +380,12 @@ fn strip(
         );
         (gpu.device.poll(wgpu::PollType::wait_indefinitely())).map_err(|e| e.to_string())?;
         let Some(origin) = origin else { continue };
+        if stats {
+            eprintln!(
+                "{label} frame {frame} {:.2} ms",
+                (crate::shell::now() - start) * 1e3
+            );
+        }
         if t + 1e-9 < origin + scene.at + scene.step * shot as f64 {
             continue;
         }

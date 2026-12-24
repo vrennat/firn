@@ -58,7 +58,7 @@ The default size is 1920×1080. Captures go to `evidence/3` for sled and `eviden
 
 For repeatability on Metal, stills pass the three terrain corner indices to the fragment shader and calculate perspective weights from the pixel ray. At partly covered edges the weights are clamped to the face. The still shares geometry, coverage, materials and lighting with moving frames, which use hardware interpolation. The console GPU times cover the still. Use the CSV files for moving frame timings.
 
-The spray scenes save six moments from the player's camera and six from the side. `SHADE=1` turns the sun behind the slope, `TIME=Midday` picks a time of day, `WIND=14` sets the wind in m/s and `STATS=1` prints what the simulation throws.
+The spray scenes save six moments from the player's camera and six from the side. `SHADE=1` turns the sun behind the slope, `TIME=Midday` picks a time of day, `WIND=14` sets the wind in m/s and `STATS=1` prints what the simulation throws and the time of each frame, and `BARE=1` leaves the spray out for comparison.
 
 `--frames N` continues in moving chase view. It skips 30 warm-up frames and writes N samples to CSV. Wall time includes fixed ticks, interpolation, camera, texture updates, render submission and waiting for GPU completion. It excludes PNG encoding and presentation. Capture holds scale and particle count constant. Interactive mode adjusts them under load.
 
