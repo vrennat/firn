@@ -142,6 +142,8 @@ pub struct Controls {
     wait_for_neutral: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pad: Option<gilrs::Gilrs>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) web_pad: Option<web_sys::Gamepad>,
 }
 
 impl Default for Controls {
@@ -165,6 +167,8 @@ impl Controls {
             wait_for_neutral: false,
             #[cfg(not(target_arch = "wasm32"))]
             pad,
+            #[cfg(target_arch = "wasm32")]
+            web_pad: None,
             active_pad: None,
         }
     }
@@ -298,6 +302,7 @@ impl Controls {
     #[cfg(target_arch = "wasm32")]
     fn poll_pad(&mut self) -> PadSnapshot {
         use wasm_bindgen::JsCast;
+        self.web_pad = None;
         let Some(win) = web_sys::window() else {
             return PadSnapshot::default();
         };
@@ -340,8 +345,13 @@ impl Controls {
                     snapshots.push((id, snap));
                 }
             }
+            let selected = self.select_pad(&snapshots);
+            self.web_pad = self
+                .active_pad
+                .and_then(|id| pads.get(id as u32).dyn_into().ok());
+            return selected;
         }
-        self.select_pad(&snapshots)
+        self.select_pad(&[])
     }
 
     fn axes_from(&self, pad: PadSnapshot, invert_x: bool, invert_y: bool) -> (InputFrame, DVec2) {

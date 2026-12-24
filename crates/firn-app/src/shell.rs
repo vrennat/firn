@@ -1,5 +1,7 @@
 //! Windowed application loop and headless scripted scenario runner.
 
+#[cfg(target_arch = "wasm32")]
+use crate::haptics::HapticsSink;
 use crate::{
     audio::{Ambience, AudioConfig, AudioEngine},
     controls::{Controls, MenuActions},
@@ -76,7 +78,7 @@ struct Game {
     session: GameSession,
     storage: Box<dyn Storage>,
     audio: Option<AudioEngine>,
-    haptics: HapticsController,
+    haptics: HapticsController<crate::haptics::PlatformSink>,
     input: Controls,
     #[cfg(not(target_arch = "wasm32"))]
     tuning: crate::panel::TuningPanel,
@@ -239,6 +241,8 @@ impl Game {
 
         // Sync haptics: strictly silent outside active skiing or when unfocused.
         let haptics_active = self.focused && self.session.wants_active_haptics();
+        #[cfg(target_arch = "wasm32")]
+        self.haptics.sink_mut().select(self.input.web_pad.as_ref());
         self.haptics.set_strength(self.session.settings.rumble);
         self.haptics.set_focused(self.focused);
         self.haptics.set_paused(!haptics_active);

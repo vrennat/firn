@@ -14,6 +14,13 @@ pub mod gilrs_sink;
 pub mod macos;
 pub mod mix;
 pub mod sink;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(target_arch = "wasm32")]
+pub use web::WebSink as PlatformSink;
+#[cfg(not(target_arch = "wasm32"))]
+pub type PlatformSink = Box<dyn HapticsSink>;
 
 #[cfg(test)]
 mod tests;
@@ -30,8 +37,8 @@ pub use sink::{HapticsController, HapticsSink, SilentSink};
 ///
 /// - macOS: [`MacOsSink`] (Apple `GameController` + `CoreHaptics`)
 /// - Windows / Linux: [`GilrsSink`] (`gilrs` force feedback)
-/// - `wasm32`: [`SilentSink`]
-pub fn default_sink() -> Box<dyn HapticsSink> {
+/// - `wasm32`: Gamepad API dual rumble when available
+pub fn default_sink() -> PlatformSink {
     #[cfg(target_os = "macos")]
     {
         Box::new(MacOsSink::new())
@@ -42,6 +49,6 @@ pub fn default_sink() -> Box<dyn HapticsSink> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        Box::new(SilentSink::new())
+        PlatformSink::default()
     }
 }
