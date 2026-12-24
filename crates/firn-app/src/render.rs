@@ -462,6 +462,7 @@ impl Renderer {
             },
         );
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn draw(
         &mut self,
         g: &Gpu,
