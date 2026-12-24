@@ -6,6 +6,7 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::crash::{CrashStart, Ragdoll};
+use crate::grind::Moment;
 use crate::input::{Buttons, InputFrame};
 use crate::math::{Pcg32, Pose, TAU, clamp, cos, fabs, fmax, fmin, sin, smoothstep, sqrt};
 use crate::ski::{Ski, SkiPreset, SkiShape, SolverTuning};
@@ -392,7 +393,14 @@ impl Sim {
     fn notice(&mut self, terrain: &dyn Terrain) {
         let s = &self.skier;
         let events = &mut self.snapshot.events;
-        let touching = s.skis.iter().any(|k| k.report.load > 20.0);
+        let touching = s.skis.iter().any(|k| k.report.load > 20.0) || s.grind.touching();
+        if let Some(moment) = s.grind.moment {
+            let matter = s.grind.snap(terrain).matter;
+            events.push(match moment {
+                Moment::On { speed } => SimEvent::RailOn { matter, speed },
+                Moment::Off(exit) => SimEvent::RailOff { matter, exit },
+            });
+        }
         let n = s.control.sense.normal;
         let v = s.velocity();
         if touching {
@@ -553,6 +561,7 @@ impl Sim {
         let out = &mut self.snapshot;
         if let Some(fall) = &self.fall {
             fall.write_snapshot(out);
+            out.grind = Default::default();
             for ski in &mut out.skis {
                 ski.load = 0.0;
                 ski.side_force = 0.0;
@@ -615,6 +624,7 @@ impl Sim {
             pole: c.pole,
             ..out.control
         };
+        out.grind = s.grind.snap(terrain);
     }
 }
 

@@ -4,6 +4,7 @@
 pub use firn_sim;
 mod generate;
 mod mountain;
+pub mod rails;
 #[cfg(feature = "fit")]
 pub mod real;
 mod sample;

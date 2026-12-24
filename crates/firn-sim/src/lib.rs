@@ -19,6 +19,7 @@ extern crate std;
 
 pub mod crash;
 pub mod demo;
+pub mod grind;
 pub mod input;
 pub mod math;
 pub mod pilot;

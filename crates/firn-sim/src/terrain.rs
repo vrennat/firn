@@ -3,6 +3,7 @@
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::grind::Rail;
 use crate::snow::{ContactProfile, SurfaceDesc};
 
 /// Undisturbed snow surface at a point. Tracks are stored separately, in
@@ -79,6 +80,11 @@ pub trait Terrain {
 
     /// Calls `visit` for each obstacle whose footprint is within `radius`.
     fn obstacles(&self, x: f64, z: f64, radius: f64, visit: &mut dyn FnMut(&Obstacle));
+
+    /// Rails, boxes and logs to slide on, always in the same order.
+    fn rails(&self) -> &[Rail] {
+        &[]
+    }
 
     fn bounds(&self) -> Bounds;
 

@@ -1908,6 +1908,34 @@ fn relax(ski: &mut Ski) {
     ski.glide = 0.0;
 }
 
+impl Ski {
+    /// Bends a ski that something else than snow holds up: pushes at places along
+    /// it, m from the boot and N.
+    pub fn bow(&mut self, pushes: &[(f64, f64)], dt: f64) {
+        let soon = 1.0 - exp(-dt / 0.02);
+        for e in 0..2 {
+            let beam = if e == 0 { &self.front } else { &self.back };
+            let n = beam.dofs();
+            let mut to = [[0.0; 6]; MAX_DOF];
+            for &(s, push) in pushes {
+                if s * beam.sign > CLAMP {
+                    let it = beam.interp(s);
+                    for k in 0..BAND {
+                        to[it.at + k][0] += it.w[k] * push;
+                    }
+                }
+            }
+            let mut matrix = beam.stiffness;
+            factor(&mut matrix, DOF, n);
+            solve_many(&matrix, DOF, n, &mut to);
+            for i in DOF..n {
+                self.bend[e][i] += (to[i][0] - self.bend[e][i]) * soon;
+            }
+            self.bend_rate[e] = [0.0; MAX_DOF];
+        }
+    }
+}
+
 /// Contact terms that couple a beam to the boot: up, pitch, roll, sideways and
 /// yaw, as places in the boot's six motions.
 const COL: [usize; 5] = [1, 3, 5, 0, 4];

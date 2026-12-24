@@ -1,0 +1,128 @@
+//! Numbers a designer can change.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GrindTuning {
+    /// Friction of a ski base on steel, plastic and wood.
+    pub friction: [f64; 3],
+    /// Times as much while the skier holds the slow-down button.
+    pub scrub: f64,
+    /// Push of the rail on a ski per metre it is pressed in, N/m, and damping,
+    /// N·s/m.
+    pub contact: [f64; 2],
+    /// Sideways hold of a ski that lies across: per metre, N/m, per m/s, and at
+    /// most, as a share of the load.
+    pub groove: [f64; 3],
+
+    /// The magnet looks this far ahead, s, this far to each side, m, and this
+    /// far off the direction of the rail, degrees.
+    pub reach: [f64; 3],
+    /// Hardest sideways pull on snow and in the air, m/s².
+    pub pull: [f64; 2],
+    /// Stick that goes with a metre per second squared of it, on snow.
+    pub steer: f64,
+    /// Highest the skis may be over a rail for it to matter, m.
+    pub above: f64,
+
+    /// Half the distance between the feet: straight on a wide top, straight on
+    /// a narrow one, and sideways, m.
+    pub stance: [f64; 3],
+    /// The legs in the air over a rail: like `up`.
+    pub reaching: [f64; 2],
+    /// How soon the skier leans for a bend in the rail, s, and how far the knees
+    /// come up to get over its start, m.
+    pub foresight: f64,
+    pub tuck: f64,
+    /// How far the body stands ahead of its feet when they are across the rail,
+    /// m, and how far the leading edge is lifted, rad.
+    pub lead: f64,
+    pub tilt: f64,
+    /// How far round the skis go for sideways, degrees.
+    pub across: f64,
+    /// Share of that turn taken by hips and chest.
+    pub follow: [f64; 2],
+    /// Forward bend of hips and chest, rad.
+    pub bend: [f64; 2],
+    /// Height of the body's centre over the ankles: on a rail, ready to land,
+    /// and at most, m.
+    pub height: [f64; 3],
+    /// Turning the skis: how fast it closes, 1/s, how hard it starts and stops,
+    /// rad/s², and at most, rad/s.
+    pub swing: [f64; 3],
+    /// Stiffness and damping per kilogram: up, across and along the rail.
+    pub up: [f64; 2],
+    pub side: [f64; 2],
+    pub fore: [f64; 2],
+    /// Most load the legs give, in g.
+    pub most_up: f64,
+    /// Turning skis, hips and chest to where they belong: 1/s², 1/s.
+    pub ski: [f64; 2],
+    pub body: [f64; 2],
+    /// Most torque the hidden hand adds to the skis, and to hips and chest, N·m.
+    pub hand: [f64; 2],
+
+    /// Stick that counts as pressed, and as let go.
+    pub press: [f64; 2],
+    /// Holding the stick this long leaves the rail on that side, s.
+    pub patience: f64,
+    /// How fast a held stick moves the skis across a wide top, m/s.
+    pub stroll: f64,
+    /// Lean of the body toward a held stick, m.
+    pub sway: f64,
+    /// Upward speed of the body at the end of a pop, m/s, how long the push
+    /// may last, s, and the speed it gives to the side, m/s.
+    pub pop: [f64; 3],
+    /// The same for stepping off the side.
+    pub step_off: [f64; 2],
+    /// Seconds before the end at which the skis start to come straight again.
+    pub unwind: f64,
+    /// A body leaning further than this off the rail has lost it, rad.
+    pub lost: f64,
+    /// Time over which the rail stance takes over from skiing, and gives way to
+    /// it, s.
+    pub blend: [f64; 2],
+}
+
+impl Default for GrindTuning {
+    fn default() -> Self {
+        Self {
+            friction: [0.035, 0.05, 0.06],
+            scrub: 4.0,
+            contact: [3.0e5, 1800.0],
+            groove: [1.2e4, 500.0, 1.1],
+            reach: [1.4, 1.2, 24.0],
+            pull: [3.0, 9.0],
+            steer: 0.06,
+            above: 1.6,
+            stance: [0.16, 0.08, 0.23],
+            reaching: [320.0, 34.0],
+            foresight: 0.12,
+            tuck: 0.25,
+            lead: 0.0,
+            tilt: 0.05,
+            across: 84.0,
+            follow: [0.6, 0.35],
+            bend: [0.35, 0.75],
+            height: [0.90, 0.98, 1.10],
+            swing: [14.0, 90.0, 9.0],
+            up: [130.0, 22.0],
+            side: [60.0, 15.0],
+            fore: [70.0, 15.0],
+            most_up: 3.6,
+            ski: [620.0, 48.0],
+            body: [190.0, 26.0],
+            hand: [260.0, 300.0],
+            press: [0.35, 0.2],
+            patience: 0.9,
+            stroll: 0.35,
+            sway: 0.10,
+            pop: [3.0, 0.25, 1.5],
+            step_off: [1.6, 1.3],
+            unwind: 0.16,
+            lost: 0.75,
+            blend: [0.10, 0.10],
+        }
+    }
+}
