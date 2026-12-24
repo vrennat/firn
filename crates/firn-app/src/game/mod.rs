@@ -574,6 +574,16 @@ impl GameSession {
             self.ride = new_ride;
         }
 
+        // A failed load leaves a playable Test Hill, never a substitute mountain.
+        if self.ride.hill.world().is_none() {
+            self.loader
+                .start_initial_load(preset, self.snow_tune.clone());
+            self.set_screen(Screen::Loading {
+                next: PostLoadTarget::DropIn,
+            });
+            return;
+        }
+
         // If weather changed, bake asynchronously without freezing the window.
         if self.weather_key.as_ref() != Some(&desired_key) && self.ride.hill.world().is_some() {
             let placeholder = Ride::real_test_hill(
@@ -644,6 +654,9 @@ impl GameSession {
                 self.skier_tune.clone(),
                 self.snow_tune.clone(),
             )?;
+        }
+        if self.ride.hill.world().is_none() {
+            return Err("Mountain unavailable".into());
         }
         if self.weather_key.as_ref() != Some(&desired_key)
             && let Some(world) = self.ride.hill.world_mut()
@@ -986,6 +999,7 @@ impl GameSession {
                 if let Some(res) = self.loader.poll() {
                     match res {
                         Ok(world) => {
+                            self.load_error = None;
                             self.drop_infos = build_drop_infos(&world);
                             let preset = self.active_weather();
                             let setup = build_setup(&self.settings, &preset);

@@ -416,3 +416,14 @@ fn leaving_a_run_stops_recording_before_attract_mode() {
         20
     );
 }
+
+#[test]
+fn failed_world_does_not_turn_a_mountain_drop_into_test_hill() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.load_error = Some("failed to load".to_string());
+    game.apply_command(UiCommand::GoOverview);
+    game.apply_command(UiCommand::SelectDrop(1));
+    game.apply_command(UiCommand::DropIn);
+    assert_ne!(game.screen, Screen::Skiing);
+    assert!(game.load_error().is_some());
+}
