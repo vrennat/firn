@@ -14,6 +14,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut frames = 0usize;
     let mut tier = None;
     let mut place = &firn_world::mountains()[0];
+    let mut drop_scene = String::from("drop-1");
     for pair in args.chunks(2) {
         match pair {
             [flag, n] if flag == "--frames" => {
@@ -22,9 +23,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             [flag, value] if flag == "--tier" && matches!(value.as_str(), "high" | "medium") => {
                 tier = Some(value == "medium")
             }
-            [flag, id] if flag == "--mountain" => {
-                place = firn_world::mountain(id).ok_or_else(|| format!("no mountain {id}"))?
-            }
+            [flag, id] if flag == "--mountain" => place = crate::find_mountain(id)?,
+            [flag, n] if flag == "--drop" => drop_scene = format!("drop-{n}"),
             [flag, value] if flag == "--out" => out = Some(std::path::Path::new(value)),
             [flag, value] if flag == "--size" => {
                 let (w, h) = value.split_once('x').ok_or("expected WxH")?;
@@ -34,6 +34,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         }
     }
     let out = out.ok_or("missing --out")?;
+    let name = if name == "drop" { &drop_scene } else { name };
     if size.iter().any(|n| !(1..=8192).contains(n)) {
         return Err("invalid size".into());
     }

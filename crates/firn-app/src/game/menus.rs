@@ -105,19 +105,34 @@ impl Confirm {
     }
 }
 
+/// Close to the edge of the map, and on the way there.
+pub(super) fn leaving(hill: &dyn Terrain, s: &Snapshot) -> bool {
+    let b = hill.bounds();
+    let near = 0.08 * (b.max_z - b.min_z);
+    let to_edge = [
+        (s.com.x - b.min_x, -s.velocity.x),
+        (b.max_x - s.com.x, s.velocity.x),
+        (s.com.z - b.min_z, -s.velocity.z),
+        (b.max_z - s.com.z, s.velocity.z),
+    ];
+    let straight = 0.5 * s.velocity.length();
+    to_edge.iter().any(|&(left, v)| left < near && v > straight)
+}
+
 impl GameSession {
     pub fn title_items(&self) -> Vec<MenuItem> {
-        let drop = self
-            .drop_infos
-            .get(self.settings.drop_index)
-            .map_or("", |d| d.name.as_str());
+        let drop = &self.drop_infos[self.settings.drop_index.min(self.drop_infos.len() - 1)];
+        let mut start = drop.name.clone();
+        if let Some(mountain) = self.settings.mountain() {
+            start = format!("{}  •  {start}", mountain.name);
+        }
         let mut items = vec![
-            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm)
-                .detail(format!("{drop}  •  {}", self.active_weather().name)),
-            MenuItem::new("MOUNTAIN", UiCommand::GoOverview, Tone::Normal)
-                .detail("Choose your drop, snow, skis and light"),
+            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm).detail(start),
+            MenuItem::new("MOUNTAINS", UiCommand::GoPlaces, Tone::Normal)
+                .detail("Choose where to ski, your drop, snow and skis"),
             MenuItem::new("TEST HILL", UiCommand::DropTestHill, Tone::Normal)
                 .detail("Groomed, powder, ice, crust and mogul lanes"),
+            // The skier's clothes and gear will have their entry here.
             MenuItem::new("CONTROLS", UiCommand::OpenControls, Tone::Normal)
                 .detail("How to ski, on keyboard or controller"),
             MenuItem::new("SETTINGS", UiCommand::OpenSettings, Tone::Normal)
@@ -210,7 +225,7 @@ impl GameSession {
         // Live attract scene: real physics skier carving down the mountain.
         let pilot_input = self.attract.input(&self.last_snapshot, dt_clamped);
         let snap = self.ride.advance(dt_clamped, pilot_input);
-        if snap.com.z > 2950.0 {
+        if leaving(&*self.ride.hill, &snap) {
             let spawn = self.ride.spawn();
             self.ride.restart(Some(spawn));
         }
@@ -242,12 +257,26 @@ impl GameSession {
         self.apply_command(command);
     }
 
+    pub(super) fn step_places(&mut self, dt_clamped: f64, actions: MenuActions) {
+        self.step_attract(dt_clamped);
+        let count = places::places().len();
+        if actions.up || actions.down {
+            let step = if actions.down { 1 } else { count - 1 };
+            self.scroll_to_focus = true;
+            self.apply_command(UiCommand::SelectPlace((self.places_focus + step) % count));
+        } else if actions.confirm {
+            self.apply_command(UiCommand::ChoosePlace);
+        } else if actions.back {
+            self.apply_command(UiCommand::Back);
+        }
+    }
+
     pub(super) fn step_overview(&mut self, dt_clamped: f64, look: DVec2, actions: MenuActions) {
         // Frame the selected drop point live on the 3D mountain.
         if let Some(world) = self.ride.hill.world() {
             self.last_view =
                 self.camera
-                    .overview_view(world, self.settings.drop_index.min(5), look, dt_clamped);
+                    .overview_view(world, self.settings.drop_index, look, dt_clamped);
         } else {
             self.last_view = self.camera.update(
                 &self.last_snapshot,
@@ -278,13 +307,10 @@ impl GameSession {
         } else {
             match self.overview_tab {
                 OverviewTab::DropPoint => {
-                    if actions.up {
-                        self.settings.drop_index = (self.settings.drop_index + 6) % 7;
-                        self.settings_dirty = true;
-                        self.play_ui(UiSound::Move);
-                    }
-                    if actions.down {
-                        self.settings.drop_index = (self.settings.drop_index + 1) % 7;
+                    let count = self.drop_infos.len();
+                    if (actions.up || actions.down) && count > 1 {
+                        let step = if actions.down { 1 } else { count - 1 };
+                        self.settings.drop_index = (self.settings.drop_index + step) % count;
                         self.settings_dirty = true;
                         self.play_ui(UiSound::Move);
                     }

@@ -22,7 +22,8 @@ cargo run --release -p firn-app
 
 Useful flags:
 
-- `--drop 1..6` — drop straight in at summit drop point 1–6
+- `--mountain ID` — go to that mountain or park, such as `firn`. The ids are the file names in `data/mountains`
+- `--drop N` — drop straight in at that drop point, on the mountain skied last or the one named
 - `--test-hill` — drop straight in on the Test Hill
 - `--review <path/to/run.csv>` — replay a logged run with its original tuning and this build's tuning
 - `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario
