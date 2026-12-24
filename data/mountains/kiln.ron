@@ -1,0 +1,58 @@
+// A lone volcano, skied on every side. `docs/places.md` tells where the ground
+// comes from and `examples/heights.rs` draws `kiln.heights`.
+(
+    name: "The Kiln",
+    about: "A lone volcano in a frozen sea. Every side skis differently",
+    credit: "Shaped from Mount Edgecumbe, Alaska. Elevation data: U.S. Geological Survey, 3D Elevation Program",
+    kind: Mountain,
+    size: 4000,
+    heights: (1616, 2442),
+    seed: 41,
+    trees: (full: 1000, none: 1100),
+    ground: Stored((rain: 0, slides: 0)),
+    relief: Some((detail: 0.8, ridge: 0.0, rock: 2.0)),
+    drops: [
+        (
+            name: "Glaze",
+            note: "The broad sunny side. Even and open, for big round turns",
+            at: (1790,2440),
+            line: [(1830,2600),(1960,2760),(2060,2920),(2060,3080),(1960,3240),(1930,3400),(1980,3560),(2000,3780)],
+            run: Some((width:46,bank:1,even:40)),
+        ),
+        (
+            name: "Long Flue",
+            note: "A gully from the rim to the ice. Ride up its walls",
+            at: (1480,1985),
+            line: [(1415,1960),(1290,1897),(1159,1848),(1027,1802),(907,1729),(795,1646),(686,1558),(582,1464),(500,1410),(330,1330)],
+            run: Some((width:15,bank:3.5,even:32)),
+        ),
+        (
+            name: "Bellows",
+            note: "The steep windward side, straight to the frozen sea",
+            at: (1540,2230),
+            line: [(1400,2300),(1260,2330),(1120,2410),(960,2470),(800,2560),(650,2640),(480,2720)],
+            run: Some((width:34,bank:1.5,even:32)),
+        ),
+        (
+            name: "Coldside",
+            note: "Ribs and shallow gullies that never see the sun",
+            at: (1900,1530),
+            line: [(1905,1420),(1840,1290),(1850,1130),(1930,980),(1930,820),(1850,680),(1840,520),(1870,350)],
+            run: Some((width:26,bank:2.5,even:32)),
+        ),
+        (
+            name: "Crucible",
+            note: "Into the crater, over its floor and out through the gate",
+            at: (1600,2140),
+            line: [(1740,2085),(1880,2040),(2040,2000),(2200,2010),(2420,2060),(2620,2105),(2800,2150),(2960,2190),(3060,2215),(3180,2300),(3300,2423),(3383,2535),(3500,2640),(3680,2720)],
+            run: Some((width:26,bank:2.5,even:36)),
+        ),
+        (
+            name: "Potter's Road",
+            note: "Groomed. Half way around the cone, from sun to shade",
+            at: (2560,1905),
+            line: [(2617,1959),(2695,1974),(2769,1947),(2828,1893),(2872,1827),(2900,1752),(2913,1673),(2914,1593),(2904,1514),(2872,1441),(2810,1391),(2751,1338),(2707,1271),(2660,1207),(2607,1147),(2545,1097),(2474,1059),(2402,1024),(2333,985),(2268,937),(2198,899),(2131,856),(2089,788),(2057,715),(1997,665),(1918,654),(1842,629),(1770,595),(1692,578),(1612,576),(1534,591),(1455,607),(1377,596),(1303,565),(1100,520)],
+            run: Some((width:13,bank:0.5,even:45,groomed:true)),
+        ),
+    ],
+)

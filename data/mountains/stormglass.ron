@@ -1,0 +1,51 @@
+// Two ice-cut ravines below a bare dome. `docs/places.md` tells where the ground
+// comes from and `examples/heights.rs` draws `stormglass.heights`.
+(
+    name: "Stormglass",
+    about: "Two icy ravines under a bare dome. Steep first, then deep forest",
+    credit: "Shaped from Mount Washington, New Hampshire. Elevation data: U.S. Geological Survey, 3D Elevation Program",
+    kind: Mountain,
+    size: 3200,
+    heights: (1625, 2765),
+    seed: 53,
+    trees: (full: 2130, none: 2330),
+    ground: Stored((rain: 0, slides: 3)),
+    relief: Some((detail: 1.6, ridge: 0.0, rock: 5.0)),
+    drops: [
+        (
+            name: "Fair Weather",
+            note: "The easy way down: summit dome, snowfields, forest",
+            at: (2240,200),
+            line: [(2250,330),(2200,520),(2110,700),(2060,900),(1960,1090),(1850,1290),(1800,1470),(1720,1650),(1675,1810),(1665,1960),(1720,2130),(1850,2290),(1960,2460),(1940,2680),(2020,2860),(2040,3080)],
+            run: Some((width:26,bank:1.5,even:40)),
+        ),
+        (
+            name: "Falling Glass",
+            note: "Over the lip and down the headwall into the hidden bowl",
+            at: (1290,400),
+            line: [(1275,520),(1262,640),(1220,790),(1185,980),(1140,1170),(1040,1310),(1005,1480),(1000,1640),(1045,1800),(1090,1940),(1230,2080),(1350,2240),(1420,2400),(1465,2570),(1420,2760),(1340,2900),(1310,3080)],
+            run: Some((width:26,bank:2.5,even:32)),
+        ),
+        (
+            name: "Cold Front",
+            note: "A long gully in the shade, then a trail of its own",
+            at: (430,1200),
+            line: [(560,1255),(690,1330),(800,1420),(860,1560),(860,1720),(920,1880),(900,2060),(800,2230),(740,2420),(800,2600),(760,2780),(840,2940),(860,3080)],
+            run: Some((width:22,bank:3,even:32)),
+        ),
+        (
+            name: "High Pressure",
+            note: "The ridge between the ravines, with a drop on either hand",
+            at: (1640,600),
+            line: [(1580,800),(1530,1000),(1530,1200),(1560,1370),(1520,1540),(1450,1700),(1500,1880),(1620,2020),(1600,2200),(1690,2380),(1660,2560),(1720,2720),(1660,2900),(1690,3080)],
+            run: Some((width:22,bank:1.5,even:32)),
+        ),
+        (
+            name: "Splinter",
+            note: "A narrow gully into the second ravine. The steepest start",
+            at: (2650,1170),
+            line: [(2620,1290),(2560,1400),(2560,1540),(2590,1680),(2500,1830),(2520,2000),(2640,2180),(2600,2380),(2700,2560),(2640,2760),(2560,2920),(2560,3080)],
+            run: Some((width:20,bank:3,even:32)),
+        ),
+    ],
+)
