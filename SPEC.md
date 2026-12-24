@@ -64,9 +64,9 @@ The spec handles that in three ways:
 
 Other limits:
 
-- **Art and sound are procedural.** The run cannot commission a modelled
-  character or recorded audio. Meshes, textures and sounds are generated in
-  code. They can be replaced later.
+- **Art is procedural. Sound uses field recordings.** Generate meshes and
+  textures in code. Use only CC0 or public-domain recordings for foley.
+  Document each source and edit in `assets/audio/SOURCES.md` (Playtest, 2026-12-23).
 - **Not in this run:** Steam packaging, phone builds, touch controls, music.
 - **The run is long.** It will span many context windows. The stages are
   ordered so that each one ends with a working, committed build.
@@ -235,7 +235,7 @@ record the versions in the build log. Turn on only the features needed.
 | `tiff` | Elevation fitting tool only |
 
 Written in the project, with no crate: noise, the PCG random generator, the
-rigid-body solver, IK, audio synthesis, mesh generation.
+rigid-body solver, IK, audio mixing, mesh generation.
 
 ### 5.4 Determinism and numerics rules
 
@@ -832,8 +832,11 @@ The browser build uses WebGPU only, with core features.
 
 ### 13.2 Sound
 
-All synthesised, no samples, 48 kHz stereo through `cpal`. The audio thread
-reads parameter snapshots from the simulation.
+Native and browser builds embed the same 48 kHz mono PCM recordings and mix
+them to stereo through `cpal`. The audio thread reads simulation snapshots.
+Continuous layers crossfade random sections at fixed speed. Movement changes
+level, texture and brightness without pitching a note up as the skier accelerates.
+Each one-shot has three takes and skips the last one played.
 
 | Voice | Driven by |
 | --- | --- |
@@ -841,8 +844,9 @@ reads parameter snapshots from the simulation.
 | Glide | Speed and snow type |
 | Powder | Sinkage and speed: soft low rush |
 | Wind | Airspeed, with head direction in stereo |
-| Impacts | Landings, pole plants, tree hits, crashes |
-| Ambient | Weather and altitude |
+| Impacts | Soft or firm landings, pole plants, edge sets, bindings, crust, tree and rock hits, falls and slides |
+| Menu | Short catches, taps and brushes |
+| Ambient | Weather, altitude and nearby trees |
 
 A limiter sits on the output. The browser starts audio on the first input.
 There is no music.
@@ -1134,7 +1138,7 @@ same starting state.
 
 Avalanches and sluff (the layer data leaves room), scoring, tricks,
 multiplayer, online features, music, Steam packaging, phone builds, touch
-controls, a modelled character, recorded audio, weather that changes during a
+controls, a modelled character, commissioned audio, weather that changes during a
 run, photo mode.
 
 ## 19. Open questions

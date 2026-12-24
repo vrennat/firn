@@ -183,7 +183,7 @@ impl AudioEngine {
         let _ = self.shared.events.push(event);
     }
 
-    /// Plays an original early-2000s console menu cue.
+    /// Plays a recorded menu cue.
     pub fn play_ui(&mut self, sound: UiSound) {
         let _ = self.shared.events.push(SoundEvent::Ui(sound));
     }

@@ -1,0 +1,212 @@
+//! Bounded one-shot playback. Each family remembers its last actual take.
+use super::config::{ImpactsConfig, UiConfig};
+use super::dsp::{OnePoleLp, TakeRng, pan_gains};
+use super::params::UiSound;
+use super::params::{SoundEvent, clamp_finite};
+use super::playback::{Clip, Cursor, clip};
+use super::synth::DEFAULT_SAMPLE_RATE;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Kind {
+    Firm,
+    Deep,
+    Pole,
+    Edge,
+    Release,
+    Fall,
+    Body,
+    Tree,
+    Rock,
+    Crust,
+    Rut,
+    Move,
+    Select,
+    Back,
+    Drop,
+}
+
+macro_rules! takes {
+    ($name:literal) => {
+        [
+            clip!(concat!($name, "1")),
+            clip!(concat!($name, "2")),
+            clip!(concat!($name, "3")),
+        ]
+    };
+}
+
+impl Kind {
+    fn clips(self) -> [Clip; 3] {
+        match self {
+            Self::Firm => takes!("firm"),
+            Self::Deep => takes!("deep"),
+            Self::Pole => takes!("pole"),
+            Self::Edge => takes!("edge"),
+            Self::Release => takes!("release"),
+            Self::Fall => takes!("fall"),
+            Self::Body => takes!("body"),
+            Self::Tree => takes!("tree"),
+            Self::Rock => takes!("rock"),
+            Self::Crust => takes!("crust"),
+            Self::Rut => takes!("rut"),
+            Self::Move => takes!("move"),
+            Self::Select => takes!("select"),
+            Self::Back => takes!("back"),
+            Self::Drop => takes!("drop"),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Shot {
+    cursor: Cursor,
+    gains: (f32, f32),
+    filter: Option<OnePoleLp>,
+}
+
+const KINDS: usize = Kind::Drop as usize + 1;
+pub(super) struct Bank {
+    slots: [Option<Shot>; 24],
+    rng: TakeRng,
+    last: [usize; KINDS],
+    sr: f32,
+}
+
+impl Bank {
+    pub fn new(sr: f32) -> Self {
+        Self {
+            slots: [None; 24],
+            rng: TakeRng::new(301, 29),
+            last: [3; KINDS],
+            sr,
+        }
+    }
+
+    fn choose(&mut self, kind: Kind) -> Clip {
+        let last = &mut self.last[kind as usize];
+        let draw = self.rng.next_u32() as usize;
+        *last = if *last == 3 {
+            draw % 3
+        } else {
+            (*last + 1 + draw % 2) % 3
+        };
+        kind.clips()[*last]
+    }
+
+    pub fn play(&mut self, kind: Kind, gain: f32, pan: f32, cutoff: Option<f32>) {
+        // Under overload prefer dropping a hit to cutting an audible transient.
+        if gain <= 0. || !gain.is_finite() {
+            return;
+        }
+        let Some(i) = self.slots.iter().position(Option::is_none) else {
+            return;
+        };
+        let (l, r) = pan_gains(clamp_finite(pan, -1., 1.));
+        self.slots[i] = Some(Shot {
+            cursor: Cursor {
+                clip: self.choose(kind),
+                pos: 0.,
+            },
+            gains: (l * gain, r * gain),
+            filter: cutoff.map(|hz| OnePoleLp::new(hz, self.sr)),
+        });
+    }
+
+    pub fn menu(&mut self, sound: UiSound, c: &UiConfig) {
+        let (kind, gain) = match sound {
+            UiSound::Move => (Kind::Move, c.move_gain),
+            UiSound::Select => (Kind::Select, c.select_gain),
+            UiSound::Back => (Kind::Back, c.back_gain),
+            UiSound::Drop => (Kind::Drop, c.drop_gain),
+        };
+        self.play(kind, gain, 0., None);
+    }
+
+    pub fn event(&mut self, event: SoundEvent, c: &ImpactsConfig) {
+        let strength =
+            |x: f32, full: f32| clamp_finite(x / full, clamp_finite(c.minimum, 0., 1.), 1.);
+        let side = |right: bool| if right { c.side_pan } else { -c.side_pan };
+        let (kind, level, pan) = match event {
+            SoundEvent::Landing { speed, softness } => (
+                if softness >= c.soft_threshold {
+                    Kind::Deep
+                } else {
+                    Kind::Firm
+                },
+                c.landing * strength(speed, c.landing_speed),
+                0.,
+            ),
+            SoundEvent::PolePush => (Kind::Pole, c.pole, 0.),
+            SoundEvent::EdgeChange { right, load } => {
+                (Kind::Edge, c.edge * strength(load, c.load_n), side(right))
+            }
+            SoundEvent::BindingRelease { ski } => (Kind::Release, c.release, side(ski != 0)),
+            SoundEvent::Crash { energy } => {
+                (Kind::Fall, c.crash * strength(energy, c.energy).sqrt(), 0.)
+            }
+            SoundEvent::BodyImpact {
+                speed,
+                softness,
+                pan,
+            } => {
+                let gain = c.body * strength(speed, c.impact_speed);
+                self.play(
+                    Kind::Body,
+                    gain,
+                    pan,
+                    Some(
+                        c.body_low_hz
+                            + (c.body_high_hz - c.body_low_hz)
+                                * (1. - clamp_finite(softness, 0., 1.)),
+                    ),
+                );
+                return;
+            }
+            SoundEvent::ObstacleHit { speed, rock, pan } => {
+                let (kind, gain) = if rock {
+                    (Kind::Rock, c.rock)
+                } else {
+                    (Kind::Tree, c.tree)
+                };
+                (kind, gain * strength(speed, c.impact_speed), pan)
+            }
+            SoundEvent::CrustBreak { .. } | SoundEvent::Takeoff | SoundEvent::Ui(_) => return,
+        };
+        self.play(kind, level, pan, None);
+    }
+
+    pub fn next(&mut self) -> (f32, f32) {
+        let mut sum = (0., 0.);
+        let step = f64::from(DEFAULT_SAMPLE_RATE / self.sr);
+        for slot in &mut self.slots {
+            let Some(shot) = slot else { continue };
+            let Some(mut x) = shot.cursor.next(step) else {
+                *slot = None;
+                continue;
+            };
+            if let Some(f) = &mut shot.filter {
+                x = f.process(x);
+            }
+            sum.0 += x * shot.gains.0;
+            sum.1 += x * shot.gains.1;
+        }
+        sum
+    }
+}
+
+#[test]
+fn consecutive_contacts_use_different_recordings() {
+    use Kind::*;
+    let mut bank = Bank::new(48000.);
+    for kind in [
+        Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
+        Drop,
+    ] {
+        let mut last = bank.choose(kind);
+        for _ in 0..100 {
+            let next = bank.choose(kind);
+            assert!(last != next, "repeat in {kind:?}");
+            last = next;
+        }
+    }
+}

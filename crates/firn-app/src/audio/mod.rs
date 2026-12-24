@@ -1,7 +1,7 @@
-//! Procedural audio synthesis and output for Firn (`SPEC.md` section 13.2).
+//! Recorded skiing audio and output for Firn (`SPEC.md` section 13.2).
 //!
 //! - [`params`]: frame-rate `Copy` [`SoundState`], [`Ambience`], [`SoundEvent`], and [`UiSound`].
-//! - [`config`]: `data/audio.ron` synthesis and mix parameters with serde defaults.
+//! - [`config`]: `data/audio.ron` contact and mix parameters with embedded defaults.
 //! - [`synth`]: pure offline-testable stereo DSP ([`Synth`]), allocation-free and panic-free.
 //! - [`engine`]: `cpal` native + `wasm32` output stream ([`AudioEngine`]) with lock-free atomics.
 
@@ -9,14 +9,17 @@ pub mod channel;
 pub mod config;
 pub mod dsp;
 pub mod engine;
+mod impacts;
 pub mod params;
+mod playback;
+mod snow;
 pub mod synth;
 pub mod voices;
 
 #[cfg(test)]
 mod tests;
 
-pub use config::{AudioConfig, CORDUROY_SPACING};
+pub use config::AudioConfig;
 pub use engine::AudioEngine;
 pub use params::{
     Ambience, EventQueue, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound,
