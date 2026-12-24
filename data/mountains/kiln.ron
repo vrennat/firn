@@ -8,6 +8,8 @@
     size: 4000,
     heights: (1616, 2442),
     seed: 41,
+    // From the south, so that only Coldside and the end of the road are in shade.
+    sun: 75,
     trees: (full: 1000, none: 1100),
     ground: Stored((rain: 0, slides: 0)),
     relief: Some((detail: 0.8, ridge: 0.0, rock: 2.0)),
@@ -65,7 +67,6 @@
         (line:1,at:930,side:26,width:8,height:1.8,ramp:16,lip:Kicker),
         (line:1,at:1130,side:-24,width:9,height:4.2,ramp:26,lip:Drop),
         (line:2,at:560,side:9,width:5,height:1.4,ramp:14,lip:Kicker),
-        (line:2,at:880,side:-9,width:5,height:2.8,ramp:22,lip:Drop),
         (line:3,at:360,side:18,width:8,height:4.9,ramp:28,lip:Drop),
         (line:3,at:570,side:-18,width:8,height:1.8,ramp:16,lip:Kicker),
         (line:3,at:790,side:18,width:9,height:5.6,ramp:30,lip:Drop),
@@ -73,7 +74,57 @@
         (line:4,at:560,side:14,width:7,height:1.6,ramp:15,lip:Kicker),
         (line:4,at:830,side:-14,width:8,height:4.2,ramp:26,lip:Drop),
         (line:5,at:1370,side:14,width:7,height:1.8,ramp:16,lip:Kicker),
-        (line:5,at:1640,side:-14,width:8,height:4.9,ramp:28,lip:Drop),
+        (line:5,at:1730,side:-15,width:8,height:4.9,ramp:28,lip:Drop),
         (line:5,at:1900,side:14,width:7,height:1.7,ramp:16,lip:Kicker),
     ],
+    // What stands on it: black lava, steam in the crater, blocks of ice in the sea.
+    scenery: (
+        drifts: 1.0,
+        scatter: [
+            (what:[(Lava,1)],per_hectare:5,size:(2.5,7),height:(1660,2450),slope:(14,55),groups:(110,0.35),off_line:(20,420)),
+            (what:[(Lava,1)],per_hectare:22,size:(0.7,2.4),height:(1650,2450),slope:(0,50),groups:(60,0.35),off_line:(13.5,130)),
+            (what:[(Lava,3),(Fin,1)],per_hectare:16,size:(2.5,8),height:(2230,2450),slope:(10,60),groups:(70,0.4),off_line:(22,200)),
+            (what:[(Straw,1)],per_hectare:90,size:(0.3,0.7),height:(1640,2000),groups:(14,0.2),off_line:(5,60)),
+            // The sea froze, broke and froze again.
+            (what:[(Serac,1)],per_hectare:9,size:(0.9,3.4),height:(0,1634),slope:(0,20),groups:(80,0.3),off_line:(16,700)),
+        ],
+        places: [
+            (what:RimeHut,at:By(0,24,27),turn:80),
+            (what:Mast,at:By(0,60,40)),
+            (what:Cairn,at:By(1,40,-26),size:1.4),
+            (what:Sign,at:By(5,30,30),turn:180),
+            // The way in to Long Flue, and pillars down its walls.
+            (what:Lava,at:By(2,60,21),size:9),
+            (what:Lava,at:By(2,66,-22),turn:90,size:11),
+            (what:Lava,at:By(2,300,-24),turn:40,size:8),
+            (what:Lava,at:By(2,470,25),turn:140,size:9),
+            (what:Lava,at:By(2,690,-25),turn:200,size:7),
+            // Bellows and Coldside: teeth in the wind.
+            (what:Needle,at:By(3,180,-42),size:15),
+            (what:Needle,at:By(3,205,-52),size:11),
+            (what:Needle,at:By(3,520,44),size:14),
+            (what:Lava,at:By(4,240,34),turn:30,size:9),
+            (what:Lava,at:By(4,470,-34),turn:100,size:10),
+            (what:Lava,at:By(4,690,33),turn:200,size:8),
+            // Around the vents on the floor of the crater, and the two posts of the gate.
+            (what:Lava,at:By(5,420,44),turn:20,size:6),
+            (what:Lava,at:By(5,436,52),turn:120,size:8),
+            (what:Lava,at:By(5,610,-46),turn:70,size:7),
+            (what:Lava,at:By(5,760,40),turn:10,size:5),
+            (what:Lava,at:By(5,1290,30),turn:20,size:9),
+            (what:Lava,at:By(5,1300,-30),turn:160,size:10),
+        ],
+        rows: [
+            (what:Pole,line:0,from:40,to:2100,every:40,sides:[14.5,-14.5]),
+        ],
+        plumes: [
+            (what:Steam,at:By(5,428,46),size:1.6),
+            (what:Steam,at:By(5,602,-44),size:1.2),
+            (what:Steam,at:By(5,766,42),size:0.9),
+            (what:Spindrift,at:By(3,30,-60),size:1.4),
+        ],
+        flocks: [
+            (at:By(1,700,60),height:70,radius:60,birds:7),
+        ],
+    ),
 )

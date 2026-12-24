@@ -304,7 +304,12 @@ fn kiln(real: Grid) -> Grid {
         let shore = FOOT + 90. + 70. * noise(3, x / 420., z / 420.);
         let ice = flat(x, z) + 1.2 * noise(5, x / 160., z / 160.);
         let y = ice + 0.5 * ((y - ice) + ((y - ice).powi(2) + 90.).sqrt());
-        lerp(y, ice, ease(shore - 260., shore + 60., r))
+        // Low islands and swells toward the edge, where the land around begins.
+        let edge = 0.5 * SIZE - (x - 0.5 * SIZE).abs().max((z - 0.5 * SIZE).abs());
+        let hills = 0.5 + 0.5 * noise(7, x / 170., z / 170.);
+        let islands = (noise(11, x / 260., z / 260.) + 0.15).max(0.) * ease(1950., 2350., r);
+        let rise = 26. * hills * ease(330., 0., edge) + 75. * islands;
+        lerp(y, ice, ease(shore - 260., shore + 60., r)) + rise * ease(shore - 60., shore + 160., r)
     });
     // The gate: a way out of the crater, level across and falling to the east.
     let floor = out.at(2170., 2010.);
