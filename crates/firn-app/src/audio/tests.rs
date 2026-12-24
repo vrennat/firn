@@ -210,6 +210,7 @@ fn make_carve_state(
 #[test]
 fn config_parses_default_ron_and_partial_overrides() {
     let cfg = AudioConfig::from_ron(DEFAULT_AUDIO_RON).expect("data/audio.ron must parse");
+    assert_eq!(cfg, AudioConfig::default());
     assert!(cfg.master_gain > 0.0 && cfg.master_gain <= 1.5);
     assert!(cfg.master.limiter_ceiling <= 0.98);
 
@@ -370,7 +371,11 @@ fn extreme_overload_never_exceeds_0_98() {
     let mut buf = vec![0.0f32; 48_000 * 2];
     synth.render(&mut buf);
     let peak = buf.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
-    assert!(peak <= 0.98, "overload peak {peak} > 0.98");
+    let ceiling = synth.config().master.limiter_ceiling;
+    assert!(
+        peak <= ceiling + f32::EPSILON,
+        "overload peak {peak} > {ceiling}"
+    );
     assert!(peak > 0.5, "overload peak unexpectedly low: {peak}");
 }
 
@@ -514,7 +519,7 @@ fn ice_scrape_has_more_15_to_60_hz_modulation_than_groomed() {
 }
 
 #[test]
-fn airborne_drops_snow_voices_by_30_db_within_100_ms() {
+fn airborne_cuts_snow_within_60_ms() {
     let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
     let ground_state = make_carve_state(SurfaceKind::Groomed, 0.65, 20.0, 1.2, 0.7);
     synth.set_state(ground_state);
@@ -536,8 +541,8 @@ fn airborne_drops_snow_voices_by_30_db_within_100_ms() {
     let rms_air_60_100 = rms_range(&air_buf, 2880, 4800);
     let drop_db = 20.0 * (rms_air_60_100.max(1e-9) / rms_ground).log10();
     assert!(
-        drop_db <= -30.0,
-        "airborne snow drop was only {drop_db:.1} dB in 60..100 ms (need <= -30 dB)"
+        drop_db <= -60.0,
+        "airborne snow drop was only {drop_db:.1} dB in 60..100 ms (need <= -60 dB)"
     );
 }
 
@@ -674,7 +679,7 @@ fn lock_free_channels_roundtrip_and_multithread() {
 
 /// The strongest narrow tone in a straight glide: power in one bin of the
 /// averaged spectrum over the median of the bins around it.
-fn loudest_tone(config: AudioConfig, speed: f32) -> (f32, f32) {
+fn loudest_tone(config: AudioConfig, surface: SurfaceKind, speed: f32) -> (f32, f32) {
     let ski = |pan: f32| SkiSoundState {
         attached: true,
         speed,
@@ -683,11 +688,19 @@ fn loudest_tone(config: AudioConfig, speed: f32) -> (f32, f32) {
         slip_speed: 0.0,
         slip_angle: 0.0,
         edge_angle: 0.0,
-        sinkage: 0.002,
+        sinkage: if surface == SurfaceKind::Powder {
+            0.2
+        } else {
+            0.002
+        },
         grip_used: 0.0,
         spray_rate: 0.0,
-        hardness: 0.55,
-        surface: SurfaceKind::Groomed,
+        hardness: match surface {
+            SurfaceKind::Powder => 0.08,
+            SurfaceKind::Ice | SurfaceKind::Rock => 1.0,
+            _ => 0.55,
+        },
+        surface,
         pan,
     };
     let mut synth = Synth::new(SR, config);
@@ -709,10 +722,10 @@ fn loudest_tone(config: AudioConfig, speed: f32) -> (f32, f32) {
             paused: false,
         },
     });
-    let frames = 144_000;
+    let frames = 96_000;
     let mut buf = vec![0.0f32; frames * 2];
     synth.render(&mut buf);
-    let win = 4096usize;
+    let win = 8192usize;
     let mut power = vec![0.0f64; win / 2];
     let (mut re, mut im) = (vec![0.0f32; win], vec![0.0f32; win]);
     for start in (8000..frames - win).step_by(win / 2) {
@@ -727,7 +740,7 @@ fn loudest_tone(config: AudioConfig, speed: f32) -> (f32, f32) {
         }
     }
     let mut worst = (0.0, 0.0);
-    for k in 14..400 {
+    for k in 12..2048 {
         let mut near = power[k - 12..=k + 12].to_vec();
         near.sort_by(f64::total_cmp);
         let stands_out = (power[k] / near[12].max(1e-12)) as f32;
@@ -740,26 +753,30 @@ fn loudest_tone(config: AudioConfig, speed: f32) -> (f32, f32) {
 
 #[test]
 fn no_tone_rises_with_speed() {
-    let config = || AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap();
-    // The purr of the grooves was a pure tone at speed over their spacing, and
-    // players heard it as a whine. Show that this test can hear it.
-    let mut whining = config();
-    whining.glide.corduroy_gain = 0.18;
-    let (heard, at) = loudest_tone(whining, 14.0);
-    println!("with the purr: {heard:.1} at {at:.0} Hz");
-    assert!(heard > 10.0 && (at - 560.0).abs() < 25.0);
-    for speed in [6.0, 10.0, 14.0, 18.0, 22.0, 28.0] {
-        let (tone, at) = loudest_tone(config(), speed);
-        println!("{speed} m/s: {tone:.1} at {at:.0} Hz");
-        assert!(tone < 4.0, "whines at {at:.0} Hz at {speed} m/s: {tone:.1}");
+    use SurfaceKind::*;
+    let config = AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap();
+    for surface in [Groomed, Powder, WindPack, Ice, Crust, Wet, Hoar, Rock] {
+        let mut peaks = Vec::new();
+        for speed in (2..=30).step_by(2) {
+            let (ratio, hz) = loudest_tone(config.clone(), surface, speed as f32);
+            // A persistent line at least 10 dB above its local median.
+            if ratio >= 10.0 {
+                peaks.push((speed, hz, ratio));
+            }
+        }
+        // Allow fixed recording colour. Reject a line that climbs with speed
+        // over three measurements by more than two bins per step.
+        assert!(
+            !peaks
+                .windows(3)
+                .any(|w| w[1].1 > w[0].1 + 12.0 && w[2].1 > w[1].1 + 12.0),
+            "{surface:?} moving tone (m/s, Hz, power ratio): {peaks:?}"
+        );
     }
 }
 
 #[test]
 fn distance_driven_texture_locks_to_ski_travel() {
-    use crate::audio::config::CORDUROY_SPACING;
-    assert!((CORDUROY_SPACING - 0.025).abs() < 1e-6);
-
     // Ski 10 m at 10 m/s (1.0 s) vs 10 m at 20 m/s (0.5 s): accumulated ski distance matches.
     let run_distance = |speed: f32, secs: f32| -> ([f64; 2], f32) {
         let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
@@ -798,12 +815,9 @@ fn tail_echo_repeats_crust_break_after_one_meter_quieter_and_darker() {
         let mut cfg = AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap();
         cfg.edge.carve_gain = 0.0;
         cfg.edge.scrape_gain = 0.0;
-        cfg.edge.flutter_gain = 0.0;
-        cfg.edge.ice_chatter_gain = 0.0;
         cfg.glide.base_gain = 0.0;
-        cfg.glide.corduroy_gain = 0.0;
         cfg.powder.rush_gain = 0.0;
-        cfg.crust_wet.crust_gain = 0.0;
+        cfg.powder.spray_gain = 0.0;
         cfg.tail_echo.offset_m = 1.0;
 
         let mut synth = Synth::new(SR, cfg);
@@ -892,11 +906,9 @@ fn tail_echo_repeats_load_bump_after_one_meter() {
     let mut cfg = AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap();
     cfg.edge.carve_gain = 0.0;
     cfg.edge.scrape_gain = 0.0;
-    cfg.edge.flutter_gain = 0.0;
-    cfg.edge.ice_chatter_gain = 0.0;
     cfg.glide.base_gain = 0.0;
-    cfg.glide.corduroy_gain = 0.0;
     cfg.powder.rush_gain = 0.0;
+    cfg.powder.spray_gain = 0.0;
     cfg.tail_echo.offset_m = 1.0;
 
     let mut synth = Synth::new(SR, cfg);
@@ -962,4 +974,46 @@ fn silent_engine_and_snapshot_translation() {
 
     engine.update(&snap, Ambience::default(), 0.0);
     engine.play_ui(UiSound::Select);
+}
+
+#[test]
+fn level_rises_with_speed_on_each_surface() {
+    for surface in SurfaceKind::ALL {
+        let mut previous = 0.;
+        for speed in [2., 8., 16., 24., 30.] {
+            let mut mixer = Synth::new(SR, AudioConfig::default());
+            let mut st = make_carve_state(surface, 0.55, speed, 0., 0.);
+            for ski in &mut st.skis {
+                ski.side_force = 0.;
+            }
+            mixer.set_state(st);
+            let mut samples = vec![0.; 96000];
+            mixer.render(&mut samples);
+            let level = rms_range(&samples, 8000, 48000);
+            assert!(
+                level > previous,
+                "{surface:?} at {speed} m/s: {level} after {previous}"
+            );
+            previous = level;
+        }
+    }
+}
+
+#[test]
+fn isolated_skid_is_rougher_than_a_holding_edge() {
+    let measure = |slip| {
+        let mut c = AudioConfig::default();
+        c.glide.base_gain = 0.;
+        let mut mixer = Synth::new(SR, c);
+        mixer.set_state(make_carve_state(SurfaceKind::Ice, 1., 22., slip, 0.5));
+        let mut samples = vec![0.; 192000];
+        mixer.render(&mut samples);
+        modulation_band_energy(&samples[24000..], SR, 15., 60.).0
+    };
+    let carve = measure(0.);
+    let skid = measure(4.);
+    assert!(
+        carve > 0. && skid > carve * 2.,
+        "skid {skid}, carve {carve}"
+    );
 }

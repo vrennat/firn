@@ -1,0 +1,156 @@
+//! The two skis have independent contact, surface blends and stereo positions.
+use super::config::AudioConfig;
+use super::dsp::{NoiseRng, OnePoleLp, Smoother, pan_gains};
+use super::params::SkiSoundState;
+use super::playback::{Bed, clip};
+use firn_sim::snow::SurfaceKind;
+
+pub(super) struct Ski {
+    glide: [Bed; 4],
+    carve: Bed,
+    skid: Bed,
+    push: Bed,
+    filters: [OnePoleLp; 2],
+    powder_filter: OnePoleLp,
+    pan: [Smoother; 2],
+    balance: (f32, f32),
+    rng: NoiseRng,
+    chatter: Smoother,
+    gap: f32,
+    remaining: usize,
+    sr: f32,
+}
+
+impl Ski {
+    pub fn new(sr: f32, c: &AudioConfig, seed: u64) -> Self {
+        let smooth = c.param_smooth_ms * 0.001;
+        let bed = |clip, id| Bed::new(clip, seed + id, sr, c.grain_ms, smooth);
+        Self {
+            glide: [
+                bed(clip!("groomed"), 1),
+                bed(clip!("hard"), 2),
+                bed(clip!("soft"), 3),
+                bed(clip!("wet"), 4),
+            ],
+            carve: bed(clip!("carve"), 5),
+            skid: bed(clip!("skid"), 6),
+            push: bed(clip!("push"), 7),
+            filters: [OnePoleLp::default(); 2],
+            powder_filter: OnePoleLp::new(c.powder.cutoff_hz, sr),
+            pan: [Smoother::new(0., smooth, sr); 2],
+            balance: (0., 0.),
+            rng: NoiseRng::new(seed, 8),
+            chatter: Smoother::new(1., c.edge.chatter_ms * 0.00015, sr),
+            gap: 1.,
+            remaining: 0,
+            sr,
+        }
+    }
+
+    pub fn update(&mut self, s: &SkiSoundState, c: &AudioConfig) {
+        let g = &c.glide;
+        let e = &c.edge;
+        let p = &c.powder;
+        let speed = (s.speed / g.full_speed).min(1.);
+        let load = if s.attached {
+            (s.load / g.full_load).min(1.)
+        } else {
+            0.
+        };
+        let contact = (speed * load).sqrt();
+        let depth = (s.sinkage / p.full_sink).min(1.);
+        let clear = 1. - p.muffle * depth;
+        let base = contact * clear;
+        let surface = match s.surface {
+            SurfaceKind::Groomed => 0,
+            SurfaceKind::Ice | SurfaceKind::Rock | SurfaceKind::WindPack | SurfaceKind::Crust => 1,
+            SurfaceKind::Powder | SurfaceKind::Hoar => 2,
+            SurfaceKind::Wet => 3,
+        };
+        for (i, bed) in self.glide.iter_mut().enumerate() {
+            bed.set(if i == surface { base * g.base_gain } else { 0. });
+        }
+
+        let warning =
+            ((s.grip_used - e.warning) / (1. - e.warning).max(f32::EPSILON)).clamp(0., 1.);
+        let slip = (s.slip_speed / e.slip_ms).min(1.);
+        let wash = slip.max(warning * e.warning_gain);
+        let bite = (s.side_force / e.force_n).min(1.);
+        self.carve
+            .set(base * e.carve_gain * bite.sqrt() * (1. - wash));
+        self.skid
+            .set(base * e.scrape_gain * wash * s.hardness.sqrt());
+        let spray = (s.spray_rate / p.spray_rate).min(1.);
+        self.push.set(
+            contact
+                * (depth * (p.rush_gain + p.spray_gain * spray)
+                    + wash * (1. - s.hardness) * e.push_gain),
+        );
+
+        // Two non-resonant low passes. Nothing here changes the playback clock.
+        let cutoff = g.low_hz + (g.high_hz - g.low_hz) * speed * speed * clear;
+        for filter in &mut self.filters {
+            filter.set_cutoff(cutoff, self.sr);
+        }
+        self.balance = pan_gains(s.pan);
+    }
+
+    pub fn next(&mut self, c: &AudioConfig) -> (f32, f32) {
+        // Aperiodic loss of contact on hard snow. Never clocked by distance.
+        if self.remaining == 0 {
+            self.gap = if self.rng.unit() < 0.5 {
+                1. - c.edge.chatter_depth
+            } else {
+                1. + c.edge.chatter_depth
+            };
+            self.remaining =
+                (self.sr * c.edge.chatter_ms * 0.001 * (0.5 + self.rng.unit())) as usize;
+        }
+        self.remaining = self.remaining.saturating_sub(1);
+        let glide: f32 = self.glide.iter_mut().map(Bed::next).sum();
+        let edge = self.carve.next() + self.skid.next() * self.chatter.step(self.gap);
+        let x = self.filters[0].process(glide + edge);
+        let x = self.filters[1].process(x) + self.powder_filter.process(self.push.next());
+        (
+            x * self.pan[0].step(self.balance.0),
+            x * self.pan[1].step(self.balance.1),
+        )
+    }
+}
+
+pub(super) struct Wind {
+    gusts: [Bed; 2],
+    balance: [(f32, f32); 2],
+    pan: [[Smoother; 2]; 2],
+}
+
+impl Wind {
+    pub fn new(sr: f32, c: &AudioConfig) -> Self {
+        let smooth = c.param_smooth_ms * 0.001;
+        Self {
+            gusts: [101, 102].map(|seed| Bed::new(clip!("wind"), seed, sr, c.grain_ms, smooth)),
+            balance: [(0., 0.); 2],
+            pan: [[Smoother::new(0., smooth, sr); 2]; 2],
+        }
+    }
+
+    pub fn update(&mut self, airspeed: f32, azimuth: f32, c: &AudioConfig) {
+        let w = &c.wind;
+        let speed =
+            ((airspeed - w.onset) / (w.full_speed - w.onset).max(f32::EPSILON)).clamp(0., 1.);
+        for (i, offset) in [-w.width, w.width].into_iter().enumerate() {
+            self.gusts[i].set(w.gain * speed * std::f32::consts::FRAC_1_SQRT_2);
+            self.balance[i] = pan_gains(azimuth.sin() * w.pan + offset);
+        }
+    }
+
+    pub fn next(&mut self) -> (f32, f32) {
+        let mut sum = (0., 0.);
+        for i in 0..2 {
+            let x = self.gusts[i].next();
+            sum.0 += x * self.pan[i][0].step(self.balance[i].0);
+            sum.1 += x * self.pan[i][1].step(self.balance[i].1);
+        }
+        sum
+    }
+}
