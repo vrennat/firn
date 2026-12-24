@@ -52,6 +52,12 @@ pub struct FlightTuning {
     /// How long after the touch it stays one, and how long it then takes to brake
     /// in full, s.
     pub again: [f64; 2],
+    /// How much a light pull on it counts against its travel, the time a whole pull
+    /// takes to brake in full, and the time to let go, s.
+    pub squeeze: [f64; 3],
+    /// Speeds from which it is that gentle, none of it and all of it, m/s. A slow
+    /// skier needs no such care.
+    pub squeeze_from: [f64; 2],
 }
 
 impl Default for FlightTuning {
@@ -72,6 +78,8 @@ impl Default for FlightTuning {
             cushion: [9.0, 12.0],
             held: [0.2, 0.4],
             again: [0.3, 0.5],
+            squeeze: [0.5, 0.3, 0.12],
+            squeeze_from: [3.0, 7.0],
         }
     }
 }
@@ -210,19 +218,31 @@ pub struct Held {
     aloft: f64,
     /// Time until it brakes in full, s.
     wait: f64,
+    /// How much it brakes now. A finger is all the way down within 0.05 s, which
+    /// would throw the skis sideways at a mere tap.
+    #[serde(default)]
+    now: f64,
 }
 
 impl Held {
     /// How much of a trigger pulled by `pull` is meant as a brake.
-    pub fn step(&mut self, t: &FlightTuning, pull: f64, on_snow: bool, dt: f64) -> f64 {
+    /// `speed` is None in the air.
+    pub fn step(&mut self, t: &FlightTuning, pull: f64, speed: Option<f64>, dt: f64) -> f64 {
         let [settle, fade] = t.again;
-        self.aloft = if on_snow { 0.0 } else { self.aloft + dt };
+        self.aloft = speed.map_or(self.aloft + dt, |_| 0.0);
         let jump = smoothstep(t.held[0], t.held[1], self.aloft);
         self.wait = fmax(self.wait - dt, (settle + fade) * jump);
         if pull < 0.02 {
             self.wait = 0.0;
         }
-        pull * (1.0 - clamp(self.wait / fade, 0.0, 1.0))
+        let gentle = smoothstep(t.squeeze_from[0], t.squeeze_from[1], speed.unwrap_or(0.0));
+        let [light, on, off] = t.squeeze;
+        let light = lerp(1.0, light, gentle);
+        let meant = pull * (light + (1.0 - light) * pull);
+        let meant = meant * (1.0 - clamp(self.wait / fade, 0.0, 1.0));
+        let most = |time| dt / fmax(time * gentle, dt);
+        self.now = clamp(meant, self.now - most(off), self.now + most(on));
+        self.now
     }
 }
 

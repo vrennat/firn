@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::prompts::paint_badge;
 
 pub(super) fn draw_skiing(
     ctx: &egui::Context,
@@ -259,12 +260,23 @@ pub(super) fn draw_skiing(
             theme.accent_alert(),
             Color32::from_rgba_unmultiplied(0, 0, 0, 180),
         );
+        // Nobody gets up without it, so it stands where the eyes are.
+        let at = pos2(rect.center().x + 20.0 * scale, rect.top() + 27.0 * scale);
+        let glyph = PromptGlyph::Confirm;
+        let wide = paint_badge(&fg, theme, at, glyph, device, session.pad_style(), scale);
+        fg.text(
+            at + vec2(wide + 8.0 * scale, 0.0),
+            Align2::LEFT_CENTER,
+            "GET UP",
+            FontId::proportional(17.0 * scale),
+            theme.text_primary(),
+        );
         egui::Area::new(egui::Id::unique("crash_actions"))
             .fade_in(false)
             .fixed_pos(pos2(rect.left() + 20.0 * scale, rect.top() + 50.0 * scale))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if slant_tab(ui, theme, "RESTART NOW", true, scale).clicked() {
+                    if slant_tab(ui, theme, "RESTART NOW", false, scale).clicked() {
                         cmd = UiCommand::RestartRun;
                     }
                     if slant_tab(ui, theme, "WATCH REPLAY", false, scale).clicked() {

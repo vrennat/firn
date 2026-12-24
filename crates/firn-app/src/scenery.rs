@@ -283,8 +283,9 @@ impl Scenery {
                 }
                 let mut fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
                 if plant(t.model) {
-                    // Nothing hides the skier from the camera behind them.
-                    fade *= crate::objects::clear_of(p, arm, 0.3 * scale, 0.7);
+                    // Nothing hides the skier from the camera behind them. A narrow
+                    // edge, or a bush beside a camera at rest hangs there half faded.
+                    fade *= crate::objects::clear_of(p, arm, 0.3 * scale + 0.3, 0.15);
                 }
                 let shape = &kind.shapes[t.variant as usize % kind.shapes.len()];
                 let turn = [t.front.y as f32, -t.front.x as f32];

@@ -255,7 +255,14 @@ fn the_edge_of_the_map_throws_the_skier_back_over_it() {
     let mut sim = Sim::new(&hill, start(), Setup::default());
     let (mut crashes, mut high, mut landed) = (0, 0.0_f64, 0.0);
     for i in 0..40_000 {
-        sim.step(&hill, &InputFrame::default());
+        // Asks to get up again and again, also in the air.
+        let press = sim.fall().is_some() && i % 500 < 100;
+        let ask = if press {
+            Buttons::POLE_PUSH
+        } else {
+            Buttons::default()
+        };
+        sim.step(&hill, &hold(ask));
         let s = sim.snapshot();
         let crashed = |e: &SimEvent| matches!(e, SimEvent::Crash { .. });
         crashes += s.events.iter().filter(|e| crashed(e)).count();

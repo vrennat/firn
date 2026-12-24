@@ -59,7 +59,8 @@ pub struct FallTuning {
     pub bump: f64,
     /// Seconds the restart button is held. A tap is enough after a fall.
     pub hold: f64,
-    /// Gets up again without being asked to.
+    /// Gets up again without being asked to. Playtest, 2026-12-24: "you don't get up
+    /// until you hit x to get up".
     pub get_up: bool,
     pub push: PushTuning,
 }
@@ -110,7 +111,7 @@ impl Default for FallTuning {
             girth: 0.20,
             bump: 1.5,
             hold: 0.35,
-            get_up: true,
+            get_up: false,
             push: PushTuning::default(),
         }
     }
@@ -154,8 +155,6 @@ pub struct Sim {
     /// The button was tapped again during a stroke.
     push_again: bool,
     last_buttons: Buttons,
-    /// Which sticks and triggers are well off their rest.
-    pushed: [bool; 5],
     turning_right: Option<bool>,
     /// Time left before another fracture starts a new crack on each ski.
     cracking: [f64; 2],
@@ -197,7 +196,6 @@ impl Sim {
             outrun: false,
             push_again: false,
             last_buttons: Buttons::default(),
-            pushed: [false; 5],
             turning_right: None,
             cracking: [0.0; 2],
             trail: [MarkState::default(); 2],
@@ -401,11 +399,6 @@ impl Sim {
         if pressed(Buttons::SET_PIN, old) && self.fall.is_none() {
             self.pin = Some(self.here());
         }
-        // Each by itself: a trigger held since before the fall hides no new push.
-        let sticks = [input.steer(), input.stance(), input.body()].map(fabs);
-        let pushed = [sticks[0], sticks[1], sticks[2], input.go(), input.slow()].map(|v| v > 0.5);
-        let was = core::mem::replace(&mut self.pushed, pushed);
-        let eager = pushed.iter().zip(was).any(|(now, was)| *now && !was);
         if input.buttons.has(Buttons::RESTART) {
             let before = self.held;
             self.held += TICK;
@@ -433,8 +426,8 @@ impl Sim {
 
         self.mind_the_edge(terrain);
         if let Some(fall) = &mut self.fall {
-            if eager {
-                fall.hurry();
+            if pressed(Buttons::POLE_PUSH, old) {
+                fall.ask();
             }
             let events = &mut self.snapshot.events;
             fall.step(terrain, &mut self.tiles, &mut self.spray, TICK, |e| {
@@ -464,8 +457,7 @@ impl Sim {
             }
             self.stand(terrain, spawn);
             self.snapshot.events.push(SimEvent::BackUp);
-        } else if self.falls.get_up
-            && let Some(speed) = fall.ready()
+        } else if let Some(speed) = fall.ready(self.falls.get_up)
             && let Some(spawn) = fall.place(terrain, speed)
         {
             let mut s = self.skier.clone();

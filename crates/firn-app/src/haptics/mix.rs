@@ -11,6 +11,7 @@ use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
 
 use super::config::HapticsConfig;
+use super::triggers::{TriggerFeel, TriggerMix};
 
 /// Dual-band motor intensities for one side of the controller, each in `0.0..=1.0`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -63,12 +64,15 @@ pub struct HapticFrame {
     pub left: SideRumble,
     /// Right ski / right handle (`index 1`).
     pub right: SideRumble,
+    /// How the left and the right trigger push back, where the pad can.
+    pub triggers: [TriggerFeel; 2],
 }
 
 impl HapticFrame {
     pub const ZERO: Self = Self {
         left: SideRumble::ZERO,
         right: SideRumble::ZERO,
+        triggers: [TriggerFeel::Loose; 2],
     };
 
     #[inline]
@@ -77,6 +81,7 @@ impl HapticFrame {
         Self {
             left: self.left.scaled(g),
             right: self.right.scaled(g),
+            triggers: self.triggers,
         }
     }
 
@@ -92,6 +97,7 @@ impl HapticFrame {
             && self.left.high < 1e-4
             && self.right.low < 1e-4
             && self.right.high < 1e-4
+            && self.triggers == [TriggerFeel::Loose; 2]
     }
 }
 
@@ -153,6 +159,7 @@ pub struct HapticMix {
     bed: [SideRumble; 2],
     /// Rolling average of total output intensity for quiet-language budget control.
     rolling_avg: f32,
+    triggers: TriggerMix,
 }
 
 impl Default for HapticMix {
@@ -172,6 +179,7 @@ impl HapticMix {
             impact_pulses: [PulseEnvelope::default(); 2],
             bed: [SideRumble::ZERO; 2],
             rolling_avg: 0.0,
+            triggers: TriggerMix::default(),
         }
     }
 
@@ -370,6 +378,7 @@ impl HapticMix {
         let frame = HapticFrame {
             left: sides[0],
             right: sides[1],
+            triggers: self.triggers.step(snap, &config.triggers, strength),
         };
 
         // Update leaky rolling average.

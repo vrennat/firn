@@ -1128,8 +1128,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     if !crashed {
         return Err("scripted crash step did not trigger a crash".into());
     }
-    // Let the ragdoll tumble and settle slightly.
-    for _ in 0..45 {
+    // Let the ragdoll tumble and settle, until the banner is up.
+    for _ in 0..100 {
         session.step_frame(
             dt,
             InputFrame::default(),

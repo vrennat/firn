@@ -66,6 +66,13 @@ pub struct Header {
     pub setup: Setup,
     pub skier: SkierTuning,
     pub snow: SnowTuning,
+    /// Whether a fallen skier got up without a press. They did in older logs.
+    #[serde(default = "by_themselves")]
+    pub gets_up: bool,
+}
+
+fn by_themselves() -> bool {
+    true
 }
 
 impl Header {
@@ -152,6 +159,7 @@ impl RunLog {
             setup: sim.setup,
             skier: sim.skier.tune.clone(),
             snow: sim.snow.clone(),
+            gets_up: sim.falls.get_up,
         };
         let made = std::fs::create_dir_all(&self.dir).and_then(|()| {
             prune(&self.dir)?;
@@ -450,6 +458,9 @@ pub fn ski_again(run: &Run, ride: &mut Ride, skier: &SkierTuning, mut each: impl
         } else {
             let h = &run.header;
             ride.reset_sim(start.spawn, h.setup, skier.clone(), h.snow.clone());
+            if let Some(sim) = ride.sim_mut() {
+                sim.falls.get_up = h.gets_up;
+            }
         }
         for input in ticks {
             // The returned state is blended for drawing. Take the tick itself.

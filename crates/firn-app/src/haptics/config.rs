@@ -4,6 +4,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::triggers::TriggerConfig;
+
 /// Embedded default configuration matching `data/haptics.ron`.
 pub const DEFAULT_HAPTICS_RON: &str = include_str!("../../../../data/haptics.ron");
 
@@ -26,6 +28,7 @@ pub struct HapticsConfig {
     pub grip_warning: GripWarningConfig,
     pub powder: PowderConfig,
     pub impacts: HapticImpactsConfig,
+    pub triggers: TriggerConfig,
 }
 
 impl Default for HapticsConfig {
@@ -42,6 +45,7 @@ impl Default for HapticsConfig {
             grip_warning: GripWarningConfig::default(),
             powder: PowderConfig::default(),
             impacts: HapticImpactsConfig::default(),
+            triggers: TriggerConfig::default(),
         }
     }
 }

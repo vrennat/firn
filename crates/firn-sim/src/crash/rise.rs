@@ -12,8 +12,6 @@ use crate::terrain::{ObstacleKind, Terrain};
 pub struct RiseTuning {
     /// Getting up from a slip, from a hard fall, and more for each lost ski.
     pub time: [f64; 3],
-    /// The same as a share of it when the player asks.
-    pub hurry: f64,
     /// Stays down at least this long: after a slip, and after a hard blow.
     pub wait: [f64; 2],
     /// Gets up while still sliding this slowly, and when asked.
@@ -37,7 +35,6 @@ impl Default for RiseTuning {
     fn default() -> Self {
         Self {
             time: [0.65, 0.95, 0.15],
-            hurry: 0.6,
             wait: [0.35, 0.8],
             gliding: [3.5, 7.],
             keep: 0.8,
@@ -104,22 +101,14 @@ impl Ragdoll {
         (r.done >= r.time).then_some(r.spawn)
     }
 
-    /// The player wants to go on.
-    pub fn hurry(&mut self) {
-        if !self.asked && self.elapsed > 0.15 {
-            self.asked = true;
-            if let Some(r) = &mut self.rise {
-                let left = (r.time - r.done) * self.tune.rise.hurry;
-                // The same way at a quicker pace.
-                let done = r.done / r.time;
-                r.time = left / (1. - done).max(0.05);
-                r.done = done * r.time;
-            }
-        }
+    /// The player wants to get up. A press that came with the fall does not count.
+    pub fn ask(&mut self) {
+        self.asked |= self.elapsed > 0.3;
     }
 
-    /// Whether the skier can get up now, and how fast they will be then.
-    pub fn ready(&self) -> Option<f64> {
+    /// Whether the skier can get up now, and how fast they will be then. `alone` is
+    /// for one who needs no asking.
+    pub fn ready(&self, alone: bool) -> Option<f64> {
         if self.rise.is_some() || !self.grown_calm() {
             return None;
         }
@@ -130,6 +119,9 @@ impl Ragdoll {
         let speed = (w.velocity - n * w.velocity.dot(n)).length();
         if self.saved(&w) {
             return Some(speed * t.keep);
+        }
+        if !alone && !self.asked {
+            return None;
         }
         let hard = smoothstep(4., 14., self.worst);
         let wait = if self.asked {
@@ -281,8 +273,7 @@ impl Ragdoll {
         let hard = smoothstep(4., 14., self.worst);
         let lost = self.attached.map(|a| !a);
         let gone = lost.iter().filter(|l| **l).count() as f64;
-        let time = (t.time[0] + (t.time[1] - t.time[0]) * hard + t.time[2] * gone)
-            * if self.asked { t.hurry } else { 1. };
+        let time = t.time[0] + (t.time[1] - t.time[0]) * hard + t.time[2] * gone;
         let floor = |x: f64, z: f64| DVec3::new(x, terrain.height(x, z), z);
         let left = self.bodies[2].pose.left().dot(self.mind.normal);
         let glide = DVec3::new(w.velocity.x, 0., w.velocity.z);

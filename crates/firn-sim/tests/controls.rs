@@ -32,7 +32,8 @@ fn glide(hill: &Plane, ski: SkiPreset) -> Sim {
 #[test]
 fn triggers_change_pressure_then_hold_a_different_height() {
     let hill = Plane::preset(15., SnowPreset::FirmGroomed);
-    let measure = |extend, flex| {
+    // The left trigger comes on over 0.3 s, so that a tap does not throw the skis.
+    let measure = |extend, flex, first: usize| {
         let mut sim = glide(&hill, SkiPreset::AllMountain);
         let input =
             InputFrame::from_axes(0., 0., 0., flex, Buttons::default()).with_body(extend, 0.);
@@ -40,10 +41,10 @@ fn triggers_change_pressure_then_hold_a_different_height() {
         for tick in 0..1200 {
             sim.step(&hill, &input);
             let s = &sim.skier;
-            if tick < 100 {
+            if tick < first {
                 let n = s.control.sense.normal;
                 let force = s.skis[0].report.force + s.skis[1].report.force;
-                load += force.dot(n) / (100. * s.mass() * G * n.y);
+                load += force.dot(n) / (first as f64 * s.mass() * G * n.y);
             }
         }
         let s = &sim.skier;
@@ -51,12 +52,12 @@ fn triggers_change_pressure_then_hold_a_different_height() {
         assert!(sim.fall().is_none() && s.velocity().x.abs() < 0.02);
         (load, leg)
     };
-    let (base, rest) = measure(0., 0.);
-    let (push, long) = measure(1., 0.);
-    let (light, short) = measure(0., 1.);
-    let (half, mid) = measure(0.5, 0.);
+    let (base, rest) = measure(0., 0., 100);
+    let (push, long) = measure(1., 0., 100);
+    let (light, short) = measure(0., 1., 300);
+    let (half, mid) = measure(0.5, 0., 100);
     println!(
-        "first 100 ms {light:.2}, {base:.2}, {half:.2}, {push:.2} x load, legs {short:.3}, {rest:.3}, {mid:.3}, {long:.3} m"
+        "at first {light:.2}, {base:.2}, {half:.2}, {push:.2} x load, legs {short:.3}, {rest:.3}, {mid:.3}, {long:.3} m"
     );
     assert!(push > base + 0.1 && light < base - 0.1);
     assert!(long > rest + 0.06 && short < rest - 0.08);
@@ -81,6 +82,32 @@ fn easing_off_the_left_trigger_reengages_the_edge_with_the_stick_held() {
             assert!(f.edge.iter().all(|angle| angle.to_degrees() > 20.));
         }
     }
+}
+
+/// Playtest: "make L2 a bit less sensitive". A finger pulls it all the way in 0.05 s, and
+/// a tap of a quarter second used to swing the skis 75 degrees.
+#[test]
+fn a_tap_on_the_brake_only_scrubs_a_little() {
+    let hill = Plane::preset(20., SnowPreset::FirmGroomed);
+    let turn = InputFrame::from_axes(1., 0., 0., 0., Buttons::default());
+    let brake = InputFrame::from_axes(1., 0., 0., 1., Buttons::default());
+    let lost = |held: usize| {
+        let mut sim = glide(&hill, SkiPreset::AllMountain);
+        let (from, mut swung) = (sim.skier.velocity().length(), 0.0_f64);
+        for tick in 0..2000 {
+            sim.step(&hill, if tick < held { &brake } else { &turn });
+            swung = swung.max(sim.skier.control.sense.skid.abs().to_degrees());
+        }
+        assert!(sim.fall().is_none());
+        (from - sim.skier.velocity().length(), swung)
+    };
+    let ((tap, a), (press, b), (hold, c)) = (lost(150), lost(500), lost(2000));
+    println!("{tap:.1}, {press:.1}, {hold:.1} m/s lost, swung {a:.0}, {b:.0}, {c:.0} deg");
+    assert!(
+        a < 45. && a < 0.7 * c,
+        "a tap swings the skis {a:.0} degrees"
+    );
+    assert!(tap + 1. < press && press + 2. < hold);
 }
 
 #[test]
@@ -113,7 +140,7 @@ fn pressure_tightens_the_line_and_flex_releases_it() {
         assert!(front > neutral + 3. && back < neutral - 3.);
         assert!(extend > neutral + 2.);
         // A partial turn with LT should scrub speed without stopping.
-        assert!(half < fast - 0.5 && flex < half - 0.5 && flex > 0.45 * fast);
+        assert!(half < fast - 0.4 && flex < half - 0.5 && flex > 0.45 * fast);
     }
 }
 
