@@ -75,7 +75,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         }
         None => None,
     };
+    // `over-south` shows the whole place from that side.
     let mut ride = match name {
+        "over-north" | "over-east" | "over-south" | "over-west" => Ride::mountain(place, 0, None)?,
         _ if let Some((line, (at, _))) = lip => Ride::mountain(place, line, Some(at))?,
         "groomed-carve" | "sled" | "vista" | "hill-north" | "hill-south" | "hill-east"
         | "hill-west" => Ride::new(Lane::Groomed),
@@ -168,6 +170,21 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         view.eye = DVec3::new(x, ride.hill.height(x, z) + 3., z);
         view.direction = DVec3::new(dx, -0.42, dz).normalize();
         view.fov = 60.;
+        view.roll = 0.;
+    }
+    if let Some(from) = name.strip_prefix("over-") {
+        let (low, high) = place.heights;
+        let half = 0.5 * place.size as f64;
+        let (dx, dz) = match from {
+            "north" => (0., -1.),
+            "east" => (1., 0.),
+            "west" => (-1., 0.),
+            _ => (0., 1.),
+        };
+        let middle = DVec3::new(half, low + 0.35 * (high - low), half);
+        view.eye = middle + DVec3::new(dx, 0.42, dz) * 2.3 * half;
+        view.direction = (middle - view.eye).normalize();
+        view.fov = 48.;
         view.roll = 0.;
     }
     let offset = match name {
