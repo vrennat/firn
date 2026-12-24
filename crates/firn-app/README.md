@@ -1,6 +1,6 @@
 # Firn shell and renderer
 
-Run `cargo run --release -p firn-app` to start at Blue Amphitheatre in Bluebird Powder. On desktop, the app reads `cache/world.bin` if present and generates the default mountain if loading fails. Run `cargo xtask world` to build the cache. The browser builds the world locally.
+Run `cargo run --release -p firn-app` to start at Blue Amphitheatre in Bluebird Powder. On desktop, the app reads the mountain from `cache/<id>.bin`, or builds and saves it if the file is missing or out of date. The browser downloads it ready built.
 
 ```sh
 cargo run --release -p firn-app -- --drop 6
@@ -47,11 +47,13 @@ cargo xtask capture powder --size 3024x1964 --tier medium --frames 96 --out evid
 
 | Terrain | Scenes |
 | --- | --- |
-| World launches | `drop-1` through `drop-6` |
-| Jumps | `jump-1` and on, in the order of `jumps` in `data/mountain.ron` |
+| World launches | `drop-1` and on, looking along the first part of the line |
+| Jumps | `jump-1` and on, in the order of `jumps` in the place's file |
 | World panoramas | `summit-` and `valley-` followed by `north`, `east`, `south` or `west` |
 | World details | `couloir`, `forest`, `piste`, `powder`, `backlit-spray`, `character`, `valley` |
 | Test Hill | `sled`, `groomed-carve`, `powder-trench`, `far-tracks`, `ice`, `vista` |
+
+`--mountain ID` draws another place than the first. The other world scenes stand at fixed positions chosen for that one.
 
 The default size is 1920×1080. Captures go to `evidence/3` for sled and `evidence/6` otherwise. Override the directory with `--out`. The binary takes `--capture SCENE --out DIR` followed by the same options. Stills advance the rider and animator at fixed intervals. The renderer draws twice at the same instant and saves the second image. It prints the maximum RGB difference and counts pixels that differ by more than one code value. No retry depends on the image contents.
 

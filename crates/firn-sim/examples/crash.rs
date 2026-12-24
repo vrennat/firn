@@ -427,7 +427,7 @@ fn replay(path: &str) {
     let mut lines = text.lines().filter(|l| !l.starts_with('#'));
     let columns: Vec<_> = lines.next().unwrap().split(',').collect();
     let index = |key: &str| columns.iter().position(|c| *c == key).unwrap();
-    let mut world = firn_world::World::generate(firn_world::DEFAULT_SEED).unwrap();
+    let mut world = firn_world::World::build(&firn_world::mountains()[0]).unwrap();
     let weather = &presets()[2];
     world.apply_conditions(weather, &Default::default());
     heading();

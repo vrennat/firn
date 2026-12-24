@@ -1,7 +1,7 @@
 //! Live, consecutive chase frames. Use the same timestamped inputs, interpolation,
 //! snow drains and drawing path as windowed play, including during warm-up.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
-use crate::game::loader::load_or_generate_sync;
+use crate::game::loader::load_or_build;
 use firn_sim::{
     pilot::{Pilot, Plan, aim},
     sim::{Setup, Spawn},
@@ -83,7 +83,8 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         }
         "mountain" => {
             let preset = &presets()[if edge || storm { 2 } else { 0 }];
-            let world = load_or_generate_sync(preset, &snow)?;
+            let place = &firn_world::mountains()[0];
+            let world = load_or_build(place, preset, &snow)?;
             (spawn.x, spawn.z) = if deep && !storm {
                 (2839.3, 565.1)
             } else if powder || deep || crash {
@@ -93,8 +94,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
             } else if action == "links" {
                 // The lower piste gives the pilot room for three full
                 // changes of direction before the runout.
-                let mountain = firn_world::Mountain::parse(firn_world::MOUNTAIN)?;
-                (mountain.piste_x(2800.), 2800.)
+                (place.piste_x(2800.).ok_or("no piste")?, 2800.)
             } else {
                 (2850., 1080.)
             };
@@ -114,7 +114,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
                 seed: preset.seed,
                 ..setup
             };
-            Ride::real_mountain(world, spawn, setup, tune, snow)?
+            Ride::real_mountain(world, spawn, setup, tune, snow)
         }
         _ => return Err("unknown pilot terrain".into()),
     };

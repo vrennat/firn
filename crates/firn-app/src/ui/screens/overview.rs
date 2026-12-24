@@ -440,7 +440,7 @@ pub(super) fn draw_overview(
         bg.text(
             pos2(tx, card_rect.top() + 66.0 * scale),
             Align2::LEFT_CENTER,
-            info.tagline,
+            &info.tagline,
             FontId::proportional(11.5 * scale),
             theme.text_muted(),
         );

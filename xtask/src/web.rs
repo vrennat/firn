@@ -14,7 +14,7 @@ use firn_sim::sim::{Recording, Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
 use firn_sim::snapshot::{SkierMode, Snapshot};
 use firn_sim::test_hill::{Lane, TestHill};
-use firn_world::{DEFAULT_SEED, World};
+use firn_world::{World, is_current, mountains};
 use glam::DVec3;
 
 const FALLBACK_TOOLS_BIN: &str = ".tools/bin";
@@ -55,14 +55,15 @@ fn find_wasm_bindgen() -> Result<PathBuf, String> {
 }
 
 fn ensure_world_cache() -> Result<PathBuf, String> {
-    let cache = PathBuf::from("cache/world.bin");
-    if cache.exists() && fs::metadata(&cache).is_ok_and(|m| m.len() > 1_000_000) {
+    let mountain = &mountains()[0];
+    let cache = PathBuf::from(format!("cache/{}.bin", mountain.id));
+    if fs::read(&cache).is_ok_and(|bytes| is_current(mountain, &bytes)) {
         return Ok(cache);
     }
     println!("Generating cached mountain at {}...", cache.display());
     let t0 = Instant::now();
     fs::create_dir_all("cache").map_err(|e| format!("create cache/: {e}"))?;
-    let world = World::generate(DEFAULT_SEED)?;
+    let world = World::build(mountain)?;
     let bytes = world.to_bytes();
     let tmp = cache.with_extension("bin.tmp");
     fs::write(&tmp, &bytes).map_err(|e| format!("write world cache: {e}"))?;
