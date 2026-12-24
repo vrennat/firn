@@ -56,6 +56,10 @@ AudioConfig(
         body: 0.54, // Subsequent tumble.
         body_low_hz: 820.0, // Deep snow absorbs the tumble.
         body_high_hz: 11400.0, // Hard ground keeps its crack.
+        slide: 0.73, // Body ploughing through loose snow.
+        scuff: 0.38, // Rougher slide on a firm surface.
+        crust_spacing_m: 3.5, // Average distance between small breaks on each ski.
+        crust_flake: 0.135, // Small fractures between large simulation hits.
         crust: 0.39, // Fracture at the shovel.
         side_pan: 0.48, // Position of left and right equipment.
         impact_speed: 12.0, // m/s for full body and obstacle impacts.
@@ -73,17 +77,18 @@ AudioConfig(
         max_age_s: 2.5, // Drop stale tail hits after stopping.
     ),
     ambience: AmbienceConfig(
-        wind_bed_gain: 0.22,
-        rumble_gain: 0.18,
-        tree_creak_gain: 0.22,
-        creak_rate_hz: 0.14,
-        altitude_whistle_hz: 520.0,
+        exposure: 0.072, // Extra air near the summit.
+        storm: 0.11, // Swell in poor visibility.
+        wind: 0.125, // Distant air in strong weather.
+        full_wind: 18.0, // Weather wind speed in m/s for full level.
+        foliage: 0.15, // Needles rustling close to the listener.
+        width: 0.72, // Pan the two sides of the valley apart.
     ),
     ui: UiConfig(
-        move_gain: 0.42,
-        select_gain: 0.52,
-        back_gain: 0.46,
-        drop_gain: 0.62,
+        move_gain: 0.095, // One catch of a strap.
+        select_gain: 0.19, // Latch closing on wood.
+        back_gain: 0.14, // Brush of a boot.
+        drop_gain: 0.28, // Binding and snow together.
     ),
     master: MasterConfig(
         comp_threshold: 0.54, // Start controlling loud passages.

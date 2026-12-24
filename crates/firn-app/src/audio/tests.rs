@@ -1017,3 +1017,67 @@ fn isolated_skid_is_rougher_than_a_holding_edge() {
         "skid {skid}, carve {carve}"
     );
 }
+
+#[test]
+fn pause_keeps_menu_audible_and_mutes_the_world() {
+    let mut m = Synth::new(SR, AudioConfig::default());
+    let mut s = make_carve_state(SurfaceKind::Ice, 1., 24., 3., 0.95);
+    s.volumes.wind = 1.;
+    s.volumes.paused = true;
+    m.set_state(s);
+    let mut buf = vec![0.; 96000];
+    m.render(&mut buf);
+    assert_eq!(rms_range(&buf, 40000, 48000), 0.);
+    for sound in [UiSound::Move, UiSound::Select, UiSound::Back, UiSound::Drop] {
+        m.play_ui(sound);
+        m.render(&mut buf);
+        assert!(rms_range(&buf, 0, 2400) > 0.001);
+        assert_eq!(rms_range(&buf, 40000, 48000), 0.);
+    }
+}
+
+#[test]
+fn trees_air_and_slide_are_independent() {
+    let mut m = Synth::new(SR, AudioConfig::default());
+    let mut buf = vec![0.; 96000];
+    let mut s = SoundState::default();
+    let mut measure = |s| {
+        m.set_state(s);
+        m.render(&mut buf);
+        rms_range(&buf, 24000, 48000)
+    };
+    assert_eq!(measure(s), 0.);
+    s.ambience.trees_nearby = 1.;
+    assert!(measure(s) > 0.001);
+    s.ambience = Ambience {
+        altitude: 1.,
+        ..Default::default()
+    };
+    assert!(measure(s) > 0.001);
+    s.volumes.ambience = 0.;
+    s.speed = 20.;
+    s.crashed = true;
+    assert!(measure(s) > 0.01);
+    s.airborne = true;
+    assert_eq!(measure(s), 0.);
+    s.airspeed = 20.;
+    assert!(measure(s) > 0.01);
+}
+
+#[test]
+fn edge_follows_the_loaded_ski() {
+    for i in 0..2 {
+        let mut m = Synth::new(SR, AudioConfig::default());
+        let mut s = make_carve_state(SurfaceKind::Groomed, 0.6, 23., 0., 0.45);
+        s.skis[1 - i].attached = false;
+        m.set_state(s);
+        let mut buf = vec![0.; 96000];
+        m.render(&mut buf);
+        let power = |ear: usize| {
+            buf.chunks_exact(2)
+                .map(|pair| pair[ear] * pair[ear])
+                .sum::<f32>()
+        };
+        assert!(power(i) > power(1 - i) * 2.);
+    }
+}

@@ -1,6 +1,6 @@
 //! Allocation-free, panic-free, denormal-safe DSP building blocks.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 use crate::audio::config::MasterConfig;
 
@@ -15,14 +15,14 @@ pub fn flush_denormal(x: f32) -> f32 {
     }
 }
 
-/// Fast deterministic PRNG (xoshiro/PCG-style splitmix step) for audio noise.
+/// Deterministic random stream for take selection and contact spacing.
 #[derive(Clone, Copy, Debug)]
-pub struct NoiseRng {
+pub struct TakeRng {
     state: u64,
     inc: u64,
 }
 
-impl NoiseRng {
+impl TakeRng {
     pub const fn new(seed: u64, stream: u64) -> Self {
         Self {
             state: seed.wrapping_add(0x9E37_79B9_7F4A_7C15),
@@ -46,29 +46,6 @@ impl NoiseRng {
         (self.next_u32() >> 8) as f32 * (1.0 / 16_777_216.0)
     }
 
-    /// White noise in `[-1.0, 1.0]`.
-    #[inline]
-    pub fn white(&mut self) -> f32 {
-        self.unit() * 2.0 - 1.0
-    }
-}
-
-/// Paul Kellet 3-pole economy pink noise filter (~-3 dB/octave).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PinkFilter {
-    b0: f32,
-    b1: f32,
-    b2: f32,
-}
-
-impl PinkFilter {
-    #[inline]
-    pub fn process(&mut self, white: f32) -> f32 {
-        self.b0 = flush_denormal(0.99765 * self.b0 + white * 0.099_046_0);
-        self.b1 = flush_denormal(0.96300 * self.b1 + white * 0.296_516_4);
-        self.b2 = flush_denormal(0.57000 * self.b2 + white * 1.052_691_3);
-        (self.b0 + self.b1 + self.b2 + white * 0.1848) * 0.24
-    }
 }
 
 /// Exponential one-pole parameter smoother that snaps cleanly to true zero
@@ -224,103 +201,6 @@ impl DcBlocker {
             self.y1 = 0.0;
         }
         self.y1
-    }
-}
-
-/// Cytomic / Andrew Simper TPT (topology-preserving transform) State Variable Filter.
-///
-/// Unconditionally stable under fast cutoff/Q modulation and yields simultaneous
-/// lowpass, bandpass, and highpass outputs with minimal CPU cost.
-#[derive(Clone, Copy, Debug)]
-pub struct Svf {
-    ic1eq: f32,
-    ic2eq: f32,
-    g: f32,
-    k: f32,
-    a1: f32,
-    a2: f32,
-    a3: f32,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct SvfOut {
-    pub low: f32,
-    pub band: f32,
-    pub high: f32,
-}
-
-impl Default for Svf {
-    fn default() -> Self {
-        Self::new(1000.0, 0.707, 48_000.0)
-    }
-}
-
-impl Svf {
-    pub fn new(cutoff_hz: f32, q: f32, sample_rate: f32) -> Self {
-        let mut s = Self {
-            ic1eq: 0.0,
-            ic2eq: 0.0,
-            g: 0.0,
-            k: 1.0,
-            a1: 0.0,
-            a2: 0.0,
-            a3: 0.0,
-        };
-        s.set_params(cutoff_hz, q, sample_rate);
-        s
-    }
-
-    /// Updates filter coefficients. Safe to call per control block (e.g. every 16 samples).
-    #[inline]
-    pub fn set_params(&mut self, cutoff_hz: f32, q: f32, sample_rate: f32) {
-        let sr = sample_rate.max(1000.0);
-        let fc = cutoff_hz.clamp(18.0, sr * 0.44);
-        let q_clamped = q.clamp(0.35, 16.0);
-        let g = (PI * fc / sr).tan();
-        let k = 1.0 / q_clamped;
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        let a2 = g * a1;
-        let a3 = g * a2;
-        self.g = g;
-        self.k = k;
-        self.a1 = a1;
-        self.a2 = a2;
-        self.a3 = a3;
-    }
-
-    #[inline]
-    pub fn process(&mut self, v0: f32) -> SvfOut {
-        let v3 = v0 - self.ic2eq;
-        let v1 = self.a1 * self.ic1eq + self.a2 * v3;
-        let v2 = self.ic2eq + self.a2 * self.ic1eq + self.a3 * v3;
-        self.ic1eq = flush_denormal(2.0 * v1 - self.ic1eq);
-        self.ic2eq = flush_denormal(2.0 * v2 - self.ic2eq);
-        if v0 == 0.0 && self.ic1eq.abs() < 1.0e-8 && self.ic2eq.abs() < 1.0e-8 {
-            self.ic1eq = 0.0;
-            self.ic2eq = 0.0;
-        }
-        let high = v0 - self.k * v1 - v2;
-        SvfOut {
-            low: v2,
-            // Unity-gain (0 dB peak) bandpass so raising Q never blows up output level.
-            band: self.k * v1,
-            high,
-        }
-    }
-
-    #[inline]
-    pub fn process_lp(&mut self, v0: f32) -> f32 {
-        self.process(v0).low
-    }
-
-    #[inline]
-    pub fn process_bp(&mut self, v0: f32) -> f32 {
-        self.process(v0).band
-    }
-
-    #[inline]
-    pub fn process_hp(&mut self, v0: f32) -> f32 {
-        self.process(v0).high
     }
 }
 

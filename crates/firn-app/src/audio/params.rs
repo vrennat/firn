@@ -7,7 +7,7 @@
 use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
 
-/// Sanitizes any incoming float so NaN/Inf never enter the synthesiser.
+/// Sanitizes any incoming float so NaN/Inf never enter the mixer.
 #[inline]
 pub fn finite_or_zero(x: f32) -> f32 {
     if x.is_finite() { x } else { 0.0 }
@@ -280,7 +280,7 @@ fn ski_state_from_snap(
     }
 }
 
-/// Early-2000s console menu UI cues.
+/// Physical menu cues.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum UiSound {

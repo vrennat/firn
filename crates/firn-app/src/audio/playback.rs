@@ -1,5 +1,5 @@
 //! Borrow PCM directly from the binary. No file access or decoding on startup.
-use super::dsp::{NoiseRng, Smoother};
+use super::dsp::{Smoother, TakeRng};
 use super::synth::DEFAULT_SAMPLE_RATE;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -56,7 +56,7 @@ pub(super) use clip;
 /// independent of skier velocity and of the device's callback buffer size.
 pub(super) struct Bed {
     clip: Clip,
-    rng: NoiseRng,
+    rng: TakeRng,
     starts: [f64; 2],
     phase: f64,
     hop: f64,
@@ -71,7 +71,7 @@ impl Bed {
             .min((clip.len() - 2) as f64 / 3.0);
         let mut bed = Self {
             clip,
-            rng: NoiseRng::new(seed, seed),
+            rng: TakeRng::new(seed, seed),
             starts: [0.; 2],
             phase: 0.,
             hop,

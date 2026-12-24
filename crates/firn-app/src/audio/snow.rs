@@ -1,6 +1,6 @@
 //! The two skis have independent contact, surface blends and stereo positions.
 use super::config::AudioConfig;
-use super::dsp::{NoiseRng, OnePoleLp, Smoother, pan_gains};
+use super::dsp::{OnePoleLp, Smoother, TakeRng, pan_gains};
 use super::params::SkiSoundState;
 use super::playback::{Bed, clip};
 use firn_sim::snow::SurfaceKind;
@@ -14,10 +14,11 @@ pub(super) struct Ski {
     powder_filter: OnePoleLp,
     pan: [Smoother; 2],
     balance: (f32, f32),
-    rng: NoiseRng,
+    rng: TakeRng,
     chatter: Smoother,
     gap: f32,
     remaining: usize,
+    next_break: Option<f64>,
     sr: f32,
 }
 
@@ -39,10 +40,11 @@ impl Ski {
             powder_filter: OnePoleLp::new(c.powder.cutoff_hz, sr),
             pan: [Smoother::new(0., smooth, sr); 2],
             balance: (0., 0.),
-            rng: NoiseRng::new(seed, 8),
+            rng: TakeRng::new(seed, 8),
             chatter: Smoother::new(1., c.edge.chatter_ms * 0.00015, sr),
             gap: 1.,
             remaining: 0,
+            next_break: None,
             sr,
         }
     }
@@ -93,6 +95,21 @@ impl Ski {
             filter.set_cutoff(cutoff, self.sr);
         }
         self.balance = pan_gains(s.pan);
+    }
+
+    /// Sparse, randomly spaced surface fractures between large crust events.
+    pub fn fracture(&mut self, s: &SkiSoundState, distance: f64, c: &AudioConfig) -> bool {
+        if s.surface != SurfaceKind::Crust || !s.attached || s.load == 0. || s.speed == 0. {
+            self.next_break = None;
+            return false;
+        }
+        if self.next_break.is_some_and(|at| distance < at) {
+            return false;
+        }
+        let fired = self.next_break.is_some();
+        let spacing = c.impacts.crust_spacing_m * (0.5 + self.rng.unit());
+        self.next_break = Some(distance + f64::from(spacing.max(0.1)));
+        fired
     }
 
     pub fn next(&mut self, c: &AudioConfig) -> (f32, f32) {

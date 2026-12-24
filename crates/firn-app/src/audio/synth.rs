@@ -5,7 +5,7 @@
 
 use super::impacts::{Bank, Kind};
 use super::snow::{Ski, Wind};
-use super::voices::{AirborneGate, AmbienceVoice, CONTROL_BLOCK, TailEchoQueue, UiVoiceBank};
+use super::voices::{AirborneGate, CONTROL_BLOCK, Mountain, TailEchoQueue};
 use crate::audio::config::AudioConfig;
 use crate::audio::dsp::{MasterBus, Smoother};
 use crate::audio::params::{EventQueue, SoundEvent, SoundState, UiSound};
@@ -21,16 +21,15 @@ pub struct Synth {
     events: EventQueue,
     // Accumulated per-ski travel distance on snow (m) for distance-locked texture & tail echoes.
     ski_dist_m: [f64; 2],
-
     prev_ski_load: [f32; 2],
     last_bump_dist_m: [f64; 2],
     tail_echoes: TailEchoQueue,
     // Voices
     skis: [Ski; 2],
     wind: Wind,
-    ambience: AmbienceVoice,
+    ambience: Mountain,
     impacts: Bank,
-    ui: UiVoiceBank,
+    ui: Bank,
     // Gates & mix smoothers
     airborne_gate: AirborneGate,
     pause_gate: Smoother,
@@ -57,15 +56,14 @@ impl Synth {
         Self {
             sample_rate: sr,
             ski_dist_m: [0.0; 2],
-
             prev_ski_load: [0.0; 2],
             last_bump_dist_m: [-10.0; 2],
             tail_echoes: TailEchoQueue::new(),
             skis: [Ski::new(sr, &config, 10), Ski::new(sr, &config, 32)],
             wind: Wind::new(sr, &config),
-            ambience: AmbienceVoice::new(sr, smooth_s),
+            ambience: Mountain::new(sr, &config),
             impacts: Bank::new(sr),
-            ui: UiVoiceBank::new(sr),
+            ui: Bank::new(sr),
             airborne_gate: AirborneGate::new(
                 sr,
                 config.airborne_cut_ms,
@@ -150,7 +148,7 @@ impl Synth {
                         c.crust * (load / c.load_n).clamp(0., 1.),
                     );
                 }
-                SoundEvent::Ui(ui) => self.ui.trigger(ui, &self.config.ui),
+                SoundEvent::Ui(ui) => self.ui.menu(ui, &self.config.ui),
                 other => self.impacts.event(other, &self.config.impacts),
             }
         }
@@ -177,6 +175,15 @@ impl Synth {
         for i in 0..2 {
             let ski = self.state.skis[i];
             self.skis[i].update(&ski, &self.config);
+            if !self.state.airborne && self.skis[i].fracture(&ski, self.ski_dist_m[i], &self.config)
+            {
+                let c = &self.config.impacts;
+                self.contact(
+                    i,
+                    Kind::Crust,
+                    c.crust_flake * (ski.load / c.load_n).min(1.),
+                );
+            }
             let prev = self.prev_ski_load[i];
             let delta = ski.load - prev;
             let on_snow = ski.attached && !self.state.airborne && ski.load > 0.;
@@ -212,8 +219,7 @@ impl Synth {
                     .play(echo.kind, echo.amp, echo.pan, Some(tail.cutoff_hz))
             },
         );
-        self.ambience
-            .update_control(&self.state.ambience, &self.config.ambience, smooth_s);
+        self.ambience.update(&self.state, &self.config);
     }
 
     /// Renders interleaved stereo `[L, R, L, R, ...]` samples into `out`.
@@ -268,9 +274,10 @@ impl Synth {
             let (ll, lr) = self.skis[0].next(&self.config);
             let (rl, rr) = self.skis[1].next(&self.config);
             let (il, ir) = self.impacts.next();
+            let slide = self.ambience.slide();
             let snow_scale = air_gate * s_vol * pause_g;
-            let snow_l = (ll + rl + il) * snow_scale;
-            let snow_r = (lr + rr + ir) * snow_scale;
+            let snow_l = (ll + rl + il + slide) * snow_scale;
+            let snow_r = (lr + rr + ir + slide) * snow_scale;
 
             // Wind bus (remains active in the air so takeoff feels like weightless silence).
             let (wl, wr) = self.wind.next();
@@ -279,13 +286,13 @@ impl Synth {
             let wind_r = wr * wind_scale;
 
             // Ambience bus.
-            let (al, ar) = self.ambience.render_sample();
+            let (al, ar) = self.ambience.next();
             let amb_scale = a_vol * pause_g;
             let amb_l = al * amb_scale;
             let amb_r = ar * amb_scale;
 
             // UI bus (remains audible in pause menus unless master/ui is muted).
-            let (ul, ur) = self.ui.render_sample();
+            let (ul, ur) = self.ui.next();
             let ui_l = ul * u_vol;
             let ui_r = ur * u_vol;
 

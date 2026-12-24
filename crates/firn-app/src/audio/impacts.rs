@@ -1,6 +1,7 @@
 //! Bounded one-shot playback. Each family remembers its last actual take.
-use super::config::ImpactsConfig;
-use super::dsp::{NoiseRng, OnePoleLp, pan_gains};
+use super::config::{ImpactsConfig, UiConfig};
+use super::dsp::{OnePoleLp, TakeRng, pan_gains};
+use super::params::UiSound;
 use super::params::{SoundEvent, clamp_finite};
 use super::playback::{Clip, Cursor, clip};
 use super::synth::DEFAULT_SAMPLE_RATE;
@@ -18,6 +19,10 @@ pub(super) enum Kind {
     Rock,
     Crust,
     Rut,
+    Move,
+    Select,
+    Back,
+    Drop,
 }
 
 macro_rules! takes {
@@ -44,6 +49,10 @@ impl Kind {
             Self::Rock => takes!("rock"),
             Self::Crust => takes!("crust"),
             Self::Rut => takes!("rut"),
+            Self::Move => takes!("move"),
+            Self::Select => takes!("select"),
+            Self::Back => takes!("back"),
+            Self::Drop => takes!("drop"),
         }
     }
 }
@@ -55,10 +64,10 @@ struct Shot {
     filter: Option<OnePoleLp>,
 }
 
-const KINDS: usize = Kind::Rut as usize + 1;
+const KINDS: usize = Kind::Drop as usize + 1;
 pub(super) struct Bank {
     slots: [Option<Shot>; 24],
-    rng: NoiseRng,
+    rng: TakeRng,
     last: [usize; KINDS],
     sr: f32,
 }
@@ -67,7 +76,7 @@ impl Bank {
     pub fn new(sr: f32) -> Self {
         Self {
             slots: [None; 24],
-            rng: NoiseRng::new(301, 29),
+            rng: TakeRng::new(301, 29),
             last: [3; KINDS],
             sr,
         }
@@ -101,6 +110,16 @@ impl Bank {
             gains: (l * gain, r * gain),
             filter: cutoff.map(|hz| OnePoleLp::new(hz, self.sr)),
         });
+    }
+
+    pub fn menu(&mut self, sound: UiSound, c: &UiConfig) {
+        let (kind, gain) = match sound {
+            UiSound::Move => (Kind::Move, c.move_gain),
+            UiSound::Select => (Kind::Select, c.select_gain),
+            UiSound::Back => (Kind::Back, c.back_gain),
+            UiSound::Drop => (Kind::Drop, c.drop_gain),
+        };
+        self.play(kind, gain, 0., None);
     }
 
     pub fn event(&mut self, event: SoundEvent, c: &ImpactsConfig) {
@@ -180,7 +199,8 @@ fn consecutive_contacts_use_different_recordings() {
     use Kind::*;
     let mut bank = Bank::new(48000.);
     for kind in [
-        Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut,
+        Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
+        Drop,
     ] {
         let mut last = bank.choose(kind);
         for _ in 0..100 {

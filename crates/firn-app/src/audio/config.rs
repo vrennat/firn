@@ -141,6 +141,10 @@ pub struct ImpactsConfig {
     pub body: f32,
     pub body_low_hz: f32,
     pub body_high_hz: f32,
+    pub slide: f32,
+    pub scuff: f32,
+    pub crust_spacing_m: f32,
+    pub crust_flake: f32,
     pub crust: f32,
     pub side_pan: f32,
     pub impact_speed: f32,
@@ -163,6 +167,10 @@ impl Default for ImpactsConfig {
             body: 0.54,
             body_low_hz: 820.0,
             body_high_hz: 11400.0,
+            slide: 0.73,
+            scuff: 0.38,
+            crust_spacing_m: 3.5,
+            crust_flake: 0.135,
             crust: 0.39,
             side_pan: 0.48,
             impact_speed: 12.0,
@@ -201,20 +209,22 @@ impl Default for TailEchoConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AmbienceConfig {
-    pub wind_bed_gain: f32,
-    pub rumble_gain: f32,
-    pub tree_creak_gain: f32,
-    pub creak_rate_hz: f32,
-    pub altitude_whistle_hz: f32,
+    pub exposure: f32,
+    pub storm: f32,
+    pub wind: f32,
+    pub full_wind: f32,
+    pub foliage: f32,
+    pub width: f32,
 }
 impl Default for AmbienceConfig {
     fn default() -> Self {
         Self {
-            wind_bed_gain: 0.22,
-            rumble_gain: 0.18,
-            tree_creak_gain: 0.22,
-            creak_rate_hz: 0.14,
-            altitude_whistle_hz: 520.0,
+            exposure: 0.072,
+            storm: 0.11,
+            wind: 0.125,
+            full_wind: 18.0,
+            foliage: 0.15,
+            width: 0.72,
         }
     }
 }
@@ -230,10 +240,10 @@ pub struct UiConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
-            move_gain: 0.42,
-            select_gain: 0.52,
-            back_gain: 0.46,
-            drop_gain: 0.62,
+            move_gain: 0.095,
+            select_gain: 0.19,
+            back_gain: 0.14,
+            drop_gain: 0.28,
         }
     }
 }
