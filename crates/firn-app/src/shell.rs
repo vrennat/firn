@@ -386,11 +386,9 @@ impl Game {
         {
             sim.snow = self.session.snow_tune.clone();
         }
-        if actions.rebake_snow {
-            if self.session.ride.hill.world().is_some() {
-                self.session.rebake();
-                self.tuning.status = "Re-baked snowpack with edited SnowTuning".into();
-            }
+        if actions.rebake_snow && self.session.ride.hill.world().is_some() {
+            self.session.rebake();
+            self.tuning.status = "Re-baked snowpack with edited SnowTuning".into();
         }
         if actions.swap_ab {
             self.perform_ab_swap();
