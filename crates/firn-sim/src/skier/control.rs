@@ -493,7 +493,12 @@ impl Controller {
         // Ease out of the pivot onto the uphill edges. A centred stick
         // with LT still means sideslip, and steering alone steps around.
         let go = input.go();
-        let slowing = self.held.step(&t.flight, input.slow(), ground >= 0.5, dt);
+        let slowing = self.held.step(
+            &t.flight,
+            input.slow(),
+            (ground >= 0.5).then_some(f.speed),
+            dt,
+        );
         let flex = slowing;
         let legs = self.pop.step(&t.pop, input.body(), ground >= 0.5, dt);
         let extend = legs.extend;

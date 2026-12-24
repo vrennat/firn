@@ -116,4 +116,36 @@ fn main() {
             }
         }
     }
+
+    println!("\nThe brake with the stick over, 20 degrees at 18 m/s: m/s lost and the furthest");
+    println!("the skis swung off the path, degrees, 2 s after the pull began.");
+    for (name, snow) in snows {
+        for (pull, secs) in [
+            (1.0, 0.25),
+            (1.0, 0.5),
+            (1.0, 1.0),
+            (1.0, 2.0),
+            (0.5, 2.0),
+            (0.3, 2.0),
+        ] {
+            let hill = Plane::preset(20.0, snow);
+            let mut sim = start(&hill, 18.0, SkiPreset::Powder);
+            let turn = InputFrame::from_axes(1.0, 0.0, 0.0, 0.0, Buttons::default());
+            let brake = InputFrame::from_axes(1.0, 0.0, 0.0, pull, Buttons::default());
+            for _ in 0..300 {
+                sim.step(&hill, &turn);
+            }
+            let (from, mut off) = (sim.skier.velocity().length(), 0.0_f64);
+            for i in 0..2000 {
+                let down = f64::from(i) * TICK < secs;
+                sim.step(&hill, if down { &brake } else { &turn });
+                off = off.max(sim.skier.control.sense.skid.abs().to_degrees());
+            }
+            println!(
+                "{name:9} pull {pull:.1} for {secs:.2} s: {:5.1} m/s, {off:3.0} deg{}",
+                from - sim.skier.velocity().length(),
+                if sim.fall().is_some() { "  fell" } else { "" }
+            );
+        }
+    }
 }
