@@ -179,6 +179,19 @@ pub fn serac(k: &mut Kit) {
         SNOW,
     );
 }
+/// Broken crust: a few slabs and crumbs in a loose row, the tallest 1 high.
+pub fn lumps(k: &mut Kit) {
+    // Bluer than snow on a roof, as the snow around them is in the shade.
+    let shade = |g: f32| mix([0.3, 0.52, 0.8, 0.1], [0.5, 0.72, 0.94, 0.15], g);
+    let top = [0.62, 0.82, 1., 0.2];
+    for i in 0..7 {
+        let big = if i < 2 { 1. } else { k.range(0.25, 0.65) };
+        let at = v(k.range(-4.5, 4.5), 0.12 * big, k.range(-1.6, 1.6));
+        let half = v(k.range(0.7, 1.3), 0.5, k.range(0.5, 0.9)) * big;
+        let turn = pose(k.range(-1.5, 1.5), k.range(-0.35, 0.35), k.range(-0.3, 0.3));
+        k.chunk(at, half, turn, 3, 0.15, &shade, top);
+    }
+}
 /// Flat stones piled up by hand, 1.3 m high in metres.
 pub fn cairn(k: &mut Kit) {
     let grey = |g: f32| mix(MASONRY, SILVER, g);

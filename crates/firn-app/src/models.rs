@@ -182,7 +182,7 @@ pub fn shapes(model: Model) -> usize {
     match model {
         // Drawn with the forest.
         Fir | Sapling => 0,
-        Crag | Lava | Fin | Needle | Chalk | Bush | Snag | Birch | Dwarf => 3,
+        Crag | Lava | Fin | Needle | Chalk | Bush | Snag | Birch | Dwarf | Lumps => 3,
         OldPine | Icefall | Serac | Chalet => 2,
         _ => 1,
     }
@@ -221,6 +221,7 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
         Chalk => stone::needle(k, true),
         Icefall => stone::icefall(k),
         Serac => stone::serac(k),
+        Lumps => stone::lumps(k),
         Hut => built::hut(k, false),
         RimeHut => built::hut(k, true),
         Refuge => built::refuge(k),

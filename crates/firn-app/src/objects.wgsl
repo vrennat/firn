@@ -107,7 +107,7 @@ struct Paint {
     let light = sunlight(t.p, n);
     let ndl = saturate(dot(n, sun));
     let diffuse = saturate(dot(n, sun) * .78 + .32);
-    let rim = pow(1. - abs(dot(n, v)), 3.);
+    let rim = pow(saturate(1. - abs(dot(n, v))), 3.);
     let shine = pow(saturate(dot(n, normalize(sun + v))), 38.) * t.surface.x;
     var stuck = saturate(t.surface.z * (.42 + n.y + .4 * noise((t.p + frame.eye.xyz).xz * 22.)));
     var edge=.09 + .48*t.surface.x;

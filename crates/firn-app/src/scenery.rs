@@ -72,6 +72,7 @@ fn reach(model: Model, tall: f32) -> f32 {
         Hut | RimeHut | Refuge | Barn | Chalet | Church => 5000.,
         Mast | GondolaTower | Pylon | Station | Bell | Cabin => 3200.,
         Bush | Straw | Sapling | Stump => 190. * tall.max(0.5),
+        Lumps => 95.,
         Crag | Lava | Fin | Needle | Chalk | Icefall | Serac => 170. * tall,
         _ => 240. * tall,
     }

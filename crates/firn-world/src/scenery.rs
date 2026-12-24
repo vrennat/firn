@@ -62,6 +62,8 @@ pub enum Model {
     FallenChair,
     GondolaTower,
     Cabin,
+    /// A few lumps that the wind broke out of the crust.
+    Lumps,
 }
 
 /// A part of a model that stops a skier, in units of the model.
@@ -74,7 +76,7 @@ pub enum Solid {
 }
 
 impl Model {
-    pub const ALL: [Self; 40] = {
+    pub const ALL: [Self; 41] = {
         use Model::*;
         [
             Fir,
@@ -117,14 +119,15 @@ impl Model {
             FallenChair,
             GondolaTower,
             Cabin,
+            Lumps,
         ]
     };
     /// Empty for what a skier brushes through or cannot reach.
     pub fn solids(self) -> &'static [Solid] {
         use Solid::{Ball, Post};
         match self {
-            // A fir is an ordinary tree. The rest of this row bends.
-            Self::Fir | Self::Sapling | Self::Bush | Self::Straw | Self::Pole => &[],
+            // A fir is an ordinary tree. The rest of this row bends or crumbles.
+            Self::Fir | Self::Sapling | Self::Bush | Self::Straw | Self::Pole | Self::Lumps => &[],
             Self::Chair | Self::Cabin => &[],
             Self::Dwarf => &[Post(0., 0., 0.16, 0.75)],
             Self::Snag => &[Post(0., 0., 0.045, 0.9)],

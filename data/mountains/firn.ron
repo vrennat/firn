@@ -161,6 +161,8 @@
             // Brushwood and dry grass that the snow has not buried.
             (what:[(Bush,1)],per_hectare:140,size:(0.6,1.6),height:(0,2560),groups:(22,0.36),off_line:(5,80)),
             (what:[(Straw,1)],per_hectare:420,size:(0.35,0.95),height:(0,2790),groups:(13,0.24),off_line:(3,60)),
+            // Crust that the wind broke, close enough to the skis to show the speed.
+            (what:[(Lumps,1)],per_hectare:190,size:(0.12,0.34),height:(0,2950),slope:(0,42),groups:(19,0.34),off_line:(2.5,42)),
             // Rock: crags on steep ground, blades up high, boulders anywhere.
             (what:[(Crag,1)],per_hectare:9,size:(2.2,7.5),height:(1850,2950),slope:(12,41),groups:(90,0.45),off_line:(17,120)),
             (what:[(Crag,1)],per_hectare:4,size:(2.2,8),height:(1850,2950),slope:(16,41),groups:(110,0.4),off_line:(80,420)),
@@ -204,6 +206,9 @@
             (what:Icefall,at:By(3,414,-38),turn:-84,size:18),
             (what:Icefall,at:By(3,440,-34),turn:-96,size:14),
             (what:Icefall,at:By(3,560,-36),turn:-100,size:13),
+            (what:Icefall,at:By(3,104,-43),turn:-128,size:19),
+            (what:Icefall,at:By(3,131,-49),turn:-118,size:24),
+            (what:Icefall,at:By(3,126,46),turn:125,size:15),
             (what:Serac,at:By(3,64,-30),turn:150,size:6),
             (what:Serac,at:By(3,76,33),turn:80,size:7),
             (what:Serac,at:By(3,110,-38),turn:160,size:8),

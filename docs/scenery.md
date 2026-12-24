@@ -63,7 +63,7 @@ wood have their real size at `size` 1.
 | Trees | `Fir`, `Sapling`, `Dwarf`, `Snag` (dead), `OldPine`, `Birch`, `Bush`, `Straw` |
 | Fallen | `Log`, `Stump` |
 | Rock | `Crag`, `Lava`, `Fin` (a row of blades, twice as long as high), `Needle`, `Chalk` (pillars) |
-| Ice | `Icefall` (more than twice as wide as high), `Serac` |
+| Ice and snow | `Icefall` (more than twice as wide as high), `Serac`, `Lumps` (broken crust) |
 | Houses | `Hut`, `RimeHut`, `Refuge`, `Barn`, `Chalet`, `Church` |
 | Marks | `Bell`, `Mast`, `Cairn`, `Cross`, `Sign`, `Pole`, `Lantern`, `PaperLantern` |
 | Works | `SnowBridge` (avalanche barrier), `SlatFence`, `Footbridge`, `FallenChair` |
@@ -91,7 +91,7 @@ place where a lift hangs low.
 ## What is solid
 
 `Model::solids` lists upright posts and balls that fill a thing roughly as it is
-drawn. A skier hits these. `Straw`, `Bush`, `Sapling` and `Pole` bend. Everything
+drawn. A skier hits these. `Straw`, `Bush`, `Sapling` and `Pole` bend, and `Lumps` crumble. Everything
 else is out of reach.
 
 ## Looking at it
