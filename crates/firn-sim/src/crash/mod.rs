@@ -8,9 +8,11 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 mod joints;
+mod marks;
 mod obstacles;
 mod rig;
 mod snow;
+pub use marks::press;
 use rig::Joint;
 
 const SKI: usize = RAGDOLL_BODIES;
@@ -193,6 +195,7 @@ pub struct Ragdoll {
     overload: [f64; 2],
     work: f64,
     displaced: f64,
+    trace: marks::Trace,
 }
 
 impl Ragdoll {
@@ -211,6 +214,10 @@ impl Ragdoll {
     }
     pub fn motor_work(&self) -> f64 {
         self.work
+    }
+    /// Marks on the snow since the last call, oldest first.
+    pub fn marks(&mut self) -> alloc::vec::Vec<crate::snow::SkiMark> {
+        self.trace.marks.drain()
     }
     pub fn displaced_mass(&self) -> f64 {
         self.displaced

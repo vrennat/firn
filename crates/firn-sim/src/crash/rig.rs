@@ -146,6 +146,7 @@ impl Ragdoll {
             overload: [0.; 2],
             work: 0.,
             displaced: 0.,
+            trace: Default::default(),
         };
         // Fit the limits before assigning momentum. Keep returning the skis
         // to their incoming angles so the knees and hips share the correction.
