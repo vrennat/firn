@@ -439,10 +439,9 @@ fn find_active_controller() -> Option<(Retained<AnyObject>, String, Retained<Any
             }
         }
     };
-    if let Some(ctrl) = current
-        && let Some(found) = extract_haptics(ctrl)
-    {
-        return Some(found);
+    if let Some(ctrl) = current {
+        // If the active pad cannot rumble, don't vibrate another player's pad.
+        return extract_haptics(ctrl);
     }
 
     let list: Retained<NSArray<AnyObject>> = {
