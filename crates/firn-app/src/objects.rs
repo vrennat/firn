@@ -5,13 +5,13 @@ use glam::{DVec3, Mat4, Vec4};
 use std::ops::Range;
 use wgpu::{util::DeviceExt, *};
 
-struct Mesh {
+pub(crate) struct Mesh {
     vertices: Buffer,
     indices: Buffer,
     count: u32,
 }
 impl Mesh {
-    fn new<V: bytemuck::Pod>(d: &Device, v: &[V], idx: &[u32]) -> Self {
+    pub fn new<V: bytemuck::Pod>(d: &Device, v: &[V], idx: &[u32]) -> Self {
         let upload = |data, usage| {
             d.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -25,7 +25,7 @@ impl Mesh {
             count: idx.len() as u32,
         }
     }
-    fn draw(&self, p: &mut RenderPass, range: Range<u32>) {
+    pub fn draw(&self, p: &mut RenderPass, range: Range<u32>) {
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), IndexFormat::Uint32);
         p.draw_indexed(0..self.count, 0, range);
@@ -81,7 +81,9 @@ fn flags(mountain: &Mountain) -> Vec<Flag> {
 pub struct Objects {
     fringe: Vec<firn_sim::terrain::Obstacle>,
     fringe_cell: Option<glam::IVec2>,
-    flags: Vec<Flag>,
+    /// The flags and the number of the hill they stand on.
+    flags: (u64, Vec<Flag>),
+    pub scenery: crate::scenery::Scenery,
     skin: Mesh,
     rig: Buffer,
     pose: BindGroup,
@@ -181,7 +183,8 @@ impl Objects {
         Self {
             fringe: Vec::new(),
             fringe_cell: None,
-            flags: Vec::new(),
+            flags: (0, Vec::new()),
+            scenery: crate::scenery::Scenery::new(d, scene, light),
             skin: Mesh::new(d, &skin.vertices, &skin.indices),
             rig,
             pose,
@@ -198,16 +201,18 @@ impl Objects {
         Mesh::new(d, &m.vertices, &m.indices)
     }
     /// Stands the flags in the snow of the hill about to be drawn.
-    pub fn place_flags(&mut self, hill: &crate::ride::Hill) {
-        let crate::ride::Hill::Mountain(m) = hill else {
-            self.flags.clear();
+    pub fn place_flags(&mut self, ride: &crate::ride::Ride) {
+        if self.flags.0 == ride.ground() {
             return;
-        };
-        if self.flags.is_empty() {
-            self.flags = flags(&m.1);
         }
-        for flag in &mut self.flags {
-            flag.foot.y = m.0.height(flag.foot.x, flag.foot.z);
+        self.fringe_cell = None;
+        let world = ride.hill.world();
+        self.flags = (
+            ride.ground(),
+            world.map_or(Vec::new(), |w| flags(w.mountain())),
+        );
+        for flag in &mut self.flags.1 {
+            flag.foot.y = ride.hill.height(flag.foot.x, flag.foot.z);
         }
     }
     pub fn update(
@@ -219,6 +224,8 @@ impl Objects {
         hill: &dyn Terrain,
         extras: &[firn_sim::terrain::Obstacle],
         pose: &SkinPose,
+        wind: DVec3,
+        time: f64,
     ) {
         let mut rig = Rig {
             origin: (pose.origin - eye).as_vec3().extend(pose.snow_cling),
@@ -241,7 +248,10 @@ impl Objects {
             b.clear();
         }
         let batches = &mut self.batches_scratch;
-        let mut add = |o: &firn_sim::terrain::Obstacle| {
+        let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
+            if !o.is_whole() {
+                return;
+            }
             let tree = o.kind == ObstacleKind::Tree;
             let p = (o.position - eye).as_vec3();
             let scale = if tree { o.height } else { o.radius } as f32;
@@ -273,7 +283,7 @@ impl Objects {
                 near * ((850. - dist) / 100.).clamp(0., 1.)
             } else {
                 ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
-            };
+            } * seen;
             let mut low = 0.;
             for (k, edge) in [22., 49., 95., 1200.].into_iter().enumerate() {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
@@ -299,16 +309,28 @@ impl Objects {
                 low = high;
             }
         };
-        hill.obstacles(eye.x, eye.z, 850., &mut add);
+        hill.obstacles(eye.x, eye.z, 850., &mut |o| add(o, 1.));
         let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
         if self.fringe_cell != Some(cell) {
             self.fringe_cell = Some(cell);
             self.fringe.clear();
             crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
         }
-        self.fringe.iter().for_each(&mut add);
-        extras.iter().for_each(add);
-        for flag in &self.flags {
+        self.fringe.iter().for_each(|o| add(o, 1.));
+        extras.iter().for_each(|o| add(o, 1.));
+        self.scenery.saplings(eye, &mut |t, seen| {
+            let sapling = firn_sim::terrain::Obstacle {
+                kind: ObstacleKind::Tree,
+                position: t.position - DVec3::Y * 0.06 * t.size,
+                radius: 0.,
+                height: t.size,
+                variant: t.variant,
+            };
+            add(&sapling, seen);
+        });
+        self.scenery
+            .update(g, eye, &planes, pose.origin, wind, time);
+        for flag in &self.flags.1 {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
@@ -359,6 +381,7 @@ impl Objects {
                 mesh.draw(p, r.clone());
             }
         }
+        self.scenery.draw(p, stage);
     }
 }
 
@@ -368,8 +391,8 @@ mod tests {
 
     #[test]
     fn a_pair_of_flags_stands_clear_of_every_lip() {
-        let m = Mountain::parse(firn_world::MOUNTAIN).unwrap();
-        let flags = flags(&m);
+        let m = &firn_world::mountains()[0];
+        let flags = flags(m);
         assert_eq!(flags.len(), 2 * m.jumps().len());
         for (jump, pair) in m.jumps().iter().zip(flags.as_chunks::<2>().0) {
             let [a, b] = pair.map(|f| f.foot);

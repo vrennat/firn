@@ -3,7 +3,7 @@
 //! `STRIP=40` adds frames of one more run, as the player sees it, and `COST=300`
 //! prints what a frame of it costs, without pictures.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
-use crate::{camera::View, game::loader::load_or_generate_sync};
+use crate::{camera::View, game::loader::load_or_build};
 use firn_sim::{
     pilot::{Pilot, Plan},
     sim::{Setup, Spawn},
@@ -46,7 +46,7 @@ pub(super) fn run(
     let runs = env("RUNS", 5.) as usize;
     let seconds = env("SECONDS", 40.);
     let preset = &presets()[env("WEATHER", 0.) as usize];
-    let world = load_or_generate_sync(preset, &Default::default())?;
+    let world = load_or_build(&firn_world::mountains()[0], preset, &Default::default())?;
     let drop = &world.drop_points()[env("DROP", 3.) as usize];
     let (x, z) = (env("X", drop.position.x), env("Z", drop.position.z));
     let start = Spawn {
@@ -60,8 +60,7 @@ pub(super) fn run(
         wind: crate::ride::wind_from_preset(preset),
         seed: preset.seed,
     };
-    let mut ride =
-        Ride::real_mountain(world, start, setup, Default::default(), Default::default())?;
+    let mut ride = Ride::real_mountain(world, start, setup, Default::default(), Default::default());
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let size = [extent.width, extent.height];

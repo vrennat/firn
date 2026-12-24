@@ -6,6 +6,7 @@
 //! skier without pushing them along.
 
 mod control;
+mod flight;
 mod steady;
 mod tuning;
 
@@ -13,6 +14,7 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
+pub use flight::{Flight, FlightTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
 pub use tuning::SkierTuning;
 
@@ -272,7 +274,12 @@ impl Skier {
             let load = ExternalLoad {
                 force: -leg.force + (hand.hold - hand.push) * 0.5 + hand.guide * foot.mass,
                 torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force)
-                    + hand.skis * 0.5,
+                    + hand.skis * 0.5
+                    + if i == 0 {
+                        drive.parallel
+                    } else {
+                        -drive.parallel
+                    },
                 ..ExternalLoad::default()
             };
             step_body(

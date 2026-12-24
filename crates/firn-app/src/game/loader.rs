@@ -1,13 +1,10 @@
-//! Non-blocking mountain loader, disk cache (`cache/world.bin`), and background
+//! Non-blocking mountain loader, disk cache (`cache/<id>.bin`), and background
 //! or frame-stepped weather snowpack baking so world loading never freezes the
 //! window or browser tab (SPEC sections 11.2 and Stage 12).
 
 use firn_sim::{snow::SnowTuning, weather::WeatherPreset};
-use firn_world::World;
+use firn_world::{Mountain, World};
 use std::sync::{Arc, Mutex};
-
-#[cfg(not(target_arch = "wasm32"))]
-const CACHE_PATH: &str = "cache/world.bin";
 
 #[derive(Clone, Debug)]
 pub struct LoadProgress {
@@ -39,8 +36,8 @@ std::thread_local! {
         std::cell::RefCell::new(WebWorldInbox::default());
 }
 
-/// Supplies pre-built `world.bin` bytes downloaded by the browser Web Worker.
-/// The browser build never generates the mountain client-side.
+/// Supplies the built world that was asked for, downloaded by the browser Web Worker.
+/// The browser build never generates a mountain client-side.
 #[cfg(target_arch = "wasm32")]
 pub fn provide_world_bytes(bytes: Vec<u8>) {
     WEB_WORLD_INBOX.with(|cell| {
@@ -84,8 +81,8 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 /// Asynchronous world loader / weather applier.
 ///
 /// - Native: runs on a background OS thread.
-/// - `wasm32`: consumes pre-built `world.bin` fetched & decompressed in a Web
-///   Worker, then advances `WorldDecode` and `WeatherBake` in small ~8 ms
+/// - `wasm32`: asks the page for the built world of that one place, which it fetches
+///   & decompresses in a Web Worker, then advances `WorldDecode` and `WeatherBake` in small ~8 ms
 ///   time-sliced steps across animation frames so the tab stays responsive.
 pub struct WorldLoader {
     progress: Arc<Mutex<LoadProgress>>,
@@ -98,6 +95,7 @@ pub struct WorldLoader {
 #[cfg(target_arch = "wasm32")]
 enum WasmJob {
     WaitingForBytes {
+        place: Arc<Mountain>,
         preset: WeatherPreset,
         snow_tune: SnowTuning,
     },
@@ -149,20 +147,32 @@ impl WorldLoader {
         }
     }
 
-    /// Starts loading `cache/world.bin` (native) or consuming the Web Worker's
-    /// pre-built `world.bin` (`wasm32`) and baking `preset` without blocking the UI.
-    pub fn start_initial_load(&mut self, preset: WeatherPreset, snow_tune: SnowTuning) {
-        Self::set_progress(&self.progress, 0.05, "Loading mountain asset...");
+    /// Starts loading `place` from its cache (native) or consuming the Web Worker's
+    /// pre-built world (`wasm32`) and baking `preset` without blocking the UI.
+    pub fn start_initial_load(
+        &mut self,
+        place: Arc<Mountain>,
+        preset: WeatherPreset,
+        snow_tune: SnowTuning,
+    ) {
+        Self::set_progress(&self.progress, 0.05, format!("Loading {}...", place.name));
         #[cfg(not(target_arch = "wasm32"))]
         {
             let progress = Arc::clone(&self.progress);
             self.handle = Some(std::thread::spawn(move || {
-                load_or_generate_with_progress(&progress, &preset, &snow_tune).map(Box::new)
+                load_or_build_with_progress(&progress, &place, &preset, &snow_tune).map(Box::new)
             }));
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.pending = Some(WasmJob::WaitingForBytes { preset, snow_tune });
+            // Whatever came for another place is of no use now.
+            WEB_WORLD_INBOX.with(|cell| cell.take());
+            crate::web_runtime::load_world(&place.web_file());
+            self.pending = Some(WasmJob::WaitingForBytes {
+                place,
+                preset,
+                snow_tune,
+            });
         }
     }
 
@@ -219,7 +229,11 @@ impl WorldLoader {
             const FRAME_BUDGET_S: f64 = 0.008;
             let job = self.pending.take()?;
             match job {
-                WasmJob::WaitingForBytes { preset, snow_tune } => {
+                WasmJob::WaitingForBytes {
+                    place,
+                    preset,
+                    snow_tune,
+                } => {
                     let (bytes, dl_frac, dl_stage, dl_err) = WEB_WORLD_INBOX.with(|cell| {
                         let mut inbox = cell.borrow_mut();
                         (
@@ -234,7 +248,7 @@ impl WorldLoader {
                     }
                     if let Some(raw) = bytes {
                         Self::set_progress(&self.progress, 0.35, "Unpacking mountain terrain...");
-                        match World::begin_from_bytes(&raw) {
+                        match World::begin_from_bytes(&place, &raw) {
                             Ok(decoder) => {
                                 self.pending = Some(WasmJob::Decoding {
                                     decoder: Box::new(decoder),
@@ -243,12 +257,16 @@ impl WorldLoader {
                                 });
                                 None
                             }
-                            Err(e) => Some(Err(format!("world.bin decode failed: {e}"))),
+                            Err(e) => Some(Err(format!("{} cannot be read: {e}", place.name))),
                         }
                     } else {
                         let stage = dl_stage.unwrap_or_else(|| "Downloading mountain...".into());
                         Self::set_progress(&self.progress, 0.05 + dl_frac * 0.28, stage);
-                        self.pending = Some(WasmJob::WaitingForBytes { preset, snow_tune });
+                        self.pending = Some(WasmJob::WaitingForBytes {
+                            place,
+                            preset,
+                            snow_tune,
+                        });
                         None
                     }
                 }
@@ -324,41 +342,58 @@ impl WorldLoader {
     }
 }
 
-/// Synchronous load/generate + cache + weather apply used by headless scenarios.
+/// Loads or builds `place` and lays snow, for scenarios, captures and tests.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn load_or_generate_sync(
+pub fn load_or_build(
+    place: &Arc<Mountain>,
     preset: &WeatherPreset,
     snow_tune: &SnowTuning,
 ) -> Result<World, String> {
     let progress = Arc::new(Mutex::new(LoadProgress::default()));
-    load_or_generate_with_progress(&progress, preset, snow_tune)
+    load_or_build_with_progress(&progress, place, preset, snow_tune)
+}
+
+/// Where built worlds are kept, one file for each place.
+#[cfg(not(target_arch = "wasm32"))]
+const CACHE: &str = "cache";
+
+/// The bare ground of `place`: the saved one if it was made from the same files by
+/// the same builder, or else a new one that takes its place on disk.
+#[cfg(not(target_arch = "wasm32"))]
+fn ground(
+    dir: &std::path::Path,
+    place: &Arc<Mountain>,
+    tell: &dyn Fn(f32, &str),
+) -> Result<World, String> {
+    let cache = dir.join(format!("{}.bin", place.id));
+    if let Ok(bytes) = std::fs::read(&cache) {
+        match World::from_bytes(place, &bytes) {
+            Ok(world) => return Ok(world),
+            Err(e) => log::info!("building {} again: {e}", place.id),
+        }
+    }
+    let world = World::build_telling(place, &|done| {
+        tell(
+            done,
+            &format!("Raising {} for the first time...", place.name),
+        );
+    })?;
+    if let Err(e) = write_cache_atomic(&cache, &world.to_bytes()) {
+        log::warn!("failed to save {}: {e}", cache.display());
+    }
+    Ok(world)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn load_or_generate_with_progress(
+fn load_or_build_with_progress(
     progress: &Arc<Mutex<LoadProgress>>,
+    place: &Arc<Mountain>,
     preset: &WeatherPreset,
     snow_tune: &SnowTuning,
 ) -> Result<World, String> {
-    let cached = std::fs::read(CACHE_PATH)
-        .ok()
-        .and_then(|bytes| World::from_bytes(&bytes).ok());
-
-    let mut world = match cached {
-        Some(w) => {
-            WorldLoader::set_progress(progress, 0.60, "Loaded cached mountain");
-            w
-        }
-        None => {
-            WorldLoader::set_progress(progress, 0.25, "Generating 3.2 km mountain...");
-            let w = World::generate(firn_world::DEFAULT_SEED)?;
-            WorldLoader::set_progress(progress, 0.55, "Caching mountain to disk...");
-            if let Err(err) = write_cache_atomic(std::path::Path::new(CACHE_PATH), &w.to_bytes()) {
-                log::warn!("failed to cache mountain to {CACHE_PATH}: {err}");
-            }
-            w
-        }
-    };
+    let mut world = ground(CACHE.as_ref(), place, &|done, stage| {
+        WorldLoader::set_progress(progress, 0.05 + 0.65 * done, stage);
+    })?;
 
     WorldLoader::set_progress(
         progress,
@@ -402,7 +437,7 @@ fn write_cache_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -435,6 +470,47 @@ mod tests {
             );
             assert!(loader.poll().is_none(), "loader must reset after error");
         }
+    }
+
+    /// A small place that is not part of the game.
+    pub fn dummy(name: &str, note: &str) -> Arc<Mountain> {
+        let text = format!(
+            "(name: \"{name}\", about: \"{note}\", kind: Park, size: 320, heights: (900, 1000), \
+             seed: 1, trees: (full: 100, none: 200), ground: Stored((rain: 0, slides: 0)), \
+             drops: [(name: \"Top\", note: \"Down\", at: (160, 40), line: [(160, 280)])])"
+        );
+        let slope = (0..41 * 41u32).map(|k| (65_535 - k / 41 * 1_600) as u16);
+        let heights: Vec<u8> = slope.flat_map(u16::to_le_bytes).collect();
+        Arc::new(Mountain::parse("dummy", &text, &heights).unwrap())
+    }
+
+    #[test]
+    fn a_saved_world_is_replaced_when_the_place_changes() {
+        let dir = std::env::temp_dir().join(format!("firn-worlds-{}", std::process::id()));
+        let file = dir.join("dummy.bin");
+        let built = std::cell::Cell::new(false);
+        let load = |place: &Arc<Mountain>| {
+            built.set(false);
+            let world = ground(&dir, place, &|_, _| built.set(true)).unwrap();
+            assert_eq!(world.mountain().about, place.about);
+            assert!(firn_world::is_current(
+                place,
+                &std::fs::read(&file).unwrap()
+            ));
+            built.get()
+        };
+        let place = dummy("Dummy", "one");
+        assert!(load(&place), "nothing was saved yet");
+        assert!(!load(&place), "the saved world is good");
+        let changed = dummy("Dummy", "two");
+        assert!(load(&changed), "made from an older file");
+        assert!(!load(&changed));
+        // Cut short, as by a full disk.
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
+        assert!(load(&changed));
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

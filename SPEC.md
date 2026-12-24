@@ -163,7 +163,7 @@ summary). It is ignored by Git. `evidence/index.md` lists what is there.
 | `cargo xtask capture <scenario>` | Renders chosen frames off screen to PNG |
 | `cargo xtask bench` | Runs the performance protocol in section 15 |
 | `cargo xtask terrain-fit` | Downloads elevation tiles and fits generator targets |
-| `cargo xtask world` | Generates and caches the mountain |
+| `cargo xtask world [ID]` | Builds and caches a place, and draws maps of it |
 | `cargo xtask web` | Builds the browser bundle into `dist/` |
 
 A `.github/workflows/ci.yml` calls `cargo xtask ci`, so CI runs if vrennat ever
@@ -558,7 +558,7 @@ option only for now". Scheme B was built and removed.
 | Stick up-down | Fore-aft stance |
 | Right trigger | Extend legs and build pressure |
 | Left trigger | Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip. With the stick forward: a tuck |
-| A | Pole push when nearly stopped |
+| A | Push off with both poles, stroke after stroke while held, up to 9 m/s. Not with the left trigger held |
 | X (hold) | Restart at pin |
 | Y | Set pin |
 | Right stick | Camera |
@@ -605,6 +605,15 @@ more".
   the way across, they swing part of the way and throw snow. The hand helps
   there only as far as the skis have really swung.
 - It gives a wedge no help. The snow under the skis does all of the slowing.
+- It turns skis that splay by more than 0.2 rad back toward each other. At
+  walking pace an edged ski turns about its tip or tail harder than a leg can
+  twist, and no glide pulls it straight. The two turns cancel out, so this
+  moves nobody.
+
+The left trigger means one way to stop at a time. The stick decides when the
+trigger goes down: over by less than 0.3 starts a wedge, by more a side stop. A
+wedge only becomes a side stop past 0.6, and a side stop only a wedge below 0.12,
+so an unsteady thumb changes nothing.
 
 The last three were added by the agent on 2026-12-23 under vrennat's rule above,
 after measuring that a full stick in powder took 6 s to turn the path 45°.
@@ -631,9 +640,10 @@ landing. It has limited authority.
 ### 8.6 Crashes
 
 - **Binding release.** A ski releases when twist or forward-lean torque at the
-  boot stays above a threshold for about 15 ms. Starting thresholds are 70 N·m
-  and 280 N·m. They are stand-ins for a mid release setting and should be
-  checked against a binding standard before being called real.
+  boot stays at twice a threshold for 30 ms, or a little above it for longer.
+  While skiing the thresholds are 300 N·m and 700 N·m, far above a real binding,
+  so that a hard stop at 60 mph on rough ice keeps the skis on. In a fall they
+  are 70 N·m and 280 N·m.
 - **Fall.** Torso or head load on the snow, a body angle past recovery, or a
   hard hit on a tree or rock starts a crash.
 - **Ragdoll.** Fifteen bodies take over in the direction of the fall. Fit the
@@ -714,7 +724,12 @@ Snow clings to clothes after a crash and fades. Goggles reflect the sky.
 
 ### 11.1 Shape
 
-One mountain face about 3.2 km square with about 1,200 m of vertical:
+The game holds any number of places, mountains and terrain parks, each described
+by a file in `data/mountains` (Playtest, 2026-12-24: about a dozen in the end).
+`docs/mountains.md` explains the files. Each has its own size, heights, seed, sun,
+tree line, drops, lines and jumps.
+
+The first is **Mount Firn**, a mountain face about 3.2 km square with about 1,200 m of vertical:
 
 - A summit ridge with six drop points.
 - Open bowls at 30 to 40°, couloirs at 40 to 50°, cliff bands with drops of 3
@@ -730,9 +745,10 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
 
 ### 11.2 Generator
 
-`firn-world` builds the mountain from a seed and a description file:
+`firn-world` builds a place from its description file:
 
-1. **Skeleton:** ridge and valley lines with heights give the large shape.
+1. **Skeleton:** ridge and valley lines with heights give the large shape, or a
+   stored grid of heights does, from real elevation data or from other code.
 2. **Fractal detail** with domain warping, scaled by elevation and slope.
 3. **Erosion:** water and talus erosion on a coarse grid. Drainage stays
    continuous, so there are no closed pits.
@@ -745,7 +761,9 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
 7. **Placement:** trees and boulders by density map; drop points.
 8. **Validation:** statistics against the fitted targets, and robot skiers
    that must complete a line from every drop point.
-9. **Cache** to disk. The browser build loads a prebuilt world file.
+9. **Cache** to disk, one file per place. It is used only while the place's files
+   and the builder are the same. The browser build downloads the prebuilt world of
+   the one place that is skied.
 
 The ground is a 2 m height grid plus deterministic fine detail. The physics
 and the renderer call the same function.
@@ -782,6 +800,27 @@ parameters to those targets.
 Three conifer shapes and several boulders, generated in code, faceted and
 snow-capped. Trunks are collision cylinders. Rock shows where snow is thin,
 and skiing on it grinds, slows and usually crashes.
+
+### 11.5 Scenery
+
+At any moment of a run there is something to look at near, in the middle distance
+and far away. Every drop has a character of its own and a landmark that shows from
+its start and is passed on the way. `docs/scenery.md` explains the data.
+
+| Drop | Character |
+| --- | --- |
+| 1 Bellwether | A great bell at the start, a rusty lift with red chairs that crosses the run, hay barns |
+| 2 Needle Gate | Two rock needles to ski between, then more of them, blades and an ice wall |
+| 3 Kestrel Comb | Rows of leaning blades, a radio mast, birds, a hut |
+| 4 Blue Amphitheatre | Blocks and curtains of blue ice, then a refuge with lights and smoke |
+| 5 Chalk Flute | Pale pillars, avalanche barriers, a creek with a footbridge |
+| 6 Lantern Road | Lanterns down the whole piste, a summit hut, a gondola that runs |
+
+A village, a church and a frozen lake lie in the valley. Groves, dead trees, bent
+firs, brushwood and boulders follow height, steepness and shelter. They stand in
+groups with ways through them. Solid things keep 12.5 m from the marked lines, 30 m
+around a start, and out of the way of jumps. What looks solid can be hit where it is
+drawn, or it is out of reach.
 
 ## 12. Rendering
 
@@ -853,6 +892,7 @@ and skiing on it grinds, slows and usually crashes.
   and distant ranges. Ambient light comes from the sky.
 - Height fog with sun scatter. Light shafts are marched through the baked
   terrain shadow.
+- Shadows of fair-weather clouds drift over the mountain.
 - Storm days: flat light, falling snow, wind-blown spindrift on ridges.
 
 ### 12.6 Particles
@@ -925,11 +965,15 @@ Mac build without rumble and log it.
 
 ## 14. Game shell
 
-- **Flow:** title, mountain overview (pick drop point, conditions, ski and time
-  of day), drop in, ski. The title can also drop straight in at the last
-  choice. Pause offers resume, restart, remove pin, replay, look back, change
+- **Flow:** title, list of mountains (pick the place), overview (pick drop
+  point, conditions, ski and time of day), drop in, ski. The title can also drop
+  straight in at the last choice. Pause offers resume, restart, remove pin, replay, look back, change
   drop, clear tracks, controls, settings, quit to title and quit, beside the
   run's time, top speed, vertical and distance.
+- **List of mountains:** every mountain and park and the Test Hill, each with a
+  small turning model, its lines, name, height, character and drops. It works
+  without loading anything. The game remembers the last place, and the last drop
+  and the pin of each place.
 - **Dialogs:** clearing tracks, ending a run, quitting and resetting settings
   ask first, with Cancel focused.
 - **Automatic pause:** a live run pauses when the window loses focus (optional)
@@ -960,7 +1004,8 @@ Mac build without rumble and log it.
   - Audio: master and group volumes.
 - **Controls card:** every skiing control for keyboard and controller.
 - **Run log** (native builds): one file per run with every drawn frame's body
-  and ski positions, forces and exact input. The newest 40 are kept.
+  and ski positions, forces and exact input. It names the place. The newest 40
+  are kept.
   `firn --review FILE` skis one again.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,
   live parameter editing, two parameter slots with a one-button swap from the
