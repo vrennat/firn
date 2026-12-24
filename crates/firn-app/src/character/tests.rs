@@ -1031,3 +1031,53 @@ fn personality_head_glances_into_next_turn_and_shakes_off_big_landing() {
         "expected big landing to trigger post-landing shake-off"
     );
 }
+
+#[test]
+fn live_glide_keeps_elbows_in_hands_forward_and_baskets_clear() {
+    use firn_sim::sim::{Sim, Spawn};
+    let hill = TestHill::default();
+    let mut sim = Sim::new(
+        &hill,
+        Spawn {
+            x: Lane::Groomed.centre(),
+            z: 45.,
+            heading: DVec3::Z,
+            speed: 9.,
+        },
+        Default::default(),
+    );
+    let mut anim = Animator::new(&CharacterTuning::default());
+    for frame in 0..90 {
+        for _ in 0..16 {
+            sim.step(&hill, &Default::default());
+        }
+        let pose = anim.update(
+            sim.snapshot(),
+            &AnimView {
+                look_ahead: None,
+                ground: &|x, z| hill.height(x, z),
+                dt: 0.016,
+            },
+        );
+        if frame < 20 {
+            continue;
+        }
+        let skel = anim.skeleton();
+        let position = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+        let chest = Pose::new(
+            position(Bone::Spine3),
+            skel.world_bone_rotation(Bone::Spine3, &pose.bones),
+        );
+        for (elbow, hand, pole) in [
+            (Bone::ForearmL, Bone::HandL, Bone::PoleL),
+            (Bone::ForearmR, Bone::HandR, Bone::PoleR),
+        ] {
+            let wrist = chest.inv_point(position(hand));
+            assert!(wrist.z > 0.35 && wrist.y < -0.27, "{wrist:?}");
+            assert!(chest.inv_point(position(elbow)).x.abs() < 0.33);
+            let tip = position(pole)
+                - skel.world_bone_rotation(pole, &pose.bones) * DVec3::Y * skel.pole_len;
+            assert!(tip.y >= hill.height(tip.x, tip.z) - 0.0001);
+        }
+    }
+}

@@ -4,7 +4,7 @@
     ski_half_length: 0.88,
     leg_soft_ratio: 0.978,
     arm_soft_ratio: 0.92,
-    cruise_leg_ratio: 0.958,
+    cruise_leg_ratio: 0.947,
     bump_hip_roll_gain: 0.85,
     torso_lag_omega: 14.0,
     landing_compress_depth: 0.36,
