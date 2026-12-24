@@ -89,7 +89,7 @@ struct Game {
     focused: bool,
     previous: f64,
     start: f64,
-    reload: [Reload; 3],
+    reload: [Reload; 4],
     check: f64,
     settings_retry_at: f64,
     budget: Budget,
@@ -255,6 +255,7 @@ impl Game {
         if time >= self.check {
             self.check = time + 1.;
             self.reload[0].update("render.ron", &mut self.session.render_cfg);
+            self.reload[3].update("spray.ron", &mut self.renderer.particles.looks);
             self.reload[1].update("camera.ron", &mut self.session.camera.cfg);
             self.reload[2].update("ui.ron", &mut self.ui.theme);
             self.session.sync_settings_to_subsystems();
@@ -386,7 +387,8 @@ impl Game {
             let view = self.session.last_view;
             let (clear_spray, spray) = self.session.take_pending_spray();
             if clear_spray || !spray.is_empty() {
-                self.renderer.emit_spray(&self.gpu, clear_spray, &spray);
+                self.renderer
+                    .emit_spray(&self.gpu, &*self.session.ride.hill, clear_spray, &spray);
             }
             let reset_clip_snow = self.session.take_reset_clip_snow();
             let (reset_grooves, mut queued_marks) = self.session.take_pending_marks();
@@ -877,7 +879,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         }
         let (clear_spray, spray) = session.take_pending_spray();
         if clear_spray || !spray.is_empty() {
-            renderer.emit_spray(&gpu, clear_spray, &spray);
+            renderer.emit_spray(&gpu, &*session.ride.hill, clear_spray, &spray);
         }
         let snap = session.last_snapshot.clone();
         let view = session.last_view;
@@ -903,13 +905,12 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     let emit = |renderer: &mut Renderer, session: &mut GameSession| {
         let (clear_spray, spray) = session.take_pending_spray();
         if clear_spray || !spray.is_empty() {
-            renderer.emit_spray(&gpu, clear_spray, &spray);
+            renderer.emit_spray(&gpu, &*session.ride.hill, clear_spray, &spray);
         }
-        renderer.particles.emit(
-            &gpu.queue,
-            session.ride.snow().2,
-            session.last_snapshot.time,
-        );
+        let (hill, _, spray, _) = session.ride.snow();
+        renderer
+            .particles
+            .emit(&gpu.queue, hill, spray, session.last_snapshot.time);
     };
 
     // 1. Title screen over live attract skiing (exercise PlayStation controller display).

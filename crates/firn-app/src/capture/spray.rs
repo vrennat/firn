@@ -350,7 +350,7 @@ fn strip(
             camera.update(&s, &*ride.hill, DT, Default::default(), Default::default())
         };
         let thrown: Vec<_> = ride.snow().2.drain_timed(s.time).collect();
-        renderer.emit_spray(gpu, false, &thrown);
+        renderer.emit_spray(gpu, &*ride.hill, false, &thrown);
         renderer.draw(
             gpu,
             &target,

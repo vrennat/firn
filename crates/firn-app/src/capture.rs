@@ -38,6 +38,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let format = TextureFormat::Rgba8UnormSrgb;
     let mut renderer = Renderer::new(&gpu, format);
     crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
+    crate::settings::Reload::default().update("spray.ron", &mut renderer.particles.looks);
     renderer.cfg.medium = tier.unwrap_or(renderer.cfg.medium);
     let extent = Extent3d {
         width,
@@ -116,7 +117,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     } {
         s = ride.advance(1. / 60., Default::default());
         renderer.animate(&s, &*ride.hill);
-        renderer.particles.emit(&gpu.queue, ride.snow().2, s.time);
+        let (hill, _, spray, _) = ride.snow();
+        renderer.particles.emit(&gpu.queue, hill, spray, s.time);
         view = camera.update(
             &s,
             &*ride.hill,
