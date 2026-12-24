@@ -230,6 +230,9 @@ impl GameSession {
         self.replay_buffer.clear();
         self.replay_player = None;
         self.last_replay_frame = None;
+        self.replay_spray_cursor = None;
+        self.pending_spray.clear();
+        self.clear_spray_needed = true;
         self.trail.clear();
         self.restart_hold_progress = 0.0;
         self.crash_timer = 0.0;

@@ -24,6 +24,7 @@ use crate::{
         CameraPreset, GraphicsTier, HudMode, Settings as RenderSettings, Storage, TimeOfDay,
         UserSettings,
     },
+    ui::prompts::PadStyle,
 };
 use firn_sim::{
     input::{Buttons, ControlScheme, InputFrame},
@@ -192,6 +193,7 @@ pub enum UiCommand {
     ReplayScrub(f64),
     ExitReplay,
     SaveSettings,
+    RetryLoad,
 }
 
 /// Complete gameplay session owning the mountain, real `Sim`, camera, replay,
@@ -241,6 +243,11 @@ pub struct GameSession {
     load_error: Option<String>,
     menu_buttons: Buttons,
     menu_extend: bool,
+    pad_style: PadStyle,
+    controller_name: Option<String>,
+    pending_spray: Vec<(f64, firn_sim::snow::Thrown)>,
+    clear_spray_needed: bool,
+    replay_spray_cursor: Option<(u32, f64)>,
 }
 
 impl GameSession {
@@ -320,6 +327,11 @@ impl GameSession {
             load_error: None,
             menu_buttons: Buttons::default(),
             menu_extend: false,
+            pad_style: PadStyle::Xbox,
+            controller_name: None,
+            pending_spray: Vec::new(),
+            clear_spray_needed: false,
+            replay_spray_cursor: None,
         };
         session.sync_settings_to_subsystems();
         session
@@ -377,13 +389,42 @@ impl GameSession {
         self.load_error.as_deref()
     }
 
+    /// Updates the connected controller's display name and prompt glyph style.
+    /// Pass `None` when no controller is connected.
+    pub fn set_controller(&mut self, name: Option<&str>, style: PadStyle) {
+        self.pad_style = style;
+        match name.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(n) => {
+                if self.controller_name.as_deref() != Some(n) {
+                    self.controller_name = Some(n.to_owned());
+                }
+            }
+            None => self.controller_name = None,
+        }
+    }
+
+    pub fn pad_style(&self) -> PadStyle {
+        self.pad_style
+    }
+
+    pub fn controller_name(&self) -> Option<&str> {
+        self.controller_name.as_deref()
+    }
+
     pub fn drain_ui_sounds(&mut self) -> Vec<UiSound> {
         std::mem::take(&mut self.ui_sounds)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn take_camera_cut(&mut self) -> bool {
         std::mem::replace(&mut self.camera_cut_needed, false)
+    }
+
+    /// Drains spray parcels queued for the renderer (live skiing or replay),
+    /// returning `(clear_existing_particles, parcels_with_sim_time)`.
+    pub fn take_pending_spray(&mut self) -> (bool, Vec<(f64, firn_sim::snow::Thrown)>) {
+        let clear = std::mem::replace(&mut self.clear_spray_needed, false);
+        let items = std::mem::take(&mut self.pending_spray);
+        (clear, items)
     }
 
     /// True only during active live skiing (not pause, menus, replay, look-back, or scout).
@@ -470,6 +511,9 @@ impl GameSession {
             if self.screen == Screen::Replay {
                 self.replay_player = None;
                 self.last_replay_frame = None;
+                self.replay_spray_cursor = None;
+                self.pending_spray.clear();
+                self.clear_spray_needed = true;
             }
             self.screen = next;
             self.transition_t = if self.settings.reduced_motion {

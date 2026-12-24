@@ -184,6 +184,7 @@ pub(super) fn draw_look_back(
         ctx,
         theme,
         device,
+        session.pad_style(),
         &[
             (PromptGlyph::Orbit, "Orbit Face"),
             (PromptGlyph::Zoom, "Zoom"),
@@ -351,6 +352,7 @@ pub(super) fn draw_replay(
         ctx,
         theme,
         device,
+        session.pad_style(),
         &[
             (PromptGlyph::Confirm, "Play/Pause"),
             (PromptGlyph::Scrub, "Scrub"),

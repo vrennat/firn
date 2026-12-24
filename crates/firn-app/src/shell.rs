@@ -1,15 +1,13 @@
 //! Windowed application loop and headless scripted scenario runner.
 
-#[cfg(target_arch = "wasm32")]
-use crate::haptics::HapticsSink;
 use crate::{
     audio::{Ambience, AudioConfig, AudioEngine},
     controls::{Controls, MenuActions},
     game::{GameSession, Screen},
-    haptics::{HapticsConfig, HapticsController},
+    haptics::{HapticsConfig, HapticsController, HapticsSink},
     render::{Gpu, Renderer},
     settings::{Reload, Settings as RenderSettings, Storage, UserSettings, default_storage},
-    ui::UiOverlay,
+    ui::{UiOverlay, prompts::PadStyle},
 };
 use firn_sim::input::InputFrame;
 use glam::DVec2;
@@ -253,7 +251,6 @@ impl Game {
         if self.session.settings.reduced_motion {
             self.renderer.cfg.motion_blur = 0.;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if self.session.take_camera_cut() {
             self.renderer.camera_cut();
         }
@@ -267,6 +264,26 @@ impl Game {
         self.haptics.set_paused(!haptics_active);
         if haptics_active {
             self.haptics.update(&self.session.last_snapshot, dt as f32);
+        } else {
+            self.haptics.sink_mut().poll();
+        }
+
+        // Feed controller status and prompt glyph style into the session.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let name = self.haptics.sink().device_name().map(str::to_owned);
+            let style = name
+                .as_deref()
+                .map_or(PadStyle::Xbox, PadStyle::from_controller_name);
+            self.session.set_controller(name.as_deref(), style);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let name = self.input.web_pad.as_ref().map(|p| p.id());
+            let style = name
+                .as_deref()
+                .map_or(PadStyle::Xbox, PadStyle::from_controller_name);
+            self.session.set_controller(name.as_deref(), style);
         }
 
         // Sync audio: volumes, pause state, UI cues, and live skiing ambience.
@@ -306,6 +323,10 @@ impl Game {
         if !matches!(self.session.screen, Screen::Loading { .. }) {
             let snap = self.session.last_snapshot.clone();
             let view = self.session.last_view;
+            let (clear_spray, spray) = self.session.take_pending_spray();
+            if clear_spray || !spray.is_empty() {
+                self.renderer.emit_spray(&self.gpu, clear_spray, &spray);
+            }
             self.renderer.draw(
                 &self.gpu,
                 &target,
@@ -753,6 +774,10 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         if session.take_camera_cut() {
             renderer.camera_cut();
         }
+        let (clear_spray, spray) = session.take_pending_spray();
+        if clear_spray || !spray.is_empty() {
+            renderer.emit_spray(&gpu, clear_spray, &spray);
+        }
         let snap = session.last_snapshot.clone();
         let view = session.last_view;
         renderer.draw(&gpu, &target, size, &mut session.ride, &snap, view);
@@ -775,6 +800,10 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     // The scenario skips draws between captures. Drain at display cadence
     // so old spray isn't born all at once on the next screenshot.
     let emit = |renderer: &mut Renderer, session: &mut GameSession| {
+        let (clear_spray, spray) = session.take_pending_spray();
+        if clear_spray || !spray.is_empty() {
+            renderer.emit_spray(&gpu, clear_spray, &spray);
+        }
         renderer.particles.emit(
             &gpu.queue,
             session.ride.snow().2,
@@ -782,7 +811,11 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         );
     };
 
-    // 1. Title screen over live attract skiing.
+    // 1. Title screen over live attract skiing (exercise PlayStation controller display).
+    session.set_controller(
+        Some("DualSense Wireless Controller"),
+        PadStyle::from_controller_name("DualSense Wireless Controller"),
+    );
     for _ in 0..75 {
         session.step_frame(
             dt,
@@ -886,11 +919,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let inp = InputFrame::from_axes(steer, 0.05, 0.2, 0.0, Buttons::default());
         session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
-        renderer.particles.emit(
-            &gpu.queue,
-            session.ride.snow().2,
-            session.last_snapshot.time,
-        );
+        emit(&mut renderer, &mut session);
         if session.last_snapshot.mode == SkierMode::Crashed {
             // Keep 05-ski showing clean upright skiing if the steep roll catches an edge.
             session.apply_command(UiCommand::RestartRun);
@@ -1094,10 +1123,19 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
 
-    // 10. Replay: enter replay, step cinematic director, capture.
+    // 10. Replay: build a carving segment after returning to the pin so replay
+    // captures multi-second motion and fresh recorded spray.
+    for f in 0..95 {
+        let phase = f as f64 / 28.0;
+        let steer = (phase * 1.25).sin() * 0.42;
+        let inp = InputFrame::from_axes(steer, 0.08, 0.28, 0.0, Buttons::default());
+        session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
+    }
     session.apply_command(UiCommand::EnterReplay);
     assert_eq!(session.screen, Screen::Replay);
-    for _ in 0..25 {
+    for _ in 0..55 {
         session.step_frame(
             dt,
             InputFrame::default(),
@@ -1136,7 +1174,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
 
-    // 12. Pause & Settings + Quit (step a couple skiing frames first so Pause shows the skier in chase view).
+    // 12. Pause & Settings + Quit (show disconnected "No controller" status on Pause).
+    session.set_controller(None, PadStyle::Xbox);
     session.apply_command(UiCommand::Back);
     for _ in 0..4 {
         session.step_frame(

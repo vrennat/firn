@@ -269,6 +269,7 @@ pub(super) fn draw_settings(
         ctx,
         theme,
         device,
+        session.pad_style(),
         &[
             (PromptGlyph::Navigate, "Adjust"),
             (PromptGlyph::Back, "Save & Back"),

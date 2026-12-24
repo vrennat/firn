@@ -105,6 +105,9 @@ impl GameSession {
                 self.ride.restart(self.ride.pin());
                 self.replay_player = None;
                 self.last_replay_frame = None;
+                self.replay_spray_cursor = None;
+                self.pending_spray.clear();
+                self.clear_spray_needed = true;
                 self.last_snapshot = self.ride.snapshot().clone();
                 // Sim::restart appends to the previous tick's event list.
                 self.last_snapshot.events.clear();
@@ -134,6 +137,8 @@ impl GameSession {
                 self.end_input_session();
                 self.ride.clear_tracks();
                 self.trail.clear();
+                self.pending_spray.clear();
+                self.clear_spray_needed = true;
                 self.show_banner("Fresh snow — tracks cleared", 2.2);
             }
             UiCommand::CycleOverlay => {
@@ -187,6 +192,13 @@ impl GameSession {
                 }
                 self.settings_dirty = true;
                 self.sync_settings_to_subsystems();
+            }
+            UiCommand::RetryLoad => {
+                self.play_ui(UiSound::Select);
+                self.loader = None;
+                self.set_screen(Screen::Loading {
+                    next: PostLoadTarget::Title,
+                });
             }
         }
     }

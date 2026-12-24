@@ -16,12 +16,17 @@ impl GameSession {
         }
         let mut player = ReplayPlayer::new(clip, &*self.ride.hill, self.replay_cfg.clone());
         player.set_reduced_motion(self.settings.reduced_motion);
-        if let Some(frame) = player.step(0.0, &*self.ride.hill) {
+        self.pending_spray.clear();
+        self.clear_spray_needed = true;
+        self.replay_spray_cursor = None;
+        let first_frame = player.step(0.0, &*self.ride.hill);
+        self.replay_player = Some(player);
+        if let Some(frame) = first_frame {
+            self.queue_replay_spray(&frame);
             self.last_view = View::from_replay(&frame);
             self.last_snapshot = frame.snapshot.clone();
             self.last_replay_frame = Some(frame);
         }
-        self.replay_player = Some(player);
         self.play_ui(UiSound::Select);
         self.set_screen(Screen::Replay);
     }
@@ -109,12 +114,32 @@ impl GameSession {
 
         let old_pin = self.ride.pin();
         let playback = self.ride.is_playing_back();
+        let spray_t0 = self.replay_buffer.record_time();
         let snap = self.ride.advance_observed(dt_clamped, sim_input, |tick| {
             if tick.events.contains(&SimEvent::Restart) {
                 self.replay_buffer.clear();
             }
             self.replay_buffer.record(tick, &[], &[]);
         });
+        let restarted = snap.events.iter().any(|e| matches!(e, SimEvent::Restart));
+        let thrown = self.ride.snow().2.drain_new();
+        if restarted {
+            self.pending_spray.clear();
+            self.clear_spray_needed = true;
+        } else if !thrown.is_empty() {
+            self.replay_buffer.record_spray_span(spray_t0, &thrown);
+            let span_dt = (self.replay_buffer.record_time() - spray_t0).clamp(0.0, 0.05);
+            let n = thrown.len();
+            for (i, item) in thrown.into_iter().enumerate() {
+                let frac = (i + 1) as f64 / n as f64;
+                let sim_t = snap.time - span_dt * (1.0 - frac);
+                self.pending_spray.push((sim_t, item));
+            }
+            if self.pending_spray.len() > 768 {
+                let drop = self.pending_spray.len() - 768;
+                self.pending_spray.drain(..drop);
+            }
+        }
         if !playback
             && let Some(pin) = self.ride.pin()
             && Some(pin) != old_pin
@@ -237,14 +262,56 @@ impl GameSession {
                     scrub_delta(player, 0.75);
                 }
             }
-            if let Some(frame) = player.step(dt_clamped, &*self.ride.hill) {
+            let stepped = player.step(dt_clamped, &*self.ride.hill);
+            if let Some(frame) = stepped {
                 if frame.cut {
                     self.camera_cut_needed = true;
                 }
+                self.queue_replay_spray(&frame);
                 self.last_view = View::from_replay(&frame);
                 self.last_snapshot = frame.snapshot.clone();
                 self.last_replay_frame = Some(frame);
             }
+        }
+    }
+
+    fn queue_replay_spray(&mut self, frame: &ReplayFrame) {
+        const SPRAY_BACKFILL_S: f64 = 1.8;
+        let Some(player) = &self.replay_player else {
+            return;
+        };
+        let clip = player.clip();
+        let Some(sampled) = clip.sample_snapshot(frame.replay_time) else {
+            return;
+        };
+        let seg = sampled.segment_id;
+        let now_t = frame.replay_time;
+        let jumped = match self.replay_spray_cursor {
+            None => true,
+            Some((prev_seg, prev_t)) => {
+                frame.cut || prev_seg != seg || now_t < prev_t - 1e-9 || now_t - prev_t > 0.5
+            }
+        };
+        let t_start = if jumped {
+            self.pending_spray.clear();
+            self.clear_spray_needed = true;
+            now_t - SPRAY_BACKFILL_S
+        } else {
+            self.replay_spray_cursor
+                .map_or(now_t - SPRAY_BACKFILL_S, |(_, t)| t)
+        };
+        self.replay_spray_cursor = Some((seg, now_t));
+        if now_t <= t_start && !jumped {
+            return;
+        }
+        let items = clip.spray_in(t_start, now_t, seg);
+        for item in items {
+            let sim_t = frame.snapshot.time - (now_t - item.record_time);
+            self.pending_spray.push((sim_t, item.thrown));
+        }
+        if self.pending_spray.len() > 768 {
+            let drop = self.pending_spray.len() - 768;
+            self.pending_spray.drain(..drop);
         }
     }
 }

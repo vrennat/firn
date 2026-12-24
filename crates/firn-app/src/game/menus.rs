@@ -140,6 +140,10 @@ impl GameSession {
             self.title_focus = (self.title_focus + 1) % count;
             self.play_ui(UiSound::Move);
         }
+        if self.load_error.is_some() && actions.action_y {
+            self.apply_command(UiCommand::RetryLoad);
+            return;
+        }
         if actions.confirm {
             match self.title_focus {
                 0 => self.apply_command(UiCommand::GoOverview),

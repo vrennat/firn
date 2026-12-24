@@ -475,6 +475,36 @@ impl ReplayBuffer {
         }
     }
 
+    pub(crate) fn record_time(&self) -> f64 {
+        self.record_time
+    }
+
+    /// Records spray parcels drained after a frame of physics ticks, spreading
+    /// timestamps across `(start_time, self.record_time]` within the existing
+    /// pre-allocated ring budget.
+    pub(crate) fn record_spray_span(&mut self, start_time: f64, thrown: &[Thrown]) {
+        if thrown.is_empty() || self.spray.capacity() == 0 {
+            return;
+        }
+        let end_time = self.record_time;
+        let seg = self.segment_id;
+        let lo = start_time.min(end_time);
+        let n = thrown.len();
+        for (i, &item) in thrown.iter().enumerate() {
+            let frac = (i + 1) as f64 / n as f64;
+            let t = lo + (end_time - lo) * frac;
+            self.spray.push_copy(TimedThrown {
+                record_time: t,
+                segment_id: seg,
+                thrown: item,
+            });
+        }
+        let cutoff = end_time - self.duration_s;
+        if cutoff > 0.0 {
+            self.spray.drop_oldest_while(|s| s.record_time < cutoff);
+        }
+    }
+
     /// Renderer drains marks once per draw, after the last physics tick.
     pub(crate) fn record_marks(&mut self, marks: &[SkiMark]) {
         for &mark in marks {
