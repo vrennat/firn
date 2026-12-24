@@ -1,4 +1,21 @@
+//! Render configuration (`Settings`), hot-reload helper, and persistent user
+//! preferences (`UserSettings`) behind the [`Storage`] trait (SPEC 5.1, 14).
+
+use firn_sim::{
+    input::ControlScheme,
+    ski::SkiPreset,
+    skier::Assist,
+    weather::CustomWeather,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+/// Default user settings baked from `data/settings.ron`.
+pub const DEFAULT_SETTINGS_RON: &str = include_str!("../../../data/settings.ron");
+/// Storage key used for user settings across native and browser backends.
+pub const SETTINGS_KEY: &str = "settings.ron";
+
+/// Rendering parameters loaded from `data/render.ron`. Kept intact for the
+/// renderer and capture pipelines.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Settings {
     pub sun: [f32; 3],
@@ -31,6 +48,7 @@ pub struct Settings {
     pub flare: f32,
     pub motion_blur: f32,
 }
+
 impl Default for Settings {
     fn default() -> Self {
         let mut cfg: Self = ron::from_str(include_str!("../../../data/render.ron")).unwrap();
@@ -40,11 +58,14 @@ impl Default for Settings {
         cfg
     }
 }
+
+/// Checks `data/<path>` for edits once a second on native builds.
 #[derive(Default)]
 pub struct Reload {
     #[cfg(not(target_arch = "wasm32"))]
     stamp: Option<std::time::SystemTime>,
 }
+
 impl Reload {
     pub fn update<T: DeserializeOwned>(&mut self, _path: &str, _value: &mut T) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -66,5 +87,606 @@ impl Reload {
                 }
             }
         }
+    }
+}
+
+/// Graphics quality tier (SPEC 12.8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GraphicsTier {
+    #[default]
+    High,
+    Medium,
+}
+
+impl GraphicsTier {
+    pub const ALL: [Self; 2] = [Self::High, Self::Medium];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::High => "High",
+            Self::Medium => "Medium",
+        }
+    }
+
+    pub fn is_medium(self) -> bool {
+        matches!(self, Self::Medium)
+    }
+}
+
+/// In-run HUD display mode (SPEC 14).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HudMode {
+    Off,
+    #[default]
+    Minimal,
+}
+
+impl HudMode {
+    pub const ALL: [Self; 2] = [Self::Off, Self::Minimal];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Minimal => "Speed + Slope",
+        }
+    }
+}
+
+/// Preferred skiing camera mode persisted in user settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CameraPreset {
+    #[default]
+    Chase,
+    Close,
+    First,
+}
+
+impl CameraPreset {
+    pub const ALL: [Self; 3] = [Self::Chase, Self::Close, Self::First];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Chase => "Chase",
+            Self::Close => "Close Chase",
+            Self::First => "First Person",
+        }
+    }
+}
+
+/// Sun angle presets selectable in the mountain overview. Defaults to Low Sun
+/// per the player's preference for a low camera with low sun.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeOfDay {
+    Dawn,
+    Morning,
+    Midday,
+    #[default]
+    LowSun,
+    Alpenglow,
+}
+
+impl TimeOfDay {
+    pub const ALL: [Self; 5] = [
+        Self::Dawn,
+        Self::Morning,
+        Self::Midday,
+        Self::LowSun,
+        Self::Alpenglow,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dawn => "Dawn",
+            Self::Morning => "Morning",
+            Self::Midday => "Midday",
+            Self::LowSun => "Low Sun",
+            Self::Alpenglow => "Alpenglow",
+        }
+    }
+
+    pub fn hour_label(self) -> &'static str {
+        match self {
+            Self::Dawn => "07:45",
+            Self::Morning => "10:15",
+            Self::Midday => "13:00",
+            Self::LowSun => "16:15",
+            Self::Alpenglow => "17:10",
+        }
+    }
+
+    /// Returns `(sun_direction, direct_rgb, ambient_rgb, exposure)` tuned for the
+    /// art direction while preserving readable snow contrast.
+    pub fn lighting(self) -> ([f32; 3], [f32; 3], [f32; 3], f32) {
+        match self {
+            Self::Dawn => (
+                [0.86, 0.19, 0.47],
+                [1.12, 0.84, 0.62],
+                [0.09, 0.17, 0.44],
+                1.26,
+            ),
+            Self::Morning => (
+                [0.64, 0.46, 0.61],
+                [1.06, 0.99, 0.86],
+                [0.085, 0.185, 0.43],
+                1.24,
+            ),
+            Self::Midday => (
+                [-0.18, 0.68, 0.71],
+                [1.05, 1.03, 0.96],
+                [0.095, 0.20, 0.44],
+                1.20,
+            ),
+            // Matches the calibrated low-sun default in data/render.ron.
+            Self::LowSun => (
+                [-0.88, 0.22, 0.32],
+                [1.09, 0.93, 0.67],
+                [0.079, 0.173, 0.42],
+                1.29,
+            ),
+            Self::Alpenglow => (
+                [-0.92, 0.14, 0.36],
+                [1.18, 0.72, 0.48],
+                [0.088, 0.145, 0.40],
+                1.32,
+            ),
+        }
+    }
+}
+
+/// Group volume multipliers (`0.0..=1.0`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Volumes {
+    pub master: f32,
+    pub snow: f32,
+    pub wind: f32,
+    pub ambience: f32,
+    pub ui: f32,
+}
+
+impl Default for Volumes {
+    fn default() -> Self {
+        Self {
+            master: 0.90,
+            snow: 1.00,
+            wind: 0.90,
+            ambience: 0.85,
+            ui: 0.80,
+        }
+    }
+}
+
+impl Volumes {
+    pub fn sanitized(self) -> Self {
+        let clamp = |v: f32, d: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { d };
+        let def = Self::default();
+        Self {
+            master: clamp(self.master, def.master),
+            snow: clamp(self.snow, def.snow),
+            wind: clamp(self.wind, def.wind),
+            ambience: clamp(self.ambience, def.ambience),
+            ui: clamp(self.ui, def.ui),
+        }
+    }
+
+    pub fn to_mix(self, paused: bool) -> crate::audio::MixVolumes {
+        let s = self.sanitized();
+        crate::audio::MixVolumes {
+            master: s.master,
+            snow: s.snow,
+            wind: s.wind,
+            ambience: s.ambience,
+            ui: s.ui,
+            paused,
+        }
+    }
+}
+
+/// Persistent per-user game settings (SPEC 14).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserSettings {
+    pub schema_version: u32,
+    pub assist: Assist,
+    pub scheme: ControlScheme,
+    pub camera: CameraPreset,
+    pub fov: f32,
+    pub tier: GraphicsTier,
+    pub volumes: Volumes,
+    pub rumble: f32,
+    pub hud: HudMode,
+    pub reduced_motion: bool,
+    pub invert_look_x: bool,
+    pub invert_look_y: bool,
+    /// Last selected drop point (`0..6`, or `6` for Test Hill).
+    pub drop_index: usize,
+    pub ski: SkiPreset,
+    /// `0..4` for weather presets, `4` for Custom.
+    pub weather_index: usize,
+    pub custom_weather: CustomWeather,
+    pub time_of_day: TimeOfDay,
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        let mut s = Self {
+            schema_version: 1,
+            assist: Assist::SkilledLegs,
+            scheme: ControlScheme::ExtendFlex,
+            camera: CameraPreset::Chase,
+            fov: 57.0,
+            tier: GraphicsTier::High,
+            volumes: Volumes::default(),
+            rumble: 0.85,
+            hud: HudMode::Minimal,
+            reduced_motion: false,
+            invert_look_x: false,
+            invert_look_y: false,
+            drop_index: 3,
+            ski: SkiPreset::AllMountain,
+            weather_index: 0,
+            custom_weather: CustomWeather::default(),
+            time_of_day: TimeOfDay::LowSun,
+        };
+        if cfg!(target_arch = "wasm32") {
+            s.tier = GraphicsTier::Medium;
+        }
+        s.sanitized()
+    }
+}
+
+impl UserSettings {
+    /// Loads the embedded `data/settings.ron` defaults.
+    pub fn from_embedded_defaults() -> Self {
+        Self::from_ron_recover(DEFAULT_SETTINGS_RON)
+    }
+    /// Clamps every numeric and indexed field into valid ranges.
+    pub fn sanitized(mut self) -> Self {
+        self.schema_version = 1;
+        self.fov = if self.fov.is_finite() {
+            self.fov.clamp(42.0, 95.0)
+        } else {
+            57.0
+        };
+        self.rumble = if self.rumble.is_finite() {
+            self.rumble.clamp(0.0, 1.0)
+        } else {
+            0.85
+        };
+        self.volumes = self.volumes.sanitized();
+        self.drop_index = self.drop_index.min(6);
+        self.weather_index = self.weather_index.min(4);
+        self.custom_weather.storm_snowfall_mm =
+            self.custom_weather.storm_snowfall_mm.clamp(0.0, 120.0);
+        self.custom_weather.storm_temp_c = self.custom_weather.storm_temp_c.clamp(-20.0, 2.0);
+        self.custom_weather.wind_ms = self.custom_weather.wind_ms.clamp(0.0, 25.0);
+        self.custom_weather.days_since_storm =
+            self.custom_weather.days_since_storm.clamp(0.0, 7.0);
+        self.custom_weather.sun = self.custom_weather.sun.clamp(0.0, 1.0);
+        self.custom_weather.rain_mm = self.custom_weather.rain_mm.clamp(0.0, 40.0);
+        self
+    }
+
+    /// Parses RON settings with partial recovery: if one field is corrupt or from
+    /// an older schema, every other valid field is kept and only the bad field
+    /// falls back to its default.
+    pub fn from_ron_recover(src: &str) -> Self {
+        if let Ok(parsed) = ron::from_str::<Self>(src) {
+            return parsed.sanitized();
+        }
+        let Some(entries) = split_ron_struct_fields(src) else {
+            return Self::default();
+        };
+        let mut kept: Vec<String> = Vec::new();
+        for (key, raw_val) in entries {
+            let trial = format!("({key}: {raw_val})");
+            if ron::from_str::<Self>(&trial).is_ok() {
+                kept.push(format!("{key}: {raw_val}"));
+            } else if let Some(sub_entries) = split_ron_struct_fields(raw_val) {
+                let mut sub_kept: Vec<String> = Vec::new();
+                for (sk, sv) in sub_entries {
+                    let sub_trial = format!("({key}: ({sk}: {sv}))");
+                    if ron::from_str::<Self>(&sub_trial).is_ok() {
+                        sub_kept.push(format!("{sk}: {sv}"));
+                    }
+                }
+                if !sub_kept.is_empty() {
+                    kept.push(format!("{key}: ({})", sub_kept.join(", ")));
+                }
+            }
+        }
+        if kept.is_empty() {
+            return Self::default();
+        }
+        let rebuilt = format!("({})", kept.join(", "));
+        ron::from_str::<Self>(&rebuilt)
+            .unwrap_or_default()
+            .sanitized()
+    }
+
+    pub fn to_ron(&self) -> Result<String, String> {
+        let pretty = ron::ser::PrettyConfig::new()
+            .depth_limit(4)
+            .separate_tuple_members(true);
+        ron::ser::to_string_pretty(self, pretty).map_err(|e| e.to_string())
+    }
+
+    pub fn load(storage: &dyn Storage) -> Self {
+        match storage.load(SETTINGS_KEY) {
+            Some(text) => Self::from_ron_recover(&text),
+            None => Self::default(),
+        }
+    }
+
+    pub fn save(&self, storage: &dyn Storage) -> Result<(), String> {
+        let data = self.to_ron()?;
+        storage.save(SETTINGS_KEY, &data)
+    }
+}
+
+/// Splits a RON struct literal `(a: 1, b: (c: 2))` into top-level `(key, value)`
+/// slices while respecting nested delimiters, strings, and comments.
+fn split_ron_struct_fields(src: &str) -> Option<Vec<(&str, &str)>> {
+    let trimmed = src.trim();
+    let start = trimmed.find('(')?;
+    let end = trimmed.rfind(')')?;
+    if end <= start {
+        return None;
+    }
+    let inner = &trimmed[start + 1..end];
+    let bytes = inner.as_bytes();
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut escape = false;
+    let mut seg_start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                parts.push(&inner[seg_start..i]);
+                seg_start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if seg_start < inner.len() {
+        parts.push(&inner[seg_start..]);
+    }
+    let mut out = Vec::new();
+    for part in parts {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = p.split_once(':') {
+            let k = k.trim();
+            let v = v.trim();
+            if !k.is_empty() && !v.is_empty() {
+                out.push((k, v));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Platform persistence abstraction (SPEC section 5.1).
+pub trait Storage {
+    fn load(&self, key: &str) -> Option<String>;
+    fn save(&self, key: &str, data: &str) -> Result<(), String>;
+}
+
+/// Native filesystem storage under the OS user config directory.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub struct FileStorage {
+    dir: std::path::PathBuf,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FileStorage {
+    pub fn new(dir: std::path::PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// Resolves the platform's standard per-user Firn config directory without
+    /// requiring extra dependencies.
+    pub fn platform_default() -> Self {
+        let base = if cfg!(target_os = "macos") {
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .map(|h| h.join("Library").join("Application Support").join("Firn"))
+        } else if cfg!(target_os = "windows") {
+            std::env::var_os("APPDATA")
+                .map(std::path::PathBuf::from)
+                .map(|p| p.join("Firn"))
+        } else {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(std::path::PathBuf::from)
+                .map(|p| p.join("firn"))
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .map(std::path::PathBuf::from)
+                        .map(|h| h.join(".config").join("firn"))
+                })
+        };
+        Self {
+            dir: base.unwrap_or_else(|| std::path::PathBuf::from(".firn")),
+        }
+    }
+
+    fn path_for(&self, key: &str) -> std::path::PathBuf {
+        let clean = key.replace(['/', '\\'], "_");
+        self.dir.join(clean)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Storage for FileStorage {
+    fn load(&self, key: &str) -> Option<String> {
+        std::fs::read_to_string(self.path_for(key)).ok()
+    }
+
+    fn save(&self, key: &str, data: &str) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let target = self.path_for(key);
+        let tmp = target.with_extension("tmp");
+        std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &target).map_err(|e| e.to_string())
+    }
+}
+
+/// Browser `localStorage` backend on `wasm32`.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Debug, Default)]
+pub struct WebStorage;
+
+#[cfg(target_arch = "wasm32")]
+impl Storage for WebStorage {
+    fn load(&self, key: &str) -> Option<String> {
+        let win = web_sys::window()?;
+        let store = win.local_storage().ok()??;
+        store.get_item(&format!("firn:{key}")).ok()?
+    }
+
+    fn save(&self, key: &str, data: &str) -> Result<(), String> {
+        let win = web_sys::window().ok_or("no window")?;
+        let store = win
+            .local_storage()
+            .map_err(|_| "localStorage unavailable")?
+            .ok_or("localStorage missing")?;
+        store
+            .set_item(&format!("firn:{key}"), data)
+            .map_err(|_| "localStorage write failed".into())
+    }
+}
+
+/// In-memory storage for deterministic headless runs and tests.
+#[derive(Clone, Debug, Default)]
+pub struct MemoryStorage {
+    entries: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
+}
+
+impl Storage for MemoryStorage {
+    fn load(&self, key: &str) -> Option<String> {
+        self.entries.borrow().get(key).cloned()
+    }
+
+    fn save(&self, key: &str, data: &str) -> Result<(), String> {
+        self.entries
+            .borrow_mut()
+            .insert(key.to_string(), data.to_string());
+        Ok(())
+    }
+}
+
+/// Returns the default platform [`Storage`] implementation.
+pub fn default_storage() -> Box<dyn Storage> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Box::new(FileStorage::platform_default())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Box::new(WebStorage)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_through_memory_storage() {
+        let store = MemoryStorage::default();
+        let mut s = UserSettings::default();
+        s.assist = Assist::Raw;
+        s.scheme = ControlScheme::PopDrift;
+        s.camera = CameraPreset::Close;
+        s.fov = 68.0;
+        s.tier = GraphicsTier::Medium;
+        s.volumes.master = 0.55;
+        s.volumes.wind = 0.40;
+        s.rumble = 0.35;
+        s.hud = HudMode::Off;
+        s.reduced_motion = true;
+        s.invert_look_y = true;
+        s.ski = SkiPreset::Powder;
+        s.time_of_day = TimeOfDay::Alpenglow;
+
+        s.save(&store).unwrap();
+        let loaded = UserSettings::load(&store);
+        assert_eq!(loaded, s);
+    }
+
+    #[test]
+    fn partial_corruption_keeps_all_other_valid_fields() {
+        // `fov` has a bad type, `unknown_legacy_key` is old, `volumes.wind` is corrupt,
+        // while `assist`, `rumble`, `invert_look_y`, and `volumes.master` are valid.
+        let broken = r#"(
+            schema_version: 0,
+            unknown_legacy_key: 999,
+            assist: TrainingWheels,
+            fov: "not_a_number",
+            rumble: 0.42,
+            invert_look_y: true,
+            volumes: (
+                master: 0.33,
+                wind: "broken",
+            ),
+        )"#;
+        let recovered = UserSettings::from_ron_recover(broken);
+        let def = UserSettings::default();
+        assert_eq!(recovered.assist, Assist::TrainingWheels);
+        assert!((recovered.rumble - 0.42).abs() < 1e-6);
+        assert!(recovered.invert_look_y);
+        assert!((recovered.volumes.master - 0.33).abs() < 1e-6);
+        // Corrupt fields fall back cleanly to defaults.
+        assert_eq!(recovered.fov, def.fov);
+        assert_eq!(recovered.volumes.wind, def.volumes.wind);
+    }
+
+    #[test]
+    fn completely_corrupt_file_falls_back_to_defaults() {
+        let recovered = UserSettings::from_ron_recover("{{{not valid ron at all!!!");
+        assert_eq!(recovered, UserSettings::default());
+    }
+
+    #[test]
+    fn out_of_range_and_nan_values_are_sanitized() {
+        let mut s = UserSettings::default();
+        s.fov = f32::NAN;
+        s.rumble = 9.0;
+        s.volumes.master = -3.0;
+        s.drop_index = 999;
+        s.weather_index = 42;
+        let clean = s.sanitized();
+        assert!((clean.fov - 57.0).abs() < 1e-6);
+        assert_eq!(clean.rumble, 1.0);
+        assert_eq!(clean.volumes.master, 0.0);
+        assert_eq!(clean.drop_index, 6);
+        assert_eq!(clean.weather_index, 4);
     }
 }
