@@ -32,6 +32,7 @@ use crate::mesh::SkinPose;
 
 use super::CharacterTuning;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
+use super::joints::{Spine, socket};
 use super::skeleton::{
     BONE_COUNT, Bone, RigidTransform, SKI_BONE_U, SKI_BONES, Skeleton, limb_frame,
 };
@@ -373,20 +374,7 @@ impl Animator {
         // 3. Always drive skis from snapshot.skis (supports flexing & detached skis).
         self.solve_skis(snapshot, &mut world);
 
-        // 4. Blend into ragdoll when crashed (or blending back out after restart).
         let ragdoll_w = smoothstep(0.0, 1.0, self.ragdoll_blend);
-        if ragdoll_w > 1e-6 {
-            let mut ragdoll_world = world;
-            self.build_ragdoll_pose(snapshot, &self.last_ragdoll, &mut ragdoll_world);
-            for b in Bone::ALL {
-                let idx = b.idx();
-                if (Bone::SkiL0.idx()..=Bone::SkiR6.idx()).contains(&idx) {
-                    continue;
-                }
-                world[idx] = blend_rigid(world[idx], ragdoll_world[idx], ragdoll_w);
-            }
-        }
-
         // 5. Emit SkinPose relative to origin (f64 origin keeps f32 matrices jitter-free).
         let origin = if snapshot.pelvis.p.is_finite() {
             snapshot.pelvis.p
@@ -554,6 +542,11 @@ impl Animator {
     ) {
         let t = snapshot.time;
         let speed = snapshot.velocity.length();
+        let fall = smoothstep(0., 1., self.ragdoll_blend);
+        let rag = self.last_ragdoll;
+        let relative =
+            |a: RagdollBone, b: RagdollBone| rag[a as usize].q.conjugate() * rag[b as usize].q;
+        let lim = self.skeleton.limits;
         let tuck = snapshot.control.tuck.clamp(0.0, 1.0);
         let effort = snapshot.control.effort.clamp(0.0, 1.0);
 
@@ -656,7 +649,19 @@ impl Animator {
         );
         pelvis_p += drop_offset;
 
-        let pelvis_tf = RigidTransform::new(pelvis_p, pelvis_q);
+        // On restart the new run can be kilometres away. Rise from a low
+        // pose at the new boots instead of skating back across the map.
+        let mut fallen = rag[RagdollBone::Pelvis as usize];
+        if snapshot.mode != SkierMode::Crashed {
+            let ankle = (boot_poses[0].p + boot_poses[1].p) * 0.5;
+            fallen.p = ankle + (fallen.p - ankle).clamp_length_max(0.65);
+        }
+        let pelvis_tf = blend_rigid(
+            RigidTransform::new(pelvis_p, pelvis_q),
+            RigidTransform::new(fallen.p, fallen.q),
+            fall,
+        );
+        let pelvis_q = pelvis_tf.q;
         world[Bone::Pelvis.idx()] = pelvis_tf;
 
         let pelvis_fwd = pelvis_q * DVec3::Z;
@@ -689,55 +694,57 @@ impl Animator {
                 true,
             );
 
-            world[b_thigh.idx()] = RigidTransform::new(hip_p, sol.upper_q);
-            world[b_shank.idx()] = RigidTransform::new(sol.mid, sol.lower_q);
-            // Exact lock to physics boot frame!
-            world[b_boot.idx()] = boot_tf;
+            let (thigh, shank) = if side_idx == 0 {
+                (RagdollBone::ThighL, RagdollBone::ShankL)
+            } else {
+                (RagdollBone::ThighR, RagdollBone::ShankR)
+            };
+            let loose = if snapshot.mode == SkierMode::Crashed && snapshot.skis[side_idx].attached {
+                0.
+            } else {
+                fall
+            };
+            let hip = (pelvis_q.conjugate() * sol.upper_q)
+                .slerp(relative(RagdollBone::Pelvis, thigh), loose);
+            let upper = pelvis_q * socket(hip, true, lim);
+            let folded = hinge_bend_angle(rag[thigh as usize].q, rag[shank as usize].q);
+            let knee = (sol.bend_angle + loose * (folded - sol.bend_angle))
+                .clamp(lim.knee_flex.0, lim.knee_flex.1);
+            let lower = upper * DQuat::from_rotation_x(knee);
+            let mid = hip_p - upper * DVec3::Y * self.skeleton.thigh_len;
+            let ankle = mid - lower * DVec3::Y * self.skeleton.shank_len;
+            world[b_thigh.idx()] = RigidTransform::new(hip_p, upper);
+            world[b_shank.idx()] = RigidTransform::new(mid, lower);
+            // Reachable targets lock exactly. For contradictory inputs keep
+            // the leg connected instead of stretching the mesh to a stray ski.
+            world[b_boot.idx()] = RigidTransform::new(ankle, boot_tf.q.slerp(lower, loose));
         }
 
-        // --- 2. SPINE (Pelvis -> Spine1 -> Spine2 -> Spine3) ---
-        // Relaxed athletic upper body stays taller in cruising and absorbs bumps/landings with lag.
-        let upper_q = snapshot.upper.q.normalize();
-        let mut delta_q = pelvis_q.conjugate() * upper_q;
-        if delta_q.w < 0.0 {
-            delta_q = -delta_q;
-        }
-        let (mut pitch, mut yaw, mut roll) = quat_to_yxz_pitch_yaw_roll(delta_q);
-        // Keep shoulders over the shovels as the hips settle back.
+        // Blend in joint space before projecting limits. World-space blends
+        // between two folded poses can shorten bones or reverse hinges.
         let ready = (0.045 + 0.055 * smoothstep(1., 12., speed)) * upright_factor;
-        // Small counter-rotation follows the alternating wrist lead.
-        yaw -= upright_factor * 0.034 * (t * 2.1).sin();
-        pitch += ready + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012;
-        // Counter-roll spine slightly against pelvis hip-hike so shoulders stay poised over bumps!
-        roll -= self.hip_hike_roll.pos * 0.65;
-
-        let lim = self.skeleton.limits;
-        let max_p_lo = lim.spine_pitch.0 * 3.0;
-        let max_p_hi = lim.spine_pitch.1 * 3.0;
-        pitch = pitch.clamp(max_p_lo, max_p_hi);
-        yaw = yaw.clamp(-lim.spine_yaw * 3.0, lim.spine_yaw * 3.0);
-        roll = roll.clamp(-lim.spine_roll * 3.0, lim.spine_roll * 3.0);
-
-        let spine_weights: [(Bone, Bone, f64, f64, f64); 3] = [
-            (Bone::Pelvis, Bone::Spine1, 0.26, 0.34, 0.36),
-            (Bone::Spine1, Bone::Spine2, 0.36, 0.34, 0.34),
-            (Bone::Spine2, Bone::Spine3, 0.38, 0.32, 0.30),
-        ];
-        // Subtle vertical suspension lag between pelvis and chest (clamped to +/-2.5 cm so
-        // torso never visibly stretches while still conveying organic inertia over bumps).
+        let posture = DVec3::new(
+            ready + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012,
+            -upright_factor * 0.034 * (t * 2.1).sin(),
+            -self.hip_hike_roll.pos * 0.65,
+        );
+        let delta = (pelvis_q.conjugate() * snapshot.upper.q)
+            .slerp(relative(RagdollBone::Pelvis, RagdollBone::Chest), fall);
+        let spine = Spine::new(delta, posture * (1. - fall), lim);
         let spine_lag_dy = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.35).clamp(-0.022, 0.022);
-        for (idx, (parent_b, child_b, wp, wy, wr)) in spine_weights.iter().enumerate() {
-            let seg_p = (pitch * wp).clamp(lim.spine_pitch.0, lim.spine_pitch.1);
-            let seg_y = (yaw * wy).clamp(-lim.spine_yaw, lim.spine_yaw);
-            let seg_r = (roll * wr).clamp(-lim.spine_roll, lim.spine_roll);
-            let local_q = yxz_to_quat(seg_p, seg_y, seg_r);
-            let parent_tf = world[parent_b.idx()];
-            let mut offset = self.skeleton.local_offset(*parent_b, *child_b);
-            if idx == 0 {
-                offset.y += spine_lag_dy;
+        let mut parent = Bone::Pelvis;
+        for (i, child) in [Bone::Spine1, Bone::Spine2, Bone::Spine3]
+            .into_iter()
+            .enumerate()
+        {
+            let mut offset = self.skeleton.local_offset(parent, child);
+            if i == 0 {
+                offset.y += spine_lag_dy * (1. - fall);
             }
-            let child_p = parent_tf.point(offset);
-            world[child_b.idx()] = RigidTransform::new(child_p, parent_tf.q * local_q);
+            let p = world[parent.idx()].point(offset);
+            world[child.idx()] =
+                RigidTransform::new(p, pelvis_q * spine.rotation((i + 1) as f64 / 3.));
+            parent = child;
         }
 
         let spine3_tf = world[Bone::Spine3.idx()];
@@ -829,8 +836,17 @@ impl Animator {
             .slerp(clamped_head_local, head_alpha)
             .normalize();
 
-        let neck_local_q = DQuat::IDENTITY.slerp(self.head_local_q, 0.40).normalize();
-        let head_rel_q = neck_local_q.conjugate() * self.head_local_q;
+        let blended = self
+            .head_local_q
+            .slerp(relative(RagdollBone::Chest, RagdollBone::Head), fall);
+        let (pitch, yaw, roll) = quat_to_yxz_pitch_yaw_roll(blended);
+        let head = yxz_to_quat(
+            pitch.clamp(lim.head_pitch.0, lim.head_pitch.1),
+            yaw.clamp(-lim.head_yaw, lim.head_yaw),
+            roll.clamp(-lim.head_roll, lim.head_roll),
+        );
+        let neck_local_q = DQuat::IDENTITY.slerp(head, 0.40).normalize();
+        let head_rel_q = neck_local_q.conjugate() * head;
         let neck_tf = RigidTransform::new(neck_p, spine3_tf.q * neck_local_q);
         let head_p = neck_tf.point(self.skeleton.local_offset(Bone::Neck, Bone::Head));
         let head_tf = RigidTransform::new(head_p, neck_tf.q * head_rel_q);
@@ -958,7 +974,10 @@ impl Animator {
             let clav_protract = ((target_rel.z - 0.30) * 0.22).clamp(-0.12, 0.18);
             let clav_local_q = DQuat::from_rotation_z(sign * clav_raise)
                 * DQuat::from_rotation_y(-sign * clav_protract);
-            let clav_tf = RigidTransform::new(clav_p, spine3_tf.q * clav_local_q);
+            let clav_tf = RigidTransform::new(
+                clav_p,
+                spine3_tf.q * clav_local_q.slerp(DQuat::IDENTITY, fall),
+            );
             world[b_clav.idx()] = clav_tf;
 
             let shoulder_p = clav_tf.point(self.skeleton.local_offset(b_clav, b_upper));
@@ -982,12 +1001,33 @@ impl Animator {
                 false,
             );
 
-            world[b_upper.idx()] = RigidTransform::new(shoulder_p, arm_sol.upper_q);
-            world[b_fore.idx()] = RigidTransform::new(arm_sol.mid, arm_sol.lower_q);
-            // Cock the wrist as the grip trails. Continuing the forearm
-            // straight through the glove leaves the fingers pointing down.
-            let grip_q = arm_sol.lower_q * DQuat::from_rotation_x(-0.40 * (1. - tuck));
-            let hand_tf = RigidTransform::new(arm_sol.end, grip_q);
+            let (arm, fore, hand) = if side_idx == 0 {
+                (
+                    RagdollBone::UpperArmL,
+                    RagdollBone::ForearmL,
+                    RagdollBone::HandL,
+                )
+            } else {
+                (
+                    RagdollBone::UpperArmR,
+                    RagdollBone::ForearmR,
+                    RagdollBone::HandR,
+                )
+            };
+            let shoulder = (clav_tf.q.conjugate() * arm_sol.upper_q)
+                .slerp(relative(RagdollBone::Chest, arm), fall);
+            let upper = clav_tf.q * socket(shoulder, false, lim);
+            let folded = hinge_bend_angle(rag[arm as usize].q, rag[fore as usize].q);
+            let elbow = (arm_sol.bend_angle + fall * (folded - arm_sol.bend_angle))
+                .clamp(lim.elbow_flex.0, lim.elbow_flex.1);
+            let lower = upper * DQuat::from_rotation_x(-elbow);
+            let mid = shoulder_p - upper * DVec3::Y * self.skeleton.upper_arm_len;
+            let wrist = mid - lower * DVec3::Y * self.skeleton.forearm_len;
+            world[b_upper.idx()] = RigidTransform::new(shoulder_p, upper);
+            world[b_fore.idx()] = RigidTransform::new(mid, lower);
+            let grip_q = lower
+                * DQuat::from_rotation_x(-0.40 * (1. - tuck)).slerp(relative(fore, hand), fall);
+            let hand_tf = RigidTransform::new(wrist, grip_q);
             world[b_hand.idx()] = hand_tf;
 
             let grip_offset = self.skeleton.local_offset(b_hand, b_pole);
@@ -1069,7 +1109,7 @@ impl Animator {
             // Pivot at the grip so the shaft keeps its full length.
             let pole_dir = clear_snow(grip_p, pole_dir, self.skeleton.pole_len, view.ground);
             let pole_q = limb_frame(pole_dir, spine3_tf.q * DVec3::Z);
-            world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q);
+            world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q.slerp(grip_q, fall));
         }
 
         // --- 6. SPRING BONES: SCARF, HOOD, JACKET HEM ---
@@ -1292,130 +1332,6 @@ impl Animator {
                 let bone = Bone::ski_bone(side_idx, seg);
                 world[bone.idx()] = ski_tf.compose(local_tf);
             }
-        }
-    }
-
-    fn build_ragdoll_pose(
-        &self,
-        snapshot: &Snapshot,
-        ragdoll: &[Pose; RAGDOLL_BODIES],
-        out: &mut [RigidTransform; BONE_COUNT],
-    ) {
-        let skel = &self.skeleton;
-        let rb = |b: RagdollBone| {
-            let p = ragdoll[b as usize];
-            RigidTransform::new(p.p, p.q)
-        };
-
-        let pelvis = rb(RagdollBone::Pelvis);
-        let abd = rb(RagdollBone::Abdomen);
-        let chest = rb(RagdollBone::Chest);
-        let head_c = rb(RagdollBone::Head);
-
-        out[Bone::Pelvis.idx()] = pelvis;
-        out[Bone::Spine1.idx()] = abd;
-        out[Bone::Spine2.idx()] = blend_rigid(abd, chest, 0.5);
-        out[Bone::Spine3.idx()] = chest;
-        out[Bone::Neck.idx()] = blend_rigid(chest, head_c, 0.55);
-        out[Bone::Head.idx()] =
-            RigidTransform::new(head_c.point(DVec3::new(0.0, -0.09, 0.0)), head_c.q);
-
-        let arm_pairs = [
-            (
-                Bone::ClavicleL,
-                Bone::UpperArmL,
-                Bone::ForearmL,
-                Bone::HandL,
-                Bone::PoleL,
-                RagdollBone::UpperArmL,
-                RagdollBone::ForearmL,
-                RagdollBone::HandL,
-            ),
-            (
-                Bone::ClavicleR,
-                Bone::UpperArmR,
-                Bone::ForearmR,
-                Bone::HandR,
-                Bone::PoleR,
-                RagdollBone::UpperArmR,
-                RagdollBone::ForearmR,
-                RagdollBone::HandR,
-            ),
-        ];
-        for (b_clav, b_up, b_fore, b_hand, b_pole, r_up, r_fore, r_hand) in arm_pairs {
-            let up_c = rb(r_up);
-            let fore_c = rb(r_fore);
-            let hand_c = rb(r_hand);
-
-            out[b_clav.idx()] = chest.compose(skel.local_bind(Bone::Spine3, b_clav));
-            out[b_up.idx()] = RigidTransform::new(
-                up_c.point(DVec3::new(0.0, skel.upper_arm_len * 0.5, 0.0)),
-                up_c.q,
-            );
-            out[b_fore.idx()] = RigidTransform::new(
-                fore_c.point(DVec3::new(0.0, skel.forearm_len * 0.5, 0.0)),
-                fore_c.q,
-            );
-            out[b_hand.idx()] =
-                RigidTransform::new(hand_c.point(DVec3::new(0.0, 0.07, 0.0)), hand_c.q);
-            out[b_pole.idx()] = out[b_hand.idx()].compose(skel.local_bind(b_hand, b_pole));
-        }
-
-        let leg_pairs = [
-            (
-                0usize,
-                Bone::ThighL,
-                Bone::ShankL,
-                Bone::BootL,
-                RagdollBone::ThighL,
-                RagdollBone::ShankL,
-            ),
-            (
-                1usize,
-                Bone::ThighR,
-                Bone::ShankR,
-                Bone::BootR,
-                RagdollBone::ThighR,
-                RagdollBone::ShankR,
-            ),
-        ];
-        for (side_idx, b_thigh, b_shank, b_boot, r_thigh, r_shank) in leg_pairs {
-            let th_c = rb(r_thigh);
-            let sh_c = rb(r_shank);
-
-            out[b_thigh.idx()] = RigidTransform::new(
-                th_c.point(DVec3::new(0.0, skel.thigh_len * 0.5, 0.0)),
-                th_c.q,
-            );
-            let shank_tf = RigidTransform::new(
-                sh_c.point(DVec3::new(0.0, skel.shank_len * 0.5, 0.0)),
-                sh_c.q,
-            );
-            out[b_shank.idx()] = shank_tf;
-            out[b_boot.idx()] = if snapshot.skis[side_idx].attached {
-                RigidTransform::new(snapshot.boots[side_idx].p, snapshot.boots[side_idx].q)
-            } else {
-                RigidTransform::new(
-                    shank_tf.point(DVec3::new(0.0, -skel.shank_len, 0.0)),
-                    shank_tf.q,
-                )
-            };
-        }
-
-        out[Bone::Pack.idx()] = rb(RagdollBone::Pack);
-        for (parent_b, child_b) in [
-            (Bone::Spine3, Bone::Scarf0),
-            (Bone::Scarf0, Bone::Scarf1),
-            (Bone::Scarf1, Bone::Scarf2),
-            (Bone::Scarf2, Bone::Scarf3),
-            (Bone::Spine3, Bone::Hood0),
-            (Bone::Hood0, Bone::Hood1),
-            (Bone::Spine1, Bone::HemFront),
-            (Bone::Spine1, Bone::HemBack),
-            (Bone::Spine1, Bone::HemLeft),
-            (Bone::Spine1, Bone::HemRight),
-        ] {
-            out[child_b.idx()] = out[parent_b.idx()].compose(skel.local_bind(parent_b, child_b));
         }
     }
 }

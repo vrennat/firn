@@ -5,6 +5,7 @@
 
 pub mod animate;
 pub mod ik;
+mod joints;
 pub mod mesh;
 pub mod skeleton;
 
@@ -89,3 +90,6 @@ impl CharacterTuning {
         self.palette(self.active_palette)
     }
 }
+
+#[cfg(test)]
+mod pose_tests;
