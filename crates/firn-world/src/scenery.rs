@@ -1186,7 +1186,8 @@ impl Props {
                             continue;
                         }
                         let snow = height(ball.position.x, ball.position.z);
-                        while ball.position.y - 0.5 * ball.radius > snow {
+                        // On level snow it is deep enough as it is.
+                        while ball.position.y - 0.85 * ball.radius > snow {
                             ball.position.y -= ball.radius;
                             self.solids.push(ball);
                         }
