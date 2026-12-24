@@ -611,7 +611,9 @@ fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
     if raw.iter().all(|c| c[0].max(c[1]) < 0.006) {
         return inner().map(|at| raw[at]).collect();
     }
-    let mean = blur(raw, wide, [0.25, 0.5, 0.25]);
+    let mean = blur(raw, wide, [1., 4., 6., 4., 1.].map(|w| w / 16.));
+    // Thrown snow comes down in clods, a row of them beside every turn.
+    let calm = blur(raw, wide, [1., 6., 15., 20., 15., 6., 1.].map(|w| w / 64.));
     // Where the snow falls away most, whichever way, over five cells.
     let height = |at: usize| mean[at][1] - mean[at][0];
     let mut fall = vec![[0.; 3]; raw.len()];
@@ -620,19 +622,12 @@ fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
         let z = height(at + wide) - height(at - wide);
         fall[at] = [x * x, x * z, z * z];
     }
-    // Thrown snow comes down in clods, a row of them beside every turn.
-    let loose: Vec<_> = raw.iter().map(|c| [c[1]]).collect();
-    let loose = blur(
-        &loose,
-        wide,
-        [1., 6., 15., 20., 15., 6., 1.].map(|w| w / 64.),
-    );
     let fall = blur(&fall, wide, [1., 4., 6., 4., 1.].map(|w| w / 16.));
     let mix =
         |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     inner()
         .map(|at| {
-            let soft = ((mean[at][0].max(mean[at][1]) - 0.006) / 0.014).clamp(0., 1.);
+            let soft = ((calm[at][0].max(calm[at][1]) - 0.006) / 0.014).clamp(0., 1.);
             if soft == 0. {
                 return raw[at];
             }
@@ -640,14 +635,14 @@ fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
             let turned = ((xx - zz) * (xx - zz) + 4. * xz * xz).sqrt();
             // One where the ground falls to two sides only, zero in a crater.
             let trench = turned / (xx + zz).max(1e-12);
-            let step = 1.5 * trench * trench;
+            let step = trench * trench;
             // Half the angle of (xx - zz, 2 xz), and a quarter turn more.
             let double = (xx - zz) / turned.max(1e-12);
             let [cos, sin] = [1. + double, 1. - double].map(|v| (v * 0.5).max(0.).sqrt());
             let along = [-sin.copysign(xz) * step, cos * step];
             let mut sum = [0.; 2];
-            for i in -4..=4_i32 {
-                let weight = (5 - i.abs()) as f32 / 25.;
+            for i in -6..=6_i32 {
+                let weight = (7 - i.abs()) as f32 / 49.;
                 let [x, z] = along.map(|v| v * i as f32 + REACH as f32);
                 let (left, up) = (x.floor(), z.floor());
                 let corner = at - REACH * (wide + 1) + up as usize * wide + left as usize;
@@ -656,7 +651,7 @@ fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
                 sum = std::array::from_fn(|k| sum[k] + weight * v[k]);
             }
             let dug = (mean[at][0] / 0.02).min(1.);
-            sum[1] = loose[at][0] + (sum[1] - loose[at][0]) * dug;
+            sum[1] = calm[at][1] + (sum[1] - calm[at][1]) * dug;
             mix(raw[at], sum, soft)
         })
         .collect()
@@ -761,18 +756,65 @@ mod tests {
             let cells = soften(&trench(angle), PADDED);
             // The depth along lines inside, on the wall and outside.
             for (across, depth) in [(0., 0.2), (3., 0.1), (5.5, 0.)] {
-                let along = |t: f32| {
-                    let [x, z] = [across * cos + t * sin, -across * sin + t * cos]
-                        .map(|v| v + TILE_CELLS as f32 / 2. - 0.5);
-                    let at = |x: f32, z: f32| cells[z as usize * TILE_CELLS + x as usize][0];
-                    let (u, v) = (x.fract(), z.fract());
-                    (at(x, z) * (1. - u) + at(x + 1., z) * u) * (1. - v)
-                        + (at(x, z + 1.) * (1. - u) + at(x + 1., z + 1.) * u) * v
-                };
                 for t in -20..=20 {
-                    let off = (along(t as f32) - depth).abs();
+                    let off = (depth_at(&cells, angle, across, t as f32) - depth).abs();
                     assert!(off < 0.02, "{degrees} deg, {across} cells: {off} at {t}");
                 }
+            }
+        }
+    }
+
+    /// How deep the snow is pressed `across` and `along` a trench, in cells
+    /// from the middle of the tile.
+    fn depth_at(cells: &[[f32; 2]], angle: f32, across: f32, along: f32) -> f32 {
+        let (sin, cos) = angle.sin_cos();
+        let [x, z] = [across * cos + along * sin, along * cos - across * sin]
+            .map(|v| v + TILE_CELLS as f32 / 2. - 0.5);
+        let at = |x: f32, z: f32| cells[z as usize * TILE_CELLS + x as usize][0];
+        let (u, v) = (x.fract(), z.fract());
+        (at(x, z) * (1. - u) + at(x + 1., z) * u) * (1. - v)
+            + (at(x, z + 1.) * (1. - u) + at(x + 1., z + 1.) * u) * v
+    }
+
+    /// A trench of a skid has several edges, each a stair where it crosses the
+    /// grid. What is left of the stairs looks like a comb in a low sun.
+    #[test]
+    fn a_skid_in_deep_snow_leaves_no_comb() {
+        for degrees in [11.3_f32, 18.4, 26.6, 33.7, 45., 63.4] {
+            let angle = degrees.to_radians();
+            let (sin, cos) = angle.sin_cos();
+            let raw: Vec<_> = (0..PADDED * PADDED)
+                .map(|i| {
+                    let [x, z] =
+                        [i % PADDED, i / PADDED].map(|v| v as f32 - PADDED as f32 / 2. + 0.5);
+                    let across = x * cos - z * sin;
+                    let depth = [(-6., 0.18), (-2., 0.28), (3., 0.38), (6., 0.)];
+                    let edge = depth.iter().rev().find(|(from, _)| across > *from);
+                    [edge.map_or(0., |e| e.1), 0.]
+                })
+                .collect();
+            let cells = soften(&raw, PADDED);
+            // The slope along the trench as `tent` in snow.wgsl reads it.
+            for across in [-6., -2., 0., 3., 6.] {
+                let slope = |t: i32| {
+                    let at = |a: f32, b: f32| {
+                        // Half a cell along the grid, seen from the trench.
+                        let [a, b] = [a * cos - b * sin, a * sin + b * cos];
+                        depth_at(&cells, angle, across + a, t as f32 * 0.33 + b)
+                    };
+                    let c =
+                        [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(a, b)| at(a, b));
+                    let x = c[1] + c[3] - c[0] - c[2];
+                    let z = c[2] + c[3] - c[0] - c[1];
+                    (x * sin + z * cos) / 0.1
+                };
+                let (lo, hi) = (-60..=60)
+                    .map(slope)
+                    .fold((9_f32, -9_f32), |(lo, hi), s| (lo.min(s), hi.max(s)));
+                assert!(
+                    hi - lo < 0.15,
+                    "{degrees} deg, {across} cells: {lo} to {hi}"
+                );
             }
         }
     }
