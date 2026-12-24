@@ -292,3 +292,47 @@ fn suggested_lines_follow_the_fall_line() {
         );
     }
 }
+
+// Follow both the suggested line and the direction a skier sees at each metre.
+fn check_entries(check: impl Fn(&str, f64, SurfacePoint, SurfacePoint)) {
+    let w = world();
+    let m = Mountain::parse(MOUNTAIN).unwrap();
+    for (i, d) in w.drop_points().iter().enumerate().take(5) {
+        for marked in [false, true] {
+            let (mut x, mut z) = (d.position.x, d.position.z);
+            let mut route = m.route(i);
+            let mut distance = 0.;
+            while distance < 100. {
+                let s = w.surface(x, z);
+                let (u, v) = if marked {
+                    route.next().unwrap()
+                } else {
+                    let n = s.normal().with_y(0.).normalize();
+                    (x + n.x, z + n.z)
+                };
+                distance += (u - x).hypot(v - z);
+                check(&d.name, distance, s, w.surface(u, v));
+                (x, z) = (u, v);
+            }
+        }
+    }
+}
+
+#[test]
+fn opening_pitch() {
+    check_entries(|name, distance, _, s| {
+        let slope = s.normal().y.acos().to_degrees();
+        assert!(
+            (25.0..=35.).contains(&slope),
+            "{name} at {distance} m: {slope} degrees"
+        );
+    });
+}
+
+#[test]
+fn opening_roll() {
+    check_entries(|name, distance, a, b| {
+        let roll = a.normal().angle_between(b.normal()).to_degrees();
+        assert!(roll < 2., "{name} at {distance} m: {roll} degree roll");
+    });
+}

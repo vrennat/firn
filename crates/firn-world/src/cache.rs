@@ -5,7 +5,7 @@ use std::io::Read;
 /// Name, layout version and a hash of what the mountain is made from, so that a
 /// saved copy of an older mountain is built again. Raise the version when the
 /// layout or the generator's code changes.
-const MAGIC: &[u8; 8] = &magic(2);
+const MAGIC: &[u8; 8] = &magic(3);
 
 const fn magic(version: u8) -> [u8; 8] {
     let mut hash = 0x811c_9dc5_u32;
