@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::grind::Rail;
 use crate::sim::Spawn;
 use crate::snow::{ContactProfile, SurfaceDesc};
+use crate::transition::{Shapes, Spot};
 
 /// Undisturbed snow surface at a point. Tracks are stored separately, in
 /// [`crate::snow::SnowTiles`].
@@ -109,6 +110,27 @@ pub trait Terrain {
     }
 
     fn bounds(&self) -> Bounds;
+
+    /// Half pipes and other curved walls, already part of [`Terrain::surface`].
+    fn shapes(&self) -> Option<&Shapes> {
+        None
+    }
+
+    /// Where a point is in a pipe or on another curved wall.
+    fn spot(&self, p: DVec3) -> Option<Spot> {
+        self.shapes()?.spot(p)
+    }
+
+    /// The snow a point touches or would touch: a point of it and its normal.
+    /// On a hill that is the snow straight below. A steep wall is nearer to the
+    /// side, and under its lip the snow straight below is far away.
+    fn touch(&self, p: DVec3) -> (DVec3, DVec3) {
+        if let Some(spot) = self.spot(p) {
+            return (spot.at, spot.normal);
+        }
+        let snow = self.surface(p.x, p.z);
+        (p.with_y(snow.height), snow.normal())
+    }
 
     /// Where a skier who has got to a point goes back to, on ground made to be
     /// tried again. None leaves it to the skier's own last good place.

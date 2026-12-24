@@ -74,6 +74,8 @@ steering mistakes. See [docs/parks.md](docs/parks.md):
 
 ```bash
 cargo run --release -p firn-world --example park
+cargo run --release -p firn-world --example walls      # robots in the pipes of Halfmoon
+cargo run --release -p firn-sim --example pipe         # 60 rides down a plain superpipe
 ```
 
 A fourth slides every rail and box of the park, straight and crooked. See

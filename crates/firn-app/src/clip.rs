@@ -235,6 +235,10 @@ impl Clip {
                         s.dhdx = (at(x + d, z) - at(x - d, z)) / (2. * d);
                         s.dhdz = (at(x, z + d) - at(x, z - d)) / (2. * d);
                     }
+                    // Curved walls have a mesh of their own.
+                    let walls = hill.shapes().map_or(&[][..], |s| &s.list);
+                    let under = walls.iter().find_map(|w| w.under(x, z, spacing * 1.5));
+                    s.height = under.unwrap_or(s.height);
                     for &(center, radius) in &wells {
                         let offset = DVec2::new(x, z) - center;
                         let u = 1. - offset.length_squared() / (radius * radius);

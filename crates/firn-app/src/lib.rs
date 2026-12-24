@@ -539,6 +539,7 @@ mod pace;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;
 mod particles;
+mod pipes;
 mod poles;
 mod post;
 mod rails;
@@ -550,6 +551,7 @@ mod settings;
 mod spray;
 mod timing;
 mod trails;
+mod wall_tracks;
 mod wisps;
 
 #[cfg(test)]

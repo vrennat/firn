@@ -1,0 +1,377 @@
+//! Draws the curved walls of `firn_sim::transition`. The rings of the ground know
+//! one height for each place and cannot follow a wall of 82 degrees, so each
+//! shape has a mesh of its own, fine where it bends, and the ground passes below.
+use crate::{
+    camera::View,
+    render::{pipeline_culled, shader},
+};
+use bytemuck::{Pod, Zeroable};
+use firn_sim::{
+    terrain::Terrain,
+    transition::{Form, Shape},
+};
+use glam::{DVec2, DVec3, Vec3};
+use wgpu::{util::DeviceExt, *};
+
+/// Metres that a mesh reaches over the hill around it, and how far its edge
+/// hangs down behind that.
+const LAP: f64 = 0.5;
+const SKIRT: f64 = 1.5;
+/// Shapes are left out farther away than this, m.
+const FAR: f64 = 1200.;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct Point {
+    at: [f32; 4],
+    normal: [f32; 4],
+    a: [u8; 4],
+    b: [u8; 4],
+    more: [f32; 3],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pass {
+    Sun,
+    Depth,
+    Seen,
+}
+
+struct Mesh {
+    points: Buffer,
+    index: Buffer,
+    count: u32,
+    middle: DVec2,
+    reach: f64,
+    seen: bool,
+}
+
+pub struct Pipes {
+    sun: RenderPipeline,
+    depth: RenderPipeline,
+    colour: RenderPipeline,
+    ground: Option<(u64, Vec3)>,
+    list: Vec<Mesh>,
+}
+
+impl Pipes {
+    pub fn new(d: &Device, forward: &PipelineLayout, depth: &PipelineLayout) -> Self {
+        let module = shader(
+            d,
+            concat!(
+                include_str!("light.wgsl"),
+                include_str!("snow.wgsl"),
+                include_str!("dye.wgsl"),
+                include_str!("pipe.wgsl")
+            ),
+        );
+        let buffers = [Some(VertexBufferLayout {
+            array_stride: size_of::<Point>() as u64,
+            step_mode: VertexStepMode::Vertex,
+            attributes: &vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Unorm8x4, 3 => Unorm8x4, 4 => Float32x3],
+        })];
+        let bare = |count| {
+            let less = Some((CompareFunction::Greater, true));
+            let back = Some(Face::Back);
+            pipeline_culled(
+                d,
+                &module,
+                Some(depth),
+                "wall_depth",
+                None,
+                &buffers,
+                less,
+                count,
+                back,
+            )
+        };
+        Self {
+            sun: bare(1),
+            depth: bare(4),
+            colour: pipeline_culled(
+                d,
+                &module,
+                Some(forward),
+                "wall",
+                Some(("painted", crate::post::HDR.into())),
+                &buffers,
+                Some((CompareFunction::GreaterEqual, false)),
+                4,
+                Some(Face::Back),
+            ),
+            ground: None,
+            list: Vec::new(),
+        }
+    }
+
+    /// Builds the meshes for another hill or new snow, and picks what is in view.
+    pub fn update(&mut self, d: &Device, hill: &dyn Terrain, ground: u64, sun: Vec3, view: View) {
+        if self.ground.replace((ground, sun)) != Some((ground, sun)) {
+            let shapes = hill.shapes().map_or(&[][..], |s| &s.list);
+            self.list = shapes
+                .iter()
+                .map(|s| mesh(d, hill, s, sun.as_dvec3()))
+                .collect();
+        }
+        for m in &mut self.list {
+            let to = m.middle - DVec2::new(view.eye.x, view.eye.z);
+            let ahead = to.dot(DVec2::new(view.direction.x, view.direction.z).normalize_or_zero());
+            // Shadows and wide lenses need a little of what is behind.
+            m.seen = to.length() < FAR + m.reach && ahead > -m.reach - 20.;
+        }
+    }
+
+    pub fn draw(&self, p: &mut RenderPass, pass: Pass) {
+        let mut ready = false;
+        for m in self.list.iter().filter(|m| m.seen) {
+            if !ready {
+                p.set_pipeline(match pass {
+                    Pass::Sun => &self.sun,
+                    Pass::Depth => &self.depth,
+                    Pass::Seen => &self.colour,
+                });
+                ready = true;
+            }
+            p.set_vertex_buffer(0, m.points.slice(..));
+            p.set_index_buffer(m.index.slice(..), IndexFormat::Uint32);
+            p.draw_indexed(0..m.count, 0, 0..1);
+        }
+    }
+}
+
+/// Steps from `a` to `b` of at most `step`, without `b`.
+fn steps(a: f64, b: f64, step: f64) -> impl Iterator<Item = f64> {
+    let n = ((b - a) / step).ceil().max(0.) as usize;
+    (0..n).map(move |i| a + (b - a) * i as f64 / n as f64)
+}
+
+/// Depths into the wall from `from` (negative on the floor) to the outer edge,
+/// close together where the snow bends.
+fn depths(s: &Shape, from: f64) -> Vec<f64> {
+    let c = &s.curve;
+    let last = c.along(c.top_u);
+    let mut out: Vec<f64> = steps(from, 0., 1.3).collect();
+    out.extend(steps(0., c.lip_s, 0.22).map(|s| c.depth(s)));
+    out.extend(steps(c.lip_s, last, (last - c.lip_s) / 10.).map(|s| c.depth(s)));
+    out.extend([0., 0.25, 0.8].map(|d| c.top_u + d));
+    let edge = c.top_u + s.plan.deck - firn_sim::transition::MARGIN + LAP;
+    out.extend(steps(c.top_u + 1.6, edge, 1.5));
+    out.push(edge);
+    out
+}
+
+/// How far the sun stands over the highest snow in its way, as a slope. Only
+/// what is near counts: a wall `high` metres tall and its neighbours.
+fn clear(hill: &dyn Terrain, at: DVec3, sun: DVec3, high: f64) -> f32 {
+    let level = DVec2::new(sun.x, sun.z);
+    let rise = sun.y / level.length().max(1e-6);
+    let toward = level.normalize_or_zero();
+    let mut most = -1f64;
+    let mut far = 0.4;
+    // Nothing is taller than the wall by much, so nothing farther can matter.
+    while far * rise.max(0.05) < 1.4 * high {
+        let h = hill
+            .surface(at.x + toward.x * far, at.z + toward.y * far)
+            .height;
+        most = most.max((h - at.y - 0.03) / far);
+        far += (0.06 * far).clamp(0.25, 0.8);
+    }
+    (rise - most).clamp(-0.3, 0.3) as f32
+}
+
+/// Places of the mesh as rows of the same length, in metres down and to the left
+/// of the shape, with how far into the wall each is.
+fn net(s: &Shape) -> Vec<Vec<(f64, f64, f64)>> {
+    let edge = |us: &[f64]| us[us.len() - 1];
+    match s.plan.form {
+        Form::Pipe {
+            floor,
+            length,
+            wander,
+            twin,
+        } => {
+            let half = 0.5 * floor;
+            let us = depths(s, -half);
+            // From the middle outward, then both ways.
+            let mut side: Vec<(f64, f64)> = us.iter().map(|u| (half + u, *u)).collect();
+            if let Some(apart) = twin {
+                // Between the two is a ridge, with its top in the middle.
+                let inner = us.iter().rev().filter(|u| half + **u < 0.5 * apart);
+                let ridge = (0.5 * apart - half, 0.);
+                let inner = std::iter::once(&ridge.0).chain(inner);
+                let mut all: Vec<_> = inner.map(|u| (0.5 * apart - half - u, *u)).collect();
+                all.extend(side.iter().skip(1).map(|(b, u)| (0.5 * apart + b, *u)));
+                side = all;
+            }
+            let across: Vec<(f64, f64)> = (side.iter().rev().map(|(b, u)| (-b, *u)))
+                .chain(side.iter().skip(1).copied())
+                .collect();
+            let rows = steps(-LAP, length + LAP, 1.).chain([length + LAP]);
+            rows.map(|a| {
+                let swing = wander.map_or(0., |(by, wave)| {
+                    by * (std::f64::consts::TAU * a / wave).sin()
+                });
+                across.iter().map(|(b, u)| (a, b + swing, *u)).collect()
+            })
+            .collect()
+        }
+        Form::Quarter { width, floor } => {
+            let half = 0.5 * width + s.plan.ends.0 + LAP;
+            let us = depths(s, -floor - LAP);
+            let rows = steps(-half, half, 1.).chain([half]);
+            rows.map(|b| us.iter().map(|u| (*u, b, *u)).collect())
+                .collect()
+        }
+        Form::Bowl { floor, .. } => {
+            let us = depths(s, 0.05 - floor);
+            let turns = (std::f64::consts::TAU * (floor + edge(&us)) / 0.9).ceil();
+            (0..=turns as usize)
+                .map(|i| {
+                    let (sin, cos) = (std::f64::consts::TAU * i as f64 / turns).sin_cos();
+                    us.iter()
+                        .map(|u| ((floor + u) * cos, (floor + u) * sin, *u))
+                        .collect()
+                })
+                .collect()
+        }
+        Form::Hip {
+            angle,
+            length,
+            nose,
+        } => {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let end = length + s.plan.ends.1 + LAP;
+            let us = depths(s, -2. * firn_sim::transition::MARGIN);
+            let half = end * sin / cos + edge(&us) / cos;
+            let rows = steps(-half, half, 0.8).chain([half]);
+            rows.map(|b| {
+                let round = ((b * b + nose * nose).sqrt() - nose) * cos;
+                us.iter()
+                    .map(|u| (((u + round) / sin).min(end), b, *u))
+                    .collect()
+            })
+            .collect()
+        }
+    }
+}
+
+fn mesh(d: &Device, hill: &dyn Terrain, s: &Shape, sun: DVec3) -> Mesh {
+    let net = net(s);
+    let (points, index) = weave(hill, s, &net, sun);
+    let make = |contents: &[u8], usage| {
+        d.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("curved wall"),
+            contents,
+            usage,
+        })
+    };
+    let ((x, z), reach) = s.circle();
+    Mesh {
+        points: make(bytemuck::cast_slice(&points), BufferUsages::VERTEX),
+        index: make(bytemuck::cast_slice(&index), BufferUsages::INDEX),
+        count: index.len() as u32,
+        middle: DVec2::new(x, z),
+        reach,
+        seen: true,
+    }
+}
+
+/// Puts the net on the snow, hangs a skirt on its edge and joins it up.
+fn weave(
+    hill: &dyn Terrain,
+    s: &Shape,
+    net: &[Vec<(f64, f64, f64)>],
+    sun: DVec3,
+) -> (Vec<Point>, Vec<u32>) {
+    let (down, across) = (net.len(), net[0].len());
+    let point = |(a, b, u): (f64, f64, f64), drop: f64| {
+        let (x, z) = s.world(a, b);
+        let snow = hill.surface(x, z);
+        let look = hill.appearance(x, z);
+        let n = snow.normal();
+        let to_lip = s.curve.lip_s - s.curve.along(u);
+        // How tall the wall is here, whatever part of it this is.
+        let tall = s.stands(a, b);
+        let weigh = |k: usize| std::array::from_fn(|i| (look.weights[k + i] * 255. + 0.5) as u8);
+        Point {
+            at: [
+                x as f32,
+                (snow.height - drop) as f32,
+                z as f32,
+                to_lip as f32,
+            ],
+            normal: [n.x as f32, n.y as f32, n.z as f32, a as f32],
+            a: weigh(0),
+            b: weigh(4),
+            more: [
+                look.grain_mm,
+                tall as f32,
+                clear(hill, DVec3::new(x, snow.height, z), sun, s.plan.wall.height),
+            ],
+        }
+    };
+    let mut points: Vec<Point> = net.iter().flatten().map(|p| point(*p, 0.)).collect();
+    let mut index = Vec::new();
+    // Which way round a triangle has to go to face up.
+    let at = |p: &Point| DVec3::new(p.at[0].into(), p.at[1].into(), p.at[2].into());
+    let quad = |points: &[Point], index: &mut Vec<u32>, q: [u32; 4]| {
+        for t in [[q[0], q[1], q[2]], [q[2], q[1], q[3]]] {
+            let [a, b, c] = t.map(|i| at(&points[i as usize]));
+            let out = t.iter().fold(DVec3::ZERO, |sum, i| {
+                let n = points[*i as usize].normal;
+                sum + DVec3::new(n[0].into(), n[1].into(), n[2].into())
+            });
+            let facing = (b - a).cross(c - a);
+            if facing.length_squared() < 1e-12 {
+                continue;
+            }
+            index.extend(if facing.dot(out) > 0. {
+                t
+            } else {
+                [t[0], t[2], t[1]]
+            });
+        }
+    };
+    for j in 0..down as u32 - 1 {
+        for i in 0..across as u32 - 1 {
+            let k = j * across as u32 + i;
+            quad(
+                &points,
+                &mut index,
+                [k, k + 1, k + across as u32, k + across as u32 + 1],
+            );
+        }
+    }
+    // The edge, all the way round, and the same again farther down.
+    let row = |j: usize| (0..across).map(move |i| j * across + i);
+    let column = |i: usize| (0..down).map(move |j| j * across + i);
+    for (edge, inner) in [
+        (row(0).collect::<Vec<_>>(), across as isize),
+        (row(down - 1).collect(), -(across as isize)),
+        (column(0).collect(), 1),
+        (column(across - 1).collect(), -1),
+    ] {
+        let first = points.len() as u32;
+        for &k in &edge {
+            let mut p = points[k];
+            // Lit like the snow it hangs from, but facing outward for culling.
+            let from = at(&points[(k as isize + inner) as usize]);
+            let out = (at(&p) - from).with_y(0.).normalize_or(DVec3::Z);
+            p.normal[..3].copy_from_slice(&out.as_vec3().to_array());
+            points.push(p);
+            p.at[1] -= SKIRT as f32;
+            points.push(p);
+        }
+        for i in 0..edge.len() as u32 - 1 {
+            let k = first + 2 * i;
+            quad(&points, &mut index, [k, k + 1, k + 2, k + 3]);
+        }
+        // Now that they are joined up, light them like their neighbours.
+        for (i, &k) in edge.iter().enumerate() {
+            for j in 0..2 {
+                points[first as usize + 2 * i + j].normal = points[k].normal;
+            }
+        }
+    }
+    (points, index)
+}
