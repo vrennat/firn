@@ -266,7 +266,7 @@ mod tests {
             let far = away(at(&shots, 0.6 * secs));
             let after = away(shots.last().unwrap());
             println!("{mode:?}, {secs:.1} s: {usual:.1} m away, {far:.1} in the air, {after:.1}");
-            assert!(far > usual + 2., "stays as close as on the snow");
+            assert!(far > usual + 1.2, "stays as close as on the snow");
             assert!((after - usual).abs() < 0.5, "does not come back");
             for s in &shots {
                 let inside = |p: DVec3| {

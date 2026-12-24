@@ -7,7 +7,7 @@
     // In a long flight, see camera/flight.rs. Each view takes its share, `aloft`.
     air: (
         from: (0.8, 2.6), ease: (0.9, 0.8),
-        back: 2.8, down: 0.6, tilt: 8.0, wide: 5.0,
+        back: 1.6, down: 0.5, tilt: 7.0, wide: 1.5,
         toward: (0.0, 0.6), steepest: 38.0, slack: 1.2, edge: 0.10,
     ),
 
