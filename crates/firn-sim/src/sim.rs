@@ -57,8 +57,10 @@ pub struct FallTuning {
     pub girth: f64,
     /// Slower than this, a skier pushes off a tree instead of falling, m/s.
     pub bump: f64,
-    /// Seconds the restart button is held.
+    /// Seconds the restart button is held. A tap is enough after a fall.
     pub hold: f64,
+    /// Gets up again without being asked to.
+    pub get_up: bool,
     pub push: PushTuning,
 }
 
@@ -102,6 +104,7 @@ impl Default for FallTuning {
             girth: 0.20,
             bump: 1.5,
             hold: 0.35,
+            get_up: true,
             push: PushTuning::default(),
         }
     }
@@ -125,6 +128,8 @@ pub struct Sim {
     pub solver: SolverTuning,
     pub skier: Skier,
     fall: Option<Ragdoll>,
+    /// How the latest one began.
+    start: Option<CrashStart>,
     snapshot: Snapshot,
     pin: Option<Spawn>,
     /// The edge of the map threw the skier, who goes on from where they land.
@@ -141,6 +146,8 @@ pub struct Sim {
     /// The button was tapped again during a stroke.
     push_again: bool,
     last_buttons: Buttons,
+    /// Which sticks and triggers are well off their rest.
+    pushed: [bool; 5],
     turning_right: Option<bool>,
     /// Time left before another fracture starts a new crack on each ski.
     cracking: [f64; 2],
@@ -169,6 +176,7 @@ impl Sim {
             skier: Skier::new(&SkiShape::preset(setup.ski), tune, &solver),
             solver,
             fall: None,
+            start: None,
             snapshot: Snapshot::default(),
             pin: None,
             thrown: false,
@@ -180,6 +188,7 @@ impl Sim {
             poling: None,
             push_again: false,
             last_buttons: Buttons::default(),
+            pushed: [false; 5],
             turning_right: None,
             cracking: [0.0; 2],
             trail: [MarkState::default(); 2],
@@ -204,6 +213,20 @@ impl Sim {
     /// The crash in progress, for tests and debug drawing.
     pub fn fall(&self) -> Option<&Ragdoll> {
         self.fall.as_ref()
+    }
+
+    /// How the crash in progress began. Falling from it again with
+    /// [`Self::topple`] gives the same crash on the same snow.
+    pub fn toppled(&self) -> Option<CrashStart> {
+        self.start
+    }
+
+    /// Lets the skier fall, wherever they were.
+    pub fn topple(&mut self, start: &CrashStart) {
+        let s = &mut self.skier;
+        (s.upper, s.pelvis, s.feet) = (start.upper, start.pelvis, start.feet);
+        self.start = Some(*start);
+        self.fall = Some(Ragdoll::from_skier(start));
     }
 
     /// Where the skier is now, as a place to come back to.
@@ -311,13 +334,15 @@ impl Sim {
             ski.settle_snow(&mut self.tiles);
         }
         let s = &self.skier;
-        Ragdoll::from_skier(&CrashStart {
+        let start = CrashStart {
             upper: s.upper,
             pelvis: s.pelvis,
             feet: s.feet,
             attached,
             seed: self.setup.seed ^ self.snapshot.tick,
-        })
+        };
+        self.start = Some(start);
+        Ragdoll::from_skier(&start)
     }
 
     /// Fresh snow everywhere.
@@ -340,6 +365,7 @@ impl Sim {
         self.skier
             .place(terrain, spawn.x, spawn.z, heading, spawn.speed);
         self.fall = None;
+        self.start = None;
         self.thrown = false;
         self.strain = [0.0; 2];
         self.air = 0.0;
@@ -365,9 +391,17 @@ impl Sim {
         if pressed(Buttons::SET_PIN, old) && self.fall.is_none() {
             self.pin = Some(self.here());
         }
+        // Each by itself: a trigger held since before the fall hides no new push.
+        let sticks = [input.steer(), input.stance(), input.body()].map(fabs);
+        let pushed = [sticks[0], sticks[1], sticks[2], input.go(), input.slow()].map(|v| v > 0.5);
+        let was = core::mem::replace(&mut self.pushed, pushed);
+        let eager = pushed.iter().zip(was).any(|(now, was)| *now && !was);
         if input.buttons.has(Buttons::RESTART) {
             let before = self.held;
             self.held += TICK;
+            if self.fall.is_some() && pressed(Buttons::RESTART, old) {
+                self.held = self.falls.hold;
+            }
             if before < self.falls.hold && self.held >= self.falls.hold {
                 let to = self.pin.unwrap_or_else(|| {
                     let (last, at) = if self.thrown {
@@ -389,10 +423,14 @@ impl Sim {
 
         self.mind_the_edge(terrain);
         if let Some(fall) = &mut self.fall {
+            if eager {
+                fall.hurry();
+            }
             let events = &mut self.snapshot.events;
             fall.step(terrain, &mut self.tiles, &mut self.spray, TICK, |e| {
                 events.push(e);
             });
+            self.get_up(terrain);
         } else {
             self.push_off(input, pressed(Buttons::POLE_PUSH, old));
             self.ski(terrain, input);
@@ -400,6 +438,34 @@ impl Sim {
         self.spray
             .step(terrain, &mut self.tiles, self.setup.wind, TICK);
         self.publish(terrain);
+    }
+
+    /// Lets the fallen skier rise when they can, and ski on from there.
+    fn get_up(&mut self, terrain: &dyn Terrain) {
+        let Some(fall) = &mut self.fall else {
+            return;
+        };
+        if let Some(spawn) = fall.up() {
+            if self.thrown {
+                self.stable = [spawn; 4];
+            }
+            self.stand(terrain, spawn);
+            self.snapshot.events.push(SimEvent::BackUp);
+        } else if self.falls.get_up
+            && let Some(speed) = fall.ready()
+            && let Some(spawn) = fall.place(terrain, speed)
+        {
+            let mut s = self.skier.clone();
+            s.place(terrain, spawn.x, spawn.z, spawn.heading, spawn.speed);
+            let stance = CrashStart {
+                upper: s.upper,
+                pelvis: s.pelvis,
+                feet: s.feet,
+                attached: [true; 2],
+                seed: 0,
+            };
+            fall.begin_rise(terrain, spawn, &stance);
+        }
     }
 
     /// Strokes with both poles while the button is held. A tap during a stroke
@@ -653,6 +719,7 @@ impl Sim {
         } else {
             SkierMode::Skiing
         };
+        out.rise = 0.0;
         out.pelvis = s.pelvis.pose;
         out.upper = s.upper.pose;
         out.com = s.com();

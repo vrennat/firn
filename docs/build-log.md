@@ -42,6 +42,8 @@ Next after these: the two-Mac multiplayer trial, stage 1 of
 | The hand also bends turns (up to 0.2 g), helps hard stops (up to 0.8 g) and catches a toppling body (up to 1 g) (`c218253`). Draft 2 banned hidden steering | With a full stick on 20° powder the path took 6.2 s to turn 45°, and a hard stop in powder did not stop. Now 1.5 s and 2.7 s from 8 and 10 m/s. More than 0.2 g of bend took the load off the skis: 25 falls in 88 runs against 1 | Agent (Claude), under the player's rule above |
 | The skier leans further: `most_side` 0.7 to 0.9, `bank_edge` 0.45 to 0.8 rad | Same. Tuning by falls alone had chosen a skier who barely turned | Agent (Claude) |
 | Fine relief is irregular bumps, not two repeating waves (`e145bfc`) | Playtest: "a very regular weird rhythmic bite on the ski". In their run the load swung 617 N in step with the 2.1 m wave, against 11 to 48 N for five control patterns. Hop on Lantern Road in a storm fell from 0.34 to 0.10 of body weight | the player reported; Agent (Claude) fixed |
+| Falls have muscles, human joint limits and a way back up. The body braces, tucks, slides feet first and stands up by itself; any new push gets it up sooner, a tap on restart does not wait. Nothing holds on slopes steeper than about 50° | Playtest: "crashes feel inherently goofy (and not in a good way)". Over 264 made-up falls the worst joint went from 51° to 5° past human limits, limbs inside each other from 62% to 0.1% of the time, and the skier is up after 3.4 s on average (longest 8 s) instead of lying there | the player asked; Agent (Claude) chose how |
+| In a fall every view steps back to one steady place, with no drops on the lens | Over 57 falls from the player's logs the whole body is in the chase picture in 98% of frames instead of 66%, trees and clouds of snow in front of it not counted. The camera came to 0.6 m of the body, now 1.7 m | the player asked; Agent (Claude) chose how |
 | The edge of the map throws the skier up to 49 m high and about 290 m back in, as a crash. Restart goes on from where they land | the player skied off the east side and saw the mountain from below. "Can we just make a hard map edge that explodes the character through the air across the map?" | the player (2026-12-23) |
 | A hard stop adds at most half of what the snow itself gives, except in soft snow (`steady.brake`) | Ice stopped a skier like firm snow. `Shift` and a turn from 20 m/s on 20°: ice 40 to about 58 m, firm 40 to 47 m | the player asked for less help; Agent (Claude) chose the share |
 | A hard stop waits for the body to come up before it swings the skis, and lean follows what the snow gives (`swing_from`, `trust`) | On 16 of the player's recorded key runs and their mirrors, from 4 starts in a storm, falls went from 35 to 19 in 128 | Agent (Claude) |
@@ -212,6 +214,10 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Unverified
 
+- **Falls under a player's hands**: judged by numbers and still pictures only. How the
+  timing of getting up, the step back of the camera and a press during a fall feel has
+  not been tried with a controller. In powder the cloud still hides the body for about
+  a second, and beside a tree the chase view comes too close once the skier stands.
 - **Slow circles in deep powder may still cost more than normal skiing.** Holding one
   way at walking pace buries the skis, and on 2026-12-24 that took the game from 60 to
   22-40 frames a second: the solver did not know how stiff the snow on top of a rising

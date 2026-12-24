@@ -9,16 +9,19 @@ fn shortest(q: DQuat) -> DQuat {
 }
 
 impl Limit {
+    /// The nearest turn that the joint can do.
     pub(super) fn project(self, rel: DQuat) -> DQuat {
         match self {
-            Self::Hinge(max) => {
+            Self::Fixed => DQuat::IDENTITY,
+            Self::Hinge([low, high]) => {
                 let q = shortest(rel);
-                let angle = 2. * atan2(q.x, q.w);
-                DQuat::from_rotation_x(angle.clamp(max.min(0.), max.max(0.)))
+                DQuat::from_rotation_x((2. * atan2(q.x, q.w)).clamp(low, high))
             }
             Self::Ball {
                 centre,
-                angles: [s, t],
+                pitch,
+                roll,
+                turn,
             } => {
                 let q = shortest(centre.conjugate() * rel);
                 let len = sqrt(q.y * q.y + q.w * q.w);
@@ -28,24 +31,29 @@ impl Limit {
                     DQuat::IDENTITY
                 };
                 let swing = q * twist.conjugate();
-                let v = swing.xyz().length();
-                let a = 2. * atan2(v, len);
+                let size = swing.xyz().length();
+                let angle = 2. * atan2(size, len);
+                let v = swing.xyz() * (angle / size.max(1e-12));
+                // An ellipse with another radius in each quarter.
+                let most = |v: f64, [low, high]: [f64; 2]| if v < 0. { -low } else { high };
+                let (x, z) = (v.x / most(v.x, pitch), v.z / most(v.z, roll));
+                let out = sqrt(x * x + z * z);
                 let b = 2. * atan2(twist.y, twist.w);
-                if a <= s && b.abs() <= t {
+                if out <= 1. && b.abs() <= turn {
                     return rel;
                 }
-                let swing = if a > s {
-                    DQuat::from_axis_angle(swing.xyz() / v, s)
+                let swing = if out > 1. {
+                    DQuat::from_scaled_axis(v / out)
                 } else {
                     swing
                 };
-                centre * swing * DQuat::from_rotation_y(b.clamp(-t, t))
+                centre * swing * DQuat::from_rotation_y(b.clamp(-turn, turn))
             }
         }
     }
 }
 
-fn rotate(q: DQuat, v: DVec3) -> DQuat {
+pub(super) fn rotate(q: DQuat, v: DVec3) -> DQuat {
     (DQuat::from_xyzw(0.5 * v.x, 0.5 * v.y, 0.5 * v.z, 1.) * q).normalize()
 }
 
@@ -72,41 +80,6 @@ impl Ragdoll {
         error
     }
 
-    pub(super) fn motors(&mut self, h: f64) {
-        let t = &self.tune;
-        let speed = self.bodies[0].velocity.length();
-        let drive = if self.limp > 0. {
-            0.
-        } else {
-            0.55 + 0.45 / (1. + speed * 0.12)
-        };
-        let mut budget = t.motor_power * h;
-        for &i in &self.order[1..] {
-            if !self.linked(i) {
-                continue;
-            }
-            let j = self.joints[i - 1];
-            let [a, b] = self.bodies.get_disjoint_mut([j.parent, i]).unwrap();
-            let error = shortest(a.pose.q * j.target * b.pose.q.conjugate()).xyz() * 2.;
-            let w = b.spin - a.spin;
-            let inv = a.inertia.x.recip() + b.inertia.x.recip();
-            let drag = t.motor_damping * (0.24 + drive) * j.strength;
-            // Implicit dashpot cannot reverse relative spin even for the hands.
-            let torque = (error * (t.motor_stiffness * drive * j.strength) - w * drag)
-                / (1. + inv * drag * h);
-            let mut impulse = torque.clamp_length_max(t.motor_torque * j.strength) * h;
-            let cost = impulse.dot(w + impulse * (0.5 * inv));
-            if cost > budget {
-                impulse *= budget / cost;
-            }
-            let positive = impulse.dot(w + impulse * (0.5 * inv)).max(0.);
-            budget = (budget - positive).max(0.);
-            self.work += positive;
-            a.spin -= impulse / a.inertia.x;
-            b.spin += impulse / b.inertia.x;
-        }
-    }
-
     pub(super) fn solve(&mut self, h: f64) -> [DVec3; 2] {
         let mut torque = [DVec3::ZERO; 2];
         let mut lambda = [DVec3::ZERO; N];
@@ -124,7 +97,11 @@ impl Ragdoll {
             b.pose.p += b.velocity * h;
             b.pose.q = rotate(b.pose.q, b.spin * h);
         }
+        let (near, count) = self.near(h);
         for pass in 0..self.tune.iterations {
+            for pair in &near[..count] {
+                self.part(pair);
+            }
             for k in 1..N {
                 let i = self.order[if pass % 2 == 0 { N - k } else { k }];
                 if !self.linked(i) {
@@ -184,46 +161,5 @@ impl Ragdoll {
             }
         }
         torque
-    }
-}
-
-impl Ragdoll {
-    /// Keep knees, boots and hands from passing straight through one another.
-    /// A closing-speed constraint is dissipative even at the first overlap.
-    pub(super) fn separate(&mut self, h: f64) {
-        for (a, b, y) in [
-            (10, 12, -0.16),
-            (11, 13, -0.215),
-            (6, 9, 0.),
-            (6, 3, 0.),
-            (9, 3, 0.),
-            (5, 2, 0.),
-            (8, 2, 0.),
-        ] {
-            let gap = self.tune.radii[a] + self.tune.radii[b];
-            let [a, b] = self
-                .bodies
-                .get_disjoint_mut([self.order[a], self.order[b]])
-                .unwrap();
-            let x = a.pose.point(DVec3::Y * y);
-            let z = b.pose.point(DVec3::Y * y);
-            let n = (z - x).normalize_or_zero();
-            let p = (x + z) * 0.5;
-            let speed = (a.velocity_at(p) - b.velocity_at(p)).dot(n);
-            if speed <= 0. || speed * h + gap < (z - x).length() {
-                continue;
-            }
-            let ra = (p - a.pose.p).cross(n);
-            let rb = (p - b.pose.p).cross(n);
-            let j = speed
-                / (a.mass.recip()
-                    + b.mass.recip()
-                    + ra.length_squared() / a.inertia.x
-                    + rb.length_squared() / b.inertia.x);
-            a.velocity -= n * (j / a.mass);
-            b.velocity += n * (j / b.mass);
-            a.spin -= ra * (j / a.inertia.x);
-            b.spin += rb * (j / b.inertia.x);
-        }
     }
 }

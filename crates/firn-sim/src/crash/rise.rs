@@ -1,0 +1,541 @@
+//! Getting up: the skis come under the body, the hips over the boots, and then
+//! the legs push. It ends in the very stance that skiing goes on from.
+use super::muscles::{Stance, Whole};
+use super::*;
+use crate::math::{PI, acos, clamp, cos, fmax, fmin, look_rotation, sin, smoothstep};
+use crate::sim::Spawn;
+use crate::terrain::{ObstacleKind, Terrain};
+
+/// Seconds, m/s, metres and radians.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RiseTuning {
+    /// Getting up from a slip, from a hard fall, and more for each lost ski.
+    pub time: [f64; 3],
+    /// The same as a share of it when the player asks.
+    pub hurry: f64,
+    /// Stays down at least this long: after a slip, and after a hard blow.
+    pub wait: [f64; 2],
+    /// Gets up while still sliding this slowly, and when asked.
+    pub gliding: [f64; 2],
+    /// How much of its speed a skier keeps who does so.
+    pub keep: f64,
+    /// How hard somebody digs in who wants to get up, m/s² for a m/s.
+    pub dig: f64,
+    /// How far from the fall line the skis point.
+    pub across: f64,
+    /// How low the hips are when the skis are under them, and how far behind.
+    pub low: [f64; 2],
+    /// How fast a leg turns at the most, rad/s.
+    pub nimble: f64,
+    /// Catches a stumble when the body still stands this high over the skis,
+    /// and is no faster than this.
+    pub save: [f64; 2],
+}
+
+impl Default for RiseTuning {
+    fn default() -> Self {
+        Self {
+            time: [0.65, 0.95, 0.15],
+            hurry: 0.6,
+            wait: [0.35, 0.8],
+            gliding: [3.5, 7.],
+            keep: 0.8,
+            dig: 1.6,
+            across: 0.2,
+            low: [0.34, 0.26],
+            nimble: 13.,
+            save: [0.55, 14.],
+        }
+    }
+}
+
+/// Share of the way up at which a lost ski is back under its boot.
+const BACK: f64 = 0.72;
+/// Skis farther off than this come from here, m.
+const FAR: f64 = 14.;
+
+/// A skier on the way up. The two ends are kept from the ground under them.
+#[derive(Clone, Debug)]
+pub(super) struct Rise {
+    /// Where every part was when it began, and will be at the end.
+    from: [Pose; N],
+    to: [Pose; N],
+    joints: [[DQuat; N]; 2],
+    /// The ground under both, and how far it moves meanwhile.
+    start: DVec3,
+    end: DVec3,
+    way: DVec3,
+    speed: [f64; 2],
+    time: f64,
+    done: f64,
+    /// How far under the untouched snow the body lay, m.
+    deep: f64,
+    /// Skis that have to come back first.
+    lost: [bool; 2],
+    /// The hand that pushes: on the side where the body lies.
+    low: usize,
+    pub spawn: Spawn,
+}
+
+/// A two-bone leg from the hip to the ankle: both turns, with the knee toward
+/// `ahead`.
+pub(super) fn leg(hip: DVec3, ankle: DVec3, ahead: DVec3) -> [DQuat; 2] {
+    let d = hip - ankle;
+    let up = d.normalize_or(DVec3::Y);
+    let ahead = (ahead - up * up.dot(ahead)).normalize_or(up.any_orthonormal_vector());
+    let line = look_rotation(ahead, up);
+    let bend = acos(clamp(d.length() / 0.86, 0., 1.));
+    [
+        line * DQuat::from_rotation_x(-bend),
+        line * DQuat::from_rotation_x(bend),
+    ]
+}
+
+impl Ragdoll {
+    /// How far the skier is on the way up, 0 to 1.
+    pub fn rising(&self) -> f64 {
+        self.rise.as_ref().map_or(0., |r| fmin(r.done / r.time, 1.))
+    }
+
+    /// Back on the skis: where, and how fast.
+    pub fn up(&self) -> Option<Spawn> {
+        let r = self.rise.as_ref()?;
+        (r.done >= r.time).then_some(r.spawn)
+    }
+
+    /// The player wants to go on.
+    pub fn hurry(&mut self) {
+        if !self.asked && self.elapsed > 0.15 {
+            self.asked = true;
+            if let Some(r) = &mut self.rise {
+                let left = (r.time - r.done) * self.tune.rise.hurry;
+                // The same way at a quicker pace.
+                let done = r.done / r.time;
+                r.time = left / (1. - done).max(0.05);
+                r.done = done * r.time;
+            }
+        }
+    }
+
+    /// Whether the skier can get up now, and how fast they will be then.
+    pub fn ready(&self) -> Option<f64> {
+        if self.rise.is_some() || !self.grown_calm() {
+            return None;
+        }
+        let t = &self.tune.rise;
+        let w = self.whole();
+        // The body still sinks while it goes down. That is no speed to keep.
+        let n = self.mind.normal;
+        let speed = (w.velocity - n * w.velocity.dot(n)).length();
+        if self.saved(&w) {
+            return Some(speed * t.keep);
+        }
+        let hard = smoothstep(4., 14., self.worst);
+        let wait = if self.asked {
+            0.
+        } else {
+            t.wait[0] + (t.wait[1] - t.wait[0]) * hard
+        };
+        if self.elapsed < wait || self.mind.tone < 0.6 && !self.asked {
+            return None;
+        }
+        let gliding = t.gliding[usize::from(self.asked)];
+        if self.attached == [true; 2] && speed < gliding && self.rested > 0.1 {
+            return Some(speed * t.keep);
+        }
+        let calm = speed < if self.asked { 2.5 } else { 0.8 };
+        let late = self.elapsed > self.tune.timeout;
+        (calm && self.rested > if self.asked { 0. } else { 0.25 } || late).then_some(0.)
+    }
+
+    /// On the snow without rolling, and not flying.
+    fn grown_calm(&self) -> bool {
+        self.elapsed > self.tune.timeout
+            || (self.grip > 0.5 && self.whole().spin.length() < if self.asked { 5. } else { 2.5 })
+    }
+
+    /// Thrown about, but still over the skis: no need to go down.
+    fn saved(&self, w: &Whole) -> bool {
+        let [high, fast] = self.tune.rise.save;
+        let feet = (self.bodies[SKI].pose.p + self.bodies[SKI + 1].pose.p) * 0.5;
+        let up = w.com - feet;
+        let way = w.velocity.normalize_or_zero();
+        let straight = |i: usize| {
+            let ski = self.bodies[SKI + i].pose;
+            ski.forward().dot(way) > 0.75 && ski.up().dot(self.mind.normal) > 0.8
+        };
+        self.elapsed > 0.2
+            && self.attached == [true; 2]
+            && self.hits == 0
+            && w.velocity.length() < fast
+            && up.dot(self.mind.normal) > high
+            && up.normalize_or_zero().dot(self.mind.normal) > 0.8
+            && self.trunk_up().dot(self.mind.normal) > 0.6
+            && straight(0)
+            && straight(1)
+    }
+
+    /// A free place to stand near the body, for a skier who will have `speed`.
+    /// None if something is in the way of that glide.
+    pub fn place(&self, terrain: &dyn Terrain, speed: f64) -> Option<Spawn> {
+        let t = &self.tune.rise;
+        let w = self.whole();
+        let ground = terrain.surface(w.com.x, w.com.z);
+        let n = ground.normal();
+        let flat = |v: DVec3| DVec3::new(v.x, 0., v.z);
+        let down =
+            flat(n).normalize_or(flat(self.bodies[SKI].pose.forward()).normalize_or(DVec3::Z));
+        let glide = flat(w.velocity);
+        // Skis lie on the snow the way they are, but never far from downhill,
+        // so that the skier gets going again.
+        let across = down.cross(DVec3::Y);
+        let toward = if glide.length() > 1.5 {
+            glide
+        } else {
+            flat(self.mind.way) + flat(self.bodies[SKI].pose.forward()) * 0.5
+        };
+        let side = if toward.dot(across) < 0. { -1. } else { 1. };
+        let turn = crate::math::atan2(toward.dot(across), toward.dot(down)).abs();
+        let steep = smoothstep(0.999, 0.99, n.y);
+        let most = PI + (t.across * 2. - PI) * steep;
+        let least = t.across * steep;
+        let turn = if speed > 1.5 {
+            fmin(turn, most)
+        } else {
+            clamp(turn, least, most)
+        };
+        let course = |turn: f64| down * cos(turn) + across * (side * sin(turn));
+        let clear = |at: DVec3, way: DVec3, room: f64| {
+            let mut free = f64::MAX;
+            let mut seen = |o: &crate::terrain::Obstacle| {
+                let to = flat(o.position) - flat(at);
+                let along = clamp(to.dot(way), 0., 4.);
+                let r = if o.kind == ObstacleKind::Rock {
+                    let up = o.position.y - terrain.height(o.position.x, o.position.z);
+                    crate::math::sqrt(fmax(o.radius * o.radius - up * up, 0.))
+                } else {
+                    o.radius
+                };
+                free = fmin(free, (to - way * along).length() - r - room);
+            };
+            terrain.obstacles(at.x, at.z, 8., &mut seen);
+            for rail in terrain.rails() {
+                let (near, r) = rail.near(at.with_y(terrain.height(at.x, at.z)));
+                free = fmin(free, flat(near - at).length() - r - room);
+            }
+            free
+        };
+        let map = terrain.bounds();
+        let mut best = (f64::MIN, w.com, course(turn));
+        for ring in 0..9 {
+            for k in 0..if ring == 0 { 1 } else { 8 } {
+                let angle = f64::from(k) * PI / 4.;
+                let out = down * cos(angle) + across * sin(angle);
+                let at = w.com + out * (0.5 * f64::from(ring));
+                if !map.contains(at.x, at.z) {
+                    continue;
+                }
+                for turn in [turn, -turn, turn + 0.5, -turn - 0.5, 1.4, -1.4] {
+                    let way = course(turn);
+                    let free = clear(at, way, 0.55);
+                    // Room first, then close by, then the course it was on.
+                    let score =
+                        fmin(free, 0.) * 100. - 0.5 * f64::from(ring) + way.dot(best.2) * 0.2;
+                    if score > best.0 + 1e-9 {
+                        best = (score, at, best.2);
+                        if free >= 0. {
+                            best.2 = way;
+                        }
+                    }
+                }
+            }
+            if best.0 > -5. {
+                break;
+            }
+        }
+        if speed > 1. && best.1 != w.com {
+            return None;
+        }
+        Some(Spawn {
+            x: best.1.x,
+            z: best.1.z,
+            heading: best.2,
+            speed,
+        })
+    }
+
+    /// Starts to get up into the stance `to`, standing at `spawn`.
+    pub fn begin_rise(&mut self, terrain: &dyn Terrain, mut spawn: Spawn, to: &CrashStart) {
+        let t = self.tune.rise;
+        let end = Self::with_tuning(to, self.tune.clone());
+        let w = self.whole();
+        let joints = |bodies: &[Body; N]| {
+            let mut q = [DQuat::IDENTITY; N];
+            for i in 1..N {
+                let parent = bodies[self.joints[i - 1].parent].pose.q;
+                q[i] = parent.conjugate() * bodies[i].pose.q;
+            }
+            q
+        };
+        let hard = smoothstep(4., 14., self.worst);
+        let lost = self.attached.map(|a| !a);
+        let gone = lost.iter().filter(|l| **l).count() as f64;
+        let time = (t.time[0] + (t.time[1] - t.time[0]) * hard + t.time[2] * gone)
+            * if self.asked { t.hurry } else { 1. };
+        let floor = |x: f64, z: f64| DVec3::new(x, terrain.height(x, z), z);
+        let left = self.bodies[2].pose.left().dot(self.mind.normal);
+        let glide = DVec3::new(w.velocity.x, 0., w.velocity.z);
+        let speed = glide.length();
+        spawn.speed = fmin(speed, spawn.speed);
+        let mut deep: f64 = 0.;
+        for (b, r) in self.bodies.iter().zip(self.tune.radii) {
+            deep = fmax(
+                deep,
+                terrain.height(b.pose.p.x, b.pose.p.z) + r - b.pose.p.y,
+            );
+        }
+        let mut from = self.bodies.map(|b| b.pose);
+        for i in 0..2 {
+            if lost[i] {
+                // One that ran away comes back from just out of sight.
+                let off = from[SKI + i].p - w.com;
+                let p = w.com + off.clamp_length_max(FAR);
+                let over = terrain.height(p.x, p.z) + 0.05;
+                from[SKI + i].p = p.with_y(fmax(p.y, over));
+            }
+        }
+        // The rig stands a little beside the stance it was fitted to.
+        let mut goal = end.bodies.map(|b| b.pose);
+        goal[0] = to.pelvis.pose;
+        for i in 0..2 {
+            goal[SKI + i] = to.feet[i].pose;
+        }
+        self.rise = Some(Rise {
+            from,
+            to: goal,
+            joints: [joints(&self.bodies), joints(&end.bodies)],
+            start: floor(w.com.x, w.com.z),
+            end: floor(spawn.x, spawn.z),
+            way: glide.normalize_or(spawn.heading),
+            speed: [speed, spawn.speed],
+            time,
+            done: 0.,
+            deep,
+            lost,
+            low: usize::from(left > 0.),
+            spawn,
+        });
+    }
+
+    /// Moves every part along the way up for `h` seconds.
+    pub(super) fn climb(&mut self, terrain: &dyn Terrain, h: f64) {
+        let Some(mut r) = self.rise.take() else {
+            return;
+        };
+        let old = self.bodies.map(|b| b.pose);
+        r.done += h;
+        let part = fmin(r.done / r.time, 1.);
+        // Slides on meanwhile, never faster than before.
+        let gone = r.glide(part) * h;
+        shift(terrain, &mut r.start, gone, &mut r.from);
+        shift(terrain, &mut r.end, gone, &mut r.to);
+        (r.spawn.x, r.spawn.z) = (r.end.x, r.end.z);
+        self.shape(terrain, &r, part, &old, h * self.tune.rise.nimble);
+        for (b, old) in self.bodies.iter_mut().zip(old) {
+            b.velocity = (b.pose.p - old.p) / h;
+            let turn = b.pose.q * old.q.conjugate();
+            let turn = if turn.w < 0. { -turn } else { turn };
+            b.spin = turn.xyz() * (2. / h);
+        }
+        for i in 0..2 {
+            // Steps in once the ski has come.
+            self.attached[i] |= part > BACK;
+        }
+        self.rise = Some(r);
+    }
+
+    /// The skier `part` of the way up.
+    fn shape(&mut self, terrain: &dyn Terrain, r: &Rise, part: f64, old: &[Pose; N], most: f64) {
+        let [drop, back] = self.tune.rise.low;
+        let ease = |a: f64, b: f64| smoothstep(a, b, part);
+        let (down, up) = (ease(0., 0.6), ease(0.38, 1.));
+        let n = terrain.surface(r.end.x, r.end.z).normal();
+        let ahead = r.to[SKI].forward() + r.to[SKI + 1].forward();
+        // Crouched over the skis with one hand on the snow.
+        let mut crouch = Stance {
+            spine: [0.5, 0., 0.],
+            neck: [-0.35, 0., 0.],
+            arms: [[1.05, 0.35, 0.1, 0.8]; 2],
+            legs: [[1.5, 0.15, 0.05, 1.8, 0.3]; 2],
+        };
+        crouch.arms[r.low] = [0.45, 0.55, 0., 0.2];
+        let crouch = crouch.joints();
+        let hips = r.to[0].p - n * drop - ahead.normalize_or(DVec3::Z) * back;
+        let lean = r.to[0].q * DQuat::from_rotation_x(0.45);
+        let mut pelvis = Pose::new(
+            r.from[0].p.lerp(hips, down).lerp(r.to[0].p, up),
+            r.from[0].q.slerp(lean, down).slerp(r.to[0].q, up),
+        );
+        let joint = |i: usize| {
+            let q = r.joints[0][i].slerp(crouch[i], down);
+            q.slerp(r.joints[1][i], up)
+        };
+        let deep = r.deep * (1. - down);
+        let over = |p: DVec3, room: f64| (terrain.height(p.x, p.z) + room - deep - p.y) * n.y;
+        // Trunk and head, clear of the snow.
+        for _ in 0..2 {
+            self.bodies[0].pose = pelvis;
+            let mut under: f64 = 0.;
+            for i in [1, 2, 3, 14] {
+                self.hang(i, joint(i));
+            }
+            for i in 0..4 {
+                under = fmax(under, over(self.bodies[i].pose.p, self.tune.radii[i]));
+            }
+            pelvis.p += n * under;
+        }
+        for arm in [4, 7] {
+            let shoulder = self.bodies[2].pose.point(self.joints[arm - 1].a);
+            let mut lift = DQuat::IDENTITY;
+            for _ in 0..3 {
+                self.hang(arm, joint(arm));
+                self.bodies[arm].pose.q = lift * self.bodies[arm].pose.q;
+                let q = self.bodies[arm].pose.q;
+                self.bodies[arm].pose.p = shoulder - q * self.joints[arm - 1].b;
+                self.hang(arm + 1, joint(arm + 1));
+                self.hang(arm + 2, joint(arm + 2));
+                let hand = self.bodies[arm + 2].pose.p;
+                let under = over(hand, self.tune.radii[arm + 2]);
+                if under <= 0. {
+                    break;
+                }
+                let reach = hand - shoulder;
+                let axis = reach.cross(DVec3::Y).normalize_or(pelvis.left());
+                lift = DQuat::from_axis_angle(axis, under / fmax(reach.length(), 0.2)) * lift;
+            }
+        }
+        for i in 4..10 {
+            self.follow(i, old, most * 1.5);
+        }
+        for i in 0..2 {
+            // One foot after the other, and never through the snow.
+            let turn = 0.12 * if i == r.low { 0. } else { 1. };
+            let step = ease(turn, 0.6 + turn);
+            let (thigh, shank, ski) = (10 + 2 * i, SHANK[i], SKI + i);
+            let goal = r.to[ski];
+            if r.lost[i] {
+                let come = ease(0.05, BACK);
+                let mut p = r.from[ski].p.lerp(goal.p, come);
+                let under = terrain.surface(p.x, p.z);
+                let (ground, m) = (under.height, under.normal());
+                // Upside down it lies on its turned-up ends.
+                let over_snow = 0.03 + 0.08 * fmax(-old[ski].up().dot(m), 0.);
+                p.y += (ground + over_snow - p.y) * (1. - ease(BACK - 0.1, BACK)) * ease(0., 0.1);
+                let q = r.from[ski].q.slerp(goal.q, come);
+                let q = toward(old[ski].q, q, most * 1.5);
+                self.bodies[ski].pose = Pose::new(p, flatten(q, m, (p.y - ground) * m.y));
+            }
+            // The leg folds the way it bends, and goes where the ski will be.
+            self.hang(thigh, joint(thigh));
+            self.hang(shank, joint(shank));
+            let q = self.bodies[shank].pose.q * joint(ski);
+            let foot = Pose::new(
+                self.bodies[shank].pose.point(-DVec3::Y * 0.215) - q * ANKLE,
+                q,
+            );
+            let mut foot = foot.mix(&goal, step);
+            let fold = self.bodies[thigh].pose.forward();
+            let knee = fold.lerp(goal.forward(), step);
+            let hip = self.bodies[0].pose.point(self.joints[thigh - 1].a);
+            for _ in 0..3 {
+                let mut under: f64 = 0.;
+                for z in if r.lost[i] { [-0.1, 0.1] } else { [-0.8, 0.72] } {
+                    under = fmax(under, over(foot.point(DVec3::Z * z), 0.));
+                }
+                foot.p += n * under;
+                let reach = foot.point(ANKLE) - hip;
+                let size = clamp(reach.length(), 0.32, 0.855);
+                let ankle = hip + reach.normalize_or(-DVec3::Y) * size;
+                let mut q = leg(hip, ankle, knee);
+                let own = self.bodies[0].pose.q.conjugate() * q[0];
+                let able = self.bodies[0].pose.q * self.joints[thigh - 1].limit.project(own);
+                q = [able, able * (q[0].conjugate() * q[1])];
+                self.bodies[thigh].pose = Pose::new(hip - q[0] * (DVec3::Y * 0.215), q[0]);
+                let bend = self.bodies[thigh].pose.point(-DVec3::Y * 0.215);
+                self.bodies[shank].pose = Pose::new(bend - q[1] * (DVec3::Y * 0.215), q[1]);
+                foot.p = self.bodies[shank].pose.point(-DVec3::Y * 0.215) - foot.q * ANKLE;
+                if under <= 0. {
+                    break;
+                }
+            }
+            // No joint turns faster than legs can.
+            self.follow(thigh, old, most);
+            self.follow(shank, old, most);
+            if !r.lost[i] {
+                let ankle = self.bodies[shank].pose.point(-DVec3::Y * 0.215);
+                let room = -over(ankle, ANKLE.y);
+                let q = flatten(toward(old[ski].q, foot.q, most), n, room);
+                self.bodies[ski].pose = Pose::new(ankle - q * ANKLE, q);
+            }
+        }
+    }
+
+    /// Lets a limb turn from its old pose to the new one as fast as it can.
+    fn follow(&mut self, i: usize, old: &[Pose; N], most: f64) {
+        let j = self.joints[i - 1];
+        let q = toward(old[i].q, self.bodies[i].pose.q, most);
+        let parent = self.bodies[j.parent].pose.q;
+        self.hang(i, j.limit.project(parent.conjugate() * q));
+    }
+
+    /// Hangs a part on the one that carries it, turned by `q` against it.
+    fn hang(&mut self, i: usize, q: DQuat) {
+        let j = self.joints[i - 1];
+        let parent = self.bodies[j.parent].pose;
+        let q = (parent.q * q).normalize();
+        self.bodies[i].pose = Pose::new(parent.point(j.a) - q * j.b, q);
+    }
+}
+
+/// Turns from one pose toward another, by `most` radians at the most.
+fn toward(from: DQuat, to: DQuat, most: f64) -> DQuat {
+    let angle = 2. * acos(clamp(fmax(from.dot(to), -from.dot(to)), 0., 1.));
+    from.slerp(to, fmin(most / fmax(angle, 1e-9), 1.))
+}
+
+/// Tilts a ski up until neither end is deeper than `room` below its middle.
+fn flatten(q: DQuat, n: DVec3, room: f64) -> DQuat {
+    let f = q * DVec3::Z;
+    let most = clamp(room / 0.85, 0., 1.);
+    let up = f.dot(n);
+    let want = clamp(up, -most, most);
+    if up == want {
+        return q;
+    }
+    let along = (f - n * up).normalize_or(n.any_orthonormal_vector());
+    let to = along * crate::math::sqrt(1. - want * want) + n * want;
+    DQuat::from_rotation_arc(f, to) * q
+}
+
+/// Moves the ground point and all that stands on it over the snow.
+fn shift(terrain: &dyn Terrain, floor: &mut DVec3, by: DVec3, poses: &mut [Pose; N]) {
+    let to = *floor + by;
+    let to = to.with_y(terrain.height(to.x, to.z));
+    let by = to - *floor;
+    *floor = to;
+    for p in poses {
+        p.p += by;
+    }
+}
+
+impl Rise {
+    /// Horizontal speed `part` of the way up: from the slide into the skis.
+    fn glide(&self, part: f64) -> DVec3 {
+        let speed = self.speed[0] + (self.speed[1] - self.speed[0]) * part;
+        self.way
+            .lerp(self.spawn.heading, part)
+            .normalize_or(self.spawn.heading)
+            * speed
+    }
+}

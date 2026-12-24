@@ -1,3 +1,4 @@
+mod falls;
 mod lines;
 mod logged;
 mod models;
@@ -91,6 +92,15 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name.starts_with("spray-") {
         return spray::run(name, out, &gpu, &texture, renderer);
+    }
+    if name == "falls" {
+        return falls::collect(out);
+    }
+    if name == "fall-score" {
+        return falls::score();
+    }
+    if name == "fall" {
+        return falls::run(out, &gpu, &texture, renderer);
     }
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
