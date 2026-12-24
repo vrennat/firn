@@ -36,7 +36,8 @@ AudioConfig(
     ),
     glide: GlideConfig(
         base_gain: 0.28,
-        corduroy_gain: 0.18,
+        // Off: a pure tone that follows speed is a whine (Playtest, 2026-12-23).
+        corduroy_gain: 0.0,
         corduroy_spacing_m: 0.025,
         corduroy_max_hz: 900.0,
         grain_spacing_m: 0.032,
@@ -75,7 +76,7 @@ AudioConfig(
         fast_rush_gain: 0.42,
         helmet_low_hz: 255.0,
         helmet_high_hz: 840.0,
-        helmet_res_gain: 0.24,
+        helmet_res_gain: 0.0,
         gust_rate_hz: 0.35,
         stereo_width: 0.65,
     ),

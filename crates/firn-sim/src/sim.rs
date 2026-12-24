@@ -423,9 +423,14 @@ impl Sim {
             return;
         };
         let moved = (at - last).length();
-        let slide = fabs((pose.p - trail.swept).dot(pose.left()));
+        let since = pose.p - trail.swept;
+        let slide = fabs(since.dot(pose.left()));
+        // The tail alone covers the snow of a ski that drifts by a degree or two.
+        let skids = slide > 0.1 * fabs(since.dot(pose.forward()));
         if slide > 0.03 {
             trail.swept = pose.p;
+        }
+        if slide > 0.03 && skids {
             let (a, b) = (tail, ski.shape.rise_from_tip);
             let parts = 10;
             let step = (b - a) / f64::from(parts);

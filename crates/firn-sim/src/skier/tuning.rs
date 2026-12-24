@@ -19,6 +19,29 @@ pub enum Assist {
 pub struct SkierTuning {
     /// Edge angle at full stick, rad.
     pub most_edge: f64,
+    /// Edge angles at which moving the load fore and aft starts to steer, and
+    /// steers fully, rad.
+    pub press_edge: [f64; 2],
+    /// Going straight, both skis ride a little on their inside edges, rad, until
+    /// they are edged together by the second angle. Flat skis swing freely; a
+    /// pair of inside edges keeps itself straight, and shifting weight steers.
+    pub glide_edge: [f64; 2],
+    /// How far the body tips back from square to the slope toward the way the
+    /// ground is really pushing: none on frictionless snow, plumb at a steady
+    /// speed.
+    pub upright: f64,
+    /// How fast the ground tilting under the skier is felt, s, and how much of
+    /// it counts, 0 to 1.
+    pub tilt: [f64; 2],
+    /// Stick centred: how hard the skier leans to stay on the line they were on,
+    /// per second, and how far ahead they look at the way it is bending, s.
+    pub course: [f64; 2],
+    /// Sinkage at which the ski starts and finishes banking on its sides, m.
+    pub sidewall_depth: [f64; 2],
+    /// Full-stick angle used to budget side force on buried skis, rad.
+    pub bank_edge: f64,
+    /// Share of common steering torque used while banking.
+    pub bank_steer: f64,
     /// Largest lean the controller will ask for, as sideways over normal force.
     pub most_side: f64,
     /// Sideways force an edge holds on groomed snow, over load: about this
@@ -203,7 +226,15 @@ impl Default for SkierTuning {
     fn default() -> Self {
         Self {
             most_edge: 1.20,
-            most_side: 0.95,
+            press_edge: [0.02, 0.1],
+            glide_edge: [0.1, 0.15],
+            upright: 1.0,
+            tilt: [0.05, 0.7],
+            course: [0.8, 0.5],
+            sidewall_depth: [0.008, 0.024],
+            bank_edge: 0.45,
+            bank_steer: 0.5,
+            most_side: 0.7,
             hold: 0.95,
             deep_hold: 0.705,
             deep_learn: 0.217,

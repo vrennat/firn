@@ -672,84 +672,87 @@ fn lock_free_channels_roundtrip_and_multithread() {
     assert!(events_seen >= 1);
 }
 
-#[test]
-fn corduroy_purr_tracks_speed_over_0_025_m_spacing() {
-    let measure_band_ratio = |surface: SurfaceKind, speed: f32, target_hz: f32| -> f32 {
-        let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
-        // Straight flat glide (zero edge angle, zero slip) so glide + corduroy dominate.
-        let ski = |pan: f32| SkiSoundState {
-            attached: true,
-            speed,
-            load: 450.0,
-            side_force: 0.0,
-            slip_speed: 0.0,
-            slip_angle: 0.0,
-            edge_angle: 0.0,
-            sinkage: 0.002,
-            grip_used: 0.0,
-            spray_rate: 0.0,
-            hardness: 0.55,
-            surface,
-            pan,
-        };
-        let st = SoundState {
-            airborne: false,
-            crashed: false,
-            speed,
-            airspeed: speed,
-            wind_azimuth: 0.0,
-            head_yaw: 0.0,
-            skis: [ski(-0.35), ski(0.35)],
-            ambience: Ambience::default(),
-            volumes: MixVolumes {
-                master: 1.0,
-                snow: 1.0,
-                wind: 0.0,
-                ambience: 0.0,
-                ui: 1.0,
-                paused: false,
-            },
-        };
-        synth.set_state(st);
-        let mut buf = vec![0.0f32; 48_000 * 2];
-        synth.render(&mut buf);
-
-        let win = 4096usize;
-        let mut re = vec![0.0f32; win];
-        let mut im = vec![0.0f32; win];
-        let mut band = 0.0f64;
-        let mut total = 0.0f64;
-        let bin_hz = SR / win as f32;
-        for start in (8000..48_000 - win).step_by(2048) {
-            for i in 0..win {
-                let w = 0.5 * (1.0 - (TAU * i as f32 / (win - 1) as f32).cos());
-                re[i] = 0.5 * (buf[(start + i) * 2] + buf[(start + i) * 2 + 1]) * w;
-                im[i] = 0.0;
-            }
-            radix2_fft(&mut re, &mut im);
-            for k in 1..(win / 2) {
-                let f = k as f32 * bin_hz;
-                let p = f64::from(re[k]) * f64::from(re[k]) + f64::from(im[k]) * f64::from(im[k]);
-                total += p;
-                if (f - target_hz).abs() <= 45.0 {
-                    band += p;
-                }
-            }
-        }
-        if total > 1e-12 {
-            (band / total) as f32
-        } else {
-            0.0
-        }
+/// The strongest narrow tone in a straight glide: power in one bin of the
+/// averaged spectrum over the median of the bins around it.
+fn loudest_tone(config: AudioConfig, speed: f32) -> (f32, f32) {
+    let ski = |pan: f32| SkiSoundState {
+        attached: true,
+        speed,
+        load: 450.0,
+        side_force: 0.0,
+        slip_speed: 0.0,
+        slip_angle: 0.0,
+        edge_angle: 0.0,
+        sinkage: 0.002,
+        grip_used: 0.0,
+        spray_rate: 0.0,
+        hardness: 0.55,
+        surface: SurfaceKind::Groomed,
+        pan,
     };
+    let mut synth = Synth::new(SR, config);
+    synth.set_state(SoundState {
+        airborne: false,
+        crashed: false,
+        speed,
+        airspeed: speed,
+        wind_azimuth: 0.0,
+        head_yaw: 0.0,
+        skis: [ski(-0.35), ski(0.35)],
+        ambience: Ambience::default(),
+        volumes: MixVolumes {
+            master: 1.0,
+            snow: 1.0,
+            wind: 1.0,
+            ambience: 0.0,
+            ui: 1.0,
+            paused: false,
+        },
+    });
+    let frames = 144_000;
+    let mut buf = vec![0.0f32; frames * 2];
+    synth.render(&mut buf);
+    let win = 4096usize;
+    let mut power = vec![0.0f64; win / 2];
+    let (mut re, mut im) = (vec![0.0f32; win], vec![0.0f32; win]);
+    for start in (8000..frames - win).step_by(win / 2) {
+        for i in 0..win {
+            let w = 0.5 * (1.0 - (TAU * i as f32 / (win - 1) as f32).cos());
+            re[i] = 0.5 * (buf[(start + i) * 2] + buf[(start + i) * 2 + 1]) * w;
+            im[i] = 0.0;
+        }
+        radix2_fft(&mut re, &mut im);
+        for (k, p) in power.iter_mut().enumerate() {
+            *p += f64::from(re[k]).powi(2) + f64::from(im[k]).powi(2);
+        }
+    }
+    let mut worst = (0.0, 0.0);
+    for k in 14..400 {
+        let mut near = power[k - 12..=k + 12].to_vec();
+        near.sort_by(f64::total_cmp);
+        let stands_out = (power[k] / near[12].max(1e-12)) as f32;
+        if stands_out > worst.0 {
+            worst = (stands_out, k as f32 * SR / win as f32);
+        }
+    }
+    worst
+}
 
-    // At 10 m/s, 10.0 / 0.025 = 400 Hz.
-    let groomed_400 = measure_band_ratio(SurfaceKind::Groomed, 10.0, 400.0);
-    let ice_400 = measure_band_ratio(SurfaceKind::Ice, 10.0, 400.0);
-    assert!(
-        groomed_400 > ice_400 * 1.5,
-        "expected corduroy purr near 400 Hz on groomed glide: groomed={groomed_400:.3} vs ice={ice_400:.3}"
-    );
+#[test]
+fn no_tone_rises_with_speed() {
+    let config = || AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap();
+    // The purr of the grooves was a pure tone at speed over their spacing, and
+    // players heard it as a whine. Show that this test can hear it.
+    let mut whining = config();
+    whining.glide.corduroy_gain = 0.18;
+    let (heard, at) = loudest_tone(whining, 14.0);
+    println!("with the purr: {heard:.1} at {at:.0} Hz");
+    assert!(heard > 10.0 && (at - 560.0).abs() < 25.0);
+    for speed in [6.0, 10.0, 14.0, 18.0, 22.0, 28.0] {
+        let (tone, at) = loudest_tone(config(), speed);
+        println!("{speed} m/s: {tone:.1} at {at:.0} Hz");
+        assert!(tone < 4.0, "whines at {at:.0} Hz at {speed} m/s: {tone:.1}");
+    }
 }
 
 #[test]

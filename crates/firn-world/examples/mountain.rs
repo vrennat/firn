@@ -1,7 +1,8 @@
 //! Skis the real mountain with fixed stick patterns from every drop point and
 //! scores what a player would see: `cargo run --release --example mountain`.
-//! `SET` changes gains, `WEATHER` picks a preset, `DROPS=6` or `ONLY=hold`
-//! limits the runs, and `ALL=1` prints each run.
+//! `SET` changes gains, `WEATHER` picks a preset, `WIND` scales its wind, `ASSIST=2` adds the
+//! training wheels, `DROPS=6` or `ONLY=hold`
+//! limits the runs, `ALL=1` prints each run, and `TRACE=1` follows them.
 
 #[path = "../../firn-sim/examples/knobs/mod.rs"]
 mod knobs;
@@ -10,8 +11,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
+use firn_sim::skier::Assist;
 use firn_sim::snapshot::SkierMode;
 use firn_sim::snow::SnowTuning;
+use firn_sim::terrain::Terrain;
 use firn_sim::weather::presets;
 use firn_world::{DEFAULT_SEED, World};
 use glam::DVec3;
@@ -55,11 +58,51 @@ struct Run {
     wag: f64,
     /// Mean speed of the chest against the skis, degrees per second.
     swing: f64,
+    /// Seconds in the air, and speed at the fall, m/s.
+    air: f64,
+    speed: f64,
 }
 
 fn angle(a: DVec3, b: DVec3) -> f64 {
     let (a, b) = (a.with_y(0.0), b.with_y(0.0));
     a.cross(b).y.atan2(a.dot(b)).to_degrees()
+}
+
+/// One line on what the skier is doing and what the controller wants.
+fn show(world: &World, sim: &Sim, t: f64) {
+    let k = &sim.skier;
+    let c = &k.control;
+    let f = c.sense;
+    let com = k.com();
+    let n = world.surface(com.x, com.z).normal();
+    let deg = f64::to_degrees;
+    // Sideways push from the snow over the load, + right.
+    let ski = |i: usize| &k.skis[i].report;
+    let push = (ski(0).force + ski(1).force).dot(f.right) / (ski(0).load + ski(1).load).max(200.0);
+    let down = DVec3::new(n.x, 0.0, n.z);
+    println!(
+        "t {t:5.2} v {:4.1} slope {:4.1} across {:4.0} | lean {:5.1}>{:5.1} edge {:5.1}>{:5.1} skid {:5.1} yaw {:5.2} chest {:4.0} | push {:5.2} | x {:5.2} z {:4.2} pitch {:4.0} | load {:5.0} {:5.0} sink {:.2} {:.2} grip {:.2} | {:?}",
+        k.velocity().length(),
+        deg(n.y.acos()),
+        angle(down, f.heading),
+        deg(f.lean),
+        deg(c.lean),
+        deg(0.5 * (f.edge[0] + f.edge[1])),
+        deg(c.edge),
+        deg(f.skid),
+        f.yaw_rate,
+        angle(f.heading, k.upper.pose.forward()),
+        push,
+        f.offset.y,
+        f.offset.z,
+        deg(k.upper.pose.up().dot(f.heading).asin()),
+        k.skis[0].report.load,
+        k.skis[1].report.load,
+        k.skis[0].report.depth_mid,
+        k.skis[1].report.depth_mid,
+        f.grip,
+        sim.fall(),
+    );
 }
 
 fn run(world: &World, drop: usize, stick: Stick, setup: Setup) -> Run {
@@ -71,6 +114,7 @@ fn run(world: &World, drop: usize, stick: Stick, setup: Setup) -> Run {
         speed: 2.5,
     };
     let mut sim = Sim::with_tuning(world, spawn, setup, knobs::tuned());
+    let trace = std::env::var("TRACE").is_ok();
     let mut r = Run::default();
     let (mut edged, mut asked, mut wags, mut last) = (0.0, 0.0, 0.0, None::<f64>);
     for i in 0..(SECONDS / TICK) as usize {
@@ -81,10 +125,20 @@ fn run(world: &World, drop: usize, stick: Stick, setup: Setup) -> Run {
             &InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default()),
         );
         let s = sim.snapshot();
-        if s.mode != SkierMode::Skiing {
+        if trace && i % 100 == 0 || sim.fall().is_some() && trace {
+            show(world, &sim, t);
+        }
+        // Being in the air is not a fall.
+        if sim.fall().is_some() {
+            r.speed = s.velocity.length();
             break;
         }
         r.stood = t + TICK;
+        if s.mode != SkierMode::Skiing {
+            r.air += TICK;
+            last = None;
+            continue;
+        }
         if i % 10 != 0 {
             continue;
         }
@@ -132,6 +186,15 @@ fn main() {
         seed: preset.seed,
         ..Setup::default()
     });
+    let setup = Setup {
+        wind: setup.wind * env("WIND").parse().unwrap_or(1.0),
+        assist: match env("ASSIST").as_str() {
+            "0" => Assist::Raw,
+            "2" => Assist::TrainingWheels,
+            _ => Assist::SkilledLegs,
+        },
+        ..setup
+    };
 
     let only = env("ONLY");
     let drops: Vec<usize> = env("DROPS")
@@ -171,7 +234,7 @@ fn main() {
         let n = all.len() as f64;
         let mean = |f: fn(&Run) -> f64| all.iter().map(f).sum::<f64>() / n;
         println!(
-            "{name:22} falls {:3}/{:<3} stood {:4.1} s  skid {:4.0}  chest off skis {:4.0}  chest swing {:4.0}/s  wags {:4.1}",
+            "{name:22} falls {:3}/{:<3} stood {:4.1} s  skid {:4.0}  chest off skis {:4.0}  chest swing {:4.0}/s  wags {:4.1}  air {:4.1} s  at {:2.0} m/s",
             all.iter().filter(|r| r.stood < SECONDS - 0.01).count(),
             all.len(),
             mean(|r| r.stood),
@@ -179,6 +242,8 @@ fn main() {
             mean(|r| r.twist),
             mean(|r| r.swing),
             mean(|r| r.wag),
+            mean(|r| r.air),
+            mean(|r| r.speed),
         );
     };
     let of = |keep: &dyn Fn(&(usize, &str, Stick)) -> bool| -> Vec<Run> {

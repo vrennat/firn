@@ -904,8 +904,10 @@ fn turned(game: &mut GameSession, trace: bool, stick: impl Fn(f64) -> [f64; 3]) 
         game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
         let s = game.ride.snapshot();
         if s.mode != SkierMode::Skiing {
-            out.falls += usize::from(skiing);
-            skiing = false;
+            // Leaving the ground is not a fall.
+            let down = s.mode != SkierMode::Airborne;
+            out.falls += usize::from(down && skiing);
+            skiing &= !down;
             (last, sum) = (0.0, 0.0);
             continue;
         }
