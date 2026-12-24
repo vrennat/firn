@@ -246,9 +246,12 @@ fn paint_place(
                 from += part.len();
             }
         }
-        for (n, (_, line)) in (1..).zip(&place.lines) {
-            let (at, _) = relief.ground(&view, line[0].x, line[0].y);
-            number(painter, theme, view.at(at), n, scale);
+        let mut dots: Vec<Pos2> = (place.lines.iter())
+            .map(|(_, line)| view.at(relief.ground(&view, line[0].x, line[0].y).0))
+            .collect();
+        spread(&mut dots, 18.0 * scale);
+        for (n, &at) in (1..).zip(&dots) {
+            number(painter, theme, at, n, scale);
         }
     } else {
         painter.text(
@@ -320,6 +323,28 @@ fn paint_place(
             FontId::proportional(10.5 * scale),
             theme.text_muted(),
         );
+    }
+}
+
+/// Pushes dots that cover each other apart until they are `room` away from each
+/// other. Lines often start close together.
+fn spread(dots: &mut [Pos2], room: f32) {
+    for _ in 0..24 {
+        for i in 0..dots.len() {
+            for j in i + 1..dots.len() {
+                let apart = dots[j] - dots[i];
+                let near = room - apart.length();
+                if near > 0.0 {
+                    let way = if apart.length() > 0.01 {
+                        apart.normalized()
+                    } else {
+                        vec2(1.0, 0.0)
+                    };
+                    dots[i] -= way * near * 0.5;
+                    dots[j] += way * near * 0.5;
+                }
+            }
+        }
     }
 }
 
@@ -400,6 +425,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn numbers_never_cover_each_other() {
+        let at = |x: f32, y: f32| pos2(x, y);
+        let mut dots = [
+            at(0.0, 0.0),
+            at(0.0, 0.0),
+            at(3.0, 1.0),
+            at(8.0, 9.0),
+            at(90.0, 0.0),
+        ];
+        spread(&mut dots, 18.0);
+        for (i, a) in dots.iter().enumerate() {
+            for b in &dots[..i] {
+                assert!(a.distance(*b) > 17.0, "{dots:?}");
+            }
+        }
+        assert_eq!(dots[4], at(90.0, 0.0));
     }
 
     #[test]
