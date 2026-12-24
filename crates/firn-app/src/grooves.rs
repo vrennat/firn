@@ -598,9 +598,12 @@ mod tests {
         let [firm_deep, ice_deep] = [&firm, &ice].map(|s| mean(s, &deep, middle.clone()));
         assert!((0.001..0.004).contains(&firm_deep), "{firm_deep}");
         assert!(ice_deep < 0.0008, "{ice_deep}");
-        for (shot, least) in [(&firm, 0.05), (&ice, 0.03)] {
-            assert!(mean(shot, &loose, middle.clone()) > least);
-        }
+        // Crumbs lie on firm snow. The dust on ice is white and flat.
+        let [crumbs, bumps] = [&firm, &ice].map(|s| mean(s, &loose, middle.clone()));
+        assert!(crumbs > 0.02 && bumps < 0.25 * crumbs, "{crumbs} {bumps}");
+        let white = |t: &[u8; 4]| f32::from(u8::from((51..200).contains(&t[2])));
+        let [none, dust] = [&firm, &ice].map(|s| mean(s, &white, middle.clone()));
+        assert!(none == 0. && (0.1..0.9).contains(&dust), "{none} {dust}");
         // In powder nothing but lumps beside the trough.
         assert_eq!(mean(&soft, &dark, 0..256), 0.);
         assert_eq!(mean(&soft, &deep, 0..256), 0.);
