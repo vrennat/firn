@@ -11,7 +11,7 @@ fn rangeVertex(world:vec3f,n:vec3f,slope:f32)->Summit{
     // Overlapping skirts enclose the valley even when the clipmap scrolls.
     let r=max(abs(p.x),abs(p.z));
     p.y-=mix(180.,4.,smoothstep(830.,1320.,r));
-    return Summit(frame.vp*vec4f(p,1),p,n,slope);
+    return Summit(onScreen(p),p,n,slope);
 }
 
 @fragment fn alpine(s:Summit)->@location(0) vec4f{

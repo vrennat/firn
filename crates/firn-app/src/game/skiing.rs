@@ -249,6 +249,9 @@ impl GameSession {
         if actions.free_orbit {
             self.apply_command(UiCommand::ReplayToggleOrbit);
         }
+        if actions.replay_view {
+            self.apply_command(UiCommand::ReplayNextView);
+        }
         if let Some(player) = &mut self.replay_player {
             if player.is_free_orbit() {
                 let yaw = (look.x + input.steer()) * dt_clamped * 1.8;
@@ -272,10 +275,64 @@ impl GameSession {
                 }
                 self.queue_replay_spray(&frame);
                 self.queue_replay_marks(&frame);
-                self.last_view = View::from_replay(&frame);
+                self.last_view = match &mut self.replay_camera {
+                    Some(camera) if !frame.free_orbit => {
+                        // The same cameras as in play, over the recorded run.
+                        let step = frame.snapshot.time - self.last_snapshot.time;
+                        if !(0.0..0.25).contains(&step) {
+                            camera.reset_cut();
+                        }
+                        let still = Default::default();
+                        camera.update(&frame.snapshot, &*self.ride.hill, step, still, DVec2::ZERO)
+                    }
+                    _ => View::from_replay(&frame),
+                };
                 self.last_snapshot = frame.snapshot.clone();
                 self.last_replay_frame = Some(frame);
             }
+        }
+    }
+
+    /// From the director's shots to every view to ski with, and back.
+    pub(super) fn next_replay_view(&mut self) {
+        let views = CameraPreset::ALL;
+        let next = match &self.replay_camera {
+            None => Some(views[0]),
+            Some(camera) => views
+                .iter()
+                .position(|&v| CamMode::from_preset(v) == camera.mode)
+                .and_then(|i| views.get(i + 1))
+                .copied(),
+        };
+        self.replay_camera = next.map(|view| {
+            let mut camera = self.camera.clone();
+            camera.set_mode(CamMode::from_preset(view));
+            camera.reset_cut();
+            camera
+        });
+        self.camera_cut_needed = true;
+        let name = next.map_or("Director", CameraPreset::label);
+        self.show_banner(format!("Camera: {name}"), 1.4);
+    }
+
+    /// The view to draw, with the player's share of the motion blur.
+    pub fn view(&self) -> View {
+        let mut view = self.last_view;
+        view.shot.shutter *= self.settings.blur();
+        view
+    }
+
+    /// Focus distance and f-stop of the shot in a replay, 0 for a deep focus.
+    pub fn focus(&self) -> (f32, f32) {
+        match &self.last_replay_frame {
+            Some(f)
+                if self.screen == Screen::Replay
+                    && !self.settings.reduced_motion
+                    && (self.replay_camera.is_none() || f.free_orbit) =>
+            {
+                (f.focus_distance, f.aperture)
+            }
+            _ => (0.0, 0.0),
         }
     }
 

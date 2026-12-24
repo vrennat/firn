@@ -1,16 +1,81 @@
-//! A moment of a run from its log, drawn with today's renderer:
+//! Moments of a run from its log, drawn with today's renderer:
 //! `RUN=run.csv AT=36.9 EYE=0.5,-3.5,1.5 firn --capture run --out dir`.
-//! `EYE` is where the camera stands from the skis, m: along them, down the
-//! hill, and up.
-use super::{Gpu, Renderer, Ride, read_pixels, save};
-use crate::{game::loader::load_or_generate_sync, runlog::Run};
-use firn_sim::{sim::TICK, test_hill::Lane};
+//!
+//! | Variable | Meaning |
+//! | --- | --- |
+//! | `AT` | One or more moments, s, with commas between them |
+//! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase` |
+//! | `SUN` | `dawn`, `morning`, `midday`, `lowsun` or `alpenglow` |
+//! | `MURK` | How thick the weather is, 0 to 1. The skier's run stays the same |
+//! | `OLD` | `1` for the classic picture and chase view, to compare |
+//! | `STRIP` | Pictures of this many frames in a row at each moment |
+//! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
+use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
+use crate::{game::loader::load_or_generate_sync, runlog::Run, settings::TimeOfDay};
+use firn_sim::{sim::TICK, snapshot::Snapshot, test_hill::Lane};
 use glam::DVec3;
-use std::path::Path;
+use std::{fmt::Write, path::Path, time::Instant};
 
 /// Drawn before the picture, s, so that the snow and the powder clouds hold
 /// everything they would in play.
 const LEAD: f64 = 8.;
+/// Ticks in a drawn frame at 60 frames a second.
+const TICKS: usize = 16;
+/// Frames skipped before the first is timed, while pipelines and buffers settle.
+const SETTLE: usize = 60;
+
+enum Eye {
+    /// Along the skis, down the hill and up, m.
+    Fixed([f64; 3]),
+    Game(Box<Camera>),
+}
+
+impl Eye {
+    fn parse(text: &str) -> Result<Self, String> {
+        let at: Vec<f64> = text.split(',').filter_map(|v| v.parse().ok()).collect();
+        if let [along, down, up] = at[..] {
+            return Ok(Self::Fixed([along, down, up]));
+        }
+        let mut camera = Camera::default();
+        crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
+        let mode = crate::camera::Mode::named(text)
+            .ok_or("EYE is along,down,up or the name of a camera view")?;
+        camera.set_mode(mode);
+        Ok(Self::Game(Box::new(camera)))
+    }
+
+    fn view(&mut self, s: &Snapshot, ride: &Ride, dt: f64) -> crate::camera::View {
+        match self {
+            Self::Game(camera) => {
+                camera.update(s, &*ride.hill, dt, Default::default(), Default::default())
+            }
+            Self::Fixed([along, down, up]) => {
+                let mid = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+                let n = ride.hill.surface(mid.x, mid.z).normal();
+                let fall = (n * n.y - DVec3::Y).normalize_or(DVec3::Z);
+                let front = (s.skis[0].pose.q * DVec3::Z).normalize_or(DVec3::Z);
+                let offset = front * *along + fall * *down + n * *up;
+                crate::camera::View {
+                    eye: mid + offset,
+                    direction: (n * 0.45 - offset).normalize(),
+                    fov: 50.,
+                    roll: 0.,
+                    ..Default::default()
+                }
+            }
+        }
+    }
+}
+
+fn daylight(renderer: &mut Renderer, name: &str) -> Result<(), String> {
+    let time = TimeOfDay::ALL
+        .into_iter()
+        .find(|t| t.label().replace(' ', "").eq_ignore_ascii_case(name))
+        .ok_or("unknown time of day")?;
+    let c = &mut renderer.cfg;
+    (c.sun, c.direct, c.ambient, c.exposure) = time.lighting();
+    Ok(())
+}
 
 pub(super) fn run(
     out: &Path,
@@ -18,15 +83,32 @@ pub(super) fn run(
     texture: &wgpu::Texture,
     mut renderer: Renderer,
 ) -> Result<(), String> {
-    let env = |name: &str| std::env::var(name).map_err(|_| format!("set {name}"));
+    let set = |name: &str| std::env::var(name).ok();
+    let env = |name: &str| set(name).ok_or(format!("set {name}"));
     let text = std::fs::read_to_string(env("RUN")?).map_err(|e| e.to_string())?;
-    let end: f64 = env("AT")?.parse().map_err(|_| "AT is in seconds")?;
-    let eye: Vec<f64> = (env("EYE").unwrap_or("0.8,-3.6,1.9".into()).split(','))
-        .filter_map(|v| v.parse().ok())
-        .collect();
-    let [along, down, up] = eye[..] else {
-        return Err("EYE is along,down,up".into());
-    };
+    let mut moments = (env("AT")?.split(','))
+        .map(|v| v.parse().map(|at: f64| (at / TICK) as usize))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "AT is in seconds")?;
+    moments.sort_unstable();
+    let mut eye = Eye::parse(&set("EYE").unwrap_or("0.8,-3.6,1.9".into()))?;
+    crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
+    if set("OLD").is_some() {
+        renderer.cfg.old = true;
+        if let Eye::Game(camera) = &mut eye {
+            camera.old = true;
+        }
+    }
+    if let Some(name) = set("SUN") {
+        daylight(&mut renderer, &name)?;
+    }
+    if let Some(murk) = set("MURK") {
+        renderer.cfg.storm = murk.parse().map_err(|_| "MURK is a number")?;
+        renderer.cfg.snowfall = renderer.cfg.storm;
+    }
+    let strip = set("STRIP").map_or(Ok(1), |n| n.parse::<usize>());
+    let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
+    let times = set("TIMES");
     let run = Run::parse(&text)?;
     let h = run.header;
     let (start, inputs) = run.legs.into_iter().next().ok_or("the run is empty")?;
@@ -40,49 +122,83 @@ pub(super) fn run(
     ride.reset_sim(start.spawn, h.setup, h.skier, h.snow);
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
-    let ticks = ((end / TICK) as usize).min(inputs.len());
-    let first = ticks.saturating_sub((LEAD / TICK) as usize);
+    let size = [extent.width, extent.height];
+    let last = *moments.last().ok_or("AT is empty")? + strip * TICKS;
+    let last = last.min(inputs.len());
+    let first = moments[0].saturating_sub((LEAD / TICK) as usize);
     for input in &inputs[..first] {
         ride.advance(TICK, *input);
     }
-    for frame in inputs[first..ticks].chunks(16) {
+    let wait = || {
+        (gpu.device.poll(wgpu::PollType::wait_indefinitely()))
+            .map(drop)
+            .map_err(|e| e.to_string())
+    };
+    let mut table = format!(
+        "time,speed_mps,sim_ms,clip_ms,cpu_ms,gpu_ms,frame_ms,{}\n",
+        crate::timing::NAMES.join(",")
+    );
+    let mut tick = first;
+    for (n, frame) in inputs[first..last].chunks(TICKS).enumerate() {
+        let timed = times.is_some() && n >= SETTLE;
+        if timed {
+            renderer.timer = crate::timing::Timer::new(&gpu.device);
+        }
+        let began = Instant::now();
+        let ms = || began.elapsed().as_secs_f64() * 1e3;
         for input in frame {
             ride.advance(TICK, *input);
         }
         let s = ride.snapshot().clone();
-        let mid = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
-        let n = ride.hill.surface(mid.x, mid.z).normal();
-        let fall = (n * n.y - DVec3::Y).normalize_or(DVec3::Z);
-        let front = (s.skis[0].pose.q * DVec3::Z).normalize_or(DVec3::Z);
-        let offset = front * along + fall * down + n * up;
-        let view = crate::camera::View {
-            eye: mid + offset,
-            direction: (n * 0.45 - offset).normalize(),
-            fov: 50.,
-            roll: 0.,
+        let sim = ms();
+        let view = eye.view(&s, &ride, TICK * frame.len() as f64);
+        renderer.draw(gpu, &target, size, &mut ride, &s, view);
+        let cpu = ms();
+        wait()?;
+        let whole = ms();
+        if timed {
+            let mut timer = renderer.timer.take().ok_or("GPU timestamps unavailable")?;
+            timer.resolve_ready(gpu);
+            wait()?;
+            // A frame now and then comes back without its clock. Leave it out.
+            let (Some(span), Some(passes)) = (timer.span_ms(), timer.sample()) else {
+                continue;
+            };
+            writeln!(
+                table,
+                "{:.3},{:.2},{sim:.4},{:.4},{cpu:.4},{span:.4},{whole:.4},{}",
+                s.time,
+                s.velocity.length(),
+                renderer.fill_ms,
+                passes.map(|x| format!("{x:.4}")).join(",")
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tick += frame.len();
+        let Some(&at) = moments.iter().rfind(|&&at| at <= tick) else {
+            continue;
         };
-        renderer.draw(
-            gpu,
-            &target,
-            [extent.width, extent.height],
-            &mut ride,
-            &s,
-            view,
+        let k = (tick - at) / TICKS;
+        if times.is_some() || k >= strip {
+            continue;
+        }
+        let name = match (moments.len(), strip) {
+            (1, 1) => "run.png".into(),
+            (_, 1) => format!("run-{:.2}.png", at as f64 * TICK),
+            _ => format!("run-{:.2}-{k:02}.png", at as f64 * TICK),
+        };
+        eprintln!(
+            "{name}: {:.2} s {:?} at {:.1} {:.1}, {:.2} m/s",
+            s.time,
+            s.mode,
+            s.com.x,
+            s.com.z,
+            s.velocity.length()
         );
-        (gpu.device.poll(wgpu::PollType::wait_indefinitely())).map_err(|e| e.to_string())?;
+        save(&out.join(name), extent, &read_pixels(gpu, texture, extent))?;
     }
-    let s = ride.snapshot();
-    eprintln!(
-        "{:.2} s {:?} at {:.1} {:.1}, {:.2} m/s",
-        s.time,
-        s.mode,
-        s.com.x,
-        s.com.z,
-        s.velocity.length()
-    );
-    save(
-        &out.join("run.png"),
-        extent,
-        &read_pixels(gpu, texture, extent),
-    )
+    match times {
+        Some(name) => std::fs::write(out.join(name), table).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
 }

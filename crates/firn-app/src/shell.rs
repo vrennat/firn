@@ -5,8 +5,9 @@ use crate::{
     controls::{Controls, InputDevice, InputOptions, MenuActions},
     game::{GameSession, Screen},
     haptics::{HapticsConfig, HapticsController, HapticsSink},
+    pace::{Budget, Clock},
     render::{Gpu, Renderer},
-    settings::{Reload, Settings as RenderSettings, Storage, UserSettings, default_storage},
+    settings::{Reload, Storage, UserSettings, default_storage},
     ui::{UiOverlay, prompts::PadStyle},
 };
 use firn_sim::input::InputFrame;
@@ -32,37 +33,6 @@ pub fn now() -> f64 {
     #[cfg(target_arch = "wasm32")]
     {
         web_sys::window().unwrap().performance().unwrap().now() * 0.001
-    }
-}
-
-#[derive(Default)]
-struct Budget {
-    late: u8,
-    steady: u16,
-}
-
-impl Budget {
-    fn adapt(&mut self, dt: f64, c: &mut RenderSettings) {
-        if !c.dynamic || c.era {
-            return;
-        }
-        if dt > 0.0185 {
-            self.steady = 0;
-            self.late += 1;
-            if self.late >= 4 {
-                c.scale = (c.scale * 0.85).max(c.scale.min(0.5625));
-                c.particles = (c.particles * 0.68).max(0.25);
-                self.late = 0;
-            }
-        } else {
-            self.late = self.late.saturating_sub(1);
-            self.steady += 1;
-            if self.steady >= 150 {
-                c.scale = (c.scale + 0.03125).min(1.);
-                c.particles = (c.particles + 0.0625).min(1.);
-                self.steady = 0;
-            }
-        }
     }
 }
 
@@ -93,6 +63,15 @@ struct Game {
     check: f64,
     settings_retry_at: f64,
     budget: Budget,
+    clock: Clock,
+    #[cfg(not(target_arch = "wasm32"))]
+    pace: crate::pace::Pace,
+    /// Seconds between two refreshes of the screen.
+    #[cfg(not(target_arch = "wasm32"))]
+    refresh: f64,
+    /// What the processor and the graphics chip worked on the last frame, s.
+    #[cfg(not(target_arch = "wasm32"))]
+    work: [f64; 2],
     /// Fullscreen state last requested or observed.
     #[cfg(not(target_arch = "wasm32"))]
     fullscreen: bool,
@@ -121,7 +100,13 @@ impl Game {
             cfg.format = fmt;
         }
         surface.configure(&gpu.device, &cfg);
-        let renderer = Renderer::new(&gpu, cfg.format);
+        #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
+        let mut renderer = Renderer::new(&gpu, cfg.format);
+        // The size of the picture goes by what the graphics chip needs for it.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            renderer.timer = crate::timing::Timer::new(&gpu.device);
+        }
         let ui = UiOverlay::new_windowed(&gpu, &window, cfg.format);
 
         let storage = default_storage();
@@ -164,6 +149,13 @@ impl Game {
             check: 0.,
             settings_retry_at: 0.0,
             budget: Budget::default(),
+            clock: Clock::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pace: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            refresh: 1.0 / 60.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            work: [0.0; 2],
             #[cfg(not(target_arch = "wasm32"))]
             fullscreen: false,
         })
@@ -172,11 +164,6 @@ impl Game {
     #[cfg(not(target_arch = "wasm32"))]
     fn toggle_panel(&mut self) {
         self.tuning_open = !self.tuning_open;
-        if self.tuning_open {
-            self.renderer.timer = crate::timing::Timer::new(&self.gpu.device);
-        } else {
-            self.renderer.timer = None;
-        }
     }
 
     fn unlock_audio(&mut self) {
@@ -242,7 +229,14 @@ impl Game {
     fn draw(&mut self, el: &ActiveEventLoop) {
         self.window.request_redraw();
         #[cfg(not(target_arch = "wasm32"))]
-        self.sync_window();
+        {
+            self.sync_window();
+            if self.session.settings.vsync {
+                // Before reading the controls, so that waiting adds no delay.
+                let wait = self.pace.wait(now(), self.refresh);
+                std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+            }
+        }
         let frame = match self.surface.get_current_texture() {
             Frame::Success(f) | Frame::Suboptimal(f) => f,
             Frame::Lost | Frame::Outdated => {
@@ -258,14 +252,42 @@ impl Game {
             self.reload[1].update("camera.ron", &mut self.session.camera.cfg);
             self.reload[2].update("ui.ron", &mut self.ui.theme);
             self.session.sync_settings_to_subsystems();
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(hz) = (self.window.current_monitor())
+                .and_then(|m| m.refresh_rate_millihertz())
+                .filter(|hz| *hz > 0)
+            {
+                self.refresh = 1e3 / f64::from(hz);
+            }
         }
         let dt = (time - self.previous).clamp(0.0, 0.1);
         self.previous = time;
-        self.budget.adapt(dt, &mut self.session.render_cfg);
+        #[cfg(not(target_arch = "wasm32"))]
+        let room = self.pace.room(self.refresh);
+        #[cfg(target_arch = "wasm32")]
+        let room = 1.0 / 60.0;
+        let cfg = &mut self.session.render_cfg;
+        match &self.renderer.timer {
+            // The clock answers every few frames.
+            Some(timer) => {
+                if let Some(ms) = timer.take_span_ms() {
+                    self.budget.adapt(dt, Some(ms), room, cfg);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        self.work[1] = f64::from(ms) * 1e-3;
+                    }
+                }
+            }
+            None => self.budget.adapt(dt, None, room, cfg),
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pace.observe(dt, self.work, self.refresh);
         if dt > 0.0 {
             let fps = &mut self.session.fps;
             *fps += (1.0 / dt as f32 - *fps) * 0.08;
         }
+
+        let dt = self.clock.step(dt);
 
         let had_pad =
             self.input.last_device() == InputDevice::Gamepad && self.input.gamepad_connected();
@@ -308,10 +330,6 @@ impl Game {
         #[cfg(target_arch = "wasm32")]
         let sim_ms = (now() - sim_t0) * 1000.0;
         self.renderer.cfg = self.session.render_cfg;
-        // The renderer's config is copied back after the panel edits it. Keep the
-        // tuned blur aside so that turning blur on again restores it.
-        let hidden_blur = (!self.session.settings.blur_enabled())
-            .then(|| std::mem::replace(&mut self.renderer.cfg.motion_blur, 0.));
         if self.session.take_camera_cut() {
             self.renderer.camera_cut();
         }
@@ -383,7 +401,7 @@ impl Game {
         let draw_t0 = now();
         if !matches!(self.session.screen, Screen::Loading { .. }) {
             let snap = self.session.last_snapshot.clone();
-            let view = self.session.last_view;
+            let view = self.session.view();
             let (clear_spray, spray) = self.session.take_pending_spray();
             if clear_spray || !spray.is_empty() {
                 self.renderer.emit_spray(&self.gpu, clear_spray, &spray);
@@ -398,14 +416,8 @@ impl Game {
             } else {
                 None
             };
-            if self.session.screen == Screen::Replay
-                && !self.session.settings.reduced_motion
-                && let Some(rf) = &self.session.last_replay_frame
-            {
-                self.renderer.set_dof(rf.focus_distance, rf.aperture);
-            } else {
-                self.renderer.set_dof(0.0, 0.0);
-            }
+            let (distance, aperture) = self.session.focus();
+            self.renderer.set_dof(distance, aperture);
             let replay_tiles = self.session.replay_tiles.as_mut();
             self.renderer.draw_with_snow(
                 &self.gpu,
@@ -471,9 +483,6 @@ impl Game {
             )
         };
         self.session.render_cfg = self.renderer.cfg;
-        if let Some(blur) = hidden_blur {
-            self.session.render_cfg.motion_blur = blur;
-        }
         self.session.apply_command(ui_cmd);
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -513,6 +522,10 @@ impl Game {
         }
         self.window.pre_present_notify();
         self.gpu.queue.present(frame);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.work[0] = now() - time;
+        }
 
         if self.session.quit_requested {
             self.shutdown();
@@ -869,9 +882,6 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
                    device: InputDevice|
      -> Result<(), String> {
         renderer.cfg = session.render_cfg;
-        if !session.settings.blur_enabled() {
-            renderer.cfg.motion_blur = 0.;
-        }
         if session.take_camera_cut() {
             renderer.camera_cut();
         }
@@ -880,7 +890,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             renderer.emit_spray(&gpu, clear_spray, &spray);
         }
         let snap = session.last_snapshot.clone();
-        let view = session.last_view;
+        let view = session.view();
         renderer.draw(&gpu, &target, size, &mut session.ride, &snap, view);
         ui.draw_headless(&gpu, &target, size, pixels_per_point, session, device);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();
@@ -1521,25 +1531,5 @@ mod tests {
             MenuActions::default(),
         );
         assert!(session.ride.pin().is_none());
-    }
-
-    #[test]
-    fn quality_is_quick_to_shed_and_slow_to_return() {
-        let mut c = RenderSettings::default();
-        let mut b = Budget::default();
-        for _ in 0..4 {
-            b.adapt(0.023, &mut c);
-        }
-        assert!(c.scale < 0.9 && c.particles < 0.8);
-        let low = c;
-        for _ in 0..149 {
-            b.adapt(0.016, &mut c);
-        }
-        assert_eq!(c.particles, low.particles);
-        assert_eq!(c.scale, low.scale);
-        b.adapt(0.016, &mut c);
-        assert!(
-            c.particles > low.particles && c.particles < 1. && c.scale > low.scale && c.scale < 1.
-        );
     }
 }

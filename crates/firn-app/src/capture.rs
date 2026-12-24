@@ -305,7 +305,7 @@ fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), S
     writer.finish().map_err(|e| e.to_string())
 }
 
-fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {
+pub(crate) fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {
     let Extent3d { width, height, .. } = extent;
     let stride = (width * 4).next_multiple_of(256);
     let buffer = gpu.device.create_buffer(&BufferDescriptor {

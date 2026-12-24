@@ -50,7 +50,7 @@ fn hg(mu: f32, g: f32) -> f32 {
     let across = dir.y * right - dir.x * up;
     // Clamp sub-pixel grains to ~0.85 px with area-preserving alpha fade so
     // fine spray shimmers smoothly instead of flickering between pixel centres.
-    let centerClip = frame.vp * vec4f(d.p.xyz, 1.);
+    let centerClip = straight(d.p.xyz);
     let pxWorld = max(0., centerClip.w) * length(frame.inverse[1].xyz) * frame.viewport.w;
     var r = d.p.w;
     if d.info.y < .5 && pxWorld > 0. {
@@ -74,7 +74,7 @@ fn hg(mu: f32, g: f32) -> f32 {
     let phase = hg(mu, 0.62) * 3.8;
     let color = frame.ambient.xyz * 1.38 + (lit * .69 + phase * mix(1.0, .38, saturate(d.info.y))) * frame.direct.xyz;
     let mist = d.info.y == 1. && spindrift == 0.;
-    return Sprite(frame.vp * vec4f(p, 1.), uv, vec4f(d.info.xyz, r), color * select(1., 1.23, mist));
+    return Sprite(onScreen(p), uv, vec4f(d.info.xyz, r), color * select(1., 1.23, mist));
 }
 
 @fragment fn mist(t: Sprite) -> @location(0) vec4f {

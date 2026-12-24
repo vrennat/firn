@@ -54,6 +54,10 @@ pub struct MenuActions {
     pub tab_prev: bool,
     pub tab_next: bool,
     pub camera_cycle: bool,
+    /// The next view in a replay, where the camera button changes the shot.
+    pub replay_view: bool,
+    /// Between the new and the classic picture.
+    pub picture: bool,
     pub look_back: bool,
     pub action_x: bool,
     pub action_y: bool,
@@ -575,6 +579,8 @@ impl Controls {
             tab_prev: key_edge(KeyQ) || pad_edge(pad.lb, self.prev_pad.lb),
             tab_next: key_edge(KeyE) || pad_edge(pad.rb, self.prev_pad.rb),
             camera_cycle: key_edge(KeyC) || pad_edge(pad.rb, self.prev_pad.rb),
+            replay_view: key_edge(KeyC) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
+            picture: key_edge(KeyV),
             look_back: key_edge(KeyL)
                 || key_edge(Tab)
                 || pad_edge(pad.select, self.prev_pad.select),

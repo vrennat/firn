@@ -188,7 +188,7 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
         p.y=mix(partSnow(p),p.y,smoothstep(.20,.40,origin.z*(1.+morph)));
     }
     slope = mix(slope, data.yz, blend);
-    return Tile(frame.vp * vec4f(p, 1), p, normalize(vec3f(-slope.x, 1, -slope.y)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), cut, vec4f(data.w, deep, data.yz));
+    return Tile(onScreen(p), p, normalize(vec3f(-slope.x, 1, -slope.y)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), cut, vec4f(data.w, deep, data.yz));
 }
 
 // One world-anchored facet per cell. Project its offset on the local
@@ -255,7 +255,7 @@ fn surfaceColor(t:Tile)->vec4f{
     // Project last frame's pixel travel onto the local rib phase. The
     // rib footprint is the sum of spatial and shutter-time footprints.
     let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
-    let clip = frame.vp * vec4f(t.p, 1.);
+    let clip = straight(t.p);
     let old = frame.previous * clip;
     let viewport = frame.viewport.xy;
     let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
@@ -268,8 +268,8 @@ fn surfaceColor(t:Tile)->vec4f{
     if far>0. {
         let n=normalize(t.normal);
         let lit=terrainLight(t.p);
-        let bounce=frame.ambient.rgb*(.71+.34*n.y+.15*n.x);
-        let key=frame.direct.rgb*lit*smoothstep(-.15,.76,dot(n,sun));
+        let bounce=frame.ambient.rgb*mix(.71+.34*n.y+.15*n.x,.10+1.05*skyOn(n),frame.look.x);
+        let key=frame.direct.rgb*lit*mix(smoothstep(-.15,.76,dot(n,sun)),sunOn(dot(n,sun)),frame.look.x);
         let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
         landscape=alpineFace(w,n,lit,snow);
         let arch=history(p,footprint);
@@ -347,12 +347,10 @@ fn surfaceColor(t:Tile)->vec4f{
     + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
     let n = normalize(ground + crumb*.30 - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
-    let wrapped = saturate((dot(n, sun) + .16) / 1.16);
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken);
     let lit = softSunlight(t.p, n, deep) * shade;
-    let glow = lit * smoothstep(.03, .66, wrapped) * (1. - mix(.88, .30, deep) * cavity);
-    let bounce = dot(n, normalize(vec3f(-sun.x, 0.85, -sun.z)));
-    let sky = frame.ambient.rgb * (.49 + .28 * n.y + .34*bounce + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
+    let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .30, deep) * cavity);
+    let sky = frame.ambient.rgb * (skyOn(n) + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
     let light = frame.direct.rgb * glow;
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);

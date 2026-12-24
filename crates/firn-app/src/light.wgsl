@@ -14,10 +14,21 @@ struct Frame {
     previous: mat4x4f,
     sky: array<vec4f, 32>,
     viewport: vec4f,
-    skiContacts: array<array<vec4f,2>,2>
+    skiContacts: array<array<vec4f,2>,2>,
+    lens: vec4f,
+    // The picture since 2026-12-24, 1, or the classic one, 0.
+    look: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+
+// Where a point, from the camera in world axes, lands on the picture. Everything
+// that is drawn has to go through here, or it stands beside the ground it is on
+// when the camera has a wide lens. `straight` is the same without the lens.
+fn onScreen(p: vec3f) -> vec4f {return bend(straight(p), frame.lens);}
+fn straight(p: vec3f) -> vec4f {return frame.vp * vec4f(p, 1.);}
+// The way a pixel looks, 1 m deep. `at` runs from -1 to 1, up and right.
+fn lookAlong(at: vec2f) -> vec3f {return (frame.inverse * vec4f(unbend(at, frame.lens), 0., 1.)).xyz;}
 
 fn hash(p: vec2f) -> f32 {
     var q = fract(vec3f(p.xyx) * vec3f(.1031, .1030, .0973));
@@ -31,6 +42,22 @@ fn noise(p: vec2f) -> f32 {
     let u = f * f * (3. - 2. * f);
     return mix(mix(hash(i), hash(i + vec2f(1, 0)), u.x), mix(hash(i + vec2f(0, 1)), hash(i + 1.), u.x), u.y);
 }
+
+// How much of the sun a slope takes, by the cosine between them. The classic
+// curve is full from 53 degrees on, which leaves a sunny slope without bumps.
+fn sunOn(facing: f32) -> f32 {
+    let wrapped = saturate((facing + .16) / 1.16);
+    let full = smoothstep(.03, .66, wrapped);
+    return mix(full, .58 * full + .44 * wrapped, frame.look.x);
+}
+// How much of the sky a slope takes: more on the side away from the sun and
+// from above, so that bumps also show in shade and under cloud.
+fn skyOn(n: vec3f) -> f32 {
+    let bounce = dot(n, normalize(vec3f(-frame.sun.x, .85, -frame.sun.z)));
+    return mix(.49 + .28 * n.y + .34 * bounce, .33 + .28 * n.y + .72 * bounce, frame.look.x);
+}
+// Under cloud the air between is as grey as the sky.
+fn murk(mist: vec3f) -> vec3f {return mix(mist, vec3f(.39, .5, .73), frame.sun.w * frame.look.x);}
 
 @group(1) @binding(0) var shadows: texture_depth_2d_array;
 @group(1) @binding(1) var comparison: sampler_comparison;
@@ -115,12 +142,26 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
             c=mix(c,ice,(1.-smoothstep(-3.,8.,bank))*smoothstep(385.,740.,d)*(1.-smoothstep(1580.,1700.,abs(x))));
         }
     }
+    return farAir(p,c);
+}
+// The air between the camera and something `p` away of colour `c`: thin and blue
+// in the heights, thicker in the valleys, grey in a storm.
+fn farAir(p:vec3f,c:vec3f)->vec3f{
+    let d=length(p);
+    let w=p+frame.eye.xyz;
+    let altitude=w.y+select(1870.,0.,frame.baked.z>0.);
+    let field=noise(mat2x2f(.8,.6,-.6,.8)*w.xz*.0026);
     let scatter=pow(saturate(dot(normalize(p),frame.sun.xyz)),8.);
     let valley=1.-smoothstep(1450.,2730.,altitude+field*128.);
     let blue=mix(vec3f(.084,.26,.65),vec3f(.4,.68,1.),smoothstep(2000.,32000.,d));
     let mist=mix(blue,vec3f(.41,.657,.985),valley*.72)+vec3f(.84,.61,.36)*scatter;
-    let optical=(.000043*d+(.23+valley*.41)*smoothstep(0.,4000.,d)+valley*.39*smoothstep(2000.,12000.,d))*frame.ambient.w/.00043;
-    return mix(c,mist,1.-exp(-optical));
+    let thick=(.23+valley*.41)*smoothstep(0.,4000.,d)+valley*.39*smoothstep(2000.,12000.,d);
+    // Clean winter air: less of a grey veil over the valley, and darker, bluer
+    // air between the ridges, so that each stands out from the next.
+    let clear=mix(1.,.62,frame.look.x);
+    let optical=(.000043*d+thick*clear)*frame.ambient.w/.00043;
+    let deep=mist*mix(vec3f(1.),vec3f(.62,.76,.93),frame.look.x*(1.-scatter));
+    return mix(c,murk(deep),1.-exp(-optical));
 }
 
 // Compare a small receiver footprint at contact. Widen only where
@@ -163,25 +204,24 @@ fn air(p: vec3f, col: vec3f) -> vec3f {
     let forward = saturate(dot(p / d, frame.sun.xyz));
     let mist = vec3f(.39, .635, 1.) + vec3f(.94, .58, .26) * pow(forward, 9.);
     let optical = d * frame.ambient.w * exp(clamp(-p.y * .002, -1., .6));
-    return mix(col, mist, 1. - exp(-optical));
+    return mix(col, murk(mist), 1. - exp(-optical));
 }
 
 struct Screen {
     @builtin(position) pos: vec4f,
-    @location(0) ray: vec3f
+    @location(0) at: vec2f
 }
 
 @vertex fn dome(@builtin(vertex_index) i: u32) -> Screen {
     let xy = vec2f(f32(i&1u) * 4. - 1., f32(i>>1u) * 4. - 1.);
-    let p = vec4f(xy, 0., 1.);
-    return Screen(p, (frame.inverse * p).xyz);
+    return Screen(vec4f(xy, 0., 1.), xy);
 }
 
 @fragment fn sky(s: Screen) -> @location(0) vec4f {
-    let v = normalize(s.ray);
+    let v = normalize(lookAlong(s.at));
     let mu = saturate(dot(v, frame.sun.xyz));
     let haze = exp(-max(v.y, 0.) * 14.2);
-    let zenith = vec3f(.004, .024, .375);
+    let zenith = mix(vec3f(.004, .024, .375), vec3f(.011, .058, .335), frame.look.x);
     let u = 31. * sqrt(saturate(v.y));
     let idx = min(30u, u32(u));
     let scatter = mix(frame.sky[idx].xyz, frame.sky[idx + 1u].xyz, u - f32(idx));

@@ -60,7 +60,46 @@ impl Targets {
         }
     }
 }
+/// What the camera does to one frame, on top of the settings.
+pub struct Take {
+    /// From this frame's picture without the lens to the last one's.
+    pub previous: glam::Mat4,
+    /// The sun on the picture.
+    pub sun: glam::Vec4,
+    pub dof: [f32; 2],
+    /// See `lens.wgsl`.
+    pub lens: glam::Vec4,
+    /// Share of the time between two frames that the shutter is open.
+    pub shutter: f32,
+    /// Brighter or darker than the light meter says, in stops.
+    pub stops: f32,
+    /// Snow on the glass, 0 to 1.
+    pub glass: f32,
+    /// White balance.
+    pub white: glam::Vec3,
+    pub time: f32,
+    /// Time since the last frame, s. None after a cut: the meter starts afresh.
+    pub step: Option<f32>,
+}
+
+/// What a camera multiplies red, green and blue by so that snow facing the sun
+/// comes out white. `share` below 1 leaves some of the sun's warmth, 0 all.
+pub fn balance(direct: glam::Vec3, ambient: glam::Vec3, share: f32) -> glam::Vec3 {
+    const SNOW: glam::Vec3 = glam::Vec3::new(0.89, 0.972, 1.);
+    const LUMA: glam::Vec3 = glam::Vec3::new(0.23, 0.68, 0.09);
+    let snow = SNOW * (direct + ambient * 0.8);
+    // The red of the last sun is what one gets up there for. Nobody's camera
+    // takes that out.
+    let red = ((snow.x / snow.y.max(1e-3) - 1.12) / 0.28).clamp(0., 1.);
+    let share = share * (1. - 0.7 * red * red * (3. - 2. * red));
+    let level = LUMA.dot(snow);
+    let gain = (level / snow.max(glam::Vec3::splat(1e-3))).powf(share);
+    gain * level / LUMA.dot(snow * gain)
+}
+
 pub struct Post {
+    metering: RenderPipeline,
+    metered: TextureView,
     bright: RenderPipeline,
     down: RenderPipeline,
     up: RenderPipeline,
@@ -68,7 +107,7 @@ pub struct Post {
     film: TextureView,
     develop: ComputePipeline,
     bake: BindGroup,
-    last: [f32; 2],
+    last: [f32; 4],
     params: Buffer,
     sampler: Sampler,
     srgb: bool,
@@ -86,11 +125,29 @@ impl Post {
             operation: BlendOperation::Add,
         };
         let mut up = ColorTargetState::from(HDR);
+        // The glow adds up. The brightness in alpha becomes a mean of all sizes.
         up.blend = Some(BlendState {
             color: add,
-            alpha: add,
+            alpha: BlendComponent {
+                src_factor: BlendFactor::Constant,
+                dst_factor: BlendFactor::OneMinusConstant,
+                operation: BlendOperation::Add,
+            },
         });
-        let params = buffer(d, 144, BufferUsages::UNIFORM);
+        let mut metering = ColorTargetState::from(HDR);
+        metering.blend = Some(BlendState::ALPHA_BLENDING);
+        let metered = texture(
+            d,
+            "light meter",
+            1,
+            1,
+            1,
+            HDR,
+            1,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        )
+        .create_view(&Default::default());
+        let params = buffer(d, 224, BufferUsages::UNIFORM);
         let film = d
             .create_texture(&TextureDescriptor {
                 label: Some("film curve"),
@@ -133,7 +190,9 @@ impl Post {
             film,
             develop,
             bake,
-            last: [f32::NAN; 2],
+            last: [f32::NAN; 4],
+            metering: stage("metering", metering),
+            metered,
             bright: stage("bright", HDR.into()),
             down: stage("down", HDR.into()),
             up: stage("up", up),
@@ -151,30 +210,52 @@ impl Post {
     }
     fn rebuild_groups(&mut self, d: &Device, t: &Targets) {
         self.cached_groups.clear();
-        let make = |pipe: &RenderPipeline, source: &TextureView, extra: Option<&TextureView>| {
-            let mut entries = vec![
-                self.params.as_entire_binding(),
-                BindingResource::Sampler(&self.sampler),
-                BindingResource::TextureView(source),
-            ];
-            if let Some(view) = extra {
-                entries.push(BindingResource::TextureView(view));
-                entries.push(BindingResource::TextureView(&t.effects));
-                entries.push(BindingResource::TextureView(&t.depth));
-                entries.push(BindingResource::TextureView(&self.film));
+        let make = |pipe: &RenderPipeline, views: &[(u32, &TextureView)]| {
+            let mut entries: Vec<_> = views
+                .iter()
+                .map(|&(binding, view)| BindGroupEntry {
+                    binding,
+                    resource: BindingResource::TextureView(view),
+                })
+                .collect();
+            entries.push(BindGroupEntry {
+                binding: 0,
+                resource: self.params.as_entire_binding(),
+            });
+            // The first pass reads single pixels.
+            if !std::ptr::eq(pipe, &self.bright) {
+                entries.push(BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&self.sampler),
+                });
             }
-            bind(d, &pipe.get_bind_group_layout(0), &entries)
+            d.create_bind_group(&BindGroupDescriptor {
+                label: None,
+                layout: &pipe.get_bind_group_layout(0),
+                entries: &entries,
+            })
         };
         let chain = &t.pyramid;
-        self.cached_groups.push(make(&self.bright, &t.hdr, None));
+        self.cached_groups.push(make(&self.bright, &[(2, &t.hdr)]));
         for pair in chain.windows(2) {
-            self.cached_groups.push(make(&self.down, &pair[0], None));
-        }
-        for pair in chain.windows(2).rev() {
-            self.cached_groups.push(make(&self.up, &pair[1], None));
+            self.cached_groups.push(make(&self.down, &[(2, &pair[0])]));
         }
         self.cached_groups
-            .push(make(&self.grade, &t.hdr, Some(&chain[0])));
+            .push(make(&self.metering, &[(2, &chain[chain.len() - 1])]));
+        for pair in chain.windows(2).rev() {
+            self.cached_groups.push(make(&self.up, &[(2, &pair[1])]));
+        }
+        self.cached_groups.push(make(
+            &self.grade,
+            &[
+                (2, &t.hdr),
+                (3, &chain[0]),
+                (4, &t.effects),
+                (5, &t.depth),
+                (6, &self.film),
+                (8, &self.metered),
+            ],
+        ));
         self.cached_id = t.id;
     }
     pub fn run(
@@ -184,9 +265,8 @@ impl Post {
         t: &Targets,
         target: &TextureView,
         c: Settings,
-        previous: glam::Mat4,
-        sun: glam::Vec4,
-        dof: [f32; 2],
+        size: [u32; 2],
+        take: Take,
         timer: Option<&crate::timing::Timer>,
     ) {
         g.queue.write_buffer(
@@ -197,28 +277,54 @@ impl Post {
                 c.bloom,
                 c.streak,
                 c.radius,
-                c.exposure,
+                c.exposure * take.stops.exp2(),
                 c.saturation,
                 c.contrast,
                 c.vignette,
                 if self.srgb { 1. } else { 0. },
-                c.motion_blur,
-                c.flare,
+                take.shutter,
+                // The ring it draws over the snow is in the way of the line.
+                if c.old { c.flare } else { c.flare * 0.3 },
                 f32::from(c.era),
-                sun.x,
-                sun.y,
-                sun.z,
-                sun.w,
+                take.sun.x,
+                take.sun.y,
+                take.sun.z,
+                take.sun.w,
             ]),
         );
         g.queue
-            .write_buffer(&self.params, 64, bytemuck::bytes_of(&previous));
+            .write_buffer(&self.params, 64, bytemuck::bytes_of(&take.previous));
         g.queue.write_buffer(
             &self.params,
             128,
-            bytemuck::cast_slice(&[dof[0], dof[1], 0., 0.]),
+            bytemuck::cast_slice(&[
+                take.dof[0],
+                take.dof[1],
+                0.,
+                0.,
+                take.lens.x,
+                take.lens.y,
+                take.lens.z,
+                take.lens.w,
+                c.clarity,
+                c.sharpen,
+                c.grain,
+                take.glass * c.glass,
+                if c.old { 0. } else { c.meter },
+                c.grey,
+                c.meter_range,
+                take.step.map_or(1., |dt| 1. - (-dt * c.meter_speed).exp()),
+                take.time,
+                f32::from(c.old),
+                size[1] as f32 / t.size[1] as f32,
+                c.shade,
+                take.white.x,
+                take.white.y,
+                take.white.z,
+                0.,
+            ]),
         );
-        let controls = [c.saturation, c.contrast];
+        let controls = [c.saturation, c.contrast, c.shade, f32::from(c.old)];
         if self.last != controls {
             let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
                 timestamp_writes: timer.and_then(|t| t.compute(22)),
@@ -232,8 +338,15 @@ impl Post {
         if self.cached_id != t.id {
             self.rebuild_groups(&g.device, t);
         }
+        let metered = &self.metered;
         let mut slot = 8;
         let mut g_idx = 0;
+        // How much of the wider surroundings goes into the brightness around a
+        // pixel. High: also broad rolls stand out. Low: only small bumps.
+        let wide = Color {
+            a: 0.6,
+            ..Color::BLACK
+        };
         let mut apply = |pipe: &RenderPipeline, dest: &TextureView, add: bool| {
             let load = if add {
                 LoadOp::Load
@@ -241,14 +354,18 @@ impl Post {
                 LoadOp::Clear(Color::BLACK)
             };
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                timestamp_writes: timer.and_then(|t| t.writes(slot)),
+                // The light meter is too small to be worth a clock.
+                timestamp_writes: timer
+                    .filter(|_| metered != dest)
+                    .and_then(|t| t.writes(slot)),
                 color_attachments: &[attachment(dest, None, load)],
                 ..Default::default()
             });
+            pass.set_blend_constant(wide);
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, &self.cached_groups[g_idx], &[]);
             pass.draw(0..3, 0..1);
-            slot += 1;
+            slot += u32::from(metered != dest);
             g_idx += 1;
         };
         let chain = &t.pyramid;
@@ -256,6 +373,7 @@ impl Post {
         for pair in chain.windows(2) {
             apply(&self.down, &pair[1], false);
         }
+        apply(&self.metering, metered, true);
         for pair in chain.windows(2).rev() {
             apply(&self.up, &pair[0], true);
         }
@@ -326,5 +444,121 @@ impl Effects {
         p.set_bind_group(1, &light.group, &[]);
         p.set_bind_group(2, z, &[]);
         p.draw(0..3, 0..1);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    const SIZE: [u32; 2] = [256, 160];
+
+    /// The finished picture of plain snow with one odd pixel in the middle.
+    fn develop(odd: &str, old: bool) -> Vec<u8> {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let d = &gpu.device;
+        let mut post = Post::new(d, TextureFormat::Rgba8Unorm);
+        let t = Targets::new(d, SIZE);
+        let source = format!(
+            "@vertex fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{
+                return vec4f(vec2f(f32(i & 1u), f32(i >> 1u)) * 4. - 1., 0., 1.);
+            }}
+            @fragment fn paint(@builtin(position) p: vec4f) -> @location(0) vec4f {{
+                let at = vec2u(p.xy);
+                let nan = bitcast<f32>(0x7fc00000u + at.x * 0u);
+                let c = select(vec3f(.6), vec3f({odd}), all(at == vec2u(128u, 80u)));
+                return vec4f(c, 1.);
+            }}"
+        );
+        let paint = Some(("paint", HDR.into()));
+        let pipe = pipeline(d, &shader(d, &source), None, "corner", paint, &[], None, 1);
+        let mut enc = d.create_command_encoder(&Default::default());
+        for (view, clear) in [(&t.hdr, Color::BLACK), (&t.effects, Color::RED)] {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[attachment(view, None, LoadOp::Clear(clear))],
+                ..Default::default()
+            });
+            if clear == Color::BLACK {
+                pass.set_pipeline(&pipe);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        let extent = Extent3d {
+            width: SIZE[0],
+            height: SIZE[1],
+            depth_or_array_layers: 1,
+        };
+        let shown = texture(
+            d,
+            "picture",
+            SIZE[0],
+            SIZE[1],
+            1,
+            TextureFormat::Rgba8Unorm,
+            1,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        );
+        let cfg = Settings {
+            old,
+            flare: 0.,
+            ..Settings::default()
+        };
+        let take = Take {
+            previous: glam::Mat4::IDENTITY,
+            sun: glam::Vec4::NEG_ONE,
+            dof: [0.; 2],
+            lens: glam::Vec4::ZERO,
+            shutter: 0.,
+            stops: 0.,
+            glass: 0.,
+            white: glam::Vec3::ONE,
+            time: 0.,
+            step: None,
+        };
+        let view = shown.create_view(&Default::default());
+        post.run(&gpu, &mut enc, &t, &view, cfg, SIZE, take, None);
+        gpu.queue.submit([enc.finish()]);
+        crate::capture::read_pixels(&gpu, &shown, extent)
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn one_broken_pixel_stays_one_pixel() {
+        for old in [false, true] {
+            let clean = develop("vec3f(.6)", old);
+            for odd in ["nan", "1e30 * f32(at.x) * 1e9", "60000."] {
+                let mut most = [0_u8; 2];
+                for (i, (a, b)) in clean.iter().zip(develop(odd, old)).enumerate() {
+                    let (x, y) = (i as i32 / 4 % 256 - 128, i as i32 / 4 / 256 - 80);
+                    let near = usize::from(x.abs().max(y.abs()) > 3);
+                    most[near] = most[near].max(a.abs_diff(b));
+                }
+                eprintln!("{odd}, classic {old}: {most:?} of 255 on and around it");
+                assert!(most[1] < 12, "{odd} spreads: {most:?}");
+                assert!(odd == "60000." || most[0] < 40, "{odd} shows: {most:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn sunlit_snow_comes_out_white_shade_blue_and_alpenglow_red() {
+        for time in crate::settings::TimeOfDay::ALL {
+            let (_, direct, ambient, _) = time.lighting();
+            let (direct, ambient) = (glam::Vec3::from(direct), glam::Vec3::from(ambient));
+            let cast = |c: glam::Vec3| c.max_element() / c.min_element();
+            let snow = glam::Vec3::new(0.89, 0.972, 1.);
+            let sunny = snow * (direct + ambient * 0.8);
+            let gain = balance(direct, ambient, 0.9);
+            if time == crate::settings::TimeOfDay::Alpenglow {
+                let glow = sunny * gain;
+                assert!(glow.x > glow.y * 1.12, "the glow is gone: {glow}");
+            } else {
+                assert!(cast(sunny * gain) < 1.08, "{time:?} {}", sunny * gain);
+            }
+            assert!(cast(sunny * gain) < cast(sunny) + 0.01, "{time:?}");
+            let shade = snow * ambient * gain;
+            assert!(shade.z > shade.x * 2., "{time:?} {shade}");
+            assert_eq!(balance(direct, ambient, 0.), glam::Vec3::ONE);
+        }
     }
 }

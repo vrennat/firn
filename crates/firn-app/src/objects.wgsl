@@ -41,7 +41,7 @@ struct Object {
     let trans = 2. * (qr.w * qd.xyz - qd.w * qr.xyz + cross(qr.xyz, qd.xyz));
     let p = rig.origin.xyz + rotated + trans;
     let normal = normalize(n + 2. * cross(qr.xyz, cross(qr.xyz, n) + qr.w * n));
-    return Object(frame.vp * vec4f(p, 1), p, normal, color.rgb, vec4f(mat.xy, mat.z * rig.origin.w * .47, mat.w), vec2f(0, 1), vec2f(pos.x+.62*pos.z,pos.y-.45*pos.z), vec3f(0, 0, -2));
+    return Object(onScreen(p), p, normal, color.rgb, vec4f(mat.xy, mat.z * rig.origin.w * .47, mat.w), vec2f(0, 1), vec2f(pos.x+.62*pos.z,pos.y-.45*pos.z), vec3f(0, 0, -2));
 }
 
 @vertex fn prop(@location(0) pos: vec3f, @location(1) n: vec3f, @location(2) color: vec4f,
@@ -53,7 +53,7 @@ struct Object {
     let bare=atlas.z*step(.85,color.w);
     let tint=mix(color.rgb,vec3f(.012,.074,.056),bare);
     let normal = rot * n.xz;
-    return Object(frame.vp * vec4f(p, 1), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(.065, atlas.z, color.w*(1.-bare), 0), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
+    return Object(onScreen(p), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(.065, atlas.z, color.w*(1.-bare), 0), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
 }
 
 fn atlasSample(t: Object) -> vec4f {

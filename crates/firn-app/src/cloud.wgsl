@@ -12,7 +12,8 @@ fn cloudHg(mu: f32, g: f32) -> f32 {
 
 @fragment fn march(s: Screen) -> @location(0) vec4f {
     let size = vec3f(textureDimensions(lit)) * .125;
-    let v = normalize(s.ray);
+    let ray = lookAlong(s.at);
+    let v = normalize(ray);
     let inv = 1. / (v + vec3f(.000001));
     let a = origin.xyz * inv;
     let b = (origin.xyz + size) * inv;
@@ -24,7 +25,7 @@ fn cloudHg(mu: f32, g: f32) -> f32 {
         return vec4f(0);
     }
     let z = textureLoad(depth, vec2i(s.pos.xy * 2.), 0);
-    let surface = length(s.ray) * .06 / max(.000001, z);
+    let surface = length(ray) * .06 / max(.000001, z);
     if surface < start {
         return vec4f(0);
     }

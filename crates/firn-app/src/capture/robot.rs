@@ -207,6 +207,7 @@ pub(super) fn run(
                     direction: -offset.normalize(),
                     fov: 44.,
                     roll: 0.,
+                    ..Default::default()
                 }
             }
             "robot-mountain-profile"
@@ -221,6 +222,7 @@ pub(super) fn run(
                     direction: -offset.normalize(),
                     fov: 42.,
                     roll: 0.,
+                    ..Default::default()
                 }
             }
             "robot-mountain-stop" | "robot-mountain-storm-stop" => {
@@ -234,6 +236,7 @@ pub(super) fn run(
                     direction: (down * 0.4 + n * 0.45 - offset).normalize(),
                     fov: 50.,
                     roll: 0.,
+                    ..Default::default()
                 }
             }
             "robot-mountain-wake" | "robot-mountain-storm-wake" => {
@@ -245,6 +248,7 @@ pub(super) fn run(
                     direction: (-front * 1.4 - offset).normalize(),
                     fov: 58.,
                     roll: 0.,
+                    ..Default::default()
                 }
             }
             "robot-mountain-overview" => {
@@ -258,6 +262,7 @@ pub(super) fn run(
                     direction,
                     fov: 36.,
                     roll: 0.,
+                    ..Default::default()
                 }
             }
             _ => camera.update(&s, &*ride.hill, DT, Default::default(), Default::default()),

@@ -235,6 +235,20 @@ impl GameSession {
                     self.play_ui(UiSound::Move);
                 }
             }
+            UiCommand::ReplayNextView => {
+                self.next_replay_view();
+                self.play_ui(UiSound::Move);
+            }
+            UiCommand::FlipPicture => {
+                OptionId::Picture.adjust(&mut self.settings, 1);
+                self.apply_command(UiCommand::OptionChanged(OptionId::Picture));
+                let name = match self.settings.picture {
+                    Picture::New => "New",
+                    Picture::Classic => "Classic",
+                };
+                self.show_banner(format!("Picture: {name}"), 1.4);
+                self.camera_cut_needed = true;
+            }
             UiCommand::ReplayScrub(t) => {
                 if let Some(p) = &mut self.replay_player {
                     scrub(p, t);

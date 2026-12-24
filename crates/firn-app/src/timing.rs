@@ -162,6 +162,11 @@ impl Timer {
         g.queue.submit([enc.finish()]);
         self.mapping = true;
     }
+    /// The time the graphics chip took for a frame, once for every measurement.
+    pub fn take_span_ms(&self) -> Option<f32> {
+        let value = f32::from_bits(self.span.swap(0, Ordering::AcqRel));
+        (value > 0.).then_some(value)
+    }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn span_ms(&self) -> Option<f32> {
         let value = f32::from_bits(self.span.load(Ordering::Acquire));
