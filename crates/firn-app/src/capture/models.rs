@@ -65,14 +65,9 @@ pub(super) fn run(
                 } else {
                     0.
                 };
-                Thing {
-                    model,
-                    position: DVec3::new(at, ride.hill.height(at, z) + hung, z),
-                    front: DVec2::new(0.42, -0.9).normalize(),
-                    size,
-                    sink: 0.,
-                    variant: i as u32,
-                }
+                let position = DVec3::new(at, ride.hill.height(at, z) + hung, z);
+                let front = DVec2::new(0.42, -0.9).normalize();
+                Thing::new(model, position, front, size, i as u32)
             })
             .collect();
         renderer.show_models(&things);
