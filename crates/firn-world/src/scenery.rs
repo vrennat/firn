@@ -3,7 +3,7 @@
 //! by one. `docs/scenery.md` explains how.
 use crate::{
     Mountain, World,
-    generate::{BUILT, GROOM, noise},
+    generate::{BUILT, GROOM, Run, noise},
     mountain::metres,
 };
 use firn_sim::{
@@ -589,9 +589,14 @@ pub(crate) struct Lines {
     m: usize,
     /// Metres to the nearest line, capped at `FAR`.
     off: Vec<f32>,
+    /// The way in to a jump and where it lands.
     keep: Vec<bool>,
+    /// Within the `clear` that a run asks for: nothing solid is strewn here.
+    clear: Vec<bool>,
 }
 const FAR: f64 = 96.;
+/// Kept clear past a lip: four seconds and more for somebody who lands at 18 m/s, m.
+const LANDING: f64 = 105.;
 /// Room for a skier on either side of a line, m.
 pub const OPEN: f64 = 12.5;
 impl Lines {
@@ -600,6 +605,7 @@ impl Lines {
             m,
             off: vec![FAR as f32; m * m],
             keep: vec![false; m * m],
+            clear: vec![false; m * m],
         };
         let posts = |c: f64, r: f64| {
             (((c - r) / 4.).ceil().max(0.) as usize)..=(((c + r) / 4.) as usize).min(m - 1)
@@ -619,14 +625,35 @@ impl Lines {
                 }
             }
         }
+        let drops = (0..mountain.drops.len()).filter_map(|i| {
+            let run = mountain.drops[i].run?;
+            Some((mountain.route(i).collect(), run))
+        });
+        let ways = mountain
+            .ways
+            .iter()
+            .map(|w| (metres(w.path[0], &w.path).collect(), w.run));
+        for (route, run) in drops.chain(ways).collect::<Vec<(Vec<_>, Run)>>() {
+            for (at, &(x, z)) in route.iter().enumerate().step_by(4) {
+                let Some(open) = run.open(at as f64) else {
+                    break;
+                };
+                for b in posts(z, open) {
+                    for a in posts(x, open) {
+                        lines.clear[b * m + a] |=
+                            (a as f64 * 4. - x).hypot(b as f64 * 4. - z) <= open;
+                    }
+                }
+            }
+        }
         for jump in mountain.jumps() {
             let ((x, z), (dx, dz)) = mountain.lip(jump);
-            for b in posts(z, 80.) {
-                for a in posts(x, 80.) {
+            for b in posts(z, LANDING + 6.) {
+                for a in posts(x, LANDING + 6.) {
                     let (p, q) = (a as f64 * 4. - x, b as f64 * 4. - z);
                     let run = p * dx + q * dz;
                     let side = (p * dz - q * dx).abs();
-                    if (-44. ..74.).contains(&run) && side < 1.6 * jump.width + 3. {
+                    if (-44. ..LANDING).contains(&run) && side < 1.6 * jump.width + 3. {
                         lines.keep[b * m + a] = true;
                     }
                 }
@@ -641,6 +668,11 @@ impl Lines {
     pub fn off(&self, x: f64, z: f64) -> f64 {
         let near = self.posts(x, z);
         near.iter().map(|&(k, w)| w * f64::from(self.off[k])).sum()
+    }
+    fn clear(&self, x: f64, z: f64) -> bool {
+        self.posts(x, z)
+            .iter()
+            .any(|&(k, w)| w > 0. && self.clear[k])
     }
     /// The way in to a jump or where it lands.
     fn jump(&self, x: f64, z: f64) -> bool {
@@ -876,7 +908,7 @@ impl Props {
             }
             let scale = rule.size.0 + (rule.size.1 - rule.size.0) * grow * grow;
             let solid = model == Model::Fir || !model.solids().is_empty();
-            if solid && off < OPEN + model.reach() * scale {
+            if solid && (off < OPEN + model.reach() * scale || lines.clear(x, z)) {
                 continue;
             }
             let close = |r: f64| starts.iter().any(|s| (x - s.0).hypot(z - s.1) < r);

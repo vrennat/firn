@@ -615,7 +615,7 @@ fn mistakes_in_a_place_are_named() {
 }
 
 /// A line with a `pitch` keeps to it on the finished mountain: no hidden step, no
-/// climb, and nothing to hit in the middle, whatever detail and scenery add.
+/// climb, and nothing to hit on it, whatever detail and scenery add.
 fn check_graded(w: &World, drop: usize) {
     let m = w.mountain();
     let Some((low, high)) = m.drops[drop].run.and_then(|r| r.pitch) else {
@@ -624,16 +624,23 @@ fn check_graded(w: &World, drop: usize) {
     let name = format!("{}: {}", m.id, m.drops[drop].name);
     let path: Vec<_> = m.route(drop).collect();
     let y: Vec<_> = path.iter().map(|p| w.height(p.0, p.1)).collect();
+    let run = m.drops[drop].run.unwrap();
+    let mut wrong = std::collections::BTreeSet::new();
     // The first metres turn from the start onto the line.
     for k in (30..path.len() - 20).step_by(5) {
         let (x, z) = path[k];
-        w.obstacles(x, z, 6., &mut |_| panic!("{name} is blocked at {k} m"));
+        // The floor, less what a post of the grid is off.
+        let open = run.floor(k as f64).0 - 4.;
+        w.obstacles(x, z, open, &mut |o| {
+            let at = o.position;
+            wrong.insert(format!("something stands at {:.0}, {:.0}", at.x, at.z));
+        });
         let fall = ((y[k] - y[k + 20]) / 20.).atan().to_degrees();
-        assert!(
-            fall < high + 8. && fall > low - 9.,
-            "{name} falls {fall:.0} degrees at {k} m, not {low} to {high}"
-        );
+        if fall > high + 8. || fall < low - 9. {
+            wrong.insert(format!("it falls {fall:.0} degrees at {k} m"));
+        }
     }
+    assert!(wrong.is_empty(), "{name}: {wrong:#?}");
 }
 
 /// What holds for every mountain and park, whatever its shape.

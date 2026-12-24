@@ -54,10 +54,16 @@ in any direction. `entry` lays a graded, banked floor from the start:
 half `width`, `bank` at the edge, and a `profile` of (distance along the first
 bearing, height) from behind the start to the natural ground. `run` shapes a floor
 along the rest of the line: half `width`, `bank`, `even` (steps shorter than this
-are smoothed), `clear` (no trees or rocks this far to each side),
+are smoothed), `clear` (no trees, rocks or strewn scenery this far to each side),
 `pitch: Some((8, 34))` (cut and fill the hill so that the line falls between these
-degrees all the way, with its start and end where they were) and `groomed: true`
-for a piste.
+degrees all the way, with its start and end where they were), `mouth: Some((46, 10,
+340))` (a wider opening: half width and bank at the start, and after how many metres
+it has narrowed to the rest; nothing stands within 1.6 half widths there) and
+`groomed: true` for a piste.
+
+A skier who does not steer well yet needs room: give a steep start a mouth of 40 m or
+more to each side, and point it where the ground falls. `--example mountain` with
+`PLACE=<id>` counts how often blind stick patterns fall.
 
 ## Ground
 

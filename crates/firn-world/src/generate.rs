@@ -36,6 +36,10 @@ pub(crate) struct Run {
     /// filled in equal parts where it falls less or more.
     #[serde(default)]
     pub pitch: Option<(f64, f64)>,
+    /// A wider opening: half width and bank at the start, m, and how far down the
+    /// line it has narrowed to the rest. Nothing stands within 1.6 half widths there.
+    #[serde(default)]
+    pub mouth: Option<(f64, f64, f64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -747,6 +751,28 @@ impl Run {
             && self.bank.is_finite()
             && self.clear.is_none_or(|c| c >= 0.)
             && (self.pitch).is_none_or(|(low, high)| 0. <= low && low < high && high < 80.)
+            && (self.mouth).is_none_or(|(w, bank, l)| w > 0. && bank.is_finite() && l > 0.)
+    }
+    /// How far the opening has narrowed `at` metres down the line, 0 to 1.
+    fn narrowed(&self, at: f64) -> f64 {
+        self.mouth.map_or(1., |(_, _, l)| ease(0.4 * l, l, at))
+    }
+    /// Half width and bank of the floor `at` metres down the line.
+    pub fn floor(&self, at: f64) -> (f64, f64) {
+        let (width, bank, _) = self.mouth.unwrap_or((self.width, self.bank, 0.));
+        let t = self.narrowed(at);
+        (lerp(width, self.width, t), lerp(bank, self.bank, t))
+    }
+    /// How far to each side nothing stands `at` metres down the line, over the half
+    /// width of the floor there. More in the opening, where nobody has settled yet.
+    fn clearing(&self, at: f64) -> f64 {
+        let rest = self.clear.map_or(1.2, |c| c / self.width);
+        lerp(rest.max(1.6), rest, self.narrowed(at))
+    }
+    /// The same in metres, if the run asks for a distance of its own.
+    pub fn open(&self, at: f64) -> Option<f64> {
+        self.clear.filter(|c| *c > 0.)?;
+        Some(self.clearing(at) * self.floor(at).0)
     }
     /// Shapes the ground along `path`, in steps of about a metre, from `from`
     /// metres on. Keeps the height of the hill over long stretches.
@@ -774,7 +800,7 @@ impl Run {
                 let (dx, dz) = along(k);
                 let sum: f64 = (-4..=4)
                     .map(|i| {
-                        let side = i as f64 * 0.2 * self.width;
+                        let side = i as f64 * 0.2 * self.floor(k as f64).0;
                         ground(xs[k] - dz * side, zs[k] + dx * side)
                     })
                     .sum();
@@ -795,20 +821,21 @@ impl Run {
         let shoulder: Vec<f64> = if self.pitch.is_some() {
             even_out(&deep, 15.)
                 .iter()
-                .map(|d| d.max(self.width))
+                .enumerate()
+                .map(|(k, d)| d.max(self.floor(k as f64).0))
                 .collect()
         } else {
-            vec![self.width; deep.len()]
+            (0..deep.len()).map(|k| self.floor(k as f64).0).collect()
         };
 
         // The nearest point of the line to each post beside it.
-        let clear = self.clear.map_or(1.2, |c| c / self.width);
         let posts = |c: f64, reach: f64| {
             ((c - reach).max(0.) * 0.5).ceil() as usize..=(((c + reach) * 0.5) as usize).min(n - 1)
         };
         let mut near = std::collections::BTreeMap::new();
         for k in 0..xs.len() {
-            let reach = (self.width * clear).max(self.width + shoulder[k]);
+            let width = self.floor(k as f64).0;
+            let reach = (width * self.clearing(k as f64)).max(width + shoulder[k]);
             for j in posts(zs[k], reach) {
                 for i in posts(xs[k], reach) {
                     let d = (i as f64 * 2. - xs[k]).hypot(j as f64 * 2. - zs[k]);
@@ -821,17 +848,22 @@ impl Run {
         }
         let end = path.len() as f64;
         // A graded line has its own floor from the start.
-        let lead = if self.pitch.is_some() { 40. } else { 120. };
+        let lead = match (self.pitch, self.mouth) {
+            (_, Some(_)) => 25.,
+            (Some(_), _) => 40.,
+            _ => 120.,
+        };
         for (post, (d, k)) in near {
             let run = k as f64;
-            let side = d / self.width;
+            let (width, edge) = self.floor(run);
+            let side = d / width;
             let ends = ease(from, from + lead, run) * ease(end, end - 120., run);
             let (i, j) = (post % n, post / n);
-            if ends > 0. && i % 2 == 0 && j % 2 == 0 && side <= clear {
+            if ends > 0. && i % 2 == 0 && j % 2 == 0 && side <= self.clearing(run) {
                 let groomed = self.groomed && side <= 1.;
                 mask[j / 2 * m + i / 2] |= CLEAR | if groomed { GROOM | TRAIL } else { 0 };
             }
-            let weight = ends * ease(self.width + shoulder[k], self.width, d);
+            let weight = ends * ease(width + shoulder[k], width, d);
             if weight <= 0. {
                 continue;
             }
@@ -843,7 +875,7 @@ impl Run {
             let past = (i as f64 * 2. - xs[k]) * dx + (j as f64 * 2. - zs[k]) * dz;
             let (a, b) = (k.saturating_sub(1), (k + 1).min(floor.len() - 1));
             let grade = (floor[b] - floor[a]) / (xs[b] - xs[a]).hypot(zs[b] - zs[a]).max(1e-9);
-            let bed = floor[k] + grade * past.clamp(-1., 1.) + self.bank * bank;
+            let bed = floor[k] + grade * past.clamp(-1., 1.) + edge * bank;
             h[post] = lerp(h[post] as f64, bed, weight) as f32;
         }
     }
