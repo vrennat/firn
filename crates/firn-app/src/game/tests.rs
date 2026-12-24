@@ -582,3 +582,38 @@ fn space_zooms_without_toggling_overlay_or_pausing_free_orbit() {
     game.step_frame(0.01, zoom, DVec2::ZERO, space);
     assert!(!game.replay_player.as_ref().unwrap().is_paused());
 }
+
+#[test]
+fn conditions_navigation_can_edit_all_custom_fields_then_leave() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::GoOverview);
+    game.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
+    game.apply_command(UiCommand::SelectWeather(4));
+    let down = MenuActions {
+        down: true,
+        ..Default::default()
+    };
+    for _ in 0..7 {
+        game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
+        assert_eq!(game.settings.weather_index, 4);
+        let before = game.settings.custom_weather;
+        for right in [true, false, true] {
+            game.step_frame(
+                0.01,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions {
+                    left: !right,
+                    right,
+                    ..Default::default()
+                },
+            );
+            if before != game.settings.custom_weather {
+                break;
+            }
+        }
+        assert_ne!(before, game.settings.custom_weather);
+    }
+    game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
+    assert_eq!(game.settings.weather_index, 0);
+}

@@ -2,7 +2,57 @@
 
 use super::*;
 
+/// Keep the pointer ranges and directional controls in sync.
+pub(crate) fn weather_sliders(
+    w: &mut CustomWeather,
+) -> [(&'static str, &mut f64, std::ops::RangeInclusive<f64>, f64); 6] {
+    [
+        ("Snowfall (mm)", &mut w.storm_snowfall_mm, 0.0..=120.0, 1.0),
+        ("Temp (°C)", &mut w.storm_temp_c, -20.0..=2.0, 0.5),
+        ("Wind (m/s)", &mut w.wind_ms, 0.0..=25.0, 0.5),
+        ("Settled (d)", &mut w.days_since_storm, 0.0..=7.0, 0.25),
+        ("Clear Sky", &mut w.sun, 0.0..=1.0, 0.05),
+        ("Rain (mm)", &mut w.rain_mm, 0.0..=40.0, 1.0),
+    ]
+}
+
 impl GameSession {
+    fn step_conditions(&mut self, actions: MenuActions) {
+        if actions.up || actions.down {
+            let current = self.settings.weather_index + self.custom_focus;
+            let row = if actions.down {
+                (current + 1) % 12
+            } else if current == 0 {
+                4
+            } else {
+                current - 1
+            };
+            self.settings.weather_index = row.min(4);
+            self.custom_focus = row.saturating_sub(4);
+        } else if self.custom_focus > 0 && (actions.left || actions.right) {
+            let weather = &mut self.settings.custom_weather;
+            if self.custom_focus == 1 {
+                weather.seed = if actions.right {
+                    weather.seed.wrapping_add(1)
+                } else {
+                    weather.seed.wrapping_sub(1)
+                };
+            } else {
+                let (_, value, range, step) = weather_sliders(weather)
+                    .into_iter()
+                    .nth(self.custom_focus - 2)
+                    .unwrap();
+                let delta = if actions.right { step } else { -step };
+                *value = (*value + delta).clamp(*range.start(), *range.end());
+            }
+        } else {
+            return;
+        }
+        self.settings_dirty = true;
+        self.sync_settings_to_subsystems();
+        self.play_ui(UiSound::Move);
+    }
+
     fn adjust_setting_row(&mut self, row: usize, dir: i32) {
         let step = 0.05 * dir as f32;
         match row {
@@ -116,6 +166,7 @@ impl GameSession {
             );
         }
 
+        self.scroll_overview |= actions.tab_prev || actions.tab_next || actions.up || actions.down;
         if actions.tab_prev {
             self.overview_tab = self.overview_tab.prev();
             self.play_ui(UiSound::Move);
@@ -144,20 +195,7 @@ impl GameSession {
                         self.play_ui(UiSound::Move);
                     }
                 }
-                OverviewTab::Conditions => {
-                    if actions.up {
-                        self.settings.weather_index = (self.settings.weather_index + 4) % 5;
-                        self.settings_dirty = true;
-                        self.sync_settings_to_subsystems();
-                        self.play_ui(UiSound::Move);
-                    }
-                    if actions.down {
-                        self.settings.weather_index = (self.settings.weather_index + 1) % 5;
-                        self.settings_dirty = true;
-                        self.sync_settings_to_subsystems();
-                        self.play_ui(UiSound::Move);
-                    }
-                }
+                OverviewTab::Conditions => self.step_conditions(actions),
                 OverviewTab::GearAndLight => {
                     if actions.left || actions.right {
                         let idx = SkiPreset::ALL

@@ -4,6 +4,7 @@
 mod commands;
 pub mod loader;
 mod menus;
+pub(crate) use menus::weather_sliders;
 mod runs;
 mod skiing;
 use runs::{build_drop_infos, fallback_drop_infos};
@@ -225,6 +226,9 @@ pub struct GameSession {
     // Menu focus indices for seamless gamepad/keyboard navigation
     pub title_focus: usize,
     pub overview_tab: OverviewTab,
+    /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
+    pub(crate) custom_focus: usize,
+    pub(crate) scroll_overview: bool,
     pub pause_focus: usize,
     pub settings_focus: usize,
     // Internals
@@ -299,6 +303,8 @@ impl GameSession {
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
             settings_focus: 0,
+            custom_focus: 0,
+            scroll_overview: false,
             loader: Some(loader),
             weather_key: None,
             attract: AttractPilot::default(),
@@ -377,6 +383,8 @@ impl GameSession {
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
             settings_focus: 0,
+            custom_focus: 0,
+            scroll_overview: false,
             loader: None,
             weather_key,
             attract: AttractPilot::default(),

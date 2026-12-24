@@ -106,6 +106,7 @@ pub(super) fn draw_overview(
             ui.add_space(10.0 * scale);
 
             // Scrollable tab body leaving room for the fixed action footer.
+            let scroll = std::mem::take(&mut session.scroll_overview);
             let body_h = (panel_h - 172.0 * scale).max(200.0);
             egui::ScrollArea::vertical()
                 .min_scrolled_height(body_h)
@@ -124,7 +125,7 @@ pub(super) fn draw_overview(
                                 } else {
                                     theme.accent()
                                 };
-                                if slant_menu_button(
+                                let response = slant_menu_button(
                                     ui,
                                     theme,
                                     inner_w - 14.0 * scale,
@@ -134,9 +135,11 @@ pub(super) fn draw_overview(
                                     session.settings.drop_index == i,
                                     accent,
                                     scale,
-                                )
-                                .clicked()
-                                {
+                                );
+                                if scroll && session.settings.drop_index == i {
+                                    response.scroll_to_me(None);
+                                }
+                                if response.clicked() {
                                     cmd = UiCommand::SelectDrop(i);
                                 }
                                 ui.add_space(4.0 * scale);
@@ -149,7 +152,7 @@ pub(super) fn draw_overview(
                                 48.0 * scale
                             };
                             for (i, preset) in session.weather_presets.iter().enumerate() {
-                                if slant_menu_button(
+                                let response = slant_menu_button(
                                     ui,
                                     theme,
                                     inner_w - 14.0 * scale,
@@ -159,15 +162,17 @@ pub(super) fn draw_overview(
                                     session.settings.weather_index == i,
                                     theme.accent(),
                                     scale,
-                                )
-                                .clicked()
-                                {
+                                );
+                                if scroll && session.settings.weather_index == i {
+                                    response.scroll_to_me(None);
+                                }
+                                if response.clicked() {
                                     cmd = UiCommand::SelectWeather(i);
                                 }
                                 ui.add_space(4.0 * scale);
                             }
                             let custom_selected = session.settings.weather_index == 4;
-                            if slant_menu_button(
+                            let custom = slant_menu_button(
                                 ui,
                                 theme,
                                 inner_w - 14.0 * scale,
@@ -177,9 +182,11 @@ pub(super) fn draw_overview(
                                 custom_selected,
                                 theme.accent_warm(),
                                 scale,
-                            )
-                            .clicked()
-                            {
+                            );
+                            if scroll && custom_selected && session.custom_focus == 0 {
+                                custom.scroll_to_me(None);
+                            }
+                            if custom.clicked() {
                                 cmd = UiCommand::SelectWeather(4);
                             }
 
@@ -190,7 +197,21 @@ pub(super) fn draw_overview(
                                 ui.spacing_mut().slider_width =
                                     (inner_w * 0.44).clamp(110.0, 185.0);
                                 ui.spacing_mut().item_spacing.y = 4.0 * scale;
-                                ui.horizontal(|ui| {
+                                let focus = |ui: &Ui, row, response: &egui::Response| {
+                                    if session.custom_focus == row {
+                                        let r = response.rect.expand(2.0);
+                                        ui.painter().rect_stroke(
+                                            r,
+                                            2.0,
+                                            Stroke::new(1.0, theme.accent()),
+                                            egui::StrokeKind::Outside,
+                                        );
+                                        if scroll {
+                                            ui.scroll_to_rect(r, None);
+                                        }
+                                    }
+                                };
+                                let seed = ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new("Seed")
                                             .size(12.0 * scale)
@@ -208,41 +229,15 @@ pub(super) fn draw_overview(
                                         edited = true;
                                     }
                                 });
-                                edited |= ui
-                                    .add(
-                                        egui::Slider::new(&mut cw.storm_snowfall_mm, 0.0..=120.0)
-                                            .text("Snowfall (mm)"),
-                                    )
-                                    .changed();
-                                edited |= ui
-                                    .add(
-                                        egui::Slider::new(&mut cw.storm_temp_c, -20.0..=2.0)
-                                            .text("Temp (°C)"),
-                                    )
-                                    .changed();
-                                edited |= ui
-                                    .add(
-                                        egui::Slider::new(&mut cw.wind_ms, 0.0..=25.0)
-                                            .text("Wind (m/s)"),
-                                    )
-                                    .changed();
-                                edited |= ui
-                                    .add(
-                                        egui::Slider::new(&mut cw.days_since_storm, 0.0..=7.0)
-                                            .text("Settled (d)"),
-                                    )
-                                    .changed();
-                                edited |= ui
-                                    .add(
-                                        egui::Slider::new(&mut cw.sun, 0.0..=1.0).text("Clear Sky"),
-                                    )
-                                    .changed();
-                                edited |= ui
-                                    .add(
-                                        egui::Slider::new(&mut cw.rain_mm, 0.0..=40.0)
-                                            .text("Rain (mm)"),
-                                    )
-                                    .changed();
+                                focus(ui, 1, &seed.response);
+                                for (i, (label, value, range, _)) in
+                                    crate::game::weather_sliders(cw).into_iter().enumerate()
+                                {
+                                    let slider =
+                                        ui.add(egui::Slider::new(value, range).text(label));
+                                    edited |= slider.changed();
+                                    focus(ui, i + 2, &slider);
+                                }
                                 if edited {
                                     cmd = UiCommand::SaveSettings;
                                 }
