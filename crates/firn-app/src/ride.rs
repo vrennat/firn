@@ -407,6 +407,7 @@ impl Ride {
             Driver::Sim(sim) => {
                 sim.restart(&*self.hill, target);
                 self.previous.clone_from(sim.snapshot());
+                self.inputs.clear();
                 self.remainder = 0.0;
                 self.restart_ticks = 0;
                 self.pending_buttons = Default::default();
@@ -434,6 +435,7 @@ impl Ride {
         sim.snow = snow;
         self.previous = sim.snapshot().clone();
         self.sim = Driver::Sim(Box::new(sim));
+        self.inputs.clear();
         self.remainder = 0.0;
         self.restart_ticks = 0;
         self.pending_buttons = Default::default();

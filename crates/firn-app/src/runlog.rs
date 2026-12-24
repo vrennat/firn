@@ -521,6 +521,8 @@ mod tests {
             if i == 220 {
                 ends.push(game.ride.snapshot().com);
                 game.apply_command(UiCommand::RestartRun);
+                // A frame may be drawn before the first tick.
+                log.frame(&game, |_| DVec3::ZERO);
             }
             // Uneven frames, some too short for a tick, and a stick in motion.
             let dt = [0.0167, 0.0083, 0.0004, 0.031][i % 4];
