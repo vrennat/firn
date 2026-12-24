@@ -39,6 +39,8 @@ pub struct Clip {
     ranges: Vec<Range<u32>>,
     rings: [usize; LEVELS],
     first: usize,
+    /// Fresh snow everywhere since the last frame.
+    pub wiped: bool,
     centre: [Option<IVec2>; LEVELS],
     datum: [f64; LEVELS],
     base: Texture,
@@ -266,6 +268,7 @@ impl Clip {
             ranges,
             rings: [4; LEVELS],
             first: 0,
+            wiped: false,
             centre: [None; LEVELS],
             datum: [0.; LEVELS],
             base: make(
@@ -454,6 +457,10 @@ impl Clip {
                             s.dhdx = (at(x + d, z) - at(x - d, z)) / (2. * d);
                             s.dhdz = (at(x, z + d) - at(x, z - d)) / (2. * d);
                         }
+                        // Curved walls have a mesh of their own.
+                        let walls = hill.shapes().map_or(&[][..], |s| &s.list);
+                        let under = walls.iter().find_map(|w| w.under(x, z, spacing * 1.5));
+                        s.height = under.unwrap_or(s.height);
                         for &(center, radius) in &wells {
                             let offset = DVec2::new(x, z) - center;
                             let u = 1. - offset.length_squared() / (radius * radius);
@@ -526,7 +533,8 @@ impl Clip {
         medium: bool,
     ) -> [Vec4; LEVELS] {
         self.first = usize::from(medium);
-        if tiles.take_cleared() {
+        self.wiped = tiles.take_cleared();
+        if self.wiped {
             self.reset_snow(q);
         }
         let dirty = tiles.drain_dirty();

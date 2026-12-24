@@ -267,11 +267,13 @@ fn surfaceColor(t:Tile)->vec4f{
     var landscape=vec3f(0.);
     if far>0. {
         let n=normalize(t.normal);
-        let lit=terrainLight(t.p);
+        let lit=terrainLight(t.p)*pastWalls;
         let bounce=frame.ambient.rgb*(.71+.34*n.y+.15*n.x);
         let key=frame.direct.rgb*lit*smoothstep(-.15,.76,dot(n,sun));
         let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
-        landscape=alpineFace(w,n,lit,snow);
+        // A built wall is snow however steep it is.
+        landscape=snow;
+        if t.b.w>=0. {landscape=alpineFace(w,n,lit,snow);}
         let arch=history(p,footprint);
         landscape*=trailTint(arch,dist);
         if far>=1. {
@@ -297,7 +299,8 @@ fn surfaceColor(t:Tile)->vec4f{
             }
         }
     }
-    let printed=weight(p);
+    // Marks are kept on a map, which cannot show them on a built wall.
+    let printed=weight(p)*select(1.,smoothstep(.5,.8,t.normal.y),t.b.w<0.);
     let blend=printed*(1.-deep);
     if printed>0. {
         let fine=detail_filtered(p,footprint);

@@ -47,6 +47,10 @@ fn terrainMap(p:vec3f)->vec3f{
     let b=mix(textureLoad(horizon,i+vec2i(0,1),0).rgb,textureLoad(horizon,i+1,0).rgb,t.x);
     return mix(a,b,t.y);
 }
+// Sun that a curved wall gets past the walls around it. The wide shadow map is
+// too coarse for their long straight edges, and they are not in it. Everything
+// else leaves this at 1.
+var<private> pastWalls: f32 = 1.;
 fn terrainLight(p:vec3f)->f32{return 1.-terrainMap(p).x;}
 
 // At landscape scale, slope controls where snow can settle. Dipping
@@ -154,11 +158,11 @@ fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {
             tap=(tap+textureSampleCompareLevel(shadows,comparison,uv+a,i,z)+textureSampleCompareLevel(shadows,comparison,uv-a,i,z)+textureSampleCompareLevel(shadows,comparison,uv+b,i,z)+textureSampleCompareLevel(shadows,comparison,uv-b,i,z))*.2;
         }
         let weight=remaining*(1.-smoothstep(.80,.99,edge));
-        illumination+=weight*tap;
+        illumination+=weight*tap*select(pastWalls,1.,near);
         remaining-=weight;
         if remaining<=0. {break;}
     }
-    return (illumination+remaining)*baked;
+    return (illumination+remaining*pastWalls)*baked;
 }
 
 fn air(p: vec3f, col: vec3f) -> vec3f {

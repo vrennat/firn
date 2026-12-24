@@ -257,6 +257,8 @@ pub struct Renderer {
     sky: RenderPipeline,
     caster: RenderPipeline,
     clip: Clip,
+    pipes: crate::pipes::Pipes,
+    wall_tracks: crate::wall_tracks::WallTracks,
     /// Which hill the snow mesh and the tracks were drawn for.
     ground: u64,
     grooves: crate::grooves::Grooves,
@@ -377,6 +379,8 @@ impl Renderer {
             sky,
             caster,
             clip,
+            pipes: crate::pipes::Pipes::new(d, &forward, &depth),
+            wall_tracks: crate::wall_tracks::WallTracks::new(d, &forward),
             ground: 0,
             grooves,
             frames,
@@ -519,16 +523,20 @@ impl Renderer {
         self.objects.place_flags(ride);
         let vp = view.matrix(w as f32 / h as f32);
         let wind_raw = ride.wind();
+        let ground = ride.ground();
         let (hill, live_tiles, spray, extras) = ride.snow();
         let tiles = override_tiles.unwrap_or(live_tiles);
         self.particles.emit(&g.queue, spray, s.time);
         self.particles.emit_timed(&g.queue, sprayed.into_iter());
         self.objects
             .update(g, view.eye, view.direction, vp, hill, extras, &self.pose);
+        self.pipes.update(&g.device, hill, ground, sun, view);
         let start = crate::shell::now();
         let levels = self
             .clip
             .update(&g.queue, hill, tiles, view, self.cfg.medium);
+        self.wall_tracks
+            .update(&g.queue, s, hill, ground, self.clip.wiped);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
         let lights = Light::matrices(sun, view.eye.as_vec3());
         // Never integrate a pause, teleport or skipped stretch of a replay into
@@ -594,6 +602,10 @@ impl Renderer {
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
             self.clip.draw_range(&mut pass, if i == 0 { 3 } else { 5 });
+            // Farther away they know their own shadow.
+            if i == 0 {
+                self.pipes.draw(&mut pass, crate::pipes::Pass::Sun);
+            }
             self.objects
                 .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
         }
@@ -606,6 +618,7 @@ impl Renderer {
             pass.set_pipeline(&self.prepass);
             pass.set_bind_group(0, &self.groups[0], &[]);
             self.clip.draw(&mut pass);
+            self.pipes.draw(&mut pass, crate::pipes::Pass::Depth);
             self.objects
                 .draw(&mut pass, 1, &self.groups[0], &self.light);
         }
@@ -638,6 +651,8 @@ impl Renderer {
             if !frozen {
                 self.clip.draw(&mut pass);
             }
+            self.pipes.draw(&mut pass, crate::pipes::Pass::Seen);
+            self.wall_tracks.draw(&mut pass);
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
             if !frozen {

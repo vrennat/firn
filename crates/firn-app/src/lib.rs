@@ -535,6 +535,7 @@ mod options;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;
 mod particles;
+mod pipes;
 mod poles;
 mod post;
 mod powder;
@@ -543,6 +544,7 @@ mod range;
 mod runlog;
 mod settings;
 mod timing;
+mod wall_tracks;
 
 #[cfg(test)]
 mod tests {
