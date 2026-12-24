@@ -111,16 +111,18 @@ impl PadSnapshot {
         [self.lx, self.ly, self.rx, self.ry, self.rt, self.lt]
     }
 
-    fn activity(self, old: Self) -> bool {
+    fn pressed(self, old: Self) -> bool {
         self.buttons()
             .into_iter()
             .zip(old.buttons())
             .any(|(now, was)| now && !was)
-            || self
-                .axes()
-                .into_iter()
-                .zip(old.axes())
-                .any(|(now, was)| now.abs() > 0.1 && ((now - was).abs() > 0.04 || was.abs() <= 0.1))
+    }
+
+    fn moved(self, old: Self) -> bool {
+        self.axes()
+            .into_iter()
+            .zip(old.axes())
+            .any(|(now, was)| now.abs() > 0.1 && ((now - was).abs() > 0.04 || was.abs() <= 0.1))
     }
 
     fn neutral(self) -> bool {
@@ -216,7 +218,11 @@ impl Controls {
                 .map(|(_, s)| *s)
                 .unwrap_or_default()
         };
-        let active = pads.iter().find(|(id, s)| s.activity(previous(*id)));
+        // A one-frame button edge must survive simultaneous stick motion.
+        let active = pads
+            .iter()
+            .find(|(id, s)| s.pressed(previous(*id)))
+            .or_else(|| pads.iter().find(|(id, s)| s.moved(previous(*id))));
         let selected = active
             .or_else(|| pads.iter().find(|(id, _)| Some(*id) == self.active_pad))
             .or_else(|| pads.first());
@@ -571,6 +577,27 @@ mod tests {
         assert_eq!(c.active_pad, Some(0));
         c.select_pad(&[]);
         assert_eq!(c.last_device(), InputDevice::KeyboardMouse);
+    }
+
+    #[test]
+    fn a_discrete_press_wins_over_another_pads_moving_stick() {
+        let mut c = test_controls(HashSet::new());
+        let turning = |lx| {
+            (
+                0,
+                PadSnapshot {
+                    lx,
+                    ..Default::default()
+                },
+            )
+        };
+        c.select_pad(&[turning(0.2), (1, PadSnapshot::default())]);
+        let pause = PadSnapshot {
+            start: true,
+            ..Default::default()
+        };
+        assert!(c.select_pad(&[turning(0.5), (1, pause)]).start);
+        assert!(!c.prev_pad.start);
     }
 
     #[test]
