@@ -70,6 +70,7 @@ pub struct EdgeConfig {
     pub carve_gain: f32,
     pub force_n: f32,
     pub scrape_gain: f32,
+    pub scrape_hz: f32,
     pub slip_ms: f32,
     pub warning: f32,
     pub warning_gain: f32,

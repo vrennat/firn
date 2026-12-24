@@ -122,6 +122,7 @@ pub enum SimEvent {
         speed: f64,
         rock: bool,
     },
+    /// Start of a contiguous series of crust fractures under one ski.
     CrustBreak {
         ski: usize,
     },

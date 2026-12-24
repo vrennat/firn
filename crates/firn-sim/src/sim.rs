@@ -106,6 +106,8 @@ pub struct Sim {
     poling: f64,
     last_buttons: Buttons,
     turning_right: Option<bool>,
+    /// Time left before another fracture starts a new crack on each ski.
+    cracking: [f64; 2],
     trail: [MarkState; 2],
 }
 
@@ -140,6 +142,7 @@ impl Sim {
             poling: 0.0,
             last_buttons: Buttons::default(),
             turning_right: None,
+            cracking: [0.0; 2],
             trail: [MarkState::default(); 2],
         };
         sim.stand(terrain, spawn);
@@ -211,6 +214,7 @@ impl Sim {
         self.held = 0.0;
         self.poling = 0.0;
         self.turning_right = None;
+        self.cracking = [0.0; 2];
         self.trail = [MarkState::default(); 2];
     }
 
@@ -303,9 +307,17 @@ impl Sim {
                 events.push(SimEvent::Takeoff);
             }
         }
+        // Each new strip under the shovel can break at 1 kHz. The contact
+        // solver still marks every fracture. Sound, rumble and replay need
+        // the onset of a crack, rearmed only after a quiet stretch.
         for (i, ski) in s.skis.iter().enumerate() {
             if ski.report.crust_broke {
-                events.push(SimEvent::CrustBreak { ski: i });
+                if self.cracking[i] == 0.0 {
+                    events.push(SimEvent::CrustBreak { ski: i });
+                }
+                self.cracking[i] = 0.12;
+            } else {
+                self.cracking[i] = fmax(self.cracking[i] - TICK, 0.0);
             }
         }
         let edge = s.control.edge;

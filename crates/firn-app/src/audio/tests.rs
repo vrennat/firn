@@ -1007,6 +1007,33 @@ fn level_rises_with_speed_on_each_surface() {
 }
 
 #[test]
+fn a_sustained_ice_skid_keeps_the_scrape_below_the_glide_hiss() {
+    // The end of the Test Hill reaches about 20 m/s on ice. Check the
+    // brightness of the scrape with the same speed, load and surface.
+    let measure = |slip| {
+        let mut c = AudioConfig::default();
+        c.edge.carve_gain = 0.;
+        let mut mixer = Synth::new(SR, c);
+        mixer.set_state(make_carve_state(SurfaceKind::Ice, 1., 20., slip, 0.5));
+        let mut samples = vec![0.; 192000];
+        mixer.render(&mut samples);
+        let tail = &samples[24000..];
+        (
+            spectral_centroid_hz(tail, SR),
+            rms_range(tail, 0, tail.len() / 2),
+        )
+    };
+    let (glide, base) = measure(0.);
+    let (skid, level) = measure(4.);
+    println!("ice glide {glide:.0} Hz at {base:.3}, skid {skid:.0} Hz at {level:.3}");
+    assert!(level > base);
+    assert!(
+        skid < 0.8 * glide,
+        "expected a distinct lower scrape under the ice hiss, {skid} vs {glide} Hz"
+    );
+}
+
+#[test]
 fn isolated_skid_is_rougher_than_a_holding_edge() {
     let measure = |slip| {
         let mut c = AudioConfig::default();

@@ -21,10 +21,11 @@ AudioConfig(
         carve_gain: 1.28, // A loaded, holding edge.
         force_n: 690.0, // Side force for full bite.
         scrape_gain: 0.92, // Hard snow washing out.
+        scrape_hz: 2400.0, // Roll off sustained grit separately from the glide hiss.
         slip_ms: 3.4, // m/s sideways for full scrape.
         warning: 0.75, // Fraction of grip used when the scrape starts to build.
         warning_gain: 0.94, // Advance warning even with little slip.
-        chatter_depth: 0.84, // Irregular gaps between hard edge contacts.
+        chatter_depth: 0.68, // Irregular gaps between hard edge contacts.
         chatter_ms: 16.0, // Typical spacing of the gaps, independent of speed.
         push_gain: 0.69, // Snow displaced sideways on soft surfaces.
     ),

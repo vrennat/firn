@@ -11,6 +11,7 @@ pub(super) struct Ski {
     skid: Bed,
     push: Bed,
     filters: [OnePoleLp; 2],
+    scrape_filter: OnePoleLp,
     powder_filter: OnePoleLp,
     pan: [Smoother; 2],
     balance: (f32, f32),
@@ -37,6 +38,7 @@ impl Ski {
             skid: bed(clip!("skid"), 6),
             push: bed(clip!("push"), 7),
             filters: [OnePoleLp::default(); 2],
+            scrape_filter: OnePoleLp::default(),
             powder_filter: OnePoleLp::default(),
             pan: [Smoother::new(0., smooth, sr); 2],
             balance: (0., 0.),
@@ -89,7 +91,10 @@ impl Ski {
                     + wash * (1. - s.hardness) * e.push_gain),
         );
 
-        // Two non-resonant low passes. Nothing here changes the playback clock.
+        // Keep the slow chatter of slipping ice without opening up the grit
+        // as far as the glide hiss at speed. Buried edges fade into the wash.
+        let scrape = e.scrape_hz + (p.cutoff_hz - e.scrape_hz) * depth;
+        self.scrape_filter.set_cutoff(scrape, self.sr);
         let cutoff = g.low_hz + (g.high_hz - g.low_hz) * speed * speed * clear;
         for filter in &mut self.filters {
             filter.set_cutoff(cutoff, self.sr);
@@ -126,7 +131,7 @@ impl Ski {
         self.remaining = self.remaining.saturating_sub(1);
         let glide: f32 = self.glide.iter_mut().map(Bed::next).sum();
         // Keep the slice clearer than the base hiss, even as a turn slows.
-        let scrape = self.skid.next() * self.chatter.step(self.gap);
+        let scrape = self.scrape_filter.process(self.skid.next()) * self.chatter.step(self.gap);
         let base = self.filters[0].process(glide + scrape);
         let x = self.filters[1].process(base + self.carve.next())
             + self.powder_filter.process(self.push.next());

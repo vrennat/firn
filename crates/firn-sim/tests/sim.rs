@@ -25,6 +25,42 @@ fn hold(buttons: Buttons) -> InputFrame {
 }
 
 #[test]
+fn a_continuous_crust_fracture_has_one_onset_per_ski() {
+    let hill = Plane::preset(20.0, SnowPreset::Crust);
+    let input = InputFrame::from_axes(0.65, 0.0, 0.0, 0.0, Buttons::default());
+    let mut sim = Sim::new(&hill, start(), Setup::default());
+    for _ in 0..2 {
+        let mut broken = [0; 2];
+        let mut heard = [0; 2];
+        let mut last = [None; 2];
+        for tick in 0..1500 {
+            sim.step(&hill, &input);
+            for (i, ski) in sim.skier.skis.iter().enumerate() {
+                broken[i] += usize::from(ski.report.crust_broke);
+            }
+            for event in &sim.snapshot().events {
+                if let SimEvent::CrustBreak { ski } = *event {
+                    assert!(sim.skier.skis[ski].report.crust_broke);
+                    assert!(last[ski].is_none_or(|before| tick - before >= 100));
+                    last[ski] = Some(tick);
+                    heard[ski] += 1;
+                }
+            }
+        }
+        for i in 0..2 {
+            assert!(broken[i] > 50, "no sustained fracture on ski {i}");
+            assert!(
+                (1..=6).contains(&heard[i]),
+                "{} onsets on ski {i}",
+                heard[i]
+            );
+        }
+        sim.clear_tracks();
+        sim.restart(&hill, start());
+    }
+}
+
+#[test]
 fn a_recording_runs_the_same_twice() {
     let hill = hill();
     let mut sim = Sim::new(&hill, start(), Setup::default());
