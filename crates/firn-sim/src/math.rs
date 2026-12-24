@@ -96,6 +96,14 @@ impl Pose {
 
     /// Interpolates for drawing.
     pub fn mix(&self, other: &Self, t: f64) -> Self {
+        // Keep exact tick poses, including the last frame of a replay.
+        // Even slerping a rotation with itself can renormalize it.
+        if t == 0.0 {
+            return *self;
+        }
+        if t == 1.0 {
+            return *other;
+        }
         Self {
             p: self.p.lerp(other.p, t),
             q: self.q.slerp(other.q, t),
