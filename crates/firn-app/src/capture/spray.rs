@@ -199,8 +199,10 @@ const SHOTS: usize = 6;
 
 /// A skier without balance or the steadying hand soon goes down.
 fn unsteady() -> SkierTuning {
-    let mut tune = SkierTuning::default();
-    tune.balance = [0.; 2];
+    let mut tune = SkierTuning {
+        balance: [0.; 2],
+        ..SkierTuning::default()
+    };
     tune.steady.side[1] = 0.;
     tune.steady.fore[1] = 0.;
     tune.steady.body = 0.;

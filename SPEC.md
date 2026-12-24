@@ -40,6 +40,7 @@ autonomous agent run can build the whole game from it.
 | Controls and help | One setup, nothing to choose, then tune that | 2026-12-23 |
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
+| Snow spray | Playtest: "the snow spray still doesn't look very good. And snow trails it looks like smoky stuff". Spray reads as snow at a glance, never as smoke. Solid pieces take the place of the volumetric powder above; that choice is the agent's (section 12.6) | 2026-12-24 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
 
 Two of these pull against each other, so here is how the agent read them:
@@ -838,9 +839,31 @@ and skiing on it grinds, slows and usually crashes.
 
 ### 12.6 Particles
 
-Compute-shader particles for spray, powder clouds, falling snow and spindrift.
-They are lit, shadowed, soft against depth, and glow when backlit. Powder
-clouds linger and billow.
+Thrown snow is drawn as solid pieces, not as a cloud. A compute shader works
+out where every piece is from the age of its parcel, so nothing is stored from
+frame to frame and replays look like the run.
+
+- **Pieces.** Ragged lumps of the sheet, chips, fine crystals and single
+  grains. A lump is a crowd of specks. As it ages the specks go one by one, so
+  it frays into grains and never fades to grey.
+- **Motion.** Full gravity and air drag. The sheet leaves low and flat at the
+  bottom, high and fast at the top. Wind carries it. Pieces land on the snow
+  as drawn, trenches included, and sink into it. All of a throw is down about
+  a second later.
+- **Light.** Lit like the slope, with real shadows both ways: the sheet
+  shades itself, the skier and the ground. Thin edges glow against the sun and
+  grains flash in it. In the shade spray is a little brighter than the slope.
+  Darker or evenly grey is wrong: that is smoke.
+- **By kind of snow** (`data/spray.ron`, reloads while the game runs). Powder:
+  a tall sheet, clumps and a low veil of crystals. Groomed: a thin, fast,
+  flat fan of grains. Ice: a few splinters that flash. Crust: plates. Corn:
+  heavy wet clumps that fly far. The simulation decides how much snow flies,
+  where and how fast. Dense snow cut from below powder looks packed.
+- **Landings and falls.** Both skis push snow out to the sides as they come
+  down, more the harder the landing and the softer the snow. The many blows of
+  a fall are joined to at most 14 bursts a frame that keep the snow and push.
+- **Weather.** Falling snow in two layers of depth. From 4 m/s of wind on,
+  ribbons of fine streaks run low over the slope.
 
 ### 12.7 Character, trees and post
 
@@ -856,7 +879,7 @@ clouds linger and billow.
 | Tier | Default on | Differences |
 | --- | --- | --- |
 | High | Mac native | Everything above |
-| Medium | Browser | 10 cm finest clipmap with 5 cm normals, a third of the particles, cheaper occlusion and shafts |
+| Medium | Browser | 10 cm finest clipmap with 5 cm normals, 40% of the particles, cheaper occlusion and shafts |
 | Low | Reserved for phones | Not built in this run |
 
 The browser build uses WebGPU only, with core features.

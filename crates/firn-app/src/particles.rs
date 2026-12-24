@@ -34,6 +34,7 @@ pub struct Particles {
     params: Buffer,
     compute: ComputePipeline,
     inputs: BindGroup,
+    empty: BindGroup,
     lumps: BindGroup,
     grains: BindGroup,
     lump: RenderPipeline,
@@ -126,11 +127,8 @@ impl Particles {
         );
         let lit = stages(d, &[scene, &light.layout, &resources]);
         // The shadow map cannot be read while it is drawn.
-        let unlit = d.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[Some(scene), None, Some(&resources)],
-            immediate_size: 0,
-        });
+        let dummy = layout(d, &[]);
+        let unlit = stages(d, &[scene, &dummy, &resources]);
         let make = |vs, fs, layout, samples| {
             pipeline(
                 d,
@@ -155,6 +153,7 @@ impl Particles {
             seeds,
             indirect,
             params,
+            empty: bind(d, &dummy, &[]),
             compute,
             inputs,
             cursor: 0,
@@ -265,6 +264,7 @@ impl Particles {
     pub fn cast(&self, pass: &mut RenderPass, scene: &BindGroup) {
         pass.set_pipeline(&self.shadow);
         pass.set_bind_group(0, scene, &[]);
+        pass.set_bind_group(1, &self.empty, &[]);
         pass.set_bind_group(2, &self.lumps, &[]);
         pass.draw_indirect(&self.indirect, 0);
     }
