@@ -12,7 +12,11 @@
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{runlog::Run, settings::TimeOfDay};
-use firn_sim::{sim::TICK, snapshot::Snapshot, snow::CELL};
+use firn_sim::{
+    sim::TICK,
+    snapshot::{SkierMode, Snapshot},
+    snow::CELL,
+};
 use glam::DVec3;
 use std::{fmt::Write, path::Path, time::Instant};
 
@@ -68,7 +72,11 @@ impl Eye {
                 }
             }
             Self::Fixed([along, down, up]) => {
-                let mid = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+                let mid = if s.mode == SkierMode::Crashed {
+                    s.com
+                } else {
+                    (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5
+                };
                 let n = ride.hill.surface(mid.x, mid.z).normal();
                 let fall = (n * n.y - DVec3::Y).normalize_or(DVec3::Z);
                 let front = (s.skis[0].pose.q * DVec3::Z).normalize_or(DVec3::Z);

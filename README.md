@@ -2,7 +2,7 @@
 
 Firn is a freeride skiing game in Rust built around a 1,000 Hz snow and flexing-ski
 simulation, with a WebGPU renderer (Metal on macOS, WebGPU in browsers), an
-IK-driven character with an active crash ragdoll, weather-built layered snowpacks,
+IK-driven character with a crash ragdoll that braces, tucks and gets up again, weather-built layered snowpacks,
 and recorded CC0 foley audio.
 
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
@@ -68,6 +68,16 @@ Two tables show how the skier behaves. Look at both before and after a change:
 cargo run --release -p firn-sim --example feel       # stopping, turning, linking
 cargo run --release -p firn-world --example mountain # falls, hop and beat
 ```
+
+One measures 264 falls, and `-- draw DIR NAME...` draws them:
+
+```bash
+cargo run --release -p firn-sim --example crash
+```
+
+`--capture falls` saves the falls of a logged run (`RUN`), `--capture fall` draws one
+of them from any view, and `--capture fall-score` measures it with the camera. See
+`crates/firn-app/src/capture/falls.rs`.
 
 A third skis every jump of the terrain park at different speeds and with small
 steering mistakes. See [docs/parks.md](docs/parks.md):

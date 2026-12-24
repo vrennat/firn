@@ -21,8 +21,8 @@ still worth finishing. Two seconds is more than any gate saves: robots that skip
 two or three gates on purpose are 1.5 to 5 s slower than those that make them all.
 
 Ten runs of the same good robot, pushing all the way, whose line wanders by up to
-0.35 m each time in other places: Short Fuse 44.95 to 56.39 s (mean 48.2, standard
-deviation 3.7 s), four of ten without a miss. Long Reach 36.88 to 37.16 s (mean 37.0,
+0.35 m each time in other places: Short Fuse 45.13 to 56.57 s (mean 48.4, standard
+deviation 3.7 s), four of ten without a miss. Long Reach 36.99 to 37.28 s (mean 37.1,
 0.1 s), all clean. A robot that never pushes makes every gate, in 57.6 and 45.3 s.
 
 ## How far apart gates stand

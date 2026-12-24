@@ -5,7 +5,8 @@ struct Slice {
     @location(2) across: vec4f,
     @location(3) contact: vec4f,
     @location(4) window: vec2f,
-    @location(5) @interpolate(flat) pole: f32,
+    // 0 for a ski, 1 for a pole, 2 for a part of a fallen body.
+    @location(5) @interpolate(flat) kind: f32,
     // 0 on snow that a ski presses, 1 on ice that it only scratches.
     @location(6) @interpolate(flat) ice: f32,
 }
@@ -33,6 +34,65 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     return vec4f(sqrt(depth / .38 * bowl), lip * min(.4, depth * 5.), bowl * mix(.45, .6, soft), mask);
 }
 
+fn scatter(cell: vec2u) -> f32 {
+    var h = cell.x * 1597334677u ^ cell.y * 3812015801u;
+    h = (h ^ (h >> 15u)) * 2246822519u;
+    return f32((h ^ (h >> 13u)) & 0xffffu) / 65535.;
+}
+
+// Lumps about `size` texels wide that stay where they are in the world, 0 to 1.
+fn lumps(at: vec2f, size: f32) -> f32 {
+    let p = at / size;
+    let c = vec2u(p);
+    let f = fract(p);
+    let w = f * f * (3. - 2. * f);
+    let o = vec2u(1, 0);
+    return mix(mix(scatter(c), scatter(c + o), w.x), mix(scatter(c + o.yx), scatter(c + o.xx), w.x), w.y);
+}
+
+// What a part of a fallen body leaves. On firm snow a shallow smear, combed
+// along the slide, with crumbs on it and beside it. On ice only the scratches
+// of zips and buckles and some dust. In soft snow the cells have the trough,
+// and this only strews lumps in it and beside it.
+fn smear(s: Slice) -> vec4f {
+    let width = s.across.z;
+    let depth = s.contact.x;
+    let slid = s.contact.z;
+    let soft = smoothstep(.026, .078, depth);
+    let ice = s.ice * (1. - soft);
+    // A bar with round corners: a limb is about as wide as those, and a ski
+    // that slides sideways a lot wider.
+    let corner = min(width, .1);
+    let x = dot(s.local, s.across.xy);
+    let y = abs(dot(s.local, vec2f(-s.across.y, s.across.x))) - length(s.axis) * .5;
+    let r = length(max(vec2f(0.), vec2f(abs(x) - width + corner, y))) + width - corner;
+    let coarse = lumps(s.pos.xy, 5.);
+    let crumb = lumps(s.pos.xy + 1371., 2.2);
+    let drift = smoothstep(.3, .75, lumps(s.pos.xy + 211., 22.));
+    // The edge of the mark wanders, as cloth and limbs are not a tool.
+    let ragged = r + (coarse - .5) * .045;
+    let body = 1. - smoothstep(width * .45, width + .03, ragged);
+    // Lanes keep their place on the limb, so a scratch goes on from mark to mark.
+    let lane = lumps(vec2f(x / .0125 + 512., .5), 1.6);
+    let comb = mix(coarse, lane, .8 * slid);
+    let scratch = smoothstep(.62, .9, lane) * slid * (.35 + .65 * drift);
+    let press = body * mix(.35 + .65 * comb, scratch, ice) * (1. - soft);
+    let crumbs = smoothstep(.45, .85, crumb) * (.25 + .75 * drift);
+    let beside = 1. - smoothstep(0., .05, abs(ragged - width - .02));
+    // Clods get rarer and smaller away from the trough.
+    let near = 1. - smoothstep(.03, .24, ragged - width);
+    let big = smoothstep(.82 - .28 * near, 1.05 - .22 * near, lumps(s.pos.xy + 733., 7.));
+    let small = smoothstep(.8 - .25 * near, 1. - .15 * near, coarse);
+    let strewn = near * max(.4 * small, .75 * big) * (.4 + .6 * drift) * soft;
+    let loose = max(max(beside * .4, body * .3) * crumbs * (1. - soft) * (1. - .85 * ice), strewn);
+    // From .79 up the snow gets darker, and below that ice gets white. See
+    // `detail` and `frost` in snow.wgsl.
+    let dark = select(0., .79 + .18 * mix(.5, .42, ice) * press, press > .02);
+    let dust = .66 * ice * max(body, .7 * beside) * smoothstep(.2, .7, mix(crumb, lane, .6 * slid)) * (.3 + .7 * drift);
+    let mask = 1. - smoothstep(width + .14, width + .28, r);
+    return vec4f(sqrt(mix(min(depth, .006), .001, ice) / .38 * press), loose, max(dark * mix(1., step(.25, press), ice), dust), mask);
+}
+
 // How much a ski runs on its whole base and on neither edge, 0 to 1, from the
 // depth of both edges. Edges take 1 to 6 degrees to take over, so the line of
 // one joins the line of the other through a faint band as wide as the ski.
@@ -47,7 +107,10 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
         discard;
     }
     let width = s.across.z;
-    if s.pole > 0. {
+    if s.kind > 1.5 {
+        return smear(s);
+    }
+    if s.kind > .5 {
         return furrow(s.local, s.axis, width, s.contact.x);
     }
     let across = s.across.xy;
@@ -132,10 +195,14 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
     strength *= mix(1., .3, flat_base);
     // As `faint` in `imprint` comes out.
     strength *= 1. - s.ice * (1. - soft) * mix(.55, .73, max(skid, flat_base));
-    if s.pole > 0. {
+    if s.kind > .5 {
         middle = 0.;
         half = width;
         strength = .3;
+    }
+    if s.kind > 1.5 {
+        // In soft snow the cells show the trough from far away as well.
+        strength = mix(.24, .11, s.ice) * mix(.5, 1., skid) * (1. - soft);
     }
     let cover = min(clamp((half + .5 * texel - abs(x - middle)) / texel, 0., 1.), 2. * half / texel);
     let end = 1. - smoothstep(.25, 1., y / texel);

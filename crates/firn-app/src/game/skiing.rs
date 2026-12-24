@@ -418,6 +418,9 @@ impl GameSession {
 /// a replay never shows tracks that are still to come.
 fn stamp_mark_into_tiles(tiles: &mut firn_sim::snow::SnowTiles, mark: &firn_sim::snow::SkiMark) {
     let max_depth = mark.depth[0].max(mark.depth[1]);
+    if mark.ski >= firn_sim::snow::BODY {
+        return firn_sim::crash::press(tiles, mark);
+    }
     // Pole marks are too fine for the cells, in play as in a replay.
     if max_depth <= 0.0 || mark.ski >= crate::poles::FIRST {
         return;

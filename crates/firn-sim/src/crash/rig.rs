@@ -4,72 +4,67 @@ use glam::DMat3;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Limit {
-    Hinge(f64),
-    Ball { centre: DQuat, angles: [f64; 2] },
+    Fixed,
+    Hinge([f64; 2]),
+    /// How far it goes from `centre`: back and forward, to the right and to the
+    /// left, and turned to either side.
+    Ball {
+        centre: DQuat,
+        pitch: [f64; 2],
+        roll: [f64; 2],
+        turn: f64,
+    },
 }
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Joint {
     pub parent: usize,
     pub a: DVec3,
     pub b: DVec3,
     pub limit: Limit,
-    pub target: DQuat,
-    pub strength: f64,
+    /// Row of `CrashTuning::muscles`.
+    pub muscle: usize,
 }
 
-fn ball(pitch: f64, angles: [f64; 2]) -> Limit {
+fn ball([middle, low, high, inside, outside, turn]: [f64; 6], side: f64) -> Limit {
+    let roll = if side > 0. {
+        [-inside, outside]
+    } else {
+        [-outside, inside]
+    };
     Limit::Ball {
-        centre: DQuat::from_rotation_x(pitch),
-        angles,
-    }
-}
-
-fn joint(parent: usize, a: DVec3, b: DVec3, limit: Limit, pitch: f64, strength: f64) -> Joint {
-    Joint {
-        parent,
-        a,
-        b,
-        limit,
-        target: DQuat::from_rotation_x(pitch),
-        strength,
+        centre: DQuat::from_rotation_x(middle),
+        pitch: [low, high],
+        roll,
+        turn,
     }
 }
 
 fn skeleton(t: &CrashTuning) -> [Joint; N - 1] {
     let y = DVec3::Y;
-    let [spine, shoulder_centre, hip, ankle] = t.neutral_pitch;
-    let spine = ball(spine, t.spine);
-    let motor = |parent, a, b, limit, k: usize| {
-        joint(parent, a, b, limit, t.tuck_pitch[k], t.motor_gain[k])
+    let joint = |parent, a, b, limit, muscle| Joint {
+        parent,
+        a,
+        b,
+        limit,
+        muscle,
     };
-    let mut j = [motor(0, y * 0.09, -y * 0.095, spine, 0); N - 1];
-    j[1] = motor(1, y * 0.095, -y * 0.12, spine, 1);
-    j[2] = motor(2, y * 0.14, -y * 0.11, ball(0., t.neck), 2);
-    j[13] = joint(2, -DVec3::Z * 0.19, DVec3::ZERO, ball(0., [0., 0.]), 0., 0.);
+    let spine = ball(t.spine, 1.);
+    let mut j = [joint(0, y * 0.09, -y * 0.095, spine, 0); N - 1];
+    j[1] = joint(1, y * 0.095, -y * 0.12, spine, 0);
+    j[2] = joint(2, y * 0.14, -y * 0.11, ball(t.neck, 1.), 1);
+    j[13] = joint(2, -DVec3::Z * 0.19, DVec3::ZERO, Limit::Fixed, 8);
     for (i, side) in [1., -1.].into_iter().enumerate() {
         let arm = 4 + 3 * i;
         let leg = 10 + 2 * i;
-        let mut shoulder = motor(
-            2,
-            DVec3::new(side * 0.205, 0.095, 0.),
-            y * 0.155,
-            ball(shoulder_centre, t.shoulder),
-            3,
-        );
-        shoulder.target *= DQuat::from_rotation_y(-side * t.shoulder_turn);
-        j[arm - 1] = shoulder;
-        j[arm] = motor(arm, -y * 0.155, y * 0.135, Limit::Hinge(-t.elbow), 4);
-        j[arm + 1] = motor(arm + 1, -y * 0.135, y * 0.07, ball(0., t.wrist), 5);
-        j[leg - 1] = motor(
-            0,
-            DVec3::new(side * 0.105, -0.035, 0.),
-            y * 0.215,
-            ball(hip, t.hip),
-            6,
-        );
-        j[leg - 1].target *= DQuat::from_rotation_z(side * t.hip_splay);
-        j[leg] = motor(leg, -y * 0.215, y * 0.215, Limit::Hinge(t.knee), 7);
-        j[SKI + i - 1] = motor(leg + 1, -y * 0.215, ANKLE, ball(ankle, t.ankle), 8);
+        let shoulder = DVec3::new(side * 0.205, 0.095, 0.);
+        let hip = DVec3::new(side * 0.105, -0.035, 0.);
+        j[arm - 1] = joint(2, shoulder, y * 0.155, ball(t.shoulder, side), 2);
+        j[arm] = joint(arm, -y * 0.155, y * 0.135, Limit::Hinge(t.elbow), 3);
+        j[arm + 1] = joint(arm + 1, -y * 0.135, y * 0.07, ball(t.wrist, side), 4);
+        j[leg - 1] = joint(0, hip, y * 0.215, ball(t.hip, side), 5);
+        j[leg] = joint(leg, -y * 0.215, y * 0.215, Limit::Hinge(t.knee), 6);
+        j[SKI + i - 1] = joint(leg + 1, -y * 0.215, ANKLE, ball(t.boot, side), 7);
     }
     j
 }
@@ -141,11 +136,19 @@ impl Ragdoll {
             elapsed: 0.,
             quiet: 0.,
             last_contact: None,
-            limp: 0.,
+            speed: s.pelvis.velocity.length(),
+            grip: 0.,
+            worst: 0.,
+            hits: 0,
+            rested: 0.,
+            asked: false,
+            rise: None,
+            mind: Mind::new([DQuat::IDENTITY; N]),
             blows: Default::default(),
             overload: [0.; 2],
             work: 0.,
             displaced: 0.,
+            trace: Default::default(),
         };
         // Fit the limits before assigning momentum. Keep returning the skis
         // to their incoming angles so the knees and hips share the correction.
@@ -186,6 +189,12 @@ impl Ragdoll {
             ],
         );
         rag.bodies = order.map(|i| ordered[i]);
+        let mut first = [DQuat::IDENTITY; N];
+        for i in 1..N {
+            let parent = rag.bodies[joints[i - 1].parent].pose.q;
+            first[i] = parent.conjugate() * rag.bodies[i].pose.q;
+        }
+        rag.mind = Mind::new(first);
         rag
     }
 }

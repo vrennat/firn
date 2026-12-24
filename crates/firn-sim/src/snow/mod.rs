@@ -9,7 +9,7 @@ pub mod surface;
 pub mod tiles;
 
 pub use layer::{Grain, Layer, MAX_LAYERS, SnowColumn};
-pub use marks::{CORDUROY_SPACING, Marks, SkiMark};
+pub use marks::{BODY, CORDUROY_SPACING, Marks, SkiMark};
 pub use profile::{ContactProfile, SnowPreset, SnowTuning};
 pub use spray::{Parcel, Spray, Thrown};
 pub use surface::{SURFACE_KINDS, SurfaceDesc, SurfaceKind};

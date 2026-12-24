@@ -36,8 +36,15 @@ pub struct SkiMark {
     pub pressure: f32,
     /// How hard the snow is, 0 to 1 for ice. Only for drawing.
     pub hardness: f32,
+    /// 0 for the left ski and 1 for the right one. From [`BODY`] on, a part of
+    /// a fallen skier: the limbs in the order of `RagdollBone`, then the skis.
     pub ski: u8,
 }
+
+/// [`SkiMark::ski`] of the first part of a body. The numbers between it and the
+/// skis are free for what the app draws itself. Such a mark has the speed of
+/// the slide as `slip` and the same `depth` twice.
+pub const BODY: u8 = 4;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Marks {

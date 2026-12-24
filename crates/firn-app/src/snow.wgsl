@@ -46,6 +46,15 @@ fn detail_filtered(p: vec2f, footprint: f32) -> vec4f {
     return mix(c, s * 0.25, k);
 }
 
+// White shavings beside a scratch in ice, 0 to 1: where the polish of the map is
+// too low to darken anything.
+fn frost(p: vec2f, footprint: f32) -> f32 {
+    let polish = textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0).z;
+    let grit = smoothstep(.25, .6, field(p * 23.).x * .6 + field(p * 71.).y * .4);
+    let shavings = mix(grit, .6, smoothstep(.006, .03, footprint));
+    return smoothstep(.2, .6, polish) * (1. - .8 * smoothstep(.72, .8, polish)) * shavings;
+}
+
 fn weight(p: vec2f) -> f32 {
     let r = abs(p - frame.grooves.xy);
     return (1. - smoothstep(15., 18.9, max(r.x, r.y))) * textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0).w;
@@ -442,7 +451,8 @@ fn surfaceColor(t:Tile)->vec4f{
     let powder = t.a.x;
     let cord = t.a.y;
     let wind = t.a.z;
-    let ice = t.a.w;
+    var ice = t.a.w;
+    if ice * printed > .01 {ice *= 1. - .6 * printed * frost(p,footprint);}
     let crust = t.b.x;
     let wet = t.b.y;
     let hoar = t.b.z;
@@ -458,7 +468,8 @@ fn surfaceColor(t:Tile)->vec4f{
     let drift=big.r+.45*small.r;
     let grain=field(p*vec2f(68.-wind*36.,76.+24.*wind)+drift).xy-.5;
     let fine = 1. - smoothstep(.005, .025, footprint);
-    let ribs = sin(lines) * cord * ribFilter * (1. - track);
+    // Loose snow lies on the ribs where a body slid. A ski throws up less.
+    let ribs = sin(lines) * cord * ribFilter * (1. - max(track, smoothstep(.002, .006, cut.z)));
     // Wind scour leaves long asymmetric flutes and short crossing
     // capillaries. Both disappear before their wavelength is subpixel.
     let fetch=vec2f(.94*p.x+.34*p.y,.94*p.y-.34*p.x);

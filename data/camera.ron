@@ -58,6 +58,13 @@
         shake: 0.0, sway: 0.12, press: 0.0, floor: 1.6, shutter: 0.35, stops: 0.0,
     ),
 
+    // During a fall every view steps back to here and watches, see camera/fall.rs.
+    fall: (
+        back: 4.7, up: 1.7, aside: 0.8, fov: 64.0, bend: 0.15,
+        ease: (0.55, 1.1, 0.75), turn: 2.0, follow: 6.0,
+        over: 0.25, floor: 1.1, room: 0.45, near: 3.0,
+    ),
+
     old: (
         worn: false, back: 4.55, up: 1.08, side: 0.0, ahead: 1.6, tilt: 0.0, level: 0.0,
         lens: (fov: 57.0, widen: 18.0, bend: 0.0),
