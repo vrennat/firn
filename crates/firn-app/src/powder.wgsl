@@ -28,7 +28,13 @@ fn inside(p: vec3i) -> bool {
 
 @compute @workgroup_size(64)
 fn splat(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) thread: u32) {
-    let d = particles[id.x * u32(grid.origin.w)];
+    let copies = u32(grid.origin.w);
+    let seed_i = id.x / 4u;
+    let sub = id.x % 4u;
+    if sub >= copies {
+        return;
+    }
+    let d = particles[seed_i * copies + sub];
     if d.velocity.w == 0. || d.info.x < .001 {
         return;
     }
@@ -55,7 +61,8 @@ fn splat(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) thre
         let delta = (vec3f(p) + .5 - centre) / r;
         let kernel = saturate(1. - dot(delta, delta));
         if kernel > 0. {
-            let density = d.info.x * kernel * kernel * 1.74 / r;
+            // Scale density across 4 continuous copies per seed for a smooth sheet.
+            let density = d.info.x * kernel * kernel * 0.56 / r;
             atomicAdd(&cells[index(p)], u32(4096. * density));
         }
     }
@@ -66,9 +73,32 @@ fn splat(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) thre
 @compute @workgroup_size(4, 4, 4)
 fn illuminate(@builtin(global_invocation_id) id: vec3u) {
     let p = vec3i(id);
+    if atomicLoad(&bounds[4]) == 0u {
+        textureStore(lit, p, vec4f(0.));
+        return;
+    }
+    let lo = size - vec3i(vec3u(
+        atomicLoad(&bounds[0]),
+        atomicLoad(&bounds[1]),
+        atomicLoad(&bounds[2]),
+    ));
+    let hi = vec3i(vec3u(
+        atomicLoad(&bounds[4]),
+        atomicLoad(&bounds[5]),
+        atomicLoad(&bounds[6]),
+    ));
+    // Extrude bounds toward -sun so empty voxels casting onto the plume or ground are kept.
+    let reach = 34.0;
+    let loExt = lo - vec3i(ceil(max(vec3f(0.), grid.sun.xyz * reach)));
+    let hiExt = hi - vec3i(floor(min(vec3f(0.), grid.sun.xyz * reach)));
+    if any(p < loExt) || any(p >= hiExt) {
+        textureStore(lit, p, vec4f(0.));
+        return;
+    }
     var optical = 0.;
-    for (var i = 0; i < 9; i++) {
-        let q = p + vec3i(round(grid.sun.xyz * (f32(i) * 2. + 1.)));
+    for (var i = 0; i < 12; i++) {
+        let stepD = f32(i) * (1.4 + f32(i) * 0.14) + 1.0;
+        let q = p + vec3i(round(grid.sun.xyz * stepD));
         if inside(q) {
             optical += f32(atomicLoad(&cells[index(q)]));
         }
@@ -76,5 +106,5 @@ fn illuminate(@builtin(global_invocation_id) id: vec3u) {
     let fog = f32(atomicLoad(&cells[index(p)])) / 4096.;
     let margin = min(p, size - p - 1);
     let edge = saturate(f32(min(min(margin.x, margin.y), margin.z)) * .18);
-    textureStore(lit, p, vec4f((1. - exp(-fog)) * edge, (1. - exp(-optical / 2048.)) * edge, 0., 0.));
+    textureStore(lit, p, vec4f((1. - exp(-fog)) * edge, (1. - exp(-optical / 2450.)) * edge, 0., 0.));
 }

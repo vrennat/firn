@@ -521,6 +521,7 @@ impl Renderer {
             .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         self.ranges.prepare(g, &ride.hill, sun, &mut self.light);
         let vp = view.matrix(w as f32 / h as f32);
+        let wind_raw = ride.wind();
         let (hill, live_tiles, spray, extras) = ride.snow();
         let tiles = override_tiles.unwrap_or(live_tiles);
         self.particles.emit(&g.queue, spray, s.time);
@@ -652,6 +653,11 @@ impl Renderer {
             self.objects
                 .draw(&mut pass, 2, &self.groups[0], &self.light);
         }
+        let wind_xz = if wind_raw.x.hypot(wind_raw.z) > 0.05 {
+            [wind_raw.x as f32, wind_raw.z as f32]
+        } else {
+            [self.cfg.wind, 0.0]
+        };
         self.particles.run(
             g,
             &mut enc,
@@ -661,6 +667,7 @@ impl Renderer {
             frame.eye,
             hill.height(view.eye.x, view.eye.z) as f32,
             self.cfg,
+            wind_xz,
             (s.com - s.velocity.normalize_or_zero() * 4. - view.eye).as_vec3(),
             frame.sun,
             self.timer.as_ref(),
@@ -713,5 +720,15 @@ mod tests {
         s.skis[0].load = 400.;
         s.skis[0].attached = false;
         assert_eq!(ski_contacts(&s, eye)[0], [Vec4::ZERO; 2]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn renderer_pipelines_validate_on_gpu() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut renderer = Renderer::new(&gpu, TextureFormat::Bgra8UnormSrgb);
+        renderer.freeze(&gpu);
+        renderer.thaw();
     }
 }

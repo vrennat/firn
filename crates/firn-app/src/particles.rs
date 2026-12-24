@@ -16,7 +16,8 @@ pub struct Particles {
     powder: crate::powder::Powder,
     suspend_until: f64,
     seeds: Buffer,
-    output: Buffer,
+    billboards: Buffer,
+    indirect: Buffer,
     params: Buffer,
     compute: ComputePipeline,
     inputs: BindGroup,
@@ -30,7 +31,9 @@ impl Particles {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
         let seeds = buffer(d, CAP * 80, BufferUsages::STORAGE);
         let output = buffer(d, (CAP * COPIES + WEATHER) * 48, BufferUsages::STORAGE);
-        let params = buffer(d, 48, BufferUsages::UNIFORM);
+        let billboards = buffer(d, (CAP * COPIES + WEATHER) * 48, BufferUsages::STORAGE);
+        let indirect = buffer(d, 16, BufferUsages::INDIRECT | BufferUsages::STORAGE);
+        let params = buffer(d, 64, BufferUsages::UNIFORM);
         let module = shader(d, include_str!("spawn.wgsl"));
         let compute = d.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("snow transport"),
@@ -47,6 +50,8 @@ impl Particles {
                 params.as_entire_binding(),
                 seeds.as_entire_binding(),
                 output.as_entire_binding(),
+                billboards.as_entire_binding(),
+                indirect.as_entire_binding(),
             ],
         );
         let resources = layout(
@@ -84,7 +89,8 @@ impl Particles {
             powder: crate::powder::Powder::new(d, scene, light, &output),
             suspend_until: 0.,
             seeds,
-            output,
+            billboards,
+            indirect,
             params,
             compute,
             inputs,
@@ -161,6 +167,7 @@ impl Particles {
         eye: Vec4,
         height: f32,
         c: Settings,
+        wind_xz: [f32; 2],
         centre: Vec3,
         sun: Vec4,
         timer: Option<&crate::timing::Timer>,
@@ -192,9 +199,12 @@ impl Particles {
                 count as f32,
             ),
             Vec3::new(c.wind, height, c.plume).extend(f32::from(volume)),
+            Vec4::new(wind_xz[0], wind_xz[1], 0., 0.),
         ];
         g.queue
             .write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
+        g.queue
+            .write_buffer(&self.indirect, 0, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
         {
             let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
                 timestamp_writes: timer.and_then(|t| t.compute(6)),
@@ -214,7 +224,7 @@ impl Particles {
                 &g.device,
                 &self.draw.get_bind_group_layout(2),
                 &[
-                    self.output.as_entire_binding(),
+                    self.billboards.as_entire_binding(),
                     BindingResource::TextureView(&t.depth),
                 ],
             ));
@@ -230,6 +240,6 @@ impl Particles {
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, &light.group, &[]);
         pass.set_bind_group(2, group, &[]);
-        pass.draw(0..6, 0..count as u32);
+        pass.draw_indirect(&self.indirect, 0);
     }
 }

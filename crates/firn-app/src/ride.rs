@@ -494,6 +494,14 @@ impl Ride {
         }
     }
 
+    pub fn wind(&self) -> DVec3 {
+        match &self.sim {
+            Driver::Sim(s) => s.setup.wind,
+            #[cfg(not(target_arch = "wasm32"))]
+            Driver::Demo(_) => DVec3::ZERO,
+        }
+    }
+
     // ---- Exact input recording & playback (SPEC 5.4, 14) ----
 
     #[cfg(not(target_arch = "wasm32"))]

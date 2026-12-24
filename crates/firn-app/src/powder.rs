@@ -81,6 +81,10 @@ impl Powder {
                     resource: cells.as_entire_binding(),
                 },
                 BindGroupEntry {
+                    binding: 3,
+                    resource: bounds.as_entire_binding(),
+                },
+                BindGroupEntry {
                     binding: 4,
                     resource: BindingResource::TextureView(&lit),
                 },
@@ -177,7 +181,7 @@ impl Powder {
         enc.clear_buffer(&self.cells, 0, None);
         enc.clear_buffer(&self.bounds, 0, None);
         for (slot, pipeline, group, [x, y, z]) in [
-            (18, &self.splat, &self.deposit, [count as u32, 1, 1]),
+            (18, &self.splat, &self.deposit, [count as u32 * 4, 1, 1]),
             (19, &self.shade, &self.scatter, [28, 16, 36]),
         ] {
             let mut p = enc.begin_compute_pass(&ComputePassDescriptor {
@@ -206,6 +210,7 @@ impl Powder {
                 &[
                     BindingResource::TextureView(&t.pyramid[0]),
                     BindingResource::Sampler(&self.sampler),
+                    BindingResource::TextureView(&t.depth),
                 ],
             ));
             self.cached_id = t.id;

@@ -192,19 +192,30 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
 // One world-anchored facet per cell. Project its offset on the local
 // tangent plane. Differentiating the interpolated XZ instead gives a
 // singular Jacobian along partially covered triangles and lights whole cells.
-fn crystals(w: vec3f, n: vec3f, v: vec3f, pixel: f32, scale: f32, density: f32, radius: f32) -> f32 {
+// On steep slopes (n.y < 0.72), blend XY/ZY coordinates to prevent stretching.
+fn crystals(w: vec3f, n: vec3f, v: vec3f, sun: vec3f, pixel: f32, scale: f32, density: f32, radius: f32) -> f32 {
     let footprint = pixel * scale / max(.08, dot(n,v));
     if footprint >= .19 || density <= 0. {return 0.;}
-    let q = w.xz * scale;
+    let plane = select(
+        select(w.zy, w.xy, abs(n.z) >= abs(n.x)),
+        w.xz,
+        abs(n.y) >= 0.72
+    );
+    let q = plane * scale;
     let cell = floor(q);
     let h = hash(cell);
     if h < 1.-density {return 0.;}
-    let angle = dot(v, vec3f(h - .5, .42, hash(cell - 35.) - .5));
+    let halfVec = normalize(v + sun);
+    let angle = dot(halfVec, vec3f(h - .5, .42, hash(cell - 35.) - .5));
     let glow = smoothstep(.78, 1., cos(angle * 26. + h * 96.));
     if glow == 0. {return 0.;}
     let uv = fract(q);
     let dxz = (uv - .22 - .56 * vec2f(hash(cell + 31.), hash(cell - 58.))) / scale;
-    let delta = vec3f(dxz.x, -dot(n.xz, dxz) / max(.25,n.y), dxz.y);
+    let delta = select(
+        select(vec3f(0., dxz.y, dxz.x), vec3f(dxz.x, dxz.y, 0.), abs(n.z) >= abs(n.x)),
+        vec3f(dxz.x, -dot(n.xz, dxz) / max(.25, n.y), dxz.y),
+        abs(n.y) >= 0.72
+    );
     let screen = delta - dot(delta,v)*v;
     let r = abs(vec2f(dot(screen, normalize(frame.inverse[0].xyz)), dot(screen, normalize(frame.inverse[1].xyz)))) / max(.00001, pixel);
     let core = exp(-dot(r,r) * 1.65 / (radius * radius));
@@ -336,7 +347,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken);
     let lit = sunlight(t.p, n) * shade;
     let glow = lit * smoothstep(.03, .66, wrapped) * (1. - .88 * cavity);
-    let bounce=dot(n,vec3f(.46,.77,-.43));
+    let bounce = dot(n, normalize(vec3f(-sun.x, 0.85, -sun.z)));
     let sky = frame.ambient.rgb * (.49 + .28 * n.y + .34*bounce + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
     let light = frame.direct.rgb * glow;
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
@@ -346,11 +357,12 @@ fn surfaceColor(t:Tile)->vec4f{
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
     let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
-    let sparkle = max(crystals(w, t.normal, v, pixel, 10., crystal, radius),
-        max(crystals(w, t.normal, v, pixel, 2.9, crystal, radius),
-            crystals(w, t.normal, v, pixel, .8, crystal, radius)));
+    let sparkle = max(crystals(w, t.normal, v, sun, pixel, 10., crystal, radius),
+        max(crystals(w, t.normal, v, sun, pixel, 2.9, crystal, radius),
+            crystals(w, t.normal, v, sun, pixel, .8, crystal, radius)));
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - .34 * cavity);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
+    color += vec3f(1.0, 0.93, 0.82) * pow(saturate(dot(v, -sun)), 3.0) * lit * (0.06 + 0.14 * powder) * (1. - rock);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color *= 1.+rubble*(.37*block.y-.16*(1.-block.w));
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
