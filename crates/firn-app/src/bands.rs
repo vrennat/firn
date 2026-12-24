@@ -72,11 +72,23 @@ struct Pen {
     /// Slices of a clean track since the last band: where it began, and the
     /// newest one.
     line: Option<(DVec2, SkiMark)>,
-    /// The slices of one moment of a skid so far: the first, the newest, how
-    /// many.
-    ski: Option<(SkiMark, SkiMark, u32)>,
+    ski: Option<Wipe>,
     /// The middle of the skidding ski when the last band was kept.
     wiped: Option<DVec2>,
+}
+
+/// The slices of one moment of a skid so far.
+#[derive(Clone, Copy, Debug, Default)]
+struct Wipe {
+    count: u32,
+    /// The middle of the ski when all are there.
+    middle: DVec2,
+    last: SkiMark,
+    /// The part of the ski that touches the snow, how many slices that is, and
+    /// how deep they are on average.
+    touch: Option<[DVec2; 2]>,
+    touching: f32,
+    depth: [f32; 2],
 }
 
 #[derive(Default)]
@@ -123,8 +135,7 @@ impl Bands {
             if m.ski < POLES && m.length > 0.1 {
                 self.skid(pen, m);
             } else {
-                self.pens[pen].wiped = None;
-                self.pens[pen].ski = None;
+                // A ski that drifts prints both by turns.
                 self.trace(pen, m);
             }
         }
@@ -159,49 +170,55 @@ impl Bands {
 
     /// One more slice of a skid. Ten make up the ski.
     fn skid(&mut self, pen: usize, m: &SkiMark) {
-        self.lift(pen);
-        let next = match self.pens[pen].ski {
-            Some((first, last, n))
-                if (last.position + last.along * f64::from(last.length)).distance(m.position)
-                    < 0.08 =>
-            {
-                (first, *m, n + 1)
+        let pen = &mut self.pens[pen];
+        let mut ski = pen.ski.take().unwrap_or_default();
+        let end = ski.last.position + ski.last.along * f64::from(m.length);
+        if end.distance(m.position) > 0.08 {
+            ski = Wipe::default();
+        }
+        ski.count += 1;
+        ski.middle += m.position.xz() / f64::from(SLICES);
+        ski.last = *m;
+        // The tip and the tail are often clear of the snow.
+        if m.depth[0].max(m.depth[1]) > 0. {
+            let half = m.along.xz() * f64::from(m.length) * 0.5;
+            let [from, _] = ski.touch.unwrap_or([m.position.xz() - half; 2]);
+            ski.touch = Some([from, m.position.xz() + half]);
+            ski.touching += 1.;
+            for i in 0..2 {
+                ski.depth[i] += (m.depth[i] - ski.depth[i]) / ski.touching;
             }
-            _ => (*m, *m, 1),
-        };
-        self.pens[pen].ski = Some(next);
-        let (first, last, SLICES) = next else { return };
-        self.pens[pen].ski = None;
-        let at = (first.position.xz() + last.position.xz()) * 0.5;
-        let Some(before) = self.pens[pen].wiped else {
-            self.pens[pen].wiped = Some(at);
+        }
+        if ski.count < SLICES {
+            pen.ski = Some(ski);
+            return;
+        }
+        let Some(before) = pen.wiped else {
+            pen.wiped = Some(ski.middle);
             return;
         };
-        let moved = at - before;
+        let moved = ski.middle - before;
         if moved.length() < WIPE {
             return;
         }
-        self.pens[pen].wiped = Some(at);
-        if moved.length() > 4. * WIPE {
+        pen.wiped = Some(ski.middle);
+        let Some([from, to]) = ski.touch.filter(|_| moved.length() < 4. * WIPE) else {
             return;
-        }
-        let ski = last.position.xz() - first.position.xz() + last.along.xz() * f64::from(m.length);
-        let across = ski.perp_dot(moved.normalize()).abs() * 0.5;
-        let along = ski.dot(moved.normalize()).abs() / ski.length();
-        let half = across + f64::from(m.half_width) * along;
-        let mid = first.depth.map(f64::from);
-        let other = last.depth.map(f64::from);
-        let depth = std::array::from_fn(|i| ((mid[i] + other[i]) * 0.5) as f32);
+        };
+        let way = moved.normalize();
+        let edge = (to - from).normalize_or_zero();
+        let half =
+            0.5 * (to - from).perp_dot(way).abs() + f64::from(m.half_width) * edge.dot(way).abs();
+        let at = (from + to) * 0.5;
+        let depth = ski.depth;
         let print = f64::from(m.length);
-        self.keep(Band::new(before, at, half, print, &SkiMark { depth, ..*m }));
-    }
-
-    /// Ends the clean track of a ski that has begun to skid.
-    fn lift(&mut self, pen: usize) {
-        if let Some((start, last)) = self.pens[pen].line.take() {
-            let end = last.position.xz() + last.along.xz() * f64::from(last.length) * 0.5;
-            self.keep(line(start, end, &last));
-        }
+        self.keep(Band::new(
+            at - moved,
+            at,
+            half,
+            print,
+            &SkiMark { depth, ..*m },
+        ));
     }
 
     fn keep(&mut self, band: Band) {
@@ -273,7 +290,7 @@ mod tests {
         let mut bands = Bands::default();
         let marks = carve();
         bands.add(&marks);
-        bands.lift(0);
+        bands.add(&[slice(DVec2::splat(90.), DVec2::X, 0.02)]);
         assert!((20..60).contains(&bands.len()), "{}", bands.len());
         for m in &marks {
             let p = m.position.xz();
@@ -309,6 +326,36 @@ mod tests {
         }
         let length: f32 = kept.iter().map(|b| b.path[0]).sum();
         assert!((1.35..1.6).contains(&length), "{length}");
+    }
+
+    #[test]
+    fn a_ski_wipes_only_where_it_touches() {
+        let mut bands = Bands::default();
+        for i in 0..40 {
+            let at = DVec2::X * f64::from(i) * 0.04;
+            // Sideways, with only the middle 0.34 m in the snow, and the odd
+            // slice of a clean track in between.
+            for k in 0..10 {
+                let mut m = slice(at + DVec2::Y * (f64::from(k) - 4.5) * 0.17, DVec2::Y, 0.17);
+                if !(4..6).contains(&k) {
+                    m.depth = [-0.05; 2];
+                }
+                bands.add(&[m]);
+            }
+            if i % 3 == 0 {
+                bands.add(&[slice(at - DVec2::Y * 0.8, DVec2::X, 0.04)]);
+            }
+        }
+        let wide: Vec<_> = (bands.fresh().into_iter())
+            .filter(|b| b.half_width > 0.06)
+            .collect();
+        assert!((10..=13).contains(&wide.len()), "{wide:?}");
+        for b in &wide {
+            assert!(
+                (b.half_width - 0.17).abs() < 0.01 && b.at[1].abs() < 0.01,
+                "{b:?}"
+            );
+        }
     }
 
     #[test]

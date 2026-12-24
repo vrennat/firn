@@ -1,6 +1,7 @@
 //! What a slope looks like after several runs from the same start, from near
 //! and far: `RUNS=5 SECONDS=40 DROP=3 firn --capture trails --out dir`.
-//! `STRIP=1` adds frames of one more run, as the player sees it.
+//! `STRIP=40` adds frames of one more run, as the player sees it, and `COST=300`
+//! prints what a frame of it costs, without pictures.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{camera::View, game::loader::load_or_generate_sync};
 use firn_sim::{
@@ -111,6 +112,45 @@ pub(super) fn run(
             s.com.z,
             ride.snow().1.len(),
         );
+    }
+    let cost = env("COST", 0.) as usize;
+    if cost > 0 {
+        ride.restart(Some(start));
+        camera.reset_cut();
+        let mut pilot = line(1);
+        let from = (env("FROM", 6.) / DT) as usize;
+        let mut times: [Vec<f64>; 3] = Default::default();
+        let mut first = 0.;
+        for frame in 0..from + cost {
+            let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
+            let view = camera.update(&s, &*ride.hill, DT, Default::default(), Default::default());
+            renderer.timer = crate::timing::Timer::new(&gpu.device);
+            let clock = std::time::Instant::now();
+            renderer.draw(gpu, &target, size, &mut ride, &s, view);
+            let cpu = clock.elapsed().as_secs_f64() * 1000.;
+            finish().map_err(|e| e.to_string())?;
+            if frame == 0 {
+                first = cpu;
+            }
+            if frame >= from {
+                let mut timer = renderer.timer.take().ok_or("GPU timestamps unavailable")?;
+                timer.resolve_ready(gpu);
+                finish().map_err(|e| e.to_string())?;
+                let gpu_ms = timer.span_ms().ok_or("missing GPU interval")?;
+                times[0].push(gpu_ms.into());
+                times[1].push(renderer.fill_ms);
+                times[2].push(cpu);
+            }
+        }
+        let show = times.map(|mut t| {
+            t.sort_by(f64::total_cmp);
+            format!("{:.3} (p95 {:.3})", t[t.len() / 2], t[t.len() * 19 / 20])
+        });
+        println!(
+            "after {runs} runs: GPU {} ms, snow maps {} ms, draw call {} ms, first frame {first:.1} ms",
+            show[0], show[1], show[2],
+        );
+        return Ok(());
     }
     // Stand on the first line, at its top and at its foot, and look along it.
     let foot = path.len() - path.len() / 12 - 1;
