@@ -96,6 +96,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "falls" {
         return falls::collect(out);
     }
+    if name == "fall-score" {
+        return falls::score();
+    }
     if name == "fall" {
         return falls::run(out, &gpu, &texture, renderer);
     }

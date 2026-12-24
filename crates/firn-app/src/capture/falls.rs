@@ -12,20 +12,23 @@
 //! | `FROM`, `STEP`, `COUNT` | First picture, s after the first wrong touch, seconds from one to the next, and how many |
 //! | `COLUMNS` | Pictures in a row |
 //! | `PRESS` | The player presses a button this long after the fall began, s |
+//!
+//! `--capture fall-score` takes the same falls and draws nothing. It prints what is
+//! wrong with each of them, and with what the camera of `EYE` sees of it.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, skier::Sheet};
 use crate::{
     camera::{Mode, View},
     game::{WeatherKey, loader::load_or_build},
+    ride::place_of,
     runlog::Run,
 };
 use firn_sim::{
-    crash::CrashStart,
+    crash::{CrashStart, trial::Seen},
     input::{Buttons, InputFrame},
     sim::{Setup, Spawn, TICK},
     skier::SkierTuning,
     snapshot::{SimEvent, SkierMode, Snapshot},
     snow::SnowTuning,
-    terrain::Terrain,
     test_hill::Lane,
 };
 use glam::{DVec2, DVec3};
@@ -73,7 +76,8 @@ impl Fall {
             ride.reset_sim(Spawn { x: at.x, ..spawn }, setup, skier, snow);
             return Ok(ride);
         };
-        let place = firn_world::mountain(&self.place).ok_or("unknown place")?;
+        let place = place_of(&self.place, true);
+        let place = firn_world::mountain(place).ok_or("unknown place")?;
         let world = load_or_build(place, &key.preset(), &snow)?;
         Ok(Ride::real_mountain(world, spawn, setup, skier, snow))
     }
@@ -178,7 +182,7 @@ impl Eye {
             Self::Beside([along, left, up], at) => {
                 let middle = match at {
                     None => s.com,
-                    Some(at) => at.lerp(s.com, 1. - (-dt * 6.).exp()),
+                    Some(at) => (*at + s.velocity * dt).lerp(s.com, 1. - (-dt * 8.).exp()),
                 };
                 *at = Some(middle);
                 let mut eye = middle + way * *along + DVec3::Y.cross(way) * *left + DVec3::Y * *up;
@@ -192,6 +196,136 @@ impl Eye {
             }
         }
     }
+}
+
+/// How well a camera shows a fall.
+#[derive(Default)]
+struct Shown {
+    frames: f64,
+    /// Frames with every part of the body in the picture and nothing before it.
+    whole: f64,
+    /// Nearest to the body and to the snow, m, and fastest turn, degrees/s.
+    near: f64,
+    low: f64,
+    turn: f64,
+    last: Option<DVec3>,
+}
+
+impl Shown {
+    fn note(&mut self, v: &View, s: &Snapshot, ride: &Ride, dt: f64) {
+        let seen = |p: DVec3| {
+            let inside = |(x, y): (f32, f32)| (0.0..=1.).contains(&x) && (0.0..=1.).contains(&y);
+            let free = (1..12).all(|k| {
+                let at = v.eye.lerp(p, f64::from(k) / 12.);
+                at.y > ride.hill.height(at.x, at.z) - 0.1
+            });
+            free && v.project_uv(p, 1.6).is_some_and(inside)
+        };
+        self.frames += 1.;
+        self.whole += f64::from(u8::from(s.ragdoll.iter().all(|b| seen(b.p))));
+        let near = s.ragdoll.iter().map(|b| b.p.distance(v.eye));
+        let near = near.fold(f64::MAX, f64::min);
+        let low = v.eye.y - ride.hill.height(v.eye.x, v.eye.z);
+        if self.frames == 1. {
+            (self.near, self.low) = (near, low);
+        }
+        (self.near, self.low) = (self.near.min(near), self.low.min(low));
+        if let Some(old) = self.last {
+            let turn = v.direction.angle_between(old).to_degrees() / dt;
+            self.turn = self.turn.max(turn);
+        }
+        self.last = Some(v.direction);
+    }
+}
+
+/// Prints what is wrong with each fall and with the picture of it.
+pub(super) fn score() -> Result<(), String> {
+    let dt = TICK * TICKS as f64;
+    let press = number("PRESS", f64::INFINITY)?;
+    let view = set("EYE").unwrap_or("chase".into());
+    println!(
+        "{:18} {:>5} {:>5} {:>6} {:>5} {:>5} {:>6} {:>5} {:>6} {:>5} {:>6} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5}",
+        "fall",
+        "m/s",
+        "up",
+        "slide",
+        "turns",
+        "lost",
+        "bent",
+        "in",
+        "pierce",
+        "deep",
+        "whip",
+        "gain",
+        "whole",
+        "near",
+        "low",
+        "deg/s",
+        "steep"
+    );
+    for file in set("FALL").ok_or("set FALL")?.split(',') {
+        let fall = Fall::read(file)?;
+        let name = Path::new(file).file_stem().unwrap_or_default();
+        let mut eye = Eye::parse(&view)?;
+        let mut ride = fall.ride()?;
+        ride.sim_mut().ok_or("no simulation")?.topple(&fall.start);
+        let zero = ride.snapshot().time;
+        let way = (fall.start.pelvis.velocity.with_y(0.)).normalize_or(DVec3::Z);
+        for s in &fall.lead {
+            eye.view(s, &ride, way, dt);
+        }
+        let (mut seen, mut shown) = (Seen::default(), Shown::default());
+        let mut hit = "";
+        for _ in 0..(14. / dt) as usize {
+            for _ in 0..TICKS {
+                let since = ride.snapshot().time - zero;
+                let mut input = InputFrame::default();
+                if (press..press + 0.1).contains(&since) {
+                    input.buttons = Buttons::POLE_PUSH;
+                }
+                ride.advance(TICK, input);
+                for e in &ride.snapshot().events {
+                    if let SimEvent::ObstacleHit { rock, .. } = e {
+                        hit = if *rock { "rock" } else { "tree" };
+                    }
+                }
+            }
+            let s = ride.snapshot().clone();
+            let v = eye.view(&s, &ride, way, dt);
+            let tiles = &ride.sim().ok_or("no simulation")?.tiles;
+            seen.note(&s, &*ride.hill, tiles);
+            if s.mode != SkierMode::Crashed {
+                break;
+            }
+            // A fall that ends in a heap is no better shown by waiting for ever.
+            if seen.time < 4. {
+                shown.note(&v, &s, &ride, dt);
+            }
+        }
+        let at = fall.start.pelvis.pose.p;
+        println!(
+            "{:18} {:5.1} {:5.2} {:6.1} {:5.1} {:5} {:6.1} {:5.1} {:6.1} {:5.1} {:6.1} {:5.1} {:5.0} {:5.1} {:5.2} {:5.0} {:5.0} {hit} {:?}",
+            name.to_string_lossy(),
+            seen.entry,
+            seen.time,
+            seen.slide,
+            seen.turns,
+            seen.lost,
+            seen.bent,
+            seen.inside * 100.,
+            seen.pierced * 100.,
+            seen.buried * 100.,
+            seen.whip,
+            seen.gain,
+            100. * shown.whole / shown.frames.max(1.),
+            shown.near,
+            shown.low,
+            shown.turn,
+            ride.hill.surface(at.x, at.z).normal().y.acos().to_degrees(),
+            seen.deepest,
+        );
+    }
+    Ok(())
 }
 
 /// Lets the skier fall again, and puts the pictures on sheets.
