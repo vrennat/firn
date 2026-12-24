@@ -185,6 +185,9 @@ pub struct Controller {
     pub effort: f64,
     #[serde(default)]
     pub flight: Flight,
+    /// Left trigger less the right one. Only the drawn skier looks at it.
+    #[serde(default)]
+    pub draw: f64,
 }
 
 /// How much sideways force this snow gives a ski at an edge angle.
@@ -490,6 +493,7 @@ impl Controller {
         // The right trigger stretches the legs. The left one shortens them, which
         // takes weight off the skis and lets them slip or swing.
         let (extend, flex) = (input.right(), input.left());
+        self.draw = flex - extend;
         let given = extend;
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.

@@ -383,6 +383,59 @@ impl Run {
             legs,
         })
     }
+
+    /// The mountain of the run with `skier` at the first start.
+    pub fn ride(&self, skier: &SkierTuning) -> Result<Ride, String> {
+        let h = &self.header;
+        let first = self.legs.first().ok_or("the run is empty")?.0.spawn;
+        let (setup, skier, snow) = (h.setup, skier.clone(), h.snow.clone());
+        let mut ride = match h.mountain()? {
+            Some((place, key)) => {
+                let world = crate::game::loader::load_or_build(place, &key.preset(), &h.snow)?;
+                Ride::real_mountain(world, first, setup, skier.clone(), snow.clone())
+            }
+            None => {
+                let lane = firn_sim::test_hill::Lane::Groomed;
+                Ride::real_test_hill(lane, setup, skier.clone(), snow.clone())
+            }
+        };
+        ride.reset_sim(first, setup, skier, snow);
+        Ok(ride)
+    }
+
+    /// The input from the first start on, over every restart that went on with the
+    /// same clock.
+    pub fn tape(&self) -> Tape {
+        let mut tape = Tape::default();
+        for (n, (start, ticks)) in self.legs.iter().enumerate() {
+            if n > 0 {
+                if !start.again {
+                    break;
+                }
+                tape.starts.push((tape.inputs.len(), start.spawn));
+            }
+            tape.inputs.extend(ticks);
+        }
+        tape
+    }
+}
+
+/// See [`Run::tape`].
+#[derive(Default)]
+pub struct Tape {
+    pub inputs: Vec<InputFrame>,
+    /// Restarts: before which tick, and where.
+    starts: Vec<(usize, Spawn)>,
+}
+
+impl Tape {
+    /// Skis tick number `tick`, a millisecond.
+    pub fn step(&self, ride: &mut Ride, tick: usize) {
+        if let Some((_, spawn)) = self.starts.iter().find(|(at, _)| *at == tick) {
+            ride.restart(Some(*spawn));
+        }
+        ride.advance(TICK, self.inputs[tick]);
+    }
 }
 
 /// Skis a logged run again on `ride`, which must already hold its mountain.
@@ -442,21 +495,9 @@ pub fn review(path: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let run = Run::parse(&text)?;
     let h = &run.header;
-    let first = run.legs.first().ok_or("the run is empty")?.0.spawn;
     let now = SkierTuning::default();
     for (name, skier) in [("then", &h.skier), ("now", &now)] {
-        let mut ride = match h.mountain()? {
-            Some((place, key)) => {
-                let world = crate::game::loader::load_or_build(place, &key.preset(), &h.snow)?;
-                Ride::real_mountain(world, first, h.setup, skier.clone(), h.snow.clone())
-            }
-            None => Ride::real_test_hill(
-                firn_sim::test_hill::Lane::Groomed,
-                h.setup,
-                skier.clone(),
-                h.snow.clone(),
-            ),
-        };
+        let mut ride = run.ride(skier)?;
         let mut seen = vec![Seen::default(); run.legs.len()];
         let ends: Vec<usize> = run
             .legs
