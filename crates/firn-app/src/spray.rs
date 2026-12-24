@@ -19,12 +19,13 @@ pub const FRAME_LIMIT: usize = 14;
 /// The spray of one kind of snow. `data/spray.ron` explains the fields.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Look {
-    pub sheet: f32,
-    pub clumps: f32,
-    pub veil: f32,
-    pub lump: f32,
-    pub crumble: f32,
-    pub clump: f32,
+    pub body: f32,
+    pub clods: f32,
+    pub dust: f32,
+    pub puff: f32,
+    pub dense: f32,
+    pub hold: f32,
+    pub clod: f32,
     pub grain: f32,
     pub air: f32,
     pub fan: f32,
@@ -33,18 +34,20 @@ pub struct Look {
     pub glitter: f32,
     pub wet: f32,
     pub full: f32,
+    pub run: f32,
     pub life: f32,
 }
 
 impl Look {
     fn add(&mut self, o: &Self, w: f32) {
         let sum = |a: &mut f32, b: f32| *a += b * w;
-        sum(&mut self.sheet, o.sheet);
-        sum(&mut self.clumps, o.clumps);
-        sum(&mut self.veil, o.veil);
-        sum(&mut self.lump, o.lump);
-        sum(&mut self.crumble, o.crumble);
-        sum(&mut self.clump, o.clump);
+        sum(&mut self.body, o.body);
+        sum(&mut self.clods, o.clods);
+        sum(&mut self.dust, o.dust);
+        sum(&mut self.puff, o.puff);
+        sum(&mut self.dense, o.dense);
+        sum(&mut self.hold, o.hold);
+        sum(&mut self.clod, o.clod);
         sum(&mut self.grain, o.grain);
         sum(&mut self.air, o.air);
         sum(&mut self.fan, o.fan);
@@ -53,6 +56,7 @@ impl Look {
         sum(&mut self.glitter, o.glitter);
         sum(&mut self.wet, o.wet);
         sum(&mut self.full, o.full);
+        sum(&mut self.run, o.run);
         sum(&mut self.life, o.life);
     }
 }
@@ -168,33 +172,45 @@ impl Burst {
         let jumped = edge[0].distance(previous_edge[0]) > 0.25 + 60. * span;
         let before = if jumped { edge } else { previous_edge };
         let l = looks.blend(&hill.appearance(middle.x, middle.z), parcel.density);
-        let load = parcel.mass as f32 / l.full.max(1e-6);
+        let normal = hill.surface(middle.x, middle.z).normal();
+        let share = if self.impact {
+            1.
+        } else {
+            let cut = cutting(parcel.velocity, edge[0] - edge[1], normal) as f32;
+            l.run + (1. - l.run) * cut
+        };
+        let heavy = parcel.mass as f32 / l.full.max(1e-6);
+        let load = share * heavy.min(1.);
         let v3 = |p: DVec3| (p + lift).as_vec3();
         [
             v3(edge[0]).extend(self.time as f32),
-            v3(edge[1]).extend(load.sqrt().min(1.)),
+            v3(edge[1]).extend(load.sqrt()),
             v3(before[0]).extend(span as f32),
             v3(before[1]).extend(f32::from(self.impact)),
             // A heavy load makes the sheet thicker once all copies are in use.
             parcel
                 .velocity
                 .as_vec3()
-                .extend(load.cbrt().clamp(0.55, 1.6)),
-            Vec4::new(
-                l.sheet,
-                l.sheet + l.clumps,
-                l.sheet + l.clumps + l.veil,
-                l.lump,
-            ),
-            Vec4::new(l.crumble, l.clump, l.grain, l.air),
+                .extend((share * heavy).cbrt().clamp(0.55, 1.6)),
+            Vec4::new(l.body, l.body + l.clods, l.body + l.clods + l.dust, l.puff),
+            Vec4::new(l.hold, l.clod, l.grain, l.air),
             Vec4::new(l.fan, l.rise, l.scatter, l.glitter),
-            Vec4::new(l.wet, l.life, self.spread as f32, 0.),
-            hill.surface(middle.x, middle.z)
-                .normal()
-                .as_vec3()
-                .extend(0.),
+            Vec4::new(l.wet, l.life, self.spread as f32, l.dense),
+            normal.as_vec3().extend(0.),
         ]
     }
+}
+
+/// How much a ski cuts and pushes sideways, 0 to 1, from the snow it throws. A
+/// ski that runs straight parts the snow and leaves most of it where it is.
+fn cutting(velocity: DVec3, edge: DVec3, normal: DVec3) -> f64 {
+    let axis = edge.normalize_or_zero();
+    let along = velocity.dot(axis);
+    let aside = (velocity - axis * along).reject_from(normal).length();
+    // What `firn_sim`'s ski throws aside without any slip, m/s.
+    let running = 0.3 + 0.092 * along.abs();
+    let t = ((aside - running - 0.3) / 2.2).clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 
 /// Joins parcels thrown close together until `limit` bursts are left. Mass and
@@ -304,9 +320,9 @@ pub fn landing(s: &Snapshot, looks: &SprayLooks, hill: &dyn Terrain) -> Vec<Burs
     out
 }
 
-/// A tile of crumbled snow, `SIDE` texels wide. The shader cuts every lump and
-/// clump out of it. Channels: how densely snow gathers, the order in which the
-/// specks go when it thins out, each speck's own brightness, and fine relief.
+/// A tile of loose snow, `SIDE` texels wide, for the soft body of the spray.
+/// Channels: round billows, the order in which fine specks go when it thins out,
+/// and the way the billows face across and down the tile, 0.5 for flat.
 pub const SIDE: usize = 256;
 
 pub fn crumbs() -> Vec<Vec<[u8; 4]>> {
@@ -318,17 +334,6 @@ pub fn crumbs() -> Vec<Vec<[u8; 4]>> {
         let n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
         let n = (n ^ (n >> 12)).wrapping_mul(0x297a_2d39);
         ((n ^ (n >> 15)) >> 8) as f32 / 16_777_216.
-    };
-    // Smooth noise with `cells` bumps across the tile.
-    let noise = |u: f32, v: f32, cells: i64, k: u32| {
-        let (x, y) = (u * cells as f32, v * cells as f32);
-        let (i, j) = (x.floor() as i64, y.floor() as i64);
-        let ease = |t: f32| t * t * (3. - 2. * t);
-        let (s, t) = (ease(x - i as f32), ease(y - j as f32));
-        let at = |a: i64, b: i64| hash(a.rem_euclid(cells), b.rem_euclid(cells), k);
-        let top = at(i, j) + (at(i + 1, j) - at(i, j)) * s;
-        let low = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * s;
-        top + (low - top) * t
     };
     // The nearest of `cells` × `cells` scattered specks: distance and identity.
     let speck = |u: f32, v: f32, cells: i64, k: u32| {
@@ -352,20 +357,24 @@ pub fn crumbs() -> Vec<Vec<[u8; 4]>> {
         .map(|i| {
             let u = (i % SIDE) as f32 / SIDE as f32;
             let v = (i / SIDE) as f32 / SIDE as f32;
-            let gather = [(5, 0.4), (11, 0.28), (23, 0.2), (47, 0.12)]
+            // Balls on balls, like the head of a cauliflower.
+            let billow = [(5, 0.52), (11, 0.28), (23, 0.14), (47, 0.06)]
                 .iter()
                 .enumerate()
-                .map(|(k, (cells, w))| w * noise(u, v, *cells, 3 + k as u32))
+                .map(|(k, (cells, w))| {
+                    let d = speck(u, v, *cells, 50 + 3 * k as u32).0;
+                    w * (1. - 0.8 * d * d).max(0.)
+                })
                 .sum();
             // Big specks among small ones. Their middles go last.
             let (big, one) = speck(u, v, 41, 20);
             let (small, two) = speck(u, v, 83, 30);
-            let (order, own) = if big < 0.30 + 0.25 * one {
-                (0.35 * one + 0.75 - 0.8 * big, one)
+            let order = if big < 0.30 + 0.25 * one {
+                0.35 * one + 0.75 - 0.8 * big
             } else {
-                (0.6 * two + 0.35 - 0.6 * small, two)
+                0.6 * two + 0.35 - 0.6 * small
             };
-            Vec4::new(gather, order, own, noise(u, v, 61, 41))
+            Vec4::new(billow, order, 0.5, 0.5)
         })
         .collect();
     // Even out the first two, so that a share of 0.3 covers 0.3 of the area.
@@ -375,6 +384,18 @@ pub fn crumbs() -> Vec<Vec<[u8; 4]>> {
         for (rank, i) in order.into_iter().enumerate() {
             level[i][channel] = rank as f32 / (SIDE * SIDE) as f32;
         }
+    }
+    let height = |x: usize, y: usize| level[(y % SIDE) * SIDE + x % SIDE].x;
+    let facing: Vec<[f32; 2]> = (0..SIDE * SIDE)
+        .map(|i| {
+            let (x, y) = (i % SIDE + SIDE, i / SIDE + SIDE);
+            let across = height(x - 2, y) - height(x + 2, y);
+            let down = height(x, y - 2) - height(x, y + 2);
+            [across, down].map(|d| 0.5 + 1.6 * d)
+        })
+        .collect();
+    for (texel, [across, down]) in level.iter_mut().zip(facing) {
+        (texel.z, texel.w) = (across, down);
     }
     let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
     let mut side = SIDE;
@@ -437,26 +458,26 @@ mod tests {
     #[test]
     fn every_kind_of_snow_flies_in_its_own_way() {
         let looks = SprayLooks::default();
-        // Powder rolls off in lumps and leaves fine crystals. Firm snow has none.
-        assert!(looks.powder.sheet > 0. && looks.powder.veil > 0.);
+        // Powder is a big soft body and leaves fine dust. Firm snow has none.
+        assert!(looks.powder.dust > 0.);
         for firm in [looks.groomed, looks.ice, looks.wet] {
-            assert_eq!(firm.veil, 0.);
+            assert_eq!(firm.dust, 0.);
             assert!(firm.air > looks.powder.air, "firm grains fly further");
+            assert!(firm.puff < 0.6 * looks.powder.puff && firm.rise < looks.powder.rise);
         }
-        // Ice has no sheet at all, only splinters that flash.
-        assert_eq!(looks.ice.sheet, 0.);
+        // Ice is a thin short scrape that flashes.
+        assert!(looks.ice.body < 0.4 * looks.powder.body && looks.ice.hold < looks.groomed.hold);
         assert!(looks.ice.glitter > looks.groomed.glitter);
-        assert!(
-            looks.crust.clump > looks.powder.clump,
-            "crust breaks in plates"
-        );
-        assert!(looks.wet.wet > 0.5 && looks.wet.clumps > looks.groomed.clumps);
+        assert!(looks.crust.clods > looks.powder.clods, "crust breaks up");
+        assert!(looks.wet.wet > 0.5 && looks.wet.clods > looks.groomed.clods);
         for kind in SurfaceKind::ALL {
             let l = looks.of(kind);
-            let shares = l.sheet + l.clumps + l.veil;
+            let shares = l.body + l.clods + l.dust;
             assert!(shares < 1., "{kind:?} has no grains");
             // Longer than this and it hangs like smoke.
-            assert!(l.life <= 1. && l.crumble < 0.8, "{kind:?}");
+            assert!(l.life <= 1. && l.hold < 0.8, "{kind:?}");
+            // The player called hard white flakes goofy: solid pieces stay small and few.
+            assert!(l.clod <= 0.01 && l.clods < 0.15, "{kind:?}");
         }
     }
 
@@ -466,8 +487,8 @@ mod tests {
         let hill = TestHill::default();
         let snow = hill.appearance(Lane::Powder.centre(), 200.);
         let (fresh, packed) = (looks.blend(&snow, 80.), looks.blend(&snow, 420.));
-        assert!(fresh.veil > 0.2);
-        assert!(packed.veil < 0.02 && packed.air > fresh.air);
+        assert!(fresh.dust > 0.08);
+        assert!(packed.dust < 0.01 && packed.air > fresh.air);
     }
 
     #[test]
@@ -522,6 +543,25 @@ mod tests {
             land(Lane::Powder, 0.4).is_empty(),
             "a small hop shows nothing"
         );
+    }
+
+    /// The player's straight runs left two feathery strips behind the skis.
+    #[test]
+    fn a_ski_that_runs_straight_throws_little() {
+        let looks = SprayLooks::default();
+        let hill = TestHill::default();
+        let load = |aside: f64| {
+            let at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+            let n = hill.surface(at.x, at.z).normal();
+            let forward = DVec3::X.cross(n);
+            let edge = [at + forward * 0.8, at];
+            let (_, mut thrown) = blow(0., forward * 5.7 + DVec3::X * aside + n * 1.4, 0.4);
+            (thrown.edge, thrown.previous_edge, thrown.span) = (edge, edge, 0.014);
+            Burst::new(1., thrown).seed(&looks, &hill)[1].w.powi(2)
+        };
+        // Sideways speed at 15 m/s without slip, and with 4 m/s of it.
+        let (straight, turning) = (load(0.83), load(4.1));
+        assert!(straight < 0.15 * turning, "{straight} of {turning}");
     }
 
     /// The shader asks for a share of the specks and must get that share, or

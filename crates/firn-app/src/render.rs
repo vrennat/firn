@@ -690,8 +690,18 @@ impl Renderer {
         }
         let t = self.targets.as_ref().unwrap();
 
-        self.particles
-            .place(g, &mut enc, frame.eye, &self.cfg, wind, self.timer.as_ref());
+        self.particles.place(
+            g,
+            &mut enc,
+            &view,
+            s.time,
+            sun,
+            &self.cfg,
+            wind,
+            crate::particles::Subject::of(s),
+            hill,
+            self.timer.as_ref(),
+        );
         for i in 0..2 {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(i as u32)),
