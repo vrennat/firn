@@ -15,7 +15,7 @@ const DT: f64 = 1. / 60.;
 
 /// One drawn frame, seen from the hips along the way he travels: left, up, ahead.
 #[derive(Clone, Copy, Debug)]
-struct Frame {
+pub(super) struct Frame {
     time: f64,
     aloft: bool,
     hands: [DVec3; 2],
@@ -610,7 +610,7 @@ fn flight_log() {
         let (from, to) = span.split_once('-').expect("AT is FROM-TO");
         let [from, to] = [from, to].map(|t| (t.parse::<f64>().unwrap() / TICK) as usize);
         let mut anim = Animator::new(&CharacterTuning::default());
-        let mut frames = vec![];
+        let (mut frames, mut spent) = (vec![], vec![]);
         while tick < from.saturating_sub(2000) {
             tape.step(&mut ride, tick);
             tick += 1;
@@ -627,8 +627,10 @@ fn flight_log() {
                 ground: &|x, z| hill.height(x, z),
                 dt: DT,
             };
+            let start = std::time::Instant::now();
             let pose = anim.update(&s, &view);
             if tick >= from {
+                spent.push(start.elapsed().as_secs_f64() * 1e6);
                 frames.push(Frame::see(&anim, &pose, &s));
             }
         }
@@ -669,6 +671,12 @@ fn flight_log() {
             fastest(&|f| f.boots[0]),
             fastest(&|f| f.boots[1]),
             fastest(&|f| f.head),
+        );
+        spent.sort_by(f64::total_cmp);
+        println!(
+            "a frame takes {:.0} us, the slowest of a hundred {:.0} us",
+            spent[spent.len() / 2],
+            spent[spent.len() * 99 / 100],
         );
         let v = Seen::of(&frames);
         println!(

@@ -101,6 +101,9 @@ pub struct Drive {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Controller {
+    /// Left trigger less the right one. Only the drawn skier looks at it.
+    #[serde(default)]
+    pub draw: f64,
     pub sense: Sense,
     /// Stick after the human reaction limit, -1 to 1.
     pub turn: f64,
@@ -185,9 +188,6 @@ pub struct Controller {
     pub effort: f64,
     #[serde(default)]
     pub flight: Flight,
-    /// Left trigger less the right one. Only the drawn skier looks at it.
-    #[serde(default)]
-    pub draw: f64,
 }
 
 /// How much sideways force this snow gives a ski at an edge angle.
