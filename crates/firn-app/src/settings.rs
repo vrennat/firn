@@ -319,13 +319,21 @@ impl UserSettings {
         self.volumes = self.volumes.sanitized();
         self.drop_index = self.drop_index.min(6);
         self.weather_index = self.weather_index.min(4);
-        self.custom_weather.storm_snowfall_mm =
-            self.custom_weather.storm_snowfall_mm.clamp(0.0, 120.0);
-        self.custom_weather.storm_temp_c = self.custom_weather.storm_temp_c.clamp(-20.0, 2.0);
-        self.custom_weather.wind_ms = self.custom_weather.wind_ms.clamp(0.0, 25.0);
-        self.custom_weather.days_since_storm = self.custom_weather.days_since_storm.clamp(0.0, 7.0);
-        self.custom_weather.sun = self.custom_weather.sun.clamp(0.0, 1.0);
-        self.custom_weather.rain_mm = self.custom_weather.rain_mm.clamp(0.0, 40.0);
+        let range = |v: f64, default: f64, min: f64, max: f64| {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                default
+            }
+        };
+        let w = &mut self.custom_weather;
+        let d = CustomWeather::default();
+        w.storm_snowfall_mm = range(w.storm_snowfall_mm, d.storm_snowfall_mm, 0.0, 120.0);
+        w.storm_temp_c = range(w.storm_temp_c, d.storm_temp_c, -20.0, 2.0);
+        w.wind_ms = range(w.wind_ms, d.wind_ms, 0.0, 25.0);
+        w.days_since_storm = range(w.days_since_storm, d.days_since_storm, 0.0, 7.0);
+        w.sun = range(w.sun, d.sun, 0.0, 1.0);
+        w.rain_mm = range(w.rain_mm, d.rain_mm, 0.0, 40.0);
         self
     }
 
@@ -341,6 +349,42 @@ impl UserSettings {
         };
         let mut kept: Vec<String> = Vec::new();
         for (key, raw_val) in entries {
+            // CustomWeather is a sim contract with required fields. Recover
+            // individual sliders here so older partial files remain useful.
+            if key == "custom_weather"
+                && let Some(fields) = split_ron_struct_fields(raw_val)
+            {
+                let mut weather = CustomWeather::default();
+                for (field, raw) in fields {
+                    match field {
+                        "seed" => weather.seed = ron::from_str(raw).unwrap_or(weather.seed),
+                        "storm_snowfall_mm" => {
+                            weather.storm_snowfall_mm =
+                                ron::from_str(raw).unwrap_or(weather.storm_snowfall_mm)
+                        }
+                        "storm_temp_c" => {
+                            weather.storm_temp_c =
+                                ron::from_str(raw).unwrap_or(weather.storm_temp_c)
+                        }
+                        "wind_ms" => {
+                            weather.wind_ms = ron::from_str(raw).unwrap_or(weather.wind_ms)
+                        }
+                        "days_since_storm" => {
+                            weather.days_since_storm =
+                                ron::from_str(raw).unwrap_or(weather.days_since_storm)
+                        }
+                        "sun" => weather.sun = ron::from_str(raw).unwrap_or(weather.sun),
+                        "rain_mm" => {
+                            weather.rain_mm = ron::from_str(raw).unwrap_or(weather.rain_mm)
+                        }
+                        _ => {}
+                    }
+                }
+                if let Ok(value) = ron::to_string(&weather) {
+                    kept.push(format!("{key}: {value}"));
+                }
+                continue;
+            }
             let trial = format!("({key}: {raw_val})");
             if ron::from_str::<Self>(&trial).is_ok() {
                 kept.push(format!("{key}: {raw_val}"));
@@ -716,5 +760,18 @@ mod tests {
         std::fs::remove_dir(store.dir).unwrap();
         assert_eq!(saved.as_deref(), Some("ours"));
         assert_eq!(original.as_deref(), Some("in progress"));
+    }
+
+    #[test]
+    fn partial_custom_weather_keeps_valid_fields_and_replaces_nan() {
+        let settings = UserSettings::from_ron_recover(
+            "(custom_weather:(wind_ms: 12.0, sun: NaN), rumble: 0.4)",
+        );
+        assert_eq!(settings.custom_weather.wind_ms, 12.0);
+        assert_eq!(settings.custom_weather.sun, CustomWeather::default().sun);
+        assert_eq!(settings.rumble, 0.4);
+        let mut bad = UserSettings::default();
+        bad.custom_weather.wind_ms = f64::NAN;
+        assert!(bad.sanitized().custom_weather.wind_ms.is_finite());
     }
 }
