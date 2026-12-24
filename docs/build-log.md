@@ -244,6 +244,12 @@ deny `unsafe_op_in_unsafe_fn`:
 - **Flight under a player's hands**: the moves in the air (2026-12-24) were checked
   in strips of nine of the player's flights and park jumps, and with scripted sticks and
   triggers, not in a window. Grabs moved from the left trigger to the right stick after that.
+- **Falls with the new controls and the landing, stop and grab fixes** (2026-12-24,
+  `24368c8` against `ba70c5a`, example `mountain`, 11 stick patterns from 7 starts, hands
+  off the triggers): 101 falls in 616 runs against 119, over both skis and all four
+  weathers, none of the eight pairs worse. With go held on powder skis 36 in 154 against
+  26 with hands off. The player's own runs cannot be compared, since old logs ski another
+  line on the new controls.
 - **The new triggers and right stick in a player's hands** (2026-12-24): robots and
   tests only so far. Whether crouching with the right stick while steering with the left
   is comfortable, and whether L1 to look around is missed, is the player's call.
