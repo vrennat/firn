@@ -1,8 +1,7 @@
 # Build log
 
-Next action: Test Hill's far terrain and shadows, high-pitched sounds, then the
-last failing test in `crates/firn-sim/tests/skier.rs` and the Stage 5 powder
-tests.
+Next action: the last failing test in `crates/firn-sim/tests/skier.rs`, then the
+Stage 5 powder tests.
 
 `main` holds everything finished. Work happens in worktrees under
 a separate checkout and is merged into `main`.
@@ -46,6 +45,9 @@ a separate checkout and is merged into `main`.
 | The weight no longer bounces from ski to ski: more ankle damping (`edge_servo`), stiffer leg damping (`leg_each`), shorter look-ahead (`balance`) | Playtest: "the inner ski tends to wobble a lot on turning". In their run the load swapped sides about 9 times a second. On smooth firm snow at full stick the inside ski's load shake fell from 169 to 7 N, and in soft snow on Lantern Road its edge shake from 1.29 to 0.67°. `cargo run --release -p firn-sim --example wobble` measures it | the player reported; Agent (Claude) fixed |
 | The body leans at most 0.25 g past what the snow gives while turning, 0.5 g in a hard stop (`trust`, `stop_trust`) | `work/physics` alone fell 33 times in 128 on the player's keys. A full stick now takes 1.43 s to turn 45° at 8 m/s on firm 20° (was 1.33 s) | Agent (Claude) |
 | Depth and visible passes share one function for the snow's shape | Two copies differed by a hair on steep crater walls and left black holes | the player reported; Agent (Claude) fixed |
+| Every hill has a number (`Ride::ground`), and the renderer reloads the ground, the distant range, the baked shadows and the tracks when it changes | the player saw a wall and straight-edged shadows on the Test Hill. After a mountain run it still drew the mountain's. `another_hill_leaves_nothing_of_the_last_one` draws both orders: half the picture differed from a fresh start, now none does (needs a GPU, run with `--ignored`) | the player reported; Agent (Claude) fixed |
+| The Test Hill's ice lane fades to groomed snow at 500 to 540 m | It ran on across the flat as a blue slab in the distance | Agent (Claude) |
+| High-pitched glitchy sound on the Test Hill: gone with `work/physics` | Breaking crust played a crack every millisecond. In 6 s of hard turns on the crust lane: 1741 cracks before, 14 now, and 5.6 dB less above 3.5 kHz. Not yet heard by the player | the player reported; Astra fixed |
 | Five steep starts have their own graded, banked entry (`cd92cb9`..`83541c4`) | Openings of 45 to 67° are now 26 to 34°. With the same skier, falls on starts 1 to 5 went from 98 to 32 in 110 runs | Agent (Astra) |
 | The stick is measured from where it rests (`b3acbac`) | the player's left stick rests off centre, which steered the skier with nobody touching it | Agent (Claude) |
 | Recorded foley replaces procedural synthesis (`assets/audio/*.wav`, `fce22ff`..`93e3999`) | Synthesis produced a speed-rising whine and less convincing snow texture. 55 embedded 48 kHz mono 16-bit PCM WAVs (~11 MiB) cut from 12 CC0 Freesound recordings; fixed-rate crossfaded loops and 3-take one-shots. Credits and SHA-256 hashes in [SOURCES.md](../assets/audio/SOURCES.md). `SPEC.md` 2 & 13.2 updated. | the player (2026-12-23) |
@@ -132,9 +134,7 @@ deny `unsafe_op_in_unsafe_fn`:
    On the player's own recorded keys it is 12 of 128 (was 19). `KEYS=file` makes the
    scorer replay recorded input and `WHY=1` prints what led to each fall. Going
    over the edge of the map does not count.
-3. **Test Hill, from the player's run of 9:28 on 2026-12-24:** a wall and
-   straight-edged shadows in the distance, and high-pitched glitchy sounds.
-4. **Browser WASM `deep_powder` sim budget**: previously measured at
+3. **Browser WASM `deep_powder` sim budget**: previously measured at
    19.75–20.51 ms/frame p95 in Chrome V8 (SPEC 15 target: 6 ms p95).
 
 ## Unverified
