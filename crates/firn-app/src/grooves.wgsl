@@ -61,7 +61,9 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     // Grow a single swept band from the loaded edge. Cross-fading two
     // profiles would pop from narrow to wide at the polish threshold.
     let offset = max(0., abs(x - edge * (1.-skid)) - base * .86 * skid);
-    let uEdge = offset / (.041 + .065*skid);
+    // Tip and tail of a ski that slides sideways come out of the snow slowly.
+    let ends = skid * smoothstep(.1, .25, width);
+    let uEdge = offset / (.041 + .065*skid + .2*ends);
     let line = saturate(1. - uEdge * uEdge);
     let cut = 1. - smoothstep(.001, .019, offset);
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));

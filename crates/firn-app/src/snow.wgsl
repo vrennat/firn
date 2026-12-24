@@ -246,9 +246,11 @@ fn samples(f: Foot, gap: f32) -> f32 {
     return clamp(ceil(f.length / gap), 1., 8.);
 }
 
-// Where sample `i` of `n` lies.
+// Where sample `i` of `n` lies. They also step over the width of the pixel, or
+// a line that crosses the view would jump from row to row.
 fn spread(p: vec2f, f: Foot, i: f32, n: f32) -> vec2f {
-    return p + f.long * ((i + .5) / n - .5);
+    let across = vec2f(-f.long.y, f.long.x) * (f.thin / f.length);
+    return p + f.long * ((i + .5) / n - .5) + across * (fract((i + .5) * .618) - .5);
 }
 
 fn foot(p: vec2f) -> Foot {
@@ -265,9 +267,12 @@ fn line(p: vec2f, f: Foot) -> f32 {
     let reach = max(r.x, r.y);
     let out = smoothstep(500., 580., reach);
     if out >= 1. {return 0.;}
-    let taps = samples(f, 2. * f.thin);
-    // Full at half the way to the edge of each map, gone at the edge.
-    let level = clamp(max(log2(reach / 17.), log2(max(f.thin, f.length / taps * .5) / .025)), 0., 4.);
+    let taps = samples(f, 1.5 * f.thin);
+    // Full at half the way to the edge of each map, gone at the edge. Texels
+    // are as long as the gap between samples, or a line slips through the gaps
+    // and turns to dashes.
+    let gap = max(f.thin, f.length / taps * 1.2);
+    let level = clamp(max(log2(reach / 17.), log2(gap / .025)), 0., 4.);
     let l = min(i32(level), 3);
     let k = smoothstep(.55, 1., level - f32(l));
     var sum = 0.;
@@ -283,9 +288,9 @@ fn line(p: vec2f, f: Foot) -> f32 {
 // Averages of averages: with distance a trail gets thinner and fainter.
 fn stain(p: vec2f, f: Foot, drawn: f32) -> f32 {
     let r = abs(p - frame.relief.zw);
-    let far = max(max(smoothstep(.2, .5, f.thin), smoothstep(1.8, 2.6, f.length)), smoothstep(260., 300., max(r.x, r.y)));
-    let taps = samples(f, max(f.thin * 2., .3));
-    let lod = max(0., log2(max(f.thin, f.length / taps * .5) / .8));
+    let far = max(max(smoothstep(.2, .5, f.thin), smoothstep(1.3, 1.9, f.length)), smoothstep(260., 300., max(r.x, r.y)));
+    let taps = samples(f, max(f.thin * 1.5, .2));
+    let lod = max(0., log2(max(f.thin, f.length / taps) / .8));
     var sum = 0.;
     for (var i = 0.; i < taps; i += 1.) {
         let q = spread(p, f, i, taps);
@@ -362,7 +367,11 @@ fn surfaceColor(t:Tile)->vec4f{
         let n=samples(pixelFoot,.4);
         for(var i=0.;i<n;i+=1.) {worn=max(worn,abs(block(spread(p,pixelFoot,i,n))));}
     }
+    // Every sample says for itself whether it is a trench. Asked of their mean,
+    // a trench far off would come and go with how it falls on the pixels.
     var dug=Dug();
+    var deep=0.;
+    var bend=vec2f(0.);
     if worn.x!=0. || worn.y>0. {
         if blur<1. {
             let taps=samples(pixelFoot,.1);
@@ -370,25 +379,32 @@ fn surfaceColor(t:Tile)->vec4f{
                 let d=tent(spread(p,pixelFoot,i,taps),false);
                 dug.height+=d.height/taps;
                 dug.loose+=d.loose/taps;
-                dug.slope+=d.slope/taps;
+                let t=trench(d)/taps;
+                deep+=t;
+                bend+=d.slope*t;
             }
         }
         if blur>0. {
             var d=Dug();
+            var far_deep=0.;
+            var far_bend=vec2f(0.);
             let taps=samples(pixelFoot,.4);
             for(var i=0.;i<taps;i+=1.) {
                 let e=tent(spread(p,pixelFoot,i,taps),true);
+                let t=trench(e)/taps;
                 d.height+=e.height/taps;
-                d.slope+=e.slope/taps;
+                far_deep+=t;
+                far_bend+=e.slope*t;
             }
-            dug=Dug(mix(dug.height,d.height,blur),dug.loose*(1.-blur),mix(dug.slope,d.slope,blur));
+            dug=Dug(mix(dug.height,d.height,blur),dug.loose*(1.-blur),vec2f(0.));
+            deep=mix(deep,far_deep,blur);
+            bend=mix(bend,far_bend,blur);
         }
     }
-    let deep=trench(dug);
     let packed=max(0.,dug.loose-dug.height);
     let printed=weight(p);
     let blend=printed*(1.-deep);
-    let bent=t.ground.yz+dug.slope*deep;
+    let bent=t.ground.yz+bend;
     let ground=normalize(vec3f(-bent.x,1.,-bent.y));
     // On the floor of a trench each ski still leaves its own ribbon.
     let floor=deep*smoothstep(.72,.95,dot(ground,hill));

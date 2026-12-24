@@ -3,12 +3,13 @@
 //! lines further out. World coordinates wrap modulo the side of a map. Only
 //! newly exposed texels are cleared, and the old tracks there printed again.
 use crate::{
-    bands::{Band, Bands, POLE, single},
+    bands::{Band, Bands, POLE, SLICES, aside, single, wipes},
     poles::FIRST as POLES,
     render::*,
 };
 use firn_sim::snow::SkiMark;
 use glam::{DVec2, IVec2, Vec2, Vec3Swizzles, Vec4};
+use std::collections::VecDeque;
 use wgpu::*;
 const N: i32 = 3072;
 /// Texels per metre of the profile, and of the lines from near to far.
@@ -240,7 +241,10 @@ pub struct Grooves {
     pub sampler: Sampler,
     profile: Map,
     lines: [Map; LINES.len()],
+    /// The newest bit of track of each tail and pole.
     last: [Option<SkiMark>; 4],
+    /// The newest slices of each skidding ski, from tail to tip.
+    wiped: [VecDeque<SkiMark>; 4],
     /// Bands the lines still lack, and frames since they were last printed.
     waiting: Vec<Band>,
     waited: u32,
@@ -276,6 +280,7 @@ impl Grooves {
             profile: Map::new(d, near, 0, RATE, "imprint"),
             lines: std::array::from_fn(|i| Map::new(d, lines.clone(), i as u32, LINES[i], "line")),
             last: [None; 4],
+            wiped: Default::default(),
             waiting: vec![],
             waited: 0,
         }
@@ -287,31 +292,39 @@ impl Grooves {
             map.origin = None;
         }
         self.last = [None; 4];
+        self.wiped = Default::default();
         self.waiting.clear();
     }
-    /// The newest mark as a band, joined to the one before it.
-    fn fresh(&mut self, m: SkiMark) -> Band {
-        let slot = &mut self.last[usize::from(m.ski).min(3)];
-        let last = slot.replace(m);
+    /// The newest mark as a band, joined to the one before it. `None` if other
+    /// marks show the same.
+    fn fresh(&mut self, m: SkiMark) -> Option<Band> {
+        let pen = usize::from(m.ski).min(3);
         let point = m.position.xz();
         let along = m.along.xz().normalize_or_zero();
+        // A tenth of a sliding ski goes on from the same tenth a moment ago.
+        // Its neighbour along the ski says nothing about how the ski moves.
+        let last = if wipes(&m) {
+            let wiped = &mut self.wiped[pen];
+            wiped.push_back(m);
+            (wiped.len() > SLICES as usize)
+                .then(|| wiped.pop_front())
+                .flatten()
+        } else {
+            self.last[pen].replace(m)
+        };
         let delta = last.map_or(DVec2::ZERO, |prev| point - prev.position.xz());
         // Consecutive tail stamps can have gaps. Do not join distant
         // slices, independent ski nodes or a takeoff and a landing.
         let travel = delta.length();
-        let joins = m.ski < POLES && travel < 0.06 && delta.dot(along) > 0.;
+        let joins = m.ski < POLES && !wipes(&m) && travel < 0.06 && delta.dot(along) > 0.;
         let sweep = if joins { delta } else { DVec2::ZERO };
         // Even at walking speed, a ski moving almost broadside
         // sweeps a band. A speed threshold alone leaves isolated
         // parallel cuts every time the solver emits a new slice.
-        let lateral = delta.perp_dot(along).abs();
-        let broadside = if m.ski < POLES && (0.01..0.06).contains(&travel) {
-            (lateral / travel) as f32
-        } else {
-            0.
-        };
-        let slip = m.slip.abs().max(broadside * 1.25);
-        single(&SkiMark { slip, ..m }, sweep)
+        let slides = m.ski < POLES && (0.01..0.15).contains(&travel);
+        let aside = if slides { aside(delta, along) } else { 0. };
+        // The whole ski wipes over what its tail leaves then.
+        (wipes(&m) || aside < 0.5).then(|| single(&m, sweep, aside))
     }
     /// Prints new marks, and the old ones that came into view. Returns the
     /// windows of the maps for the shader, the finest first.
@@ -334,8 +347,9 @@ impl Grooves {
             }
         }
         for m in marks {
-            let band = self.fresh(m);
-            self.profile.lay(&band, &mut data);
+            if let Some(band) = self.fresh(m) {
+                self.profile.lay(&band, &mut data);
+            }
         }
         self.profile.print(g, enc, &data, wipe, timer);
         self.waited += 1;
@@ -370,8 +384,106 @@ impl Grooves {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use firn_sim::math::smoothstep;
     use glam::DVec3;
     const SIDE: f32 = N as f32 / RATE as f32;
+
+    /// What `detail` in snow.wgsl makes of the polish of a texel.
+    fn dark(texel: &[u8; 4]) -> f32 {
+        0.76 * smoothstep(0.79, 0.97, f64::from(texel[2]) / 255.) as f32
+    }
+
+    /// 256 by 256 texels, 3.2 m on a side, from the origin of the world.
+    fn square(g: &Gpu, map: &Grooves) -> Vec<[u8; 4]> {
+        let mut e = g.device.create_command_encoder(&Default::default());
+        let out = buffer(&g.device, 1 << 18, BufferUsages::MAP_READ);
+        e.copy_texture_to_buffer(
+            map.profile.texture.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &out,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(1024),
+                    rows_per_image: None,
+                },
+            },
+            Extent3d {
+                width: 256,
+                height: 256,
+                depth_or_array_layers: 1,
+            },
+        );
+        g.queue.submit([e.finish()]);
+        out.map_async(MapMode::Read, .., |r| r.unwrap());
+        g.device.poll(PollType::wait_indefinitely()).unwrap();
+        bytemuck::cast_slice(&out.get_mapped_range(..).unwrap()).to_vec()
+    }
+
+    /// Playtest: "a weird visual glitch in the snow on a slow stop". A thin bar
+    /// for every place the ski had been.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_slow_side_slide_leaves_an_even_patch_with_soft_edges() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        for speed in [0.3, 0.5, 1., 1.6, 3.] {
+            let mut map = Grooves::new(&g.device);
+            let mut bands = Bands::default();
+            // Across the slope, sliding down along Z from 0.6 to 2.6 m. The
+            // ski chatters, so its slices come and go and differ in depth.
+            let mark = |s: f64, z: f64, length: f64, depth: f64| SkiMark {
+                position: DVec3::new(1.6 + s, 0., z),
+                along: DVec3::X,
+                across: DVec3::NEG_Z,
+                half_width: 0.058,
+                length: length as f32,
+                depth: [depth as f32, -0.045],
+                slip: -speed as f32,
+                pressure: 3_000.,
+                ski: 1,
+            };
+            let mut marks = Vec::new();
+            for i in 0..60 {
+                let z = 0.6 + f64::from(i) * 0.034;
+                marks.push(mark(-0.5, z - 0.01, 0.02, 0.004));
+                for k in 0..10 {
+                    let shake = f64::from((i * 7 + k * 3) % 5) * 0.001;
+                    let clear = i % 4 == 1 && !(2..8).contains(&k);
+                    let depth = if clear { -0.002 } else { 0.002 + shake };
+                    marks.push(mark((f64::from(k) - 4.5) * 0.096, z, 0.096, depth));
+                }
+            }
+            let mut look = |marks| {
+                let mut e = g.device.create_command_encoder(&Default::default());
+                map.stamp(&g, &mut e, DVec2::ZERO, marks, &mut bands, None);
+                g.queue.submit([e.finish()]);
+                let shot = square(&g, &map);
+                map.reset();
+                shot
+            };
+            // As it is made, and as it is printed again from the bands.
+            for (when, shot) in [("new", look(marks)), ("old", look(vec![]))] {
+                let at = |x: usize, z: usize| dark(&shot[z * 256 + x]);
+                for x in [100, 112, 128, 141, 156] {
+                    let down: Vec<_> = (60..190).map(|z| at(x, z)).collect();
+                    let most = down.iter().copied().fold(0., f32::max);
+                    let least = down.iter().copied().fold(1., f32::min);
+                    assert!(
+                        least > 0.15 && most - least < 0.25 * most,
+                        "{speed} m/s, {when}, {x}: {least} to {most}"
+                    );
+                }
+                for z in [80, 97, 120, 151] {
+                    let step = (0..255).map(|x| (at(x + 1, z) - at(x, z)).abs());
+                    let step = step.fold(0., f32::max);
+                    let most = at(128, z);
+                    assert!(
+                        step < 0.45 * most,
+                        "{speed} m/s, {when}, {z}: {step} of {most}"
+                    );
+                }
+            }
+        }
+    }
 
     // The test uses both ends of the same texture row, crossing the
     // toroidal seam at world X = 0. Read only those two small intervals.
