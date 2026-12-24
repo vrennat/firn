@@ -362,6 +362,8 @@ impl Controller {
         let now = atan2(y, z);
         let now_rate = (y_rate * z - y * f.offset_rate.z) / (y * y + z * z);
         let [brisk, most, slack] = t.lean_rate;
+        let brisk = brisk * lerp(1.0, t.deep_lean, f.deep);
+        let most = most * lerp(1.0, t.deep_lean, f.deep);
         let to_go = lean_want - now;
         let fast = fmin(brisk * fabs(to_go), sqrt(1.6 * most * fabs(to_go)));
         let fast = to_go.signum() * fast;
@@ -500,7 +502,11 @@ impl Controller {
             clamp(needed / fmax(f.speed, 2.0), -2.5, 2.5),
             moving * ground,
         );
-        let steer = t.yaw_servo[0] * (skid - f.skid) * moving * ground;
+        // In deep snow a ski that lags behind the turn slides in under the
+        // skier and dives, so point it a little into the turn and hold it there.
+        let point = t.deep_point * f.deep * clamp(needed / 5.0, -1.0, 1.0);
+        let firmly = lerp(1.0, t.deep_steer, f.deep);
+        let steer = firmly * t.yaw_servo[0] * (skid + point - f.skid) * moving * ground;
 
         // --- Posture ---
         let frame_spin = -n * f.yaw_rate * ground;
@@ -608,7 +614,7 @@ impl Controller {
             let roll = t.edge_servo[0] * (to - f.edge[i]) - t.edge_servo[1] * roll_rate;
             let toe = asin(clamp(foot.pose.forward().dot(right), -1.0, 1.0));
             let yaw_rate = -foot.spin.dot(n);
-            let yaw = steer + t.yaw_servo[1] * (rate - yaw_rate) - 200.0 * toe;
+            let yaw = steer + firmly * t.yaw_servo[1] * (rate - yaw_rate) - 200.0 * toe;
             // The body's own turning is braced against the skis.
             let yaw = yaw + 0.5 * turn_body.dot(n);
             torque[i] = foot.pose.forward() * roll - axis[i] * clamp(yaw, -t.twist, t.twist);

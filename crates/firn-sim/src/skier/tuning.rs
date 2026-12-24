@@ -48,6 +48,11 @@ pub struct SkierTuning {
     /// deep snow.
     pub tail_trim: f64,
     pub deep_trim: f64,
+    /// Skid held into a turn in deep snow, rad, how much stronger the legs
+    /// steer there, and how much slower the body tips.
+    pub deep_point: f64,
+    pub deep_steer: f64,
+    pub deep_lean: f64,
     /// How much stronger `press` is in deep snow.
     pub deep_press: f64,
     /// Extra load shift that corrects a skid, m per rad, a turn rate, m per
@@ -140,6 +145,9 @@ impl Default for SkierTuning {
             least_push: 0.4,
             tail_trim: 0.03,
             deep_trim: 0.03,
+            deep_point: 0.05,
+            deep_steer: 3.0,
+            deep_lean: 0.7,
             deep_press: 2.5,
             press: [0.25, 0.03, 0.10],
             edge_time: 0.05,
