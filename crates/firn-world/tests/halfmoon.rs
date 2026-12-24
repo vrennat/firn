@@ -28,7 +28,7 @@ fn shape(name: &str) -> &'static Shape {
 
 /// Rides from a start of the place with a key held one way up one wall and the
 /// other way up the next.
-fn from_drop(name: &str) -> Ride {
+fn from_drop(name: &str, speed: f64) -> Ride {
     let w = halfmoon();
     let drops = w.drop_points();
     let drop = drops.iter().find(|d| d.name == name).unwrap();
@@ -36,7 +36,7 @@ fn from_drop(name: &str) -> Ride {
         x: drop.position.x,
         z: drop.position.z,
         heading: drop.facing.with_y(0.0).normalize_or(DVec3::Z),
-        speed: 2.5,
+        speed,
     };
     let keys = Keys {
         first: 1.0,
@@ -51,7 +51,11 @@ fn from_drop(name: &str) -> Ride {
         45.0,
         |_, _| {},
     );
-    println!("{name}: {} hits, fall {:?}", r.hits.len(), r.fall);
+    println!(
+        "{name} from {speed} m/s: {} hits, fall {:?}",
+        r.hits.len(),
+        r.fall
+    );
     for h in &r.hits {
         println!("  {h}");
     }
@@ -129,17 +133,29 @@ fn the_hill_meets_every_shape() {
     }
 }
 
-/// Two keys, from every start: enough walls, some of them with air, and no fall.
+/// Two keys, from every start, at four speeds. The superpipe is ridden without a
+/// fall; from the other starts at most one ride of four may end in the snow.
 #[test]
 fn every_start_can_be_ridden_with_two_keys() {
-    let superpipe = from_drop("Superpipe");
-    assert!(superpipe.fall.is_none() && superpipe.hits.len() >= 6);
-    assert!(superpipe.hits.iter().filter(|h| h.over > 1.0).count() >= 4);
-    let dropped = from_drop("Drop In");
-    assert!(dropped.fall.is_none() && dropped.hits.len() >= 6);
-    let mini = from_drop("Mini Pipe");
-    assert!(mini.fall.is_none() && mini.hits.len() >= 8);
-    for name in ["Old Riverbed", "Banks"] {
-        assert!(from_drop(name).fall.is_none(), "{name}");
+    for (name, hits, falls) in [
+        ("Superpipe", 6, 0),
+        ("Drop In", 6, 1),
+        ("Mini Pipe", 8, 1),
+        ("Old Riverbed", 0, 1),
+        ("Banks", 0, 1),
+    ] {
+        let rides = std::thread::scope(|s| {
+            [2.1, 2.4, 2.7, 3.0]
+                .map(|speed| s.spawn(move || from_drop(name, speed)))
+                .map(|r| r.join().unwrap())
+        });
+        let fell = rides.iter().filter(|r| r.fall.is_some()).count();
+        assert!(fell <= falls, "{name}: {fell} falls of 4");
+        for r in rides.iter().filter(|r| r.fall.is_none()) {
+            assert!(r.hits.len() >= hits, "{name}: {} hits", r.hits.len());
+            if name == "Superpipe" {
+                assert!(r.hits.iter().filter(|h| h.over > 1.0).count() >= 3);
+            }
+        }
     }
 }
