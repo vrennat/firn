@@ -3,7 +3,7 @@
 //!
 //! | Variable | Meaning |
 //! | --- | --- |
-//! | `AT` | One or more moments, s, with commas between them |
+//! | `AT` | One or more moments of the log, s, with commas between them |
 //! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase` |
 //! | `SUN` | `dawn`, `morning`, `midday`, `lowsun` or `alpenglow` |
 //! | `MURK` | How thick the weather is, 0 to 1. The skier's run stays the same |
@@ -12,9 +12,14 @@
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{game::loader::load_or_build, runlog::Run, settings::TimeOfDay};
-use firn_sim::{sim::TICK, snapshot::Snapshot, snow::CELL, test_hill::Lane};
+use firn_sim::{
+    sim::TICK,
+    snapshot::{SkierMode, Snapshot},
+    snow::CELL,
+    test_hill::Lane,
+};
 use glam::DVec3;
-use std::{fmt::Write, path::Path, time::Instant};
+use std::{collections::VecDeque, fmt::Write, path::Path, time::Instant};
 
 /// Drawn before the picture, s, so that the snow and the powder clouds hold
 /// everything they would in play.
@@ -50,7 +55,11 @@ impl Eye {
                 camera.update(s, &*ride.hill, dt, Default::default(), Default::default())
             }
             Self::Fixed([along, down, up]) => {
-                let mid = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+                let mid = if s.mode == SkierMode::Crashed {
+                    s.com
+                } else {
+                    (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5
+                };
                 let n = ride.hill.surface(mid.x, mid.z).normal();
                 let fall = (n * n.y - DVec3::Y).normalize_or(DVec3::Z);
                 let front = (s.skis[0].pose.q * DVec3::Z).normalize_or(DVec3::Z);
@@ -111,7 +120,15 @@ pub(super) fn run(
     let times = set("TIMES");
     let run = Run::parse(&text)?;
     let h = run.header;
-    let (start, inputs) = run.legs.into_iter().next().ok_or("the run is empty")?;
+    let start = run.legs.first().ok_or("the run is empty")?.0;
+    // Every start after the first, by the tick it comes before.
+    let mut starts = VecDeque::new();
+    let mut inputs = Vec::new();
+    for (start, ticks) in run.legs {
+        starts.push_back((inputs.len(), start));
+        inputs.extend(ticks);
+    }
+    starts.pop_front();
     let mut ride = match h.mountain()? {
         Some((place, key)) => {
             let world = load_or_build(place, &key.preset(), &h.snow)?;
@@ -119,7 +136,22 @@ pub(super) fn run(
         }
         None => Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone()),
     };
-    ride.reset_sim(start.spawn, h.setup, h.skier, h.snow);
+    let anew = |ride: &mut Ride, spawn| {
+        ride.reset_sim(spawn, h.setup, h.skier.clone(), h.snow.clone());
+    };
+    anew(&mut ride, start.spawn);
+    let mut tick = 0;
+    let mut advance = |ride: &mut Ride, input| {
+        if let Some((_, start)) = starts.pop_front_if(|(at, _)| *at == tick) {
+            if start.again {
+                ride.restart(Some(start.spawn));
+            } else {
+                anew(ride, start.spawn);
+            }
+        }
+        ride.advance(TICK, input);
+        tick += 1;
+    };
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let size = [extent.width, extent.height];
@@ -127,7 +159,7 @@ pub(super) fn run(
     let last = last.min(inputs.len());
     let first = moments[0].saturating_sub((LEAD / TICK) as usize);
     for input in &inputs[..first] {
-        ride.advance(TICK, *input);
+        advance(&mut ride, *input);
     }
     let wait = || {
         (gpu.device.poll(wgpu::PollType::wait_indefinitely()))
@@ -147,7 +179,7 @@ pub(super) fn run(
         let began = Instant::now();
         let ms = || began.elapsed().as_secs_f64() * 1e3;
         for input in frame {
-            ride.advance(TICK, *input);
+            advance(&mut ride, *input);
         }
         let s = ride.snapshot().clone();
         let sim = ms();
