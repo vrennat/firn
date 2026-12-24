@@ -558,7 +558,7 @@ option only for now". Scheme B was built and removed.
 | Stick left-right | Turn commitment: edge angle, lean and steering |
 | Stick up-down | Fore-aft stance |
 | Right trigger | Extend legs and build pressure |
-| Left trigger | Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip. With the stick forward: a tuck |
+| Left trigger | Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip. With the stick forward: a tuck. In the air: a hand on the boot, only for the look |
 | A | Push off with both poles, stroke after stroke while held, up to 9 m/s. Not with the left trigger held |
 | X (hold) | Restart at pin |
 | Y | Set pin |
@@ -747,10 +747,21 @@ for everybody, and boots and skis keep their real size.
    before an edge change; the tip stays pinned to the snow while planted.
    Hands go forward in a tuck, wide in powder, and flail in proportion to how
    hard the controller is working.
-6. **Flight:** the longer it lasts, the more the knees come up and the hips
-   fold; hands low in front, poles along the body, eyes on the place where the
-   skis will land. In the last 0.6 s the legs reach down and the arms open.
-   The arms swing only when the body lies on its side.
+6. **Flight** (`character/flight.rs`; Playtest, 2026-12-24: being in the air looked
+   goofy): low before a lip, then stretched over it with the arms coming through;
+   knees and chest draw together; a flight of more than about 2 s opens out in the
+   middle and closes again; the eyes go to the landing, and in the last 0.6 s the
+   legs reach for it and the arms open. It takes a while to come up again after it.
+   How much of this shows follows the length of the flight. A hop of 0.4 s only
+   bends the knees. Hands, hips and boots are never quite still and never alike,
+   and every flight has its own small differences. The same controls as on the snow
+   do something here: the stick swings the skis to its side and the shoulders the
+   other way, the left trigger holds a boot, the right one the stretched pose. The
+   wind lifts the hem of the jacket.
+   The simulation decides where the skier flies and lands. Only here the drawn legs
+   and skis leave their place in it, by half a metre at most, and they are back
+   before the snow. Hands and poles go round the body, and no shin leans farther in
+   its boot than in a hard landing.
 7. **Rails:** knees bent, arms out to both sides and eyes on the far end. The arms
    correct more the closer the skier is to falling off.
 8. **Layers:** tuck with speed, micro-shake from contact forces.
@@ -1045,6 +1056,9 @@ All follow the direction of travel, not ski yaw, so stops and slashes stay in
 frame. They leave out part of the slope's steepness, so that the horizon stays in
 the picture and a rollover never hides what is below. Damped springs, slight roll
 into turns, wider view with speed, compression on landings, shake on impacts.
+In a flight of more than 0.8 s the camera eases back and lower, looks along the
+path and then down to the landing, and closes in with it (`air` in the data;
+`aloft` is the share a view takes). An edge ahead never pulls the picture down.
 Shake, blur, bent edges and snow on the glass each have a slider to zero, and
 Reduced Motion turns off all of them but the bent edges. `V` shows the picture and
 the chase view as they were before 2026-12-24.

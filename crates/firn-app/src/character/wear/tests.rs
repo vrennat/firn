@@ -2,7 +2,7 @@ use super::figure::Limb;
 use super::*;
 use crate::character::look::{Body, Dye, Pattern, presets};
 use crate::character::skeleton::Bone;
-use crate::character::{AnimView, Animator, CharacterTuning};
+use crate::character::{AnimView, Animator, CharacterTuning, flight_tests};
 use crate::mesh::SkinPose;
 use firn_sim::{
     math::{Pcg32, Pose},
@@ -171,6 +171,7 @@ impl Rig {
 
 struct Poses {
     skiing: Vec<SkinPose>,
+    flying: Vec<SkinPose>,
     falling: Vec<SkinPose>,
 }
 
@@ -281,7 +282,12 @@ fn extreme(body: Body) -> Poses {
         );
         skiing.push(pose);
     }
-    Poses { skiing, falling }
+    let flying = flight_tests::poses(body);
+    Poses {
+        skiing,
+        flying,
+        falling,
+    }
 }
 
 /// Something under the cloth: its place, the way out, its bones and weights.
@@ -396,12 +402,16 @@ fn no_body_shows_through_its_clothes() {
         let trunk = bare(&[Limb::Trunk, Limb::Arm]);
         let legs = bare(&[Limb::Leg]);
         let coat = [Slot::Jacket, Slot::Lining];
-        // Depth of the worst hole, m, and share of holes that pass, skiing and
-        // falling. The skin is only imagined and may come close; trousers and
+        // Depth of the worst hole, m, and share of holes that pass, on the skis,
+        // which also holds in the air, and falling. The skin is only imagined and may come close; trousers and
         // boots are there to see.
         let check = |name: String, mesh: &SkinMesh, inner: &[Under], outer: &[Slot], most| {
-            let kinds = [("skiing", &poses.skiing), ("falling", &poses.falling)];
-            for ((kind, poses), [deep, many]) in kinds.into_iter().zip::<[[f32; 2]; 2]>(most) {
+            let [up, down]: [[f32; 2]; 2] = most;
+            for (kind, poses, [deep, many]) in [
+                ("skiing", &poses.skiing, up),
+                ("flying", &poses.flying, up),
+                ("falling", &poses.falling, down),
+            ] {
                 let (worst, share) = holes(mesh, inner, outer, poses);
                 assert!(
                     worst > -deep && share < many,

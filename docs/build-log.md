@@ -126,6 +126,7 @@ Next after these: the two-Mac multiplayer trial, stage 1 of
 | The skier has 21,000 to 31,000 triangles, not 3,000 to 6,000 (SPEC 10.2 updated) | Folds, straps, fingers that hold the poles and a face need them, and they cost little: at 3024x1964 the forward pass went from 3.56 to 3.76 ms and all passes together by about 0.23 ms; with 16 skiers by about 0.7 ms (calmest tenth of 120 frames each, in five rounds that took turns, on a busy Mac; the medians swing by 1 ms). The time of a whole frame is not settled: the old skier alone gave 9 to 14 ms from round to round, the new one 11 to 14, so measure it again on a quiet Mac. Nearby and far skiers have simple versions | Agent (Claude) |
 | Skiers can look like anybody: body sliders, skin and hair without labels for gender, instead of three palettes (SPEC 10.2) | Playtest: "both better and then also more customizable" | the player asked; Agent (Claude) chose the parts |
 | In a long flight the skier folds up and then reaches for the snow (`ea05d86`) | Playtest: "the model was wonky, flying through the air especially". Arms and legs followed `effort` and edge angles, which mean nothing in the air | the player reported; Agent (Claude) fixed |
+| In the air the drawn legs and skis leave the simulated ones by up to half a metre (`character/flight.rs`) | the player: getting airborne feels "inherently goofy". One stiff pose hung in the picture for 1.5 to 2.4 s of a long flight; now 0.2 s. Moving the simulated body instead would change how far people fly and how they land. 60 robot runs in the park with 97 s of flight are the same to the last bit | Agent (Claude) |
 
 ## Dependencies
 
@@ -228,6 +229,10 @@ deny `unsafe_op_in_unsafe_fn`:
   (`cargo xtask scenarios soak`), the 3 `#[ignore]` tests in `firn-app`
   (`game::tests` mountain bake and 2 WebGPU `grooves` tests), and `cargo xtask bench`
   have not been re-run after commit `036c658`.
+- **Flight under a player's hands**: the moves in the air (2026-12-24) were checked
+  in strips of nine of the player's flights and park jumps, and with scripted sticks and
+  triggers, not in a window. A left trigger still held at the touchdown brakes there,
+  as before; a player who holds a grab too long will find that out.
 - **Wardrobe live**: checked through the scripted shell, tests and pictures. The
   mouse drag, the wheel, a real controller and the clipboard keys have not been
   tried in a window, and the browser version has only been compiled.

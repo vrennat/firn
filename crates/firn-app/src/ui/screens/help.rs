@@ -22,11 +22,11 @@ pub(super) fn draw_controls(
     let rows: [(PromptGlyph, &str); 12] = [
         (PromptGlyph::Turn, "Turn: tip and steer the skis"),
         (PromptGlyph::Lean, "Lean forward or back"),
+        (PromptGlyph::Extend, "Stand tall. In the air: stretch out"),
         (
-            PromptGlyph::Extend,
-            "Stand tall: press the skis into the snow",
+            PromptGlyph::Flex,
+            "Wedge. Turning: hard stop. In the air: grab",
         ),
-        (PromptGlyph::Flex, "Wedge. While turning: hard stop"),
         (
             PromptGlyph::Confirm,
             "Push off with your poles, hold to keep going",
