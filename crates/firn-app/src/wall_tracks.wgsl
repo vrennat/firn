@@ -19,7 +19,7 @@ struct Strip {
     var p = mix(a.xyz, b.xyz, c.x) + side * c.y - frame.eye.xyz;
     // A little toward the eye, so that the wall never covers it in part.
     p *= 1. - .0015 - .006 / max(length(p), 1.);
-    return Strip(frame.vp * vec4f(p, 1.) * joined, vec2f(c.y, mix(a.w, b.w, c.x)));
+    return Strip(onScreen(p) * joined, vec2f(c.y, mix(a.w, b.w, c.x)));
 }
 @fragment fn pressed(s: Strip) -> @location(0) vec4f {
     let groove = 1. - smoothstep(.2, 1., abs(s.at.x));

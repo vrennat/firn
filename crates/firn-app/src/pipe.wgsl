@@ -22,10 +22,10 @@ struct Wall {
 }
 @vertex fn wall(v: WallPoint) -> Wall {
     let p = v.at.xyz - frame.eye.xyz;
-    return Wall(frame.vp * vec4f(p, 1.), p, v.normal.xyz, v.a, v.b, vec4f(v.at.w, v.normal.w, v.more.xy), v.more.z);
+    return Wall(onScreen(p), p, v.normal.xyz, v.a, v.b, vec4f(v.at.w, v.normal.w, v.more.xy), v.more.z);
 }
 @vertex fn wall_depth(v: WallPoint) -> @invariant @builtin(position) vec4f {
-    return frame.vp * vec4f(v.at.xyz - frame.eye.xyz, 1.);
+    return onScreen(v.at.xyz - frame.eye.xyz);
 }
 
 // A line `wide` metres across, never thinner than a pixel, only paler.
