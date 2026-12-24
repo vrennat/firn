@@ -191,7 +191,7 @@ pub fn shapes(model: Model) -> usize {
 pub fn edges(model: Model) -> &'static [f32] {
     use Model::*;
     match model {
-        Birch => &[5., 16.],
+        Birch => &[5., 16., 30.],
         Crag | Lava => &[30.],
         Dwarf => &[45.],
         Bush => &[60.],

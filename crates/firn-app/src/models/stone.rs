@@ -5,8 +5,8 @@ use glam::Mat3;
 /// The colours of the mountain's own cliffs, from its dark beds to its warm ones.
 fn stone(grain: f32) -> Colour {
     mix(
-        [0.04, 0.052, 0.082, 0.3],
-        [0.3, 0.23, 0.18, 0.42],
+        [0.03, 0.04, 0.066, 0.3],
+        [0.21, 0.155, 0.118, 0.4],
         grain * grain,
     )
 }
@@ -114,10 +114,23 @@ pub fn needle(k: &mut Kit, white: bool) {
 }
 /// A frozen waterfall over a band of rock 1.7 m wide. It looks along +z.
 pub fn icefall(k: &mut Kit) {
-    for x in [-0.66, -0.2, 0.26, 0.7] {
-        let half = v(0.3, k.range(0.52, 0.6), 0.24);
-        let turn = pose(k.range(-0.2, 0.2), 0.08, 0.);
-        k.chunk(v(x, 0.42, -0.08), half, turn, 6, 0.08, &stone, SNOW);
+    // The rock leans back into the slope and runs on at both ends.
+    let blocks = [
+        (-0.66, -0.08, 0.3, 0.56, 0.24),
+        (-0.2, -0.08, 0.3, 0.6, 0.24),
+        (0.26, -0.08, 0.3, 0.56, 0.24),
+        (0.7, -0.08, 0.28, 0.52, 0.24),
+        (-0.98, -0.14, 0.26, 0.38, 0.28),
+        (1., -0.16, 0.26, 0.3, 0.28),
+        (-0.5, -0.45, 0.4, 0.44, 0.32),
+        (0.2, -0.48, 0.44, 0.46, 0.32),
+        (0.72, -0.44, 0.34, 0.34, 0.3),
+        (-0.1, -0.85, 0.5, 0.26, 0.34),
+    ];
+    for (x, z, w, h, d) in blocks {
+        let half = v(w, h * k.range(0.94, 1.06), d);
+        let turn = pose(k.range(-0.25, 0.25), 0.08, k.range(-0.05, 0.05));
+        k.chunk(v(x, h * 0.72, z), half, turn, 7, 0.1, &stone, SNOW);
     }
     for i in 0..17 {
         let x = -0.66 + 1.32 * (i as f32 + k.range(-0.3, 0.3)) / 16.;

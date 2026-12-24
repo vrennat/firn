@@ -169,7 +169,7 @@ impl Grid {
 /// `cut` for the water it carries, while `creep` rounds the slopes between.
 fn erode(ground: &mut Grid, steps: usize, cut: f64, creep: f64) {
     let n = ground.posts;
-    let inner = |k: usize| k >= n && k < n * (n - 1) && k % n != 0 && k % n != n - 1;
+    let inner = |k: usize| k >= n && k < n * (n - 1) && !k.is_multiple_of(n) && k % n != n - 1;
     for step in 0..steps {
         let y = &mut ground.y;
         let mut order: Vec<usize> = (0..n * n).collect();

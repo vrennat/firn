@@ -30,9 +30,9 @@ pub(super) fn run(
     let run = Run::parse(&text)?;
     let h = run.header;
     let (start, inputs) = run.legs.into_iter().next().ok_or("the run is empty")?;
-    let mut ride = match h.mountain {
-        Some((_, key)) => {
-            let world = load_or_build(&firn_world::mountains()[0], &key.preset(), &h.snow)?;
+    let mut ride = match h.mountain()? {
+        Some((place, key)) => {
+            let world = load_or_build(place, &key.preset(), &h.snow)?;
             Ride::real_mountain(world, start.spawn, h.setup, h.skier.clone(), h.snow.clone())
         }
         None => Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone()),

@@ -53,7 +53,7 @@ fn parse_raw(
         return Err("invalid ground".into());
     }
     let (mask, rays) = rest.split_at(mask);
-    if mask.iter().any(|&b| b > 15) {
+    if mask.iter().any(|&b| b > 31) {
         return Err("invalid mask".into());
     }
     side.mask = mask.to_vec();

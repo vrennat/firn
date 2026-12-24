@@ -111,6 +111,6 @@ fn main() {
         }
     }
     let mut out = std::io::stdout().lock();
-    write!(out, "P6 {W} {W} 255\n").expect("write");
+    writeln!(out, "P6 {W} {W} 255").expect("write");
     out.write_all(px.as_flattened()).expect("write");
 }

@@ -19,29 +19,76 @@ mod ride;
 mod shell;
 mod ui;
 
+/// Where the command line says to start instead of the place chosen last.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Choice {
+    place: Option<String>,
+    /// Counted from 0.
+    drop: Option<usize>,
+}
+
+impl Choice {
+    /// Reads `--mountain ID`, `--drop N` and `--test-hill` and returns what follows.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn parse(args: &[String]) -> Result<(Self, &[String]), String> {
+        let mut choice = Self::default();
+        let mut rest = args;
+        loop {
+            match rest {
+                [flag, tail @ ..] if flag == "--test-hill" => {
+                    choice.place = Some(settings::TEST_HILL.into());
+                    rest = tail;
+                }
+                [flag, id, tail @ ..] if flag == "--mountain" => {
+                    find_mountain(id)?;
+                    choice.place = Some(id.clone());
+                    rest = tail;
+                }
+                [flag, n, tail @ ..] if flag == "--drop" => {
+                    let n = n.parse::<usize>().ok().filter(|n| *n > 0);
+                    choice.drop = Some(n.ok_or("drops count from 1")? - 1);
+                    rest = tail;
+                }
+                _ => break,
+            }
+        }
+        if let (Some(id), Some(drop)) = (&choice.place, choice.drop) {
+            let drops = firn_world::mountain(id).map_or(1, |m| m.drops.len());
+            if drop >= drops {
+                return Err(format!("{id} has drops 1 to {drops}"));
+            }
+        }
+        Ok((choice, rest))
+    }
+
+    fn apply(&self, settings: &mut settings::UserSettings) {
+        if let Some(id) = &self.place {
+            settings.choose_place(id);
+        }
+        if let Some(drop) = self.drop {
+            if settings.mountain().is_none() && self.place.is_none() {
+                settings.choose_place(&firn_world::mountains()[0].id);
+            }
+            settings.drop_index = drop;
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn find_mountain(id: &str) -> Result<&'static std::sync::Arc<firn_world::Mountain>, String> {
+    firn_world::mountain(id).ok_or_else(|| {
+        let all = firn_world::mountains().iter().map(|m| m.id.as_str());
+        let all = all.collect::<Vec<_>>().join(", ");
+        format!("no mountain {id}. There are: {all}")
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut rest = args.as_slice();
-    let drop = match rest {
-        [f, tail @ ..] if f == "--test-hill" => {
-            rest = tail;
-            Some(6)
-        }
-        [f, n, tail @ ..] if f == "--drop" => {
-            rest = tail;
-            Some(
-                n.parse::<usize>()
-                    .ok()
-                    .filter(|i| (1..=6).contains(i))
-                    .ok_or("expected drop 1..6")?
-                    - 1,
-            )
-        }
-        _ => None,
-    };
+    let (choice, rest) = Choice::parse(&args)?;
     match rest {
-        [] => shell::run(None, drop),
+        [] => shell::run(None, choice),
         [flag, n] if flag == "--smoke" => shell::run(
             Some(
                 n.parse()
@@ -49,18 +96,20 @@ pub fn run() -> Result<(), String> {
                     .filter(|s: &f64| s.is_finite() && *s > 0.)
                     .ok_or("invalid duration")?,
             ),
-            drop,
+            choice,
         ),
         [flag, file] if flag == "--review" => runlog::review(file.as_ref()),
         [flag, name, rest @ ..] if flag == "--capture" => {
-            pollster::block_on(capture::run(name, rest))
+            let mut options = args[..args.len() - rest.len() - 2].to_vec();
+            options.extend_from_slice(rest);
+            pollster::block_on(capture::run(name, &options))
         }
         [flag, name, rest @ ..] if flag == "--scenario" => match name.as_str() {
             "shell" => pollster::block_on(shell::run_scenario_shell(rest)),
             other => Err(format!("unknown scenario: {other}")),
         },
         _ => Err(
-            "expected --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S]"
+            "expected --mountain id, --drop number, --test-hill, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S]"
                 .into(),
         ),
     }
@@ -89,6 +138,11 @@ export function js_report_error(message) {
     globalThis.__firnOnError(message);
   }
 }
+export function js_load_world(file) {
+  if (typeof globalThis !== 'undefined' && typeof globalThis.__firnLoadWorld === 'function') {
+    globalThis.__firnLoadWorld(file);
+  }
+}
 export function js_now_ms() {
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
     return performance.now();
@@ -99,11 +153,17 @@ export function js_now_ms() {
     extern "C" {
         fn js_notify_progress(fraction: f32, stage: &str, screen: &str);
         fn js_report_error(message: &str);
+        fn js_load_world(file: &str);
         fn js_now_ms() -> f64;
     }
 
     pub fn notify_progress(fraction: f32, stage: &str, screen: &str) {
         js_notify_progress(fraction, stage, screen);
+    }
+
+    /// Asks the page for a built world. It answers with `provide_world_bytes`.
+    pub fn load_world(file: &str) {
+        js_load_world(file);
     }
 
     pub fn report_error(message: &str) {
@@ -185,10 +245,10 @@ export function js_now_ms() {
     /// Launches the interactive WebGPU game loop on `#firn-canvas`.
     #[wasm_bindgen]
     pub fn launch_game() -> Result<(), JsValue> {
-        crate::shell::run(None, None).map_err(|e| JsValue::from_str(&e))
+        crate::shell::run(None, Default::default()).map_err(|e| JsValue::from_str(&e))
     }
 
-    /// Supplies pre-built `world.bin` bytes fetched & decompressed by `worker.js`.
+    /// Supplies the built world last asked for, fetched & decompressed by `worker.js`.
     #[wasm_bindgen]
     pub fn provide_world_bytes(bytes: Vec<u8>) {
         crate::game::loader::provide_world_bytes(bytes);
@@ -484,3 +544,36 @@ mod runlog;
 mod scenery;
 mod settings;
 mod timing;
+mod wisps;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_line_picks_a_place() {
+        let args = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        let started = |line: &str| {
+            let args = args(line);
+            let (choice, rest) = Choice::parse(&args)?;
+            let mut settings = settings::UserSettings::default();
+            choice.apply(&mut settings);
+            let s = settings.sanitized();
+            Ok::<_, String>((s.place, s.drop_index, rest.join(" ")))
+        };
+        let at = |place: &str, drop, rest: &str| Ok((place.into(), drop, rest.into()));
+        assert_eq!(
+            started("--mountain firn --drop 2 --smoke 5"),
+            at("firn", 1, "--smoke 5")
+        );
+        assert_eq!(started("--drop 6"), at("firn", 5, ""));
+        assert_eq!(started("--test-hill"), at(settings::TEST_HILL, 0, ""));
+        assert_eq!(
+            started("--review run.csv"),
+            at("firn", 3, "--review run.csv")
+        );
+        assert!(started("--mountain atlantis").unwrap_err().contains("firn"));
+        assert!(started("--mountain firn --drop 99").is_err());
+        assert!(started("--drop 0").is_err());
+    }
+}

@@ -18,7 +18,7 @@ Open `http://127.0.0.1:8080/` in a WebGPU-enabled browser (Chrome/Edge 113+, Saf
 
 | Command | Purpose |
 | --- | --- |
-| `cargo xtask web` | Ensures `cache/world.bin` exists, compiles `firn-app` (`--release --target wasm32-unknown-unknown`), runs `wasm-bindgen --target web`, copies `web/*` into `dist/`, compresses `world.bin.gz` and `.wasm.gz`/`.js.gz`, verifies zero external URLs, and prints asset sizes. |
+| `cargo xtask web` | Ensures that every place has a current `cache/<id>.bin`, compiles `firn-app` (`--release --target wasm32-unknown-unknown`), runs `wasm-bindgen --target web`, copies `web/*` into `dist/`, compresses each world to `dist/worlds/<id>-<key>.bin.gz` and the game to `.wasm.gz`/`.js.gz`, verifies zero external URLs, and prints asset sizes. |
 | `cargo xtask serve [port]` | Standard-library HTTP server bound to `127.0.0.1:<port>` (default `8080`). Fails fast with a clear message if the port is already in use. Serves correct MIME types, precompressed `.gz` assets on `Accept-Encoding: gzip`, and `Cross-Origin-Opener-Policy: same-origin` / `Cross-Origin-Embedder-Policy: require-corp` / `Cross-Origin-Resource-Policy: same-origin`. |
 | `cargo xtask web --determinism [secs]` | Replays the deterministic test recording natively for `secs` seconds (default `65`) and prints per-second 64-bit FNV-1a full-state checksums as JSON. |
 | `cargo xtask scenarios [name\|all\|soak]` | Runs `firn_sim::trials::TRIALS` in parallel across seeds and start nudges, writes CSVs to `evidence/scenarios/`, and exits non-zero on any fall. |
@@ -26,12 +26,16 @@ Open `http://127.0.0.1:8080/` in a WebGPU-enabled browser (Chrome/Edge 113+, Saf
 
 ## Architecture & Non-Blocking Loading
 
-The browser build **never generates the mountain client-side**:
+The browser build **never generates a mountain client-side**, and it downloads **one place at a time**. The game itself holds only the description and the small menu model of each place, about 80 KB. When the player goes somewhere, the game asks the page for that world by name (`__firnLoadWorld` in `web/main.js`). The page fetches it, about 9 MB for Mount Firn, and drops the last. A dozen places therefore add about 1 MB to the first visit.
+
+The name of a world file changes with its contents. So the browser can keep it for good, and a page never gets a world made for another version. The page remembers the last file and fetches it before the game has started; a first visit starts with Mount Firn.
+
+The steps:
 
 1. **WebGPU pre-flight (`web/main.js`)**: Checks `navigator.gpu` and `requestAdapter()` before launching WASM. If unavailable, displays a styled early-2000s fallback screen explaining how to enable WebGPU without panicking.
-2. **Off-main-thread asset worker (`web/worker.js`)**: Fetches `world.bin.gz` with streaming progress and decompresses it off the main thread via `DecompressionStream('gzip')`, transferring the `ArrayBuffer` zero-copy to the main thread (`provide_world_bytes`).
+2. **Off-main-thread asset worker (`web/worker.js`)**: Fetches the world that was asked for with streaming progress and decompresses it off the main thread via `DecompressionStream('gzip')`, transferring the `ArrayBuffer` zero-copy to the main thread (`provide_world_bytes`).
 3. **Frame-stepped terrain assembly & weather baking (`crates/firn-app/src/game/loader.rs`)**:
-   - `firn_world::WorldDecode` splits `world.bin` parsing, derived land map computation, and obstacle placement across animation frames.
+   - `firn_world::WorldDecode` splits parsing the world, derived land map computation, and obstacle placement across animation frames.
    - `firn_world::WeatherBake` solves occupied weather archetypes in ~8 ms frame slices so both initial boot and switching Conditions in the Mountain Overview keep the browser tab responsive at 60 fps.
 4. **Browser runtime ergonomics**:
    - **Graphics tier**: Defaults to `Medium` on `wasm32` (10 cm finest clipmap with 5 cm normals, reduced particles and shafts).
@@ -43,19 +47,24 @@ The browser build **never generates the mountain client-side**:
 
 ## Bundle Size
 
-Measured at `34b851d` from `cargo xtask web` (release `wasm32-unknown-unknown`, `wasm-bindgen 0.2.130`), before the steadying hand, menu rework, and ~11 MiB of embedded recorded audio WAVs (`assets/audio/`) were merged. Re-measure with `cargo xtask web` after updating the bundle:
+Measured on 2026-12-24 from `cargo xtask web` with four mountains (a trial merge of `work/many-mountains` and `work/new-mountains`), release `wasm32-unknown-unknown`, `wasm-bindgen 0.2.130`. About 11 MiB of the game are recorded sounds (`assets/audio/`), which hardly shrink.
 
 | Asset | Raw | Gzip |
 | --- | ---: | ---: |
-| `pkg/firn_app_bg.wasm` | 7.31 MiB | 2.36 MiB |
-| `pkg/firn_app.js` | 114.2 KiB | 19.7 KiB |
-| `world.bin(.gz)` | 12.84 MiB | 8.80 MiB |
-| `web/` shell (`index.html`, `style.css`, `main.js`, `worker.js`, `check.html`) | 18.8 KiB | — |
-| **Total (wire transfer)** | **20.28 MiB** | **11.20 MiB** |
+| `pkg/firn_app_bg.wasm` | 19.26 MiB | 12.84 MiB |
+| `pkg/firn_app.js` | 115.0 KiB | 19.9 KiB |
+| `worlds/firn` | 12.84 MiB | 8.82 MiB |
+| `worlds/kiln` | 20.06 MiB | 12.24 MiB |
+| `worlds/stormglass` | 12.84 MiB | 8.90 MiB |
+| `worlds/paperwood` | 8.22 MiB | 4.78 MiB |
+| `web/` shell (`index.html`, `style.css`, `main.js`, `worker.js`, `check.html`) | 19.7 KiB | — |
+| **First visit, with one world** | **32.23 MiB** | **21.70 MiB** |
+
+Going to another mountain downloads that one file and no more. In headless Chrome on the same Mac, busy with other builds, the Kiln was ready 1.8 and 3.5 s after it was chosen, and the next visit to the page fetched the Kiln only and showed the title after 4 to 5 s (3 visits).
 
 ## Verification & Measurements
 
-All browser measurements below were taken at `34b851d` on macOS (Apple Silicon) in real headless Google Chrome (`--headless=new --enable-unsafe-webgpu`) serving `dist/` via `cargo xtask serve`, before the steadying hand, menu rework, and recorded foley merged. They have not been re-run since those merges.
+All browser measurements below were taken at `34b851d` on macOS (Apple Silicon) in real headless Google Chrome (`--headless=new --enable-unsafe-webgpu`) serving `dist/` via `cargo xtask serve`, before the steadying hand, menu rework, and recorded foley merged. They have not been re-run since those merges, except that the title, the list of mountains, loading another mountain and skiing it work in headless Chrome (2026-12-24).
 
 ### 1. Native vs. Browser Determinism (SPEC 5.4)
 

@@ -71,7 +71,7 @@ How they differ, side by side:
 | Glaze | The broad sunny side, even and wide, for big round turns |
 | Bellows | The windward side, steepest and smoothest, down to the ice |
 | Long Flue | A gully from the rim to the ice: ride the walls like a pipe |
-| Coldside | Ribs and shallow gullies on the shaded side |
+| Coldside | A shallow gully down the shaded side, with ribs to each hand |
 | Crucible | Into the crater, past its steam vents and out through the gate |
 | Potter's Road | Groomed. Around the far side of the cone, from sun to shade |
 
@@ -92,7 +92,7 @@ blocks of ice where the sea broke.
 | --- | --- |
 | Fair Weather | The easy way: summit dome, cairns, wide snowfields, forest |
 | Falling Glass | Over the lip and down the headwall into the bowl |
-| Cold Front | A long shaded gully beside the bowl, then its own trail |
+| Cold Front | A long natural gully beside the bowl, then its own trail |
 | High Pressure | The ridge between the ravines, with both in view |
 | Splinter | A narrow gully into the second ravine, the steepest start |
 

@@ -242,6 +242,11 @@ pub const VALLEY: f64 = 1642.;
 pub(crate) const POST: usize = 8;
 
 impl Mountain {
+    /// What the browser build calls the built world. The name changes with the
+    /// contents, so that browsers can keep it.
+    pub fn web_file(&self) -> String {
+        format!("{}-{:016x}.bin", self.id, self.key)
+    }
     /// Reads a place that is not part of the game. `heights` is empty unless the
     /// ground is `Stored`.
     pub fn parse(id: &str, text: &str, heights: &[u8]) -> Result<Self, String> {
@@ -385,6 +390,10 @@ impl Mountain {
     /// so that a low place has snow too.
     pub fn lift(&self) -> f64 {
         self.heights.0 - VALLEY
+    }
+    /// Height above which no tree grows, m.
+    pub fn tree_line(&self) -> f64 {
+        self.trees.none
     }
     /// Middle of the `Piste` stamp.
     pub fn piste_x(&self, z: f64) -> Option<f64> {

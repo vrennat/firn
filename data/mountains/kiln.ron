@@ -45,8 +45,8 @@
         (
             name: "Coldside",
             note: "Ribs and shallow gullies that never see the sun",
-            at: (1900,1530),
-            line: [(1905,1420),(1840,1290),(1850,1130),(1930,980),(1930,820),(1850,680),(1840,520),(1855,450)],
+            at: (2080,1545),
+            line: [(2072,1440),(2062,1320),(2065,1200),(2060,1080),(2085,990),(2140,910),(2200,820),(2235,720),(2215,610),(2245,480)],
             run: Some((width:30,bank:2.5,mouth:Some((48,9,460)),even:32,clear:Some(42),pitch:Some((0.3,34)))),
         ),
         (
@@ -71,8 +71,8 @@
         (line:3,at:570,side:-18,width:8,height:1.8,ramp:16,lip:Kicker),
         (line:3,at:790,side:18,width:9,height:5.6,ramp:30,lip:Drop),
         (line:4,at:360,side:-14,width:7,height:3.5,ramp:24,lip:Drop),
-        (line:4,at:560,side:14,width:7,height:1.6,ramp:15,lip:Kicker),
-        (line:4,at:830,side:-14,width:8,height:4.2,ramp:26,lip:Drop),
+        (line:4,at:605,side:14,width:7,height:1.6,ramp:15,lip:Kicker),
+        (line:4,at:815,side:-14,width:8,height:4.2,ramp:26,lip:Drop),
         (line:5,at:1370,side:14,width:7,height:1.8,ramp:16,lip:Kicker),
         (line:5,at:1730,side:-15,width:8,height:4.9,ramp:28,lip:Drop),
         (line:5,at:1900,side:14,width:7,height:1.7,ramp:16,lip:Kicker),
@@ -116,7 +116,7 @@
         ],
         rows: [
             (what:Pole,line:0,from:40,to:180,every:40,sides:[36,-36]),
-            (what:Pole,line:0,from:340,to:2100,every:40,sides:[18,-18]),
+            (what:Pole,line:0,from:460,to:2100,every:40,sides:[18,-18]),
         ],
         plumes: [
             (what:Steam,at:By(5,428,46),size:1.6),

@@ -9,11 +9,19 @@ a separate checkout and is merged into `main`.
 | In progress | Branch | Who |
 | --- | --- | --- |
 | Physics and ski feel | `work/ski-feel` | Agent |
-| Snow spray and trails | `work/spray` | Agent |
+| Snow spray | `work/spray` | Agent |
+| Distant and repeated trails | `work/powder-look` | Agent |
 | Terrain park and jumps | `work/park` | Agent |
+| Rails and boxes | `work/grinds` | Agent |
+| Half pipes and bowls | `work/half-pipe` | Agent |
 | Choosing between mountains | `work/many-mountains` | Agent |
 | New mountains, twelve in the end | `work/new-mountains` | Agent |
 | Scenery | `work/scenery` | Agent |
+| Camera, lens and picture quality | `work/camera-look` | Agent |
+| Skier model and clothes | `work/skier-model` | Agent |
+
+Next after these: the two-Mac multiplayer trial, stage 1 of
+[multiplayer.md](multiplayer.md).
 
 ## Status (SPEC section 16)
 
@@ -27,7 +35,7 @@ a separate checkout and is merged into `main`.
 | 5 Powder and mixed snow | Partial | Deep-snow contact, rocker/taper, crust breaking, spray parcels, and `links-powder` trial exist; `skier::a_buried_ski_still_turns_on_stick_alone` and `skier::all_skis_link_turns` pass. Dedicated Stage 5 exit tests (standing, float, pitch, tip dive, width, firm base, 8 powder turns, own track, seam, sweeps) were not written. |
 | 6 Terrain and snow rendering | Done | `65a2a07`..`4135891`. 10-ring clipmaps, 12.5 mm GPU groove map, track memory, snow shading and sparkle, 125 mm volumetric powder voxels (High), compute particles, cascades + baked horizon shadows, sky, fog, bloom, MSAA, Medium and era modes. Two `grooves` GPU unit tests are `#[ignore]`. |
 | 7 Character | Done | `37e8f1e`, `a13ef4f`, `4ec6294`. 47-bone skeleton, procedural skinned mesh, 3 outfit palettes, two-bone leg/arm IK, pole plants, head look, spring bones, 7-bone flexing skis, snow cling, ragdoll blend. Character unit/pose tests pass in `firn-app` (167/167 active tests pass). |
-| 8 World | Partial | `46470fb`..`169d46d`, `cdd24e3`. Generator, erosion (pit-free), stamps in `data/mountain.ron`, derived maps, placement, binary cache, and real DEM fit (`unfitted: false` in `data/terrain_targets.ron` from 3 USGS 1 m San Juan NF crops and 2 swisstopo 0.5 m crops). Steep starts regraded (`83541c4`). `firn-world` tests (12/12) pass, but `drop_lines` tests a point mass, not a skier. No robot skier has gone from a start to the valley, and there is no in-app sculpt editor. |
+| 8 World | Partial | `46470fb`..`169d46d`, `cdd24e3`. Generator, erosion (pit-free), stamps in the place's file in `data/mountains`, derived maps, placement, binary cache, and real DEM fit (`unfitted: false` in `data/terrain_targets.ron` from 3 USGS 1 m San Juan NF crops and 2 swisstopo 0.5 m crops). Steep starts regraded (`83541c4`). `firn-world` tests (12/12) pass, but `drop_lines` tests a point mass, not a skier. No robot skier has gone from a start to the valley, and there is no in-app sculpt editor. |
 | 9 Snowpack and weather | Done | `e807699`, `2baadd1`. 1D layered snowpack, 15-minute stepping, 4 presets + custom, occupied archetype baking, groomer. `weather` tests (14/14) pass. |
 | 10 Crashes | Done | `850efcf`..`07725df`, `57a51ab`, `6bfc52b`..`d0c5cb9`. 15-body XPBD active ragdoll, sustained binding release, cratering snow contact, free sliding skis, obstacle sweeps, restart. `crash` (10/10) and `sim` (5/5) tests pass. Reworked after the player called the crashes "wacky and ridiculous": over five starts rebuilt from their run log, time to stop fell from 15.2 ± 8.7 to 2.1 ± 0.4 s and a loose ski's travel from 58 to 10 m. The player has not judged the new ones yet. |
 | 11 Game shell and feel | Partial | `923b119`, `068a27f`, `8d2de3f`, `fce22ff`..`ebce0a7`, `b657afa`. Title, overview, conditions, pause, 5-tab settings, controls card, confirmation dialogs, pin, look-back, cinematic replay, recorded foley, Mac/gilrs/web haptics, per-run CSV logger. `cargo xtask scenario shell` passes all 20 captures plus 1,000-tick mountain recording round trip; `firn-app` tests (167/167 active) pass. Mac rumble, fullscreen, and controller unplugging are not confirmed live. |
@@ -58,6 +66,11 @@ a separate checkout and is merged into `main`.
 | Each blow of a fall is raised once (`Blows`), and the sound player leaves out repeats of a knock closer than 70 ms | the player heard a high-pitched sound at the end of a run: 74 tree hits, one per solver step. Rut knocks and dragged sliders could do the same | the player reported; Agent (Claude) fixed |
 | A run's log no longer starts with the keys held before the restart | Logged runs did not ski again exactly; now they fall at the same tenth of a second | Agent (Claude) |
 | Drops 1 to 5 have a tree-free run 55 to 70 m wide to the valley, with 23 kickers and 19 drops marked by flags | the player: every drop but the sixth was "near impossible to ski". Built in the drop-points tab | the player asked; Agent (Claude) |
+| The game holds any number of places, each a file in `data/mountains`, with a list in the menu (`f6192af`..`517534b`). SPEC draft 2 had one mountain | Playtest: "I'd like to end up with like eventually a dozen different mountains and parks". Mount Firn is bit for bit the same: checksums of ground, trees and snow match, and three of the player's logged runs review the same as before | the player asked; Agent (Claude) |
+| Saved worlds are checked against the source of the builder, not a version number | Nobody can forget to raise it, also not one of a dozen sessions at once. A change to those files builds each place again on its next visit, 1.6 s | Agent (Claude) |
+| Only one place is kept in memory | Going back takes 0.3 to 0.8 s from the saved file. macOS keeps memory that was freed: the process grew by about 13 MB with each change of place or snow and levelled off near 1 GB after 100. In use were 98 MB | Agent (Claude) |
+| The menu shows a small model made ahead of time (`data/mountains/<id>.map`, 78 KB), not a photograph | It needs no built world, so the browser can show it. It cannot go out of date unseen: a test compares it with the ground. Laying out the list with 14 places takes 0.9 ms of a frame (M2 Max, busy, p50 of 200 frames), and in Chrome a frame of it takes 2.5 ms (p50 of 1,117). The skier behind it stands still, which saves the rest | Agent (Claude) |
+| The Test Hill keeps its entry on the title beside its place in the list | It is where the feel of the skis is tried out, one press away | Agent (Claude) |
 | Powder trenches are drawn from neighbouring snow cells averaged together, and bare rock follows the slope of the hill, not of the dug wall | Playtest: "shadows in the powder look weird too". Walls jumped a whole 5 cm cell and steep trench walls were painted as rock. About 0.2 ms more CPU per frame | the player reported; Agent (Claude) fixed |
 | Pole tips mark the snow (`poles.rs`): a scratch on firm snow, a groove in powder, a hole when planted | Playtest: "the pole tips dragging in the snow should deform things". Drawn only; the skier does not feel it. The poles used to trail on the snow all the time; now the tips ride about 13 cm clear on the move and touch only when planted, when the physics drags one in a hard stop (`ControlSnap::pole`) and when standing | the player asked; Agent (Claude) |
 | Five steep starts have their own graded, banked entry (`cd92cb9`..`83541c4`) | Openings of 45 to 67° are now 26 to 34°. With the same skier, falls on starts 1 to 5 went from 98 to 32 in 110 runs | Agent (Astra) |
@@ -71,7 +84,7 @@ a separate checkout and is merged into `main`.
 | Ski solver includes beam inertia and coupled body+beam implicit Newton steps with substep fallback (`ski/solver.rs`, `b5e58d9`, `a97d6fe`) | Purely quasi-static beam solve was insufficient for stability and energy conservation on hard snow and ice. | Agent (Claude) |
 | Skiing rig uses semi-implicit spring-damper actuators; XPBD (`crash/joints.rs`) is used only for the ragdoll. No hip/forearm hand-drag contact while skiing (SPEC 8.1, 8.2) | Kept skiing actuation decoupled from ragdoll constraint iteration; hand drag was left out during stability work. | Agent (Claude) |
 | Snow, ski, skier, and weather defaults live in Rust structs rather than `data/{snow,skis,skier,weather}.ron`; hot-reload watches only `render.ron`, `camera.ron`, and `ui.ron` (SPEC 5.5) | `data/` holds `audio.ron`, `camera.ron`, `character.ron`, `haptics.ron`, `mountain.ron`, `render.ron`, `replay.ron`, `settings.ron`, `terrain_targets.ron`, and `ui.ron`. Sim tunables are edited live in the F1 tuning panel instead. | Agent (Claude / Astra / Neon) |
-| No in-app sculpt editor (SPEC 11.2; second item on cut list in SPEC 4.5) | Terrain stamps are edited as data in `data/mountain.ron` and rebuilt by `firn-world`. | Agent (Astra) |
+| No in-app sculpt editor (SPEC 11.2; second item on cut list in SPEC 4.5) | Terrain stamps are edited as data in `data/mountains/<id>.ron` and rebuilt by `firn-world`. | Agent (Astra) |
 | No `Clock` trait (SPEC 5.1) | Headless captures and tests pass fixed `dt` directly; traits exist only for `Terrain`, `Storage`, and `HapticsSink`. | Agent (Astra) |
 | Mac gamepad input reads Apple's `GameController` framework ahead of `gilrs` (`controls/macos.rs`, `8b013aa`) | macOS switches Bluetooth DualSense pads to a report format `gilrs` cannot parse (connected but all inputs zero). | Agent (Claude) |
 | Saved pins are stored inside `settings.ron` (`firn:settings.ron` on web) instead of a separate pin file (`d336062`) | Keeps per-terrain pins atomic with settings and schema recovery. | Agent (Astra) |
@@ -155,8 +168,9 @@ deny `unsafe_op_in_unsafe_fn`:
   test passes, but physical rumble on a real Mac controller is not confirmed.
 - **Fullscreen and controller unplugging**: `F11` / Display fullscreen toggle
   and unplugging the active controller mid-run have not been tried live.
-- **Browser bundle after recent merges**: `cargo xtask web`, bundle size (now
-  including ~11 MiB of embedded WAV files), Chrome WebGPU smoke test, and
+- **Browser speed and determinism after recent merges**: `cargo xtask web`
+  builds, and Chrome (headless) shows the title, the list of mountains, loads a
+  second mountain and skis it (2026-12-24). Frame times on an idle machine and
   native-vs-WASM determinism have not been re-run since the steadying hand,
   menu rework, and recorded foley landed.
 - **Stage 5 powder exit suite**: no automated test suite yet verifies standing

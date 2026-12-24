@@ -537,6 +537,7 @@ impl Renderer {
             hill,
             extras,
             &self.pose,
+            wind_raw,
             s.time,
         );
         let start = crate::shell::now();

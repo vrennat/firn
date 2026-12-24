@@ -103,6 +103,8 @@ pub const CLEAR: u8 = 2;
 pub const TRAIL: u8 = 4;
 /// Shaped and packed by hand, so that loose snow does not round it off.
 pub const BUILT: u8 = 8;
+/// Shaped by the wind, so that new snow keeps its edges.
+pub const CARVED: u8 = 16;
 
 /// Land being shaped: heights every 2 m and a mask every 4 m, with the posts
 /// along each side.
@@ -231,9 +233,17 @@ impl Ridge {
     }
 }
 
+/// Shares of the time it takes to shape the ground, for a progress bar.
+const ERODED: f32 = 0.15;
+const DETAILED: f32 = 0.25;
+
 impl Mountain {
     /// Builds the bare ground. `r` sets the strength of the invented detail.
     pub fn generate_ground(self: &Arc<Self>, r: Relief) -> Mountainside {
+        self.shape(r, &|_| {})
+    }
+    /// The same, and tells how far it is, up to 1.
+    pub(crate) fn shape(self: &Arc<Self>, r: Relief, tell: &dyn Fn(f32)) -> Mountainside {
         let seed = self.seed;
         let (n, m, c) = (self.size / 2 + 1, self.size / 4 + 1, self.size / POST + 1);
         let (mut coarse, wear) = match &self.ground {
@@ -241,6 +251,7 @@ impl Mountain {
             Ground::Stored(wear) => (self.stored(c), *wear),
         };
         erode(&mut coarse, c, wear);
+        tell(ERODED);
         // Toward the river of a ridge the ground calms down.
         let stretch = self.size as f64 / 3200.;
         let calm = |z| match self.ground {
@@ -250,6 +261,7 @@ impl Mountain {
         let mut h = Vec::with_capacity(n * n);
         for j in 0..n {
             let z = j as f64 * 2.;
+            tell(ERODED + (DETAILED - ERODED) * j as f32 / n as f32);
             let i0 = (j / 4).min(c - 2);
             let v = j as f64 / 4. - i0 as f64;
 
@@ -329,6 +341,7 @@ impl Mountain {
             }
         }
         for (i, drop) in self.drops.iter().enumerate() {
+            tell(DETAILED + (1. - DETAILED) * i as f32 / self.drops.len() as f32);
             if let Some(run) = &drop.run {
                 let entry = drop.entry.as_ref();
                 let from = entry.map_or(0., |e| e.profile[e.profile.len() - 2].0);
@@ -340,7 +353,12 @@ impl Mountain {
             let path: Vec<_> = metres(way.path[0], &way.path).collect();
             way.run.sculpt(&mut land, &path, 0.);
         }
-        crate::shapes::sculpt(self, &mut land.h, n);
+        let scape = &mut crate::shapes::Snowscape {
+            h: &mut land.h,
+            mask: &mut land.mask,
+            n,
+        };
+        crate::shapes::sculpt(self, scape);
         for jump in &self.jumps {
             jump.sculpt(&mut land, self.lip(jump));
         }
@@ -832,14 +850,14 @@ impl Run {
         let posts = |c: f64, reach: f64| {
             ((c - reach).max(0.) * 0.5).ceil() as usize..=(((c + reach) * 0.5) as usize).min(n - 1)
         };
-        let mut near = std::collections::BTreeMap::new();
+        let mut near = vec![(f64::INFINITY, 0); n * n];
         for k in 0..xs.len() {
             let width = self.floor(k as f64).0;
             let reach = (width * self.clearing(k as f64)).max(width + shoulder[k]);
             for j in posts(zs[k], reach) {
                 for i in posts(xs[k], reach) {
                     let d = (i as f64 * 2. - xs[k]).hypot(j as f64 * 2. - zs[k]);
-                    let best = near.entry(j * n + i).or_insert((d, k));
+                    let best = &mut near[j * n + i];
                     if d < best.0 {
                         *best = (d, k);
                     }
@@ -853,7 +871,10 @@ impl Run {
             (Some(_), _) => 40.,
             _ => 120.,
         };
-        for (post, (d, k)) in near {
+        for (post, (d, k)) in near.into_iter().enumerate() {
+            if d == f64::INFINITY {
+                continue;
+            }
             let run = k as f64;
             let (width, edge) = self.floor(run);
             let side = d / width;

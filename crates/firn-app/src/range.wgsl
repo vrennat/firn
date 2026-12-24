@@ -26,7 +26,7 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
     let off=length(max(abs(w.xz-half)-half,vec2f(0)));
     let high=max(mix(0.,.49,max(1.-bareLand(),smoothstep(0.,1800.,off))),frame.sun.y);
     let key=normalize(vec3f(frame.sun.x,high,frame.sun.z));
-    let sun=1.-smoothstep(.34,.63,s.horizon);
+    let sun=(1.-smoothstep(.34,.63,s.horizon))*cloudShade(s.p);
     let diffuse=saturate(dot(n,key)*1.24);
     let snow=vec3f(.148,.29,.59)+vec3f(1.03,1.,.97)*sun*diffuse*frame.direct.rgb;
     let c=alpineFace(w,n,sun,snow);
