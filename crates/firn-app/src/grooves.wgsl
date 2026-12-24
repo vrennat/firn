@@ -6,6 +6,8 @@ struct Slice {
     @location(3) contact: vec4f,
     @location(4) window: vec2f,
     @location(5) @interpolate(flat) pole: f32,
+    // 0 on snow that a ski presses, 1 on ice that it only scratches.
+    @location(6) @interpolate(flat) ice: f32,
 }
 
 @vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
@@ -13,7 +15,8 @@ struct Slice {
     let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
     let local = uv * (abs(path.zw) * .5 + across.z + .33);
     let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
-    return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, relative.z);
+    return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, relative.z,
+        relative.w);
 }
 
 // What a pole tip leaves: a narrow groove with round ends and a low lip.
@@ -61,6 +64,7 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
     let tilt = mix(s.contact.y, s.contact.x, saturate(.5 + .5 * x / width));
     let soft = smoothstep(.026, .078, .5 * (s.contact.x + s.contact.y));
     let skid = s.contact.z;
+    let ice = s.ice * (1. - soft);
     let base = width + skid * .048;
     let edge = width * side;
     // Encode a broad squared-distance lobe in the polish channel. It
@@ -72,14 +76,15 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
     let ends = skid * smoothstep(.1, .25, width);
     let uEdge = offset / (.041 + .065*skid + .2*ends);
     let line = saturate(1. - uEdge * uEdge);
-    let cut = 1. - smoothstep(.001, .019, offset);
+    let cut = 1. - smoothstep(.001, mix(.019, .012, ice), offset);
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
     let track = mix(cut, channel, soft);
     let flat_base = flatness(s.contact.xy, width) * (1. - skid) * (1. - soft);
     let bed = flat_base * (1. - smoothstep(width * .7, width + .012, abs(x)));
     let blur=skid*(1.-soft);
     let blend = 1. - smoothstep(.009, .028+.075*blur, abs(y));
-    let depth = mix(min(deep, .0045) * (1. - flat_base), max(0., tilt), soft) * track + .0012 * bed;
+    let depth = mix(min(deep, mix(.0045, .001, ice)) * (1. - flat_base), max(0., tilt), soft) * track
+        + .0012 * bed * (1. - ice);
     let outside = side * x;
     let rimX = mix(mix(width + .019, base + .022, skid), width + .062, soft);
     let rim = 1. - smoothstep(.0, mix(.024, .056, soft), abs(outside - rimX));
@@ -91,8 +96,9 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
     let polished=line*(1.-.129*skid)*mix(blend,endPolish,blur);
     // Polish shows from .79 up, see `detail` in snow.wgsl.
     let base_polish = (.79 * step(.001, bed) + .067 * bed) * blend;
-    let imprint=max(mix(polished,channel*blend,soft) * (1. - .21 * flat_base), base_polish);
-    let lip = mix(.068 * polish * (1.-skid*.8) * (1. - flat_base), min(1.,deep * 7.),soft);
+    let faint = 1. - ice * mix(.125, .045, max(skid, flat_base));
+    let imprint=max(mix(polished,channel*blend,soft) * (1. - .21 * flat_base), base_polish) * faint;
+    let lip = mix(.068 * polish * (1.-skid*.8) * (1. - flat_base) * (1. - .6 * ice), min(1.,deep * 7.),soft);
     // Cover the entire derivative footprint of the mechanical cut.
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.
     let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;
@@ -124,6 +130,8 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
     // As `detail` in snow.wgsl shades the full profile.
     var strength = .85 * mix(.76 * smoothstep(.79, .97, 1. - .129 * skid), .39, soft);
     strength *= mix(1., .3, flat_base);
+    // As `faint` in `imprint` comes out.
+    strength *= 1. - s.ice * (1. - soft) * mix(.55, .73, max(skid, flat_base));
     if s.pole > 0. {
         middle = 0.;
         half = width;

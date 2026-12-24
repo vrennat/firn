@@ -3,7 +3,7 @@
 //! lines further out. World coordinates wrap modulo the side of a map. Only
 //! newly exposed texels are cleared, and the old tracks there printed again.
 use crate::{
-    bands::{Band, Bands, POLE, SLICES, aside, single, wipes},
+    bands::{Band, Bands, POLE, SLICES, aside, ice, single, wipes},
     poles::FIRST as POLES,
     render::*,
 };
@@ -194,7 +194,12 @@ impl Map {
                     Vec4::new(uv.x + x, uv.y + y, axis.x, axis.y),
                     Vec4::new(normal.x, normal.y, width, side),
                     Vec4::new(band.depth[0], band.depth[1], band.skid, band.pressure),
-                    Vec4::new(rel.x, rel.y, f32::from(band.pressure == POLE), 0.),
+                    Vec4::new(
+                        rel.x,
+                        rel.y,
+                        f32::from(band.pressure == POLE),
+                        ice(band.hardness),
+                    ),
                 ]);
             }
         }
@@ -439,6 +444,7 @@ mod tests {
                 depth: [depth as f32, -0.045],
                 slip: -speed as f32,
                 pressure: 3_000.,
+                hardness: 0.7,
                 ski: 1,
             };
             let mut marks = Vec::new();
@@ -485,6 +491,62 @@ mod tests {
         }
     }
 
+    /// The same carve, skid and flat ski on groomed snow and on ice.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn ice_takes_a_thin_faint_scratch_where_groomed_snow_takes_a_groove() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&g.device);
+        // Both edges as deep as a hard turn on ice gets them, and the slip.
+        let kinds = [
+            ([0.008, -0.03], 0.2),
+            ([0.008, -0.03], 3.),
+            ([0.002, 0.002], 0.),
+        ];
+        for (kind, (depth, slip)) in ["carve", "skid", "flat"].into_iter().zip(kinds) {
+            let [snow, ice] = [0.7, 1.].map(|hardness| {
+                // A little off the grid, so that the line crosses its texels.
+                let along = DVec3::new(0.05, 0., 1.).normalize();
+                let marks = (0..110).map(|i| SkiMark {
+                    position: DVec3::new(1.5, 0., 0.2) + along * f64::from(i) * 0.026,
+                    along,
+                    across: DVec3::Y.cross(along),
+                    half_width: 0.063,
+                    length: 0.026,
+                    depth,
+                    slip,
+                    pressure: 2_000.,
+                    hardness,
+                    ski: 0,
+                });
+                let mut e = g.device.create_command_encoder(&Default::default());
+                let marks = marks.collect();
+                map.stamp(&g, &mut e, DVec2::ZERO, marks, &mut Bands::default(), None);
+                g.queue.submit([e.finish()]);
+                let shot = square(&g, &map);
+                map.reset();
+                shot
+            });
+            // Over 2 m: the darkness across the track, and the deepest texel, m.
+            let sums = |shot: &[[u8; 4]]| -> Vec<f32> {
+                let rows = shot.chunks(256).skip(40).take(160);
+                rows.map(|row| row.iter().map(dark).sum()).collect()
+            };
+            let deepest = |shot: &[[u8; 4]]| {
+                let most = shot.iter().map(|t| t[0]).max().unwrap();
+                (f32::from(most) / 255.).powi(2) * 0.38
+            };
+            let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+            let (was, now) = (sums(&snow), sums(&ice));
+            let share = mean(&now) / mean(&was);
+            assert!((0.05..0.5).contains(&share), "{kind}: {share} as dark");
+            assert!(deepest(&ice) < 0.0015, "{kind}: {} m deep", deepest(&ice));
+            // Faint, but still a line and no row of dots.
+            let least = now.iter().copied().fold(f32::MAX, f32::min);
+            assert!(least > 0.5 * mean(&now), "{kind}: {now:?}");
+        }
+    }
+
     /// A ski runs along Z and rolls from its left edge to its right one, flat
     /// in the middle of the square.
     #[test]
@@ -508,6 +570,7 @@ mod tests {
                     depth: [0.013 + side, 0.013 - side].map(|d| d as f32),
                     slip: 0.2,
                     pressure: 2_000.,
+                    hardness: 0.7,
                     ski: 0,
                 }
             })

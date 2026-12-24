@@ -3,10 +3,14 @@
 //! and an archive of 80 cm cells covers the mountain. Each coarser map holds
 //! the average of the finer one, so a trail gets fainter with distance and
 //! never wider or darker.
-use crate::{bands::Bands, render::texture};
+use crate::{
+    bands::{Bands, ice},
+    render::texture,
+};
 use firn_sim::{
     math::smoothstep,
     snow::{CELL, Cell, SnowTiles, TILE_CELLS, TileKey},
+    terrain::Terrain,
 };
 use glam::{DVec2, IVec2, Vec4};
 use std::collections::HashMap;
@@ -57,12 +61,14 @@ fn half(v: f32) -> u16 {
 
 /// How much darker a cell looks, 0 to 1. Keep in step with `cavity` in
 /// snow.wgsl, or trails change where the cells hand over to their averages.
-fn stain(c: &Cell) -> f32 {
+/// On ice there is only the scratch of `imprint` in grooves.wgsl to match.
+fn stain(c: &Cell, ice: f32) -> f32 {
     let packed = f64::from(c.packed);
     let deep = smoothstep(0.02, 0.07, packed);
     let broken = smoothstep(0.045, 0.14, packed + 1.4 * f64::from(c.loose));
     let track = (packed * 80.).min(1.) * (1. - 0.5 * deep);
-    ((track * 0.96 + packed * 4.).min(1.) * (1. - 0.58 * broken)) as f32
+    let bare = 1. - 0.55 * f64::from(ice) * (1. - deep);
+    ((track * 0.96 + packed * 4.).min(1.) * (1. - 0.58 * broken) * bare) as f32
 }
 
 /// Averages of one tile.
@@ -100,7 +106,7 @@ fn reached([first, last]: Area, side: IVec2) -> Option<Area> {
 }
 
 impl Averages {
-    fn of(cells: &[Cell]) -> Self {
+    fn of(cells: &[Cell], ice: f32) -> Self {
         const STEP: usize = TILE_CELLS / MID;
         let mut sum = [[0.; 2]; MID * MID];
         for (z, row) in cells.as_chunks::<TILE_CELLS>().0.iter().enumerate() {
@@ -110,7 +116,7 @@ impl Averages {
                 }
                 let s = &mut sum[z / STEP * MID + x / STEP];
                 s[0] += c.height_change();
-                s[1] += stain(c);
+                s[1] += stain(c, ice);
             }
         }
         let share = 1. / (STEP * STEP) as f32;
@@ -375,7 +381,13 @@ impl Trails {
     }
 
     /// Brings the maps up to date. Returns the middles of both windows.
-    pub fn update(&mut self, q: &Queue, tiles: &mut SnowTiles, viewer: DVec2) -> Vec4 {
+    pub fn update(
+        &mut self,
+        q: &Queue,
+        hill: &dyn Terrain,
+        tiles: &mut SnowTiles,
+        viewer: DVec2,
+    ) -> Vec4 {
         let new = self.near.scroll(viewer);
         let mut mid = self.mid.scroll(viewer);
         let mut cells = vec![Cell::default(); TILE_CELLS * TILE_CELLS];
@@ -389,7 +401,8 @@ impl Trails {
             let averages = &mut self.session().averages;
             let old = averages.get(&key).map(|a| a.extent);
             let changed = if known {
-                let averages = Averages::of(&cells);
+                let at = (key.as_dvec2() + 0.5) * TILE;
+                let averages = Averages::of(&cells, ice(hill.appearance(at.x, at.y).hardness));
                 let all = old.map_or(averages.extent, |old| both(old, averages.extent));
                 self.session().averages.insert(key, averages);
                 match self.seen.insert(key, now) {
@@ -655,6 +668,23 @@ mod tests {
 
     const PADDED: usize = TILE_CELLS + 2 * REACH;
 
+    #[test]
+    fn a_cut_on_ice_stays_faint_from_afar() {
+        use firn_sim::test_hill::{Lane, TestHill};
+        let hill = TestHill::default();
+        let [snow, bare] = [Lane::Groomed, Lane::Ice]
+            .map(|lane| ice(hill.appearance(lane.centre(), 100.).hardness));
+        assert_eq!([snow, bare], [0., 1.]);
+        for packed in [0.002, 0.005, 0.01] {
+            let cell = Cell {
+                packed,
+                ..Default::default()
+            };
+            let share = stain(&cell, bare) / stain(&cell, snow);
+            assert!((0.3..0.5).contains(&share), "{packed} m: {share}");
+        }
+    }
+
     /// A trench 30 cm wide and 20 cm deep at an angle to the grid.
     fn trench(angle: f32) -> Vec<[f32; 2]> {
         let (sin, cos) = angle.sin_cos();
@@ -672,6 +702,7 @@ mod tests {
     fn a_replay_leaves_the_tracks_on_the_hill_alone() {
         let g = pollster::block_on(crate::render::Gpu::new(&Instance::default(), None));
         let mut trails = Trails::new(&g.device);
+        let hill = firn_sim::test_hill::TestHill::default();
         let track = |tiles: &mut SnowTiles, x: f64| {
             for i in 0..400 {
                 tiles.edit(x, f64::from(i) * CELL, |c| c.packed = 0.2);
@@ -681,7 +712,7 @@ mod tests {
         let mut look = |tiles: &mut SnowTiles, replaying| {
             trails.show(&g.queue, tiles, replaying);
             for _ in 0..PAUSE {
-                trails.update(&g.queue, tiles, DVec2::ZERO);
+                trails.update(&g.queue, &hill, tiles, DVec2::ZERO);
             }
             let dark = |x: f64| trails.memory[(x / 0.8) as usize] > 0;
             [dark(10.), dark(30.)]

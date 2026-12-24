@@ -594,7 +594,7 @@ impl Renderer {
         if (self.trails).show(&g.queue, tiles, replaying) {
             self.grooves.reset();
         }
-        let relief = self.trails.update(&g.queue, tiles, view.eye.xz());
+        let relief = self.trails.update(&g.queue, hill, tiles, view.eye.xz());
         // Tracks show most in front of the viewer, where the skier is.
         let ahead = view.eye.xz() + view.direction.xz() * 6.;
         let bands = self.trails.bands();

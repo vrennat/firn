@@ -104,6 +104,7 @@ impl Poles {
                     depth: [cut as f32; 2],
                     slip: 0.,
                     pressure: 0.,
+                    hardness: look.hardness,
                     ski: FIRST + pole as u8,
                 });
             }
