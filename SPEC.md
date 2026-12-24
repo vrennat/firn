@@ -610,11 +610,17 @@ landing. It has limited authority.
   checked against a binding standard before being called real.
 - **Fall.** Torso or head load on the snow, a body angle past recovery, or a
   hard hit on a tree or rock starts a crash.
-- **Ragdoll.** Fifteen bodies with human joint limits take over from the
-  current pose and velocities. Weak motors pull toward a protective tuck, and
-  go limp after a hard hit. Each body presses into the snow with the same
-  contact law, so it leaves craters and throws spray.
-- **Skis.** A released ski is a free body that slides away on the same snow.
+- **Ragdoll.** Fifteen bodies take over in the direction of the fall. Fit the
+  joint limits before transferring momentum. Keep snow penetration corrections
+  out of the velocities. Weak motors pull toward a protective tuck and go limp
+  after a hard hit. Damp spin and limb motion about the centre of mass so the
+  body rolls at most once or twice on an ordinary slope.
+- **Slide.** The body digs a trench and throws spray from its slip through the
+  snow. Limit bounce and add drag on contact. A 15–25 m/s fall on a slope up to
+  30° should settle within about four seconds, sooner in powder. Steep ice can
+  take longer. Allow a moving slide to time out after eight seconds.
+- **Skis.** A released ski tumbles freely. Limit its leaving speed and let the
+  brake bite on contact so it travels at most about 20 m on ordinary slopes.
 - **Restart.** Hold X at any time: return to the last stable spot, or to the
   pin. Tracks and craters stay.
 
@@ -1097,9 +1103,10 @@ Exit:
 
 Ragdoll, binding release, body-snow contact, tree and rock collision, restart.
 
-Exit: 1,000 random crashes with no invalid numbers and bounded energy; every
-ragdoll comes to rest; crater mass is conserved; a released ski slides and
-stops; restart works from any state.
+Exit: 1,000 random crashes with finite states, bounded energy and conserved
+snow mass. Check stop time, height, speed gains, limb motion, turns and ski
+travel with `cargo run -p firn-sim --example crash -- score`. Ordinary falls
+settle, loose skis stop, and restart works even during a slide on steep ice.
 
 ### Stage 11: game shell and feel
 

@@ -465,10 +465,15 @@ fn fall_does_not_launch_or_whip() {
         let mut turns = 0.;
         let mut peak = 0_f64;
         let mut height = 0_f64;
+        let mut thrown = 0.;
         let mut hands = [6, 9].map(|i| snap.ragdoll[i].p - snap.com);
         for tick in 1..=4000 {
             rag.step(&ground, &mut tiles, &mut spray, 0.001, |_| {});
             rag.write_snapshot(&mut snap);
+            for p in spray.drain_new() {
+                assert!(p.parcel.velocity.length() < 20.);
+                thrown += p.parcel.mass;
+            }
             if tick == 25 {
                 for (i, p) in initial.into_iter().enumerate() {
                     assert!((snap.skis[i].pose.p - snap.com).distance(p) < 0.22);
@@ -492,6 +497,7 @@ fn fall_does_not_launch_or_whip() {
                 break;
             }
         }
+        assert!(thrown > 0. && rag.displaced_mass() > thrown);
         assert!(
             height < 1.1 && peak < 6. && turns < 2.,
             "{axis} {height} m, {peak} m/s, {turns} turns"

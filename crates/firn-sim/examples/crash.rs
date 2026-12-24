@@ -13,6 +13,11 @@
 //!     cargo build -p xtask --target-dir target/log
 //!     rustc --edition 2024 -O --cfg crash_run crates/firn-sim/examples/crash.rs -o target/log/score $(find target/log/debug/build -name out -type d | sed 's/^/-Ldependency=/') $(for lib in firn_sim firn_world; do echo --extern $lib=$(find target/log/debug -name "lib$lib-*.rlib" | head -1); done)
 //!     target/log/score path/to/run-8c3fd.csv
+//!
+//! Time is until rest or timeout. Path and height track the centre of mass.
+//! Gain is the largest increase from any preceding speed. Turns accumulate
+//! chest rotation about all axes. Gap is final ski separation, brake is path
+//! after release and excess is how much faster a loose ski went than the body.
 #![allow(unexpected_cfgs)]
 use firn_sim::{
     crash::{CrashStart, Ragdoll},
@@ -267,7 +272,7 @@ fn parts(s: &Snapshot) -> [DVec3; 19] {
 
 fn heading() {
     println!(
-        "case,slope,snow,entry_mps,rest,time_s,path_m,height_m,part_mps,hand_mps,ski_end_mps,turns,gap_l_m,gap_r_m,brake_m,gain_mps"
+        "case,slope,snow,entry_mps,rest,time_s,path_m,height_m,part_mps,hand_mps,ski_end_mps,turns,gap_l_m,gap_r_m,brake_m,gain_mps,boot_gap_m,spray_kg,spray_mps,rise_m,excess_mps"
     );
 }
 
@@ -294,17 +299,34 @@ fn score(
     let mut history = [parts(&s); 25];
     let mut brake = [0.; 2];
     let mut tick = 0;
+    let mut split = 0_f64;
+    let mut spray_peak = 0_f64;
+    let mut spray_mass = 0.;
+    let mut excess = 0_f64;
+    let initial = height;
     while !rag.finished() {
         let prev = s.com;
         let chest = s.upper.q;
         let skis = s.skis;
         rag.step(ground, &mut tiles, &mut spray, 0.001, |_| {});
-        drop(spray.drain_new());
+        for p in spray.drain_new() {
+            spray_mass += p.parcel.mass;
+            spray_peak = spray_peak.max(p.parcel.velocity.length());
+        }
         spray.step(ground, &mut tiles, wind, 0.001);
         rag.write_snapshot(&mut s);
         for i in 0..2 {
+            if s.skis[i].attached {
+                split = split.max(
+                    s.skis[i]
+                        .pose
+                        .point(DVec3::new(0., 0.14, -0.03))
+                        .distance(s.boots[i].p),
+                );
+            }
             if !skis[i].attached {
                 brake[i] += skis[i].pose.p.distance(s.skis[i].pose.p);
+                excess = excess.max(rag.bodies()[15 + i].velocity.length() - s.velocity.length());
             }
         }
         path += prev.distance(s.com);
@@ -332,9 +354,10 @@ fn score(
             }
         }
     }
+    let rise = height - initial;
     let gap = s.skis.map(|k| k.pose.p.distance(s.com));
     println!(
-        "{name},{slope:.1},{snow:?},{entry:.2},{},{:.3},{path:.2},{height:.3},{:.2},{:.2},{:.2},{turns:.3},{:.2},{:.2},{:.2},{gain:.3}",
+        "{name},{slope:.1},{snow:?},{entry:.2},{},{:.3},{path:.2},{height:.3},{:.2},{:.2},{:.2},{turns:.3},{:.2},{:.2},{:.2},{gain:.3},{split:.3},{spray_mass:.2},{spray_peak:.1},{rise:.3},{excess:.2}",
         rag.at_rest(),
         rag.time(),
         peak[0],
