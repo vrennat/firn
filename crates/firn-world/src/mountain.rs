@@ -1,6 +1,7 @@
 //! What a place is made from. Each one is a file in `data/mountains`, listed
 //! below in the order the game shows them. `docs/mountains.md` explains the files.
 use crate::generate::{Entry, Jump, Line, Relief, Run, Stamp, curve};
+use crate::park::Plan;
 use crate::sample::{Sample, sample};
 use crate::scenery::Scenery;
 use firn_sim::math::lerp;
@@ -38,7 +39,13 @@ macro_rules! place {
 
 /// Every mountain and park. Settings and run logs from before there was a choice
 /// mean the first.
-const PLACES: [Source; 1] = [place!("firn")];
+const PLACES: [Source; 5] = [
+    place!("firn"),
+    place!("kiln", heights),
+    place!("stormglass", heights),
+    place!("paperwood", heights),
+    place!("park"),
+];
 
 struct Source {
     id: &'static str,
@@ -68,13 +75,18 @@ pub fn mountain(id: &str) -> Option<&'static Arc<Mountain>> {
 /// builder: nobody has to remember to raise a version.
 const fn key(text: &str, heights: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    let parts: [&[u8]; 9] = [
+    let parts: [&[u8]; 14] = [
         include_bytes!("generate.rs"),
         include_bytes!("mountain.rs"),
         include_bytes!("maps.rs"),
         include_bytes!("sample.rs"),
         include_bytes!("cache.rs"),
         include_bytes!("shapes.rs"),
+        include_bytes!("park/mod.rs"),
+        include_bytes!("park/flight.rs"),
+        include_bytes!("park/line.rs"),
+        include_bytes!("park/parts.rs"),
+        include_bytes!("park/pipe.rs"),
         crate::TARGETS.as_bytes(),
         text.as_bytes(),
         heights,
@@ -137,6 +149,8 @@ pub struct Mountain {
     /// Strength of the invented detail. Fitted to real mountains if left out.
     #[serde(default)]
     pub(crate) relief: Option<Relief>,
+    /// The lanes, for a terrain park.
+    #[serde(default)]
     pub drops: Vec<Descent>,
     /// Shaped ways without a start of their own, such as a branch that leaves a
     /// line and joins another.
@@ -177,6 +191,20 @@ pub struct Descent {
     pub(crate) run: Option<Run>,
 }
 
+impl Descent {
+    fn simple(name: &str, note: String, at: (f64, f64), end: (f64, f64)) -> Self {
+        Self {
+            name: name.into(),
+            note,
+            at,
+            line: vec![end],
+            on_piste: false,
+            entry: None,
+            run: None,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Way {
@@ -207,6 +235,8 @@ pub(crate) enum Ground {
     Ridge(Ridge),
     /// A stored grid: real elevation data, or drawn by other code.
     Stored(Wear),
+    /// A terrain park, all of it built.
+    Lanes(Plan),
 }
 
 #[derive(Clone, Deserialize)]
@@ -253,6 +283,19 @@ impl Mountain {
         let mut m: Self = ron::from_str(text).map_err(|e| e.to_string())?;
         m.id = id.into();
         m.key = key;
+        if let Ground::Lanes(plan) = &m.ground {
+            plan.check(m.size as f64)?;
+            let drops = plan.lanes.iter().map(|lane| {
+                let [at, end] = plan.ends(lane, m.size as f64);
+                Descent::simple(
+                    &lane.name,
+                    format!("{:?}. {}", lane.level, lane.tagline),
+                    at,
+                    end,
+                )
+            });
+            m.drops = drops.collect();
+        }
         m.check()?;
         let (low, high) = m.heights;
         let posts = heights.as_chunks::<2>().0.iter();
@@ -265,7 +308,7 @@ impl Mountain {
         let posts = self.stored.len();
         let side = posts.isqrt();
         let fits = match self.ground {
-            Ground::Ridge(_) => posts == 0,
+            Ground::Ridge(_) | Ground::Lanes(_) => posts == 0,
             Ground::Stored(_) => side >= 2 && side * side == posts,
         };
         if fits {
@@ -394,7 +437,7 @@ impl Mountain {
     pub fn piste_x(&self, z: f64) -> Option<f64> {
         match &self.ground {
             Ground::Ridge(r) => Some(r.piste_x(z)),
-            Ground::Stored(_) => None,
+            Ground::Stored(_) | Ground::Lanes(_) => None,
         }
     }
     /// Which way the groomer went past here, as a unit (x, z).

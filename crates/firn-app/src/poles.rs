@@ -23,11 +23,26 @@ pub fn sink(hardness: f64, speed: f64) -> f64 {
     BASKET * give(hardness) * lerp(1., 0.35, smoothstep(1., 6., speed))
 }
 
+/// The pose stops a pole on the snow to within a few mm.
+const SLACK: f64 = 0.006;
+/// Longest piece of a mark, m. A tip that dips in at speed makes a groove that
+/// gets deeper and shallower again, and not a slot with square ends.
+const PIECE: f64 = 0.05;
+
+/// A pole tip, seen from above.
+#[derive(Clone, Copy)]
+struct Tip {
+    /// On the surface.
+    at: DVec3,
+    /// How far the tip is below it, and [`SLACK`] more, m. Negative in the air.
+    under: f64,
+}
+
 #[derive(Default)]
 pub struct Poles {
     time: f64,
-    /// Where each tip last touched the snow. `None` in the air.
-    last: [Option<DVec3>; 2],
+    /// The tips when they last moved.
+    last: [Option<Tip>; 2],
 }
 
 impl Poles {
@@ -43,47 +58,59 @@ impl Poles {
             self.last = [None; 2];
         }
         let (mut marks, mut thrown) = (Vec::new(), Vec::new());
-        for (i, (tip, last)) in tips.into_iter().zip(&mut self.last).enumerate() {
+        for (pole, (tip, last)) in tips.into_iter().zip(&mut self.last).enumerate() {
             let snow = hill.surface(tip.x, tip.z);
-            let depth = snow.height - tip.y;
-            // The pose stops a pole on the snow to within a few mm.
-            if !(-0.006..0.4).contains(&depth) {
+            let at = tip.with_y(snow.height);
+            let under = snow.height - tip.y + SLACK;
+            if under > 0.4 {
                 *last = None;
                 continue;
             }
-            let at = tip.with_y(snow.height);
-            let mut before = last.unwrap_or(at);
-            let mut step = at - before;
-            if step.length() > 60. * dt {
-                // Put back somewhere else.
-                (step, before, *last) = (DVec3::ZERO, at, None);
-            }
+            // Further than any skier goes, it was put back somewhere else.
+            let old = last.filter(|o| o.at.distance(at) <= 60. * dt);
+            let before = old.unwrap_or(Tip { at, under });
+            let (step, touched) = (at - before.at, before.under > 0.);
             let length = step.length();
-            if last.is_some() && length < 0.004 {
+            if old.is_some() && touched && length < 0.004 && under < before.under + 0.01 {
+                // Planted.
                 continue;
             }
-            *last = Some(at);
+            *last = Some(Tip { at, under });
+            if !touched && under <= 0. {
+                continue;
+            }
             let look = hill.appearance(tip.x, tip.z);
             let soft = give(f64::from(look.hardness));
-            let cut = lerp(0.003, depth.clamp(0.003, BASKET), soft);
-            let wide = lerp(0.004, 0.027, cut / BASKET);
             let along = step.normalize_or(DVec3::Z);
             let across = snow.normal().cross(along).normalize_or(DVec3::X);
-            marks.push(SkiMark {
-                position: (at + before) * 0.5,
-                along,
-                across,
-                half_width: wide as f32,
-                length: length as f32,
-                depth: [cut as f32; 2],
-                slip: 0.,
-                pressure: 0.,
-                ski: FIRST + i as u8,
-            });
+            // The part of the way that the tip spent in the snow.
+            let meets = before.under / (before.under - under);
+            let from = if touched { 0. } else { meets };
+            let to = if under > 0. { 1. } else { meets };
+            let pieces = ((to - from) * length / PIECE).ceil().max(1.);
+            let mut wide = 0.;
+            for i in 0..pieces as u32 {
+                let ends = [0., 1.].map(|k| lerp(from, to, (f64::from(i) + k) / pieces));
+                let deep = ends.map(|t| lerp(before.under, under, t));
+                let depth = deep[0].max(deep[1]) - SLACK;
+                let cut = lerp(0.003, depth.clamp(0.003, BASKET), soft);
+                wide = lerp(0.004, 0.027, cut / BASKET);
+                marks.push(SkiMark {
+                    position: before.at + step * (ends[0] + ends[1]) * 0.5,
+                    along,
+                    across,
+                    half_width: wide as f32,
+                    length: (length * (ends[1] - ends[0])) as f32,
+                    depth: [cut as f32; 2],
+                    slip: 0.,
+                    pressure: 0.,
+                    ski: FIRST + pole as u8,
+                });
+            }
             // A slow drag only parts the snow. A fast one throws some.
             let speed = length / dt.max(1e-3);
             let fast = smoothstep(3., 14., speed);
-            if last.is_some() && fast > 0. {
+            if old.is_some() && touched && under > 0. && fast > 0. {
                 let half = across * wide;
                 thrown.push((
                     time,
@@ -96,7 +123,7 @@ impl Poles {
                             age: 0.,
                         },
                         edge: [at - half, at + half],
-                        previous_edge: [before - half, before + half],
+                        previous_edge: [before.at - half, before.at + half],
                         span: dt,
                     },
                 ));
@@ -129,7 +156,8 @@ mod tests {
             let on = |x: f64, up: f64| DVec3::new(x, hill.height(x, z) + up, z);
             let tips = [on(x, lift), on(x + 1., 0.05)];
             let (marks, thrown) = poles.follow(tips, f64::from(frame) / 60., &hill);
-            assert_eq!(marks.len(), usize::from(frame < 20), "frame {frame}");
+            // It leaves the snow on the way to the first lifted place.
+            assert_eq!(marks.is_empty(), frame > 20, "frame {frame}");
             assert_eq!(thrown.len(), usize::from((1..20).contains(&frame)));
             line.extend(marks);
         }
@@ -139,6 +167,26 @@ mod tests {
             let next = pair[1].position - pair[1].along * f64::from(pair[1].length) * 0.5;
             assert!((end - next).length() < 1e-3, "{end} {next}");
         }
+    }
+
+    #[test]
+    fn a_tip_that_dips_in_at_speed_leaves_a_groove_with_tapered_ends() {
+        let hill = TestHill::default();
+        let mut poles = Poles::default();
+        let start = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        let mut depths = Vec::new();
+        // At 20 m/s, 6 cm deep in one frame only.
+        for (frame, lift) in [0.1, 0.06, -0.06, 0.06, 0.1].into_iter().enumerate() {
+            let z = start.z + frame as f64 / 3.;
+            let tip = DVec3::new(start.x, hill.height(start.x, z) + lift, z);
+            let (marks, _) = poles.follow([tip, tip + DVec3::Y], frame as f64 / 60., &hill);
+            depths.extend(marks.iter().map(|m| m.depth[0]));
+        }
+        let most = depths.iter().copied().fold(0., f32::max);
+        let ends = depths[0].max(depths[depths.len() - 1]);
+        assert!(most > 0.03 && ends < 0.4 * most, "{depths:?}");
+        let jump = depths.windows(2).map(|d| (d[1] - d[0]).abs());
+        assert!(jump.fold(0., f32::max) < 0.4 * most, "{depths:?}");
     }
 
     #[test]

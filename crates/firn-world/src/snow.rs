@@ -173,9 +173,17 @@ impl World {
         tuning: &SnowTuning,
         workers: usize,
     ) {
+        self.groom_lanes(tuning);
         let mut found = self.find_sites(preset);
         schedule(&mut found.jobs, &self.local(preset), tuning, workers);
         self.lay(found);
+    }
+
+    /// The lanes of a park are shaped and groomed whatever the weather.
+    fn groom_lanes(&mut self, tuning: &SnowTuning) {
+        if let Some(park) = &mut self.side.park {
+            park.prepare(tuning);
+        }
     }
 
     /// The weather with bearings counted from where this place has its north.
@@ -286,7 +294,8 @@ impl World {
     /// Starts an incremental weather bake that yields bit-for-bit identical snow
     /// to [`Self::apply_conditions`], designed to run across frames on single-threaded
     /// targets such as `wasm32` without freezing the browser tab.
-    pub fn begin_conditions(self, preset: WeatherPreset, tuning: SnowTuning) -> WeatherBake {
+    pub fn begin_conditions(mut self, preset: WeatherPreset, tuning: SnowTuning) -> WeatherBake {
+        self.groom_lanes(&tuning);
         let sites = self.find_sites(&preset);
         let occupied = sites.jobs.iter().filter(|j| j.site.is_some()).count();
         WeatherBake {

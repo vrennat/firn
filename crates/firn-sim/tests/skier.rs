@@ -532,6 +532,298 @@ impl Terrain for Roll {
     }
 }
 
+fn tan(degrees: f64) -> f64 {
+    degrees.to_radians().tan()
+}
+
+/// A run-in of 18 degrees, a lip, a drop down a steep face, and a long landing.
+struct Jump {
+    snow: Plane,
+    /// Height every quarter metre, from 60 m before the lip.
+    heights: Vec<f64>,
+}
+
+impl Jump {
+    const POSTS: f64 = 0.25;
+
+    fn new(snow: SnowPreset, lip: f64, drop: f64, landing: f64) -> Self {
+        Self::shaped(snow, |z| match z {
+            z if z < -8.0 => tan(18.0),
+            z if z < 0.0 => tan(18.0) + (tan(lip) - tan(18.0)) * (z / 8.0 + 1.0),
+            z if z < 0.9 * drop => 1.0 / 0.9,
+            _ => tan(landing),
+        })
+    }
+
+    /// A face of ledges and cliff bands below a flat lip, 45 degrees on average.
+    fn cliffs() -> Self {
+        Self::shaped(SnowPreset::ColdPowder, |z| match z {
+            z if z < 0.0 => tan(10.0),
+            z if z < 130.0 && (z / 16.0).fract() < 0.4 => tan(68.0),
+            z if z < 130.0 => tan(12.0),
+            _ => tan(40.0),
+        })
+    }
+
+    fn shaped(snow: SnowPreset, slope: impl Fn(f64) -> f64) -> Self {
+        let mut heights = vec![0.0];
+        for i in 0..2400 {
+            let z = (f64::from(i) + 0.5) * Self::POSTS - 60.0;
+            heights.push(heights[heights.len() - 1] - slope(z) * Self::POSTS);
+        }
+        Self {
+            snow: Plane::preset(0.0, snow),
+            heights,
+        }
+    }
+}
+
+impl Terrain for Jump {
+    fn surface(&self, _: f64, z: f64) -> SurfacePoint {
+        // A quadratic spline, so that the slope has no steps.
+        let at = ((z + 60.0) / Self::POSTS).clamp(1.0, self.heights.len() as f64 - 3.0);
+        let post = at.round();
+        let u = at - post;
+        let near = &self.heights[post as usize - 1..post as usize + 2];
+        let share = [
+            0.5 * (0.5 - u).powi(2),
+            0.75 - u * u,
+            0.5 * (0.5 + u).powi(2),
+        ];
+        let change = [u - 0.5, -2.0 * u, u + 0.5];
+        let sum = |by: [f64; 3]| near.iter().zip(by).map(|(h, b)| h * b).sum::<f64>();
+        SurfacePoint {
+            height: sum(share),
+            dhdx: 0.0,
+            dhdz: sum(change) / Self::POSTS,
+        }
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.snow.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.snow.appearance(x, z)
+    }
+    fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
+    fn bounds(&self) -> Bounds {
+        self.snow.bounds()
+    }
+}
+
+/// How a jump at 16 m/s went, with the stick held from the lip on.
+struct Flight {
+    air: f64,
+    /// How far the skis pointed away from the path on landing, degrees.
+    astray: f64,
+    /// Speed into the slope on landing, m/s.
+    hit: f64,
+    fell: bool,
+}
+
+fn jump(hill: &Jump, steer: f64) -> Flight {
+    let spawn = Spawn {
+        z: -19.0,
+        ..start(DVec3::Z, 16.0)
+    };
+    let setup = Setup {
+        ski: SkiPreset::Powder,
+        ..Setup::default()
+    };
+    let mut sim = Sim::new(hill, spawn, setup);
+    let (mut air, mut astray, mut landed, mut hit) = (0.0, 0.0, 0.0, 0.0);
+    while landed < 2.5 && sim.fall().is_none() {
+        let past = sim.snapshot().com.z > 0.0;
+        let falling = sim.snapshot().velocity;
+        sim.step(hill, &stick(if past { steer } else { 0.0 }, 0.0, 0.0));
+        let s = &sim.skier;
+        let loaded = s.skis.iter().any(|ski| ski.report.load > 0.0);
+        if landed > 0.0 || air > 0.2 && loaded {
+            if landed == 0.0 {
+                let c = s.com();
+                hit = -falling.dot(hill.surface(c.x, c.z).normal());
+            }
+            landed += TICK;
+        } else if past && !loaded {
+            air += TICK;
+            astray = s.control.sense.skid.abs().to_degrees();
+        }
+    }
+    Flight {
+        air,
+        astray,
+        hit,
+        fell: sim.fall().is_some(),
+    }
+}
+
+/// Drops of 2 to 6 m onto a slope are for skiing away from, whatever the stick
+/// does, and the same drop onto flat ground is not.
+#[test]
+fn jumps_onto_a_slope_land_and_onto_the_flat_do_not() {
+    for snow in [SnowPreset::ColdPowder, SnowPreset::FirmGroomed] {
+        for (drop, landing) in [(2.0, 15.0), (3.0, 20.0), (4.0, 25.0), (5.0, 30.0)] {
+            for steer in [0.0, 1.0, -1.0] {
+                let f = jump(&Jump::new(snow, 15.0, drop, landing), steer);
+                println!(
+                    "{snow:?} {drop} m onto {landing}, stick {steer}: {:.1} s of air, down at {:.1} m/s",
+                    f.air, f.hit
+                );
+                assert!(
+                    !f.fell,
+                    "{snow:?}: fell off {drop} m onto {landing} degrees"
+                );
+            }
+        }
+        let f = jump(&Jump::new(snow, 15.0, 7.0, 0.0), 0.0);
+        assert!(f.fell, "{snow:?}: skied away from {:.1} m/s", f.hit);
+    }
+}
+
+/// Nothing turns the path in the air. Skis that turned with the stick would land
+/// across it and throw the skier over them.
+#[test]
+fn a_held_stick_does_not_turn_the_skis_across_a_jump() {
+    for steer in [-1.0, 1.0] {
+        let f = jump(&Jump::new(SnowPreset::FirmGroomed, 0.0, 3.0, 30.0), steer);
+        assert!(f.air > 1.0, "only {:.2} s of air", f.air);
+        assert!(f.astray < 8.0, "skis {:.0} degrees off the path", f.astray);
+    }
+}
+
+/// The player flew for 4.6 s over cliff bands and the skier flailed: the body squared
+/// up to whatever slope went by below, and the skis followed the stick. A long
+/// flight has to look calm, and end with the skis along the path.
+#[test]
+fn a_long_flight_over_cliffs_is_calm() {
+    let hill = Jump::cliffs();
+    let holds: [fn(f64) -> f64; 4] = [
+        |_| 1.0,
+        |_| -1.0,
+        |t| if t < 1.2 { 1.0 } else { -1.0 },
+        |t| {
+            if ((t / 0.4) as usize).is_multiple_of(2) {
+                1.0
+            } else {
+                -1.0
+            }
+        },
+    ];
+    for (which, hold) in holds.iter().enumerate() {
+        let spawn = Spawn {
+            z: -25.0,
+            ..start(DVec3::Z, 30.0)
+        };
+        let mut sim = Sim::new(&hill, spawn, Setup::default());
+        let (mut air, mut tilt, mut quick) = (0.0, 0.0f64, 0.0f64);
+        let mut spine = Vec::new();
+        let (mut astray, mut held) = (0.0, 0.0);
+        for _ in 0..seconds(8.0) {
+            let steer = if held > 0.0 { hold(held) } else { 0.0 };
+            if sim.snapshot().com.z > -8.0 {
+                held += TICK;
+            }
+            sim.step(&hill, &stick(steer, 0.0, 0.0));
+            assert!(sim.fall().is_none(), "fell at {:?}", sim.snapshot().com);
+            let s = &sim.skier;
+            let touching = s.skis.iter().any(|ski| ski.report.load > 0.0);
+            if touching && air > 1.0 {
+                break;
+            }
+            air = if touching { 0.0 } else { air + TICK };
+            if touching {
+                spine.clear();
+                continue;
+            }
+            let up = s.upper.pose.up();
+            if spine.len() >= 100 {
+                let turned = up.angle_between(spine[spine.len() - 100]).to_degrees();
+                quick = quick.max(turned);
+            }
+            spine.push(up);
+            let left = s.control.flight.left;
+            if air > 1.0 && left > 0.7 {
+                tilt = tilt.max(up.y.acos().to_degrees());
+            }
+            let (path, skis) = (
+                s.velocity(),
+                s.feet[0].pose.forward() + s.feet[1].pose.forward(),
+            );
+            astray = path
+                .with_y(0.0)
+                .angle_between(skis.with_y(0.0))
+                .to_degrees();
+        }
+        println!(
+            "stick {which}: {air:.1} s of air, chest {tilt:.0} degrees off vertical and {quick:.0} \
+             in 0.1 s, skis {astray:.0} off the path at the end"
+        );
+        assert!(air > 2.5, "only {air:.1} s of air");
+        assert!(tilt < 25.0, "chest {tilt:.0} degrees off vertical");
+        assert!(quick < 15.0, "chest turned {quick:.0} degrees in 0.1 s");
+        assert!(astray < 15.0, "came down {astray:.0} degrees off the path");
+    }
+}
+
+/// Dips in a row across a slope, as an old traverse or a wind-worked face has.
+struct Dips {
+    hill: Plane,
+    deep: f64,
+    long: f64,
+}
+
+impl Terrain for Dips {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        let mut p = self.hill.surface(x, z);
+        let (k, u) = (std::f64::consts::TAU / self.long, x.abs() - 25.0);
+        if u > 0.0 {
+            p.height -= self.deep * 0.5 * (1.0 - (k * u).cos());
+            p.dhdx -= self.deep * 0.5 * k * (k * u).sin() * x.signum();
+        }
+        p
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.hill.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.hill.appearance(x, z)
+    }
+    fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
+    fn bounds(&self) -> Bounds {
+        self.hill.bounds()
+    }
+}
+
+/// A dip presses the skier down. A body that sinks on bent legs leans further
+/// without moving over, and the skier used to lower themselves to match that
+/// lean, which sank them more, until the hip was on the snow.
+#[test]
+fn a_dip_at_speed_does_not_swallow_the_skier() {
+    let mut fell = Vec::new();
+    for (slope, deep, long, steer) in [
+        (30.0, 1.0, 20.0, 0.0),
+        (30.0, 1.0, 20.0, 0.2),
+        (36.0, 1.0, 20.0, 0.0),
+        (36.0, 1.5, 30.0, 0.2),
+    ] {
+        let hill = Dips {
+            hill: Plane::preset(slope, SnowPreset::FirmGroomed),
+            deep,
+            long,
+        };
+        let mut sim = Sim::new(&hill, start(aim(1.35), 22.0), Setup::default());
+        let mut low = f64::MAX;
+        for _ in 0..seconds(5.0) {
+            sim.step(&hill, &stick(steer, 0.0, 0.0));
+            low = low.min(sim.skier.control.sense.offset.z);
+        }
+        println!("{slope} degrees, dips of {deep} m: body down to {low:.2} m over the feet");
+        if sim.fall().is_some() {
+            fell.push((slope, deep, steer));
+        }
+    }
+    assert!(fell.is_empty(), "fell in {fell:?}");
+}
+
 /// Over a roll the skis go light and only the tails touch. They must not tip
 /// over their tails and spear the snow, which is how two of the player's runs ended.
 #[test]
@@ -674,7 +966,7 @@ fn a_hard_stop_reports_the_pole_it_drags() {
 }
 
 /// Runs that brake at walking pace with the left trigger and the given stick.
-/// Returns how far the skis ever splayed, degrees, and the most often one run
+/// Returns how far the skis ever splayed on the snow, degrees, and the most often one run
 /// started a wedge.
 fn slow_stops(snow: SnowPreset, stick_at: fn(f64) -> f64) -> (f64, usize) {
     let cases = [8.0, 18.0]
@@ -697,7 +989,11 @@ fn slow_stops(snow: SnowPreset, stick_at: fn(f64) -> f64) -> (f64, usize) {
                         break;
                     }
                     let [a, b] = sim.skier.feet.each_ref().map(|f| f.pose.forward());
-                    splay = splay.max(a.angle_between(b).to_degrees());
+                    // Both skis leave the snow as a fall begins, and then
+                    // nothing here holds them.
+                    if sim.skier.skis.iter().any(|ski| ski.report.contact) {
+                        splay = splay.max(a.angle_between(b).to_degrees());
+                    }
                     let wedge = sim.skier.control.wedge;
                     wedges += usize::from(!wedged && wedge > 0.6);
                     wedged = wedge > if wedged { 0.3 } else { 0.6 };

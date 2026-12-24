@@ -1,14 +1,18 @@
-//! Skier character: skeleton, procedural mesh, analytic two-bone IK, and
-//! per-frame animation from `firn_sim::snapshot::Snapshot` to `SkinPose`.
+//! The skier: a skeleton, a [`look`] as data, clothes and gear made from it
+//! ([`wear`]), analytic two-bone IK, per-frame animation from
+//! `firn_sim::snapshot::Snapshot` to `SkinPose`, and drawing.
 //!
 //! See `SPEC.md` section 10 and stage 7 in section 16.
 
 pub mod animate;
+pub mod draw;
 pub mod ik;
 mod joints;
-pub mod mesh;
+pub mod look;
+pub mod model;
 mod plant;
 pub mod skeleton;
+pub mod wear;
 
 #[cfg(test)]
 mod tests;
@@ -17,10 +21,10 @@ use serde::{Deserialize, Serialize};
 
 pub use animate::{AnimDiagnostics, AnimView, Animator};
 pub use ik::{TwoBoneSolution, solve_two_bone};
-pub use mesh::{OutfitPalette, SkiProfileSample, build_character_mesh, default_ski_profile};
+pub use look::Look;
 pub use skeleton::{BONE_COUNT, Bone, JointLimits, RigidTransform, SKI_BONES, Skeleton};
 
-/// Tunables and outfit palettes loaded from `data/character.ron`.
+/// Tunables loaded from `data/character.ron`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CharacterTuning {
     pub ski_half_length: f64,
@@ -54,8 +58,38 @@ pub struct CharacterTuning {
     pub snow_cling_fade_secs: f64,
     pub micro_shake_scale: f64,
     pub breathing_hz: f64,
-    pub active_palette: usize,
-    pub palettes: Vec<OutfitPalette>,
+    pub flight: FlightTuning,
+}
+
+/// How the skier is drawn in the air. Lengths belong to a skier of 1.80 m.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlightTuning {
+    /// Seconds in the air at which the knees start to come up, and are up.
+    pub fold_from: f64,
+    pub fold_full: f64,
+    /// How far the hips sink towards the boots and go back, m.
+    pub knees: f64,
+    pub hips_back: f64,
+    /// How far the chest folds over the knees, rad, and how far it bends
+    /// forward on any flight.
+    pub hips: f64,
+    pub ready: f64,
+    /// Hands from the chest, m: outwards, up, forward.
+    pub hands: [f64; 3],
+    /// What the hands add to that for the landing.
+    pub open: [f64; 3],
+    /// Small movements for balance, m.
+    pub sway: f64,
+    /// Poles from the hands: outwards, down, back.
+    pub poles: [f64; 3],
+    /// How far ahead the landing is seen, s, and how long before it the legs
+    /// reach for the snow.
+    pub foresee: f64,
+    pub reach_secs: f64,
+    /// Leaning to the side in the air at which the arms start to fight for
+    /// balance, and at which they do nothing else, rad.
+    pub lost_from: f64,
+    pub lost_full: f64,
 }
 
 impl Default for CharacterTuning {
@@ -78,19 +112,6 @@ impl CharacterTuning {
             .map_err(|e| format!("failed to read {}: {e}", path.as_ref().display()))?;
         Self::from_ron(&src)
             .map_err(|e| format!("failed to parse {}: {e}", path.as_ref().display()))
-    }
-
-    /// Returns the selected outfit palette (falling back to the default).
-    pub fn palette(&self, index: usize) -> OutfitPalette {
-        self.palettes
-            .get(index)
-            .or_else(|| self.palettes.first())
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    pub fn active_palette(&self) -> OutfitPalette {
-        self.palette(self.active_palette)
     }
 }
 

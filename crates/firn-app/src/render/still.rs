@@ -8,6 +8,13 @@ pub(super) struct Still {
     land: RenderPipeline,
     peaks: RenderPipeline,
 }
+const STILL: &str = concat!(
+    include_str!("../light.wgsl"),
+    include_str!("../snow.wgsl"),
+    include_str!("../dye.wgsl"),
+    include_str!("../range.wgsl"),
+    include_str!("still.wgsl")
+);
 impl Renderer {
     pub fn freeze(&mut self, g: &Gpu) {
         let d = &g.device;
@@ -18,16 +25,8 @@ impl Renderer {
         };
         let layout = layout(d, &[read; 3]);
         let scene = self.terrain.get_bind_group_layout(0);
-        let pl = stages(d, &[&scene, &self.light.layout, &layout]);
-        let m = shader(
-            d,
-            concat!(
-                include_str!("../light.wgsl"),
-                include_str!("../snow.wgsl"),
-                include_str!("../range.wgsl"),
-                include_str!("still.wgsl")
-            ),
-        );
+        let pl = stages(d, &[&scene, &self.light.layout, &self.dye.layout, &layout]);
+        let m = shader(d, STILL);
         let make = |v, f, cmp, write| {
             pipeline_culled(
                 d,
@@ -69,9 +68,30 @@ impl Still {
             ],
         );
         p.set_pipeline(&self.land);
-        p.set_bind_group(2, &group, &[]);
+        p.set_bind_group(3, &group, &[]);
         clip.rings(|r, l| p.draw(r, l..l + 1));
         p.set_pipeline(&self.peaks);
         p.draw(0..*count, 0..1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use wgpu::naga::front::wgsl::parse_str;
+
+    /// The stills build the snow's shader once more, with parts of their own.
+    #[test]
+    fn both_ground_shaders_have_all_their_parts() {
+        for (name, source) in [("live", super::GROUND), ("still", super::STILL)] {
+            let module = parse_str(source)
+                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+            let mut taken = HashSet::new();
+            for (_, thing) in module.global_variables.iter() {
+                if let Some(slot) = thing.binding {
+                    assert!(taken.insert(slot), "{name}: {:?} at {slot:?}", thing.name);
+                }
+            }
+        }
     }
 }

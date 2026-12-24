@@ -10,6 +10,8 @@ struct Frame {
     ambient: vec4f,
     effects: vec4f,
     grooves: vec4f,
+    relief: vec4f,
+    lines: array<vec4f, 5>,
     groom: vec4f,
     previous: mat4x4f,
     sky: array<vec4f, 32>,
@@ -18,6 +20,9 @@ struct Frame {
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+
+// Where a point, from the camera in world axes, lands on the picture.
+fn onScreen(p: vec3f) -> vec4f {return frame.vp * vec4f(p, 1.);}
 
 fn hash(p: vec2f) -> f32 {
     var q = fract(vec3f(p.xyx) * vec3f(.1031, .1030, .0973));
@@ -224,4 +229,3 @@ struct Screen {
     c += vec3f(.43,.66,.83)*.43*pow(mu,7.) + vec3f(1., .86, .58) * (.35 * pow(mu, 23.) + .74 * pow(mu, 96.) + 13. * smoothstep(.99956, .99973, mu));
     return vec4f(mix(c, vec3f(.39, .5, .73), frame.sun.w), 1);
 }
-fn onScreen(p: vec3f) -> vec4f {return frame.vp * vec4f(p, 1.);}

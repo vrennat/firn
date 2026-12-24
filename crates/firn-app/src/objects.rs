@@ -1,6 +1,6 @@
 use crate::{light::*, mesh::*, models, post::HDR, render::*};
 use firn_sim::terrain::{ObstacleKind, Terrain};
-use firn_world::{Jump, Lip, Mountain};
+use firn_world::Marker;
 use glam::{DVec3, Mat4, Vec4};
 use std::ops::Range;
 use wgpu::{util::DeviceExt, *};
@@ -31,30 +31,13 @@ impl Mesh {
         p.draw_indexed(0..self.count, 0, range);
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Rig {
-    origin: Vec4,
-    /// Unit dual quaternions `[real, dual]` for each bone (`x, y, z, w`).
-    bones: [[Vec4; 2]; MAX_BONES],
-}
-
-fn mat4_to_dual_quat(m: Mat4) -> [Vec4; 2] {
-    let mut q = glam::Quat::from_mat4(&m).normalize();
-    if q.w < 0.0 {
-        q = -q;
-    }
-    let t = m.w_axis.truncate();
-    let dq = glam::Quat::from_xyzw(t.x, t.y, t.z, 0.0) * q * 0.5;
-    [Vec4::from(q), Vec4::from(dq)]
-}
 /// One of the pair that marks a lip. Nothing for a skier to hit.
 #[derive(Clone, Copy, Debug)]
 struct Flag {
     foot: DVec3,
     /// Level direction the cloth points in.
     out: glam::Vec2,
-    lip: Lip,
+    cliff: bool,
 }
 
 /// Shapes and detail levels of trees and rocks. The flags come after them.
@@ -62,20 +45,12 @@ const PROPS: usize = 24;
 /// Linear RGB of the flags at a kicker and at a drop.
 const CLOTH: [[f32; 3]; 2] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24]];
 
-fn flags(mountain: &Mountain) -> Vec<Flag> {
-    let pair = |jump: &Jump| {
-        let ((x, z), (dx, dz)) = mountain.lip(jump);
-        [-1., 1.].map(|side| {
-            let out = glam::DVec2::new(dz, -dx) * side;
-            let far = jump.width * 1.05;
-            Flag {
-                foot: DVec3::new(x + out.x * far, 0., z + out.y * far),
-                out: out.as_vec2(),
-                lip: jump.lip,
-            }
-        })
-    };
-    mountain.jumps().iter().flat_map(pair).collect()
+fn flag(m: &Marker) -> Flag {
+    Flag {
+        foot: DVec3::new(m.x, 0., m.z),
+        out: glam::DVec2::from(m.out).as_vec2(),
+        cliff: m.cliff,
+    }
 }
 
 pub struct Objects {
@@ -84,19 +59,17 @@ pub struct Objects {
     /// The flags and the number of the hill they stand on.
     flags: (u64, Vec<Flag>),
     pub scenery: crate::scenery::Scenery,
-    skin: Mesh,
-    rig: Buffer,
-    pose: BindGroup,
+    trees: BindGroup,
     empty: BindGroup,
     props: Vec<Mesh>,
     instances: Buffer,
     batches: Vec<Range<u32>>,
     batches_scratch: [Vec<[Vec4; 3]>; PROPS + CLOTH.len()],
     data_scratch: Vec<[Vec4; 3]>,
-    pipes: [[RenderPipeline; 2]; 3],
+    pipes: [RenderPipeline; 3],
 }
 impl Objects {
-    pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light, skin: &SkinMesh) -> Self {
+    pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
         let d = &g.device;
         let atlas = crate::impostors::atlas(g);
         let tree_sampler = d.create_sampler(&SamplerDescriptor {
@@ -106,11 +79,9 @@ impl Objects {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
-        let rig = buffer(d, size_of::<Rig>(), BufferUsages::UNIFORM);
-        let bones = layout(
+        let crowns = layout(
             d,
             &[
-                uniform(),
                 BindingType::Texture {
                     sample_type: TextureSampleType::Float { filterable: true },
                     view_dimension: TextureViewDimension::D2Array,
@@ -119,11 +90,10 @@ impl Objects {
                 BindingType::Sampler(SamplerBindingType::Filtering),
             ],
         );
-        let pose = bind(
+        let trees = bind(
             d,
-            &bones,
+            &crowns,
             &[
-                rig.as_entire_binding(),
                 BindingResource::TextureView(&atlas),
                 BindingResource::Sampler(&tree_sampler),
             ],
@@ -140,11 +110,6 @@ impl Objects {
             step_mode: VertexStepMode::Instance,
             attributes: &vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4],
         };
-        let body = VertexBufferLayout {
-            array_stride: size_of::<SkinVertex>() as u64,
-            step_mode: VertexStepMode::Vertex,
-            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x4,4=>Uint16x4,5=>Float32x4],
-        };
         let module = shader(
             d,
             concat!(include_str!("light.wgsl"), include_str!("objects.wgsl")),
@@ -153,25 +118,19 @@ impl Objects {
             let forward = i == 2;
             let pl = stages(
                 d,
-                &[scene, if forward { &light.layout } else { &dummy }, &bones],
+                &[scene, if forward { &light.layout } else { &dummy }, &crowns],
             );
-            let make = |vs, buffers: &[Option<VertexBufferLayout>], cull: Option<Face>| {
-                pipeline_culled(
-                    d,
-                    &module,
-                    Some(&pl),
-                    vs,
-                    Some((if forward { "painted" } else { "mask" }, HDR.into())),
-                    buffers,
-                    Some((CompareFunction::GreaterEqual, !forward)),
-                    if i == 0 { 1 } else { 4 },
-                    cull,
-                )
-            };
-            [
-                make("skin", &[Some(body.clone())], Some(Face::Back)),
-                make("prop", &[Some(prop.clone()), Some(inst.clone())], None),
-            ]
+            pipeline_culled(
+                d,
+                &module,
+                Some(&pl),
+                "prop",
+                Some((if forward { "painted" } else { "mask" }, HDR.into())),
+                &[Some(prop.clone()), Some(inst.clone())],
+                Some((CompareFunction::GreaterEqual, !forward)),
+                if i == 0 { 1 } else { 4 },
+                None,
+            )
         });
         let props = (0..PROPS)
             .map(|i| {
@@ -185,9 +144,7 @@ impl Objects {
             fringe_cell: None,
             flags: (0, Vec::new()),
             scenery: crate::scenery::Scenery::new(d, scene, light),
-            skin: Mesh::new(d, &skin.vertices, &skin.indices),
-            rig,
-            pose,
+            trees,
             empty,
             props,
             instances: buffer(d, 48, BufferUsages::VERTEX),
@@ -209,7 +166,7 @@ impl Objects {
         let world = ride.hill.world();
         self.flags = (
             ride.ground(),
-            world.map_or(Vec::new(), |w| flags(w.mountain())),
+            world.map_or(Vec::new(), |w| w.markers().iter().map(flag).collect()),
         );
         for flag in &mut self.flags.1 {
             flag.foot.y = ride.hill.height(flag.foot.x, flag.foot.z);
@@ -223,18 +180,10 @@ impl Objects {
         vp: Mat4,
         hill: &dyn Terrain,
         extras: &[firn_sim::terrain::Obstacle],
-        pose: &SkinPose,
+        rider: DVec3,
         wind: DVec3,
         time: f64,
     ) {
-        let mut rig = Rig {
-            origin: (pose.origin - eye).as_vec3().extend(pose.snow_cling),
-            bones: [[Vec4::W, Vec4::ZERO]; MAX_BONES],
-        };
-        for (dst, &m) in rig.bones.iter_mut().zip(&pose.bones) {
-            *dst = mat4_to_dual_quat(m);
-        }
-        g.queue.write_buffer(&self.rig, 0, bytemuck::bytes_of(&rig));
         // Extract 5 valid planes (L, R, B, T, near) from the reverse-Z infinite perspective VP.
         let r0 = vp.row(0);
         let r1 = vp.row(1);
@@ -270,7 +219,7 @@ impl Objects {
             }
             let near = if tree {
                 // Fade a whole crown if the camera-to-rider segment enters it.
-                let arm = (pose.origin - eye).as_vec3() * glam::Vec3::new(1., 0., 1.);
+                let arm = (rider - eye).as_vec3() * glam::Vec3::new(1., 0., 1.);
                 let gap = p - arm * (p.dot(arm) / arm.length_squared().max(0.01)).clamp(0., 1.);
                 ((gap.x.hypot(gap.z) - scale * models::RADII[shape] - 0.95) / 0.68).clamp(0., 1.)
             } else {
@@ -328,13 +277,12 @@ impl Objects {
             };
             add(&sapling, seen);
         });
-        self.scenery
-            .update(g, eye, &planes, pose.origin, wind, time);
+        self.scenery.update(g, eye, &planes, rider, wind, time);
         for flag in &self.flags.1 {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
-                batches[PROPS + usize::from(flag.lip == Lip::Drop)].push([
+                batches[PROPS + usize::from(flag.cliff)].push([
                     p.extend(1.),
                     Vec4::new(flag.out.x, flag.out.y, 0., fade),
                     Vec4::new(-1., 0., 0., 0.),
@@ -361,7 +309,7 @@ impl Objects {
         }
     }
     pub fn draw(&self, p: &mut RenderPass, stage: usize, frame: &BindGroup, light: &Light) {
-        p.set_pipeline(&self.pipes[stage][0]);
+        p.set_pipeline(&self.pipes[stage]);
         p.set_bind_group(0, frame, &[]);
         p.set_bind_group(
             1,
@@ -372,9 +320,7 @@ impl Objects {
             },
             &[],
         );
-        p.set_bind_group(2, &self.pose, &[]);
-        self.skin.draw(p, 0..1);
-        p.set_pipeline(&self.pipes[stage][1]);
+        p.set_bind_group(2, &self.trees, &[]);
         p.set_vertex_buffer(1, self.instances.slice(..));
         for (mesh, r) in self.props.iter().zip(&self.batches) {
             if !r.is_empty() {
@@ -392,7 +338,7 @@ mod tests {
     #[test]
     fn a_pair_of_flags_stands_clear_of_every_lip() {
         let m = &firn_world::mountains()[0];
-        let flags = flags(m);
+        let flags: Vec<_> = m.markers().map(|m| flag(&m)).collect();
         assert_eq!(flags.len(), 2 * m.jumps().len());
         for (jump, pair) in m.jumps().iter().zip(flags.as_chunks::<2>().0) {
             let [a, b] = pair.map(|f| f.foot);

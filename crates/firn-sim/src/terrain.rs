@@ -3,6 +3,7 @@
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::sim::Spawn;
 use crate::snow::{ContactProfile, SurfaceDesc};
 
 /// Undisturbed snow surface at a point. Tracks are stored separately, in
@@ -102,6 +103,12 @@ pub trait Terrain {
     }
 
     fn bounds(&self) -> Bounds;
+
+    /// Where a skier who has got to a point goes back to, on ground made to be
+    /// tried again. None leaves it to the skier's own last good place.
+    fn again(&self, _x: f64, _z: f64) -> Option<Spawn> {
+        None
+    }
 
     /// Height of the valley floor, m, for a place with land around it. A test
     /// surface has none.

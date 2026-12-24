@@ -58,6 +58,12 @@ impl GameSession {
                 let return_to = self.return_to();
                 self.set_screen(Screen::Controls { return_to });
             }
+            UiCommand::OpenWardrobe => {
+                self.play_ui(UiSound::Select);
+                let return_to = self.return_to();
+                self.open_wardrobe(return_to);
+            }
+            UiCommand::Dress(dress) => self.dress(dress),
             UiCommand::Ask(confirm) => {
                 self.play_ui(UiSound::Select);
                 self.confirm = Some(confirm);
@@ -80,7 +86,9 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Title);
                 }
-                Screen::Settings { return_to } | Screen::Controls { return_to } => {
+                Screen::Settings { return_to }
+                | Screen::Controls { return_to }
+                | Screen::Wardrobe { return_to } => {
                     self.play_ui(UiSound::Back);
                     let target = match return_to {
                         ReturnTo::Title => Screen::Title,
@@ -116,7 +124,7 @@ impl GameSession {
                 self.last_snapshot.events.clear();
                 self.pending_spray.clear();
                 self.clear_spray_needed = true;
-                self.reset_replay_snow_state(false);
+                self.reset_replay_snow_state();
                 self.camera.reset_cut();
                 self.title_focus = 0;
                 self.set_screen(Screen::Title);
@@ -173,7 +181,7 @@ impl GameSession {
                 self.replay_buffer.clear();
                 self.replay_buffer.record(&self.last_snapshot, &[], &[]);
                 self.last_mark_record_time = 0.0;
-                self.reset_replay_snow_state(false);
+                self.reset_replay_snow_state();
                 self.trail.record(&self.last_snapshot);
                 self.stats.record(&self.last_snapshot);
                 self.sync_settings_to_subsystems();
@@ -200,7 +208,7 @@ impl GameSession {
                 self.trail.clear();
                 self.pending_spray.clear();
                 self.clear_spray_needed = true;
-                self.reset_replay_snow_state(false);
+                self.reset_replay_snow_state();
                 self.show_banner("Fresh snow — tracks cleared", 2.2);
             }
             UiCommand::ClearPin => {
