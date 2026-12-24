@@ -86,12 +86,13 @@ fn blur(p: vec2f, r: f32) -> vec3f {
     }
     let b = textureSample(glow, linear, q.uv).rgb;
     var rays = vec3f(0);
-    for (var i = 1; i <= 5; i++) {
-        let t = f32(i) / vec2f(textureDimensions(glow));
+    // Pair adjacent streak taps using bilinear weights.
+    for (var i = 0; i < 3; i++) {
+        let t = array<f32,3>(1.3333333,3.4285714,5.)[i] / vec2f(textureDimensions(glow));
         let dx = t * vec2f(1., .1);
         let dy = t * vec2f(-.1, 1.);
         rays += (textureSampleLevel(glow, linear, q.uv + dx, 0).rgb + textureSampleLevel(glow, linear, q.uv - dx, 0).rgb +
-            textureSampleLevel(glow, linear, q.uv + dy, 0).rgb + textureSampleLevel(glow, linear, q.uv - dy, 0).rgb) * (.2 / f32(i));
+            textureSampleLevel(glow, linear, q.uv + dy, 0).rgb + textureSampleLevel(glow, linear, q.uv - dy, 0).rgb) * array<f32,3>(.30,.1166667,.04)[i];
     }
     c += cfg.bloom.y * b + rays * cfg.bloom.z;
     let d = q.uv - .5;

@@ -90,8 +90,9 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
 // the blocker lies several metres above the receiving surface.
 fn sunlight(p: vec3f, n: vec3f) -> f32 {
     let baked=terrainLight(p);
-    var illumination=1.;
-    for(var i=1;i>=0;i--){
+    var illumination=0.;
+    var remaining=1.;
+    for(var i=0;i<2;i++){
         let near=i==0;
         let q=frame.lights[i]*vec4f(p+n*select(.183,.024,near),1.);
         let edge=max(abs(q.x),abs(q.y));
@@ -109,9 +110,12 @@ fn sunlight(p: vec3f, n: vec3f) -> f32 {
             let b=r*vec2f(-.33,.94);
             tap=(tap+textureSampleCompareLevel(shadows,comparison,uv+a,i,z)+textureSampleCompareLevel(shadows,comparison,uv-a,i,z)+textureSampleCompareLevel(shadows,comparison,uv+b,i,z)+textureSampleCompareLevel(shadows,comparison,uv-b,i,z))*.2;
         }
-        illumination=mix(illumination,tap,1.-smoothstep(.80,.99,edge));
+        let weight=remaining*(1.-smoothstep(.80,.99,edge));
+        illumination+=weight*tap;
+        remaining-=weight;
+        if remaining<=0. {break;}
     }
-    return illumination*baked;
+    return (illumination+remaining)*baked;
 }
 
 fn air(p: vec3f, col: vec3f) -> vec3f {

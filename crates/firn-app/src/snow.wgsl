@@ -129,14 +129,20 @@ fn surfaceColor(t:Tile)->vec4f{
     let dist = length(t.p);
     let v = -t.p / dist;
     let sun = frame.sun.xyz;
-    let blend = weight(p);
-    let cut = mix(t.cut, detail(p), blend);
-    let track = mix(cut.y, history(p), smoothstep(14., 28., dist) * (1. - blend));
-    let dx = vec2f(frame.grooves.w, 0);
-    let dz = dx.yx;
-    let slope = vec2f(detail(p + dx).x - detail(p - dx).x, detail(p + dz).x - detail(p - dz).x) * blend / (2. * dx.x);
-    let wall = detail(p + normalize(sun.xz) * .033).x - cut.x;
-    let shade = 1. - blend * smoothstep(.003, .023, wall - .033 * sun.y);
+    var cut=t.cut;
+    var shade=1.;
+    var slope=vec2f(0.);
+    let blend=weight(p);
+    if blend>0. {
+        cut=mix(cut,detail(p),blend);
+        let dx=vec2f(frame.grooves.w,0);
+        let dz=dx.yx;
+        slope=vec2f(detail(p+dx).x-detail(p-dx).x,detail(p+dz).x-detail(p-dz).x)*blend/(2.*dx.x);
+        let wall=detail(p+normalize(sun.xz)*.033).x-cut.x;
+        shade=1.-blend*smoothstep(.003,.023,wall-.033*sun.y);
+    }
+    var track=cut.y;
+    if dist>14. {track=mix(track,history(p),smoothstep(14.,28.,dist)*(1.-blend));}
     let powder = t.a.x;
     let cord = t.a.y;
     let wind = t.a.z;

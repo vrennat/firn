@@ -28,7 +28,18 @@ impl Targets {
         Self {
             size,
             depth: make("z", w, h, TextureFormat::Depth32Float, 4),
-            msaa: make("forward", w, h, HDR, 4),
+            // Only the resolve target survives the forward pass.
+            msaa: texture(
+                d,
+                "forward",
+                w,
+                h,
+                1,
+                HDR,
+                4,
+                TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT_ATTACHMENT,
+            )
+            .create_view(&Default::default()),
             effects: make(
                 "screen occlusion and shafts",
                 (w / 2).max(1),
