@@ -7,7 +7,7 @@ use crate::{
     ride::{Hill, Ride},
 };
 use firn_sim::terrain::{SurfacePoint, Terrain};
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Vec2, Vec3};
 use wgpu::{util::DeviceExt, *};
 
 fn ease(x: f32) -> f32 {
@@ -30,12 +30,15 @@ fn noise(p: Vec2) -> f32 {
 
 // Let the crest continue off both shoulders. Warp the boundary coordinate
 // as it recedes to avoid stretching one row of the tile into a plateau.
+// The heights below fit the first mountain. Other places move them by `lift`.
 fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
+    let size = h.bounds().max_x as f32;
+    let lift = lift(h);
     let p = Vec2::new(x as f32, z as f32);
-    let outside = p - p.clamp(Vec2::ZERO, Vec2::splat(3200.));
+    let outside = p - p.clamp(Vec2::ZERO, Vec2::splat(size));
     let d = outside.length();
     let q = p + Vec2::new(outside.y, outside.x) * noise(p / 740.) * 0.52;
-    let at = |p: Vec2| h.height(p.x as f64, p.y as f64) as f32;
+    let at = |p: Vec2| (h.height(p.x as f64, p.y as f64) - lift) as f32;
     let mut y = at(q);
     // Attenuate small boundary features away from the tile. Otherwise
     // a boulder-sized bump extrudes into an entire ridge on the apron.
@@ -59,24 +62,29 @@ fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
         + foothills
         + ease(d / 610.) * (relief * 0.73 + (y - 1640.).clamp(0., 800.) * 0.14)
         + ease(d / 620.) * ribs;
-    if z < 3200. {
-        return land as f64;
+    if p.y < size {
+        return land as f64 + lift;
     }
-    let bank = shore(p);
-    let amount = ease((p.y - 3200.) / 128.) * ease((520. - bank) / 460.);
+    let bank = shore(p, size);
+    let amount = ease((p.y - size) / 128.) * ease((520. - bank) / 460.);
     let bed = 1598. + bank.max(0.) * 0.12;
-    (land + (bed - land) * amount) as f64
+    (land + (bed - land) * amount) as f64 + lift
 }
 
-fn shore(p: Vec2) -> f32 {
-    let x = p.x - 1480.;
-    let river = p.y - 3810. - 148. * (x * 0.003).sin() - 54. * (x * 0.0067).sin();
+/// How much higher this place lies than the first mountain, m.
+fn lift(h: &dyn Terrain) -> f64 {
+    h.valley().map_or(0., |y| y - firn_world::VALLEY)
+}
+
+/// Distance from the lake in the valley south of a square of `size` metres.
+fn shore(p: Vec2, size: f32) -> f32 {
+    let x = p.x - (size * 0.5 - 120.);
+    let river = p.y - (size + 610.) - 148. * (x * 0.003).sin() - 54. * (x * 0.0067).sin();
     let radius = 33. + 230. * ease(1. - (x / 1720.).abs());
     river.abs() - radius
 }
 pub fn surface(h: &dyn Terrain, x: f64, z: f64) -> SurfacePoint {
-    let b = h.bounds();
-    if b.max_x != 3200. || b.contains(x, z) {
+    if h.valley().is_none() || h.bounds().contains(x, z) {
         return h.surface(x, z);
     }
     let y = apron(h, x, z);
@@ -190,8 +198,9 @@ fn filter_relief(h: &mut [f32], axis: &[f32]) {
 
 fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
     let real = matches!(hill, Hill::Mountain(_));
+    let lift = lift(&**hill) as f32;
     let center = if real {
-        Vec2::splat(1600.)
+        Vec2::splat(hill.bounds().max_x as f32 * 0.5)
     } else {
         Vec2::new(140., 280.)
     };
@@ -225,7 +234,7 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
             } else {
                 hill.height(q.x as f64, q.y as f64) as f32 + 1870.
             };
-            h.push(y * (1. - t) + t * relief(p) - if real { 0. } else { 1870. });
+            h.push(y * (1. - t) + t * (relief(p) + lift) - if real { 0. } else { 1870. });
         }
     }
     erode(&mut h, &axis);
@@ -261,6 +270,14 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
         }
     }
     (vertices, indices)
+}
+
+/// Where trees stop on a mountain, in steps of 10 m from 500 m below the tree
+/// line of the first one, for the forest painted on far ground.
+fn tree_line(mountain: &firn_world::Mountain) -> u8 {
+    const FIRST: f64 = 2240.;
+    let above = mountain.tree_line() - mountain.lift() - FIRST;
+    ((above + 500.) / 10.).round().clamp(0., 250.) as u8
 }
 
 pub struct Range {
@@ -317,26 +334,36 @@ impl Range {
             i.len() as u32,
         ));
         if let Hill::Mountain(w) = hill {
-            const N: u32 = 401;
+            const STEP: f64 = 8.;
+            let size = w.size();
+            let n = (size / STEP) as u32 + 1;
             let azimuth = sun.x.atan2(-sun.z) as f64;
             let elevation = sun.y.asin() as f64;
-            let mut data = Vec::with_capacity((N * N) as usize);
-            for i in 0..N * N {
-                let x = f64::from(i % N) * 8.;
-                let z = f64::from(i / N) * 8.;
-                let visible = w.0.sun_visibility(x, z, azimuth, elevation);
+            let mut data = Vec::with_capacity((n * n) as usize);
+            // How high trees grow, for the forest painted far away, in steps of
+            // 10 m. 50 is the first mountain's own line, 255 no tree at all.
+            let trees = match w.trees().is_empty() {
+                true => 255,
+                false => tree_line(w.mountain()),
+            };
+            for i in 0..n * n {
+                let x = f64::from(i % n) * STEP;
+                let z = f64::from(i / n) * STEP;
+                let visible = w.sun_visibility(x, z, azimuth, elevation);
                 data.push([
                     ((1. - visible) * 255.) as u8,
-                    (w.0.land(x, z).tree_density * 255.) as u8,
+                    (w.land(x, z).tree_density * 255.) as u8,
+                    u8::from(w.piste(x, z)) * 255,
+                    trees,
                 ]);
             }
             let t = texture(
                 &g.device,
                 "terrain horizon",
-                N,
-                N,
+                n,
+                n,
                 1,
-                TextureFormat::Rg8Unorm,
+                TextureFormat::Rgba8Unorm,
                 1,
                 TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
             );
@@ -345,7 +372,7 @@ impl Range {
                 bytemuck::cast_slice(&data),
                 TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(N * 2),
+                    bytes_per_row: Some(n * 4),
                     rows_per_image: None,
                 },
                 t.size(),
@@ -353,7 +380,8 @@ impl Range {
             light.baked(
                 &g.device,
                 &t.create_view(&Default::default()),
-                Vec4::new(0., 0., 1. / 3200., 1. / 3200.),
+                lift(&**w) as f32,
+                size as f32,
             );
         } else {
             light.open_sky(&g.device);
@@ -379,17 +407,21 @@ pub fn fringe(
         math::Pcg32,
         terrain::{Obstacle, ObstacleKind},
     };
-    if h.bounds().max_x != 3200. {
+    if h.valley().is_none() {
         return;
     }
+    let lift = lift(h);
+    let size = h.bounds().max_x as f32;
     let c = cell.as_vec2() * 64. + 32.;
-    if (c - 1600.).abs().max_element() < 700. {
+    if (c - size * 0.5).abs().max_element() < size * 0.5 - 900. {
         return;
     }
 
     for j in cell.y - 15..=cell.y + 15 {
         for i in cell.x - 15..=cell.x + 15 {
-            if (0..50).contains(&i) && (0..50).contains(&j) {
+            // Squares inside the map have trees of their own.
+            let inside = |i: i32| i >= 0 && ((i + 1) * 64) as f32 <= size;
+            if inside(i) && inside(j) {
                 continue;
             }
             let origin = Vec2::new(i as f32, j as f32) * 64.;
@@ -403,8 +435,11 @@ pub fn fringe(
                 let z = origin.y as f64 + r.range(0., 64.);
                 let height = r.range(3., 18.);
                 let variant = r.next_u32();
+                if h.bounds().contains(x, z) {
+                    continue;
+                }
                 let y = apron(h, x, z);
-                if y < 2200. && shore(Vec2::new(x as f32, z as f32)) > 32. {
+                if y - lift < 2200. && shore(Vec2::new(x as f32, z as f32), size) > 32. {
                     visit(&Obstacle {
                         kind: ObstacleKind::Tree,
                         position: glam::DVec3::new(x, y - 1., z),

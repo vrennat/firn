@@ -11,7 +11,7 @@
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
-use crate::{game::loader::load_or_generate_sync, runlog::Run, settings::TimeOfDay};
+use crate::{game::loader::load_or_build, runlog::Run, settings::TimeOfDay};
 use firn_sim::{sim::TICK, snapshot::Snapshot, test_hill::Lane};
 use glam::DVec3;
 use std::{fmt::Write, path::Path, time::Instant};
@@ -112,10 +112,10 @@ pub(super) fn run(
     let run = Run::parse(&text)?;
     let h = run.header;
     let (start, inputs) = run.legs.into_iter().next().ok_or("the run is empty")?;
-    let mut ride = match h.mountain {
-        Some((_, key)) => {
-            let world = load_or_generate_sync(&key.preset(), &h.snow)?;
-            Ride::real_mountain(world, start.spawn, h.setup, h.skier.clone(), h.snow.clone())?
+    let mut ride = match h.mountain()? {
+        Some((place, key)) => {
+            let world = load_or_build(place, &key.preset(), &h.snow)?;
+            Ride::real_mountain(world, start.spawn, h.setup, h.skier.clone(), h.snow.clone())
         }
         None => Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone()),
     };

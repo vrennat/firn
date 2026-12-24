@@ -1,94 +1,73 @@
-//! Little-endian v1. Cache only the expensive static inputs. Regenerate
-//! placement and land maps, and apply weather independently of the seed.
-use crate::{M, Mountainside, N, World, maps, sample::Sample, snow};
-use std::io::Read;
-/// Name, layout version and a hash of what the mountain is made from, so that a
-/// saved copy of an older mountain is built again. Raise the version when the
-/// layout or the generator's code changes.
-const MAGIC: &[u8; 8] = &magic(4);
+//! Built worlds as files, little-endian. Only the expensive static inputs are in
+//! them. Placement and land maps are made again, and weather is applied apart.
+use crate::mountain::Ground;
+use crate::park::Park;
+use crate::{Mountain, Mountainside, World, maps, sample::Sample, snow};
+use std::sync::Arc;
 
-const fn magic(version: u8) -> [u8; 8] {
-    let mut hash = 0x811c_9dc5_u32;
-    let sources = [crate::MOUNTAIN.as_bytes(), crate::TARGETS.as_bytes()];
-    let mut i = 0;
-    while i < sources.len() {
-        let mut k = 0;
-        while k < sources[i].len() {
-            hash = (hash ^ sources[i][k] as u32).wrapping_mul(0x0100_0193);
-            k += 1;
-        }
-        i += 1;
-    }
-    let [a, b, c, _] = hash.to_le_bytes();
-    [b'F', b'I', b'R', b'N', version, a, b, c]
-}
-const PAYLOAD: usize = 4 * N * N + M * M + maps::H * maps::H * 16;
+/// Name of the format, then the `Mountain::key` of what the world was built from.
+const NAME: &[u8; 4] = b"FIRN";
+const HEAD: usize = 12;
 
 fn checksum(data: &[u8]) -> u32 {
     data.iter()
         .fold(2166136261, |h, &b| (h ^ b as u32).wrapping_mul(16777619))
 }
-fn take<const K: usize>(input: &mut &[u8]) -> Result<[u8; K], String> {
-    let mut out = [0; K];
-    input
-        .read_exact(&mut out)
-        .map_err(|_| "short world cache")?;
-    Ok(out)
+
+/// Whether a file that starts like this holds the present world of `mountain`.
+pub fn is_current(mountain: &Mountain, head: &[u8]) -> bool {
+    head.starts_with(&header(mountain))
 }
-fn parse_raw(bytes: &[u8]) -> Result<(Mountainside, Vec<maps::Horizon>), String> {
-    if !(PAYLOAD + 20..=PAYLOAD + 1024).contains(&bytes.len()) || !bytes.starts_with(MAGIC) {
-        return Err("invalid world size or version".into());
-    }
-    let (body, mut end) = bytes.split_at(bytes.len() - 4);
-    if checksum(body) != u32::from_le_bytes(take(&mut end)?) {
-        return Err("world checksum mismatch".into());
-    }
-    let mut src = &body[8..];
-    let seed = u64::from_le_bytes(take(&mut src)?);
-    let mut drops: [(String, f64, f64); 6] = Default::default();
-    for drop in &mut drops {
-        let len = take::<1>(&mut src)?[0] as usize;
-        if !(1..=128).contains(&len) {
-            return Err("invalid drop name length".into());
-        }
-        let name =
-            std::str::from_utf8(src.get(..len).ok_or("short name")?).map_err(|_| "invalid name")?;
-        src = &src[len..];
-        let x = f64::from_le_bytes(take(&mut src)?);
-        let z = f64::from_le_bytes(take(&mut src)?);
-        if !(0.0..3200.).contains(&x) || !(0.0..3200.).contains(&z) {
-            return Err("drop outside world".into());
-        }
-        *drop = (name.into(), x, z);
-    }
-    if src.len() != PAYLOAD {
-        return Err("invalid payload length".into());
-    }
-    let mut ground = Vec::with_capacity(N * N);
-    for _ in 0..N * N {
-        let y = f32::from_le_bytes(take(&mut src)?);
-        if !(-500.0..9000.).contains(&y) {
-            return Err("invalid ground".into());
-        }
-        ground.push(y)
-    }
-    let (m, rays) = src.split_at(M * M);
-    if m.iter().any(|&b| b > 15) {
-        return Err("invalid mask".into());
-    }
-    let horizon = rays.as_chunks::<16>().0.to_vec();
-    Ok((
-        Mountainside {
-            ground,
-            mask: m.to_vec(),
-            drops,
-            seed,
-        },
-        horizon,
-    ))
+fn header(mountain: &Mountain) -> [u8; HEAD] {
+    let mut head = [0; HEAD];
+    head[..4].copy_from_slice(NAME);
+    head[4..].copy_from_slice(&mountain.key.to_le_bytes());
+    head
 }
 
-/// Incremental decoder for `world.bin` so single-threaded targets (like `wasm32`)
+fn parse_raw(
+    mountain: &Arc<Mountain>,
+    bytes: &[u8],
+) -> Result<(Mountainside, Vec<maps::Horizon>), String> {
+    if !is_current(mountain, bytes) {
+        return Err("not made from this mountain by this build".into());
+    }
+    let mut side = Mountainside {
+        mountain: mountain.clone(),
+        ground: vec![],
+        mask: vec![],
+        park: None,
+    };
+    let ground = 4 * side.n() * side.n();
+    let mask = side.m() * side.m();
+    let rays = 16 * maps::horizon_posts(mountain.size).pow(2);
+    if bytes.len() != HEAD + ground + mask + rays + 4 {
+        return Err("invalid world size".into());
+    }
+    let (body, end) = bytes.split_at(bytes.len() - 4);
+    if checksum(body).to_le_bytes() != end {
+        return Err("world checksum mismatch".into());
+    }
+    let (ground, rest) = body[HEAD..].split_at(ground);
+    side.ground = (ground.as_chunks::<4>().0.iter())
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    if side.ground.iter().any(|y| !(-500.0..9000.).contains(y)) {
+        return Err("invalid ground".into());
+    }
+    let (mask, rays) = rest.split_at(mask);
+    if mask.iter().any(|&b| b > 31) {
+        return Err("invalid mask".into());
+    }
+    side.mask = mask.to_vec();
+    if let Ground::Lanes(plan) = &mountain.ground {
+        let park = Park::build(plan, mountain.size, mountain.heights, mountain.seed);
+        side.park = Some(Box::new(park));
+    }
+    Ok((side, rays.as_chunks::<16>().0.to_vec()))
+}
+
+/// Incremental decoder for a built world so single-threaded targets (like `wasm32`)
 /// can assemble derived maps and obstacle placement across frames without freezing.
 pub struct WorldDecode {
     stage: DecodeStage,
@@ -120,29 +99,13 @@ impl WorldDecode {
         let current = std::mem::replace(&mut self.stage, DecodeStage::Done);
         match current {
             DecodeStage::Parsed { side, horizon } => {
-                let grid = side
-                    .ground
-                    .iter()
-                    .map(|&y| Sample { y, amplitude: 0. })
-                    .collect();
-                let land = maps::derive(&side);
-                let world = World {
-                    grid,
-                    land,
-                    side: *side,
-                    horizon,
-                    placement: Default::default(),
-                    snow: snow::Snow::bare(),
-                    drops: vec![],
-                };
                 self.stage = DecodeStage::Derived {
-                    world: Box::new(world),
+                    world: Box::new(World::bare(*side, horizon)),
                 };
                 None
             }
             DecodeStage::Derived { mut world } => {
-                world.placement = maps::Placement::build(&world);
-                world.update_drops();
+                world.furnish();
                 Some(*world)
             }
             DecodeStage::Done => None,
@@ -152,15 +115,8 @@ impl WorldDecode {
 
 impl World {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(PAYLOAD + 1024);
-        bytes.extend(MAGIC);
-        bytes.extend(self.seed().to_le_bytes());
-        for (name, x, z) in &self.side.drops {
-            bytes.push(name.len() as u8);
-            bytes.extend(name.as_bytes());
-            bytes.extend(x.to_le_bytes());
-            bytes.extend(z.to_le_bytes());
-        }
+        let mut bytes = Vec::new();
+        bytes.extend(header(self.mountain()));
         for &y in self.ground() {
             bytes.extend(y.to_le_bytes())
         }
@@ -169,19 +125,36 @@ impl World {
         bytes.extend(checksum(&bytes).to_le_bytes());
         bytes
     }
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        let (side, horizon) = parse_raw(bytes)?;
+    /// Reads a world back, unless its mountain or the builder changed since.
+    pub fn from_bytes(mountain: &Arc<Mountain>, bytes: &[u8]) -> Result<Self, String> {
+        let (side, horizon) = parse_raw(mountain, bytes)?;
         Ok(Self::assemble(side, horizon))
     }
-    /// Validates and parses `world.bin`, returning an incremental [`WorldDecode`]
+    /// Validates and parses a built world, returning an incremental [`WorldDecode`]
     /// that derives land maps and obstacle placement in separate frames.
-    pub fn begin_from_bytes(bytes: &[u8]) -> Result<WorldDecode, String> {
-        let (side, horizon) = parse_raw(bytes)?;
+    pub fn begin_from_bytes(mountain: &Arc<Mountain>, bytes: &[u8]) -> Result<WorldDecode, String> {
+        let (side, horizon) = parse_raw(mountain, bytes)?;
         Ok(WorldDecode {
             stage: DecodeStage::Parsed {
                 side: Box::new(side),
                 horizon,
             },
         })
+    }
+
+    /// The ground with its land maps, still without trees, rocks and drops.
+    pub(crate) fn bare(side: Mountainside, horizon: Vec<maps::Horizon>) -> Self {
+        Self {
+            grid: (side.ground.iter())
+                .map(|&y| Sample { y, amplitude: 0. })
+                .collect(),
+            land: maps::derive(&side),
+            snow: snow::Snow::bare(side.m()),
+            side,
+            horizon,
+            placement: Default::default(),
+            props: Default::default(),
+            drops: vec![],
+        }
     }
 }

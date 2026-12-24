@@ -1,5 +1,6 @@
 //! Commands shared by pointer, keyboard and gamepad controls.
 
+use super::places::{Place, places};
 use super::*;
 
 impl GameSession {
@@ -19,15 +20,30 @@ impl GameSession {
         }
         match cmd {
             UiCommand::None => {}
+            UiCommand::GoPlaces => {
+                self.play_ui(UiSound::Select);
+                let chosen = |p: &Place| p.id == self.settings.place;
+                self.places_focus = places().iter().position(chosen).unwrap_or(0);
+                self.scroll_to_focus = true;
+                self.set_screen(Screen::Places);
+            }
+            UiCommand::SelectPlace(i) => {
+                self.places_focus = i.min(places().len() - 1);
+                self.play_ui(UiSound::Move);
+            }
+            UiCommand::ChoosePlace => {
+                self.settings.choose_place(&places()[self.places_focus].id);
+                self.settings_dirty = true;
+                self.apply_command(UiCommand::GoOverview);
+            }
             UiCommand::GoOverview => {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();
                 self.play_ui(UiSound::Select);
-                self.restore_world_if_needed();
-                self.set_screen(Screen::Overview);
+                self.enter_place(PostLoadTarget::Overview);
             }
             UiCommand::DropTestHill => {
-                self.settings.drop_index = 6;
+                self.settings.choose_place(TEST_HILL);
                 self.settings_dirty = true;
                 self.begin_drop_in();
             }
@@ -42,6 +58,12 @@ impl GameSession {
                 let return_to = self.return_to();
                 self.set_screen(Screen::Controls { return_to });
             }
+            UiCommand::OpenWardrobe => {
+                self.play_ui(UiSound::Select);
+                let return_to = self.return_to();
+                self.open_wardrobe(return_to);
+            }
+            UiCommand::Dress(dress) => self.dress(dress),
             UiCommand::Ask(confirm) => {
                 self.play_ui(UiSound::Select);
                 self.confirm = Some(confirm);
@@ -58,10 +80,15 @@ impl GameSession {
             }
             UiCommand::Back => match self.screen {
                 Screen::Overview => {
+                    self.apply_command(UiCommand::GoPlaces);
+                }
+                Screen::Places => {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Title);
                 }
-                Screen::Settings { return_to } | Screen::Controls { return_to } => {
+                Screen::Settings { return_to }
+                | Screen::Controls { return_to }
+                | Screen::Wardrobe { return_to } => {
                     self.play_ui(UiSound::Back);
                     let target = match return_to {
                         ReturnTo::Title => Screen::Title,
@@ -105,7 +132,7 @@ impl GameSession {
             UiCommand::DropIn => self.begin_drop_in(),
             UiCommand::ScoutDrop => self.enter_scout_from_overview(),
             UiCommand::SelectDrop(i) => {
-                self.settings.drop_index = i.min(6);
+                self.settings.drop_index = i.min(self.drop_infos.len() - 1);
                 self.settings_dirty = true;
                 self.play_ui(UiSound::Move);
             }
@@ -188,11 +215,7 @@ impl GameSession {
                 self.play_ui(UiSound::Select);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();
-                if self.ride.hill.world().is_some() {
-                    self.settings.mountain_pin = None;
-                } else {
-                    self.settings.test_hill_pin = None;
-                }
+                self.settings.pins.remove(self.ride.place());
                 self.settings_dirty = true;
                 self.restore_pin();
                 self.show_banner("Pin removed", 2.2);

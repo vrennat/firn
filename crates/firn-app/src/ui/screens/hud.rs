@@ -294,7 +294,7 @@ pub(super) fn draw_skiing(
         // How to ski comes first: nobody should have to look that up.
         let mut items = vec![(PromptGlyph::Turn, "Turn")];
         if session.last_snapshot.velocity.length() < 2.5 {
-            items.push((PromptGlyph::Confirm, "Push Off"));
+            items.push((PromptGlyph::Confirm, "Hold: Push Off"));
         } else {
             items.push((PromptGlyph::Flex, "Wedge, + Turn: Stop"));
         }

@@ -9,9 +9,9 @@ use crate::replay::ReplayFrame;
 use crate::settings::CameraPreset;
 use firn_sim::{
     input::InputFrame,
-    math::wrap_angle,
+    math::{smoothstep, wrap_angle},
     snapshot::{SimEvent, SkierMode, Snapshot},
-    terrain::Terrain,
+    terrain::{ObstacleKind, Terrain},
 };
 use firn_world::World;
 use glam::{DQuat, DVec2, DVec3, Mat4, Vec3, Vec4};
@@ -339,14 +339,15 @@ impl Camera {
     ) -> View {
         let dt = dt.clamp(0.0, 0.05);
         let drops = world.drop_points();
+        let size = world.size();
         let idx = drop_index.min(drops.len().saturating_sub(1));
         let (target, desired_eye) = if let Some(dp) = drops.get(idx) {
             let down = DVec3::new(dp.facing.x, 0.0, dp.facing.z).normalize_or(DVec3::Z);
             let right = DVec3::Y.cross(down).normalize_or(DVec3::X);
             // Sit out over the face looking slightly up toward the drop ridge
             // so the selected drop point and the vertical bowl below fill the frame.
-            let mid_x = (dp.position.x + down.x * 165.0).clamp(60.0, 3140.0);
-            let mid_z = (dp.position.z + down.z * 165.0).clamp(60.0, 3140.0);
+            let mid_x = (dp.position.x + down.x * 165.0).clamp(60.0, size - 60.0);
+            let mid_z = (dp.position.z + down.z * 165.0).clamp(60.0, size - 60.0);
             let mid_y = world.height(mid_x, mid_z);
             let focus = dp.position.lerp(DVec3::new(mid_x, mid_y, mid_z), 0.32) + DVec3::Y * 8.0;
 
@@ -355,13 +356,14 @@ impl Camera {
             let offset_dir = (down * yaw.cos() + right * yaw.sin()).normalize();
             let dist = 340.0;
             let mut eye = focus + offset_dir * dist + DVec3::Y * (75.0 + pitch * 110.0);
-            eye.x = eye.x.clamp(20.0, 3180.0);
-            eye.z = eye.z.clamp(20.0, 3180.0);
+            eye.x = eye.x.clamp(20.0, size - 20.0);
+            eye.z = eye.z.clamp(20.0, size - 20.0);
             eye.y = eye.y.max(world.height(eye.x, eye.z) + 28.0);
             (focus, eye)
         } else {
-            let focus = DVec3::new(1600.0, world.height(1600.0, 1200.0), 1200.0);
-            let eye = DVec3::new(1600.0, focus.y + 240.0, 2200.0);
+            let mid = size * 0.5;
+            let focus = DVec3::new(mid, world.height(mid, mid), mid);
+            let eye = focus + DVec3::new(0.0, 240.0, 0.3 * size);
             (focus, eye)
         };
 
@@ -631,11 +633,15 @@ impl Camera {
             let t = ((v.x * arm.x + v.z * arm.z) / (arm.x * arm.x + arm.z * arm.z).max(0.001))
                 .clamp(0., 1.);
             let gap = v - arm * t;
-            if gap.y > o.radius + c.clearance || gap.y < -o.height - o.radius - c.clearance {
+            // A rock is a ball, often half buried, and a tree is a post.
+            let r = if o.kind == ObstacleKind::Rock {
+                gap.length()
+            } else if gap.y > o.radius + c.clearance || gap.y < -o.height - o.radius - c.clearance {
                 return;
-            }
-            let r = gap.x.hypot(gap.z) - o.radius;
-            let f = firn_sim::math::smoothstep(c.clearance, c.clearance + 1.5, r);
+            } else {
+                gap.x.hypot(gap.z)
+            } - o.radius;
+            let f = smoothstep(c.clearance, c.clearance + 1.5, r);
             reach = reach.min((t - 0.18).max(0.34) * (1. - f) + f);
         });
         for k in 1..=12 {
@@ -646,8 +652,10 @@ impl Camera {
                 reach = reach.min((t - 0.1).max(0.34));
             }
         }
-        let rate = if reach < self.boom { 25. } else { 4. };
-        self.boom += (reach - self.boom) * (1. - (-dt * rate).exp());
+        let rate = if reach < self.boom { 18. } else { 4. };
+        // A long arm comes in at 22 m/s at most, or the picture jumps.
+        self.boom += ((reach - self.boom) * (1. - (-dt * rate).exp()))
+            .max(-22. * dt / arm.length().max(0.1));
         let mut eye = p + arm * self.boom;
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + rig.floor);
         let way = (p + f * (rig.ahead * self.boom) - eye).normalize_or(DVec3::Z);
@@ -751,7 +759,7 @@ mod tests {
         change: impl Fn(&mut Camera),
         mut see: impl FnMut(&Snapshot, &Ride, &View),
     ) {
-        let mut ride = Ride::mountain(3, None).unwrap();
+        let mut ride = Ride::mountain(&firn_world::mountains()[0], 3, None).unwrap();
         let mut camera = Camera {
             mode,
             ..Camera::default()
@@ -835,7 +843,8 @@ mod tests {
                 horizon * 10 > frames * 9,
                 "{mode:?} horizon {horizon} of {frames}"
             );
-            assert!(skis * 10 > frames * 9, "{mode:?} skis {skis} of {frames}");
+            // This line brushes past two boulders, where the camera comes close.
+            assert!(skis * 20 > frames * 17, "{mode:?} skis {skis} of {frames}");
         }
     }
 
@@ -906,7 +915,7 @@ mod tests {
     #[test]
     fn blue_amphitheatre_frames_animated_helmet_on_descent() {
         use crate::character::{AnimView, Animator, Bone, CharacterTuning};
-        let mut ride = Ride::mountain(3, None).unwrap();
+        let mut ride = Ride::mountain(&firn_world::mountains()[0], 3, None).unwrap();
         let mut animator = Animator::new(&CharacterTuning::default());
         let mut camera = Camera::default();
         let dt = 1. / 60.;

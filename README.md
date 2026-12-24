@@ -7,6 +7,9 @@ and recorded CC0 foley audio.
 
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 current status and known faults, [docs/web.md](docs/web.md) for the browser build,
+[docs/multiplayer.md](docs/multiplayer.md) for the multiplayer plan,
+[docs/mountains.md](docs/mountains.md) and [docs/scenery.md](docs/scenery.md) for making
+and dressing a mountain,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 
 ## Build and run
@@ -22,7 +25,8 @@ cargo run --release -p firn-app
 
 Useful flags:
 
-- `--drop 1..6` — drop straight in at summit drop point 1–6
+- `--mountain ID` — go to that mountain or park, such as `firn`. The ids are the file names in `data/mountains`
+- `--drop N` — drop straight in at that drop point, on the mountain skied last or the one named
 - `--test-hill` — drop straight in on the Test Hill
 - `--review <path/to/run.csv>` — replay a logged run with its original tuning and this build's tuning
 - `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario
@@ -65,6 +69,13 @@ cargo run --release -p firn-sim --example feel       # stopping, turning, linkin
 cargo run --release -p firn-world --example mountain # falls, hop and beat
 ```
 
+A third skis every jump of the terrain park at different speeds and with small
+steering mistakes. See [docs/parks.md](docs/parks.md):
+
+```bash
+cargo run --release -p firn-world --example park
+```
+
 ## Controls
 
 Gamepad (Xbox / PlayStation) and keyboard/mouse are both supported; prompts switch
@@ -77,7 +88,7 @@ to the device last used. There is one control setup:
 | Extend legs (press skis) | `RT` | `R2` | `Space` |
 | Slow down: a wedge. Held while turning: a hard stop | `LT` | `L2` | `Shift` |
 | Tuck to go faster | Stick up + `LT` | Stick up + `L2` | `W` + `Shift` |
-| Pole push (when slow) | `A` | Cross | `Enter` |
+| Push off (hold to keep pushing) | `A` | Cross | `Enter` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
 | Look around | Right Stick | Right Stick | Arrow keys / Right-drag |
@@ -99,9 +110,16 @@ Turning is all you need: let go to glide straight, and turn across the hill to
 slow down. `LT` / `Shift` on its own sets the skis in a wedge. To stop quickly,
 hold it together with a turn.
 
+## Your skier
+
+**SKIER** in the title and pause menus opens the wardrobe. `Q` / `E` or the
+bumpers change the part, the arrows choose, and `X` and `Y` are random and undo.
+Drag to turn the skier; the wheel moves closer. `C` copies your look as a short
+text code and `V` puts on the one you have copied.
+
 ## Settings and run logs
 
-User settings (including saved pins) are stored in:
+User settings (including saved pins and your skier's look) are stored in:
 
 - **macOS:** `~/Library/Application Support/Firn/settings.ron`
 - **Linux:** `$XDG_CONFIG_HOME/firn/settings.ron` (or `~/.config/firn/settings.ron`)

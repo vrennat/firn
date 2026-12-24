@@ -1,12 +1,14 @@
-//! All game shell screens: Loading, Title, Mountain Overview, Skiing HUD,
+//! All game shell screens: Loading, Title, Mountains, Mountain Overview, Skiing HUD,
 //! Look-Back with colored 3D line overlay, Replay bar, Pause, and Settings.
 
 mod confirm;
 mod help;
 mod hud;
 mod overview;
+mod places;
 mod playback;
 mod settings;
+mod wardrobe;
 
 use crate::{
     camera::Mode as CamMode,
@@ -18,7 +20,7 @@ use crate::{
         prompts::{PromptGlyph, paint_prompt_bar},
         theme::{
             UiTheme, menu_button, paint_accent_bar, paint_italic_wordmark, paint_slant_rect,
-            pointer_moved, slant_menu_button, slant_tab,
+            pointer_moved, slant_menu_button, slant_tab, wordmark_height,
         },
     },
 };
@@ -38,6 +40,14 @@ pub fn draw_screen(
     let below = match session.screen {
         Screen::Loading { .. } => draw_loading(ctx, theme, session, scale),
         Screen::Title => draw_title(ctx, theme, session, device, scale),
+        Screen::Places => places::draw_places(
+            ctx,
+            theme,
+            session,
+            crate::game::places::places(),
+            device,
+            scale,
+        ),
         Screen::Overview => overview::draw_overview(ctx, theme, session, device, scale),
         Screen::Skiing => hud::draw_skiing(ctx, theme, session, device, scale),
         Screen::LookBack => playback::draw_look_back(ctx, theme, session, device, scale),
@@ -45,6 +55,7 @@ pub fn draw_screen(
         Screen::Pause => draw_pause(ctx, theme, session, device, scale),
         Screen::Settings { .. } => settings::draw_settings(ctx, theme, session, device, scale),
         Screen::Controls { .. } => help::draw_controls(ctx, theme, session, device, scale),
+        Screen::Wardrobe { .. } => wardrobe::draw_wardrobe(ctx, theme, session, device, scale),
     };
     if !matches!(session.screen, Screen::Loading { .. }) {
         paint_toast(ctx, theme, session, scale);
@@ -833,6 +844,19 @@ fn painted(
     size: egui::Vec2,
     events: Vec<egui::Event>,
 ) -> (Vec<(String, Rect)>, UiCommand) {
+    painted_by(ctx, session, size, events, |ctx, theme, session, scale| {
+        draw_screen(ctx, theme, session, InputDevice::KeyboardMouse, scale)
+    })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn painted_by(
+    ctx: &egui::Context,
+    session: &mut GameSession,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+    mut draw: impl FnMut(&egui::Context, &UiTheme, &mut GameSession, f32) -> UiCommand,
+) -> (Vec<(String, Rect)>, UiCommand) {
     let theme = UiTheme::load_embedded();
     let mut cmd = UiCommand::None;
     let mut output = ctx.run_pass(
@@ -844,7 +868,7 @@ fn painted(
         |ctx| {
             let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
             theme.apply_to_ctx(ctx, scale);
-            cmd = draw_screen(ctx, &theme, session, InputDevice::KeyboardMouse, scale);
+            cmd = draw(ctx, &theme, session, scale);
         },
     );
     output.textures_delta.clear();
@@ -908,6 +932,46 @@ fn every_menu_fits_the_window_at_every_size() {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
+fn the_wardrobe_fits_the_window_and_every_choice_can_be_reached() {
+    use crate::{
+        game::wardrobe::{Dress, Tab},
+        settings::UiSize,
+    };
+    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    session.apply_command(UiCommand::OpenWardrobe);
+    session.transition_t = 1.0;
+    for size in [vec2(960.0, 600.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
+        for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
+            session.settings.ui_size = ui_size;
+            for tab in Tab::all() {
+                session.apply_command(UiCommand::Dress(Dress::Tab(tab)));
+                for row in 0..tab.rows().len() {
+                    session.apply_command(UiCommand::Dress(Dress::Focus(row)));
+                    session.scroll_to_focus = true;
+                    let ctx = egui::Context::default();
+                    painted(&ctx, &mut session, size, vec![]);
+                    session.scroll_to_focus = true;
+                    for _ in 0..40 {
+                        painted(&ctx, &mut session, size, vec![]);
+                    }
+                    let (texts, _) = painted(&ctx, &mut session, size, vec![]);
+                    let at = format!("{tab:?} at {size:?} {ui_size:?}");
+                    let window = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
+                    // Rows may be scrolled away, the one in focus may not.
+                    let name = tab.rows()[row].label(tab);
+                    for name in ["DONE", "RANDOM", "UNDO", tab.label(), name] {
+                        let mut all = texts.iter().filter(|(t, _)| t == name);
+                        let seen = all.any(|(_, r)| window.contains_rect(*r));
+                        assert!(seen, "{name:?} is off screen, {at}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
 fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
     let mut session = GameSession::new_sync(Default::default(), false).unwrap();
     session.screen = Screen::Pause;
@@ -952,7 +1016,9 @@ fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
 #[test]
 fn narrow_overview_layout_draws_with_valid_panel_bounds() {
     let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    session.settings.choose_place(crate::settings::TEST_HILL);
     session.apply_command(UiCommand::GoOverview);
+    assert_eq!(session.screen, Screen::Overview);
     let ctx = egui::Context::default();
     let theme = UiTheme::load_embedded();
     for width in [640.0, 640.0, 800.0, 800.0, 1280.0] {

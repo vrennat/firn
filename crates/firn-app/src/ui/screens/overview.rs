@@ -73,11 +73,14 @@ pub(super) fn draw_overview(
             // Bold italic header.
             let (hdr_rect, _) =
                 ui.allocate_exact_size(vec2(inner_w, 34.0 * scale), egui::Sense::hover());
+            let place = (session.settings.mountain()).map_or("Test Hill", |m| m.name.as_str());
+            let back = vec2(112.0 * scale, 30.0 * scale);
+            let height = wordmark_height(place, 26.0 * scale, inner_w - back.x - 12.0 * scale);
             paint_italic_wordmark(
                 ui.painter(),
                 hdr_rect.min,
-                "MOUNTAIN",
-                26.0 * scale,
+                place,
+                height,
                 theme.text_primary(),
                 Color32::from_rgba_unmultiplied(0, 0, 0, 160),
             );
@@ -91,6 +94,13 @@ pub(super) fn draw_overview(
                 theme.accent(),
                 theme.accent_warm(),
             );
+            let back = Rect::from_min_size(pos2(hdr_rect.right() - back.x, hdr_rect.top()), back);
+            let button = egui::UiBuilder::new().max_rect(back.translate(vec2(0.0, -4.0 * scale)));
+            ui.scope_builder(button, |ui| {
+                if slant_tab(ui, theme, "MOUNTAINS", false, scale).clicked() {
+                    cmd = UiCommand::GoPlaces;
+                }
+            });
             ui.add_space(8.0 * scale);
 
             // Three slanted section tabs.
@@ -440,7 +450,7 @@ pub(super) fn draw_overview(
         bg.text(
             pos2(tx, card_rect.top() + 66.0 * scale),
             Align2::LEFT_CENTER,
-            info.tagline,
+            &info.tagline,
             FontId::proportional(11.5 * scale),
             theme.text_muted(),
         );
@@ -470,7 +480,7 @@ pub(super) fn draw_overview(
             (PromptGlyph::Confirm, "Drop In"),
             (PromptGlyph::ActionY, "Scout Drop"),
             (PromptGlyph::ActionX, "Settings"),
-            (PromptGlyph::Back, "Title"),
+            (PromptGlyph::Back, "Mountains"),
         ],
         scale,
     );

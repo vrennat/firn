@@ -1,14 +1,15 @@
 # Firn shell and renderer
 
-Run `cargo run --release -p firn-app` to start at Blue Amphitheatre in Bluebird Powder. On desktop, the app reads `cache/world.bin` if present and generates the default mountain if loading fails. Run `cargo xtask world` to build the cache. The browser builds the world locally.
+Run `cargo run --release -p firn-app` to start at the place and drop skied last, or Blue Amphitheatre on Mount Firn the first time. On desktop, the app reads the mountain from `cache/<id>.bin`, or builds and saves it if the file is missing or out of date. The browser downloads it ready built.
 
 ```sh
 cargo run --release -p firn-app -- --drop 6
+cargo run --release -p firn-app -- --mountain firn --drop 2
 cargo run --release -p firn-app -- --test-hill
 cargo run --release -p firn-app -- --smoke 10
 ```
 
-The timed window opens with the tuning panel visible. Drop numbers follow the world file.
+The timed window opens with the tuning panel visible. Drop numbers follow the file of the place. On Mount Firn:
 
 | Drop | Start |
 | --- | --- |
@@ -47,15 +48,20 @@ cargo xtask capture powder --size 3024x1964 --tier medium --frames 96 --out evid
 
 | Terrain | Scenes |
 | --- | --- |
-| World launches | `drop-1` through `drop-6` |
-| Jumps | `jump-1` and on, in the order of `jumps` in `data/mountain.ron` |
+| World launches | `drop-1` and on, looking along the first part of the line |
+| Jumps | `jump-1` and on, in the order of `jumps` in the place's file |
 | World panoramas | `summit-` and `valley-` followed by `north`, `east`, `south` or `west` |
 | World details | `couloir`, `forest`, `piste`, `powder`, `backlit-spray`, `character`, `valley` |
+| Snow spray | `spray-all`, or `spray-` followed by `straight-powder`, `turns-powder`, `stop-powder`, `stop-groomed`, `carve-groomed`, `turns-ice`, `stop-ice`, `turns-crust`, `turns-corn`, `landing`, `crash-powder`, `crash-groomed` or `turns-storm` |
 | Test Hill | `sled`, `groomed-carve`, `powder-trench`, `far-tracks`, `ice`, `vista` |
+
+`--mountain ID` draws another place than the first, and `--capture drop --mountain ID --drop N` one drop of it. The other world scenes stand at fixed positions chosen for that one.
 
 The default size is 1920×1080. Captures go to `evidence/3` for sled and `evidence/6` otherwise. Override the directory with `--out`. The binary takes `--capture SCENE --out DIR` followed by the same options. Stills advance the rider and animator at fixed intervals. The renderer draws twice at the same instant and saves the second image. It prints the maximum RGB difference and counts pixels that differ by more than one code value. No retry depends on the image contents.
 
 For repeatability on Metal, stills pass the three terrain corner indices to the fragment shader and calculate perspective weights from the pixel ray. At partly covered edges the weights are clamped to the face. The still shares geometry, coverage, materials and lighting with moving frames, which use hardware interpolation. The console GPU times cover the still. Use the CSV files for moving frame timings.
+
+The spray scenes save six moments from the player's camera and six from the side. `SHADE=1` turns the sun behind the slope, `TIME=Midday` picks a time of day, `WIND=14` sets the wind in m/s and `STATS=1` prints what the simulation throws and the time of each frame, and `BARE=1` leaves the spray out for comparison.
 
 `--frames N` continues in moving chase view. It skips 30 warm-up frames and writes N samples to CSV. Wall time includes fixed ticks, interpolation, camera, texture updates, render submission and waiting for GPU completion. It excludes PNG encoding and presentation. Capture holds scale and particle count constant. Interactive mode adjusts them under load.
 
@@ -65,9 +71,28 @@ See [frame and pass measurements](PERFORMANCE.md) for the M2 Max results and rep
 
 Run the native adapter test with `cargo test -p firn-app carved_skidded_and_deep_tracks_wrap_and_scroll -- --ignored`.
 
+### Pictures of the skier
+
+`--capture skier` makes a contact sheet, one row for each pose and look, one column for each view. Choose with `POSES` (`stand`, `glide`, `turn`, `tuck`, `stop`, `air`, `crash`, `flight`, `reach`), `VIEWS` (`front`, `quarter`, `side`, `back`, `close`, `chase`, `face`, `nape`, `feet`, `calves`, `hands`, `far`), `LOOKS` (`all` presets, the number of one, a part such as `Jacket` for all its styles, `bodies`, `patterns`, `random7`, or a text code), `SKI`, `COLUMNS`, and `CROWD=15` with `FADE=0.5` for other skiers. `CROWD` works in the scene `character` too.
+
+`RUN=run.csv AT=17.6,18.4 EYE=0.4,-4.2,1.4/3.6,1.6,1.3 firn-app --capture run --out DIR` draws moments of a logged run, each from every place.
+
+## Adding a screen
+
+A screen touches these places. The list of mountains (`Screen::Places`) is a small example of all of them.
+
+1. `game/mod.rs`: a variant of `Screen`, its focus as a field of `GameSession`, a `UiCommand` for everything a click can do, and a line in `step_frame` that calls the screen's step. If it opens from the title and from pause, give the variant a `return_to: ReturnTo` like `Settings`.
+2. `game/menus.rs`: the entry in `title_items` or `pause_items`, and a `step_...` method that turns `MenuActions` (keyboard and controller) into the same commands as the mouse.
+3. `game/commands.rs`: what each command does, and where `Back` leads.
+4. `ui/screens/NAME.rs`: a `draw_...` function that paints from the session and returns a `UiCommand`. Use `paint_panel` or the panel of `places.rs`, `slant_menu_button`, `slant_tab` and `paint_prompt_bar`. Sizes are multiplied by `scale`. Call it from `draw_screen` in `ui/screens.rs`.
+5. `shell.rs`: the name of the screen for the browser, and a picture of it in `run_scenario_shell`.
+6. What must be kept goes into `UserSettings` in `settings.rs`, with a default so that old files still open.
+
+Then run `firn-app --scenario shell --out DIR` and look at the picture, and add the screen to `every_menu_fits_the_window_at_every_size`.
+
 ## Integration
 
 - `ride.rs` owns the driver, previous snapshot, fixed-step accumulator, terrain and Test Hill dressing. Add the physical rider to `Driver` there. Keep visual marks separate from mechanical snow tiles.
-- The scene uses the active outfit in `data/character.ron`. Animation advances once per interpolated snapshot. The sound engine takes snapshot events, camera yaw, wind, altitude, storm intensity and nearby tree count.
+- `Renderer::wear` dresses the player's skier; `Renderer::others` lists other skiers, set per frame. Animation advances once per interpolated snapshot. The sound engine takes snapshot events, camera yaw, wind, altitude, storm intensity and nearby tree count.
 - `range.rs` extends the physical map with a visual apron and an eroded, world-space mesh. It uses the world's precomputed skyline for direct sunlight and evaluates a separate horizon for the distant geometry. The moving clipmap overlaps this mesh. Changes to the sun direction rebuild the lighting and ranges.
 - `data/render.ron` and `data/camera.ron` reload once a second on desktop. The browser embeds defaults and starts on Medium. F1 A/B slots stay in memory.

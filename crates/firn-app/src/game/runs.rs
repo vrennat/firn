@@ -1,6 +1,8 @@
 //! Mountain loading, drop selection, run setup and input tapes.
 
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ride::place_of;
 
 impl GameSession {
     fn prepare_test_hill(&mut self, setup: Setup) {
@@ -16,6 +18,46 @@ impl GameSession {
         if let Some(world) = old.into_world() {
             self.cached_world = Some(world);
         }
+        self.drop_infos = vec![test_hill_info()];
+    }
+
+    /// Puts the skier at the chosen place if its ground is at hand. A mountain that
+    /// was left for the Test Hill is.
+    fn stand_on_place(&mut self) -> bool {
+        let Some(mountain) = self.settings.mountain() else {
+            if self.ride.hill.world().is_some() {
+                self.prepare_test_hill(build_setup(&self.settings, &self.active_weather()));
+            }
+            self.drop_infos = vec![test_hill_info()];
+            return true;
+        };
+        self.restore_world_if_needed();
+        self.ride.place() == mountain.id
+    }
+
+    /// Goes to the chosen place, over the loading screen if it is another one than
+    /// the last.
+    pub(super) fn enter_place(&mut self, next: PostLoadTarget) {
+        if !self.stand_on_place() {
+            self.load_place(next);
+            return;
+        }
+        self.camera_cut_needed = true;
+        match next {
+            PostLoadTarget::Title => self.set_screen(Screen::Title),
+            PostLoadTarget::Overview => self.set_screen(Screen::Overview),
+            PostLoadTarget::DropIn => self.begin_drop_in(),
+        }
+    }
+
+    /// Lets go of the last mountain, so that there is only ever one in memory.
+    fn load_place(&mut self, next: PostLoadTarget) {
+        self.prepare_test_hill(build_setup(&self.settings, &self.active_weather()));
+        self.cached_world = None;
+        self.weather_key = None;
+        self.loader = None;
+        self.drop_infos = fallback_drop_infos(self.settings.mountain());
+        self.set_screen(Screen::Loading { next });
     }
 
     /// Re-applies current `UserSettings` weather/drop/ski and enters `Skiing`.
@@ -29,8 +71,7 @@ impl GameSession {
         let preset = self.active_weather();
         let setup = build_setup(&self.settings, &preset);
 
-        // Drop index 6 is the Test Hill.
-        if self.settings.drop_index >= 6 {
+        if self.settings.mountain().is_none() {
             self.prepare_test_hill(setup);
             self.finish_enter_skiing();
             return;
@@ -42,14 +83,9 @@ impl GameSession {
             snow_tune: self.snow_tune.clone(),
         };
 
-        self.restore_world_if_needed();
-
         // A failed load leaves a playable Test Hill, never a substitute mountain.
-        if self.ride.hill.world().is_none() {
-            self.loader = None;
-            self.set_screen(Screen::Loading {
-                next: PostLoadTarget::DropIn,
-            });
+        if !self.stand_on_place() {
+            self.load_place(PostLoadTarget::DropIn);
             return;
         }
 
@@ -77,7 +113,7 @@ impl GameSession {
 
         // Same weather: simply reset skier to the chosen drop point.
         if let Some(world) = self.ride.hill.world()
-            && let Ok(spawn) = drop_spawn(world, self.settings.drop_index.min(5))
+            && let Ok(spawn) = drop_spawn(world, self.settings.drop_index)
         {
             self.ride.reset_sim(
                 spawn,
@@ -99,25 +135,15 @@ impl GameSession {
             custom: self.settings.custom_weather,
             snow_tune: self.snow_tune.clone(),
         };
-        if self.settings.drop_index >= 6 {
+        let Some(mountain) = self.settings.mountain() else {
             self.prepare_test_hill(setup);
             self.finish_enter_skiing();
             return Ok(());
-        }
-        if self.ride.hill.world().is_none()
-            && let Some(world) = self.cached_world.take()
-        {
-            let spawn = drop_spawn(&world, self.settings.drop_index.min(5))?;
-            self.ride = Ride::real_mountain(
-                world,
-                spawn,
-                setup,
-                self.skier_tune.clone(),
-                self.snow_tune.clone(),
-            )?;
-        }
-        if self.ride.hill.world().is_none() {
-            return Err("Mountain unavailable".into());
+        };
+        if !self.stand_on_place() {
+            self.cached_world = None;
+            let world = loader::load_or_build(mountain, &preset, &self.snow_tune)?;
+            self.install_world(world);
         }
         if self.weather_key.as_ref() != Some(&desired_key)
             && let Some(world) = self.ride.world_mut()
@@ -127,7 +153,7 @@ impl GameSession {
             self.weather_key = Some(desired_key);
         }
         if let Some(world) = self.ride.hill.world() {
-            let spawn = drop_spawn(world, self.settings.drop_index.min(5))?;
+            let spawn = drop_spawn(world, self.settings.drop_index)?;
             self.ride.reset_sim(
                 spawn,
                 setup,
@@ -140,14 +166,7 @@ impl GameSession {
     }
 
     pub(super) fn restore_pin(&mut self) {
-        let pin = match self.ride.hill.world() {
-            Some(world) => self
-                .settings
-                .mountain_pin
-                .filter(|(seed, _)| *seed == world.seed())
-                .map(|(_, p)| p),
-            None => self.settings.test_hill_pin,
-        };
+        let pin = self.settings.pins.get(self.ride.place()).copied();
         let valid = pin.filter(|p| {
             self.ride.hill.bounds().contains(p.x, p.z)
                 && p.speed == 0.0
@@ -173,7 +192,8 @@ impl GameSession {
         &mut self,
         tape: crate::ride::RecordedRun,
     ) -> Result<(), &'static str> {
-        if tape.mountain != self.recorded_mountain() {
+        let place = place_of(&tape.place, tape.mountain.is_some());
+        if place != self.ride.place() || tape.mountain != self.recorded_mountain() {
             return Err("Select the recorded mountain and conditions first");
         }
         self.ride.start_playback(tape)?;
@@ -196,18 +216,14 @@ impl GameSession {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn restart_with_tuning(
-        &mut self,
-        (seed, spawn): (Option<u64>, firn_sim::sim::Spawn),
-    ) {
-        // Both slots share a start, but mountain and fixture coordinates are unrelated.
-        let spawn = if seed == self.ride.hill.world().map(World::seed)
-            && self.ride.hill.bounds().contains(spawn.x, spawn.z)
-        {
-            spawn
-        } else {
-            self.ride.spawn()
-        };
+    pub(crate) fn restart_with_tuning(&mut self, (place, spawn): (String, firn_sim::sim::Spawn)) {
+        // Both slots share a start, but positions mean nothing in another place.
+        let spawn =
+            if place == self.ride.place() && self.ride.hill.bounds().contains(spawn.x, spawn.z) {
+                spawn
+            } else {
+                self.ride.spawn()
+            };
         let setup = self.ride.sim().map(|s| s.setup).unwrap_or_default();
         self.ride.stop_recording();
         self.ride.reset_sim(
@@ -256,9 +272,7 @@ impl GameSession {
 
     /// Enters Scout free-flight camera above the currently selected drop point.
     pub fn enter_scout_from_overview(&mut self) {
-        if self.settings.drop_index == 6 {
-            self.prepare_test_hill(build_setup(&self.settings, &self.active_weather()));
-        } else if self.ride.hill.world().is_none() {
+        if !self.stand_on_place() {
             self.set_screen(Screen::Title);
             return;
         }
@@ -267,7 +281,7 @@ impl GameSession {
         self.play_ui(UiSound::Select);
         self.scout_from_overview = true;
         if let Some(world) = self.ride.hill.world() {
-            let idx = self.settings.drop_index.min(5);
+            let idx = self.settings.drop_index;
             if let Some(dp) = world.drop_points().get(idx) {
                 self.camera.snap_scout_to(dp.position, dp.facing);
             }
@@ -282,33 +296,30 @@ impl GameSession {
         if self.ride.hill.world().is_none()
             && let Some(world) = self.cached_world.take()
         {
-            let preset = self.active_weather();
-            let setup = build_setup(&self.settings, &preset);
-            if let Ok(spawn) = drop_spawn(&world, self.settings.drop_index.min(5))
-                && let Ok(ride) = Ride::real_mountain(
-                    world,
-                    spawn,
-                    setup,
-                    self.skier_tune.clone(),
-                    self.snow_tune.clone(),
-                )
-            {
-                self.ride = ride;
-            }
+            self.put_on(world);
         }
     }
 
-    pub(super) fn install_world(&mut self, world: World) -> Result<(), String> {
-        let spawn = drop_spawn(&world, self.settings.drop_index.min(5))?;
-        let drop_infos = build_drop_infos(&world);
+    /// Puts the skier on `world`, at the chosen drop if it is the chosen place.
+    fn put_on(&mut self, world: World) {
+        let drop = self.settings.drop_index;
+        let drop = drop.min(world.drop_points().len() - 1);
+        // There is a drop by that number, so this cannot fail.
+        let Ok(spawn) = drop_spawn(&world, drop) else {
+            return;
+        };
+        self.drop_infos = build_drop_infos(&world);
         self.ride = Ride::real_mountain(
             world,
             spawn,
             build_setup(&self.settings, &self.active_weather()),
             self.skier_tune.clone(),
             self.snow_tune.clone(),
-        )?;
-        self.drop_infos = drop_infos;
+        );
+    }
+
+    pub(super) fn install_world(&mut self, world: World) {
+        self.put_on(world);
         self.load_error = None;
         self.weather_key = Some(WeatherKey {
             weather_index: self.settings.weather_index,
@@ -316,7 +327,19 @@ impl GameSession {
             snow_tune: self.snow_tune.clone(),
         });
         self.last_snapshot = self.ride.snapshot().clone();
-        Ok(())
+    }
+
+    /// Loads the chosen mountain in the background. The menus need one behind them,
+    /// so on the Test Hill that is the first.
+    pub(super) fn start_loading(&mut self) {
+        let mountain = self.settings.mountain().unwrap_or(&mountains()[0]);
+        let mut loader = WorldLoader::new();
+        loader.start_initial_load(
+            mountain.clone(),
+            self.active_weather(),
+            self.snow_tune.clone(),
+        );
+        self.loader = Some(loader);
     }
 
     pub(super) fn step_loading(&mut self, next: PostLoadTarget) {
@@ -324,23 +347,25 @@ impl GameSession {
             // Start a retry only on the loading screen. Quitting beforehand
             // must not launch another background generation.
             if !self.quit_requested {
-                let mut loader = WorldLoader::new();
-                loader.start_initial_load(self.active_weather(), self.snow_tune.clone());
-                self.loader = Some(loader);
+                self.start_loading();
             }
             return;
         };
         if let Some(res) = loader.poll() {
             self.loader = None;
-            match res.and_then(|world| self.install_world(world)) {
-                Ok(()) => match next {
-                    PostLoadTarget::Title => {
-                        self.camera.set_mode(CamMode::Chase);
-                        self.camera.reset_cut();
-                        self.set_screen(Screen::Title);
+            match res {
+                Ok(world) => {
+                    self.install_world(world);
+                    match next {
+                        PostLoadTarget::Title => {
+                            self.camera.set_mode(CamMode::Chase);
+                            self.camera.reset_cut();
+                            self.set_screen(Screen::Title);
+                        }
+                        PostLoadTarget::Overview => self.set_screen(Screen::Overview),
+                        PostLoadTarget::DropIn => self.finish_enter_skiing(),
                     }
-                    PostLoadTarget::DropIn => self.finish_enter_skiing(),
-                },
+                }
                 Err(err) => {
                     log::error!("world load error: {err}");
                     self.load_error = Some(err);
@@ -353,65 +378,46 @@ impl GameSession {
 
 fn build_drop_infos(world: &World) -> Vec<DropInfo> {
     let valley_y = world.ground().iter().copied().fold(f32::INFINITY, f32::min) as f64;
-    let mut infos: Vec<DropInfo> = world
-        .drop_points()
-        .iter()
-        .enumerate()
-        .map(|(i, dp)| {
-            let s = world.surface(dp.position.x, dp.position.z);
-            let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees().round() as i32;
-            DropInfo {
-                name: dp.name.clone(),
-                elevation_m: dp.position.y.round() as i32,
-                vertical_m: (dp.position.y - valley_y).max(0.0).round() as i32,
-                pitch_deg: pitch,
-                tagline: DROP_TAGLINES
-                    .get(i)
-                    .copied()
-                    .unwrap_or("Alpine freeride face"),
-                is_test_hill: false,
-            }
-        })
-        .collect();
-    infos.push(DropInfo {
-        name: "Test Hill".into(),
-        elevation_m: 220,
-        vertical_m: 205,
-        pitch_deg: 25,
-        tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully",
-        is_test_hill: true,
-    });
-    infos
+    let about = |(dp, drop): (&firn_world::DropPoint, &firn_world::Descent)| {
+        let s = world.surface(dp.position.x, dp.position.z);
+        let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees().round() as i32;
+        DropInfo {
+            name: dp.name.clone(),
+            elevation_m: dp.position.y.round() as i32,
+            vertical_m: (dp.position.y - valley_y).max(0.0).round() as i32,
+            pitch_deg: pitch,
+            tagline: drop.note.clone(),
+            is_test_hill: false,
+        }
+    };
+    let drops = world.drop_points().iter().zip(&world.mountain().drops);
+    drops.map(about).collect()
 }
 
-pub(super) fn fallback_drop_infos() -> Vec<DropInfo> {
-    let names = [
-        "Summit Bowl",
-        "North Couloir",
-        "Spine Ridge",
-        "Blue Amphitheatre",
-        "Pillow Glades",
-        "Piste Express",
-    ];
-    let mut infos: Vec<DropInfo> = names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| DropInfo {
-            name: (*name).into(),
-            elevation_m: 2800 - i as i32 * 40,
-            vertical_m: 1180 - i as i32 * 40,
-            pitch_deg: 32,
-            tagline: DROP_TAGLINES[i],
-            is_test_hill: false,
-        })
-        .collect();
-    infos.push(DropInfo {
+/// What is shown until the mountain is loaded.
+pub(super) fn fallback_drop_infos(mountain: Option<&'static Arc<Mountain>>) -> Vec<DropInfo> {
+    let Some(mountain) = mountain else {
+        return vec![test_hill_info()];
+    };
+    let (low, high) = mountain.heights;
+    let about = |drop: &firn_world::Descent| DropInfo {
+        name: drop.name.clone(),
+        elevation_m: high as i32,
+        vertical_m: (high - low) as i32,
+        pitch_deg: 30,
+        tagline: drop.note.clone(),
+        is_test_hill: false,
+    };
+    mountain.drops.iter().map(about).collect()
+}
+
+fn test_hill_info() -> DropInfo {
+    DropInfo {
         name: "Test Hill".into(),
         elevation_m: 220,
         vertical_m: 205,
         pitch_deg: 25,
-        tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully",
+        tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully".into(),
         is_test_hill: true,
-    });
-    infos
+    }
 }

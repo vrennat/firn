@@ -1,6 +1,6 @@
-@group(2) @binding(0) var<storage,read> ringIds:array<u32>;
-@group(2) @binding(1) var<storage,read> peaks:array<f32>;
-@group(2) @binding(2) var<storage,read> peakIds:array<u32>;
+@group(3) @binding(0) var<storage,read> ringIds:array<u32>;
+@group(3) @binding(1) var<storage,read> peaks:array<f32>;
+@group(3) @binding(2) var<storage,read> peakIds:array<u32>;
 
 struct Face {
     @invariant @builtin(position) pos:vec4f,

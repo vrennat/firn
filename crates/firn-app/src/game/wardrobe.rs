@@ -1,0 +1,739 @@
+//! Choosing what the skier looks like: tabs and rows, undo, and the skier who
+//! stands on a block of snow in front of the mountain meanwhile. The look
+//! itself is `settings.look`, so every change is worn and saved at once.
+
+use super::*;
+use crate::character::{
+    draw::Shown,
+    look::{Body, DYES, Dye, Look, PARTS, Part, Pattern, SKIN_TONES, presets},
+    model::Model,
+};
+
+/// How the skier is shown, from `data/wardrobe.ron`.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+struct Tuning {
+    fov: f64,
+    spin: f64,
+    rest: f64,
+    sun_side: f64,
+    direct: [f32; 3],
+    ambient: [f32; 3],
+    exposure: f32,
+    whole: Shot,
+    head: Shot,
+    upper: Shot,
+    back: Shot,
+    legs: Shot,
+    feet: Shot,
+    skis: Shot,
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+struct Shot {
+    at: f64,
+    away: f64,
+    above: f64,
+    turn: f64,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        ron::from_str(include_str!("../../../../data/wardrobe.ron")).expect("data/wardrobe.ron")
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    /// Ready-made skiers and the text code.
+    #[default]
+    Looks,
+    Body,
+    Part(Part),
+}
+
+impl Tab {
+    pub const COUNT: usize = PARTS + 2;
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        [Self::Looks, Self::Body]
+            .into_iter()
+            .chain(Part::ALL.map(Self::Part))
+    }
+
+    fn step(self, by: usize) -> Self {
+        let at = Self::all().position(|t| t == self).unwrap_or(0);
+        Self::all().nth((at + by) % Self::COUNT).unwrap_or_default()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Looks => "Looks",
+            Self::Body => "Body",
+            Self::Part(part) => part.label(),
+        }
+    }
+
+    pub fn rows(self) -> Vec<Row> {
+        match self {
+            Self::Looks => (0..presets().len())
+                .map(Row::Preset)
+                .chain([Row::Copy, Row::Paste])
+                .collect(),
+            Self::Body => vec![Row::Height, Row::Build, Row::Shape, Row::Skin],
+            Self::Part(part) => {
+                let pattern = (part.patterns().len() > 1).then_some(Row::Pattern);
+                std::iter::once(Row::Style)
+                    .chain(pattern)
+                    .chain((0..part.dyes().len()).map(Row::Dye))
+                    .collect()
+            }
+        }
+    }
+
+    /// Cells side by side when the rows are laid out as a grid.
+    pub fn columns(self) -> usize {
+        if self == Self::Looks { 2 } else { 1 }
+    }
+}
+
+/// One thing to choose. What it means depends on the tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    Preset(usize),
+    Copy,
+    Paste,
+    Height,
+    Build,
+    Shape,
+    Skin,
+    Style,
+    Pattern,
+    Dye(usize),
+}
+
+/// Colours side by side in the palette: two families of eight.
+pub const PALETTE_COLUMNS: usize = 16;
+
+impl Row {
+    pub fn label(self, tab: Tab) -> &'static str {
+        match (self, tab) {
+            (Self::Preset(i), _) => &presets()[i].name,
+            (Self::Copy, _) => "Copy code",
+            (Self::Paste, _) => "Paste code",
+            (Self::Height, _) => "Height",
+            (Self::Build, _) => "Build",
+            (Self::Shape, _) => "Hips to shoulders",
+            (Self::Skin, _) => "Skin",
+            (Self::Style, _) => "Style",
+            (Self::Pattern, _) => "Pattern",
+            (Self::Dye(i), Tab::Part(part)) => part.dyes()[i],
+            (Self::Dye(_), _) => "Colour",
+        }
+    }
+
+    /// How many values there are to step through. None for a button.
+    pub fn count(self, tab: Tab) -> usize {
+        match (self, tab) {
+            (Self::Height | Self::Build | Self::Shape, _) => Body::STEPS.into(),
+            (Self::Skin, _) => SKIN_TONES.len(),
+            (Self::Style, Tab::Part(part)) => part.styles().len(),
+            (Self::Pattern, Tab::Part(part)) => part.patterns().len(),
+            (Self::Dye(_), Tab::Part(_)) => DYES.len(),
+            _ => 0,
+        }
+    }
+
+    pub fn is_slider(self) -> bool {
+        matches!(self, Self::Height | Self::Build | Self::Shape)
+    }
+
+    pub fn value(self, tab: Tab, look: &Look) -> usize {
+        match (self, tab) {
+            (Self::Height, _) => look.body.height.into(),
+            (Self::Build, _) => look.body.build.into(),
+            (Self::Shape, _) => look.body.shape.into(),
+            (Self::Skin, _) => look.skin.into(),
+            (Self::Style, Tab::Part(part)) => look.part(part).style.into(),
+            (Self::Pattern, Tab::Part(part)) => {
+                let pattern = look.part(part).pattern;
+                let mut all = part.patterns().iter();
+                all.position(|&p| p == pattern).unwrap_or(0)
+            }
+            (Self::Dye(i), Tab::Part(part)) => look.part(part).dyes[i].0.into(),
+            _ => 0,
+        }
+    }
+
+    fn set(self, tab: Tab, look: &mut Look, value: usize) {
+        let small = value as u8;
+        match (self, tab) {
+            (Self::Preset(i), _) => *look = presets()[i].look,
+            (Self::Height, _) => look.body.height = small,
+            (Self::Build, _) => look.body.build = small,
+            (Self::Shape, _) => look.body.shape = small,
+            (Self::Skin, _) => look.skin = small,
+            (Self::Style, Tab::Part(part)) => look.part_mut(part).style = small,
+            (Self::Pattern, Tab::Part(part)) => {
+                let patterns: &[Pattern] = part.patterns();
+                look.part_mut(part).pattern = patterns[value.min(patterns.len() - 1)];
+            }
+            (Self::Dye(i), Tab::Part(part)) => look.part_mut(part).dyes[i] = Dye(small),
+            _ => {}
+        }
+        *look = look.sanitized();
+    }
+}
+
+/// What a click, a key or a button does in the wardrobe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dress {
+    Tab(Tab),
+    /// Moves the focus to a row.
+    Focus(usize),
+    Set(Row, usize),
+    Random,
+    Undo,
+    Copy,
+    Paste,
+}
+
+/// Changes of one row that follow each other this fast are undone together, s.
+const ONE_CHANGE: f64 = 0.7;
+const UNDO_STEPS: usize = 100;
+
+pub struct Wardrobe {
+    pub tab: Tab,
+    pub row: usize,
+    /// The arrows move through the colours of the row and not between rows.
+    pub in_palette: bool,
+    /// Where the free part of the window has its middle, -1 to 1, and the
+    /// window's width over its height. The screen tells.
+    pub stage: [f32; 2],
+    cfg: Tuning,
+    model: Model,
+    shown: Option<Shown>,
+    past: Vec<Look>,
+    /// Row and time of the last change.
+    changed: Option<(Tab, Row, f64)>,
+    clock: f64,
+    seed: u64,
+    /// Middle of the block of snow, and the way the camera looks.
+    place: DVec3,
+    ahead: DVec3,
+    shot: Shot,
+    turn: f64,
+    /// The side a part is seen from, until the skier has turned there.
+    goal: Option<f64>,
+    zoom: f64,
+    /// When the skier last stood still on purpose.
+    touched: f64,
+    /// The picture to return to.
+    view: View,
+}
+
+/// Difference between two angles, -pi to pi.
+fn angle_to(from: f64, to: f64) -> f64 {
+    let d = to - from;
+    d - (d / std::f64::consts::TAU).round() * std::f64::consts::TAU
+}
+
+impl Wardrobe {
+    fn new(settings: &UserSettings, hill: &dyn Terrain, view: View) -> Self {
+        let cfg = Tuning::default();
+        let sun = settings.time_of_day.lighting().0.map(f64::from);
+        let sun = DVec2::new(sun[0], sun[2]).normalize_or(DVec2::X);
+        // The sun stands behind the camera and to its side. Of the two sides
+        // take the one that looks more down the valley.
+        let turned = |a: f64| DVec2::from_angle(a.to_radians()).rotate(-sun);
+        let (one, other) = (turned(cfg.sun_side), turned(-cfg.sun_side));
+        let ahead = if one.y > other.y { one } else { other };
+        // Off the side of the map, where no slope puts it in the shade, at a
+        // height that has the whole mountain behind the skier.
+        let b = hill.bounds();
+        let middle = DVec2::new(b.min_x + b.max_x, b.min_z + b.max_z) * 0.5;
+        let half = DVec2::new(b.max_x - b.min_x, b.max_z - b.min_z) * 0.5;
+        let across = (0..81).map(|i| {
+            let at = DVec2::new(f64::from(i % 9) / 4. - 1., f64::from(i / 9) / 4. - 1.) * 0.98;
+            hill.height(middle.x + at.x * half.x, middle.y + at.y * half.y)
+        });
+        let (low, high) = across.fold((f64::MAX, f64::MIN), |(l, h), y| (l.min(y), h.max(y)));
+        let place = middle - ahead * (half.length() + 60.);
+        let shot = cfg.whole;
+        Self {
+            tab: Tab::default(),
+            row: 0,
+            in_palette: false,
+            stage: [0.45, 1.6],
+            model: Model::new(settings.ski),
+            shown: None,
+            past: vec![],
+            changed: None,
+            clock: 0.,
+            seed: crate::shell::now().to_bits(),
+            place: DVec3::new(place.x, low + (high - low) * 0.62 + 20., place.y),
+            ahead: DVec3::new(ahead.x, 0., ahead.y),
+            turn: shot.turn,
+            shot,
+            goal: None,
+            zoom: 1.,
+            touched: 0.,
+            view,
+            cfg,
+        }
+    }
+
+    /// Turns the skier by hand.
+    pub fn turn_by(&mut self, radians: f64) {
+        if radians != 0. {
+            self.turn += radians;
+            self.goal = None;
+            self.touched = self.clock;
+        }
+    }
+
+    pub fn zoom_by(&mut self, factor: f64) {
+        self.zoom = (self.zoom * factor).clamp(0.55, 1.35);
+    }
+
+    fn wanted(&self) -> Shot {
+        let c = &self.cfg;
+        match self.tab {
+            Tab::Looks | Tab::Body => c.whole,
+            Tab::Part(part) => match part {
+                Part::Hair | Part::Headwear | Part::Eyewear | Part::Face | Part::Scarf => c.head,
+                Part::Jacket | Part::Gloves => c.upper,
+                Part::Pack => c.back,
+                Part::Trousers => c.legs,
+                Part::Boots => c.feet,
+                Part::Skis => c.skis,
+                Part::Poles => c.whole,
+            },
+        }
+    }
+
+    fn open(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.row = 0;
+        self.in_palette = false;
+        self.zoom = 1.;
+        self.changed = None;
+        self.goal = Some(self.wanted().turn);
+    }
+
+    /// Keeps the look from before a change, once for a quick row of changes.
+    fn remember(&mut self, before: Look, row: Option<Row>) {
+        let now = self.clock;
+        let same = |(tab, r, t)| tab == self.tab && Some(r) == row && now - t < ONE_CHANGE;
+        if !(self.changed.is_some_and(same) && !self.past.is_empty()) {
+            if self.past.len() == UNDO_STEPS {
+                self.past.remove(0);
+            }
+            self.past.push(before);
+        }
+        self.changed = row.map(|r| (self.tab, r, now));
+    }
+
+    /// Moves skier and camera on and gives the picture.
+    fn advance(&mut self, look: &Look, dt: f64, still: bool) -> View {
+        self.clock += dt;
+        let want = self.wanted();
+        let ease = if still { 1. } else { 1. - (-dt * 6.).exp() };
+        let s = &mut self.shot;
+        s.at += (want.at - s.at) * ease;
+        s.away += (want.away - s.away) * ease;
+        s.above += (want.above - s.above) * ease;
+        if let Some(goal) = self.goal {
+            let left = angle_to(self.turn, goal);
+            self.turn += left * ease;
+            self.touched = self.clock;
+            if left.abs() < 0.02 {
+                self.goal = None;
+            }
+        } else if self.clock - self.touched > self.cfg.rest && !still {
+            self.turn += self.cfg.spin * dt;
+        }
+        let toward = (-self.ahead.x).atan2(-self.ahead.z);
+        self.shown = Some(self.model.show(look, dt, self.place, toward + self.turn));
+
+        let size = f64::from(look.body.scale());
+        let target = self.place + DVec3::Y * self.shot.at * size;
+        let away = self.shot.away * size.max(0.95) * self.zoom;
+        let eye = target - self.ahead * away + DVec3::Y * self.shot.above;
+        let half = (self.cfg.fov.to_radians() * 0.5).tan();
+        let [x, aspect] = self.stage.map(f64::from);
+        let aside = (x * aspect * half).atan();
+        let direct = (target - eye).normalize();
+        View {
+            eye,
+            direction: glam::DQuat::from_rotation_y(aside) * direct,
+            fov: self.cfg.fov,
+            ..Default::default()
+        }
+    }
+}
+
+impl GameSession {
+    /// The skier of the wardrobe while it is open.
+    pub fn model(&self) -> Option<Shown> {
+        self.wardrobe.as_ref()?.shown.clone()
+    }
+
+    pub(super) fn open_wardrobe(&mut self, return_to: ReturnTo) {
+        let room = Wardrobe::new(&self.settings, &*self.ride.hill, self.last_view);
+        self.wardrobe = Some(Box::new(room));
+        self.set_screen(Screen::Wardrobe { return_to });
+        self.sync_settings_to_subsystems();
+        self.show_model(0.);
+    }
+
+    /// Whatever screen comes next gets its own light and picture back.
+    pub(super) fn leave_wardrobe(&mut self) {
+        if let Some(room) = self.wardrobe.take() {
+            self.last_view = room.view;
+        }
+    }
+
+    /// Clear daylight, whatever the weather outside.
+    pub(super) fn light_wardrobe(&mut self) {
+        if let Some(room) = &self.wardrobe {
+            let to = &mut self.render_cfg;
+            to.direct = room.cfg.direct;
+            to.ambient = room.cfg.ambient;
+            to.exposure = room.cfg.exposure;
+            to.storm = 0.;
+            to.snowfall = 0.;
+            to.spindrift = 0.;
+        }
+    }
+
+    fn show_model(&mut self, dt: f64) {
+        if let Some(room) = &mut self.wardrobe {
+            let still = self.settings.reduced_motion;
+            self.last_view = room.advance(&self.settings.look, dt, still);
+        }
+    }
+
+    pub(super) fn step_wardrobe(&mut self, dt: f64, look: DVec2, actions: MenuActions) {
+        let Some(room) = &mut self.wardrobe else {
+            return;
+        };
+        room.turn_by(look.x * dt * 2.6);
+        let tab = room.tab;
+        let rows = tab.rows();
+        let row = rows[room.row.min(rows.len() - 1)];
+        let across = i32::from(actions.right) - i32::from(actions.left);
+        let down = i32::from(actions.down) - i32::from(actions.up);
+        let count = row.count(tab);
+        let to = |by: i32| {
+            let now = row.value(tab, &self.settings.look) as i32;
+            let last = count.max(1) as i32;
+            let to = if row.is_slider() {
+                (now + by).clamp(0, last - 1)
+            } else {
+                (now + by).rem_euclid(last)
+            };
+            Dress::Set(row, to as usize)
+        };
+        let command = if actions.back {
+            if !room.in_palette {
+                self.apply_command(UiCommand::Back);
+                return;
+            }
+            room.in_palette = false;
+            None
+        } else if actions.tab_prev {
+            Some(Dress::Tab(tab.step(Tab::COUNT - 1)))
+        } else if actions.tab_next {
+            Some(Dress::Tab(tab.step(1)))
+        } else if actions.action_x {
+            Some(Dress::Random)
+        } else if actions.action_y {
+            Some(Dress::Undo)
+        } else if actions.copy {
+            Some(Dress::Copy)
+        } else if actions.paste {
+            Some(Dress::Paste)
+        } else if room.in_palette {
+            if actions.confirm {
+                room.in_palette = false;
+            }
+            let by = across + down * PALETTE_COLUMNS as i32;
+            (by != 0).then(|| to(by))
+        } else if actions.confirm {
+            match row {
+                Row::Dye(_) => {
+                    room.in_palette = true;
+                    None
+                }
+                Row::Preset(_) => Some(Dress::Set(row, 0)),
+                Row::Copy => Some(Dress::Copy),
+                Row::Paste => Some(Dress::Paste),
+                _ => Some(to(1)),
+            }
+        } else if across != 0 && tab.columns() == 1 {
+            Some(to(across))
+        } else if across != 0 || down != 0 {
+            let by = across + down * tab.columns() as i32;
+            let next = room.row as i32 + by;
+            let last = rows.len() as i32;
+            // From the last row to the first and back.
+            Some(Dress::Focus(next.rem_euclid(last) as usize))
+        } else {
+            None
+        };
+        if let Some(command) = command {
+            self.scroll_to_focus = true;
+            self.dress(command);
+        }
+        self.show_model(dt);
+    }
+
+    pub(super) fn dress(&mut self, command: Dress) {
+        let Some(room) = &mut self.wardrobe else {
+            return;
+        };
+        let before = self.settings.look;
+        match command {
+            Dress::Tab(tab) => {
+                if tab != room.tab {
+                    room.open(tab);
+                    self.scroll_to_focus = true;
+                    self.play_ui(UiSound::Move);
+                }
+            }
+            Dress::Focus(row) => {
+                if row != room.row {
+                    room.row = row;
+                    room.in_palette = false;
+                    self.play_ui(UiSound::Move);
+                }
+            }
+            Dress::Set(row, value) => {
+                // A click also moves the focus to what it changes.
+                if let Some(at) = room.tab.rows().iter().position(|&r| r == row) {
+                    room.row = at;
+                }
+                let mut look = before;
+                row.set(room.tab, &mut look, value);
+                self.change_look(look, Some(row));
+            }
+            Dress::Random => {
+                // Not the skier who is there already.
+                room.seed = room.seed.wrapping_mul(0x5851_f42d_4c95_7f2d) | 1;
+                room.seed = room.seed.rotate_left(17);
+                let look = Look::random(room.seed);
+                self.change_look(look, None);
+            }
+            Dress::Undo => match room.past.pop() {
+                Some(look) => {
+                    room.changed = None;
+                    self.settings.look = look;
+                    self.settings_dirty = true;
+                    self.play_ui(UiSound::Back);
+                }
+                None => self.show_banner("Nothing to undo", 1.6),
+            },
+            Dress::Copy => {
+                let done = crate::clipboard::copy(&before.code());
+                let said = if done {
+                    "Code copied"
+                } else {
+                    "No clipboard here"
+                };
+                self.play_ui(UiSound::Select);
+                self.show_banner(said, 2.);
+            }
+            Dress::Paste => match crate::clipboard::paste() {
+                Some(text) => self.wear_code(&text),
+                None => self.show_banner("The clipboard is empty", 2.),
+            },
+        }
+    }
+
+    /// Puts on what a text code says, or says what is wrong with it.
+    pub(crate) fn wear_code(&mut self, text: &str) {
+        match Look::from_code(text) {
+            Ok(look) => {
+                self.change_look(look, None);
+                self.show_banner("Look put on", 2.);
+            }
+            Err(e) => {
+                self.play_ui(UiSound::Back);
+                self.show_banner(e.to_string(), 2.6);
+            }
+        }
+    }
+
+    fn change_look(&mut self, look: Look, row: Option<Row>) {
+        let before = self.settings.look;
+        if look == before {
+            return;
+        }
+        if let Some(room) = &mut self.wardrobe {
+            room.remember(before, row);
+        }
+        self.settings.look = look;
+        self.settings_dirty = true;
+        self.play_ui(UiSound::Move);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    const DT: f64 = 1. / 60.;
+
+    fn open() -> GameSession {
+        let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+        session.screen = Screen::Pause;
+        session.apply_command(UiCommand::OpenWardrobe);
+        session
+    }
+
+    fn press(session: &mut GameSession, set: impl Fn(&mut MenuActions)) {
+        let mut actions = MenuActions::default();
+        set(&mut actions);
+        session.step_frame(DT, InputFrame::default(), DVec2::ZERO, actions);
+    }
+
+    /// Longer than changes of one row belong together.
+    fn wait(session: &mut GameSession) {
+        for _ in 0..60 {
+            press(session, |_| {});
+        }
+    }
+
+    fn room(session: &GameSession) -> &Wardrobe {
+        session.wardrobe.as_ref().unwrap()
+    }
+
+    #[test]
+    fn every_row_changes_the_look_with_keys_alone_and_undo_goes_all_the_way_back() {
+        let mut session = open();
+        session.settings.look = Look::random(4);
+        let first = session.settings.look;
+        let mut changes = 0;
+        for tab in Tab::all() {
+            assert_eq!(room(&session).tab, tab);
+            for (i, row) in tab.rows().into_iter().enumerate() {
+                assert_eq!(room(&session).row, i, "{tab:?}");
+                let before = session.settings.look;
+                if row.count(tab) > 1 {
+                    // A slider that is full stays where it is.
+                    let full = row.value(tab, &before) + 1 == row.count(tab);
+                    press(&mut session, |a| {
+                        a.left = full;
+                        a.right = !full;
+                    });
+                    assert_ne!(session.settings.look, before, "{tab:?} {row:?}");
+                    changes += 1;
+                    wait(&mut session);
+                }
+                press(&mut session, |a| {
+                    a.right = tab.columns() == 2;
+                    a.down = tab.columns() == 1;
+                });
+            }
+            press(&mut session, |a| a.tab_next = true);
+        }
+        assert_eq!(room(&session).tab, Tab::Looks, "once around");
+        assert!(changes > 40 && session.settings_dirty, "{changes}");
+        for _ in 0..changes {
+            assert_ne!(session.settings.look, first);
+            press(&mut session, |a| a.action_y = true);
+        }
+        assert_eq!(session.settings.look, first);
+        press(&mut session, |a| a.action_y = true);
+        assert_eq!(session.settings.look, first, "nothing left to undo");
+    }
+
+    #[test]
+    fn quick_steps_through_one_row_are_undone_together() {
+        let mut session = open();
+        session.dress(Dress::Tab(Tab::Part(Part::Jacket)));
+        let first = session.settings.look;
+        for _ in 0..5 {
+            press(&mut session, |a| a.right = true);
+        }
+        session.dress(Dress::Undo);
+        assert_eq!(session.settings.look, first);
+    }
+
+    #[test]
+    fn colours_are_picked_in_two_directions_and_back_closes_the_palette_first() {
+        let mut session = open();
+        let tab = Tab::Part(Part::Jacket);
+        session.dress(Dress::Tab(tab));
+        let main = Row::Dye(0);
+        session.dress(Dress::Set(main, 5));
+        assert_eq!(
+            tab.rows()[room(&session).row],
+            main,
+            "a click takes the focus"
+        );
+        press(&mut session, |a| a.confirm = true);
+        press(&mut session, |a| a.down = true);
+        press(&mut session, |a| a.left = true);
+        let now = main.value(tab, &session.settings.look);
+        assert_eq!(now, 5 + PALETTE_COLUMNS - 1);
+        press(&mut session, |a| a.back = true);
+        assert!(!room(&session).in_palette);
+        assert!(matches!(session.screen, Screen::Wardrobe { .. }));
+    }
+
+    #[test]
+    fn a_code_dresses_the_skier_and_a_broken_one_changes_nothing() {
+        let mut session = open();
+        let friend = Look::random(77);
+        session.wear_code(&format!("  {}\n", friend.code()));
+        assert_eq!(session.settings.look, friend);
+        let long = "F1".repeat(5000);
+        for bad in ["", "F1", "hello", "\u{1F3BF}\u{0}", long.as_str()] {
+            session.wear_code(bad);
+            assert_eq!(session.settings.look, friend, "{bad:.20}");
+        }
+        session.dress(Dress::Undo);
+        assert_ne!(session.settings.look, friend);
+    }
+
+    #[test]
+    fn the_run_and_its_picture_are_untouched_behind_the_wardrobe() {
+        let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+        session.screen = Screen::Pause;
+        press(&mut session, |_| {});
+        let (view, light) = (session.last_view, session.render_cfg);
+        let tick = session.last_snapshot.tick;
+        session.apply_command(UiCommand::OpenWardrobe);
+        wait(&mut session);
+        assert!(session.model().is_some());
+        assert_ne!(session.last_view.eye, view.eye);
+        press(&mut session, |a| a.back = true);
+        assert_eq!(session.screen, Screen::Pause);
+        assert!(session.model().is_none() && session.wardrobe.is_none());
+        assert_eq!(session.last_view.eye, view.eye);
+        assert_eq!(session.last_snapshot.tick, tick);
+        assert_eq!(session.render_cfg.exposure, light.exposure);
+        assert_eq!(session.render_cfg.direct, light.direct);
+    }
+
+    #[test]
+    fn the_skier_turns_by_itself_but_waits_while_turned_by_hand() {
+        let mut session = open();
+        for _ in 0..300 {
+            press(&mut session, |_| {});
+        }
+        let turn = room(&session).turn;
+        wait(&mut session);
+        assert!(room(&session).turn > turn + 0.1);
+        session.wardrobe.as_mut().unwrap().turn_by(0.5);
+        let turn = room(&session).turn;
+        wait(&mut session);
+        assert_eq!(room(&session).turn, turn);
+        session.settings.reduced_motion = true;
+        for _ in 0..600 {
+            press(&mut session, |_| {});
+        }
+        assert_eq!(room(&session).turn, turn, "reduced motion");
+    }
+}

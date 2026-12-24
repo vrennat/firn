@@ -59,7 +59,7 @@ struct Game {
     focused: bool,
     previous: f64,
     start: f64,
-    reload: [Reload; 3],
+    reload: [Reload; 4],
     check: f64,
     settings_retry_at: f64,
     budget: Budget,
@@ -78,7 +78,7 @@ struct Game {
 }
 
 impl Game {
-    async fn new(window: Arc<Window>, initial_drop: Option<usize>) -> Result<Self, String> {
+    async fn new(window: Arc<Window>, choice: crate::Choice) -> Result<Self, String> {
         let instance = wgpu::Instance::default();
         let surface = instance
             .create_surface(window.clone())
@@ -110,8 +110,9 @@ impl Game {
         let ui = UiOverlay::new_windowed(&gpu, &window, cfg.format);
 
         let storage = default_storage();
-        let user_settings = UserSettings::load(&*storage);
-        let session = GameSession::new_async(user_settings, initial_drop);
+        let mut user_settings = UserSettings::load(&*storage);
+        choice.apply(&mut user_settings);
+        let session = GameSession::new_async(user_settings);
 
         let haptics_cfg =
             HapticsConfig::from_ron(crate::haptics::DEFAULT_HAPTICS_RON).unwrap_or_default();
@@ -249,6 +250,7 @@ impl Game {
         if time >= self.check {
             self.check = time + 1.;
             self.reload[0].update("render.ron", &mut self.session.render_cfg);
+            self.reload[3].update("spray.ron", &mut self.renderer.particles.looks);
             self.reload[1].update("camera.ron", &mut self.session.camera.cfg);
             self.reload[2].update("ui.ron", &mut self.ui.theme);
             self.session.sync_settings_to_subsystems();
@@ -381,7 +383,9 @@ impl Game {
                     .ride
                     .hill
                     .obstacles(s.com.x, s.com.z, 18., &mut |o| {
-                        trees += i32::from(o.kind == firn_sim::terrain::ObstacleKind::Tree);
+                        trees += i32::from(
+                            o.kind == firn_sim::terrain::ObstacleKind::Tree && o.is_whole(),
+                        );
                     });
                 let env = Ambience {
                     wind_speed: self.renderer.cfg.wind,
@@ -404,7 +408,8 @@ impl Game {
             let view = self.session.view();
             let (clear_spray, spray) = self.session.take_pending_spray();
             if clear_spray || !spray.is_empty() {
-                self.renderer.emit_spray(&self.gpu, clear_spray, &spray);
+                self.renderer
+                    .emit_spray(&self.gpu, &*self.session.ride.hill, clear_spray, &spray);
             }
             let reset_clip_snow = self.session.take_reset_clip_snow();
             let (reset_grooves, mut queued_marks) = self.session.take_pending_marks();
@@ -418,6 +423,8 @@ impl Game {
             };
             let (distance, aperture) = self.session.focus();
             self.renderer.set_dof(distance, aperture);
+            self.renderer.wear(&self.session.settings.look);
+            self.renderer.model = self.session.model();
             let replay_tiles = self.session.replay_tiles.as_mut();
             self.renderer.draw_with_snow(
                 &self.gpu,
@@ -500,6 +507,7 @@ impl Game {
             let screen_name = match self.session.screen {
                 Screen::Loading { .. } => "Loading",
                 Screen::Title => "Title",
+                Screen::Places => "Places",
                 Screen::Overview => "Overview",
                 Screen::Skiing => "Skiing",
                 Screen::LookBack => "LookBack",
@@ -507,6 +515,7 @@ impl Game {
                 Screen::Pause => "Pause",
                 Screen::Settings { .. } => "Settings",
                 Screen::Controls { .. } => "Controls",
+                Screen::Wardrobe { .. } => "Wardrobe",
             };
             let prog = self.session.load_progress();
             crate::web_runtime::notify_progress(prog.fraction, &prog.stage, screen_name);
@@ -609,7 +618,7 @@ impl Game {
 }
 
 struct App {
-    drop: Option<usize>,
+    choice: crate::Choice,
     game: Rc<RefCell<Option<Game>>>,
     smoke: Option<f64>,
     started: bool,
@@ -644,9 +653,9 @@ impl ApplicationHandler for App {
         let slot = self.game.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let smoke = self.smoke.is_some();
-        let drop = self.drop;
+        let choice = self.choice.clone();
         let init = async move {
-            match Game::new(window, drop).await {
+            match Game::new(window, choice).await {
                 Ok(game) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     let game = {
@@ -701,7 +710,9 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 g.draw(el);
                 // A smoke test of a drop has nobody to press the button.
-                if self.smoke.is_some() && self.drop.is_some() && g.session.screen == Screen::Title
+                if self.smoke.is_some()
+                    && self.choice != Default::default()
+                    && g.session.screen == Screen::Title
                 {
                     g.session.begin_drop_in();
                 }
@@ -784,10 +795,10 @@ impl ApplicationHandler for App {
     }
 }
 
-pub fn run(smoke: Option<f64>, drop: Option<usize>) -> Result<(), String> {
+pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let app = App {
-        drop,
+        choice,
         game: Default::default(),
         smoke,
         started: false,
@@ -887,10 +898,12 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         }
         let (clear_spray, spray) = session.take_pending_spray();
         if clear_spray || !spray.is_empty() {
-            renderer.emit_spray(&gpu, clear_spray, &spray);
+            renderer.emit_spray(&gpu, &*session.ride.hill, clear_spray, &spray);
         }
         let snap = session.last_snapshot.clone();
         let view = session.view();
+        renderer.wear(&session.settings.look);
+        renderer.model = session.model();
         renderer.draw(&gpu, &target, size, &mut session.ride, &snap, view);
         ui.draw_headless(&gpu, &target, size, pixels_per_point, session, device);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();
@@ -913,13 +926,12 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     let emit = |renderer: &mut Renderer, session: &mut GameSession| {
         let (clear_spray, spray) = session.take_pending_spray();
         if clear_spray || !spray.is_empty() {
-            renderer.emit_spray(&gpu, clear_spray, &spray);
+            renderer.emit_spray(&gpu, &*session.ride.hill, clear_spray, &spray);
         }
-        renderer.particles.emit(
-            &gpu.queue,
-            session.ride.snow().2,
-            session.last_snapshot.time,
-        );
+        let (hill, _, spray, _) = session.ride.snow();
+        renderer
+            .particles
+            .emit(&gpu.queue, hill, spray, session.last_snapshot.time);
     };
 
     // 1. Title screen over live attract skiing (exercise PlayStation controller display).
@@ -946,7 +958,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
 
-    // 2. Mountain overview framing the 3D mountain and selected drop point.
+    // 2. Where to ski, then the overview framing the 3D mountain and selected drop point.
     session.step_frame(
         dt,
         InputFrame::default(),
@@ -956,6 +968,38 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             ..Default::default()
         },
     );
+    session.step_frame(
+        dt,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            confirm: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(session.screen, Screen::Places);
+    for (place, name) in crate::game::places::places()
+        .iter()
+        .zip(["02-places", "02-next-place"])
+    {
+        assert_eq!(
+            place.id,
+            crate::game::places::places()[session.places_focus].id
+        );
+        capture(
+            name,
+            &mut session,
+            &mut renderer,
+            &mut ui,
+            InputDevice::Gamepad,
+        )?;
+        let down = MenuActions {
+            down: true,
+            ..Default::default()
+        };
+        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, down);
+    }
+    session.apply_command(UiCommand::SelectPlace(0));
     session.step_frame(
         dt,
         InputFrame::default(),
@@ -1359,6 +1403,36 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
     session.apply_command(UiCommand::Back);
+    {
+        use crate::character::look::Part;
+        use crate::game::wardrobe::{Dress, Row, Tab};
+        session.apply_command(UiCommand::OpenWardrobe);
+        let dress = |d| UiCommand::Dress(d);
+        for (preset, tab, device) in [
+            (0, Tab::Looks, InputDevice::KeyboardMouse),
+            (8, Tab::Body, InputDevice::Gamepad),
+            (3, Tab::Part(Part::Headwear), InputDevice::Gamepad),
+            (7, Tab::Part(Part::Jacket), InputDevice::KeyboardMouse),
+            (9, Tab::Part(Part::Skis), InputDevice::KeyboardMouse),
+        ] {
+            session.apply_command(dress(Dress::Tab(Tab::Looks)));
+            session.apply_command(dress(Dress::Set(Row::Preset(preset), 0)));
+            session.apply_command(dress(Dress::Tab(tab)));
+            for _ in 0..90 {
+                let none = MenuActions::default();
+                session.step_frame(dt, InputFrame::default(), DVec2::ZERO, none);
+            }
+            let name = format!("13b-skier-{}", tab.label().to_lowercase());
+            // The first picture finds out where the free part of the window is.
+            for _ in 0..2 {
+                capture(&name, &mut session, &mut renderer, &mut ui, device)?;
+                let none = MenuActions::default();
+                session.step_frame(0., InputFrame::default(), DVec2::ZERO, none);
+            }
+        }
+        session.apply_command(UiCommand::Back);
+        assert_eq!(session.screen, Screen::Pause);
+    }
     verify_mountain_recording(&mut session)?;
     // Navigate to Quit using the same edge actions as the keyboard and pad.
     for actions in [

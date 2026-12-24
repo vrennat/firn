@@ -61,6 +61,9 @@ pub struct MenuActions {
     pub look_back: bool,
     pub action_x: bool,
     pub action_y: bool,
+    /// For text codes: C and V, with or without a command key.
+    pub copy: bool,
+    pub paste: bool,
     pub slow_mo: bool,
     pub free_orbit: bool,
     pub tuning_toggle: bool,
@@ -586,6 +589,8 @@ impl Controls {
                 || pad_edge(pad.select, self.prev_pad.select),
             action_x: key_edge(KeyX) || key_edge(KeyR) || pad_edge(pad.west, self.prev_pad.west),
             action_y: key_edge(KeyY) || key_edge(KeyP) || pad_edge(pad.north, self.prev_pad.north),
+            copy: key_edge(KeyC),
+            paste: key_edge(KeyV),
             slow_mo: key_edge(KeyT) || pad_edge(pad.west, self.prev_pad.west),
             free_orbit: key_edge(KeyF) || pad_edge(pad.north, self.prev_pad.north),
             tuning_toggle: key_edge(F1),

@@ -327,7 +327,7 @@ impl Post {
         let controls = [c.saturation, c.contrast, c.shade, f32::from(c.old)];
         if self.last != controls {
             let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
-                timestamp_writes: timer.and_then(|t| t.compute(22)),
+                timestamp_writes: timer.and_then(|t| t.compute(7)),
                 ..Default::default()
             });
             pass.set_pipeline(&self.develop);
@@ -450,6 +450,17 @@ impl Effects {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    /// `grade` blurs only what has alpha, and the camera travels with the skier.
+    #[test]
+    fn the_skier_stays_out_of_the_blur() {
+        let skier = include_str!("skier.wgsl");
+        let shades: Vec<_> = (skier.lines())
+            .filter(|l| l.contains("return Shade("))
+            .collect();
+        assert!(!shades.is_empty());
+        assert!(shades.iter().all(|l| l.contains(", 0.),")), "{shades:?}");
+    }
 
     const SIZE: [u32; 2] = [256, 160];
 

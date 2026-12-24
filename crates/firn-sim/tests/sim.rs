@@ -112,6 +112,76 @@ fn restart_returns_to_the_pin_and_keeps_tracks() {
     assert!(sim.tiles.len() >= tracks);
 }
 
+/// A slope that knows a better place to start again than where a skier got to.
+struct Lane {
+    slope: Plane,
+    asked_from: std::cell::Cell<f64>,
+}
+
+impl Lane {
+    const TOP: f64 = 5.0;
+}
+
+impl Terrain for Lane {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        self.slope.surface(x, z)
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.slope.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.slope.appearance(x, z)
+    }
+    fn bounds(&self) -> Bounds {
+        self.slope.bounds()
+    }
+    fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
+    fn again(&self, x: f64, z: f64) -> Option<Spawn> {
+        assert!(x.abs() < 3.0, "asked from {x}, {z}");
+        self.asked_from.set(z);
+        Some(Spawn {
+            z: Self::TOP,
+            ..start()
+        })
+    }
+}
+
+#[test]
+fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
+    let hill = Lane {
+        slope: hill(),
+        asked_from: Default::default(),
+    };
+    let ski = |sim: &mut Sim, ticks: usize, buttons| {
+        for _ in 0..ticks {
+            sim.step(&hill, &hold(buttons));
+        }
+        sim.snapshot().com.z
+    };
+    let mut sim = Sim::new(&hill, start(), Setup::default());
+    assert!(ski(&mut sim, 3000, Buttons::default()) > 25.0);
+    let hold_down = (sim.falls.hold * 1000.0) as usize + 100;
+    let back = ski(&mut sim, hold_down, Buttons::RESTART);
+    assert!((back - Lane::TOP).abs() < 2.5, "back at {back}");
+
+    // After a fall it counts where the skier fell, not where they slid to.
+    let upright = ski(&mut sim, 1500, Buttons::default());
+    sim.skier.pelvis.velocity.x += 9.0;
+    sim.skier.upper.velocity.x += 9.0;
+    let slid = ski(&mut sim, 4000, Buttons::default());
+    assert_eq!(sim.snapshot().mode, SkierMode::Crashed);
+    ski(&mut sim, hold_down, Buttons::RESTART);
+    let from = hill.asked_from.get();
+    assert!(from - upright < 5.0, "from {from}, fell after {upright}");
+    assert!(slid - from > 3.0, "from {from}, slid to {slid}");
+
+    ski(&mut sim, 1500, Buttons::default());
+    let pin = ski(&mut sim, 1, Buttons::SET_PIN);
+    ski(&mut sim, 1500, Buttons::default());
+    let back = ski(&mut sim, hold_down, Buttons::RESTART);
+    assert!((back - pin).abs() < 2.5, "pin at {pin}, back at {back}");
+}
+
 #[test]
 fn a_fall_becomes_a_ragdoll_and_restart_stands_up_again() {
     let hill = hill();
