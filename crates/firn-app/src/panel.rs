@@ -32,7 +32,7 @@ struct SlotSnapshot {
     snow: SnowTuning,
     render: settings::Settings,
     camera: camera::Settings,
-    spawn: Spawn,
+    start: (Option<u64>, Spawn),
 }
 
 /// Actions requested from the tuning panel back to the shell.
@@ -206,20 +206,20 @@ impl TuningPanel {
         snow: &SnowTuning,
         render: settings::Settings,
         cam: camera::Settings,
-        spawn: Spawn,
+        start: (Option<u64>, Spawn),
     ) {
         let i = idx.min(1);
         // Keep the same starting spawn across A and B when one already exists so
         // A/B comparisons always restart from the exact same spot.
-        let shared_spawn = self.slots[1 - i]
+        let start = self.slots[1 - i]
             .as_ref()
-            .map_or(spawn, |other| other.spawn);
+            .map_or(start, |other| other.start);
         self.slots[i] = Some(SlotSnapshot {
             skier: skier.clone(),
             snow: snow.clone(),
             render,
             camera: cam,
-            spawn: shared_spawn,
+            start,
         });
         self.active_slot = i;
         self.status = format!("Saved Slot {}", if i == 0 { "A" } else { "B" });
@@ -233,7 +233,7 @@ impl TuningPanel {
         snow: &mut SnowTuning,
         render: &mut settings::Settings,
         cam: &mut camera::Settings,
-    ) -> Option<Spawn> {
+    ) -> Option<(Option<u64>, Spawn)> {
         let next = 1 - self.active_slot;
         let slot = self.slots[next].as_ref()?.clone();
         self.active_slot = next;
@@ -245,7 +245,7 @@ impl TuningPanel {
             "Swapped to Slot {} & restarted",
             if next == 0 { "A" } else { "B" }
         );
-        Some(slot.spawn)
+        Some(slot.start)
     }
 
     pub fn apply_slot(
@@ -255,7 +255,7 @@ impl TuningPanel {
         snow: &mut SnowTuning,
         render: &mut settings::Settings,
         cam: &mut camera::Settings,
-    ) -> Option<Spawn> {
+    ) -> Option<(Option<u64>, Spawn)> {
         let i = idx.min(1);
         let slot = self.slots[i].as_ref()?.clone();
         self.active_slot = i;
@@ -264,7 +264,7 @@ impl TuningPanel {
         *render = slot.render;
         *cam = slot.camera;
         self.status = format!("Loaded Slot {} & restarted", if i == 0 { "A" } else { "B" });
-        Some(slot.spawn)
+        Some(slot.start)
     }
 
     /// Saves a `RecordedRun` to `self.record_path`.
@@ -414,7 +414,8 @@ impl TuningPanel {
                     for (idx, key) in [(0, "A"), (1, "B")] {
                         if ui.button(format!("Save {key}")).clicked() {
                             let spawn = ride.sim().map_or_else(|| ride.spawn(), |sim| sim.here());
-                            self.save_slot(idx, skier_tune, snow_tune, r.cfg, *c, spawn);
+                            let seed = ride.hill.world().map(|w| w.seed());
+                            self.save_slot(idx, skier_tune, snow_tune, r.cfg, *c, (seed, spawn));
                         }
                         if ui
                             .add_enabled(
@@ -611,22 +612,26 @@ mod tests {
         let mut cam = camera::Settings::default();
 
         skier.most_edge = 1.05;
-        panel.save_slot(0, &skier, &snow, render, cam, spawn);
+        panel.save_slot(0, &skier, &snow, render, cam, (None, spawn));
 
         skier.most_edge = 1.25;
         let other_spawn = Spawn { x: 999.0, ..spawn };
-        panel.save_slot(1, &skier, &snow, render, cam, other_spawn);
+        panel.save_slot(1, &skier, &snow, render, cam, (None, other_spawn));
 
         let sp = panel
             .swap_ab(&mut skier, &mut snow, &mut render, &mut cam)
             .expect("slot A must exist");
-        assert_eq!(sp, spawn, "both A and B must restart from identical spawn");
+        assert_eq!(
+            sp,
+            (None, spawn),
+            "both A and B must restart from identical spawn"
+        );
         assert!((skier.most_edge - 1.05).abs() < 1e-9);
 
         let sp2 = panel
             .swap_ab(&mut skier, &mut snow, &mut render, &mut cam)
             .expect("slot B must exist");
-        assert_eq!(sp2, spawn);
+        assert_eq!(sp2, (None, spawn));
         assert!((skier.most_edge - 1.25).abs() < 1e-9);
     }
 

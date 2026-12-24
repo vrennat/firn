@@ -702,3 +702,23 @@ fn recording_from_title_uses_the_saved_pin_on_the_first_tick() {
     assert_eq!(game.ride.pin(), Some(pin));
     assert_eq!(game.ride.stop_recording().unwrap().pin, Some(pin));
 }
+
+#[test]
+fn ab_swap_after_switching_hills_stays_on_the_current_terrain() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    let start = game.ride.spawn();
+    let mountain = firn_sim::sim::Spawn {
+        x: 1500.0,
+        z: 2100.0,
+        ..start
+    };
+    game.restart_with_tuning((Some(42), mountain));
+    assert_eq!(game.ride.spawn(), start);
+    let overlapping = firn_sim::sim::Spawn {
+        z: start.z + 30.,
+        ..start
+    };
+    game.restart_with_tuning((Some(42), overlapping));
+    assert_eq!(game.ride.spawn(), start);
+}

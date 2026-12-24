@@ -196,7 +196,18 @@ impl GameSession {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn restart_with_tuning(&mut self, spawn: firn_sim::sim::Spawn) {
+    pub(crate) fn restart_with_tuning(
+        &mut self,
+        (seed, spawn): (Option<u64>, firn_sim::sim::Spawn),
+    ) {
+        // Both slots share a start, but mountain and fixture coordinates are unrelated.
+        let spawn = if seed == self.ride.hill.world().map(World::seed)
+            && self.ride.hill.bounds().contains(spawn.x, spawn.z)
+        {
+            spawn
+        } else {
+            self.ride.spawn()
+        };
         let setup = self.ride.sim().map(|s| s.setup).unwrap_or_default();
         self.ride.stop_recording();
         self.ride.reset_sim(
