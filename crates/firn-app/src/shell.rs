@@ -543,9 +543,8 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(focused) => {
                 g.focused = focused;
                 g.haptics.set_focused(focused);
-                if !focused {
-                    g.input.clear_on_focus_loss();
-                }
+                // Also discard buttons pressed while this window was inactive.
+                g.input.clear_on_focus_loss();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
