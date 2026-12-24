@@ -376,7 +376,7 @@ impl Renderer {
             pose: Default::default(),
             pose_time: None,
             timer: None,
-            particles: crate::particles::Particles::new(d, &scene, &light),
+            particles: crate::particles::Particles::new(g, &scene, &light),
             objects: crate::objects::Objects::new(g, &scene, &light, &mesh),
             terrain,
             ranges: crate::range::Range::new(d, &forward),
@@ -417,11 +417,18 @@ impl Renderer {
 
     /// Emits timestamped spray parcels (from live skiing or replay playback)
     /// into the GPU particle ring, optionally clearing prior seeds on a cut.
-    pub fn emit_spray(&mut self, g: &Gpu, clear: bool, items: &[(f64, firn_sim::snow::Thrown)]) {
+    pub fn emit_spray(
+        &mut self,
+        g: &Gpu,
+        hill: &dyn firn_sim::terrain::Terrain,
+        clear: bool,
+        items: &[(f64, firn_sim::snow::Thrown)],
+    ) {
         if clear {
             self.particles.clear();
         }
-        self.particles.emit_timed(&g.queue, items.iter().copied());
+        self.particles
+            .emit_timed(&g.queue, hill, items.iter().copied());
     }
 
     /// Where the drawn pole tips are in the world.
@@ -532,11 +539,13 @@ impl Renderer {
         self.objects.scenery.place(&g.device, ride);
         self.dye.place(g, ride);
         let vp = view.matrix(w as f32 / h as f32);
-        let wind_raw = ride.wind();
+        let wind = ride.wind();
         let (hill, live_tiles, spray, extras) = ride.snow();
         let tiles = override_tiles.unwrap_or(live_tiles);
-        self.particles.emit(&g.queue, spray, s.time);
-        self.particles.emit_timed(&g.queue, sprayed.into_iter());
+        self.particles.emit(&g.queue, hill, spray, s.time);
+        self.particles
+            .emit_timed(&g.queue, hill, sprayed.into_iter());
+        self.particles.land(&g.queue, hill, s);
         self.objects.update(
             g,
             view.eye,
@@ -545,7 +554,7 @@ impl Renderer {
             hill,
             extras,
             &self.pose,
-            wind_raw,
+            wind,
             s.time,
         );
         let start = crate::shell::now();
@@ -608,6 +617,8 @@ impl Renderer {
         }
         let t = self.targets.as_ref().unwrap();
 
+        self.particles
+            .place(g, &mut enc, frame.eye, &self.cfg, wind, self.timer.as_ref());
         for i in 0..2 {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(i as u32)),
@@ -619,6 +630,9 @@ impl Renderer {
             self.clip.draw_range(&mut pass, if i == 0 { 3 } else { 5 });
             self.objects
                 .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
+            if i == 0 {
+                self.particles.cast(&mut pass, &self.groups[1]);
+            }
         }
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -673,26 +687,8 @@ impl Renderer {
             }
             self.objects
                 .draw(&mut pass, 2, &self.groups[0], &self.light);
+            self.particles.draw(&mut pass, &self.groups[0], &self.light);
         }
-        let wind_xz = if wind_raw.x.hypot(wind_raw.z) > 0.05 {
-            [wind_raw.x as f32, wind_raw.z as f32]
-        } else {
-            [self.cfg.wind, 0.0]
-        };
-        self.particles.run(
-            g,
-            &mut enc,
-            t,
-            &self.groups[0],
-            &self.light,
-            frame.eye,
-            hill.height(view.eye.x, view.eye.z) as f32,
-            self.cfg,
-            wind_xz,
-            (s.com - s.velocity.normalize_or_zero() * 4. - view.eye).as_vec3(),
-            frame.sun,
-            self.timer.as_ref(),
-        );
         self.post.run(
             g,
             &mut enc,

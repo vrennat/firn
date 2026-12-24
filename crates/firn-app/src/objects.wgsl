@@ -12,7 +12,7 @@ struct Object {
     @location(0) p: vec3f,
     @location(1) n: vec3f,
     @location(2) color: vec3f,
-    @location(3) surface: vec4f,
+    @location(3) @interpolate(perspective, centroid) surface: vec4f,
     @location(4) fade: vec2f,
     @location(5) uv: vec2f,
     @location(6) @interpolate(flat) bill: vec3f,
