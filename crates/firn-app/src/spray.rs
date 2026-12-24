@@ -410,3 +410,127 @@ pub fn breeze(wind: DVec3, least: f32) -> Vec3 {
         Vec3::X * least
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use firn_sim::test_hill::{Lane, TestHill};
+
+    fn blow(x: f64, velocity: DVec3, mass: f64) -> (f64, Thrown) {
+        let position = DVec3::X * x;
+        let thrown = Thrown {
+            parcel: Parcel {
+                position,
+                velocity,
+                mass,
+                density: 100.,
+                age: 0.,
+            },
+            edge: [position, position + DVec3::Z * 0.1],
+            previous_edge: [position, position + DVec3::Z * 0.1],
+            span: 0.004,
+        };
+        (1., thrown)
+    }
+
+    #[test]
+    fn every_kind_of_snow_flies_in_its_own_way() {
+        let looks = SprayLooks::default();
+        // Powder rolls off in lumps and leaves fine crystals. Firm snow has none.
+        assert!(looks.powder.sheet > 0. && looks.powder.veil > 0.);
+        for firm in [looks.groomed, looks.ice, looks.wet] {
+            assert_eq!(firm.veil, 0.);
+            assert!(firm.air > looks.powder.air, "firm grains fly further");
+        }
+        // Ice has no sheet at all, only splinters that flash.
+        assert_eq!(looks.ice.sheet, 0.);
+        assert!(looks.ice.glitter > looks.groomed.glitter);
+        assert!(
+            looks.crust.clump > looks.powder.clump,
+            "crust breaks in plates"
+        );
+        assert!(looks.wet.wet > 0.5 && looks.wet.clumps > looks.groomed.clumps);
+        for kind in SurfaceKind::ALL {
+            let l = looks.of(kind);
+            let shares = l.sheet + l.clumps + l.veil;
+            assert!(shares < 1., "{kind:?} has no grains");
+            // Longer than this and it hangs like smoke.
+            assert!(l.life <= 1. && l.crumble < 0.8, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn packed_snow_below_the_powder_flies_like_packed_snow() {
+        let looks = SprayLooks::default();
+        let hill = TestHill::default();
+        let snow = hill.appearance(Lane::Powder.centre(), 200.);
+        let (fresh, packed) = (looks.blend(&snow, 80.), looks.blend(&snow, 420.));
+        assert!(fresh.veil > 0.2);
+        assert!(packed.veil < 0.02 && packed.air > fresh.air);
+    }
+
+    #[test]
+    fn blows_of_a_fall_join_without_losing_snow_or_push() {
+        let blows: Vec<_> = (0..180)
+            .map(|i| {
+                let i = f64::from(i);
+                blow(i * 0.03, DVec3::new(i.sin(), 2., i.cos()), 0.01 + 0.001 * i)
+            })
+            .collect();
+        let sum = |all: &[Thrown]| {
+            let mass: f64 = all.iter().map(|t| t.parcel.mass).sum();
+            let push: DVec3 = all.iter().map(|t| t.parcel.velocity * t.parcel.mass).sum();
+            (mass, push)
+        };
+        let joined = gather(blows.iter().copied(), FRAME_LIMIT);
+        assert!(joined.len() <= FRAME_LIMIT, "{}", joined.len());
+        assert!(
+            joined.iter().any(|b| b.spread > 0.3),
+            "the disorder is kept"
+        );
+        let before = sum(&blows.iter().map(|b| b.1).collect::<Vec<_>>());
+        let after = sum(&joined.iter().map(|b| b.thrown).collect::<Vec<_>>());
+        assert!((before.0 - after.0).abs() < 1e-9);
+        assert!((before.1 - after.1).length() < 1e-9);
+    }
+
+    #[test]
+    fn a_landing_throws_to_both_sides_and_more_from_deep_snow() {
+        let hill = TestHill::default();
+        let looks = SprayLooks::default();
+        let land = |lane: Lane, speed: f64| {
+            let mut s = Snapshot::default();
+            for ski in &mut s.skis {
+                ski.attached = true;
+                ski.pose.p = DVec3::new(lane.centre(), 0., 200.);
+            }
+            s.events = vec![SimEvent::Landing { speed }];
+            landing(&s, &looks, &hill)
+        };
+        let mass = |b: &[Burst]| b.iter().map(|b| b.thrown.parcel.mass).sum::<f64>();
+        let hard = land(Lane::Powder, 6.);
+        let to = |sign: f64| hard.iter().any(|b| b.thrown.parcel.velocity.x * sign > 1.);
+        assert!(to(1.) && to(-1.), "both sides");
+        assert!(hard.iter().all(|b| b.thrown.parcel.velocity.y > 0.));
+        assert!(mass(&hard) > 1.5 * mass(&land(Lane::Powder, 3.)));
+        assert!(mass(&hard) > 5. * mass(&land(Lane::Ice, 6.)));
+        assert!(
+            land(Lane::Powder, 0.4).is_empty(),
+            "a small hop shows nothing"
+        );
+    }
+
+    /// The shader asks for a share of the specks and must get that share, or
+    /// thin snow turns solid.
+    #[test]
+    fn a_share_of_the_crumbs_is_that_share_of_the_area() {
+        let tile = &crumbs()[0];
+        for share in [0.1, 0.35, 0.8] {
+            let kept = tile
+                .iter()
+                .filter(|t| f32::from(t[1]) >= 255. * (1. - share));
+            let got = kept.count() as f32 / tile.len() as f32;
+            assert!((got - share).abs() < 0.01, "{got} for {share}");
+        }
+    }
+}

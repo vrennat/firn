@@ -46,6 +46,20 @@ fn ground(p: vec2f) -> f32 {
     return textureLoad(terrain, cell, l, 0).x + textureLoad(pressed, cell, l, 0).x + level.w;
 }
 
+// Whether the sun clears the slope and the trench walls next to a point. The
+// shadow map only knows the side of the ground that faces the sun.
+fn clearOfSlope(p: vec3f) -> f32 {
+    let sun = frame.sun.xyz;
+    let level = max(length(sun.xz), .001);
+    var light = 1.;
+    for (var k = 0; k < 2; k++) {
+        let reach = select(.35, 1.6, k == 1);
+        let over = p.y + reach * sun.y / level - ground(p.xz + sun.xz * reach / level);
+        light *= smoothstep(-.05, .05, over);
+    }
+    return light;
+}
+
 fn hidden() -> vec4f {
     return vec4f(-3., -3., 0., 1.);
 }
@@ -101,7 +115,7 @@ fn piece(i: u32, instance: u32, right: vec3f, up: vec3f, push: vec3f) -> Piece {
     if out.pos.x > -2.9 || out.pos.w != 1. {
         let r = flakes[instance].p.w;
         // Look past the lump itself, so only the rest of the sheet shades it.
-        out.cut.w = sunlight(out.p + frame.sun.xyz * (.02 + r * 1.1), vec3f(0.));
+        out.cut.w = clearOfSlope(out.p) * sunlight(out.p + frame.sun.xyz * (.02 + r * 1.1), vec3f(0.));
     }
     return out;
 }
@@ -176,11 +190,14 @@ fn covered(share: f32, turn: f32) -> u32 {
 }
 
 // Shaded like the snow it came from: warm where the sun lands, sky blue where
-// it does not. Light leaks through grains, so none is ever darker than `least`.
+// it does not. Loose snow is lit from all round, so in the shade it stays a
+// little brighter than the slope. Darker than the slope it would be smoke.
+// Light leaks through grains, so no side is ever darker than `least`.
 fn snowLight(n: vec3f, lit: f32, wet: f32, least: f32) -> vec3f {
     let sun = frame.sun.xyz;
     let bounce = dot(n, normalize(vec3f(-sun.x, .85, -sun.z)));
-    let sky = frame.ambient.rgb * (.66 + .34 * n.y + .30 * bounce) + vec3f(.072, .071, .063) * (.62 + .38 * n.y);
+    let around = dot(frame.ambient.rgb, vec3f(.3)) * (1. - .75 * lit);
+    let sky = frame.ambient.rgb * (.92 + .36 * n.y + .22 * bounce) + around * vec3f(.62, .84, .96) * (.72 + .5 * n.y);
     let key = frame.direct.rgb * lit * mix(least, 1., smoothstep(-.18, .62, dot(n, sun)));
     return (sky + key) * (vec3f(.93, .985, 1.) - wet * vec3f(.23, .18, .12));
 }
@@ -272,7 +289,7 @@ struct Speck {
     }
     let q = QUAD[i];
     let corner = p + (dir.x * right + dir.y * up) * q.x * (r + trail) + (dir.x * up - dir.y * right) * q.y * r;
-    let lit = sunlight(p + frame.sun.xyz * .05, vec3f(0.));
+    let lit = clearOfSlope(p) * sunlight(p + frame.sun.xyz * .05, vec3f(0.));
     let view = normalize(p);
     // Each grain shows the sun one of its faces.
     let face = normalize(vec3f(random - .5, .1 + .7 * fract(random * 7.13), fract(random * 31.7) - .5));

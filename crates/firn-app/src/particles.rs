@@ -29,6 +29,8 @@ pub struct Particles {
     pub looks: SprayLooks,
     seeds: Buffer,
     indirect: Buffer,
+    #[cfg(test)]
+    flakes: [Buffer; 2],
     params: Buffer,
     compute: ComputePipeline,
     inputs: BindGroup,
@@ -47,7 +49,11 @@ impl Particles {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
         let d = &g.device;
         let seeds = buffer(d, CAP * size_of::<Seed>(), BufferUsages::STORAGE);
-        let lumps = buffer(d, LUMPS * FLAKE, BufferUsages::STORAGE);
+        let lumps = buffer(
+            d,
+            LUMPS * FLAKE,
+            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+        );
         let grains = buffer(
             d,
             (CAP * COPIES + WEATHER) * FLAKE,
@@ -144,6 +150,8 @@ impl Particles {
             grain: make("grain", "grain_paint", &lit, 4),
             lumps: group(&lumps),
             grains: group(&grains),
+            #[cfg(test)]
+            flakes: [lumps, grains],
             seeds,
             indirect,
             params,
@@ -308,4 +316,117 @@ fn crumb_texture(g: &Gpu) -> TextureView {
         );
     }
     texture.create_view(&Default::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use firn_sim::{
+        snow::Parcel,
+        test_hill::{Lane, TestHill},
+    };
+
+    /// Heights of the lumps and of the grains above the snow, `age` seconds
+    /// after a ski threw them.
+    fn heights(g: &Gpu, p: &Particles, hill: &TestHill, at: DVec3, age: f64) -> [Vec<f64>; 2] {
+        let cfg = Settings {
+            snowfall: 0.,
+            storm: 0.,
+            spindrift: 0.,
+            medium: false,
+            particles: 1.,
+            ..Settings::default()
+        };
+        let eye = at + DVec3::new(0., 2., -4.);
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        let clock = eye.as_vec3().extend(age as f32);
+        p.place(g, &mut enc, clock, &cfg, DVec3::X * 2., None);
+        let sources = [&p.indirect, &p.flakes[0], &p.flakes[1]];
+        let copies = sources.map(|from| {
+            let to = buffer(&g.device, from.size() as usize, BufferUsages::MAP_READ);
+            enc.copy_buffer_to_buffer(from, 0, &to, 0, from.size());
+            to
+        });
+        g.queue.submit([enc.finish()]);
+        for copy in &copies {
+            copy.map_async(MapMode::Read, .., |r| r.unwrap());
+        }
+        g.device.poll(PollType::wait_indefinitely()).unwrap();
+        let read = |b: &Buffer| -> Vec<u8> { b.get_mapped_range(..).unwrap().to_vec() };
+        let draws = read(&copies[0]);
+        let draws: &[u32] = bytemuck::cast_slice(&draws);
+        [1, 2].map(|i| {
+            let bytes = read(&copies[i]);
+            let flakes: &[[Vec4; 3]] = bytemuck::cast_slice(&bytes);
+            flakes[..draws[i * 4 - 3] as usize]
+                .iter()
+                .map(|f| {
+                    let q = eye + f[0].truncate().as_dvec3();
+                    q.y - hill.height(q.x, q.z)
+                })
+                .collect()
+        })
+    }
+
+    /// The player took the old trail for smoke: it hung in the air. Snow goes up
+    /// once, comes down, and is on the ground within about a second.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn thrown_snow_comes_down_and_never_hangs() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let renderer = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb);
+        let mut p = renderer.particles;
+        for (lane, mass) in [(Lane::Powder, 0.3), (Lane::Groomed, 0.01)] {
+            let mut at = DVec3::new(lane.centre(), 0., 200.);
+            at.y = hill.height(at.x, at.z) + 0.02;
+            let edge = [at + DVec3::Z * 0.4, at - DVec3::Z * 0.4];
+            p.clear();
+            // A hard stop: 14 ms of snow at a time, up and to the side.
+            let throw = |i: u32| {
+                let parcel = Parcel {
+                    position: at,
+                    velocity: DVec3::new(4.5, 2.5, 1.),
+                    mass,
+                    density: 120.,
+                    age: 0.,
+                };
+                let thrown = Thrown {
+                    parcel,
+                    edge,
+                    previous_edge: edge,
+                    span: 0.014,
+                };
+                (f64::from(i) * 0.014 - 0.056, thrown)
+            };
+            p.emit_timed(
+                &gpu.queue,
+                &hill,
+                (0..5).map(throw).collect::<Vec<_>>().into_iter(),
+            );
+            let tall = |age: f64| {
+                let [lumps, grains] = heights(&gpu, &p, &hill, at, age);
+                let high = lumps.iter().chain(&grains).filter(|h| **h > 0.25).count();
+                println!(
+                    "{lane:?} {age} s: {} lumps, {} grains, {high} high",
+                    lumps.len(),
+                    grains.len()
+                );
+                (lumps.len(), high)
+            };
+            let (lumps, early) = tall(0.2);
+            assert!(lumps > 15 && early > 40, "{lane:?} throws a sheet");
+            let mut before = early;
+            for age in [0.5, 0.7, 0.9, 1.1] {
+                let (_, high) = tall(age);
+                assert!(high <= before, "{lane:?} rises again at {age} s");
+                before = high;
+            }
+            let (_, high) = tall(1.3);
+            assert!(
+                high * 20 <= early,
+                "{lane:?}: {high} of {early} pieces still hang"
+            );
+        }
+    }
 }
