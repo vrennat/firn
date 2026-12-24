@@ -698,8 +698,59 @@ impl GameSession {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn start_recording(&mut self) {
+        self.end_input_session();
+        self.ride.start_recording(self.recorded_mountain());
+        self.finish_enter_skiing();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn start_playback(
+        &mut self,
+        tape: crate::ride::RecordedRun,
+    ) -> Result<(), &'static str> {
+        if tape.mountain != self.recorded_mountain() {
+            return Err("Select the recorded mountain and conditions first");
+        }
+        self.ride.start_playback(tape)?;
+        if let Some(sim) = self.ride.sim() {
+            self.skier_tune = sim.skier.tune.clone();
+            self.snow_tune = sim.snow.clone();
+        }
+        self.finish_enter_skiing();
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn end_input_session(&mut self) {
+        let playback = self.ride.is_playing_back();
+        self.ride.end_input_session();
+        if playback {
+            self.restore_pin();
+        }
+        self.sync_settings_to_subsystems();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn restart_with_tuning(&mut self, spawn: firn_sim::sim::Spawn) {
+        let setup = self.ride.sim().map(|s| s.setup).unwrap_or_default();
+        self.ride.stop_recording();
+        self.ride.reset_sim(
+            spawn,
+            setup,
+            self.skier_tune.clone(),
+            self.snow_tune.clone(),
+        );
+        self.finish_enter_skiing();
+    }
+
     fn finish_enter_skiing(&mut self) {
-        self.restore_pin();
+        if !self.ride.is_playing_back() {
+            self.restore_pin();
+        }
+        self.scout_from_overview = false;
+        self.camera_cut_needed = true;
         self.pin_toast_timer = 0.0;
         self.sync_settings_to_subsystems();
         self.replay_buffer.clear();
@@ -712,6 +763,13 @@ impl GameSession {
             .set_mode(CamMode::from_preset(self.settings.camera));
         self.camera.reset_cut();
         self.last_snapshot = self.ride.snapshot().clone();
+        self.last_view = self.camera.update(
+            &self.last_snapshot,
+            &*self.ride.hill,
+            0.0,
+            InputFrame::default(),
+            DVec2::ZERO,
+        );
         self.trail.record(&self.last_snapshot);
         self.replay_buffer.record(&self.last_snapshot, &[], &[]);
         self.set_screen(Screen::Skiing);
@@ -782,7 +840,7 @@ impl GameSession {
             UiCommand::None => {}
             UiCommand::GoOverview => {
                 #[cfg(not(target_arch = "wasm32"))]
-                self.ride.end_input_session();
+                self.end_input_session();
                 self.play_ui(UiSound::Select);
                 self.restore_world_if_needed();
                 self.set_screen(Screen::Overview);

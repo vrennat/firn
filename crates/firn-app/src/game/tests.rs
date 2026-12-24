@@ -100,7 +100,7 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
 fn playback_survives_settings_refresh_and_presents_the_final_tick() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
-    game.ride.start_recording(None);
+    game.start_recording();
     let input = InputFrame::from_axes(0.45, 0.1, 0.8, 0.0, Buttons::POLE_PUSH);
     for _ in 0..5 {
         game.step_frame(0.02, input, DVec2::ZERO, MenuActions::default());
@@ -109,9 +109,7 @@ fn playback_survives_settings_refresh_and_presents_the_final_tick() {
     let recording = game.ride.stop_recording().unwrap();
     let data = ron::to_string(&recording).unwrap();
     game.settings.scheme = ControlScheme::PopDrift;
-    game.ride
-        .start_playback(ron::from_str(&data).unwrap())
-        .unwrap();
+    game.start_playback(ron::from_str(&data).unwrap()).unwrap();
     while game.ride.is_playing_back() {
         game.sync_settings_to_subsystems();
         game.step_frame(
@@ -238,7 +236,7 @@ fn restart_ring_stays_empty_after_one_restart_until_release() {
 fn recorded_run_survives_a_tuning_change() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
-    game.ride.start_recording(None);
+    game.start_recording();
     for _ in 0..4 {
         game.step_frame(
             0.05,
@@ -250,7 +248,7 @@ fn recorded_run_survives_a_tuning_change() {
     let expected = game.ride.snapshot().pelvis;
     let rec = game.ride.stop_recording().unwrap();
     game.ride.sim_mut().unwrap().skier.tune.leg[1] -= 0.08;
-    game.ride.start_playback(rec).unwrap();
+    game.start_playback(rec).unwrap();
     while game.ride.is_playing_back() {
         game.step_frame(
             0.05,
@@ -390,7 +388,7 @@ fn one_tick_clip_reaches_the_last_event() {
 fn leaving_a_run_stops_recording_before_attract_mode() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
-    game.ride.start_recording(None);
+    game.start_recording();
     game.step_frame(
         0.02,
         InputFrame::default(),
@@ -488,7 +486,7 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
         *k *= 0.6;
     }
     game.apply_command(UiCommand::DropTestHill);
-    game.ride.start_recording(None);
+    game.start_recording();
     for _ in 0..8 {
         game.step_frame(
             0.025,
@@ -501,7 +499,7 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
     let tape = game.ride.stop_recording().unwrap();
     game.snow_tune = SnowTuning::default();
     game.apply_command(UiCommand::DropTestHill);
-    game.ride.start_playback(tape).unwrap();
+    game.start_playback(tape).unwrap();
     while game.ride.is_playing_back() {
         game.step_frame(
             0.05,
@@ -512,4 +510,34 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
     }
     assert_eq!(end.pelvis, game.ride.snapshot().pelvis);
     assert_eq!(&end, game.ride.snapshot());
+}
+
+#[test]
+fn recording_and_playback_begin_clean_runs_even_from_replay() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    let tick = |game: &mut GameSession| {
+        game.step_frame(
+            0.02,
+            Default::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        )
+    };
+    tick(&mut game);
+    game.enter_replay();
+    game.start_recording();
+    assert_eq!(game.screen, Screen::Skiing);
+    assert!(game.replay_player.is_none());
+    assert_eq!(game.replay_buffer.freeze_clip().duration(), 0.0);
+    tick(&mut game);
+    let tape = game.ride.stop_recording().unwrap();
+    game.enter_replay();
+    game.start_playback(tape).unwrap();
+    assert_eq!(game.screen, Screen::Skiing);
+    assert!(game.replay_player.is_none());
+    assert_eq!(game.trail.points().len(), 1);
+    assert_eq!(game.replay_buffer.freeze_clip().duration(), 0.0);
+    tick(&mut game);
+    assert_eq!(game.last_snapshot.tick, 20);
 }
