@@ -493,6 +493,15 @@ mod tests {
         assert!(ron::from_str::<SkierTuning>("(course:(0.5,))").is_err());
     }
 
+    /// Every digit counts: a replay only ends where the run did if it is skied
+    /// with the very same numbers.
+    #[test]
+    fn tuning_survives_being_written_down() {
+        let tune = SkierTuning::default();
+        let read: SkierTuning = ron::from_str(&ron::to_string(&tune).unwrap()).unwrap();
+        assert_eq!(read, tune);
+    }
+
     /// A log is only worth keeping if the run can be skied again from it.
     #[test]
     fn a_logged_run_skis_again_exactly() {
