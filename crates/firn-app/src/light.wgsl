@@ -128,7 +128,10 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
 
 // Compare a small receiver footprint at contact. Widen only where
 // the blocker lies several metres above the receiving surface.
-fn sunlight(p: vec3f, n: vec3f) -> f32 {
+fn sunlight(p: vec3f, n: vec3f) -> f32 {return softSunlight(p,n,0.);}
+// Light seeps through the lip of a powder trench. `soft` blurs its edge by
+// about the 5 cm the walls themselves are good for.
+fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {
     let baked=terrainLight(p);
     var illumination=0.;
     var remaining=1.;
@@ -142,7 +145,7 @@ fn sunlight(p: vec3f, n: vec3f) -> f32 {
         let texels=vec2f(textureDimensions(shadows));
         let blocker=textureLoad(shadows,vec2i(uv*texels),i,0);
         let penumbra=smoothstep(.0,.014,blocker-q.z);
-        let r=(.59+penumbra*.81)/texels;
+        let r=(select(.59,1.05,near)+penumbra*.81+select(0.,1.3*soft,near))/texels;
         let z=q.z+bias;
         var tap=textureSampleCompareLevel(shadows,comparison,uv,i,z);
         if frame.effects.w<.5 || near {

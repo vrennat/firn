@@ -379,7 +379,8 @@ impl GameSession {
 /// coarse clipmap rings and the 80 cm mipmapped archive never leak future tracks.
 fn stamp_mark_into_tiles(tiles: &mut firn_sim::snow::SnowTiles, mark: &firn_sim::snow::SkiMark) {
     let max_depth = mark.depth[0].max(mark.depth[1]);
-    if max_depth <= 0.0 {
+    // Pole marks are too fine for the cells, in play as in a replay.
+    if max_depth <= 0.0 || mark.ski >= crate::poles::FIRST {
         return;
     }
     let hw = f64::from(mark.half_width).max(0.01);

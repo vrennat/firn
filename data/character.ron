@@ -18,6 +18,7 @@
     pole_plant_lead_secs: 0.20,
     pole_plant_hold_secs: 0.24,
     pole_plant_release_secs: 0.20,
+    pole_carry: 0.13,
     pole_swing_omega: 8.5,
     pole_swing_zeta: 0.65,
     scarf_omega: 11.0,

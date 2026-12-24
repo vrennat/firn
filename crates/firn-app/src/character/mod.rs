@@ -40,6 +40,8 @@ pub struct CharacterTuning {
     pub pole_plant_lead_secs: f64,
     pub pole_plant_hold_secs: f64,
     pub pole_plant_release_secs: f64,
+    /// How far clear of the snow a skier carries the pole tips, m.
+    pub pole_carry: f64,
     pub pole_swing_omega: f64,
     pub pole_swing_zeta: f64,
     pub scarf_omega: f64,
