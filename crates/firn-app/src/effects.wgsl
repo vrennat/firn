@@ -23,18 +23,20 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
     var contact = 0.;
     let jitter = hash(floor(s.pos.xy));
     let radius = clamp(size.y * .068 / d, 1., 22.);
-    for (var i = 0; i < steps; i++) {
-        let f = (f32(i) + jitter) / f32(steps);
-        let dir = vec2f(cos(f * 6.28), sin(f * 6.28));
-        let delta = vec2i(round(dir * radius * (.48 + .52 * fract(f * 3.))));
-        let a = readZ(pixel + delta);
-        let b = readZ(pixel - delta);
-        let valley = (a + b - 2. * z) * d * d / .06;
-        occlusion += smoothstep(.004, .06, valley) * (1. - smoothstep(.12, .49, abs(valley)));
-        let ray = p + frame.sun.xyz * (.012 + f * .22);
-        let hit = readZ(vec2i(project(ray, size)));
-        let gap = (frame.vp * vec4f(ray, 1.)).w - .06 / max(.00001, hit);
-        contact += smoothstep(.009, .025, gap) * (1. - smoothstep(.06, .18, gap));
+    if d<36. {
+        for (var i = 0; i < steps; i++) {
+            let f = (f32(i) + jitter) / f32(steps);
+            let dir = vec2f(cos(f * 6.28), sin(f * 6.28));
+            let delta = vec2i(round(dir * radius * (.48 + .52 * fract(f * 3.))));
+            let a = readZ(pixel + delta);
+            let b = readZ(pixel - delta);
+            let valley = (a + b - 2. * z) * d * d / .06;
+            occlusion += smoothstep(.004, .06, valley) * (1. - smoothstep(.12, .49, abs(valley)));
+            let ray = p + frame.sun.xyz * (.012 + f * .22);
+            let hit = readZ(vec2i(project(ray, size)));
+            let gap = (frame.vp * vec4f(ray, 1.)).w - .06 / max(.00001, hit);
+            contact += smoothstep(.009, .025, gap) * (1. - smoothstep(.06, .18, gap));
+        }
     }
     let towards = pow(saturate(dot(normalize(s.ray), frame.sun.xyz)), 7.);
     let strength = towards * frame.effects.z * saturate(d / 60.);

@@ -39,7 +39,7 @@ struct Sprite {
     let dir = normalize(flow + vec2f(.00001, 0));
     let axis = dir.x * right + dir.y * up;
     let across = dir.y * right - dir.x * up;
-    let stretch = min(.026, length(flow) * .0022) * (1. - d.info.y);
+    let stretch = min(.061, .009 + length(flow) * .006) * (1. - d.info.y);
     let p = d.p.xyz + (d.p.w + stretch) * axis * uv.x + d.p.w * across * uv.y;
     let lit = sunlight(d.p.xyz, vec3f(0, 1, 0));
     let back = pow(saturate(dot(normalize(d.p.xyz), frame.sun.xyz)), 5.);
@@ -50,9 +50,12 @@ struct Sprite {
 @fragment fn mist(t: Sprite) -> @location(0) vec4f {
     let z = textureLoad(depth, vec2i(t.pos.xy), 0);
     let soft = saturate((.06 / max(z, 1e-6) - 1. / t.pos.w) / (.035 + t.info.w * .86));
+    let shape = saturate(1. - dot(t.uv, t.uv));
+    if t.info.y<.5 {
+        return vec4f(t.light, t.info.x*shape*shape*soft);
+    }
     let p = t.uv * 2.8 + t.info.z * 50. + frame.eye.w * .29;
     let billow = noise(p) + .54 * noise(p * 3.1);
-    let shape = saturate(1. - dot(t.uv, t.uv));
-    let alpha = mix(smoothstep(.15, .88, shape), shape * shape * (.19 + billow), t.info.y);
+    let alpha = shape*shape*(.19 + billow);
     return vec4f(t.light, t.info.x * alpha * soft);
 }

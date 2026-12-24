@@ -5,7 +5,7 @@ use crate::{
     render::{bind, texture},
 };
 use firn_sim::{
-    snow::{CELL, SnowTiles},
+    snow::{CELL, SnowTiles, TILE_CELLS, TileKey},
     terrain::Terrain,
 };
 use glam::{DVec2, IVec2, Vec3Swizzles, Vec4};
@@ -17,7 +17,7 @@ const R: i32 = 60;
 const LEVELS: usize = 10;
 const CACHE: i32 = 4096;
 pub struct Clip {
-    index: Buffer,
+    pub index: Buffer,
     ranges: Vec<Range<u32>>,
     rings: [usize; LEVELS],
     first: usize,
@@ -27,6 +27,7 @@ pub struct Clip {
     material: Texture,
     deform: Texture,
     memory: Texture,
+    grains: TextureView,
 }
 #[derive(Clone, Copy)]
 struct Rect {
@@ -118,8 +119,14 @@ fn upload<T: bytemuck::Pod>(q: &Queue, t: &Texture, r: Rect, l: usize, data: &[T
         },
     );
 }
+// A dirty patch is a subset of one tile even after wrapping.
+// Both finest levels sample cell centres offset 25 mm from the origin.
+fn patch_index(i: i32, j: i32, l: usize) -> usize {
+    let at = |n: i32| ((n as usize) << l) & (TILE_CELLS - 1);
+    at(j) * TILE_CELLS + at(i)
+}
 impl Clip {
-    pub fn new(d: &Device) -> Self {
+    pub fn new(d: &Device, q: &Queue) -> Self {
         let mut indices = vec![];
         let mut ranges = vec![];
         for k in 0..5 {
@@ -141,7 +148,7 @@ impl Clip {
         let index = d.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("rings"),
             contents: bytemuck::cast_slice(&indices),
-            usage: BufferUsages::INDEX,
+            usage: BufferUsages::INDEX | BufferUsages::STORAGE,
         });
         let make = |label, n, layers, fmt| {
             texture(
@@ -155,7 +162,14 @@ impl Clip {
                 TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             )
         };
+        // Four independent value fields per filtered tap. The shader
+        // combines them in metres at unrelated scales and orientations.
+        let grains = make("snow grain", 512, 1, TextureFormat::Rgba8Unorm);
+        let mut rng = firn_sim::math::Pcg32::new(813, 291);
+        let grain: Vec<u32> = (0..512 * 512).map(|_| rng.next_u32().to_le()).collect();
+        upload(q, &grains, Rect::square(IVec2::ZERO, 512), 0, &grain);
         Self {
+            grains: grains.create_view(&Default::default()),
             index,
             ranges,
             rings: [4; LEVELS],
@@ -186,6 +200,7 @@ impl Clip {
         items.extend(views.iter().map(BindingResource::TextureView));
         items.push(BindingResource::TextureView(&grooves.view));
         items.push(BindingResource::Sampler(&grooves.sampler));
+        items.push(BindingResource::TextureView(&self.grains));
         bind(d, layout, &items)
     }
     fn fill(
@@ -198,6 +213,27 @@ impl Clip {
         spacing: f64,
         base: bool,
     ) {
+        // Tree wells belong to the static surface. Query once per incoming
+        // strip, and taper before the grid can no longer resolve the bowl.
+        let mut wells = Vec::new();
+        if base && l <= 4 {
+            let mid = (r.lo + r.hi).as_dvec2() * spacing * 0.5;
+            let radius = (r.hi - r.lo).as_dvec2().length() * spacing * 0.5 + 2.;
+            hill.obstacles(mid.x, mid.y, radius, &mut |o| {
+                if o.kind == firn_sim::terrain::ObstacleKind::Tree {
+                    wells.push((
+                        DVec2::new(o.position.x, o.position.z),
+                        (o.height * 0.108).clamp(0.42, 1.8),
+                    ));
+                }
+            });
+        }
+        let patch = if !base && l < 2 {
+            let key = (r.lo << l as u32).div_euclid(IVec2::splat(TILE_CELLS as i32));
+            tiles.tile(TileKey { x: key.x, z: key.y })
+        } else {
+            None
+        };
         r.split(|r| {
             let n = (r.hi - r.lo).element_product() as usize;
             let mut ground = Vec::with_capacity(if base { n } else { 0 });
@@ -217,6 +253,17 @@ impl Clip {
                             s.dhdx = (at(x + d, z) - at(x - d, z)) / (2. * d);
                             s.dhdz = (at(x, z + d) - at(x, z - d)) / (2. * d);
                         }
+                        for &(center, radius) in &wells {
+                            let offset = DVec2::new(x, z) - center;
+                            let u = 1. - offset.length_squared() / (radius * radius);
+                            if u > 0. {
+                                let depth = 0.38 * (radius - spacing).max(0.);
+                                s.height -= depth * u * u;
+                                let grad = offset * (4. * depth * u / (radius * radius));
+                                s.dhdx += grad.x;
+                                s.dhdz += grad.y;
+                            }
+                        }
                         let a = hill.appearance(x, z);
                         ground.push([
                             (s.height - self.datum[l]) as f32,
@@ -231,7 +278,10 @@ impl Clip {
                         }
                     }
                     let mark = if l < 2 {
-                        let c = tiles.cell(x, z);
+                        let c = match patch {
+                            Some(tile) => tile.cells[patch_index(i, j, l)],
+                            None => tiles.cell(x, z),
+                        };
                         [
                             c.height_change(),
                             c.scraped.max((c.packed * 80.).min(1.)),
@@ -322,15 +372,30 @@ impl Clip {
     }
     pub fn draw(&self, p: &mut RenderPass) {
         p.set_index_buffer(self.index.slice(..), IndexFormat::Uint16);
+        self.rings(|range, layer| p.draw_indexed(range, 0, layer..layer + 1));
+    }
+    pub fn rings(&self, mut draw: impl FnMut(Range<u32>, u32)) {
         for (l, &k) in self.rings.iter().enumerate().skip(self.first) {
             let k = if l == self.first { 4 } else { k };
-            p.draw_indexed(self.ranges[k].clone(), 0, l as u32..l as u32 + 1);
+            draw(self.ranges[k].clone(), l as u32);
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn direct_dirty_offsets_match_simulation_even_across_zero() {
+        for l in 0..=1 {
+            let xz = |i: i32| (i << l) as f64 * CELL + CELL * 0.5;
+            for i in -128..129 {
+                for j in -65..66 {
+                    let (_, index) = firn_sim::snow::tiles::locate(xz(i), xz(j), CELL);
+                    assert_eq!(patch_index(i, j, l), index);
+                }
+            }
+        }
+    }
     #[test]
     fn wraps_negative_strips_once() {
         let a = Rect::square(IVec2::new(-80, -1), N);

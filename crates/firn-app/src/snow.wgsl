@@ -5,10 +5,17 @@
 @group(0) @binding(5) var imprints: texture_2d<f32>;
 @group(0) @binding(6) var bilinear: sampler;
 
+@group(0) @binding(7) var grains: texture_2d<f32>;
+
+fn field(p:vec2f)->vec4f{
+    let f=fract(p);
+    return textureSampleLevel(grains,bilinear,(floor(p)+.5+f*f*(3.-2.*f))/512.,0.);
+}
+
 fn detail(p: vec2f) -> vec4f {
     let d = textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0);
     let depth = d.x * d.x * .38;
-    let rim = d.y * .037 * (1. - smoothstep(.0, .01, depth));
+    let rim = d.y * .027 * (1. - smoothstep(.0, .01, depth));
     return vec4f(rim - depth, d.z, rim, depth);
 }
 
@@ -31,7 +38,8 @@ fn mark(p: vec2i, l: i32) -> vec4f {
     return textureLoad(tracks, p&vec2i(127), l, 0);
 }
 
-@vertex fn land(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> Tile {
+@vertex fn land(@builtin(vertex_index) i: u32, @builtin(instance_index) layer: u32) -> Tile {return terrainVertex(i,layer);}
+fn terrainVertex(i:u32,layer:u32)->Tile{
     let l = i32(layer);
     let origin = frame.levels[l];
     let local = vec2i(vec2u(i%128u, i / 128u)) - 60;
@@ -78,7 +86,7 @@ fn mark(p: vec2i, l: i32) -> vec4f {
         let corners=detail(xz+u+u.yx)+detail(xz+u-u.yx)+detail(xz-u+u.yx)+detail(xz-u-u.yx);
         let avg=(localCut*4.+crossCut*2.+corners)/16.;
         let broad=smoothstep(.010,.037,avg.w);
-        displacement=mix(.07,.73,broad)*avg.x*min(1.,.060/spacing);
+        displacement=mix(.07,.52,broad)*avg.x*min(1.,.060/spacing);
     }
     let height = mix(cut.x, displacement, blend);
     let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
@@ -97,12 +105,14 @@ fn crystals(p: vec2f, v: vec3f, scale: f32, density: f32, radius: f32) -> f32 {
     let size = max(fwidth(q), vec2f(.0001));
     let dx = dpdx(q);
     let dy = dpdy(q);
+    // Evaluate derivatives uniformly, then reject unresolvable facets.
+    if h<1.-density || max(size.x,size.y)>=.26 {return 0.;}
     let signed = fract(q) - .18 - .64 * vec2f(hash(tile + 31.), hash(tile - 58.));
     let r = abs(vec2f(dot(signed, vec2f(dy.y, -dy.x)), dot(signed, vec2f(-dx.y, dx.x)))) / max(.00000001, abs(dx.x * dy.y - dx.y * dy.x));
     let shape = exp(-dot(r, r) * 1.6 / (radius * radius)) + .32 * smoothstep(.976,1.,h) * exp(-min(r.x, r.y) * 2.5 - max(r.x, r.y) * .32);
     let angle = dot(v, vec3f(h - .5, .42, hash(tile - 35.) - .5));
     let glow = smoothstep(.78, 1., cos(angle * 26. + h * 96.));
-    return shape * glow * step(1. - density, h) * (1. - smoothstep(.072, .26, max(size.x, size.y)));
+    return shape * glow * (1. - smoothstep(.072, .26, max(size.x, size.y)));
 }
 
 fn history(p: vec2f) -> f32 {
@@ -114,20 +124,27 @@ fn history(p: vec2f) -> f32 {
     mix(textureLoad(archive, (i + vec2i(0, 1))&mask, 0).x, textureLoad(archive, (i + 1)&mask, 0).x, f.x), f.y);
 }
 
-@fragment fn snow(t: Tile) -> @location(0) vec4f {
+@fragment fn snow(t: Tile) -> @location(0) vec4f {return surfaceColor(t);}
+fn surfaceColor(t:Tile)->vec4f{
     let w = t.p + frame.eye.xyz;
     let p = w.xz;
     let dist = length(t.p);
     let v = -t.p / dist;
     let sun = frame.sun.xyz;
-    let blend = weight(p);
-    let cut = mix(t.cut, detail(p), blend);
-    let track = mix(cut.y, history(p), smoothstep(14., 28., dist) * (1. - blend));
-    let dx = vec2f(frame.grooves.w, 0);
-    let dz = dx.yx;
-    let slope = vec2f(detail(p + dx).x - detail(p - dx).x, detail(p + dz).x - detail(p - dz).x) * blend / (2. * dx.x);
-    let wall = detail(p + normalize(sun.xz) * .033).x - cut.x;
-    let shade = 1. - blend * smoothstep(.003, .023, wall - .033 * sun.y);
+    var cut=t.cut;
+    var shade=1.;
+    var slope=vec2f(0.);
+    let blend=weight(p);
+    if blend>0. {
+        cut=mix(cut,detail(p),blend);
+        let dx=vec2f(frame.grooves.w,0);
+        let dz=dx.yx;
+        slope=vec2f(detail(p+dx).x-detail(p-dx).x,detail(p+dz).x-detail(p-dz).x)*blend/(2.*dx.x);
+        let wall=detail(p+normalize(sun.xz)*.033).x-cut.x;
+        shade=1.-blend*smoothstep(.003,.023,wall-.033*sun.y);
+    }
+    var track=cut.y;
+    if dist>14. {track=mix(track,history(p),smoothstep(14.,28.,dist)*(1.-blend));}
     let powder = t.a.x;
     let cord = t.a.y;
     let wind = t.a.z;
@@ -135,11 +152,13 @@ fn history(p: vec2f) -> f32 {
     let crust = t.b.x;
     let wet = t.b.y;
     let hoar = t.b.z;
-    let rock = max(t.b.w,1.-smoothstep(.58,.79,t.normal.y+.105*(noise(p*1.14)-.5)));
-    let drift = noise(p * .57) + .45 * noise(p * 1.41 + 17.);
-    let grains=p*vec2f(68.-wind*36.,76.+24.*wind);
-    let grain = vec2f(noise(grains+drift), noise(grains.yx*1.19-drift))-.5;
-    let fine = 1. - smoothstep(.005, .025, length(fwidth(p)));
+    let big=field(p*.57);
+    let small=field(p*1.41+17.);
+    let rock=max(t.b.w,1.-smoothstep(.58,.79,t.normal.y+.105*(small.y-.5)));
+    let drift=big.r+.45*small.r;
+    let grain=field(p*vec2f(68.-wind*36.,76.+24.*wind)+drift).xy-.5;
+    let footprint=length(fwidth(p));
+    let fine = 1. - smoothstep(.005, .025, footprint);
     // Project last frame's pixel travel onto the local rib phase. The
     // rib footprint is the sum of spatial and shutter-time footprints.
     let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
@@ -149,10 +168,18 @@ fn history(p: vec2f) -> f32 {
     let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
     let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * .52;
     let ribs = sin(lines) * cord * (1. - smoothstep(.65, 3.12, fwidth(lines) + shutter)) * (1. - track);
-    let ripple = sin(p.y * 15. + drift * 6.) * wind;
-    let bump = (grain * (.057+.043*powder+.096*crust+.12*rock) + frame.groom.xy * (.093 * ribs) + vec2f(0., .18 * ripple)) * fine
-    + (vec2f(noise(p * 2.1), noise(p * 2.4 + 4.))-.5) * (.044 + .028 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
-    let n = normalize(t.normal - vec3f(slope.x, 0., slope.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
+    // Wind scour leaves long asymmetric flutes and short crossing
+    // capillaries. Both disappear before their wavelength is subpixel.
+    let fetch=vec2f(.94*p.x+.34*p.y,.94*p.y-.34*p.x);
+    let scour=field(fetch*vec2f(.83,4.7)+big.gb*1.6);
+    let ripple=sin(fetch.y*18.+drift*7.+scour.z*2.)*(.38+.62*small.z);
+    let flute=pow(scour.x,3.)-.22;
+    let relief=(1.-smoothstep(.026,.12,footprint))*(1.-cord);
+    let dune=relief*vec2f(-.34,.94)*((.19*wind+.031*powder)*ripple+(.27*wind+.067*powder+.065*crust)*flute);
+    let bump = dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
+    + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
+    let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
+    let n = normalize(t.normal - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
     let wrapped = saturate((dot(n, sun) + .16) / 1.16);
     let cavity = saturate(track * .96 + cut.w * 4.);
     let lit = sunlight(t.p, n) * shade;
@@ -162,26 +189,39 @@ fn history(p: vec2f) -> f32 {
     let light = frame.direct.rgb * glow;
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
-    let gloss = ice + .45 * crust + track * .58 + .12 * cord;
+    let gloss = ice + (.36+.65*scour.z) * crust + track * .58 + .12 * cord;
     let shine = pow(saturate(dot(n, normalize(v + sun))), mix(24., 155., saturate(gloss)));
     let crystal = saturate(.07 + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.grain + hoar * .26, .75, 1.6);
     let sparkle = crystals(p, v, 10., crystal, radius) + crystals(p.yx + 8., v, 2.9, crystal, radius) * 1.5 + crystals(p, v, .8, crystal, radius);
-    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs) * (1. - .34 * cavity);
+    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - .34 * cavity);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine * (.14 + gloss * 2.);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.);
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     let etched = smoothstep(17., 60., dist) * smoothstep(.01, .43, track);
-    // Project the fractured rock across cliff faces in metres.
-    if rock>.01{
-        let q=vec2f(w.x+.64*w.z,w.y+.24*w.x);
-        let fold=noise(q*.32)+.47*noise(q*1.51)+.22*noise(q*5.6);
-        let ledge=smoothstep(.72,.87,fold+.16*sin(q.y*4.+fold*5.));
-        let stone=mix(vec3f(.027,.045,.081),vec3f(.215,.174,.162),fold*.79);
-        color=mix(color,(stone+ledge*.12)*(sky*1.75+light),rock);
+    // Dipping beds intersect subvertical joints. Project independently
+    // of the horizontal snow UV so vertical walls retain their detail.
+    if rock>.01 {
+        let q=vec2f(w.x+.64*w.z,w.y+.12*w.x-.19*w.z);
+        let fault=field(w.xz*.16);
+        let seam=field(q*vec2f(.39,.13)+fault.xy);
+        let grit=field(q*vec2f(2.3,3.8)+seam.zw);
+        let tilt=q.y+fault.x*2.8+.57*seam.y+.15*grit.x;
+        let bed=field(vec2f(q.x*.21,tilt*.76)+seam.yz);
+        let split=field(vec2f((q.x-w.y*.24)*1.2,tilt*.26)+grit.xy*.13);
+        let blur=clamp(footprint*.36,.026,.23);
+        let joint=mix(1.,smoothstep(0.,blur,abs(split.x-.43)),.72*seam.x)
+            *smoothstep(.0,blur*.72,abs(bed.y-.38));
+        let shelf=1.-smoothstep(.052,.11+blur,abs(bed.y-.51));
+        let flake=.27*seam.z+.17*grit.z+.18*step(.5,bed.y)+.25*bed.w+.13*step(.5,split.x);
+        let stone=mix(vec3f(.026,.037,.059),vec3f(.281,.209,.164),flake)*(.56+.44*joint);
+        let ledge=shelf*smoothstep(.51,.71,t.normal.y*.57+seam.x*.36+grit.y*.23);
+        let cover=smoothstep(.36,.68,rock+.25*(grit.x-.5)+.24*(seam.z-.5));
+        let face=mix(stone*(sky*1.6+light),sky+frame.direct.rgb*(.42*lit),ledge);
+        color=mix(color,face,cover);
     }
     var haze=air(t.p,color);
-    if dist>180.{haze=mix(haze,rangeAir(t.p,color),smoothstep(180.,510.,dist));}
+    if dist>180.{haze=mix(haze,rangeAir(t.p,color,n),smoothstep(180.,510.,dist));}
     let shaded=haze * (1. - etched * vec3f(.72, .5, .22));
     return vec4f(shaded, 1);
 }
