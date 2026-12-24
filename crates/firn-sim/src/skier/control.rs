@@ -137,6 +137,9 @@ pub struct Controller {
     centred: f64,
     #[serde(default)]
     guide: Guide,
+    /// Where the lean should be by now, rad.
+    #[serde(default)]
+    led: f64,
     /// Largest share of any joint limit in use last tick, 1 when saturated.
     pub effort: f64,
 }
@@ -380,7 +383,9 @@ impl Controller {
         let swung = fmax(swung, f.deep);
         let kept = fmin(self.drift, swung * smoothstep(0.4, 0.7, fabs(stick)));
         self.drift = fmax(drift, kept);
-        let drift = self.drift;
+        // Buried skis cannot be swung sideways: trying throws the skier. There a
+        // hard stop is a slash across the hill instead.
+        let drift = self.drift * (1.0 - f.deep);
         let tuck = flex * (1.0 - fabs(stick)) * smoothstep(-0.2, 0.6, input.stance() + 0.4);
         let [low, rest, high] = t.leg;
         let wanted = if ground < 0.5 {
@@ -501,6 +506,16 @@ impl Controller {
             tip,
             self.tipping[1] + (change - self.tipping[1]) * ease(dt, 0.03),
         ];
+        // The same, for a body that did just what it was told. It starts from
+        // the real one whenever that is close.
+        let ahead = self.led + (now - self.led) * ease(dt, 0.25);
+        let to_go = lean_want - ahead;
+        let pace = to_go.signum() * fmin(brisk * fabs(to_go), sqrt(1.6 * most * fabs(to_go)));
+        self.led = if first || ground < 0.5 {
+            now
+        } else {
+            ahead + pace * dt
+        };
         // One lean fixes both how far inside the feet the body is and how low,
         // because the outside leg can only get so long.
         let leg = self.leg;
@@ -671,7 +686,7 @@ impl Controller {
         let follow = 1.0 - across;
         // How far they have swung from where the slip began.
         self.astray = clamp((self.astray + f.yaw_rate * dt) * across, -0.4, 0.4);
-        let stopping = drift * fmax(turned, f.deep);
+        let stopping = [drift * turned, self.drift * f.deep];
         let guide = self.guide.step(&t.steady, &f, self.turn, stopping, dt);
         let bent = self.guide.adds[0] / fmax(f.feet_speed, 2.0);
         let rate = lerp(
@@ -1046,6 +1061,7 @@ impl Controller {
             yaw_rate: lerp(rate, f.yaw_rate, winding_up),
             turn: self.turn,
             guide,
+            lean: [self.led, pace],
         };
         out
     }

@@ -290,13 +290,17 @@ impl Skier {
         let twist = (tip - self.upper.com()).cross(pull);
         free_flight(
             &mut self.upper,
-            on_upper.0 + drag + self.poles + hand.push * share + hand.guide * masses[0],
+            on_upper.0
+                + drag
+                + self.poles
+                + (hand.push + hand.catch) * share
+                + hand.guide * masses[0],
             on_upper.1 + twist + hand.upper,
             dt,
         );
         free_flight(
             &mut self.pelvis,
-            on_pelvis.0 + hand.push * (1.0 - share) + hand.guide * masses[1],
+            on_pelvis.0 + (hand.push + hand.catch) * (1.0 - share) + hand.guide * masses[1],
             on_pelvis.1 + hand.pelvis,
             dt,
         );

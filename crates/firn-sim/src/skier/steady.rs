@@ -45,6 +45,9 @@ pub struct SteadyTuning {
     /// How hard a hard stop should slow the skier, in g, and the most the hand
     /// adds to that.
     pub brake: [f64; 2],
+    /// Catching a body that leans further from its plan than the first number,
+    /// rad: how firmly, 1/s², how well damped, 1/s, and the hardest push, in g.
+    pub catch: [f64; 4],
     /// Time over which the hand takes hold and lets go, s.
     pub guide_time: f64,
 }
@@ -62,6 +65,7 @@ impl Default for SteadyTuning {
             hold: [900.0, 500.0],
             bend: [1.0, 1.2, 0.8],
             brake: [0.7, 0.8],
+            catch: [0.05, 60.0, 12.0, 1.0],
             guide_time: 0.12,
         }
     }
@@ -82,6 +86,9 @@ pub struct Hand {
     /// Pull on the whole skier alike, m/s², so it cannot tip them over. Across
     /// the path it bends the turn, and back along it helps them stop.
     pub guide: DVec3,
+    /// Push on the body alone, N, straight across the skis, when it is about to
+    /// topple out of the lean it means to have.
+    pub catch: DVec3,
 }
 
 /// Bends the path and slows a stop as far as the snow falls short.
@@ -95,8 +102,16 @@ pub struct Guide {
 }
 
 impl Guide {
-    /// `turn` is the stick, and `brake` how hard the skier means to stop, 0 to 1.
-    pub fn step(&mut self, t: &SteadyTuning, f: &Sense, turn: f64, brake: f64, dt: f64) -> DVec3 {
+    /// `turn` is the stick, and `stop` how hard the skier means to stop, 0 to 1:
+    /// on skis swung sideways, and by a slash through deep snow.
+    pub fn step(
+        &mut self,
+        t: &SteadyTuning,
+        f: &Sense,
+        turn: f64,
+        stop: [f64; 2],
+        dt: f64,
+    ) -> DVec3 {
         let path = (f.heading * f.speed + f.right * f.side_speed).normalize_or(f.heading);
         let right = path.cross(f.normal);
         let soon = 1.0 - exp(-dt / t.guide_time);
@@ -108,8 +123,8 @@ impl Guide {
         let [slow, most_slow] = t.brake;
         let ending = smoothstep(0.3, 2.0, f.feet_speed);
         let to = [
-            side * clamp((wish - self.own[0]) * side, 0.0, most * G) * moving * (1.0 - brake),
-            clamp(slow * G - self.own[1], 0.0, most_slow * G) * ending * brake,
+            side * clamp((wish - self.own[0]) * side, 0.0, most * G) * moving * (1.0 - stop[0]),
+            clamp(slow * G - self.own[1], 0.0, most_slow * G) * ending * fmax(stop[0], stop[1]),
         ];
         let ground = fmin(f.contact[0] + f.contact[1], 1.0);
         for i in 0..2 {
@@ -134,6 +149,8 @@ pub struct Plan {
     pub turn: f64,
     /// Pull on the whole skier, m/s².
     pub guide: DVec3,
+    /// The lean the body should have by now, rad, and how fast it changes, rad/s.
+    pub lean: [f64; 2],
 }
 
 /// `given` is the torque the muscles already put on the pelvis and the upper
@@ -165,6 +182,17 @@ pub fn steady(t: &SteadyTuning, f: &Sense, drive: &Drive, given: [DVec3; 2], mas
     };
     let [quick, firm, most] = t.step;
     let step = clamp(firm * (quick * round - f.yaw_rate), -most, most);
+    let [slack, firm, damp, most] = t.catch;
+    let astray = past(f.lean - plan.lean[0], slack);
+    let reach = fmax(f.offset.z, 0.35);
+    // Damp only what makes it worse.
+    let worse = (f.offset_rate.x / reach - plan.lean[1]) * astray.signum();
+    let catch = if astray == 0.0 {
+        0.0
+    } else {
+        -astray.signum() * reach * fmax(firm * astray.abs() + damp * worse, 0.0)
+    };
+    let catch = mass * clamp(catch, -most * G, most * G) * drive.grounded;
     let back = fmax(-f.speed, 0.0) * (1.0 - smoothstep(3.0, 6.0, f.feet_speed));
     Hand {
         push: f.right * push(t.side, plan.sway[0], f.offset_rate.x)
@@ -175,5 +203,6 @@ pub fn steady(t: &SteadyTuning, f: &Sense, drive: &Drive, given: [DVec3; 2], mas
         skis: -f.normal * (lerp(turn, step, standing) * drive.grounded),
         hold: f.heading * (fmin(back * t.hold[0], t.hold[1]) * drive.grounded),
         guide: plan.guide,
+        catch: f.right * catch,
     }
 }
