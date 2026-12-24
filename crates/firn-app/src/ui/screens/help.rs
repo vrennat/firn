@@ -27,7 +27,10 @@ pub(super) fn draw_controls(
             "Stand tall: press the skis into the snow",
         ),
         (PromptGlyph::Flex, "Wedge. While turning: hard stop"),
-        (PromptGlyph::Confirm, "Push with your poles when slow"),
+        (
+            PromptGlyph::Confirm,
+            "Push off with your poles, hold to keep going",
+        ),
         (PromptGlyph::HoldRestart, restart),
         (PromptGlyph::SetPin, "Drop a pin to restart from"),
         (PromptGlyph::Look, "Look around"),
