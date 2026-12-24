@@ -1,3 +1,4 @@
+mod course;
 mod falls;
 mod lines;
 mod logged;
@@ -86,6 +87,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name.starts_with("park-") {
         return park::run(name, place, out, &gpu, &texture, renderer);
+    }
+    if name.starts_with("course-") {
+        return course::run(name, place, out, &gpu, &texture, renderer);
     }
     if name.starts_with("rail-") {
         return rails::run(name, place, out, &gpu, &texture, renderer);

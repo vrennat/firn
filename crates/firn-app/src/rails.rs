@@ -20,7 +20,7 @@ const STEP: f64 = 0.2;
 
 /// Linear RGB. The last number is how readily snow lies on it, or 2 plus how
 /// much it shines.
-type Colour = [f32; 4];
+pub(crate) type Colour = [f32; 4];
 const STEEL: Colour = [0.36, 0.40, 0.46, 2.9];
 const MARK: Colour = [0.74, 0.78, 0.82, 2.16];
 const DARK: Colour = [0.035, 0.045, 0.07, 2.12];
@@ -44,8 +44,8 @@ fn shade([r, g, b, a]: Colour, by: f32) -> Colour {
 }
 
 /// A mesh around a place of its own.
-struct Kit {
-    mesh: PropMesh,
+pub(crate) struct Kit {
+    pub mesh: PropMesh,
     home: DVec3,
 }
 
@@ -54,11 +54,21 @@ struct Kit {
 type Side = [(Vec2, Vec2); 2];
 
 impl Kit {
+    pub fn new(home: DVec3) -> Self {
+        Self {
+            mesh: PropMesh::default(),
+            home,
+        }
+    }
+    /// A place in the world, as the mesh counts it.
+    pub fn place(&self, p: DVec3) -> Vec3 {
+        (p - self.home).as_vec3()
+    }
     fn at(&self, f: &Frame, p: Vec2) -> Vec3 {
         let p = f.p + f.left * f64::from(p.x) + f.up * f64::from(p.y);
         (p - self.home).as_vec3()
     }
-    fn quad(&mut self, p: [Vec3; 4], n: [Vec3; 4], color: Colour) {
+    pub fn quad(&mut self, p: [Vec3; 4], n: [Vec3; 4], color: Colour) {
         let first = self.mesh.vertices.len() as u32;
         for (p, n) in p.iter().zip(n) {
             self.mesh.vertices.push(PropVertex {
@@ -258,10 +268,7 @@ fn sheets(long: f64) -> Vec<(f64, f64, Sheet)> {
 /// Everything of one rail around its start.
 fn build(rail: &Rail) -> (DVec3, PropMesh) {
     let home = rail.at(0.).p;
-    let mut kit = Kit {
-        mesh: PropMesh::default(),
-        home,
-    };
+    let mut kit = Kit::new(home);
     let seed = (rail.plan.name.bytes()).fold(7u64, |h, b| h.wrapping_mul(31) + u64::from(b));
     let mut rng = Pcg32::new(seed, 5);
     let paint = PAINT[seed as usize % PAINT.len()];

@@ -2,6 +2,7 @@
 //! heights ASL.
 #![forbid(unsafe_code)]
 pub use firn_sim;
+pub mod course;
 mod generate;
 mod markers;
 mod miniature;
@@ -205,6 +206,14 @@ impl World {
     pub fn park(&self) -> Option<&Park> {
         self.side.park.as_deref()
     }
+    /// The dye on the snow of a terrain park and along the lines of its courses.
+    pub fn paint(&self) -> Option<park::paint::Paint> {
+        let mut paint = self.park()?.paint();
+        for course in &self.mountain().courses {
+            course::dye::line(course, &mut |at, radius| paint.spot(at, radius));
+        }
+        Some(paint)
+    }
     pub fn drop_points(&self) -> &[DropPoint] {
         &self.drops
     }
@@ -300,7 +309,11 @@ impl Terrain for World {
         }
     }
     fn again(&self, x: f64, z: f64) -> Option<Spawn> {
-        Some(self.park()?.again(x, z))
+        let courses = &self.mountain().courses;
+        match courses.iter().find(|c| c.holds(x, z)) {
+            Some(course) => Some(course.spawn()),
+            None => Some(self.park()?.again(x, z)),
+        }
     }
     fn valley(&self) -> Option<f64> {
         Some(self.mountain().heights.0)

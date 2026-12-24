@@ -26,6 +26,7 @@ Four things decide whether a place earns its spot:
 | 4 | Paperwood | Mountain | Birch forest in deep storm snow | The low, snowy forest hills of northern Japan | Built |
 | 5 | Terrain Park | Park | Lanes of jumps for every level, and a rail garden | Resort slopestyle parks | With `park` and `grinds` |
 | 6 | Halfmoon | Park | A super-pipe, a small pipe, a bowl, a gully, a spine | Super-pipes, skate bowls | With `half-pipe` |
+| + | Clatter Hill | Park | Two race courses against the clock: slalom and giant slalom | World Cup slalom hills | Built |
 | 7 | Switchyard | Park | A race course that splits and joins | Arcade downhill racers, ski cross | Next |
 | 8 | Whalebone | Mountain | A fluted wall of spines above the sea | Coast ranges of south-east Alaska (real ground) | Planned |
 | 9 | Nightjar | Mountain | Lamps, a village and its streets at night | Night skiing, street stages of old snow games | Planned |
@@ -46,6 +47,7 @@ How they differ, side by side:
 | Paperwood | Stream-cut forest hill | 780 m | 16 to 29° | Deep and soft | Everywhere, spaced to ski | Low sun through the trunks | Bouncy, quick turns |
 | Terrain Park | Side-by-side lanes | 210 m | 7 to 12° between jumps | Groomed | A strip | Clear day | One feature after another |
 | Halfmoon | Pipes and bowls | Small | 17° floor, upright walls | Firm | Few | Clear day | Rhythm: wall to wall |
+| Clatter Hill | Two pistes side by side | 73 and 121 m | 5 to 11.5° | Firm groomed in any weather | Between and beside the pistes | From behind, so that gates shine | 40 s, one more run |
 | Switchyard | Walled lanes, bridges | 450 m | 12 to 22° | Groomed | Lining the lanes | Clear morning | Flat out, 90 s |
 | Whalebone | Ribs and flutes | 1,100 m | 40 to 48°, long flat run-out | Sticky, deep, sheds as you ski | None | Sun from the side, sea glare | One committed minute |
 | Nightjar | Rounded hill, streets | 600 m | 10 to 20° | Firm groomed | Gardens and avenues | Night, lamps, aurora | Cruising, tricks on walls |
@@ -117,6 +119,19 @@ the bell on the summit.
 
 Worth finding: the warm pool and its hut in the woods, the paper lanterns down the
 Inkwell.
+
+### Clatter Hill
+
+Playtest, 2026-12-24: "let's also make a slalom course too". It is not one of the twelve
+and has two starts, not four: one hill for one thing, racing the clock. A place of its
+own keeps the snow the same in every weather, so that times can be compared.
+
+| Start | Character |
+| --- | --- |
+| Short Fuse | Slalom. 21 gates in 685 m, with a hairpin, a delay gate and a flush |
+| Long Reach | Giant slalom. 15 gates in 711 m, up to 90 km/h |
+
+`docs/courses.md` explains the rules, the clock and how to set another course.
 
 ## The two parks being built
 

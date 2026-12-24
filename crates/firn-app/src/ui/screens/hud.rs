@@ -120,6 +120,19 @@ pub(super) fn draw_skiing(
         );
     }
 
+    // The clock of a race course.
+    if !session.scout_from_overview && session.last_snapshot.mode != SkierMode::Crashed {
+        let hands = (device, session.pad_style());
+        race::draw(
+            &fg,
+            theme,
+            &session.race,
+            &session.settings.bests,
+            hands,
+            scale,
+        );
+    }
+
     // 3. Scout mode badge.
     if session.camera.mode == CamMode::Scout {
         let badge = Rect::from_min_size(

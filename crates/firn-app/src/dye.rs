@@ -44,8 +44,8 @@ impl Dye {
             return;
         }
         self.ground = ride.ground();
-        let park = ride.hill.world().and_then(|w| w.park());
-        let paint = park.map_or_else(Self::none, |p| p.paint());
+        let paint = ride.hill.world().and_then(|w| w.paint());
+        let paint = paint.unwrap_or_else(Self::none);
         self.group = Self::upload(g, &self.layout, &self.sampler, &paint);
     }
 

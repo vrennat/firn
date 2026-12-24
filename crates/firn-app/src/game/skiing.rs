@@ -110,12 +110,16 @@ impl GameSession {
 
         let old_pin = self.ride.pin();
         let playback = self.ride.is_playing_back();
+        self.race.place(&self.ride);
         let snap = self.ride.advance_observed(dt_clamped, sim_input, |tick| {
             if tick.events.contains(&SimEvent::Restart) {
                 self.replay_buffer.clear();
             }
             self.replay_buffer.record(tick, &[], &[]);
+            let bests = &mut self.settings.bests;
+            self.settings_dirty |= self.race.look(tick, !playback, bests);
         });
+        self.race.follow(&self.last_snapshot, &snap);
         let restarted = snap.events.iter().any(|e| matches!(e, SimEvent::Restart));
         if restarted {
             self.pending_spray.clear();
@@ -274,6 +278,7 @@ impl GameSession {
                     }
                     _ => View::from_replay(&frame),
                 };
+                self.race.follow(&self.last_snapshot, &frame.snapshot);
                 self.last_snapshot = frame.snapshot.clone();
                 self.last_replay_frame = Some(frame);
             }

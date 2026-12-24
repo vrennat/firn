@@ -431,6 +431,13 @@ impl Renderer {
         self.pose_time = None;
     }
 
+    /// The poles of the race courses as they lean now.
+    pub fn stand(&mut self, poles: &[firn_world::course::poles::Pole]) {
+        if self.objects.gates.poles.len() == poles.len() {
+            self.objects.gates.poles.copy_from_slice(poles);
+        }
+    }
+
     /// Dresses the player's skier.
     pub fn wear(&mut self, look: &crate::character::Look) {
         if self.look != *look {
@@ -584,6 +591,7 @@ impl Renderer {
         self.ranges.prepare(g, ride, sun, &mut self.light);
         self.objects.place_flags(ride);
         self.objects.rails.place(&g.device, ride);
+        self.objects.gates.place(&g.device, ride);
         self.objects.scenery.place(&g.device, ride);
         self.dye.place(g, ride);
         let aspect = w as f32 / h as f32;

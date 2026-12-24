@@ -7,6 +7,7 @@ mod menus;
 pub(crate) use menus::weather_sliders;
 pub use menus::{Confirm, MenuItem, Tone};
 pub mod places;
+pub mod race;
 mod runs;
 mod skiing;
 mod stats;
@@ -278,6 +279,8 @@ pub struct GameSession {
     /// Whether the dialog's "yes" button has the focus.
     pub confirm_yes: bool,
     pub stats: RunStats,
+    /// Clock and poles of the race courses here, if there are any.
+    pub race: race::RaceDay,
     /// There while [`Screen::Wardrobe`] is.
     pub wardrobe: Option<Box<wardrobe::Wardrobe>>,
     /// Smoothed frames per second, measured by the window loop.
@@ -372,6 +375,7 @@ impl GameSession {
             options_focus: 0,
             confirm: None,
             confirm_yes: false,
+            race: race::RaceDay::default(),
             stats: RunStats::default(),
             wardrobe: None,
             fps: 0.0,

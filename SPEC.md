@@ -874,6 +874,16 @@ The player steers left up one wall and right up the next. Hidden help turns the 
 in the air and moves it toward or away from the wall by at most 0.25 g, never along
 the pipe. Away from curved walls the skier is unchanged, and a test holds it to that.
 
+**Clatter Hill** (Playtest, 2026-12-24: "let's also make a slalom course too") has two
+race courses side by side, a slalom and a giant slalom, each a start of its own. The
+clock runs from the wand to the finish. A missed gate adds 2 s and is shown at once;
+poles bend when they are hit and cost nothing. Time, best time and the split against
+the best run show only here, and best runs are kept with the settings. Restart goes
+back to the start gate. Gates are data (`courses` in the place's file) and never touch
+the ground or the simulation. Gates stand 26 to 54 m apart, two to four times as far
+as real ones, because this skier needs about 1.8 s for a turn 4 m across.
+`docs/courses.md` has the measurements.
+
 A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
 rollover to 38°, a compression, a banked gully, moguls, a powder field over a
 firm base, an ice strip, a crust field, a seam between groomed and powder,
