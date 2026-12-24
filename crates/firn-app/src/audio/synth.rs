@@ -128,7 +128,9 @@ impl Synth {
     fn contact(&mut self, i: usize, kind: Kind, gain: f32) {
         let tail = &self.config.tail_echo;
         let pan = self.state.skis[i].pan;
-        self.impacts.play(kind, gain, pan, None);
+        if !self.impacts.play(kind, gain, pan, None) {
+            return;
+        }
         self.tail_echoes.schedule(
             kind,
             i as u8,
@@ -218,7 +220,7 @@ impl Synth {
             tail.max_age_s,
             |echo| {
                 self.impacts
-                    .play(echo.kind, echo.amp, echo.pan, Some(tail.cutoff_hz))
+                    .echo(echo.kind, echo.amp, echo.pan, Some(tail.cutoff_hz))
             },
         );
         self.ambience.update(&self.state, &self.config);

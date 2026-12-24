@@ -5,6 +5,7 @@ struct Slice {
     @location(2) across: vec4f,
     @location(3) contact: vec4f,
     @location(4) window: vec2f,
+    @location(5) @interpolate(flat) pole: f32,
 }
 
 @vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
@@ -12,7 +13,21 @@ struct Slice {
     let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
     let local = uv * (abs(path.zw) * .5 + across.z + .23);
     let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
-    return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local);
+    return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, relative.z);
+}
+
+// What a pole tip leaves: a narrow groove with round ends and a low lip.
+fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
+    let size = dot(axis, axis);
+    let u = select(0., dot(p, axis) / size, size > 1e-6);
+    let r = length(p - axis * clamp(u, -.5, .5));
+    let bowl = 1. - smoothstep(width * .3, width + .016, r);
+    // No lip across the ends, where the next slice goes on.
+    let beside = 1. - smoothstep(.5, .5 + .012 / max(.012, sqrt(size)), abs(u));
+    let lip = (1. - smoothstep(0., .022, abs(r - width - .022))) * beside;
+    let soft = smoothstep(.006, .03, depth);
+    let mask = 1. - smoothstep(width + .04, width + .08, r);
+    return vec4f(sqrt(depth / .38 * bowl), lip * min(.4, depth * 5.), bowl * mix(.45, .6, soft), mask);
 }
 
 // Maximum blending unions overlapping slices. Separate positive and
@@ -22,6 +37,9 @@ struct Slice {
         discard;
     }
     let width = s.across.z;
+    if s.pole > 0. {
+        return furrow(s.local, s.axis, width, s.contact.x);
+    }
     let across = s.across.xy;
     let along = vec2f(-across.y, across.x);
     let u = clamp(dot(s.local, along) / max(.001, dot(s.axis, along)), -.5, .5);

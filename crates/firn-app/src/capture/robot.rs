@@ -85,9 +85,9 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
             let preset = &presets()[if edge || storm { 2 } else { 0 }];
             let place = &firn_world::mountains()[0];
             let world = load_or_build(place, preset, &snow)?;
-            (spawn.x, spawn.z) = if deep {
+            (spawn.x, spawn.z) = if deep && !storm {
                 (2839.3, 565.1)
-            } else if powder || crash {
+            } else if powder || deep || crash {
                 (1570., 610.)
             } else if edge {
                 (3165., 1626.)

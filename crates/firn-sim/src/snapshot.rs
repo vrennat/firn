@@ -97,6 +97,8 @@ pub struct ControlSnap {
     pub effort: f64,
     /// 0 upright, 1 full tuck.
     pub tuck: f64,
+    /// Push of the snow on the dragged pole, N. Positive on the right hand's.
+    pub pole: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

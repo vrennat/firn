@@ -1,5 +1,6 @@
 //! A visual imprint, independent of the mechanical 5 cm cells. World
 //! coordinates wrap modulo SIDE. Clear only newly exposed texels.
+use crate::poles::FIRST as POLES;
 use crate::render::*;
 use firn_sim::snow::SkiMark;
 use glam::{DVec3, IVec2, Vec3Swizzles, Vec4};
@@ -15,7 +16,7 @@ pub struct Grooves {
     pipeline: RenderPipeline,
     instances: Buffer,
     origin: Option<IVec2>,
-    last: [Option<SkiMark>; 2],
+    last: [Option<SkiMark>; 4],
     zeros: Vec<u8>,
 }
 impl Grooves {
@@ -82,7 +83,7 @@ impl Grooves {
             sampler,
             pipeline,
             instances: buffer(d, 65536, BufferUsages::VERTEX),
-            last: [None; 2],
+            last: [None; 4],
             origin: None,
             zeros: vec![],
         }
@@ -91,7 +92,7 @@ impl Grooves {
     /// and break segment continuity with prior live or replay marks.
     pub fn reset(&mut self) {
         self.origin = None;
-        self.last = [None; 2];
+        self.last = [None; 4];
     }
     fn clear(&mut self, q: &Queue, axis: usize, mut start: i32, mut count: i32) {
         while count > 0 {
@@ -157,7 +158,7 @@ impl Grooves {
         self.origin = Some(origin);
         let mut data = Vec::with_capacity(marks.len());
         for m in marks {
-            let slot = &mut self.last[usize::from(m.ski).min(1)];
+            let slot = &mut self.last[usize::from(m.ski).min(3)];
             let last = slot.replace(m);
             let point = m.position.xz();
             let along = m.along.xz().normalize_or_zero();
@@ -165,7 +166,7 @@ impl Grooves {
             // Consecutive tail stamps can have gaps. Do not join distant
             // slices, independent ski nodes or a takeoff and a landing.
             let travel = delta.length();
-            let sweep = if travel < 0.06 && delta.dot(along) > 0. {
+            let sweep = if m.ski < POLES && travel < 0.06 && delta.dot(along) > 0. {
                 delta
             } else {
                 glam::DVec2::ZERO
@@ -182,7 +183,7 @@ impl Grooves {
             // sweeps a band. A speed threshold alone leaves isolated
             // parallel cuts every time the solver emits a new slice.
             let lateral = delta.perp_dot(along).abs();
-            let broadside = if (0.01..0.06).contains(&travel) {
+            let broadside = if m.ski < POLES && (0.01..0.06).contains(&travel) {
                 (lateral / travel) as f32
             } else {
                 0.
@@ -211,7 +212,7 @@ impl Grooves {
                         Vec4::new(uv.x + x, uv.y + y, axis.x, axis.y),
                         Vec4::new(normal.x, normal.y, width, SIDE),
                         Vec4::new(m.depth[0], m.depth[1], slip, m.pressure),
-                        Vec4::new(rel.x, rel.y, 0., 0.),
+                        Vec4::new(rel.x, rel.y, f32::from(m.ski >= POLES), 0.),
                     ]);
                 }
             }

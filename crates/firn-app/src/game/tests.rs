@@ -1286,3 +1286,36 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
     assert!(exit_reset);
     assert!(!backfill.is_empty());
 }
+
+#[test]
+fn a_replay_shows_the_pole_marks_and_leaves_the_snow_cells_alone() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    let mut poles = crate::poles::Poles::default();
+    let mut at = DVec3::ZERO;
+    for _ in 0..60 {
+        let input = InputFrame::from_axes(0., 0., 0., 0., Buttons::default());
+        game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
+        // The left tip drags 3 m beside the skis, the right one is in the air.
+        let s = &game.last_snapshot;
+        at = s.com + DVec3::X * 3.;
+        at.y = game.ride.hill.height(at.x, at.z);
+        let tips = [at, at + DVec3::Y];
+        let (marks, _) = poles.follow(tips, s.time, &*game.ride.hill);
+        game.ride.keep_marks(&marks);
+        let marks = game.ride.take_replay_marks();
+        game.record_live_marks(&marks);
+    }
+    game.enter_replay();
+    let end = game.replay_player.as_ref().unwrap().clip().end_time();
+    game.apply_command(UiCommand::ReplayTogglePause);
+    game.apply_command(UiCommand::ReplayScrub(end));
+    let idle = InputFrame::default();
+    game.step_frame(1.0 / 60.0, idle, DVec2::ZERO, MenuActions::default());
+    let (_, marks) = game.take_pending_marks();
+    let count = |ski| marks.iter().filter(|m| m.ski == ski).count();
+    assert!(count(crate::poles::FIRST) > 10, "{}", marks.len());
+    assert_eq!(count(crate::poles::FIRST + 1), 0);
+    let cell = game.replay_tiles().unwrap().cell(at.x, at.z);
+    assert_eq!(cell.packed, 0.);
+}
