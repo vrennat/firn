@@ -617,3 +617,24 @@ fn conditions_navigation_can_edit_all_custom_fields_then_leave() {
     game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
     assert_eq!(game.settings.weather_index, 0);
 }
+
+#[test]
+fn transient_save_failure_keeps_pending_settings_for_retry() {
+    struct Unavailable;
+    impl Storage for Unavailable {
+        fn load(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn save(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("unavailable".into())
+        }
+    }
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::SelectDrop(5));
+    game.flush_settings(&Unavailable);
+    assert!(game.settings_dirty);
+    let storage = MemoryStorage::default();
+    game.flush_settings(&storage);
+    assert_eq!(UserSettings::load(&storage).drop_index, 5);
+    assert!(!game.settings_dirty);
+}

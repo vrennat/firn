@@ -87,6 +87,7 @@ struct Game {
     start: f64,
     reload: [Reload; 3],
     check: f64,
+    settings_retry_at: f64,
     budget: Budget,
 }
 
@@ -143,6 +144,7 @@ impl Game {
             start: now(),
             reload: Default::default(),
             check: 0.,
+            settings_retry_at: 0.0,
             budget: Budget::default(),
         }
     }
@@ -339,7 +341,13 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         self.apply_panel_actions(panel_actions);
 
-        self.session.flush_settings(&*self.storage);
+        if self.session.settings_dirty && time >= self.settings_retry_at {
+            self.session.flush_settings(&*self.storage);
+            if self.session.settings_dirty {
+                // Avoid disk access and a warning every redraw during an outage.
+                self.settings_retry_at = time + 1.0;
+            }
+        }
         self.window.pre_present_notify();
         self.gpu.queue.present(frame);
 

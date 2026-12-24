@@ -475,6 +475,10 @@ impl GameSession {
             self.settings = self.settings.clone().sanitized();
             if let Err(e) = self.settings.save(storage) {
                 log::warn!("failed to save settings: {e}");
+                // A newer schema cannot become writable by retrying this build.
+                if self.settings.schema_version <= 1 {
+                    return;
+                }
             }
             self.settings_dirty = false;
         }
