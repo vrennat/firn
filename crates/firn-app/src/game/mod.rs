@@ -909,6 +909,10 @@ impl GameSession {
             }
             UiCommand::ExitReplay => self.apply_command(UiCommand::Back),
             UiCommand::SaveSettings => {
+                if matches!(self.screen, Screen::Settings { .. }) {
+                    self.camera
+                        .set_mode(CamMode::from_preset(self.settings.camera));
+                }
                 self.settings_dirty = true;
                 self.sync_settings_to_subsystems();
             }
@@ -1375,7 +1379,7 @@ impl GameSession {
                     self.apply_command(UiCommand::Back);
                     return;
                 }
-                const ROW_COUNT: usize = 14;
+                const ROW_COUNT: usize = 15;
                 if actions.up {
                     self.settings_focus = (self.settings_focus + ROW_COUNT - 1) % ROW_COUNT;
                     self.play_ui(UiSound::Move);
@@ -1444,6 +1448,7 @@ impl GameSession {
             }
             12 => self.settings.reduced_motion = !self.settings.reduced_motion,
             13 => self.settings.invert_look_y = !self.settings.invert_look_y,
+            14 => self.settings.invert_look_x = !self.settings.invert_look_x,
             _ => return,
         }
         self.settings_dirty = true;
@@ -1852,5 +1857,43 @@ mod tests {
         game.apply_command(UiCommand::SelectWeather(1));
         game.apply_command(UiCommand::DropTestHill);
         assert_eq!(game.ride.pin(), Some(pin));
+    }
+
+    #[test]
+    fn settings_navigation_reaches_invert_x_and_applies_pointer_camera() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        game.step_frame(
+            0.01,
+            Default::default(),
+            DVec2::ZERO,
+            MenuActions {
+                pause: true,
+                ..Default::default()
+            },
+        );
+        game.apply_command(UiCommand::OpenSettings);
+        game.step_frame(
+            0.01,
+            Default::default(),
+            DVec2::ZERO,
+            MenuActions {
+                up: true,
+                ..Default::default()
+            },
+        );
+        game.step_frame(
+            0.01,
+            Default::default(),
+            DVec2::ZERO,
+            MenuActions {
+                confirm: true,
+                ..Default::default()
+            },
+        );
+        assert!(game.settings.invert_look_x);
+        game.settings.camera = CameraPreset::First;
+        game.apply_command(UiCommand::SaveSettings);
+        assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::First));
     }
 }

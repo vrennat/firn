@@ -1734,7 +1734,7 @@ fn draw_settings(
                             &mut cols[0],
                             theme,
                             "Invert Look X",
-                            false,
+                            focus == 14,
                             scale,
                             &mut s.invert_look_x,
                         );
