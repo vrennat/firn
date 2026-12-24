@@ -120,25 +120,9 @@ impl Ragdoll {
         for i in 1..N {
             let j = joints[i - 1];
             if i < SKI || s.attached[i - SKI] {
-                // Fit the limits before assigning momentum. A pose correction
-                // divided by the first millisecond would look like an impact.
-                let parent = bodies[j.parent].pose;
-                let rel = parent.q.conjugate() * bodies[i].pose.q;
-                bodies[i].pose.q = (parent.q * j.limit.project(rel)).normalize();
-                bodies[i].pose.p = parent.point(j.a) - bodies[i].pose.q * j.b;
+                bodies[i].pose.p = bodies[j.parent].pose.point(j.a) - bodies[i].pose.q * j.b;
             }
         }
-        for (i, b) in bodies.iter_mut().enumerate() {
-            let source = match i {
-                0 => s.pelvis,
-                10 | 11 | 15 => s.feet[0],
-                12 | 13 | 16 => s.feet[1],
-                _ => s.upper,
-            };
-            b.spin = source.spin;
-            b.velocity = source.velocity_at(b.pose.p);
-        }
-
         // Reflect traversal too: a sequential solver otherwise always favours the left limb.
         let mut order = core::array::from_fn(|i| i);
         if s.pelvis.velocity.x < 0. || (s.pelvis.velocity.x == 0. && s.pelvis.spin.z < 0.) {
@@ -146,18 +130,7 @@ impl Ragdoll {
                 order.swap(a, b);
             }
         }
-        let mut ordered = order.map(|i| bodies[i]);
-        match_momentum(
-            &mut ordered,
-            &[
-                s.upper,
-                s.pelvis,
-                s.feet[order[15] - 15],
-                s.feet[order[16] - 15],
-            ],
-        );
-        let bodies = order.map(|i| ordered[i]);
-        Self {
+        let mut rag = Self {
             bodies,
             joints,
             order,
@@ -172,7 +145,47 @@ impl Ragdoll {
             overload: [0.; 2],
             work: 0.,
             displaced: 0.,
+        };
+        // Fit the limits before assigning momentum. Keep returning the skis
+        // to their incoming angles so the knees and hips share the correction.
+        // Otherwise a buried tip can lift the whole rig on the first tick.
+        for _ in 0..6 {
+            for b in &mut rag.bodies {
+                b.spin = DVec3::ZERO;
+                b.velocity = DVec3::ZERO;
+            }
+            for i in 0..2 {
+                if rag.attached[i] {
+                    let ankle = rag.boot(i).p;
+                    let q = s.feet[i].pose.q;
+                    rag.bodies[SKI + i].pose = Pose::new(ankle - q * ANKLE, q);
+                }
+            }
+            rag.solve(0.001);
         }
+        for (i, b) in rag.bodies.iter_mut().enumerate() {
+            let source = match i {
+                0 => s.pelvis,
+                10 | 11 | 15 => s.feet[0],
+                12 | 13 | 16 => s.feet[1],
+                _ => s.upper,
+            };
+            b.spin = source.spin;
+            b.velocity = source.velocity_at(b.pose.p);
+        }
+
+        let mut ordered = order.map(|i| rag.bodies[i]);
+        match_momentum(
+            &mut ordered,
+            &[
+                s.upper,
+                s.pelvis,
+                s.feet[order[15] - 15],
+                s.feet[order[16] - 15],
+            ],
+        );
+        rag.bodies = order.map(|i| ordered[i]);
+        rag
     }
 }
 

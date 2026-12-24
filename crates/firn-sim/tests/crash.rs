@@ -459,6 +459,9 @@ fn fall_does_not_launch_or_whip() {
         let mut snap = firn_sim::snapshot::Snapshot::default();
         rag.write_snapshot(&mut snap);
         let mut last = snap.upper.q;
+        let initial = snap.skis.map(|k| k.pose.p - snap.com);
+        let up = ground.surface(0., 0.).normal();
+        let start = snap.upper.up().dot(up);
         let mut turns = 0.;
         let mut peak = 0_f64;
         let mut height = 0_f64;
@@ -466,6 +469,15 @@ fn fall_does_not_launch_or_whip() {
         for tick in 1..=4000 {
             rag.step(&ground, &mut tiles, &mut spray, 0.001, |_| {});
             rag.write_snapshot(&mut snap);
+            if tick == 25 {
+                for (i, p) in initial.into_iter().enumerate() {
+                    assert!((snap.skis[i].pose.p - snap.com).distance(p) < 0.22);
+                }
+            }
+            if tick == 350 {
+                assert!(snap.upper.up().dot(up) < start);
+                assert!(snap.upper.up().dot(axis.cross(up)) > 0.5);
+            }
             turns += last.angle_between(snap.upper.q).abs() / std::f64::consts::TAU;
             last = snap.upper.q;
             height = height.max(snap.com.y - ground.height(snap.com.x, snap.com.z));

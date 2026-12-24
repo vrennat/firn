@@ -14,6 +14,7 @@ struct Print {
     depth: f64,
     radius: f64,
     speed: f64,
+    slip: DVec3,
     rho: f64,
     broken: bool,
     firm: bool,
@@ -210,7 +211,8 @@ impl Contacts {
             n,
             depth: d,
             radius: r,
-            speed: closing + speed * 0.12,
+            speed: closing + speed * if ski { 0.12 } else { 0.2 },
+            slip,
             rho: load.rho,
             broken,
             firm: p.loading(0.).slope > t.firm_stiffness || (crust && !broken),
@@ -247,6 +249,10 @@ impl Contacts {
         let mut slide = centre;
         if let Some(p) = contact {
             slide = p.brake(centre, before / mass, p.drag * h);
+            // Damp the last of the sinking motion once the body is down.
+            if p.body < SKI && slide.length_squared() < 1. {
+                slide /= 1. + 80. * h;
+            }
             rag.last_contact = Some(rag.elapsed);
         } else if rag
             .last_contact
@@ -369,13 +375,25 @@ impl Print {
         h: f64,
     ) -> f64 {
         let travel = end - self.from;
-        let side = self.n.cross(travel).normalize_or(DVec3::X) * if mirrored { -1. } else { 1. };
+        let side = self.n.cross(self.slip).normalize_or(DVec3::X) * if mirrored { -1. } else { 1. };
         let span = side * self.radius.max(CELL);
         let steps = (ceil(travel.length() / CELL) as usize).max(1);
+        let width = if self.radius >= 0.12 {
+            2
+        } else if self.radius > 0.08 {
+            1
+        } else {
+            0
+        };
+        // A sliding body scuffs the surface even on very stiff snow.
+        let d = if self.firm && self.body < SKI {
+            d.max(t.firm_sink * (self.speed / 4.).min(1.))
+        } else {
+            d
+        };
         let mut moved = 0.;
         for k in 1..=steps {
             let p = self.from + travel * (k as f64 / steps as f64);
-            let width = if self.radius > 0.08 { 1 } else { 0 };
             for offset in -width..=width {
                 let q = p + side * (CELL * f64::from(offset));
                 let depth = if offset == 0 { d } else { 0.8 * d };
@@ -415,9 +433,8 @@ impl Print {
             });
         }
         if airborne > 0. {
-            // Ejected snow carries tangential momentum. The incoming
-            // normal component has already been stopped by the snowpack.
-            let carry = (travel - self.n * travel.dot(self.n)) * (t.spray_carry / h);
+            // Use slip, not swept distance: split corrections aren't motion.
+            let carry = (self.slip * t.spray_carry).clamp_length_max(t.spray_max_speed);
             let kick = (t.spray_lift * self.speed).min(t.spray_max_speed);
             spray.throw(Thrown {
                 edge: [end - span, end + span],

@@ -248,7 +248,9 @@ impl Ragdoll {
         self.quiet >= self.tune.sleep_seconds
     }
     pub fn finished(&self) -> bool {
-        self.at_rest() || self.elapsed >= self.tune.timeout
+        // Let an in-progress sleep check finish instead of timing out
+        // a stationary rig a few ticks before it would settle.
+        self.at_rest() || (self.elapsed >= self.tune.timeout && self.quiet == 0.)
     }
 
     /// Step in seconds. The caller advances Spray once per world tick.
