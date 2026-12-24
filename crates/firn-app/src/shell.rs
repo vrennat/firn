@@ -529,6 +529,10 @@ impl ApplicationHandler for App {
                 g.input.clear_on_focus_loss();
                 if !focused {
                     g.session.ride.clear_pending_buttons();
+                    // A hidden window may not redraw again until focus returns.
+                    if let Some(engine) = &mut g.audio {
+                        engine.set_paused(true);
+                    }
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
