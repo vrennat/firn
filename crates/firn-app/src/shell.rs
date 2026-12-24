@@ -431,6 +431,7 @@ impl Game {
         }
         if actions.stop_playback {
             self.session.ride.stop_playback();
+            self.session.sync_settings_to_subsystems();
             self.tuning.status = "Playback stopped".into();
         }
     }

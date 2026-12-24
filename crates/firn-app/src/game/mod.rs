@@ -457,6 +457,9 @@ impl GameSession {
         if let Some(player) = &mut self.replay_player {
             player.set_reduced_motion(self.settings.reduced_motion);
         }
+        if self.ride.is_playing_back() {
+            return;
+        }
         if let Some(sim) = self.ride.sim_mut() {
             sim.setup.assist = self.settings.assist;
             sim.setup.scheme = self.settings.scheme;
@@ -1136,7 +1139,11 @@ impl GameSession {
                 self.prev_pin_button = pin_now;
 
                 // Advance real 1000 Hz physics!
+                let playback = self.ride.is_playing_back();
                 let snap = self.ride.advance(dt_clamped, sim_input);
+                if playback && !self.ride.is_playing_back() {
+                    self.sync_settings_to_subsystems();
+                }
                 if snap.events.iter().any(|e| matches!(e, SimEvent::Restart)) {
                     self.crash_timer = 0.0;
                     self.restart_hold_progress = 0.0;
@@ -1587,5 +1594,33 @@ mod tests {
         session.settings_dirty = true;
         session.flush_settings(&store);
         assert_eq!(UserSettings::load(&store).fov, 65.0);
+    }
+
+    #[test]
+    fn playback_survives_settings_refresh_and_presents_the_final_tick() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        game.ride.start_recording();
+        let input = InputFrame::from_axes(0.45, 0.1, 0.8, 0.0, Buttons::POLE_PUSH);
+        for _ in 0..5 {
+            game.step_frame(0.02, input, DVec2::ZERO, MenuActions::default());
+        }
+        let expected = game.ride.snapshot().clone();
+        let recording = game.ride.stop_recording().unwrap();
+        let data = ron::to_string(&recording).unwrap();
+        game.settings.scheme = ControlScheme::PopDrift;
+        game.ride.start_playback(ron::from_str(&data).unwrap());
+        while game.ride.is_playing_back() {
+            game.sync_settings_to_subsystems();
+            game.step_frame(
+                0.033,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+        }
+        assert_eq!(game.ride.snapshot().pelvis, expected.pelvis);
+        assert_eq!(game.ride.snapshot(), &expected);
+        assert_eq!(game.last_snapshot.pelvis, expected.pelvis);
     }
 }

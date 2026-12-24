@@ -462,7 +462,6 @@ impl Ride {
         self.playback = None;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn is_playing_back(&self) -> bool {
         self.playback.is_some()
     }
@@ -542,6 +541,8 @@ impl Ride {
             events.extend_from_slice(&self.sim.snapshot().events);
             after_tick();
             if finished {
+                // With no next playback tick, draw the actual end pose.
+                self.previous.clone_from(self.sim.snapshot());
                 self.remainder = 0.0;
                 self.pending_buttons = Default::default();
                 break;
