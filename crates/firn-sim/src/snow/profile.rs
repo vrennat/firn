@@ -264,8 +264,11 @@ fn mech(layer: &Layer, t: &SnowTuning) -> Mech {
         }
         _ => {}
     }
-    // Deep, loose snow fails along a wedge larger than the ski.
-    let loose = 1.0 - clamp((layer.density - 150.0) / 150.0, 0.0, 1.0);
+    // Loose or lightly packed snow fails along a wedge larger than the ski.
+    // Groomed snow and harder chips off at the edge, and its strengths are fitted
+    // without one. Fading out any sooner leaves wind-packed snow holding less
+    // than either the powder or the piste beside it.
+    let loose = 1.0 - clamp((layer.density - 250.0) / 150.0, 0.0, 1.0);
     shear *= 1.0 + (t.wedge - 1.0) * loose;
     // Dense snow still has a little give before it locks.
     let rho_lock = fmax(t.rho_lock, fmin(layer.density * 1.35, 910.0));
