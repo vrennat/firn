@@ -652,22 +652,41 @@ struct Frame {
     spin: DVec3,
 }
 
-/// Specialization of strip for initial loading that ends at the free
-/// surface. The sidewall needs the same deep endpoint. Keep the moment
-/// divisions in strip's order so rounding is identical.
+/// Initial loading with known endpoints. Adjacent strips and the
+/// sidewall share these. Preserve strip's rounding, including its
+/// moment divisions, so both paths give the same forces.
 #[inline]
-fn clipped_edge(load: &Loading, deep: f64, shallow: f64, width: f64) -> StripLoad {
+fn fresh_strip(
+    profile: &ContactProfile,
+    a: &Loading,
+    b: &Loading,
+    deep: f64,
+    shallow: f64,
+    width: f64,
+) -> StripLoad {
     let span = fmax(deep - shallow, 1.0e-12);
     let run = width / span;
-    let w = if span < 1.0e-9 { width } else { deep * run };
-    let force = run * load.work;
-    let slope = if deep < 1.0e-6 {
-        load.slope * w
+    let lo = fmax(0., shallow);
+    let d = deep - lo;
+    let w = if span < 1.0e-9 { width } else { d * run };
+    let force = if d < 0.2 * deep {
+        let mid = if lo == deep {
+            a.p
+        } else {
+            profile.pressure(0.5 * (deep + lo))
+        };
+        w * (a.p + 4. * mid + b.p) / 6.
     } else {
-        load.p / deep * w
+        run * (a.work - b.work)
     };
-    let c = if load.p > 0.0 {
-        w * load.p / (3.0 * load.p)
+    let slope = if d < 1.0e-6 {
+        a.slope * w
+    } else {
+        (a.p - b.p) / d * w
+    };
+    let sum = a.p + b.p;
+    let c = if sum > 0. {
+        w * (a.p + 2. * b.p) / (3. * sum)
     } else {
         0.5 * w
     };
@@ -775,6 +794,7 @@ fn evaluate(
         let deep_load = profile.loading(deep);
         let (mut f, mut m, mut k, mut km, mut kmm, mut fresh, mut touch) =
             (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut endpoint = (deep, deep_load);
         for j in 0..STRIPS {
             let d0 = deep - step * j as f64;
             let g = if right_deep {
@@ -794,12 +814,21 @@ fn evaluate(
             if d0 <= fmin(0.0, g.pack - g.loose) {
                 continue;
             }
-            let load =
-                if j == 0 && d0 <= step && law.crust.is_none() && g.pack == 0.0 && g.loose == 0.0 {
-                    clipped_edge(&deep_load, deep, deep - step, width)
+            let load = if law.crust.is_none() && g.pack == 0.0 && g.loose == 0.0 {
+                // Subtracting the step twice may round differently from
+                // subtracting twice the step. Share only identical depths.
+                let a = if d0 == endpoint.0 {
+                    endpoint.1
                 } else {
-                    strip(profile, &law, g, d0, d0 - step, width)
+                    profile.loading(d0)
                 };
+                let d1 = d0 - step;
+                let b = if d1 == d0 { a } else { profile.loading(d1) };
+                endpoint = (d1, b);
+                fresh_strip(profile, &a, &b, d0, d1, width)
+            } else {
+                strip(profile, &law, g, d0, d0 - step, width)
+            };
             let start = width * j as f64;
             let at = sign * (start + load.arm - st.half);
             let at_k = sign * (start + load.slope_arm - st.half);
@@ -2276,7 +2305,7 @@ mod tests {
     use std::println;
 
     #[test]
-    fn clipped_edge_matches_general_strip() {
+    fn fresh_loading_matches_general_strip() {
         let law = StripLaw {
             r_u: 15.,
             debris_k: 6e4,
@@ -2286,9 +2315,9 @@ mod tests {
             let plane = Plane::preset(0., preset);
             let p = &plane.profile;
             for d in [1e-13, 2e-10, 1e-7, 1e-6, 0.0002, 0.003, 0.02, 0.1] {
-                for lo in [0., -0.0003, -0.05] {
+                for lo in [0., -0.0003, -0.05, d * 0.8, d * 0.99, d] {
                     assert_eq!(
-                        clipped_edge(&p.loading(d), d, lo, 0.03),
+                        fresh_strip(p, &p.loading(d), &p.loading(lo), d, lo, 0.03),
                         strip(p, &law, Ground::default(), d, lo, 0.03)
                     );
                 }
