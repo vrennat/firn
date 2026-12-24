@@ -538,23 +538,6 @@ impl ReplayBuffer {
         }
     }
 
-    /// Returns marks from the latest continuous segment within `radius` m (XZ)
-    /// of `center_xz`, preserving chronological order for groove backfill.
-    pub(crate) fn recent_marks_near(&self, center_xz: glam::DVec2, radius: f64) -> Vec<SkiMark> {
-        let r2 = radius * radius;
-        let seg = self.segment_id;
-        self.marks
-            .iter()
-            .filter(|m| {
-                m.segment_id == seg
-                    && (glam::DVec2::new(m.mark.position.x, m.mark.position.z) - center_xz)
-                        .length_squared()
-                        <= r2
-            })
-            .map(|m| m.mark)
-            .collect()
-    }
-
     /// Samples an interpolated snapshot at `record_time` using [`Snapshot::mix`].
     /// Never interpolates across a restart, teleport or crash boundary.
     pub fn sample_snapshot(&self, record_time: f64) -> Option<SampledFrame> {

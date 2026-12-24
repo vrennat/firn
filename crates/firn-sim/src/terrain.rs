@@ -93,6 +93,16 @@ pub trait Terrain {
     /// Calls `visit` for each obstacle whose footprint is within `radius`.
     fn obstacles(&self, x: f64, z: f64, radius: f64, visit: &mut dyn FnMut(&Obstacle));
 
+    /// The same for whole trees and rocks only, see [`Obstacle::is_whole`]. For
+    /// drawing, which looks much farther than a skier can hit.
+    fn forest(&self, x: f64, z: f64, radius: f64, visit: &mut dyn FnMut(&Obstacle)) {
+        self.obstacles(x, z, radius, &mut |o| {
+            if o.is_whole() {
+                visit(o)
+            }
+        });
+    }
+
     fn bounds(&self) -> Bounds;
 
     /// Half pipes and other curved walls, already part of [`Terrain::surface`].

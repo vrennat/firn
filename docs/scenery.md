@@ -76,7 +76,7 @@ A new kind needs a line in `Model` with what is solid about it
 ## What the builder takes care of
 
 - Solid things strewn by rule keep 12.5 m from every line and out of the way of
-  jumps. Around the start of a drop they keep 30 m, and only a third is left.
+  jumps. Around the start of a drop they keep 60 m, and only a third is left.
 - Rows leave a gap at jumps. Towers of a lift step aside from lines and jumps and
   grow over rises, so that chairs and cabins pass over a skier's head.
 - The forest leaves room around things and under ropes, and houses stand on level

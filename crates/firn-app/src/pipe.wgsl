@@ -41,7 +41,7 @@ fn stripe(d: f32, wide: f32) -> f32 {
     let cord = smoothstep(.90, .985, n.y);
     let a = vec4f(w.a.x, w.a.y * cord, w.a.z, w.a.w);
     // Less than no rock: a built wall never shows any.
-    let t = Tile(w.pos, w.p, n, a, vec4f(w.b.xyz, -1.), vec4f(0.), vec4f(w.more.z, 0., 0., 0.));
+    let t = Tile(w.pos, w.p, n, a, vec4f(w.b.xyz, -1.), vec3f(w.more.z, -n.xz / max(n.y, .05)));
     pastWalls = smoothstep(-.015, .015, w.clear);
     let snow = surfaceColor(t);
     // Blue dye from a spray can: along the lip, and across from lip to lip.

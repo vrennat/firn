@@ -45,7 +45,7 @@ impl Gpu {
     }
 }
 use crate::clip::Clip;
-use glam::{Mat4, Vec4};
+use glam::{Mat4, Vec3Swizzles, Vec4};
 pub fn texture(
     d: &Device,
     label: &str,
@@ -233,6 +233,8 @@ struct Frame {
     ambient: Vec4,
     effects: Vec4,
     grooves: Vec4,
+    relief: Vec4,
+    lines: [Vec4; 5],
     groom: Vec4,
     previous: Mat4,
     sky: [Vec4; 32],
@@ -271,6 +273,7 @@ pub struct Renderer {
     clip: Clip,
     pipes: crate::pipes::Pipes,
     wall_tracks: crate::wall_tracks::WallTracks,
+    trails: crate::trails::Trails,
     dye: crate::dye::Dye,
     /// Which hill the snow mesh and the tracks were drawn for.
     ground: u64,
@@ -293,29 +296,25 @@ impl Renderer {
         let d = &g.device;
         let module = shader(d, GROUND);
         let light = Light::new(d);
+        let map = |view_dimension| BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension,
+            multisampled: false,
+        };
+        let flat = map(TextureViewDimension::D2);
         let scene = layout(
             d,
             &[
                 uniform(),
                 tex(true, false),
                 tex(true, false),
-                tex(true, false),
-                BindingType::Texture {
-                    sample_type: TextureSampleType::Float { filterable: true },
-                    view_dimension: TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                BindingType::Texture {
-                    sample_type: TextureSampleType::Float { filterable: true },
-                    view_dimension: TextureViewDimension::D2,
-                    multisampled: false,
-                },
+                flat,
+                flat,
+                flat,
                 BindingType::Sampler(SamplerBindingType::Filtering),
-                BindingType::Texture {
-                    sample_type: TextureSampleType::Float { filterable: true },
-                    view_dimension: TextureViewDimension::D2,
-                    multisampled: false,
-                },
+                flat,
+                flat,
+                map(TextureViewDimension::D2Array),
             ],
         );
         let forward = stages(d, &[&scene, &light.layout]);
@@ -367,8 +366,9 @@ impl Renderer {
         );
         let frames = std::array::from_fn(|_| buffer(d, size_of::<Frame>(), BufferUsages::UNIFORM));
         let clip = Clip::new(d, &g.queue);
+        let trails = crate::trails::Trails::new(d);
         let grooves = crate::grooves::Grooves::new(d);
-        let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &grooves));
+        let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &trails, &grooves));
         let animator = crate::character::Animator::new(&Default::default());
         Self {
             #[cfg(not(target_arch = "wasm32"))]
@@ -389,8 +389,9 @@ impl Renderer {
             sky,
             caster,
             clip,
-            pipes: crate::pipes::Pipes::new(d, &forward, &depth),
+            pipes: crate::pipes::Pipes::new(d, &painted, &depth),
             wall_tracks: crate::wall_tracks::WallTracks::new(d, &forward),
+            trails,
             dye,
             ground: 0,
             grooves,
@@ -514,7 +515,7 @@ impl Renderer {
         s: &Snapshot,
         view: View,
     ) {
-        self.draw_with_snow(g, target, size, ride, s, view, false, false, None, None);
+        self.draw_with_snow(g, target, size, ride, s, view, None, None);
     }
 
     pub fn draw_with_snow(
@@ -525,8 +526,6 @@ impl Renderer {
         ride: &mut Ride,
         s: &Snapshot,
         view: View,
-        reset_clip_snow: bool,
-        reset_grooves: bool,
         override_marks: Option<Vec<firn_sim::snow::SkiMark>>,
         override_tiles: Option<&mut firn_sim::snow::SnowTiles>,
     ) {
@@ -540,11 +539,8 @@ impl Renderer {
         let mut enc = g.device.create_command_encoder(&Default::default());
         // Another hill, or new snow on this one: nothing drawn so far is right.
         let moved = std::mem::replace(&mut self.ground, ride.ground()) != ride.ground();
-        if reset_clip_snow || moved {
-            self.clip.reset_snow(&g.queue);
-        }
-        if reset_grooves || moved {
-            self.grooves.reset();
+        if moved {
+            self.clip.reset();
         }
         if moved {
             self.particles.clear();
@@ -558,9 +554,6 @@ impl Renderer {
             ride.keep_marks(&dragged);
             marks.extend(dragged);
         }
-        let grooves = self
-            .grooves
-            .stamp(g, &mut enc, s.com, marks, self.timer.as_ref());
         let tangent = ride.hill.grain(s.com.x, s.com.z);
         let groom = Vec4::new(
             tangent.y as f32,
@@ -580,6 +573,7 @@ impl Renderer {
         let wind = ride.wind();
         let ground = ride.ground();
         let (hill, live_tiles, spray, extras) = ride.snow();
+        let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
         self.particles.emit(&g.queue, hill, spray, s.time);
         self.particles
@@ -601,11 +595,18 @@ impl Renderer {
         self.skiers.place(g, view.eye, vp, shown);
         self.pipes.update(&g.device, hill, ground, sun, view);
         let start = crate::shell::now();
-        let levels = self
-            .clip
-            .update(&g.queue, hill, tiles, view, self.cfg.medium);
-        self.wall_tracks
-            .update(&g.queue, s, hill, ground, self.clip.wiped);
+        let levels = self.clip.update(&g.queue, hill, view, self.cfg.medium);
+        let wiped = (self.trails).show(&g.queue, tiles, replaying);
+        if wiped {
+            self.grooves.reset();
+        }
+        self.wall_tracks.update(&g.queue, s, hill, ground, wiped);
+        let relief = self.trails.update(&g.queue, tiles, view.eye.xz());
+        // Tracks show most in front of the viewer, where the skier is.
+        let ahead = view.eye.xz() + view.direction.xz() * 6.;
+        let bands = self.trails.bands();
+        let timer = self.timer.as_ref();
+        let [grooves, lines @ ..] = (self.grooves).stamp(g, &mut enc, ahead, marks, bands, timer);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
         let lights = Light::matrices(sun, view.eye.as_vec3());
         // Never integrate a pause, teleport or skipped stretch of a replay into
@@ -640,6 +641,8 @@ impl Renderer {
             levels,
             lights,
             grooves,
+            relief,
+            lines,
             baked: self.light.place,
             effects: Vec4::new(
                 self.cfg.ao,

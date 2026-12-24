@@ -26,10 +26,12 @@ struct Kind {
     middle: f32,
     radius: f32,
 }
-#[derive(Default)]
+/// Things that stand close together and are seen from about as far.
 struct Cell {
     things: Vec<Thing>,
     middle: Vec3,
+    /// Of a ball around everything in it.
+    radius: f32,
     /// Of the farthest place from which anything in the cell is still seen.
     reach: f32,
 }
@@ -50,6 +52,8 @@ pub struct Scenery {
     kinds: Vec<Kind>,
     birds: usize,
     cells: Vec<Cell>,
+    /// Drawn with the forest.
+    saplings: Vec<Cell>,
     cables: Vec<Cable>,
     flock: Vec<Bird>,
     wisps: Wisps,
@@ -122,6 +126,7 @@ impl Scenery {
             kinds: kinds.into(),
             birds,
             cells: vec![],
+            saplings: vec![],
             cables: vec![],
             flock: vec![],
             wisps: Wisps::new(d, scene, light),
@@ -137,6 +142,7 @@ impl Scenery {
             return;
         }
         self.cells.clear();
+        self.saplings.clear();
         self.cables.clear();
         self.flock.clear();
         let Some(world) = ride.hill.world() else {
@@ -171,28 +177,32 @@ impl Scenery {
     }
     /// Puts things down. Only a sheet of models calls this itself.
     pub fn show(&mut self, things: &[Thing]) {
+        // The small things of a cell are looked through only close by, although
+        // the hut among them is seen from the other end of the valley.
         let mut cells = std::collections::BTreeMap::<_, Vec<Thing>>::new();
         for t in things {
-            let cell = (DVec2::new(t.position.x, t.position.z) / CELL)
-                .floor()
-                .as_ivec2();
-            cells.entry(cell.to_array()).or_default().push(*t);
+            let at = DVec2::new(t.position.x, t.position.z) / CELL;
+            let class = reach(t.model, self.tall(t)).log2() as i32;
+            let key = (at.floor().as_ivec2().to_array(), class);
+            let sapling = t.model == Model::Sapling;
+            cells.entry((sapling, key)).or_default().push(*t);
         }
-        self.cells = cells
-            .into_values()
-            .map(|things| {
-                let sum: DVec3 = things.iter().map(|t| t.position).sum();
-                let middle = sum / things.len() as f64;
-                let far = |t: &Thing| {
-                    reach(t.model, self.tall(t)) + (t.position - middle).length() as f32
-                };
-                Cell {
-                    reach: things.iter().map(far).fold(0., f32::max),
-                    middle: middle.as_vec3(),
-                    things,
-                }
-            })
-            .collect();
+        let (saplings, others): (Vec<_>, _) = cells.into_iter().partition(|(k, _)| k.0);
+        let cell = |(_, things): (_, Vec<Thing>)| {
+            let sum: DVec3 = things.iter().map(|t| t.position).sum();
+            let middle = sum / things.len() as f64;
+            let off = |t: &Thing| (t.position - middle).length() as f32;
+            let most = |far: &dyn Fn(&Thing) -> f32| things.iter().map(far).fold(0., f32::max);
+            Cell {
+                radius: most(&|t| off(t) + 2. * self.tall(t)),
+                reach: most(&|t| off(t) + reach(t.model, self.tall(t))),
+                middle: middle.as_vec3(),
+                things,
+            }
+        };
+        let saplings = saplings.into_iter().map(cell).collect();
+        self.cells = others.into_iter().map(cell).collect();
+        self.saplings = saplings;
     }
     fn tall(&self, t: &Thing) -> f32 {
         let kind = &self.kinds[t.model as usize];
@@ -206,18 +216,16 @@ impl Scenery {
     }
     /// Calls `visit` for the saplings near the eye, which are drawn with the forest.
     pub fn saplings(&self, eye: DVec3, visit: &mut dyn FnMut(&Thing, f32)) {
-        for cell in &self.cells {
+        for cell in &self.saplings {
             if cell.middle.distance(eye.as_vec3()) > cell.reach {
                 continue;
             }
             for t in &cell.things {
-                if t.model == Model::Sapling {
-                    let far = reach(t.model, t.size as f32);
-                    let dist = (t.position - eye).length() as f32;
-                    let fade = ((far - dist) / (0.14 * far)).clamp(0., 1.);
-                    if fade > 0. {
-                        visit(t, fade);
-                    }
+                let far = reach(t.model, t.size as f32);
+                let dist = (t.position - eye).length() as f32;
+                let fade = ((far - dist) / (0.14 * far)).clamp(0., 1.);
+                if fade > 0. {
+                    visit(t, fade);
                 }
             }
         }
@@ -243,7 +251,10 @@ impl Scenery {
         let arm = (skier - eye).as_vec3();
         let arm = Vec2::new(arm.x, arm.z);
         for cell in &self.cells {
-            if cell.middle.distance(eye.as_vec3()) > cell.reach {
+            let middle = cell.middle - eye.as_vec3();
+            let dist = middle.length();
+            let shades = dist < SHADOW + cell.radius;
+            if dist > cell.reach || !shades && hidden(middle, cell.radius) {
                 continue;
             }
             for t in &cell.things {

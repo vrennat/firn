@@ -61,6 +61,7 @@ impl Pipes {
             concat!(
                 include_str!("light.wgsl"),
                 include_str!("snow.wgsl"),
+                include_str!("dye.wgsl"),
                 include_str!("pipe.wgsl")
             ),
         );

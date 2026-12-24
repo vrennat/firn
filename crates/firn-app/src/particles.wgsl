@@ -13,7 +13,10 @@ const WIND = 4.;
 const TILE = .36;
 
 @group(0) @binding(1) var terrain: texture_2d_array<f32>;
-@group(0) @binding(3) var pressed: texture_2d_array<f32>;
+// What skiers dug and piled up, in 5 cm and 20 cm cells. See trails.rs.
+@group(0) @binding(3) var pressed: texture_2d<f32>;
+@group(0) @binding(6) var around: sampler;
+@group(0) @binding(8) var pressed_far: texture_2d<f32>;
 @group(2) @binding(0) var<storage, read> flakes: array<Flake>;
 @group(2) @binding(1) var crumbs: texture_2d<f32>;
 @group(2) @binding(2) var wrap: sampler;
@@ -34,6 +37,17 @@ struct Piece {
 
 const QUAD = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1));
 
+// Height change by skiers at a point of the hill, as fine as ring `l` shows it.
+fn dug(p: vec2f, l: i32) -> f32 {
+    if l < 2 {
+        let side = .05 * f32(textureDimensions(pressed).x);
+        return textureSampleLevel(pressed, around, p / side, 0.).x;
+    }
+    if l > 3 {return 0.;}
+    let side = .2 * f32(textureDimensions(pressed_far).x);
+    return textureSampleLevel(pressed_far, around, p / side, 0.).x;
+}
+
 // Snow surface under a point near the camera, relative to the eye.
 fn ground(p: vec2f) -> f32 {
     let far = max(abs(p.x), abs(p.y));
@@ -43,7 +57,7 @@ fn ground(p: vec2f) -> f32 {
     }
     let level = frame.levels[l];
     let cell = vec2i(round((frame.eye.xz + p - .025) / level.z)) & vec2i(127);
-    return textureLoad(terrain, cell, l, 0).x + textureLoad(pressed, cell, l, 0).x + level.w;
+    return textureLoad(terrain, cell, l, 0).x + dug(frame.eye.xz + p, l) + level.w;
 }
 
 // Whether the sun clears the slope and the trench walls next to a point. The

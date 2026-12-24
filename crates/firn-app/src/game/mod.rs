@@ -288,8 +288,6 @@ pub struct GameSession {
     clear_spray_needed: bool,
     replay_spray_cursor: Option<(u32, f64)>,
     pending_marks: Vec<firn_sim::snow::SkiMark>,
-    reset_grooves_needed: bool,
-    reset_clip_snow_needed: bool,
     pub(crate) replay_tiles: Option<firn_sim::snow::SnowTiles>,
     replay_marks_cursor: Option<(u32, f64)>,
     last_mark_record_time: f64,
@@ -383,8 +381,6 @@ impl GameSession {
             clear_spray_needed: false,
             replay_spray_cursor: None,
             pending_marks: Vec::new(),
-            reset_grooves_needed: false,
-            reset_clip_snow_needed: false,
             replay_tiles: None,
             replay_marks_cursor: None,
             last_mark_record_time: 0.0,
@@ -487,18 +483,10 @@ impl GameSession {
         (clear, items)
     }
 
-    /// Drains ski marks queued for the groove map (replay playback or exit
-    /// backfill), returning `(reset_grooves_first, marks)`.
-    pub fn take_pending_marks(&mut self) -> (bool, Vec<firn_sim::snow::SkiMark>) {
-        let reset = std::mem::replace(&mut self.reset_grooves_needed, false);
-        let items = std::mem::take(&mut self.pending_marks);
-        (reset, items)
-    }
-
-    /// Returns `true` once when the renderer must wipe and refill clipmap snow
-    /// (e.g. entering/scrubbing/exiting replay or clearing tracks).
-    pub fn take_reset_clip_snow(&mut self) -> bool {
-        std::mem::replace(&mut self.reset_clip_snow_needed, false)
+    /// Drains the ski marks a replay has made since the last call. After a jump
+    /// these are all of its marks so far, along with new snow.
+    pub fn take_pending_marks(&mut self) -> Vec<firn_sim::snow::SkiMark> {
+        std::mem::take(&mut self.pending_marks)
     }
 
     /// Active replay-local snow tiles while in `Screen::Replay`, or `None` when
@@ -517,16 +505,10 @@ impl GameSession {
         self.last_mark_record_time = t1;
     }
 
-    fn reset_replay_snow_state(&mut self, backfill_live_grooves: bool) {
+    fn reset_replay_snow_state(&mut self) {
         self.replay_tiles = None;
         self.replay_marks_cursor = None;
         self.pending_marks.clear();
-        self.reset_grooves_needed = true;
-        self.reset_clip_snow_needed = true;
-        if backfill_live_grooves {
-            let center = DVec2::new(self.last_snapshot.com.x, self.last_snapshot.com.z);
-            self.pending_marks = self.replay_buffer.recent_marks_near(center, 22.0);
-        }
     }
 
     /// True only during active live skiing (not pause, menus, replay, look-back, or scout).
@@ -616,8 +598,7 @@ impl GameSession {
                 self.replay_spray_cursor = None;
                 self.pending_spray.clear();
                 self.clear_spray_needed = true;
-                let restore_live = next == Screen::Skiing;
-                self.reset_replay_snow_state(restore_live);
+                self.reset_replay_snow_state();
             }
             if matches!(self.screen, Screen::Wardrobe { .. }) {
                 self.leave_wardrobe();
