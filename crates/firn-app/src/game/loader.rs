@@ -155,7 +155,7 @@ impl WorldLoader {
         preset: WeatherPreset,
         snow_tune: SnowTuning,
     ) {
-        Self::set_progress(&self.progress, 0.05, "Loading mountain asset...");
+        Self::set_progress(&self.progress, 0.05, format!("Loading {}...", place.name));
         #[cfg(not(target_arch = "wasm32"))]
         {
             let progress = Arc::clone(&self.progress);
@@ -350,6 +350,37 @@ pub fn load_or_build(
     load_or_build_with_progress(&progress, place, preset, snow_tune)
 }
 
+/// Where built worlds are kept, one file for each place.
+#[cfg(not(target_arch = "wasm32"))]
+const CACHE: &str = "cache";
+
+/// The bare ground of `place`: the saved one if it was made from the same files by
+/// the same builder, or else a new one that takes its place on disk.
+#[cfg(not(target_arch = "wasm32"))]
+fn ground(
+    dir: &std::path::Path,
+    place: &Arc<Mountain>,
+    tell: &dyn Fn(f32, &str),
+) -> Result<World, String> {
+    let cache = dir.join(format!("{}.bin", place.id));
+    if let Ok(bytes) = std::fs::read(&cache) {
+        match World::from_bytes(place, &bytes) {
+            Ok(world) => return Ok(world),
+            Err(e) => log::info!("building {} again: {e}", place.id),
+        }
+    }
+    let world = World::build_telling(place, &|done| {
+        tell(
+            done,
+            &format!("Raising {} for the first time...", place.name),
+        );
+    })?;
+    if let Err(e) = write_cache_atomic(&cache, &world.to_bytes()) {
+        log::warn!("failed to save {}: {e}", cache.display());
+    }
+    Ok(world)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn load_or_build_with_progress(
     progress: &Arc<Mutex<LoadProgress>>,
@@ -357,26 +388,9 @@ fn load_or_build_with_progress(
     preset: &WeatherPreset,
     snow_tune: &SnowTuning,
 ) -> Result<World, String> {
-    let cache = std::path::PathBuf::from(format!("cache/{}.bin", place.id));
-    let cached = std::fs::read(&cache)
-        .ok()
-        .and_then(|bytes| World::from_bytes(place, &bytes).ok());
-
-    let mut world = match cached {
-        Some(w) => {
-            WorldLoader::set_progress(progress, 0.60, "Loaded cached mountain");
-            w
-        }
-        None => {
-            WorldLoader::set_progress(progress, 0.25, format!("Raising {}...", place.name));
-            let w = World::build(place)?;
-            WorldLoader::set_progress(progress, 0.55, "Caching mountain to disk...");
-            if let Err(err) = write_cache_atomic(&cache, &w.to_bytes()) {
-                log::warn!("failed to save {}: {err}", cache.display());
-            }
-            w
-        }
-    };
+    let mut world = ground(CACHE.as_ref(), place, &|done, stage| {
+        WorldLoader::set_progress(progress, 0.05 + 0.65 * done, stage);
+    })?;
 
     WorldLoader::set_progress(
         progress,
@@ -420,7 +434,7 @@ fn write_cache_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -453,6 +467,47 @@ mod tests {
             );
             assert!(loader.poll().is_none(), "loader must reset after error");
         }
+    }
+
+    /// A small place that is not part of the game.
+    pub fn dummy(name: &str, note: &str) -> Arc<Mountain> {
+        let text = format!(
+            "(name: \"{name}\", about: \"{note}\", kind: Park, size: 320, heights: (900, 1000), \
+             seed: 1, trees: (full: 100, none: 200), ground: Stored((rain: 0, slides: 0)), \
+             drops: [(name: \"Top\", note: \"Down\", at: (160, 40), line: [(160, 280)])])"
+        );
+        let slope = (0..41 * 41u32).map(|k| (65_535 - k / 41 * 1_600) as u16);
+        let heights: Vec<u8> = slope.flat_map(u16::to_le_bytes).collect();
+        Arc::new(Mountain::parse("dummy", &text, &heights).unwrap())
+    }
+
+    #[test]
+    fn a_saved_world_is_replaced_when_the_place_changes() {
+        let dir = std::env::temp_dir().join(format!("firn-worlds-{}", std::process::id()));
+        let file = dir.join("dummy.bin");
+        let built = std::cell::Cell::new(false);
+        let load = |place: &Arc<Mountain>| {
+            built.set(false);
+            let world = ground(&dir, place, &|_, _| built.set(true)).unwrap();
+            assert_eq!(world.mountain().about, place.about);
+            assert!(firn_world::is_current(
+                place,
+                &std::fs::read(&file).unwrap()
+            ));
+            built.get()
+        };
+        let place = dummy("Dummy", "one");
+        assert!(load(&place), "nothing was saved yet");
+        assert!(!load(&place), "the saved world is good");
+        let changed = dummy("Dummy", "two");
+        assert!(load(&changed), "made from an older file");
+        assert!(!load(&changed));
+        // Cut short, as by a full disk.
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
+        assert!(load(&changed));
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

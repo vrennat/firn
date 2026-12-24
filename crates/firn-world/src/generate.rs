@@ -223,9 +223,17 @@ impl Ridge {
     }
 }
 
+/// Shares of the time it takes to shape the ground, for a progress bar.
+const ERODED: f32 = 0.15;
+const DETAILED: f32 = 0.25;
+
 impl Mountain {
     /// Builds the bare ground. `r` sets the strength of the invented detail.
     pub fn generate_ground(self: &Arc<Self>, r: Relief) -> Mountainside {
+        self.shape(r, &|_| {})
+    }
+    /// The same, and tells how far it is, up to 1.
+    pub(crate) fn shape(self: &Arc<Self>, r: Relief, tell: &dyn Fn(f32)) -> Mountainside {
         let seed = self.seed;
         let (n, m, c) = (self.size / 2 + 1, self.size / 4 + 1, self.size / POST + 1);
         let (mut coarse, wear) = match &self.ground {
@@ -233,6 +241,7 @@ impl Mountain {
             Ground::Stored(wear) => (self.stored(c), *wear),
         };
         erode(&mut coarse, c, wear);
+        tell(ERODED);
         // Toward the river of a ridge the ground calms down.
         let stretch = self.size as f64 / 3200.;
         let calm = |z| match self.ground {
@@ -242,6 +251,7 @@ impl Mountain {
         let mut h = Vec::with_capacity(n * n);
         for j in 0..n {
             let z = j as f64 * 2.;
+            tell(ERODED + (DETAILED - ERODED) * j as f32 / n as f32);
             let i0 = (j / 4).min(c - 2);
             let v = j as f64 / 4. - i0 as f64;
 
@@ -321,6 +331,7 @@ impl Mountain {
             }
         }
         for (i, drop) in self.drops.iter().enumerate() {
+            tell(DETAILED + (1. - DETAILED) * i as f32 / self.drops.len() as f32);
             if let Some(run) = &drop.run {
                 let entry = drop.entry.as_ref();
                 let from = entry.map_or(0., |e| e.profile[e.profile.len() - 2].0);
@@ -745,12 +756,12 @@ impl Run {
         let posts = |c: f64| {
             ((c - reach).max(0.) * 0.5).ceil() as usize..=(((c + reach) * 0.5) as usize).min(n - 1)
         };
-        let mut near = std::collections::BTreeMap::new();
+        let mut near = vec![(f64::INFINITY, 0); n * n];
         for k in 0..xs.len() {
             for j in posts(zs[k]) {
                 for i in posts(xs[k]) {
                     let d = (i as f64 * 2. - xs[k]).hypot(j as f64 * 2. - zs[k]);
-                    let best = near.entry(j * n + i).or_insert((d, k));
+                    let best = &mut near[j * n + i];
                     if d < best.0 {
                         *best = (d, k);
                     }
@@ -758,7 +769,10 @@ impl Run {
             }
         }
         let end = path.len() as f64;
-        for (post, (d, k)) in near {
+        for (post, (d, k)) in near.into_iter().enumerate() {
+            if d == f64::INFINITY {
+                continue;
+            }
             let run = k as f64;
             let side = d / self.width;
             let ends = ease(from, from + 120., run) * ease(end, end - 120., run);

@@ -105,6 +105,20 @@ impl Confirm {
     }
 }
 
+/// Close to the edge of the map, and on the way there.
+pub(super) fn leaving(hill: &dyn Terrain, s: &Snapshot) -> bool {
+    let b = hill.bounds();
+    let near = 0.08 * (b.max_z - b.min_z);
+    let to_edge = [
+        (s.com.x - b.min_x, -s.velocity.x),
+        (b.max_x - s.com.x, s.velocity.x),
+        (s.com.z - b.min_z, -s.velocity.z),
+        (b.max_z - s.com.z, s.velocity.z),
+    ];
+    let straight = 0.5 * s.velocity.length();
+    to_edge.iter().any(|&(left, v)| left < near && v > straight)
+}
+
 impl GameSession {
     pub fn title_items(&self) -> Vec<MenuItem> {
         let drop = self
@@ -210,7 +224,7 @@ impl GameSession {
         // Live attract scene: real physics skier carving down the mountain.
         let pilot_input = self.attract.input(&self.last_snapshot, dt_clamped);
         let snap = self.ride.advance(dt_clamped, pilot_input);
-        if snap.com.z > 2950.0 {
+        if leaving(&*self.ride.hill, &snap) {
             let spawn = self.ride.spawn();
             self.ride.restart(Some(spawn));
         }
@@ -247,7 +261,7 @@ impl GameSession {
         if let Some(world) = self.ride.hill.world() {
             self.last_view =
                 self.camera
-                    .overview_view(world, self.settings.drop_index.min(5), look, dt_clamped);
+                    .overview_view(world, self.settings.drop_index, look, dt_clamped);
         } else {
             self.last_view = self.camera.update(
                 &self.last_snapshot,
@@ -278,13 +292,10 @@ impl GameSession {
         } else {
             match self.overview_tab {
                 OverviewTab::DropPoint => {
-                    if actions.up {
-                        self.settings.drop_index = (self.settings.drop_index + 6) % 7;
-                        self.settings_dirty = true;
-                        self.play_ui(UiSound::Move);
-                    }
-                    if actions.down {
-                        self.settings.drop_index = (self.settings.drop_index + 1) % 7;
+                    let count = self.drop_infos.len();
+                    if (actions.up || actions.down) && count > 1 {
+                        let step = if actions.down { 1 } else { count - 1 };
+                        self.settings.drop_index = (self.settings.drop_index + step) % count;
                         self.settings_dirty = true;
                         self.play_ui(UiSound::Move);
                     }

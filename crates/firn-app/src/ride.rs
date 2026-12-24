@@ -18,6 +18,8 @@ use firn_sim::{
 use firn_world::Mountain;
 use firn_world::World;
 use glam::DVec3;
+
+use crate::settings::TEST_HILL;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
@@ -135,10 +137,23 @@ pub fn drop_spawn(world: &World, drop_index: usize) -> Result<Spawn, String> {
     })
 }
 
+/// The place written down with a run. While there was one mountain there was no
+/// name, only whether the run was on it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn place_of(name: &str, mountain: bool) -> &str {
+    match name {
+        "" if mountain => &firn_world::mountains()[0].id,
+        "" => TEST_HILL,
+        name => name,
+    }
+}
+
 /// The simulation recording deliberately contains only setup, spawn and inputs.
 /// Live tuning and the baked mountain are also needed for exact app playback.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RecordedRun {
+    #[serde(default)]
+    pub place: String,
     pub recording: Recording,
     #[serde(default)]
     pub pin: Option<Spawn>,
@@ -459,6 +474,11 @@ impl Ride {
         }
     }
 
+    /// The mountain or park under the skier, or [`TEST_HILL`].
+    pub fn place(&self) -> &str {
+        self.hill.world().map_or(TEST_HILL, |w| &w.mountain().id)
+    }
+
     /// Changes whenever the renderer has to draw the hill afresh.
     pub fn ground(&self) -> u64 {
         self.ground
@@ -538,6 +558,7 @@ impl Ride {
             sim.set_pin(pin);
         }
         self.recording = Some(RecordedRun {
+            place: self.place().into(),
             pin,
             recording: Recording::new(spawn, setup),
             skier: tune,

@@ -99,7 +99,7 @@ struct Game {
 }
 
 impl Game {
-    async fn new(window: Arc<Window>, initial_drop: Option<usize>) -> Result<Self, String> {
+    async fn new(window: Arc<Window>, choice: crate::Choice) -> Result<Self, String> {
         let instance = wgpu::Instance::default();
         let surface = instance
             .create_surface(window.clone())
@@ -125,8 +125,9 @@ impl Game {
         let ui = UiOverlay::new_windowed(&gpu, &window, cfg.format);
 
         let storage = default_storage();
-        let user_settings = UserSettings::load(&*storage);
-        let session = GameSession::new_async(user_settings, initial_drop);
+        let mut user_settings = UserSettings::load(&*storage);
+        choice.apply(&mut user_settings);
+        let session = GameSession::new_async(user_settings);
 
         let haptics_cfg =
             HapticsConfig::from_ron(crate::haptics::DEFAULT_HAPTICS_RON).unwrap_or_default();
@@ -596,7 +597,7 @@ impl Game {
 }
 
 struct App {
-    drop: Option<usize>,
+    choice: crate::Choice,
     game: Rc<RefCell<Option<Game>>>,
     smoke: Option<f64>,
     started: bool,
@@ -631,9 +632,9 @@ impl ApplicationHandler for App {
         let slot = self.game.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let smoke = self.smoke.is_some();
-        let drop = self.drop;
+        let choice = self.choice.clone();
         let init = async move {
-            match Game::new(window, drop).await {
+            match Game::new(window, choice).await {
                 Ok(game) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     let game = {
@@ -688,7 +689,9 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 g.draw(el);
                 // A smoke test of a drop has nobody to press the button.
-                if self.smoke.is_some() && self.drop.is_some() && g.session.screen == Screen::Title
+                if self.smoke.is_some()
+                    && self.choice != Default::default()
+                    && g.session.screen == Screen::Title
                 {
                     g.session.begin_drop_in();
                 }
@@ -771,10 +774,10 @@ impl ApplicationHandler for App {
     }
 }
 
-pub fn run(smoke: Option<f64>, drop: Option<usize>) -> Result<(), String> {
+pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let app = App {
-        drop,
+        choice,
         game: Default::default(),
         smoke,
         started: false,
