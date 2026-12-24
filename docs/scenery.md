@@ -1,0 +1,108 @@
+# Scenery
+
+What stands on a mountain besides its forest and loose rocks: huts, crags, old
+lifts, lone trees, birds, smoke, and shapes of the snow for light to fall on. It
+is a field of the place's file, `data/mountains/<id>.ron`, and may be left out:
+
+```ron
+scenery: (
+    drifts: 1.2,
+    scatter: [
+        (what: [(Birch, 1)], per_hectare: 80, size: (7, 13), slope: (0, 36), groups: (50, 0.6), off_line: (14, 90)),
+    ],
+    places: [
+        (what: Refuge, at: By(3, 1035, -40), turn: -70),
+        (what: Church, at: At(1500, 3130), turn: 190),
+    ],
+    rows: [(what: Lantern, line: 5, from: 70, to: 2960, every: 100, sides: [14.5, -14.5])],
+    shapes: [Rib(By(0, 640, 28), 90, 9, 3.4, 8), Knoll(By(1, 900, -45), 15, 3), Creek(4, 1480, 2380, 25, 7, 3.2)],
+    lifts: [(kind: Gondola, from: (2790, 3120), to: (2930, 150), towers: 18, height: 22)],
+    flocks: [(at: By(2, 420, 34), height: 30, radius: 30, birds: 9)],
+    plumes: [(what: Steam, at: At(800, 900), size: 2)],
+),
+```
+
+Mistakes in it are named when the place is loaded.
+
+## Where
+
+`At(x, z)` is metres east and south. `By(line, at, side)` is beside a drop: its
+number from 0, metres down its line, and metres to the left (+) or right (-) of
+it, as for jumps. `turn` turns the front of a thing to the right, in degrees, from
+straight down the line, or from south for `At`.
+
+## Fields
+
+| Field | Meaning |
+| --- | --- |
+| `drifts` | Height in metres of wind drifts beside the lines. None if left out |
+| `scatter` | Things strewn by rule, see below |
+| `places` | One thing each: `what`, `at`, and optionally `turn`, `size` and `sink` (metres into the snow) |
+| `rows` | The same thing every few metres beside a line. `sides` are taken in turn |
+| `shapes` | `Rib(spot, length, half width, height, turn)`, `Knoll(spot, radius, height)`, `Creek(line, from, to, side, half width, depth)` |
+| `lifts` | `Disused` (rusty, with a few old chairs) or `Gondola` (cabins that run). `towers` between the two stations, `height` of the ropes at a tower |
+| `flocks` | Birds that circle over a spot |
+| `plumes` | `Smoke`, `Steam` or `Spindrift` (snow blown off a crest). Chimneys of huts smoke without one |
+
+A `scatter` rule says what (with weights), how many `per_hectare` where they stand
+thickest, their `size`, and where:
+
+- `height` above the sea and `slope` in degrees;
+- `shelter` from -1 (a crest the wind sweeps) to 1 (a hollow);
+- `groups: (width, share)`: they stand in groups this wide that cover this share of
+  the ground, with room to ski between them;
+- `off_line: (nearest, farthest)` from the middle of a marked line.
+
+## Things
+
+`size` of trees, rock and ice is their height in metres. Built things and fallen
+wood have their real size at `size` 1.
+
+| Kind | Names |
+| --- | --- |
+| Trees | `Fir`, `Sapling`, `Dwarf`, `Snag` (dead), `OldPine`, `Birch`, `Bush`, `Straw` |
+| Fallen | `Log`, `Stump` |
+| Rock | `Crag`, `Lava`, `Fin` (a row of blades, twice as long as high), `Needle`, `Chalk` (pillars) |
+| Ice | `Icefall` (more than twice as wide as high), `Serac` |
+| Houses | `Hut`, `RimeHut`, `Refuge`, `Barn`, `Chalet`, `Church` |
+| Marks | `Bell`, `Mast`, `Cairn`, `Cross`, `Sign`, `Pole`, `Lantern`, `PaperLantern` |
+| Works | `SnowBridge` (avalanche barrier), `SlatFence`, `Footbridge`, `FallenChair` |
+| Of a lift, placed by `lifts` | `Station`, `Pylon`, `Chair`, `GondolaTower`, `Cabin` |
+
+A new kind needs a line in `Model` with what is solid about it
+(`crates/firn-world/src/scenery.rs`) and a mesh in `crates/firn-app/src/models`.
+`firn-app --capture models --out DIR` draws all of them.
+
+## What the builder takes care of
+
+- Solid things strewn by rule keep 12.5 m from every line and out of the way of
+  jumps. Around the start of a drop they keep 30 m, and only a third is left.
+- Rows leave a gap at jumps. Towers of a lift step aside from lines and jumps and
+  grow over rises, so that chairs and cabins pass over a skier's head.
+- The forest leaves room around things and under ropes, and houses stand on level
+  ground dug into the slope.
+- Drifts and ribs keep their edges under new snow. They fade out on pistes and in
+  the opening of a drop, and leave a quarter of their height in the middle of a run.
+
+What you place by hand is up to you. `cargo test --release -p firn-world scenery`
+names whatever is solid within 12 m of a line or in the way of a jump, and every
+place where a lift hangs low.
+
+## What is solid
+
+`Model::solids` lists upright posts and balls that fill a thing roughly as it is
+drawn. A skier hits these. `Straw`, `Bush`, `Sapling` and `Pole` bend. Everything
+else is out of reach.
+
+## Looking at it
+
+```sh
+PLACE=<id> cargo run --release -p firn-world --example chart > chart.ppm   # from above
+PLACE=<id> cargo run --release -p firn-world --example sights              # what a skier passes
+cargo run --release -p firn-app -- --capture line-1 --mountain <id> --out DIR
+```
+
+`line-1` takes a picture from the player's own camera every 200 m down the first
+drop. With `--frames 30` it also writes how long a frame took at each place.
+`sights` counts, every 10 m, what is within 30 m and 200 m of the line, the longest
+stretch without anything near, and how much of the snow in view has no shape.

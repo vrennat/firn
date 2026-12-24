@@ -787,6 +787,27 @@ Three conifer shapes and several boulders, generated in code, faceted and
 snow-capped. Trunks are collision cylinders. Rock shows where snow is thin,
 and skiing on it grinds, slows and usually crashes.
 
+### 11.5 Scenery
+
+At any moment of a run there is something to look at near, in the middle distance
+and far away. Every drop has a character of its own and a landmark that shows from
+its start and is passed on the way. `docs/scenery.md` explains the data.
+
+| Drop | Character |
+| --- | --- |
+| 1 Bellwether | A great bell at the start, a rusty lift with red chairs that crosses the run, hay barns |
+| 2 Needle Gate | Two rock needles to ski between, then more of them, blades and an ice wall |
+| 3 Kestrel Comb | Rows of leaning blades, a radio mast, birds, a hut |
+| 4 Blue Amphitheatre | Blocks and curtains of blue ice, then a refuge with lights and smoke |
+| 5 Chalk Flute | Pale pillars, avalanche barriers, a creek with a footbridge |
+| 6 Lantern Road | Lanterns down the whole piste, a summit hut, a gondola that runs |
+
+A village, a church and a frozen lake lie in the valley. Groves, dead trees, bent
+firs, brushwood and boulders follow height, steepness and shelter. They stand in
+groups with ways through them. Solid things keep 12.5 m from the marked lines, 30 m
+around a start, and out of the way of jumps. What looks solid can be hit where it is
+drawn, or it is out of reach.
+
 ## 12. Rendering
 
 ### 12.1 Art direction
@@ -841,6 +862,7 @@ and skiing on it grinds, slows and usually crashes.
   and distant ranges. Ambient light comes from the sky.
 - Height fog with sun scatter. Light shafts are marched through the baked
   terrain shadow.
+- Shadows of fair-weather clouds drift over the mountain.
 - Storm days: flat light, falling snow, wind-blown spindrift on ridges.
 
 ### 12.6 Particles
