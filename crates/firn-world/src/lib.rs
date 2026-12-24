@@ -245,6 +245,9 @@ impl Terrain for World {
         self.placement.visit(x, z, r, visit);
         self.props.solids(x, z, r, visit)
     }
+    fn forest(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
+        self.placement.visit(x, z, r, visit)
+    }
 }
 
 #[cfg(test)]
