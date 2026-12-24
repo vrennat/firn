@@ -22,8 +22,11 @@ pub(super) fn draw_controls(
     let rows: [(PromptGlyph, &str); 12] = [
         (PromptGlyph::Turn, "Turn: tip and steer the skis"),
         (PromptGlyph::Lean, "Lean forward or back"),
-        (PromptGlyph::Extend, "Extend: press the skis into the snow"),
-        (PromptGlyph::Flex, "Flex: lighten the skis so they pivot"),
+        (
+            PromptGlyph::Extend,
+            "Stand tall: press the skis into the snow",
+        ),
+        (PromptGlyph::Flex, "Hold while turning: hard stop"),
         (PromptGlyph::Confirm, "Push with your poles when slow"),
         (PromptGlyph::HoldRestart, restart),
         (PromptGlyph::SetPin, "Drop a pin to restart from"),
@@ -87,7 +90,8 @@ pub(super) fn draw_controls(
         );
     }
 
-    let tip = "To stop fast: flex to lighten the skis, turn hard to swing them sideways, then extend to bite.";
+    let tip =
+        "Turning is all you need. Let go to glide straight, and turn across the hill to slow down.";
     bg.text(
         pos2(left, panel.bottom() - 90.0 * scale),
         Align2::LEFT_CENTER,

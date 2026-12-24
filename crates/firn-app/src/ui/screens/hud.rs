@@ -202,7 +202,25 @@ pub(super) fn draw_skiing(
         );
     }
 
-    // 5. Crash banner with instant Replay & Restart buttons.
+    // 5. The edge of the map is near. Past it the run starts again.
+    let at = session.last_snapshot.com;
+    let map = session.ride.hill.bounds();
+    let room = (at.x - map.min_x)
+        .min(map.max_x - at.x)
+        .min(map.max_z - at.z);
+    // About 90 m on the mountain, and 10 m on the narrow test hill.
+    let near = 0.028 * (map.max_x - map.min_x);
+    if room < near && session.last_snapshot.mode != SkierMode::Crashed {
+        fg.text(
+            pos2(screen.center().x, screen.top() + 84.0 * scale),
+            Align2::CENTER_CENTER,
+            "EDGE OF THE MAP  -  TURN BACK",
+            FontId::proportional(20.0 * scale),
+            theme.accent_warm(),
+        );
+    }
+
+    // 6. Crash banner with instant Replay & Restart buttons.
     if !session.scout_from_overview && session.last_snapshot.mode == SkierMode::Crashed {
         let bw = 420.0 * scale;
         let bh = 96.0 * scale;
@@ -243,7 +261,7 @@ pub(super) fn draw_skiing(
             });
     }
 
-    // 6. Device-aware prompt bar.
+    // 7. Device-aware prompt bar.
     if session.camera.mode == CamMode::Scout && session.scout_from_overview {
         paint_prompt_bar(
             ctx,
@@ -273,27 +291,26 @@ pub(super) fn draw_skiing(
             scale,
         );
     } else if session.settings.button_hints {
-        paint_prompt_bar(
-            ctx,
-            theme,
-            device,
-            session.pad_style(),
-            &[
-                (PromptGlyph::SetPin, "Set Pin"),
-                (
-                    PromptGlyph::HoldRestart,
-                    if session.ride.pin().is_some() {
-                        "Return to Pin"
-                    } else {
-                        "Restart"
-                    },
-                ),
-                (PromptGlyph::Camera, "Camera"),
-                (PromptGlyph::LookBack, "Look Back"),
-                (PromptGlyph::Pause, "Pause"),
-            ],
-            scale,
-        );
+        // How to ski comes first: nobody should have to look that up.
+        let mut items = vec![(PromptGlyph::Turn, "Turn")];
+        if session.last_snapshot.velocity.length() < 2.5 {
+            items.push((PromptGlyph::Confirm, "Push Off"));
+        } else {
+            items.push((PromptGlyph::Flex, "+ Turn: Stop"));
+        }
+        let restart = if session.ride.pin().is_some() {
+            "Return to Pin"
+        } else {
+            "Restart"
+        };
+        items.extend([
+            (PromptGlyph::HoldRestart, restart),
+            (PromptGlyph::SetPin, "Set Pin"),
+            (PromptGlyph::Camera, "Camera"),
+            (PromptGlyph::LookBack, "Look Back"),
+            (PromptGlyph::Pause, "Pause"),
+        ]);
+        paint_prompt_bar(ctx, theme, device, session.pad_style(), &items, scale);
     }
 
     cmd
