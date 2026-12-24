@@ -423,7 +423,7 @@ impl Clip {
             let mid = (r.lo + r.hi).as_dvec2() * spacing * 0.5;
             let radius = (r.hi - r.lo).as_dvec2().length() * spacing * 0.5 + 2.;
             hill.obstacles(mid.x, mid.y, radius, &mut |o| {
-                if o.kind == firn_sim::terrain::ObstacleKind::Tree {
+                if o.kind == firn_sim::terrain::ObstacleKind::Tree && o.is_whole() {
                     wells.push((
                         DVec2::new(o.position.x, o.position.z),
                         (o.height * 0.108).clamp(0.42, 1.8),

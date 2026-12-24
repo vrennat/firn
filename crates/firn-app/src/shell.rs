@@ -364,7 +364,9 @@ impl Game {
                     .ride
                     .hill
                     .obstacles(s.com.x, s.com.z, 18., &mut |o| {
-                        trees += i32::from(o.kind == firn_sim::terrain::ObstacleKind::Tree);
+                        trees += i32::from(
+                            o.kind == firn_sim::terrain::ObstacleKind::Tree && o.is_whole(),
+                        );
                     });
                 let env = Ambience {
                     wind_speed: self.renderer.cfg.wind,
