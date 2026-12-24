@@ -165,6 +165,7 @@ impl<S: HapticsSink> HapticsController<S> {
         }
         self.focused = focused;
         if !focused {
+            self.mix.reset();
             self.last_frame = HapticFrame::ZERO;
             self.sink.stop();
         } else if !self.paused && self.strength > 1e-4 {
@@ -190,6 +191,12 @@ impl<S: HapticsSink> HapticsController<S> {
     /// Polls device hot-plug state, computes the mix for `snap`, and drives the sink.
     pub fn update(&mut self, snap: &Snapshot, dt: f32) -> HapticFrame {
         self.sink.poll();
+        if !self.sink.is_connected() {
+            // Discard transients while absent so they cannot reach the next pad.
+            self.mix.reset();
+            self.last_frame = HapticFrame::ZERO;
+            return HapticFrame::ZERO;
+        }
         if self.paused || !self.focused || self.strength <= 1e-4 {
             if !self.last_frame.is_silent() {
                 self.sink.stop();
