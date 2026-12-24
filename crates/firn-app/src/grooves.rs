@@ -157,7 +157,8 @@ impl Grooves {
             let delta = last.map_or(glam::DVec2::ZERO, |prev| point - prev.position.xz());
             // Consecutive tail stamps can have gaps. Do not join distant
             // slices, independent ski nodes or a takeoff and a landing.
-            let sweep = if delta.length() < 0.06 && delta.dot(along) > 0. {
+            let travel = delta.length();
+            let sweep = if travel < 0.06 && delta.dot(along) > 0. {
                 delta
             } else {
                 glam::DVec2::ZERO
@@ -174,8 +175,8 @@ impl Grooves {
             // sweeps a band. A speed threshold alone leaves isolated
             // parallel cuts every time the solver emits a new slice.
             let lateral = delta.perp_dot(along).abs();
-            let broadside = if (0.01..0.06).contains(&delta.length()) {
-                (lateral / delta.length()) as f32
+            let broadside = if (0.01..0.06).contains(&travel) {
+                (lateral / travel) as f32
             } else {
                 0.
             };

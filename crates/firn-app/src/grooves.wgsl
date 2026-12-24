@@ -46,7 +46,7 @@ struct Slice {
     // Grow a single swept band from the loaded edge. Cross-fading two
     // profiles would pop from narrow to wide at the polish threshold.
     let offset = max(0., abs(x - edge * (1.-skid)) - base * .86 * skid);
-    let uEdge = offset / .041;
+    let uEdge = offset / (.041 + .065*skid);
     let line = saturate(1. - uEdge * uEdge);
     let cut = 1. - smoothstep(.001, .019, offset);
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
@@ -58,10 +58,15 @@ struct Slice {
     let rimX = mix(mix(width + .019, base + .022, skid), width + .062, soft);
     let rim = 1. - smoothstep(.0, mix(.024, .056, soft), abs(outside - rimX));
     let polish = saturate(.52 + s.contact.w / 110000. + skid * .15);
-    let imprint = mix(line * (1. - .102 * skid), channel, soft);
+    // Polish fades more gradually than depth at the ends of a wipe.
+    // Round the corners where the edge and tip falloffs meet.
+    let tail=max(0.,abs(y)-.009);
+    let endPolish=saturate(1.-tail*tail*5.6);
+    let polished=line*(1.-.129*skid)*mix(blend,endPolish,blur);
+    let imprint=mix(polished,channel*blend,soft);
     let lip = mix(.068 * polish * (1.-skid*.8), min(1.,deep * 7.),soft);
     // Cover the entire derivative footprint of the mechanical cut.
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.
     let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;
-    return vec4f(sqrt(depth / .38) * blend, rim * blend * lip, imprint * blend, mask);
+    return vec4f(sqrt(depth / .38) * blend, rim * blend * lip, imprint, mask);
 }
