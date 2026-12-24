@@ -7,8 +7,6 @@
 //! `GCHapticsLocalityDefault`, and recovers transparently after sleep, focus
 //! loss, or controller hot-plug.
 
-use std::ffi::CStr;
-use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -272,7 +270,7 @@ enum EngineRig {
 
 /// macOS `GameController` + `CoreHaptics` implementation of [`HapticsSink`].
 pub struct MacOsSink {
-    controller_ptr: Option<usize>,
+    controller: Option<Retained<AnyObject>>,
     device_name: Option<String>,
     rig: Option<EngineRig>,
     stopped: bool,
@@ -282,7 +280,7 @@ pub struct MacOsSink {
 impl MacOsSink {
     pub fn new() -> Self {
         let mut sink = Self {
-            controller_ptr: None,
+            controller: None,
             device_name: None,
             rig: None,
             stopped: false,
@@ -295,24 +293,25 @@ impl MacOsSink {
     fn poll_now(&mut self) {
         self.last_poll = Some(Instant::now());
         let found = find_active_controller();
-        let new_ptr = found.as_ref().map(|(ptr, _, _)| *ptr);
+        let new_ptr = found.as_ref().map(|(ctrl, _, _)| Retained::as_ptr(ctrl));
 
-        if new_ptr == self.controller_ptr {
+        if new_ptr == self.controller.as_ref().map(Retained::as_ptr) {
             return;
         }
 
         // Controller changed or disconnected: cleanly tear down previous engines first.
         self.rig = None;
-        self.controller_ptr = None;
+        self.controller = None;
         self.device_name = None;
 
-        let Some((ptr, name, haptics)) = found else {
+        let Some((controller, name, haptics)) = found else {
             return;
         };
 
         if let Some(rig) = build_rig(&haptics) {
             log::info!("macOS CoreHaptics attached to controller '{name}'");
-            self.controller_ptr = Some(ptr);
+            // Keep the address unique across disconnect and reconnect between polls.
+            self.controller = Some(controller);
             self.device_name = Some(name);
             self.rig = Some(rig);
         }
@@ -425,7 +424,7 @@ fn side_to_core_haptics(side: SideRumble) -> (f32, f32) {
 }
 
 /// Queries `GCController` for the active controller that exposes `GCDeviceHaptics`.
-fn find_active_controller() -> Option<(usize, String, Retained<AnyObject>)> {
+fn find_active_controller() -> Option<(Retained<AnyObject>, String, Retained<AnyObject>)> {
     let cls = AnyClass::get(c"GCController")?;
 
     // Check `GCController.current` first, then fall back to `GCController.controllers`.
@@ -441,7 +440,7 @@ fn find_active_controller() -> Option<(usize, String, Retained<AnyObject>)> {
         }
     };
     if let Some(ctrl) = current
-        && let Some(found) = extract_haptics(&ctrl)
+        && let Some(found) = extract_haptics(ctrl)
     {
         return Some(found);
     }
@@ -452,22 +451,23 @@ fn find_active_controller() -> Option<(usize, String, Retained<AnyObject>)> {
     };
     for i in 0..list.count() {
         let ctrl = list.objectAtIndex(i);
-        if let Some(found) = extract_haptics(&ctrl) {
+        if let Some(found) = extract_haptics(ctrl) {
             return Some(found);
         }
     }
     None
 }
 
-fn extract_haptics(ctrl: &AnyObject) -> Option<(usize, String, Retained<AnyObject>)> {
+fn extract_haptics(
+    ctrl: Retained<AnyObject>,
+) -> Option<(Retained<AnyObject>, String, Retained<AnyObject>)> {
     let haptics: Option<Retained<AnyObject>> = {
         // SAFETY: `ctrl` is a `GCController` whose `haptics` property returns nullable `GCDeviceHaptics*`.
-        unsafe { msg_send![ctrl, haptics] }
+        unsafe { msg_send![&*ctrl, haptics] }
     };
     let haptics = haptics?;
-    let name = controller_vendor_name(ctrl).unwrap_or_else(|| "Game Controller".to_owned());
-    let ptr = (ctrl as *const AnyObject) as usize;
-    Some((ptr, name, haptics))
+    let name = controller_vendor_name(&ctrl).unwrap_or_else(|| "Game Controller".to_owned());
+    Some((ctrl, name, haptics))
 }
 
 fn controller_vendor_name(ctrl: &AnyObject) -> Option<String> {
@@ -475,18 +475,7 @@ fn controller_vendor_name(ctrl: &AnyObject) -> Option<String> {
         // SAFETY: `ctrl` conforms to `GCDevice` which provides nullable `vendorName` (`NSString*`).
         unsafe { msg_send![ctrl, vendorName] }
     };
-    let ns = ns?;
-    let cstr_ptr = {
-        // SAFETY: `ns` is a valid `NSString`; `UTF8String` returns a NUL-terminated UTF-8 pointer
-        // valid for the lifetime of `ns`.
-        unsafe {
-            let p: *const std::ffi::c_char = msg_send![&*ns, UTF8String];
-            NonNull::new(p as *mut std::ffi::c_char)
-        }
-    }?;
-    // SAFETY: `UTF8String` guarantees a NUL-terminated C string while `ns` is alive.
-    let s = unsafe { CStr::from_ptr(cstr_ptr.as_ptr()) };
-    Some(s.to_string_lossy().into_owned())
+    ns.map(|name| name.to_string())
 }
 
 fn build_rig(device_haptics: &AnyObject) -> Option<EngineRig> {
