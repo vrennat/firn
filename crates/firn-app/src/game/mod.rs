@@ -1043,6 +1043,10 @@ impl GameSession {
         }
         self.menu_buttons.0 &= input.buttons.0;
         self.menu_extend &= input.right_trigger != 0;
+        // Space doubles as menu confirm but controls elevation or zoom in camera views.
+        // Enter and pad A also set POLE_PUSH, even with a trigger held.
+        let camera_confirm = actions.confirm
+            && (input.right_trigger != u16::MAX || input.buttons.has(Buttons::POLE_PUSH));
         let dt_clamped = dt.clamp(0.0, 0.05);
         if self.settings.reduced_motion {
             self.transition_t = 1.0;
@@ -1249,11 +1253,7 @@ impl GameSession {
                         self.set_screen(Screen::Overview);
                         return;
                     }
-                    // Space is vertical flight here. Enter and pad A also set POLE_PUSH.
-                    if actions.confirm
-                        && (input.right_trigger != u16::MAX
-                            || input.buttons.has(Buttons::POLE_PUSH))
-                    {
+                    if camera_confirm {
                         self.begin_drop_in();
                         return;
                     }
@@ -1362,7 +1362,7 @@ impl GameSession {
                     self.apply_command(UiCommand::Back);
                     return;
                 }
-                if actions.action_y || actions.confirm {
+                if actions.action_y || camera_confirm {
                     self.apply_command(UiCommand::CycleOverlay);
                 }
                 if actions.action_x {
@@ -1386,7 +1386,13 @@ impl GameSession {
                     self.apply_command(UiCommand::ExitReplay);
                     return;
                 }
-                if actions.confirm {
+                if camera_confirm
+                    || (actions.confirm
+                        && !self
+                            .replay_player
+                            .as_ref()
+                            .is_some_and(ReplayPlayer::is_free_orbit))
+                {
                     self.apply_command(UiCommand::ReplayTogglePause);
                 }
                 if actions.slow_mo {

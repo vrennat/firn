@@ -541,3 +541,31 @@ fn recording_and_playback_begin_clean_runs_even_from_replay() {
     tick(&mut game);
     assert_eq!(game.last_snapshot.tick, 20);
 }
+
+#[test]
+fn space_zooms_without_toggling_overlay_or_pausing_free_orbit() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    game.step_frame(
+        0.03,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let zoom = InputFrame {
+        right_trigger: u16::MAX,
+        ..Default::default()
+    };
+    let space = MenuActions {
+        confirm: true,
+        ..Default::default()
+    };
+    game.enter_look_back();
+    let mode = game.overlay;
+    game.step_frame(0.01, zoom, DVec2::ZERO, space);
+    assert_eq!(mode, game.overlay);
+    game.enter_replay();
+    game.apply_command(UiCommand::ReplayToggleOrbit);
+    game.step_frame(0.01, zoom, DVec2::ZERO, space);
+    assert!(!game.replay_player.as_ref().unwrap().is_paused());
+}
