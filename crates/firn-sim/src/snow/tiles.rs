@@ -1,7 +1,7 @@
 //! Memory of what happened to the snow surface (SPEC section 6.6).
 //!
-//! 5 cm cells near anything that touched the snow, and coarser track memory
-//! that lasts the whole session.
+//! 5 cm cells near anything that touched the snow. Tiles out of use go on a
+//! shelf, packed small, and come back as they were.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -15,6 +15,8 @@ use crate::math::{floor, fmax};
 pub const CELL: f64 = 0.05;
 /// Cells along a tile edge, so a tile is 3.2 m square.
 pub const TILE_CELLS: usize = 64;
+/// Tiles packed away before the oldest is forgotten, about thirty long runs.
+const SHELF: usize = 40_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TileKey {
@@ -54,55 +56,94 @@ pub struct Tile {
     last_used: u64,
 }
 
-/// One level of long-lived track memory.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct TrackLevel {
-    /// Cell size, m.
-    pub cell: f64,
-    pub tiles: BTreeMap<TileKey, Box<TrackTile>>,
-}
-
-/// 64 × 64 coarse cells.
+/// A tile nobody has touched for a while. The same cells at a twentieth of the
+/// size: an old track keeps its shape for the whole session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TrackTile {
-    /// Share of the cell that has been touched, 0 to 255.
-    pub coverage: Vec<u8>,
-    /// Mean height change of the touched part, m.
-    pub height: Vec<f32>,
-    pub revision: u32,
+struct Shelved {
+    /// One bit for each cell that is not empty, row by row.
+    touched: Vec<u64>,
+    /// How many cells come before each row.
+    before: Vec<u16>,
+    cells: Vec<Small>,
+    last_used: u64,
 }
 
-impl TrackLevel {
-    fn new(cell: f64) -> Self {
+/// Depths in steps of 0.02 mm, polish in steps of 1/127 next to the crust bit.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Small {
+    packed: u16,
+    loose: u16,
+    scraped: u8,
+}
+
+const STEP: f32 = 0.000_02;
+
+impl Small {
+    fn of(c: &Cell) -> Self {
+        let depth = |m: f32| (m / STEP + 0.5).clamp(0.0, 65_535.0) as u16;
         Self {
-            cell,
-            tiles: BTreeMap::new(),
+            packed: depth(c.packed),
+            loose: depth(c.loose),
+            scraped: ((c.scraped.clamp(0.0, 1.0) * 127.0 + 0.5) as u8) << 1 | u8::from(c.broken),
         }
     }
 
-    /// `(coverage 0..1, height change m)` at a world point.
-    pub fn sample(&self, x: f64, z: f64) -> (f32, f32) {
-        let (key, i) = locate(x, z, self.cell);
-        self.tiles.get(&key).map_or((0.0, 0.0), |t| {
-            (f32::from(t.coverage[i]) / 255.0, t.height[i])
-        })
+    fn cell(self) -> Cell {
+        Cell {
+            packed: f32::from(self.packed) * STEP,
+            loose: f32::from(self.loose) * STEP,
+            mass: 0.0,
+            scraped: f32::from(self.scraped >> 1) / 127.0,
+            broken: self.scraped & 1 == 1,
+        }
+    }
+}
+
+impl Shelved {
+    fn new(tile: &Tile) -> Self {
+        let mut out = Self {
+            touched: Vec::with_capacity(TILE_CELLS),
+            before: Vec::with_capacity(TILE_CELLS),
+            cells: Vec::new(),
+            last_used: tile.last_used,
+        };
+        for row in tile.cells.as_chunks::<TILE_CELLS>().0 {
+            out.before.push(out.cells.len() as u16);
+            let mut bits = 0u64;
+            for (x, c) in row.iter().enumerate() {
+                // A dusting that no one can see or feel is not worth its place.
+                if c.packed > 0.000_2 || c.loose > 0.001 || c.scraped > 0.04 || c.broken {
+                    bits |= 1 << x;
+                    out.cells.push(Small::of(c));
+                }
+            }
+            out.touched.push(bits);
+        }
+        out.cells.shrink_to_fit();
+        out
     }
 
-    fn add(&mut self, x: f64, z: f64, coverage: f32, height: f32) {
-        let (key, i) = locate(x, z, self.cell);
-        let tile = self.tiles.entry(key).or_insert_with(|| {
-            Box::new(TrackTile {
-                coverage: alloc::vec![0; TILE_CELLS * TILE_CELLS],
-                height: alloc::vec![0.0; TILE_CELLS * TILE_CELLS],
-                revision: 0,
-            })
-        });
-        let old = f32::from(tile.coverage[i]) / 255.0;
-        let new = (old + coverage).min(1.0);
-        let blend = coverage / (old + coverage).max(1.0e-6);
-        tile.height[i] += (height - tile.height[i]) * blend;
-        tile.coverage[i] = (new * 255.0 + 0.5) as u8;
-        tile.revision += 1;
+    fn cell(&self, i: usize) -> Cell {
+        let (row, bit) = (i / TILE_CELLS, 1u64 << (i % TILE_CELLS));
+        if self.touched[row] & bit == 0 {
+            return Cell::default();
+        }
+        let left = (self.touched[row] & (bit - 1)).count_ones() as usize;
+        self.cells[usize::from(self.before[row]) + left].cell()
+    }
+
+    fn unpack(&self, out: &mut [Cell]) {
+        let mut cells = self.cells.iter();
+        for (row, &bits) in self.touched.iter().enumerate() {
+            let mut bits = bits;
+            while bits != 0 {
+                let x = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if let Some(c) = cells.next() {
+                    out[row * TILE_CELLS + x] = c.cell();
+                }
+            }
+        }
     }
 }
 
@@ -123,13 +164,12 @@ pub fn locate(x: f64, z: f64, cell: f64) -> (TileKey, usize) {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SnowTiles {
     tiles: BTreeMap<TileKey, Box<Tile>>,
-    /// 20 cm and 80 cm track memory.
-    pub tracks: [TrackLevel; 2],
+    shelf: BTreeMap<TileKey, Shelved>,
     dirty: Vec<TileKey>,
     clock: u64,
-    /// Fine tiles kept before the oldest is dropped into track memory.
+    /// Tiles kept open before the oldest is packed away.
     pub capacity: usize,
-    /// Mass of loose snow in evicted tiles, kg. Part of the conserved total.
+    /// Mass of the snow in tiles packed away, kg. Part of the conserved total.
     pub evicted_mass: f64,
     /// Set by `clear()` so the renderer wipes its long-lived track archive.
     #[serde(skip)]
@@ -138,7 +178,7 @@ pub struct SnowTiles {
 
 impl Default for SnowTiles {
     fn default() -> Self {
-        Self::new(3000)
+        Self::new(1500)
     }
 }
 
@@ -146,20 +186,25 @@ impl SnowTiles {
     pub fn new(capacity: usize) -> Self {
         Self {
             tiles: BTreeMap::new(),
-            tracks: [TrackLevel::new(0.2), TrackLevel::new(0.8)],
+            shelf: BTreeMap::new(),
             dirty: Vec::new(),
             clock: 0,
             capacity,
             evicted_mass: 0.0,
-            cleared: false,
+            cleared: true,
         }
     }
 
     /// Fresh snow everywhere.
     pub fn clear(&mut self) {
-        let keys: Vec<TileKey> = self.tiles.keys().copied().collect();
+        let keys = self
+            .tiles
+            .keys()
+            .chain(self.shelf.keys())
+            .copied()
+            .collect();
         self.tiles.clear();
-        self.tracks = [TrackLevel::new(0.2), TrackLevel::new(0.8)];
+        self.shelf.clear();
         self.evicted_mass = 0.0;
         self.dirty = keys;
         self.cleared = true;
@@ -186,31 +231,30 @@ impl SnowTiles {
         self.tiles.is_empty()
     }
 
-    /// The cell under a world point. Zero where nothing has happened, and
-    /// rebuilt from track memory where the fine tile was evicted.
+    /// The cell under a world point. Zero where nothing has happened.
     pub fn cell(&self, x: f64, z: f64) -> Cell {
         let (key, i) = locate(x, z, CELL);
+        match self.tiles.get(&key) {
+            Some(tile) => tile.cells[i],
+            None => self
+                .shelf
+                .get(&key)
+                .map_or_else(Cell::default, |t| t.cell(i)),
+        }
+    }
+
+    /// Copies the cells of a tile, in use or packed away. False, with `out`
+    /// untouched, where nothing has happened.
+    pub fn copy(&self, key: TileKey, out: &mut [Cell]) -> bool {
         if let Some(tile) = self.tiles.get(&key) {
-            return tile.cells[i];
+            out.copy_from_slice(&tile.cells);
+        } else if let Some(tile) = self.shelf.get(&key) {
+            out.fill(Cell::default());
+            tile.unpack(out);
+        } else {
+            return false;
         }
-        self.coarse_cell(x, z)
-    }
-
-    fn coarse_cell(&self, x: f64, z: f64) -> Cell {
-        let (coverage, height) = self.tracks[0].sample(x, z);
-        Self::from_track(coverage, height)
-    }
-
-    fn from_track(coverage: f32, height: f32) -> Cell {
-        if coverage < 0.05 {
-            return Cell::default();
-        }
-        let h = height * coverage;
-        Cell {
-            packed: (-h).max(0.0),
-            loose: h.max(0.0),
-            ..Cell::default()
-        }
+        true
     }
 
     /// Height change of the visible surface, bilinear between cell centres, m.
@@ -254,17 +298,6 @@ impl SnowTiles {
             self.dirty.push(key);
         }
         tile.revision += 1;
-
-        let fresh = old.packed == 0.0 && old.loose == 0.0;
-        for level in &mut self.tracks {
-            let share = ((CELL * CELL) / (level.cell * level.cell)) as f32;
-            level.add(
-                x,
-                z,
-                if fresh { share } else { share * 0.1 },
-                new.height_change(),
-            );
-        }
     }
 
     fn create(&mut self, key: TileKey) {
@@ -279,47 +312,14 @@ impl SnowTiles {
                 && let Some(tile) = self.tiles.remove(&old)
             {
                 self.evicted_mass += tile_mass(&tile);
-                self.dirty.push(old);
+                self.shelve(old, &tile);
                 cells = tile.cells;
                 cells.clear();
             }
         }
         cells.resize(TILE_CELLS * TILE_CELLS, Cell::default());
-        let level = &self.tracks[0];
-        if level.cell == 4.0 * CELL {
-            // A fine tile lies wholly inside one archive tile. Restore only
-            // touched 4x4 blocks, with one tree lookup for the whole tile.
-            const N: usize = TILE_CELLS / 4;
-            let parent = TileKey {
-                x: key.x.div_euclid(4),
-                z: key.z.div_euclid(4),
-            };
-            if let Some(track) = level.tiles.get(&parent) {
-                let x0 = key.x.rem_euclid(4) as usize * N;
-                let z0 = key.z.rem_euclid(4) as usize * N;
-                for z in 0..N {
-                    for x in 0..N {
-                        let i = (z0 + z) * TILE_CELLS + x0 + x;
-                        if track.coverage[i] == 0 {
-                            continue;
-                        }
-                        let c =
-                            Self::from_track(f32::from(track.coverage[i]) / 255., track.height[i]);
-                        for row in 4 * z..4 * z + 4 {
-                            let start = row * TILE_CELLS + 4 * x;
-                            cells[start..start + 4].fill(c);
-                        }
-                    }
-                }
-            }
-        } else if !level.tiles.is_empty() {
-            // Nonstandard archive spacing can straddle a tile boundary.
-            let size = CELL * TILE_CELLS as f64;
-            let (x0, z0) = (f64::from(key.x) * size, f64::from(key.z) * size);
-            for (i, c) in cells.iter_mut().enumerate() {
-                let (x, z) = (i % TILE_CELLS, i / TILE_CELLS);
-                *c = self.coarse_cell(x0 + (x as f64 + 0.5) * CELL, z0 + (z as f64 + 0.5) * CELL);
-            }
+        if let Some(old) = self.shelf.remove(&key) {
+            old.unpack(&mut cells);
         }
         self.tiles.insert(
             key,
@@ -329,6 +329,21 @@ impl SnowTiles {
                 last_used: self.clock,
             }),
         );
+    }
+
+    fn shelve(&mut self, key: TileKey, tile: &Tile) {
+        let small = Shelved::new(tile);
+        if small.cells.is_empty() {
+            return;
+        }
+        if self.shelf.len() >= SHELF {
+            let oldest = self.shelf.iter().min_by_key(|(_, t)| t.last_used);
+            if let Some(old) = oldest.map(|(k, _)| *k) {
+                self.shelf.remove(&old);
+                self.dirty.push(old);
+            }
+        }
+        self.shelf.insert(key, small);
     }
 
     /// Drops loose snow over a round patch. Mass is conserved exactly up to
@@ -401,43 +416,52 @@ mod tests {
     }
 
     #[test]
-    fn eviction_keeps_a_coarse_track() {
+    fn a_track_keeps_its_shape_when_its_tile_is_packed_away() {
         let mut tiles = SnowTiles::new(4);
-        for i in 0..2000 {
-            let z = f64::from(i) * CELL;
-            tiles.edit(0.02, z, |c| c.packed = 0.2);
-            tiles.edit(0.07, z, |c| c.packed = 0.2);
-        }
-        assert!(tiles.len() <= 4);
-        assert!(tiles.tile(TileKey { x: 0, z: 0 }).is_none());
-        let far = tiles.tracks[1].sample(0.05, 1.0);
-        assert!(far.0 > 0.05 && far.1 < -0.1, "{far:?}");
-        assert!(tiles.cell(0.05, 1.0).packed > 0.02);
-    }
-
-    #[test]
-    fn restored_cells_match_coarse_samples_across_tile_boundaries() {
-        let mut tiles = SnowTiles::new(1);
-        for (x, z) in [(-13., -3.2), (3.2, 0.), (0., 12.8)] {
-            let (key, _) = locate(x, z, CELL);
-            let at =
-                |i: usize, axis: i32| (axis as f64 * TILE_CELLS as f64 + i as f64 + 0.5) * CELL;
-            for i in 0..TILE_CELLS {
-                tiles.edit(at(i, key.x), at(TILE_CELLS - 1 - i, key.z), |c| {
-                    c.packed = (i + 1) as f32 * 0.001
-                });
-            }
-            tiles.edit(50., 50., |c| c.packed = 0.3);
-            let mut expected = Vec::new();
-            for j in 0..TILE_CELLS {
-                for i in 0..TILE_CELLS {
-                    expected.push(tiles.cell(at(i, key.x), at(j, key.z)));
+        // A groove that wanders over the grid, with a lip on one side.
+        let depth = |z: i32, x: i32| match x - z / 9 {
+            0 => (0.003, 0.0),
+            1 | 2 => (0.21 + 0.0001 * z as f32, 0.0),
+            3 => (0.0, 0.034),
+            _ => (0.0, 0.0),
+        };
+        let at = |i: i32| (f64::from(i) + 0.5) * CELL;
+        for z in -900..900 {
+            for x in -110..110 {
+                let (packed, loose) = depth(z, x);
+                if packed + loose > 0.0 {
+                    tiles.edit(at(x), at(z), |c| {
+                        (c.packed, c.loose, c.scraped, c.broken) = (packed, loose, 0.5, x % 2 == 0);
+                    });
                 }
             }
-            assert!(expected.iter().any(|c| c.packed > 0.));
-            tiles.edit(x, z, |_| {});
-            assert_eq!(tiles.tile(key).unwrap().cells, expected);
         }
+        assert!(tiles.len() <= 4);
+        let check = |tiles: &SnowTiles| {
+            for z in -900..900 {
+                for x in -110..110 {
+                    let c = tiles.cell(at(x), at(z));
+                    let (packed, loose) = depth(z, x);
+                    let off = (c.packed - packed).abs().max((c.loose - loose).abs());
+                    assert!(off < 0.000_02, "{x} {z}: {c:?}");
+                    let half = if packed + loose > 0.0 { 0.5 } else { 0.0 };
+                    assert!((c.scraped - half).abs() < 0.01);
+                }
+            }
+        };
+        check(&tiles);
+        // Skiing over it again opens the tiles once more, still the same.
+        for z in -900..900 {
+            tiles.edit(at(z / 9 + 40), at(z), |c| c.mass += 1.0);
+        }
+        assert!(tiles.len() <= 4);
+        check(&tiles);
+        let mut copy = alloc::vec![Cell::default(); TILE_CELLS * TILE_CELLS];
+        let key = locate(at(-90), at(-900), CELL).0;
+        assert!(tiles.tile(key).is_none() && tiles.copy(key, &mut copy));
+        assert!(copy.iter().any(|c| c.packed > 0.1));
+        tiles.clear();
+        assert!(!tiles.copy(key, &mut copy) && tiles.drain_dirty().contains(&key));
     }
 
     #[test]

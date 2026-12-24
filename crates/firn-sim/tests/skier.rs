@@ -966,7 +966,7 @@ fn a_hard_stop_reports_the_pole_it_drags() {
 }
 
 /// Runs that brake at walking pace with the left trigger and the given stick.
-/// Returns how far the skis ever splayed, degrees, and the most often one run
+/// Returns how far the skis ever splayed on the snow, degrees, and the most often one run
 /// started a wedge.
 fn slow_stops(snow: SnowPreset, stick_at: fn(f64) -> f64) -> (f64, usize) {
     let cases = [8.0, 18.0]
@@ -989,7 +989,11 @@ fn slow_stops(snow: SnowPreset, stick_at: fn(f64) -> f64) -> (f64, usize) {
                         break;
                     }
                     let [a, b] = sim.skier.feet.each_ref().map(|f| f.pose.forward());
-                    splay = splay.max(a.angle_between(b).to_degrees());
+                    // Both skis leave the snow as a fall begins, and then
+                    // nothing here holds them.
+                    if sim.skier.skis.iter().any(|ski| ski.report.contact) {
+                        splay = splay.max(a.angle_between(b).to_degrees());
+                    }
                     let wedge = sim.skier.control.wedge;
                     wedges += usize::from(!wedged && wedge > 0.6);
                     wedged = wedge > if wedged { 0.3 } else { 0.6 };

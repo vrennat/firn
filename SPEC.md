@@ -434,7 +434,8 @@ stage 2 comparison only.
 | --- | --- | --- | --- |
 | Groove record | 5 mm sideways, 0.1 mm deep, a sample every 2 cm of travel | A few ski lengths | The cut each edge leaves on firm snow, so the tail rides in the shovel's groove |
 | Contact tiles | 5 cm cells, 64 × 64 per tile | The session | Height change, mass change, compaction, flags (crust broken, scraped, debris) |
-| Track memory | 20 cm and 80 cm | The session | Coverage and mean depth, so old lines still show from far away |
+| Shelf | The same 5 cm cells, packed to a twentieth of the size | The session, 40,000 tiles | Tiles nobody has touched for a while |
+| Ski lines | Bands of up to half a metre, 36 bytes each | The session, 2 million | Where each ski and pole went, how wide, how deep and how polished. For drawing only |
 
 Starting design for the groove record: a ring buffer of samples per edge,
 queried by the stations behind. A fine scrolling grid under each ski is an
@@ -452,8 +453,9 @@ Rules, all **must**:
   depth. Skiing your own track sinks less and runs faster.
 - **No gaps.** Deformation is swept from each station's previous position to
   its current one, so a fast ski leaves a continuous track.
-- **Eviction.** Tiles are created on demand and evicted least-recently-used
-  into track memory. Reloading a region restores the coarse track.
+- **Eviction.** Tiles are created on demand. The least recently used one goes
+  on the shelf when 1,500 are open, and comes back exactly as it was, so the
+  tenth run meets the first run's track and not a coarse copy of it.
 
 Displaced share starts at 15% when running straight and rises to 60% when the
 ski ploughs sideways.
@@ -903,8 +905,24 @@ drawn, or it is out of reach.
   No mesh is rebuilt on the CPU when snow deforms.
 - Each level reads a scrolling height and material texture, updated in strips
   as the camera moves and where tiles changed.
-- Coarser levels read track memory, so a line stays visible from across the
-  valley.
+- **Trails look the same from near to far.** They do not depend on the grids.
+  Every pixel reads them from maps that follow the viewer, and each coarser map
+  holds the average of the finer one, so a trail gets thinner and fainter with
+  distance and never wider or dotted. From 50 to 450 m the tint grows to 1.8
+  times that average (`stainTint`), or the line would vanish on a far face:
+
+  | Map | Texel | Reaches | Holds |
+  | --- | --- | --- | --- |
+  | Profile | 12.5 mm | 19 m | The print of each ski and pole |
+  | Lines, five maps | 2.5 to 40 cm | 38 to 610 m | Each ski's track as a clean line |
+  | Cells | 5 cm | 77 m | Height change and loose snow |
+  | Blocks | 20 cm | 307 m | Height change, and how much darker the snow is |
+  | Archive | 80 cm and seven smaller copies | 4.1 km across | How much darker the snow is |
+
+- Cells are averaged along a trench and never across it (`soften` in
+  `trails.rs`), so a wall that crosses the grid at an angle is straight.
+- Ground that comes into a map is printed again from the ski lines and the
+  shelf. A replay has maps and lines of its own.
 - Height textures are read with explicit texel loads, since 32-bit float
   textures are not filterable in core WebGPU.
 
@@ -915,7 +933,7 @@ drawn, or it is out of reach.
 | Soft, deep look | Wrapped diffuse with a blue subsurface tint in shadow |
 | Sparkle | View-dependent hashed glints, stable with distance. Density and size follow grain type: most on surface hoar and cold new snow, none when wet. |
 | Surface type | Roughness, tint and detail normal per snow type: matte powder, striped corduroy, glossy blue ice, rippled wind-pack, dull wet snow |
-| Tracks | Normals from the deformed height; cavity darkening; glossier where compacted; short screen-space contact shadows on rims |
+| Tracks | Normals from the deformed height; cavity darkening; glossier where compacted; short screen-space contact shadows on rims. A pixel that covers a long strip of snow at a flat angle takes up to 8 samples along it, so thin lines do not break into dots |
 | Weather | The contact profile's surface descriptors drive all of the above |
 
 ### 12.5 Light, sky and air

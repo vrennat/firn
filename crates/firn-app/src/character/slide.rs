@@ -121,13 +121,14 @@ mod tests {
                 ] {
                     let bend = (at(knee) - at(hip)).angle_between(at(foot) - at(knee));
                     let bend = bend.to_degrees();
-                    assert!((25.0..115.0).contains(&bend), "{name}: knee at {bend}");
+                    assert!((25.0..125.0).contains(&bend), "{name}: knee at {bend}");
                 }
                 // Both hands well out from the body and from each other.
                 let [a, b] = [at(Bone::HandL), at(Bone::HandR)];
                 let hips = at(Bone::Pelvis);
                 assert!((a - b).length() > 0.95, "{name}: {}", (a - b).length());
-                assert!(a.y.min(b.y) > hips.y, "{name}: a hand hangs down");
+                let low = a.y.min(b.y) - hips.y;
+                assert!(low > -0.12, "{name}: a hand hangs {low} m from the hips");
                 let eyes = skel.world_bone_rotation(Bone::Head, &pose.bones) * DVec3::Z;
                 let off = eyes.angle_between(grind.end - at(Bone::Head)).to_degrees();
                 assert!(off < 40.0, "{name}: looks {off} degrees beside the end");

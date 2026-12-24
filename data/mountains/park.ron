@@ -104,7 +104,7 @@
                     Pipe((name: "Halfpipe", pitch: 8, length: 200, floor: 7, height: 3.6, bend: 8, steep: 52)),
                     Slope(4, 50),
                     Slope(-3, 24),
-                    Wall((name: "Quarterpipe", width: 7, bend: 9, steep: 60, reach: 0.75)),
+                    Wall((name: "Quarterpipe", width: 7, bend: 9, steep: 60, reach: 0.6)),
                 ],
             ),
             (

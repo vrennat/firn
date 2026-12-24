@@ -176,7 +176,7 @@ pub fn keys(trick: Trick, along: f64, length: f64, on: f64) -> InputFrame {
     let (steer, extend) = match trick {
         Trick::Glide => (0.0, 0.0),
         Trick::Turns if tap(0.05) => (-1.0, 0.0),
-        Trick::Turns if tap(0.4) || tap(0.7) => (1.0, 0.0),
+        Trick::Turns if tap(0.55) || tap(0.75) => (1.0, 0.0),
         Trick::Turns => (0.0, 0.0),
         Trick::Pop => (0.0, f64::from(along > half)),
         Trick::PopLeft => (

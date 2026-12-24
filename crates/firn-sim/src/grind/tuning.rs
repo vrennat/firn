@@ -90,7 +90,7 @@ pub struct GrindTuning {
     pub step_off: [f64; 2],
     /// Upward speed for turning the other way on a narrow rail, m/s.
     pub swap: f64,
-    /// Seconds on a rail before that, and how high the feet are lifted while the
+    /// Seconds with weight on the rail before that, so that the legs are bent, and how high the feet are lifted while the
     /// skis turn in the air, m.
     pub settle: f64,
     pub lifted: f64,

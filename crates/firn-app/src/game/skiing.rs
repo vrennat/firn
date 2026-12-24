@@ -19,11 +19,7 @@ impl GameSession {
         self.pending_spray.clear();
         self.clear_spray_needed = true;
         self.replay_spray_cursor = None;
-        self.pending_marks.clear();
-        self.reset_grooves_needed = true;
-        self.reset_clip_snow_needed = true;
-        self.replay_tiles = None;
-        self.replay_marks_cursor = None;
+        self.reset_replay_snow_state();
         let first_frame = player.step(0.0, &*self.ride.hill);
         self.replay_player = Some(player);
         if let Some(frame) = first_frame {
@@ -129,7 +125,6 @@ impl GameSession {
             self.pending_spray.clear();
             self.clear_spray_needed = true;
             self.pending_marks.clear();
-            self.reset_grooves_needed = true;
             self.last_mark_record_time = self.replay_buffer.record_time();
         }
         let now = self.ride.snapshot().time;
@@ -276,7 +271,6 @@ impl GameSession {
     }
 
     fn queue_replay_marks(&mut self, frame: &ReplayFrame) {
-        const GROOVE_BACKFILL_RADIUS_M: f64 = 22.0;
         let Some(player) = &self.replay_player else {
             return;
         };
@@ -294,20 +288,11 @@ impl GameSession {
         };
         if jumped {
             let mut tiles = firn_sim::snow::SnowTiles::new(1500);
-            let all = clip.marks_up_to(now_t, seg);
-            let center = DVec2::new(frame.snapshot.com.x, frame.snapshot.com.z);
-            let r2 = GROOVE_BACKFILL_RADIUS_M * GROOVE_BACKFILL_RADIUS_M;
-            self.pending_marks.clear();
-            for mark in all {
-                stamp_mark_into_tiles(&mut tiles, &mark);
-                let mxz = DVec2::new(mark.position.x, mark.position.z);
-                if (mxz - center).length_squared() <= r2 {
-                    self.pending_marks.push(mark);
-                }
+            self.pending_marks = clip.marks_up_to(now_t, seg);
+            for mark in &self.pending_marks {
+                stamp_mark_into_tiles(&mut tiles, mark);
             }
             self.replay_tiles = Some(tiles);
-            self.reset_grooves_needed = true;
-            self.reset_clip_snow_needed = true;
             self.replay_marks_cursor = Some((seg, now_t));
             return;
         }
@@ -372,7 +357,7 @@ impl GameSession {
 }
 
 /// Mirrors a recorded `SkiMark` into a replay-local `SnowTiles` instance so
-/// coarse clipmap rings and the 80 cm mipmapped archive never leak future tracks.
+/// a replay never shows tracks that are still to come.
 fn stamp_mark_into_tiles(tiles: &mut firn_sim::snow::SnowTiles, mark: &firn_sim::snow::SkiMark) {
     let max_depth = mark.depth[0].max(mark.depth[1]);
     // Pole marks are too fine for the cells, in play as in a replay.

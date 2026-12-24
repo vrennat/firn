@@ -133,6 +133,8 @@ pub struct Grind {
     /// Seconds in this mode, and without touching the rail.
     time: f64,
     loose: f64,
+    /// Seconds with weight on it since the last time in the air.
+    stood: f64,
     /// Seconds until the rail just left can be aimed at again.
     rest: f64,
     look: u32,
@@ -385,6 +387,7 @@ impl Grind {
         self.swap = false;
         self.time = 0.0;
         self.loose = 0.0;
+        self.stood = 0.0;
         if matches!(mode, Mode::Free | Mode::Aim) {
             self.hop = None;
         }
@@ -552,7 +555,7 @@ impl Grind {
                 exit: Exit::Side,
                 ..Hop::default()
             }
-        } else if self.swap && self.time > t.settle {
+        } else if self.swap && self.stood > t.settle {
             Hop {
                 up: t.swap,
                 exit: Exit::Pop,
@@ -575,6 +578,11 @@ impl Grind {
         self.frame = seen.frame;
         self.speed = seen.velocity.dot(seen.frame.along);
         self.choose(rail, input, seen.side, dt);
+        self.stood = if self.touching() {
+            self.stood + dt
+        } else {
+            0.0
+        };
         self.loose = if self.touching() {
             if self.loose > 0.1 {
                 // Back on it after a hop.
@@ -597,6 +605,12 @@ impl Grind {
             hop.time += dt;
             let rising = s.velocity().dot(seen.frame.up);
             hop.tucked |= hop.swap && rising > 0.6 * hop.up;
+            if hop.time > 2.0 * t.pop[1] && self.loose == 0.0 {
+                // It did not get off the rail. Let go of the skis again.
+                self.hop = None;
+            }
+        }
+        if let Some(hop) = &self.hop {
             if hop.side != 0.0 {
                 let now = s.velocity().dot(seen.frame.left);
                 let path = s.velocity().normalize_or(seen.frame.along);

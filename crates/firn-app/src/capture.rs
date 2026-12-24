@@ -6,6 +6,7 @@ mod rails;
 mod robot;
 mod skier;
 mod spray;
+mod trails;
 use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
@@ -88,6 +89,10 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return logged::run(out, &gpu, &texture, renderer);
+    }
+    if name == "trails" {
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        return trails::run(out, &gpu, &texture, renderer);
     }
     if name == "skier" {
         return skier::run(out, &gpu, &texture, renderer);
