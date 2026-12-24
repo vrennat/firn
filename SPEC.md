@@ -725,6 +725,15 @@ The first is **Mount Firn**, a mountain face about 3.2 km square with about 1,20
   pitch.
 - A cat track, aprons below the steeps, and a valley runout.
 
+The **Terrain Park** (Playtest, 2026-12-24: "testing out different jumps") is a small
+hill of its own with nine lanes side by side: first tables, a flow line of rollers,
+berms, doubles and hips, side hits, rails, a pipe, a table line, a step line, cliffs
+and wind lips in natural snow, and one big air. Every jump is shaped for the speed of
+a skier who glides from the top of its lane, with a landing on which all flights from
+20 % too slow to 18 % too fast come down equally softly. Lips are marked with flags and
+dye, so they can be read in flat light. Holding restart goes back to the run-in of the
+part just tried. Robots ride every part as a test. `docs/parks.md` explains the file.
+
 A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
 rollover to 38°, a compression, a banked gully, moguls, a powder field over a
 firm base, an ice strip, a crust field, a seam between groomed and powder,

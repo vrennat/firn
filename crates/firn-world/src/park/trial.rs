@@ -12,6 +12,7 @@ use firn_sim::skier::SkierTuning;
 use firn_sim::snapshot::{SimEvent, SkierMode};
 use firn_sim::terrain::Terrain;
 use glam::DVec3;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How a robot comes in.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +26,8 @@ pub struct Entry {
     /// A full press of a steering key for a tenth of a second, half a second
     /// before the lip: -1, 0 or 1.
     pub tap: f64,
+    /// Stands up fast at the lip to fly higher.
+    pub pop: bool,
 }
 
 impl Default for Entry {
@@ -35,6 +38,7 @@ impl Default for Entry {
             aside: 0.0,
             aim: 0.0,
             tap: 0.0,
+            pop: false,
         }
     }
 }
@@ -60,6 +64,11 @@ impl Entry {
             });
             all.push(Self { tap: side, ..own });
         }
+        all.extend([1.0, 1.15].map(|pace| Self {
+            pace,
+            pop: true,
+            ..Self::default()
+        }));
         all
     }
 }
@@ -90,6 +99,12 @@ pub struct Told {
     pub through: bool,
 }
 
+/// Both skis carry the skier.
+fn standing(sim: &Sim) -> bool {
+    let skis = &sim.snapshot().skis;
+    skis[0].load.min(skis[1].load) > 0.2 * sim.skier.mass() * G
+}
+
 /// Steers for a point ahead on the middle of the track, as a player would.
 fn follow(track: &Track, sim: &Sim) -> f64 {
     let s = sim.snapshot();
@@ -113,9 +128,14 @@ fn swing(track: &Track, sim: &Sim, half: f64, turn_at: f64, side: &mut f64) -> f
     clamp(-1.6 * off, -1.0, 1.0)
 }
 
-/// Full speed ahead with the steering at `steer`, -1 to 1.
+/// Standing relaxed with the steering at `steer`, -1 to 1.
 pub fn stick(steer: f64) -> InputFrame {
     InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default())
+}
+
+/// Low in a tuck, for speed.
+fn tucked(steer: f64) -> InputFrame {
+    InputFrame::from_axes(steer, 1.0, 0.0, 1.0, Buttons::default())
 }
 
 /// Steers through the parts that need it, and lines up for the next one.
@@ -134,7 +154,7 @@ impl<'a> Rider<'a> {
             bold,
         }
     }
-    /// None for hands off, as on every takeoff.
+    /// None for hands off, as on every takeoff and in the air.
     pub fn steer(&mut self, sim: &Sim) -> Option<f64> {
         let (track, z) = (self.track, sim.snapshot().com.z);
         let on = track
@@ -148,6 +168,10 @@ impl<'a> Rider<'a> {
                 Some(swing(track, sim, *half, turn_at, &mut self.side))
             }
             Some((_, Sort::Pipe { .. })) => Some(follow(track, sim)),
+            // Down again, with time to line up for what comes next.
+            Some((f, Sort::Jump(jump))) if z > f.at + 1.2 * jump.distance && standing(sim) => {
+                Some(0.5 * follow(track, sim))
+            }
             Some(_) => None,
             None => Some(0.5 * follow(track, sim)),
         }
@@ -235,6 +259,15 @@ impl Watch {
 }
 
 impl Feature {
+    fn weaves(&self) -> bool {
+        matches!(
+            self.sort,
+            Sort::Turns { .. } | Sort::Hit { .. } | Sort::Pipe { .. }
+        )
+    }
+    fn on(&self, sim: &Sim) -> bool {
+        sim.snapshot().com.z > self.start - 15.0
+    }
     /// A skier is through, or has come to rest at the top of a quarterpipe.
     fn done(&self, sim: &Sim) -> bool {
         let s = sim.snapshot();
@@ -290,7 +323,10 @@ pub fn attempt(world: &World, track: &Track, index: usize, entry: &Entry) -> Tol
         let tapped = f64::from((0.0..0.1).contains(&since)) * -entry.tap;
         let steer = if hands_off { None } else { rider.steer(&sim) };
         let steer = steer.unwrap_or(tapped);
-        sim.step(world, &stick(steer));
+        let to_lip = (feature.at - s.com.z) / feature.speed;
+        let up = f64::from(entry.pop && (-0.15..0.2).contains(&to_lip));
+        let input = InputFrame::from_axes(steer, 0.0, up, 0.0, Buttons::default());
+        sim.step(world, &input);
         watch.look(world, track, &sim);
         if watch.told.fell.is_some() {
             break;
@@ -304,9 +340,9 @@ pub fn attempt(world: &World, track: &Track, index: usize, entry: &Entry) -> Tol
 }
 
 /// Glides down a whole lane from its start without pushing, keeping to the track
-/// between the parts. Tells how each part went, up to the first fall,
-/// and the seconds it took.
-pub fn lap(world: &World, track: &Track, ski: SkiPreset) -> (Vec<Told>, f64) {
+/// between the parts, or in a tuck wherever it is straight. Tells how each
+/// part went, up to the first fall, and the seconds it took.
+pub fn lap(world: &World, track: &Track, ski: SkiPreset, tuck: bool) -> (Vec<Told>, f64) {
     let mut sim = sim(world, track.start(), ski);
     let mut told = Vec::new();
     let mut time = 0.0;
@@ -315,7 +351,14 @@ pub fn lap(world: &World, track: &Track, ski: SkiPreset) -> (Vec<Told>, f64) {
         let mut watch = Watch::new(feature, &sim);
         while time < 150.0 {
             let steer = rider.steer(&sim).unwrap_or(0.0);
-            sim.step(world, &stick(steer));
+            // Nobody stays in a tuck where there is much to steer.
+            let busy = steer.abs() > 0.25 || feature.weaves() && feature.on(&sim);
+            let input = if tuck && !busy {
+                tucked(steer)
+            } else {
+                stick(steer)
+            };
+            sim.step(world, &input);
             time += TICK;
             watch.look(world, track, &sim);
             watch.told.through = feature.done(&sim);
@@ -329,4 +372,31 @@ pub fn lap(world: &World, track: &Track, ski: SkiPreset) -> (Vec<Told>, f64) {
         }
     }
     (told, time)
+}
+
+/// Runs jobs on a few threads, `THREADS` or 5, and keeps their order.
+pub fn share<J: Sync, R: Send>(jobs: &[J], run: impl Fn(&J) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let threads = std::env::var("THREADS").ok();
+    let threads = threads.and_then(|t| t.parse().ok()).unwrap_or(5);
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(job) = jobs.get(i) else { return mine };
+                        mine.push((i, run(job)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("a run"))
+            .collect()
+    });
+    done.sort_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
 }

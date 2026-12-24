@@ -5,7 +5,6 @@
 //! `PARK=file` reads another park, and `SKI=powder` changes the skis.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use firn_sim::ski::SkiPreset;
 use firn_sim::snow::SnowTuning;
@@ -13,7 +12,7 @@ use firn_sim::terrain::Terrain;
 use firn_sim::weather::presets;
 use firn_world::park::Track;
 use firn_world::park::line::{Feature, Sort};
-use firn_world::park::trial::{Entry, Told, attempt, lap};
+use firn_world::park::trial::{Entry, Told, attempt, lap, share};
 use firn_world::{Mountain, World, mountain};
 
 fn main() {
@@ -88,28 +87,33 @@ fn main() {
         if set("ALL").is_some() {
             for ((_, _, e), t) in jobs.iter().zip(told) {
                 println!(
-                    "      pace {:.2} aside {:4.1} aim {:4.1} tap {:2.0} | {}",
+                    "      pace {:.2} aside {:4.1} aim {:4.1} tap {:2.0} {} | {}",
                     e.pace,
                     e.aside,
                     e.aim,
                     e.tap,
+                    if e.pop { "pop" } else { "   " },
                     one(t)
                 );
             }
         }
     }
     println!("falls {falls} of {}\n", jobs.len());
-    let tracks: Vec<&Track> = lanes().map(|(_, t)| t).collect();
-    for (track, (told, time)) in tracks.iter().zip(share(&tracks, |t| lap(&world, t, ski))) {
+    let laps: Vec<(&Track, bool)> = lanes().flat_map(|(_, t)| [(t, false), (t, true)]).collect();
+    let told = share(&laps, |(track, tuck)| lap(&world, track, ski, *tuck));
+    for ((track, tuck), (told, time)) in laps.iter().zip(told) {
         let end = match told.last() {
-            Some(t) if t.through => "clean",
-            Some(t) if t.fell.is_some() => "FELL",
-            _ => "stuck",
+            Some(t) if t.through => "clean".into(),
+            Some(t) => t
+                .fell
+                .map_or("stuck".into(), |at| format!("FELL {at:.0} m past")),
+            None => "stuck".to_string(),
         };
         let pace: Vec<String> = told.iter().map(|t| format!("{:.2}", t.pace)).collect();
         println!(
-            "{:18} {time:4.0} s {end:5} pace {}",
+            "{:20} {} {time:4.0} s {end:5} pace {}",
             track.plan.name,
+            if *tuck { "tuck " } else { "glide" },
             pace.join(" ")
         );
     }
@@ -172,33 +176,4 @@ fn row(f: &Feature, told: &[Told]) -> String {
         one(&told[2]),
         told.len()
     )
-}
-
-/// Runs jobs on a few threads and keeps their order.
-fn share<J: Sync, R: Send>(jobs: &[J], run: impl Fn(&J) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
-    let threads = std::env::var("THREADS")
-        .ok()
-        .and_then(|t| t.parse().ok())
-        .unwrap_or(5);
-    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut mine = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(job) = jobs.get(i) else { return mine };
-                        mine.push((i, run(job)));
-                    }
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|w| w.join().expect("a run"))
-            .collect()
-    });
-    done.sort_by_key(|d| d.0);
-    done.into_iter().map(|d| d.1).collect()
 }

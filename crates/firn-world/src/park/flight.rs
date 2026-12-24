@@ -9,7 +9,7 @@
 //! small angle feels like stepping off a kerb of one height, however fast they
 //! were going.
 
-use firn_sim::math::{G, asin, atan2, cos, exp, fmax, fmin, sin, sqrt, tan};
+use firn_sim::math::{G, asin, atan2, cos, exp, fmax, fmin, lerp, sin, smoothstep, sqrt, tan};
 use firn_sim::ski::{SkiPreset, SkiShape, SolverTuning};
 use firn_sim::skier::{Skier, SkierTuning};
 
@@ -155,26 +155,28 @@ pub struct Landing {
 
 impl Landing {
     /// Shapes the ground under every flight that leaves at `angle`, from the one
-    /// at the first share of `speed` to the one at the second. At `speed` itself
-    /// the skier is in the air for `air` seconds. Everyone lands as softly as
-    /// from `soft` metres onto the flat.
+    /// at the first share of `speed` to the one at the last. At `speed` itself
+    /// the skier is in the air for `air` seconds. Everyone up to the second share
+    /// lands as softly as from `soft` metres onto the flat. Beyond it the ground
+    /// levels out, down to as soft as `late` metres for the last one.
     pub fn shape(
         glider: &Glider,
         speed: f64,
         angle: f64,
         air: f64,
-        soft: f64,
-        range: [f64; 2],
+        [soft, late]: [f64; 2],
+        range: [f64; 3],
     ) -> Self {
         let sweet = glider
             .fly(speed, angle)
             .find(|p| p.time >= air)
             .expect("a flight");
-        let fall = impact(soft);
         // How steep the ground is where it passes through a point, and how
         // fast the skier who lands there left the lip.
         let slope = |at: [f64; 2]| {
             let (left, there) = glider.through(angle, at);
+            let over = smoothstep(range[1], range[2], left / speed);
+            let fall = impact(lerp(soft, fmax(late, soft), over));
             let meet = asin(fmin(fall / there.speed(), 0.8));
             (fmax(tan(there.angle() + meet), STEEPEST), left)
         };
@@ -195,7 +197,7 @@ impl Landing {
         back.reverse();
         let mut heights = back;
         (at, left) = step(first, STEP);
-        while left < range[1] * speed && heights.len() < 1000 {
+        while left < range[2] * speed && heights.len() < 1000 {
             heights.push(at[1]);
             (at, left) = step(at, STEP);
         }
@@ -215,19 +217,24 @@ mod tests {
     fn every_speed_lands_as_softly() {
         let glider = Glider::skier(0.04, 1700.0);
         for (speed, lip, air, soft) in [(9.0, 0.05, 0.55, 0.4), (19.0, 0.2, 1.6, 0.8)] {
-            let landing = Landing::shape(&glider, speed, lip, air, soft, [0.83, 1.2]);
+            let range = [0.83, 1.2, 1.4];
+            let landing = Landing::shape(&glider, speed, lip, air, [soft, 1.7], range);
             for (i, pair) in landing.heights.windows(2).enumerate() {
                 let x = (landing.from + i) as f64 * STEP;
                 let slope = (pair[1] - pair[0]) / STEP;
-                let (_, there) = glider.through(lip, [x + 0.5 * STEP, 0.5 * (pair[0] + pair[1])]);
+                let middle = [x + 0.5 * STEP, 0.5 * (pair[0] + pair[1])];
+                let (left, there) = glider.through(lip, middle);
                 let [u, v] = there.velocity;
                 let into = (u * slope - v) / (1.0 + slope * slope).sqrt();
                 let height = into * into / (2.0 * G);
-                assert!((height - soft).abs() < 0.03, "{height} m at {x} m");
+                if left < 1.19 * speed {
+                    assert!((height - soft).abs() < 0.03, "{height} m at {x} m");
+                }
+                assert!((soft - 0.03..1.73).contains(&height), "{height} m at {x} m");
             }
             let reach = landing.sweet.at[0] / STEP;
             assert!((landing.from as f64) < 0.8 * reach);
-            assert!((landing.from + landing.heights.len()) as f64 > 1.3 * reach);
+            assert!((landing.from + landing.heights.len()) as f64 > 1.7 * reach);
         }
     }
 

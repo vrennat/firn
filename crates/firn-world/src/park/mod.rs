@@ -32,6 +32,8 @@ const WIDE: f64 = 0.5;
 const PATCH: f64 = 1.0;
 /// No trees this close to a lane, m.
 const VERGE: f64 = 7.0;
+/// The groomer also shapes the flanks this far beside a lane, m.
+const FLANK: f64 = 4.0;
 
 /// What a park is made from: the `Lanes` of a place's file.
 #[derive(Clone, Debug, Deserialize)]
@@ -302,13 +304,12 @@ impl Park {
     }
 
     fn kind(&self, x: f64, z: f64) -> Snow {
-        let (a, b, _) = self.between(x);
-        let track = &self.tracks[a];
-        if a != b || fabs(x - track.plan.x) > track.plan.half {
-            return Snow::Open;
-        }
-        if track.plan.natural {
-            return Snow::Natural;
+        let (track, past) = self.nearest(x);
+        match (track.plan.natural, past > 0.0) {
+            (false, true) if past <= FLANK => return Snow::Soft,
+            (_, true) => return Snow::Open,
+            (true, false) => return Snow::Natural,
+            (false, false) => {}
         }
         let soft = track.line.features.iter().any(|f| match &f.sort {
             Sort::Jump(j) => (j.landing[0] - 1.5..j.landing[1] + 6.0).contains(&(z - f.at)),
@@ -317,23 +318,21 @@ impl Park {
         if soft { Snow::Soft } else { Snow::Firm }
     }
 
+    /// The lane closest to `x`, and how far it is outside of its edge, m.
+    fn nearest(&self, x: f64) -> (&Track, f64) {
+        let past = |t: &Track| fabs(x - t.plan.x) - t.plan.half;
+        (self.tracks.iter().map(|t| (t, past(t))))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("a park has lanes")
+    }
+
     /// What was done to the ground at a point, as bits of a `Mountainside`'s mask.
     pub(crate) fn mask(&self, x: f64) -> u8 {
-        let (a, b, _) = self.between(x);
-        let past = |t: &Track| fabs(x - t.plan.x) - t.plan.half;
-        let (near, other) = (&self.tracks[a], &self.tracks[b]);
-        let edge = past(near).min(past(other));
-        if edge > VERGE {
-            return 0;
-        }
-        let lane = if past(near) <= past(other) {
-            near
-        } else {
-            other
-        };
-        match (edge <= 0.0, lane.plan.natural) {
-            (true, false) => CLEAR | BUILT | TRAIL | GROOM,
-            (true, true) => CLEAR | BUILT | TRAIL,
+        let (lane, past) = self.nearest(x);
+        match (lane.plan.natural, past) {
+            (_, past) if past > VERGE => 0,
+            (true, past) if past <= 0.0 => CLEAR | BUILT | TRAIL,
+            (false, past) if past <= FLANK => CLEAR | BUILT | TRAIL | GROOM,
             _ => CLEAR | BUILT,
         }
     }
@@ -400,12 +399,7 @@ impl Park {
     }
 
     /// Where a skier who got to a point goes back to.
-    pub(crate) fn again(&self, x: f64, z: f64) -> Option<Spawn> {
-        let past = |t: &&Track| fabs(x - t.plan.x) - t.plan.half;
-        let near = self
-            .tracks
-            .iter()
-            .min_by(|a, b| past(a).total_cmp(&past(b)))?;
-        Some(near.again(z))
+    pub(crate) fn again(&self, x: f64, z: f64) -> Spawn {
+        self.nearest(x).0.again(z)
     }
 }

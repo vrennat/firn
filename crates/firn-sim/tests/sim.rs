@@ -112,6 +112,58 @@ fn restart_returns_to_the_pin_and_keeps_tracks() {
     assert!(sim.tiles.len() >= tracks);
 }
 
+/// A slope that knows a better place to start again than where a skier got to.
+struct Lane(Plane);
+
+impl Lane {
+    const TOP: f64 = 5.0;
+}
+
+impl Terrain for Lane {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        self.0.surface(x, z)
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.0.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.0.appearance(x, z)
+    }
+    fn bounds(&self) -> Bounds {
+        self.0.bounds()
+    }
+    fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
+    fn again(&self, x: f64, z: f64) -> Option<Spawn> {
+        assert!(x.abs() < 1.0 && z > 10.0, "asked from {x}, {z}");
+        Some(Spawn {
+            z: Self::TOP,
+            ..start()
+        })
+    }
+}
+
+#[test]
+fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
+    let hill = Lane(hill());
+    let ski = |sim: &mut Sim, ticks: usize, buttons| {
+        for _ in 0..ticks {
+            sim.step(&hill, &hold(buttons));
+        }
+        sim.snapshot().com.z
+    };
+    let mut sim = Sim::new(&hill, start(), Setup::default());
+    assert!(ski(&mut sim, 3000, Buttons::default()) > 25.0);
+    let hold_down = (sim.falls.hold * 1000.0) as usize + 100;
+    let back = ski(&mut sim, hold_down, Buttons::RESTART);
+    assert!((back - Lane::TOP).abs() < 2.5, "back at {back}");
+
+    ski(&mut sim, 1500, Buttons::default());
+    let pin = ski(&mut sim, 1, Buttons::SET_PIN);
+    ski(&mut sim, 1500, Buttons::default());
+    let back = ski(&mut sim, hold_down, Buttons::RESTART);
+    assert!((back - pin).abs() < 2.5, "pin at {pin}, back at {back}");
+}
+
 #[test]
 fn a_fall_becomes_a_ragdoll_and_restart_stands_up_again() {
     let hill = hill();

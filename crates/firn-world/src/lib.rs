@@ -224,7 +224,7 @@ impl Terrain for World {
         }
     }
     fn again(&self, x: f64, z: f64) -> Option<Spawn> {
-        self.park()?.again(x, z)
+        Some(self.park()?.again(x, z))
     }
     fn valley(&self) -> Option<f64> {
         Some(self.mountain().heights.0)
