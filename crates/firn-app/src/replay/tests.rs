@@ -497,3 +497,15 @@ fn short_loop_preserves_time_and_delivers_each_event_once() {
     assert!((second.replay_time - 0.005).abs() < 1e-9);
     assert!(second.cut);
 }
+
+#[test]
+fn tiny_budget_does_not_exceed_or_inflate_configured_cap() {
+    for bytes in [0, 4096, 12288, 32768] {
+        let mut buf = ReplayBuffer::new(&ReplayConfig {
+            hard_memory_cap_bytes: bytes,
+            ..Default::default()
+        });
+        buf.record(&Snapshot::default(), &[], &[]);
+        assert!(buf.memory_usage().total_bytes <= bytes);
+    }
+}

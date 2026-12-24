@@ -116,7 +116,6 @@ struct FixedRing<T> {
 
 impl<T: Default + Clone> FixedRing<T> {
     fn with_capacity(cap: usize) -> Self {
-        let cap = cap.max(1);
         Self {
             slots: vec![T::default(); cap],
             head: 0,
@@ -161,7 +160,9 @@ impl<T: Default + Clone> FixedRing<T> {
     where
         T: Copy,
     {
-        *self.push_slot() = value;
+        if self.capacity() > 0 {
+            *self.push_slot() = value;
+        }
     }
 
     #[inline]
@@ -271,54 +272,26 @@ impl ReplayBuffer {
         let duration_s = config.duration_s.max(1.0);
         let sample_hz = config.sample_hz.clamp(15, 240);
         let sample_dt = 1.0 / f64::from(sample_hz);
-        let cap = config
-            .hard_memory_cap_bytes
-            .max(size_of::<SnapshotSlot>() * 4);
-
+        let cap = config.hard_memory_cap_bytes;
         let snap_sz = size_of::<SnapshotSlot>();
         let event_sz = size_of::<TimedEvent>();
         let spray_sz = size_of::<TimedThrown>();
         let mark_sz = size_of::<TimedMark>();
 
-        let mut snap_cap = ((duration_s * f64::from(sample_hz)).ceil() as usize + 4).max(4);
-        let mut event_cap = config.max_events.max(32);
-        let mut spray_cap = config.max_spray.max(64);
-        let mut mark_cap = config.max_marks.max(64);
-
-        let total = |s, e, sp, m| s * snap_sz + e * event_sz + sp * spray_sz + m * mark_sz;
-
-        // Enforce hard memory cap: first trim auxiliary rings, then snapshots if needed.
-        if total(snap_cap, event_cap, spray_cap, mark_cap) > cap {
-            let min_aux = 32 * event_sz + 64 * spray_sz + 64 * mark_sz;
-            if snap_cap * snap_sz + min_aux > cap {
-                let avail_for_snaps = cap.saturating_sub(min_aux);
-                snap_cap = (avail_for_snaps / snap_sz).max(2);
-                event_cap = 32;
-                spray_cap = 64;
-                mark_cap = 64;
-            } else {
-                let avail_aux = cap - snap_cap * snap_sz;
-                let desired_aux = event_cap * event_sz + spray_cap * spray_sz + mark_cap * mark_sz;
-                let ratio = (avail_aux as f64) / (desired_aux.max(1) as f64);
-                event_cap = ((event_cap as f64 * ratio) as usize).max(16);
-                spray_cap = ((spray_cap as f64 * ratio) as usize).max(32);
-                mark_cap = ((mark_cap as f64 * ratio) as usize).max(32);
-            }
-            // Final tight trim in case of rounding.
-            while total(snap_cap, event_cap, spray_cap, mark_cap) > cap {
-                if mark_cap > 16 {
-                    mark_cap -= 1;
-                } else if spray_cap > 16 {
-                    spray_cap -= 1;
-                } else if event_cap > 8 {
-                    event_cap -= 1;
-                } else if snap_cap > 2 {
-                    snap_cap -= 1;
-                } else {
-                    break;
-                }
-            }
-        }
+        // Keep room for events and effects if at least two poses still fit.
+        let reserve =
+            (32 * event_sz + 64 * spray_sz + 64 * mark_sz).min(cap.saturating_sub(2 * snap_sz));
+        let requested = (duration_s * f64::from(sample_hz)).ceil() as usize;
+        let snap_cap = requested.saturating_add(4).min((cap - reserve) / snap_sz);
+        let mut remaining = cap - snap_cap * snap_sz;
+        let event_cap = config.max_events.min(remaining / event_sz);
+        remaining -= event_cap * event_sz;
+        let spray_bytes = config.max_spray.saturating_mul(spray_sz);
+        let mark_bytes = config.max_marks.saturating_mul(mark_sz);
+        let ratio = (remaining as f64 / (spray_bytes as f64 + mark_bytes as f64).max(1.0)).min(1.0);
+        let spray_cap = ((config.max_spray as f64 * ratio) as usize).min(remaining / spray_sz);
+        remaining -= spray_cap * spray_sz;
+        let mark_cap = config.max_marks.min(remaining / mark_sz);
 
         Self {
             duration_s,
@@ -410,6 +383,9 @@ impl ReplayBuffer {
     ///
     /// Performs **zero heap allocations** in steady state.
     pub fn record(&mut self, snap: &Snapshot, thrown: &[Thrown], marks: &[SkiMark]) {
+        if self.snapshots.capacity() == 0 {
+            return;
+        }
         let pos = snapshot_anchor(snap);
         let mut is_cut = false;
         let has_restart = snap.events.iter().any(|e| matches!(e, SimEvent::Restart));
