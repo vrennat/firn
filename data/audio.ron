@@ -1,117 +1,104 @@
-// Firn procedural audio mix and synthesis parameters.
-// All fields have serde defaults in `crates/firn-app/src/audio/config.rs`.
+// Gains are linear. Both native and browser builds embed this mix.
 AudioConfig(
-    master_gain: 0.90,
-    snow_gain: 1.0,
-    wind_gain: 0.92,
-    ambience_gain: 0.42,
-    ui_gain: 0.72,
-    airborne_cut_ms: 42.0,
-    airborne_recover_ms: 28.0,
-    param_smooth_ms: 16.0,
-    edge: EdgeConfig(
-        carve_gain: 0.44,
-        scrape_gain: 0.48,
-        flutter_gain: 0.44,
-        ice_chatter_gain: 0.78,
-        rock_grind_gain: 0.64,
-        carve_base_hz: 780.0,
-        carve_speed_hz: 95.0,
-        carve_force_hz: 280.0,
-        carve_q: 1.45,
-        scrape_base_hz: 560.0,
-        scrape_speed_hz: 44.0,
-        scrape_q: 1.25,
-        scrape_grain_spacing_m: 0.065,
-        flutter_threshold: 0.75,
-        flutter_rate_min_hz: 24.0,
-        flutter_rate_max_hz: 42.0,
-        flutter_tone_hz: 1280.0,
-        ice_chatter_min_hz: 18.0,
-        ice_chatter_max_hz: 54.0,
-        ice_chatter_spacing_m: 0.46,
-        ice_res_a_hz: 1180.0,
-        ice_res_b_hz: 2380.0,
-        ice_res_q: 4.6,
-    ),
+    master_gain: 0.90, // Leave room for impacts.
+    snow_gain: 1.0, // Ski contact and falls.
+    wind_gain: 0.92, // Air passing the listener.
+    ambience_gain: 0.42, // Distant environment.
+    ui_gain: 0.72, // Menu sounds also play in pause.
+    airborne_cut_ms: 34.0, // Fade out snow on takeoff.
+    airborne_recover_ms: 24.0, // Bring contact back on touchdown.
+    param_smooth_ms: 16.0, // Blend simulation frames.
+    pause_ms: 12.0, // Fade the world under the menu.
+    grain_ms: 1340.0, // Time between random reads, with a full overlap.
     glide: GlideConfig(
-        base_gain: 0.28,
-        // Off: a pure tone that follows speed is a whine (Playtest, 2026-12-23).
-        corduroy_gain: 0.0,
-        corduroy_spacing_m: 0.025,
-        corduroy_max_hz: 900.0,
-        grain_spacing_m: 0.032,
-        base_cutoff_hz: 560.0,
-        speed_cutoff_hz: 62.0,
+        base_gain: 0.55, // Per ski on a straight run.
+        full_speed: 30.0, // m/s at full snow level and brightness.
+        full_load: 440.0, // N for full contact on one ski.
+        low_hz: 610.0, // Hush the hiss at walking speed.
+        high_hz: 12600.0, // Open up the top end at speed.
+    ),
+    edge: EdgeConfig(
+        carve_gain: 1.28, // A loaded, holding edge.
+        force_n: 690.0, // Side force for full bite.
+        scrape_gain: 0.92, // Hard snow washing out.
+        slip_ms: 3.4, // m/s sideways for full scrape.
+        warning: 0.75, // Fraction of grip used when the scrape starts to build.
+        warning_gain: 0.94, // Advance warning even with little slip.
+        chatter_depth: 0.84, // Irregular gaps between hard edge contacts.
+        chatter_ms: 16.0, // Typical spacing of the gaps, independent of speed.
+        push_gain: 0.69, // Snow displaced sideways on soft surfaces.
     ),
     powder: PowderConfig(
-        rush_gain: 0.88,
-        whump_gain: 0.62,
-        muffle_strength: 0.70,
-        rush_base_hz: 175.0,
-        rush_speed_hz: 14.0,
-        billow_rate_hz: 0.85,
-        whump_freq_hz: 62.0,
-        whump_load_threshold: 520.0,
-    ),
-    crust_wet: CrustWetConfig(
-        crust_gain: 0.52,
-        crust_break_gain: 0.56,
-        crust_grain_spacing_m: 0.55,
-        wet_gain: 0.46,
-        wet_center_hz: 1320.0,
-    ),
-    tail_echo: TailEchoConfig(
-        offset_m: 1.0,
-        gain: 0.46,
-        darkness: 0.50,
-        load_bump_threshold_n: 140.0,
-        rut_gain: 0.36,
-        max_age_s: 2.5,
+        rush_gain: 0.76, // Low wash under the bases.
+        cutoff_hz: 840.0, // Soften the edge of displaced snow.
+        full_sink: 0.21, // Metres of immersion for full damping.
+        spray_rate: 12.0, // kg/s for full spray.
+        spray_gain: 0.25, // Extra displaced snow under load.
+        muffle: 0.87, // Fraction of edge and glide lost at full depth.
     ),
     wind: WindConfig(
-        gain: 0.56,
-        speed_threshold_ms: 2.0,
-        fast_rush_threshold_ms: 20.0,
-        fast_rush_gain: 0.42,
-        helmet_low_hz: 255.0,
-        helmet_high_hz: 840.0,
-        helmet_res_gain: 0.0,
-        gust_rate_hz: 0.35,
-        stereo_width: 0.65,
+        gain: 0.45, // Full-speed air rush.
+        onset: 2.0, // m/s below which only environmental air remains.
+        full_speed: 33.0, // m/s for full wind.
+        pan: 0.68, // Head-relative pan at right angles.
+        width: 0.38, // Spread between independent gusts.
     ),
     impacts: ImpactsConfig(
-        landing_thud_gain: 0.85,
-        landing_whoomph_gain: 0.68,
-        landing_slap_gain: 0.76,
-        pole_push_gain: 0.44,
-        edge_change_gain: 0.16,
-        binding_release_gain: 0.74,
-        tree_hit_gain: 0.86,
-        rock_hit_gain: 0.84,
-        crash_gain: 0.90,
-        body_impact_gain: 0.68,
+        landing: 0.87, // Touchdown.
+        soft_threshold: 0.56, // Softness at which the bases sink in.
+        landing_speed: 7.0, // Vertical m/s for full landing level.
+        pole: 0.31, // Tip contact.
+        edge: 0.14, // Swish as the edges switch.
+        release: 0.64, // Latch spring.
+        tree: 0.81, // Wood hit.
+        rock: 0.87, // Stone hit.
+        crash: 0.84, // First body contact.
+        body: 0.54, // Subsequent tumble.
+        body_low_hz: 820.0, // Deep snow absorbs the tumble.
+        body_high_hz: 11400.0, // Hard ground keeps its crack.
+        slide: 0.73, // Body ploughing through loose snow.
+        scuff: 0.38, // Rougher slide on a firm surface.
+        crust_spacing_m: 3.5, // Average distance between small breaks on each ski.
+        crust_flake: 0.135, // Small fractures between large simulation hits.
+        crust: 0.39, // Fracture at the shovel.
+        side_pan: 0.48, // Position of left and right equipment.
+        impact_speed: 12.0, // m/s for full body and obstacle impacts.
+        energy: 5000.0, // Joules for a full crash.
+        load_n: 800.0, // N for a full edge or crust sound.
+        minimum: 0.18, // Quietest audible contact as a share of full gain.
+    ),
+    tail_echo: TailEchoConfig(
+        offset_m: 1.0, // Shovel to tail travel.
+        gain: 0.46, // Tail level relative to the shovel.
+        cutoff_hz: 950.0, // Darken the second contact.
+        load_bump_threshold_n: 140.0, // Sudden load increase at a rut.
+        rut_gain: 0.19, // Rut knock.
+        min_spacing_m: 0.35, // Avoid double triggers on the same ridge.
+        max_age_s: 2.5, // Drop stale tail hits after stopping.
     ),
     ambience: AmbienceConfig(
-        wind_bed_gain: 0.22,
-        rumble_gain: 0.18,
-        tree_creak_gain: 0.22,
-        creak_rate_hz: 0.14,
-        altitude_whistle_hz: 520.0,
+        exposure: 0.072, // Extra air near the summit.
+        storm: 0.11, // Swell in poor visibility.
+        wind: 0.125, // Distant air in strong weather.
+        full_wind: 18.0, // Weather wind speed in m/s for full level.
+        foliage: 0.15, // Needles rustling close to the listener.
+        width: 0.72, // Pan the two sides of the valley apart.
     ),
     ui: UiConfig(
-        move_gain: 0.42,
-        select_gain: 0.52,
-        back_gain: 0.46,
-        drop_gain: 0.62,
+        move_gain: 0.095, // One catch of a strap.
+        select_gain: 0.19, // Latch closing on wood.
+        back_gain: 0.14, // Brush of a boot.
+        drop_gain: 0.28, // Binding and snow together.
     ),
     master: MasterConfig(
-        comp_threshold: 0.54,
-        comp_ratio: 2.8,
-        comp_attack_ms: 12.0,
-        comp_release_ms: 140.0,
-        soft_clip_drive: 1.12,
-        limiter_ceiling: 0.96,
-        limiter_release_ms: 65.0,
+        lookahead_ms: 1.5, // Give the limiter time to catch attacks.
+        rolloff_hz: 9500.0, // Tame the top of the hiss.
+        comp_threshold: 0.54, // Start controlling loud passages.
+        comp_ratio: 2.8, // Compression above threshold.
+        comp_attack_ms: 12.0, // Keep the initial attack.
+        comp_release_ms: 140.0, // Restore gain between impacts.
+        soft_clip_drive: 1.12, // Round off loud peaks.
+        limiter_ceiling: 0.96, // Maximum output magnitude.
+        limiter_release_ms: 65.0, // Limiter recovery.
     ),
 )

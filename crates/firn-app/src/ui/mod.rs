@@ -167,7 +167,7 @@ impl UiOverlay {
         // Always flush `textures_delta` so the font atlas stays synchronized with `self.paint`.
         self.headless_time += 0.25;
         let mut warmup = self.ctx.run_pass(make_raw(self.headless_time), |ctx| {
-            let scale = UiTheme::scale_for(ctx.content_rect());
+            let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
             theme.apply_to_ctx(ctx, scale);
             let _ = screens::draw_screen(ctx, &theme, session, device, scale);
         });
@@ -207,7 +207,7 @@ impl UiOverlay {
         let mut cmd = UiCommand::None;
         let theme = self.theme;
         let mut output = self.ctx.run_pass(raw, |ctx| {
-            let scale = UiTheme::scale_for(ctx.content_rect());
+            let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
             theme.apply_to_ctx(ctx, scale);
             cmd = screens::draw_screen(ctx, &theme, session, device, scale);
             extra(ctx, session);

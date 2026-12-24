@@ -3,6 +3,14 @@
 use super::*;
 
 impl GameSession {
+    fn return_to(&self) -> ReturnTo {
+        match self.screen {
+            Screen::Title => ReturnTo::Title,
+            Screen::Overview => ReturnTo::Overview,
+            _ => ReturnTo::Pause,
+        }
+    }
+
     /// Executes a UI command produced by pointer clicks or keyboard/gamepad menus.
     pub fn apply_command(&mut self, cmd: UiCommand) {
         // The pending job owns the world and its selected conditions.
@@ -25,26 +33,40 @@ impl GameSession {
             }
             UiCommand::OpenSettings => {
                 self.play_ui(UiSound::Select);
-                let return_to = match self.screen {
-                    Screen::Title => SettingsReturn::Title,
-                    Screen::Overview => SettingsReturn::Overview,
-                    _ => SettingsReturn::Pause,
-                };
-                self.settings_focus = 0;
+                let return_to = self.return_to();
+                self.options_focus = 0;
                 self.set_screen(Screen::Settings { return_to });
+            }
+            UiCommand::OpenControls => {
+                self.play_ui(UiSound::Select);
+                let return_to = self.return_to();
+                self.set_screen(Screen::Controls { return_to });
+            }
+            UiCommand::Ask(confirm) => {
+                self.play_ui(UiSound::Select);
+                self.confirm = Some(confirm);
+                self.confirm_yes = false;
+            }
+            UiCommand::Answer(yes) => {
+                if let Some(confirm) = self.confirm.take() {
+                    if yes {
+                        self.apply_command(confirm.command());
+                    } else {
+                        self.play_ui(UiSound::Back);
+                    }
+                }
             }
             UiCommand::Back => match self.screen {
                 Screen::Overview => {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Title);
                 }
-                Screen::Settings { return_to } => {
+                Screen::Settings { return_to } | Screen::Controls { return_to } => {
                     self.play_ui(UiSound::Back);
-                    self.settings_dirty = true;
                     let target = match return_to {
-                        SettingsReturn::Title => Screen::Title,
-                        SettingsReturn::Overview => Screen::Overview,
-                        SettingsReturn::Pause => Screen::Pause,
+                        ReturnTo::Title => Screen::Title,
+                        ReturnTo::Overview => Screen::Overview,
+                        ReturnTo::Pause => Screen::Pause,
                     };
                     self.set_screen(target);
                 }
@@ -62,6 +84,22 @@ impl GameSession {
             },
             UiCommand::Quit => {
                 self.quit_requested = true;
+            }
+            UiCommand::QuitToTitle => {
+                self.play_ui(UiSound::Back);
+                #[cfg(not(target_arch = "wasm32"))]
+                self.end_input_session();
+                self.restore_world_if_needed();
+                // The attract run starts fresh, not mid-crash or off at the pin.
+                self.ride.restart(Some(self.ride.spawn()));
+                self.attract = AttractPilot::default();
+                self.last_snapshot = self.ride.snapshot().clone();
+                self.last_snapshot.events.clear();
+                self.pending_spray.clear();
+                self.clear_spray_needed = true;
+                self.camera.reset_cut();
+                self.title_focus = 0;
+                self.set_screen(Screen::Title);
             }
             UiCommand::DropIn => self.begin_drop_in(),
             UiCommand::ScoutDrop => self.enter_scout_from_overview(),
@@ -115,6 +153,7 @@ impl GameSession {
                 self.replay_buffer.clear();
                 self.replay_buffer.record(&self.last_snapshot, &[], &[]);
                 self.trail.record(&self.last_snapshot);
+                self.stats.record(&self.last_snapshot);
                 self.sync_settings_to_subsystems();
                 self.crash_timer = 0.0;
                 self.restart_hold_progress = 0.0;
@@ -140,6 +179,19 @@ impl GameSession {
                 self.pending_spray.clear();
                 self.clear_spray_needed = true;
                 self.show_banner("Fresh snow — tracks cleared", 2.2);
+            }
+            UiCommand::ClearPin => {
+                self.play_ui(UiSound::Select);
+                #[cfg(not(target_arch = "wasm32"))]
+                self.end_input_session();
+                if self.ride.hill.world().is_some() {
+                    self.settings.mountain_pin = None;
+                } else {
+                    self.settings.test_hill_pin = None;
+                }
+                self.settings_dirty = true;
+                self.restore_pin();
+                self.show_banner("Pin removed", 2.2);
             }
             UiCommand::CycleOverlay => {
                 self.overlay = self.overlay.cycle();
@@ -186,12 +238,33 @@ impl GameSession {
             }
             UiCommand::ExitReplay => self.apply_command(UiCommand::Back),
             UiCommand::SaveSettings => {
-                if matches!(self.screen, Screen::Settings { .. }) {
+                self.settings_dirty = true;
+                self.sync_settings_to_subsystems();
+            }
+            UiCommand::SelectOptionsTab(tab) => {
+                if self.options_tab != tab {
+                    self.options_tab = tab;
+                    self.options_focus = 0;
+                    self.scroll_to_focus = true;
+                    self.play_ui(UiSound::Move);
+                }
+            }
+            UiCommand::OptionChanged(id) => {
+                // Other options must not undo a camera picked while skiing.
+                if id == OptionId::Camera {
                     self.camera
                         .set_mode(CamMode::from_preset(self.settings.camera));
                 }
                 self.settings_dirty = true;
                 self.sync_settings_to_subsystems();
+            }
+            UiCommand::ResetOptions(tab) => {
+                self.play_ui(UiSound::Select);
+                for &id in tab.options() {
+                    id.reset(&mut self.settings);
+                    self.apply_command(UiCommand::OptionChanged(id));
+                }
+                self.show_banner("Defaults restored", 2.0);
             }
             UiCommand::RetryLoad => {
                 self.play_ui(UiSound::Select);

@@ -29,7 +29,7 @@ pub(super) fn draw_skiing(
                 theme,
                 px,
                 "PIN",
-                &format!("{:.0} m", dist),
+                &session.settings.units.height_text(dist),
                 theme.accent_warm(),
                 scale,
             );
@@ -43,7 +43,10 @@ pub(super) fn draw_skiing(
 
     // 2. Minimal HUD (speed and slope angle) when enabled.
     if session.settings.hud == HudMode::Minimal && session.camera.mode != CamMode::Scout {
-        let speed_kmh = (session.last_snapshot.velocity.length() * 3.6).round() as i32;
+        let (speed, speed_unit) = session
+            .settings
+            .units
+            .speed(session.last_snapshot.velocity.length());
         let surf = session
             .ride
             .hill
@@ -79,14 +82,14 @@ pub(super) fn draw_skiing(
         fg.text(
             pos2(rect.left() + 22.0 * scale, rect.top() + 28.0 * scale),
             Align2::LEFT_CENTER,
-            format!("{speed_kmh:02}"),
+            format!("{speed:02.0}"),
             FontId::monospace(30.0 * scale),
             theme.text_primary(),
         );
         fg.text(
             pos2(rect.left() + 22.0 * scale, rect.bottom() - 12.0 * scale),
             Align2::LEFT_CENTER,
-            "KM/H",
+            speed_unit.to_uppercase(),
             FontId::proportional(10.5 * scale),
             theme.accent(),
         );
@@ -138,38 +141,7 @@ pub(super) fn draw_skiing(
         );
     }
 
-    // 4. Pin toast or status banner.
-    let toast = if session.pin_toast_timer > 0.0 {
-        Some(("PIN SET", theme.accent_warm()))
-    } else {
-        session
-            .status_banner
-            .as_ref()
-            .map(|(msg, _)| (msg.as_str(), theme.accent()))
-    };
-    if let Some((msg, color)) = toast {
-        let w = (msg.len() as f32 * 9.0 + 42.0) * scale;
-        let rect = Rect::from_center_size(
-            pos2(screen.center().x, screen.top() + 44.0 * scale),
-            vec2(w, 34.0 * scale),
-        );
-        paint_slant_rect(
-            &fg,
-            rect,
-            theme.slant * 0.6 * scale,
-            theme.panel_bg(),
-            Stroke::new(1.8 * scale, color),
-        );
-        fg.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            msg.to_uppercase(),
-            FontId::proportional(13.5 * scale),
-            color,
-        );
-    }
-
-    // 5. Hold-to-restart radial ring (SPEC 14, shell.md #3).
+    // 4. Hold-to-restart radial ring (SPEC 14, shell.md #3).
     if session.restart_hold_progress > 0.01 {
         let center = pos2(screen.center().x, screen.bottom() - 128.0 * scale);
         let radius = 32.0 * scale;
@@ -230,7 +202,7 @@ pub(super) fn draw_skiing(
         );
     }
 
-    // 6. Crash banner with instant Replay & Restart buttons.
+    // 5. Crash banner with instant Replay & Restart buttons.
     if !session.scout_from_overview && session.last_snapshot.mode == SkierMode::Crashed {
         let bw = 420.0 * scale;
         let bh = 96.0 * scale;
@@ -271,7 +243,7 @@ pub(super) fn draw_skiing(
             });
     }
 
-    // 7. Device-aware prompt bar.
+    // 6. Device-aware prompt bar.
     if session.camera.mode == CamMode::Scout && session.scout_from_overview {
         paint_prompt_bar(
             ctx,
@@ -300,7 +272,7 @@ pub(super) fn draw_skiing(
             ],
             scale,
         );
-    } else {
+    } else if session.settings.button_hints {
         paint_prompt_bar(
             ctx,
             theme,
@@ -308,7 +280,14 @@ pub(super) fn draw_skiing(
             session.pad_style(),
             &[
                 (PromptGlyph::SetPin, "Set Pin"),
-                (PromptGlyph::HoldRestart, "Return to Pin"),
+                (
+                    PromptGlyph::HoldRestart,
+                    if session.ride.pin().is_some() {
+                        "Return to Pin"
+                    } else {
+                        "Restart"
+                    },
+                ),
                 (PromptGlyph::Camera, "Camera"),
                 (PromptGlyph::LookBack, "Look Back"),
                 (PromptGlyph::Pause, "Pause"),

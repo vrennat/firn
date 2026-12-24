@@ -117,6 +117,10 @@ pub const TRIALS: &[Trial] = &{
         trial("turn-left", Hold(-0.9), (14.0, FirmGroomed), 12.0, 6.0, 0.0),
         trial("turn-ice", Hold(0.5), (12.0, Ice), 8.0, 6.0, 0.0),
         trial("traverse", Glide, (25.0, FirmGroomed), 8.0, 6.0, ACROSS),
+        // Hands off, pointing almost straight down.
+        trial("straight", Glide, (30.0, FirmGroomed), 2.5, 12.0, 0.03),
+        trial("straight-far", Glide, (22.0, FirmGroomed), 10.0, 12.0, 0.3),
+        trial("nudge", Hold(0.2), (30.0, FirmGroomed), 2.5, 12.0, 0.03),
         // Runs uphill until it stops, then has to stand there.
         trial("halt", Glide, (20.0, FirmGroomed), 6.0, 7.0, ACROSS + 0.35),
         trial("slip", Slip, (25.0, FirmGroomed), 0.5, 5.5, ACROSS),

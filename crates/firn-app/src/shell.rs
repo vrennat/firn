@@ -2,7 +2,7 @@
 
 use crate::{
     audio::{Ambience, AudioConfig, AudioEngine},
-    controls::{Controls, MenuActions},
+    controls::{Controls, InputDevice, InputOptions, MenuActions},
     game::{GameSession, Screen},
     haptics::{HapticsConfig, HapticsController, HapticsSink},
     render::{Gpu, Renderer},
@@ -91,6 +91,9 @@ struct Game {
     check: f64,
     settings_retry_at: f64,
     budget: Budget,
+    /// Fullscreen state last requested or observed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fullscreen: bool,
 }
 
 impl Game {
@@ -155,6 +158,8 @@ impl Game {
             check: 0.,
             settings_retry_at: 0.0,
             budget: Budget::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            fullscreen: false,
         })
     }
 
@@ -195,8 +200,41 @@ impl Game {
         self.surface.configure(&self.gpu.device, &self.cfg);
     }
 
+    /// Applies window options that changed since the last frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_window(&mut self) {
+        let wanted = self.session.settings.fullscreen;
+        if wanted != self.fullscreen {
+            self.fullscreen = wanted;
+            self.window
+                .set_fullscreen(wanted.then_some(winit::window::Fullscreen::Borderless(None)));
+        }
+        let mode = if self.session.settings.vsync {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        if self.cfg.present_mode != mode {
+            self.cfg.present_mode = mode;
+            self.surface.configure(&self.gpu.device, &self.cfg);
+        }
+    }
+
+    /// Follows a change made with the system's own window controls.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn adopt_fullscreen(&mut self) {
+        let actual = self.window.fullscreen().is_some();
+        if actual != self.fullscreen {
+            self.fullscreen = actual;
+            self.session.settings.fullscreen = actual;
+            self.session.settings_dirty = true;
+        }
+    }
+
     fn draw(&mut self, el: &ActiveEventLoop) {
         self.window.request_redraw();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync_window();
         let frame = match self.surface.get_current_texture() {
             Frame::Success(f) | Frame::Suboptimal(f) => f,
             Frame::Lost | Frame::Outdated => {
@@ -216,12 +254,25 @@ impl Game {
         let dt = (time - self.previous).clamp(0.0, 0.1);
         self.previous = time;
         self.budget.adapt(dt, &mut self.session.render_cfg);
+        if dt > 0.0 {
+            let fps = &mut self.session.fps;
+            *fps += (1.0 / dt as f32 - *fps) * 0.08;
+        }
 
+        let had_pad =
+            self.input.last_device() == InputDevice::Gamepad && self.input.gamepad_connected();
         let (mut sim_input, mut look, mut actions) = self.input.poll_frame(
             dt,
-            self.session.settings.invert_look_x,
-            self.session.settings.invert_look_y,
+            InputOptions {
+                invert_look_x: self.session.settings.invert_look_x,
+                invert_look_y: self.session.settings.invert_look_y,
+                look_sensitivity: f64::from(self.session.settings.look_sensitivity),
+                deadzone: f64::from(self.session.settings.stick_deadzone),
+            },
         );
+        if had_pad && !self.input.gamepad_connected() {
+            self.session.controller_lost();
+        }
         if sim_input != InputFrame::default() || look != DVec2::ZERO {
             self.unlock_audio();
         }
@@ -248,9 +299,10 @@ impl Game {
         #[cfg(target_arch = "wasm32")]
         let sim_ms = (now() - sim_t0) * 1000.0;
         self.renderer.cfg = self.session.render_cfg;
-        if self.session.settings.reduced_motion {
-            self.renderer.cfg.motion_blur = 0.;
-        }
+        // The renderer's config is copied back after the panel edits it. Keep the
+        // tuned blur aside so that turning blur on again restores it.
+        let hidden_blur = (!self.session.settings.blur_enabled())
+            .then(|| std::mem::replace(&mut self.renderer.cfg.motion_blur, 0.));
         if self.session.take_camera_cut() {
             self.renderer.camera_cut();
         }
@@ -384,6 +436,9 @@ impl Game {
             )
         };
         self.session.render_cfg = self.renderer.cfg;
+        if let Some(blur) = hidden_blur {
+            self.session.render_cfg.motion_blur = blur;
+        }
         self.session.apply_command(ui_cmd);
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -407,6 +462,7 @@ impl Game {
                 Screen::Replay => "Replay",
                 Screen::Pause => "Pause",
                 Screen::Settings { .. } => "Settings",
+                Screen::Controls { .. } => "Controls",
             };
             let prog = self.session.load_progress();
             crate::web_runtime::notify_progress(prog.fraction, &prog.stage, screen_name);
@@ -601,7 +657,11 @@ impl ApplicationHandler for App {
                     el.exit();
                 }
             }
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => g.resize(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                g.resize();
+                #[cfg(not(target_arch = "wasm32"))]
+                g.adopt_fullscreen();
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 if button == winit::event::MouseButton::Right {
                     g.pointer_dragging = state == ElementState::Pressed && !consumed;
@@ -629,6 +689,7 @@ impl ApplicationHandler for App {
                     g.pointer_dragging = false;
                     g.last_cursor = None;
                     g.session.ride.clear_pending_buttons();
+                    g.session.focus_lost();
                     // A hidden window may not redraw again until focus returns.
                     if let Some(engine) = &mut g.audio {
                         engine.set_paused(true);
@@ -656,8 +717,11 @@ impl ApplicationHandler for App {
                         && !block_keys
                     {
                         let delta = if key == KeyCode::Minus { -0.05 } else { 0.05 };
-                        g.session.settings.volumes.master =
-                            (g.session.settings.volumes.master + delta).clamp(0.0, 1.0);
+                        g.session.nudge_master_volume(delta);
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if event.state.is_pressed() && !event.repeat && key == KeyCode::F11 {
+                        g.session.settings.fullscreen ^= true;
                         g.session.settings_dirty = true;
                     }
                 }
@@ -695,10 +759,7 @@ pub fn run(smoke: Option<f64>, drop: Option<usize>) -> Result<(), String> {
 /// saving a rendered PNG (3D scene + console UI) at each step to `out_dir`.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
-    use crate::{
-        controls::{InputDevice, MenuActions},
-        game::UiCommand,
-    };
+    use crate::game::UiCommand;
     use firn_sim::{
         input::Buttons,
         snapshot::{SimEvent, SkierMode},
@@ -768,7 +829,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
                    device: InputDevice|
      -> Result<(), String> {
         renderer.cfg = session.render_cfg;
-        if session.settings.reduced_motion {
+        if !session.settings.blur_enabled() {
             renderer.cfg.motion_blur = 0.;
         }
         if session.take_camera_cut() {
@@ -836,6 +897,15 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     )?;
 
     // 2. Mountain overview framing the 3D mountain and selected drop point.
+    session.step_frame(
+        dt,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            down: true,
+            ..Default::default()
+        },
+    );
     session.step_frame(
         dt,
         InputFrame::default(),
@@ -1200,6 +1270,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         },
     );
     assert_eq!(session.screen, Screen::Pause);
+    session.transition_t = 1.0;
     capture(
         "12-pause",
         &mut session,
@@ -1209,14 +1280,27 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     )?;
 
     session.apply_command(UiCommand::OpenSettings);
+    session.transition_t = 1.0;
+    for tab in crate::options::OptionsTab::ALL {
+        session.apply_command(UiCommand::SelectOptionsTab(tab));
+        capture(
+            &format!("13-settings-{}", tab.label().to_lowercase()),
+            &mut session,
+            &mut renderer,
+            &mut ui,
+            InputDevice::KeyboardMouse,
+        )?;
+    }
+    session.apply_command(UiCommand::Back);
+    session.apply_command(UiCommand::OpenControls);
+    session.transition_t = 1.0;
     capture(
-        "13-settings",
+        "13a-controls",
         &mut session,
         &mut renderer,
         &mut ui,
-        InputDevice::KeyboardMouse,
+        InputDevice::Gamepad,
     )?;
-
     session.apply_command(UiCommand::Back);
     verify_mountain_recording(&mut session)?;
     // Navigate to Quit using the same edge actions as the keyboard and pad.
@@ -1227,6 +1311,15 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         },
         MenuActions {
             up: true,
+            ..Default::default()
+        },
+        MenuActions {
+            confirm: true,
+            ..Default::default()
+        },
+        // The dialog opens on Cancel.
+        MenuActions {
+            right: true,
             ..Default::default()
         },
     ] {

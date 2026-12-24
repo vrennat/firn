@@ -17,6 +17,27 @@ pub enum InputDevice {
     Gamepad,
 }
 
+/// Player preferences applied to raw sticks and look input.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InputOptions {
+    pub invert_look_x: bool,
+    pub invert_look_y: bool,
+    pub look_sensitivity: f64,
+    /// Fraction of stick travel ignored around the centre.
+    pub deadzone: f64,
+}
+
+impl Default for InputOptions {
+    fn default() -> Self {
+        Self {
+            invert_look_x: false,
+            invert_look_y: false,
+            look_sensitivity: 1.0,
+            deadzone: 0.1,
+        }
+    }
+}
+
 /// Edge-triggered UI and camera actions produced each frame from keyboard or gamepad.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MenuActions {
@@ -186,7 +207,6 @@ impl Controls {
         self.last_device = InputDevice::KeyboardMouse;
     }
 
-    #[cfg(test)]
     pub fn gamepad_connected(&self) -> bool {
         self.active_pad.is_some()
     }
@@ -383,9 +403,10 @@ impl Controls {
         self.select_pad(&[])
     }
 
-    fn axes_from(&self, pad: PadSnapshot, invert_x: bool, invert_y: bool) -> (InputFrame, DVec2) {
+    fn axes_from(&self, pad: PadSnapshot, options: InputOptions) -> (InputFrame, DVec2) {
         let k = |key| if self.held_or_tapped(key) { 1. } else { 0. };
-        let stick = |x: f64| x.signum() * (x.abs() - 0.1).max(0.) / 0.9;
+        let dead = options.deadzone;
+        let stick = |x: f64| x.signum() * (x.abs() - dead).max(0.) / (1. - dead);
         // Some controllers report a small positive value at rest.
         let trigger = |x: f64| ((x - 0.05) / 0.95).clamp(0.0, 1.0);
         let mut buttons = Buttons::default();
@@ -402,8 +423,16 @@ impl Controls {
         let look_x = stick(pad.rx) + k(ArrowRight) - k(ArrowLeft) + self.mouse_look.x;
         let look_y = stick(pad.ry) + k(ArrowUp) - k(ArrowDown) + self.mouse_look.y;
         let look = DVec2::new(
-            if invert_x { -look_x } else { look_x },
-            if invert_y { -look_y } else { look_y },
+            if options.invert_look_x {
+                -look_x
+            } else {
+                look_x
+            },
+            if options.invert_look_y {
+                -look_y
+            } else {
+                look_y
+            },
         );
         (
             InputFrame::from_axes(
@@ -413,7 +442,7 @@ impl Controls {
                 trigger(pad.lt) + k(ShiftLeft) + k(ShiftRight),
                 buttons,
             ),
-            look.clamp(-DVec2::ONE, DVec2::ONE),
+            (look * options.look_sensitivity).clamp(-DVec2::ONE, DVec2::ONE),
         )
     }
 
@@ -421,18 +450,17 @@ impl Controls {
     #[cfg(test)]
     pub fn sample(&mut self) -> (InputFrame, DVec2) {
         let pad = self.poll_pad();
-        self.axes_from(pad, false, false)
+        self.axes_from(pad, InputOptions::default())
     }
 
     /// Polls both live skiing controls and edge-triggered UI/menu actions once per frame.
     pub fn poll_frame(
         &mut self,
         dt: f64,
-        invert_look_x: bool,
-        invert_look_y: bool,
+        options: InputOptions,
     ) -> (InputFrame, DVec2, MenuActions) {
         let pad = self.poll_pad();
-        let (frame, look) = self.axes_from(pad, invert_look_x, invert_look_y);
+        let (frame, look) = self.axes_from(pad, options);
 
         let pad_edge = |now: bool, prev: bool| now && !prev;
 
@@ -575,8 +603,7 @@ mod tests {
                 rx: 1.0,
                 ..Default::default()
             },
-            false,
-            false,
+            InputOptions::default(),
         );
         assert_eq!(frame, InputFrame::default());
         assert_eq!(look, DVec2::X);
@@ -587,10 +614,10 @@ mod tests {
         let mut controls = test_controls(HashSet::new());
         controls.key_event(KeyP, true);
         controls.key_event(KeyP, false);
-        let sample = controls.poll_frame(0.01, false, false);
+        let sample = controls.poll_frame(0.01, InputOptions::default());
         assert!(sample.0.buttons.has(Buttons::SET_PIN) && sample.2.action_y);
         assert_eq!(
-            controls.poll_frame(0.01, false, false).0,
+            controls.poll_frame(0.01, InputOptions::default()).0,
             InputFrame::default()
         );
     }

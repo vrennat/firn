@@ -1,5 +1,4 @@
-//! Stage 4 exit tests (SPEC section 16): the skier on firm snow. Assist level 1
-//! unless stated. Everything goes through `Sim` and the robot pilots, so these
+//! Stage 4 exit tests (SPEC section 16): the skier on firm snow. Everything goes through `Sim` and the robot pilots, so these
 //! runs are the ones a player could make.
 
 use firn_sim::glam::DVec3;

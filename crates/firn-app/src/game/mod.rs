@@ -5,25 +5,26 @@ mod commands;
 pub mod loader;
 mod menus;
 pub(crate) use menus::weather_sliders;
+pub use menus::{Confirm, MenuItem, Tone};
 mod runs;
 mod skiing;
+mod stats;
 use runs::fallback_drop_infos;
+use stats::RunStats;
 pub mod trail;
 
 use crate::{
     audio::UiSound,
     camera::{Camera, Mode as CamMode, View},
     controls::MenuActions,
+    options::{OptionId, OptionsTab},
     replay::{
         ReplayBuffer, ReplayConfig, ReplayFrame, ReplayPlayer, enter_free_orbit, exit_free_orbit,
         next_shot, orbit_camera, prev_shot, scrub, scrub_delta,
         toggle_pause as replay_toggle_pause, toggle_slow_motion,
     },
     ride::{Ride, drop_spawn, wind_from_preset},
-    settings::{
-        CameraPreset, GraphicsTier, HudMode, Settings as RenderSettings, Storage, TimeOfDay,
-        UserSettings,
-    },
+    settings::{Settings as RenderSettings, Storage, TimeOfDay, UserSettings},
     ui::prompts::PadStyle,
 };
 use firn_sim::{
@@ -50,9 +51,9 @@ pub enum PostLoadTarget {
     DropIn,
 }
 
-/// Which screen Settings returns to on Back.
+/// Which screen Settings and Controls return to on Back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SettingsReturn {
+pub enum ReturnTo {
     Title,
     Overview,
     Pause,
@@ -61,14 +62,22 @@ pub enum SettingsReturn {
 /// Active screen in the game flow (SPEC section 14).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    Loading { next: PostLoadTarget },
+    Loading {
+        next: PostLoadTarget,
+    },
     Title,
     Overview,
     Skiing,
     LookBack,
     Replay,
     Pause,
-    Settings { return_to: SettingsReturn },
+    Settings {
+        return_to: ReturnTo,
+    },
+    /// Reference card for the skiing controls.
+    Controls {
+        return_to: ReturnTo,
+    },
 }
 
 /// Active tab inside the Mountain Overview screen.
@@ -170,8 +179,14 @@ pub enum UiCommand {
     GoOverview,
     DropTestHill,
     OpenSettings,
+    OpenControls,
     Back,
+    /// Opens a confirmation dialog.
+    Ask(Confirm),
+    /// Closes the open dialog, carrying out its action if `true`.
+    Answer(bool),
     Quit,
+    QuitToTitle,
     DropIn,
     ScoutDrop,
     SelectDrop(usize),
@@ -184,6 +199,7 @@ pub enum UiCommand {
     EnterLookBack,
     EnterReplay,
     ClearTracks,
+    ClearPin,
     CycleOverlay,
     ReplayTogglePause,
     ReplayToggleSlowMo,
@@ -193,6 +209,9 @@ pub enum UiCommand {
     ReplayScrub(f64),
     ExitReplay,
     SaveSettings,
+    SelectOptionsTab(OptionsTab),
+    OptionChanged(OptionId),
+    ResetOptions(OptionsTab),
     RetryLoad,
 }
 
@@ -230,9 +249,18 @@ pub struct GameSession {
     pub overview_tab: OverviewTab,
     /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
     pub(crate) custom_focus: usize,
-    pub(crate) scroll_overview: bool,
+    /// Set when keys or the pad move the focus, so the list scrolls to it.
+    pub(crate) scroll_to_focus: bool,
     pub pause_focus: usize,
-    pub settings_focus: usize,
+    pub options_tab: OptionsTab,
+    pub options_focus: usize,
+    /// Open confirmation dialog. It takes all input until answered.
+    pub confirm: Option<Confirm>,
+    /// Whether the dialog's "yes" button has the focus.
+    pub confirm_yes: bool,
+    pub stats: RunStats,
+    /// Smoothed frames per second, measured by the window loop.
+    pub fps: f32,
     // Internals
     loader: Option<WorldLoader>,
     weather_key: Option<WeatherKey>,
@@ -315,9 +343,14 @@ impl GameSession {
             title_focus: 0,
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
-            settings_focus: 0,
+            options_tab: OptionsTab::default(),
+            options_focus: 0,
+            confirm: None,
+            confirm_yes: false,
+            stats: RunStats::default(),
+            fps: 0.0,
             custom_focus: 0,
-            scroll_overview: false,
+            scroll_to_focus: false,
             loader: None,
             weather_key: None,
             attract: AttractPilot::default(),
@@ -443,7 +476,10 @@ impl GameSession {
                     | Screen::LookBack
                     | Screen::Loading { .. }
                     | Screen::Settings {
-                        return_to: SettingsReturn::Pause
+                        return_to: ReturnTo::Pause
+                    }
+                    | Screen::Controls {
+                        return_to: ReturnTo::Pause
                     }
             )
     }
@@ -508,6 +544,7 @@ impl GameSession {
                 self.clear_spray_needed = true;
             }
             self.screen = next;
+            self.confirm = None;
             self.transition_t = if self.settings.reduced_motion {
                 1.0
             } else {
@@ -519,6 +556,40 @@ impl GameSession {
 
     fn play_ui(&mut self, sound: UiSound) {
         self.ui_sounds.push(sound);
+    }
+
+    /// Changes master volume from the global quick keys and says so on screen.
+    pub fn nudge_master_volume(&mut self, delta: f32) {
+        let volume = &mut self.settings.volumes.master;
+        *volume = (*volume + delta).clamp(0.0, 1.0);
+        let percent = *volume * 100.0;
+        self.settings_dirty = true;
+        self.show_banner(format!("Volume {percent:.0}%"), 1.2);
+    }
+
+    /// Pauses a live run. Does nothing on any other screen.
+    fn pause(&mut self) -> bool {
+        if self.screen != Screen::Skiing || self.scout_from_overview {
+            return false;
+        }
+        self.pause_focus = 0;
+        self.play_ui(UiSound::Back);
+        self.set_screen(Screen::Pause);
+        true
+    }
+
+    /// The window lost focus.
+    pub fn focus_lost(&mut self) {
+        if self.settings.pause_on_focus_loss {
+            self.pause();
+        }
+    }
+
+    /// The controller being used to ski disappeared.
+    pub fn controller_lost(&mut self) {
+        if self.pause() {
+            self.show_banner("Controller disconnected", 3.0);
+        }
     }
 
     fn show_banner(&mut self, msg: impl Into<String>, secs: f32) {
@@ -562,6 +633,14 @@ impl GameSession {
             }
         }
 
+        // The scene behind a dialog keeps moving, but only the dialog hears input.
+        let actions = if self.confirm.is_some() {
+            self.step_confirm(actions);
+            MenuActions::default()
+        } else {
+            actions
+        };
+
         match self.screen {
             Screen::Loading { next } => self.step_loading(next),
             Screen::Title => self.step_title(dt_clamped, actions),
@@ -572,7 +651,16 @@ impl GameSession {
             }
             Screen::Replay => self.step_replay(dt_clamped, input, look, actions, camera_confirm),
             Screen::Pause => self.step_pause(actions),
-            Screen::Settings { return_to } => self.step_settings(return_to, dt_clamped, actions),
+            Screen::Settings { return_to } => {
+                self.step_backdrop(return_to, dt_clamped);
+                self.step_settings(actions);
+            }
+            Screen::Controls { return_to } => {
+                self.step_backdrop(return_to, dt_clamped);
+                if actions.back || actions.confirm {
+                    self.apply_command(UiCommand::Back);
+                }
+            }
         }
     }
 }

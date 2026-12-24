@@ -64,9 +64,9 @@ The spec handles that in three ways:
 
 Other limits:
 
-- **Art and sound are procedural.** The run cannot commission a modelled
-  character or recorded audio. Meshes, textures and sounds are generated in
-  code. They can be replaced later.
+- **Art is procedural. Sound uses field recordings.** Generate meshes and
+  textures in code. Use only CC0 or public-domain recordings for foley.
+  Document each source and edit in `assets/audio/SOURCES.md` (Playtest, 2026-12-23).
 - **Not in this run:** Steam packaging, phone builds, touch controls, music.
 - **The run is long.** It will span many context windows. The stages are
   ordered so that each one ends with a working, committed build.
@@ -202,7 +202,7 @@ test in stage 2.
 Each fixed tick does this, in order:
 
 1. Read the tick-stamped input.
-2. Compute actuator targets and bounded forces (controller and assist).
+2. Compute actuator targets and bounded forces (controller and steadying hand).
 3. Solve ski deformation and snow contact together.
 4. Integrate skier and ski motion.
 5. Commit snow changes once. Solver iterations never compact the same snow
@@ -235,7 +235,7 @@ record the versions in the build log. Turn on only the features needed.
 | `tiff` | Elevation fitting tool only |
 
 Written in the project, with no crate: noise, the PCG random generator, the
-rigid-body solver, IK, audio synthesis, mesh generation.
+rigid-body solver, IK, audio mixing, mesh generation.
 
 ### 5.4 Determinism and numerics rules
 
@@ -542,27 +542,28 @@ a deep carve.
 
 ### 8.3 Controls
 
-Scheme A is the default. Both are selectable in settings and both are built.
+There is one setup, scheme A, with nothing to choose. Playtest, 2026-12-23: "1
+option only for now". Scheme B was built and removed.
 
-| Input | Scheme A | Scheme B |
-| --- | --- | --- |
-| Stick left-right | Turn commitment: edge angle, lean and steering | The same |
-| Stick up-down | Fore-aft stance | The same |
-| Right trigger | Extend legs and build pressure | Crouch; quick release pops |
-| Left trigger | Shorten legs and unload | Adds leg rotation for drifts and slashes |
-| A | Pole push when nearly stopped | The same |
-| X (hold) | Restart at pin | The same |
-| Y | Set pin | The same |
-| Right stick | Camera | The same |
+| Input | What it does |
+| --- | --- |
+| Stick left-right | Turn commitment: edge angle, lean and steering |
+| Stick up-down | Fore-aft stance |
+| Right trigger | Extend legs and build pressure |
+| Left trigger | Shorten legs and unload |
+| A | Pole push when nearly stopped |
+| X (hold) | Restart at pin |
+| Y | Set pin |
+| Right stick | Camera |
 
-In scheme A, carving and skidding are not separate modes. Steering torque is
+Carving and skidding are not separate modes. Steering torque is
 always applied. A loaded, edged ski resists it and carves. An unloaded or flat
 ski pivots. So a hockey stop is: left trigger to unload, full stick to pivot,
 right trigger to set the edges.
 
 Keyboard: A/D turn, W/S stance, Space extend, Shift flex.
 
-### 8.4 Balance controller and assist
+### 8.4 Balance controller and steadying hand
 
 The controller turns inputs into actuator targets:
 
@@ -576,17 +577,20 @@ The controller turns inputs into actuator targets:
    seen a short distance ahead.
 5. Load shifts to the outside ski on firm snow and evens out in deep snow.
 
-Assist is one setting:
+There is no assist setting. A hidden hand always helps. Playtest, 2026-12-23, on
+the draft's ban on hidden help: "that's dumb skier who feels good matters much
+more".
 
-| Level | What helps |
-| --- | --- |
-| 0 Raw | The stick commands lean directly. No balance feedback. |
-| 1 Skilled legs (default) | Full controller. Internal joint forces only, within human limits. |
-| 2 Training wheels | Adds a bounded righting torque on the pelvis. Logged whenever it acts. |
+- It keeps the body on the lean the controller plans. The force it puts on the
+  body it takes back from the feet.
+- It turns hips and chest to where they should face, and stops the skis
+  turning far from their plan.
+- Slower than a walk it stops the skis sliding backward and steps them round
+  toward the stick.
 
-**Must, at every level:** no force on the centre of mass, no yaw torque from
-outside, no editing of velocity, no prescribed turn radius. Saturation and
-assist work are logged.
+**Must:** the hand never pushes the skier along, so speed and line come from
+the snow. No editing of velocity, no prescribed turn radius. What the hand does
+is logged with every run.
 
 ### 8.5 Air and drag
 
@@ -832,8 +836,11 @@ The browser build uses WebGPU only, with core features.
 
 ### 13.2 Sound
 
-All synthesised, no samples, 48 kHz stereo through `cpal`. The audio thread
-reads parameter snapshots from the simulation.
+Native and browser builds embed the same 48 kHz mono PCM recordings and mix
+them to stereo through `cpal`. The audio thread reads simulation snapshots.
+Continuous layers crossfade random sections at fixed speed. Movement changes
+level, texture and brightness without pitching a note up as the skier accelerates.
+Each one-shot has three takes and skips the last one played.
 
 | Voice | Driven by |
 | --- | --- |
@@ -841,8 +848,9 @@ reads parameter snapshots from the simulation.
 | Glide | Speed and snow type |
 | Powder | Sinkage and speed: soft low rush |
 | Wind | Airspeed, with head direction in stereo |
-| Impacts | Landings, pole plants, tree hits, crashes |
-| Ambient | Weather and altitude |
+| Impacts | Soft or firm landings, pole plants, edge sets, bindings, crust, tree and rock hits, falls and slides |
+| Menu | Short catches, taps and brushes |
+| Ambient | Weather, altitude and nearby trees |
 
 A limiter sits on the output. The browser starts audio on the first input.
 There is no music.
@@ -861,8 +869,14 @@ Mac build without rumble and log it.
 ## 14. Game shell
 
 - **Flow:** title, mountain overview (pick drop point, conditions, ski and time
-  of day), drop in, ski. Pause offers resume, restart, change drop, settings
-  and quit.
+  of day), drop in, ski. The title can also drop straight in at the last
+  choice. Pause offers resume, restart, remove pin, replay, look back, change
+  drop, clear tracks, controls, settings, quit to title and quit, beside the
+  run's time, top speed, vertical and distance.
+- **Dialogs:** clearing tracks, ending a run, quitting and resetting settings
+  ask first, with Cancel focused.
+- **Automatic pause:** a live run pauses when the window loses focus (optional)
+  or the controller in use disconnects.
 - **Pin:** Y sets it where you stand. Holding X returns to it. An option clears
   all tracks for fresh snow.
 - **Look back and replay:** frame the face with your line on it; replay the
@@ -878,8 +892,16 @@ Mac build without rumble and log it.
 | Boilerplate | Rain, then a hard freeze: ice on the piste, breakable crust off it |
 | Custom | Seed and sliders |
 
-- **Settings:** assist level, control scheme, camera, graphics tier, volumes,
-  rumble strength, HUD (off, or speed and slope angle).
+- **Settings:** five tabs, each with a reset to defaults.
+  - Gameplay: units, HUD (off, or speed and slope angle), button
+    hints, pause in background.
+  - Controls: look sensitivity, look inversion, stick dead zone, rumble.
+  - Camera: default camera, field of view, motion blur, reduced motion.
+  - Display: fullscreen and V-Sync (native), graphics tier, menu size, frame
+    rate.
+  - Audio: master and group volumes.
+- **Controls card:** every skiing control for keyboard and controller, following
+  the chosen scheme.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,
   live parameter editing, two parameter slots with a one-button swap from the
   same starting state, and input recording.
@@ -978,10 +1000,10 @@ exits cleanly; the sled can be driven by hand.
 
 ### Stage 4: skier on firm snow
 
-Rigid-body core, the skiing model, controller and assist, both control
-schemes, drag, chase camera, first audio voices, haptics trait.
+Rigid-body core, the skiing model, controller, steadying hand, one control
+setup, drag, chase camera, first audio voices, haptics trait.
 
-Exit, at assist level 1 unless stated:
+Exit:
 
 | Test | Passes when |
 | --- | --- |
@@ -993,7 +1015,7 @@ Exit, at assist level 1 unless stated:
 | Hockey stop | From 20 m/s on 20° firm snow, stops within 35 m without a highside |
 | Edge change | Completes in 0.3 to 0.8 s with visible unloading in the force trace |
 | Grip order | Across firm presets, the edge angle at which a carve lets go ranks as the estimate in section 6.4 predicts |
-| Assist | Levels 0 and 1 apply zero external force or torque; level 2 stays within its bound; saturation is logged |
+| Steadying hand | Adds no net push except to stop a backward slide; stays within its bounds; what it does is logged |
 | Soak | Twenty seeds of 10 minutes of random input: no invalid numbers, speed stays under 80 m/s |
 | Mirror | Mirrored inputs stay within 1 mm over 5 s |
 | Response | A stick step changes edge angle within 50 ms and reaches 90% in 250 to 400 ms |
@@ -1106,8 +1128,8 @@ parameters behind each one.
 | Carving | A long carve, tighten it, release early, drift, recover grip, link the other way |
 | Ice | The same on Boilerplate. Is the difference right? |
 | Powder | Bluebird powder on the powder ski: float, slash, tip dive and recovery |
-| Assist | Levels 0, 1 and 2. Is 1 forgiving without feeling steered? |
-| Triggers | Scheme A against scheme B |
+| Steadying hand | Strong enough to feel good, light enough not to feel steered? |
+| Triggers | Do extend and flex earn their place? |
 | Camera | Speed sense, steep rollovers, landings |
 | Sound and rumble | Can you hear and feel grip going away before it goes? |
 | Look | Does it read as the era, and is the snow the star? |
@@ -1120,7 +1142,7 @@ same starting state.
 
 Avalanches and sluff (the layer data leaves room), scoring, tricks,
 multiplayer, online features, music, Steam packaging, phone builds, touch
-controls, a modelled character, recorded audio, weather that changes during a
+controls, a modelled character, commissioned audio, weather that changes during a
 run, photo mode.
 
 ## 19. Open questions

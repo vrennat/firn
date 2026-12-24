@@ -471,6 +471,7 @@ mod impostors;
 pub mod light;
 mod models;
 mod objects;
+mod options;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;
 mod particles;

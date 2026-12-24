@@ -248,6 +248,8 @@ impl GameSession {
             DVec2::ZERO,
         );
         self.trail.record(&self.last_snapshot);
+        self.stats = RunStats::default();
+        self.stats.record(&self.last_snapshot);
         self.replay_buffer.record(&self.last_snapshot, &[], &[]);
         self.set_screen(Screen::Skiing);
     }
