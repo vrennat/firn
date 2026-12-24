@@ -51,6 +51,7 @@ pub fn run() -> Result<(), String> {
             ),
             drop,
         ),
+        [flag, file] if flag == "--review" => runlog::review(file.as_ref()),
         [flag, name, rest @ ..] if flag == "--capture" => {
             pollster::block_on(capture::run(name, rest))
         }
@@ -59,7 +60,7 @@ pub fn run() -> Result<(), String> {
             other => Err(format!("unknown scenario: {other}")),
         },
         _ => Err(
-            "expected --smoke seconds, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S]"
+            "expected --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S]"
                 .into(),
         ),
     }
@@ -478,5 +479,7 @@ mod particles;
 mod post;
 mod powder;
 mod range;
+#[cfg(not(target_arch = "wasm32"))]
+mod runlog;
 mod settings;
 mod timing;

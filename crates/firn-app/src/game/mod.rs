@@ -665,6 +665,19 @@ impl GameSession {
     }
 }
 
+impl WeatherKey {
+    /// The weather this names.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preset(&self) -> WeatherPreset {
+        let settings = UserSettings {
+            weather_index: self.weather_index,
+            custom_weather: self.custom,
+            ..UserSettings::default()
+        };
+        active_weather_preset(&firn_sim::weather::presets(), &settings)
+    }
+}
+
 fn active_weather_preset(presets: &[WeatherPreset], settings: &UserSettings) -> WeatherPreset {
     if settings.weather_index < presets.len() {
         presets[settings.weather_index].clone()

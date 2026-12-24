@@ -174,6 +174,19 @@ pub struct Ride {
     #[cfg(not(target_arch = "wasm32"))]
     last_recording: Option<RecordedRun>,
     playback: Option<PlaybackState>,
+    /// Input of each tick in the latest frame, and how many ticks it lasted.
+    inputs: Vec<(InputFrame, u32)>,
+    /// Counts how often the skier was put on the snow, across all rides.
+    start: u64,
+    /// Where that was.
+    spawned: Spawn,
+    /// Whether the latest start kept the tracks of the one before.
+    again: bool,
+}
+
+fn next_start() -> u64 {
+    static STARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Ride {
@@ -211,6 +224,10 @@ impl Ride {
             recording: None,
             last_recording: None,
             playback: None,
+            inputs: Vec::new(),
+            start: next_start(),
+            spawned: spawn,
+            again: false,
         }
     }
 
@@ -255,6 +272,10 @@ impl Ride {
             recording: None,
             last_recording: None,
             playback: None,
+            inputs: Vec::new(),
+            start: next_start(),
+            spawned: spawn,
+            again: false,
         })
     }
 
@@ -284,6 +305,10 @@ impl Ride {
             #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
             playback: None,
+            inputs: Vec::new(),
+            start: next_start(),
+            spawned: spawn,
+            again: false,
         })
     }
 
@@ -319,6 +344,10 @@ impl Ride {
             #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
             playback: None,
+            inputs: Vec::new(),
+            start: next_start(),
+            spawned: spawn,
+            again: false,
         }
     }
 
@@ -340,6 +369,18 @@ impl Ride {
 
     pub fn spawn(&self) -> Spawn {
         self.spawn
+    }
+
+    /// The latest start: its number, where, and whether old tracks were kept.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start(&self) -> (u64, Spawn, bool) {
+        (self.start, self.spawned, self.again)
+    }
+
+    /// What the latest frame fed the skier, tick by tick.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn inputs(&self) -> &[(InputFrame, u32)] {
+        &self.inputs
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -365,6 +406,9 @@ impl Ride {
                 self.remainder = 0.0;
                 self.restart_ticks = 0;
                 self.pending_buttons = Default::default();
+                self.spawned = target;
+                self.start = next_start();
+                self.again = true;
             }
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(_) => {}
@@ -390,6 +434,9 @@ impl Ride {
         self.pending_buttons = Default::default();
         self.playback = None;
         self.recording = None;
+        self.spawned = spawn;
+        self.start = next_start();
+        self.again = false;
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -559,6 +606,10 @@ impl Ride {
             }
             input
         };
+        match self.inputs.last_mut() {
+            Some((last, n)) if *last == tick_input => *n += 1,
+            _ => self.inputs.push((tick_input, 1)),
+        }
         if tick_input.buttons.has(firn_sim::input::Buttons::RESTART) {
             self.restart_ticks += 1;
         } else {
@@ -610,6 +661,7 @@ impl Ride {
         mut drive: impl FnMut(&Self) -> InputFrame,
         mut after_tick: impl FnMut(&Snapshot),
     ) -> Snapshot {
+        self.inputs.clear();
         let clamped = dt.clamp(0., 0.05);
         if !clamped.is_finite() || clamped == 0.0 {
             let mut s = self

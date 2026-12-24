@@ -403,6 +403,12 @@ impl Renderer {
         }
     }
 
+    /// Where a part of the drawn skier is in the world.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn part(&self, bone: crate::character::skeleton::Bone) -> glam::DVec3 {
+        let bones = self.animator.skeleton();
+        bones.world_bone_position(bone, self.pose.origin, &self.pose.bones)
+    }
     pub fn animate(&mut self, s: &Snapshot, hill: &dyn firn_sim::terrain::Terrain) {
         if self.pose_time == Some(s.time) {
             return;

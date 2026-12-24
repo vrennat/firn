@@ -75,6 +75,8 @@ struct Game {
     ui: UiOverlay,
     session: GameSession,
     storage: Box<dyn Storage>,
+    #[cfg(not(target_arch = "wasm32"))]
+    runs: crate::runlog::RunLog,
     audio: Option<AudioEngine>,
     haptics: HapticsController<crate::haptics::PlatformSink>,
     input: Controls,
@@ -142,6 +144,10 @@ impl Game {
             ui,
             session,
             storage,
+            #[cfg(not(target_arch = "wasm32"))]
+            runs: crate::runlog::RunLog::new(
+                crate::settings::FileStorage::platform_default().runs(),
+            ),
             audio: None,
             haptics,
             input: Controls::new(),
@@ -190,6 +196,8 @@ impl Game {
         self.haptics.set_paused(true);
         self.haptics.sink_mut().stop();
         self.session.flush_settings(&*self.storage);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.runs.flush();
     }
 
     fn resize(&mut self) {
@@ -391,6 +399,9 @@ impl Game {
             if self.session.screen == Screen::Skiing {
                 self.session.replay_buffer.record_marks(&marks);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            self.runs
+                .frame(&self.session, |bone| self.renderer.part(bone));
         }
         #[cfg(target_arch = "wasm32")]
         let draw_ms = (now() - draw_t0) * 1000.0;

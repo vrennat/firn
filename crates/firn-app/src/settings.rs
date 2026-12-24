@@ -654,6 +654,11 @@ impl FileStorage {
         }
     }
 
+    /// Where runs are written down.
+    pub fn runs(&self) -> std::path::PathBuf {
+        self.dir.join("runs")
+    }
+
     fn path_for(&self, key: &str) -> std::path::PathBuf {
         let clean = key.replace(['/', '\\'], "_");
         self.dir.join(clean)
