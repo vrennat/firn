@@ -16,6 +16,7 @@ a separate checkout and is merged into `main`.
 | Half pipes and bowls | `work/half-pipe` | Agent |
 | New mountains, twelve in the end | `work/new-mountains` | Agent |
 | Scenery | `work/scenery` | Agent |
+| The skier, clothes and wardrobe | `work/skier-model` | Agent |
 | Camera, lens and picture quality | `work/camera-look` | Agent |
 | Skier model and clothes | `work/skier-model` | Agent |
 
@@ -33,7 +34,7 @@ Next after these: the two-Mac multiplayer trial, stage 1 of
 | 4 Skier on firm snow | Partial | `d6fb747`, `70312cd`, `036c658`. Skier model, controller, hidden steadying hand, drag, chase camera, audio, haptics, and run logs are built. **14 of 15 active tests in `crates/firn-sim/tests/skier.rs` pass and 1 fails** (see Known faults); `long_soak` is ignored. |
 | 5 Powder and mixed snow | Partial | Deep-snow contact, rocker/taper, crust breaking, spray parcels, and `links-powder` trial exist; `skier::a_buried_ski_still_turns_on_stick_alone` and `skier::all_skis_link_turns` pass. Dedicated Stage 5 exit tests (standing, float, pitch, tip dive, width, firm base, 8 powder turns, own track, seam, sweeps) were not written. |
 | 6 Terrain and snow rendering | Done | `65a2a07`..`4135891`. 10-ring clipmaps, 12.5 mm GPU groove map, track memory, snow shading and sparkle, 125 mm volumetric powder voxels (High), compute particles, cascades + baked horizon shadows, sky, fog, bloom, MSAA, Medium and era modes. Two `grooves` GPU unit tests are `#[ignore]`. |
-| 7 Character | Done | `37e8f1e`, `a13ef4f`, `4ec6294`. 47-bone skeleton, procedural skinned mesh, 3 outfit palettes, two-bone leg/arm IK, pole plants, head look, spring bones, 7-bone flexing skis, snow cling, ragdoll blend. Character unit/pose tests pass in `firn-app` (167/167 active tests pass). |
+| 7 Character | Done | `37e8f1e`, `a13ef4f`, `4ec6294`; rebuilt in `a29dd95`..`ea05d86` on `work/skier-model`. 50-bone skeleton, a skier made of twelve parts dressed by data (`character/look`, `character/wear`), ten ready-made looks, a wardrobe (`SKIER` in the menus), four levels of detail, a list of other skiers, two-bone leg/arm IK, pole plants, head look, a stance for the air, spring bones, 7-bone flexing skis, snow cling, ragdoll blend. |
 | 8 World | Partial | `46470fb`..`169d46d`, `cdd24e3`. Generator, erosion (pit-free), stamps in the place's file in `data/mountains`, derived maps, placement, binary cache, and real DEM fit (`unfitted: false` in `data/terrain_targets.ron` from 3 USGS 1 m San Juan NF crops and 2 swisstopo 0.5 m crops). Steep starts regraded (`83541c4`). `firn-world` tests (12/12) pass, but `drop_lines` tests a point mass, not a skier. No robot skier has gone from a start to the valley, and there is no in-app sculpt editor. |
 | 9 Snowpack and weather | Done | `e807699`, `2baadd1`. 1D layered snowpack, 15-minute stepping, 4 presets + custom, occupied archetype baking, groomer. `weather` tests (14/14) pass. |
 | 10 Crashes | Done | `850efcf`..`07725df`, `57a51ab`, `6bfc52b`..`d0c5cb9`. 15-body XPBD active ragdoll, sustained binding release, cratering snow contact, free sliding skis, obstacle sweeps, restart. `crash` (10/10) and `sim` (5/5) tests pass. Reworked after the player called the crashes "wacky and ridiculous": over five starts rebuilt from their run log, time to stop fell from 15.2 ± 8.7 to 2.1 ± 0.4 s and a loose ski's travel from 58 to 10 m. The player has not judged the new ones yet. |
@@ -92,6 +93,9 @@ Next after these: the two-Mac multiplayer trial, stage 1 of
 | Per-run CSV logger (`runlog.rs`, `b657afa`) and `--review <run.csv>` added | Records every drawn frame's body/ski positions, skier/hand state, and tick-exact inputs (40 newest runs kept) so feel regressions can be re-skied and measured. | Agent (Claude) |
 | `wgpu` pinned to `30.0.2` (not 31.x); `winit` is `0.30.13` | `egui-wgpu 0.38.1` builds against `wgpu 30`; `winit 0.31` is still beta. | Agent (Astra) |
 | `firn-world` depends on `glam` and `libm` in addition to SPEC 5.1's crate table | Both are already allowed workspace dependencies in SPEC 5.3; needed for vector terrain math and portable floats. | Agent (Astra) |
+| The skier has 21,000 to 31,000 triangles, not 3,000 to 6,000 (SPEC 10.2 updated) | Folds, straps, fingers that hold the poles and a face need them, and they cost little: at 3024x1964 the forward pass went from 3.56 to 3.76 ms and all passes together by about 0.23 ms; with 16 skiers by about 0.7 ms (calmest tenth of 120 frames each, in five rounds that took turns, on a busy Mac; the medians swing by 1 ms). Nearby and far skiers have simple versions | Agent (Claude) |
+| Skiers can look like anybody: body sliders, skin and hair without labels for gender, instead of three palettes (SPEC 10.2) | Playtest: "both better and then also more customizable" | the player asked; Agent (Claude) chose the parts |
+| In a long flight the skier folds up and then reaches for the snow (`ea05d86`) | Playtest: "the model was wonky, flying through the air especially". Arms and legs followed `effort` and edge angles, which mean nothing in the air | the player reported; Agent (Claude) fixed |
 
 ## Dependencies
 
@@ -181,6 +185,9 @@ deny `unsafe_op_in_unsafe_fn`:
   (`cargo xtask scenarios soak`), the 3 `#[ignore]` tests in `firn-app`
   (`game::tests` mountain bake and 2 WebGPU `grooves` tests), and `cargo xtask bench`
   have not been re-run after commit `036c658`.
+- **Wardrobe live**: checked through the scripted shell, tests and pictures. The
+  mouse drag, the wheel, a real controller and the clipboard keys have not been
+  tried in a window, and the browser version has only been compiled.
 - **Hands-on checks (SPEC section 17)**: carving feel, ice contrast, powder
   feel, steadying-hand weight, trigger usefulness, camera, sound/rumble cues,
   visual era, and replayability all stay the player's call.

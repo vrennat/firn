@@ -699,8 +699,8 @@ for everybody, and boots and skis keep their real size.
 
 - Up to four bone weights per vertex, blended as dual quaternions so that
   shoulders, hips and knees keep their volume.
-- Four levels of detail: close-ups in the wardrobe (32,000 to 42,000
-  triangles), the player (21,000 to 28,000), nearby skiers (10,000 to 14,000)
+- Four levels of detail: close-ups in the wardrobe (34,000 to 45,000
+  triangles), the player (21,000 to 31,000), nearby skiers (10,000 to 15,000)
   and far ones (under 7,500). Each part builds its own simple version.
 - Colours, patterns and ski designs are worked out in `skier.wgsl` from a small
   table, so a new colour needs no new mesh.
