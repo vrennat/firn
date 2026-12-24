@@ -665,7 +665,7 @@ const FAR: f64 = 96.;
 pub const OPEN: f64 = 12.5;
 /// The same around the start of a drop, where also only `SPARSE` of all solid
 /// things are strewn.
-const WIDE: f64 = 30.;
+const WIDE: f64 = 60.;
 const SPARSE: f64 = 0.3;
 impl Lines {
     pub fn new(mountain: &Mountain, m: usize) -> Self {
