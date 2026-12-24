@@ -68,17 +68,6 @@ impl WorldLoader {
         }
     }
 
-    pub fn is_busy(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.outcome.is_some()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.pending.is_some()
-        }
-    }
-
     pub fn progress(&self) -> LoadProgress {
         self.progress
             .lock()

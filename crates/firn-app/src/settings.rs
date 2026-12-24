@@ -99,15 +99,6 @@ pub enum GraphicsTier {
 }
 
 impl GraphicsTier {
-    pub const ALL: [Self; 2] = [Self::High, Self::Medium];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::High => "High",
-            Self::Medium => "Medium",
-        }
-    }
-
     pub fn is_medium(self) -> bool {
         matches!(self, Self::Medium)
     }
@@ -121,17 +112,6 @@ pub enum HudMode {
     Minimal,
 }
 
-impl HudMode {
-    pub const ALL: [Self; 2] = [Self::Off, Self::Minimal];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Minimal => "Speed + Slope",
-        }
-    }
-}
-
 /// Preferred skiing camera mode persisted in user settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CameraPreset {
@@ -143,14 +123,6 @@ pub enum CameraPreset {
 
 impl CameraPreset {
     pub const ALL: [Self; 3] = [Self::Chase, Self::Close, Self::First];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Chase => "Chase",
-            Self::Close => "Close Chase",
-            Self::First => "First Person",
-        }
-    }
 }
 
 /// Sun angle presets selectable in the mountain overview. Defaults to Low Sun
@@ -336,10 +308,6 @@ impl Default for UserSettings {
 }
 
 impl UserSettings {
-    /// Loads the embedded `data/settings.ron` defaults.
-    pub fn from_embedded_defaults() -> Self {
-        Self::from_ron_recover(DEFAULT_SETTINGS_RON)
-    }
     /// Clamps every numeric and indexed field into valid ranges.
     pub fn sanitized(mut self) -> Self {
         self.schema_version = 1;
@@ -414,7 +382,7 @@ impl UserSettings {
     pub fn load(storage: &dyn Storage) -> Self {
         match storage.load(SETTINGS_KEY) {
             Some(text) => Self::from_ron_recover(&text),
-            None => Self::default(),
+            None => Self::from_ron_recover(DEFAULT_SETTINGS_RON),
         }
     }
 
@@ -507,10 +475,6 @@ pub struct FileStorage {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl FileStorage {
-    pub fn new(dir: std::path::PathBuf) -> Self {
-        Self { dir }
-    }
-
     /// Resolves the platform's standard per-user Firn config directory without
     /// requiring extra dependencies.
     pub fn platform_default() -> Self {
@@ -584,11 +548,13 @@ impl Storage for WebStorage {
 }
 
 /// In-memory storage for deterministic headless runs and tests.
+#[cfg(test)]
 #[derive(Clone, Debug, Default)]
 pub struct MemoryStorage {
     entries: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
 }
 
+#[cfg(test)]
 impl Storage for MemoryStorage {
     fn load(&self, key: &str) -> Option<String> {
         self.entries.borrow().get(key).cloned()

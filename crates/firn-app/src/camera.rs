@@ -108,7 +108,6 @@ pub enum Mode {
     Close,
     First,
     Scout,
-    Back,
 }
 
 impl Mode {
@@ -118,7 +117,6 @@ impl Mode {
             Self::Close => "Close",
             Self::First => "First Person",
             Self::Scout => "Scout",
-            Self::Back => "Look Back",
         }
     }
 
@@ -182,25 +180,13 @@ impl Default for Camera {
 }
 
 impl Camera {
-    pub fn cycle(&mut self) {
-        use Mode::*;
-        self.mode = match self.mode {
-            Chase => Close,
-            Close => First,
-            First => Scout,
-            Scout => Back,
-            Back => Chase,
-        };
-        self.ready = false;
-    }
-
     /// Cycles between skiing camera views (`Chase` -> `Close` -> `First`).
     pub fn cycle_ski_mode(&mut self) {
         use Mode::*;
         self.mode = match self.mode {
             Chase => Close,
             Close => First,
-            First | Scout | Back => Chase,
+            First | Scout => Chase,
         };
         self.ready = false;
     }
@@ -422,10 +408,6 @@ impl Camera {
         match self.mode {
             Mode::Chase => {}
             Mode::Close => eye = p - f * 2.35 + up * 0.72,
-            Mode::Back => {
-                eye = p + f * c.distance + up * 0.95;
-                target = p - f * 1.2;
-            }
             Mode::First => {
                 eye = s.upper.p + DVec3::Y * 0.39 + f * 0.22;
                 target = eye + f;
@@ -439,7 +421,7 @@ impl Camera {
                 target = eye + f;
             }
         }
-        if matches!(self.mode, Mode::Chase | Mode::Close | Mode::Back) {
+        if matches!(self.mode, Mode::Chase | Mode::Close) {
             eye += q * DVec3::X * (self.side * motion_scale);
             let arm = eye - p;
             let mut reach = 1.0_f64;

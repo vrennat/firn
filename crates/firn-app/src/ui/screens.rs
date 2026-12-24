@@ -157,8 +157,8 @@ fn draw_title(
         &bg_painter,
         scrim,
         46.0 * scale,
-        Color32::from_rgba_unmultiplied(7, 15, 32, 168),
-        Stroke::NONE,
+        Color32::from_rgba_unmultiplied(7, 16, 38, 214),
+        Stroke::new(2.0 * scale, Color32::from_rgba_unmultiplied(38, 218, 255, 130)),
     );
 
     // Top-right active conditions badge.
@@ -241,6 +241,7 @@ fn draw_title(
 
     // Slanted menu stack.
     egui::Area::new(egui::Id::unique("title_menu_area"))
+        .fade_in(false)
         .fixed_pos(pos2(left_x, top_y + word_h + 76.0 * scale))
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 10.0 * scale;
@@ -390,6 +391,7 @@ fn draw_overview(
 
     // Header + tabs + body inside the left panel.
     egui::Area::new(egui::Id::unique("overview_panel"))
+        .fade_in(false)
         .fixed_pos(pos2(panel_x + 18.0 * scale, panel_y + 14.0 * scale))
         .show(ctx, |ui| {
             let inner_w = panel_w - 32.0 * scale;
@@ -453,7 +455,7 @@ fn draw_overview(
                                     ui,
                                     theme,
                                     inner_w - 14.0 * scale,
-                                    48.0 * scale,
+                                    41.0 * scale,
                                     &info.name.to_uppercase(),
                                     Some(&sub),
                                     session.settings.drop_index == i,
@@ -464,16 +466,21 @@ fn draw_overview(
                                 {
                                     cmd = UiCommand::SelectDrop(i);
                                 }
-                                ui.add_space(5.0 * scale);
+                                ui.add_space(4.0 * scale);
                             }
                         }
                         OverviewTab::Conditions => {
+                            let btn_h = if session.settings.weather_index == 4 {
+                                40.0 * scale
+                            } else {
+                                48.0 * scale
+                            };
                             for (i, preset) in session.weather_presets.iter().enumerate() {
                                 if slant_menu_button(
                                     ui,
                                     theme,
                                     inner_w - 14.0 * scale,
-                                    50.0 * scale,
+                                    btn_h,
                                     &preset.name.to_uppercase(),
                                     Some(&preset.summary),
                                     session.settings.weather_index == i,
@@ -484,14 +491,14 @@ fn draw_overview(
                                 {
                                     cmd = UiCommand::SelectWeather(i);
                                 }
-                                ui.add_space(5.0 * scale);
+                                ui.add_space(4.0 * scale);
                             }
                             let custom_selected = session.settings.weather_index == 4;
                             if slant_menu_button(
                                 ui,
                                 theme,
                                 inner_w - 14.0 * scale,
-                                50.0 * scale,
+                                btn_h,
                                 "CUSTOM",
                                 Some("Seeded storm history with live sliders"),
                                 custom_selected,
@@ -504,20 +511,26 @@ fn draw_overview(
                             }
 
                             if custom_selected {
-                                ui.add_space(8.0 * scale);
+                                ui.add_space(6.0 * scale);
                                 let cw = &mut session.settings.custom_weather;
                                 let mut edited = false;
+                                ui.spacing_mut().slider_width = (inner_w * 0.44).clamp(110.0, 185.0);
+                                ui.spacing_mut().item_spacing.y = 4.0 * scale;
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new("Seed")
-                                            .size(12.5 * scale)
-                                            .color(theme.text_muted()),
+                                            .size(12.0 * scale)
+                                            .color(theme.accent_warm()),
                                     );
                                     edited |= ui
                                         .add(egui::DragValue::new(&mut cw.seed).speed(1))
                                         .changed();
                                     if ui.button("Randomize").clicked() {
-                                        cw.seed = cw.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) % 100_000;
+                                        cw.seed = cw
+                                            .seed
+                                            .wrapping_mul(6364136223846793005)
+                                            .wrapping_add(1442695040888963407)
+                                            % 100_000;
                                         edited = true;
                                     }
                                 });
@@ -530,7 +543,7 @@ fn draw_overview(
                                 edited |= ui
                                     .add(
                                         egui::Slider::new(&mut cw.storm_temp_c, -20.0..=2.0)
-                                            .text("Storm Temp (°C)"),
+                                            .text("Temp (°C)"),
                                     )
                                     .changed();
                                 edited |= ui
@@ -542,7 +555,7 @@ fn draw_overview(
                                 edited |= ui
                                     .add(
                                         egui::Slider::new(&mut cw.days_since_storm, 0.0..=7.0)
-                                            .text("Days Settled"),
+                                            .text("Settled (d)"),
                                     )
                                     .changed();
                                 edited |= ui
@@ -663,7 +676,7 @@ fn draw_overview(
 
     // Bottom-right drop summary telemetry card so the 3D mountain stays wide open.
     if let Some(info) = session.drop_infos.get(session.settings.drop_index) {
-        let card_w = (330.0 * scale).min(screen.width() * 0.34);
+        let card_w = (368.0 * scale).min(screen.width() * 0.36);
         let card_h = 112.0 * scale;
         let card_rect = Rect::from_min_size(
             pos2(
@@ -773,7 +786,7 @@ fn draw_skiing(
     }
 
     let fg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
+        egui::Order::Background,
         egui::Id::unique("skiing_hud"),
     ));
 
@@ -927,11 +940,23 @@ fn draw_skiing(
             FontId::monospace(13.0 * scale),
             theme.text_primary(),
         );
+        let label_w = (label.len() as f32 * 8.2 + 22.0) * scale;
+        let label_rect = Rect::from_center_size(
+            pos2(center.x, center.y + radius + 20.0 * scale),
+            vec2(label_w, 24.0 * scale),
+        );
+        paint_slant_rect(
+            &fg,
+            label_rect,
+            4.5 * scale,
+            Color32::from_rgba_unmultiplied(8, 18, 40, 232),
+            Stroke::new(1.2, theme.accent_warm()),
+        );
         fg.text(
-            pos2(center.x, center.y + radius + 18.0 * scale),
+            label_rect.center(),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(12.0 * scale),
+            FontId::proportional(11.5 * scale),
             theme.accent_warm(),
         );
     }
@@ -960,6 +985,7 @@ fn draw_skiing(
             Color32::from_rgba_unmultiplied(0, 0, 0, 180),
         );
         egui::Area::new(egui::Id::unique("crash_actions"))
+            .fade_in(false)
             .fixed_pos(pos2(rect.left() + 20.0 * scale, rect.top() + 50.0 * scale))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1073,29 +1099,33 @@ fn draw_look_back(
         line_painter.line_segment([pa, pb], Stroke::new(3.2 * scale, col));
     }
 
-    // Start & finish endpoints on the line.
+    // Start & finish endpoints on the line (avoid overlapping if close on screen).
     if let Some((_, _, start, end)) = session.trail.summary() {
-        if let Some((u, v)) = session.last_view.project_uv(start + DVec3::Y * 1.2, aspect) {
-            paint_world_beacon(
-                ctx,
-                theme,
-                pos2(screen.left() + u * screen.width(), screen.top() + v * screen.height()),
-                "START",
-                "",
-                theme.accent(),
-                scale * 0.85,
-            );
+        let s_uv = session.last_view.project_uv(start + DVec3::Y * 1.2, aspect);
+        let e_uv = session.last_view.project_uv(end + DVec3::Y * 1.2, aspect);
+        let s_px = s_uv.map(|(u, v)| {
+            pos2(
+                screen.left() + u * screen.width(),
+                screen.top() + v * screen.height(),
+            )
+        });
+        let e_px = e_uv.map(|(u, v)| {
+            pos2(
+                screen.left() + u * screen.width(),
+                screen.top() + v * screen.height(),
+            )
+        });
+        let distinct = match (s_px, e_px) {
+            (Some(a), Some(b)) => a.distance(b) > 54.0 * scale,
+            _ => true,
+        };
+        if let Some(a) = s_px
+            && distinct
+        {
+            paint_world_beacon(ctx, theme, a, "START", "", theme.accent(), scale * 0.85);
         }
-        if let Some((u, v)) = session.last_view.project_uv(end + DVec3::Y * 1.2, aspect) {
-            paint_world_beacon(
-                ctx,
-                theme,
-                pos2(screen.left() + u * screen.width(), screen.top() + v * screen.height()),
-                "END",
-                "",
-                theme.accent_warm(),
-                scale * 0.85,
-            );
+        if let Some(b) = e_px {
+            paint_world_beacon(ctx, theme, b, "FINISH", "", theme.accent_warm(), scale * 0.85);
         }
     }
 
@@ -1107,7 +1137,7 @@ fn draw_look_back(
         vec2(card_w, card_h),
     );
     let bg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
+        egui::Order::Background,
         egui::Id::unique("lookback_card_bg"),
     ));
     paint_slant_rect(
@@ -1174,6 +1204,7 @@ fn draw_look_back(
     );
 
     egui::Area::new(egui::Id::unique("lookback_actions"))
+        .fade_in(false)
         .fixed_pos(pos2(card.left() + 16.0 * scale, card.top() + 106.0 * scale))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -1217,7 +1248,7 @@ fn draw_replay(
     let mut cmd = UiCommand::None;
 
     let bg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
+        egui::Order::Background,
         egui::Id::unique("replay_hud_bg"),
     ));
 
@@ -1298,6 +1329,7 @@ fn draw_replay(
         );
 
         egui::Area::new(egui::Id::unique("replay_transport"))
+            .fade_in(false)
             .fixed_pos(pos2(bar_rect.left() + 20.0 * scale, bar_rect.top() + 10.0 * scale))
             .show(ctx, |ui| {
                 let inner_w = bar_w - 40.0 * scale;
@@ -1408,6 +1440,7 @@ fn draw_pause(
     );
 
     egui::Area::new(egui::Id::unique("pause_menu"))
+        .fade_in(false)
         .fixed_pos(pos2(left_x, top_y + 72.0 * scale))
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 7.0 * scale;
@@ -1475,7 +1508,7 @@ fn draw_settings(
     ));
     bg.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(6, 14, 30, 178));
 
-    let panel_w = (840.0 * scale).min(screen.width() - 56.0 * scale);
+    let panel_w = (880.0 * scale).min(screen.width() - 56.0 * scale);
     let panel_h = (screen.height() - 96.0 * scale).min(580.0 * scale);
     let panel_rect = Rect::from_center_size(
         pos2(screen.center().x - slide * 0.5, screen.center().y - 12.0 * scale),
@@ -1490,6 +1523,7 @@ fn draw_settings(
     );
 
     egui::Area::new(egui::Id::unique("settings_area"))
+        .fade_in(false)
         .fixed_pos(pos2(panel_rect.left() + 26.0 * scale, panel_rect.top() + 18.0 * scale))
         .show(ctx, |ui| {
             let inner_w = panel_w - 52.0 * scale;
@@ -1525,6 +1559,8 @@ fn draw_settings(
                 .max_height((panel_h - 120.0 * scale).max(200.0))
                 .show(ui, |ui| {
                     ui.columns(2, |cols| {
+                        cols[0].spacing_mut().slider_width = 128.0 * scale;
+                        cols[1].spacing_mut().slider_width = 148.0 * scale;
                         // Left column: Gameplay & Camera
                         cols[0].label(
                             RichText::new("GAMEPLAY & CAMERA")
@@ -1720,6 +1756,41 @@ fn draw_settings(
     cmd
 }
 
+fn setting_pill(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    label: &str,
+    selected: bool,
+    scale: f32,
+) -> egui::Response {
+    let fill = if selected {
+        theme.accent()
+    } else {
+        Color32::from_rgba_unmultiplied(22, 42, 80, 225)
+    };
+    let text_col = if selected {
+        theme.text_dark()
+    } else {
+        theme.text_primary()
+    };
+    let stroke = if selected {
+        Stroke::new(1.2, theme.accent())
+    } else {
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(92, 148, 214, 140))
+    };
+    ui.add(
+        egui::Button::new(
+            RichText::new(label)
+                .size(12.0 * scale)
+                .strong()
+                .color(text_col),
+        )
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(3.0 * scale),
+    )
+}
+
 fn setting_enum_row<T: Copy + PartialEq>(
     ui: &mut Ui,
     theme: &UiTheme,
@@ -1737,16 +1808,18 @@ fn setting_enum_row<T: Copy + PartialEq>(
             theme.text_primary()
         };
         ui.label(RichText::new(label).size(13.0 * scale).color(col));
+        ui.add_space(6.0 * scale);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(14.0 * scale);
             for &(v, txt) in choices.iter().rev() {
-                if ui.selectable_label(*value == v, txt).clicked() {
+                if setting_pill(ui, theme, txt, *value == v, scale).clicked() {
                     *value = v;
                     changed = true;
                 }
             }
         });
     });
-    ui.add_space(3.0 * scale);
+    ui.add_space(4.0 * scale);
     changed
 }
 
@@ -1769,6 +1842,7 @@ fn setting_slider_row(
         };
         ui.label(RichText::new(label).size(13.0 * scale).color(col));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(14.0 * scale);
             let slider = egui::Slider::new(value, range)
                 .suffix(suffix)
                 .max_decimals(if suffix.is_empty() { 2 } else { 0 });
@@ -1777,7 +1851,7 @@ fn setting_slider_row(
             }
         });
     });
-    ui.add_space(3.0 * scale);
+    ui.add_space(4.0 * scale);
     changed
 }
 
@@ -1798,14 +1872,15 @@ fn setting_toggle_row(
         };
         ui.label(RichText::new(label).size(13.0 * scale).color(col));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(14.0 * scale);
             let txt = if *value { "ON" } else { "OFF" };
-            if ui.selectable_label(*value, txt).clicked() {
+            if setting_pill(ui, theme, txt, *value, scale).clicked() {
                 *value = !*value;
                 changed = true;
             }
         });
     });
-    ui.add_space(3.0 * scale);
+    ui.add_space(4.0 * scale);
     changed
 }
 

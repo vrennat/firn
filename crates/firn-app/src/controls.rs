@@ -143,20 +143,13 @@ impl Controls {
         self.last_device
     }
 
-    pub fn set_device(&mut self, device: InputDevice) {
-        self.last_device = device;
-    }
-
     pub fn note_keyboard_or_mouse(&mut self) {
         self.last_device = InputDevice::KeyboardMouse;
     }
 
+    #[cfg(test)]
     pub fn gamepad_connected(&self) -> bool {
         self.connected_name.is_some()
-    }
-
-    pub fn gamepad_name(&self) -> Option<&str> {
-        self.connected_name.as_deref()
     }
 
     /// Clears held keyboard state on window focus loss so no keys stick.
@@ -376,6 +369,7 @@ impl Controls {
     }
 
     /// Samples skiing controls (`InputFrame`) and look vector with default inversion.
+    #[cfg(test)]
     pub fn sample(&mut self) -> (InputFrame, DVec2) {
         let pad = self.poll_pad();
         self.axes_from(pad, false, false)

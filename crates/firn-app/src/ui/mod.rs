@@ -20,6 +20,8 @@ pub struct UiOverlay {
     paint: egui_wgpu::Renderer,
     winit_state: Option<egui_winit::State>,
     last_command: UiCommand,
+    #[cfg(not(target_arch = "wasm32"))]
+    headless_time: f64,
 }
 
 impl UiOverlay {
@@ -36,11 +38,13 @@ impl UiOverlay {
         );
         let paint = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
         Self {
-            theme: UiTheme::default(),
+            theme: UiTheme::load_embedded(),
             ctx,
             paint,
             winit_state: Some(winit_state),
             last_command: UiCommand::None,
+            #[cfg(not(target_arch = "wasm32"))]
+            headless_time: 1.0,
         }
     }
 
@@ -50,11 +54,12 @@ impl UiOverlay {
         let ctx = egui::Context::default();
         let paint = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
         Self {
-            theme: UiTheme::default(),
+            theme: UiTheme::load_embedded(),
             ctx,
             paint,
             winit_state: None,
             last_command: UiCommand::None,
+            headless_time: 1.0,
         }
     }
 
@@ -102,6 +107,8 @@ impl UiOverlay {
     }
 
     /// Renders the game UI onto an offscreen texture in headless capture mode.
+    /// Runs one layout warm-up pass before painting so newly shown `egui::Area`s
+    /// know their exact size on the first frame.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn draw_headless(
         &mut self,
@@ -114,22 +121,53 @@ impl UiOverlay {
     ) {
         let logical_w = size[0] as f32 / pixels_per_point;
         let logical_h = size[1] as f32 / pixels_per_point;
-        let mut raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(logical_w, logical_h),
-            )),
-            ..Default::default()
-        };
-        raw.viewports.insert(
-            egui::ViewportId::ROOT,
-            egui::ViewportInfo {
-                native_pixels_per_point: Some(pixels_per_point),
+        let make_raw = |time: f64| {
+            let mut raw = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(logical_w, logical_h),
+                )),
                 ..Default::default()
-            },
-        );
+            };
+            raw.viewports.insert(
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    native_pixels_per_point: Some(pixels_per_point),
+                    ..Default::default()
+                },
+            );
+            raw
+        };
         self.ctx.set_pixels_per_point(pixels_per_point);
-        let _ = self.run_and_paint(gpu, target, size, raw, session, device, |_, _| {});
+        let theme = self.theme;
+        // Layout warm-up pass so newly opened Areas / ScrollAreas compute exact bounds.
+        // Always flush `textures_delta` so the font atlas stays synchronized with `self.paint`.
+        self.headless_time += 0.25;
+        let warmup = self.ctx.run_pass(make_raw(self.headless_time), |ctx| {
+            let scale = UiTheme::scale_for(ctx.content_rect());
+            theme.apply_to_ctx(ctx, scale);
+            let _ = screens::draw_screen(ctx, &theme, session, device, scale);
+        });
+        for (id, image) in &warmup.textures_delta.set {
+            for delta in image {
+                self.paint
+                    .update_texture(&gpu.device, &gpu.queue, *id, delta);
+            }
+        }
+        for id in &warmup.textures_delta.free {
+            self.paint.free_texture(id);
+        }
+        self.headless_time += 0.25;
+        let _ = self.run_and_paint(
+            gpu,
+            target,
+            size,
+            make_raw(self.headless_time),
+            session,
+            device,
+            |_, _| {},
+        );
         self.last_command = UiCommand::None;
     }
 

@@ -26,7 +26,7 @@ pub struct UiTheme {
 
 impl Default for UiTheme {
     fn default() -> Self {
-        ron::from_str(DEFAULT_UI_RON).unwrap_or(Self {
+        Self {
             panel_bg: (10, 20, 42, 214),
             panel_hi: (20, 40, 78, 232),
             bar_bg: (8, 16, 34, 224),
@@ -39,11 +39,14 @@ impl Default for UiTheme {
             slant: 10.0,
             bar_thickness: 5.0,
             slide_px: 34.0,
-        })
+        }
     }
 }
 
 impl UiTheme {
+    pub fn load_embedded() -> Self {
+        ron::from_str(DEFAULT_UI_RON).unwrap_or_default()
+    }
     pub fn c(rgba: (u8, u8, u8, u8)) -> Color32 {
         Color32::from_rgba_unmultiplied(rgba.0, rgba.1, rgba.2, rgba.3)
     }

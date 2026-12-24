@@ -737,16 +737,20 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     }
     capture("04-drop", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
 
-    // 5. Ski: link turns downhill on real Sim so tracks, spray and trail build up.
-    for f in 0..150 {
-        let phase = f as f64 / 30.0;
-        let steer = (phase * 1.4).sin() * 0.45;
-        let inp = InputFrame::from_axes(steer, 0.1, 0.25, 0.0, Buttons::default());
+    // 5. Ski: link smooth carving turns downhill on real Sim so tracks, spray and trail build up.
+    for f in 0..95 {
+        let phase = f as f64 / 35.0;
+        let steer = (phase * 1.15).sin() * 0.28;
+        let inp = InputFrame::from_axes(steer, 0.05, 0.2, 0.0, Buttons::default());
         session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
         renderer
             .particles
             .emit(&gpu.queue, session.ride.snow().2, session.last_snapshot.time);
+        if session.last_snapshot.mode == SkierMode::Crashed {
+            // Keep 05-ski showing clean upright skiing if the steep roll catches an edge.
+            session.apply_command(UiCommand::RestartRun);
+        }
     }
     capture("05-ski", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
 
@@ -892,8 +896,12 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     }
     capture("11-lookback", &mut session, &mut renderer, &mut ui, InputDevice::Gamepad)?;
 
-    // 12. Pause & Settings + Quit.
+    // 12. Pause & Settings + Quit (step a couple skiing frames first so Pause shows the skier in chase view).
     session.apply_command(UiCommand::Back);
+    for _ in 0..4 {
+        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        renderer.animate(&session.last_snapshot, &*session.ride.hill);
+    }
     session.step_frame(
         dt,
         InputFrame::default(),

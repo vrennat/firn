@@ -290,10 +290,6 @@ impl Ride {
         }
     }
 
-    pub fn is_real(&self) -> bool {
-        matches!(self.sim, Driver::Sim(_))
-    }
-
     pub fn sim(&self) -> Option<&Sim> {
         match &self.sim {
             Driver::Sim(s) => Some(s),
@@ -318,12 +314,6 @@ impl Ride {
 
     pub fn pin(&self) -> Option<Spawn> {
         self.sim().and_then(Sim::pin)
-    }
-
-    pub fn set_pin(&mut self, pin: Option<Spawn>) {
-        if let Some(sim) = self.sim_mut() {
-            sim.set_pin(pin);
-        }
     }
 
     /// Restarts the real simulation at `spawn` (or the run's drop spawn if `None`).
@@ -471,6 +461,16 @@ impl Ride {
         };
         self.previous.clone_from(self.sim.snapshot());
         self.sim.step(&*self.hill, tick_input);
+        if self
+            .sim
+            .snapshot()
+            .events
+            .iter()
+            .any(|e| matches!(e, firn_sim::snapshot::SimEvent::Restart))
+        {
+            // Never interpolate across a restart/pin teleport.
+            self.previous.clone_from(self.sim.snapshot());
+        }
         playback_finished
     }
 

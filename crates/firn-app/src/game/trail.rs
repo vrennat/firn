@@ -16,8 +16,6 @@ pub enum LineOverlay {
 }
 
 impl LineOverlay {
-    pub const ALL: [Self; 4] = [Self::Plain, Self::Speed, Self::Load, Self::Slip];
-
     pub fn cycle(self) -> Self {
         match self {
             Self::Plain => Self::Speed,
@@ -70,14 +68,6 @@ impl Trail {
         self.segment = 0;
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.points.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.points.len()
-    }
-
     pub fn points(&self) -> &[TrailPoint] {
         &self.points
     }
@@ -117,26 +107,49 @@ impl Trail {
         });
     }
 
-    /// Returns `(min_corner, max_corner, first_point, last_point)` for the latest segment.
+    /// Returns `(min_corner, max_corner, first_point, last_point)` for the
+    /// longest recorded segment (so returning to pin doesn't shrink Look-Back
+    /// framing down to a 1 m stub).
     pub fn summary(&self) -> Option<(DVec3, DVec3, DVec3, DVec3)> {
-        let last = self.points.last()?;
-        let seg = last.segment;
-        let mut lo = last.pos;
-        let mut hi = last.pos;
-        let mut first = last.pos;
-        let mut found_first = false;
+        if self.points.is_empty() {
+            return None;
+        }
+        // Pick the segment with the most samples (preferring the latest on tie).
+        let mut best_seg = self.points.last()?.segment;
+        let mut best_count = 0usize;
+        let mut cur_seg = self.points[0].segment;
+        let mut cur_count = 0usize;
         for pt in &self.points {
-            if pt.segment != seg {
+            if pt.segment == cur_seg {
+                cur_count += 1;
+            } else {
+                if cur_count >= best_count {
+                    best_count = cur_count;
+                    best_seg = cur_seg;
+                }
+                cur_seg = pt.segment;
+                cur_count = 1;
+            }
+        }
+        if cur_count >= best_count {
+            best_seg = cur_seg;
+        }
+        let mut lo = DVec3::splat(f64::INFINITY);
+        let mut hi = DVec3::splat(f64::NEG_INFINITY);
+        let mut first = None;
+        let mut last = DVec3::ZERO;
+        for pt in &self.points {
+            if pt.segment != best_seg {
                 continue;
             }
-            if !found_first {
-                first = pt.pos;
-                found_first = true;
+            if first.is_none() {
+                first = Some(pt.pos);
             }
+            last = pt.pos;
             lo = lo.min(pt.pos);
             hi = hi.max(pt.pos);
         }
-        Some((lo, hi, first, last.pos))
+        Some((lo, hi, first?, last))
     }
 
     /// Maps a trail point to an RGBA color according to the chosen [`LineOverlay`].

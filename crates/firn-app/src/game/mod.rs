@@ -40,7 +40,6 @@ use trail::{LineOverlay, Trail};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostLoadTarget {
     Title,
-    Overview,
     DropIn,
 }
 
@@ -919,7 +918,6 @@ impl GameSession {
                                     self.camera.reset_cut();
                                     self.set_screen(Screen::Title);
                                 }
-                                PostLoadTarget::Overview => self.set_screen(Screen::Overview),
                                 PostLoadTarget::DropIn => self.finish_enter_skiing(),
                             }
                         }
@@ -1491,7 +1489,7 @@ fn freeze_since_last_restart(buf: &ReplayBuffer) -> ReplayClip {
             .filter(|m| m.record_time >= cutoff)
             .collect(),
     };
-    if clipped.snapshots.len() >= 2 {
+    if clipped.duration() >= 1.5 && clipped.snapshots.len() >= 10 {
         clipped
     } else {
         full

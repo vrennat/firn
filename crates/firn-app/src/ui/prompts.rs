@@ -152,7 +152,7 @@ pub fn paint_prompt_bar(
         pos2(bar.right() - 18.0 * scale, cy),
         Align2::RIGHT_CENTER,
         dev_label,
-        FontId::proportional(10.5 * scale),
-        Color32::from_rgba_unmultiplied(128, 168, 212, 190),
+        FontId::proportional(11.0 * scale),
+        Color32::from_rgba_unmultiplied(166, 204, 240, 225),
     );
 }
