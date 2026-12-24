@@ -533,19 +533,25 @@ mod tests {
             eye,
             ahead: view.direction.as_vec3(),
             puffs: read(&copies[1])
-                .chunks_exact(PUFF)
+                .as_chunks::<PUFF>()
+                .0
+                .iter()
                 .take(puffs)
-                .map(bytemuck::pod_read_unaligned)
+                .map(|p| bytemuck::pod_read_unaligned(p))
                 .collect(),
             grains: read(&copies[2])
-                .chunks_exact(FLAKE)
+                .as_chunks::<FLAKE>()
+                .0
+                .iter()
                 .take(draws[5] as usize)
                 .map(|f| bytemuck::pod_read_unaligned(&f[..12]))
                 .collect(),
             order: read(&copies[3])
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .take(puffs)
-                .map(bytemuck::pod_read_unaligned)
+                .map(|i| u32::from_ne_bytes(*i))
                 .collect(),
         }
     }
