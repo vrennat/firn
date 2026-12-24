@@ -108,6 +108,9 @@ const PITCHES: [(f64, f64); 7] = [
     (560.0, 0.0),
 ];
 const EASE: f64 = 16.0;
+/// Places in `TestHill::profiles`.
+const GROOMED: usize = 0;
+const ICE: usize = 2;
 const STEP: f64 = 0.5;
 
 #[derive(Clone, Debug)]
@@ -227,12 +230,17 @@ impl TestHill {
         h
     }
 
+    /// How much of the ice lane is groomed snow instead: it ends on the runout.
+    fn ice_end(z: f64) -> f64 {
+        smoothstep(500.0, 540.0, z)
+    }
+
     /// Profile index either side of the nearest seam, and the blend.
     fn lane_mix(&self, x: f64, z: f64) -> (usize, usize, f64) {
         let kind = |lane: Lane| match lane {
-            Lane::Groomed => 0,
+            Lane::Groomed => GROOMED,
             Lane::Powder | Lane::Drop => 1,
-            Lane::Ice => 2,
+            Lane::Ice => ICE,
             Lane::Crust => 3,
             Lane::Moguls | Lane::Gully => 4,
             Lane::Seams => 0,
@@ -271,7 +279,16 @@ impl Terrain for TestHill {
 
     fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
         let (a, b, t) = self.lane_mix(x, z);
-        if a == b || t >= 1.0 {
+        let end = Self::ice_end(z);
+        if end > 0.0 && (a == ICE || b == ICE) {
+            let left = |k: usize| if k == ICE { 1.0 - end } else { 1.0 };
+            let (wa, wb) = ((1.0 - t) * left(a), t * left(b));
+            out.blend_from(&[
+                (&self.profiles[a], wa),
+                (&self.profiles[b], wb),
+                (&self.profiles[GROOMED], 1.0 - wa - wb),
+            ]);
+        } else if a == b || t >= 1.0 {
             out.clone_from(&self.profiles[b]);
         } else {
             out.blend_from(&[(&self.profiles[a], 1.0 - t), (&self.profiles[b], t)]);
@@ -280,9 +297,13 @@ impl Terrain for TestHill {
 
     fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
         let (a, b, t) = self.lane_mix(x, z);
+        let end = Self::ice_end(z);
+        let left = |k: usize| if k == ICE { 1.0 - end } else { 1.0 };
+        let (wa, wb) = ((1.0 - t) * left(a), t * left(b));
         SurfaceDesc::blend(&[
-            (&self.profiles[a].surface, 1.0 - t as f32),
-            (&self.profiles[b].surface, t as f32),
+            (&self.profiles[a].surface, wa as f32),
+            (&self.profiles[b].surface, wb as f32),
+            (&self.profiles[GROOMED].surface, (1.0 - wa - wb) as f32),
         ])
     }
 
