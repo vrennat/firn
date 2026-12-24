@@ -242,6 +242,12 @@ struct Frame {
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
 mod still;
+/// Everything that draws the snow underfoot.
+const GROUND: &str = concat!(
+    include_str!("light.wgsl"),
+    include_str!("snow.wgsl"),
+    include_str!("dye.wgsl")
+);
 pub struct Renderer {
     #[cfg(not(target_arch = "wasm32"))]
     still: Option<still::Still>,
@@ -277,14 +283,7 @@ pub struct Renderer {
 impl Renderer {
     pub fn new(g: &Gpu, format: TextureFormat) -> Self {
         let d = &g.device;
-        let module = shader(
-            d,
-            concat!(
-                include_str!("light.wgsl"),
-                include_str!("snow.wgsl"),
-                include_str!("dye.wgsl")
-            ),
-        );
+        let module = shader(d, GROUND);
         let light = Light::new(d);
         let scene = layout(
             d,

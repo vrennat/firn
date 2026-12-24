@@ -1198,7 +1198,6 @@ fn a_rail_in_the_game_is_heard_and_getting_on_knocks() {
     snap.velocity = DVec3::Z * 11.;
     for ski in &mut snap.skis {
         ski.attached = true;
-        ski.speed = 11.;
     }
     snap.grind.on = true;
     snap.grind.matter = Matter::Plastic;

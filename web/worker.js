@@ -1,13 +1,12 @@
 // Off-main-thread mountain asset fetcher and gzip decompressor.
 // Runs in a standard Web Worker (no SharedArrayBuffer or nightly Rust needed)
-// and transfers the raw `world.bin` ArrayBuffer zero-copy to the main thread.
+// and transfers the built world as an ArrayBuffer zero-copy to the main thread.
 
 self.onmessage = async (event) => {
   const msg = event.data || {};
   if (msg.type !== "load-world") return;
 
-  const gzUrl = msg.gzUrl || "./world.bin.gz";
-  const rawUrl = msg.rawUrl || "./world.bin";
+  const { gzUrl, rawUrl } = msg;
 
   try {
     let response = null;
@@ -21,7 +20,7 @@ self.onmessage = async (event) => {
           compressed = true;
         }
       } catch (_) {
-        // Fall through to uncompressed world.bin.
+        // Fall through to the uncompressed file.
       }
     }
 

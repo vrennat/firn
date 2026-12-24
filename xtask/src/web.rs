@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Instant;
 
 use firn_sim::input::{Buttons, InputFrame};
@@ -14,7 +15,7 @@ use firn_sim::sim::{Recording, Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
 use firn_sim::snapshot::{SkierMode, Snapshot};
 use firn_sim::test_hill::{Lane, TestHill};
-use firn_world::{World, is_current, mountains};
+use firn_world::{Mountain, World, is_current, mountains};
 use glam::DVec3;
 
 const FALLBACK_TOOLS_BIN: &str = ".tools/bin";
@@ -54,13 +55,12 @@ fn find_wasm_bindgen() -> Result<PathBuf, String> {
     ))
 }
 
-fn ensure_world_cache() -> Result<PathBuf, String> {
-    let mountain = &mountains()[0];
+fn ensure_world_cache(mountain: &Arc<Mountain>) -> Result<PathBuf, String> {
     let cache = PathBuf::from(format!("cache/{}.bin", mountain.id));
     if fs::read(&cache).is_ok_and(|bytes| is_current(mountain, &bytes)) {
         return Ok(cache);
     }
-    println!("Generating cached mountain at {}...", cache.display());
+    println!("Generating {} at {}...", mountain.name, cache.display());
     let t0 = Instant::now();
     fs::create_dir_all("cache").map_err(|e| format!("create cache/: {e}"))?;
     let world = World::build(mountain)?;
@@ -97,7 +97,9 @@ fn gzip_file(src: &Path, dst: &Path) -> Result<u64, String> {
 fn build_web_bundle() -> Result<(), String> {
     let started = Instant::now();
     let wasm_bindgen = find_wasm_bindgen()?;
-    let world_cache = ensure_world_cache()?;
+    let caches: Vec<_> = (mountains().iter())
+        .map(ensure_world_cache)
+        .collect::<Result<_, _>>()?;
 
     crate::run(
         "cargo",
@@ -151,13 +153,28 @@ fn build_web_bundle() -> Result<(), String> {
                 src.display()
             ));
         }
+        let text = text.replace("%FIRST_WORLD%", &mountains()[0].web_file());
         fs::write(&dst, text).map_err(|e| format!("write {}: {e}", dst.display()))?;
     }
 
-    // Compress the prebuilt world asset and wasm binary for fast transfer.
-    let world_gz = dist.join("world.bin.gz");
-    let world_gz_size = gzip_file(&world_cache, &world_gz)?;
-    let world_raw_size = fs::metadata(&world_cache).map_err(|e| e.to_string())?.len();
+    // Compress the built worlds and the wasm binary for fast transfer. The page
+    // fetches one world at a time. Names change with the contents, so drop the old.
+    let worlds = dist.join("worlds");
+    for stale in [&worlds, &dist.join("world.bin.gz"), &dist.join("world.bin")] {
+        let _ = if stale.is_dir() {
+            fs::remove_dir_all(stale)
+        } else {
+            fs::remove_file(stale)
+        };
+    }
+    fs::create_dir_all(&worlds).map_err(|e| format!("create dist/worlds: {e}"))?;
+    let mut world_sizes = vec![];
+    for (mountain, cache) in mountains().iter().zip(&caches) {
+        let name = format!("{}.gz", mountain.web_file());
+        let gz = gzip_file(cache, &worlds.join(&name))?;
+        let raw = fs::metadata(cache).map_err(|e| e.to_string())?.len();
+        world_sizes.push((format!("worlds/{}", mountain.id), raw, gz));
+    }
 
     let wasm_bg = pkg.join("firn_app_bg.wasm");
     let wasm_bg_gz = pkg.join("firn_app_bg.wasm.gz");
@@ -168,12 +185,6 @@ fn build_web_bundle() -> Result<(), String> {
     let glue_js_gz = pkg.join("firn_app.js.gz");
     let glue_gz_size = gzip_file(&glue_js, &glue_js_gz)?;
     let glue_raw_size = fs::metadata(&glue_js).map_err(|e| e.to_string())?.len();
-
-    // Remove any stale uncompressed world.bin inside dist/ so dist stays lean.
-    let stale_raw = dist.join("world.bin");
-    if stale_raw.exists() {
-        let _ = fs::remove_file(stale_raw);
-    }
 
     println!(
         "\nFirn web bundle built into dist/ in {:.2} s:\n",
@@ -193,12 +204,9 @@ fn build_web_bundle() -> Result<(), String> {
         fmt_bytes(glue_raw_size),
         fmt_bytes(glue_gz_size)
     );
-    println!(
-        "{:<28} {:>12} {:>12}",
-        "world.bin(.gz)",
-        fmt_bytes(world_raw_size),
-        fmt_bytes(world_gz_size)
-    );
+    for (name, raw, gz) in &world_sizes {
+        println!("{name:<28} {:>12} {:>12}", fmt_bytes(*raw), fmt_bytes(*gz));
+    }
     let mut shell_raw = 0u64;
     for name in web_files {
         let sz = fs::metadata(dist.join(name))
@@ -207,12 +215,14 @@ fn build_web_bundle() -> Result<(), String> {
         shell_raw += sz;
         println!("{:<28} {:>12} {:>12}", name, fmt_bytes(sz), "-");
     }
+    // What a first visit loads.
+    let (_, world_raw_size, world_gz_size) = world_sizes[0];
     let total_raw = wasm_raw_size + glue_raw_size + world_raw_size + shell_raw;
     let total_transfer = wasm_gz_size + glue_gz_size + world_gz_size + shell_raw;
     println!("{}", "-".repeat(54));
     println!(
         "{:<28} {:>12} {:>12}",
-        "TOTAL (wire transfer)",
+        "FIRST VISIT (one world)",
         fmt_bytes(total_raw),
         fmt_bytes(total_transfer)
     );

@@ -566,6 +566,7 @@ impl Rails {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use firn_sim::terrain::Terrain;
 
     #[test]
     fn sheets_cover_a_box_from_end_to_end() {

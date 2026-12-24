@@ -370,8 +370,10 @@ impl Grind {
                     blow = fmax(blow, foot.velocity.dot(f.along));
                 }
                 self.blow = fmax(self.blow, blow);
-                let push = 90.0 * (room - fabs(side)) + 8.0 * fmax(blow, 0.0);
-                self.pull += f.left * (out * fmin(push, self.tune.pull[1]));
+                let [firm, damp, most] = self.tune.fend;
+                let into = fmax(-foot.velocity.dot(f.left) * out, 0.0);
+                let push = firm * (room - fabs(side)) + damp * into;
+                self.pull += f.left * (out * fmin(push, most));
             }
         }
     }

@@ -24,6 +24,8 @@ pub(super) fn mix(a: &Drive, b: &Drive, w: f64) -> Drive {
         grounded: lerp(a.grounded, b.grounded, w),
         plan,
         pole: (a.pole.0, a.pole.1 * (1.0 - w)),
+        // The stance on a rail turns both feet to where they belong itself.
+        parallel: a.parallel * (1.0 - w),
         heading: v(a.heading, b.heading).normalize_or(b.heading),
         tuck: a.tuck * (1.0 - w),
     }

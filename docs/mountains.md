@@ -14,11 +14,15 @@ do not change it later.
 4. Check it:
 
    ```sh
-   cargo test --release -p firn-world --lib          # names any mistake in the file
    cargo xtask world <id>                            # maps and views in evidence/<id>
+   cargo test --release -p firn-world --lib          # names any mistake in the file
    PLACE=<id> cargo run --release -p firn-world --example descents # and jumps, lines
    cargo run --release -p firn-app -- --capture drop-1 --mountain <id> --out DIR
    ```
+
+   `cargo xtask world <id>` also writes `data/mountains/<id>.map`, the small
+   model that the menu shows. Commit it. Run the command again when the shape has
+   changed, or the tests will ask for it. `cargo xtask world all` does every place.
 
 A world is built the first time somebody goes there, in 1 to 3 seconds, and saved
 as `cache/<id>.bin`. It is built again when its files or the builder change.
@@ -31,7 +35,7 @@ above the sea. Unknown fields are errors.
 
 | Field | Meaning |
 | --- | --- |
-| `name`, `about` | What the menu shows. `about` is one short line |
+| `name`, `about` | What the menu shows. `about` is one or two short sentences |
 | `credit` | Who measured the ground, for real elevation data |
 | `kind` | `Mountain` or `Park` |
 | `size` | Length of each side of the square. A multiple of 32, from 320 to 4800 |
@@ -39,7 +43,7 @@ above the sea. Unknown fields are errors.
 | `seed` | Rock, forest and detail follow from this |
 | `sun` | Degrees added to the compass bearing of the sun. 0 if left out |
 | `trees` | `full` forest below one height, `none` above the other, `density` (1 is usual), and `south: Some((from, to))` where it thins out to the south |
-| `ground` | `Ridge((..))` or `Stored((rain: 40, slides: 20))`, see below |
+| `ground` | `Ridge((..))`, `Stored((rain: 40, slides: 20))` or `Lanes((..))`, see below |
 | `relief` | `Some((detail, ridge, rock))`, how strong the invented detail is. Fitted to real mountains if left out |
 | `drops` | Places to start: `name`, `note`, `at`, `line`, and optionally `on_piste`, `entry` and `run` |
 | `ways` | Shaped ways without a start, as `(path, run)`: branches and shortcuts |
@@ -64,13 +68,41 @@ are smoothed), `clear` (no trees or rocks this far to each side) and
   `heights` and 65535 for the second. The game uses a post every 8 m, so
   `size / 8 + 1` posts to a side is best. Any other number is resampled. `rain`
   and `slides` are rounds of erosion, and 0 leaves the shape alone.
+- `Lanes` is a terrain park: lanes of jumps side by side down a small hill, see
+  [parks.md](parks.md). Every lane becomes a drop, so leave out `drops`, `ways`,
+  `jumps`, `bands` and `stamps`.
 
-Both kinds then get the same erosion, detail, stamps, entries, runs, ways and
+The first two then get the same erosion, detail, stamps, entries, runs, ways and
 jumps, in that order.
 
 The land outside the square, the weather and the haze were made for a valley at
 1642 m. They move up or down with the lower of `heights`, so any place has snow
 in its valley.
+
+## In the menu
+
+The list of mountains shows, for each place, its model with the lines on it, the
+name, `kind`, top height, vertical, length, `about`, the names of the drops and the
+`credit`. All of it comes from these files, so a new place needs no other work. The
+model is turned so that the lines run towards the viewer.
+
+A `.map` file holds 161 by 161 posts, rows from north to south. First come their
+heights as little-endian `u16`, in steps of 0.1 m from 100 m below the lower of
+`heights`. Then comes a byte for each: three bits for forest, three for rock and
+two for groomed snow. That is 78 KB for a place of any size.
+
+## What it costs
+
+| | Mount Firn (3.2 km) |
+| --- | --- |
+| First visit, building the ground | 1.6 s |
+| Later visits, reading it from `cache/` | 0.16 s |
+| Laying the snow, every time | 0.3 s |
+| Saved world | 13 MB |
+
+Only one place is in memory at a time: 98 MB for Mount Firn. macOS keeps memory
+that was freed for a while, so the process grows by about 13 MB with every change
+of place or snow and levels off near 1 GB after a hundred.
 
 ## Keeping a place as it is
 

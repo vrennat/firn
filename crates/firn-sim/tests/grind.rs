@@ -344,7 +344,7 @@ fn the_same_keys_give_the_same_slide() {
 }
 
 #[test]
-fn shins_against_the_side_of_a_wall_hurt() {
+fn a_touch_from_the_side_stops_the_skier_and_a_hard_hit_hurts() {
     // Straight at the flank of a stone wall that lies across the way.
     let slope = Plane::preset(6.0, SnowPreset::FirmGroomed);
     let ground = |x: f64, z: f64| slope.surface(x, z).height;
@@ -355,12 +355,25 @@ fn shins_against_the_side_of_a_wall_hurt() {
         slope: slope.clone(),
         rails: vec![across],
     };
-    let mut sim = Sim::new(&hill, start(0.0, 9.0), Setup::default());
-    for _ in 0..3000 {
-        sim.step(&hill, &InputFrame::default());
-        if sim.snapshot().mode == SkierMode::Crashed {
-            return;
+    let falls = |speed: f64| {
+        // Half a second away, so that they still have that speed.
+        let from = Spawn {
+            z: 14.0 - 0.6 - 0.5 * speed,
+            ..start(0.0, speed)
+        };
+        let mut sim = Sim::new(&hill, from, Setup::default());
+        for _ in 0..2500 {
+            sim.step(&hill, &InputFrame::default());
+            if sim.snapshot().mode == SkierMode::Crashed {
+                return true;
+            }
+            let feet = sim.snapshot().skis[0].pose.p.z;
+            assert!(feet < 14.0, "{speed} m/s: legs through a wall");
         }
+        false
+    };
+    assert!(falls(9.0));
+    for speed in [1.0, 2.5, 4.0] {
+        assert!(!falls(speed), "fell from a touch at {speed} m/s");
     }
-    panic!("skied through a wall to {}", sim.snapshot().com);
 }

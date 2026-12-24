@@ -21,9 +21,12 @@ pub struct Build {
     /// Most the ground presses back in a bend on the way to a lip, and anywhere
     /// else, in g on top of standing.
     pub press: [f64; 2],
-    /// Slowest and fastest skiers a landing is shaped for, as shares of the
-    /// speed of one who just glides.
-    pub range: [f64; 2],
+    /// Slowest and fastest skiers a landing is soft for, as shares of the speed
+    /// of one who just glides, and the fastest who still comes down on it.
+    pub range: [f64; 3],
+    /// The last of them lands as hard as from this many times the height that
+    /// the rest do.
+    pub late: f64,
     /// Straight run to the lip: seconds, and at least this many metres.
     pub steady: [f64; 2],
     /// Drop just behind a lip, m.
@@ -344,7 +347,7 @@ impl Walk<'_> {
             speed,
             angle,
             jump.air,
-            jump.soft,
+            [jump.soft, self.build.late * jump.soft],
             self.build.range,
         );
         // From the lip to the first landing.

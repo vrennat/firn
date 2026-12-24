@@ -41,6 +41,7 @@ autonomous agent run can build the whole game from it.
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
+| Multiplayer | Drop in, drop out free roam plus parties. On by default, on Cloudflare, and everyone's tracks can be felt. See [docs/multiplayer.md](docs/multiplayer.md) | 2026-12-24 |
 
 Two of these pull against each other, so here is how the agent read them:
 
@@ -555,7 +556,7 @@ option only for now". Scheme B was built and removed.
 | Stick up-down | Fore-aft stance |
 | Right trigger | Extend legs and build pressure |
 | Left trigger | Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip. With the stick forward: a tuck |
-| A | Pole push when nearly stopped |
+| A | Push off with both poles, stroke after stroke while held, up to 9 m/s. Not with the left trigger held |
 | X (hold) | Restart at pin |
 | Y | Set pin |
 | Right stick | Camera |
@@ -602,6 +603,15 @@ more".
   the way across, they swing part of the way and throw snow. The hand helps
   there only as far as the skis have really swung.
 - It gives a wedge no help. The snow under the skis does all of the slowing.
+- It turns skis that splay by more than 0.2 rad back toward each other. At
+  walking pace an edged ski turns about its tip or tail harder than a leg can
+  twist, and no glide pulls it straight. The two turns cancel out, so this
+  moves nobody.
+
+The left trigger means one way to stop at a time. The stick decides when the
+trigger goes down: over by less than 0.3 starts a wedge, by more a side stop. A
+wedge only becomes a side stop past 0.6, and a side stop only a wedge below 0.12,
+so an unsteady thumb changes nothing.
 
 The last three were added by the agent on 2026-12-23 under vrennat's rule above,
 after measuring that a full stick in powder took 6 s to turn the path 45°.
@@ -725,6 +735,16 @@ The first is **Mount Firn**, a mountain face about 3.2 km square with about 1,20
   pitch.
 - A cat track, aprons below the steeps, and a valley runout.
 
+The **Terrain Park** (Playtest, 2026-12-24: "testing out different jumps") is a small
+hill of its own with nine lanes side by side: first tables, a flow line of rollers,
+berms, doubles and hips, side hits, room for rails, a pipe, a step line, a table
+line, cliffs and wind lips in natural snow, and one big air. Every jump is shaped for
+the speed of a skier who glides from the top of its lane. Flights from 20 % too slow
+to 5 % too fast land equally softly, faster ones firmer. Lips are marked with flags
+and dye, so they can be read in flat light. Holding restart goes back to the run-in
+of the part just tried. Robots ride every part as a test. `docs/parks.md` explains
+the file.
+
 A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
 rollover to 38°, a compression, a banked gully, moguls, a powder field over a
 firm base, an ice strip, a crust field, a seam between groomed and powder,
@@ -749,7 +769,8 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
 8. **Validation:** statistics against the fitted targets, and robot skiers
    that must complete a line from every drop point.
 9. **Cache** to disk, one file per place. It is used only while the place's files
-   and the builder are the same. The browser build loads a prebuilt world file.
+   and the builder are the same. The browser build downloads the prebuilt world of
+   the one place that is skied.
 
 The ground is a 2 m height grid plus deterministic fine detail. The physics
 and the renderer call the same function.
@@ -913,11 +934,15 @@ Mac build without rumble and log it.
 
 ## 14. Game shell
 
-- **Flow:** title, mountain overview (pick drop point, conditions, ski and time
-  of day), drop in, ski. The title can also drop straight in at the last
-  choice. Pause offers resume, restart, remove pin, replay, look back, change
+- **Flow:** title, list of mountains (pick the place), overview (pick drop
+  point, conditions, ski and time of day), drop in, ski. The title can also drop
+  straight in at the last choice. Pause offers resume, restart, remove pin, replay, look back, change
   drop, clear tracks, controls, settings, quit to title and quit, beside the
   run's time, top speed, vertical and distance.
+- **List of mountains:** every mountain and park and the Test Hill, each with a
+  small turning model, its lines, name, height, character and drops. It works
+  without loading anything. The game remembers the last place, and the last drop
+  and the pin of each place.
 - **Dialogs:** clearing tracks, ending a run, quitting and resetting settings
   ask first, with Cancel focused.
 - **Automatic pause:** a live run pauses when the window loses focus (optional)
@@ -948,7 +973,8 @@ Mac build without rumble and log it.
   - Audio: master and group volumes.
 - **Controls card:** every skiing control for keyboard and controller.
 - **Run log** (native builds): one file per run with every drawn frame's body
-  and ski positions, forces and exact input. The newest 40 are kept.
+  and ski positions, forces and exact input. It names the place. The newest 40
+  are kept.
   `firn --review FILE` skis one again.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,
   live parameter editing, two parameter slots with a one-button swap from the
@@ -1189,10 +1215,12 @@ same starting state.
 
 ## 18. Out of scope
 
-Avalanches and sluff (the layer data leaves room), scoring, tricks,
-multiplayer, online features, music, Steam packaging, phone builds, touch
-controls, a modelled character, commissioned audio, weather that changes during a
-run, photo mode.
+Avalanches and sluff (the layer data leaves room), scoring, tricks, music, Steam
+packaging, phone builds, touch controls, a modelled character, commissioned
+audio, weather that changes during a run, photo mode.
+
+Multiplayer was on this list. It now has its own plan and stages in
+[docs/multiplayer.md](docs/multiplayer.md) and is not part of section 16.
 
 ## 19. Open questions
 

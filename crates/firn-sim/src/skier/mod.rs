@@ -282,7 +282,12 @@ impl Skier {
             let mut load = ExternalLoad {
                 force: -leg.force + (hand.hold - hand.push) * 0.5 + hand.guide * foot.mass,
                 torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force)
-                    + hand.skis * 0.5,
+                    + hand.skis * 0.5
+                    + if i == 0 {
+                        drive.parallel
+                    } else {
+                        -drive.parallel
+                    },
                 ..ExternalLoad::default()
             };
             if let Some(rail) = &rail {

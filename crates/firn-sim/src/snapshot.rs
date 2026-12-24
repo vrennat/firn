@@ -100,6 +100,9 @@ pub struct ControlSnap {
     pub tuck: f64,
     /// Push of the snow on the dragged pole, N. Positive on the right hand's.
     pub pole: f64,
+    /// Pushing off: 0 to 1 while both poles push, 1 to 2 while they swing
+    /// forward again, 0 when not pushing.
+    pub stroke: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

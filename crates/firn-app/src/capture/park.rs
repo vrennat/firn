@@ -32,7 +32,10 @@ pub(super) fn run(
     let only = numbers.next().and_then(Result::ok);
     let weather = std::env::var("WEATHER").ok().and_then(|w| w.parse().ok());
     let snow = Default::default();
-    let world = load_or_build(place, &presets()[weather.unwrap_or(0)], &snow)?;
+    let weather = &presets()[weather.unwrap_or(0)];
+    let world = load_or_build(place, weather, &snow)?;
+    // The light the game gives this weather.
+    renderer.cfg.storm = weather.murk as f32;
     let park = world.park().ok_or("not a park")?;
     let index = lane.wrapping_sub(1);
     let track = park.tracks().get(index).ok_or("no such lane")?.clone();
