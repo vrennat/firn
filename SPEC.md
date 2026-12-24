@@ -817,7 +817,8 @@ and skiing on it grinds, slows and usually crashes.
 - **Trails look the same from near to far.** They do not depend on the grids.
   Every pixel reads them from maps that follow the viewer, and each coarser map
   holds the average of the finer one, so a trail gets thinner and fainter with
-  distance and never wider, darker or dotted:
+  distance and never wider or dotted. From 50 to 450 m the tint grows to 1.8
+  times that average (`stainTint`), or the line would vanish on a far face:
 
   | Map | Texel | Reaches | Holds |
   | --- | --- | --- | --- |
@@ -841,7 +842,7 @@ and skiing on it grinds, slows and usually crashes.
 | Soft, deep look | Wrapped diffuse with a blue subsurface tint in shadow |
 | Sparkle | View-dependent hashed glints, stable with distance. Density and size follow grain type: most on surface hoar and cold new snow, none when wet. |
 | Surface type | Roughness, tint and detail normal per snow type: matte powder, striped corduroy, glossy blue ice, rippled wind-pack, dull wet snow |
-| Tracks | Normals from the deformed height; cavity darkening; glossier where compacted; short screen-space contact shadows on rims |
+| Tracks | Normals from the deformed height; cavity darkening; glossier where compacted; short screen-space contact shadows on rims. A pixel that covers a long strip of snow at a flat angle takes up to 8 samples along it, so thin lines do not break into dots |
 | Weather | The contact profile's surface descriptors drive all of the above |
 
 ### 12.5 Light, sky and air
