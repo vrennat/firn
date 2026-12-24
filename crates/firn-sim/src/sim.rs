@@ -47,10 +47,11 @@ pub struct FallTuning {
     /// Lowest pelvis and head heights above the snow, m.
     pub hip_height: f64,
     pub head_height: f64,
-    /// Twist and forward-lean torque that opens a binding, N·m, and how long
-    /// they must last, s.
+    /// Twist and forward-lean torque that opens a binding, N·m. A strong
+    /// skier's setting, above the ISO 11088 table for a cautious one.
     pub twist: f64,
     pub lean: f64,
+    /// Seconds at twice the setting that open it.
     pub time: f64,
     /// Size of a body part when it meets a tree or a rock, m.
     pub girth: f64,
@@ -67,9 +68,9 @@ impl Default for FallTuning {
         Self {
             hip_height: 0.16,
             head_height: 0.30,
-            twist: 110.0,
-            lean: 280.0,
-            time: 0.015,
+            twist: 130.0,
+            lean: 380.0,
+            time: 0.03,
             girth: 0.20,
             bump: 1.5,
             hold: 0.35,
@@ -333,11 +334,9 @@ impl Sim {
                 fabs(torque.dot(pose.up())) / self.falls.twist,
                 fabs(torque.dot(pose.left())) / self.falls.lean,
             );
-            self.strain[i] = if strain > 1.0 {
-                self.strain[i] + TICK
-            } else {
-                0.0
-            };
+            // A binding gives before it opens, so a short knock passes: twice
+            // the setting for `time`, or a little over it for longer.
+            self.strain[i] = fmax(self.strain[i] + (strain - 1.0) * TICK, 0.0);
             if self.strain[i] > self.falls.time {
                 attached[i] = false;
                 events.push(SimEvent::BindingRelease { ski: i });

@@ -34,6 +34,7 @@ fn hold(preset: SnowPreset, edge: f64, speed: f64) -> String {
     s.place(&plane, 0.0, 0.0, DVec3::Z, speed);
     let marks = [0.05, 0.3, 1.0, 2.0];
     let mut at = [f64::NAN; 4];
+    let mut limit = f64::NAN;
     for i in 0..10_000 {
         let push = f64::from((i - 500).max(0)) * DT * 0.25;
         let f = s.body.pose.forward();
@@ -48,13 +49,19 @@ fn hold(preset: SnowPreset, edge: f64, speed: f64) -> String {
         for (m, a) in marks.iter().zip(&mut at) {
             if a.is_nan() && i > 500 && v.x > *m {
                 *a = push;
+                if limit.is_nan() {
+                    limit = (s.skis[0].report.side_limit + s.skis[1].report.side_limit) / weight;
+                }
             }
         }
         if v.x > 2.5 {
             break;
         }
     }
-    format!("{:5.2} {:5.2} {:5.2} {:5.2}", at[0], at[1], at[2], at[3])
+    format!(
+        "{:5.2} {:5.2} {:5.2} {:5.2} (limit {limit:5.2})",
+        at[0], at[1], at[2], at[3]
+    )
 }
 
 /// Free to turn. Returns sideways acceleration over g and slip angle.
@@ -80,7 +87,7 @@ fn main() {
     std::thread::scope(|scope| {
         let jobs = PRESETS.map(|p| {
             scope.spawn(move || {
-                let mut out = format!("{p:?}\n edge | held to slip 0.05/0.3/1/2 m/s (share of weight) | free turn at 8, 14, 22 m/s\n");
+                let mut out = format!("{p:?}\n edge | held to slip 0.05/0.3/1/2 m/s (share of weight), and the reported limit | free turn at 8, 14, 22 m/s\n");
                 for edge in [0.0, 2.0, 5.0, 10.0, 20.0, 35.0, 50.0] {
                     out += &format!("{edge:5} | {} |", hold(p, edge, 12.0));
                     for v in [8.0, 14.0, 22.0] {

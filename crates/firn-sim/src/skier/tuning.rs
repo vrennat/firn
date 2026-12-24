@@ -21,7 +21,8 @@ pub struct SkierTuning {
     pub most_edge: f64,
     /// Largest lean the controller will ask for, as sideways over normal force.
     pub most_side: f64,
-    /// Sideways force a unit of tan(edge) holds on groomed snow, over load.
+    /// Sideways force an edge holds on groomed snow, over load: about this
+    /// times tan(edge) for a low edge.
     /// From `examples/edge_hold.rs`.
     pub hold: f64,
     /// How much more edge than the turn needs, as a ratio of grip.
@@ -33,16 +34,21 @@ pub struct SkierTuning {
     /// How fast balance errors are closed, 1/s, and how far ahead the edges look
     /// to make up for the time a ski takes to answer, s.
     pub balance: [f64; 2],
-    /// How briskly the body moves to a new lean, 1/s.
-    pub lean_rate: f64,
+    /// How briskly the body moves to a new lean, 1/s, and the most its rate
+    /// changes, rad/s², and how far the plan may run ahead of the body, rad.
+    pub lean_rate: [f64; 3],
     /// Most edge used against the turn to start leaning into it, rad.
     pub counter_edge: f64,
     /// Least sideways push while leaning in further, as a share of the push that
     /// would hold the lean.
     pub least_push: f64,
-    /// Fore-aft shift that helps the skis turn or run straight, m per rad/s of
-    /// missing turn rate, and its limit.
-    pub press: [f64; 2],
+    /// How far back the load sits on edged skis, m.
+    pub tail_trim: f64,
+    /// Extra load shift that corrects a skid, m per rad, a turn rate, m per
+    /// rad/s, and its limit, m.
+    pub press: [f64; 3],
+    /// Time the edge command takes to answer, s.
+    pub edge_time: f64,
     /// Farthest the load may sit from the boot along a flat and an edged ski, m.
     pub press_reach: [f64; 2],
     /// Most the hips bend or straighten to catch a fore-aft fall, rad.
@@ -55,10 +61,16 @@ pub struct SkierTuning {
     pub stance_centre: f64,
     /// Leg length: flexed, relaxed and extended, m.
     pub leg: [f64; 3],
-    /// How much longer than relaxed the outside leg gets in a lean, m.
-    pub leg_split: f64,
-    /// Leg spring and damping, per kilogram of body.
+    /// Length of the outside leg in a deep lean, m.
+    pub leg_long: f64,
+    /// Height of the body's centre above the hips when upright, m.
+    pub body_height: f64,
+    /// Time the body takes to stand up from low, s.
+    pub rise_time: f64,
+    /// Height spring and damping, per kilogram of body.
     pub leg_spring: [f64; 2],
+    /// Damping of one foot against the other, N·s/m.
+    pub leg_each: f64,
     /// Leg travel stops and most muscle force, m and N.
     pub leg_limits: [f64; 2],
     pub leg_force: f64,
@@ -80,8 +92,11 @@ pub struct SkierTuning {
     pub stance_width: [f64; 2],
     pub stance_servo: [f64; 2],
     pub waist_servo: [f64; 2],
+    /// The same about the body's long axis. Loose, so the legs turn first.
+    pub waist_twist: [f64; 2],
     pub waist_torque: f64,
     pub pelvis_servo: [f64; 2],
+    pub pelvis_twist: [f64; 2],
     /// Joint between pelvis and upper body, N/m and N·s/m.
     pub waist_joint: [f64; 2],
     /// Forward bend of the upper body and pelvis, rad.
@@ -108,23 +123,28 @@ impl Default for SkierTuning {
         Self {
             most_edge: 1.20,
             most_side: 1.7,
-            hold: 0.8,
+            hold: 0.95,
             grip_reserve: 1.2,
             edge_margin: 0.03,
             turn_rate: 5.0,
             balance: [5.0, 0.10],
-            lean_rate: 5.0,
+            lean_rate: [5.0, 6.0, 0.15],
             counter_edge: 0.05,
             least_push: 0.4,
-            press: [0.20, 0.10],
+            tail_trim: 0.03,
+            press: [0.25, 0.03, 0.10],
+            edge_time: 0.05,
             press_reach: [0.32, 0.20],
             hip_bend: 0.20,
             stance: [40.0, 16.0],
             stance_travel: 0.10,
             stance_centre: -0.02,
             leg: [0.60, 0.79, 0.88],
-            leg_split: 0.05,
-            leg_spring: [120.0, 18.0],
+            leg_long: 0.85,
+            body_height: 0.25,
+            rise_time: 0.4,
+            leg_spring: [140.0, 20.0],
+            leg_each: 350.0,
             leg_limits: [0.50, 0.90],
             leg_force: 2200.0,
             leg_stop: [6.0e4, 1500.0],
@@ -139,8 +159,10 @@ impl Default for SkierTuning {
             stance_width: [0.36, 0.24],
             stance_servo: [3000.0, 170.0],
             waist_servo: [700.0, 62.0],
+            waist_twist: [60.0, 9.0],
             waist_torque: 260.0,
             pelvis_servo: [420.0, 24.0],
+            pelvis_twist: [60.0, 5.0],
             waist_joint: [1.5e5, 1300.0],
             bend: [0.62, 0.16],
             body_roll: [0.80, 0.45],
