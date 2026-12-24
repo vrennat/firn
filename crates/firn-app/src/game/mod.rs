@@ -228,7 +228,7 @@ pub struct GameSession {
     pub pause_focus: usize,
     pub settings_focus: usize,
     // Internals
-    loader: WorldLoader,
+    loader: Option<WorldLoader>,
     weather_key: Option<WeatherKey>,
     attract: AttractPilot,
     cached_world: Option<World>,
@@ -299,7 +299,7 @@ impl GameSession {
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
             settings_focus: 0,
-            loader,
+            loader: Some(loader),
             weather_key: None,
             attract: AttractPilot::default(),
             cached_world: None,
@@ -377,7 +377,7 @@ impl GameSession {
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
             settings_focus: 0,
-            loader: WorldLoader::new(),
+            loader: None,
             weather_key,
             attract: AttractPilot::default(),
             cached_world: None,
@@ -421,7 +421,10 @@ impl GameSession {
     }
 
     pub fn load_progress(&self) -> LoadProgress {
-        self.loader.progress()
+        self.loader
+            .as_ref()
+            .map(WorldLoader::progress)
+            .unwrap_or_default()
     }
 
     pub fn load_error(&self) -> Option<&str> {

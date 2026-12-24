@@ -422,8 +422,21 @@ fn failed_world_does_not_turn_a_mountain_drop_into_test_hill() {
     game.apply_command(UiCommand::GoOverview);
     game.apply_command(UiCommand::SelectDrop(1));
     game.apply_command(UiCommand::DropIn);
-    assert_ne!(game.screen, Screen::Skiing);
+    assert_eq!(
+        game.screen,
+        Screen::Loading {
+            next: PostLoadTarget::DropIn
+        }
+    );
     assert!(game.load_error().is_some());
+    game.apply_command(UiCommand::Quit);
+    game.step_frame(
+        0.016,
+        Default::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    assert!(game.loader.is_none());
 }
 
 #[test]
