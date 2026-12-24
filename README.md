@@ -91,7 +91,14 @@ The last slides every rail and box of the park, straight and crooked. See
 cargo run --release -p firn-world --example rails
 ```
 
-The game has four mountains and two parks, and room for more:
+Robots also race the clock on both courses of Clatter Hill, see
+[docs/courses.md](docs/courses.md):
+
+```bash
+cargo run --release -p firn-world --example course
+```
+
+The game has four mountains, two parks and a race hill, and room for more:
 [docs/places.md](docs/places.md) lists them and plans twelve, [docs/mountains.md](docs/mountains.md) explains their files.
 To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
 start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
