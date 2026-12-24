@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use super::beam::{BAND, Banded, Beam, DOF, Interp, MAX_DOF, factor, multiply, solve_many};
 use super::shape::{CLAMP, SkiShape};
 use crate::math::{G, Pose, clamp, exp, fabs, fmax, fmin, sqrt};
-use crate::snow::contact::{Ground, StripLaw, StripLoad, strip};
+#[cfg(test)]
+use crate::snow::contact::strip;
+use crate::snow::contact::{Ground, StripLaw, StripLoad, strip_with_loads};
 use crate::snow::profile::Loading;
 use crate::snow::{CELL, ContactProfile, Parcel, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
@@ -180,6 +182,9 @@ struct Station {
     start: (f64, f64),
     contact_depth: f64,
     paid: f64,
+    pristine: bool,
+    // Only valid when the corresponding strip has positive pack.
+    packed: [Loading; STRIPS],
     jacobian: Option<[[f64; 3]; 3]>,
     // Results of the last evaluation.
     centre: DVec3,
@@ -223,12 +228,18 @@ impl Station {
         elastic: bool,
     ) {
         self.paid = 0.0;
+        self.pristine = slice.ground.iter().all(|g| g.pack == 0.0 && g.loose == 0.0);
+        if self.pristine {
+            self.contact_depth = 0.0;
+            return;
+        }
         let crust = profile.crust_break > 0.0 && !slice.crust_broken;
         self.contact_depth = f64::INFINITY;
         for (j, ground) in slice.ground.iter().enumerate() {
             let mut depth = 0.0;
             if ground.pack > 0.0 {
                 let top = profile.loading(ground.pack);
+                self.packed[j] = top;
                 if j == STRIPS / 2 {
                     self.paid = top.work;
                 }
@@ -742,6 +753,7 @@ fn fresh_strip(
 }
 
 /// Evaluates every slice under a ski at a trial position.
+#[inline(never)]
 fn evaluate(
     ski: &mut Ski,
     frame: &Frame,
@@ -833,14 +845,18 @@ fn evaluate(
         let (mut f, mut m, mut k, mut km, mut kmm, mut fresh, mut touch) =
             (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         let mut endpoint = (deep, deep_load);
-        for j in 0..STRIPS {
+        // On an edge, the first strip often contains all of the
+        // contact. Only a berm can reach above the undisturbed surface.
+        let strips = if st.pristine && deep <= step {
+            1
+        } else {
+            STRIPS
+        };
+        for j in 0..strips {
             let d0 = deep - step * j as f64;
-            let g = if right_deep {
-                slice.ground[STRIPS - 1 - j]
-            } else {
-                slice.ground[j]
-            };
-            let g = if tuning.elastic {
+            let index = if right_deep { STRIPS - 1 - j } else { j };
+            let g = slice.ground[index];
+            let g = if tuning.elastic || st.pristine {
                 Ground::default()
             } else {
                 Ground {
@@ -849,10 +865,15 @@ fn evaluate(
                 }
             };
             // Another strip may still reach a berm.
-            if d0 <= fmin(0.0, g.pack - g.loose) {
+            if d0 <= 0.0 && d0 <= g.pack - g.loose {
                 continue;
             }
-            let load = if law.crust.is_none() && g.pack == 0.0 && g.loose == 0.0 {
+            let d1 = d0 - step;
+            // Below the old track floor the entire strip is loading new
+            // snow. At the floor itself the unloading spring can still act.
+            let load = if law.crust.is_none()
+                && (st.pristine || (g.loose == 0.0 && (g.pack == 0.0 || d1 > g.pack)))
+            {
                 // Subtracting the step twice may round differently from
                 // subtracting twice the step. Share only identical depths.
                 let a = if d0 == endpoint.0 {
@@ -860,12 +881,21 @@ fn evaluate(
                 } else {
                     profile.loading(d0)
                 };
-                let d1 = d0 - step;
                 let b = if d1 == d0 { a } else { profile.loading(d1) };
                 endpoint = (d1, b);
                 fresh_strip(profile, &a, &b, d0, d1, width)
             } else {
-                strip(profile, &law, g, d0, d0 - step, width)
+                let a = if j == 0 {
+                    deep_load
+                } else {
+                    profile.loading(d0)
+                };
+                let top = if g.pack > 0.0 {
+                    &st.packed[index]
+                } else {
+                    &Loading::default()
+                };
+                strip_with_loads(profile, &law, g, d0, d1, width, (&a, top))
             };
             let start = width * j as f64;
             let at = sign * (start + load.arm - st.half);
@@ -1020,7 +1050,11 @@ fn evaluate(
         let e = fmax(deep, 0.0);
         let high = fmax(shallow, 0.0);
         let rub = mu * force;
-        let high_load = profile.loading(high);
+        let high_load = if high == endpoint.0 {
+            endpoint.1
+        } else {
+            profile.loading(high)
+        };
         let shear_high = high_load.shear;
         let rho = deep_load.rho;
         // The side of the ski is a second face at right angles to the base. It
@@ -1518,9 +1552,12 @@ fn attempt(
         ski.wrench = [DVec3::ZERO; 2];
         ski.bend_start = ski.bend;
         let mut near = false;
-        for s in [ski.shape.tail(), 0.0, ski.shape.tip()] {
+        for s in [0.0, ski.shape.tail(), ski.shape.tip()] {
             let p = pose.point(DVec3::new(0.0, 0.0, s));
-            near |= p.y - terrain.height(p.x, p.z) < 0.35;
+            if p.y - terrain.height(p.x, p.z) < 0.35 {
+                near = true;
+                break;
+            }
         }
         if near {
             let f = pose.point(DVec3::new(0.0, 0.0, 0.45));
@@ -1967,7 +2004,7 @@ impl Reduced {
             }
         }
         factor(&mut self.matrix, DOF, n);
-        self.gain = cols;
+        self.gain[DOF..n].copy_from_slice(&cols[DOF..n]);
         solve_many(&self.matrix, DOF, n, &mut self.gain);
         // Schur complement. The boot feels the beam only through contact.
         let mut sums = [[0.0; 6]; 5];
@@ -2354,6 +2391,7 @@ mod tests {
         st.prepare_ground(&slice, profile, &snow, false);
         assert!(st.contact_depth > 0.0 && st.contact_depth < 0.01);
         assert_eq!(st.paid, profile.loading(0.01).work);
+        assert_eq!(st.packed, [profile.loading(0.01); STRIPS]);
         let law = StripLaw {
             r_u: snow.r_u,
             debris_k: snow.debris_k,
@@ -2381,6 +2419,7 @@ mod tests {
         st.prepare_ground(&slice, profile, &snow, false);
         assert_eq!(st.contact_depth, -0.01);
         st.prepare_ground(&Slice::default(), profile, &snow, false);
+        assert!(st.pristine);
         assert_eq!((st.contact_depth, st.paid), (0.0, 0.0));
     }
 
@@ -2400,6 +2439,16 @@ mod tests {
                         fresh_strip(p, &p.loading(d), &p.loading(lo), d, lo, 0.03),
                         strip(p, &law, Ground::default(), d, lo, 0.03)
                     );
+                    if lo > 0.0 {
+                        let track = Ground {
+                            pack: lo * 0.5,
+                            loose: 0.0,
+                        };
+                        assert_eq!(
+                            fresh_strip(p, &p.loading(d), &p.loading(lo), d, lo, 0.03),
+                            strip(p, &law, track, d, lo, 0.03)
+                        );
+                    }
                 }
             }
         }
