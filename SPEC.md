@@ -592,7 +592,8 @@ The controller turns inputs into actuator targets:
    rest, within its limit. At low speed that caps the edge angle, as it does
    on real snow.
 4. Leg lengths keep both skis on the snow across the slope and absorb terrain
-   seen a short distance ahead.
+   seen a short distance ahead. The legs take a hard landing over all the bend
+   they have left, as hard as that needs, up to 5.5 body weights.
 5. Load shifts to the outside ski on firm snow and evens out in deep snow.
 
 There is no assist setting. A hidden hand always helps. Playtest, 2026-12-23, on
@@ -644,8 +645,15 @@ Drag is `0.5 * rho_air * CdA * v^2` with `CdA` starting at 0.65 m² upright and
 skier on a 35° slope, with friction 0.03 and air at 1.0 kg/m³, reaches about
 38 m/s upright and 61 m/s tucked.
 
-In the air the controller uses limb motion to line the skis up with the
-landing. It has limited authority.
+In the air the skier turns, but nothing changes the path. The controller works
+out where the skis will come down and the slope there, averaged over the few
+metres a landing takes. In a long flight the body stands up straight, and in the
+last 0.7 s it turns to that slope, no faster than 1.8 rad/s. The skis stay along
+the path. The stick swings them up to 13° to a side for style, and that comes
+back before the landing.
+
+**Must:** landing on a slope of 15 to 30° after a drop of 2 to 5 m holds with the
+stick anywhere. Landing on the flat from 6 m is a crash.
 
 **Curved walls** (`skier/ride.rs`). On a pipe, a bowl or a quarterpipe, and in the
 air above one, the skier stands square to the wall, stretches the legs against the
