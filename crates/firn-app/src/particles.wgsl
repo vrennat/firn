@@ -39,7 +39,9 @@ struct Sprite {
     let dir = normalize(flow + vec2f(.00001, 0));
     let axis = dir.x * right + dir.y * up;
     let across = dir.y * right - dir.x * up;
-    let stretch = min(.061, .009 + length(flow) * .006) * (1. - d.info.y);
+    // Limit elongation relative to each grain. A fixed streak length
+    // turns fine powder into long parallel strokes at chase distance.
+    let stretch = min(d.p.w * .72, length(flow) * .00072) * (1. - d.info.y);
     let p = d.p.xyz + (d.p.w + stretch) * axis * uv.x + d.p.w * across * uv.y;
     let lit = sunlight(d.p.xyz, vec3f(0, 1, 0));
     let back = pow(saturate(dot(normalize(d.p.xyz), frame.sun.xyz)), 5.);

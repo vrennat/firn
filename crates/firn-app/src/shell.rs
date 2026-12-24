@@ -682,6 +682,16 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         Ok(())
     };
 
+    // The scenario skips draws between captures. Drain at display cadence
+    // so old spray isn't born all at once on the next screenshot.
+    let emit = |renderer: &mut Renderer, session: &mut GameSession| {
+        renderer.particles.emit(
+            &gpu.queue,
+            session.ride.snow().2,
+            session.last_snapshot.time,
+        );
+    };
+
     // 1. Title screen over live attract skiing.
     for _ in 0..75 {
         session.step_frame(
@@ -691,6 +701,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             MenuActions::default(),
         );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     assert_eq!(session.screen, Screen::Title);
     capture(
@@ -768,6 +779,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             MenuActions::default(),
         );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     capture(
         "04-drop",
@@ -821,6 +833,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         );
         session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     if !crashed {
         return Err("scripted crash step did not trigger a crash".into());
@@ -834,6 +847,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             MenuActions::default(),
         );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     session.settings.assist = saved_assist;
     session.sync_settings_to_subsystems();
@@ -851,6 +865,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     for _ in 0..36 {
         session.step_frame(dt, hold_restart, DVec2::ZERO, MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
         if session
             .last_snapshot
             .events
@@ -873,6 +888,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             MenuActions::default(),
         );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     capture(
         "07-restart",
@@ -897,6 +913,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let inp = InputFrame::from_axes(0.2, 0.05, 0.15, 0.0, Buttons::default());
         session.step_frame(dt, inp, DVec2::new(0.0, 0.0), MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     capture(
         "08-pin",
@@ -911,11 +928,13 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let inp = InputFrame::from_axes(-0.25, 0.1, 0.2, 0.0, Buttons::default());
         session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     // Hold halfway to verify ring fills cleanly, then complete return.
     for _ in 0..14 {
         session.step_frame(dt, hold_restart, DVec2::ZERO, MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     assert!(session.restart_hold_progress > 0.4);
     capture(
@@ -930,6 +949,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     for _ in 0..30 {
         session.step_frame(dt, hold_restart, DVec2::ZERO, MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
         if session
             .last_snapshot
             .events
@@ -956,6 +976,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             MenuActions::default(),
         );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     capture(
         "09-return",
@@ -976,6 +997,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             MenuActions::default(),
         );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     capture(
         "10-replay",
@@ -1016,6 +1038,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             MenuActions::default(),
         );
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
+        emit(&mut renderer, &mut session);
     }
     session.step_frame(
         dt,
