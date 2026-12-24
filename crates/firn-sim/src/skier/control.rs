@@ -185,6 +185,9 @@ pub struct Controller {
     pub effort: f64,
     #[serde(default)]
     pub flight: Flight,
+    /// Height of the lower boot over the snow, m.
+    #[serde(default)]
+    gap: f64,
 }
 
 /// How much sideways force this snow gives a ski at an edge angle.
@@ -269,7 +272,8 @@ impl Controller {
             let (at, n) = terrain.touch(p);
             (n, (p - at).dot(n))
         });
-        let clear = fmin(below[0].1, below[1].1) > s.tune.flight.clear;
+        self.gap = fmin(below[0].1, below[1].1);
+        let clear = self.gap > s.tune.flight.clear;
         let light = fmax(sense.contact[0], sense.contact[1]) < 0.5;
         // On and over a curved wall `ride` knows which way is up.
         let walls = s.ride.on();
@@ -282,7 +286,7 @@ impl Controller {
                 .step(flight, terrain, old.normal, feet, s.velocity(), pull, dt);
             (n, [n; 2])
         } else {
-            self.flight.end();
+            self.flight.end(dt);
             let each = [0, 1].map(|i| {
                 let (under, gap) = below[i];
                 if let Some(up) = s.ride.up {
@@ -941,6 +945,12 @@ impl Controller {
         let slash = self.drift * mired * fabs(stick) * set;
         let stopping = [self.drift * (1.0 - mired) * sliding, slash];
         let guide = self.guide.step(&t.steady, &f, intent, stopping, dt);
+        // Set to land: the skis point along the path and the body is over them.
+        let ready = (1.0 - smoothstep(0.5, 0.9, fabs(f.skid)))
+            * smoothstep(0.2, 0.6, s.upper.pose.up().dot(n));
+        let fall = self
+            .flight
+            .cushion(&t.flight, self.gap, s.velocity(), ready, dt);
         let bent = self.guide.adds[0] / fmax(f.feet_speed, 2.0);
         let gliding = clamp(
             needed * cos(f.skid) / fmax(f.feet_speed, 2.0) + bent,
@@ -1130,6 +1140,14 @@ impl Controller {
             2.0 * G,
             fmax(t.absorb, 2.0) * G,
         );
+        // What the legs cannot take, the hidden hand does.
+        let lift = clamp(
+            coming * coming / (2.0 * room) - fmax(t.absorb, 2.0) * G,
+            0.0,
+            t.flight.cushion[1] * G,
+        ) * ground
+            * ready
+            * self.flight.bearable(&t.flight);
         let rise = clamp(
             k * (self.height - z_now - over) + c * (climb - f.offset_rate.z),
             -0.5 * G,
@@ -1380,7 +1398,8 @@ impl Controller {
             // Below walking speed, holding a stop means standing across
             // the hill, not stepping through another complete turn.
             turn: self.turn * (1.0 - self.drift),
-            guide,
+            guide: guide + fall,
+            lift: n * lift,
             lean: [self.led, pace],
         };
         out

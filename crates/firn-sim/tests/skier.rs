@@ -610,7 +610,7 @@ impl Terrain for Jump {
     }
 }
 
-/// How a jump at 16 m/s went, with the stick held from the lip on.
+/// How a jump went, with the stick held from the lip on.
 struct Flight {
     air: f64,
     /// How far the skis pointed away from the path on landing, degrees.
@@ -621,9 +621,13 @@ struct Flight {
 }
 
 fn jump(hill: &Jump, steer: f64) -> Flight {
+    jump_at(hill, 16.0, steer)
+}
+
+fn jump_at(hill: &Jump, speed: f64, steer: f64) -> Flight {
     let spawn = Spawn {
-        z: -19.0,
-        ..start(DVec3::Z, 16.0)
+        z: -1.2 * speed,
+        ..start(DVec3::Z, speed)
     };
     let setup = Setup {
         ski: SkiPreset::Powder,
@@ -676,6 +680,38 @@ fn jumps_onto_a_slope_land_and_onto_the_flat_do_not() {
         }
         let f = jump(&Jump::new(snow, 15.0, 7.0, 0.0), 0.0);
         assert!(f.fell, "{snow:?}: skied away from {:.1} m/s", f.hit);
+    }
+}
+
+/// The player fell in 6 of 6 big landings on 24 December: upright, skis along the path,
+/// 35 to 43 m/s, onto slopes of 27 to 47 degrees. The snow stopped the boots at
+/// once, the legs ran to their stop and the body tipped over in 0.1 s. A flight that
+/// ends like that has to hold, wherever the stick is.
+#[test]
+fn big_flights_onto_steep_slopes_land() {
+    for snow in [SnowPreset::ColdPowder, SnowPreset::Hardpack] {
+        for (cliff, landing) in [(15.0, 28.0), (25.0, 36.0), (35.0, 45.0)] {
+            let hill = Jump::shaped(snow, |z| match z {
+                z if z < 0.0 => tan(12.0),
+                z if z < 0.5 * cliff => 2.0,
+                _ => tan(landing),
+            });
+            for steer in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+                let f = jump_at(&hill, 22.0, steer);
+                println!(
+                    "{snow:?} {cliff} m cliff onto {landing}, stick {steer}: {:.1} s of air, down \
+                     at {:.1} m/s{}",
+                    f.air,
+                    f.hit,
+                    if f.fell { ", fell" } else { "" }
+                );
+                assert!(!f.fell, "{snow:?}: fell off {cliff} m onto {landing}");
+            }
+        }
+        // Three metres down onto nearly flat snow, hands off.
+        let f = jump(&Jump::new(snow, 15.0, 2.5, 3.0), 0.0);
+        println!("{snow:?} hop onto the flat: down at {:.1} m/s", f.hit);
+        assert!(!f.fell, "{snow:?}: tipped over at {:.1} m/s", f.hit);
     }
 }
 

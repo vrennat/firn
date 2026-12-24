@@ -36,13 +36,21 @@ pub const KNOBS: &[Knob] = knobs![
 const FIXED: &[Knob] = knobs![
     0.0 ride.holds[0], 0.0 ride.holds[1], 0.0 ride.holds[2], 0.0 ride.leave[0], 0.0 ride.leave[1], 0.0 ride.cross[0], 0.0 ride.cross[1], 0.0 ride.cross[2], 0.0 ride.steer, 0.0 ride.ready[0], 0.0 ride.ready[1], 0.0 ride.aim[0], 0.0 ride.aim[1], 0.0 ride.sheer[0], 0.0 ride.sheer[1], 0.0 ride.sheer[2], 0.0 ride.wait[0], 0.0 ride.wait[1], 0.0 ride.greet[0], 0.0 ride.greet[1], 0.0 ride.effort, 0.0 ride.legs[0], 0.0 ride.legs[1], 0.0 ride.legs[2], 0.0 ride.pop[0], 0.0 ride.pop[1], 0.0 ride.hop[0], 0.0 ride.hop[1], 0.0 ride.hop[2], 0.0 ride.land[0], 0.0 ride.land[1], 0.0 ride.land[2], 0.0 ride.upright, 0.0 ride.catch[0], 0.0 ride.catch[1], 0.0 ride.catch[2], 0.0 ride.catch[3], 0.0 ride.catch[4], 0.0 ride.calm, 0.0 ride.turn[0], 0.0 ride.turn[1], 0.0 ride.turn[2],
     0.0 steady.bend[0], 0.0 steady.bend[1], 0.0 steady.bend[2], 0.0 steady.brake[0], 0.0 steady.brake[1], 0.0 steady.brake[2], 0.0 steady.guide_time, 0.0 steady.follow, 0.0 course[2], 0.0 swing_from[0], 0.0 swing_from[1], 0.0 stop_trust, 0.0 trust[0], 0.0 trust[1], 0.0 steady.catch[0], 0.0 steady.catch[1], 0.0 steady.catch[2], 0.0 steady.catch[3],
-    0.0 lowest, 0.0 absorb, 0.0 flight.clear, 0.0 flight.tip, 0.0 flight.bend, 0.0 flight.reach, 0.0 flight.style[0], 0.0 flight.style[1], 0.0 flight.swing[0], 0.0 flight.swing[1], 0.0 most_edge, 0.0 pole[0], 0.0 pole[1], 0.0 most_side, 0.0 hold, 0.0 grip_reserve, 0.0 brake_side, 0.0 slip[2], 0.0 creep[0], 0.0 edge_trim[1], 0.0 slip_speed, 0.0 turn_rate, 0.0 stance_travel, 0.0 leg[0], 0.0 leg[1], 0.0 leg[2], 0.0 body_height, 0.0 leg_limits[0], 0.0 leg_limits[1], 0.0 leg_force, 0.0 leg_stop[0], 0.0 leg_stop[1], 0.0 hip_side, 0.0 hip_fore, 0.0 twist, 0.0 boot_flex, 0.0 stance_width[0], 0.0 stance_width[1], 0.0 stance_servo[0], 0.0 stance_servo[1], 0.0 waist_torque, 0.0 waist_joint[0], 0.0 waist_joint[1], 0.0 bend[0], 0.0 bend[1], 0.0 drag_area[0], 0.0 drag_area[1], 0.0 skid[1],
+    0.0 lowest, 0.0 absorb, 0.0 flight.soft, 0.0 flight.spare[0], 0.0 flight.spare[1], 0.0 flight.steep[0], 0.0 flight.steep[1], 0.0 flight.worst[0], 0.0 flight.worst[1], 0.0 flight.cushion[0], 0.0 flight.cushion[1], 0.0 flight.clear, 0.0 flight.tip, 0.0 flight.bend, 0.0 flight.reach, 0.0 flight.style[0], 0.0 flight.style[1], 0.0 flight.swing[0], 0.0 flight.swing[1], 0.0 most_edge, 0.0 pole[0], 0.0 pole[1], 0.0 most_side, 0.0 hold, 0.0 grip_reserve, 0.0 brake_side, 0.0 slip[2], 0.0 creep[0], 0.0 edge_trim[1], 0.0 slip_speed, 0.0 turn_rate, 0.0 stance_travel, 0.0 leg[0], 0.0 leg[1], 0.0 leg[2], 0.0 body_height, 0.0 leg_limits[0], 0.0 leg_limits[1], 0.0 leg_force, 0.0 leg_stop[0], 0.0 leg_stop[1], 0.0 hip_side, 0.0 hip_fore, 0.0 twist, 0.0 boot_flex, 0.0 stance_width[0], 0.0 stance_width[1], 0.0 stance_servo[0], 0.0 stance_servo[1], 0.0 waist_torque, 0.0 waist_joint[0], 0.0 waist_joint[1], 0.0 bend[0], 0.0 bend[1], 0.0 drag_area[0], 0.0 drag_area[1], 0.0 skid[1],
 ];
 
 /// The default gains with the changes named in `SET`, as `name=value name=value`.
 pub fn tuned() -> SkierTuning {
-    let mut t = SkierTuning::default();
-    for change in std::env::var("SET").unwrap_or_default().split_whitespace() {
+    change(
+        SkierTuning::default(),
+        &std::env::var("SET").unwrap_or_default(),
+    )
+}
+
+/// `t` with the changes named in `set`.
+#[allow(dead_code)]
+pub fn change(mut t: SkierTuning, set: &str) -> SkierTuning {
+    for change in set.split_whitespace() {
         let (name, value) = change.split_once('=').expect("name=value");
         let (_, at, _) = KNOBS
             .iter()
