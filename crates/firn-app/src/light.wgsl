@@ -48,6 +48,13 @@ fn terrainMap(p:vec3f)->vec3f{
     return mix(a,b,t.y);
 }
 fn terrainLight(p:vec3f)->f32{return (1.-terrainMap(p).x)*cloudShade(p);}
+// 1 where no tree grows on the mountain, so none do around it either.
+fn bareLand()->f32{return select(0.,step(.99,textureLoad(horizon,vec2i(0),0).a),frame.baked.z>0.);}
+// How much higher trees grow here than on the first mountain, m.
+fn treeRise()->f32{
+    if frame.baked.z==0. {return 0.;}
+    return round(textureLoad(horizon,vec2i(0),0).a*255.)*10.-500.;
+}
 // Shadows of fair-weather clouds that drift over the mountain. None on the
 // Test Hill and none under a closed sky.
 fn cloudShade(p:vec3f)->f32{
@@ -95,7 +102,7 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
     let d=length(p);
     let w=p+frame.eye.xyz;
     // Heights as on the first mountain. This place lies `baked.x` higher.
-    let altitude=w.y-frame.baked.x;
+    let altitude=w.y-frame.baked.x-treeRise();
     let size=frame.baked.y;
     // Rotate every octave so clearings have no shared grid axes.
     let q=mat2x2f(.8,.6,-.6,.8)*w.xz;
@@ -116,7 +123,7 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
         let piste=1.-smoothstep(.12,.5,land.z-tuft*.2);
         let density=stands+.19*habitat+.13*n.y+.095*n.x;
         let limit=1.-smoothstep(2010.,2350.,altitude+230.*(field-.5)+tuft*65.);
-        let forest=limit*smoothstep(mix(.54,.575,wild),mix(.67,.612,wild),density)*piste*smoothstep(385.,780.,d);
+        let forest=limit*smoothstep(mix(.54,.575,wild),mix(.67,.612,wild),density)*piste*(1.-bareLand())*smoothstep(385.,780.,d);
         let aspect=saturate(dot(n,normalize(vec3f(-.78,.53,.35))));
         let snow=.018+.067*tuft*tuft+.045*noise(q*.019);
         let canopy=(vec3f(.024,.068,.092)+snow*vec3f(.68,.84,1.))*(.32+aspect*1.24)+base*.046;
@@ -143,8 +150,7 @@ fn farAir(p:vec3f,c:vec3f)->vec3f{
     let valley=1.-smoothstep(1450.,2730.,altitude+field*128.);
     let blue=mix(vec3f(.084,.26,.65),vec3f(.4,.68,1.),smoothstep(2000.,32000.,d));
     let mist=mix(blue,vec3f(.41,.657,.985),valley*.72)+vec3f(.84,.61,.36)*scatter;
-    // Each ridge stands paler behind the last.
-    let optical=(.000054*d+(.05+valley*.32)*smoothstep(500.,5200.,d)+valley*.45*smoothstep(3000.,12000.,d))*frame.ambient.w/.00043;
+    let optical=(.000043*d+(.23+valley*.41)*smoothstep(0.,4000.,d)+valley*.39*smoothstep(2000.,12000.,d))*frame.ambient.w/.00043;
     return mix(c,mist,1.-exp(-optical));
 }
 
@@ -215,3 +221,4 @@ struct Screen {
     c += vec3f(.43,.66,.83)*.43*pow(mu,7.) + vec3f(1., .86, .58) * (.35 * pow(mu, 23.) + .74 * pow(mu, 96.) + 13. * smoothstep(.99956, .99973, mu));
     return vec4f(mix(c, vec3f(.39, .5, .73), frame.sun.w), 1);
 }
+fn onScreen(p: vec3f) -> vec4f {return frame.vp * vec4f(p, 1.);}

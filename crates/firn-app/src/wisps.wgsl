@@ -31,7 +31,7 @@ struct Puff {
     let toward = pow(saturate(dot(normalize(p), frame.sun.xyz)), 4.);
     let light = frame.ambient.rgb * 1.25 + frame.direct.rgb * terrainLight(p) * (.62 + .24 * uv.y + .8 * toward);
     let col = farAir(p, light * mix(vec3f(.42, .45, .52), vec3f(.95, .98, 1.), body.z));
-    return Puff(frame.vp * vec4f(p, 1), uv, vec4f(col, opacity), seed);
+    return Puff(onScreen(p), uv, vec4f(col, opacity), seed);
 }
 
 @fragment fn wisp(t: Puff) -> @location(0) vec4f {

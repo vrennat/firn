@@ -173,6 +173,21 @@ fn tuft(k: &mut Kit, at: Vec3, s: f32, lod: usize) {
 pub fn birch(k: &mut Kit, lod: usize) {
     let bark = [0.74, 0.72, 0.68, 0.3];
     let mark = [0.05, 0.045, 0.05, 0.];
+    if lod == 3 {
+        // A whole hillside of them: a stem and four frosted fans.
+        k.bar(v(0., -0.05, 0.), v(0., 0.96, 0.), 0.034, 0.008, 3, bark);
+        for i in 0..4 {
+            let side = level(i as f32 * 1.57 + k.range(-0.3, 0.3));
+            let low = k.range(0.28, 0.4);
+            let tip = side * k.range(0.17, 0.22) + Vec3::Y * k.range(0.62, 0.72);
+            let top = Vec3::Y * k.range(0.9, 1.);
+            let hidden = side.cross(Vec3::Y);
+            for s in [-1., 1.] {
+                k.face(hidden * s, [Vec3::Y * low, tip, top], mix(TWIG, SNOW, 0.35));
+            }
+        }
+        return;
+    }
     // From afar twigs, snow and marks blend into one tone each.
     let sides = [6, 4, 3][lod];
     let fat = [1., 1.25, 1.6][lod];

@@ -381,6 +381,10 @@ impl Mountain {
     pub fn lift(&self) -> f64 {
         self.heights.0 - VALLEY
     }
+    /// Height above which no tree grows, m.
+    pub fn tree_line(&self) -> f64 {
+        self.trees.none
+    }
     /// Middle of the `Piste` stamp.
     pub fn piste_x(&self, z: f64) -> Option<f64> {
         match &self.ground {
