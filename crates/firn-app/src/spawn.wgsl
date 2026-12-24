@@ -53,12 +53,15 @@ fn random(k: u32) -> f32 {
         let mass = saturate(sqrt(seed.b.w * 50.));
         let powder = 1. - smoothstep(110., 315., seed.v.w);
         let cloud = i%counts.y == 0u;
+        // A slow glide brushes up a little dust. Only fast, energetic
+        // throws sustain a high plume. Avoid a standing cloud along the boots.
+        let energy = smoothstep(1.8, 8., length(seed.v.xyz));
         let life = select(.41 + .59 * r.z, .50 + powder * 1.23, cloud);
         if t >= life || t < 0. || random(k + 9472u)>mass {
             dust[i] = Dust(vec4f(0), vec4f(0), vec4f(0));
             return;
         }
-        let loft = cfg.wind.z * (.16 + powder * 1.02);
+        let loft = cfg.wind.z * (.16 + powder * (.40 + .62 * energy));
         let spread = (r - .5) * vec3f(4.1, 3.4, 2.4) * loft;
         let tau = select(.54, .37, cloud);
         let drag = tau * (1. - exp(-t / tau));
@@ -68,16 +71,26 @@ fn random(k: u32) -> f32 {
         vel.y = mix(min(1.46, .31*vel.y), vel.y, powder) + loft * select(1.36, 1.13, cloud);
         p = root - cfg.eye.xyz + vel * drag;
         velocity = vel * exp(-t / tau) - vec3f(0., 10.8 * t, 0.);
-        p.y += .096 + powder * .03 - select(5.4, .54, cloud) * t * t;
+        p.y += .032 + powder * .062 - select(5.4, .54, cloud) * t * t;
         p.x += wind * (t - drag);
         let fade = (1. - smoothstep(.42, 1., t / life));
-        radius = (.0022 + r.y * .0041) * fade;
-        alpha = (.34 + .42*r.x) * (1.-powder*.23) * fade;
+        radius = (.0028 + r.y * r.y * .0056) * fade;
+        alpha = (.37 + .48*r.x) * (1.-powder*.24) * fade;
         if cloud {
             haze = 1.;
             suspend = cfg.wind.w * step(.45, powder);
             radius = (.178 + min(.47, t) * (.43 + r.x * .94)) * loft;
-            alpha = (.018 + .324 * powder) * fade;
+            alpha = (.012 + .18 * powder) * (.24 + .76 * energy) * fade;
+        }
+        // Allocate one coarse fragment per compact impact amongst
+        // the fines. Gravity, not suspension, brings it back down.
+        if seed.lastB.w > .5 && i%counts.y == 1u {
+            haze = 2.;
+            let kick = seed.v.xyz + (r-.5)*vec3f(3.,1.8,3.) + vec3f(0.,1.45,0.);
+            p = root - cfg.eye.xyz + kick * (.92*(1.-exp(-t/.92)));
+            p.y -= 4.905*t*t;
+            radius = (.016 + .039*r.z*r.z)*fade;
+            alpha = fade;
         }
         radius *= .56 + .44 * mass;
         alpha *= mass;
@@ -96,6 +109,6 @@ fn random(k: u32) -> f32 {
             radius = .017 + .024 * r.y;
         }
     }
-    alpha *= smoothstep(.45, 1.9, length(p)) * mix(1., smoothstep(1.5, 4.3, length(p)), haze);
+    alpha *= smoothstep(.45, 1.9, length(p)) * mix(1., smoothstep(1.5, 4.3, length(p)), select(0.,1.,haze==1.));
     dust[i] = Dust(vec4f(p, radius), vec4f(alpha, haze, r.x, time), vec4f(velocity, suspend));
 }

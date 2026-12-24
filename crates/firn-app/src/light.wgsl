@@ -12,7 +12,9 @@ struct Frame {
     grooves: vec4f,
     groom: vec4f,
     previous: mat4x4f,
-    sky: array<vec4f, 32>
+    sky: array<vec4f, 32>,
+    viewport: vec4f,
+    skiContacts: array<array<vec4f,2>,2>
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -46,6 +48,40 @@ fn terrainMap(p:vec3f)->vec2f{
 }
 fn terrainLight(p:vec3f)->f32{return 1.-terrainMap(p).x;}
 
+// At landscape scale, slope controls where snow can settle. Dipping
+// strata form ledges across the face. Sparse joints interrupt the bands
+// without using the close-up grain map or sampling individual rocks.
+fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f)->vec3f{
+    if n.y>.92 {return snow;}
+    let q=vec2f(.92*w.x+.39*w.z,w.y+.13*w.x-.07*w.z);
+    let fold=noise(w.xz*.013);
+    let seam=noise(q*vec2f(.025,.067)+fold);
+    let dist=length(w-frame.eye.xyz);
+    let close=1.-smoothstep(410.,1420.,dist);
+    let resolved=1.-smoothstep(3800.,9500.,dist);
+    let tilt=q.y+16.*fold+5.*seam;
+    var chip=0.;
+    var cleft=0.;
+    if close>0. {
+        let fissure=noise(vec2f((q.x-.25*w.y)*.43,tilt*.24));
+        let strata=noise(vec2f(q.x*.32,tilt*1.17)+fissure*.60);
+        chip=close*(.64*strata+.36*fissure-.5);
+        cleft=close*(1.-smoothstep(.008,.10,abs(fissure-.51)))*smoothstep(.27,.66,strata);
+    }
+    let bed=mix(seam,noise(vec2f(q.x*.043,tilt*.19)+.38*chip),resolved);
+    let joint=mix(.5,noise(vec2f((q.x-.21*q.y)*.138,q.y*.032)+.34*seam),resolved);
+    let shelf=smoothstep(.48,.69,bed)*smoothstep(.31,.73,seam);
+    let settle=n.y+.22*(fold-.5)+.13*(seam-.5)+.17*shelf+.087*(joint-.5)+.19*chip;
+    let cover=smoothstep(.59,.735,settle-.047*close);
+    let grain=.34*seam+.33*bed+.33*joint+.23*chip;
+    let stone=mix(vec3f(.046,.061,.094),vec3f(.30,.235,.187),grain);
+    let bevel=(.54+.48*smoothstep(.22,.68,bed)+.21*joint+.54*chip)*(1.-.34*cleft);
+    let bounce=frame.ambient.rgb*(.94+.65*n.y);
+    let key=frame.direct.rgb*lit*(.21+.96*saturate(dot(n,frame.sun.xyz)));
+    let face=mix(stone*bevel*(bounce+key),snow*(1.+.19*chip),cover);
+    return mix(face,snow,smoothstep(.81,.92,n.y));
+}
+
 fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
     let d=length(p);
     let w=p+frame.eye.xyz;
@@ -55,17 +91,18 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
     let field=noise(q*.0026);
     var c=base;
     if altitude<2470. && d>385. {
-        let tuft=noise(w.xz*.183);
-        let stands=field*.52+.28*noise(w.xz*.008+field)+.14*noise(q*.029)+.06*tuft;
+        let distant=smoothstep(720.,2300.,d);
+        let tuft=mix(noise(w.xz*.183),noise(q*.075),distant);
+        let stands=field*.48+.34*noise(w.xz*.008+field)+.13*noise(q*.024)+.05*tuft;
         let edge=max(abs(w.x-1600.),abs(w.z-1600.));
         let habitat=mix(terrainMap(p).y,.65,smoothstep(1450.,1800.,edge));
         let run=abs(w.x-2800.-94.*sin(w.z*.005)-49.*sin(w.z*.011));
         let piste=smoothstep(28.,54.,run+tuft*13.);
-        let density=stands+.21*habitat+.15*n.y+.13*n.x;
+        let density=stands+.19*habitat+.13*n.y+.095*n.x;
         let limit=1.-smoothstep(2010.,2350.,altitude+230.*(field-.5)+tuft*65.);
-        let forest=limit*smoothstep(.54,.72,density)*piste*smoothstep(385.,780.,d);
+        let forest=limit*smoothstep(.54,.67,density)*piste*smoothstep(385.,780.,d);
         let aspect=saturate(dot(n,normalize(vec3f(-.78,.53,.35))));
-        let snow=.024+.11*tuft*tuft+.055*noise(q*.073);
+        let snow=.018+.067*tuft*tuft+.045*noise(q*.019);
         let canopy=(vec3f(.024,.068,.092)+snow*vec3f(.68,.84,1.))*(.32+aspect*1.24)+base*.046;
         c=mix(c,canopy,forest);
         if w.z>3290. && frame.baked.z>0. {

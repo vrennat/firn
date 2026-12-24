@@ -157,7 +157,8 @@ impl Grooves {
             let delta = last.map_or(glam::DVec2::ZERO, |prev| point - prev.position.xz());
             // Consecutive tail stamps can have gaps. Do not join distant
             // slices, independent ski nodes or a takeoff and a landing.
-            let sweep = if delta.length() < 0.06 && delta.dot(along) > 0. {
+            let travel = delta.length();
+            let sweep = if travel < 0.06 && delta.dot(along) > 0. {
                 delta
             } else {
                 glam::DVec2::ZERO
@@ -170,6 +171,16 @@ impl Grooves {
                 continue;
             }
             let axis = (end - start).as_vec2();
+            // Even at walking speed, a ski moving almost broadside
+            // sweeps a band. A speed threshold alone leaves isolated
+            // parallel cuts every time the solver emits a new slice.
+            let lateral = delta.perp_dot(along).abs();
+            let broadside = if (0.01..0.06).contains(&travel) {
+                (lateral / travel) as f32
+            } else {
+                0.
+            };
+            let slip = m.slip.abs().max(broadside * 1.25);
             let left = m.across.xz().as_vec2();
             let width = (left.length() * m.half_width).max(0.009);
             let normal = left.normalize_or_zero();
@@ -192,7 +203,7 @@ impl Grooves {
                     data.push([
                         Vec4::new(uv.x + x, uv.y + y, axis.x, axis.y),
                         Vec4::new(normal.x, normal.y, width, SIDE),
-                        Vec4::new(m.depth[0], m.depth[1], m.slip, m.pressure),
+                        Vec4::new(m.depth[0], m.depth[1], slip, m.pressure),
                         Vec4::new(rel.x, rel.y, 0., 0.),
                     ]);
                 }
@@ -270,6 +281,45 @@ mod tests {
         g.device.poll(PollType::wait_indefinitely()).unwrap();
         bytemuck::cast_slice(&out.get_mapped_range(..).unwrap()).to_vec()
     }
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn edge_stays_continuous_across_texel_phases_and_wrap() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&gpu.device);
+        let along = DVec3::new(1., 0., 0.14).normalize();
+        let across = DVec3::Y.cross(along);
+        // The half-metre cross section straddles both wrap boundaries.
+        for phase in 0..8 {
+            let z = f64::from(phase) * f64::from(SIDE) + (0.5 + phase as f64 / 8.) / RATE;
+            let marks = (-20..=20)
+                .map(|j| SkiMark {
+                    position: DVec3::Z * z + along * (f64::from(j) * 0.023) - across * 0.05,
+                    along,
+                    across,
+                    half_width: 0.05,
+                    length: 0.023,
+                    depth: [0.003, -0.02],
+                    pressure: 50_000.,
+                    ..Default::default()
+                })
+                .collect();
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            map.stamp(&gpu, &mut encoder, DVec3::Z * z, marks, None);
+            gpu.queue.submit([encoder.finish()]);
+            let row = cross_section(&gpu, &map);
+            let dark: Vec<_> = row
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p[2] > 210)
+                .map(|(i, _)| i)
+                .collect();
+            assert!(
+                dark.len() >= 14 && dark.windows(2).all(|w| w[1] == w[0] + 1),
+                "{dark:?}"
+            );
+        }
+    }
+
     #[test]
     #[ignore = "requires a WebGPU adapter"]
     fn carved_skidded_and_deep_tracks_wrap_and_scroll() {

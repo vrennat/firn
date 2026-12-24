@@ -109,7 +109,7 @@ impl GameSession {
 
         let old_pin = self.ride.pin();
         let playback = self.ride.is_playing_back();
-        let snap = self.ride.advance_with_ticks(dt_clamped, sim_input, |tick| {
+        let snap = self.ride.advance_observed(dt_clamped, sim_input, |tick| {
             if tick.events.contains(&SimEvent::Restart) {
                 self.replay_buffer.clear();
             }

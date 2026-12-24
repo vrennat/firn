@@ -151,6 +151,38 @@ fn erode(h: &mut [f32], axis: &[f32]) {
         }
     }
 }
+// Toward the horizon a grid cell can be ten times deeper than it
+// is wide. Filter the eroded height field over both axes
+// before deriving both the normals and the long-range shadows. Vary
+// the radius continuously to avoid steps where a new tap enters.
+fn filter_relief(h: &mut [f32], axis: &[f32]) {
+    let n = axis.len();
+    for stride in [1, n] {
+        let input = h.to_vec();
+        for j in 1..n - 1 {
+            for i in 1..n - 1 {
+                let width = (axis[i + 1] - axis[i - 1]).max(axis[j + 1] - axis[j - 1]);
+                let radius =
+                    width * 0.86 * ease((axis[i].abs().max(axis[j].abs()) - 2550.) / 1650.);
+                let centre = if stride == 1 { i } else { j };
+                let k = j * n + i;
+                let mut sum = input[k];
+                let mut total = 1.;
+                for t in 1..=centre.min(n - 1 - centre) {
+                    let d = (axis[centre + t] - axis[centre - t]) * 0.5;
+                    if d >= radius {
+                        break;
+                    }
+                    let weight = 1. - ease(d / radius);
+                    sum += weight * (input[k - t * stride] + input[k + t * stride]);
+                    total += 2. * weight;
+                }
+                h[k] = sum / total;
+            }
+        }
+    }
+}
+
 fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
     let real = matches!(hill, Hill::Mountain(_));
     let center = if real {
@@ -192,25 +224,7 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
         }
     }
     erode(&mut h, &axis);
-    // On axis-aligned views a single long cell can be ten times as
-    // deep as it is wide. Suppress sub-cell channels along the short axis.
-    let original = h.clone();
-    for j in 1..n - 1 {
-        for i in 1..n - 1 {
-            let dx = axis[i + 1] - axis[i];
-            let dz = axis[j + 1] - axis[j];
-            let (stride, ratio) = if dx < dz { (1, dz / dx) } else { (n, dx / dz) };
-            let k = j * n + i;
-            let width = ((ratio * 0.52) as usize).min(7);
-            let mut weight = 1.;
-            for t in 1..=width {
-                let f = 1. - t as f32 / (width as f32 + 1.);
-                h[k] += (original[k - t * stride] + original[k + t * stride]) * f;
-                weight += 2. * f;
-            }
-            h[k] /= weight;
-        }
-    }
+    filter_relief(&mut h, &axis);
     let mut vertices = Vec::with_capacity(h.len());
     let mut indices = Vec::with_capacity(6 * n * n);
     let key = Vec2::new(sun.x, sun.z).normalize_or_zero();
@@ -396,6 +410,22 @@ pub fn fringe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn relief_filter_preserves_faces_and_suppresses_subcell_channels() {
+        let axis = [
+            -8400., -7800., -7200., -120., -60., 0., 60., 120., 7200., 7800., 8400.,
+        ];
+        let n = axis.len();
+        let mut field = vec![70.; n * n];
+        for row in field.chunks_mut(n) {
+            row[5] = 120.;
+        }
+        filter_relief(&mut field, &axis);
+        assert_eq!(field[5 * n + 5], 120.);
+        assert!(field[n + 5] < 95.);
+        assert!(field[n + 4] > 70.);
+        assert!(field.iter().all(|v| (69.99..=120.01).contains(v)));
+    }
     #[test]
     fn drainage_cuts_channels_without_raising_outlet_or_editing_play_area() {
         let axis = [-6000., -3000., 0., 3000., 6000., 9000., 12000.];

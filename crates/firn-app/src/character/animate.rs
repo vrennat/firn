@@ -237,8 +237,8 @@ pub struct Animator {
 impl Animator {
     pub fn new(tuning: &CharacterTuning) -> Self {
         let skeleton = Skeleton::new(tuning.ski_half_length);
-        let default_hand_l = DVec3::new(0.32, -0.24, 0.34);
-        let default_hand_r = DVec3::new(-0.32, -0.24, 0.34);
+        let default_hand_l = DVec3::new(0.32, -0.299, 0.389);
+        let default_hand_r = DVec3::new(-0.32, -0.299, 0.389);
         let default_pole = DVec3::new(0.0, -0.82, -0.57).normalize();
         let default_leg_d = (skeleton.thigh_len + skeleton.shank_len) * tuning.cruise_leg_ratio;
         Self {
@@ -703,10 +703,11 @@ impl Animator {
             delta_q = -delta_q;
         }
         let (mut pitch, mut yaw, mut roll) = quat_to_yxz_pitch_yaw_roll(delta_q);
-        // Relax excessive forward hunch during upright cruising, add tuck & bump/landing lag.
-        let cruise_unhunch =
-            -0.14 * upright_factor * (1.0 - (self.landing_comp.pos * 3.0).min(1.0));
-        pitch += cruise_unhunch + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012;
+        // Keep shoulders over the shovels as the hips settle back.
+        let ready = (0.045 + 0.055 * smoothstep(1., 12., speed)) * upright_factor;
+        // Small counter-rotation follows the alternating wrist lead.
+        yaw -= upright_factor * 0.034 * (t * 2.1).sin();
+        pitch += ready + tuck * 0.48 + self.torso_pitch_lag.pos + breath * 0.012;
         // Counter-roll spine slightly against pelvis hip-hike so shoulders stay poised over bumps!
         roll -= self.hip_hike_roll.pos * 0.65;
 
@@ -868,8 +869,9 @@ impl Animator {
                 )
             };
 
-            // Relaxed athletic hands forward & wide in cruising stance.
-            let mut local_target = DVec3::new(sign * 0.33, -0.24, 0.34);
+            // Let one wrist lead as the torso breathes and the edges load.
+            let lead = sign * (0.029 * (t * 2.1).sin() + 0.044 * avg_edge);
+            let mut local_target = DVec3::new(sign * 0.32, -0.299 + lead * 0.4, 0.389 + lead);
 
             // Natural inertia lag over bumps and landing absorption follow-through.
             local_target.y += arm_bump_lag_y;
@@ -879,7 +881,7 @@ impl Animator {
             }
 
             // Powder: hands wider and higher for balance in deep snow.
-            local_target += DVec3::new(sign * 0.12, 0.11, -0.04) * powder_factor;
+            local_target += DVec3::new(sign * 0.092, 0.055, -0.024) * powder_factor;
 
             // Deep carve: inside hand drops outward & toward snow; outside stays forward.
             if inside_side == Some(side_idx) {
@@ -963,9 +965,9 @@ impl Animator {
 
             // Elbow pole: points backward & outward in athletic stance, pulls in & down in tuck.
             let elbow_local_pole = DVec3::new(
-                sign * (0.58 * (1.0 - 0.65 * tuck)),
-                -0.25 - 0.35 * tuck,
-                -0.78,
+                sign * (0.209 + 0.16 * flail) * (1.0 - 0.65 * tuck),
+                -0.62,
+                -0.74,
             )
             .normalize();
             let elbow_pole_world = spine3_tf.q * elbow_local_pole;
@@ -982,7 +984,10 @@ impl Animator {
 
             world[b_upper.idx()] = RigidTransform::new(shoulder_p, arm_sol.upper_q);
             world[b_fore.idx()] = RigidTransform::new(arm_sol.mid, arm_sol.lower_q);
-            let hand_tf = RigidTransform::new(arm_sol.end, arm_sol.lower_q);
+            // Cock the wrist as the grip trails. Continuing the forearm
+            // straight through the glove leaves the fingers pointing down.
+            let grip_q = arm_sol.lower_q * DQuat::from_rotation_x(-0.40 * (1. - tuck));
+            let hand_tf = RigidTransform::new(arm_sol.end, grip_q);
             world[b_hand.idx()] = hand_tf;
 
             let grip_offset = self.skeleton.local_offset(b_hand, b_pole);
@@ -1011,9 +1016,9 @@ impl Animator {
                 (DVec3::NEG_Y * 0.55 + trail_back * 0.52 + trail_out * 0.65).normalize()
             } else {
                 let inertia = -self.filtered_accel * 0.015;
-                (DVec3::NEG_Y * (0.86 - 0.30 * speed_sweep)
-                    + trail_back * (0.42 + 0.42 * speed_sweep)
-                    + trail_out * 0.24
+                (DVec3::NEG_Y * (0.78 - 0.32 * speed_sweep + lead)
+                    + trail_back * (0.56 + 0.39 * speed_sweep - lead)
+                    + trail_out * (0.185 + 1.75 * lead)
                     + inertia)
                     .normalize_or_zero()
             };
@@ -1060,6 +1065,9 @@ impl Animator {
                 trail_world_dir
             };
 
+            // A trailing basket should skim uphill snow, even on a traverse.
+            // Pivot at the grip so the shaft keeps its full length.
+            let pole_dir = clear_snow(grip_p, pole_dir, self.skeleton.pole_len, view.ground);
             let pole_q = limb_frame(pole_dir, spine3_tf.q * DVec3::Z);
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q);
         }
@@ -1410,6 +1418,27 @@ impl Animator {
             out[child_b.idx()] = out[parent_b.idx()].compose(skel.local_bind(parent_b, child_b));
         }
     }
+}
+
+fn clear_snow(grip: DVec3, dir: DVec3, length: f64, ground: &dyn Fn(f64, f64) -> f64) -> DVec3 {
+    let buried = |axis: DVec3| {
+        let tip = grip + length * axis;
+        tip.y < ground(tip.x, tip.z)
+    };
+    if !buried(dir) {
+        return dir;
+    }
+    let mut low = dir;
+    let mut high = (dir.with_y(0.).normalize_or(DVec3::NEG_Z) + DVec3::Y).normalize();
+    for _ in 0..9 {
+        let mid = (low + high).normalize();
+        if buried(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    high
 }
 
 fn substep_spring(spring: &mut DampedSpring3, target: DVec3, omega: f64, zeta: f64, dt: f64) {

@@ -14,7 +14,8 @@ struct Dust {
 @group(0) @binding(0) var<uniform> grid: Grid;
 @group(0) @binding(1) var<storage, read_write> cells: array<atomic<u32>>;
 @group(0) @binding(2) var<storage, read> particles: array<Dust>;
-@group(0) @binding(3) var lit: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(3) var<storage,read_write> bounds:array<atomic<u32>,8>;
+@group(0) @binding(4) var lit: texture_storage_3d<rgba8unorm, write>;
 
 const size = vec3i(112, 64, 144);
 fn index(p: vec3i) -> i32 {
@@ -35,6 +36,17 @@ fn splat(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) thre
     let r = clamp(d.p.w * 10., 1.7, 10.);
     let width = i32(ceil(r)) * 2;
     let start = vec3i(floor(centre)) - width / 2;
+    if any(start>=size) || any(start+width<=vec3i(0)) {return;}
+    if thread==0u {
+        // One conservative box per parcel, padded for trilinear taps.
+        // Encode the lower end from the far face so zero clears both.
+        let lo=vec3u(size-max(start-1,vec3i(0)));
+        let hi=vec3u(min(start+width+1,size));
+        for(var axis=0u;axis<3u;axis++){
+            atomicMax(&bounds[axis],lo[axis]);
+            atomicMax(&bounds[axis+4u],hi[axis]);
+        }
+    }
     for (var i = i32(thread); i < width * width * width; i += 64) {
         let p = start + vec3i(i%width, (i / width)%width, i / (width * width));
         if !inside(p) {

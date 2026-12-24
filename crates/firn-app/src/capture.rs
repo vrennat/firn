@@ -1,3 +1,4 @@
+mod robot;
 use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
@@ -51,6 +52,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         sample_count: 1,
         view_formats: &[],
     });
+    if name.starts_with("robot-") {
+        return robot::run(name, out, frames, &gpu, &texture, renderer);
+    }
     let mut ride = match name {
         "groomed-carve" | "sled" | "vista" => Ride::new(Lane::Groomed),
         "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
@@ -228,7 +232,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             let mut last = t;
             let mut worst = 0.;
             let mut ticks = 0;
-            let s = ride.advance_observed(1. / 60., Default::default(), || {
+            let s = ride.advance_observed(1. / 60., Default::default(), |_| {
                 let now = Instant::now();
                 worst = f64::max(worst, (now - last).as_secs_f64() * 1e6);
                 ticks += 1;

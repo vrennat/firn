@@ -28,8 +28,9 @@ fn peak(i:u32)->Summit{
 // Intersection of the pixel ray with a camera-relative triangle. Clamp
 // to its boundary for partly covered pixels whose centres miss the face.
 fn weights(pixel:vec2f,a:vec3f,b:vec3f,c:vec3f)->vec3f{
-    let aspect=length(frame.inverse[0].xyz)/length(frame.inverse[1].xyz);
-    let uv=pixel/(frame.groom.w*vec2f(aspect,1.));
+    // A banked camera mixes the projection's X and Y basis lengths.
+    // Reconstruct the same ray used for rasterization, even at roll.
+    let uv=pixel*frame.viewport.zw;
     let ray=(frame.inverse*vec4f(uv*vec2f(2,-2)+vec2f(-1,1),0,1)).xyz;
     let u=b-a;
     let v=c-a;
@@ -37,7 +38,11 @@ fn weights(pixel:vec2f,a:vec3f,b:vec3f,c:vec3f)->vec3f{
     let det=dot(q,u);
     if abs(det)<1e-9 {return vec3f(1,0,0);}
     let yz=vec2f(dot(q,-a),dot(cross(-a,u),ray))/det;
-    let k=saturate(vec3f(1.-yz.x-yz.y,yz));
+    // Preserve derivatives across helper lanes on well resolved snow.
+    // Clamping each lane to a different triangle edge breaks rib filtering.
+    let bary = vec3f(1.-yz.x-yz.y,yz);
+    if all(bary >= vec3f(-.65)) && length(a)<24. {return bary;}
+    let k=saturate(bary);
     return k/(k.x+k.y+k.z);
 }
 @fragment fn stillLand(f:Face)->@location(0) vec4f{

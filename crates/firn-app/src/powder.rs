@@ -12,6 +12,7 @@ use wgpu::*;
 pub struct Powder {
     grid: Buffer,
     cells: Buffer,
+    bounds: Buffer,
     splat: ComputePipeline,
     deposit: BindGroup,
     shade: ComputePipeline,
@@ -24,6 +25,7 @@ pub struct Powder {
 impl Powder {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light, dust: &Buffer) -> Self {
         let grid = buffer(d, 32, BufferUsages::UNIFORM);
+        let bounds = buffer(d, 32, BufferUsages::STORAGE);
         let cells = buffer(d, 112 * 64 * 144 * 4, BufferUsages::STORAGE);
         let volume = d.create_texture(&TextureDescriptor {
             label: Some("powder light"),
@@ -60,6 +62,7 @@ impl Powder {
                 grid.as_entire_binding(),
                 cells.as_entire_binding(),
                 dust.as_entire_binding(),
+                bounds.as_entire_binding(),
             ],
         );
         let scatter = d.create_bind_group(&BindGroupDescriptor {
@@ -75,7 +78,7 @@ impl Powder {
                     resource: cells.as_entire_binding(),
                 },
                 BindGroupEntry {
-                    binding: 3,
+                    binding: 4,
                     resource: BindingResource::TextureView(&lit),
                 },
             ],
@@ -94,6 +97,11 @@ impl Powder {
                     sample_type: TextureSampleType::Depth,
                     view_dimension: TextureViewDimension::D2,
                     multisampled: true,
+                },
+                BindingType::Buffer {
+                    ty: BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
                 },
             ],
         );
@@ -130,6 +138,7 @@ impl Powder {
         Self {
             grid,
             cells,
+            bounds,
             splat,
             deposit,
             shade,
@@ -160,6 +169,7 @@ impl Powder {
             bytemuck::cast_slice(&[origin.extend(copies as f32), sun]),
         );
         enc.clear_buffer(&self.cells, 0, None);
+        enc.clear_buffer(&self.bounds, 0, None);
         for (slot, pipeline, group, [x, y, z]) in [
             (18, &self.splat, &self.deposit, [count as u32, 1, 1]),
             (19, &self.shade, &self.scatter, [28, 16, 36]),
@@ -182,6 +192,7 @@ impl Powder {
                     BindingResource::TextureView(&self.lit),
                     BindingResource::Sampler(&self.sampler),
                     BindingResource::TextureView(&t.depth),
+                    self.bounds.as_entire_binding(),
                 ],
             );
             let mut p = enc.begin_render_pass(&RenderPassDescriptor {

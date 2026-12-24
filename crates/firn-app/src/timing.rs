@@ -41,6 +41,7 @@ pub struct Timer {
     waiting: bool,
     mapping: bool,
     ready: Arc<AtomicU32>,
+    span: Arc<AtomicU32>,
 }
 impl Timer {
     #[cfg(not(target_arch = "wasm32"))]
@@ -70,6 +71,7 @@ impl Timer {
             mapping: false,
             ready: Default::default(),
             active: Default::default(),
+            span: Default::default(),
         })
     }
     pub fn writes(&self, slot: u32) -> Option<RenderPassTimestampWrites<'_>> {
@@ -121,6 +123,7 @@ impl Timer {
         enc.copy_buffer_to_buffer(&self.resolve, 0, &self.read, 0, N as u64 * 16);
         let read = self.read.clone();
         let result = self.result.clone();
+        let span = self.span.clone();
         let scale = g.queue.get_timestamp_period() * 1e-6;
         let previous = result.lock().unwrap().take();
         enc.map_buffer_on_submit(&self.read, MapMode::Read, .., move |ok| {
@@ -128,10 +131,23 @@ impl Timer {
             if ok.is_ok() {
                 if let Ok(view) = read.get_mapped_range(..) {
                     let ns: &[u64] = bytemuck::cast_slice(&view);
+                    let mut begin = u64::MAX;
+                    let mut end = 0;
                     for (i, pair) in ns.as_chunks::<2>().0.iter().enumerate() {
                         if active & (1 << i) != 0 {
+                            if pair[0] == 0 || pair[1] < pair[0] {
+                                begin = 0;
+                            } else {
+                                begin = begin.min(pair[0]);
+                                end = end.max(pair[1]);
+                            }
                             ms[i] = pair[1].saturating_sub(pair[0]) as f32 * scale;
                         }
+                    }
+                    // Pass intervals overlap on tile GPUs. Report the union's
+                    // outer endpoints, never a sum of individual durations.
+                    if begin > 0 && end > begin {
+                        span.store(((end - begin) as f32 * scale).to_bits(), Ordering::Release);
                     }
                 }
                 read.unmap();
@@ -145,6 +161,11 @@ impl Timer {
         });
         g.queue.submit([enc.finish()]);
         self.mapping = true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn span_ms(&self) -> Option<f32> {
+        let value = f32::from_bits(self.span.load(Ordering::Acquire));
+        (value > 0.).then_some(value)
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn sample(&self) -> Option<[f32; N]> {

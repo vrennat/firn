@@ -587,23 +587,27 @@ impl Ride {
     /// collecting every event raised across all ticks and returning an
     /// interpolated snapshot for rendering.
     pub fn advance(&mut self, dt: f64, input: InputFrame) -> Snapshot {
-        self.advance_observed(dt, input, || {})
+        self.advance_observed(dt, input, |_| {})
     }
 
-    /// Same as [`Self::advance`], calling `after_tick` after each 1 ms tick.
+    /// Same as [`Self::advance`], calling `after_tick` with the state after each
+    /// 1 ms tick.
     pub fn advance_observed(
         &mut self,
         dt: f64,
         input: InputFrame,
-        mut after_tick: impl FnMut(),
+        after_tick: impl FnMut(&Snapshot),
     ) -> Snapshot {
-        self.advance_with_ticks(dt, input, |_| after_tick())
+        self.advance_driven(dt, |_| input, after_tick)
     }
 
-    pub(crate) fn advance_with_ticks(
+    /// Asks `drive` for the controls before each tick, so that a pilot reads the
+    /// latest state even within a frame. In a frame too short for a tick, `drive`
+    /// is asked once and its buttons are kept for the next one.
+    pub fn advance_driven(
         &mut self,
         dt: f64,
-        input: InputFrame,
+        mut drive: impl FnMut(&Self) -> InputFrame,
         mut after_tick: impl FnMut(&Snapshot),
     ) -> Snapshot {
         let clamped = dt.clamp(0., 0.05);
@@ -619,10 +623,12 @@ impl Ride {
         let ticks = ((self.remainder + 1e-13) / TICK).floor() as usize;
         self.remainder = (self.remainder - ticks as f64 * TICK).max(0.0);
         if ticks == 0 && self.playback.is_none() {
-            self.pending_buttons = self.pending_buttons.with(input.buttons);
+            let buttons = drive(self).buttons;
+            self.pending_buttons = self.pending_buttons.with(buttons);
         }
         let mut events = Vec::new();
         for _ in 0..ticks {
+            let input = drive(self);
             let buttons = input
                 .buttons
                 .with(std::mem::take(&mut self.pending_buttons));
