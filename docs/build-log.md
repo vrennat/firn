@@ -84,6 +84,8 @@ Next after these: the two-Mac multiplayer trial, stage 1 of
 | Cloud shadows drift over the mountain on clear days, and only over the picture, not the snow | They give the open slopes something that moves and show how large they are | Agent (Claude) |
 | A Terrain Park with nine lanes (`data/mountains/park.ron`, `docs/parks.md`). Nobody draws a jump: a skier glides down the lane on paper, and each lip and landing is shaped for the speed they arrive at | Playtest: "testing out different jumps", "a terrain park set up". Robots ride every part 13 ways, 455 tries and 9 laps from the top without pushing: no falls. A full tuck all the way down overshoots the last jump of the step line and the table line | the player asked; shapes by Agent (Claude) |
 | A landing is as soft for a slow skier as for one 5 % too fast and then gets firmer, not equally soft for every speed | Ground that stays soft has nearly the shape of the flight itself. At 1.22 times the speed the big air then carried 99 m and landed like 4.4 m; now it lands like 3.3 m and holds | Agent (Claude) |
+| Rails, boxes and a log can be slid (`crates/firn-sim/src/grind`, `docs/rails.md`), with 18 of them in the park. A mode of its own takes over from the skiing controller there | Playtest: "jumps and grinds and half pipes", "a lot of dedicated work". The controller for snow keeps balance with edges, which steel does not have. Of 270 normal tries by robots all got on and none fell, of 216 with 40 cm or 10° of error the same, of 216 wild ones 70 got on and 5 fell (one run each) | the player asked; Agent (Claude) chose how |
+| A knock against the side of a rail is a fall only above 6 m/s | From 3 m/s on it was one, so a 10 m/s skier who drifted into a rail at 17° fell. Now robots at 2 to 6 m/s and up to 90° stay up | Agent (Claude) |
 | In a park, holding restart goes back to the run-in of the part just tried (`Terrain::again`), and to the top of the lane after the last one. A pin still wins | Trying one jump again should take seconds, not a lap. A fall counts where the skier fell, not where the body slid to | Agent (Claude) |
 | Lips and landings are painted with dye in a layer of its own (`dye.wgsl`), and groomed snow is never drawn as bare rock | From 35 m away a white lip on white snow could not be seen, least of all in a storm | Agent (Claude) |
 | Three more mountains: The Kiln (a volcano out of the frozen sea), Stormglass (two icy ravines) and Paperwood (low birch hills), with 16 drops. The plan for twelve places is `docs/places.md` | the player asked for "a dozen different mountains and parks", based on real places and games. Kiln and Stormglass are shaped from public domain USGS elevation data, Paperwood is made up. Sources, areas and credits stand in `docs/places.md`. Robots went from every start to the valley | the player asked; Agent (Claude) |
@@ -189,6 +191,9 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Unverified
 
+- **Rails under a player's hands**: only robots with a key or two at a time and still
+  pictures have judged them so far. Frame times in the garden have not been measured
+  at the player's window size, and the browser build has not been tried with rails.
 - **Real controller rumble on macOS**: `haptics/macos.rs` compiles and its unit
   test passes, but physical rumble on a real Mac controller is not confirmed.
 - **Fullscreen and controller unplugging**: `F11` / Display fullscreen toggle

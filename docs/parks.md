@@ -78,7 +78,7 @@ the steepest bank between each two, and a test stops it at 64 degrees.
 | `Rollers((name, count, pitch, beat, lift))` | Waves, `beat` seconds apart. `lift` 1 just takes the weight off the skis |
 | `Turns((name, count, pitch, bank, sweep))` | Banked turns. The usual skier rides where the snow is `bank` degrees steep |
 | `Hits((name, count, pitch, beat, side, width, soft))` | Small kickers left and right in a shallow gully |
-| `Garden((name, pitch, length))` | Firm, even snow for rails and boxes |
+| `Garden((name, pitch, length, rails: [..]))` | Firm, even snow with rails and boxes on it. See `docs/rails.md` |
 | `Pipe((..))`, `Wall((..))` | A halfpipe and a quarterpipe, in `park/pipe.rs` |
 
 A `Jump` has a `name` and:

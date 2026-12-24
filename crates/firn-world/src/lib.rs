@@ -7,6 +7,7 @@ mod markers;
 mod miniature;
 mod mountain;
 pub mod park;
+pub mod rails;
 #[cfg(feature = "fit")]
 pub mod real;
 mod sample;
@@ -46,6 +47,7 @@ mod maps;
 mod snow;
 pub use cache::{WorldDecode, is_current};
 use firn_sim::{
+    grind::Rail,
     sim::Spawn,
     snow::{ContactProfile, SurfaceDesc},
     terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain},
@@ -73,6 +75,7 @@ pub struct World {
     grid: Vec<Sample>,
     snow: snow::Snow,
     drops: Vec<DropPoint>,
+    rails: rails::Rails,
 }
 fn weights(x: f64, z: f64, step: f64, n: usize) -> [(usize, f64); 4] {
     let axis = |p: f64| {
@@ -127,8 +130,9 @@ impl World {
         world.furnish();
         world
     }
-    /// Puts down trees, rocks, scenery and drop points.
+    /// Puts down rails, trees, rocks, scenery and drop points.
     fn furnish(&mut self) {
+        self.rails = rails::Rails::build(self);
         self.props = scenery::Props::build(self);
         self.placement = maps::Placement::build(self);
         self.update_drops();
@@ -231,10 +235,15 @@ impl World {
 impl Terrain for World {
     #[inline]
     fn surface(&self, x: f64, z: f64) -> SurfacePoint {
-        match &self.side.park {
+        let mut point = match &self.side.park {
             Some(park) => park.surface(x, z),
             None => sample::sample(&self.grid, self.side.n(), x, z),
-        }
+        };
+        self.rails.heap(x, z, &mut point);
+        point
+    }
+    fn rails(&self) -> &[Rail] {
+        &self.rails.all
     }
     fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
         let p = self.snow.parts(x, z);

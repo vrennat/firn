@@ -153,6 +153,9 @@ impl Synth {
                     );
                 }
                 SoundEvent::Ui(ui) => self.ui.menu(ui, &self.config.ui),
+                SoundEvent::Rail { matter, speed, off } => {
+                    self.impacts.rail(matter, speed, off, &self.config.rail)
+                }
                 other => self.impacts.event(other, &self.config.impacts),
             }
         }
@@ -190,7 +193,8 @@ impl Synth {
             }
             let prev = self.prev_ski_load[i];
             let delta = ski.load - prev;
-            let on_snow = ski.attached && !self.state.airborne && ski.load > 0.;
+            let on_snow =
+                ski.attached && !self.state.airborne && ski.load > 0. && ski.rail.is_none();
             if on_snow
                 && ski.speed > 0.
                 && prev > 0.

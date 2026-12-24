@@ -563,6 +563,7 @@ impl Renderer {
             .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
         self.ranges.prepare(g, ride, sun, &mut self.light);
         self.objects.place_flags(ride);
+        self.objects.rails.place(&g.device, ride);
         self.objects.scenery.place(&g.device, ride);
         self.dye.place(g, ride);
         let vp = view.matrix(w as f32 / h as f32);

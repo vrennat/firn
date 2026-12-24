@@ -2,7 +2,8 @@
 //! that every part is built for the speed they really arrive at.
 
 use super::flight::{Flying, Glider, Landing, STEP, impact};
-use super::parts::{Garden, Hits, Jump, Lane, Part, Pipe, Rollers, Turns};
+use super::parts::{Garden, Hits, Jump, Lane, Part, Pipe, Rollers, Spot, Turns};
+use crate::rails::Placed;
 use firn_sim::math::{
     G, PI, asin, atan, clamp, cos, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt, tan,
 };
@@ -200,6 +201,7 @@ pub struct Line {
     /// middle the way down goes there, m.
     pub speeds: Vec<f64>,
     pub ways: Vec<f64>,
+    pub(crate) rails: Vec<Placed>,
 }
 
 /// The skier on the way down, and the lane so far.
@@ -640,18 +642,34 @@ impl Walk<'_> {
 
     fn garden(&mut self, garden: &Garden) {
         self.slope(-garden.pitch.to_radians(), 4.0);
-        let (start, speed) = (self.z(), self.speed);
+        let start = self.z();
         self.straight(garden.length);
-        self.line.features.push(Feature {
-            name: garden.name.clone(),
-            start,
-            at: start,
-            end: self.z(),
-            speed,
-            half: self.lane.half,
-            side: 0.0,
-            sort: Sort::Garden,
-        });
+        self.line
+            .rails
+            .extend(garden.rails.iter().map(|spot| Placed {
+                at: (self.lane.x + spot.side, start + spot.at),
+                turn: spot.turn,
+                rail: spot.rail.clone(),
+            }));
+        // Rails side by side are one row.
+        let mut rows: Vec<f64> = garden.rails.iter().map(|r| r.at).collect();
+        rows.sort_by(f64::total_cmp);
+        rows.dedup();
+        for at in rows {
+            let row = garden.rails.iter().filter(|r| r.at == at);
+            let names: Vec<_> = row.clone().map(|r| r.rail.name.as_str()).collect();
+            let at = start + at;
+            self.line.features.push(Feature {
+                name: names.join(", "),
+                start: at - row.clone().map(|r| r.rail.lip.run).fold(0.0, fmax),
+                at,
+                end: at + row.map(|r: &Spot| r.rail.length()).fold(0.0, fmax),
+                speed: self.line.speeds[(at / STEP) as usize],
+                half: self.lane.half,
+                side: 0.0,
+                sort: Sort::Garden,
+            });
+        }
     }
 
     /// Down to the bottom of the hill, and up a bank there to stop on.

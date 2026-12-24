@@ -23,7 +23,11 @@ struct Object {
     let bare=atlas.z*step(.85,color.w);
     let tint=mix(color.rgb,vec3f(.012,.074,.056),bare);
     let normal = rot * n.xz;
-    return Object(frame.vp * vec4f(p, 1), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(.065, atlas.z, max(color.w,0.)*(1.-bare), max(-color.w,0.)), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
+    // From 2 up it is not snow that lies on it but how much it shines.
+    let metal = color.w >= 2.;
+    let snow = select(max(color.w, 0.) * (1. - bare), 0., metal);
+    let shine = select(.065, color.w - 2., metal);
+    return Object(onScreen(p), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(shine, atlas.z, snow, max(-color.w, 0.)), axis.zw, vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2), vec3f(axis.xy, atlas.x));
 }
 
 fn atlasSample(t: Object) -> vec4f {

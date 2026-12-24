@@ -58,6 +58,7 @@ pub struct Objects {
     fringe_cell: Option<glam::IVec2>,
     /// The flags and the number of the hill they stand on.
     flags: (u64, Vec<Flag>),
+    pub rails: crate::rails::Rails,
     pub scenery: crate::scenery::Scenery,
     trees: BindGroup,
     empty: BindGroup,
@@ -143,6 +144,7 @@ impl Objects {
             fringe: Vec::new(),
             fringe_cell: None,
             flags: (0, Vec::new()),
+            rails: Default::default(),
             scenery: crate::scenery::Scenery::new(d, scene, light),
             trees,
             empty,
@@ -193,6 +195,7 @@ impl Objects {
             let n = pl.truncate().length().max(1e-6);
             pl / n
         });
+        self.rails.update(&g.queue, eye, &planes);
         for b in &mut self.batches_scratch {
             b.clear();
         }
@@ -327,6 +330,7 @@ impl Objects {
                 mesh.draw(p, r.clone());
             }
         }
+        self.rails.draw(p);
         self.scenery.draw(p, stage);
     }
 }

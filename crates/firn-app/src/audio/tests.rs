@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::thread;
 
 use firn_sim::glam::DVec3;
+use firn_sim::grind::Matter;
 use firn_sim::math::Pcg32;
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
@@ -185,6 +186,7 @@ fn make_carve_state(
         spray_rate: 4.0,
         hardness,
         surface,
+        rail: None,
         pan,
     };
     SoundState {
@@ -257,6 +259,12 @@ fn sixty_seconds_random_parameters_no_nan_denormal_or_clip() {
                     spray_rate: rng.range(0.0, 40.0) as f32,
                     hardness: rng.range(0.0, 1.0) as f32,
                     surface: kind,
+                    rail: [
+                        None,
+                        Some(Matter::Steel),
+                        Some(Matter::Plastic),
+                        Some(Matter::Wood),
+                    ][(rng.next_u32() % 4) as usize],
                     pan: if i == 0 { -0.5 } else { 0.5 },
                 }
             }),
@@ -703,6 +711,7 @@ fn loudest_tone(config: AudioConfig, surface: SurfaceKind, speed: f32) -> (f32, 
             _ => 0.55,
         },
         surface,
+        rail: None,
         pan,
     };
     let mut synth = Synth::new(SR, config);
@@ -1117,4 +1126,102 @@ fn edge_follows_the_loaded_ski() {
         };
         assert!(power(i) > power(1 - i) * 2.);
     }
+}
+
+/// Level of a skier on a rail, or on groomed snow.
+fn on_a_rail(rail: Option<Matter>, speed: f32) -> (Vec<f32>, f32) {
+    let mut m = Synth::new(SR, AudioConfig::default());
+    let mut s = make_carve_state(SurfaceKind::Groomed, 0.55, speed, 0., 0.);
+    s.airspeed = 0.;
+    for ski in &mut s.skis {
+        ski.side_force = 0.;
+        ski.spray_rate = 0.;
+        ski.load = 420.;
+        ski.rail = rail;
+    }
+    m.set_state(s);
+    let mut buf = vec![0.; 96000];
+    m.render(&mut buf);
+    let level = rms_range(&buf, 16000, 48000);
+    (buf, level)
+}
+
+#[test]
+fn steel_plastic_and_wood_each_sound_their_own() {
+    let snow = on_a_rail(None, 11.).0;
+    let all = [Matter::Steel, Matter::Plastic, Matter::Wood].map(|m| on_a_rail(Some(m), 11.));
+    let bright = all.each_ref().map(|(buf, _)| spectral_centroid_hz(buf, SR));
+    // Steel rings brightest and wood rumbles.
+    assert!(bright[0] > 1.3 * bright[1], "{bright:?}");
+    assert!(bright[1] > 1.1 * bright[2], "{bright:?}");
+    for (matter, (buf, level)) in [Matter::Steel, Matter::Plastic, Matter::Wood]
+        .iter()
+        .zip(&all)
+    {
+        assert!((0.03..0.3).contains(level), "{matter:?}: {level}");
+        assert!(*buf != snow);
+        let slow = on_a_rail(Some(*matter), 4.).1;
+        assert!(
+            slow < 0.8 * level,
+            "{matter:?}: {slow} at 4 m/s, {level} at 11"
+        );
+    }
+}
+
+#[test]
+fn snow_goes_quiet_on_a_rail() {
+    let config = AudioConfig {
+        rail: crate::audio::config::RailConfig {
+            slide: [0.; 3],
+            ..AudioConfig::default().rail
+        },
+        ..AudioConfig::default()
+    };
+    let mut m = Synth::new(SR, config);
+    let mut s = make_carve_state(SurfaceKind::Groomed, 0.55, 12., 0., 0.);
+    s.airspeed = 0.;
+    for ski in &mut s.skis {
+        ski.rail = Some(Matter::Steel);
+    }
+    m.set_state(s);
+    let mut buf = vec![0.; 48000];
+    m.render(&mut buf);
+    assert_eq!(rms_range(&buf, 12000, 24000), 0.);
+}
+
+#[test]
+fn a_rail_in_the_game_is_heard_and_getting_on_knocks() {
+    let mut snap = Snapshot {
+        mode: SkierMode::Skiing,
+        ..Snapshot::default()
+    };
+    snap.velocity = DVec3::Z * 11.;
+    for ski in &mut snap.skis {
+        ski.attached = true;
+    }
+    snap.grind.on = true;
+    snap.grind.matter = Matter::Plastic;
+    snap.grind.load = [400., 300.];
+    let state = SoundState::from_snapshot(&snap, Ambience::default(), 0.0);
+    for (ski, load) in state.skis.iter().zip([400., 300.]) {
+        assert_eq!((ski.rail, ski.load), (Some(Matter::Plastic), load));
+    }
+    let thump = SimEvent::Landing { speed: 2. };
+    assert_eq!(SoundEvent::from_sim_event(&thump, &snap, 0.), None);
+    let knock = |event: SimEvent| {
+        let mut m = Synth::new(SR, AudioConfig::default());
+        m.push_event(SoundEvent::from_sim_event(&event, &snap, 0.).unwrap());
+        let mut buf = vec![0.; 24000];
+        m.render(&mut buf);
+        rms_range(&buf, 0, 6000)
+    };
+    let matter = Matter::Steel;
+    let hard = knock(SimEvent::RailOn { matter, speed: 3. });
+    let soft = knock(SimEvent::RailOn { matter, speed: 0.4 });
+    let off = knock(SimEvent::RailOff {
+        matter,
+        exit: firn_sim::grind::Exit::End,
+    });
+    assert!(hard > soft && soft > 0.002, "{hard} {soft}");
+    assert!(off > 0.002 && off < hard, "{off} against {hard}");
 }

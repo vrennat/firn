@@ -2,6 +2,7 @@
 //! worked out from the speed skiers arrive at.
 
 pub use super::pipe::{Pipe, Wall};
+use firn_sim::grind::Plan as Rail;
 use serde::Deserialize;
 
 /// A lane from the top down.
@@ -124,11 +125,32 @@ pub struct Hits {
     pub soft: f64,
 }
 
-/// Firm, even snow for rails and boxes.
+/// Firm, even snow with rails and boxes on it.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Garden {
     pub name: String,
     pub pitch: f64,
     pub length: f64,
+    #[serde(default)]
+    pub rails: Vec<Spot>,
+}
+
+/// Where a rail stands in a garden: metres down it and to the skier's left, and
+/// degrees it points to the left.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spot {
+    pub at: f64,
+    pub side: f64,
+    #[serde(default)]
+    pub turn: f64,
+    pub rail: Rail,
+}
+
+impl Spot {
+    pub(super) fn fits(&self, length: f64) -> bool {
+        let start = self.at - self.rail.lip.run;
+        crate::rails::sound(&self.rail) && start >= 0.0 && self.at + self.rail.length() < length
+    }
 }
