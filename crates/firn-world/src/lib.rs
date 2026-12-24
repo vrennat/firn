@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub use firn_sim;
 mod generate;
+pub mod park;
 #[cfg(feature = "fit")]
 pub mod real;
 mod sample;

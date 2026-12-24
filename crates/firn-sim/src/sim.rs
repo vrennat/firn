@@ -329,12 +329,15 @@ impl Sim {
             let before = self.held;
             self.held += TICK;
             if before < self.falls.hold && self.held >= self.falls.hold {
-                let to = self.pin.unwrap_or(self.stable[0]);
-                let to = if self.thrown && self.pin.is_none() {
-                    self.landing(terrain)
-                } else {
-                    to
-                };
+                let to = self.pin.unwrap_or_else(|| {
+                    let (last, at) = if self.thrown {
+                        let down = self.landing(terrain);
+                        (down, DVec3::new(down.x, 0.0, down.z))
+                    } else {
+                        (self.stable[0], self.snapshot.com)
+                    };
+                    terrain.again(at.x, at.z).unwrap_or(last)
+                });
                 self.restart(terrain, to);
                 // Holding on does not restart again.
                 self.held = self.falls.hold;
