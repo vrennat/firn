@@ -162,7 +162,7 @@ impl HandleEngine {
         let (intensity, sharpness) = side_to_core_haptics(side);
         if intensity <= 0.005 {
             if self.running && self.last_intensity > 0.005 {
-                let _ = self.send_dynamic(0.0, 0.2);
+                let _ = self.send_dynamic(0.0, 0.0);
                 self.last_intensity = 0.0;
             }
             return;
@@ -208,7 +208,7 @@ impl HandleEngine {
                 let b: Retained<AnyObject> = msg_send![
                     b,
                     initWithParameterID: CHHapticDynamicParameterIDHapticSharpnessControl,
-                    value: sharpness.clamp(0.0, 1.0),
+                    value: sharpness.clamp(-1.0, 1.0),
                     relativeTime: CH_HAPTIC_TIME_IMMEDIATE
                 ];
                 (a, b)
@@ -418,9 +418,10 @@ fn side_to_core_haptics(side: SideRumble) -> (f32, f32) {
     let high = side.high.clamp(0.0, 1.0);
     let intensity = (low * low + high * high).sqrt().min(1.0);
     let sharpness = if low + high > 1e-4 {
-        (0.08 + 0.88 * (high / (low + high))).clamp(0.0, 1.0)
+        // SharpnessControl is a signed adjustment to the event’s base of 0.5.
+        0.88 * (high / (low + high) - 0.5)
     } else {
-        0.2
+        0.0
     };
     (intensity, sharpness)
 }
@@ -585,4 +586,12 @@ fn create_continuous_player(engine: &AnyObject) -> Option<Retained<AnyObject>> {
         unsafe { msg_send![engine, createPlayerWithPattern: &*pattern, error: &mut player_err] }
     };
     player
+}
+
+#[test]
+fn dynamic_sharpness_offsets_the_neutral_event_in_both_directions() {
+    let offset = |low, high| side_to_core_haptics(SideRumble { low, high }).1;
+    assert!(offset(1.0, 0.0) < 0.0);
+    assert_eq!(offset(0.5, 0.5), 0.0);
+    assert!(offset(0.0, 1.0) > 0.0);
 }
