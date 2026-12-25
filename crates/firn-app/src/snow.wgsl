@@ -363,7 +363,7 @@ fn surfaceColor(t:Tile)->vec4f{
         let lit=terrainLight(t.p)*pastWalls;
         let bounce=frame.ambient.rgb*svf*(.10+1.05*skyOn(n));
         let key=frame.direct.rgb*lit*sunOn(dot(n,sun));
-        let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09);
+        let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.24,.16,.08);
         var snow=(bounce+key)*snowTint;
         if midRelief>0. && lit>.01 {
             let midGloss=t.a.w*.75+t.b.x*.45;
@@ -507,7 +507,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .30, deep) * cavity);
     let sky = frame.ambient.rgb * svf * (skyOn(n) + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
     let light = frame.direct.rgb * glow;
-    let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
+    let tint = vec3f(.89, .972, 1.) - ice * vec3f(.24, .16, .08) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
     // The walls of a trench hide the sky that its floor would mirror; back-slopes hide sun glare.
     let gloss = ice + (.36+.65*scour.z) * crust + track * (.58 - .45 * deep) + .12 * cord;
@@ -527,7 +527,7 @@ fn surfaceColor(t:Tile)->vec4f{
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), absorb, deep));
     // Multi-scattered glacier-cyan fill trapped in shaded powder trenches and hollows.
     color += vec3f(.10, .32, .54) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
-    color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine;
+    color += vec3f(.68, .85, .98) * fresnel * (.08 + gloss * .42) + lit * shine;
     // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
     let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., flute) * (.45 * wind + .25 * powder) * relief);
     let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)

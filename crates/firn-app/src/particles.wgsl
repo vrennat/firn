@@ -202,7 +202,7 @@ fn nothing() -> Soft {
 fn depth(t: Soft, thread: f32) -> f32 {
     let inside = max(0., 1. - dot(t.uv, t.uv));
     let touch = smoothstep(-.03, .09, t.over);
-    return t.how.x * 3.3 * inside * inside * mix(1., .15 + 2.2 * thread * thread, .6 + .3 * t.how.y) * touch;
+    return t.how.x * 3.3 * inside * inside * mix(1., .42 + 1.35 * thread, .45 + .22 * t.how.y) * touch;
 }
 
 @fragment fn mask(t: Soft) {
@@ -255,9 +255,9 @@ fn through(p: vec3f, lit: f32) -> vec3f {
 
 @fragment fn puff_paint(t: Soft) -> @location(0) vec4f {
     let tex = textureSample(crumbs, wrap, t.tile);
-    // Where it is thin it is grains with air between, not haze.
-    let fine = textureSample(crumbs, wrap, t.grain).y;
-    let share = 1. - exp(-depth(t, tex.x) * (.45 + 1.1 * fine));
+    // Keep soft cohesive snow texture even in thin veils without harsh static speckling.
+    let fine = smoothstep(.15, .85, textureSample(crumbs, wrap, t.grain).y);
+    let share = 1. - exp(-depth(t, tex.x) * (.72 + .45 * fine));
     if share < .004 {
         discard;
     }
@@ -325,11 +325,11 @@ struct Speck {
             let rest = floorY + max(.004, .4 * r);
             let under = rest - p.y;
             if under > 0. {
-                // Down on the snow: it stops, and is soon part of it.
+                // Down on the snow: it stops, and quickly merges into it.
                 p.y = rest;
                 v = vec3f(0.);
-                cover *= 1. - smoothstep(.05, .9, under);
-                r *= 1. - select(0., smoothstep(.1, .9, under), clod);
+                cover *= 1. - smoothstep(.02, .30, under);
+                r *= 1. - select(0., smoothstep(.05, .45, under), clod);
             }
         }
     }
@@ -375,15 +375,15 @@ struct Speck {
 }
 
 @fragment fn grain_paint(t: Speck) -> Paint {
-    var inside = step(dot(t.uv, t.uv), 1.1);
+    var inside = 1. - smoothstep(.55, 1.05, dot(t.uv, t.uv));
     var color = t.color;
     if t.how.z > .5 {
         let cut = chip(t.uv, t.how.y);
         inside = saturate(cut.x / max(fwidth(cut.x), .02) + .5);
         color *= .86 + .18 * dot(cut.yz, vec2f(.4, .9)) * step(cut.x, .5);
     }
-    // Uneven thresholds keep faint grains from all vanishing at once.
-    let share = t.how.x + (hash(floor(t.pos.xy) + t.how.y * 311.) - .5) * .25;
+    // Gentle dither keeps faint grains smooth without noisy stipple halos.
+    let share = t.how.x + (hash(floor(t.pos.xy) + t.how.y * 311.) - .5) * .10;
     let samples = covered(share * inside, t.how.y);
     if samples == 0u {
         discard;
