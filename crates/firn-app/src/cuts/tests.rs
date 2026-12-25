@@ -282,3 +282,63 @@ fn no_cut_lands_under_the_own_skis() {
     }
     assert_eq!(own.room(), 512);
 }
+
+/// Whether more robots fall where twelve others have skied before. Takes minutes.
+#[test]
+#[ignore = "a measurement"]
+fn falls_on_a_tracked_slope() {
+    let links = Plan::Links {
+        stick: 0.6,
+        across: 0.8,
+    };
+    let ski = SkiPreset::AllMountain;
+    for lane in [Lane::Groomed, Lane::Powder] {
+        let tracks: Vec<Strip> = (0..12)
+            .flat_map(|i| {
+                let mut other = ride(lane, ski);
+                let mut to = other.sim().unwrap().here();
+                (to.x, to.speed) = (to.x + (f64::from(i) - 5.5) * 0.8, 9.);
+                other.restart(Some(to));
+                let mut pilot = Pilot::new(links, 100 + i as u64);
+                let mut recorder = Recorder::default();
+                for _ in 0..25 * 60 {
+                    let drive = |r: &Ride| pilot.drive(r.sim().unwrap(), &*r.hill);
+                    other.advance_driven(1. / 60., drive, |_| {});
+                    recorder.look(&other, false);
+                }
+                strips(&Vec::from(recorder.cuts), ski)
+            })
+            .collect();
+        for plan in [links, Plan::Random, Plan::Glide] {
+            let mut fell = [0; 2];
+            let mut speed = [0.; 2];
+            for (way, fell) in fell.iter_mut().enumerate() {
+                for seed in 0..40 {
+                    let mut own = ride(lane, ski);
+                    if way == 1 {
+                        tracks.iter().for_each(|t| own.press(t));
+                    }
+                    let mut pilot = Pilot::new(plan, seed);
+                    let mut down = false;
+                    for _ in 0..15 * 60 {
+                        let drive = |r: &Ride| pilot.drive(r.sim().unwrap(), &*r.hill);
+                        own.advance_driven(1. / 60., drive, |s| {
+                            down |= s.mode == SkierMode::Crashed;
+                        });
+                    }
+                    *fell += usize::from(down);
+                    speed[way] += (own.snapshot().com.z - 45.) / 15. / 40.;
+                }
+            }
+            println!(
+                "{lane:?} {plan:?}: {} of 40 fell on clean snow, {} on {} pieces of track; \
+                 {:.1} and {:.1} m/s down the hill",
+                fell[0],
+                fell[1],
+                tracks.len(),
+                speed[0],
+                speed[1]
+            );
+        }
+    }
+}
