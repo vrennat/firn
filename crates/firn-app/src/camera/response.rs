@@ -1,11 +1,15 @@
 //! Follow changes in ski contact without attaching the horizon to ski vibration.
-use super::{SkierMode, Snapshot, smoothstep};
+use super::{DVec3, SkierMode, Snapshot, smoothstep};
 
 #[derive(Clone, Default)]
 pub(super) struct Response {
     pub wide: f64,
     pub lean: f64,
+    velocity: DVec3,
     load: f64,
+    /// Deflection of the mount, in units of the rig's landing travel.
+    pub compression: f64,
+    rate: f64,
     chatter: f64,
 }
 
@@ -20,13 +24,33 @@ impl Response {
                 wide,
                 lean,
                 load,
-                chatter: 0.,
+                velocity: s.velocity,
+                ..Self::default()
             };
             return;
         }
         let follow = |rate: f64| 1. - (-rate * dt).exp();
-        self.wide += (wide - self.wide) * follow(4.);
-        self.lean += (lean - self.lean) * follow(8.);
+        self.wide += (wide - self.wide) * follow(2.5);
+        // Bank with the actual curve. An edge set during a skid can point
+        // across the run long before the skier changes direction.
+        let right = s.velocity.cross(DVec3::Y).normalize_or_zero();
+        let dv = s.velocity - self.velocity;
+        self.velocity = s.velocity;
+        let bank = if dt > 0. && dv.length() < 6. && s.mode == SkierMode::Skiing {
+            (dv.dot(right) / (10. * dt)).clamp(-1., 1.) * smoothstep(1., 7., speed)
+        } else {
+            0.
+        };
+        self.lean += (0.32 * lean + 0.68 * bank - self.lean) * follow(6.);
+
+        // Exact damped spring step. Peak travel about 65 ms after contact,
+        // then a small rebound, independent of display refresh rate.
+        let (sin, cos) = (16. * dt).sin_cos();
+        let decay = (-11. * dt).exp();
+        let x = self.compression;
+        let y = (self.rate + 11. * x) / 16.;
+        self.compression = decay * (x * cos + y * sin);
+        self.rate = 16. * decay * (y * cos - x * sin) - 11. * self.compression;
 
         // Reject a steady load, even in a hard carve. A skidding edge on
         // hardpack also vibrates under sustained lateral slip.
@@ -43,6 +67,13 @@ impl Response {
         self.chatter += (target - self.chatter) * follow(20.);
     }
 
+    pub fn land(&mut self, strength: f64) {
+        // A second ski touching down cannot double the compression.
+        self.rate = self
+            .rate
+            .max(35. * (strength - self.compression.max(0.)).max(0.));
+    }
+
     pub fn vibration(&self, time: f64) -> f64 {
         self.chatter * (0.075 * (43. * time).sin() + 0.045 * (67. * time).sin())
     }
@@ -51,6 +82,53 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_mount_compresses_then_recovers_at_any_refresh_rate() {
+        let s = Snapshot::default();
+        for hz in [30, 60, 120] {
+            let mut r = Response::default();
+            r.land(1.);
+            assert_eq!(r.compression, 0.);
+            let mut peak = 0_f64;
+            let mut rebound = 0_f64;
+            for i in 1..=hz {
+                r.update(&s, 1. / f64::from(hz), false);
+                peak = peak.max(r.compression);
+                rebound = rebound.min(r.compression);
+                if i == hz / 15 {
+                    let expected = 35. / 16. * (-11_f64 / 15.).exp() * (16_f64 / 15.).sin();
+                    assert!((r.compression - expected).abs() < 1e-9);
+                }
+            }
+            assert!((0.90..0.95).contains(&peak));
+            assert!((-0.13..-0.08).contains(&rebound));
+            assert!(r.compression.abs() < 0.001);
+            r.land(1.);
+            r.update(&s, 0.04, false);
+            r.update(&s, 0., true);
+            assert_eq!((r.compression, r.rate), (0., 0.));
+        }
+    }
+
+    #[test]
+    fn banking_follows_the_arc_more_than_the_edge() {
+        let turn = |side: f64| {
+            let mut r = Response::default();
+            let mut s = Snapshot::default();
+            s.control.edge_target = 1.;
+            s.velocity.z = 15.;
+            r.update(&s, 0., true);
+            for _ in 0..60 {
+                s.velocity.x -= side * 0.15;
+                r.update(&s, 1. / 60., false);
+            }
+            r.lean
+        };
+        assert!(turn(1.) > 0.8);
+        assert!(turn(-1.) < -0.15);
+        assert!(turn(0.).abs() < 0.35);
+    }
+
     #[test]
     fn rough_contact_is_bounded_and_cuts_clear_it() {
         let mut s = Snapshot {

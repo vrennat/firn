@@ -243,7 +243,7 @@ fn chip(q: vec2f, random: f32) -> vec3f {
 fn snowLight(n: vec3f, lit: f32, wet: f32, thin: f32, least: f32) -> vec3f {
     let slope = normalize(vec3f(-grid.lean.x, 1., -grid.lean.y));
     let m = normalize(slope + .6 * n);
-    let sky = frame.ambient.rgb * skyOn(m) * (1.13 + .25 * thin) + vec3f(.082, .080, .070) * (1. - lit) * (.58 + .42 * m.y);
+    let sky = frame.ambient.rgb * skyOn(m) * (1.13 + .25 * thin) + vec3f(.072, .071, .063) * (1. - lit) * (.58 + .42 * m.y);
     // On its way through, warm light turns white.
     let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .45);
     let key = white * lit * mix(least, 1., smoothstep(-.4, .8, dot(n, frame.sun.xyz)));
