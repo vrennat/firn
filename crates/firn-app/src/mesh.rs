@@ -47,7 +47,6 @@ pub struct SkinPose {
 }
 
 /// Explicit PBR material class for rigid props and scenery.
-#[allow(dead_code)]
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PropMat {

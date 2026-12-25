@@ -40,6 +40,68 @@ fn spin(yaw: f32) -> Mat3 {
     Mat3::from_rotation_y(yaw)
 }
 
+/// Maps a palette colour to its explicit PBR material.
+fn mat_for(colour: Colour) -> PropMat {
+    if colour == SNOW {
+        PropMat::Snow
+    } else if colour == BARK || colour == TWIG || colour == SILVER {
+        PropMat::Bark
+    } else if colour == TIMBER || colour == PLANK {
+        PropMat::Timber
+    } else if colour == MASONRY {
+        PropMat::Masonry
+    } else if colour == STEEL || colour == RUST || colour == BRONZE {
+        PropMat::Metal
+    } else {
+        PropMat::infer(colour)
+    }
+}
+
+/// Base icosahedron vertices and triangle indices for watertight sculpted rock meshes.
+fn icosahedron() -> (Vec<Vec3>, Vec<[usize; 3]>) {
+    let t = (1.0 + 5.0_f32.sqrt()) * 0.5;
+    let raw = [
+        [-1., t, 0.], [1., t, 0.], [-1., -t, 0.], [1., -t, 0.],
+        [0., -1., t], [0., 1., t], [0., -1., -t], [0., 1., -t],
+        [t, 0., -1.], [t, 0., 1.], [-t, 0., -1.], [-t, 0., 1.],
+    ];
+    let verts = raw.into_iter().map(|[x, y, z]| Vec3::new(x, y, z).normalize()).collect();
+    let tris = vec![
+        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+        [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+        [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+    ];
+    (verts, tris)
+}
+
+fn subdivided_sphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
+    let (mut verts, mut tris) = icosahedron();
+    for _ in 0..subdiv {
+        let mut midpoints = std::collections::HashMap::<(usize, usize), usize>::new();
+        let mut next = Vec::with_capacity(tris.len() * 4);
+        let mut mid = |a: usize, b: usize, verts: &mut Vec<Vec3>| -> usize {
+            let key = (a.min(b), a.max(b));
+            *midpoints.entry(key).or_insert_with(|| {
+                let m = (verts[a] + verts[b]).normalize();
+                verts.push(m);
+                verts.len() - 1
+            })
+        };
+        for [a, b, c] in tris {
+            let ab = mid(a, b, &mut verts);
+            let bc = mid(b, c, &mut verts);
+            let ca = mid(c, a, &mut verts);
+            next.push([a, ab, ca]);
+            next.push([b, bc, ab]);
+            next.push([c, ca, bc]);
+            next.push([ab, bc, ca]);
+        }
+        tris = next;
+    }
+    (verts, tris)
+}
+
 /// A mesh in the making.
 pub struct Kit {
     pub mesh: PropMesh,
@@ -86,10 +148,11 @@ impl Kit {
     pub fn block(&mut self, mid: Vec3, size: Vec3, yaw: f32, colour: Colour) {
         self.taper(mid, size, size.x, size.z, yaw, colour);
     }
-    /// A box whose top is `x` by `z`.
+    /// A box whose top is `x` by `z`, with explicit PBR material, UVs and vertical corner AO.
     pub fn taper(&mut self, mid: Vec3, size: Vec3, x: f32, z: f32, yaw: f32, colour: Colour) {
         let turn = spin(yaw);
         let half = size * 0.5;
+        let mat = mat_for(colour);
         let at = |sx: f32, y: f32, sz: f32| {
             let (w, d) = if y > 0. {
                 (x * 0.5, z * 0.5)
@@ -99,16 +162,26 @@ impl Kit {
             mid + turn * v(sx * w, y * half.y, sz * d)
         };
         let ring = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)];
+        let uv_scale = 0.45;
+        let low_ao = if mat == PropMat::Snow { 0.92 } else { 0.78 };
         for i in 0..4 {
             let ((a, b), (c, d)) = (ring[i], ring[(i + 1) % 4]);
-            self.quad(
-                mid,
-                [at(a, -1., b), at(c, -1., d), at(c, 1., d), at(a, 1., b)],
-                colour,
-            );
+            let p0 = at(a, -1., b);
+            let p1 = at(c, -1., d);
+            let p2 = at(c, 1., d);
+            let p3 = at(a, 1., b);
+            let span_w = p0.distance(p1) * uv_scale;
+            let span_h = size.y * uv_scale;
+            self.face_mat(mid, [p0, p1, p2], [[0., 0.], [span_w, 0.], [span_w, span_h]], colour, [low_ao, low_ao, 1.0], [0.; 3], mat, 0.);
+            self.face_mat(mid, [p0, p2, p3], [[0., 0.], [span_w, span_h], [0., span_h]], colour, [low_ao, 1.0, 1.0], [0.; 3], mat, 0.);
         }
         for y in [-1., 1.] {
-            self.quad(mid, ring.map(|(a, b)| at(a, y, b)), colour);
+            let pts = ring.map(|(a, b)| at(a, y, b));
+            let ao = if y > 0. { 1.0 } else { 0.72 };
+            let uw = size.x * uv_scale;
+            let vh = size.z * uv_scale;
+            self.face_mat(mid, [pts[0], pts[1], pts[2]], [[0., 0.], [uw, 0.], [uw, vh]], colour, [ao; 3], [0.; 3], mat, 0.);
+            self.face_mat(mid, [pts[0], pts[2], pts[3]], [[0., 0.], [uw, vh], [0., vh]], colour, [ao; 3], [0.; 3], mat, 0.);
         }
     }
     /// A straight bar with `n` sides from `a` to `b`, thinning from `r` to `s`.
@@ -339,6 +412,154 @@ impl Kit {
             }
         }
     }
+    /// Sculpted concave geological rock or glacial ice formation with Voronoi fracture
+    /// planes, dipping bedding strata, creased+smooth normals, baked cavity AO, and
+    /// upward-facing snow ledges.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sculpted_rock(
+        &mut self,
+        mid: Vec3,
+        half: Vec3,
+        pose: Mat3,
+        subdiv: usize,
+        taper: f32,
+        stone: &dyn Fn(f32) -> Colour,
+        snow: Colour,
+        is_ice: bool,
+    ) {
+        let (unit_verts, tris) = subdivided_sphere(subdiv);
+        // Deterministic fracture plane directions and ridge seeds per rock block.
+        let mut planes = Vec::with_capacity(8);
+        for _ in 0..8 {
+            let a = self.range(0.0, std::f32::consts::TAU);
+            let y = self.range(-0.45, 0.85);
+            let dir = Vec3::new(a.cos(), y, a.sin()).normalize();
+            let offset = self.range(0.76, 1.02);
+            planes.push((dir, offset));
+        }
+        let phase_a = self.range(0.0, 6.28);
+        let phase_b = self.range(0.0, 6.28);
+        let strata_freq = if is_ice { 4.2 } else { 6.5 };
+
+        let mut positions = Vec::with_capacity(unit_verts.len());
+        let mut aos = Vec::with_capacity(unit_verts.len());
+        let mut grains = Vec::with_capacity(unit_verts.len());
+        for &d in &unit_verts {
+            // Angular Voronoi-like fracture facets + concave crevices where planes meet.
+            let mut r = 1.0f32;
+            let mut min_gap = 1.0f32;
+            for &(n, off) in &planes {
+                let proj = d.dot(n);
+                if proj > 0.25 {
+                    let clip = off / proj;
+                    if clip < r {
+                        min_gap = min_gap.min((r - clip).abs());
+                        r = clip;
+                    } else {
+                        min_gap = min_gap.min((clip - r).abs());
+                    }
+                }
+            }
+            r = r.clamp(0.64, 1.08);
+            // Geological bedding strata & vertical joint grooves create genuine concave ledges.
+            let bed = (d.y * strata_freq + d.x * 1.4 + phase_a).sin();
+            let joint = (d.x * 4.7 - d.z * 3.9 + phase_b).sin();
+            let crevice = if is_ice {
+                -0.065 * bed.abs() + 0.045 * joint
+            } else {
+                -0.095 * (1.0 - bed.abs()).powi(2) - 0.055 * (1.0 - joint.abs()).powi(2)
+            };
+            let rr = (r + crevice).clamp(0.56, 1.12);
+            let narrow = 1.0 - taper * (d.y * 0.5 + 0.5);
+            // Grounded bedrock skirt: below the waist (d.y < 0), flare slightly outward into
+            // the slope and close on a flat sole at local y = -half.y so crags anchor cleanly
+            // into steep mountain faces and never float/undercut above the snow.
+            let local = if d.y >= 0.0 {
+                Vec3::new(d.x * rr * narrow, d.y * rr, d.z * rr * narrow) * half
+            } else {
+                let horiz = d.x.hypot(d.z);
+                let sole = d.y < -0.78;
+                let (hx, hz) = if sole || horiz < 1e-4 {
+                    (d.x * rr, d.z * rr)
+                } else {
+                    let keep = (horiz.max(0.88 + 0.10 * (-d.y)) / horiz).min(1.85);
+                    (d.x * keep * rr, d.z * keep * rr)
+                };
+                let ly = if sole { -1.0 } else { (d.y / 0.78).max(-1.0) };
+                Vec3::new(hx * narrow, ly, hz * narrow) * half
+            };
+            let world = mid + pose * local;
+            positions.push(world);
+            // Recessed crevices and ground bases get darker baked cavity AO.
+            let base_ao = ((d.y + 0.85) / 1.4).clamp(0.50, 1.0);
+            let ridge_ao = (0.55 + 0.45 * ((rr - 0.62) / 0.42).clamp(0.0, 1.0) + 0.15 * min_gap.min(0.4)).clamp(0.45, 1.0);
+            aos.push((base_ao * ridge_ao).clamp(0.42, 1.0));
+            grains.push((0.5 + 0.32 * bed + 0.18 * joint).clamp(0.0, 1.0));
+        }
+
+        // Accumulate smooth vertex normals, then blend with crisp face normals for geological sharpness.
+        let mut smooth_n = vec![Vec3::ZERO; positions.len()];
+        for &[ia, ib, ic] in &tris {
+            let fn_raw = (positions[ib] - positions[ia]).cross(positions[ic] - positions[ia]);
+            smooth_n[ia] += fn_raw;
+            smooth_n[ib] += fn_raw;
+            smooth_n[ic] += fn_raw;
+        }
+        for n in &mut smooth_n {
+            *n = n.normalize_or(Vec3::Y);
+        }
+
+        let base_mat = if is_ice { PropMat::Ice } else { PropMat::Stone };
+        for &[ia, ib, ic] in &tris {
+            let pa = positions[ia];
+            let pb = positions[ib];
+            let pc = positions[ic];
+            let fn_unit = (pb - pa).cross(pc - pa).normalize_or(Vec3::Y);
+            let avg_y = (pa.y + pb.y + pc.y) / 3.0;
+            let is_snow_ledge = fn_unit.y > 0.64 && avg_y > mid.y;
+            let g = (grains[ia] + grains[ib] + grains[ic]) / 3.0;
+            let (colour, mat) = if is_snow_ledge {
+                (snow, if snow == SNOW { PropMat::Snow } else { base_mat })
+            } else {
+                (stone(g), base_mat)
+            };
+            let blend = if is_ice { 0.40 } else { 0.52 };
+            let na = (smooth_n[ia] * blend + fn_unit * (1.0 - blend)).normalize_or(fn_unit);
+            let nb = (smooth_n[ib] * blend + fn_unit * (1.0 - blend)).normalize_or(fn_unit);
+            let nc = (smooth_n[ic] * blend + fn_unit * (1.0 - blend)).normalize_or(fn_unit);
+            tri_ext(
+                &mut self.mesh,
+                [pa, pb, pc],
+                [na, nb, nc],
+                [[0.0, 0.0]; 3],
+                colour,
+                [aos[ia], aos[ib], aos[ic]],
+                [0.0; 3],
+                mat,
+                0.0,
+            );
+        }
+    }
+    /// A [`Self::sculpted_rock`] rooted deep enough into the slope so its underside never hangs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rooted_rock(
+        &mut self,
+        mid: Vec3,
+        half: Vec3,
+        pose: Mat3,
+        subdiv: usize,
+        taper: f32,
+        stone: &dyn Fn(f32) -> Colour,
+        snow: Colour,
+        is_ice: bool,
+    ) {
+        let up = pose.y_axis;
+        let edge = (half.x * pose.x_axis.y.abs() + half.z * pose.z_axis.y.abs()) * 1.25;
+        let under = mid.y - half.y * up.y + edge;
+        let more = ((under + 0.08) / up.y).max(0.) * 0.6;
+        let half = half + Vec3::Y * more;
+        self.sculpted_rock(mid - up * more, half, pose, subdiv, taper, stone, snow, is_ice);
+    }
     /// A [`Self::chunk`] that goes on along its own beds until its whole underside
     /// is in the ground, so that the snow may fall away under it.
     pub fn rooted(
@@ -358,8 +579,7 @@ impl Kit {
         let half = half + Vec3::Y * more;
         self.chunk(mid - up * more, half, pose, cuts, taper, stone, snow);
     }
-    /// A pitched roof along x with thick snow, resting on walls `size.x` by
-    /// `size.z`, its ridge `size.y` above `y`.
+    /// A pitched roof along x with thick snow pillows, alpine shingles, and hanging icicles.
     pub fn roof(&mut self, y: f32, size: Vec3, over: f32, tile: Colour, snow: f32) {
         let (x, z) = (size.x * 0.5 + over, size.z * 0.5 + over);
         let drop = size.y * over / (size.z * 0.5);
@@ -374,25 +594,58 @@ impl Kit {
                 v(x, y - drop + lift, z),
             ]
         };
-        for (low, high, colour, inside) in [
-            (shell(0., 0.), shell(0.16, 0.), tile, y),
+        let tile_mat = if tile == SNOW { PropMat::Snow } else { PropMat::Roof };
+        for (low, high, colour, mat, inside) in [
+            (shell(0., 0.), shell(0.16, 0.), tile, tile_mat, y),
             (
-                shell(0.16, -0.12),
-                shell(0.16 + snow, 0.06),
+                shell(0.16, -0.10),
+                shell(0.16 + snow, 0.09),
                 SNOW,
+                PropMat::Snow,
                 y + snow * 0.5,
             ),
         ] {
             let mid = v(0., inside, 0.);
             let [a, b, c, d, e, f] = high;
-            self.quad(mid, [a, b, c, d], colour);
-            self.quad(mid, [d, c, f, e], colour);
+            let rx = x * 0.7;
+            let rz = (z * z + size.y * size.y).sqrt() * 0.55;
+            self.face_mat(mid, [a, b, c], [[0., 0.], [rx, 0.], [rx, rz]], colour, [0.92, 0.92, 1.0], [0.; 3], mat, 0.);
+            self.face_mat(mid, [a, c, d], [[0., 0.], [rx, rz], [0., rz]], colour, [0.92, 1.0, 1.0], [0.; 3], mat, 0.);
+            self.face_mat(mid, [d, c, f], [[0., rz], [rx, rz], [rx, 0.]], colour, [1.0, 1.0, 0.92], [0.; 3], mat, 0.);
+            self.face_mat(mid, [d, f, e], [[0., rz], [rx, 0.], [0., 0.]], colour, [1.0, 0.92, 0.92], [0.; 3], mat, 0.);
             for (i, j) in [(0, 1), (5, 4), (1, 2), (2, 5), (4, 3), (3, 0)] {
-                self.quad(mid, [low[i], low[j], high[j], high[i]], colour);
+                self.face_mat(mid, [low[i], low[j], high[j]], [[0., 0.], [rx * 0.4, 0.], [rx * 0.4, 0.4]], colour, [0.78, 0.78, 0.96], [0.; 3], mat, 0.);
+                self.face_mat(mid, [low[i], high[j], high[i]], [[0., 0.], [rx * 0.4, 0.4], [0., 0.4]], colour, [0.78, 0.96, 0.96], [0.; 3], mat, 0.);
             }
             let [a, b, c, d, e, f] = low;
-            self.quad(v(0., y + 9., 0.), [a, b, c, d], tile);
-            self.quad(v(0., y + 9., 0.), [d, c, f, e], tile);
+            self.face_mat(v(0., y + 9., 0.), [a, b, c], [[0., 0.], [rx, 0.], [rx, rz]], tile, [0.62; 3], [0.; 3], tile_mat, 0.);
+            self.face_mat(v(0., y + 9., 0.), [a, c, d], [[0., 0.], [rx, rz], [0., rz]], tile, [0.62; 3], [0.; 3], tile_mat, 0.);
+            self.face_mat(v(0., y + 9., 0.), [d, c, f], [[0., rz], [rx, rz], [rx, 0.]], tile, [0.62; 3], [0.; 3], tile_mat, 0.);
+            self.face_mat(v(0., y + 9., 0.), [d, f, e], [[0., rz], [rx, 0.], [0., 0.]], tile, [0.62; 3], [0.; 3], tile_mat, 0.);
+        }
+        // Hanging glacial icicles along the eaves (high off the ground).
+        let eave_y = y - drop + 0.04;
+        if eave_y > 1.2 {
+            let icicle = [0.58, 0.86, 0.98, 0.08];
+            let count = ((x * 2.0) / 1.15).round().clamp(3.0, 12.0) as usize;
+            for side_z in [-z + 0.04, z - 0.04] {
+                for i in 0..count {
+                    let t = (i as f32 + 0.5) / count as f32;
+                    let ix = -x + 0.35 + (2.0 * x - 0.7) * t + self.range(-0.18, 0.18);
+                    let len = self.range(0.24, 0.58);
+                    let r = self.range(0.025, 0.045);
+                    self.smooth_bar(
+                        v(ix, eave_y + 0.08, side_z),
+                        v(ix, eave_y - len, side_z),
+                        r,
+                        0.0,
+                        5,
+                        icicle,
+                        PropMat::Ice,
+                        [0.0, 0.0],
+                    );
+                }
+            }
         }
     }
     /// Walls `size.x` by `size.z` up to `y`, with gables under a roof along x.
@@ -452,6 +705,17 @@ impl Kit {
         if !is_glass {
             self.block(at, size, 0., colour);
             return;
+        }
+        // Timber sill and small snow ledge beneath each alpine window.
+        let sill_y = at.y - h * 0.5 - 0.11;
+        if sill_y > 0.35 {
+            if gable {
+                self.block(v(at.x, sill_y, at.z), v(0.24, 0.08, w + 0.30), 0., frame);
+                self.block(v(at.x, sill_y + 0.06, at.z), v(0.20, 0.06, w + 0.24), 0., SNOW);
+            } else {
+                self.block(v(at.x, sill_y, at.z), v(w + 0.30, 0.08, 0.24), 0., frame);
+                self.block(v(at.x, sill_y + 0.06, at.z), v(w + 0.24, 0.06, 0.20), 0., SNOW);
+            }
         }
         let hw = w * 0.5;
         let hh = h * 0.5;
