@@ -26,7 +26,7 @@ use std::{
 };
 
 use super::{
-    Event, Link,
+    Event, Link, OTHER_VERSION,
     wire::{LONGEST, Word, version},
 };
 
@@ -379,7 +379,6 @@ impl Caller {
 }
 
 const CLOSED: &str = "Nobody can connect to this Mac";
-const OTHER_VERSION: &str = "Your friend has another version of Firn";
 
 /// All who call now. It ends even if they never stop.
 fn knocks(
@@ -570,8 +569,8 @@ fn talk(
         // The game may have ended in between, with nobody left to hang up.
         if !shared.over() {
             shared.tell(number, Event::Opened);
-            read(stream, number, held, first, patience, meanwhile, shared);
-            shared.tell(number, Event::Closed);
+            let end = read(stream, number, held, first, patience, meanwhile, shared);
+            shared.tell(number, end);
         }
         // The writer notices either of these, and nothing goes on before it has.
         let _ = stream.shutdown(Shutdown::Both);
@@ -597,6 +596,8 @@ fn write(mut stream: &TcpStream, unsent: &Receiver<Vec<u8>>, shared: &Shared) {
     let _ = stream.shutdown(Shutdown::Both);
 }
 
+/// Listens until the end and says how it came. That they have another version is
+/// part of the end, because a game that looks later finds nothing from before it.
 fn read(
     mut stream: &TcpStream,
     talk: u64,
@@ -605,7 +606,7 @@ fn read(
     patience: &mut Patience,
     meanwhile: &mut dyn FnMut(),
     shared: &Shared,
-) {
+) -> Event {
     let mut glanced = Instant::now();
     let mut cutter = Cutter::default();
     let mut heard = Instant::now();
@@ -613,6 +614,7 @@ fn read(
     // the game may not be drawing.
     let mut until = heard + first;
     let mut some = [0; 4096];
+    let mut end = Event::Closed;
     loop {
         let whole = cutter.cut(&held, |message| {
             if !patience.allows(heard) {
@@ -625,7 +627,11 @@ fn read(
             // only the latest.
             match Word::of(message) {
                 Word::Greeting => until = heard + GREETED,
-                Word::Version | Word::Other => {}
+                Word::Other => {}
+                Word::Version => {
+                    end = Event::Failed(OTHER_VERSION);
+                    return Err(());
+                }
                 Word::Nonsense => return Err(()),
             }
             shared.tell(talk, Event::Message(message.to_vec()));
@@ -634,21 +640,21 @@ fn read(
         held.clear();
         let now = Instant::now();
         if whole.is_err() || shared.over() || now > until || now - heard > SILENCE {
-            return;
+            return end;
         }
         if now - glanced > GLANCE {
             glanced = now;
             meanwhile();
         }
         match stream.read(&mut some) {
-            Ok(0) => return,
+            Ok(0) => return end,
             Ok(count) => {
                 held.extend_from_slice(&some[..count]);
                 heard = Instant::now();
             }
             Err(e) => match e.kind() {
                 ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => {}
-                _ => return,
+                _ => return end,
             },
         }
     }
@@ -927,6 +933,43 @@ mod tests {
         };
         wait(&mut host, "word", failed);
         assert!(hold(&host.shared.line).is_none());
+    }
+
+    /// The player who joins sees why, all the time, and not only that the host is gone.
+    #[test]
+    fn a_guest_is_told_that_the_host_has_another_version() {
+        let listener = TcpListener::bind((HERE, 0)).unwrap();
+        let at = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            // As a host of another version does.
+            for stream in listener.incoming().map_while(Result::ok) {
+                let mut caller = Caller {
+                    stream,
+                    from: HERE,
+                    since: Instant::now(),
+                    held: vec![],
+                    told: false,
+                };
+                let mut answer = version();
+                answer[5] ^= 0xff;
+                let _ = caller.stream.read(&mut [0; 512]);
+                let _ = caller.stream.write_all(&framed(&answer));
+            }
+        });
+        let game = crate::net::tests::game(crate::net::tests::start(8.));
+        let mut net = crate::net::Net::new(Box::new(join(&at)), "Calling".into());
+        let since = Instant::now();
+        let mut told = 0;
+        while since.elapsed() < Duration::from_millis(3500) {
+            let line = net.frame(&game, since.elapsed().as_secs_f64()).line;
+            if line == OTHER_VERSION {
+                told += 1;
+            } else {
+                assert_eq!(told, 0, "then: {line}");
+            }
+            thread::sleep(Duration::from_millis(17));
+        }
+        assert!(told > 100, "{told}");
     }
 
     /// Everybody but a friend, each calling again as soon as they are hung up on, for
@@ -1225,9 +1268,13 @@ mod tests {
         // A real host is on the home network, or there is none.
         if let Some(own) = own_address() {
             assert!(own.is_private());
-            let (_host, at) = Tcp::host_at(own, 0).unwrap();
-            assert_eq!(at.ip(), IpAddr::V4(own));
-            assert!(TcpStream::connect((HERE, at.port())).is_err());
+            // Another test may have the same port here, but not every time.
+            let elsewhere = (0..5).any(|_| {
+                let (_host, at) = Tcp::host_at(own, 0).unwrap();
+                assert_eq!(at.ip(), IpAddr::V4(own));
+                TcpStream::connect((HERE, at.port())).is_err()
+            });
+            assert!(elsewhere);
         } else {
             assert!(Tcp::host(0).is_err());
         }

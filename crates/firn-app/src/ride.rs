@@ -19,6 +19,10 @@ use firn_world::Mountain;
 use firn_world::World;
 use glam::DVec3;
 
+mod guest;
+#[cfg(not(target_arch = "wasm32"))]
+pub use guest::Change;
+
 use crate::settings::TEST_HILL;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
@@ -64,6 +68,14 @@ enum Driver {
 }
 
 impl Driver {
+    fn real(&mut self) -> Option<&mut Sim> {
+        match self {
+            Self::Sim(s) => Some(s),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Demo(_) => None,
+        }
+    }
+
     fn snapshot(&self) -> &Snapshot {
         match self {
             Self::Sim(s) => s.snapshot(),
@@ -165,12 +177,19 @@ pub(crate) struct RecordedRun {
     pub skier: SkierTuning,
     pub snow: SnowTuning,
     pub mountain: Option<(u64, crate::game::WeatherKey)>,
+    /// Tracks of another player, and before which tick they were pressed.
+    #[serde(default)]
+    pub strips: Vec<(usize, crate::cuts::Strip)>,
+    /// Ticks so far.
+    #[serde(skip)]
+    pub length: usize,
 }
 
 /// Active input playback state for exact tick-by-tick recording replay.
 struct PlaybackState {
     frames: Vec<InputFrame>,
     cursor: usize,
+    strips: std::collections::VecDeque<(usize, crate::cuts::Strip)>,
 }
 
 pub struct Ride {
@@ -199,6 +218,17 @@ pub struct Ride {
     spawned: Spawn,
     /// Whether the latest start kept the tracks of the one before.
     again: bool,
+    /// Counts how often the snow was made fresh, across all rides.
+    snow_age: u64,
+    guest: guest::Guest,
+    /// The tracks were cleared since the latest tick.
+    cleared: bool,
+    /// And that was before the latest start.
+    clean: bool,
+    /// There was a tick since the latest start.
+    stepped: bool,
+    /// Another number for every frame that went on, across all rides.
+    frame: u64,
 }
 
 /// A new number for every hill that is built or gets new snow.
@@ -252,6 +282,12 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
+            snow_age: next_start(),
+            guest: Default::default(),
+            cleared: false,
+            clean: false,
+            stepped: false,
+            frame: next_start(),
         }
     }
 
@@ -296,6 +332,12 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
+            snow_age: next_start(),
+            guest: Default::default(),
+            cleared: false,
+            clean: false,
+            stepped: false,
+            frame: next_start(),
         })
     }
 
@@ -329,6 +371,12 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
+            snow_age: next_start(),
+            guest: Default::default(),
+            cleared: false,
+            clean: false,
+            stepped: false,
+            frame: next_start(),
         }
     }
 
@@ -369,6 +417,12 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
+            snow_age: next_start(),
+            guest: Default::default(),
+            cleared: false,
+            clean: false,
+            stepped: false,
+            frame: next_start(),
         }
     }
 
@@ -381,11 +435,7 @@ impl Ride {
     }
 
     pub fn sim_mut(&mut self) -> Option<&mut Sim> {
-        match &mut self.sim {
-            Driver::Sim(s) => Some(s),
-            #[cfg(not(target_arch = "wasm32"))]
-            Driver::Demo(_) => None,
-        }
+        self.sim.real()
     }
 
     pub fn spawn(&self) -> Spawn {
@@ -395,6 +445,18 @@ impl Ride {
     /// The latest start: its number, where, and whether old tracks were kept.
     pub fn start(&self) -> (u64, Spawn, bool) {
         (self.start, self.spawned, self.again)
+    }
+
+    /// Whether the tracks were cleared right before the latest start.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn clean(&self) -> bool {
+        self.clean
+    }
+
+    /// The number of the latest frame that went on. In a menu it stays the same.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn frame(&self) -> u64 {
+        self.frame
     }
 
     /// What the latest frame fed the skier, tick by tick.
@@ -424,6 +486,9 @@ impl Ride {
                 sim.restart(&*self.hill, target);
                 self.previous.clone_from(sim.snapshot());
                 self.inputs.clear();
+                self.guest.begin_frame();
+                self.clean = std::mem::take(&mut self.cleared) || self.clean && !self.stepped;
+                self.stepped = false;
                 self.remainder = 0.0;
                 self.restart_ticks = 0;
                 self.pending_buttons = Default::default();
@@ -460,6 +525,10 @@ impl Ride {
         self.spawned = spawn;
         self.start = next_start();
         self.again = false;
+        self.snow_age = next_start();
+        self.guest.clear();
+        self.guest.begin_frame();
+        (self.cleared, self.clean, self.stepped) = (false, false, false);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -473,6 +542,9 @@ impl Ride {
         #[cfg(not(target_arch = "wasm32"))]
         self.end_input_session();
         self.replay_marks.clear();
+        self.snow_age = next_start();
+        self.guest.clear();
+        self.cleared = true;
         if let Some(sim) = self.sim_mut() {
             sim.clear_tracks();
         }
@@ -569,6 +641,8 @@ impl Ride {
             skier: tune,
             snow,
             mountain,
+            strips: Vec::new(),
+            length: 0,
         });
     }
 
@@ -605,6 +679,11 @@ impl Ride {
         if frames.is_empty() {
             return Err("Empty input recording");
         }
+        let in_turn = run.strips.is_sorted_by_key(|(tick, _)| *tick);
+        let ticks = frames.len();
+        if !in_turn || !(run.strips.iter()).all(|(tick, s)| *tick < ticks && s.sound()) {
+            return Err("Damaged tracks in the input recording");
+        }
         self.reset_sim(
             recording.spawn,
             recording.setup,
@@ -614,8 +693,12 @@ impl Ride {
         if let Some(sim) = self.sim_mut() {
             sim.set_pin(run.pin);
         }
+        self.playback = Some(PlaybackState {
+            frames,
+            cursor: 0,
+            strips: run.strips.iter().copied().collect(),
+        });
         self.last_recording = Some(run);
-        self.playback = Some(PlaybackState { frames, cursor: 0 });
         Ok(())
     }
 
@@ -647,6 +730,8 @@ impl Ride {
     /// Steps one tick. Returns `true` if a recording playback just reached its end.
     fn step(&mut self, input: InputFrame) -> bool {
         let mut playback_finished = false;
+        self.stepped = true;
+        self.press_due();
         let tick_input = if let Some(pb) = &mut self.playback {
             let f = pb.frames[pb.cursor];
             pb.cursor += 1;
@@ -658,6 +743,7 @@ impl Ride {
         } else {
             if let Some(rec) = &mut self.recording {
                 rec.recording.push(input);
+                rec.length += 1;
             }
             input
         };
@@ -719,6 +805,8 @@ impl Ride {
         mut after_tick: impl FnMut(&Snapshot),
     ) -> Snapshot {
         self.inputs.clear();
+        self.guest.begin_frame();
+        self.frame = next_start();
         let clamped = dt.clamp(0., 0.05);
         if !clamped.is_finite() || clamped == 0.0 {
             let mut s = self

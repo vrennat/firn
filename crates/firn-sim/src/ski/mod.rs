@@ -3,6 +3,7 @@
 
 pub mod beam;
 mod displacement;
+pub use displacement::launch;
 pub mod shape;
 pub mod sled;
 pub mod solver;

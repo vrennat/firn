@@ -4,7 +4,9 @@
 //!
 //! One text file per run. Lines starting with `#` hold RON: first a [`Header`],
 //! then a [`Start`] wherever the skier was put on the snow. The rest is a table
-//! with one row per drawn frame.
+//! with one row per drawn frame. A line that starts with `+` in front of a row changed
+//! the snow in that frame: before which of its ticks, and then the [`Strip`] of another
+//! player, or `clear` when all tracks were cleared.
 
 use std::fmt::Write as _;
 use std::io::{BufWriter, Write as _};
@@ -21,11 +23,14 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::character::skeleton::Bone;
+use crate::cuts::Strip;
 use crate::game::{GameSession, Screen, WeatherKey};
-use crate::ride::{Ride, place_of};
+use crate::ride::{Change, Ride, place_of};
 
 /// Older runs are deleted past this many.
 const KEEP: usize = 40;
+/// Bytes of one file, some hours of skiing. What comes after that is not written down.
+const LARGEST: usize = 1 << 30;
 
 /// The parts that are written down.
 pub const PARTS: [(&str, Bone); 22] = [
@@ -97,6 +102,9 @@ pub struct Start {
     pub spawn: Spawn,
     /// With tracks from before still in the snow.
     pub again: bool,
+    /// Those were cleared first.
+    #[serde(default)]
+    pub clean: bool,
 }
 
 pub struct RunLog {
@@ -104,6 +112,9 @@ pub struct RunLog {
     out: Option<BufWriter<std::fs::File>>,
     /// Which start of which ride the file is on.
     start: u64,
+    /// The latest frame of the ride that was written down.
+    frame: u64,
+    size: usize,
     line: String,
 }
 
@@ -113,6 +124,8 @@ impl RunLog {
             dir,
             out: None,
             start: 0,
+            frame: 0,
+            size: 0,
             line: String::new(),
         }
     }
@@ -123,15 +136,37 @@ impl RunLog {
             return;
         }
         let (start, spawn, again) = game.ride.start();
+        let frame = std::mem::replace(&mut self.frame, game.ride.frame());
+        if start == self.start && (frame == self.frame || self.size > LARGEST) {
+            // The ride stood still since, as in a menu, or the file is full.
+            return;
+        }
+        if again && self.size > LARGEST {
+            self.start = start;
+            return;
+        }
         self.line.clear();
         if self.start != start || self.out.is_none() {
             if !again || self.out.is_none() {
                 self.open(game);
             }
             self.start = start;
-            comment(&mut self.line, &Start { spawn, again });
+            let clean = game.ride.clean();
+            let start = Start {
+                spawn,
+                again,
+                clean,
+            };
+            comment(&mut self.line, &start);
+        }
+        for (tick, change) in game.ride.pressed() {
+            let _ = match change {
+                Change::Track(strip) => writeln!(self.line, "+{tick} {}", strip.code()),
+                Change::Clear => writeln!(self.line, "+{tick} clear"),
+            };
         }
         row(&mut self.line, game, at);
+        self.size += self.line.len();
         if let Some(out) = &mut self.out
             && let Err(e) = out.write_all(self.line.as_bytes())
         {
@@ -150,9 +185,10 @@ impl RunLog {
     fn open(&mut self, game: &GameSession) {
         self.flush();
         self.out = None;
+        self.size = 0;
         let Some(sim) = game.ride.sim() else { return };
         let header = Header {
-            version: 2,
+            version: 4,
             place: game.ride.place().into(),
             mountain: game.recorded_mountain(),
             drop_index: game.settings.drop_index,
@@ -357,22 +393,43 @@ pub struct Run {
     pub header: Header,
     /// Each start, with the input that followed.
     pub legs: Vec<(Start, Vec<InputFrame>)>,
+    /// What changed the snow in each leg, and before which tick.
+    pub changes: Vec<Vec<(usize, Change)>>,
 }
 
 impl Run {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut header = None;
         let mut legs: Vec<(Start, Vec<InputFrame>)> = Vec::new();
+        let mut changes: Vec<Vec<(usize, Change)>> = Vec::new();
+        let mut coming: Vec<(usize, Change)> = Vec::new();
         for (n, line) in text.lines().enumerate() {
             let bad = |what: &str| format!("line {}: {what}", n + 1);
             if let Some(ron) = line.strip_prefix("# ") {
                 if header.is_none() {
                     let h: Header = ron::from_str(ron).map_err(|e| bad(&e.to_string()))?;
+                    if !h.snow.sound() {
+                        return Err(bad("no snow is like that"));
+                    }
                     header = Some(h);
                 } else {
                     let start: Start = ron::from_str(ron).map_err(|e| bad(&e.to_string()))?;
                     legs.push((start, Vec::new()));
+                    changes.push(Vec::new());
                 }
+                continue;
+            }
+            if let Some(change) = line.strip_prefix('+') {
+                let (tick, code) = change.split_once(' ').ok_or_else(|| bad("track"))?;
+                let tick = tick.parse().map_err(|_| bad("track"))?;
+                if coming.last().is_some_and(|(last, _)| *last > tick) {
+                    return Err(bad("track out of turn"));
+                }
+                let change = match code {
+                    "clear" => Change::Clear,
+                    code => Change::Track(Strip::from_code(code).ok_or_else(|| bad("track"))?),
+                };
+                coming.push((tick, change));
                 continue;
             }
             if line.starts_with("tick,") {
@@ -383,18 +440,31 @@ impl Run {
             let mut cells = line.split(',');
             let fresh = cells.next() == Some("0");
             let input = cells.nth(1).ok_or_else(|| bad("too short"))?;
+            let coming = std::mem::take(&mut coming);
             if fresh {
                 continue;
             }
             let (_, ticks) = legs.last_mut().ok_or_else(|| bad("no start yet"))?;
+            let before = ticks.len();
             for part in input.split(';') {
                 let (n, frame) = read_input(part).ok_or_else(|| bad("input"))?;
                 ticks.extend(std::iter::repeat_n(frame, n));
+            }
+            // Each came before a tick of this very frame.
+            if coming
+                .last()
+                .is_some_and(|(at, _)| *at >= ticks.len() - before)
+            {
+                return Err(bad("track after its frame"));
+            }
+            if let Some(changes) = changes.last_mut() {
+                changes.extend(coming.into_iter().map(|(at, c)| (before + at, c)));
             }
         }
         Ok(Self {
             header: header.ok_or("no header")?,
             legs,
+            changes,
         })
     }
 
@@ -426,8 +496,12 @@ impl Run {
                 if !start.again {
                     break;
                 }
-                tape.starts.push((tape.inputs.len(), start.spawn));
+                tape.starts.push((tape.inputs.len(), *start));
             }
+            let before = tape.inputs.len();
+            let changes = self.changes[n].iter();
+            tape.changes
+                .extend(changes.map(|(at, c)| (before + at, *c)));
             tape.inputs.extend(ticks);
         }
         tape
@@ -439,25 +513,46 @@ impl Run {
 pub struct Tape {
     pub inputs: Vec<InputFrame>,
     /// Restarts: before which tick, and where.
-    starts: Vec<(usize, Spawn)>,
+    starts: Vec<(usize, Start)>,
+    /// What changed the snow, and before which tick.
+    changes: Vec<(usize, Change)>,
 }
 
 impl Tape {
     /// Skis tick number `tick`, a millisecond.
     pub fn step(&self, ride: &mut Ride, tick: usize) {
-        if let Some((_, spawn)) = self.starts.iter().find(|(at, _)| *at == tick) {
-            ride.restart(Some(*spawn));
+        for (_, start) in self.starts.iter().filter(|(at, _)| *at == tick) {
+            restart(ride, start);
         }
+        change(ride, &self.changes, tick);
         ride.advance(TICK, self.inputs[tick]);
+    }
+}
+
+fn restart(ride: &mut Ride, start: &Start) {
+    if start.clean {
+        ride.clear_tracks();
+    }
+    ride.restart(Some(start.spawn));
+}
+
+/// Changes the snow as it was changed before this tick.
+fn change(ride: &mut Ride, changes: &[(usize, Change)], tick: usize) {
+    let first = changes.partition_point(|(at, _)| *at < tick);
+    for (_, change) in changes[first..].iter().take_while(|(at, _)| *at == tick) {
+        match change {
+            Change::Track(strip) => ride.press(strip),
+            Change::Clear => ride.clear_tracks(),
+        }
     }
 }
 
 /// Skis a logged run again on `ride`, which must already hold its mountain.
 /// `skier` stands in for the gains of the day. Calls `each` after every tick.
 pub fn ski_again(run: &Run, ride: &mut Ride, skier: &SkierTuning, mut each: impl FnMut(&Snapshot)) {
-    for (start, ticks) in &run.legs {
+    for ((start, ticks), changes) in run.legs.iter().zip(&run.changes) {
         if start.again {
-            ride.restart(Some(start.spawn));
+            restart(ride, start);
         } else {
             let h = &run.header;
             ride.reset_sim(start.spawn, h.setup, skier.clone(), h.snow.clone());
@@ -465,7 +560,8 @@ pub fn ski_again(run: &Run, ride: &mut Ride, skier: &SkierTuning, mut each: impl
                 sim.falls.get_up = h.gets_up;
             }
         }
-        for input in ticks {
+        for (tick, input) in ticks.iter().enumerate() {
+            change(ride, changes, tick);
             // The returned state is blended for drawing. Take the tick itself.
             ride.advance(TICK, *input);
             each(ride.snapshot());
@@ -672,6 +768,79 @@ mod tests {
         assert_eq!(path[path.len() - 1].com, ends[1]);
     }
 
+    /// Somebody else's tracks are in the way all the time.
+    #[test]
+    fn a_logged_run_through_the_tracks_of_a_friend_skis_again_bit_for_bit() {
+        let dir = std::env::temp_dir().join(format!("firn-runlog-2-{}", std::process::id()));
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        let mut log = RunLog::new(dir.clone());
+        let mut ride = |with: bool, game: &mut GameSession| {
+            let mut ends = vec![];
+            for i in 0..500_usize {
+                if with && i % 3 == 0 {
+                    // Right across the way, a little ahead.
+                    let s = game.ride.snapshot();
+                    let at = s.com
+                        + s.velocity.normalize_or(DVec3::Z) * s.velocity.length().max(8.) * 0.5;
+                    let across = DVec3::new(0.7, 0., 0.7);
+                    let strips = crate::cuts::tests::line(at - across, at + across);
+                    game.ride.follow(strips.into_iter().map(|s| (s, true)));
+                }
+                if i == 220 {
+                    game.apply_command(UiCommand::RestartRun);
+                }
+                let dt = [0.0167, 0.0083, 0.0004, 0.031][i % 4];
+                let steer = (i as f64 * 0.05).sin();
+                let input = InputFrame::from_axes(steer, 0.1, 0.3, 0.0, Buttons::default());
+                game.step_frame(dt, input, DVec2::ZERO, MenuActions::default());
+                if with {
+                    log.frame(game, |_| DVec3::ZERO);
+                }
+                ends.push(game.ride.snapshot().clone());
+            }
+            ends
+        };
+        let with = ride(true, &mut game);
+        let mut clean = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        clean.apply_command(UiCommand::DropTestHill);
+        let without = ride(false, &mut clean);
+        drop(log);
+        assert_ne!(with[200].com, without[200].com, "the tracks are felt");
+        let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let run = Run::parse(&text).unwrap();
+        let count: usize = run.changes.iter().map(Vec::len).sum();
+        assert!(count > 100, "{count} tracks");
+        let h = &run.header;
+        let again =
+            || Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone());
+        let mut one = again();
+        let mut path = Vec::new();
+        ski_again(&run, &mut one, &h.skier, |s| path.push(s.clone()));
+        let first = run.legs[0].1.len();
+        assert_eq!(path[first - 1].com, with[219].com);
+        let last = with.last().unwrap();
+        assert_eq!(path.last().unwrap().com, last.com);
+        assert_eq!(path.last().unwrap().skis, last.skis);
+        let snow = |ride: &Ride| crate::cuts::tests::cells(&ride.sim().unwrap().tiles);
+        assert!(snow(&one) == snow(&game.ride), "the same snow");
+        // The other way to ski it, tick by tick.
+        let (mut two, tape) = (again(), run.tape());
+        (0..tape.inputs.len()).for_each(|tick| tape.step(&mut two, tick));
+        assert_eq!(two.snapshot().com, last.com);
+        // A track nobody can read is an error and not a run without it.
+        assert!(Run::parse(&text.replacen("\n+", "\n+x", 1)).is_err());
+        // Nor is one that belongs to no tick of its frame, or to one before the last.
+        for far in ["60", "18446744073709551615"] {
+            let at = text.find("\n+").unwrap() + 2;
+            let end = at + text[at..].find(' ').unwrap();
+            let bad = format!("{}{far}{}", &text[..at], &text[end..]);
+            assert!(Run::parse(&bad).unwrap_err().contains("track"));
+        }
+    }
+
     #[test]
     fn a_run_says_which_mountain_it_was_on() {
         let key = ron::to_string(&WeatherKey::default()).unwrap();
@@ -707,5 +876,120 @@ mod tests {
         assert!(dir.join("notes.txt").exists() && !dir.join("run-0005.csv").exists());
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(left, KEEP);
+    }
+
+    /// The player skis into their own tracks, clears them, and looks at the menu.
+    fn told(clears: Option<bool>, pauses: bool) {
+        let name = format!("firn-runlog-{clears:?}-{pauses}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        let mut log = RunLog::new(dir.clone());
+        let mut path = vec![];
+        let quiet = |game: &mut GameSession, log: &mut RunLog, actions: MenuActions| {
+            game.step_frame(0.0167, InputFrame::default(), DVec2::ZERO, actions);
+            log.frame(game, |_| DVec3::ZERO);
+        };
+        for i in 0..700 {
+            if i % 200 == 199 {
+                if clears == Some(true) {
+                    game.apply_command(UiCommand::ClearTracks);
+                }
+                game.apply_command(UiCommand::RestartRun);
+                if clears == Some(false) {
+                    game.apply_command(UiCommand::ClearTracks);
+                }
+            }
+            if pauses && i % 70 == 50 {
+                let pause = MenuActions {
+                    pause: true,
+                    ..Default::default()
+                };
+                quiet(&mut game, &mut log, pause);
+                assert_eq!(game.screen, Screen::Pause);
+                quiet(&mut game, &mut log, MenuActions::default());
+                quiet(&mut game, &mut log, pause);
+                assert_eq!(game.screen, Screen::Skiing);
+            }
+            let steer = (i as f64 * 0.05).sin();
+            let input = InputFrame::from_axes(steer, 0.1, 0.3, 0.0, Buttons::default());
+            game.step_frame(0.0167, input, DVec2::ZERO, MenuActions::default());
+            log.frame(&game, |_| DVec3::ZERO);
+            path.push(game.ride.snapshot().com);
+        }
+        drop(log);
+        let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let run = Run::parse(&text).unwrap();
+        let h = &run.header;
+        let again =
+            || Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone());
+        let snow = |ride: &Ride| crate::cuts::tests::cells(&ride.sim().unwrap().tiles);
+        let mut one = again();
+        ski_again(&run, &mut one, &h.skier, |_| ());
+        let (mut two, tape) = (again(), run.tape());
+        (0..tape.inputs.len()).for_each(|tick| tape.step(&mut two, tick));
+        for ride in [&one, &two] {
+            assert_eq!(ride.snapshot().com, *path.last().unwrap());
+            assert!(snow(ride) == snow(&game.ride), "the same snow");
+        }
+    }
+
+    #[test]
+    fn a_run_whose_tracks_were_cleared_skis_again_exactly() {
+        told(None, false);
+        told(Some(true), false);
+        told(Some(false), false);
+    }
+
+    #[test]
+    fn a_run_with_pauses_skis_again_exactly() {
+        told(None, true);
+    }
+
+    #[test]
+    fn damaged_snow_tables_in_a_tracked_log_return_an_error() {
+        let damages: [fn(&mut SnowTuning); 6] = [
+            |s| s.stiffness.clear(),
+            |s| s.shear.clear(),
+            |s| s.stiffness[1].0 = s.stiffness[0].0,
+            |s| s.shear[2].1 = -1.,
+            |s| s.pressure_reach = 0.,
+            |s| s.mu_new = f64::NAN,
+        ];
+        for damage in damages {
+            let mut header = Header {
+                version: 4,
+                place: TEST_HILL.into(),
+                mountain: None,
+                drop_index: 0,
+                setup: Setup::default(),
+                skier: SkierTuning::default(),
+                snow: SnowTuning::default(),
+                gets_up: true,
+            };
+
+            damage(&mut header.snow);
+
+            let start = Start {
+                spawn: crate::net::tests::start(8.),
+                again: false,
+                clean: false,
+            };
+
+            let mut text = String::new();
+            comment(&mut text, &header);
+            comment(&mut text, &start);
+
+            let p = DVec3::new(20., 0., 70.);
+            let code = crate::cuts::tests::line(p, p + DVec3::Z)[0].code();
+
+            text.push_str(&format!("+0 {code}\n1,0.001,1*0/0/0/0/0/0/0\n"));
+
+            let result = Run::parse(&text).and_then(|run| run.ride(&run.header.skier));
+
+            assert!(result.is_err(), "damaged snow tuning was accepted");
+        }
     }
 }

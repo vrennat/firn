@@ -8,43 +8,37 @@ use std::{
 
 use super::{
     pretend::{self, Delay},
-    robot::Robot,
+    robot::{Robot, trip},
     *,
 };
 use crate::{
     controls::MenuActions,
+    cuts::tests::unlike,
     ride::Ride,
-    settings::{TEST_HILL, UserSettings},
+    settings::{TEST_HILL, Tracks, UserSettings},
 };
 use firn_sim::{
-    crash::CrashStart,
     input::InputFrame,
-    math::Pcg32,
+    math::{Pcg32, Pose},
     pilot::{Pilot, Plan},
     sim::{Setup, Spawn},
+    skier::{Landed, Trick},
     snapshot::{SkierMode, Snapshot},
     test_hill::Lane,
+    weather::presets,
+};
+use firn_world::{
+    World,
+    park::{
+        line::Sort,
+        stunt::{Stunt, attempt},
+    },
 };
 use glam::DVec2;
 
 const FRAME: usize = 16;
 
-/// A real fall that begins now, with one ski lost and a push to the side.
-fn trip(ride: &mut Ride) {
-    let sim = ride.sim_mut().unwrap();
-    let mut upper = sim.skier.upper;
-    upper.velocity += DVec3::X * 3.;
-    let start = CrashStart {
-        upper,
-        pelvis: sim.skier.pelvis,
-        feet: sim.skier.feet,
-        attached: [true, false],
-        seed: 5,
-    };
-    sim.topple(&start);
-}
-
-fn start(speed: f64) -> Spawn {
+pub fn start(speed: f64) -> Spawn {
     Spawn {
         x: Lane::Groomed.centre(),
         z: 45.,
@@ -85,7 +79,7 @@ struct Pair {
     falls: bool,
 }
 
-fn game(spawn: Spawn) -> GameSession {
+pub fn game(spawn: Spawn) -> GameSession {
     let mut settings = UserSettings::default();
     settings.choose_place(TEST_HILL);
     let mut game = GameSession::new_sync(settings, false).unwrap();
@@ -153,6 +147,8 @@ impl Pair {
         self.clock.set(self.clock.get() + dt);
         for side in &mut self.sides {
             side.game.company = Some(side.net.frame(&side.game, self.clock.get()));
+            let felt = side.game.settings.tracks == Tracks::Felt;
+            side.net.follow(&mut side.game.ride, felt);
         }
         let voice = &self.sides[1].net.voice;
         let new = self.truth.len() - FRAME;
@@ -272,7 +268,7 @@ fn uneven() -> Delay {
     Rc::new(move |_| rng.borrow_mut().range(0.005, 0.065))
 }
 
-const TURNS: Plan = Plan::Links {
+pub const TURNS: Plan = Plan::Links {
     stick: 0.5,
     across: 0.7,
 };
@@ -305,7 +301,7 @@ fn the_other_skier_is_drawn_where_they_were_a_moment_ago() {
         }
         let sent = pair.sides[1].net.link.sent() as f64 / 11.;
         println!("{name}: {sent:.0} bytes a second");
-        assert!(sent < 8_000.);
+        assert!(sent < 10_000.);
     }
 }
 
@@ -334,7 +330,8 @@ fn a_stall_fades_the_other_skier_out_and_in_again() {
     let after = Report::of(&mut pair, 3.);
     after.print("after");
     assert!(worst(&after.off, 1.) < 0.05 && worst(&after.jump, 0.99) < 0.08);
-    assert!(worst(&after.late, 0.) < 0.13);
+    // The delay has nearly gone down again to what it was.
+    assert!(*after.late.last().unwrap() < 0.15);
     assert_eq!(pair.sides[0].hung_up.get(), 0);
 }
 
@@ -426,15 +423,183 @@ fn two_different_worlds_do_not_meet() {
     assert!(pair.line(0).contains("other snow settings"));
 }
 
+/// One of four messages is lost and the others are late, and nothing at all gets
+/// through for three seconds.
+fn bad() -> Delay {
+    let rng = RefCell::new(Pcg32::new(3, 4));
+    Rc::new(move |now| {
+        let late = rng.borrow_mut().range(0.005, 0.065);
+        let lost = rng.borrow_mut().range(0., 1.) < 0.25 || (5.0..8.0).contains(&now);
+        if lost { f64::INFINITY } else { late }
+    })
+}
+
+#[test]
+fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
+    for (name, plan, lane) in [
+        ("turns", TURNS, Lane::Groomed),
+        ("wild", Plan::Random, Lane::Groomed),
+        ("powder", TURNS, Lane::Powder),
+    ] {
+        let mut pair = Pair::new(plan, false, bad());
+        for (i, side) in pair.sides.iter_mut().enumerate() {
+            side.robot = Robot::new(if i == 0 { TURNS } else { plan }, 40 + i as u64);
+            let x = lane.centre() + i as f64 * 3.;
+            side.game.ride.restart(Some(Spawn { x, ..start(8.) }));
+        }
+        pair.run(15.);
+        // Both stand still, and what is under way arrives.
+        for side in &mut pair.sides {
+            side.robot = Robot::new(Plan::Stop, 1);
+        }
+        pair.run(8.);
+        for (i, side) in pair.sides.iter().enumerate() {
+            let (got, made) = side.net.tracks.progress(&pair.sides[1 - i].net.tracks);
+            println!("{name}: side {i} has {got} of {made} cuts");
+            assert!(made > 200 && got + 5 >= made, "{name}: {got} of {made}");
+            let refused = side.net.tracks.refused;
+            println!("{name}: side {i} refused {refused}");
+            assert!(refused * 50 < made, "{name}: {refused} real ones refused");
+        }
+        let off = unlike(
+            pair.sides
+                .each_ref()
+                .map(|s| &s.game.ride.sim().unwrap().tiles),
+            0.003,
+        );
+        let mm = |share| worst(&off, share) * 1e3;
+        println!(
+            "{name}: {} cells, off by more than the cells around explain \
+             {:.1}/{:.1}/{:.1} mm (median/90 %/99 %)",
+            off.len(),
+            mm(0.5),
+            mm(0.9),
+            mm(0.99)
+        );
+        assert!(off.len() > 5_000);
+        assert!(mm(0.5) < SAME[0] && mm(0.9) < SAME[1], "{name}");
+        assert!(mm(0.99) < 100., "{name}: real tracks were left out");
+    }
+}
+/// How far the snow of both may be apart, half and 90 % of the cells, mm.
+const SAME: [f64; 2] = [3., 30.];
+
+/// Every pose of a skier who spins and flips, and how they are drawn elsewhere.
+#[test]
+fn a_flip_is_a_body_that_holds_together() {
+    let mut park = World::build(firn_world::mountain("park").unwrap()).unwrap();
+    park.apply_conditions(&presets()[0], &Default::default());
+    let tracks = park.park().unwrap().tracks().to_vec();
+    let jumps = tracks.iter().flat_map(|t| {
+        let parts = t.features().iter().enumerate();
+        parts
+            .filter(|(_, f)| matches!(f.sort, Sort::Jump(_)))
+            .map(move |(i, _)| (t, i))
+    });
+    let turns = [
+        (0., -1.),
+        (1., 0.),
+        (0., 1.),
+        (0.5, 0.),
+        (1., -1.),
+        (2., 0.),
+        (0., -2.),
+    ];
+    let (mut read, mut turning, mut names, mut off) = (0, 0, vec![], vec![]);
+    // Some let go in time, some too early or too late.
+    let tries = jumps
+        .zip(turns.into_iter().cycle())
+        .flat_map(|t| [0.4, 0.7, 1.].map(|until| (t, until)));
+    for (((track, i), (spin, flip)), until) in tries {
+        let stunt = Stunt {
+            spin,
+            flip,
+            pace: 1.,
+            pop: true,
+            push: 0.05,
+            until,
+            ..Default::default()
+        };
+        let mut partner = Partner::default();
+        let mut truth: Vec<Snapshot> = vec![];
+        let told = attempt(&park, track, i, &stunt, |s| {
+            truth.push(s.clone());
+            if s.tick % 10 != 0 {
+                return;
+            }
+            let moment = Moment {
+                stretch: 1,
+                time: s.tick as u32,
+                knocks: Knocks::default(),
+                skier: s.clone(),
+            };
+            let bytes = Message::Skier(Box::new(moment)).bytes();
+            let Ok(Message::Skier(m)) = Message::read(&bytes) else {
+                panic!(
+                    "refused at {:.2} s of {spin} spins and {flip} flips",
+                    s.time
+                );
+            };
+            read += 1;
+            if s.tick % 50 == 0 {
+                partner.hear(*m, SkiPreset::AllMountain, s.time);
+            }
+            partner.step(s.time, &park);
+            let (seen, shown) = partner.snapshot();
+            let first = truth[0].tick;
+            let real = truth.get((shown.time * 1e3) as usize - first.min(shown.tick) as usize);
+            if let Some(real) = real.filter(|r| seen == 1. && r.mode == SkierMode::Airborne) {
+                turning += 1;
+                let far = |a: Pose, b: Pose| (a.p - real.com).distance(b.p - shown.com);
+                off.push(far(real.pelvis, shown.pelvis).max(far(real.upper, shown.upper)));
+                off.push(far(real.boots[0], shown.boots[0]));
+            }
+        });
+        names.extend(
+            told.over
+                .map(|(t, landed)| format!("{} {landed:?}", t.name())),
+        );
+    }
+    println!(
+        "{read} poses, {turning} in the air, joints off {:.0}/{:.0}/{:.0} mm: {names:?}",
+        worst(&off, 0.5) * 1e3,
+        worst(&off, 0.99) * 1e3,
+        worst(&off, 1.) * 1e3
+    );
+    assert!(turning > 300 && names.iter().any(|n| n.contains("flip")));
+    assert!(worst(&off, 0.99) < 0.1);
+}
+
+#[test]
+fn a_trick_is_told_to_the_other_side() {
+    let mut pair = Pair::new(TURNS, false, even());
+    pair.run(1.);
+    let trick = Trick {
+        spins: 2,
+        flips: -1,
+    };
+    let landed = Landed::Clean;
+    let side = &mut pair.sides[1];
+    let events = &mut side.game.last_snapshot.events;
+    events.push(SimEvent::Trick { trick, landed });
+    side.net.speak(&side.game, pair.clock.get() + 1e-3);
+    pair.run(0.5);
+    assert_eq!(pair.line(0), "Your friend: backflip 360, clean");
+    pair.run(3.);
+    assert_eq!(pair.line(0), "With a friend");
+}
+
 /// The player's run must not know about any of this.
 #[test]
 fn a_run_is_the_same_bit_for_bit_with_and_without_company() {
-    let run = |company: bool| {
+    let run = |company: bool, tracks: Tracks, plan: Plan, ahead: f64| {
         // Right on top of each other, one falling all the time.
-        let mut pair = Pair::new(Plan::Random, true, uneven());
-        let spawn = start(8.);
+        let mut pair = Pair::new(plan, true, uneven());
+        let mut spawn = start(8.);
+        spawn.z += ahead;
         pair.sides[0].robot = Robot::new(TURNS, 5);
         pair.sides[1].game.ride.restart(Some(spawn));
+        pair.sides[0].game.settings.tracks = tracks;
         let (mut out, mut met) = (vec![], 0);
         for i in 0..900 {
             if company {
@@ -454,7 +619,11 @@ fn a_run_is_the_same_bit_for_bit_with_and_without_company() {
         }
         (out, met)
     };
-    let ((alone, none), (with, met)) = (run(false), run(true));
+    let (alone, none) = run(false, Tracks::Seen, Plan::Random, 0.);
+    let (with, met) = run(true, Tracks::Seen, Plan::Random, 0.);
+    // Right behind them there are tracks to ski into, if they are felt.
+    let felt = run(true, Tracks::Felt, Plan::Glide, 12.).0;
+    assert!(alone.iter().zip(&felt).any(|(a, b)| a.0 != b.0));
     assert!(none == 0 && met > 700, "met in {met} frames");
     for (i, (a, b)) in alone.iter().zip(&with).enumerate() {
         assert_eq!(a.0, b.0, "frame {i}");
@@ -676,4 +845,184 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
         assert!(s.com.is_finite() && s.velocity.is_finite());
     }
     assert_eq!(hung_up.get(), 299);
+}
+
+#[test]
+fn a_deferred_cut_dies_with_its_connection() {
+    let mut a = Alone::new();
+    a.frame([a.hello(SkiPreset::AllMountain, 1)]);
+
+    let p = a.game.ride.snapshot().com;
+    let strips = crate::cuts::tests::line(p - DVec3::X * 0.4, p + DVec3::X * 0.4);
+    a.game.ride.follow(strips.into_iter().map(|s| (s, true)));
+    a.game.ride.advance(0.001, InputFrame::default());
+    assert!(a.game.ride.pressed().is_empty());
+
+    a.frame([Event::Closed]);
+    a.net.follow(&mut a.game.ride, true);
+
+    let mut away = start(8.);
+    away.z += 20.;
+    a.game.ride.restart(Some(away));
+    a.game.ride.advance(0.001, InputFrame::default());
+
+    assert!(a.game.ride.pressed().is_empty());
+}
+
+/// The other one skis on while this player is in the menu.
+#[test]
+fn a_pause_loses_no_tracks() {
+    let mut pair = Pair::new(TURNS, false, even());
+    pair.run(1.);
+    let got = |pair: &Pair| {
+        let sim = pair.sides[0].game.ride.sim().unwrap();
+        crate::cuts::tests::cells(&sim.tiles).len()
+    };
+    pair.sides[0].game.screen = Screen::Pause;
+    let before = got(&pair);
+    pair.run(20.);
+    assert_eq!(got(&pair), before);
+    pair.sides[0].game.screen = Screen::Skiing;
+    pair.run(0.5);
+    let after = got(&pair);
+    assert!(after > before + 5_000, "{before} {after}");
+}
+
+fn pose_at(x: f64, time: u32) -> Event {
+    let mut spawn = start(8.);
+    spawn.x = x;
+    let skier = game(spawn).ride.snapshot().clone();
+
+    let moment = Moment {
+        stretch: 1,
+        time,
+        knocks: Knocks::default(),
+        skier,
+    };
+
+    Event::Message(Message::Skier(Box::new(moment)).bytes())
+}
+
+fn one_cut(x: i32, z: i32) -> Event {
+    let mut bytes = vec![1u8];
+    bytes.extend((x * 1000).to_le_bytes());
+    bytes.extend((z * 1000).to_le_bytes());
+    bytes.extend(0u16.to_le_bytes());
+
+    for _ in 0..7 {
+        bytes.extend(100u16.to_le_bytes());
+    }
+    bytes.extend([0u8, 20, 50]);
+
+    let cut = crate::cuts::Cut::take(&mut &bytes[..]).unwrap();
+    let cuts = wire::Cuts {
+        log: 7,
+        gone: 0,
+        first: 0,
+        skis: SkiPreset::AllMountain,
+        cuts: vec![cut],
+    };
+
+    Event::Message(Message::Cuts(cuts).bytes())
+}
+
+#[test]
+fn rejected_pose_cannot_authorize_snow_changes() {
+    let mut a = Alone::new();
+
+    a.frame([a.hello(SkiPreset::AllMountain, 1), pose_at(20., 100)]);
+    a.net.follow(&mut a.game.ride, true);
+
+    let room = a.game.ride.room();
+
+    a.frame([pose_at(200., 50), one_cut(200, 45)]);
+    assert!(a.net.open && a.net.same_world());
+
+    a.net.follow(&mut a.game.ride, true);
+    assert_eq!(
+        a.game.ride.room(),
+        room,
+        "an out-of-order pose authorized a cut"
+    );
+}
+
+#[test]
+fn matching_world_changes_require_a_new_pose() {
+    let mut a = Alone::new();
+
+    a.frame([a.hello(SkiPreset::AllMountain, 1), pose_at(100., 100)]);
+    a.net.follow(&mut a.game.ride, true);
+
+    let old = a.game.grounds().world;
+    a.game.settings.weather_index = 2;
+    a.game.drop_in_sync().unwrap();
+    assert_ne!(a.game.grounds().world, old);
+
+    let room = a.game.ride.room();
+
+    // Both sides have changed worlds before the next frame.
+    // There has been no pose in the new world.
+    a.frame([a.hello(SkiPreset::AllMountain, 1), one_cut(100, 45)]);
+    assert!(a.net.open && a.net.same_world());
+
+    a.net.follow(&mut a.game.ride, true);
+    assert_eq!(
+        a.game.ride.room(),
+        room,
+        "the previous world's pose authorized a new-world cut"
+    );
+
+    a.game.ride.advance(0.001, InputFrame::default());
+    assert!(a.game.ride.pressed().is_empty());
+}
+
+/// The other side was elsewhere for a moment, all in one frame of this side.
+#[test]
+fn going_away_and_back_at_once_needs_a_new_pose() {
+    let mut a = Alone::new();
+    a.frame([a.hello(SkiPreset::AllMountain, 1), pose_at(100., 100)]);
+    a.net.follow(&mut a.game.ride, true);
+    let room = a.game.ride.room();
+    let elsewhere = {
+        let mut other = Alone::new();
+        other.game.settings.weather_index = 2;
+        other.game.drop_in_sync().unwrap();
+        other.hello(SkiPreset::AllMountain, 1)
+    };
+    let back = a.hello(SkiPreset::AllMountain, 1);
+    a.frame([elsewhere, back, one_cut(100, 45)]);
+    assert!(a.net.open && a.net.same_world());
+    a.net.follow(&mut a.game.ride, true);
+    assert_eq!(a.game.ride.room(), room);
+}
+
+/// What came to be seen only stays so, also if the player changes that in the pause.
+#[test]
+fn a_track_that_was_only_seen_is_never_felt() {
+    let set = |pair: &mut Pair, felt| {
+        let tracks = if felt { Tracks::Felt } else { Tracks::Seen };
+        pair.sides[0].game.settings.tracks = tracks;
+    };
+    for (then, now) in [(false, true), (true, false)] {
+        let mut pair = Pair::new(TURNS, false, even());
+        set(&mut pair, then);
+        pair.run(1.);
+        let cells = |pair: &Pair| {
+            let sim = pair.sides[0].game.ride.sim().unwrap();
+            crate::cuts::tests::cells(&sim.tiles).len()
+        };
+        pair.sides[0].game.screen = Screen::Pause;
+        let before = cells(&pair);
+        pair.run(20.);
+        // Nothing new comes from here on.
+        pair.sides[1].game.screen = Screen::Pause;
+        pair.run(0.5);
+        set(&mut pair, now);
+        pair.sides[0].robot = Robot::new(Plan::Stop, 1);
+        pair.sides[0].game.screen = Screen::Skiing;
+        pair.run(0.5);
+        let more = cells(&pair) - before;
+        println!("felt {then}, then {now}: {more} cells more");
+        assert_eq!(more > 5_000, then);
+    }
 }

@@ -1,7 +1,8 @@
 //! Two games on one slope: `firn-app --capture partner --out DIR` draws the first
 //! one with the other skier in it, sent over a network that is a little slow and
 //! uneven. `ONLY=air,fallen` picks from the scenes. `TIMES=1` measures instead what
-//! the other skier costs, in turn with and without.
+//! the other skier costs, in turn with and without, and `TIMES=spray` what two cost
+//! in deep snow.
 use super::{Gpu, Renderer, read_pixels, save};
 use crate::{
     camera::View,
@@ -10,12 +11,12 @@ use crate::{
     net::{
         Net,
         pretend::{self, Delay},
-        robot::Robot,
+        robot::{Robot, trip},
     },
     settings::UserSettings,
     ui::UiOverlay,
 };
-use firn_sim::{math::Pcg32, pilot::Plan, sim::Spawn, skier::SkierTuning, snapshot::SkierMode};
+use firn_sim::{math::Pcg32, pilot::Plan, sim::Spawn, terrain::Terrain};
 use glam::{DVec2, DVec3};
 use std::{
     cell::{Cell, RefCell},
@@ -39,9 +40,13 @@ struct Scene {
     at: &'static [f64],
     /// Starts so far before a lip.
     jump: Option<f64>,
+    /// Starts where the snow is softest, and not at the drop.
+    deep: bool,
+    /// Which of the weathers, by its place in the list.
+    weather: usize,
 }
 
-const SCENES: [Scene; 7] = [
+const SCENES: [Scene; 10] = [
     Scene {
         name: "beside",
         from: [2., 3.],
@@ -49,6 +54,8 @@ const SCENES: [Scene; 7] = [
         falls: false,
         at: &[2.0, 4.0],
         jump: None,
+        deep: false,
+        weather: 0,
     },
     Scene {
         name: "ahead",
@@ -57,6 +64,8 @@ const SCENES: [Scene; 7] = [
         falls: false,
         at: &[2.0, 4.0],
         jump: None,
+        deep: false,
+        weather: 0,
     },
     Scene {
         name: "far",
@@ -65,6 +74,8 @@ const SCENES: [Scene; 7] = [
         falls: false,
         at: &[2.0],
         jump: None,
+        deep: false,
+        weather: 0,
     },
     Scene {
         name: "behind",
@@ -73,6 +84,8 @@ const SCENES: [Scene; 7] = [
         falls: false,
         at: &[2.0],
         jump: None,
+        deep: false,
+        weather: 0,
     },
     Scene {
         name: "air",
@@ -81,6 +94,8 @@ const SCENES: [Scene; 7] = [
         falls: false,
         at: &[2.0, 2.25, 2.5],
         jump: Some(34.),
+        deep: false,
+        weather: 0,
     },
     Scene {
         name: "fallen",
@@ -89,6 +104,8 @@ const SCENES: [Scene; 7] = [
         falls: true,
         at: &[0.4, 1.5, 2.6, 3.5],
         jump: None,
+        deep: false,
+        weather: 0,
     },
     Scene {
         name: "close",
@@ -97,8 +114,67 @@ const SCENES: [Scene; 7] = [
         falls: false,
         at: &[1.5, 2.5],
         jump: None,
+        deep: false,
+        weather: 0,
+    },
+    // Both in deep snow, and one's own line across the tracks of the other.
+    Scene {
+        name: "powder",
+        from: [3., 4.],
+        speed: 14.,
+        falls: false,
+        at: &[1.5, 2.2, 3.0],
+        jump: None,
+        deep: true,
+        weather: 2,
+    },
+    Scene {
+        name: "tracks",
+        from: [14., 2.5],
+        speed: 11.,
+        falls: false,
+        at: &[2.5, 4.5],
+        jump: None,
+        deep: false,
+        weather: 2,
+    },
+    Scene {
+        name: "firm",
+        from: [14., 2.5],
+        speed: 11.,
+        falls: false,
+        at: &[2.5, 4.5],
+        jump: None,
+        deep: false,
+        weather: 0,
     },
 ];
+
+/// Where a run of 130 m straight down has the softest snow and nothing in the way.
+fn softest(hill: &dyn Terrain) -> Option<(f64, f64)> {
+    let b = hill.bounds();
+    let run = |from: DVec2| {
+        let (mut p, mut hard) = (from, 0.);
+        for _ in 0..13 {
+            let normal = hill.surface(p.x, p.y).normal();
+            let mut free = (0.86..0.95).contains(&normal.y) && b.contains(p.x, p.y);
+            hill.obstacles(p.x, p.y, 7., &mut |_| free = false);
+            if !free {
+                return None;
+            }
+            let snow = hill.appearance(p.x, p.y);
+            hard += f64::from(snow.density) - 100. * f64::from(snow.depth.min(1.));
+            p += DVec2::new(normal.x, normal.z).normalize() * 10.;
+        }
+        Some((hard, from))
+    };
+    let along = |lo: f64, hi: f64| (1..80).map(move |i| lo + (hi - lo) * f64::from(i) / 80.);
+    along(b.min_x, b.max_x)
+        .flat_map(|x| along(b.min_z, b.max_z).map(move |z| DVec2::new(x, z)))
+        .filter_map(run)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, at)| (at.x, at.y))
+}
 
 /// A network that takes from 5 to 35 ms.
 fn network() -> Delay {
@@ -111,6 +187,7 @@ struct Two {
     games: [GameSession; 2],
     nets: [Net; 2],
     robots: [Robot; 2],
+    felt: bool,
     /// Time that the network of the first took in the latest frame, ms.
     took: f64,
     /// The other one's own place in every frame, to compare.
@@ -138,17 +215,29 @@ impl Two {
             nets,
             robots: [0, 1].map(|_| Robot::new(Plan::Glide, 1)),
             clock,
+            felt: true,
             took: 0.,
             truth: vec![],
         })
     }
 
     fn start(&mut self, place: &firn_world::Mountain, scene: &Scene) -> Result<(), String> {
+        for game in &mut self.games {
+            if game.settings.weather_index != scene.weather {
+                game.settings.weather_index = scene.weather;
+                game.drop_in_sync()?;
+            }
+        }
         let (x, z, ahead) = match scene.jump {
             Some(before) => {
                 let jump = place.jumps().first().ok_or("no jump here")?;
                 let ((x, z), (dx, dz)) = place.lip(jump);
                 (x - dx * before, z - dz * before, DVec3::new(dx, 0., dz))
+            }
+            None if scene.deep => {
+                let (x, z) = softest(&*self.games[0].ride.hill).ok_or("no soft snow")?;
+                let down = self.games[0].ride.hill.surface(x, z).normal();
+                (x, z, down.with_y(0.).normalize())
             }
             None => {
                 let s = self.games[0].ride.spawn();
@@ -180,23 +269,7 @@ impl Two {
                 across: 0.5,
             }
         };
-        self.robots = [
-            Robot::new(plan, 1),
-            Robot::new(if scene.falls { Plan::Random } else { plan }, 1),
-        ];
-        let mut tune = SkierTuning::default();
-        if scene.falls {
-            // Without balance or the steadying hand the skier soon goes down.
-            tune.balance = [0.0; 2];
-            tune.steady.side[1] = 0.0;
-            tune.steady.fore[1] = 0.0;
-            tune.steady.body = 0.0;
-            tune.steady.skis[2] = 0.0;
-            tune.steady.step[2] = 0.0;
-            tune.steady.hold[1] = 0.0;
-        }
-        let sim = self.games[1].ride.sim_mut().ok_or("no simulation")?;
-        sim.skier.tune = tune;
+        self.robots = [Robot::new(plan, 1), Robot::new(plan, 1)];
         self.truth.clear();
         Ok(())
     }
@@ -210,6 +283,7 @@ impl Two {
             game.step_frame(DT, input, DVec2::ZERO, MenuActions::default());
             let began = Instant::now();
             game.company = Some(self.nets[i].frame(game, now));
+            self.nets[i].follow(&mut game.ride, self.felt);
             if i == 0 {
                 self.took = began.elapsed().as_secs_f64() * 1e3;
             }
@@ -245,6 +319,9 @@ pub(super) fn run(
 ) -> Result<(), String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let mut two = Two::new(place, drop)?;
+    if std::env::var("TIMES").is_ok_and(|v| v == "spray") {
+        return stretches(&mut two, place, gpu, texture, renderer);
+    }
     if std::env::var("TIMES").is_ok() {
         return times(&mut two, place, out, gpu, texture, renderer);
     }
@@ -265,11 +342,9 @@ pub(super) fn run(
         let mut frame = 0;
         while let Some(&at) = next {
             two.frame();
-            let down = two.games[1].last_snapshot.mode == SkierMode::Crashed;
-            if !scene.falls || down || frame > 0 {
-                frame += 1;
-            } else if two.truth.len() > 1200 {
-                return Err("the other skier did not fall".into());
+            frame += 1;
+            if scene.falls && frame == 1 {
+                trip(&mut two.games[1].ride);
             }
             let shown = two.nets[0].shown(&two.games[0]);
             let game = &mut two.games[0];
@@ -277,7 +352,8 @@ pub(super) fn run(
             if game.take_camera_cut() {
                 renderer.camera_cut();
             }
-            let (clear, spray) = game.take_pending_spray();
+            let (clear, mut spray) = game.take_pending_spray();
+            spray.extend(two.nets[0].spray(game));
             renderer.emit_spray(gpu, &*game.ride.hill, clear, &spray);
             renderer.wear(&game.settings.look);
             renderer.others = shown;
@@ -338,8 +414,103 @@ pub(super) fn run(
     Ok(())
 }
 
+/// The cost of deep snow for two. What is thrown stays in the air, so the same six
+/// seconds are skied in turn alone, with a friend who throws nothing, and with one who
+/// does. One's own skis do not feel the tracks here, so all are the same run.
+fn stretches(
+    two: &mut Two,
+    place: &firn_world::Mountain,
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    mut renderer: Renderer,
+) -> Result<(), String> {
+    const FRAMES: usize = 360;
+    let scene = SCENES
+        .iter()
+        .find(|s| s.name == "powder")
+        .ok_or("no scene")?;
+    let target = texture.create_view(&Default::default());
+    let size = [texture.width(), texture.height()];
+    let wait = || {
+        (gpu.device.poll(wgpu::PollType::wait_indefinitely()))
+            .map(drop)
+            .map_err(|e| e.to_string())
+    };
+    two.felt = false;
+    let names = ["alone", "a friend without spray", "a friend with spray"];
+    // Frame by frame, all rounds of each way.
+    let mut all = vec![[const { Vec::<[f64; 2]>::new() }; 3]; FRAMES];
+    let mut thrown = [(0, 0.); 2];
+    let add = |to: &mut (usize, f64), items: &[(f64, firn_sim::snow::Thrown)]| {
+        to.0 += items.len();
+        to.1 += items.iter().map(|(_, t)| t.parcel.mass).sum::<f64>();
+    };
+    for round in 0..12 {
+        let way = [0, 1, 2, 2, 1, 0][round % 6];
+        two.start(place, scene)?;
+        (0..30).for_each(|_| two.frame());
+        for costs in &mut all {
+            two.frame();
+            let game = &mut two.games[0];
+            renderer.cfg = game.render_cfg;
+            let (clear, mut spray) = game.take_pending_spray();
+            add(&mut thrown[0], &spray);
+            let theirs = two.nets[0].spray(game);
+            if way == 2 {
+                add(&mut thrown[1], &theirs);
+                spray.extend(theirs);
+            }
+            renderer.emit_spray(gpu, &*game.ride.hill, clear, &spray);
+            let shown = two.nets[0].shown(game);
+            renderer.others = if way > 0 { shown } else { vec![] };
+            let (s, view) = (game.last_snapshot.clone(), game.view());
+            renderer.timer = crate::timing::Timer::new(&gpu.device);
+            let began = Instant::now();
+            renderer.draw(gpu, &target, size, &mut game.ride, &s, view);
+            let cpu = began.elapsed().as_secs_f64() * 1e3;
+            wait()?;
+            let mut timer = renderer.timer.take().ok_or("no clock")?;
+            timer.resolve_ready(gpu);
+            wait()?;
+            if let Some(span) = timer.span_ms() {
+                costs[way].push([cpu, f64::from(span)]);
+            }
+        }
+    }
+    println!(
+        "throws and kg: own in 12 rounds {:.0?}, of the friend in 4 {:.0?}",
+        thrown[0], thrown[1]
+    );
+    for (kind, what) in ["processor", "graphics"].iter().enumerate() {
+        // The median of all rounds for each frame, and then the thickest second.
+        let costs = |way: usize| -> Vec<f64> {
+            (all.iter().map(|c| &c[way]).filter(|c| !c.is_empty()))
+                .map(|c| {
+                    let mut v: Vec<f64> = c.iter().map(|v| v[kind]).collect();
+                    v.sort_by(f64::total_cmp);
+                    v[v.len() / 2]
+                })
+                .collect()
+        };
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+        for (way, name) in names.iter().enumerate() {
+            let v = costs(way);
+            let second = v.windows(60).map(mean).fold(0., f64::max);
+            let most = v.iter().copied().fold(0., f64::max);
+            println!(
+                "{what}, {name}: mean {:.2} ms, dearest second {second:.2}, dearest frame {most:.2}",
+                mean(&v)
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The cost of a frame with the other skier three metres away, against the same
 /// frame without.
+///
+/// What they throw stays in the air, so with `TIMES=spray` whole stretches are skied
+/// in turn with a friend, with one who throws nothing, and alone.
 fn times(
     two: &mut Two,
     place: &firn_world::Mountain,

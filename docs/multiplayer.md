@@ -1,8 +1,8 @@
 # Multiplayer
 
-State: the first half of stage 1 is built. Two games on one network see each
-other ski. Felt tracks are not built. Not yet tried between two Macs, see "What
-stage 1 has so far". Nothing is online, and putting anything online needs
+State: stage 1 is built. Two games on one network see each other ski, and each
+other's tracks and spray, and feel the tracks. Not yet tried between two Macs, see
+"What stage 1 has so far". Nothing is online, and putting anything online needs
 The player's go first.
 
 Two independent designs (Astra and Carbon, 2026-12-24) were compared. This is
@@ -107,6 +107,9 @@ lines). Without those flags no port opens and nothing about the network runs.
 | Bytes of a message, and every check on them | `net/wire.rs` |
 | The connection, behind the small trait `Link`. A WebSocket would be a second one | `net/tcp.rs` |
 | When and where the other skier is drawn | `net/partner.rs` |
+| Tracks: cut them out of the poses of the skis, press them into the snow | `cuts.rs`, `ride/guest.rs` |
+| Send tracks, count them, ask again for lost ones, and the limits | `net/tracks.rs` |
+| The snow the other skier throws | `net/spray.rs` |
 | What makes two worlds the same | `game/company.rs` |
 | The line in the corner and the arrow | `ui/screens/company.rs` |
 | A network inside one program, for tests and pictures | `net/pretend.rs` |
@@ -114,8 +117,43 @@ lines). Without those flags no port opens and nothing about the network runs.
 
 - **What is sent.** A greeting every 2 s: version, a number for the mountain and
   its snow, the mountain's id, weather, skis and clothes. 20 times a second a
-  pose: at most 457 bytes, 5.6 kB/s skiing and 6.5 kB/s with falls. No name.
-  Tracks (the second half) become one more kind of message.
+  pose: at most 460 bytes. With the tracks it is 6.8 kB/s skiing and 8.1 kB/s with falls.
+  No name.
+- **Tracks.** Each game cuts the track of its own skis out of their poses and sends
+  the pieces in numbered messages. The other side says up to which number it has
+  everything, and gets the rest again after half a second. The last ten
+  seconds are kept for that. What somebody skied before the two met is not sent, because
+  nobody could check it. While the player is in a menu, up to ten minutes of tracks wait.
+  When the friend leaves, what still waits is dropped, and what is pressed stays. One piece is pressed before each
+  tick, from the tail to the tip of the ski and less deep where the tip bends up. Pieces
+  never join across a jump, a fall or a new run. Loose snow beside a track is not sent.
+- **Felt or Seen.** Gameplay, "Friends' Tracks". Felt is the start setting. With Only
+  Seen the tracks are drawn and your own run stays the same bit for bit.
+- **Never under your own skis.** A piece within about 2.2 m of your skis waits until
+  you are away from it.
+- **Limits on tracks.** A piece counts only if all its skis lie within 8 m of the way of
+  the friend: the straight lines between the poses that were also shown, of the last ten
+  seconds. There is no line across another start or a way that is faster than 80 m/s by
+  either clock. As soon as one of the two changes the world, or the connection ends, that
+  way and the pieces that wait are dropped. At most 25 pieces a second count, with 100 to
+  spare, and neither calling again nor another world refills that. The rest is left out,
+  which would show as a gap in the friend's track. A piece is at most 5 m long, and turns
+  by 1.6 rad at most. No cell outside of the map is pressed, and none deeper than skis get
+  in the snow of that very cell. That takes 17 to 124 µs a piece on a test Mac. A long slide
+  sideways makes the next piece wait, so one tick has little work (4.4 ms for one of 4.9 m,
+  and then nothing for 13 ticks). A piece that came while tracks were only seen stays
+  so. Of the lines that are drawn, 1,000 are kept in a
+  square of 6.4 m and 200,000 in all, the newest ones. A message that cannot be read ends
+  the conversation. 270,000 made-up pieces dug 0.6 m at the deepest, in snow where that is
+  the limit.
+- **Run logs** hold the friend's pieces with the tick before which each was pressed
+  (version 4 of the format), and also when all tracks were cleared. `--review` skis such a
+  run again bit for bit, also with pauses. Pieces in a log are at most as long and as deep as
+  any skis make them, and the snow table has to make sense, or the log is refused. A log
+  ends at 1 GB. The friend is not in the log, only the tracks.
+- **Spray.** Worked out on this side from how the friend's skis move and how deep they
+  are: 30 times a second for each ski up to 25 m from the camera, 12 times up to 70 m, and
+  none beyond.
 - **When it is drawn.** By the sender's own clock, 100 ms late plus what the
   network needs, at most 250 ms. A gap is bridged for 0.15 s, then the skier
   fades out within 0.35 s and comes back when poses do. Nearer than 2 m to the
@@ -164,7 +202,8 @@ lines). Without those flags no port opens and nothing about the network runs.
   have a second each to greet. If more come, the one who has waited longest goes. The
   first who greets is the guest, and new callers are hung up on until the place is free
   again. A second after calling a greeting counts for nothing. A game of another version
-  is told so and never gets the place. A guest who has not
+  is told so and never gets the place, and its corner keeps saying that the two games are
+  different versions. A guest who has not
   greeted again for 8 s is let go, whatever else they send; a game that runs greets
   every 2 s. So is one of whom nothing comes for 5 s. The network's own thread keeps
   this time, so a hidden window changes nothing. The guest calls again every second.
@@ -203,19 +242,77 @@ Your own run is the same bit for bit with and without a partner
 Two programs on one Mac, over its address on the network, one killed after 16 s and
 started again: the host skied on, lost the other skier, and had them back.
 
+**Why one try showed 99 of 100 pictures below 111 mm and another below 17 mm.** Because
+of friends who leave, not because of the load. When nothing new comes, the picture glides
+to a stop in 0.15 s and fades, and those frames are far from "straight on at the last
+speed", which is what the robot compares with. Host's side, 60 s each:
+
+| Two robots on a test Mac | Load average | All frames, 99 % | Skiing only | Nothing new |
+| --- | --- | --- | --- | --- |
+| Nobody leaves, twice | 10 and 19 | 19.8 and 16.3 mm | 19.3 and 16.1 mm | 24 and 21 frames |
+| Friend killed three times, twice | 10 | 97.4 and 84.0 mm | 17.4 and 13.9 mm | 60 and 61 frames, up to 227 mm |
+| Nobody leaves, two busy programs for each core | up to 159 | 35.1 mm | 34.5 mm | 34 frames |
+
+Three departures are about 2 of 100 frames, just enough to move the 99 % mark. Load
+alone doubles it. Single frames are off by up to 0.46 m when one game stalls for
+0.1 s, which also happened once without extra load.
+
+**The same snow on both Macs.** Two games, 15 s of skiing, one of four messages lost, the
+rest 5 to 65 ms late, and 3 s of silence. All tracks but the last one or two pieces of a
+ski arrive (324 of 325, 348 of 349, 235 of 235, 347 of 349, 296 of 296, 309 of 309). What
+the depths differ by, beyond what the cells next to them explain:
+
+| Run | Half of the cells | 90 % | 99 % |
+| --- | --- | --- | --- |
+| Turns on a groomed run | 1.4 mm | 17 mm | 40 mm |
+| Wild steering | 1.6 mm | 17 mm | 40 mm |
+| Turns in powder, tracks up to 0.3 m deep | 0.0 mm | 9 mm | 56 mm |
+
+So it is the same track to the eye and under the skis, not the same bits.
+
+**Falls.** 40 robots of each kind for 15 s, on a clean slope and on one with 12 tracks:
+steady turns and gliding 0 and 0, wild steering 20 and 20 on groomed snow, 3 and 3 in
+powder. Speeds differ by 0.5 m/s at most.
+
+**Two skiers in soft snow.** Storm day, the softest open slope of Firn, 3024 × 1964, 12
+rounds of 6 s in each of two runs. Your own skier throws 4.9 kg/s there and the friend
+2.5 kg/s. In the powder of the Test Hill one skier throws about 14 kg/s, so this is not
+the thickest snow there is; a friend there has not been measured.
+
+| Graphics chip | Mean | Dearest second |
+| --- | --- | --- |
+| Alone | 8.04 and 8.04 ms | 8.16 and 8.18 ms |
+| Friend without spray | 8.11 and 8.08 ms | 8.35 and 8.34 ms |
+| Friend with spray | 8.15 and 8.13 ms | 8.34 and 8.31 ms |
+
+So the friend costs about 0.1 ms, their spray about half of that. The drawing on the
+processor differs by less than the two runs do.
+
 ### Weak so far
 
 - **Two real Macs have not been tried.** This MacBook and the test Mac were on two
   different networks. macOS may also ask to let the game use the local network.
-- The other skier leaves no tracks and throws no snow. In deep powder their skis
-  are under your untouched snow until tracks are shared.
+- When the other skier is right beside you, their tracks wait, so their skis are partly
+  under your untouched snow for that time.
+- Loose snow beside a track is not shared.
+- Real pieces of track can be refused, and then the friend's track has a gap. On a network
+  that lost one message of four and was silent for three seconds, 64 robots lost 64 of
+  17,305 pieces that way (0.4 %), 2 to 15 in a row, nearly all of them robots that steer
+  wildly. Another 1,072 were made before the first pose had come, and are left out on
+  purpose.
+- Known, and left for later: the memory for the lines of the friend's tracks (some 10 MB
+  at most by the count of lines) was not measured with many squares that hold few lines.
+  The pieces that wait in a pause fill up sooner than after ten minutes if somebody sends
+  as many as are let in. A log can pass 1 GB by one frame, and reading one has no limit for
+  its size or its ticks. In a damaged log, a track before a missing frame can count for the
+  next start.
+- What the friend throws is 0.6 to 1.4 times what the solver throws at home.
 - The number for the world covers the mountain's data and the weather settings,
   not the finished ground. Two different versions of the game with the same
   message version could disagree about the ground.
 
 ## Still open
 
-- Whether tracks feel fair at 20 updates a second in a hard stop, where a ski
-  sweeps sideways. If they look stepped, send 30.
+- Whether tracks feel fair to two people. Only robots have skied over them.
 - How fast a stranger's tracks should heal, and when a mountain gets fresh snow.
 - What friends on different mountains see, now that there will be a dozen.

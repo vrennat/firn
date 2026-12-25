@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use firn_sim::{
     math::Pose,
     ski::SkiPreset,
+    skier::{Landed, Trick},
     snapshot::{RAGDOLL_BODIES, SKI_NODES, SimEvent, SkierMode, Snapshot},
     terrain::Terrain,
 };
@@ -33,6 +34,8 @@ const LOST: f64 = 0.15;
 const FADE: f64 = 0.35;
 /// How fast a skier who glided on comes back to where they really are, s.
 const MEND: f64 = 0.12;
+/// How long a trick is talked about, s.
+const TOLD: f64 = 3.;
 /// Poses kept, two seconds of them.
 const KEPT: usize = 40;
 /// Nothing is seen of a skier this near to the player or between them and the
@@ -68,6 +71,8 @@ pub struct Partner {
     beyond: f64,
     slip: DVec3,
     shown: Snapshot,
+    /// The latest trick, and when it was landed in the picture.
+    trick: Option<(Trick, Landed, f64)>,
     /// The next picture is the first of a stretch.
     fresh: bool,
     animator: Animator,
@@ -88,6 +93,7 @@ impl Default for Partner {
             beyond: 0.,
             slip: DVec3::ZERO,
             shown: Snapshot::default(),
+            trick: None,
             fresh: true,
             animator: Animator::new(&Default::default()),
             pose: Default::default(),
@@ -102,7 +108,8 @@ impl Partner {
         self.animator.fit(look.body);
     }
 
-    pub fn hear(&mut self, mut moment: Moment, skis: SkiPreset, now: f64) {
+    /// Whether the pose goes on from the last one. Others are left out.
+    pub fn hear(&mut self, mut moment: Moment, skis: SkiPreset, now: f64) -> bool {
         moment.fit(skis);
         let time = f64::from(moment.time) * 1e-3;
         self.there = true;
@@ -110,7 +117,7 @@ impl Partner {
             // Stretches count up and start from 0 again after the last one.
             let on = moment.stretch.wrapping_sub(last.stretch);
             if on > u16::MAX / 2 || on == 0 && time <= last.time {
-                return;
+                return false;
             }
         }
         if self.knots.len() >= KEPT {
@@ -122,11 +129,13 @@ impl Partner {
             came: now,
             moment,
         });
+        true
     }
 
     /// Forgets the skier at once, as after a change of mountain.
     pub fn clear(&mut self) {
         self.knots.clear();
+        self.trick = None;
         self.head = None;
         self.there = false;
         self.presence = 0.;
@@ -141,6 +150,28 @@ impl Partner {
     /// Where the skier is, while there is one.
     pub fn at(&self) -> Option<DVec3> {
         (self.presence > 0.).then_some(self.shown.com)
+    }
+
+    /// The skier, if there and not on the way in or out.
+    pub fn whole(&self) -> Option<&Snapshot> {
+        (self.presence >= 1. && self.beyond <= 0.).then_some(&self.shown)
+    }
+
+    /// The trick they have just landed.
+    pub fn trick(&self) -> Option<(Trick, Landed)> {
+        let (trick, landed, at) = self.trick?;
+        (self.now - at < TOLD).then_some((trick, landed))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn mode(&self) -> SkierMode {
+        self.shown.mode
+    }
+
+    /// No pose is newer than the picture, which only goes on as they went.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn gliding(&self) -> bool {
+        self.beyond > 0. || !self.there
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -263,6 +294,10 @@ impl Partner {
                         position: s.com,
                         speed: knocks.body,
                     });
+                }
+                if let Some((trick, landed)) = knocks.trick {
+                    s.events.push(SimEvent::Trick { trick, landed });
+                    self.trick = Some((trick, landed, now));
                 }
                 if knocks.up {
                     s.events.push(SimEvent::BackUp);
