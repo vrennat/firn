@@ -47,39 +47,80 @@ pub(super) fn draw_places(
     );
     let title = pos2(panel.left() + 18.0 * scale, panel.top() + 14.0 * scale);
     let inner = panel.width() - 32.0 * scale;
+    let visible: Vec<(usize, &Place)> = places
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| session.places_tab.matches(p))
+        .collect();
+    let vis_pos = visible
+        .iter()
+        .position(|(i, _)| *i == session.places_focus)
+        .map(|p| p + 1)
+        .unwrap_or(1);
+    let count_text = format!("{vis_pos} / {}", visible.len().max(1));
+    let count_g = bg.layout_no_wrap(
+        count_text,
+        FontId::monospace(12.0 * scale),
+        theme.text_muted(),
+    );
+    let hdr_h = wordmark_height(
+        "MOUNTAINS",
+        26.0 * scale,
+        (inner - count_g.size().x - 14.0 * scale).max(120.0 * scale),
+    );
     paint_italic_wordmark(
         &bg,
         title,
         "MOUNTAINS",
-        26.0 * scale,
+        hdr_h,
         theme.text_primary(),
         Color32::from_black_alpha(160),
     );
+    bg.galley(
+        pos2(
+            title.x + inner - count_g.size().x,
+            title.y + (hdr_h - count_g.size().y) * 0.5,
+        ),
+        count_g,
+        theme.text_muted(),
+    );
     paint_accent_bar(
         &bg,
-        Rect::from_min_size(title + vec2(0.0, 36.0 * scale), vec2(inner, 4.0 * scale)),
+        Rect::from_min_size(title + vec2(0.0, 34.0 * scale), vec2(inner, 4.0 * scale)),
         theme.slant * scale,
         theme.accent(),
         theme.accent_warm(),
     );
 
-    let footer = 46.0 * scale;
-    let list_h = panel.height() - 124.0 * scale - footer * 0.5;
+    let footer = 44.0 * scale;
+    let tabs_h = 38.0 * scale;
+    let list_h = (panel.height() - 122.0 * scale - tabs_h - footer * 0.5).max(120.0);
     egui::Area::new(egui::Id::unique("places_list"))
         .fade_in(false)
-        .fixed_pos(title + vec2(0.0, 50.0 * scale))
+        .fixed_pos(title + vec2(0.0, 46.0 * scale))
         .show(ctx, |ui| {
             ui.set_width(inner);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
+                for tab in PlacesTab::ALL {
+                    if slant_tab(ui, theme, tab.label(), session.places_tab == tab, scale).clicked()
+                    {
+                        cmd = UiCommand::SelectPlacesTab(tab);
+                    }
+                }
+            });
+            ui.add_space(8.0 * scale);
             let scroll = std::mem::take(&mut session.scroll_to_focus);
             egui::ScrollArea::vertical()
                 // Keep the buttons below in one place however long the list is.
                 .auto_shrink(false)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .min_scrolled_height(list_h)
                 .max_height(list_h)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = (6.0 * scale).round_ui();
-                    let width = inner - 14.0 * scale;
-                    for (i, place) in places.iter().enumerate() {
+                    ui.spacing_mut().item_spacing.y = (5.0 * scale).round_ui();
+                    let width = inner - 16.0 * scale;
+                    for &(i, place) in &visible {
                         let focused = session.places_focus == i;
                         let row = place_row(ui, theme, place, width, focused, session, scale);
                         if scroll && focused {
@@ -136,7 +177,7 @@ pub(super) fn draw_places(
             };
         }
         // Let the player drag the diorama left and right with the pointer.
-        let (drag_dx, pointer_pos) = ctx.input(|i| {
+        let (drag_dx, pointer_pos, primary_clicked) = ctx.input(|i| {
             let dragging = i.pointer.any_down()
                 && i.pointer
                     .press_origin()
@@ -144,6 +185,7 @@ pub(super) fn draw_places(
             (
                 if dragging { i.pointer.delta().x } else { 0.0 },
                 i.pointer.hover_pos(),
+                i.pointer.primary_clicked(),
             )
         });
         if drag_dx.abs() > 0.0 {
@@ -161,7 +203,20 @@ pub(super) fn draw_places(
         } else {
             auto_turn + spin.offset
         };
-        paint_place(&bg, theme, session, place, stage, turn, pointer_pos, scale);
+        if let Some(drop_idx) = paint_place(
+            &bg,
+            theme,
+            session,
+            place,
+            stage,
+            turn,
+            pointer_pos,
+            primary_clicked,
+            scale,
+        ) && cmd == UiCommand::None
+        {
+            cmd = UiCommand::ChoosePlaceDrop(drop_idx);
+        }
     }
 
     paint_prompt_bar(
@@ -170,6 +225,7 @@ pub(super) fn draw_places(
         device,
         session.pad_style(),
         &[
+            (PromptGlyph::Tabs, "Filter"),
             (PromptGlyph::Navigate, "Choose"),
             (PromptGlyph::Confirm, "Go There"),
             (PromptGlyph::Back, "Title"),
@@ -189,7 +245,7 @@ fn place_row(
     session: &GameSession,
     scale: f32,
 ) -> egui::Response {
-    let height = 66.0 * scale;
+    let height = 52.0 * scale;
     let here = place.id == session.settings.place;
     let accent = if here {
         theme.accent_warm()
@@ -203,25 +259,31 @@ fn place_row(
     }
     let painter = ui.painter();
     let picture = Rect::from_min_size(
-        top + vec2(18.0, 5.0) * scale,
-        vec2(92.0 * scale, height - 10.0 * scale),
+        top + vec2(16.0, 4.0) * scale,
+        vec2(74.0 * scale, height - 8.0 * scale),
     );
     if let Some(relief) = &place.relief {
         relief.paint(painter, &relief.view(picture, 0.82), 4);
     }
-    let left = picture.right() + 14.0 * scale;
-    painter.text(
-        pos2(left, top.y + height * 0.32),
+    let left = picture.right() + 12.0 * scale;
+    let right_pad = if focused { 28.0 } else { 12.0 } * scale;
+    let text_clip = Rect::from_min_max(
+        pos2(left, top.y),
+        pos2((top.x + width - right_pad).max(left), top.y + height),
+    );
+    let text_painter = painter.with_clip_rect(text_clip);
+    text_painter.text(
+        pos2(left, top.y + height * 0.33),
         Align2::LEFT_CENTER,
         place.name.to_uppercase(),
-        FontId::proportional(16.0 * scale),
+        FontId::proportional(14.5 * scale),
         theme.text_primary(),
     );
     let units = session.settings.units;
     let (low, high) = place.heights;
     let vertical = units.height_text(high - low);
-    painter.text(
-        pos2(left, top.y + height * 0.68),
+    text_painter.text(
+        pos2(left, top.y + height * 0.70),
         Align2::LEFT_CENTER,
         if here {
             format!("YOU ARE HERE  •  {vertical} vert")
@@ -229,7 +291,7 @@ fn place_row(
             let (count, are) = (place.lines.len(), place.lines_are.to_lowercase());
             format!("{vertical} vert  •  {count} {are}")
         },
-        FontId::proportional(11.5 * scale),
+        FontId::proportional(11.0 * scale),
         if here {
             theme.accent_warm()
         } else {
@@ -249,6 +311,8 @@ fn line_color(theme: &UiTheme, kind: LineKind) -> Color32 {
 }
 
 /// The model with its lifts, landmarks and lines, over the name, numbers and drops.
+/// Returns the drop index if the player clicks a line in the legend.
+#[allow(clippy::too_many_arguments)]
 fn paint_place(
     painter: &egui::Painter,
     theme: &UiTheme,
@@ -257,26 +321,60 @@ fn paint_place(
     stage: Rect,
     turn: f64,
     pointer_pos: Option<Pos2>,
+    primary_clicked: bool,
     scale: f32,
-) {
-    let columns = 2;
-    let rows = place.lines.len().div_ceil(columns);
-    let row_h = 21.0 * scale;
-    let credit_h = if place.credit.is_empty() {
-        0.0
+) -> Option<usize> {
+    let columns = if place.lines.len() > 8 && stage.width() >= 460.0 * scale {
+        3
     } else {
-        18.0 * scale
+        2
     };
+    let rows = place.lines.len().div_ceil(columns).max(1);
+    let row_h = 20.0 * scale;
+    let units = session.settings.units;
+    let (low, high) = place.heights;
+    let stats = painter.layout(
+        format!(
+            "{}   •   TOP {}   •   {} VERT   •   {} LONG",
+            place.kind,
+            units.height_text(high),
+            units.height_text(high - low),
+            units.distance_text(place.size.y),
+        )
+        .to_uppercase(),
+        FontId::monospace(11.5 * scale),
+        theme.accent_warm(),
+        stage.width(),
+    );
     let about = painter.layout(
         place.about.clone(),
-        FontId::proportional(14.0 * scale),
+        FontId::proportional(13.5 * scale),
         theme.text_primary(),
         stage.width(),
     );
-    let text_h = 104.0 * scale + about.size().y + rows as f32 * row_h + credit_h;
+    let credit = (!place.credit.is_empty()).then(|| {
+        painter.layout(
+            place.credit.clone(),
+            FontId::proportional(10.5 * scale),
+            theme.text_muted(),
+            stage.width(),
+        )
+    });
+    let credit_h = credit.as_ref().map_or(0.0, |g| g.size().y + 6.0 * scale);
+    let title_h = wordmark_height(&place.name, 30.0 * scale, stage.width());
+    let text_h = title_h
+        + 10.0 * scale
+        + stats.size().y
+        + 8.0 * scale
+        + about.size().y
+        + 12.0 * scale
+        + 18.0 * scale
+        + rows as f32 * row_h
+        + credit_h;
     let (left, mut y) = (stage.left(), stage.bottom() - text_h);
     let column = stage.width() / columns as f32;
-    let legend_top = y + 40.0 * scale + 22.0 * scale + about.size().y + 12.0 * scale + 20.0 * scale;
+    let legend_top =
+        y + title_h + 10.0 * scale + stats.size().y + 8.0 * scale + about.size().y + 30.0 * scale;
 
     // Detect if the pointer is hovering a specific drop in the legend below.
     let mut hovered_line = None;
@@ -437,28 +535,14 @@ fn paint_place(
         painter,
         pos2(left, y),
         &place.name,
-        wordmark_height(&place.name, 30.0 * scale, stage.width()),
+        title_h,
         theme.text_primary(),
         Color32::from_black_alpha(160),
     );
-    y += 40.0 * scale;
-    let units = session.settings.units;
-    let (low, high) = place.heights;
-    painter.text(
-        pos2(left, y + 8.0 * scale),
-        Align2::LEFT_CENTER,
-        format!(
-            "{}   •   TOP {}   •   {} VERT   •   {} LONG",
-            place.kind,
-            units.height_text(high),
-            units.height_text(high - low),
-            units.distance_text(place.size.y),
-        )
-        .to_uppercase(),
-        FontId::monospace(12.0 * scale),
-        theme.accent_warm(),
-    );
-    y += 22.0 * scale;
+    y += title_h + 10.0 * scale;
+    let stats_h = stats.size().y;
+    painter.galley(pos2(left, y), stats, theme.accent_warm());
+    y += stats_h + 8.0 * scale;
     let about_h = about.size().y;
     painter.galley(pos2(left, y), about, theme.text_primary());
     y += about_h + 12.0 * scale;
@@ -469,7 +553,7 @@ fn paint_place(
         FontId::proportional(11.5 * scale),
         theme.accent(),
     );
-    y += 20.0 * scale;
+    y += 18.0 * scale;
     for (i, (name, _)) in place.lines.iter().enumerate() {
         let active = hovered_line == Some(i);
         let kind = place
@@ -477,13 +561,14 @@ fn paint_place(
             .get(i)
             .copied()
             .unwrap_or(LineKind::Freeride);
+        let col_left = left + (i / rows) as f32 * column;
         let at = pos2(
-            left + (i / rows) as f32 * column + 8.0 * scale,
+            col_left + 8.0 * scale,
             y + ((i % rows) as f32 + 0.5) * row_h,
         );
         if active {
             let hi = Rect::from_min_size(
-                pos2(at.x - 8.0 * scale, at.y - 0.5 * row_h),
+                pos2(col_left, at.y - 0.5 * row_h),
                 vec2(column - 10.0 * scale, row_h),
             );
             painter.rect_filled(
@@ -501,11 +586,15 @@ fn paint_place(
             active,
             scale,
         );
-        painter.text(
-            at + vec2(16.0 * scale, 0.0),
+        let name_clip = Rect::from_min_max(
+            pos2(at.x + 14.0 * scale, at.y - 0.5 * row_h),
+            pos2(col_left + column - 8.0 * scale, at.y + 0.5 * row_h),
+        );
+        painter.with_clip_rect(name_clip).text(
+            at + vec2(15.0 * scale, 0.0),
             Align2::LEFT_CENTER,
             name,
-            FontId::proportional(13.0 * scale),
+            FontId::proportional(12.5 * scale),
             if active {
                 line_color(theme, kind)
             } else {
@@ -513,15 +602,15 @@ fn paint_place(
             },
         );
     }
-    if !place.credit.is_empty() {
-        painter.text(
-            pos2(left, stage.bottom() - 6.0 * scale),
-            Align2::LEFT_CENTER,
-            &place.credit,
-            FontId::proportional(10.5 * scale),
+    if let Some(credit) = credit {
+        let ch = credit.size().y;
+        painter.galley(
+            pos2(left, stage.bottom() - ch - 2.0 * scale),
+            credit,
             theme.text_muted(),
         );
     }
+    if primary_clicked { hovered_line } else { None }
 }
 
 /// Pushes dots that cover each other apart until they are `room` away from each

@@ -12,6 +12,12 @@ pub(super) fn draw_overview(
     let units = session.settings.units;
     let mut cmd = UiCommand::None;
 
+    let panel_w = (420.0 * scale).min(screen.width() * 0.39).max(320.0);
+    let panel_x = screen.left() + 24.0 * scale - slide;
+    let panel_y = screen.top() + 20.0 * scale;
+    let panel_h = screen.height() - 78.0 * scale;
+    let frame_rect = Rect::from_min_size(pos2(panel_x, panel_y), vec2(panel_w, panel_h));
+
     // 3D-projected route lines and drop-point beacons on the live mountain.
     if let Some(world) = session.ride.hill.world()
         && session.settings.drop_index < world.drop_points().len()
@@ -22,6 +28,8 @@ pub(super) fn draw_overview(
             egui::Order::Background,
             egui::Id::unique("overview_routes"),
         ));
+        let (pointer_pos, primary_clicked) =
+            ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_clicked()));
         let eye = session.last_view.eye;
         let line_of_sight = |p: DVec3| -> bool {
             let to = eye - p;
@@ -39,6 +47,7 @@ pub(super) fn draw_overview(
         };
         let mountain = world.mountain();
         let selected = session.settings.drop_index;
+        let mut hovered_marker: Option<(usize, Pos2)> = None;
         // Draw sibling drop lines softly first, then the active drop line crisp on top.
         for pass in 0..2 {
             for idx in 0..world.drop_points().len() {
@@ -114,13 +123,41 @@ pub(super) fn draw_overview(
                         screen.left() + u * screen.width(),
                         screen.top() + v * screen.height(),
                     );
+                    let hit = pointer_pos
+                        .is_some_and(|p| !frame_rect.contains(p) && p.distance(px) <= 14.0 * scale);
+                    if hit {
+                        hovered_marker = Some((idx, px));
+                    }
                     route_painter.circle(
                         px,
-                        5.0 * scale,
-                        Color32::from_rgba_unmultiplied(8, 18, 38, 185),
-                        Stroke::new(1.2 * scale, theme.accent().gamma_multiply(0.65)),
+                        if hit { 7.0 } else { 5.0 } * scale,
+                        Color32::from_rgba_unmultiplied(8, 18, 38, 195),
+                        Stroke::new(
+                            (if hit { 2.0 } else { 1.2 }) * scale,
+                            if hit {
+                                theme.accent()
+                            } else {
+                                theme.accent().gamma_multiply(0.65)
+                            },
+                        ),
                     );
                 }
+            }
+        }
+
+        if let Some((idx, px)) = hovered_marker {
+            let dp = &world.drop_points()[idx];
+            paint_world_beacon(
+                ctx,
+                theme,
+                px,
+                &dp.name.to_uppercase(),
+                &session.settings.units.height_text(dp.position.y),
+                theme.accent(),
+                scale,
+            );
+            if primary_clicked {
+                cmd = UiCommand::SelectDrop(idx);
             }
         }
 
@@ -147,17 +184,11 @@ pub(super) fn draw_overview(
         }
     }
 
-    let panel_w = (420.0 * scale).min(screen.width() * 0.39).max(320.0);
-    let panel_x = screen.left() + 24.0 * scale - slide;
-    let panel_y = screen.top() + 20.0 * scale;
-    let panel_h = screen.height() - 78.0 * scale;
-
     // Panel backdrop.
     let bg = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::unique("overview_panel_bg"),
     ));
-    let frame_rect = Rect::from_min_size(pos2(panel_x, panel_y), vec2(panel_w, panel_h));
     paint_slant_rect(
         &bg,
         frame_rect,
@@ -229,6 +260,7 @@ pub(super) fn draw_overview(
             egui::ScrollArea::vertical()
                 // Keep the buttons below in one place whatever the tab holds.
                 .auto_shrink(false)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .min_scrolled_height(body_h)
                 .max_height(body_h)
                 .show(ui, |ui| {
@@ -250,7 +282,7 @@ pub(super) fn draw_overview(
                                 let response = slant_menu_button(
                                     ui,
                                     theme,
-                                    inner_w - 14.0 * scale,
+                                    inner_w - 16.0 * scale,
                                     41.0 * scale,
                                     &info.name.to_uppercase(),
                                     Some(&sub),
@@ -263,6 +295,10 @@ pub(super) fn draw_overview(
                                 }
                                 if response.clicked() {
                                     cmd = UiCommand::SelectDrop(i);
+                                }
+                                if response.double_clicked() {
+                                    session.settings.drop_index = i;
+                                    cmd = UiCommand::DropIn;
                                 }
                                 ui.add_space(4.0 * scale);
                             }
@@ -517,33 +553,19 @@ pub(super) fn draw_overview(
 
     // Bottom-right drop summary telemetry card so the 3D mountain stays wide open.
     if let Some(info) = session.drop_infos.get(session.settings.drop_index) {
-        let card_w = (368.0 * scale).min(screen.width() * 0.36);
-        let card_h = 112.0 * scale;
-        let card_rect = Rect::from_min_size(
-            pos2(
-                screen.right() - card_w - 28.0 * scale,
-                screen.bottom() - card_h - 52.0 * scale,
-            ),
-            vec2(card_w, card_h),
-        );
-        paint_slant_rect(
-            &bg,
-            card_rect,
-            theme.slant * 0.6 * scale,
-            theme.panel_bg(),
-            Stroke::new(1.5, theme.accent()),
-        );
-        let tx = card_rect.left() + 18.0 * scale;
-        bg.text(
-            pos2(tx, card_rect.top() + 20.0 * scale),
-            Align2::LEFT_CENTER,
+        let slant = theme.slant * 0.6 * scale;
+        let room_right = (screen.right() - frame_rect.right() - 48.0 * scale).max(240.0 * scale);
+        let card_w = (400.0 * scale).min(screen.width() * 0.44).min(room_right);
+        let pad_x = 18.0 * scale;
+        let pad_y = 14.0 * scale;
+        let text_w = (card_w - pad_x * 2.0 - slant * 0.5).max(120.0 * scale);
+        let title_g = bg.layout(
             info.name.to_uppercase(),
             FontId::proportional(16.0 * scale),
             theme.text_primary(),
+            text_w,
         );
-        bg.text(
-            pos2(tx, card_rect.top() + 42.0 * scale),
-            Align2::LEFT_CENTER,
+        let stats_g = bg.layout(
             format!(
                 "{} ASL   •   {} VERT   •   {}° PITCH",
                 units.height_text(info.elevation_m.into()),
@@ -553,18 +575,16 @@ pub(super) fn draw_overview(
             .to_uppercase(),
             FontId::monospace(11.0 * scale),
             theme.accent_warm(),
+            text_w,
         );
-        bg.text(
-            pos2(tx, card_rect.top() + 66.0 * scale),
-            Align2::LEFT_CENTER,
-            &info.tagline,
-            FontId::proportional(11.5 * scale),
+        let tagline_g = bg.layout(
+            info.tagline.clone(),
+            FontId::proportional(12.0 * scale),
             theme.text_muted(),
+            text_w,
         );
         let weather = session.active_weather();
-        bg.text(
-            pos2(tx, card_rect.top() + 90.0 * scale),
-            Align2::LEFT_CENTER,
+        let footer_g = bg.layout(
             format!(
                 "{}  •  {}  •  {}",
                 weather.name,
@@ -573,7 +593,44 @@ pub(super) fn draw_overview(
             ),
             FontId::proportional(11.5 * scale),
             theme.accent(),
+            text_w,
         );
+        let gap_sm = 5.0 * scale;
+        let gap_md = 8.0 * scale;
+        let card_h = pad_y * 2.0
+            + title_g.size().y
+            + gap_sm
+            + stats_g.size().y
+            + gap_md
+            + tagline_g.size().y
+            + gap_md
+            + footer_g.size().y;
+        let card_rect = Rect::from_min_size(
+            pos2(
+                screen.right() - card_w - 24.0 * scale - slant,
+                screen.bottom() - card_h - 52.0 * scale,
+            ),
+            vec2(card_w, card_h),
+        );
+        paint_slant_rect(
+            &bg,
+            card_rect,
+            slant,
+            theme.panel_bg(),
+            Stroke::new(1.5, theme.accent()),
+        );
+        let tx = card_rect.left() + pad_x + slant * 0.35;
+        let mut ty = card_rect.top() + pad_y;
+        let h = title_g.size().y;
+        bg.galley(pos2(tx, ty), title_g, theme.text_primary());
+        ty += h + gap_sm;
+        let h = stats_g.size().y;
+        bg.galley(pos2(tx, ty), stats_g, theme.accent_warm());
+        ty += h + gap_md;
+        let h = tagline_g.size().y;
+        bg.galley(pos2(tx, ty), tagline_g, theme.text_muted());
+        ty += h + gap_md;
+        bg.galley(pos2(tx, ty), footer_g, theme.accent());
     }
 
     paint_prompt_bar(
@@ -593,4 +650,38 @@ pub(super) fn draw_overview(
     );
 
     cmd
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::settings::UiSize;
+
+    #[test]
+    fn long_drop_taglines_wrap_inside_the_card_and_window() {
+        let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+        session.apply_command(UiCommand::GoOverview);
+        session.transition_t = 1.0;
+        session.drop_infos[0].tagline =
+            "Three hits on the left. Hold your line through the landings or take the low road past the spruce island to the base."
+                .into();
+        for size in [vec2(960.0, 600.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
+            for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
+                session.settings.ui_size = ui_size;
+                let ctx = egui::Context::default();
+                let (mut texts, _) =
+                    painted_by(&ctx, &mut session, size, vec![], |ctx, theme, s, scale| {
+                        draw_overview(ctx, theme, s, InputDevice::KeyboardMouse, scale)
+                    });
+                let window = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
+                texts.retain(|(t, _)| !t.is_empty());
+                for (text, rect) in &texts {
+                    assert!(
+                        window.contains_rect(*rect),
+                        "overview text clipped: {text:?} rect={rect:?} window={window:?} at {size:?} {ui_size:?}"
+                    );
+                }
+            }
+        }
+    }
 }

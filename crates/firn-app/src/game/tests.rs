@@ -1429,3 +1429,63 @@ fn the_air_is_still_on_a_race_hill_and_nowhere_else() {
     assert_eq!(most("clatter"), 0.0);
     assert!(most("firn") > 5.0 && most("park") > 5.0);
 }
+
+#[test]
+fn places_tabs_filter_and_jump_cleanly() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let press = |game: &mut GameSession, actions| {
+        game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, actions);
+    };
+    let all = places::places();
+    game.apply_command(UiCommand::GoPlaces);
+    assert_eq!(game.places_tab, PlacesTab::All);
+
+    // Right jumps forward 5 places within the active tab.
+    press(
+        &mut game,
+        MenuActions {
+            right: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.places_focus, 5);
+
+    // Tab switches to Mountains, then Parks, keeping focus on a matching entry.
+    press(
+        &mut game,
+        MenuActions {
+            tab_next: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.places_tab, PlacesTab::Mountains);
+    assert_eq!(all[game.places_focus].kind, "MOUNTAIN");
+
+    press(
+        &mut game,
+        MenuActions {
+            tab_next: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.places_tab, PlacesTab::Parks);
+    assert_eq!(all[game.places_focus].kind, "PARK");
+
+    // Stepping up/down stays within the filtered tab.
+    let first_park = game.places_focus;
+    press(
+        &mut game,
+        MenuActions {
+            down: true,
+            ..Default::default()
+        },
+    );
+    assert_ne!(game.places_focus, first_park);
+    assert_eq!(all[game.places_focus].kind, "PARK");
+
+    // Choosing a specific drop from the legend carries that drop index into Overview.
+    game.apply_command(UiCommand::SelectPlace(0));
+    game.apply_command(UiCommand::ChoosePlaceDrop(2));
+    assert_eq!(game.settings.place, "firn");
+    assert_eq!(game.settings.drop_index, 2);
+}
