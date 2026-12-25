@@ -712,9 +712,10 @@ is a crash.
 **Spins and flips** (`skier/tricks.rs`). Pop and hold the left stick: to a side for a
 spin, back for a backflip, ahead for a frontflip. The pop may come up to 0.7 s before the
 lip. In any flight without a pop a stick pushed afresh in the air does the same. So does
-one that was already over to a side and stays there for 0.17 s after the lip; one that
-comes back by then has only steered. Without a push off the snow such a spin is slower
-to get going, and where the air is too short for a whole round it aims for a half one. Held back it starts a backflip in a flight of 1 s or
+one that was already over to a side and stays there for 0.17 s after the lip, if a whole
+round still fits in, which takes about 1.1 s of air. In anything shorter, and if it comes
+back by then, it has only steered: players turn over every bump. Such a spin has no push
+off the snow, so the hidden throw is stronger. Held back it starts a backflip in a flight of 1 s or
 more, and ahead it needs the pop. Nothing starts with less
 than 0.25 s to the snow, on curved walls or by a rail, and no flip in a flight under 0.5 s.
 
