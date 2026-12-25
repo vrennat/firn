@@ -217,6 +217,10 @@ fn gates_stand_on_the_piste_with_nothing_in_the_way() {
             let (x, z) = course.way.at(s as f64, course.line.at(s as f64).0);
             hill().obstacles(x, z, 6.0, &mut |o| panic!("{o:?} on {}", course.name));
         }
+        // The way through a gate down the hill is open to the eye from above it.
+        for gate in course.gates.iter().filter(|g| g.end > g.at) {
+            assert!((gate.side[0] - gate.side[1]).abs() > 1.5, "{} m", gate.at);
+        }
         // Red and blue in turn, and every gate below the one before.
         for pair in course.gates.windows(2) {
             assert!(pair[0].red != pair[1].red && pair[0].end < pair[1].at);
@@ -233,9 +237,9 @@ fn mistakes_in_a_course_are_named() {
         Mountain::parse("race", &text, &[]).err().expect(to)
     };
     assert!(error("drop: 1, style", "drop: 7, style").contains("no drop"));
-    assert!(error("count: 6, step: 22", "count: 60, step: 22").contains("needs"));
-    assert!(error("swing: 2.5", "swing: 35").contains("gate 1"));
-    assert!(error("splits: [8, 18]", "splits: [8, 78]").contains("split"));
+    assert!(error("count: 6, step: 21", "count: 60, step: 21").contains("needs"));
+    assert!(error("swing: 2.2", "swing: 35").contains("gate 1"));
+    assert!(error("splits: [9, 19]", "splits: [9, 79]").contains("split"));
 }
 
 /// Best times are kept for the gates they were skied through.
@@ -247,7 +251,7 @@ fn a_moved_gate_changes_the_key() {
     assert_eq!(key(text), key(&same));
     assert_ne!(
         key(text),
-        key(&text.replacen("swing: 2.5", "swing: 2.6", 1))
+        key(&text.replacen("swing: 2.2", "swing: 2.3", 1))
     );
 }
 

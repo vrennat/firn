@@ -20,8 +20,15 @@ pub enum Figure {
     },
     /// Gates in line with the hill, skied through from side to side in quick turns.
     /// Two make a hairpin, three or more a flush.
-    /// `long` metres lie between the two poles of each.
-    Flush { count: usize, step: f64, long: f64 },
+    /// The two poles of each stand `long` metres apart down the hill and `across`
+    /// metres apart sideways, so that the way through is open to the eye.
+    Flush {
+        count: usize,
+        step: f64,
+        long: f64,
+        #[serde(default)]
+        across: f64,
+    },
     /// A gate on the same side as the one before, `out` metres from the middle: the
     /// way across has to be held until under it.
     Delay { step: f64, out: f64 },
@@ -111,7 +118,12 @@ pub(super) fn gates(plan: &Plan, way: &Way, from: f64) -> (Vec<Gate>, Vec<(f64, 
                 }
                 usual = step;
             }
-            Figure::Flush { count, step, long } => {
+            Figure::Flush {
+                count,
+                step,
+                long,
+                across,
+            } => {
                 // Some room to get in line first.
                 s += fmax(usual, step);
                 // Far enough out to clear the poles of both gates beside a turn.
@@ -122,7 +134,9 @@ pub(super) fn gates(plan: &Plan, way: &Way, from: f64) -> (Vec<Gate>, Vec<(f64, 
                 for _ in 0..count {
                     let side = setter.side;
                     let (top, foot) = (s + 0.5 * (step - long), s + 0.5 * (step + long));
-                    setter.stand([(foot, middle), (top, middle)], side);
+                    // The upper pole stands where the way leads to.
+                    let to = 0.5 * across * side;
+                    setter.stand([(foot, middle + to), (top, middle - to)], side);
                     s += step;
                     setter.turns.push((s, middle - side * out));
                     setter.side = -side;

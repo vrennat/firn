@@ -26,14 +26,14 @@
         sides: 2.8,
         lanes: [
             (
-                name: "Short Fuse", tagline: "Slalom. Quick turns between single poles", level: Red, x: 290, half: 15, drop: 96,
+                name: "Short Fuse", tagline: "Slalom. Quick turns between single poles", level: Red, x: 290, half: 15, drop: 101,
                 parts: [
                     // Steep out of the start, flatter for the quick gates, a steep
                     // pitch in the middle and a long way out.
                     Slope(16, 24),
                     Slope(9.5, 130),
-                    Slope(7, 130),
-                    Slope(11.5, 90),
+                    Slope(7, 165),
+                    Slope(11.5, 95),
                     Slope(7.5, 280),
                     Slope(2, 30),
                     Slope(-5, 60),
@@ -55,18 +55,18 @@
     courses: [
         (
             id: "short-fuse", drop: 0, style: Slalom,
-            wand: 4, first: 24, last: 24, gate: 5, half: 14, penalty: 2, splits: [8, 18],
+            wand: 4, first: 24, last: 24, gate: 5, half: 14, penalty: 2, splits: [9, 19],
             set: [
-                Open(count: 6, step: 22, swing: 2.5),
+                Open(count: 6, step: 21, swing: 2.2),
                 // Quick ones, close to the fall line, on the flatter part.
-                Open(count: 5, step: 19, swing: 1),
-                Flush(count: 2, step: 27, long: 15),
+                Open(count: 6, step: 18.5, swing: 0.8),
+                Flush(count: 2, step: 25, long: 8, across: 2),
                 // The steep pitch: rounder turns, then a gate that makes them wait.
-                Open(count: 4, step: 25, swing: 3),
-                Delay(step: 32, out: 1.5),
-                Open(count: 3, step: 23, swing: 2),
-                Flush(count: 3, step: 27, long: 15),
-                Open(count: 2, step: 20, swing: 2),
+                Open(count: 4, step: 24.5, swing: 3),
+                Delay(step: 31, out: 1.5),
+                Open(count: 4, step: 22, swing: 2),
+                Flush(count: 3, step: 25, long: 8, across: 2),
+                Open(count: 2, step: 20, swing: 1.5),
             ],
         ),
         (

@@ -226,9 +226,10 @@ impl Course {
         self.way.nearest((x, z)).1.abs() < self.plan.half + 12.0
     }
 
-    /// Every pole: where, whose gate, and whether skiers turn around it.
+    /// Every pole: where, whose gate, and whether skiers turn around it. In a gate
+    /// down the hill they turn around both.
     pub fn poles(&self) -> impl Iterator<Item = (&Gate, (f64, f64), bool)> {
-        (self.gates.iter()).flat_map(|g| [(g, g.poles[0], true), (g, g.poles[1], false)])
+        (self.gates.iter()).flat_map(|g| [(g, g.poles[0], true), (g, g.poles[1], g.end > g.at)])
     }
 }
 
