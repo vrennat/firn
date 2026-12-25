@@ -54,6 +54,7 @@ above the sea. Unknown fields are errors.
 | `stamps` | Bowls, cliffs, rollers and so on, put on in order |
 | `rails` | Rails, boxes and logs to slide on. See `docs/rails.md` |
 | `shapes` | Pipes, quarterpipes, bowls and hips, see below |
+| `laps` | `true` where lines are skied over and over: a restart goes to the top of the nearest line. Its last stretch is the way out |
 | `courses` | Race courses: gates and a clock on one of the drops. See `docs/courses.md` |
 | `scenery` | Huts, crags, lifts, lone trees, birds, drifts. See `docs/scenery.md` |
 
@@ -131,13 +132,16 @@ size, such as a bend that ends above the lip, is named when the game starts.
 
 The size of the superpipe follows the rules of the World Cup: walls of 22 feet
 (6.7 m), 19 to 21 m from lip to lip, 18 degrees give or take one, more than 150 m to
-ride and level decks of 8 m
+ride and level decks of 8 m. Ours is 330 m long with decks of 12 m
 ([FIS, HP Venue Requirements](https://assets.fis-ski.com/f/252177/83cfe3584c/hp-venue-requirements.pdf)).
 The steepness of the top of the wall is not in there. 82 degrees is our choice.
 
 `cargo run --release -p firn-world --example walls` sends a robot with two keys down
 every drop of `halfmoon` (or `PLACE=<id>`) and prints each time up a wall.
-`--capture walls-1 --mountain halfmoon` films it.
+`--capture walls-1 --mountain halfmoon` films it. `--example laps` sends robots that
+press late, sometimes too early and with go held a third of the time, and counts airs,
+height, seconds between them and bails. `DROP`, `RIDES` and `SKI` choose, `SHOW=3`
+prints every hit of one of them and `RUN=file.csv` skis the keys of a played run.
 
 ## In the menu
 

@@ -30,12 +30,12 @@
         ),
         (
             name: "Mini Pipe",
-            at: (268, 56, 1843.89),
-            bearing: 180,
-            pitch: 17.5,
-            form: Pipe(floor: 4.4, length: 320),
-            wall: (height: 3.5, radius: 3.9, steep: 76, ease: 0.8, lip: 0.2),
-            deck: 6,
+            at: (252, 66, 1840.74),
+            bearing: 135,
+            pitch: 12.6,
+            form: Pipe(floor: 4.4, length: 200),
+            wall: (height: 4.0, radius: 4.3, steep: 75, ease: 0.8, lip: 0.2),
+            deck: 8,
             ends: (14, 30),
         ),
         // A stream bed: soft edges, gentler walls, and it swings from side to side.
@@ -52,7 +52,7 @@
         // Two rounded backs of snow with a wall on either side.
         (
             name: "Spine",
-            at: (345, 150, 1814.25),
+            at: (475, 150, 1814.25),
             bearing: 180,
             pitch: 17.5,
             form: Pipe(floor: 9.0, length: 62, twin: Some(23.0)),
@@ -63,7 +63,7 @@
         // A wedge: up one face, over the corner, down the other.
         (
             name: "Wedge",
-            at: (345, 262, 1778.94),
+            at: (475, 262, 1778.94),
             bearing: 180,
             pitch: 17.5,
             form: Hip(angle: 38, length: 16, nose: 2),
@@ -73,7 +73,7 @@
         ),
         (
             name: "Moon Bowl",
-            at: (345, 352, 1750.56),
+            at: (475, 352, 1750.56),
             bearing: 180,
             pitch: 15,
             form: Bowl(floor: 11, open: (38, 42)),
@@ -100,22 +100,24 @@
         (
             name: "Mini Pipe",
             note: "Half the height and just as round",
-            at: (268, 34),
-            line: [(268, 52), (268, 262), (268, 380), (268, 480)],
-            run: Some((width: 8, bank: 0, even: 14, groomed: true)),
+            at: (242.5, 56.5),
+            facing: Some(135),
+            line: [(252, 66), (393, 207), (425, 238), (440, 290), (440, 386), (440, 480)],
+            run: Some((width: 12, bank: 0, even: 10, groomed: true, clear: Some(34))),
         ),
         (
             name: "Old Riverbed",
             note: "Soft walls through the trees, swinging left and right",
             at: (37, 54),
+            facing: Some(150),
             line: [(46, 70), (153, 256), (166, 330), (166, 480)],
             run: Some((width: 9, bank: 0, even: 14, groomed: true)),
         ),
         (
             name: "Banks",
             note: "Over the spine, off the wedge and round the bowl",
-            at: (345, 118),
-            line: [(345, 148), (345, 262), (345, 352), (345, 386), (345, 480)],
+            at: (475, 118),
+            line: [(475, 148), (475, 262), (475, 352), (475, 386), (475, 480)],
             run: Some((width: 12, bank: 0, even: 14, groomed: true)),
         ),
     ],

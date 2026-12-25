@@ -122,7 +122,7 @@ impl Default for RideTuning {
             stand: [0.6, 0.25],
             calm: 0.5,
             carry: [10.0, 20.0],
-            exit: [14.0, 2.0, 32.0],
+            exit: [14.0, 2.0, 20.0],
             turn: [10.0, 18.0, 30.0],
         }
     }
@@ -167,6 +167,9 @@ pub struct Ride {
     tip: DVec3,
     shaken: f64,
     flight: Option<Flight>,
+    /// How fast the last flight ended straight into the snow, m/s, if that was on the
+    /// deck or the flat floor and not on a wall.
+    pub missed: f64,
 }
 
 impl Ride {
@@ -211,6 +214,7 @@ impl Ride {
                     || clear && spot.off > 0.08 && (spot.normal.y < 0.8 || spot.over > 0.0)
                 {
                     self.flight = Flight::begin(s, &spot, terrain);
+                    self.missed = 0.0;
                 }
             }
             Some(f) => {
@@ -220,6 +224,9 @@ impl Ride {
                 let there = f.left < 0.12 || f.since > 0.25 && spot.normal.dot(f.to) > 0.85;
                 let down = load > 60.0 && there;
                 if down || f.left < -0.3 {
+                    if spot.along <= 0.0 || spot.to_lip < -0.5 {
+                        self.missed = fmax(-velocity.dot(spot.normal), 0.0);
+                    }
                     self.flight = None;
                 }
             }
@@ -335,7 +342,9 @@ fn steer(t: &RideTuning, spot: &Spot, v: DVec3, stick: f64) -> f64 {
     let carried = going * low * sheer(t, spot);
     let ahead = toward * way.signum();
     let [from, to, most] = t.exit;
-    let ending = smoothstep(from, to, spot.left) * low;
+    // Whoever goes up steeply there flies once more.
+    let flat = smoothstep(55.0 * deg, 40.0 * deg, fabs(way));
+    let ending = smoothstep(from, to, spot.left) * fmax(low, flat);
     if ending > 0.0 {
         let room = (most * deg - fabs(way)) * t.steer;
         let out = ahead * fmax(fmin(stick * ahead, room), -1.0);

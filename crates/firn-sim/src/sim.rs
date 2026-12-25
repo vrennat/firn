@@ -58,6 +58,9 @@ pub struct FallTuning {
     /// Landing harder than this, straight into the snow, is a crash, m/s. The player,
     /// 2026-12-24: "couldn't bail just from a straight drop but felt like I should have".
     pub landing: f64,
+    /// The same for a flight over a lip that ends on the deck or on the flat floor
+    /// instead of the wall, m/s.
+    pub beside: f64,
     /// Slower than this, a skier pushes off a tree instead of falling, m/s.
     pub bump: f64,
     /// Seconds the restart button is held. A tap is enough after a fall.
@@ -113,6 +116,7 @@ impl Default for FallTuning {
             time: 0.03,
             girth: 0.20,
             landing: 9.0,
+            beside: 6.0,
             bump: 1.5,
             hold: 0.35,
             get_up: false,
@@ -551,6 +555,7 @@ impl Sim {
         let n = s.control.sense.normal;
         let v = s.velocity();
         let slammed = touching && self.air > 0.12 && s.control.flight.hit() > self.falls.landing;
+        let slammed = slammed || s.ride.missed > self.falls.beside;
         if touching {
             if self.air > 0.12 {
                 events.push(SimEvent::Landing {
