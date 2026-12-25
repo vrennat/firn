@@ -402,6 +402,8 @@ impl Game {
         if let Some(net) = &mut self.net {
             self.session.company = Some(net.frame(&self.session, time));
             self.renderer.others = net.shown(&self.session);
+            let felt = self.session.settings.tracks == crate::settings::Tracks::Felt;
+            net.follow(&mut self.session.ride, felt);
         }
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {
@@ -506,6 +508,11 @@ impl Game {
             let snap = self.session.last_snapshot.clone();
             let view = self.session.view();
             let (clear_spray, spray) = self.session.take_pending_spray();
+            #[cfg(not(target_arch = "wasm32"))]
+            let spray = match &mut self.net {
+                Some(net) => [spray, net.spray(&self.session)].concat(),
+                None => spray,
+            };
             if clear_spray || !spray.is_empty() {
                 self.renderer
                     .emit_spray(&self.gpu, &*self.session.ride.hill, clear_spray, &spray);

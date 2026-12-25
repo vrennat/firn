@@ -15,19 +15,23 @@ mod partner;
 pub mod pretend;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod robot;
+mod spray;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tcp;
+mod tracks;
 pub mod wire;
 
-use firn_sim::{ski::SkiPreset, snapshot::SimEvent};
+use firn_sim::{ski::SkiPreset, skier::Landed, snapshot::SimEvent, snow::Thrown};
 use glam::DVec3;
 
 use crate::{
     camera::Mode,
     character::{Look, draw::Shown},
     game::{GameSession, ReturnTo, Screen},
+    ride::Ride,
 };
 use partner::Partner;
+use tracks::{Trace, Tracks};
 use wire::{Bad, Greeting, Knocks, Message, Moment};
 
 /// Poses sent in a second.
@@ -77,6 +81,8 @@ pub enum Way {
     Join(String),
 }
 
+const OTHER_VERSION: &str = "Your friend has another version of Firn";
+
 /// What the player is told.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Company {
@@ -118,6 +124,8 @@ pub struct Net {
     away_at: f64,
     voice: Voice,
     seen: bool,
+    tracks: Tracks,
+    spray: spray::Spray,
 }
 
 /// Turns the player's own run into moments to send.
@@ -157,6 +165,7 @@ impl Voice {
                 SimEvent::BodyImpact { speed, .. } => k.body = k.body.max(*speed),
                 SimEvent::Crash { .. } => k.crash = true,
                 SimEvent::BackUp => k.up = true,
+                SimEvent::Trick { trick, landed } => k.trick = Some((*trick, *landed)),
                 _ => {}
             }
         }
@@ -207,6 +216,8 @@ impl Net {
             away_at: 0.,
             voice: Voice::default(),
             seen: false,
+            tracks: Tracks::default(),
+            spray: Default::default(),
         }
     }
 
@@ -218,10 +229,13 @@ impl Net {
         if self.grounds.as_ref().is_none_or(stale) {
             if self.grounds.as_ref().is_some_and(|(g, ..)| *g != ground) {
                 self.partner.clear();
+                self.tracks.part();
             }
             self.grounds = Some((ground, now, game.grounds()));
         }
-        self.listen(now);
+        let jumped = game.last_snapshot.events.contains(&SimEvent::Restart);
+        self.tracks.look(&game.ride, jumped);
+        self.listen(game, now);
         self.speak(game, now);
         let live = game.screen == Screen::Skiing && !game.scout_from_overview;
         let still = matches!(
@@ -277,7 +291,29 @@ impl Net {
         }
     }
 
-    fn listen(&mut self, now: f64) {
+    /// Snow that the other skier has thrown since the last picture.
+    pub fn spray(&mut self, game: &GameSession) -> Vec<(f64, Thrown)> {
+        let Some((peer, s)) = self.peer.as_ref().zip(self.partner.whole()) else {
+            return vec![];
+        };
+        if !self.seen || !self.same_world() {
+            return vec![];
+        }
+        let Some(sim) = game.ride.sim() else {
+            return vec![];
+        };
+        let (snow, eye) = ((&*game.ride.hill, &sim.snow), game.last_view.eye);
+        let time = game.last_snapshot.time;
+        self.spray.throw(s, peer.greeting.skis, snow, eye, time)
+    }
+
+    /// Brings the tracks of the other skier into the snow of the player. Call after
+    /// every [`Net::frame`].
+    pub fn follow(&mut self, ride: &mut Ride, felt: bool) {
+        self.tracks.follow(ride, felt);
+    }
+
+    fn listen(&mut self, game: &GameSession, now: f64) {
         for _ in 0..BATCH {
             let Some(event) = self.link.next() else { break };
             match event {
@@ -286,7 +322,9 @@ impl Net {
                     // It may be somebody else, or a game that counts from one again.
                     self.partner = Partner::default();
                     self.own_clothes = false;
-                    self.trouble = None;
+                    self.tracks.meet();
+                    // Only a greeting shows that another version is no more.
+                    self.trouble = self.trouble.filter(|t| *t == OTHER_VERSION);
                     self.open = true;
                 }
                 Event::Closed => self.forget(),
@@ -295,10 +333,10 @@ impl Net {
                     self.trouble = Some(why);
                 }
                 Event::Message(bytes) if self.open => match Message::read(&bytes) {
-                    Ok(message) => self.hear(message, now),
+                    Ok(message) => self.hear(message, game, now),
                     // The other one has to hear this too, so the link ends it.
                     Err(Bad::Version) => {
-                        self.trouble = Some("Your friend has another version of Firn");
+                        self.trouble = Some(OTHER_VERSION);
                     }
                     Err(Bad::Nonsense) => {
                         self.link.hang_up();
@@ -316,9 +354,10 @@ impl Net {
         self.peer = None;
         self.greeted = None;
         self.partner.leave();
+        self.tracks.part();
     }
 
-    fn hear(&mut self, message: Message, now: f64) {
+    fn hear(&mut self, message: Message, game: &GameSession, now: f64) {
         match (message, &mut self.peer) {
             (Message::Greeting(greeting), peer) => {
                 self.trouble = None;
@@ -334,6 +373,9 @@ impl Net {
                     self.own_clothes = true;
                     self.partner.wear(greeting.look);
                 }
+                if (peer.as_ref()).is_some_and(|p| p.greeting.world != greeting.world) {
+                    self.tracks.part();
+                }
                 let away = peer.as_ref().is_none_or(|p| p.away);
                 *peer = Some(Peer {
                     greeting: *greeting,
@@ -346,11 +388,24 @@ impl Net {
                 peer.away = true;
                 self.partner.leave();
             }
+            (Message::Have(have), Some(_)) => {
+                if self.same_world() {
+                    self.tracks.told(have, now);
+                }
+            }
+            (Message::Cuts(cuts), Some(_)) => {
+                if self.same_world() {
+                    self.tracks.hear(cuts, &*game.ride.hill, now);
+                }
+            }
             (Message::Skier(moment), Some(peer)) => {
                 peer.away = false;
                 let skis = (self.dressed.filter(|_| self.own_clothes)).map(|(_, skis, _)| skis);
                 if let Some(skis) = skis.filter(|_| self.same_world()) {
-                    self.partner.hear(*moment, skis, now);
+                    let place = Trace::new(&moment, now);
+                    if self.partner.hear(*moment, skis, now) {
+                        self.tracks.seen(place);
+                    }
                 }
             }
         }
@@ -394,6 +449,13 @@ impl Net {
         }
         if !self.same_world() {
             self.partner.leave();
+            self.tracks.part();
+        } else if let Some(sim) = game.ride.sim() {
+            let (cuts, have) = self.tracks.say(sim.setup.ski, now);
+            let cuts = cuts.into_iter().map(Message::Cuts);
+            for message in cuts.chain(have.map(Message::Have)) {
+                self.link.send(message.bytes());
+            }
         }
     }
 
@@ -407,6 +469,13 @@ impl Net {
         if self.same_world() {
             return if peer.away {
                 "Your friend is in the menus".into()
+            } else if let Some((trick, landed)) = self.partner.trick() {
+                let how = match landed {
+                    Landed::Clean => "clean",
+                    Landed::Sketchy => "sketchy",
+                    Landed::Bail => "bail",
+                };
+                format!("Your friend: {}, {how}", trick.name())
             } else {
                 "With a friend".into()
             };

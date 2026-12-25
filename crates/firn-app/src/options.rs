@@ -3,7 +3,7 @@
 //! pad navigation edits through it, so the two cannot disagree.
 
 use crate::settings::{
-    CameraPreset, FrameRate, GraphicsTier, HudMode, UiSize, Units, UserSettings,
+    CameraPreset, FrameRate, GraphicsTier, HudMode, Tracks, UiSize, Units, UserSettings,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -44,7 +44,7 @@ impl OptionsTab {
     pub fn options(self) -> &'static [OptionId] {
         use OptionId::*;
         match self {
-            Self::Gameplay => &[Units, Hud, ButtonHints, PauseOnFocusLoss],
+            Self::Gameplay => &[Units, Hud, ButtonHints, PauseOnFocusLoss, OthersTracks],
             Self::Controls => &[
                 LookSensitivity,
                 InvertLookY,
@@ -79,6 +79,7 @@ impl OptionsTab {
 pub enum OptionId {
     Units,
     Hud,
+    OthersTracks,
     ButtonHints,
     PauseOnFocusLoss,
     LookSensitivity,
@@ -170,6 +171,7 @@ fn index_of<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 const UNITS: [Units; 2] = [Units::Metric, Units::Imperial];
+const TRACKS: [Tracks; 2] = [Tracks::Felt, Tracks::Seen];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
 const TIERS: [GraphicsTier; 2] = [GraphicsTier::Medium, GraphicsTier::High];
 const FRAME_RATES: [FrameRate; 3] = [FrameRate::Unlimited, FrameRate::Display, FrameRate::Sixty];
@@ -180,6 +182,7 @@ impl OptionId {
         match self {
             Self::Units => "Units",
             Self::Hud => "Speed & Slope HUD",
+            Self::OthersTracks => "Friends' Tracks",
             Self::ButtonHints => "Button Hints",
             Self::PauseOnFocusLoss => "Pause in Background",
             Self::LookSensitivity => "Look Sensitivity",
@@ -212,6 +215,7 @@ impl OptionId {
         match self {
             Self::Units => "Used for speed, height and distance everywhere in the game.",
             Self::Hud => "Speed and slope angle in the corner while you ski.",
+            Self::OthersTracks => "Whether your skis feel the tracks of others. New tracks only.",
             Self::ButtonHints => "The strip of button prompts along the bottom while you ski.",
             Self::PauseOnFocusLoss => "Pause the run when you switch to another window.",
             Self::LookSensitivity => "How far the camera swings for the same stick or mouse move.",
@@ -297,6 +301,9 @@ impl OptionId {
         match self {
             Self::Units => Control::Choice(&["Metric", "Imperial"], index_of(&UNITS, s.units)),
             Self::Hud => Control::Choice(OFF_ON, index_of(&HUDS, s.hud)),
+            Self::OthersTracks => {
+                Control::Choice(&["Felt", "Only Seen"], index_of(&TRACKS, s.tracks))
+            }
             Self::Camera => Control::Choice(
                 const { &CameraPreset::LABELS },
                 index_of(&CameraPreset::ALL, s.camera),
@@ -335,6 +342,7 @@ impl OptionId {
                 match self {
                     Self::Units => pick(&UNITS, i, &mut s.units),
                     Self::Hud => pick(&HUDS, i, &mut s.hud),
+                    Self::OthersTracks => pick(&TRACKS, i, &mut s.tracks),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),
                     Self::FrameRate => pick(&FRAME_RATES, i, &mut s.frame_rate),
                     Self::Graphics => pick(&TIERS, i, &mut s.tier),
@@ -390,7 +398,7 @@ mod tests {
                 assert_eq!(s, default, "{id:?} did not reset");
             }
         }
-        assert_eq!(seen.len(), 26);
+        assert_eq!(seen.len(), 27);
     }
 
     #[test]

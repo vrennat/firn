@@ -137,7 +137,7 @@ impl Displacement {
 
 /// Retain part of the ski's forward motion. The fan opens with lateral
 /// cutting speed. A running edge chips dense snow low, powder rolls higher.
-fn launch(
+pub fn launch(
     forward: DVec3,
     side: DVec3,
     normal: DVec3,

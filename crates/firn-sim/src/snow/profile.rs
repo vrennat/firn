@@ -136,6 +136,77 @@ impl Default for SnowTuning {
     }
 }
 
+impl SnowTuning {
+    /// Whether snow can be worked out from this. What was read from a file may be
+    /// anything.
+    pub fn sound(&self) -> bool {
+        let Self {
+            stiffness,
+            shear,
+            water_soften_k,
+            water_soften_s,
+            rho_lock,
+            pressure_reach,
+            r_u,
+            c_cut,
+            cut_speed,
+            c_rate,
+            damping,
+            inertia,
+            side_grip,
+            wedge,
+            crust_k,
+            crust_give,
+            crust_shear,
+            crust_spread,
+            crust_hold,
+            crust_break,
+            mu_packed,
+            mu_new,
+            mu_wet,
+            mu_cold,
+            debris_density,
+            debris_k,
+            displace_straight,
+            displace_side,
+        } = self;
+        let above = |v: &f64| v.is_finite() && *v > 0.;
+        let table = |t: &[(f64, f64)]| {
+            !t.is_empty()
+                && t.iter().all(|(x, y)| above(x) && above(y))
+                && t.windows(2).all(|w| w[0].0 < w[1].0)
+        };
+        let some = [rho_lock, pressure_reach, r_u, cut_speed, debris_density];
+        let any = [
+            water_soften_k,
+            water_soften_s,
+            c_cut,
+            c_rate,
+            damping,
+            inertia,
+            side_grip,
+            wedge,
+            crust_k,
+            crust_give,
+            crust_shear,
+            crust_spread,
+            crust_hold,
+            crust_break,
+            mu_packed,
+            mu_new,
+            mu_wet,
+            mu_cold,
+            debris_k,
+            displace_straight,
+            displace_side,
+        ];
+        table(stiffness)
+            && table(shear)
+            && some.into_iter().all(above)
+            && any.into_iter().all(|v| v.is_finite() && *v >= 0.)
+    }
+}
+
 /// Log-linear lookup in a table sorted by its first column.
 fn log_table(table: &[(f64, f64)], x: f64) -> f64 {
     let last = table.len() - 1;

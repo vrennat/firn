@@ -1,0 +1,147 @@
+//! Tracks of another player in the snow of this ride. They are pressed between two
+//! ticks and written down with the tick, so that the run can be skied again.
+use super::*;
+use crate::{bands::Band, cuts::Strip};
+use std::collections::VecDeque;
+
+/// Strips that may wait. Whoever brings more has to come again.
+const ROOM: usize = 512;
+/// Lines kept until the next picture. There is none while the window is hidden.
+const DRAWN: usize = 20_000;
+/// A long slide sideways takes this many steps for each tick, and the next strip waits
+/// until then. Skis that run take one to three steps.
+const STEPS: u32 = 12;
+
+/// What happens to the snow between two ticks, apart from the player's own skis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub enum Change {
+    /// A track of somebody else.
+    Track(Strip),
+    /// The player cleared all tracks.
+    Clear,
+}
+
+#[derive(Default)]
+pub(super) struct Guest {
+    /// Those that are felt change the snow, the others are only drawn.
+    waiting: VecDeque<(Strip, bool)>,
+    /// Pressed in the latest frame, and before which of its ticks.
+    pressed: Vec<(u32, Change)>,
+    /// Ticks until the next strip.
+    rest: u32,
+    /// To draw, see [`Ride::take_bands`].
+    bands: Vec<Band>,
+}
+
+impl Guest {
+    /// For fresh snow. What the latest frame did has still to be written down.
+    pub fn clear(&mut self) {
+        self.waiting.clear();
+        self.bands.clear();
+    }
+
+    pub fn draw(&mut self, strip: &Strip) {
+        self.bands.extend(strip.bands());
+        let extra = self.bands.len().saturating_sub(DRAWN);
+        self.bands.drain(..extra);
+    }
+
+    pub fn begin_frame(&mut self) {
+        self.pressed.clear();
+    }
+}
+
+impl Ride {
+    /// Another number whenever all snow is fresh again.
+    pub fn snow_age(&self) -> u64 {
+        self.snow_age
+    }
+
+    /// How many more strips [`Ride::follow`] takes now.
+    pub fn room(&self) -> usize {
+        if self.is_playing_back() {
+            return 0;
+        }
+        ROOM.saturating_sub(self.guest.waiting.len())
+    }
+
+    /// Takes tracks of somebody else, one for each tick. Those that are felt are pressed
+    /// into the snow, the others only drawn.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn follow(&mut self, strips: impl IntoIterator<Item = (Strip, bool)>) {
+        let room = self.room();
+        self.guest.waiting.extend(strips.into_iter().take(room));
+    }
+
+    /// Tracks that still wait are drawn, but no longer pressed into the snow.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn only_show(&mut self) {
+        let waiting = self.guest.waiting.iter_mut();
+        waiting.for_each(|(_, felt)| *felt = false);
+    }
+
+    /// Drops the tracks that still wait: whoever made them is gone.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn part(&mut self) {
+        self.guest.waiting.clear();
+    }
+
+    /// Presses a track into the snow at once.
+    pub fn press(&mut self, strip: &Strip) {
+        if let Some(sim) = self.sim.real() {
+            strip.press(&mut sim.tiles, &*self.hill);
+        }
+        self.guest.draw(strip);
+    }
+
+    /// Presses what is due before the next tick.
+    pub(super) fn press_due(&mut self) {
+        while let Some(pb) = &mut self.playback {
+            let due = pb.strips.front().filter(|(tick, _)| *tick <= pb.cursor);
+            let Some((_, strip)) = due.copied() else {
+                return;
+            };
+            pb.strips.pop_front();
+            self.press(&strip);
+        }
+        let tick = self.inputs.iter().map(|(_, n)| n).sum();
+        if std::mem::take(&mut self.cleared) {
+            self.guest.pressed.push((tick, Change::Clear));
+        }
+        if self.guest.rest > 0 {
+            self.guest.rest -= 1;
+            return;
+        }
+        let Some((strip, felt)) = self.guest.waiting.pop_front() else {
+            return;
+        };
+        if !felt {
+            self.guest.draw(&strip);
+            return;
+        }
+        let s = self.sim.snapshot();
+        if strip.under(s.com, s.velocity) {
+            // The snow under one's own skis stays as it is. Its turn comes later.
+            self.guest.waiting.push_back((strip, felt));
+            return;
+        }
+        self.press(&strip);
+        self.guest.rest = strip.steps() / STEPS;
+        self.guest.pressed.push((tick, Change::Track(strip)));
+        if let Some(rec) = &mut self.recording {
+            rec.strips.push((rec.length, strip));
+        }
+    }
+
+    /// What changed the snow in the latest frame, and before which of its ticks.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn pressed(&self) -> &[(u32, Change)] {
+        &self.guest.pressed
+    }
+
+    /// Lines of others that the renderer has not drawn yet.
+    pub fn take_bands(&mut self) -> Vec<Band> {
+        std::mem::take(&mut self.guest.bands)
+    }
+}

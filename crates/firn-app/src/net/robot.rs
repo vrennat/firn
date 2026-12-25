@@ -6,14 +6,15 @@
 use std::{thread, time::Duration, time::Instant};
 
 use firn_sim::{
+    crash::CrashStart,
     input::{Buttons, InputFrame},
     pilot::{Pilot, Plan},
     snapshot::SkierMode,
 };
-use glam::DVec2;
+use glam::{DVec2, DVec3};
 
 use super::Net;
-use crate::{controls::MenuActions, game::GameSession, settings::UserSettings};
+use crate::{controls::MenuActions, game::GameSession, ride::Ride, settings::UserSettings};
 
 const FRAME: f64 = 1. / 60.;
 
@@ -54,15 +55,34 @@ impl Robot {
     }
 }
 
+/// A real fall that begins now, with one ski lost and a push to the side.
+pub(crate) fn trip(ride: &mut Ride) {
+    let Some(sim) = ride.sim_mut() else { return };
+    let mut upper = sim.skier.upper;
+    upper.velocity += DVec3::X * 3.;
+    let start = CrashStart {
+        upper,
+        pelvis: sim.skier.pelvis,
+        feet: sim.skier.feet,
+        attached: [true, false],
+        seed: 5,
+    };
+    sim.topple(&start);
+}
+
 /// What was seen of the other skier.
 #[derive(Default)]
 struct Seen {
     frames: u32,
     /// Times they went out of sight.
     lost: u32,
-    /// How far each picture was off from where the speed would have them, mm.
-    steps: Vec<f64>,
+    /// How far each picture was off from where the speed would have them, mm: while
+    /// they ski, while they are down, and while nothing new had come from them.
+    steps: [Vec<f64>; 3],
     last: Option<(glam::DVec3, f64)>,
+    /// Longest between two of this side's own frames, ms.
+    stall: f64,
+    before: f64,
 }
 
 /// What is kept of a run grows with it, so there is an end to it.
@@ -95,10 +115,13 @@ pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
         if now >= seconds {
             break;
         }
+        seen.stall = seen.stall.max((now - seen.before) * 1e3);
+        seen.before = now;
         let input = robot.input(&game, FRAME);
         game.step_frame(FRAME, input, DVec2::ZERO, MenuActions::default());
         let began = Instant::now();
         let company = net.frame(&game, now);
+        net.follow(&mut game.ride, true);
         let took = began.elapsed().as_secs_f64() * 1e3;
         slowest = slowest.max(took);
         work += took;
@@ -109,7 +132,12 @@ pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
                 if let Some((from, then)) = last {
                     let speed = net.partner.velocity();
                     let step = at - from - speed * (now - then);
-                    seen.steps.push(step.length() * 1e3);
+                    let kind = match net.partner.mode() {
+                        _ if net.partner.gliding() => 2,
+                        SkierMode::Crashed => 1,
+                        _ => 0,
+                    };
+                    seen.steps[kind].push(step.length() * 1e3);
                 }
                 seen.last = Some((at, now));
             }
@@ -135,11 +163,26 @@ pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
             thread::sleep(Duration::from_secs_f64(left));
         }
     }
-    seen.steps.sort_by(f64::total_cmp);
-    let at = |share: f64| {
-        let i = (seen.steps.len().saturating_sub(1)) as f64 * share;
-        seen.steps.get(i as usize).copied().unwrap_or(0.)
+    let mut all = seen.steps.concat();
+    all.sort_by(f64::total_cmp);
+    let of = |v: &[f64], share: f64| {
+        let i = (v.len().saturating_sub(1)) as f64 * share;
+        v.get(i as usize).copied().unwrap_or(0.)
     };
+    let at = |share| of(&all, share);
+    for (name, steps) in ["skiing", "down", "nothing new"]
+        .iter()
+        .zip(&mut seen.steps)
+    {
+        steps.sort_by(f64::total_cmp);
+        println!(
+            "  {name}: {} frames, 99 of 100 below {:.1} mm, worst {:.1} mm",
+            steps.len(),
+            of(steps, 0.99),
+            of(steps, 1.)
+        );
+    }
+    println!("  longest between two frames here {:.0} ms", seen.stall);
     println!(
         "{frames} frames, the other skier seen in {}, out of sight {} times\n\
          sent {:.0} bytes a second\n\

@@ -11,21 +11,24 @@
 use firn_sim::{
     math::Pose,
     ski::{SkiPreset, SkiShape},
+    skier::{Landed, Trick},
     snapshot::{SKI_NODES, SkierMode, Snapshot},
     snow::SurfaceKind,
 };
 use glam::{DQuat, DVec3};
 
-use crate::character::Look;
+use crate::{character::Look, cuts::Cut};
 
 /// Goes up whenever the bytes of any message change.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// Longest message, bytes. A fallen skier takes 457.
 pub const LONGEST: usize = 512;
 const MAGIC: [u8; 4] = *b"FIRN";
 const GREETING: u8 = 1;
 const PLACE: u8 = 2;
 const AWAY: u8 = 3;
+const CUTS: u8 = 4;
+const HAVE: u8 = 5;
 
 /// Farthest from the corner of a map that a skier can be, m.
 const FAR: f64 = 20_000.;
@@ -43,6 +46,8 @@ const BINDING: f64 = 0.6;
 const BENT: [i32; 2] = [8_000, 7_000];
 const STEP: i32 = 2_000;
 const BEND: f64 = 1e-4;
+/// Most half turns and flips in one jump.
+const TURNS: u8 = 20;
 /// Nobody goes faster, m/s. The edge of the map throws at 65.
 const FAST: f64 = 150.;
 
@@ -77,6 +82,31 @@ pub struct Knocks {
     pub body: f64,
     /// Got up again.
     pub up: bool,
+    /// A trick is over.
+    pub trick: Option<(Trick, Landed)>,
+}
+
+/// Some of what somebody's skis cut into the snow.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cuts {
+    /// Which list of theirs, how many of it are forgotten, and which is the first here.
+    pub log: u32,
+    pub gone: u32,
+    pub first: u32,
+    pub skis: SkiPreset,
+    pub cuts: Vec<Cut>,
+}
+
+impl Cuts {
+    /// Most that fit into a message.
+    pub const MOST: usize = (LONGEST - 15) / Cut::MOST;
+}
+
+/// How many cuts of the other side's list have come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Have {
+    pub log: u32,
+    pub count: u32,
 }
 
 /// A skier at one moment.
@@ -97,6 +127,8 @@ pub enum Message {
     Skier(Box<Moment>),
     /// In a menu or loading.
     Away,
+    Cuts(Cuts),
+    Have(Have),
 }
 
 /// What a message says about whoever sent it.
@@ -186,6 +218,30 @@ impl Take<'_> {
     fn u16(&mut self) -> Result<u16, Bad> {
         Ok(u16::from_le_bytes(self.bytes()?))
     }
+    fn u32(&mut self) -> Result<u32, Bad> {
+        Ok(u32::from_le_bytes(self.bytes()?))
+    }
+    fn trick(&mut self) -> Result<(Trick, Landed), Bad> {
+        let [spins, flips, landed] = self.bytes()?;
+        let trick = Trick {
+            spins: spins as i8,
+            flips: flips as i8,
+        };
+        let landed = match landed {
+            0 => Landed::Clean,
+            1 => Landed::Sketchy,
+            2 => Landed::Bail,
+            _ => return Err(Bad::Nonsense),
+        };
+        if trick.spins.unsigned_abs() > TURNS || trick.flips.unsigned_abs() > TURNS {
+            return Err(Bad::Nonsense);
+        }
+        Ok((trick, landed))
+    }
+    fn skis(&mut self) -> Result<SkiPreset, Bad> {
+        let which = SkiPreset::ALL.get(usize::from(self.u8()?));
+        which.copied().ok_or(Bad::Nonsense)
+    }
     fn small(&mut self, step: f64) -> Result<f64, Bad> {
         Ok(f64::from(self.u8()? as i8) * step)
     }
@@ -272,6 +328,21 @@ impl Message {
                 m.put(&mut out);
             }
             Self::Away => out.u8(AWAY),
+            Self::Cuts(c) => {
+                out.u8(CUTS);
+                for v in [c.log, c.gone, c.first] {
+                    out.0.extend(v.to_le_bytes());
+                }
+                out.u8(c.skis as u8);
+                out.u8(c.cuts.len() as u8);
+                c.cuts.iter().for_each(|c| c.put(&mut out.0));
+            }
+            Self::Have(h) => {
+                out.u8(HAVE);
+                for v in [h.log, h.count] {
+                    out.0.extend(v.to_le_bytes());
+                }
+            }
         }
         debug_assert!(out.0.len() <= LONGEST);
         out.0
@@ -293,13 +364,36 @@ impl Message {
                 Self::Greeting(Box::new(Greeting {
                     world: u64::from_le_bytes(from.bytes()?),
                     weather: from.u8()?,
-                    skis: *(SkiPreset::ALL.get(usize::from(from.u8()?))).ok_or(Bad::Nonsense)?,
+                    skis: from.skis()?,
                     place: from.text::<64>()?.to_owned(),
                     look: Look::from_code(from.text::<64>()?).map_err(|_| Bad::Nonsense)?,
                 }))
             }
             PLACE => Self::Skier(Box::new(Moment::take(&mut from)?)),
             AWAY => Self::Away,
+            CUTS => {
+                let [log, gone, first] = [from.u32()?, from.u32()?, from.u32()?];
+                let skis = from.skis()?;
+                let count = usize::from(from.u8()?);
+                if count > Cuts::MOST || first < gone || first > u32::MAX / 2 {
+                    return Err(Bad::Nonsense);
+                }
+                let mut cuts = Vec::with_capacity(Cuts::MOST);
+                for _ in 0..count {
+                    cuts.push(Cut::take(&mut from.0).ok_or(Bad::Nonsense)?);
+                }
+                Self::Cuts(Cuts {
+                    log,
+                    gone,
+                    first,
+                    skis,
+                    cuts,
+                })
+            }
+            HAVE => Self::Have(Have {
+                log: from.u32()?,
+                count: from.u32()?,
+            }),
             _ => return Err(Bad::Nonsense),
         };
         if !from.0.is_empty() {
@@ -321,7 +415,12 @@ impl Moment {
             | u8::from(s.skis[1].attached) << 3
             | u8::from(rail) << 4
             | u8::from(self.knocks.crash) << 5
-            | u8::from(self.knocks.up) << 6);
+            | u8::from(self.knocks.up) << 6
+            | u8::from(self.knocks.trick.is_some()) << 7);
+        if let Some((trick, landed)) = self.knocks.trick {
+            out.0
+                .extend([trick.spins as u8, trick.flips as u8, landed as u8]);
+        }
         out.u8((self.knocks.landing * 10.).round() as u8);
         out.u8((self.knocks.body * 10.).round() as u8);
         out.far(s.com);
@@ -371,11 +470,16 @@ impl Moment {
         let stretch = from.u16()?;
         let time = u32::from_le_bytes(from.bytes()?);
         let bits = from.u8()?;
+        let trick = match bits >> 7 & 1 {
+            0 => None,
+            _ => Some(from.trick()?),
+        };
         let knocks = Knocks {
             landing: f64::from(from.u8()?) * 0.1,
             body: f64::from(from.u8()?) * 0.1,
             crash: bits >> 5 & 1 == 1,
             up: bits >> 6 & 1 == 1,
+            trick,
         };
         let mut s = Snapshot {
             tick: u64::from(time),
@@ -487,6 +591,8 @@ pub mod tests {
 
     /// A skier in every state, from a real run.
     fn moments() -> Vec<Moment> {
+        let (spins, flips) = (-3, 1);
+        let trick = Trick { spins, flips };
         let mut out = vec![];
         crate::net::tests::ski(12., true, |s| {
             if s.tick % 50 == 0 {
@@ -498,6 +604,7 @@ pub mod tests {
                         crash: s.tick % 100 == 0,
                         body: 0.,
                         up: s.tick % 150 == 0,
+                        trick: (s.tick % 200 == 0).then_some((trick, Landed::Sketchy)),
                     },
                     skier: s.clone(),
                 });
@@ -524,6 +631,7 @@ pub mod tests {
             let (a, b) = (&sent.skier, &got.skier);
             assert_eq!((got.stretch, got.time), (sent.stretch, sent.time));
             assert_eq!(got.knocks.up, sent.knocks.up);
+            assert_eq!(got.knocks.trick, sent.knocks.trick);
             assert_eq!(a.mode, b.mode);
             let near = |a: &Pose, b: &Pose| {
                 assert!(a.p.distance(b.p) < 2e-3, "{} {}", a.p, b.p);
