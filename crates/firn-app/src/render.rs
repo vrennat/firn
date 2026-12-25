@@ -254,6 +254,7 @@ struct Frame {
     ski_contacts: [[Vec4; 2]; 2],
     lens: Vec4,
     look: Vec4,
+    lamps: [Vec4; 16],
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -623,9 +624,19 @@ impl Renderer {
             s.time,
         );
         let own = self.model.take().unwrap_or_else(|| self.own());
+        let near_shadow = if !self.cfg.old && own.on_plinth {
+            4.8
+        } else {
+            11.
+        };
         let shown = std::iter::once(&own).chain(&self.others);
-        self.skiers.place(g, view.eye, seen, shown);
+        self.skiers.place(g, view.eye, seen, s.time, wind, shown);
         self.pipes.update(&g.device, hill, ground, sun, view);
+        let frame_units = self.history.map_or(1.0, |(_, _, last)| {
+            ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32
+        });
+        self.trails.step_frames = frame_units;
+        self.grooves.step_frames = frame_units;
         let start = crate::shell::now();
         let levels = self.clip.update(&g.queue, hill, view, self.cfg.medium);
         let wiped = (self.trails).show(&g.queue, tiles, replaying);
@@ -640,7 +651,7 @@ impl Renderer {
         let timer = self.timer.as_ref();
         let [grooves, lines @ ..] = (self.grooves).stamp(g, &mut enc, ahead, marks, bands, timer);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
-        let lights = Light::matrices(sun, view.eye.as_vec3());
+        let lights = Light::matrices(sun, view.eye.as_vec3(), near_shadow);
         // Never integrate a pause, teleport or skipped stretch of a replay into
         // one shutter. Identity also disables temporal corduroy filtering.
         let previous = self
@@ -663,7 +674,13 @@ impl Renderer {
             sky,
             ski_contacts: ski_contacts(s, view.eye),
             lens,
-            look: Vec4::new(if self.cfg.old { 0. } else { 1. }, 0., 0., 0.),
+            look: Vec4::new(
+                if self.cfg.old { 0. } else { 1. },
+                wind.x as f32,
+                wind.z as f32,
+                self.light.trees,
+            ),
+            lamps: self.objects.scenery.nearest_lamps(view.eye, storm),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,

@@ -3,7 +3,7 @@
 //! pad navigation edits through it, so the two cannot disagree.
 
 use crate::settings::{
-    CameraPreset, GraphicsTier, HudMode, Picture, Tracks, UiSize, Units, UserSettings,
+    CameraPreset, FrameRate, GraphicsTier, HudMode, Picture, Tracks, UiSize, Units, UserSettings,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -64,7 +64,7 @@ impl OptionsTab {
             ],
             // The browser owns its window and frame pacing.
             Self::Display if cfg!(target_arch = "wasm32") => &[Graphics, UiSize, ShowFps],
-            Self::Display => &[Fullscreen, Vsync, Graphics, UiSize, ShowFps],
+            Self::Display => &[Fullscreen, FrameRate, Graphics, UiSize, ShowFps],
             Self::Audio => &[
                 MasterVolume,
                 SnowVolume,
@@ -97,7 +97,7 @@ pub enum OptionId {
     LensSnow,
     ReducedMotion,
     Fullscreen,
-    Vsync,
+    FrameRate,
     Graphics,
     UiSize,
     ShowFps,
@@ -177,6 +177,7 @@ const TRACKS: [Tracks; 2] = [Tracks::Felt, Tracks::Seen];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
 const TIERS: [GraphicsTier; 2] = [GraphicsTier::Medium, GraphicsTier::High];
 const PICTURES: [Picture; 2] = [Picture::New, Picture::Classic];
+const FRAME_RATES: [FrameRate; 3] = [FrameRate::Unlimited, FrameRate::Display, FrameRate::Sixty];
 const UI_SIZES: [UiSize; 3] = [UiSize::Small, UiSize::Normal, UiSize::Large];
 
 impl OptionId {
@@ -201,7 +202,7 @@ impl OptionId {
             Self::LensSnow => "Snow on the Lens",
             Self::ReducedMotion => "Reduced Motion",
             Self::Fullscreen => "Fullscreen",
-            Self::Vsync => "V-Sync",
+            Self::FrameRate => "Frame Rate",
             Self::Graphics => "Graphics Quality",
             Self::UiSize => "Menu & HUD Size",
             Self::ShowFps => "Show Frame Rate",
@@ -237,7 +238,9 @@ impl OptionId {
             Self::LensSnow => "Flakes on the glass after deep snow or a fall. They blow away.",
             Self::ReducedMotion => "Removes camera shake, sway, motion blur and sliding menus.",
             Self::Fullscreen => "Fill the screen. F11 switches at any time.",
-            Self::Vsync => "Stops tearing. Turn off for the lowest input delay.",
+            Self::FrameRate => {
+                "Unlimited draws at full speed. Display syncs to your screen (120 Hz on ProMotion)."
+            }
             Self::Graphics => {
                 "Medium lightens snow, shadows and effects for a steadier frame rate."
             }
@@ -259,7 +262,6 @@ impl OptionId {
             Self::InvertLookX => &mut s.invert_look_x,
             Self::ReducedMotion => &mut s.reduced_motion,
             Self::Fullscreen => &mut s.fullscreen,
-            Self::Vsync => &mut s.vsync,
             Self::ShowFps => &mut s.show_fps,
             _ => return None,
         })
@@ -314,6 +316,10 @@ impl OptionId {
                 index_of(&CameraPreset::ALL, s.camera),
             ),
             Self::Picture => Control::Choice(&["New", "Classic"], index_of(&PICTURES, s.picture)),
+            Self::FrameRate => Control::Choice(
+                &["Unlimited", "Display", "60 Hz"],
+                index_of(&FRAME_RATES, s.frame_rate),
+            ),
             Self::Graphics => Control::Choice(&["Medium", "High"], index_of(&TIERS, s.tier)),
             Self::UiSize => Control::Choice(
                 &["Small", "Normal", "Large"],
@@ -347,6 +353,7 @@ impl OptionId {
                     Self::OthersTracks => pick(&TRACKS, i, &mut s.tracks),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),
                     Self::Picture => pick(&PICTURES, i, &mut s.picture),
+                    Self::FrameRate => pick(&FRAME_RATES, i, &mut s.frame_rate),
                     Self::Graphics => pick(&TIERS, i, &mut s.tier),
                     Self::UiSize => pick(&UI_SIZES, i, &mut s.ui_size),
                     _ => {}
