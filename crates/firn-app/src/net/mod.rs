@@ -19,12 +19,12 @@ pub mod robot;
 pub mod tcp;
 pub mod wire;
 
-use firn_sim::snapshot::SimEvent;
+use firn_sim::{ski::SkiPreset, snapshot::SimEvent};
 use glam::DVec3;
 
 use crate::{
     camera::Mode,
-    character::draw::Shown,
+    character::{Look, draw::Shown},
     game::{GameSession, ReturnTo, Screen},
 };
 use partner::Partner;
@@ -36,10 +36,20 @@ pub const RATE: f64 = 20.;
 /// does not matter.
 const AGAIN: f64 = 2.;
 const AWAY_AGAIN: f64 = 0.5;
-/// Somebody who has not said who they are after this long is let go, s.
+/// Somebody who has not said who they are after this long is let go, s, and so is
+/// somebody known who says nothing for so long. A game that runs says something
+/// every [`AGAIN`].
 const PATIENCE: f64 = 5.;
-/// New clothes take a few milliseconds to make, so not more often than this, s.
-const CHANGE: f64 = 1.;
+const SILENT: f64 = 15.;
+/// Counts as no more than this when a frame here took longer, s. What was said in
+/// the meantime has not been heard yet.
+const HICCUP: f64 = 0.1;
+/// Other clothes or skis take a few milliseconds to make, so not more often than
+/// this, s, whoever comes and goes.
+const CHANGE: f64 = 5.;
+/// Events looked at in one frame, enough for a stall of three seconds. The rest
+/// waits for the next frame.
+const BATCH: usize = 64;
 
 /// What a [`Link`] reports, in the order it happened.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,12 +58,15 @@ pub enum Event {
     Opened,
     Message(Vec<u8>),
     Closed,
-    /// The address is not one that may be called.
-    Barred,
+    /// Nobody could be reached, and why. It is tried again.
+    Failed(&'static str),
 }
 
 /// Carries messages to one other game and back. It finds and keeps the
 /// connection by itself, and no call ever waits.
+///
+/// [`Link::send`] and [`Link::hang_up`] are for the one of whom the latest
+/// [`Event::Opened`] told. If somebody else has come since, they do nothing.
 pub trait Link {
     /// Sends `message` if somebody is there. It may be lost if the network is full.
     fn send(&mut self, message: Vec<u8>);
@@ -90,8 +103,6 @@ pub struct Grounds {
 /// The other side, once it has said who it is.
 struct Peer {
     greeting: Greeting,
-    /// When its clothes were last changed.
-    dressed: f64,
     away: bool,
 }
 
@@ -99,9 +110,12 @@ pub struct Net {
     link: Box<dyn Link>,
     /// What to say while nobody is there.
     alone: String,
-    /// When somebody came who has not said yet who they are.
-    stranger: Option<f64>,
     open: bool,
+    /// How long whoever is there has said nothing that counts, s.
+    quiet: f64,
+    listened: f64,
+    /// When the other skier last got other clothes or skis, and which.
+    dressed: Option<(f64, SkiPreset, Look)>,
     peer: Option<Peer>,
     /// Why nobody can be let in.
     trouble: Option<&'static str>,
@@ -193,8 +207,10 @@ impl Net {
         Self {
             link,
             alone,
-            stranger: None,
             open: false,
+            quiet: 0.,
+            listened: 0.,
+            dressed: None,
             peer: None,
             trouble: None,
             partner: Partner::default(),
@@ -274,17 +290,20 @@ impl Net {
     }
 
     fn listen(&mut self, now: f64) {
-        while let Some(event) = self.link.next() {
+        self.quiet += (now - self.listened).clamp(0., HICCUP);
+        self.listened = now;
+        for _ in 0..BATCH {
+            let Some(event) = self.link.next() else { break };
             match event {
                 Event::Opened => {
                     self.forget();
                     // The other game may have started afresh and count from one.
                     self.partner.clear();
                     self.open = true;
-                    self.stranger = Some(now);
+                    self.quiet = 0.;
                 }
                 Event::Closed => self.forget(),
-                Event::Barred => self.trouble = Some("That address is not on this network"),
+                Event::Failed(why) => self.trouble = Some(why),
                 Event::Message(bytes) if self.open => match Message::read(&bytes) {
                     Ok(message) => self.hear(message, now),
                     Err(bad) => {
@@ -297,7 +316,12 @@ impl Net {
                 Event::Message(_) => {}
             }
         }
-        if self.stranger.is_some_and(|since| now - since > PATIENCE) {
+        let most = if self.peer.is_some() {
+            SILENT
+        } else {
+            PATIENCE
+        };
+        if self.open && self.quiet > most {
             self.hang_up();
         }
     }
@@ -310,35 +334,31 @@ impl Net {
     /// Nobody is there any more. Whoever was fades out.
     fn forget(&mut self) {
         self.open = false;
-        self.stranger = None;
         self.peer = None;
         self.greeted = None;
         self.partner.leave();
     }
 
     fn hear(&mut self, message: Message, now: f64) {
+        if self.peer.is_some() || matches!(message, Message::Greeting(_)) {
+            self.quiet = 0.;
+        }
         match (message, &mut self.peer) {
-            (Message::Greeting(greeting), None) => {
+            (Message::Greeting(greeting), peer) => {
                 self.trouble = None;
-                self.stranger = None;
-                self.partner.wear(greeting.look);
-                self.peer = Some(Peer {
-                    greeting: *greeting,
-                    dressed: now,
-                    away: true,
-                });
-            }
-            (Message::Greeting(mut greeting), Some(peer)) => {
-                if greeting.look != peer.greeting.look {
-                    if now - peer.dressed >= CHANGE {
-                        peer.dressed = now;
-                        self.partner.wear(greeting.look);
-                    } else {
-                        // It will be said again.
-                        greeting.look = peer.greeting.look;
-                    }
+                let new = (greeting.skis, greeting.look);
+                let may = (self.dressed)
+                    .is_none_or(|(at, skis, look)| now - at >= CHANGE && (skis, look) != new);
+                if may {
+                    // Otherwise it will be said again.
+                    self.dressed = Some((now, new.0, new.1));
+                    self.partner.wear(greeting.look);
                 }
-                peer.greeting = *greeting;
+                let away = peer.as_ref().is_none_or(|p| p.away);
+                *peer = Some(Peer {
+                    greeting: *greeting,
+                    away,
+                });
             }
             // The greeting was dropped while this game did not look. It comes again.
             (_, None) => {}
@@ -348,8 +368,8 @@ impl Net {
             }
             (Message::Skier(moment), Some(peer)) => {
                 peer.away = false;
-                let skis = peer.greeting.skis;
-                if self.same_world() {
+                let skis = self.dressed.map(|(_, skis, _)| skis);
+                if let Some(skis) = skis.filter(|_| self.same_world()) {
                     self.partner.hear(*moment, skis, now);
                 }
             }

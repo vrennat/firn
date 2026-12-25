@@ -65,8 +65,15 @@ struct Seen {
     last: Option<(glam::DVec3, f64)>,
 }
 
+/// What is kept of a run grows with it, so there is an end to it.
+fn duration(seconds: &str) -> Result<f64, String> {
+    (seconds.parse().ok())
+        .filter(|s| (1.0..=3600.).contains(s))
+        .ok_or_else(|| "--robot needs from 1 to 3600 seconds".into())
+}
+
 pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
-    let seconds: f64 = seconds.parse().map_err(|_| "--robot needs seconds")?;
+    let seconds = duration(seconds)?;
     let way = choice.way.as_ref();
     let mut net = Net::open(way.ok_or("--robot needs --host or --join")?)?;
     let mut settings = UserSettings::default();
@@ -81,7 +88,7 @@ pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
     let mut robot = Robot::new(plan, u64::from(way == Some(&super::Way::Host)));
     let start = Instant::now();
     let mut seen = Seen::default();
-    let (mut said, mut told) = (String::new(), 0.);
+    let (mut said, mut told) = (String::new(), f64::NEG_INFINITY);
     let (mut slowest, mut work, mut frames) = (0_f64, 0., 0_u32);
     loop {
         let now = start.elapsed().as_secs_f64();
@@ -112,7 +119,8 @@ pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
             }
             (None, None) => {}
         }
-        if company.line != said || now - told > 5. {
+        let since = now - told;
+        if company.line != said && since > 1. || since > 5. {
             told = now;
             let own = game.last_snapshot.com;
             let far = company.at.map_or("nobody seen".into(), |at| {
@@ -146,4 +154,15 @@ pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
         work / f64::from(frames.max(1)),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_robot_stops_at_some_time() {
+        assert_eq!(super::duration("60"), Ok(60.));
+        for never in ["NaN", "inf", "1e300", "0", "-5", "3601", "", "x"] {
+            assert!(super::duration(never).is_err(), "{never}");
+        }
+    }
 }
