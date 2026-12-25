@@ -1268,9 +1268,13 @@ mod tests {
         // A real host is on the home network, or there is none.
         if let Some(own) = own_address() {
             assert!(own.is_private());
-            let (_host, at) = Tcp::host_at(own, 0).unwrap();
-            assert_eq!(at.ip(), IpAddr::V4(own));
-            assert!(TcpStream::connect((HERE, at.port())).is_err());
+            // Another test may have the same port here, but not every time.
+            let elsewhere = (0..5).any(|_| {
+                let (_host, at) = Tcp::host_at(own, 0).unwrap();
+                assert_eq!(at.ip(), IpAddr::V4(own));
+                TcpStream::connect((HERE, at.port())).is_err()
+            });
+            assert!(elsewhere);
         } else {
             assert!(Tcp::host(0).is_err());
         }
