@@ -377,9 +377,9 @@ struct Shade {
         dye *= .72 + .56 * mix(.5, strand, saturate(1.5 - w * 500.));
     }
 
-    // Snow lies where it can: powder spray cakes boots, cuffs and shins most,
-    // whereas a tumble cakes shoulders, back and helmet too.
-    let sprayBias = mix(smoothstep(.36, -.52, t.bind.y) * 1.15 + .24, 1., skier.state.z);
+    // Snow lies where it can: powder spray cakes boots and shins most and the
+    // upper body half as much, a tumble all of it. Boots stand at a height of 0.
+    let sprayBias = mix(1.1 - .6 * smoothstep(.3, 1.15, t.bind.y), 1., skier.state.z);
     let load = skier.origin.w * t.state.y * sprayBias;
     var snow = 0.;
     var lump = 1.;

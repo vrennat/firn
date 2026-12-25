@@ -121,9 +121,11 @@ struct Paint {
             w.xz,
             abs(n.y) > .78
         );
-        let isIce = pigment.b > pigment.r * 1.55 && pigment.g > pigment.r * 1.22 && t.surface.z < .6;
-        let isWood = pigment.r > pigment.b * 1.55 && pigment.r > .08 && t.surface.x < .15 && t.surface.z < .6;
-        let isStone = !isIce && !isWood && max(pigment.r, max(pigment.g, pigment.b)) < .48 && t.surface.x < .15 && t.surface.z < .6;
+        // Told by colour: ice is light, needles and window panes are dark, red paint is no wood.
+        let isIce = pigment.b > pigment.r * 1.55 && pigment.g > max(.2, pigment.r * 1.22) && t.surface.z < .6;
+        let isPlain = !isIce && pigment.b > pigment.r * 3.;
+        let isWood = pigment.r > pigment.b * 1.55 && pigment.g > pigment.r * .3 && pigment.r > .08 && t.surface.x < .15 && t.surface.z < .6;
+        let isStone = !isIce && !isWood && !isPlain && max(pigment.r, max(pigment.g, pigment.b)) < .48 && t.surface.x < .15 && t.surface.z < .6;
 
         if near > 0. {
             if isWood {
@@ -154,9 +156,11 @@ struct Paint {
         if t.uv.y > .25 && t.surface.z < .85 {
             let driftNoise = field(w.xz * 1.7).x - .5;
             let footH = t.uv.x + driftNoise * .14;
-            baseAo = mix(.76, 1., smoothstep(-.05, .55, footH));
+            // Cabins and chairs hang metres below the point that carries them.
+            let stands = smoothstep(-1.1, -.7, footH);
+            baseAo = mix(1., mix(.76, 1., smoothstep(-.05, .55, footH)), stands);
             if !isIce && t.surface.x < .25 {
-                collar = (1. - smoothstep(-.04, .28, footH)) * .55 * (1. - smoothstep(60., 160., dist));
+                collar = stands * (1. - smoothstep(-.04, .28, footH)) * .55 * (1. - smoothstep(60., 160., dist));
             }
         }
     }
