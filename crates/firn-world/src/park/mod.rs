@@ -11,6 +11,7 @@ pub mod line;
 pub mod paint;
 pub mod parts;
 mod pipe;
+pub mod stunt;
 pub mod trial;
 
 use crate::Marker;

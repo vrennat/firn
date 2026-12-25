@@ -459,9 +459,9 @@ fn surfaceColor(t:Tile)->vec4f{
     let big=field(p*.57);
     let small=field(p*1.41+17.);
     let broken=(1.-blend*.85)*smoothstep(.045,.14,packed+dug.loose*1.4)*(1.-blur);
-    // Bare rock shows where the hill is steep. The wall of a trench is snow, and
-    // so is a groomed one.
-    let rock=select(max(t.b.w,(1.-broken)*(1.-cord)*(1.-smoothstep(.58,.79,hill.y+.105*(small.y-.5)))),0.,built);
+    // Bare rock shows where the hill is a cliff, from about 55 degrees (`BARE` in
+    // `maps.rs`). The wall of a trench is snow, and so is a groomed one.
+    let rock=select(max(t.b.w,(1.-broken)*(1.-cord)*(1.-smoothstep(.40,.57,hill.y+.08*(small.y-.5)))),0.,built);
     let rubble=broken*(1.-smoothstep(4.,14.,dist));
     var crumb=vec3f(0.);
     if rubble>.001 {crumb=crumbs(w)*rubble;}

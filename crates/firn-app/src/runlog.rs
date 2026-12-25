@@ -342,6 +342,9 @@ fn events(out: &mut String, s: &Snapshot) {
             SimEvent::BodyImpact { speed, .. } => write!(out, "body:{speed:.1}"),
             SimEvent::RailOn { speed, .. } => write!(out, "rail:{speed:.1}"),
             SimEvent::RailOff { exit, .. } => write!(out, "off:{exit:?}"),
+            SimEvent::Trick { trick, landed } => {
+                write!(out, "trick:{}/{}:{landed:?}", trick.spins, trick.flips)
+            }
             SimEvent::Restart => write!(out, "restart"),
             SimEvent::BackUp => write!(out, "up"),
         };
@@ -471,7 +474,7 @@ pub fn ski_again(run: &Run, ride: &mut Ride, skier: &SkierTuning, mut each: impl
 }
 
 /// What a player would notice in one leg of a run.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Seen {
     time: f64,
     falls: u32,
@@ -481,6 +484,7 @@ struct Seen {
     /// Most the skis pointed off the path, and the chest off the skis, degrees.
     skid: f64,
     twist: f64,
+    tricks: Vec<String>,
 }
 
 impl Seen {
@@ -489,6 +493,12 @@ impl Seen {
         if s.events.iter().any(|e| matches!(e, SimEvent::Crash { .. })) {
             self.falls += 1;
             self.stood.get_or_insert(self.time);
+        }
+        for e in &s.events {
+            if let SimEvent::Trick { trick, landed } = e {
+                self.tricks
+                    .push(format!("{} {landed:?} at {:.1} s", trick.name(), s.time));
+            }
         }
         if s.mode != SkierMode::Skiing {
             return;
@@ -529,14 +539,15 @@ pub fn review(path: &Path) -> Result<(), String> {
         });
         for (i, s) in seen.iter().enumerate() {
             println!(
-                "{name:4} start {}: {:5.1} s, falls {}, first after {}, top speed {:.0} m/s, skid {:.0}, chest off skis {:.0}",
+                "{name:4} start {}: {:5.1} s, falls {}, first after {}, top speed {:.0} m/s, skid {:.0}, chest off skis {:.0}, tricks {:?}",
                 i + 1,
                 s.time,
                 s.falls,
                 s.stood.map_or("-".into(), |t| format!("{t:.1} s")),
                 s.fastest,
                 s.skid,
-                s.twist
+                s.twist,
+                s.tricks
             );
         }
     }

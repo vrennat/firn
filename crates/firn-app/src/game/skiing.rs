@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How long the name of a trick stays, s.
+const TRICK_SECS: f32 = 1.8;
+
 impl GameSession {
     /// Freezes the current replay clip (preserving the skiing approach before a
     /// crash so crash replays show the full lead-in) and enters `Screen::Replay`.
@@ -161,6 +164,18 @@ impl GameSession {
             self.crash_timer += dt_clamped;
         } else {
             self.crash_timer = 0.0;
+        }
+
+        for e in &snap.events {
+            if let SimEvent::Trick { trick, landed } = *e {
+                self.trick_note = Some((trick, landed, TRICK_SECS));
+                if landed == Landed::Clean {
+                    self.play_ui(UiSound::Drop);
+                }
+            }
+        }
+        if restarted {
+            self.trick_note = None;
         }
 
         self.trail.record(&snap);

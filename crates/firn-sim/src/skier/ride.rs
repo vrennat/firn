@@ -15,6 +15,7 @@
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use super::air::{attitude, carry, turned};
 use super::{Skier, SkierTuning};
 use crate::math::{
     G, PI, asin, atan2, clamp, cos, fabs, fmax, fmin, lerp, look_rotation, sin, smoothstep, sqrt,
@@ -275,15 +276,8 @@ impl Ride {
             return (self.tip.cross(arm) * body.mass, torque);
         };
         let [_, quick, most] = t.turn;
-        let q = body.pose.q;
         let ease = smoothstep(0.0, 0.12, f.since);
-        let turn = ((f.spin - body.spin) * quick).clamp_length_max(most) * ease;
-        let torque = q * (body.inertia * (q.conjugate() * turn));
-        // Each part goes round the middle of the skier with the rest.
-        let miss = f.spin.cross(arm) - (body.velocity - rest.1);
-        let round =
-            (miss.reject_from(arm.normalize_or(DVec3::Y)) * quick).clamp_length_max(most) * ease;
-        (round * body.mass, torque)
+        carry(body, f.spin, rest, [quick, most], ease)
     }
 }
 
@@ -619,21 +613,8 @@ impl Flight {
         let to = self.attitude(t, phase);
         let soon = self.attitude(t, fmin(phase + 0.02 / whole, 1.0));
         let rate = turned(to, soon) / 0.02;
-        let skis = s.feet[0].pose.forward() + s.feet[1].pose.forward();
-        let body = (s.upper.com() * s.upper.mass + s.pelvis.com() * s.pelvis.mass)
-            / (s.upper.mass + s.pelvis.mass);
-        let feet = (s.ankle(0) + s.ankle(1)) * 0.5;
-        let up = (body - feet).normalize_or(self.from);
-        let skis = skis.reject_from(up).normalize_or(self.along);
-        let now = look_rotation(skis, up);
+        let now = attitude(s, self.from, self.along);
         self.spin = (rate + turned(now, to) * t.turn[0]).clamp_length_max(8.0);
         let _ = dt;
     }
-}
-
-/// The turn from one attitude to another, rad, world axes.
-fn turned(from: glam::DQuat, to: glam::DQuat) -> DVec3 {
-    let q = to * from.conjugate();
-    let q = if q.w < 0.0 { -q } else { q };
-    q.to_scaled_axis()
 }

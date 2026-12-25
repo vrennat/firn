@@ -112,7 +112,7 @@ pub(crate) fn derive(side: &Mountainside) -> Vec<Land> {
             exposure,
             flow: catchment[k] * 16.,
             tree_density: density as f32,
-            rock: smoothstep(45., 55., slope.to_degrees()) as f32,
+            rock: smoothstep(BARE.0, BARE.1, slope.to_degrees()) as f32,
         })
     }
     land
@@ -132,6 +132,11 @@ pub(crate) struct Placement {
     side: usize,
     bins: Vec<Vec<(ObstacleKind, usize)>>,
 }
+/// Slopes from which snow no longer covers the ground, and where none holds, degrees.
+/// Playtest, 2026-12-24: "too much rocky and bare mountain surface". `snow.wgsl` draws
+/// rock from the same slopes on.
+const BARE: (f64, f64) = (55., 66.);
+
 /// Where a loose rock still lies, as a slope in radians: 43 degrees.
 const STEEPEST: f32 = 0.75;
 

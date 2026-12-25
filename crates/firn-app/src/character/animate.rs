@@ -852,7 +852,7 @@ impl Animator {
         let horizon_up = if look_dir.y.abs() > 0.999 {
             DVec3::Z
         } else {
-            DVec3::Y
+            DVec3::Y.lerp(spine3_tf.q * DVec3::Y, flight.over())
         };
         let desired_head_world_q = look_rotation(look_dir, horizon_up);
         let mut desired_head_local = spine3_tf.q.conjugate() * desired_head_world_q;

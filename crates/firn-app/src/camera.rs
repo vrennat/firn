@@ -12,6 +12,7 @@ use crate::settings::CameraPreset;
 use firn_sim::{
     input::InputFrame,
     math::{smoothstep, wrap_angle},
+    skier::Landed,
     snapshot::{SimEvent, SkierMode, Snapshot},
     terrain::{ObstacleKind, Terrain},
 };
@@ -547,6 +548,10 @@ impl Camera {
                 SimEvent::BodyImpact { speed, .. } | SimEvent::ObstacleHit { speed, .. } => {
                     self.trauma = (speed / 9.).min(1.)
                 }
+                SimEvent::Trick {
+                    landed: Landed::Sketchy,
+                    ..
+                } => self.trauma = self.trauma.max(0.75),
                 // A slip is no bang.
                 SimEvent::Crash { .. } => {
                     self.trauma = smoothstep(2., 16., s.velocity.length());
