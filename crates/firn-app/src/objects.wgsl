@@ -184,13 +184,19 @@ fn coverage(t: Object) -> u32 {
     return prefix[bounds.y] ^ prefix[bounds.x];
 }
 
+// Whether a needle or twig is here. `mask` and `painted` have to agree to the pixel:
+// what is only in the depth hides the snow behind it and leaves a black hole.
+fn foliageThere(uv: vec2f, layer: i32) -> bool {
+    let at = clamp(uv, vec2f(0.), vec2f(1.));
+    return textureSampleLevel(foliageAlbedo, foliageSampler, at, layer, 0.).w >= .38;
+}
+
 @fragment fn mask(t: Object) -> @builtin(sample_mask) u32 {
     _ = atlasSample(t);
     let matId = u32(t.props.z + .5);
     if matId == MAT_FOLIAGE {
         let layer = i32(clamp(round(t.props.y), 0., 3.));
-        let a = textureSampleLevel(foliageAlbedo, foliageSampler, clamp(t.pbrUv, vec2f(0.), vec2f(1.)), layer, 0.).w;
-        if a < .38 {
+        if !foliageThere(t.pbrUv, layer) {
             discard;
         }
     }
@@ -315,10 +321,10 @@ struct Paint {
     } else if matId == MAT_FOLIAGE {
         let layer = i32(clamp(round(t.props.y), 0., 3.));
         let fUv = clamp(t.pbrUv, vec2f(0.), vec2f(1.));
-        let fa = textureSampleGrad(foliageAlbedo, foliageSampler, fUv, layer, uvDx, uvDy);
-        if fa.w < .38 {
+        if !foliageThere(t.pbrUv, layer) {
             discard;
         }
+        let fa = textureSampleGrad(foliageAlbedo, foliageSampler, fUv, layer, uvDx, uvDy);
         let fd = textureSampleGrad(foliageDetail, foliageSampler, fUv, layer, uvDx, uvDy);
         // Two-sided normal flips toward the viewer so thin cards light naturally from both sides.
         if dot(n, v) < 0. {
