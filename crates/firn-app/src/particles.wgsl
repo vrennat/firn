@@ -140,27 +140,23 @@ fn body(i: u32, f: Puff, right: vec3f, up: vec3f) -> Soft {
     if out.how.x < .01 {
         return out;
     }
-    // Stretched a little along the way it flies.
+    // Drawn out along its finger, and a round patch where that points at the eye.
     let flow = vec2f(dot(f.v.xyz, right), dot(f.v.xyz, up));
-    let speed = length(flow);
+    let reach = length(flow);
     let turn = f.info.y * 6.283;
-    let dir = normalize(mix(vec2f(cos(turn), sin(turn)), flow / max(speed, .001), smoothstep(.4, 2., speed)));
-    // Fresh from the ski it is a roll of snow, later a curtain that falls.
-    let old = smoothstep(.15, .75, f.info.z);
-    // A thin veil is drawn out along its way, as grains that fly together are.
-    let thin = (1. - packed(f.info.x)) * min(1., speed * .25);
-    let long = 1. + min(1.1, speed * .011 / max(r, .02)) + .45 * old + .9 * thin;
+    let dir = normalize(mix(vec2f(cos(turn), sin(turn)), flow / max(reach, .0001), smoothstep(.1, .5, reach / r)));
+    let long = 1. + reach / r;
     let axis = dir.x * right + dir.y * up;
     let side = dir.x * up - dir.y * right;
     let q = QUAD[i];
     let corner = p + (q.x * long * axis + q.y * side) * r;
     out.pos = onScreen(corner);
     out.uv = q;
-    // The grain of the snow keeps its size, whatever the size of the puff.
-    out.tile = q * vec2f(mix(.55, .32, old) * long, 1.) * r / TILE + vec2f(f.info.y * 17.3, f.info.y * 41.7);
+    // Fine threads along the finger, as long as it is and of one width on every puff.
+    out.tile = q * vec2f(.3 * long, 1.) * r / TILE + vec2f(f.info.y * 17.3, f.info.y * 41.7 + f.info.x * 9.1);
     // Finer near the camera, where it would turn into flakes.
     let near = clamp(length(p) / 3.6, .3, 1.);
-    out.grain = q * vec2f(long, 1.) * r / (.55 * TILE * near) + vec2f(f.info.y * 31.7, f.info.y * 11.3);
+    out.grain = q * vec2f(.55 * long, 1.) * r / (.55 * TILE * near) + vec2f(f.info.y * 31.7, f.info.y * 11.3 + f.info.x * 5.3);
     out.p = corner;
     out.over = corner.y - ground(corner.xz);
     out.right = axis;
@@ -195,30 +191,25 @@ fn nothing() -> Soft {
     if fract(f.info.y * 37.3) < .5 {
         return nothing();
     }
-    f.info.x *= 2.;
+    // Not cut off where the near map ends.
+    let q = frame.lights[0] * vec4f(f.p.xyz, 1.);
+    f.info.x *= 2. * smoothstep(.97, .7, max(abs(q.x), abs(q.y)));
     let x = normalize(cross(frame.sun.xyz, vec3f(0., 1., 0.)));
     return body(i, f, x, cross(x, frame.sun.xyz));
 }
 
-// 0 for a veil of grains, 1 for a handful of snow.
-fn packed(depth: f32) -> f32 {
-    return smoothstep(.06, .4, depth);
-}
-
-// Optical depth of a puff at a point of it. A puff is a handful of thrown snow
-// and no ball: `billow` tears its outline, and only many together are solid.
-fn depth(t: Soft, billow: f32) -> f32 {
-    let dome = saturate(1. - dot(t.uv, t.uv));
-    let touch = smoothstep(-.02, .07, t.over + .06 * (billow - .5));
-    let torn = saturate(1.5 * dome + 1.25 * billow - 1.15) * smoothstep(0., .5, dome);
-    // Thin snow is an even veil. Torn as well, it would lie there in clumps.
-    return t.how.x * 2.2 * mix(.9 * dome * dome, torn, packed(t.how.x)) * touch;
+// Optical depth of a puff at a point of it. `thread` is how much snow flies along this line of
+// the finger. There is no outline: it only gets thinner, sooner between the threads.
+fn depth(t: Soft, thread: f32) -> f32 {
+    let inside = max(0., 1. - dot(t.uv, t.uv));
+    let touch = smoothstep(-.03, .09, t.over);
+    return t.how.x * 3.3 * inside * inside * mix(1., .15 + 2.2 * thread * thread, .6 + .3 * t.how.y) * touch;
 }
 
 @fragment fn mask(t: Soft) {
-    let billow = textureSample(crumbs, wrap, t.tile).x;
+    let thread = textureSample(crumbs, wrap, t.tile).x;
     // Snow in the air lets part of the light through, a thin veil nearly all.
-    if smoothstep(.1, .9, 1. - exp(-.9 * depth(t, billow))) < .02 + .98 * hash(floor(t.pos.xy) + t.how.y * 97.) {
+    if smoothstep(.1, .9, 1. - exp(-.9 * depth(t, thread))) < .02 + .98 * hash(floor(t.pos.xy) + t.how.y * 97.) {
         discard;
     }
 }
@@ -239,49 +230,51 @@ fn chip(q: vec2f, random: f32) -> vec3f {
     return vec3f(1. - most.x, most.yz);
 }
 
-// Brighter than the slope it came from, in the sun and in the shade: light finds
-// its way through loose snow from all sides. Darker than the slope, or beige
-// where sun and shade mix, it would be smoke. `least` is the light on the side
-// that faces away.
-fn snowLight(n: vec3f, lit: f32, wet: f32, least: f32) -> vec3f {
-    let sun = frame.sun.xyz;
-    let bounce = dot(n, normalize(vec3f(-sun.x, .85, -sun.z)));
-    let around = dot(frame.ambient.rgb, vec3f(.3)) * (1. - .55 * lit) * (1. - .85 * frame.sun.w);
-    let sky = frame.ambient.rgb * (1.02 + .22 * n.y + .16 * bounce) + around * vec3f(.62, .84, .96) * (.9 + .28 * n.y);
+// Thrown snow is lit like the slope it came from: by the same sky in the shade, where it all but
+// melts into the slope, and by the sun where that shines on it. `thin` is 1 for a veil that light
+// gets through and 0 for packed snow, `least` the sunlight on the side that faces away.
+fn snowLight(n: vec3f, lit: f32, wet: f32, thin: f32, least: f32) -> vec3f {
+    let slope = normalize(vec3f(-grid.lean.x, 1., -grid.lean.y));
+    let m = normalize(slope + .6 * n);
+    let sky = frame.ambient.rgb * skyOn(m) * (1.13 + .25 * thin) + vec3f(.082, .080, .070) * (1. - lit) * (.58 + .42 * m.y);
     // On its way through, warm light turns white.
-    let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .55);
-    // Deeper in it is the blue that gets through, as in the wall of a trench.
-    let deep = mix(vec3f(.78, .95, 1.16), vec3f(1.), smoothstep(.3, .95, lit));
-    let key = white * deep * lit * mix(least, 1., smoothstep(-.3, .8, dot(n, sun)));
-    return (sky + key) * (vec3f(.95, .99, 1.) - wet * vec3f(.23, .18, .12));
+    let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .45);
+    let key = white * lit * mix(least, 1., smoothstep(-.4, .8, dot(n, frame.sun.xyz)));
+    return (sky + key) * (vec3f(.89, .972, 1.) - wet * vec3f(.19, .18, .14));
+}
+
+// Sunlight on the side of thrown snow that faces away from the sun, more when one looks toward it.
+fn behind(p: vec3f) -> f32 {
+    return mix(.5, .95, smoothstep(-.6, .5, dot(normalize(p), frame.sun.xyz)));
+}
+
+// Fine snow sends most of the light on the way it came, so against the sun a veil lights up.
+fn through(p: vec3f, lit: f32) -> vec3f {
+    let ahead = saturate(dot(normalize(p), frame.sun.xyz));
+    return frame.direct.rgb * lit * (.12 * ahead + .75 * pow(ahead, 6.));
 }
 
 @fragment fn puff_paint(t: Soft) -> @location(0) vec4f {
     let tex = textureSample(crumbs, wrap, t.tile);
-    let old = smoothstep(.15, .7, t.how.z);
     // Where it is thin it is grains with air between, not haze.
     let fine = textureSample(crumbs, wrap, t.grain).y;
-    let through = depth(t, tex.x);
-    var share = 1. - exp(-through);
-    share = mix(share, smoothstep(-.3, .3, share + fine - 1.), .85 * (1. - share * share));
+    let share = 1. - exp(-depth(t, tex.x) * (.45 + 1.1 * fine));
     if share < .004 {
         discard;
     }
-    // Shaded first as part of the whole spray, then as a billow of its own.
     let toward = normalize(cross(t.right, t.up));
     let facing = select(-toward, toward, dot(toward, t.p) < 0.);
-    let dome = saturate(1. - dot(t.uv, t.uv));
-    let tilt = t.uv * .75 + (tex.zw - .5) * 1.1;
-    let own = t.right * tilt.x + t.up * tilt.y + facing * (.35 + .5 * dome);
-    let n = normalize(own * mix(.42, .2, old) + t.light.xyz * 1.25 + vec3f(0., .12, 0.));
+    let own = t.up * (t.uv.y * .6 + (tex.w - .5) * .7) + facing * .5;
+    let n = normalize(own * .35 + t.light.xyz * 1.25 + vec3f(0., .15, 0.));
     // The last sun of the day shines through the length of it. Dark against a bright slope it
     // would be smoke.
     let low = 1. - smoothstep(.13, .24, frame.sun.y);
     let sun = mix(t.light.w, sqrt(t.light.w), .7 * low);
-    var color = snowLight(n, sun, t.how.w, .56 + .24 * low) * mix(.84, 1., t.sky);
-    // Against the sun its thin edges glow.
-    let behind = pow(saturate(dot(normalize(t.p), frame.sun.xyz) * .6 + .4), 3.);
-    color += frame.direct.rgb * sun * behind * (1. - share) * .7 * (1. - .5 * t.how.w);
+    let thin = 1. - share;
+    // Most of the light goes on nearly the way it came, so the side away from the sun is bright.
+    let back = behind(t.p);
+    let color = snowLight(n, sun, t.how.w, thin, back + .2 * low) * mix(.76, 1., t.sky)
+        + through(t.p, sun) * (.3 + .7 * thin) * (1. - .5 * t.how.w);
     return vec4f(air(t.p, color) * share, share);
 }
 
@@ -362,7 +355,7 @@ struct Speck {
         dir = vec2f(cos(turn), sin(turn));
     }
     // A short exposure draws each grain out along its path.
-    var trail = min(speed * .0045, 1.4 * r) * select(1., .3, kind == 5.) * f32(!clod);
+    var trail = select(min(speed * .0035, .045), min(speed * .0014, .4 * r), kind == 5.) * f32(!clod);
     if kind == WIND {
         trail = min(speed * .005, .09);
     }
@@ -370,14 +363,11 @@ struct Speck {
     let corner = p + (dir.x * right + dir.y * up) * q.x * (r + trail) + (dir.x * up - dir.y * right) * q.y * r;
     // The body of the spray shades the grains in and behind it.
     let sun = frame.sun.xyz;
-    let through = .25 * (thick(p + sun * .15) + thick(p + sun * .4)) + .4 * thick(p + sun * .8);
-    let lit = openSun(p) * exp(-.5 * through);
-    let view = normalize(p);
+    let over = .25 * (thick(p + sun * .15) + thick(p + sun * .4)) + .4 * thick(p + sun * .8);
+    let lit = openSun(p) * max(exp(-.35 * over), .8 * exp(-.04 * over));
     // Each grain shows the sun one of its faces.
     let face = normalize(vec3f(random - .5, .1 + .7 * fract(random * 7.13), fract(random * 31.7) - .5));
-    var color = snowLight(face, lit, wet, .5);
-    let behind = pow(saturate(dot(view, frame.sun.xyz) * .6 + .4), 3.);
-    color += frame.direct.rgb * lit * behind * 1.1;
+    var color = snowLight(face, lit, wet, .5, behind(p)) + through(p, lit);
     // Now and then a face flashes.
     let spin = fract(random * 53.7 + frame.eye.w * (2.5 + 5. * fract(random * 13.3)));
     let flash = smoothstep(.93, 1., spin) * min(1., 3. * pixel / r);
