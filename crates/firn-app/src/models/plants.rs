@@ -8,29 +8,105 @@ fn level(a: f32) -> Vec3 {
     v(a.cos(), 0., a.sin())
 }
 
-/// A squat fir that the wind has bent to one side, half buried.
+/// A gnarled wind-swept alpine krummholz pine, leaning leeward with dense 3D
+/// multi-angled needle clusters and soft organic snow pillows.
 pub fn dwarf(k: &mut Kit, lod: usize) {
-    k.smooth_bar(v(0., -0.3, 0.), v(0.1, 0.8, 0.), 0.05, 0.02, 6, BARK, PropMat::Bark, [0.0, 0.35]);
-    for i in 0..7 {
-        let t = i as f32 / 6.;
-        let y = 0.1 + 0.68 * t;
-        let r = 0.62 * (1. - 0.78 * t) * k.range(0.85, 1.15);
-        let lee = 0.34 * (1. - 0.5 * t);
-        let mid = v(lee * r + 0.1 * t, y, 0.);
-        // Recessed inner snow/needle core so feathery alpha-tested spruce fronds define the silhouette.
-        let size = v(r * 0.68, 0.13, r * 0.52);
-        k.blob(mid, size, if i % 3 == 1 { PINE } else { SNOW }, PINE);
-        // Flexible spruce sprays fanning leeward so skiers brush right through krummholz.
-        let cards = if lod == 0 { 6 } else { 3 };
-        for c in 0..cards {
-            let a = -1.6 + 3.2 * (c as f32 + 0.5) / cards as f32 + k.range(-0.22, 0.22);
-            let reach = r * if a.abs() < 1.0 { k.range(1.15, 1.55) } else { k.range(0.82, 1.10) };
-            let tip = mid + level(a) * reach - Vec3::Y * 0.06;
-            let roll = k.range(-0.4, 0.4);
-            k.foliage_card(mid, tip, r * 0.48, roll, PINE, 0.0, [0.35, 1.0]);
+    // Gnarled curving multi-segment trunk leaning gently leeward (+X).
+    let spine = [
+        (v(0.0, -0.25, 0.0), 0.058),
+        (v(0.06, 0.14, 0.01), 0.048),
+        (v(0.15, 0.42, -0.02), 0.036),
+        (v(0.22, 0.66, 0.01), 0.024),
+        (v(0.26, 0.84, 0.0), 0.012),
+    ];
+    for pair in spine.windows(2) {
+        k.smooth_bar(
+            pair[0].0,
+            pair[1].0,
+            pair[0].1,
+            pair[1].1,
+            6,
+            BARK,
+            PropMat::Bark,
+            [0.0, 0.25],
+        );
+    }
+
+    // Sweeping gnarled primary limbs fanning mostly leeward (+X) and outward.
+    let limbs: [(usize, f32, f32, f32); 9] = [
+        (1, 0.0, 0.56, 0.10),
+        (1, 0.78, 0.48, 0.08),
+        (1, -0.82, 0.50, 0.08),
+        (1, 2.35, 0.28, 0.06),
+        (2, 0.28, 0.50, 0.12),
+        (2, -0.35, 0.46, 0.11),
+        (2, 1.35, 0.34, 0.10),
+        (2, -1.40, 0.32, 0.10),
+        (3, 0.12, 0.34, 0.12),
+    ];
+
+    for (idx, &(node, base_ang, base_len, lift)) in limbs.iter().enumerate() {
+        let root = spine[node].0;
+        let a = base_ang + k.range(-0.22, 0.22);
+        let len = base_len * k.range(0.86, 1.14);
+        let dir = level(a);
+        let elbow = root + dir * (len * 0.55) + Vec3::Y * (lift * 0.7 + k.range(-0.03, 0.04));
+        let tip = root + dir * len + Vec3::Y * (lift * 0.35 + k.range(-0.04, 0.05));
+        let r0 = spine[node].1 * 0.58;
+        k.smooth_bar(root, elbow, r0, r0 * 0.62, 5, BARK, PropMat::Bark, [0.1, 0.45]);
+        k.smooth_bar(elbow, tip, r0 * 0.62, r0 * 0.22, 4, BARK, PropMat::Bark, [0.45, 0.85]);
+
+        // Place natural bushy 3D bough clusters at mid-limb and tip (crossed rolls & varied pitches).
+        for &(center, sz) in &[(elbow, len * 0.42), (tip, len * 0.52)] {
+            // Subtle flat inner needle core + thin draped snow drift (no round muffin domes).
+            k.blob(
+                center - Vec3::Y * (sz * 0.04),
+                v(sz * 0.44, sz * 0.14, sz * 0.38),
+                PINE,
+                PINE,
+            );
+            if idx % 3 != 2 {
+                k.blob(
+                    center + Vec3::Y * (sz * 0.07),
+                    v(sz * 0.46, sz * 0.085, sz * 0.38),
+                    SNOW,
+                    PINE,
+                );
+            }
+            let sprays = if lod == 0 { 6 } else { 3 };
+            for s in 0..sprays {
+                let sa = a + (s as f32 / sprays as f32 - 0.5) * 2.8 + k.range(-0.32, 0.32);
+                let pitch = k.range(-0.22, 0.22);
+                let s_dir = (level(sa) + Vec3::Y * pitch).normalize();
+                let s_len = sz * k.range(0.95, 1.48);
+                let roll = if s % 2 == 0 {
+                    k.range(0.32, 0.95)
+                } else {
+                    k.range(-0.95, -0.32)
+                };
+                let layer = if (idx + s) % 4 == 0 { 2.0 } else { 0.0 };
+                k.foliage_card(
+                    center - s_dir * (s_len * 0.22),
+                    center + s_dir * s_len,
+                    sz * 0.48,
+                    roll,
+                    PINE,
+                    layer,
+                    [0.35, 1.0],
+                );
+            }
         }
     }
-    k.blob(v(0.13, 0.86, 0.), v(0.09, 0.11, 0.09), SNOW, PINE);
+
+    // Wind-flagged crown tuft at top of trunk.
+    let top = spine[4].0;
+    k.blob(top + v(0.02, 0.02, 0.0), v(0.11, 0.045, 0.09), SNOW, PINE);
+    for s in 0..5 {
+        let sa = -1.2 + s as f32 * 0.62 + k.range(-0.2, 0.2);
+        let tip = top + level(sa) * k.range(0.20, 0.30) + Vec3::Y * k.range(-0.04, 0.09);
+        let roll = if s % 2 == 0 { 0.55 } else { -0.55 };
+        k.foliage_card(top - Vec3::Y * 0.03, tip, 0.14, roll, PINE, 0.0, [0.4, 1.0]);
+    }
 }
 
 /// Bare alder twigs that the snow has not buried — high flex so skiers sweep straight through them.
@@ -152,22 +228,27 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
         [0.0, 0.2],
     );
 }
-/// Needles in a clump with snow lying on it and radiating airy pine spray cards.
+/// Needles in a clump with soft snow cushion and multi-angled 3D pine spray clusters.
 fn tuft(k: &mut Kit, at: Vec3, s: f32, lod: usize) {
-    k.blob(at, v(s * 0.85, s * 0.42, s * 0.74), PINE, PINE);
+    k.blob(at, v(s * 0.78, s * 0.36, s * 0.70), PINE, PINE);
     k.blob(
-        at + Vec3::Y * s * 0.28,
-        v(s * 0.78, s * 0.28, s * 0.68),
+        at + Vec3::Y * s * 0.24,
+        v(s * 0.72, s * 0.22, s * 0.64),
         SNOW,
-        SNOW,
+        PINE,
     );
     let cards = if lod == 0 { 6 } else { 3 };
     for i in 0..cards {
         let a = i as f32 * TAU / cards as f32 + s * 40.;
-        let root = at + level(a) * s * 0.25;
-        let tip = at + level(a) * s * 1.25 - Vec3::Y * s * 0.14;
-        let roll = k.range(-0.35, 0.35);
-        k.foliage_card(root, tip, s * 0.58, roll, PINE, 1.0, [0.3, 1.0]);
+        let root = at + level(a) * s * 0.16;
+        let pitch = k.range(-0.18, 0.22);
+        let tip = at + (level(a) + Vec3::Y * pitch).normalize() * (s * 1.18);
+        let roll = if i % 2 == 0 {
+            k.range(0.4, 0.95)
+        } else {
+            k.range(-0.95, -0.4)
+        };
+        k.foliage_card(root, tip, s * 0.56, roll, PINE, 1.0, [0.3, 1.0]);
     }
 }
 

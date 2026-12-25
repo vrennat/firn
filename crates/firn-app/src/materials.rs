@@ -559,63 +559,73 @@ fn bake_foliage(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
     };
 
     match layer {
-        // 0: Dense snow-laden alpine spruce bough spray (stem along v = 0.05..0.95)
-        // 1: Airier pine spray with radiating shoots
-        // 2: Wind-scoured bare spruce bough (minimal snow)
+        // 0: Bushy snow-dappled alpine spruce bough cluster (asymmetric organic shoots, no feather-oval)
+        // 1: Airier stone-pine needle tufts
+        // 2: Wind-scoured bare spruce bough (no snow)
         0..=2 => {
             let airy = layer == 1;
             let bare = layer == 2;
-            // Central woody stem.
-            paint_seg(0.5, 0.04, 0.5, 0.94, 0.022, 0.006, true, 0.0, 0.0);
-            let sub_count = if airy { 9 } else { 13 };
+            // Slightly crooked woody central branchlet.
+            let mid_x = 0.5 + (hash2(1, 2, 401 + layer) - 0.5) * 0.06;
+            paint_seg(0.5, 0.03, mid_x, 0.48, 0.020, 0.012, true, 0.0, 0.0);
+            paint_seg(mid_x, 0.48, 0.5 - (mid_x - 0.5) * 0.6, 0.90, 0.012, 0.004, true, 0.0, 0.0);
+
+            // Asymmetric lateral shoots of varying lengths and angles for ragged, organic silhouette.
+            let sub_count = if airy { 10 } else { 14 };
             for i in 0..sub_count {
-                let t = (i as f32 + 0.35) / sub_count as f32;
-                let y0 = 0.08 + t * 0.80;
-                let env = (1.0 - t * 0.78).powf(0.75) * smoothstep(0.0, 0.14, t);
-                let span = (if airy { 0.34 } else { 0.42 }) * (0.28 + 0.72 * env);
+                let t = (i as f32 + 0.3) / sub_count as f32;
+                let y0 = 0.08 + t * 0.78;
+                let spine_x = 0.5 + (mid_x - 0.5) * (1.0 - (t * 2.0 - 1.0).abs());
+                let env = (1.0 - t * 0.68).powf(0.65) * smoothstep(0.0, 0.16, t);
                 for side in [-1.0f32, 1.0] {
-                    let jitter = (hash2(i, side as i32 + 2, 401 + layer * 19) - 0.5) * 0.06;
-                    let ang = side * (0.88 + 0.25 * (1.0 - t) + jitter);
-                    let bx = 0.5 + ang.sin() * span;
-                    let by = y0 + ang.cos() * span * 0.55;
-                    paint_seg(0.5, y0, bx, by, 0.011, 0.004, true, 0.0, 0.0);
-                    // Dense pine needles fanning along each lateral shoot.
-                    let needles = if airy { 14 } else { 20 };
+                    let h_len = hash2(i * 7, side as i32 + 5, 419 + layer * 19);
+                    let h_ang = hash2(i * 11, side as i32 + 9, 431 + layer * 19);
+                    let span = (if airy { 0.36 } else { 0.44 }) * (0.35 + 0.65 * env) * (0.58 + 0.65 * h_len);
+                    let ang = side * (0.62 + 0.58 * h_ang + 0.22 * (1.0 - t));
+                    let bx = (spine_x + ang.sin() * span).clamp(0.06, 0.94);
+                    let by = (y0 + ang.cos() * span * 0.62).clamp(0.06, 0.95);
+                    paint_seg(spine_x, y0, bx, by, 0.010, 0.0035, true, 0.0, 0.0);
+
+                    // Dense irregular bushy needle tufts radiating along each shoot.
+                    let needles = if airy { 16 } else { 22 };
                     for k in 0..needles {
-                        let nt = (k as f32 + 0.5) / needles as f32;
-                        let nx = 0.5 + (bx - 0.5) * nt;
+                        let nt = (k as f32 + 0.4) / needles as f32;
+                        let nx = spine_x + (bx - spine_x) * nt;
                         let ny = y0 + (by - y0) * nt;
                         for ns in [-1.0f32, 1.0] {
-                            let h = hash2(i * 31 + k, ns as i32 + 3, 503 + layer * 23);
-                            let nlen = (if airy { 0.055 } else { 0.048 }) * (0.65 + 0.65 * h) * (1.0 - 0.35 * nt);
-                            let nang = ang + ns * (0.55 + 0.35 * h);
-                            let ex = nx + nang.sin() * nlen;
-                            let ey = ny + nang.cos() * nlen;
+                            let h = hash2(i * 37 + k * 3, ns as i32 + 7, 503 + layer * 23);
+                            let h2 = hash2(i * 19 + k * 5, ns as i32 + 11, 557 + layer * 29);
+                            let nlen = (if airy { 0.062 } else { 0.056 }) * (0.55 + 0.85 * h);
+                            let nang = ang + ns * (0.38 + 0.62 * h2);
+                            let ex = (nx + nang.sin() * nlen).clamp(0.02, 0.98);
+                            let ey = (ny + nang.cos() * nlen).clamp(0.02, 0.98);
+                            // Dappled patchy snow clumps (driven by noise + shoot position, NOT a smooth oval).
                             let snow_w = if bare {
                                 0.0
                             } else {
-                                let center = 1.0 - smoothstep(0.12, 0.38, (nx - 0.5).abs());
-                                center * smoothstep(0.08, 0.75, 1.0 - nt) * (if airy { 0.55 } else { 0.92 })
+                                let patch = fbm(nx, ny, 5, 5, 613 + layer * 17);
+                                let clump = smoothstep(0.46, 0.78, patch + (0.22 - (nx - 0.5).abs()) * 0.45);
+                                clump * if airy { 0.58 } else { 0.78 }
                             };
-                            paint_seg(nx, ny, ex, ey, 0.0085, 0.0032, false, snow_w, 0.78);
+                            paint_seg(nx, ny, ex, ey, 0.0085, 0.0030, false, snow_w, 0.82);
                         }
                     }
                 }
             }
-            // Tip crown tuft.
-            for k in 0..14 {
-                let a = (k as f32 / 13.0 - 0.5) * 1.6;
+            // Irregular bushy terminal tip shoots.
+            for k in 0..18 {
                 let h = hash2(k, 9, 601 + layer);
-                let len = 0.065 * (0.7 + 0.5 * h);
+                let a = (k as f32 / 17.0 - 0.5) * 1.9 + (h - 0.5) * 0.35;
+                let len = 0.075 * (0.55 + 0.75 * h);
                 paint_seg(
                     0.5,
-                    0.90,
-                    0.5 + a.sin() * len,
-                    0.90 + a.cos() * len * 0.7,
-                    0.009,
-                    0.0035,
+                    0.88,
+                    (0.5 + a.sin() * len).clamp(0.05, 0.95),
+                    (0.88 + a.cos() * len * 0.75).clamp(0.05, 0.98),
+                    0.0085,
+                    0.0032,
                     false,
-                    if bare { 0.0 } else { 0.65 },
+                    if bare { 0.0 } else { 0.45 * h },
                     0.85,
                 );
             }

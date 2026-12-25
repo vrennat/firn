@@ -325,37 +325,49 @@ impl Kit {
             layer,
         );
     }
-    /// Lumpy ball, flattened by `size`.
+    /// Smooth organic snow pillow or foliage cushion (subdivided sphere with soft lumpy
+    /// contour and smooth vertex normals — no sharp low-poly origami facets).
     pub fn blob(&mut self, mid: Vec3, size: Vec3, top: Colour, low: Colour) {
-        const RINGS: [(f32, f32); 4] = [(0.62, -0.62), (1., -0.05), (0.72, 0.58), (0., 1.)];
-        let n = 6;
-        let turn = self.range(0., 6.);
-        let points: Vec<Vec<Vec3>> = RINGS
-            .iter()
-            .map(|&(r, y)| {
-                (0..n)
-                    .map(|i| {
-                        let t = turn + i as f32 * std::f32::consts::TAU / n as f32 + y;
-                        let k = self.range(0.84, 1.16);
-                        mid + size * v(t.cos() * r * k, y * k.sqrt(), t.sin() * r * k)
-                    })
-                    .collect()
-            })
-            .collect();
-        for (k, pair) in points.windows(2).enumerate() {
-            let colour = if k == 0 { low } else { top };
-            for i in 0..n {
-                let j = (i + 1) % n;
-                self.quad(
-                    mid,
-                    [pair[0][i], pair[0][j], pair[1][j], pair[1][i]],
-                    colour,
-                );
-            }
+        let (unit_verts, tris) = subdivided_sphere(1);
+        let p1 = self.range(0.0, 6.28);
+        let p2 = self.range(0.0, 6.28);
+        let mut pts = Vec::with_capacity(unit_verts.len());
+        let mut aos = Vec::with_capacity(unit_verts.len());
+        for &d in &unit_verts {
+            let lump = 1.0
+                + 0.11 * (d.x * 3.1 + d.z * 2.4 + p1).sin()
+                + 0.08 * (d.z * 3.7 - d.y * 2.1 + p2).cos();
+            // Flatten underside gently so snow pillows sit naturally on limbs & ground.
+            let y_warp = if d.y < 0.0 { d.y * 0.68 } else { d.y * 1.05 };
+            let local = Vec3::new(d.x * lump, y_warp * lump, d.z * lump) * size;
+            pts.push(mid + local);
+            aos.push((0.68 + 0.32 * (d.y * 0.5 + 0.5)).clamp(0.58, 1.0));
         }
-        let (floor, under) = (&points[0], mid - Vec3::Y * size.y * 0.7);
-        for i in 0..n {
-            self.face(mid, [floor[i], floor[(i + 1) % n], under], low);
+        let mut smooth_n = vec![Vec3::ZERO; pts.len()];
+        for &[ia, ib, ic] in &tris {
+            let fn_raw = (pts[ib] - pts[ia]).cross(pts[ic] - pts[ia]);
+            smooth_n[ia] += fn_raw;
+            smooth_n[ib] += fn_raw;
+            smooth_n[ic] += fn_raw;
+        }
+        for n in &mut smooth_n {
+            *n = n.normalize_or(Vec3::Y);
+        }
+        for &[ia, ib, ic] in &tris {
+            let avg_y = (unit_verts[ia].y + unit_verts[ib].y + unit_verts[ic].y) / 3.0;
+            let colour = if avg_y < -0.18 { low } else { top };
+            let mat = mat_for(colour);
+            tri_ext(
+                &mut self.mesh,
+                [pts[ia], pts[ib], pts[ic]],
+                [smooth_n[ia], smooth_n[ib], smooth_n[ic]],
+                [[0.0, 0.0]; 3],
+                colour,
+                [aos[ia], aos[ib], aos[ic]],
+                [0.0; 3],
+                mat,
+                0.0,
+            );
         }
     }
     /// A block broken out of rock: a box, turned by `pose`, with `cuts` corners
