@@ -711,6 +711,9 @@ struct App {
     choice: crate::Choice,
     game: Rc<RefCell<Option<Game>>>,
     smoke: Option<f64>,
+    /// Of a smoke test, s: every frame of skiing, and when the last one was.
+    #[cfg(not(target_arch = "wasm32"))]
+    frames: (Vec<f64>, f64),
     started: bool,
     #[cfg(not(target_arch = "wasm32"))]
     net: Option<crate::net::Net>,
@@ -728,7 +731,16 @@ impl App {
         {
             g.session.begin_drop_in();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.smoke.is_some() {
+            let last = std::mem::replace(&mut self.frames.1, now());
+            if g.session.screen == Screen::Skiing {
+                self.frames.0.push(self.frames.1 - last);
+            }
+        }
         if self.smoke.is_some_and(|s| now() - g.start >= s) {
+            #[cfg(not(target_arch = "wasm32"))]
+            report(&self.frames.0);
             g.shutdown();
             el.exit();
         }
@@ -921,6 +933,30 @@ impl ApplicationHandler for App {
     }
 }
 
+/// Prints how even the frames of a smoke test were, without its first two seconds.
+#[cfg(not(target_arch = "wasm32"))]
+fn report(frames: &[f64]) {
+    let mut past = 0.0;
+    let settled = |dt: &&f64| {
+        past += **dt;
+        past > 2.0
+    };
+    let mut ms: Vec<f64> = frames.iter().filter(settled).map(|dt| dt * 1e3).collect();
+    if ms.is_empty() {
+        return;
+    }
+    let rate = 1e3 * ms.len() as f64 / ms.iter().sum::<f64>();
+    ms.sort_unstable_by(f64::total_cmp);
+    let at = |share: f64| ms[(ms.len() as f64 * share) as usize];
+    println!(
+        "{} frames, {rate:.0} a second, ms: half under {:.1}, 95 of 100 under {:.1}, 99 under {:.1}",
+        ms.len(),
+        at(0.5),
+        at(0.95),
+        at(0.99)
+    );
+}
+
 pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
     // Before there is a window, so that what goes wrong can be read.
     #[cfg(not(target_arch = "wasm32"))]
@@ -932,6 +968,8 @@ pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
         choice,
         game: Default::default(),
         smoke,
+        #[cfg(not(target_arch = "wasm32"))]
+        frames: Default::default(),
         started: false,
     };
     #[cfg(not(target_arch = "wasm32"))]
