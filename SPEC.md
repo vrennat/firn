@@ -712,7 +712,8 @@ is a crash.
 spin, back for a backflip, ahead for a frontflip. The pop may come up to 0.7 s before the
 lip. In any flight without a pop a stick pushed afresh in the air does the same. One that
 was already over does not: players hold it over most of the time, also over every little
-roll. Only in a flight of 1 s or more it does, to a side or back. Nothing starts with less
+roll. Only held back it does, in a flight of 1 s or more: to a side they steer, and a real
+spin that nobody asked for ends in a fall. Nothing starts with less
 than 0.25 s to the snow, on curved walls or by a rail, and no flip in a flight under 0.5 s.
 
 The real bodies turn. In the last 0.15 s before the lip the legs and shoulders throw the

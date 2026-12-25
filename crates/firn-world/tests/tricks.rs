@@ -50,7 +50,7 @@ fn over(name: &str, stunt: &Stunt) -> Told {
 }
 
 /// Players hold the stick over most of the time, and into turns over every little roll.
-/// Only in a big flight, `big` in the tuning, a stick to a side or back means a trick.
+/// Only in a big flight, `big` in the tuning, a stick held back means a trick.
 #[test]
 fn a_stick_held_over_a_small_lip_without_a_pop_is_only_a_jump() {
     let mut tries = Vec::new();
@@ -70,8 +70,7 @@ fn a_stick_held_over_a_small_lip_without_a_pop_is_only_a_jump() {
     });
     for ((t, i, stunt), told) in tries.iter().zip(told) {
         let name = &t.features()[*i].name;
-        let forward = stunt.flip > 0.0;
-        if told.air < 0.9 || forward {
+        if told.air < 0.9 || stunt.flip >= 0.0 {
             assert!(told.over.is_none(), "{name}: {stunt:?} {told:?}");
             assert!(told.turned == [0.0; 2], "{name}: {stunt:?} {told:?}");
         } else if told.air > 1.1 {

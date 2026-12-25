@@ -44,8 +44,8 @@ pub struct TrickTuning {
     pub popped: f64,
     /// How long before the lip that pop may be, s.
     pub wound: f64,
-    /// In a flight this long, s, a stick to a side or back that was over already starts
-    /// one as well, without a pop.
+    /// In a flight this long, s, a stick that was back already starts a backflip as
+    /// well, without a pop.
     pub big: f64,
     /// Time to the snow below which nothing starts, s.
     pub ahead: f64,
@@ -471,9 +471,9 @@ impl Tricks {
             // Nobody steers with the stick back or forward, so for a flip a crouch
             // taken over the lip is enough.
             let meant = self.meant || i == 1 && self.crouch;
-            // Off a cliff there is time for it, and nothing else to do with the stick.
-            // Forward may just be the way they stood.
-            let big = air.time + air.left > t.big && (i == 0 || stick[1] < 0.0);
+            // Off a cliff there is time for it, and a stick held back has no other use.
+            // Forward may just be the way they stood, and to a side they steer.
+            let big = air.time + air.left > t.big && i == 1 && stick[1] < 0.0;
             let start = over[i] && (self.fresh[i] || (meant || big) && early);
             let long = air.time + air.left;
             let room = air.left > t.ahead && (i == 0 || long > t.hop);

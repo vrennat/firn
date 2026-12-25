@@ -1227,15 +1227,15 @@ impl Controller {
         let back = t.upright * self.plumb;
         // Bent forward is for the snow. In a long flight they stand up.
         let bend = lerp(t.bend[0] + 0.22 * flexed, t.flight.bend, calm);
-        let tuck = s.tricks.tuck();
+        let balled = s.tricks.tuck();
         let [drawn, chest, hips] = t.tricks.tucked;
-        let bend = lerp(bend, chest, tuck);
+        let bend = lerp(bend, chest, balled);
         let [pelvis_roll, upper_roll] =
             [0, 1].map(|i| t.body_roll[i] * lean + t.shift.tip[i] * shift * ground);
         let upper_to = posture(upper_roll, bend + 0.12 * self.stance + hip - back, twist);
         let pelvis_to = posture(
             pelvis_roll,
-            lerp(t.bend[1] + 0.10 * flexed, hips, tuck) - back,
+            lerp(t.bend[1] + 0.10 * flexed, hips, balled) - back,
             0.5 * twist,
         );
         let on_upper = servo(
@@ -1571,7 +1571,7 @@ impl Controller {
                 None => lerp(fmax(self.leg, t.flight.reach), self.leg, calm),
             };
             // Pulling up into a tuck and opening out of it is quicker than that.
-            let reach = lerp(reach, drawn, tuck);
+            let reach = lerp(reach, drawn, balled);
             let firmly = if trick.is_some() { 30.0 } else { 12.0 };
             let ahead_want = t.stance_centre - ANKLE.z + 0.04;
             let centre = right * (-40.0 * y - 12.0 * y_rate)
