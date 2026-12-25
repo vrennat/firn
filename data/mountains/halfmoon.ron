@@ -118,7 +118,7 @@
             note: "Over the spine, off the wedge and round the bowl",
             at: (475, 118),
             line: [(475, 148), (475, 262), (475, 352), (475, 386), (475, 450)],
-            run: Some((width: 12, bank: 0, even: 14, groomed: true)),
+            run: Some((width: 12, bank: 0, even: 14, groomed: true, clear: Some(32))),
         ),
     ],
 )

@@ -138,7 +138,8 @@ The steepness of the top of the wall is not in there. 82 degrees is our choice.
 
 `cargo run --release -p firn-world --example walls` sends a robot with two keys down
 every drop of `halfmoon` (or `PLACE=<id>`) and prints each time up a wall.
-`--capture walls-1 --mountain halfmoon` films it. `--example laps` sends robots that
+`--capture walls-1 --mountain halfmoon` films it, and with `COST=1` times every frame of
+it. `--example laps` sends robots that
 press late, sometimes too early and with go held a third of the time, and counts airs,
 height, seconds between them and bails. `DROP`, `RIDES` and `SKI` choose, `SHOW=3`
 prints every hit of one of them and `RUN=file.csv` skis the keys of a played run.

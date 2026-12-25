@@ -925,7 +925,8 @@ with a second start that drops in over the lip, a mini pipe, a winding riverbed,
 bowl, a spine and a wedge. The superpipe is 330 m long at 17.5°, twice what the rules
 ask for: nine or ten airs. Playtest, 2026-12-24: "it just doesn't quite feel "fun" enough
 yet". A short steep roll-in leads to the first wall at about 55 km/h. At the end the
-walls sink, and the hill rises again so that everybody stops by themselves. The place
+walls sink, and the hill rises again so that everybody stops by themselves. The mini
+pipe comes down into the same open finish. The place
 has `laps: true`: a restart goes back to the top of the pipe one is in, or came down, and
 the way out shows that key to everybody. The walls are exact shapes laid over the grid.
 The player steers left up one wall and right up the next. Hidden help turns the body
