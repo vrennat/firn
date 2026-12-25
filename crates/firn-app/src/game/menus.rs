@@ -325,16 +325,20 @@ impl GameSession {
                             .iter()
                             .position(|&s| s == self.settings.ski)
                             .unwrap_or(1);
-                        let next = if actions.right {
-                            (idx + 1) % SkiPreset::ALL.len()
-                        } else {
-                            (idx + SkiPreset::ALL.len() - 1) % SkiPreset::ALL.len()
-                        };
-                        self.settings.ski = SkiPreset::ALL[next];
-                        self.settings_dirty = true;
-                        self.play_ui(UiSound::Move);
+                        self.focus_light = false;
+                        let n = SkiPreset::ALL.len();
+                        let step = if actions.right { 1 } else { n - 1 };
+                        for offset in 1..=n {
+                            let ski = SkiPreset::ALL[(idx + offset * step) % n];
+                            if self.settings.progress.ski(ski) {
+                                self.apply_command(UiCommand::SelectSki(ski));
+                                self.scroll_to_focus = true;
+                                break;
+                            }
+                        }
                     }
                     if actions.up || actions.down {
+                        self.focus_light = true;
                         let idx = TimeOfDay::ALL
                             .iter()
                             .position(|&t| t == self.settings.time_of_day)

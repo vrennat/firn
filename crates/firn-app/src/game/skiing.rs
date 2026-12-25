@@ -176,6 +176,10 @@ impl GameSession {
                     self.settings_dirty = true;
                 }
                 if landed == Landed::Clean {
+                    if !playback && let Some(item) = self.settings.progress.clean_landing() {
+                        self.settings_dirty = true;
+                        self.show_banner(format!("Unlocked {item}"), 2.6);
+                    }
                     self.play_ui(UiSound::Drop);
                 }
             }

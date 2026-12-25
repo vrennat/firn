@@ -49,6 +49,10 @@ pub struct TrickTuning {
     /// In a flight this long, s, a stick that was back already starts a backflip as
     /// well, without a pop.
     pub big: f64,
+    /// A sideways press this soon after takeoff counts as steering over
+    /// the lip, s. Older run logs treated every airborne press as fresh.
+    #[serde(default)]
+    pub steer_grace: f64,
     /// A stick that stays over to one side for so long after the lip means a spin, s.
     /// Who only steers lets it back.
     pub stays: f64,
@@ -130,6 +134,7 @@ impl Default for TrickTuning {
             popped: 0.35,
             wound: 0.7,
             big: 1.0,
+            steer_grace: 0.1,
             stays: 0.17,
             late: [22.0, 9.5, 0.06],
             ahead: 0.25,
@@ -548,7 +553,10 @@ impl Tricks {
                 self.mute[i] = 0.0;
             } else if over[i] && self.ready[i] {
                 self.ready[i] = false;
-                self.fresh[i] = air.is_some();
+                // Decide at the press. A short correction must not become a
+                // spin just because the grace period ends before release.
+                // Pops and held steering can still start a trick below.
+                self.fresh[i] = air.is_some_and(|a| i != 0 || a.time > t.steer_grace);
             }
             self.fresh[i] &= air.is_some();
             self.mute[i] = fmax(self.mute[i] - dt, 0.0);

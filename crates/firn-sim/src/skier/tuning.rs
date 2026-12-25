@@ -59,9 +59,35 @@ pub(super) fn brake<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 3], 
     Ok(Gains::deserialize(d)?.with_limit(SteadyTuning::default().brake[2]))
 }
 
+/// Total equipped mass. The legs and equipment keep their 29 kg.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkierSize {
+    Light,
+    #[default]
+    Standard,
+    Heavy,
+}
+
+impl SkierSize {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Standard, Self::Heavy];
+
+    pub fn kg(self) -> f64 {
+        match self {
+            Self::Light => 72.,
+            Self::Standard => 87.,
+            Self::Heavy => 102.,
+        }
+    }
+
+    pub(super) fn torso_scale(self) -> f64 {
+        (self.kg() - 29.) / 58.
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SkierTuning {
+    pub size: SkierSize,
     /// Edge angle at full stick, rad.
     pub most_edge: f64,
     /// Edge angles at which moving the load fore and aft starts to steer, and
@@ -358,6 +384,7 @@ pub struct SkierTuning {
 impl Default for SkierTuning {
     fn default() -> Self {
         Self {
+            size: SkierSize::Standard,
             most_edge: 1.20,
             press_edge: [0.02, 0.1],
             glide_edge: [0.1, 0.15],

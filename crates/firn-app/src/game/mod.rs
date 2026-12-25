@@ -267,6 +267,7 @@ pub struct GameSession {
     /// Counts in `places()`.
     pub places_focus: usize,
     pub overview_tab: OverviewTab,
+    pub focus_light: bool,
     /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
     pub(crate) custom_focus: usize,
     /// Set when keys or the pad move the focus, so the list scrolls to it.
@@ -329,7 +330,10 @@ impl GameSession {
     fn with_test_hill(settings: UserSettings) -> Self {
         let weather_presets = weather_presets();
         let snow_tune = SnowTuning::default();
-        let skier_tune = SkierTuning::default();
+        let skier_tune = SkierTuning {
+            size: settings.skier_size,
+            ..Default::default()
+        };
         let replay_cfg =
             ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON).unwrap_or_default();
 
@@ -373,6 +377,7 @@ impl GameSession {
             title_focus: 0,
             places_focus: 0,
             overview_tab: OverviewTab::DropPoint,
+            focus_light: false,
             pause_focus: 0,
             options_tab: OptionsTab::default(),
             options_focus: 0,

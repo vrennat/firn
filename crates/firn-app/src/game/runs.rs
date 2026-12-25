@@ -68,6 +68,7 @@ impl GameSession {
         }
         self.play_ui(UiSound::Drop);
         self.scout_from_overview = false;
+        self.skier_tune.size = self.settings.skier_size;
         let preset = self.active_weather();
         let setup = build_setup(&self.settings, &preset);
 
@@ -128,6 +129,7 @@ impl GameSession {
     /// Synchronous drop-in helper used by headless scenarios (`cargo xtask scenario shell`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn drop_in_sync(&mut self) -> Result<(), String> {
+        self.skier_tune.size = self.settings.skier_size;
         let preset = self.active_weather();
         let setup = build_setup(&self.settings, &preset);
         let desired_key = WeatherKey {

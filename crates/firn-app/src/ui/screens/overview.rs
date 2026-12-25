@@ -425,9 +425,20 @@ pub(super) fn draw_overview(
                                     SkiPreset::Powder,
                                     "186 cm  •  115 mm waist  •  24 m R  •  Dual rocker",
                                 ),
+                                (
+                                    SkiPreset::Compact,
+                                    "165 cm  •  96 mm waist  •  15 m R  •  Tip rocker",
+                                ),
+                                (
+                                    SkiPreset::Float,
+                                    "195 cm  •  115 mm waist  •  21 m R  •  Tip rocker",
+                                ),
                             ];
                             for (ski, desc) in ski_desc {
-                                if slant_menu_button(
+                                if !session.settings.progress.ski(ski) {
+                                    continue;
+                                }
+                                let row = slant_menu_button(
                                     ui,
                                     theme,
                                     inner_w - 14.0 * scale,
@@ -437,9 +448,11 @@ pub(super) fn draw_overview(
                                     session.settings.ski == ski,
                                     theme.accent(),
                                     scale,
-                                )
-                                .clicked()
-                                {
+                                );
+                                if scroll && !session.focus_light && session.settings.ski == ski {
+                                    row.scroll_to_me(None);
+                                }
+                                if row.clicked() {
                                     cmd = UiCommand::SelectSki(ski);
                                 }
                                 ui.add_space(5.0 * scale);
@@ -455,7 +468,7 @@ pub(super) fn draw_overview(
                             ui.add_space(4.0 * scale);
                             for tod in TimeOfDay::ALL {
                                 let sub = format!("Solar time {}", tod.hour_label());
-                                if slant_menu_button(
+                                let row = slant_menu_button(
                                     ui,
                                     theme,
                                     inner_w - 14.0 * scale,
@@ -465,9 +478,14 @@ pub(super) fn draw_overview(
                                     session.settings.time_of_day == tod,
                                     theme.accent_warm(),
                                     scale,
-                                )
-                                .clicked()
+                                );
+                                if scroll
+                                    && session.focus_light
+                                    && session.settings.time_of_day == tod
                                 {
+                                    row.scroll_to_me(None);
+                                }
+                                if row.clicked() {
                                     cmd = UiCommand::SelectTimeOfDay(tod);
                                 }
                                 ui.add_space(4.0 * scale);

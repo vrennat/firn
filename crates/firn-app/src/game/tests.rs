@@ -1429,3 +1429,43 @@ fn the_air_is_still_on_a_race_hill_and_nowhere_else() {
     assert_eq!(most("clatter"), 0.0);
     assert!(most("firn") > 5.0 && most("park") > 5.0);
 }
+
+#[test]
+fn gear_access_and_size_follow_the_next_drop() {
+    use crate::progression::Mode;
+    use firn_sim::skier::SkierSize;
+    let mut game = on_the_test_hill();
+    game.settings.progress.mode = Mode::Earn;
+    game.overview_tab = OverviewTab::GearAndLight;
+    game.apply_command(UiCommand::SelectSki(SkiPreset::Compact));
+    game.apply_command(UiCommand::SelectSki(SkiPreset::Float));
+    assert_eq!(game.settings.ski, SkiPreset::Compact);
+    game.step_overview(
+        0.016,
+        DVec2::ZERO,
+        MenuActions {
+            right: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.settings.ski, SkiPreset::Carver);
+    game.settings.progress.clean_landing();
+    game.settings.progress.clean_landing();
+    game.step_overview(
+        0.016,
+        DVec2::ZERO,
+        MenuActions {
+            left: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.settings.ski, SkiPreset::Float);
+    game.settings.skier_size = SkierSize::Heavy;
+    game.begin_drop_in();
+    let sim = game.ride.sim().unwrap();
+    assert_eq!(sim.setup.ski, SkiPreset::Float);
+    assert!((sim.skier.mass() - 102.).abs() < 1e-9);
+    game.settings.skier_size = SkierSize::Light;
+    game.drop_in_sync().unwrap();
+    assert!((game.ride.sim().unwrap().skier.mass() - 72.).abs() < 1e-9);
+}

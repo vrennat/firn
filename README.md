@@ -192,6 +192,29 @@ bumpers change the part, the arrows choose, and `X` and `Y` are random and undo.
 Drag to turn the skier; the wheel moves closer. `C` copies your look as a short
 text code and `V` puts on the one you have copied.
 
+In **SKI & LIGHT**, try the 165 cm Compact and the 195 cm Float on the same
+line. Under **Settings → Gameplay → Skier Weight**, pick 72, 87 or 102 kg
+including equipment. The change takes effect on the next drop. The default
+is still 87 kg on the 180 cm All-mountain. Height and build in the wardrobe
+only change appearance.
+
+For a repeatable comparison, run `cargo run --release -p firn-sim --example sizes`.
+The CSV gives mean depth under the boots over the last half second of a
+straight glide and heading after a second at full stick.
+
+### Testing progression
+
+New and existing players start with **AllAccess**. This opens everything
+without advancing the reward track. To try the prototype, close the game
+and set `mode` to `Earn` inside `progress` in the user settings below. For
+a file without that field, add `progress: (mode: Earn),` inside the outer
+parentheses. Switching back to `AllAccess` keeps earned progress.
+
+The first three clean trick landings unlock the Puffer jacket, Float skis
+and Halfmoon, in that order. Other items stay available. Recorded playback
+doesn't earn rewards. Entering Earn with a locked selection changes it
+to an available one.
+
 ## Settings and run logs
 
 User settings (including saved pins and your skier's look) are stored in:

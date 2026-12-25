@@ -562,6 +562,7 @@ mod particles;
 mod pipes;
 mod poles;
 mod post;
+mod progression;
 mod rails;
 mod range;
 #[cfg(not(target_arch = "wasm32"))]

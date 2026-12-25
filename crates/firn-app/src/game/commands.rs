@@ -32,7 +32,12 @@ impl GameSession {
                 self.play_ui(UiSound::Move);
             }
             UiCommand::ChoosePlace => {
-                self.settings.choose_place(&places()[self.places_focus].id);
+                let id = &places()[self.places_focus].id;
+                if !self.settings.progress.place(id) {
+                    self.show_banner("Locked • Land three clean tricks", 2.);
+                    return;
+                }
+                self.settings.choose_place(id);
                 self.settings_dirty = true;
                 self.apply_command(UiCommand::GoOverview);
             }
@@ -150,6 +155,9 @@ impl GameSession {
                 self.play_ui(UiSound::Move);
             }
             UiCommand::SelectSki(ski) => {
+                if !self.settings.progress.ski(ski) {
+                    return;
+                }
                 self.settings.ski = ski;
                 self.settings_dirty = true;
                 self.play_ui(UiSound::Move);
