@@ -7,6 +7,7 @@
 
 use std::f32::consts::TAU;
 
+use firn_sim::grind::{GrindSnap, Matter};
 use firn_sim::skier::Landed;
 use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
@@ -128,6 +129,7 @@ pub struct HapticMix {
     bed: [SideRumble; 2],
     /// Rolling average of total output intensity for quiet-language budget control.
     rolling_avg: f32,
+    rail_phase: f32,
     triggers: TriggerMix,
 }
 
@@ -148,16 +150,35 @@ impl HapticMix {
             impact_pulses: [PulseEnvelope::default(); 2],
             bed: [SideRumble::ZERO; 2],
             rolling_avg: 0.0,
+            rail_phase: 0.,
             triggers: TriggerMix::default(),
         }
     }
 
     /// Resets transient envelopes and phase accumulators (e.g. on restart or pause).
     pub fn reset(&mut self) {
-        self.snow_pulses = [PulseEnvelope::default(); 2];
-        self.impact_pulses = [PulseEnvelope::default(); 2];
-        self.bed = [SideRumble::ZERO; 2];
-        self.rolling_avg = 0.0;
+        *self = Self::new();
+    }
+
+    /// A fine buzz on steel, a smoother slide on plastic and a low rasp on wood.
+    /// Keep the slow modulation below frame rate. The motors provide the carrier.
+    fn rail_bed(&mut self, rail: &GrindSnap, dt: f32) -> [SideRumble; 2] {
+        let (low, high, spacing) = match rail.matter {
+            Matter::Steel => (0.12, 0.36, 0.75),
+            Matter::Plastic => (0.10, 0.13, 1.5),
+            Matter::Wood => (0.28, 0.18, 1.1),
+        };
+        let speed = finite_or_zero(rail.speed as f32).abs();
+        self.rail_phase = (self.rail_phase + dt * (speed / spacing).min(12.)).fract();
+        let ripple = 0.85 + 0.15 * (TAU * self.rail_phase).sin();
+        let motion = clamp01(speed / 9.).sqrt();
+        rail.load.map(|load| {
+            let gain = motion * clamp01(load as f32 / 650.).sqrt();
+            SideRumble {
+                low: gain * low,
+                high: gain * high * ripple,
+            }
+        })
     }
 
     /// Evaluates one frame of controller haptics from `snap` (including `snap.events`),
@@ -173,7 +194,7 @@ impl HapticMix {
         let dt = finite_or_zero(dt).clamp(0.0, 0.1);
         let strength = clamp01(strength_override.unwrap_or(config.strength));
         if strength <= 1e-4 {
-            self.rolling_avg *= (-dt / config.average_window_s.max(0.5)).exp();
+            self.reset();
             return HapticFrame::ZERO;
         }
 
@@ -209,8 +230,17 @@ impl HapticMix {
                             + clamp01(snap.skis[1].hardness as f32));
                     let low = config.impacts.landing_low_gain * mag;
                     let high = config.impacts.landing_high_gain * mag * (0.25 + 0.75 * avg_hard);
-                    for i in 0..2 {
-                        self.impact_pulses[i].trigger(low, high, config.impacts.landing_ms);
+                    // Keep the thump in both hands but let the first ski down lead.
+                    let loads = if snap.grind.on {
+                        snap.grind.load
+                    } else {
+                        snap.skis.map(|k| k.load)
+                    }
+                    .map(|v| finite_or_zero(v as f32).clamp(0., 8000.));
+                    let bias = (loads[0] - loads[1]) / (loads[0] + loads[1]).max(100.);
+                    for (pulse, share) in self.impact_pulses.iter_mut().zip([bias, -bias]) {
+                        let weight = 1. + 0.45 * share;
+                        pulse.trigger(low * weight, high * weight, config.impacts.landing_ms);
                     }
                 }
                 SimEvent::ObstacleHit {
@@ -318,7 +348,9 @@ impl HapticMix {
         let speed = finite_or_zero(snap.velocity.length() as f32).clamp(0.0, 120.0);
 
         let mut target_beds = [SideRumble::ZERO; 2];
-        if !airborne && snap.mode != SkierMode::Crashed {
+        if !airborne && snap.mode == SkierMode::Skiing && snap.grind.on {
+            target_beds = self.rail_bed(&snap.grind, dt);
+        } else if !airborne && snap.mode != SkierMode::Crashed {
             for i in 0..2 {
                 target_beds[i] = self.compute_ski_bed(i, &snap.skis[i], speed, dt, config);
             }
@@ -372,7 +404,12 @@ impl HapticMix {
         let frame = HapticFrame {
             left: sides[0],
             right: sides[1],
-            triggers: self.triggers.step(snap, &config.triggers, strength),
+            triggers: self.triggers.step(
+                snap,
+                &config.triggers,
+                if airborne { 0. } else { strength },
+                dt,
+            ),
         };
 
         // Update leaky rolling average.

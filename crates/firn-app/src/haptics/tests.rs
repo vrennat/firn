@@ -352,3 +352,133 @@ fn increasing_rumble_after_mute_resumes_stopped_sink_once() {
     assert_eq!(ctrl.sink().recovered_count, 1);
     assert_eq!(ctrl.sink().stop_count, 1);
 }
+
+#[test]
+fn grinding_feels_different_on_each_surface_and_follows_the_loaded_foot() {
+    use firn_sim::grind::Matter;
+    let cfg = HapticsConfig::default();
+    let slide = |matter| {
+        let mut mix = HapticMix::new();
+        let mut s = Snapshot::default();
+        s.grind.on = true;
+        s.grind.speed = 12.;
+        s.grind.load = [680., 120.];
+        s.grind.matter = matter;
+        let mut frame = HapticFrame::ZERO;
+        for _ in 0..30 {
+            frame = mix.step(&s, 1. / 60., &cfg, Some(1.));
+        }
+        assert!(frame.left.high > frame.right.high && frame.left.low > frame.right.low);
+        s.grind.on = false;
+        s.events = vec![SimEvent::Takeoff];
+        assert!(mix.step(&s, 1. / 60., &cfg, Some(1.)).is_silent());
+        frame
+    };
+    let [steel, plastic, wood] = [Matter::Steel, Matter::Plastic, Matter::Wood].map(slide);
+    assert!(steel.left.high > plastic.left.high && wood.left.low > plastic.left.low);
+    assert_ne!(steel.triggers, wood.triggers);
+}
+
+#[test]
+fn pressure_builds_in_the_loaded_hand_and_trigger_before_an_edge_breaks_loose() {
+    use super::triggers::TriggerFeel;
+    let cfg = HapticsConfig::default();
+    let ski = base_ski(SurfaceKind::WindPack, 0.6);
+    let mut s = snap_with_skis(ski, ski, 14.);
+    let mut mix = HapticMix::new();
+    let bottom = |frame: HapticFrame, i: usize| match frame.triggers[i] {
+        TriggerFeel::Firm([_, bottom]) => bottom,
+        other => panic!("{other:?}"),
+    };
+    let idle = mix.step(&s, 1. / 60., &cfg, Some(1.));
+    for i in 0..2 {
+        s.skis = [ski; 2];
+        s.skis[i].side_force = 420.;
+        let mut loaded = idle;
+        for _ in 0..15 {
+            loaded = mix.step(&s, 1. / 60., &cfg, Some(1.));
+        }
+        assert!(bottom(loaded, i) > bottom(idle, i) + 0.05);
+        let sides = [loaded.left, loaded.right];
+        assert!(sides[i].low > sides[1 - i].low + 0.12);
+    }
+}
+
+#[test]
+fn a_sliding_powder_ski_does_not_make_a_planted_ice_ski_chatter() {
+    let mut powder = base_ski(SurfaceKind::Powder, 0.1);
+    powder.slip_speed = 6.;
+    let ice = base_ski(SurfaceKind::Ice, 1.);
+    let snap = snap_with_skis(ice, powder, 10.);
+    let frame = HapticMix::new().step(&snap, 1. / 60., &HapticsConfig::default(), Some(1.));
+    assert!(matches!(
+        frame.triggers[0],
+        super::triggers::TriggerFeel::Firm(_)
+    ));
+}
+
+#[test]
+fn the_ski_that_lands_first_takes_the_heavier_hit() {
+    let cfg = HapticsConfig::default();
+    let mut s = Snapshot {
+        events: vec![SimEvent::Landing { speed: 6. }],
+        ..Snapshot::default()
+    };
+    for i in 0..2 {
+        s.skis[i].load = 900.;
+        s.skis[1 - i].load = 0.;
+        let frame = HapticMix::new().step(&s, 1. / 60., &cfg, None);
+        let sides = [frame.left, frame.right];
+        assert!(sides[i].low > 1.5 * sides[1 - i].low);
+        assert!(sides[1 - i].low > 0.);
+    }
+}
+
+#[test]
+fn leaning_into_a_turn_loads_the_outside_hand() {
+    use firn_sim::{
+        input::InputFrame,
+        sim::{Setup, Sim, Spawn},
+        snow::SnowPreset,
+        test_hill::Plane,
+    };
+    let cfg = HapticsConfig::from_ron(super::DEFAULT_HAPTICS_RON).unwrap();
+    let hill = Plane::preset(18., SnowPreset::FirmGroomed);
+    let [left, right] = [-1., 1.].map(|side| {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading: DVec3::Z,
+                speed: 14.,
+                ..Spawn::default()
+            },
+            Setup::default(),
+        );
+        let mut mix = HapticMix::new();
+        let mut total = [0.; 2];
+        let mut resistance = [0.; 2];
+        for tick in 0..1800 {
+            let input = InputFrame::default().with_body(0., if tick < 500 { 0. } else { side });
+            sim.step(&hill, &input);
+            if tick % 16 == 0 {
+                let frame = mix.step(sim.snapshot(), 0.016, &cfg, Some(1.));
+                if tick >= 800 {
+                    for (i, hand) in [frame.left, frame.right].into_iter().enumerate() {
+                        total[i] += hand.low;
+                        if let super::triggers::TriggerFeel::Firm([_, bottom]) = frame.triggers[i] {
+                            resistance[i] += bottom;
+                        }
+                    }
+                }
+            }
+        }
+        let outside = usize::from(side < 0.);
+        assert!(total[outside] > 2. * total[1 - outside], "{total:?}");
+        resistance
+    });
+    // The brake starts stiffer, so compare each finger across both turns.
+    assert!(
+        left[1] > right[1] && right[0] > left[0],
+        "{left:?} {right:?}"
+    );
+}

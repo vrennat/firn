@@ -2,8 +2,10 @@
 //!
 //! The left one slows, so it gets stiffer with speed and shakes when the skis scrape
 //! over hard snow. The right one goes, so it is light, and heavy while the poles push.
-//! Both are loose in the air and in a fall.
+//! Each finger feels pressure under its ski on snow and rails. Both triggers
+//! release in the air and in a fall.
 
+use firn_sim::grind::Matter;
 use firn_sim::snapshot::{SkierMode, Snapshot};
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +38,10 @@ pub struct TriggerConfig {
     /// The right one, and while the poles push.
     pub go: [f32; 2],
     pub push: [f32; 2],
+    /// Additional resistance at the top and bottom under a loaded edge.
+    pub edge: [f32; 2],
+    /// Time to build or release pressure, seconds.
+    pub response: f32,
 }
 
 impl Default for TriggerConfig {
@@ -50,6 +56,8 @@ impl Default for TriggerConfig {
             shake_hz: [18.0, 1.5],
             go: [0.05, 0.15],
             push: [0.45, 0.75],
+            edge: [0.08, 0.26],
+            response: 0.055,
         }
     }
 }
@@ -58,35 +66,67 @@ impl Default for TriggerConfig {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TriggerMix {
     scraping: bool,
+    pressure: [f32; 2],
 }
 
 impl TriggerMix {
-    /// The left and the right trigger, `strength` 0 to 1.
-    pub fn step(&mut self, snap: &Snapshot, c: &TriggerConfig, strength: f32) -> [TriggerFeel; 2] {
+    /// The left and right triggers, strength from 0 to 1 and dt in seconds.
+    pub fn step(
+        &mut self,
+        snap: &Snapshot,
+        c: &TriggerConfig,
+        strength: f32,
+        dt: f32,
+    ) -> [TriggerFeel; 2] {
         if snap.mode != SkierMode::Skiing || strength <= 1e-4 {
-            self.scraping = false;
+            *self = Self::default();
             return [TriggerFeel::Loose; 2];
         }
         let fine = |x: f64| if x.is_finite() { x as f32 } else { 0.0 };
-        let on = |s: &&firn_sim::snapshot::SkiSnap| s.attached && s.load > 50.0;
-        let slip = snap.skis.iter().filter(on);
-        let slip = slip.fold(0.0, |m: f32, s| m.max(fine(s.slip_speed.abs())));
-        let hard = snap.skis.iter().filter(on);
-        let hard = hard.fold(0.0, |m: f32, s| m.max(fine(s.hardness)));
+        let mut slip = 0_f32;
+        let follow = 1. - (-dt / c.response.max(0.01)).exp();
+        for (i, ski) in snap.skis.iter().enumerate() {
+            let pressure = if snap.grind.on {
+                let resistance = match snap.grind.matter {
+                    Matter::Steel => 1.,
+                    Matter::Plastic => 0.55,
+                    Matter::Wood => 0.8,
+                };
+                resistance * fine(snap.grind.load[i]) / 650.
+            } else if ski.attached && ski.load > 50. {
+                // A soft ski can slide alongside a planted edge on ice.
+                if fine(ski.hardness) >= c.scrape_hardness {
+                    slip = slip.max(fine(ski.slip_speed.abs()));
+                }
+                let bite = (fine(ski.side_force.abs()) - 60.).max(0.) / 600.;
+                let compression = (fine(ski.load) - 700.).max(0.) / 1300.;
+                bite + compression
+            } else {
+                0.
+            };
+            self.pressure[i] += follow * (pressure.clamp(0., 1.) - self.pressure[i]);
+        }
         let least = c.scrape[usize::from(self.scraping)];
-        self.scraping = slip > least && hard >= c.scrape_hardness;
+        self.scraping = slip > least;
+        let loaded =
+            |base: [f32; 2], side: usize| [0, 1].map(|j| base[j] + c.edge[j] * self.pressure[side]);
         let left = if self.scraping {
             let hz = c.shake_hz[0] + c.shake_hz[1] * (slip - c.scrape[0]).max(0.0);
             // Steps of 4 Hz: each change is a message to the pad.
             TriggerFeel::Shake(c.shake * strength, ((hz / 4.0).round() * 4.0).min(40.0))
         } else {
             let fast = fine(snap.velocity.length()) / c.slow_speed.max(1.0);
-            firm(c.slow, c.slow_fast, fast, strength)
+            firm(loaded(c.slow, 0), loaded(c.slow_fast, 0), fast, strength)
         };
         // The first half of a stroke is the push, the second swings the poles forward.
         let stroke = fine(snap.control.stroke);
         let pushing = stroke > 0.0 && stroke < 1.0;
-        let right = firm(c.go, c.push, f32::from(u8::from(pushing)), strength);
+        let right = firm(
+            loaded(c.go, 1),
+            c.push,
+            f32::from(u8::from(pushing)),
+            strength,
+        );
         [left, right]
     }
 }
@@ -120,7 +160,7 @@ mod tests {
     }
 
     fn feel(snap: &Snapshot) -> [TriggerFeel; 2] {
-        TriggerMix::default().step(snap, &TriggerConfig::default(), 1.0)
+        TriggerMix::default().step(snap, &TriggerConfig::default(), 1.0, 1. / 60.)
     }
 
     #[test]
@@ -152,7 +192,7 @@ mod tests {
         for i in 0..200 {
             let slip = 3.0 + 0.6 * f64::from(i).sin();
             let shakes = matches!(
-                mix.step(&ride(12.0, slip, 0.9), &c, 1.0)[0],
+                mix.step(&ride(12.0, slip, 0.9), &c, 1.0, 1. / 60.)[0],
                 TriggerFeel::Shake(..)
             );
             changes += usize::from(last.is_some_and(|l| l != shakes));
@@ -180,7 +220,12 @@ mod tests {
             };
             assert_eq!(feel(&s), [TriggerFeel::Loose; 2]);
         }
-        let off = TriggerMix::default().step(&ride(20., 0., 1.), &TriggerConfig::default(), 0.0);
+        let off = TriggerMix::default().step(
+            &ride(20., 0., 1.),
+            &TriggerConfig::default(),
+            0.0,
+            1. / 60.,
+        );
         assert_eq!(off, [TriggerFeel::Loose; 2]);
     }
 }
