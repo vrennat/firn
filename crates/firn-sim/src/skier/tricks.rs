@@ -508,6 +508,14 @@ impl Tricks {
                 let [out, over, slowest] = t.plan[kind];
                 let round = TAU / fmax(air.left - out, 0.1) * over;
                 self.fast[i] = clamp(round, slowest, t.fastest[i]);
+                // Begun only now, without a push off the snow, it takes longer to get
+                // going, and where there is no time for a whole round it is a half one.
+                if stays && !meant && !self.fresh[i] {
+                    self.thrown[i] += t.stays;
+                    if round > t.fastest[i] {
+                        self.fast[i] = fmin(0.5 * round, t.fastest[i]);
+                    }
+                }
             }
         }
         if !self.on {
