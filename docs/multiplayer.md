@@ -1,7 +1,8 @@
 # Multiplayer
 
-State: decided, not built. The two-Mac trial (stage 1) starts once the sessions
-of 2026-12-24 are merged. Nothing is online, and putting anything online needs
+State: the first half of stage 1 is built. Two games on one network see each
+other ski. Felt tracks are not built. Not yet tried between two Macs, see "What
+stage 1 has so far". Nothing is online, and putting anything online needs
 The player's go first.
 
 Two independent designs (Astra and Carbon, 2026-12-24) were compared. This is
@@ -94,6 +95,123 @@ they stay inside the $5 plan if nothing else on the account uses the allowance.
 | 3 | Cloudflare room, private. Needs the player's go and an independent security review | Two networks; join after an hour of skiing and see all of it; cut the connection mid-run |
 | 4 | Parties: link or code, shared pin, join a friend uphill, the first two activities | Two people, start to finish |
 | 5 | Strangers | Hide, block and Solo work, limits on received cuts hold, a decision on children's access |
+
+## What stage 1 has so far
+
+One Mac starts with `--host`, the other with `--join ADDRESS` (the README has the
+lines). Without those flags no port opens and nothing about the network runs.
+
+| Part | Where in `crates/firn-app/src` |
+| --- | --- |
+| The conversation: who speaks, when, and what the corner says | `net/mod.rs` |
+| Bytes of a message, and every check on them | `net/wire.rs` |
+| The connection, behind the small trait `Link`. A WebSocket would be a second one | `net/tcp.rs` |
+| When and where the other skier is drawn | `net/partner.rs` |
+| What makes two worlds the same | `game/company.rs` |
+| The line in the corner and the arrow | `ui/screens/company.rs` |
+| A network inside one program, for tests and pictures | `net/pretend.rs` |
+| Two robots over a real connection without a window: `--robot SECONDS` | `net/robot.rs` |
+
+- **What is sent.** A greeting every 2 s: version, a number for the mountain and
+  its snow, the mountain's id, weather, skis and clothes. 20 times a second a
+  pose: at most 457 bytes, 5.6 kB/s skiing and 6.5 kB/s with falls. No name.
+  Tracks (the second half) become one more kind of message.
+- **When it is drawn.** By the sender's own clock, 100 ms late plus what the
+  network needs, at most 250 ms. A gap is bridged for 0.15 s, then the skier
+  fades out within 0.35 s and comes back when poses do. Nearer than 2 m to the
+  line from the camera to your own skier they fade, and are gone at 0.8 m. For the
+  lines from bone to bone, as they are drawn, that is 1 and 0.45 m. In poses that
+  skiers take, no part of the mesh is farther than 0.35 m from those lines. That does
+  not hold for every pose somebody could make up. A test takes 400 made-up ones that
+  pass the checks, with skis as bent as is let in, and measures the edges of all
+  triangles of whatever is still drawn: they stay 12 cm away from the line from the
+  camera to your own skier. That is with the Carver ski, the clothes a game starts
+  with and two of the detail levels, the middle and the far one. The insides of the
+  triangles, other skis, clothes and details are not measured.
+- **Another mountain or other snow.** The two do not meet, and the corner says
+  where the other one is. The connection stays, and they meet once both are in
+  the same place. The host does not decide for the guest.
+- **Which network.** The one this Mac uses for everything that has no way of its own,
+  and only if its address there is a private IPv4 one. Tailscale's 100.64.0.0/10 is
+  refused, because it may go through relays on the internet. The host listens on
+  that one address and on no other. Both sides talk only to an address that shares
+  the first 22 bits with their own. Before each call the guest also asks the system
+  which of its addresses that call would leave from, which sends nothing, and does not
+  call if it is another one. It checks that once more when the connection stands. The
+  size of the network cannot be asked for without a new dependency or `unsafe`, and
+  some home routers give out networks of 22 bits. The address is given in numbers,
+  because looking up a name can take any time and asks other machines.
+- **What that does not cover** (open points). None of this proves that a connection
+  stays in the house. A VPN that all traffic goes through and that gives out
+  private addresses counts as the network. So does one that uses the same private
+  addresses as the home network, if the system gives the call the home address and
+  still sends it through the VPN. The way can change between the question and the call,
+  and then the first handshake goes out before the second check ends it. The guest's
+  own packets are kept from passing routers only after that handshake. A home network larger than 22 bits only
+  works for near addresses. If a router stands between two addresses that look like
+  neighbours, the guest's first packets can pass it. The host's answers cannot, as
+  they have a time to live of 1, so no connection comes about.
+- **Limits.** At most 512 bytes a message, 256 waiting messages, and 200 messages a
+  second with 600 to spare, which calling again does not refill. A frame looks at 64
+  of them. A joint is at most 2 m from the middle of the body, a ski 0.6 m from its
+  boot, and a lost ski 1 km away. A ski bends 0.8 m and twists 0.7 rad at most, and
+  0.2 from one of its 17 points to the next; in 27 minutes of robots, most of them with
+  falls, it was 0.58, 0.49 and 0.15. A message that breaks a rule ends the
+  conversation in the network's thread, before the game sees it. Other clothes or skis are made every 5 s at the
+  most, because their meshes take a few milliseconds. Someone new is not seen before
+  their own are made.
+- **Who gets the place, and who loses it.** Up to 32 callers, eight from one address,
+  have a second each to greet. If more come, the one who has waited longest goes. The
+  first who greets is the guest, and new callers are hung up on until the place is free
+  again. A second after calling a greeting counts for nothing. A game of another version
+  is told so and never gets the place. A guest who has not
+  greeted again for 8 s is let go, whatever else they send; a game that runs greets
+  every 2 s. So is one of whom nothing comes for 5 s. The network's own thread keeps
+  this time, so a hidden window changes nothing. The guest calls again every second.
+  Leaving the game waits for that thread, about a second at most.
+- **Not encrypted, and no password.** Anyone on the same network could join a
+  hosted game and keep everybody else out. That takes little: the same greeting, sent
+  again every few seconds, is enough, without ever showing a skier. All else they can
+  do is show one. What messages made to be costly add to a frame is not measured.
+  For a home network that is fine; stage 3 needs more.
+
+### Measured on a test Mac, 2026-12-24
+
+Pretend network in the tests, 625 frames each (187 after the silence), one run
+each, against where the other skier really was at the moment shown:
+
+| Case | Behind | Body off, median / 99 % / worst | Jump between frames, 99 % / worst |
+| --- | --- | --- | --- |
+| Even network | 116 ms | 0.4 / 0.7 / 0.9 mm | 1.1 / 1.3 mm |
+| 5 to 65 ms late, uneven | 129 to 145 ms | 0.4 / 0.7 / 0.8 mm | 1.1 / 1.3 mm |
+| The same, wild steering | 129 to 145 ms | 0.4 / 1.3 / 4.3 mm | 4.0 / 7.7 mm |
+| With a fall | 116 ms | 0.4 / 6.2 / 129 mm | 19 / 65 mm |
+| After a silence of 2 s | 116 to 166 ms | 0.5 / 0.7 / 0.7 mm | 1.1 / 1.2 mm |
+
+The big misses are the instant of an impact, which falls between two poses.
+
+A frame with the other skier 3 m away costs about 0.03 to 0.05 ms more on the
+graphics chip (median 7.45 against 7.41 ms and 7.44 against 7.41 ms, 3024 × 1964, two
+runs of 1,440 pairs of frames). The drawing on the processor differs by less than the
+runs do. Listening, speaking and moving the other skier takes 0.03 ms a frame, 95 of
+100 below 0.04 ms, over the pretend network. Over a real connection between two
+programs on one busy Mac it was 0.05 to 0.08 ms on average and 1.5 ms at worst.
+
+Your own run is the same bit for bit with and without a partner
+(`a_run_is_the_same_bit_for_bit_with_and_without_company`).
+
+Two programs on one Mac, over its address on the network, one killed after 16 s and
+started again: the host skied on, lost the other skier, and had them back.
+
+### Weak so far
+
+- **Two real Macs have not been tried.** This MacBook and the test Mac were on two
+  different networks. macOS may also ask to let the game use the local network.
+- The other skier leaves no tracks and throws no snow. In deep powder their skis
+  are under your untouched snow until tracks are shared.
+- The number for the world covers the mountain's data and the weather settings,
+  not the finished ground. Two different versions of the game with the same
+  message version could disagree about the ground.
 
 ## Still open
 

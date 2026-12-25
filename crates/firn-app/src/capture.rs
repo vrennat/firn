@@ -4,6 +4,7 @@ mod lines;
 mod logged;
 mod models;
 mod park;
+mod partner;
 mod rails;
 mod robot;
 mod skier;
@@ -72,6 +73,13 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     });
     if name == "models" {
         return models::run(out, &gpu, &texture, renderer);
+    }
+    if name == "partner" {
+        let drop = drop_scene
+            .strip_prefix("drop-")
+            .and_then(|n| n.parse().ok());
+        let drop = drop.and_then(|n: usize| n.checked_sub(1)).unwrap_or(0);
+        return partner::run(place, drop, out, &gpu, &texture, renderer);
     }
     if name.starts_with("robot-") {
         return robot::run(name, out, frames, &gpu, &texture, renderer);

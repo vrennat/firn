@@ -1,6 +1,7 @@
 //! All game shell screens: Loading, Title, Mountains, Mountain Overview, Skiing HUD,
 //! Look-Back with colored 3D line overlay, Replay bar, Pause, and Settings.
 
+mod company;
 mod confirm;
 mod help;
 mod hud;
@@ -65,6 +66,7 @@ pub fn draw_screen(
     if !matches!(session.screen, Screen::Loading { .. }) {
         paint_toast(ctx, theme, session, scale);
     }
+    company::paint(ctx, theme, session, scale);
     if session.settings.show_fps {
         paint_fps(ctx, theme, session.fps, scale);
     }

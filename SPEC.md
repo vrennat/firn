@@ -199,7 +199,8 @@ Rendering, animation and audio stay as modules inside `firn-app` until one
 needs to be shared.
 
 Traits appear only where two implementations exist: `Haptics` (per platform),
-`Storage` (files or browser storage) and `Clock` (real or fixed for capture).
+`Storage` (files or browser storage), `Clock` (real or fixed for capture) and
+`Link` (a connection to another player: TCP, or one inside a test).
 The elastic and plastic snow laws are an enum switch, kept for the comparison
 test in stage 2.
 
@@ -1317,6 +1318,12 @@ to zero. The numbers are in `data/haptics.ron`.
   and ski positions, forces and exact input. It names the place. The newest 40
   are kept.
   `firn --review FILE` skis one again.
+- **Another player** (native builds, only with `--host` or `--join ADDRESS`): on
+  the same local network, mountain and snow, the other person is drawn as a real
+  skier about 0.12 s late. Nobody collides, and they fade when close. They never
+  change your own run. A small line in the corner tells whether you are together,
+  and an arrow with the distance points to them when they are out of the picture
+  or over 40 m away. See `docs/multiplayer.md`.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,
   live parameter editing, two parameter slots with a one-button swap from the
   same starting state, and input recording.

@@ -26,10 +26,13 @@ struct Choice {
     place: Option<String>,
     /// Counted from 0.
     drop: Option<usize>,
+    /// Skiing with somebody on the same network.
+    way: Option<net::Way>,
 }
 
 impl Choice {
-    /// Reads `--mountain ID`, `--drop N` and `--test-hill` and returns what follows.
+    /// Reads `--mountain ID`, `--drop N`, `--test-hill`, `--host` and `--join ADDRESS`
+    /// and returns what follows.
     #[cfg(not(target_arch = "wasm32"))]
     fn parse(args: &[String]) -> Result<(Self, &[String]), String> {
         let mut choice = Self::default();
@@ -43,6 +46,14 @@ impl Choice {
                 [flag, id, tail @ ..] if flag == "--mountain" => {
                     find_mountain(id)?;
                     choice.place = Some(id.clone());
+                    rest = tail;
+                }
+                [flag, tail @ ..] if flag == "--host" => {
+                    choice.way = Some(net::Way::Host);
+                    rest = tail;
+                }
+                [flag, address, tail @ ..] if flag == "--join" => {
+                    choice.way = Some(net::Way::Join(address.clone()));
                     rest = tail;
                 }
                 [flag, n, tail @ ..] if flag == "--drop" => {
@@ -99,6 +110,7 @@ pub fn run() -> Result<(), String> {
             ),
             choice,
         ),
+        [flag, seconds] if flag == "--robot" => net::robot::run(&choice, seconds),
         [flag, file] if flag == "--review" => runlog::review(file.as_ref()),
         [flag, name, rest @ ..] if flag == "--capture" => {
             let mut options = args[..args.len() - rest.len() - 2].to_vec();
@@ -110,7 +122,7 @@ pub fn run() -> Result<(), String> {
             other => Err(format!("unknown scenario: {other}")),
         },
         _ => Err(
-            "expected --mountain id, --drop number, --test-hill, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S]"
+            "expected --mountain id, --drop number, --test-hill, --host, --join address, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S]"
                 .into(),
         ),
     }
@@ -535,6 +547,11 @@ mod grooves;
 mod impostors;
 pub mod light;
 mod models;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(dead_code, reason = "no link for browsers yet")
+)]
+mod net;
 mod objects;
 mod options;
 mod pace;
@@ -575,6 +592,13 @@ mod tests {
         assert_eq!(
             started("--mountain firn --drop 2 --smoke 5"),
             at("firn", 1, "--smoke 5")
+        );
+        let way = |line: &str| Choice::parse(&args(line)).unwrap().0.way;
+        assert_eq!(way("--drop 6"), None);
+        assert_eq!(way("--host --drop 6"), Some(net::Way::Host));
+        assert_eq!(
+            way("--mountain firn --join 192.168.1.20"),
+            Some(net::Way::Join("192.168.1.20".into()))
         );
         assert_eq!(started("--drop 6"), at("firn", 5, ""));
         assert_eq!(started("--test-hill"), at(settings::TEST_HILL, 0, ""));
