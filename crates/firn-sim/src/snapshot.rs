@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::grind::{Exit, GrindSnap, Matter};
 use crate::math::Pose;
+use crate::skier::{Landed, Trick, TrickSnap};
 use crate::snow::SurfaceKind;
 
 /// Points along each ski at which its bent shape is published, tail to tip.
@@ -156,6 +157,11 @@ pub enum SimEvent {
         matter: Matter,
         exit: Exit,
     },
+    /// A trick is over, right after its landing.
+    Trick {
+        trick: Trick,
+        landed: Landed,
+    },
     Restart,
     /// On the skis again after a fall, without a restart.
     BackUp,
@@ -182,6 +188,8 @@ pub struct Snapshot {
     pub control: ControlSnap,
     #[serde(default)]
     pub grind: GrindSnap,
+    #[serde(default)]
+    pub trick: TrickSnap,
     /// How far a fallen skier is on the way up, 0 to 1.
     #[serde(default)]
     pub rise: f64,

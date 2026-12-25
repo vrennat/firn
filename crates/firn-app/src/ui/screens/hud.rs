@@ -133,6 +133,10 @@ pub(super) fn draw_skiing(
         );
     }
 
+    if let Some((trick, landed, left)) = session.trick_note {
+        draw_trick(&fg, theme, screen, (trick, landed), left, scale);
+    }
+
     // 3. Scout mode badge.
     if session.camera.mode == CamMode::Scout {
         let badge = Rect::from_min_size(
@@ -344,4 +348,42 @@ pub(super) fn draw_skiing(
     }
 
     cmd
+}
+
+/// The name of a trick and how it was landed, high up where the skier is not.
+fn draw_trick(
+    fg: &egui::Painter,
+    theme: &UiTheme,
+    screen: Rect,
+    (trick, landed): (Trick, Landed),
+    left: f32,
+    scale: f32,
+) {
+    let fade = (left / 0.35).min(1.0);
+    let (word, color) = match landed {
+        Landed::Clean => ("CLEAN", theme.accent()),
+        Landed::Sketchy => ("SKETCHY", theme.accent_warm()),
+        Landed::Bail => ("BAIL", theme.accent_alert()),
+    };
+    let line = |text: String, size: f32, color: Color32| {
+        let font = FontId::proportional(size * scale);
+        fg.layout_no_wrap(text, font, color.gamma_multiply(fade))
+    };
+    let name = line(trick.name().to_uppercase(), 21.0, theme.text_primary());
+    let word = line(word.into(), 14.0, color);
+    let gap = 14.0 * scale;
+    let wide = name.size().x + gap + word.size().x;
+    let middle = pos2(screen.center().x, screen.top() + 132.0 * scale);
+    let rect = Rect::from_center_size(middle, vec2(wide + 44.0 * scale, 38.0 * scale));
+    paint_slant_rect(
+        fg,
+        rect,
+        theme.slant * 0.6 * scale,
+        theme.panel_bg().gamma_multiply(fade),
+        Stroke::new(1.6 * scale, color.gamma_multiply(fade)),
+    );
+    let start = middle - vec2(0.5 * wide, 0.0);
+    let after = start + vec2(name.size().x + gap, 0.0);
+    fg.galley(start - vec2(0.0, 0.5 * name.size().y), name, Color32::WHITE);
+    fg.galley(after - vec2(0.0, 0.5 * word.size().y), word, Color32::WHITE);
 }

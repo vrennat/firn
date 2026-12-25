@@ -10,7 +10,7 @@ use crate::grind::Moment;
 use crate::input::{Buttons, InputFrame};
 use crate::math::{PI, Pcg32, Pose, TAU, clamp, cos, fabs, fmax, fmin, sin, smoothstep, sqrt};
 use crate::ski::{Ski, SkiPreset, SkiShape, SolverTuning};
-use crate::skier::{Scene, Skier, SkierTuning};
+use crate::skier::{Landed, Scene, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
 use crate::snow::{Marks, Parcel, SkiMark, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
@@ -551,6 +551,11 @@ impl Sim {
         let n = s.control.sense.normal;
         let v = s.velocity();
         let slammed = touching && self.air > 0.12 && s.control.flight.hit() > self.falls.landing;
+        if let Some((trick, landed)) = s.tricks.over {
+            // Too hard is a fall, however straight.
+            let landed = if slammed { Landed::Bail } else { landed };
+            events.push(SimEvent::Trick { trick, landed });
+        }
         if touching {
             if self.air > 0.12 {
                 events.push(SimEvent::Landing {
@@ -624,7 +629,8 @@ impl Sim {
             || above(s.pelvis.pose.p) + sunk < self.falls.hip_height
             || above(head) + 0.5 * sunk < self.falls.head_height
             || s.control.sense.lean.abs() > 1.35
-            || s.grind.blow > s.grind.tune.trip;
+            || s.grind.blow > s.grind.tune.trip
+            || matches!(s.tricks.over, Some((_, Landed::Bail)));
         let parts = [
             s.pelvis.pose.p,
             s.upper.pose.p,
@@ -722,6 +728,7 @@ impl Sim {
         if let Some(fall) = &self.fall {
             fall.write_snapshot(out);
             out.grind = Default::default();
+            out.trick = Default::default();
             for ski in &mut out.skis {
                 ski.load = 0.0;
                 ski.side_force = 0.0;
@@ -794,6 +801,7 @@ impl Sim {
             ..out.control
         };
         out.grind = s.grind.snap(terrain);
+        out.trick = s.tricks.snap();
     }
 }
 

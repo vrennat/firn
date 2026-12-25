@@ -561,8 +561,8 @@ option only for now". Scheme B was built and removed.
 
 | Input | What it does |
 | --- | --- |
-| Stick left-right | Turn commitment: edge angle, lean and steering |
-| Stick up-down | Fore-aft stance |
+| Stick left-right | Turn commitment: edge angle, lean and steering. Pushed afresh after a pop: a spin (8.5) |
+| Stick up-down | Fore-aft stance. Pushed afresh after a pop: a frontflip or a backflip |
 | Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
@@ -585,7 +585,7 @@ always applied. A loaded, edged ski resists it and carves. An unloaded or flat
 ski pivots. So a hockey stop is one move: hold the left trigger and turn. The
 body comes up over the skis first, then they swing.
 
-Keyboard: A/D turn, W go, S or Shift slow down, Space crouch and pop, E stand tall,
+Keyboard: A/D turn or spin, W go, W and S pressed in the air flip, S or Shift slow down, Space crouch and pop, E stand tall,
 arrows look around, Enter go. The screen shows how to turn, go and stop while skiing.
 
 **On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
@@ -701,6 +701,25 @@ let go and pressed again.
 stick anywhere, and so does a fast flight from a cliff of 7 to 10 m onto 28 to 36°.
 A straight drop of 7 m onto the flat, 20 m onto 22°, 26 m onto 32° or 34 m onto 42°
 is a crash.
+
+**Spins and flips** (`skier/tricks.rs`). Crouch, let go at the lip to pop, and push the
+left stick over: to a side for a spin, back for a backflip, ahead for a frontflip. Holding
+it turns on, 360° and more. Letting go opens the body: it finishes a turn that is at most
+109° short of round, takes back one that is at most 43° past it, and else drifts on
+slowly. Nothing stops a skier who holds on for too long.
+
+Players hold the stick over most of the time, also over every little roll, so it only
+starts a trick if all of this is so. The flight began with a pop: a crouch let go at most
+0.35 s before or after the lip. The stick was let go and pushed over again, at most
+0.35 s before that moment. And there is time: 0.75 s to the snow for a spin, 0.85 s for a
+flip. Anything else is an ordinary jump. Tricks are off on curved walls.
+
+The hidden hand turns the skier about their middle and leaves the path alone. At the
+touch the skis against the path, the body against the slope and the turning still going
+on decide. Clean is within 22° and 18° and below 2.5 rad/s. From 54°, 43° or 6 rad/s it
+is a fall. In between it is sketchy: the arms fight, the picture shakes and the skier
+loses up to 1.4 m/s. Landing backwards is a fall for now. The name of the trick and
+how it was landed show for 1.8 s high in the picture.
 
 **Curved walls** (`skier/ride.rs`). On a pipe, a bowl or a quarterpipe, and in the
 air above one, the skier stands square to the wall, stretches the legs against the
@@ -827,7 +846,9 @@ for everybody, and boots and skis keep their real size.
    bends the knees. Hands, hips and boots are never quite still and never alike,
    and every flight has its own small differences. The same controls as on the snow
    do something here: the stick swings the skis to its side and the shoulders the
-   other way, the right stick holds a boot, or up the stretched pose. The
+   other way, the right stick holds a boot, or up the stretched pose. In a spin the
+   arms come in, the shoulders lead and the eyes go ahead of them until they find the
+   landing; in a flip the knees come up. Before the snow it all opens again. The
    wind lifts the hem of the jacket.
    The simulation decides where the skier flies and lands. Only here the drawn legs
    and skis leave their place in it, by half a metre at most, and they are back

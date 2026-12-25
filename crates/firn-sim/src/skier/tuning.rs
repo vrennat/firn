@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{FlightTuning, PopTuning, RideTuning, SteadyTuning};
+use super::{FlightTuning, PopTuning, RideTuning, SteadyTuning, TrickTuning};
 
 // Version 1 runs predate the third value in both the course and brake
 // settings. Keep their recorded gains and fill in only the missing limit.
@@ -206,6 +206,7 @@ pub struct SkierTuning {
     pub absorb: f64,
     pub flight: FlightTuning,
     pub pop: PopTuning,
+    pub tricks: TrickTuning,
     /// Speeds from which going means a tuck, and only that, m/s.
     pub tuck_from: [f64; 2],
     /// Time the body takes to stand up from low, s.
@@ -408,6 +409,7 @@ impl Default for SkierTuning {
             absorb: 4.5,
             flight: FlightTuning::default(),
             pop: PopTuning::default(),
+            tricks: TrickTuning::default(),
             tuck_from: [8.5, 11.0],
             rise_time: 0.465,
             extend_time: 0.12,
