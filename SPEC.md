@@ -40,7 +40,7 @@ autonomous agent run can build the whole game from it.
 | Controls and help | One setup, nothing to choose, then tune that | 2026-12-23 |
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
-| Snow spray | Playtest: "the snow spray still doesn't look very good. And snow trails it looks like smoky stuff". Spray reads as snow at a glance, never as smoke. Later that day, of the hard white pieces that had replaced the volumetric powder above: "the powder spray effect is a bit goofy". Powder is a dense, soft, lit body with fine grains at its edge; a soft body that falls and has a sunny and a shaded side is the agent's choice (section 12.6) | 2026-12-24 |
+| Snow spray | Playtest: "the snow spray still doesn't look very good. And snow trails it looks like smoky stuff". Spray reads as snow at a glance, never as smoke. Later that day, of the hard white pieces that had replaced the volumetric powder above: "the powder spray effect is a bit goofy". Powder is a soft, lit body with fine grains; a soft body that falls and has a sunny and a shaded side is the agent's choice (section 12.6). Of that body, first "better but not quite there", then "like too dense and too stuck to a single edge?": it is a thin veil that comes from both skis and stays behind, and only the first hand off the ski is packed | 2026-12-24 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
 | Multiplayer | Drop in, drop out free roam plus parties. On by default, on Cloudflare, and everyone's tracks can be felt. See [docs/multiplayer.md](docs/multiplayer.md) | 2026-12-24 |
 
@@ -1061,32 +1061,40 @@ drawn, or it is out of reach. Brushwood and bent firs under 2 m give way.
 
 ### 12.6 Particles
 
-Thrown snow is a soft body of many small puffs with grains around it, neither
-a cloud nor a heap of flakes. A compute shader works out where every piece is
-from the age of its parcel, so nothing is stored from frame to frame and replays
-look like the run.
+Thrown snow is a thin veil of many small puffs with grains in and around it,
+neither a cloud nor a heap of flakes. A compute shader works out where every
+piece is from the age of its parcel, so nothing is stored from frame to frame
+and replays look like the run.
 
-- **Pieces.** Puffs, fine dust, single grains and very few small clods. A puff is
-  a handful of snow with a torn outline. It leaves the ski packed and white,
-  some 5 to 10 cm in radius, and thins as it spreads to at most 40 cm. Where it
-  is thin it is grains with air between, never grey haze. Puffs are drawn from far to near.
-- **Motion.** Full gravity and air drag. The sheet leaves low and flat at the
-  bottom, high and fast at the top. Wind carries it. Pieces land on the snow
-  as drawn, trenches included, and sink into it. All of a throw is down about
-  a second later.
-- **Light.** A small grid of 15 cm cells round the skier holds how much snow
-  hangs where. Each puff looks through it toward the sun and the sky, so the
-  body has a white sunny side and a blue shaded side. It shades the skier and
-  the ground. Thin edges glow against the sun and grains flash in it. In the
-  shade spray is a little brighter than the slope. Darker or evenly grey is
-  wrong: that is smoke.
+- **Where it comes from.** The simulation says how much snow each half of each
+  ski throws to each side. It comes up from under the whole width of the ski. In
+  deep snow a third of it rolls over the ski instead, falls behind and parts
+  round the shins (`roll` in the table). Then it keeps to its own path in the
+  world, so the skier leaves it behind.
+- **Fingers.** Snow that leaves one spot flies in one direction, some of it fast
+  and some slow, and so draws itself out into a finger of four puffs with fine
+  threads along it. The fastest leans out and falls back, so a sheet curls. Snow
+  lies in lumps, and one lump can be followed from picture to picture.
+- **Thin.** It is packed and white for some 20 cm off the ski. Beyond that one
+  sees the slope and the trees through it. Where it is thin it is grains with air
+  between, never grey haze.
+- **How high.** The more a ski cuts, the more snow flies, and the higher: a hard
+  slash throws a sheet more than twice as high as a gentle turn. Straight
+  running throws very little, to both sides (`run`).
+- **How it ends.** Full gravity and air drag, and wind. All of a throw is down
+  about a second later, but for a little of the finest snow, which hangs a second
+  longer and drifts. One sees through that, and it is never over the skier.
+- **Light.** The same as on the slope it came from: the same sky and tint in the
+  shade, only a little brighter where it is thin, and the sun where that shines.
+  Against the sun it lights up and grains flash. A small grid of 15 cm cells
+  round the skier holds how much snow hangs where, for its sunny and its shaded
+  side. Brighter than the slope in the shade is wrong, for it looks pasted on.
+  Darker or evenly grey is wrong too: that is smoke.
 - **By kind of snow** (`data/spray.ron`, reloads while the game runs). Powder:
-  a tall soft plume that curls over the shin. Groomed: a low, fine fan. Ice: a
+  a soft veil that rolls round the shins. Groomed: a low, fine fan. Ice: a
   thin, fast, short scrape that flashes. Crust: a fan with a few chips. Corn:
   heavy wet clumps that fly far. The simulation decides how much snow flies,
   where and how fast. Dense snow cut from below powder looks packed.
-- **Straight running** throws very little: the snow a ski throws only by
-  running is told apart from what it cuts (`run` in the table).
 - **The skier stays readable.** Puffs between the camera and the skier's back and
   head are thin, and creases of what stands behind the spray do not show in it.
   In a fall the gap follows the body, however it lies, and is wide enough for
