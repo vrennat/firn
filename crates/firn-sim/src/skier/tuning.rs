@@ -181,6 +181,13 @@ pub struct SkierTuning {
     pub press: [f64; 3],
     /// Time the edge command takes to answer, s.
     pub edge_time: f64,
+    /// How far the stick may move in a turn that settles, and how long after that it
+    /// begins to settle and has settled, s.
+    pub settle: [f64; 3],
+    /// In a settled turn: how long the skier goes on leaning on what the snow gave
+    /// before it gave less, s, how slowly the edges follow a small change, deeper
+    /// and back out, s, and the change they follow at once all the same, rad.
+    pub calm: [f64; 4],
     /// Rate of rolling a loaded ski between edges, rad/s.
     pub edge_rate: f64,
     /// Farthest the load may sit from the boot along a flat and an edged ski, m.
@@ -258,6 +265,9 @@ pub struct SkierTuning {
     pub twist: f64,
     pub boot_roll: f64,
     pub boot_flex: f64,
+    /// How firmly the ankle calms a boot that rocks fore and aft on the springy
+    /// ski, N·m·s/rad, and how soon it gives in to slower pitching, s.
+    pub boot_damp: [f64; 2],
     /// Most angle between shin and leg line sideways, rad.
     pub knee_angulation: f64,
     /// Edge servo, N·m/rad and N·m·s/rad.
@@ -396,6 +406,8 @@ impl Default for SkierTuning {
             deep_press: 3.26,
             press: [0.266, 0.0309, 0.0854],
             edge_time: 0.0369,
+            settle: [0.04, 0.3, 0.7],
+            calm: [0.6, 0.15, 0.8, 0.28],
             edge_rate: 1.45,
             press_reach: [0.365, 0.448],
             hip_bend: 0.287,
@@ -433,6 +445,7 @@ impl Default for SkierTuning {
             twist: 80.0,
             boot_roll: 285.0,
             boot_flex: 200.0,
+            boot_damp: [20.0, 0.1],
             knee_angulation: 0.25,
             edge_servo: [2150.0, 45.0],
             caught: [0.162, 0.345],

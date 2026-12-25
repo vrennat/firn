@@ -373,7 +373,8 @@ fn paint_strip(
         let lw = galley.size().x;
         painter.galley(pos2(x, cy - galley.size().y * 0.5), galley, Color32::WHITE);
         x += lw + 18.0 * scale;
-        if x > bar.right() - 120.0 * scale {
+        // Room for one more, clear of the name of the device.
+        if x > bar.right() - 220.0 * scale {
             break;
         }
     }

@@ -709,11 +709,12 @@ A straight drop of 7 m onto the flat, 20 m onto 22°, 26 m onto 32° or 34 m ont
 is a crash.
 
 **Spins and flips** (`skier/tricks.rs`). Pop and hold the left stick: to a side for a
-spin, back for a backflip, ahead for a frontflip. The stick sets how fast it turns, up to
-one round in about 1.2 s, and the other way it brakes. In any flight without a pop a stick
-pushed afresh in the air does the same. A stick that was already over does not: players
-hold it over most of the time, also over every little roll. Nothing starts with less than
-0.25 s to the snow, on curved walls or by a rail.
+spin, back for a backflip, ahead for a frontflip. The pop may come up to 0.7 s before the
+lip. The stick sets how fast it turns, up to one round in about 1.2 s, and the other way
+it brakes. In any flight without a pop a stick pushed afresh in the air does the same.
+One that was already over does not: players hold it over most of the time, also over every
+little roll. Only in a flight of 1 s or more it does, to a side or back. Nothing starts
+with less than 0.25 s to the snow, on curved walls or by a rail.
 
 Nobody has to let go in time. In the last 0.45 s of a spin and 0.6 s of a flip, or the
 last half of a short flight, the skier eases round to the nearest landing they can reach,

@@ -137,6 +137,10 @@ pub struct Controller {
     /// How recently the skier tipped across a loaded ski, 0 to 1.
     #[serde(default)]
     transfer: f64,
+    /// Where the stick last came to rest, and how long ago, s. While the body still
+    /// leans against the turn, nothing is at rest.
+    #[serde(default)]
+    rest: [f64; 2],
     /// Sideways pull of the hidden hand that starts the body across, m/s².
     #[serde(default)]
     carried: f64,
@@ -553,6 +557,18 @@ impl Controller {
             * smoothstep(0.4, 0.9, fabs(self.turn))
             * (1.0 - self.drift);
         let [harder, tighter, helped] = t.shift.deeper.map(|share| share * deeper);
+        let [held, since] = self.rest;
+        let [still, start, end] = t.settle;
+        // Nor is it in the air, or where the ground bends up under the skis.
+        let bends = !s.ride.on() && -self.tilting.dot(f.travel) > t.keen_bend[1] * G;
+        let upset = ground < 0.5 || bends || f.lean * self.turn < 0.0;
+        self.rest = if upset || fabs(asked - held) > still {
+            [asked, 0.0]
+        } else {
+            [held, since + dt]
+        };
+        let settled = smoothstep(start, end, self.rest[1])
+            * smoothstep(t.keen[0], t.keen[1], fabs(self.turn));
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
         // Slowing down shortens the legs, which takes weight off the skis and lets
         // them slip or swing. A tuck or a crouch only bends them.
@@ -763,12 +779,20 @@ impl Controller {
         let z = fmax(z_now, 0.35);
         let (y, y_rate) = (f.offset.x, f.offset_rate.x);
         // Lean on what the snow gives and a little more. A body that leans on a
-        // push that never comes falls in.
+        // push that never comes falls in. But the snow gives what the lean asks
+        // of it, and a skier who gives in to every lull sets the turn swinging.
+        let [memory, deepen, flatten, wide] = t.calm;
         let given = f.snow.dot(right);
         self.borne = if first {
             line
         } else {
-            self.borne + (given - self.borne) * ease(dt, 0.1)
+            let less = (given - self.borne) * push < 0.0;
+            let time = if less {
+                lerp(0.1, memory, settled)
+            } else {
+                0.1
+            };
+            self.borne + (given - self.borne) * ease(dt, time)
         };
         let [slow, quick] = t.trust;
         let trust = lerp(slow, quick, smoothstep(5.0, 10.0, f.feet_speed));
@@ -1018,8 +1042,15 @@ impl Controller {
             let across = fabs(slide) / (fabs(f.speed) + fabs(slide) + 0.5);
             edge *= 1.0 - smoothstep(t.caught[0], t.caught[1], across);
         }
+        // In a turn that has settled, the weight on the two feet takes care of
+        // small upsets. Edges that answered each of them would never lie still.
+        // They may still go deeper soon, or the turn would be a weaker one.
+        let digging = (edge - self.edge) * self.edge > 0.0;
+        let patience = if digging { deepen } else { flatten };
+        let small = 1.0 - smoothstep(0.0, wide, fabs(edge - self.edge));
+        let time = lerp(t.edge_time, patience, small * settled);
         // Roll through the transition at a rate the legs can follow.
-        let roll = (edge - self.edge) * ease(dt, t.edge_time);
+        let roll = (edge - self.edge) * ease(dt, time);
         let limit = lerp(t.edge_rate, t.cross_edge, throw) * dt;
         self.edge += lerp(roll, clamp(roll, -limit, limit), transfer);
 
