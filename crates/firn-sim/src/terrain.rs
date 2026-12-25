@@ -132,9 +132,10 @@ pub trait Terrain {
         (p.with_y(snow.height), snow.normal())
     }
 
-    /// Where a skier who has got to a point goes back to, on ground made to be
-    /// tried again. None leaves it to the skier's own last good place.
-    fn again(&self, _x: f64, _z: f64) -> Option<Spawn> {
+    /// Where a skier who has got to a point, and who began at `_from`, goes back to
+    /// on ground made to be tried again. None leaves it to the skier's own last good
+    /// place.
+    fn again(&self, _x: f64, _z: f64, _from: (f64, f64)) -> Option<Spawn> {
         None
     }
 

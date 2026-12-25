@@ -2,12 +2,12 @@
 
 use std::sync::OnceLock;
 
-use firn_sim::sim::{Setup, Spawn};
+use firn_sim::sim::{Setup, Sim, Spawn};
 use firn_sim::skier::SkierTuning;
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::transition::{Form, Shape};
-use firn_sim::walls::{Keys, Ride, ride};
+use firn_sim::walls::{Habits, Keys, Player, Ride, ride, ride_with};
 use firn_sim::weather::presets;
 use firn_world::World;
 use glam::DVec3;
@@ -88,7 +88,8 @@ fn the_superpipe_has_the_size_of_the_rules() {
         assert!((18.8..22.0).contains(&wide), "{wide:.1} m wide at {a}");
         a += 7.0;
     }
-    assert!(to - from > 150.0, "{:.0} m to ride", to - from);
+    // Twice as long as they ask for.
+    assert!(to - from > 270.0, "{:.0} m to ride", to - from);
     let pitch = ((height(from, 0.0) - height(to, 0.0)) / (to - from))
         .atan()
         .to_degrees();
@@ -131,6 +132,77 @@ fn the_hill_meets_every_shape() {
             }
         }
     }
+}
+
+/// Playtest, 2026-12-24, after 51 s with two airs in them: it "doesn't quite feel "fun"
+/// enough yet". Robots that press as they did, late, sometimes for the wrong wall and
+/// go held a third of the time, now fly from wall to wall until the pipe ends, and
+/// come to a stand below it by themselves.
+#[test]
+fn a_run_down_the_pipe_is_a_string_of_airs() {
+    let w = halfmoon();
+    let drop = &w.drop_points()[0];
+    let run = |seed: u64| {
+        let spawn = Spawn {
+            x: drop.position.x,
+            z: drop.position.z,
+            heading: drop.facing.with_y(0.0),
+            speed: 2.5,
+        };
+        let mut player = Player::new(Habits {
+            seed,
+            ..Habits::default()
+        });
+        let sim = Sim::with_tuning(w, spawn, Setup::default(), SkierTuning::default());
+        ride_with(w, sim, |s, t| player.press(s, t), 90.0, true, |_, _| {})
+    };
+    let rides = std::thread::scope(|s| {
+        [1, 2, 3, 4, 5, 6]
+            .map(|seed| s.spawn(move || run(seed)))
+            .map(|r| r.join().unwrap())
+    });
+    let fell = rides.iter().filter(|r| r.fall.is_some()).count();
+    for r in &rides {
+        let airs: Vec<_> = r.airs().collect();
+        println!("{} airs in {:.0} s, fall {:?}", airs.len(), r.time, r.fall);
+        if r.fall.is_none() {
+            assert!(airs.len() >= 6, "{} airs", airs.len());
+            let (first, last) = (airs[0], airs[airs.len() - 1]);
+            assert!(first.time < 11.0, "first air after {:.0} s", first.time);
+            assert!(last.time - first.time > 4.0 * (airs.len() - 1) as f64 * 0.8);
+            let rest = r.time - last.time;
+            assert!(rest < 20.0, "stands {rest:.0} s after the last air");
+        }
+    }
+    assert!(fell <= 1, "{fell} of 6 bailed");
+}
+
+/// Restarting goes back to the top of the pipe one is in, and from the open slope below
+/// them all to the top of the one that was ridden, wherever one comes to a stand there.
+#[test]
+fn a_restart_goes_to_the_top_of_the_same_pipe() {
+    let w = halfmoon();
+    let start = |name: &str| {
+        let all = w.drop_points();
+        let drop = all.iter().find(|d| d.name == name).unwrap();
+        (drop.position.x, drop.position.z)
+    };
+    for (from, at, to) in [
+        ("Superpipe", (200.0, 150.0), "Superpipe"),
+        ("Drop In", (200.0, 150.0), "Drop In"),
+        ("Superpipe", (110.0, 180.0), "Old Riverbed"),
+        // Where robots stood below the superpipe. Two of these are nearer to the riverbed.
+        ("Superpipe", (157.0, 467.0), "Superpipe"),
+        ("Superpipe", (126.0, 445.0), "Superpipe"),
+        ("Superpipe", (245.0, 468.0), "Superpipe"),
+        ("Mini Pipe", (470.0, 440.0), "Mini Pipe"),
+        ("Banks", (440.0, 440.0), "Banks"),
+    ] {
+        let back = w.again(at.0, at.1, start(from)).unwrap();
+        assert_eq!((back.x, back.z), start(to), "from {from} at {at:?}");
+    }
+    assert!(w.lap(157.0, 467.0).unwrap().over);
+    assert!(!w.lap(200.0, 150.0).unwrap().over);
 }
 
 /// Two keys, from every start, at four speeds. The superpipe is ridden without a

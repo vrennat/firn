@@ -159,6 +159,10 @@ pub struct Mountain {
     /// The lanes, for a terrain park.
     #[serde(default)]
     pub drops: Vec<Descent>,
+    /// Its lines are skied over and over: a restart goes back to the top of the
+    /// nearest one, however far down it the skier has got.
+    #[serde(default)]
+    pub laps: bool,
     /// Shaped ways without a start of their own, such as a branch that leaves a
     /// line and joins another.
     #[serde(default)]

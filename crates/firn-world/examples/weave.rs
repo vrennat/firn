@@ -47,6 +47,8 @@ struct Try {
 enum Way {
     Glide,
     Go,
+    /// Go held for this share of the time, in presses of a second or so.
+    Often(f64),
     /// Slow held all the time, this much.
     Slow(f64),
     /// Slow fully pressed for this share of every turn, from its start.
@@ -91,6 +93,7 @@ fn ride(world: &World, t: &Try) -> Told {
         let (go, slow) = match t.way {
             Way::Glide => (0.0, 0.0),
             Way::Go => (1.0, 0.0),
+            Way::Often(share) => (f64::from((time / 1.7).fract() < share), 0.0),
             Way::Slow(much) => (0.0, much),
             Way::Tap(share) => (0.0, f64::from(time > 1.0 && turned < share)),
         };
@@ -127,22 +130,21 @@ fn ride(world: &World, t: &Try) -> Told {
 }
 
 fn main() {
-    let pitches = [7.0, 10.0, 14.0, 18.0];
+    let pitches = [6.0, 9.0, 12.0, 15.0, 18.0, 22.0];
     let hills = pitches.map(hill);
     let ski = match std::env::var("SKI").as_deref() {
         Ok("carver") => SkiPreset::Carver,
         Ok("powder") => SkiPreset::Powder,
         _ => SkiPreset::AllMountain,
     };
-    let beats = [1.0, 1.2, 1.5, 1.8, 2.2];
+    let beats = [0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 1.8];
     let mut tries = Vec::new();
     let ways = [
         ("glide", Way::Glide),
         ("go", Way::Go),
+        ("go 60%", Way::Often(0.6)),
         ("slow 0.3", Way::Slow(0.3)),
-        ("slow 1", Way::Slow(1.0)),
         ("tap 0.25", Way::Tap(0.25)),
-        ("tap 0.5", Way::Tap(0.5)),
     ];
     for (_, way) in ways {
         for pitch in 0..pitches.len() {

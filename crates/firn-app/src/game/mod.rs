@@ -596,7 +596,8 @@ impl GameSession {
         self.render_cfg.medium = self.settings.tier.is_medium();
         self.render_cfg.storm = preset.murk as f32;
         self.render_cfg.snowfall = preset.falling_snow as f32;
-        let wind_mag = wind_from_preset(&preset).length() as f32;
+        let wind = wind_here(&self.settings, &preset);
+        let wind_mag = wind.length() as f32;
         self.render_cfg.wind = wind_mag.max(0.8);
         self.render_cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
         self.light_wardrobe();
@@ -614,7 +615,6 @@ impl GameSession {
         if self.ride.is_playing_back() {
             return;
         }
-        let wind = wind_from_preset(&preset);
         #[cfg(not(target_arch = "wasm32"))]
         if self.ride.is_recording() && self.ride.sim().is_some_and(|s| s.setup.wind != wind) {
             self.ride.stop_recording();
@@ -796,10 +796,19 @@ fn active_weather_preset(presets: &[WeatherPreset], settings: &UserSettings) -> 
     }
 }
 
+/// The wind of the weather. On a race hill the air is still: a head wind took 10 km/h
+/// off a slalom run, and times would only mean something in the same weather.
+fn wind_here(settings: &UserSettings, preset: &WeatherPreset) -> DVec3 {
+    if (settings.mountain()).is_some_and(|m| !m.courses.is_empty()) {
+        return DVec3::ZERO;
+    }
+    wind_from_preset(preset)
+}
+
 fn build_setup(settings: &UserSettings, preset: &WeatherPreset) -> Setup {
     Setup {
         ski: settings.ski,
-        wind: wind_from_preset(preset),
+        wind: wind_here(settings, preset),
         seed: preset.seed,
     }
 }

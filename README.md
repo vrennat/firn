@@ -120,6 +120,7 @@ Two more ride the pipes and walls of Halfmoon, see
 
 ```bash
 cargo run --release -p firn-world --example walls      # robots in the pipes of Halfmoon
+cargo run --release -p firn-world --example laps       # the same, played like a person: late and not always right
 cargo run --release -p firn-sim --example pipe         # 60 rides down a plain superpipe
 ```
 

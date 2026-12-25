@@ -26,18 +26,21 @@
         sides: 2.8,
         lanes: [
             (
-                name: "Short Fuse", tagline: "Slalom. Quick turns between single poles", level: Blue, x: 290, half: 15, drop: 71,
+                name: "Short Fuse", tagline: "Slalom. Quick turns between single poles", level: Red, x: 290, half: 15, drop: 101,
                 parts: [
-                    Slope(13, 24),
-                    Slope(6, 190),
-                    Slope(7, 190),
-                    Slope(5, 290),
+                    // Steep out of the start, flatter for the quick gates, a steep
+                    // pitch in the middle and a long way out.
+                    Slope(16, 24),
+                    Slope(9.5, 130),
+                    Slope(7, 165),
+                    Slope(11.5, 95),
+                    Slope(7.5, 280),
                     Slope(2, 30),
                     Slope(-5, 60),
                 ],
             ),
             (
-                name: "Long Reach", tagline: "Giant slalom. Long turns between panels, twice as fast", level: Red, x: 556, half: 19, drop: 120,
+                name: "Long Reach", tagline: "Giant slalom. Long, faster turns between panels", level: Red, x: 556, half: 19, drop: 120,
                 parts: [
                     Slope(16, 30),
                     Slope(9, 220),
@@ -52,15 +55,18 @@
     courses: [
         (
             id: "short-fuse", drop: 0, style: Slalom,
-            wand: 4, first: 26, last: 24, gate: 5, half: 14, penalty: 2, splits: [7, 14],
+            wand: 4, first: 24, last: 24, gate: 5, half: 14, penalty: 2, splits: [9, 19],
             set: [
-                Open(count: 6, step: 26, swing: 3.5),
-                Flush(count: 2, step: 26),
-                Open(count: 5, step: 31, swing: 4),
-                Delay(step: 36, out: 3.5),
-                Open(count: 1, step: 31, swing: 4),
-                Flush(count: 3, step: 28),
-                Open(count: 3, step: 30, swing: 3.5),
+                Open(count: 6, step: 21, swing: 2.2),
+                // Quick ones, close to the fall line, on the flatter part.
+                Open(count: 6, step: 18.5, swing: 0.8),
+                Flush(count: 2, step: 25, long: 8, across: 2),
+                // The steep pitch: rounder turns, then a gate that makes them wait.
+                Open(count: 4, step: 24.5, swing: 3),
+                Delay(step: 31, out: 1.5),
+                Open(count: 4, step: 22, swing: 2),
+                Flush(count: 3, step: 25, long: 8, across: 2),
+                Open(count: 2, step: 20, swing: 1.5),
             ],
         ),
         (
