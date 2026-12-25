@@ -199,7 +199,8 @@ Rendering, animation and audio stay as modules inside `firn-app` until one
 needs to be shared.
 
 Traits appear only where two implementations exist: `Haptics` (per platform),
-`Storage` (files or browser storage) and `Clock` (real or fixed for capture).
+`Storage` (files or browser storage), `Clock` (real or fixed for capture) and
+`Link` (a connection to another player: TCP, or one inside a test).
 The elastic and plastic snow laws are an enum switch, kept for the comparison
 test in stage 2.
 
@@ -937,9 +938,11 @@ clock runs from the wand to the finish. A missed gate adds 2 s and is shown at o
 poles bend when they are hit and cost nothing. Time, best time and the split against
 the best run show only here, and best runs are kept with the settings. Restart goes
 back to the start gate. Gates are data (`courses` in the place's file) and never touch
-the ground or the simulation. Gates stand 26 to 54 m apart, two to four times as far
-as real ones, because this skier needs about 1.8 s for a turn 4 m across.
-`docs/courses.md` has the measurements.
+the ground or the simulation. The air is still there in every weather. The slalom falls
+105 m on 7 to 11.5° with gates 18.5 to 31 m apart, about twice as far as real ones: this
+skier gets 2.7 m across in a turn of 1.2 s. Somebody with full stick, a quarter of a
+second late and go held 60% of the time skis it at about 50 km/h and misses one of its
+28 gates. `docs/courses.md` has the measurements.
 
 A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
 rollover to 38°, a compression, a banked gully, moguls, a powder field over a
@@ -1301,6 +1304,12 @@ to zero. The numbers are in `data/haptics.ron`.
   and ski positions, forces and exact input. It names the place. The newest 40
   are kept.
   `firn --review FILE` skis one again.
+- **Another player** (native builds, only with `--host` or `--join ADDRESS`): on
+  the same local network, mountain and snow, the other person is drawn as a real
+  skier about 0.12 s late. Nobody collides, and they fade when close. They never
+  change your own run. A small line in the corner tells whether you are together,
+  and an arrow with the distance points to them when they are out of the picture
+  or over 40 m away. See `docs/multiplayer.md`.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,
   live parameter editing, two parameter slots with a one-button swap from the
   same starting state, and input recording.

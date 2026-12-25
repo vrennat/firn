@@ -1,14 +1,19 @@
 //! Lets robots race on every course and tells how it went:
 //! `cargo run --release -p firn-world --example course`.
+//! First a player with full stick who reacts late, then robots with a steady hand.
 //! `PLACE=file` reads another place, `COURSE=1` races on one course only,
-//! `SKI=powder` changes the skis, `GATES=1` prints every gate and `THREADS=2` keeps
-//! to two cores.
+//! `WEATHER=2` takes the snow of another weather and `SKI=powder` other skis.
+//! `RUNS=20` sets how often the player skis it, `ROOM=1.4` how much room they leave
+//! beside a pole, and `ROBOTS=0` leaves the robots out. `GATES=1` prints every gate
+//! and `THREADS=2` keeps to two cores.
 
 use std::sync::Arc;
 
 use firn_sim::ski::SkiPreset;
+use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_world::course::Course;
+use firn_world::course::player::Player;
 use firn_world::course::racer::{Racer, Told};
 use firn_world::park::trial::share;
 use firn_world::{Mountain, World, mountain};
@@ -36,22 +41,85 @@ fn ten_runs(world: &World, course: &Course, ski: SkiPreset) {
     );
 }
 
+fn set<T: std::str::FromStr>(name: &str) -> Option<T> {
+    std::env::var(name).ok().and_then(|v| v.parse().ok())
+}
+
+/// Many runs of a person with a pad.
+fn players(world: &World, course: &Course, ski: SkiPreset, runs: u64) {
+    let all: Vec<_> = (0..runs)
+        .map(|run| Player {
+            ski,
+            run,
+            room: set("ROOM").unwrap_or(Player::default().room),
+            ..Player::default()
+        })
+        .collect();
+    let told = share(&all, |p| p.ski(world, course));
+    let mut times: Vec<f64> = told.iter().filter_map(|t| t.time).collect();
+    times.sort_by(f64::total_cmp);
+    let clean = (told.iter()).filter(|t| t.time.is_some() && t.missed.is_empty());
+    let n = times.len().max(1) as f64;
+    let mean = times.iter().sum::<f64>() / n;
+    let off = times.iter().map(|t| (t - mean).powi(2)).sum::<f64>();
+    let share_of = |f: &dyn Fn(&Told) -> f64| told.iter().map(f).sum::<f64>() / runs as f64;
+    println!(
+        "  a player with full stick, {:?} s late, go {:.0}%: {} of {runs} finish, {} clean, {:.1} missed a run",
+        Player::default().react,
+        Player::default().go * 100.0,
+        times.len(),
+        clean.count(),
+        share_of(&|t| t.missed.len() as f64),
+    );
+    println!(
+        "    {:.1} to {:.1} s, middle {:.1}, mean {mean:.1}, standard deviation {:.1}; stick full {:.0}%",
+        times.first().unwrap_or(&f64::NAN),
+        times.last().unwrap_or(&f64::NAN),
+        times.get(times.len() / 2).unwrap_or(&f64::NAN),
+        (off / (n - 1.0)).sqrt(),
+        share_of(&|t| t.full) * 100.0,
+    );
+    let mut missed = vec![0; course.gates.len()];
+    (told.iter().flat_map(|t| &t.missed)).for_each(|&n| missed[n - 1] += 1);
+    let fell: Vec<_> = told
+        .iter()
+        .filter_map(|t| t.fell)
+        .map(|s| s as i32)
+        .collect();
+    println!("    missed at each gate {missed:?}, fell at {fell:?} m");
+    let speeds: Vec<_> = (0..course.gates.len())
+        .map(|i| {
+            let all: Vec<f64> = told
+                .iter()
+                .filter_map(|t| t.speeds.get(i))
+                .copied()
+                .collect();
+            (all.iter().sum::<f64>() / all.len().max(1) as f64 * 3.6) as i32
+        })
+        .collect();
+    println!("    km/h at each gate {speeds:?}");
+}
+
 fn main() {
-    let set = |name: &str| std::env::var(name).ok();
-    let place = match set("PLACE") {
+    let place = match set::<String>("PLACE") {
         Some(file) => {
             let text = std::fs::read_to_string(&file).expect("a place file");
             Arc::new(Mountain::parse("clatter", &text, &[]).expect("a place"))
         }
         None => mountain("clatter").expect("a race hill").clone(),
     };
-    let world = World::build(&place).expect("a world");
-    let ski = match set("SKI").as_deref() {
+    let mut world = World::build(&place).expect("a world");
+    if let Some(n) = set::<usize>("WEATHER") {
+        let weather = &firn_sim::weather::presets()[n];
+        println!("Weather: {}", weather.name);
+        world.apply_conditions(weather, &SnowTuning::default());
+    }
+    let ski = match set::<String>("SKI").as_deref() {
         Some("carver") => SkiPreset::Carver,
         Some("powder") => SkiPreset::Powder,
         _ => SkiPreset::AllMountain,
     };
-    let only: Option<usize> = set("COURSE").and_then(|v| v.parse().ok());
+    let only: Option<usize> = set("COURSE");
     for (i, course) in place.courses.iter().enumerate() {
         if only.is_some_and(|n| n != i + 1) {
             continue;
@@ -67,9 +135,14 @@ fn main() {
             course.gates.len(),
             course.finish - course.start
         );
+        let runs = set("RUNS").unwrap_or(50);
+        players(&world, course, ski, runs);
+        if set::<u8>("ROBOTS") == Some(0) {
+            continue;
+        }
         ten_runs(&world, course, ski);
         let mut robots = Vec::new();
-        for go in [60.0, 0.0] {
+        for go in [60.0, 16.0, 14.0, 0.0] {
             for lead in [0.8, 1.0, 1.2, 1.4] {
                 for gain in [2.0, 4.0, 8.0] {
                     for wide in [1.0, 1.4, 1.8] {
@@ -101,8 +174,8 @@ fn main() {
         );
         for (r, t) in rows.iter().take(8) {
             println!(
-                "  go {} lead {:.2} gain {:.0} wide {:.2}: {:6.2} s, missed {:?}, at {:?}",
-                r.go > 0.0,
+                "  go below {:.0} m/s, lead {:.2} gain {:.0} wide {:.2}: {:6.2} s, missed {:?}, at {:?}",
+                r.go,
                 r.lead,
                 r.gain,
                 r.wide,
@@ -120,7 +193,7 @@ fn main() {
             .flat_map(|t| &t.missed)
             .for_each(|&n| missed[n - 1] += 1);
         println!("  robots that missed each gate: {missed:?}");
-        if set("GATES").is_some() {
+        if set::<u8>("GATES").is_some() {
             let best = rows[0].1;
             for (i, g) in course.gates.iter().enumerate() {
                 println!(

@@ -36,7 +36,7 @@ struct Skier {
     table: Table,
 }
 
-fn dual_quat(m: Mat4) -> [Vec4; 2] {
+pub fn dual_quat(m: Mat4) -> [Vec4; 2] {
     let mut q = Quat::from_mat4(&m).normalize();
     if q.w < 0. {
         q = -q;

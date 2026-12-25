@@ -4,10 +4,12 @@
 //! [`set`] turns a course setter's figures into gates and the line a tidy skier
 //! takes through them. [`clock`] watches a skier: which gates were passed, the
 //! splits and the time. [`poles`] bend when they are hit. [`racer`] holds robots
-//! that ski a course.
+//! that ski a course with a steady hand, [`player`] robots that ski it like a
+//! person: full stick from side to side, and late.
 
 pub mod clock;
 pub(crate) mod dye;
+pub mod player;
 pub mod poles;
 pub mod racer;
 pub mod set;
@@ -224,9 +226,10 @@ impl Course {
         self.way.nearest((x, z)).1.abs() < self.plan.half + 12.0
     }
 
-    /// Every pole: where, whose gate, and whether skiers turn around it.
+    /// Every pole: where, whose gate, and whether skiers turn around it. In a gate
+    /// down the hill they turn around both.
     pub fn poles(&self) -> impl Iterator<Item = (&Gate, (f64, f64), bool)> {
-        (self.gates.iter()).flat_map(|g| [(g, g.poles[0], true), (g, g.poles[1], false)])
+        (self.gates.iter()).flat_map(|g| [(g, g.poles[0], true), (g, g.poles[1], g.end > g.at)])
     }
 }
 

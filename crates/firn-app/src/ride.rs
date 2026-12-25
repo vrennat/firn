@@ -393,7 +393,6 @@ impl Ride {
     }
 
     /// The latest start: its number, where, and whether old tracks were kept.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn start(&self) -> (u64, Spawn, bool) {
         (self.start, self.spawned, self.again)
     }
