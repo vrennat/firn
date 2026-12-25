@@ -74,6 +74,13 @@ impl Ride {
         self.guest.waiting.extend(strips.into_iter().take(room));
     }
 
+    /// Tracks that still wait are drawn, but no longer pressed into the snow.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn only_show(&mut self) {
+        let waiting = self.guest.waiting.iter_mut();
+        waiting.for_each(|(_, felt)| *felt = false);
+    }
+
     /// Drops the tracks that still wait: whoever made them is gone.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn part(&mut self) {

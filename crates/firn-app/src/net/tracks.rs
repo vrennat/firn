@@ -305,6 +305,11 @@ impl Tracks {
         }
         let new = self.strips.drain(..).map(|s| (s, felt));
         self.waiting.extend(new);
+        if !felt {
+            // Whoever wants tracks only seen feels none from now on.
+            self.waiting.iter_mut().for_each(|(_, felt)| *felt = false);
+            ride.only_show();
+        }
         let count = ride.room().min(self.waiting.len());
         ride.follow(self.waiting.drain(..count));
     }

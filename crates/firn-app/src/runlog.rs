@@ -387,6 +387,18 @@ fn events(out: &mut String, s: &Snapshot) {
     }
 }
 
+/// More ticks or tracks than this in one frame, or ticks in one run, only a damaged
+/// log has: a frame is at most 50 ticks, and a log ends after some hours.
+const MOST_OF_FRAME: usize = 1000;
+const MOST_TICKS: usize = 50_000_000;
+
+/// Whether every number in this is one to reckon with.
+fn finite(what: &impl Serialize) -> bool {
+    let name = |c: char| c.is_alphanumeric() || c == '_';
+    ron::to_string(what)
+        .is_ok_and(|text| !text.split(|c| !name(c)).any(|w| w == "NaN" || w == "inf"))
+}
+
 /// A run read back.
 #[derive(Debug)]
 pub struct Run {
@@ -403,6 +415,7 @@ impl Run {
         let mut legs: Vec<(Start, Vec<InputFrame>)> = Vec::new();
         let mut changes: Vec<Vec<(usize, Change)>> = Vec::new();
         let mut coming: Vec<(usize, Change)> = Vec::new();
+        let mut length = 0;
         for (n, line) in text.lines().enumerate() {
             let bad = |what: &str| format!("line {}: {what}", n + 1);
             if let Some(ron) = line.strip_prefix("# ") {
@@ -411,9 +424,15 @@ impl Run {
                     if !h.snow.sound() {
                         return Err(bad("no snow is like that"));
                     }
+                    if !finite(&h.skier) || !finite(&h.setup) {
+                        return Err(bad("no skier is like that"));
+                    }
                     header = Some(h);
                 } else {
                     let start: Start = ron::from_str(ron).map_err(|e| bad(&e.to_string()))?;
+                    if !finite(&start) {
+                        return Err(bad("no place is like that"));
+                    }
                     legs.push((start, Vec::new()));
                     changes.push(Vec::new());
                 }
@@ -430,6 +449,9 @@ impl Run {
                     code => Change::Track(Strip::from_code(code).ok_or_else(|| bad("track"))?),
                 };
                 coming.push((tick, change));
+                if coming.len() > MOST_OF_FRAME {
+                    return Err(bad("too many tracks for a frame"));
+                }
                 continue;
             }
             if line.starts_with("tick,") {
@@ -448,7 +470,14 @@ impl Run {
             let before = ticks.len();
             for part in input.split(';') {
                 let (n, frame) = read_input(part).ok_or_else(|| bad("input"))?;
+                if ticks.len() - before + n > MOST_OF_FRAME {
+                    return Err(bad("too long for a frame"));
+                }
                 ticks.extend(std::iter::repeat_n(frame, n));
+            }
+            length += ticks.len() - before;
+            if length > MOST_TICKS {
+                return Err(bad("too long for a run"));
             }
             // Each came before a tick of this very frame.
             if coming
@@ -632,6 +661,11 @@ impl Seen {
 
 /// Skis a logged run again, as it was and with the gains of this build.
 pub fn review(path: &Path) -> Result<(), String> {
+    // The game stops writing a little after the largest size.
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > 2 * LARGEST as u64 {
+        return Err("the log is too large".into());
+    }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let run = Run::parse(&text)?;
     let h = &run.header;
@@ -710,6 +744,43 @@ mod tests {
         let tune = SkierTuning::default();
         let read: SkierTuning = ron::from_str(&ron::to_string(&tune).unwrap()).unwrap();
         assert_eq!(read, tune);
+    }
+
+    #[test]
+    fn a_damaged_log_is_refused_not_skied() {
+        let log = |skier: SkierTuning, z: f64, rest: &str| {
+            let header = Header {
+                version: 4,
+                place: TEST_HILL.into(),
+                mountain: None,
+                drop_index: 0,
+                setup: Setup::default(),
+                skier,
+                snow: SnowTuning::default(),
+                gets_up: true,
+            };
+            let mut start = Start {
+                spawn: crate::net::tests::start(8.0),
+                again: false,
+                clean: false,
+            };
+            start.spawn.z = z;
+            let mut text = String::new();
+            comment(&mut text, &header);
+            comment(&mut text, &start);
+            Run::parse(&(text + rest)).map(|run| run.legs[0].1.len())
+        };
+        let good = SkierTuning::default;
+        let row = "2,0.002,2*0/0/0/0/0/0/0\n";
+        assert_eq!(log(good(), 70.0, row), Ok(2));
+        assert!(log(good(), f64::NAN, row).is_err());
+        let mut bad = good();
+        bad.stance_width[0] = f64::INFINITY;
+        assert!(log(bad, 70.0, row).is_err());
+        let long = ["1000*0/0/0/0/0/0/0"; 64].join(";");
+        assert!(log(good(), 70.0, &format!("2,0.002,{long}\n")).is_err());
+        let clears = "+0 clear\n".repeat(1024);
+        assert!(log(good(), 70.0, &(clears + row)).is_err());
     }
 
     /// A log is only worth keeping if the run can be skied again from it.
