@@ -502,13 +502,18 @@ fn a_flip_is_a_body_that_holds_together() {
         (0., -2.),
     ];
     let (mut read, mut turning, mut names, mut off) = (0, 0, vec![], vec![]);
-    for ((track, i), (spin, flip)) in jumps.zip(turns.into_iter().cycle()) {
+    // Some let go in time, some too early or too late.
+    let tries = jumps
+        .zip(turns.into_iter().cycle())
+        .flat_map(|t| [0.4, 0.7, 1.].map(|until| (t, until)));
+    for (((track, i), (spin, flip)), until) in tries {
         let stunt = Stunt {
             spin,
             flip,
             pace: 1.,
             pop: true,
             push: 0.05,
+            until,
             ..Default::default()
         };
         let mut partner = Partner::default();
