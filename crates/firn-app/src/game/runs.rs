@@ -377,21 +377,25 @@ impl GameSession {
 }
 
 fn build_drop_infos(world: &World) -> Vec<DropInfo> {
-    let valley_y = world.ground().iter().copied().fold(f32::INFINITY, f32::min) as f64;
-    let about = |(dp, drop): (&firn_world::DropPoint, &firn_world::Descent)| {
+    let mountain = world.mountain();
+    let about = |(i, dp): (usize, &firn_world::DropPoint)| {
+        // A course ends at its finish, any other drop where its line ends.
+        let course = mountain.courses.iter().find(|c| c.plan.drop == i);
+        let end = course.map(|c| c.way.at(c.finish, 0.0));
+        let end = end.or_else(|| mountain.route(i).last());
+        let low = end.map_or(dp.position.y, |(x, z)| world.height(x, z));
         let s = world.surface(dp.position.x, dp.position.z);
         let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees().round() as i32;
         DropInfo {
             name: dp.name.clone(),
             elevation_m: dp.position.y.round() as i32,
-            vertical_m: (dp.position.y - valley_y).max(0.0).round() as i32,
+            vertical_m: (dp.position.y - low).max(0.0).round() as i32,
             pitch_deg: pitch,
-            tagline: drop.note.clone(),
+            tagline: mountain.drops[i].note.clone(),
             is_test_hill: false,
         }
     };
-    let drops = world.drop_points().iter().zip(&world.mountain().drops);
-    drops.map(about).collect()
+    world.drop_points().iter().enumerate().map(about).collect()
 }
 
 /// What is shown until the mountain is loaded.
@@ -419,5 +423,30 @@ fn test_hill_info() -> DropInfo {
         pitch_deg: 25,
         tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully".into(),
         is_test_hill: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_start_shows_the_height_of_its_own_run() {
+        for place in firn_world::mountains() {
+            let world = World::build(place).unwrap();
+            let falls: Vec<_> = build_drop_infos(&world)
+                .iter()
+                .map(|d| (d.name.clone(), d.vertical_m))
+                .collect();
+            println!("{}: {falls:?}", place.name);
+            let (low, high) = place.heights;
+            let all = (high - low) as i32 + 25;
+            assert!(falls.iter().all(|f| (20..=all).contains(&f.1)), "{falls:?}");
+            if place.id == "clatter" {
+                // The slalom is the shorter one.
+                assert!((90..110).contains(&falls[0].1), "{falls:?}");
+                assert!((115..130).contains(&falls[1].1), "{falls:?}");
+            }
+        }
     }
 }
