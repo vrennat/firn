@@ -117,7 +117,13 @@ fn thrown(snow: SnowPreset, slope: f64) -> [i32; 5] {
             };
             let mut sim = Sim::with_tuning(&hill, spawn, Setup::default(), knobs::tuned());
             for i in 0..8000 {
-                let side = |i: usize| if i / beat % 2 == 0 { 1.0 } else { -1.0 };
+                let side = |i: usize| {
+                    if (i / beat).is_multiple_of(2) {
+                        1.0
+                    } else {
+                        -1.0
+                    }
+                };
                 let (l, r) = match way {
                     0 => (side(i), 0.0),
                     1 => (side(i), side(i)),

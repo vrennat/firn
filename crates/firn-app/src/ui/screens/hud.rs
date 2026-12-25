@@ -330,7 +330,11 @@ pub(super) fn draw_skiing(
             items.push((PromptGlyph::Go, "Go"));
         } else {
             items.push((PromptGlyph::Slow, "Slow, + Turn: Stop"));
-            items.push((PromptGlyph::Crouch, "Hold, Let Go: Pop"));
+            items.push((PromptGlyph::Pop, "Pop"));
+            // The keyboard has no keys for it.
+            if device == InputDevice::Gamepad {
+                items.push((PromptGlyph::Shift, "Weight"));
+            }
         }
         let restart = if session.ride.pin().is_some() {
             "Return to Pin"

@@ -40,7 +40,6 @@ fn main() {
     };
     let go = InputFrame::from_axes(0.0, 0.0, 1.0, 0.0, Buttons::default());
     let nothing = InputFrame::default();
-    let crouch = InputFrame::default().with_body(-1.0, 0.0);
     let snows = [
         ("firm", SnowPreset::FirmGroomed),
         ("powder", SnowPreset::SettledPowder),
@@ -84,7 +83,7 @@ fn main() {
         }
     }
 
-    println!("\nCrouch and let go: seconds in the air, height of the body and m/s lost.");
+    println!("\nCrouch and flick up: seconds in the air, height of the body and m/s lost.");
     for (name, snow) in snows {
         for (slope, speed) in [(0.0, 5.0), (12.0, 10.0), (20.0, 18.0)] {
             let hill = Plane::preset(slope, snow);
@@ -101,8 +100,12 @@ fn main() {
                 let rest = height(&sim);
                 let (mut air, mut high) = (0.0, 0.0_f64);
                 for i in 0..2500 {
-                    let down = (i as f64) * TICK < held;
-                    sim.step(&hill, if down { &crouch } else { &nothing });
+                    let body = match i as f64 * TICK - held {
+                        since if since < 0.0 => -1.0,
+                        0.0..0.1 => 1.0,
+                        _ => 0.0,
+                    };
+                    sim.step(&hill, &nothing.with_body(body, 0.0));
                     if sim.snapshot().mode == SkierMode::Airborne {
                         air += TICK;
                     }
