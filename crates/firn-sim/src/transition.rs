@@ -410,6 +410,8 @@ struct Seen {
 const STEP: f64 = 0.02;
 /// Metres at the outer edge over which a shape gives way to the hill.
 pub const MARGIN: f64 = 3.0;
+/// Past the ends of a shape the ground is the hill's again after this far, m.
+const RUN_OUT: f64 = 24.0;
 
 /// Level place of a point in a shape, each value with its slope along `a` and `b`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -866,7 +868,9 @@ impl Shape {
         let top = self.floor(a) + front * p.tall[0] * self.curve.height;
         // A bank of about 27 degrees at its steepest.
         let far = 3.5 * fabs(top - hill) + 8.0;
-        let share = rise(0.0, far, out).0;
+        // The floor goes on in the same slope past both ends. A hill that bends away
+        // from that has it back soon, or a rise below a pipe would become a trench.
+        let share = fmax(rise(0.0, far, out).0, rise(0.0, RUN_OUT, ends).0);
         (share < 1.0).then_some((top + (hill - top) * share, share))
     }
 
@@ -1178,6 +1182,25 @@ mod tests {
                     spot.off
                 );
             }
+        }
+    }
+
+    /// Below a pipe a hill may rise so that everybody stops there. The ground under
+    /// the shape once ran on down through that rise, as a trench with a cliff at its end.
+    #[test]
+    fn a_rise_below_a_pipe_stays_whole() {
+        let shape = Shape::new(superpipe()).unwrap();
+        let Form::Pipe { length, .. } = shape.plan.form else {
+            unreachable!()
+        };
+        for past in [26, 35, 45, 55, 65] {
+            let (x, z) = shape.world(length + f64::from(past), 0.0);
+            let hill = shape.floor(length) + 0.4 * f64::from(past);
+            let y = shape.bed(x, z, hill).map_or(hill, |b| b.0);
+            assert!(
+                (y - hill).abs() < 0.01,
+                "{y} for {hill} {past} m past the end"
+            );
         }
     }
 

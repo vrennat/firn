@@ -64,6 +64,8 @@ fn every_part_is_clean_slow_fast_and_crooked() {
                 let off = (told.far - jump.distance).abs();
                 told.fall < jump.soft + 0.5 && off < 1.5 + 0.2 * jump.distance
             }
+            // A pop with the stick over for the next berm is a spin, and goes higher.
+            Sort::Turns { .. } if entry.pop => told.fall < 3.2,
             _ => told.fall < 2.4,
         };
         if !good {

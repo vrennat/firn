@@ -5,6 +5,9 @@ use crate::math::{ceil, lerp};
 use crate::snow::{CELL, Parcel, SnowTiles, Spray, SurfaceKind, Thrown};
 use crate::terrain::Terrain;
 
+/// A body that comes down faster than this throws up a burst of snow, m/s.
+const BURST: f64 = 2.5;
+
 #[derive(Clone, Copy, Default)]
 struct Print {
     body: usize,
@@ -16,6 +19,8 @@ struct Print {
     depth: f64,
     radius: f64,
     speed: f64,
+    /// Speed into the snow, m/s.
+    closing: f64,
     slip: DVec3,
     rho: f64,
     broken: bool,
@@ -215,6 +220,7 @@ impl Contacts {
             depth: d,
             radius: r,
             speed: closing + speed * if ski { 0.12 } else { 0.2 },
+            closing,
             slip,
             rho: load.rho,
             broken,
@@ -337,6 +343,14 @@ impl Contacts {
         h: f64,
     ) {
         rag.trace.lift(h);
+        let hardest =
+            (self.prints[..self.counts[0]].iter()).max_by(|a, b| a.closing.total_cmp(&b.closing));
+        if let Some(print) = hardest.filter(|p| p.closing > BURST)
+            && rag.blows[2].new_blow(print.closing)
+        {
+            let end = rag.bodies[print.body].pose.point(print.local);
+            rag.displaced += print.burst(end, tiles, spray, &mut rag.rng);
+        }
         for print in self.prints[..self.counts[0]]
             .iter()
             .chain(&self.skis[..self.counts[1]])
@@ -395,6 +409,37 @@ impl Contacts {
 }
 
 impl Print {
+    /// Snow bursts up all round where the body comes down hard. Returns its mass, kg.
+    fn burst(&self, end: DVec3, tiles: &mut SnowTiles, spray: &mut Spray, rng: &mut Pcg32) -> f64 {
+        const PARCELS: usize = 24;
+        // Whole steps of the ledger, as for the marks.
+        let mass = (0.012 * (self.closing - BURST)).min(0.12);
+        let share = crate::math::floor(mass / (CELL * CELL) * 4096.) / 4096.;
+        let across = self.n.cross(DVec3::Z).normalize_or(DVec3::X);
+        let along = across.cross(self.n);
+        for i in 0..PARCELS {
+            let turn = crate::math::TAU * (i as f64 + rng.unit()) / PARCELS as f64;
+            let out = across * crate::math::cos(turn) + along * crate::math::sin(turn);
+            let foot = end - self.n * self.radius + out * (self.radius + 0.1);
+            tiles.edit(foot.x, foot.z, |cell| cell.mass -= share as f32);
+            let up = self.n * (0.3 + 0.7 * rng.unit()) + out * 0.5;
+            let span = across * 0.1;
+            spray.throw(Thrown {
+                edge: [foot - span, foot + span],
+                previous_edge: [foot - span, foot + span],
+                span: 0.03,
+                parcel: Parcel {
+                    position: foot + self.n * 0.05,
+                    velocity: self.slip * 0.6 + up * self.closing.min(9.),
+                    mass: share * CELL * CELL,
+                    density: self.rho.min(200.),
+                    age: 0.,
+                },
+            });
+        }
+        share * CELL * CELL * PARCELS as f64
+    }
+
     /// How much speed this snow takes from a body on it, m/s².
     fn loss(&self, [firm, powder, ice]: &[Slide; 3], speed: f64) -> f64 {
         let steep = crate::math::smoothstep(0.92, 0.72, self.n.y);

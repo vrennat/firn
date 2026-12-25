@@ -24,7 +24,7 @@ pub use hips::HipTuning;
 pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
-pub use tricks::{Air, Landed, Shown, Trick, TrickSnap, TrickTuning, Tricks};
+pub use tricks::{Air, Landed, Trick, TrickSnap, TrickTuning, Tricks};
 pub use tuning::SkierTuning;
 
 use crate::grind::Grind;
@@ -125,7 +125,11 @@ impl Skier {
         Self {
             // About the spine: trunk and head 0.4, and 4 kg an arm held out with
             // the poles, 0.4 m away.
-            upper: body(40.0, DVec3::new(2.3, 1.7, 2.2), DVec3::new(0.0, 0.03, 0.03)),
+            upper: body(
+                40.0,
+                DVec3::new(2.3, tricks::CHEST, 2.2),
+                DVec3::new(0.0, 0.03, 0.03),
+            ),
             pelvis: body(18.0, DVec3::new(0.24, 0.22, 0.24), DVec3::ZERO),
             feet: [foot; 2],
             skis: [ski(), ski()],
@@ -233,6 +237,7 @@ impl Skier {
         self.grind.reset();
         self.ride = Ride::default();
         self.tricks = Tricks::default();
+        self.upper.inertia.y = tricks::CHEST;
         self.drive = Drive::default();
         self.tuck = 0.0;
         self.legs = [Leg::default(); 2];
@@ -246,9 +251,17 @@ impl Skier {
         ride.step(self, input.steer(), scene.terrain, dt);
         self.ride = ride;
         let mut tricks = self.tricks;
-        tricks.step(self, input, dt);
+        tricks.step(self, input, scene.terrain, dt);
         self.tricks = tricks;
         let input = &tricks.quiet(input);
+        if let Some(arms) = tricks.arms() {
+            // Arms go in and out without a push from outside.
+            let chest = &mut self.upper;
+            let long = chest.pose.up();
+            let spin = chest.spin.dot(long);
+            chest.spin += long * (spin * (chest.inertia.y / arms - 1.0));
+            chest.inertia.y = arms;
+        }
         let mut grind = core::mem::take(&mut self.grind);
         let input = &grind.prepare(self, input, scene.terrain, dt);
         let mut control = core::mem::take(&mut self.control);
@@ -302,19 +315,18 @@ impl Skier {
             self.upper.mass + self.pelvis.mass,
         );
         let hand = grind.hand(self, &drive, [on_pelvis.1, on_upper.1], hand);
+        let hand = hand.eased(self.tricks.held());
         self.outside = Outside { drag, hand };
         // Turning in the air. The parts together get no push from it.
         let middle = (self.com(), self.velocity());
-        let turns = |b: &Body| self.ride.turns(&self.tune.ride, b, middle);
-        let turn = [
-            turns(&self.upper),
-            turns(&self.pelvis),
-            turns(&self.feet[0]),
-            turns(&self.feet[1]),
-        ];
+        let given = hand.upper + hand.pelvis + hand.skis;
+        let mut turn = self.tricks.turns(self, given);
+        for (turn, body) in turn.iter_mut().zip(self.bodies()) {
+            let ride = self.ride.turns(&self.tune.ride, body, middle);
+            *turn = (turn.0 + ride.0, turn.1 + ride.1);
+        }
         let left_over: DVec3 = turn.iter().map(|t| t.0).sum::<DVec3>() / self.mass();
-        let slows = self.tricks.slows(&self.tune.tricks, middle.1);
-        let drift = self.ride.drift() + slows - left_over;
+        let drift = self.ride.drift() - left_over;
         let masses = [self.upper.mass, self.pelvis.mass];
         let share = masses[0] / (masses[0] + masses[1]);
 
