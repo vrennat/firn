@@ -333,3 +333,93 @@ fn small_bent_firs_give_way_and_tall_ones_do_not() {
     });
     assert!(small > 5 && tall > 5, "{small} small and {tall} tall");
 }
+
+#[test]
+fn icefall_front_blocks_a_skier_at_snow_level() {
+    let w = world();
+    let mut tested = 0;
+    for ice in w.props.things.iter().filter(|t| t.model == Model::Icefall) {
+        for i in -6..=6 {
+            let x = f64::from(i) / 10.;
+            // Centre of the lower column, in the model's local coordinates.
+            let z = 0.25 + 0.13 * (1. - (x / 0.75).powi(2));
+            let mut p = ice.point(DVec3::new(x, 0., z));
+            p.y = w.height(p.x, p.z) + 0.85;
+            if p.y > ice.position.y + 0.75 * ice.size {
+                continue;
+            }
+            let mut inside = false;
+            w.props.solids(p.x, p.z, 0.2, &mut |o| {
+                inside |= o.kind == ObstacleKind::Rock && p.distance(o.position) <= o.radius + 0.2;
+            });
+            assert!(inside, "gap in ice at {p:?}, column x={x}");
+            tested += 1;
+        }
+    }
+    assert!(tested >= 13);
+}
+
+#[test]
+fn refuge_deck_supports_the_skiers_path() {
+    let w = world();
+    let house = w
+        .props
+        .things
+        .iter()
+        .find(|t| t.model == Model::Refuge)
+        .unwrap();
+    // Mount Firn, Kestrel Comb, run 6a2d5 at 54.37 s.
+    assert!(w.props.deck(1535.672, 1250.383).is_some());
+    let blocked = |x, z| {
+        let p = house.point(DVec3::new(x, 0.6, z));
+        let mut hit = false;
+        w.props.solids(p.x, p.z, 0.1, &mut |o| {
+            hit |= o.kind == ObstacleKind::Tree && o.position.y + o.height >= p.y;
+        });
+        hit
+    };
+    assert!(blocked(0., 10.2) && blocked(3.6, 7.8));
+    assert!(!blocked(0., 7.4) && !blocked(6., 7.4));
+    let off = house.point(DVec3::new(6.3, 0., 7.4));
+    assert!(w.props.deck(off.x, off.z).is_none());
+    for x in [-5.9, 0., 5.9] {
+        for z in [4.5, 7.4, 10.2] {
+            let deck = house.point(DVec3::new(x, 0.23, z));
+            let ground = w.height(deck.x, deck.z);
+            assert!(ground >= deck.y - 1e-5, "{deck:?} over {ground}");
+        }
+    }
+}
+
+#[test]
+fn ski_across_the_refuge_deck_between_the_house_and_tables() {
+    use firn_sim::{sim::Sim, snapshot::SkierMode};
+    let w = world();
+    let house = w
+        .props
+        .things
+        .iter()
+        .find(|t| t.model == Model::Refuge)
+        .unwrap();
+    let start = house.point(DVec3::new(-4., 0.23, 6.2));
+    let heading = (house.point(DVec3::new(4., 0.23, 6.2)) - start).normalize();
+    let mut sim = Sim::new(
+        w,
+        Spawn {
+            x: start.x,
+            z: start.z,
+            heading,
+            speed: 8.,
+        },
+        Default::default(),
+    );
+    for _ in 0..1000 {
+        sim.step(w, &Default::default());
+        let s = sim.snapshot();
+        assert_eq!(s.mode, SkierMode::Skiing);
+        for ski in &s.skis {
+            assert!(ski.pose.p.y > start.y - 0.04);
+        }
+    }
+    assert!((sim.snapshot().com - start).dot(heading) > 6.);
+}

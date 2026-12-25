@@ -265,6 +265,15 @@ impl Terrain for World {
         };
         let mut point = self.side.mountain.curved.over(hill, x, z);
         self.rails.heap(x, z, &mut point);
+        if let Some(height) = self.props.deck(x, z)
+            && height > point.height
+        {
+            point = SurfacePoint {
+                height,
+                dhdx: 0.,
+                dhdz: 0.,
+            };
+        }
         point
     }
     fn rails(&self) -> &[Rail] {
@@ -275,6 +284,10 @@ impl Terrain for World {
         (!shapes.list.is_empty()).then_some(shapes)
     }
     fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        if self.props.deck(x, z).is_some() {
+            out.clone_from(&self.snow.deck);
+            return;
+        }
         let p = self.snow.parts(x, z);
         if let Some(park) = &self.side.park {
             let (lanes, open) = park.snow(x, z);
@@ -290,6 +303,9 @@ impl Terrain for World {
         }
     }
     fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        if self.props.deck(x, z).is_some() {
+            return self.snow.deck.surface;
+        }
         let parts = self.snow.parts(x, z);
         if let Some(park) = &self.side.park {
             let (lanes, open) = park.snow(x, z);

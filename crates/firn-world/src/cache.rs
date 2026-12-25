@@ -149,7 +149,7 @@ impl World {
                 .map(|&y| Sample { y, amplitude: 0. })
                 .collect(),
             land: maps::derive(&side),
-            snow: snow::Snow::bare(side.m()),
+            snow: snow::Snow::bare(side.m(), &Default::default()),
             side,
             horizon,
             placement: Default::default(),

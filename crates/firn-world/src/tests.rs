@@ -275,7 +275,7 @@ fn winter() -> WeatherPreset {
 fn scheduling_preserves_snow() {
     let mut w = World::from_bytes(world().mountain(), &world().to_bytes()).unwrap();
     w.apply_with_workers(&winter(), &SnowTuning::default(), 1);
-    let serial = std::mem::replace(&mut w.snow, snow::Snow::bare(1));
+    let serial = std::mem::replace(&mut w.snow, snow::Snow::bare(1, &SnowTuning::default()));
     let grid = std::mem::take(&mut w.grid);
     w.grid.resize(grid.len(), Sample::default());
     w.apply_with_workers(&winter(), &SnowTuning::default(), 4);

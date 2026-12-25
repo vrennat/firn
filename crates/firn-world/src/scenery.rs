@@ -167,6 +167,15 @@ impl Model {
                 Ball(0., 0.4, 0., 0.15),
             ],
             Self::Icefall => &[
+                // The frozen columns bow out in front of the rock, up to
+                // z = .47 at the centre. stand() extends each down to snow.
+                Ball(-0.64, 0.68, 0.17, 0.19),
+                Ball(-0.43, 0.72, 0.23, 0.20),
+                Ball(-0.22, 0.74, 0.26, 0.21),
+                Ball(0., 0.74, 0.27, 0.21),
+                Ball(0.22, 0.74, 0.26, 0.21),
+                Ball(0.43, 0.72, 0.23, 0.20),
+                Ball(0.64, 0.68, 0.17, 0.19),
                 Ball(-0.68, 0.1, 0., 0.24),
                 Ball(-0.34, 0.1, 0., 0.27),
                 Ball(0., 0.1, 0., 0.28),
@@ -891,6 +900,8 @@ const BIN: f64 = 32.;
 #[derive(Default)]
 pub(crate) struct Props {
     pub things: Vec<Thing>,
+    /// Indices of the few buildings with a walkable snow deck.
+    decks: Vec<usize>,
     /// What a skier can hit.
     pub solids: Vec<Obstacle>,
     pub ropes: Vec<Rope>,
@@ -1153,10 +1164,27 @@ impl Props {
                 .push(Thing::new(model, position, front, scale, variant));
         }
     }
+    /// Top of the refuge's snow cap, in the same local frame as the mesh.
+    pub(crate) fn deck(&self, x: f64, z: f64) -> Option<f64> {
+        for &i in &self.decks {
+            let t = &self.things[i];
+            let d = DVec2::new(x - t.position.x, z - t.position.z);
+            if d.length_squared() > 150. * t.size * t.size {
+                continue;
+            }
+            let forward = d.dot(t.front) / t.size;
+            let side = d.perp_dot(t.front) / t.size;
+            if (4.4..=10.4).contains(&forward) && side.abs() <= 6.2 {
+                return Some(t.position.y - t.sink + 0.23 * t.size);
+            }
+        }
+        None
+    }
     /// Puts everything on the snow and works out what can be hit there.
     fn stand(&mut self, height: &dyn Fn(f64, f64) -> f64) {
         self.solids.clear();
-        for t in &mut self.things {
+        self.decks.clear();
+        for (index, t) in self.things.iter_mut().enumerate() {
             t.settle(height);
             if t.model == Model::Fir {
                 self.solids.push(Obstacle {
@@ -1166,6 +1194,30 @@ impl Props {
                     height: t.size,
                     variant: t.variant,
                 });
+            }
+            if t.model == Model::Refuge {
+                self.decks.push(index);
+                // The front rail and furniture in models/built.rs. Keep both
+                // ends open and the centre lane between the tables skiable.
+                let mut post = |x, z, radius, top| {
+                    let position = t.point(DVec3::new(x, 0., z));
+                    self.solids.push(Obstacle {
+                        kind: ObstacleKind::Tree,
+                        position,
+                        radius: radius * t.size,
+                        height: top * t.size,
+                        variant: Obstacle::PART,
+                    });
+                };
+                for i in -24..=24 {
+                    post(f64::from(i) * 0.25, 10.2, 0.13, 1.15);
+                }
+                for x in [-3.6, 3.6] {
+                    post(x, 7.8, 0.16, 3.1);
+                    for i in -2..=2 {
+                        post(x + f64::from(i) * 0.4, 7.8, 0.43, 0.9);
+                    }
+                }
             }
             if t.brushed() {
                 continue;
