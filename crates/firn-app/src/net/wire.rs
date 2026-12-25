@@ -38,8 +38,11 @@ const BINDING: f64 = 0.6;
 /// Farthest a ski bends, m, and twists, rad, and either of them from one point of it
 /// to the next. In 27 minutes of robots with and without falls it was 0.58 and 0.49,
 /// and 0.15 from point to point, at worst in moguls.
-const BENT: [f64; 2] = [0.8, 0.7];
-const STEP: f64 = 0.2;
+///
+/// In the steps of [`BEND`] that a message counts in, so that nothing is rounded.
+const BENT: [i32; 2] = [8_000, 7_000];
+const STEP: i32 = 2_000;
+const BEND: f64 = 1e-4;
 /// Nobody goes faster, m/s. The edge of the map throws at 65.
 const FAST: f64 = 150.;
 
@@ -178,8 +181,11 @@ impl Take<'_> {
     fn small(&mut self, step: f64) -> Result<f64, Bad> {
         Ok(f64::from(self.u8()? as i8) * step)
     }
+    fn whole(&mut self) -> Result<i32, Bad> {
+        Ok(i16::from_le_bytes(self.bytes()?).into())
+    }
     fn fine(&mut self, step: f64) -> Result<f64, Bad> {
-        Ok(f64::from(i16::from_le_bytes(self.bytes()?)) * step)
+        Ok(f64::from(self.whole()?) * step)
     }
     fn share(&mut self) -> Result<f64, Bad> {
         Ok(f64::from(self.u8()?) / 255.)
@@ -324,8 +330,8 @@ impl Moment {
             out.turn(ski.pose.q);
             // Every point: a curve through fewer is 1 cm off near the ends.
             for node in &ski.nodes {
-                out.fine(node.height, 1e-4);
-                out.fine(node.twist, 1e-4);
+                out.fine(node.height, BEND);
+                out.fine(node.twist, BEND);
             }
             out.fine(ski.edge_angle, 1e-4);
             out.u16((ski.load / 0.5).round() as u16);
@@ -401,12 +407,11 @@ impl Moment {
             if ski.pose.p.distance(root) > most {
                 return Err(Bad::Nonsense);
             }
-            let mut last: Option<[f64; 2]> = None;
+            let mut last = None;
             for (j, node) in ski.nodes.iter_mut().enumerate() {
                 node.s = j as f64 / (SKI_NODES - 1) as f64;
-                node.height = from.fine(1e-4)?;
-                node.twist = from.fine(1e-4)?;
-                let bend = [node.height, node.twist];
+                let bend = [from.whole()?, from.whole()?];
+                [node.height, node.twist] = bend.map(|v| f64::from(v) * BEND);
                 let from = last.replace(bend).unwrap_or(bend);
                 if (0..2).any(|i| bend[i].abs() > BENT[i] || (bend[i] - from[i]).abs() > STEP) {
                     return Err(Bad::Nonsense);
