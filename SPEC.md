@@ -963,7 +963,7 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
    roller, wind lip, pillows, piste, cat track, flatten, raise, lower and
    smooth. Stamps are data, applied without destroying what is under them.
 6. **Derived maps:** slope, aspect, curvature, wind exposure in eight
-   directions, horizon, flow, tree density, rock exposure.
+   directions, horizon, tree density, rock exposure.
 7. **Placement:** trees and boulders by density map; drop points.
 8. **Validation:** statistics against the fitted targets, and robot skiers
    that must complete a line from every drop point.
@@ -1171,8 +1171,6 @@ and replays look like the run.
 - Wide lenses bend the picture in the vertex stage. Every shader places points
   with `onScreen` and finds view rays with `lookAlong`.
 - `docs/picture.md` ranks these techniques, with what was left out and why.
-- **Era filter** (off by default): low internal resolution with sharp
-  upscaling and ordered dither.
 
 ### 12.8 Tiers
 
