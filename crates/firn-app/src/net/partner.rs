@@ -16,7 +16,7 @@ use firn_sim::{
 use glam::DVec3;
 
 use super::wire::Moment;
-use crate::character::{AnimView, Animator, Look, draw::Shown};
+use crate::character::{AnimView, Animator, Bone, Look, SKI_BONES, draw::Shown};
 
 /// How late the skier is shown, s, and the most when the network is uneven.
 pub const LATE: [f64; 2] = [0.1, 0.25];
@@ -38,6 +38,10 @@ const KEPT: usize = 40;
 /// Nothing is seen of a skier this near to the player or between them and the
 /// camera, and all of one farther off, m.
 const NEAR: [f64; 2] = [0.8, 2.0];
+/// The same for each joint and the ends of the skis.
+const LIMB: [f64; 2] = [0.3, 0.9];
+/// Where a lost ski goes that is so near, m. It cannot fade without its skier.
+const UNDER: f32 = 200.;
 
 struct Knot {
     stretch: u16,
@@ -102,11 +106,12 @@ impl Partner {
         moment.fit(skis);
         let time = f64::from(moment.time) * 1e-3;
         self.there = true;
-        if let Some(last) = self.knots.back()
-            && last.stretch == moment.stretch
-            && time <= last.time
-        {
-            return;
+        if let Some(last) = self.knots.back() {
+            // Stretches count up and start from 0 again after the last one.
+            let on = moment.stretch.wrapping_sub(last.stretch);
+            if on > u16::MAX / 2 || on == 0 && time <= last.time {
+                return;
+            }
         }
         if self.knots.len() >= KEPT {
             self.knots.pop_front();
@@ -172,8 +177,13 @@ impl Partner {
         let Some(newest) = self.knots.back().map(|k| k.stretch) else {
             return false;
         };
-        let known = self.knots.iter().any(|k| k.stretch == self.stretch);
-        if newest != self.stretch && (self.presence <= 0. || !known) {
+        let first = self.knots.iter().position(|k| k.stretch == self.stretch);
+        if let Some(first) = first
+            && (newest == self.stretch || self.presence > 0.)
+        {
+            // What was before the stretch being shown is over.
+            self.knots.drain(..first);
+        } else {
             // Out of sight, so now is the time to go somewhere else.
             self.knots.retain(|k| k.stretch == newest);
             self.stretch = newest;
@@ -181,6 +191,7 @@ impl Partner {
             self.head = None;
             self.presence = 0.;
         }
+        // At least one from here on.
         let count = (self.knots.iter())
             .take_while(|k| k.stretch == self.stretch)
             .count();
@@ -265,24 +276,47 @@ impl Partner {
 
     /// The skier for the picture from `eye`, with the player's own at `own`.
     pub fn shown(&self, eye: DVec3, own: DVec3) -> Option<Shown> {
-        let fade = self.presence * clear(self.shown.com, eye, own);
-        (fade > 0.).then(|| Shown {
-            pose: self.pose.clone(),
-            look: self.look,
-            skis: self.animator.skis(),
-            fade: fade as f32,
-            on_plinth: false,
+        let s = &self.shown;
+        let seen = |p: &DVec3| clear(*p, eye, own, LIMB);
+        let ski = |i: usize| {
+            let ski = &s.skis[i];
+            let at = |j: usize| ski.pose.point(DVec3::Z * ski.nodes[j].s);
+            [0, SKI_NODES / 2, SKI_NODES - 1].map(at)
+        };
+        let fallen = s.mode == SkierMode::Crashed;
+        let body = [&s.pelvis, &s.upper, &s.boots[0], &s.boots[1]];
+        let bones = s.ragdoll.iter().filter(|_| fallen);
+        let joints = body.into_iter().chain(bones).map(|p| p.p);
+        let worn = (0..2).filter(|&i| s.skis[i].attached).flat_map(ski);
+        let limbs = joints.chain(worn).map(|p| seen(&p)).fold(1., f64::min);
+        let fade = self.presence * limbs.min(clear(s.com, eye, own, NEAR));
+        (fade > 0.).then(|| {
+            let mut pose = self.pose.clone();
+            for i in (0..2).filter(|&i| !s.skis[i].attached) {
+                if ski(i).iter().any(|p| seen(p) < 1.) {
+                    for bone in (0..SKI_BONES).map(|j| Bone::ski_bone(i, j)) {
+                        pose.bones[bone.idx()].w_axis.y -= UNDER;
+                    }
+                }
+            }
+            Shown {
+                pose,
+                look: self.look,
+                skis: self.animator.skis(),
+                fade: fade as f32,
+                on_plinth: false,
+            }
         })
     }
 }
 
-/// How much is seen of a skier at `at`: nothing right next to the player or
-/// between them and the camera.
-fn clear(at: DVec3, eye: DVec3, own: DVec3) -> f64 {
+/// How much is seen of something at `at`: nothing at `near[0]` from the player or
+/// from the line between them and the camera, and all of it at `near[1]`.
+fn clear(at: DVec3, eye: DVec3, own: DVec3, near: [f64; 2]) -> f64 {
     let arm = own - eye;
     let along = (at - eye).dot(arm) / arm.length_squared().max(1e-6);
     let gap = at.distance(eye + arm * along.clamp(0., 1.));
-    let t = ((gap - NEAR[0]) / (NEAR[1] - NEAR[0])).clamp(0., 1.);
+    let t = ((gap - near[0]) / (near[1] - near[0])).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 
@@ -400,11 +434,77 @@ fn between(a: &Snapshot, b: &Snapshot, t: f64, span: f64) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::wire::Knocks;
+    use firn_sim::{math::Pcg32, test_hill::TestHill};
+
+    fn moment(stretch: u16, time: u32) -> Moment {
+        Moment {
+            stretch,
+            time,
+            knocks: Knocks::default(),
+            skier: Snapshot::default(),
+        }
+    }
+
+    /// Any stretches in any order, some between two pictures and some after.
+    #[test]
+    fn no_order_of_stretches_does_harm() {
+        let hill = TestHill::default();
+        let mut rng = Pcg32::new(5, 8);
+        let numbers = [0, 1, 2, 0x7fff, 0x8000, u16::MAX];
+        for run in 0..2000 {
+            let mut partner = Partner::default();
+            if run > 0 {
+                partner.stretch = numbers[rng.next_u32() as usize % 6];
+            }
+            for i in 0..12 {
+                let now = f64::from(i) * 0.1;
+                let few = if run == 0 { 2 } else { rng.next_u32() % 4 };
+                for j in 0..few {
+                    let any = numbers[rng.next_u32() as usize % 6];
+                    let stretch = if run == 0 { 1 - j as u16 } else { any };
+                    let time = i * 100 + j * 10 + rng.next_u32() % 9;
+                    partner.hear(moment(stretch, time), SkiPreset::Carver, now);
+                }
+                partner.step(now, &hill);
+                assert!(partner.shown.com.is_finite());
+            }
+        }
+    }
+
+    /// A body off to the side with one part of it in front of the camera.
+    #[test]
+    fn no_part_of_anybody_is_in_the_way() {
+        let (eye, own) = (DVec3::new(0., 1., -5.), DVec3::new(0., 1., 0.));
+        let away = DVec3::new(2.2, 1., -3.);
+        let mut good = Partner {
+            presence: 1.,
+            ..Default::default()
+        };
+        good.pose.bones = vec![glam::Mat4::IDENTITY; crate::character::skeleton::BONE_COUNT];
+        let s = &mut good.shown;
+        s.com = away;
+        poses(s).for_each(|p| p.p = away);
+        s.skis.iter_mut().for_each(|k| k.attached = true);
+        let mut partner = good;
+        let near = DVec3::new(0.1, 1., -3.);
+        assert_eq!(partner.shown(eye, own).unwrap().fade, 1.);
+        partner.shown.boots[0].p = near;
+        assert!(partner.shown(eye, own).is_none());
+        partner.shown.boots[0].p = away;
+        partner.shown.skis[1].pose.p = near;
+        assert!(partner.shown(eye, own).is_none());
+        // A lost ski goes alone.
+        partner.shown.skis[1].attached = false;
+        let shown = partner.shown(eye, own).unwrap();
+        let down = |i| shown.pose.bones[Bone::ski_bone(i, 0).idx()].w_axis.y < -100.;
+        assert!(shown.fade == 1. && down(1) && !down(0));
+    }
 
     #[test]
     fn nobody_stands_in_the_picture_of_the_player() {
         let (eye, own) = (DVec3::new(0., 2., -5.), DVec3::new(0., 1., 0.));
-        let seen = |x, y, z| clear(DVec3::new(x, y, z), eye, own);
+        let seen = |x, y, z| clear(DVec3::new(x, y, z), eye, own, NEAR);
         // In the player, in the camera and between them.
         assert_eq!(seen(0.3, 1., 0.2), 0.);
         assert_eq!(seen(0.2, 1.9, -5.), 0.);

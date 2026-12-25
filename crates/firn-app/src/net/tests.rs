@@ -117,7 +117,7 @@ impl Pair {
             side.net.forget();
             side.net.partner.clear();
             side.net.open = true;
-            side.net.stranger = Some(self.clock.get());
+            side.net.quiet = 0.;
         }
     }
 
@@ -455,6 +455,133 @@ fn a_run_is_the_same_bit_for_bit_with_and_without_company() {
     }
 }
 
+/// A game that listens, and somebody who can send it anything.
+struct Alone {
+    clock: Rc<Cell<f64>>,
+    game: GameSession,
+    net: Net,
+    other: pretend::Pretend,
+    hung_up: Rc<Cell<u32>>,
+}
+
+impl Alone {
+    fn new() -> Self {
+        let clock = Rc::new(Cell::new(0.));
+        let [link, other] = pretend::pair(&clock, &even());
+        Self {
+            hung_up: link.hung_up.clone(),
+            net: Net::new(Box::new(link), "alone".into()),
+            game: game(Default::default(), start(8.)),
+            clock,
+            other,
+        }
+    }
+
+    fn frame(&mut self, events: impl IntoIterator<Item = Event>) -> String {
+        events.into_iter().for_each(|e| self.other.happen(e));
+        self.clock.set(self.clock.get() + 0.016);
+        self.net.frame(&self.game, self.clock.get()).line
+    }
+
+    /// Somebody in the same place.
+    fn hello(&self, skis: SkiPreset, seed: u64) -> Event {
+        let greeting = Greeting {
+            world: self.game.grounds().world,
+            skis,
+            look: Look::random(seed),
+            ..wire::tests::greeting()
+        };
+        Event::Message(Message::Greeting(Box::new(greeting)).bytes())
+    }
+
+    fn pose(&self, stretch: u16, time: u32) -> Event {
+        let moment = Moment {
+            stretch,
+            time,
+            knocks: Knocks::default(),
+            skier: self.game.last_snapshot.clone(),
+        };
+        Event::Message(Message::Skier(Box::new(moment)).bytes())
+    }
+}
+
+#[test]
+fn two_stretches_in_one_frame_do_no_harm() {
+    let mut a = Alone::new();
+    let events = [
+        a.hello(SkiPreset::Carver, 1),
+        a.pose(1, 0),
+        a.pose(0, 0),
+        a.pose(0, 50),
+    ];
+    a.frame(events);
+    (0..20).for_each(|_| drop(a.frame([])));
+    assert_eq!(a.hung_up.get(), 0);
+}
+
+#[test]
+fn one_frame_looks_at_a_few_messages_only() {
+    let mut a = Alone::new();
+    a.frame([]);
+    let many = (0..200).map(|i| a.pose(1, i)).collect::<Vec<_>>();
+    a.frame(many);
+    let left = std::iter::from_fn(|| a.net.link.next()).count();
+    assert!((100..200).contains(&left), "{left} left");
+}
+
+/// New meshes are made for other clothes and for other skis.
+#[test]
+fn clothes_and_skis_change_seldom_whoever_comes_and_goes() {
+    let mut a = Alone::new();
+    a.frame([]);
+    let (mut changes, mut last) = (0, None);
+    for i in 0..625_u32 {
+        let skis = SkiPreset::ALL[i as usize % 3];
+        let mut events = vec![a.hello(skis, u64::from(i / 40)), a.pose(1, i * 16)];
+        if i % 50 == 0 {
+            events.splice(..0, [Event::Closed, Event::Opened]);
+        }
+        a.frame(events);
+        let partner = &a.net.partner;
+        let now = partner
+            .shown(DVec3::ZERO, DVec3::ZERO)
+            .map(|s| (s.skis, s.look));
+        if now.is_some() && now != last {
+            changes += 1;
+            last = now;
+        }
+    }
+    // Ten seconds.
+    assert!((1..=3).contains(&changes), "{changes}");
+}
+
+#[test]
+fn who_never_says_anything_that_counts_is_let_go() {
+    // Known, and then silent or as good as.
+    let mut a = Alone::new();
+    let hello = a.hello(SkiPreset::Carver, 1);
+    a.frame([hello]);
+    (0..900).for_each(|_| drop(a.frame([])));
+    assert_eq!(a.hung_up.get(), 0);
+    (0..60).for_each(|_| drop(a.frame([])));
+    assert_eq!(a.hung_up.get(), 1);
+    // Unknown, with everything but a greeting.
+    let mut a = Alone::new();
+    for i in 0..330 {
+        let pose = a.pose(1, i * 16);
+        a.frame([pose, Event::Message(Message::Away.bytes())]);
+    }
+    assert_eq!(a.hung_up.get(), 1);
+    // A long stall here is not silence there.
+    let mut a = Alone::new();
+    let hello = a.hello(SkiPreset::Carver, 1);
+    a.frame([hello]);
+    a.clock.set(60.);
+    a.frame([]);
+    a.frame([]);
+    assert_eq!(a.hung_up.get(), 0);
+}
+
 #[test]
 fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
     let clock = Rc::new(Cell::new(0.));
@@ -491,9 +618,9 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
     bytes[5] += 1;
     let line = frame(&mut net, vec![Event::Opened, Event::Message(bytes)]);
     assert_eq!(line, "Your friend has another version of Firn");
-    // An address from outside too.
-    let line = frame(&mut net, vec![Event::Barred]);
-    assert!(line.contains("not on this network"));
+    // And why nobody is there.
+    let line = frame(&mut net, vec![Event::Failed("Nothing answers")]);
+    assert_eq!(line, "Nothing answers");
     // Someone who greets well and then sends poses of nowhere and new clothes in
     // every message costs nothing.
     let grounds = net.grounds.as_ref().unwrap().2.clone();
@@ -508,13 +635,17 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
         )
     };
     frame(&mut net, vec![Event::Opened, hello(0)]);
-    let dressed = net.peer.as_ref().unwrap().greeting.look;
+    let dressed = net.dressed;
     for seed in 1..40 {
         let mut s = Snapshot {
             com: DVec3::splat(f64::from(seed as u32) * 400.),
             ..Default::default()
         };
-        s.skis.iter_mut().for_each(|k| k.pose.p = s.com);
+        let body = [&mut s.pelvis, &mut s.upper]
+            .into_iter()
+            .chain(&mut s.boots);
+        body.chain(s.skis.iter_mut().map(|k| &mut k.pose))
+            .for_each(|p| p.p = s.com);
         let moment = Moment {
             stretch: seed as u16 / 9,
             time: 4_000_000_000 - seed as u32 * 90_000_000,
@@ -523,7 +654,7 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
         };
         let pose = Event::Message(Message::Skier(Box::new(moment)).bytes());
         frame(&mut net, vec![hello(seed), pose]);
-        assert_eq!(net.peer.as_ref().unwrap().greeting.look, dressed);
+        assert_eq!(net.dressed, dressed);
         let (_, s) = net.partner.snapshot();
         assert!(s.com.is_finite() && s.velocity.is_finite());
     }

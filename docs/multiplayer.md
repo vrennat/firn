@@ -119,18 +119,29 @@ lines). Without those flags no port opens and nothing about the network runs.
 - **When it is drawn.** By the sender's own clock, 100 ms late plus what the
   network needs, at most 250 ms. A gap is bridged for 0.15 s, then the skier
   fades out within 0.35 s and comes back when poses do. Nearer than 2 m to the
-  line from the camera to your own skier they fade, and are gone at 0.8 m.
+  line from the camera to your own skier they fade, and are gone at 0.8 m. For each
+  joint and the ends of the skis that is 0.9 and 0.3 m.
 - **Another mountain or other snow.** The two do not meet, and the corner says
   where the other one is. The connection stays, and they meet once both are in
   the same place. The host does not decide for the guest.
-- **Limits.** One guest at a time. Only addresses of a local network: private,
-  link-local and this Mac itself. Tailscale's 100.64.0.0/10 is refused, because it
-  may go through relays on the internet. At most 512 bytes a message, 256 waiting
-  messages, 2,000 a second. Silence of 5 s ends a connection, and the guest tries
-  again every second.
+- **Who can connect.** One guest at a time, by number and not by name, because
+  looking a name up can take any time and asks other machines. Only private and
+  link-local IPv4 addresses and this Mac itself. Tailscale's 100.64.0.0/10 is
+  refused, because it may go through relays on the internet. Packets have a time to
+  live of 1, so no router passes them on. The one gap: a VPN that hands out private
+  addresses and ends on both Macs looks like one network. Closing it takes a list of
+  the Mac's network cards, which the standard library does not have.
+- **Limits.** At most 512 bytes a message, 256 waiting messages, and 200 messages a
+  second with 600 to spare, which calling again does not refill. A frame looks at 64
+  of them. A joint is at most 2 m from the middle of the body, a ski 0.6 m from its
+  boot, and a lost ski 1 km away. Other clothes or skis show after 5 s at the
+  earliest, because their meshes take a few milliseconds to make.
+- **Who is let go.** Nothing at all for 5 s, no greeting within 5 s, or signs of life
+  without a real message for 15 s. The guest calls again every second. Leaving the
+  game waits for the network's threads, at most a second.
 - **Not encrypted, and no password.** Anyone on the same network could join a
-  hosted game. All they can do is show a skier. For a home network that is fine;
-  stage 3 needs more.
+  hosted game, and stay in it by talking properly. All they can do is show a skier.
+  For a home network that is fine; stage 3 needs more.
 
 ### Measured on a test Mac, 2026-12-24
 

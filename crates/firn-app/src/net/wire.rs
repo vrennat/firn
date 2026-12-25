@@ -29,8 +29,14 @@ const AWAY: u8 = 3;
 
 /// Farthest from the corner of a map that a skier can be, m.
 const FAR: f64 = 20_000.;
-/// Farthest a lost ski lies from its skier, m.
-const LOST: f64 = 10_000.;
+/// Farthest a lost ski lies from its skier, or the end of a rail, m.
+const LOST: f64 = 1_000.;
+/// Farthest any part of a body is from its centre of mass, m, and a ski from the
+/// boot in it. In runs with falls it is 1.1 and 0.14.
+const REACH: f64 = 2.;
+const BINDING: f64 = 0.6;
+/// Farthest a ski bends, m, and twists, rad. In runs it is 0.31 and 0.15.
+const BENT: f64 = 1.;
 /// Nobody goes faster, m/s. The edge of the map throws at 65.
 const FAST: f64 = 150.;
 
@@ -181,7 +187,11 @@ impl Take<'_> {
         Ok(DQuat::from_array(q).normalize())
     }
     fn pose(&mut self, middle: DVec3) -> Result<Pose, Bad> {
-        Ok(Pose::new(middle + self.near()?, self.turn()?))
+        let by = self.near()?;
+        if by.length() > REACH {
+            return Err(Bad::Nonsense);
+        }
+        Ok(Pose::new(middle + by, self.turn()?))
     }
     fn text<const MOST: usize>(&mut self) -> Result<&str, Bad> {
         let length = usize::from(self.u8()?);
@@ -358,13 +368,21 @@ impl Moment {
         for (i, ski) in s.skis.iter_mut().enumerate() {
             ski.attached = bits >> (2 + i) & 1 == 1;
             ski.pose = Pose::new(from.far()?, from.turn()?);
-            if ski.pose.p.distance(s.com) > LOST {
+            let (root, most) = if ski.attached {
+                (s.boots[i].p, BINDING)
+            } else {
+                (s.com, LOST)
+            };
+            if ski.pose.p.distance(root) > most {
                 return Err(Bad::Nonsense);
             }
             for (j, node) in ski.nodes.iter_mut().enumerate() {
                 node.s = j as f64 / (SKI_NODES - 1) as f64;
                 node.height = from.fine(1e-4)?;
                 node.twist = from.fine(1e-4)?;
+                if node.height.abs().max(node.twist.abs()) > BENT {
+                    return Err(Bad::Nonsense);
+                }
             }
             ski.edge_angle = from.fine(1e-4)?;
             ski.load = f64::from(from.u16()?) * 0.5;
@@ -508,6 +526,30 @@ pub mod tests {
             }));
             assert_eq!(Message::read(&sent.bytes()), Ok(sent));
         }
+    }
+
+    #[test]
+    fn a_body_stays_together() {
+        let good = moments().swap_remove(0);
+        let read = |change: &dyn Fn(&mut Snapshot)| {
+            let mut m = good.clone();
+            change(&mut m.skier);
+            Message::read(&Message::Skier(Box::new(m)).bytes()).is_ok()
+        };
+        assert!(good.skier.skis[0].attached && read(&|_| {}));
+        assert!(!read(&|s| s.pelvis.p.x += 3.));
+        assert!(!read(&|s| s.upper.p.y += 5.));
+        assert!(!read(&|s| s.boots[1].p.z -= 3.));
+        assert!(!read(&|s| s.skis[0].pose.p.x += 2.));
+        assert!(!read(&|s| s.skis[1].nodes[3].height = 2.));
+        // One that came off may lie far behind, but not anywhere.
+        let lost = |far: f64| {
+            read(&|s| {
+                s.skis[0].attached = false;
+                s.skis[0].pose.p.x += far;
+            })
+        };
+        assert!(lost(300.) && !lost(3_000.));
     }
 
     #[test]
