@@ -551,11 +551,7 @@ impl Renderer {
         override_marks: Option<Vec<firn_sim::snow::SkiMark>>,
         override_tiles: Option<&mut firn_sim::snow::SnowTiles>,
     ) {
-        let scale = if self.cfg.era {
-            (540. / size[1] as f32).min(1.)
-        } else {
-            self.cfg.scale.clamp(0.4, 1.)
-        };
+        let scale = self.cfg.scale.clamp(0.4, 1.);
         let full = size;
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;

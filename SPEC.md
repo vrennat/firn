@@ -172,9 +172,9 @@ pushes the repository.
 
 ### 4.5 If something has to be cut
 
-Cut in this order: era filter, sculpt editor, attract mode, first-person
-camera, lens flare, ambient occlusion, hand drag, Mac rumble, surface hoar,
-custom conditions, cinematic replay cameras.
+Cut in this order: sculpt editor, attract mode, first-person camera, lens
+flare, ambient occlusion, hand drag, Mac rumble, surface hoar, custom
+conditions, cinematic replay cameras.
 
 Never cut: groove memory, the equilibrium ski solve, the two-legged skier, mass
 conservation, the boned and IK-driven character, or any test.

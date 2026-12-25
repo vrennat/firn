@@ -217,7 +217,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
         c = enlarge(q.uv, size);
     }
     let smear = smoothstep(.75, 1.5, span);
-    if cfg.dof.y > 0.001 && cfg.output.w <= 0.5 {
+    if cfg.dof.y > 0.001 {
         let focus = cfg.dof.x;
         let lin_d = 0.06 / max(z, 1e-5);
         let coc = clamp(abs(lin_d - focus) / max(lin_d, 0.5) * cfg.dof.y, 0.0, 6.0);
@@ -254,9 +254,6 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
         c = vec3f(exp2(textureSampleLevel(glow, linear, q.uv, 0).a));
     }
     let ao = textureSampleLevel(effects, linear, q.uv, 0).xy;
-    if cfg.output.w > .5 {
-        c = textureLoad(source, texel, 0).rgb;
-    }
     // Creases of what stands behind thrown snow do not show through it.
     let veil = saturate(-center.a / 7.);
     c = c * mix(ao.x, 1., veil) + ao.y * vec3f(1., .73, .43);
@@ -291,15 +288,9 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     c *= cfg.film.x * (1. - cfg.film.w * dot(d, d)) * exp2(stops()) * cfg.white.rgb;
     c = max(c, vec3f(0.));
     c = textureSampleLevel(film, linear, (31. * c / (1. + c) + .5) / 32., 0).xyz;
-    if cfg.output.w > .5 {
-        let xy = vec2u(texel)&vec2u(3);
-        let threshold = array<f32, 16>(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)[xy.y * 4u + xy.x] / 16.;
-        c = floor(c * 31. + threshold) / 31.;
-    } else {
-        // Even without grain, half a step of noise hides the bands of a clear sky.
-        let n = scatter2(q.p.xy + fract(cfg.more.x) * 173.);
-        c *= 1. + (n.x + n.y - 1.) * (.006 + cfg.picture.z);
-    }
+    // Even without grain, half a step of noise hides the bands of a clear sky.
+    let n = scatter2(q.p.xy + fract(cfg.more.x) * 173.);
+    c *= 1. + (n.x + n.y - 1.) * (.006 + cfg.picture.z);
     if cfg.output.x < .5 {
         c = pow(c, vec3f(.45455));
     }

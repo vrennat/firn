@@ -285,7 +285,7 @@ impl Post {
                 take.shutter,
                 // Faint: the ring it draws over the snow is in the way of the line.
                 c.flare * 0.3,
-                f32::from(c.era),
+                0.,
                 take.sun.x,
                 take.sun.y,
                 take.sun.z,
