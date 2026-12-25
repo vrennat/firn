@@ -742,6 +742,15 @@ mod tests {
         assert!(ron::from_str::<SkierTuning>("(course:(0.5,))").is_err());
     }
 
+    /// A pop on a wall with the stick over was only that before there were tricks.
+    #[test]
+    fn walls_of_old_runs_have_no_tricks() {
+        let old: SkierTuning = ron::from_str("(ride:(swing:1.2))").unwrap();
+        let new = SkierTuning::default();
+        assert!(old.ride.flick + new.tricks.popped < 0.0);
+        assert!(new.ride.flick > 0.0);
+    }
+
     /// Every digit counts: a replay only ends where the run did if it is skied
     /// with the very same numbers.
     #[test]

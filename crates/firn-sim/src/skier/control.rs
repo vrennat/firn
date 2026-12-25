@@ -275,6 +275,7 @@ impl Controller {
             time: self.flight.air,
             left: self.flight.left,
             up: self.square,
+            wall: None,
         })
     }
 
@@ -1115,12 +1116,10 @@ impl Controller {
         ) * follow;
         // At a standstill the stick steps the skis round.
         let on_snow = lerp(self.turn * 1.2, gliding, moving);
-        let in_air = match ride.up {
-            Some(_) => self.turn * t.ride.swing,
-            None => trick.map_or_else(
-                || self.flight.swing(&t.flight, self.turn, f.skid),
-                |(_, rate)| rate,
-            ),
+        let in_air = match (trick, ride.up) {
+            (Some((_, rate)), _) => rate,
+            (None, Some(_)) => self.turn * t.ride.swing,
+            (None, None) => self.flight.swing(&t.flight, self.turn, f.skid),
         };
         let rate = lerp(in_air, on_snow, ground);
         // Swinging the skis sideways: as fast as can still be stopped in time.
@@ -1178,6 +1177,7 @@ impl Controller {
             * moving
             * ground;
         let steer = steer + firmly * t.yaw_servo[1] * (rate - f.yaw_rate);
+        let steer = steer * s.tricks.swings();
         // Twisting the legs turns the upper body the other way, and a waist only
         // turns so far. What it stores comes back at the start of the next turn.
         let chest = s.upper.pose.forward();
@@ -1214,6 +1214,9 @@ impl Controller {
         self.plumb += (clamp(push_back, -0.5, 0.8) - self.plumb) * ease(dt, 0.15);
         let back = t.upright * self.plumb;
         // Bent forward is for the snow. In a long flight they stand up.
+        // So do they for a spin off a wall, where the arms only count that way.
+        let tall = trick.is_some() && ride.up.is_some();
+        let calm = if tall { 1.0 } else { calm };
         let bend = lerp(t.bend[0] + 0.22 * flexed, t.flight.bend, calm);
         let (balled, [drawn, chest, hips]) = s.tricks.posture(&t.tricks);
         let bend = lerp(bend, chest, balled);

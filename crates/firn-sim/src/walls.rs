@@ -1,6 +1,8 @@
 //! A robot that rides from wall to wall the way a player with two keys does, and
 //! an account of what came of it.
 
+pub mod stunt;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
