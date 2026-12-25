@@ -373,7 +373,7 @@ fn draw_trick(
     let word = line(word.into(), 14.0, color);
     let gap = 14.0 * scale;
     let wide = name.size().x + gap + word.size().x;
-    let middle = pos2(screen.center().x, screen.top() + 74.0 * scale);
+    let middle = pos2(screen.center().x, screen.top() + 132.0 * scale);
     let rect = Rect::from_center_size(middle, vec2(wide + 44.0 * scale, 38.0 * scale));
     paint_slant_rect(
         fg,

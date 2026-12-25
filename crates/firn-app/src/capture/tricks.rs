@@ -6,9 +6,14 @@
 //! | `TRICK` | Lane, part, turns to the right and forward. `h` behind them holds the stick to the end. More with `;` between |
 //! | `VIEW` | `chase`, the view of the game, or `beside` |
 //! | `EVERY` | Seconds from one picture to the next |
+//! | `HUD` | Set: one more picture of each, with its name and how it was landed |
 //! | `LATE` | How much too late the stick is let go, s |
+use super::save;
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, skier::Sheet};
-use crate::game::loader::load_or_build;
+use crate::controls::InputDevice;
+use crate::game::{GameSession, UiCommand, loader::load_or_build};
+use crate::settings::UserSettings;
+use crate::ui::UiOverlay;
 use firn_sim::{
     sim::Setup,
     skier::SkierTuning,
@@ -43,6 +48,14 @@ pub(super) fn run(
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let size = [extent.width, extent.height];
+    let mut hud = match set("HUD") {
+        Some(_) => {
+            let mut game = GameSession::new_sync(UserSettings::default(), true)?;
+            game.apply_command(UiCommand::DropTestHill);
+            Some((game, UiOverlay::new_headless(gpu, texture.format())))
+        }
+        None => None,
+    };
     let tricks = set("TRICK").ok_or("set TRICK=lane,part,spin,flip")?;
     for text in tricks.split(';') {
         let holds = text.ends_with('h');
@@ -76,6 +89,9 @@ pub(super) fn run(
             let s = ride.advance_driven(DT, |r| robot.drive(r.snapshot()), |_| {});
             for e in &s.events {
                 if let SimEvent::Trick { trick, landed } = e {
+                    if let Some((game, _)) = &mut hud {
+                        game.trick_note = Some((*trick, *landed, 1.5));
+                    }
                     eprintln!(
                         "{text}: {trick:?} {landed:?} at picture {:?}",
                         started.map(|f| (frame - f) / every)
@@ -105,6 +121,17 @@ pub(super) fn run(
             if (frame - first) % every == 0 {
                 sheet.push(read_pixels(gpu, texture, extent));
             }
+            if let Some((game, ui)) = &mut hud
+                && game.trick_note.is_some()
+                && after == 12
+            {
+                game.last_snapshot = s.clone();
+                let points = size[1] as f32 / 1000.;
+                ui.draw_headless(gpu, &target, size, points, game, InputDevice::Gamepad);
+                let name = text.replace([',', '.'], "_").replace('-', "m");
+                let pixels = read_pixels(gpu, texture, extent);
+                save(&out.join(format!("trick-{name}-hud.png")), extent, &pixels)?;
+            }
             let flew = frame - first > 40;
             after += usize::from(flew && s.mode != SkierMode::Airborne);
             if after > 40 {
@@ -113,6 +140,24 @@ pub(super) fn run(
         }
         let name = text.replace([',', '.'], "_").replace('-', "m");
         sheet.save(&out.join(format!("trick-{name}.png")))?;
+    }
+    if let Some((game, ui)) = &mut hud {
+        game.apply_command(UiCommand::OpenControls);
+        for _ in 0..30 {
+            game.step_frame(
+                DT,
+                Default::default(),
+                Default::default(),
+                Default::default(),
+            );
+        }
+        let points = size[1] as f32 / 1000.;
+        ui.draw_headless(gpu, &target, size, points, game, InputDevice::Gamepad);
+        save(
+            &out.join("trick-help.png"),
+            extent,
+            &read_pixels(gpu, texture, extent),
+        )?;
     }
     Ok(())
 }
