@@ -415,7 +415,7 @@ pub fn footbridge(k: &mut Kit) {
     for x in [-6.5, 6.5] {
         k.block(v(x, -0.4, 0.), v(1.3, 2., 2.8), 0., MASONRY);
         for z in [-1., 1.] {
-            k.bar(v(x, 0., z), v(x, 1.8, z), 0.09, 0.08, 5, PLANK);
+            k.bar(v(x, -0.3, z), v(x, 1.8, z), 0.09, 0.08, 5, PLANK);
             k.blob(v(x, 1.85, z), v(0.15, 0.08, 0.15), SNOW, SNOW);
         }
     }

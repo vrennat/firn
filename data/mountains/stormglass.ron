@@ -144,7 +144,7 @@
             (what:Pole,line:0,from:980,to:2700,every:50,sides:[27,-27]),
         ],
         lifts: [
-            (kind:Disused,from:(2310,2550),to:(2360,480),towers:14,height:14),
+            (kind:Disused,from:(2310,2550),to:(2360,480),towers:14,height:11),
         ],
         shapes: [
             Rib(By(1,500,-42),100,10,4.0,10),

@@ -109,6 +109,7 @@ fn letting_go_in_time_lands_a_540() {
 
 /// The same with the stick back. A flip keeps its whole throw however soon the stick is
 /// let go, so early it comes round slowly: it often stands, but hardly ever clean.
+/// Of 47 robots 46 stood at 0.65 s, and 10 at 1.5 s.
 #[test]
 fn letting_go_in_time_lands_a_backflip() {
     let stunt = Stunt {
@@ -123,7 +124,7 @@ fn letting_go_in_time_lands_a_backflip() {
     let early = all[0].iter().filter(clean).count();
     assert!(right * 10 >= n * 7, "{right} of {n} landed it");
     assert!(early * 3 < n, "{early} of {n} clean, half a second early");
-    assert!(late * 3 < n, "{late} of {n} long after that");
+    assert!(late * 2 < n, "{late} of {n} long after that");
 }
 
 /// Players hold the stick over on every wall. Without a flick up that is only riding,

@@ -21,7 +21,7 @@
             shoulder: 1.5,
         ),
         ridge: 1.0,
-        sides: 12.0,
+        sides: 8.0,
         lanes: [
             (
                 name: "Matinee", tagline: "Warm-up mega line: two big tables and a long step-down", level: Red, x: 180, half: 18, drop: 245,

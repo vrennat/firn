@@ -142,7 +142,7 @@
             (what: Sign, at: By(0, 12, -22), turn: 160),
             (what: Sign, at: By(2, 12, 24), turn: 200),
             // Base plaza.
-            (what: Refuge, at: At(416, 742), turn: 180),
+            (what: Refuge, at: At(454, 742), turn: 180),
             (what: Chalet, at: At(178, 740), turn: 170),
             (what: Chalet, at: At(590, 740), turn: 190),
             (what: Barn, at: At(46, 738), turn: 145),

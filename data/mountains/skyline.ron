@@ -21,7 +21,7 @@
             shoulder: 1.5,
         ),
         ridge: 1.0,
-        sides: 14.0,
+        sides: 10.0,
         lanes: [
             (
                 name: "Elevator", tagline: "Sky-high 18-degree step-ups paired with plunging step-downs", level: Red, x: 168, half: 17, drop: 225,

@@ -22,7 +22,7 @@
             shoulder: 1.6,
         ),
         ridge: 1.1,
-        sides: 12.0,
+        sides: 7.0,
         lanes: [
             (
                 name: "Cat Track", tagline: "Natural powder rollers, soft banked turns and playful side hits", level: Blue, x: 124, half: 18, drop: 145, natural: true,
@@ -86,7 +86,7 @@
     )),
     scenery: (
         lifts: [
-            (kind: Disused, from: (756, 770), to: (756, 32), towers: 8, height: 14),
+            (kind: Disused, from: (756, 770), to: (756, 32), towers: 8, height: 11),
         ],
         scatter: [
             (what: [(Fir, 4), (OldPine, 2), (Birch, 2), (Snag, 1)], per_hectare: 190, size: (6, 16), slope: (0, 38), groups: (40, 0.62), off_line: (30, 120)),

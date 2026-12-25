@@ -65,7 +65,7 @@
         // High glacier bridge linking Source to Icefall.
         (path: [(1700, 1840), (2060, 2060), (2420, 2240)], run: (width: 24, bank: 1.5, even: 32, clear: Some(34), pitch: Some((5, 28)))),
         // Moraine drop-in onto Icefall lower apron.
-        (path: [(2960, 2520), (2740, 2740), (2540, 2940)], run: (width: 22, bank: 2.0, even: 30, clear: Some(30), pitch: Some((6, 32)))),
+        (path: [(2925, 2545), (2740, 2740), (2540, 2940)], run: (width: 22, bank: 2.0, even: 30, clear: Some(30), pitch: Some((6, 32)))),
         // Western timber traverse from Old Ice toward the valley village.
         (path: [(1160, 3220), (1540, 3440), (1920, 3620)], run: (width: 20, bank: 1.8, even: 30, clear: Some(28), pitch: Some((5, 26)))),
     ],
