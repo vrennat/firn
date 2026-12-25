@@ -378,6 +378,22 @@ impl Animator {
         }
     }
 
+    /// Where every part of a skier in `pose` is: no part of the mesh is farther than
+    /// [`THICK`] from one of these.
+    pub fn points(&self, pose: &SkinPose) -> impl Iterator<Item = (Bone, DVec3)> {
+        let up = |bone| match bone {
+            Bone::Head => &[0., 0.2][..],
+            Bone::PoleL | Bone::PoleR => &[0., -0.4, -0.8, -1.2],
+            _ => &[0.],
+        };
+        let at = move |bone: Bone, up: f64| {
+            let p = self.skeleton.bind[bone.idx()].p + DVec3::Y * up;
+            let m = pose.bones.get(bone.idx()).copied().unwrap_or_default();
+            pose.origin + m.transform_point3(p.as_vec3()).as_dvec3()
+        };
+        (Bone::ALL.into_iter()).flat_map(move |b| up(b).iter().map(move |&up| (b, at(b, up))))
+    }
+
     fn raw_mean_leg_distance(&self, snapshot: &Snapshot) -> f64 {
         let pq = snapshot.pelvis.q.normalize();
         let hl = snapshot.pelvis.p + pq * self.skeleton.local_offset(Bone::Pelvis, Bone::ThighL);
@@ -1470,6 +1486,8 @@ impl Animator {
     }
 }
 
+/// See [`Animator::points`], m.
+pub const THICK: f64 = 0.35;
 /// How hair hangs from an upright head: down and a little back.
 const HAIR_REST: DVec3 = DVec3::new(0., -0.9689, -0.2474);
 /// Bend of a relaxed wrist, rad.

@@ -16,7 +16,7 @@ use firn_sim::{
 use glam::DVec3;
 
 use super::wire::Moment;
-use crate::character::{AnimView, Animator, Bone, Look, SKI_BONES, draw::Shown};
+use crate::character::{AnimView, Animator, Bone, Look, SKI_BONES, THICK, draw::Shown};
 
 /// How late the skier is shown, s, and the most when the network is uneven.
 pub const LATE: [f64; 2] = [0.1, 0.25];
@@ -38,8 +38,8 @@ const KEPT: usize = 40;
 /// Nothing is seen of a skier this near to the player or between them and the
 /// camera, and all of one farther off, m.
 const NEAR: [f64; 2] = [0.8, 2.0];
-/// The same for each joint and the ends of the skis.
-const LIMB: [f64; 2] = [0.3, 0.9];
+/// The same for every bone, with room for what is around it.
+const LIMB: [f64; 2] = [THICK + 0.1, 1.];
 /// Where a lost ski goes that is so near, m. It cannot fade without its skier.
 const UNDER: f32 = 200.;
 
@@ -276,27 +276,22 @@ impl Partner {
 
     /// The skier for the picture from `eye`, with the player's own at `own`.
     pub fn shown(&self, eye: DVec3, own: DVec3) -> Option<Shown> {
-        let s = &self.shown;
-        let seen = |p: &DVec3| clear(*p, eye, own, LIMB);
-        let ski = |i: usize| {
-            let ski = &s.skis[i];
-            let at = |j: usize| ski.pose.point(DVec3::Z * ski.nodes[j].s);
-            [0, SKI_NODES / 2, SKI_NODES - 1].map(at)
-        };
-        let fallen = s.mode == SkierMode::Crashed;
-        let body = [&s.pelvis, &s.upper, &s.boots[0], &s.boots[1]];
-        let bones = s.ragdoll.iter().filter(|_| fallen);
-        let joints = body.into_iter().chain(bones).map(|p| p.p);
-        let worn = (0..2).filter(|&i| s.skis[i].attached).flat_map(ski);
-        let limbs = joints.chain(worn).map(|p| seen(&p)).fold(1., f64::min);
-        let fade = self.presence * limbs.min(clear(s.com, eye, own, NEAR));
+        // Of the body as it is drawn. The animator does not take a pose as it is.
+        let seen = |p: DVec3| clear(p, eye, own, LIMB);
+        let (mut limbs, mut lost) = (1_f64, [1_f64; 2]);
+        for (bone, p) in self.animator.points(&self.pose) {
+            let ski = (0..2).find(|&i| (0..SKI_BONES).any(|j| Bone::ski_bone(i, j) == bone));
+            match ski.filter(|&i| !self.shown.skis[i].attached) {
+                Some(i) => lost[i] = lost[i].min(seen(p)),
+                None => limbs = limbs.min(seen(p)),
+            }
+        }
+        let fade = self.presence * limbs.min(clear(self.shown.com, eye, own, NEAR));
         (fade > 0.).then(|| {
             let mut pose = self.pose.clone();
-            for i in (0..2).filter(|&i| !s.skis[i].attached) {
-                if ski(i).iter().any(|p| seen(p) < 1.) {
-                    for bone in (0..SKI_BONES).map(|j| Bone::ski_bone(i, j)) {
-                        pose.bones[bone.idx()].w_axis.y -= UNDER;
-                    }
+            for i in (0..2).filter(|&i| lost[i] < 1.) {
+                for bone in (0..SKI_BONES).map(|j| Bone::ski_bone(i, j)) {
+                    pose.bones[bone.idx()].w_axis.y -= UNDER;
                 }
             }
             Shown {
@@ -434,7 +429,7 @@ fn between(a: &Snapshot, b: &Snapshot, t: f64, span: f64) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::wire::Knocks;
+    use crate::net::wire::{Knocks, Message};
     use firn_sim::{math::Pcg32, test_hill::TestHill};
 
     fn moment(stretch: u16, time: u32) -> Moment {
@@ -472,33 +467,130 @@ mod tests {
         }
     }
 
-    /// A body off to the side with one part of it in front of the camera.
+    /// Poses that pass every check on their own but that no body has, and lost skis
+    /// that bend towards the camera.
     #[test]
     fn no_part_of_anybody_is_in_the_way() {
-        let (eye, own) = (DVec3::new(0., 1., -5.), DVec3::new(0., 1., 0.));
-        let away = DVec3::new(2.2, 1., -3.);
-        let mut good = Partner {
+        let hill = TestHill::default();
+        let mut rng = Pcg32::new(2, 6);
+        let (mut some, mut none, mut hidden) = (0, 0, 0);
+        for round in 0..400 {
+            let mut any = |far: f64| {
+                let mut one = || rng.range(-1., 1.);
+                DVec3::new(one(), one(), one()).clamp_length_max(1.) * far
+            };
+            let middle = any(3.) + DVec3::new(0., 2., 0.);
+            let mut m = moment(1, 0);
+            let s = &mut m.skier;
+            s.com = middle;
+            s.pelvis.p = middle + any(1.9);
+            s.upper.p = middle + any(1.9);
+            for i in 0..2 {
+                s.boots[i].p = middle + any(1.9);
+                let ski = &mut s.skis[i];
+                ski.attached = i == 0 && round % 2 == 0;
+                ski.pose.p = s.boots[i].p + any(if ski.attached { 0.5 } else { 3. });
+                let bend = any(0.9).x;
+                let end = |j| (j as f64 / (SKI_NODES - 1) as f64 - 0.5) * 2.;
+                (ski.nodes.iter_mut().enumerate()).for_each(|(j, n)| n.height = bend * end(j));
+            }
+            let mut partner = Partner::default();
+            for i in 0..20 {
+                m.time = i * 50;
+                let bytes = Message::Skier(Box::new(m.clone())).bytes();
+                let Ok(Message::Skier(read)) = Message::read(&bytes) else {
+                    panic!("refused");
+                };
+                let now = f64::from(i) * 0.05;
+                partner.hear(*read, SkiPreset::Carver, now);
+                partner.step(now, &hill);
+            }
+            assert!(partner.presence > 0.9);
+            let (eye, own) = (DVec3::new(0., 2., -5.), DVec3::new(0., 1., 0.));
+            let Some(shown) = partner.shown(eye, own) else {
+                none += 1;
+                continue;
+            };
+            some += 1;
+            for (bone, p) in partner.animator.points(&shown.pose) {
+                let arm = own - eye;
+                let t = ((p - eye).dot(arm) / arm.length_squared()).clamp(0., 1.);
+                let gap = p.distance(eye + arm * t);
+                assert!(gap > THICK, "{bone:?} {gap} m from the line");
+                hidden += usize::from(p.y < -100.);
+            }
+        }
+        assert!(
+            some > 40 && none > 40 && hidden > 40,
+            "{some} {none} {hidden}"
+        );
+    }
+
+    /// What [`clear`] leaves room for is the whole mesh, in any clothes.
+    #[test]
+    fn no_clothes_reach_farther_than_there_is_room_for() {
+        use crate::character::{Skeleton, wear};
+        use firn_sim::ski::SkiShape;
+        let (mut n, mut worst) = (0_u64, (0., None));
+        let mut animator = Animator::new(&Default::default());
+        crate::net::tests::ski(8., true, |s| {
+            n += 1;
+            let ground = |_: f64, _: f64| s.boots[0].p.y - 0.2;
+            let view = AnimView {
+                ground: &ground,
+                look_ahead: None,
+                dt: 0.001,
+            };
+            let look = Look::random(n / 500);
+            animator.fit(look.body);
+            let pose = animator.update(s, &view);
+            if n % 500 != 250 {
+                return;
+            }
+            let skis = animator.skis();
+            let ski = SkiShape::preset(skis);
+            let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
+            let (mesh, _) = wear::build(&look, &skeleton, &ski, wear::Detail::Middle, false);
+            let points: Vec<_> = animator.points(&pose).collect();
+            for v in &mesh.vertices {
+                let at = glam::Vec3::from(v.position);
+                let parts = v.joints.iter().zip(v.weights);
+                let at: glam::Vec3 = parts
+                    .map(|(&j, w)| {
+                        pose.bones[usize::from(j)].transform_point3(at) * (f32::from(w) / 255.)
+                    })
+                    .sum();
+                let at = pose.origin + at.as_dvec3();
+                let far = |(_, p): &(Bone, DVec3)| p.distance(at);
+                let near = points.iter().map(far).fold(f64::INFINITY, f64::min);
+                if near > worst.0 {
+                    worst = (near, Bone::ALL.get(usize::from(v.joints[0])).copied());
+                }
+            }
+        });
+        println!("farthest {worst:?}");
+        assert!(worst.0 > 0.05 && worst.0 < THICK, "{worst:?}");
+    }
+
+    #[test]
+    fn a_skier_beside_the_player_is_seen() {
+        let mut partner = Partner {
             presence: 1.,
             ..Default::default()
         };
-        good.pose.bones = vec![glam::Mat4::IDENTITY; crate::character::skeleton::BONE_COUNT];
-        let s = &mut good.shown;
-        s.com = away;
-        poses(s).for_each(|p| p.p = away);
-        s.skis.iter_mut().for_each(|k| k.attached = true);
-        let mut partner = good;
-        let near = DVec3::new(0.1, 1., -3.);
-        assert_eq!(partner.shown(eye, own).unwrap().fade, 1.);
-        partner.shown.boots[0].p = near;
-        assert!(partner.shown(eye, own).is_none());
-        partner.shown.boots[0].p = away;
-        partner.shown.skis[1].pose.p = near;
-        assert!(partner.shown(eye, own).is_none());
-        // A lost ski goes alone.
-        partner.shown.skis[1].attached = false;
-        let shown = partner.shown(eye, own).unwrap();
-        let down = |i| shown.pose.bones[Bone::ski_bone(i, 0).idx()].w_axis.y < -100.;
-        assert!(shown.fade == 1. && down(1) && !down(0));
+        let at = DVec3::new(2.2, 0., 0.);
+        crate::net::tests::ski(1., false, |s| partner.shown = s.clone());
+        let by = at - partner.shown.com;
+        shift(&mut partner.shown, by);
+        let ground = |_: f64, _: f64| -1.;
+        let view = AnimView {
+            ground: &ground,
+            look_ahead: None,
+            dt: 0.01,
+        };
+        partner.pose = partner.animator.update(&partner.shown, &view);
+        let seen = partner.shown(DVec3::new(0., 1., -5.), DVec3::ZERO);
+        assert!(seen.unwrap().fade > 0.9);
     }
 
     #[test]

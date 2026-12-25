@@ -117,7 +117,6 @@ impl Pair {
             side.net.forget();
             side.net.partner.clear();
             side.net.open = true;
-            side.net.quiet = 0.;
         }
     }
 
@@ -555,31 +554,41 @@ fn clothes_and_skis_change_seldom_whoever_comes_and_goes() {
     assert!((1..=3).contains(&changes), "{changes}");
 }
 
+/// The budget for clothes outlasts a guest, their clothes do not.
 #[test]
-fn who_never_says_anything_that_counts_is_let_go() {
-    // Known, and then silent or as good as.
+fn a_new_guest_is_seen_in_their_own_clothes_or_not_at_all() {
     let mut a = Alone::new();
-    let hello = a.hello(SkiPreset::Carver, 1);
-    a.frame([hello]);
-    (0..900).for_each(|_| drop(a.frame([])));
-    assert_eq!(a.hung_up.get(), 0);
-    (0..60).for_each(|_| drop(a.frame([])));
-    assert_eq!(a.hung_up.get(), 1);
-    // Unknown, with everything but a greeting.
-    let mut a = Alone::new();
-    for i in 0..330 {
-        let pose = a.pose(1, i * 16);
-        a.frame([pose, Event::Message(Message::Away.bytes())]);
+    let first = [a.hello(SkiPreset::Powder, 1), a.pose(1, 0)];
+    a.frame(first);
+    let (mut seen, mut hidden) = (0, 0);
+    for i in 0..500_u32 {
+        let mut events = vec![a.hello(SkiPreset::Carver, 2), a.pose(1, i * 16)];
+        if i == 0 {
+            events.splice(..0, [Event::Closed, Event::Opened]);
+        }
+        a.frame(events);
+        match a.net.partner.shown(DVec3::ZERO, DVec3::ZERO) {
+            Some(s) => {
+                assert!(s.skis == SkiPreset::Carver && s.look == Look::random(2));
+                seen += 1;
+            }
+            None => hidden += 1,
+        }
     }
-    assert_eq!(a.hung_up.get(), 1);
-    // A long stall here is not silence there.
+    assert!(seen > 100 && hidden > 250, "{seen} {hidden}");
+}
+
+#[test]
+fn a_call_that_fails_ends_what_was_before() {
     let mut a = Alone::new();
     let hello = a.hello(SkiPreset::Carver, 1);
     a.frame([hello]);
-    a.clock.set(60.);
-    a.frame([]);
-    a.frame([]);
-    assert_eq!(a.hung_up.get(), 0);
+    assert!(a.net.open && a.net.peer.is_some());
+    let line = a.frame([Event::Failed("Nothing answers")]);
+    assert_eq!(line, "Nothing answers");
+    assert!(!a.net.open && a.net.peer.is_none());
+    // Somebody new is not to blame for it.
+    assert_eq!(a.frame([Event::Opened]), "alone");
 }
 
 #[test]
@@ -609,15 +618,12 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
         );
         assert_eq!(hung_up.get(), i);
     }
-    // Nothing at all.
-    frame(&mut net, vec![Event::Opened]);
-    (0..400).for_each(|_| drop(frame(&mut net, vec![])));
-    assert_eq!(hung_up.get(), 300);
-    // Another version is named.
+    // Another version is named, and told so.
     let mut bytes = Message::Greeting(Box::new(wire::tests::greeting())).bytes();
     bytes[5] += 1;
     let line = frame(&mut net, vec![Event::Opened, Event::Message(bytes)]);
     assert_eq!(line, "Your friend has another version of Firn");
+    assert!(hung_up.get() == 299 && net.greeted.is_some());
     // And why nobody is there.
     let line = frame(&mut net, vec![Event::Failed("Nothing answers")]);
     assert_eq!(line, "Nothing answers");
@@ -658,5 +664,5 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
         let (_, s) = net.partner.snapshot();
         assert!(s.com.is_finite() && s.velocity.is_finite());
     }
-    assert_eq!(hung_up.get(), 301);
+    assert_eq!(hung_up.get(), 299);
 }

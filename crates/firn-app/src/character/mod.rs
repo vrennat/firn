@@ -24,7 +24,7 @@ mod tests;
 
 use serde::{Deserialize, Serialize};
 
-pub use animate::{AnimDiagnostics, AnimView, Animator};
+pub use animate::{AnimDiagnostics, AnimView, Animator, THICK};
 pub use flight::FlightTuning;
 pub use ik::{TwoBoneSolution, solve_two_bone};
 pub use look::Look;
