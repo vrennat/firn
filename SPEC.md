@@ -323,7 +323,8 @@ Draft 1 stored layered columns on a 2 m grid, which both reviewers put near
   (hollows fill, convex ground is scoured) and an override (groomed, bare
   rock). That is about 4 bytes × 640,000 nodes.
 - A query blends the four surrounding nodes, so snow never changes in a step.
-- Snow thins from 45° and is gone by 55°, which exposes rock.
+- Snow thins from 55° and is gone by 66°, which exposes rock (45 to 55° until vrennat
+  found the mountains "too much rocky and bare", 2026-12-24).
 
 The mountain snowpack does not change during a run.
 
