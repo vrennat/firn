@@ -64,14 +64,16 @@ fn main() {
         return;
     }
     let tries = set("TRIES").and_then(|v| v.parse().ok()).unwrap_or(12);
-    let stunts: [(&str, f64, f64); 7] = [
+    let stunts: [(&str, f64, f64); 9] = [
         ("jump", 0., 0.),
         ("360", 1., 0.),
         ("720", -2., 0.),
         ("backflip", 0., -1.),
         ("frontflip", 0., 1.),
         ("double back", 0., -2.),
-        ("held on", 9., 0.),
+        ("180", 0.5, 0.),
+        ("held spin", 9., 0.),
+        ("held flip", 0., -9.),
     ];
     let jobs: Vec<_> = tracks
         .iter()
@@ -86,7 +88,7 @@ fn main() {
                 let stunt = Stunt {
                     spin: *spin,
                     flip: *flip,
-                    holds: *spin > 5.0,
+                    holds: spin.abs() + flip.abs() > 5.0,
                     ..Stunt::default()
                 };
                 attempt(&world, track, *i, &thumbs(&mut rng, stunt), |_| {})
@@ -109,7 +111,9 @@ fn main() {
             };
             let right = told.iter().filter(|t| {
                 t.over.is_some_and(|(k, l)| {
-                    f64::from(k.spins) == *spin && f64::from(k.flips) == *flip && l != Landed::Bail
+                    0.5 * f64::from(k.spins) == *spin
+                        && f64::from(k.flips) == *flip
+                        && l != Landed::Bail
                 })
             });
             let later = told
