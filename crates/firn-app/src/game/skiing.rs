@@ -1,6 +1,7 @@
 //! Live skiing, look-back and cinematic playback.
 
 use super::*;
+use crate::settings::FLIPS_LEARNT;
 
 /// How long the name of a trick stays, s.
 const TRICK_SECS: f32 = 1.8;
@@ -169,6 +170,11 @@ impl GameSession {
         for e in &snap.events {
             if let SimEvent::Trick { trick, landed } = *e {
                 self.trick_note = Some((trick, landed, TRICK_SECS));
+                let learns = self.settings.flips_landed < FLIPS_LEARNT;
+                if learns && trick.flips != 0 && landed != Landed::Bail {
+                    self.settings.flips_landed += 1;
+                    self.settings_dirty = true;
+                }
                 if landed == Landed::Clean {
                     self.play_ui(UiSound::Drop);
                 }
@@ -189,6 +195,14 @@ impl GameSession {
             input,
             look,
         );
+    }
+
+    /// In a flip or a grab with the stick still held, for as long as the player is new
+    /// to it.
+    pub fn says_let_go(&self) -> bool {
+        let trick = &self.last_snapshot.trick;
+        let new = self.settings.button_hints && self.settings.flips_landed < FLIPS_LEARNT;
+        new && trick.tuck > 0.3 && trick.due
     }
 
     /// On the way out at the end of a line that is skied over and over.

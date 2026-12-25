@@ -153,11 +153,12 @@ to the device last used. There is one control setup:
 | Turn (tip and steer skis) | Left Stick Left/Right | Left Stick Left/Right | `A` / `D` |
 | Go: push off when slow, tuck when fast | `RT` or `A` | `R2` or Cross | `W` or `Enter` |
 | Slow down: a wedge. Held while turning: a hard stop | `LT` | `L2` | `S` or `Shift` |
-| Crouch, then flick up to pop. Letting go only stands up. In the air: grab | Right Stick Down, then Up | Right Stick Down, then Up | Hold `Space`, let go to pop |
+| Crouch, then flick up to pop. Letting go only stands up | Right Stick Down, then Up | Right Stick Down, then Up | Hold `Space`, let go to pop |
 | Throw your weight to a side | Right Stick Left/Right | Right Stick Left/Right | - |
 | Spin, in the air after a pop | Hold Left Stick Left/Right, let go to open up | The same | Hold `A` / `D`, let go to open up |
 | Backflip or frontflip, in the air after a pop | Hold Left Stick Down/Up, let go to open up and land | The same | Hold `S` / `W`, pressed in the air, let go to land |
-| Stand tall. In the air: stretch out | Right Stick Up | Right Stick Up | `E` |
+| Grab a ski, in the air. Back to the middle once after a pop, and let go before the snow. Down: safety, left: mute, right: tail, up: truck driver | Hold Right Stick | Hold Right Stick | Hold an arrow key |
+| Stand tall | Right Stick Up | Right Stick Up | `E` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
 | Look around | Hold `LB` + Right Stick | Hold `L1` + Right Stick | Arrow keys / Right-drag |

@@ -6,7 +6,7 @@ use crate::World;
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::Pcg32;
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
-use firn_sim::skier::{Landed, Trick};
+use firn_sim::skier::{Grab, Landed, Trick};
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 
 /// What the robot is after.
@@ -25,6 +25,11 @@ pub struct Stunt {
     pub until: f64,
     /// Never lets go.
     pub holds: bool,
+    /// Holds the right stick over for this from a little after the lip until so long
+    /// after it, s.
+    pub grab: Option<(Grab, f64)>,
+    /// Lets go of a flip so long after the game says to, s, and not at `until`.
+    pub told: Option<f64>,
 }
 
 impl Stunt {
@@ -32,6 +37,7 @@ impl Stunt {
         Trick {
             spins: (2.0 * self.spin) as i8,
             flips: self.flip as i8,
+            grab: self.grab.map(|(grab, _)| grab),
         }
     }
 }
@@ -70,6 +76,7 @@ pub struct Robot {
     /// When the skier went over it.
     lip: Option<f64>,
     down: bool,
+    told: Option<f64>,
 }
 
 impl Robot {
@@ -81,6 +88,7 @@ impl Robot {
             speed: feature.speed,
             lip: None,
             down: false,
+            told: None,
         }
     }
 
@@ -103,9 +111,16 @@ impl Robot {
         }
         let since = self.lip.map_or(-to_lip, |lip| s.time - lip);
         self.down |= since > 0.3 && s.mode != SkierMode::Airborne;
+        if s.trick.due {
+            self.told.get_or_insert(s.time);
+        }
+        let until = match self.stunt.told {
+            Some(late) => (self.told.zip(self.lip)).map_or(99.0, |(told, lip)| told - lip + late),
+            None => self.stunt.until,
+        };
         let mut stick = [0.0; 2];
         for (i, turns) in [self.stunt.spin, self.stunt.flip].into_iter().enumerate() {
-            let done = !self.stunt.holds && since > self.stunt.until;
+            let done = !self.stunt.holds && since > until;
             if turns != 0.0 && since > self.stunt.push && !done && !self.down {
                 stick[i] = turns.signum();
             }
@@ -117,7 +132,16 @@ impl Robot {
             -0.04..0.06 => 1.0,
             _ => 0.0,
         };
-        InputFrame::from_axes(stick[0], stick[1], 0.0, 0.0, Buttons::default()).with_body(body, 0.0)
+        let (side, body) = match self.stunt.grab {
+            Some((_, until)) if since < 0.25 || since > until || self.down => (0.0, body),
+            Some((Grab::Safety, _)) => (0.0, -1.0),
+            Some((Grab::TruckDriver, _)) => (0.0, 1.0),
+            Some((Grab::Mute, _)) => (-1.0, 0.0),
+            Some((Grab::Tail, _)) => (1.0, 0.0),
+            None => (0.0, body),
+        };
+        InputFrame::from_axes(stick[0], stick[1], 0.0, 0.0, Buttons::default())
+            .with_body(body, side)
     }
 }
 

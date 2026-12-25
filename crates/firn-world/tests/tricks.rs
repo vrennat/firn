@@ -1,7 +1,7 @@
 //! Spins and flips: only for who asks for them, and theirs to land.
 //! `cargo run --release -p firn-world --example tricks` prints a table for all jumps.
 
-use firn_sim::skier::{Landed, Trick};
+use firn_sim::skier::{Grab, Landed, Trick};
 use firn_sim::snow::SnowTuning;
 use firn_sim::weather::presets;
 use firn_world::park::Track;
@@ -137,7 +137,14 @@ fn a_pop_and_a_push_spin_round_and_land() {
             },
         );
         let spins = (2.0 * spin) as i8;
-        assert_eq!(told.over.map(|o| o.0), Some(Trick { spins, flips: 0 }));
+        assert_eq!(
+            told.over.map(|o| o.0),
+            Some(Trick {
+                spins,
+                flips: 0,
+                grab: None
+            })
+        );
         assert!(!told.fell, "{told:?}");
     }
 }
@@ -194,6 +201,87 @@ fn tricks_have_the_names_skiers_use() {
         (2, -1, "backflip 360"),
         (0, 0, ""),
     ] {
-        assert_eq!(Trick { spins, flips }.name(), name);
+        assert_eq!(
+            Trick {
+                spins,
+                flips,
+                grab: None
+            }
+            .name(),
+            name
+        );
     }
+}
+
+/// A hand on a ski is free as long as it comes off again before the snow. A skier who
+/// still holds on there is folded up: with a turn it is a fall, without one a wobble.
+#[test]
+fn a_grab_has_to_be_let_go_before_the_snow() {
+    let mut tries = Vec::new();
+    for name in ["Large table", "Medium gap"] {
+        for spin in [0.0, 1.0] {
+            for grab in [Grab::Safety, Grab::Mute, Grab::Tail, Grab::TruckDriver] {
+                for until in [0.9, 9.0] {
+                    tries.push((name, spin, grab, until));
+                }
+            }
+        }
+    }
+    let told = share(&tries, |&(name, spin, grab, until)| {
+        let stunt = Stunt {
+            grab: Some((grab, until)),
+            until: 1.3,
+            ..stunt(spin, 0.0)
+        };
+        over(name, &stunt)
+    });
+    let mut fell = 0;
+    for ((name, spin, grab, until), told) in tries.iter().zip(told) {
+        let how = format!("{name}, spin {spin}, {grab:?} until {until}: {told:?}");
+        println!("{how}");
+        let (trick, landed) = told.over.expect("a grab");
+        assert_eq!(trick.grab, Some(*grab), "{how}");
+        if *until < 5.0 {
+            assert!(!told.fell, "{how}");
+        } else {
+            assert!(landed != Landed::Clean, "{how}");
+            fell += usize::from(told.fell);
+        }
+    }
+    // Straight ahead they may get away with it on a gentle landing.
+    assert!(fell >= 6, "only {fell} of 16 fell");
+}
+
+/// The hint on the screen tells the moment and does nothing itself. Who follows it with
+/// an ordinary thumb lands a backflip on most jumps that are long enough.
+#[test]
+fn letting_go_when_the_game_says_so_lands_a_backflip() {
+    let mut tries = Vec::new();
+    for (track, i) in jumps() {
+        for late in [0.1, 0.2, 0.3] {
+            let told = Some(late);
+            let stunt = Stunt {
+                told,
+                ..stunt(0.0, -1.0)
+            };
+            tries.push((track, i, stunt));
+        }
+    }
+    let told = share(&tries, |(t, i, stunt)| {
+        attempt(world(), t, *i, stunt, |_| {})
+    });
+    let (mut stands, mut all) = (0, 0);
+    for ((t, i, stunt), told) in tries.iter().zip(told) {
+        if told.air > 1.4 {
+            let name = &t.features()[*i].name;
+            println!(
+                "{name}, {:.2} s, {:?}: fell {}, {:.1}",
+                told.air, stunt.told, told.fell, told.turned[1]
+            );
+            all += 1;
+            stands += usize::from(!told.fell);
+        }
+    }
+    println!("{stands} of {all} stand");
+    assert!(stands * 4 > all * 3, "{stands} of {all}");
 }
