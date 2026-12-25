@@ -408,6 +408,9 @@ impl Run {
             if let Some(ron) = line.strip_prefix("# ") {
                 if header.is_none() {
                     let h: Header = ron::from_str(ron).map_err(|e| bad(&e.to_string()))?;
+                    if !h.snow.sound() {
+                        return Err(bad("no snow is like that"));
+                    }
                     header = Some(h);
                 } else {
                     let start: Start = ron::from_str(ron).map_err(|e| bad(&e.to_string()))?;
@@ -782,7 +785,7 @@ mod tests {
                         + s.velocity.normalize_or(DVec3::Z) * s.velocity.length().max(8.) * 0.5;
                     let across = DVec3::new(0.7, 0., 0.7);
                     let strips = crate::cuts::tests::line(at - across, at + across);
-                    game.ride.follow(strips, true);
+                    game.ride.follow(strips.into_iter().map(|s| (s, true)));
                 }
                 if i == 220 {
                     game.apply_command(UiCommand::RestartRun);
@@ -943,5 +946,50 @@ mod tests {
     #[test]
     fn a_run_with_pauses_skis_again_exactly() {
         told(None, true);
+    }
+
+    #[test]
+    fn damaged_snow_tables_in_a_tracked_log_return_an_error() {
+        let damages: [fn(&mut SnowTuning); 6] = [
+            |s| s.stiffness.clear(),
+            |s| s.shear.clear(),
+            |s| s.stiffness[1].0 = s.stiffness[0].0,
+            |s| s.shear[2].1 = -1.,
+            |s| s.pressure_reach = 0.,
+            |s| s.mu_new = f64::NAN,
+        ];
+        for damage in damages {
+            let mut header = Header {
+                version: 4,
+                place: TEST_HILL.into(),
+                mountain: None,
+                drop_index: 0,
+                setup: Setup::default(),
+                skier: SkierTuning::default(),
+                snow: SnowTuning::default(),
+                gets_up: true,
+            };
+
+            damage(&mut header.snow);
+
+            let start = Start {
+                spawn: crate::net::tests::start(8.),
+                again: false,
+                clean: false,
+            };
+
+            let mut text = String::new();
+            comment(&mut text, &header);
+            comment(&mut text, &start);
+
+            let p = DVec3::new(20., 0., 70.);
+            let code = crate::cuts::tests::line(p, p + DVec3::Z)[0].code();
+
+            text.push_str(&format!("+0 {code}\n1,0.001,1*0/0/0/0/0/0/0\n"));
+
+            let result = Run::parse(&text).and_then(|run| run.ride(&run.header.skier));
+
+            assert!(result.is_err(), "damaged snow tuning was accepted");
+        }
     }
 }

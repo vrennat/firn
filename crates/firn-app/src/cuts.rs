@@ -19,7 +19,7 @@ use firn_sim::{
     sim::Sim,
     ski::{SkiPreset, SkiShape},
     snapshot::{SKI_NODES, SkiNode, SkierMode, Snapshot},
-    snow::{ContactProfile, SnowTiles},
+    snow::{CELL, ContactProfile, SnowTiles},
     terrain::{Bounds, Terrain},
 };
 use glam::{DVec2, DVec3, Vec3Swizzles};
@@ -129,17 +129,51 @@ impl Groove {
         f64::from(self.heading) / 65_536. * std::f64::consts::TAU
     }
 
-    /// The snow here gives way to a ski only so far, and there is none outside of
-    /// the map.
-    fn hold(&mut self, hill: &dyn Terrain, map: &Bounds) -> bool {
-        let at = self.at();
-        if !map.contains(at.x, at.y) {
-            return false;
-        }
-        let most = (deepest(hill, at) / FINE) as u16;
+    /// The snow here gives way to a ski only so far.
+    fn hold(&mut self, hill: &dyn Terrain) {
+        let most = (deepest(hill, self.at()) / FINE) as u16;
         self.pressed = self.pressed.map(|v| v.min(most));
         self.edges = self.edges.map(|v| v.min(most.min(i16::MAX as u16) as i16));
-        true
+    }
+}
+
+/// The deepest that a ski gets in the cells around a track. Asking the hill takes far
+/// longer than pressing a cell, and most are met again.
+struct Limits<'a> {
+    hill: &'a dyn Terrain,
+    map: Bounds,
+    known: Vec<(i32, i32, f64)>,
+}
+
+impl<'a> Limits<'a> {
+    /// Cells known at once, along each side: more than a ski is long.
+    const SIDE: i32 = 64;
+
+    fn new(hill: &'a dyn Terrain) -> Self {
+        let none = (i32::MIN, i32::MIN, 0.);
+        Self {
+            hill,
+            map: hill.bounds(),
+            known: vec![none; (Self::SIDE * Self::SIDE) as usize],
+        }
+    }
+
+    /// Whether the cell around `p` is on the map, by its middle.
+    fn inside(&self, p: DVec2) -> bool {
+        let middle = ((p / CELL).floor() + 0.5) * CELL;
+        self.map.contains(middle.x, middle.y)
+    }
+
+    /// For the cell around `p`, in its middle.
+    fn at(&mut self, p: DVec2) -> f64 {
+        let cell = (p / CELL).floor();
+        let (x, z) = (cell.x as i32, cell.y as i32);
+        let i = z.rem_euclid(Self::SIDE) * Self::SIDE + x.rem_euclid(Self::SIDE);
+        let known = &mut self.known[i as usize];
+        if (known.0, known.1) != (x, z) {
+            *known = (x, z, deepest(self.hill, (cell + 0.5) * CELL));
+        }
+        known.2
     }
 }
 
@@ -187,23 +221,28 @@ impl Cut {
     }
 
     /// Where it is, if anywhere.
+    #[cfg(test)]
     pub fn at(&self) -> Option<DVec2> {
         self.skis.iter().flatten().next().map(Groove::at)
     }
 
-    /// Makes what came from elsewhere into something that skis can do on this hill.
-    pub fn hold(&mut self, hill: &dyn Terrain) {
-        let map = hill.bounds();
+    /// Leaves out skis outside of the map, and the second one if it is not beside the
+    /// first.
+    pub fn fit(&mut self, map: &Bounds) {
         for ski in &mut self.skis {
-            if ski.as_mut().is_some_and(|g| !g.hold(hill, &map)) {
-                *ski = None;
-            }
+            *ski = ski.filter(|g| map.contains(g.at().x, g.at().y));
         }
         if let [Some(a), Some(b)] = self.skis
             && a.at().distance(b.at()) > APART
         {
             self.skis[1] = None;
         }
+    }
+
+    /// Makes what came from elsewhere into something that skis can do on this hill.
+    pub fn hold(&mut self, hill: &dyn Terrain) {
+        self.fit(&hill.bounds());
+        self.skis.iter_mut().flatten().for_each(|g| g.hold(hill));
     }
 
     /// The way of both skis since the cut `before`. A ski that was not in the snow
@@ -316,9 +355,9 @@ impl Strip {
     }
 
     /// Presses the track into the snow of `hill`: only on the map, and nowhere
-    /// deeper than skis get there.
+    /// deeper than skis get there. Both count for each cell.
     pub fn press(&self, tiles: &mut SnowTiles, hill: &dyn Terrain) {
-        let map = hill.bounds();
+        let mut limits = Limits::new(hill);
         let shape = SkiShape::preset(self.skis);
         let (back, front) = (-shape.tail(), shape.tip());
         let way = self.to.at().distance(self.from.at());
@@ -340,14 +379,6 @@ impl Strip {
             let mix = |f: &dyn Fn(&Groove) -> f64| f(&self.from) * (1. - t) + f(&self.to) * t;
             let depth: [f64; 5] = std::array::from_fn(|i| mix(&|g| f64::from(g.pressed[i]) * FINE));
             let scraped = mix(&scraped) as f32;
-            let most = [-END, 0., END].map(|s| {
-                let p = at + forward * s;
-                if map.contains(p.x, p.y) {
-                    deepest(hill, p)
-                } else {
-                    0.
-                }
-            });
             for i in 0..=points {
                 let s = -back + (back + front) * f64::from(i) / f64::from(points);
                 let half = shape.half_width(s);
@@ -366,18 +397,26 @@ impl Strip {
                 };
                 let out = (s.abs() / END).min(1.);
                 let level = depth[1] + (end - depth[1]) * out - rise;
-                let most = most[1] + (most[if s < 0. { 0 } else { 2 }] - most[1]) * out;
                 // The round end of a tail has no width.
                 let across = (2. * half / ACROSS).ceil().max(1.) as u32;
                 for j in 0..=across {
                     let u = 1. - 2. * f64::from(j) / f64::from(across);
                     let tilt = if u > 0. { depth[0] } else { depth[2] } - depth[1];
-                    let deep = (level + tilt * u.abs()).min(most) as f32;
+                    let deep = (level + tilt * u.abs()) as f32;
                     let p = middle + left * (half * u);
-                    if deep <= 0. || !map.contains(p.x, p.y) {
+                    if deep <= 0. || !limits.inside(p) {
                         continue;
                     }
                     tiles.edit(p.x, p.y, |c| {
+                        // Snow that is as deep already does not get deeper.
+                        let deep = if deep > c.packed {
+                            deep.min(limits.at(p) as f32)
+                        } else {
+                            deep
+                        };
+                        if deep <= 0. {
+                            return;
+                        }
                         c.packed = c.packed.max(deep);
                         c.loose = c.loose.min((c.packed - deep).max(0.));
                         c.scraped = c.scraped.max(scraped);

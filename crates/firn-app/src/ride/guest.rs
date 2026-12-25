@@ -10,7 +10,7 @@ const ROOM: usize = 512;
 const DRAWN: usize = 20_000;
 /// A long slide sideways takes this many steps for each tick, and the next strip waits
 /// until then. Skis that run take one to three steps.
-const STEPS: u32 = 20;
+const STEPS: u32 = 12;
 
 /// What happens to the snow between two ticks, apart from the player's own skis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,9 +24,8 @@ pub enum Change {
 
 #[derive(Default)]
 pub(super) struct Guest {
-    waiting: VecDeque<Strip>,
-    /// They change the snow, and are not only drawn.
-    felt: bool,
+    /// Those that are felt change the snow, the others are only drawn.
+    waiting: VecDeque<(Strip, bool)>,
     /// Pressed in the latest frame, and before which of its ticks.
     pressed: Vec<(u32, Change)>,
     /// Ticks until the next strip.
@@ -67,11 +66,10 @@ impl Ride {
         ROOM.saturating_sub(self.guest.waiting.len())
     }
 
-    /// Takes tracks of somebody else, one for each tick. If they are `felt` they are
-    /// pressed into the snow, else only drawn.
+    /// Takes tracks of somebody else, one for each tick. Those that are felt are pressed
+    /// into the snow, the others only drawn.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub fn follow(&mut self, strips: impl IntoIterator<Item = Strip>, felt: bool) {
-        self.guest.felt = felt;
+    pub fn follow(&mut self, strips: impl IntoIterator<Item = (Strip, bool)>) {
         let room = self.room();
         self.guest.waiting.extend(strips.into_iter().take(room));
     }
@@ -108,17 +106,17 @@ impl Ride {
             self.guest.rest -= 1;
             return;
         }
-        let Some(strip) = self.guest.waiting.pop_front() else {
+        let Some((strip, felt)) = self.guest.waiting.pop_front() else {
             return;
         };
-        if !self.guest.felt {
+        if !felt {
             self.guest.draw(&strip);
             return;
         }
         let s = self.sim.snapshot();
         if strip.under(s.com, s.velocity) {
             // The snow under one's own skis stays as it is. Its turn comes later.
-            self.guest.waiting.push_back(strip);
+            self.guest.waiting.push_back((strip, felt));
             return;
         }
         self.press(&strip);

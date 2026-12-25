@@ -131,20 +131,26 @@ lines). Without those flags no port opens and nothing about the network runs.
   Seen the tracks are drawn and your own run stays the same bit for bit.
 - **Never under your own skis.** A piece within about 2.2 m of your skis waits until
   you are away from it.
-- **Limits on tracks.** A piece counts only if it lies near the way of the friend's own
-  poses in the last ten seconds of the same connection, at most 25 pieces a second with
-  100 to spare, and calling again does not refill that. The rest is left out. A piece is at
-  most 5 m long, and turns by 1.6 rad at most. Where it is pressed, nothing goes outside of
-  the map or deeper than skis get in that snow. A long slide sideways makes the next piece
-  wait, so one tick has little work. Of the lines that are drawn, 1,000 are kept in a
+- **Limits on tracks.** A piece counts only if all its skis lie within 8 m of the way of
+  the friend: the straight lines between the poses that were also shown, of the last ten
+  seconds. There is no line across another start or a way that is faster than 80 m/s by
+  either clock. As soon as one of the two changes the world, or the connection ends, that
+  way and the pieces that wait are dropped. At most 25 pieces a second count, with 100 to
+  spare, and neither calling again nor another world refills that. The rest is left out,
+  which would show as a gap in the friend's track. A piece is at most 5 m long, and turns
+  by 1.6 rad at most. No cell outside of the map is pressed, and none deeper than skis get
+  in the snow of that very cell. That takes 17 to 124 µs a piece on a test Mac. A long slide
+  sideways makes the next piece wait, so one tick has little work (4.4 ms for one of 4.9 m,
+  and then nothing for 13 ticks). A piece that came while tracks were only seen stays
+  so. Of the lines that are drawn, 1,000 are kept in a
   square of 6.4 m and 200,000 in all, the newest ones. A message that cannot be read ends
   the conversation. 270,000 made-up pieces dug 0.6 m at the deepest, in snow where that is
   the limit.
 - **Run logs** hold the friend's pieces with the tick before which each was pressed
   (version 4 of the format), and also when all tracks were cleared. `--review` skis such a
-  run again bit for bit, also with pauses. Pieces in a log keep to the same limits, or the
-  log is refused. A log ends at 1 GB. The friend is
-  not in the log, only the tracks.
+  run again bit for bit, also with pauses. Pieces in a log are at most as long and as deep as
+  any skis make them, and the snow table has to make sense, or the log is refused. A log
+  ends at 1 GB. The friend is not in the log, only the tracks.
 - **Spray.** Worked out on this side from how the friend's skis move and how deep they
   are: 30 times a second for each ski up to 25 m from the camera, 12 times up to 70 m, and
   none beyond.
@@ -289,6 +295,17 @@ processor differs by less than the two runs do.
 - When the other skier is right beside you, their tracks wait, so their skis are partly
   under your untouched snow for that time.
 - Loose snow beside a track is not shared.
+- Real pieces of track can be refused, and then the friend's track has a gap. On a network
+  that lost one message of four and was silent for three seconds, 64 robots lost 64 of
+  17,305 pieces that way (0.4 %), 2 to 15 in a row, nearly all of them robots that steer
+  wildly. Another 1,072 were made before the first pose had come, and are left out on
+  purpose.
+- Known, and left for later: the memory for the lines of the friend's tracks (some 10 MB
+  at most by the count of lines) was not measured with many squares that hold few lines.
+  The pieces that wait in a pause fill up sooner than after ten minutes if somebody sends
+  as many as are let in. A log can pass 1 GB by one frame, and reading one has no limit for
+  its size or its ticks. In a damaged log, a track before a missing frame can count for the
+  next start.
 - What the friend throws is 0.6 to 1.4 times what the solver throws at home.
 - The number for the world covers the mountain's data and the weather settings,
   not the finished ground. Two different versions of the game with the same

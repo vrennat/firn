@@ -108,7 +108,8 @@ impl Partner {
         self.animator.fit(look.body);
     }
 
-    pub fn hear(&mut self, mut moment: Moment, skis: SkiPreset, now: f64) {
+    /// Whether the pose goes on from the last one. Others are left out.
+    pub fn hear(&mut self, mut moment: Moment, skis: SkiPreset, now: f64) -> bool {
         moment.fit(skis);
         let time = f64::from(moment.time) * 1e-3;
         self.there = true;
@@ -116,7 +117,7 @@ impl Partner {
             // Stretches count up and start from 0 again after the last one.
             let on = moment.stretch.wrapping_sub(last.stretch);
             if on > u16::MAX / 2 || on == 0 && time <= last.time {
-                return;
+                return false;
             }
         }
         if self.knots.len() >= KEPT {
@@ -128,6 +129,7 @@ impl Partner {
             came: now,
             moment,
         });
+        true
     }
 
     /// Forgets the skier at once, as after a change of mountain.

@@ -31,7 +31,7 @@ use crate::{
     ride::Ride,
 };
 use partner::Partner;
-use tracks::Tracks;
+use tracks::{Trace, Tracks};
 use wire::{Bad, Greeting, Knocks, Message, Moment};
 
 /// Poses sent in a second.
@@ -229,6 +229,7 @@ impl Net {
         if self.grounds.as_ref().is_none_or(stale) {
             if self.grounds.as_ref().is_some_and(|(g, ..)| *g != ground) {
                 self.partner.clear();
+                self.tracks.part();
             }
             self.grounds = Some((ground, now, game.grounds()));
         }
@@ -372,6 +373,9 @@ impl Net {
                     self.own_clothes = true;
                     self.partner.wear(greeting.look);
                 }
+                if (peer.as_ref()).is_some_and(|p| p.greeting.world != greeting.world) {
+                    self.tracks.part();
+                }
                 let away = peer.as_ref().is_none_or(|p| p.away);
                 *peer = Some(Peer {
                     greeting: *greeting,
@@ -396,12 +400,12 @@ impl Net {
             }
             (Message::Skier(moment), Some(peer)) => {
                 peer.away = false;
-                if self.same_world() {
-                    self.tracks.seen(&moment, now);
-                }
                 let skis = (self.dressed.filter(|_| self.own_clothes)).map(|(_, skis, _)| skis);
                 if let Some(skis) = skis.filter(|_| self.same_world()) {
-                    self.partner.hear(*moment, skis, now);
+                    let place = Trace::new(&moment, now);
+                    if self.partner.hear(*moment, skis, now) {
+                        self.tracks.seen(place);
+                    }
                 }
             }
         }

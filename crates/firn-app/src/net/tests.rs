@@ -457,6 +457,9 @@ fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
             let (got, made) = side.net.tracks.progress(&pair.sides[1 - i].net.tracks);
             println!("{name}: side {i} has {got} of {made} cuts");
             assert!(made > 200 && got + 5 >= made, "{name}: {got} of {made}");
+            let refused = side.net.tracks.refused;
+            println!("{name}: side {i} refused {refused}");
+            assert!(refused * 50 < made, "{name}: {refused} real ones refused");
         }
         let off = unlike(
             pair.sides
@@ -851,7 +854,7 @@ fn a_deferred_cut_dies_with_its_connection() {
 
     let p = a.game.ride.snapshot().com;
     let strips = crate::cuts::tests::line(p - DVec3::X * 0.4, p + DVec3::X * 0.4);
-    a.game.ride.follow(strips, true);
+    a.game.ride.follow(strips.into_iter().map(|s| (s, true)));
     a.game.ride.advance(0.001, InputFrame::default());
     assert!(a.game.ride.pressed().is_empty());
 
@@ -883,4 +886,143 @@ fn a_pause_loses_no_tracks() {
     pair.run(0.5);
     let after = got(&pair);
     assert!(after > before + 5_000, "{before} {after}");
+}
+
+fn pose_at(x: f64, time: u32) -> Event {
+    let mut spawn = start(8.);
+    spawn.x = x;
+    let skier = game(spawn).ride.snapshot().clone();
+
+    let moment = Moment {
+        stretch: 1,
+        time,
+        knocks: Knocks::default(),
+        skier,
+    };
+
+    Event::Message(Message::Skier(Box::new(moment)).bytes())
+}
+
+fn one_cut(x: i32, z: i32) -> Event {
+    let mut bytes = vec![1u8];
+    bytes.extend((x * 1000).to_le_bytes());
+    bytes.extend((z * 1000).to_le_bytes());
+    bytes.extend(0u16.to_le_bytes());
+
+    for _ in 0..7 {
+        bytes.extend(100u16.to_le_bytes());
+    }
+    bytes.extend([0u8, 20, 50]);
+
+    let cut = crate::cuts::Cut::take(&mut &bytes[..]).unwrap();
+    let cuts = wire::Cuts {
+        log: 7,
+        gone: 0,
+        first: 0,
+        skis: SkiPreset::AllMountain,
+        cuts: vec![cut],
+    };
+
+    Event::Message(Message::Cuts(cuts).bytes())
+}
+
+#[test]
+fn rejected_pose_cannot_authorize_snow_changes() {
+    let mut a = Alone::new();
+
+    a.frame([a.hello(SkiPreset::AllMountain, 1), pose_at(20., 100)]);
+    a.net.follow(&mut a.game.ride, true);
+
+    let room = a.game.ride.room();
+
+    a.frame([pose_at(200., 50), one_cut(200, 45)]);
+    assert!(a.net.open && a.net.same_world());
+
+    a.net.follow(&mut a.game.ride, true);
+    assert_eq!(
+        a.game.ride.room(),
+        room,
+        "an out-of-order pose authorized a cut"
+    );
+}
+
+#[test]
+fn matching_world_changes_require_a_new_pose() {
+    let mut a = Alone::new();
+
+    a.frame([a.hello(SkiPreset::AllMountain, 1), pose_at(100., 100)]);
+    a.net.follow(&mut a.game.ride, true);
+
+    let old = a.game.grounds().world;
+    a.game.settings.weather_index = 2;
+    a.game.drop_in_sync().unwrap();
+    assert_ne!(a.game.grounds().world, old);
+
+    let room = a.game.ride.room();
+
+    // Both sides have changed worlds before the next frame.
+    // There has been no pose in the new world.
+    a.frame([a.hello(SkiPreset::AllMountain, 1), one_cut(100, 45)]);
+    assert!(a.net.open && a.net.same_world());
+
+    a.net.follow(&mut a.game.ride, true);
+    assert_eq!(
+        a.game.ride.room(),
+        room,
+        "the previous world's pose authorized a new-world cut"
+    );
+
+    a.game.ride.advance(0.001, InputFrame::default());
+    assert!(a.game.ride.pressed().is_empty());
+}
+
+/// The other side was elsewhere for a moment, all in one frame of this side.
+#[test]
+fn going_away_and_back_at_once_needs_a_new_pose() {
+    let mut a = Alone::new();
+    a.frame([a.hello(SkiPreset::AllMountain, 1), pose_at(100., 100)]);
+    a.net.follow(&mut a.game.ride, true);
+    let room = a.game.ride.room();
+    let elsewhere = {
+        let mut other = Alone::new();
+        other.game.settings.weather_index = 2;
+        other.game.drop_in_sync().unwrap();
+        other.hello(SkiPreset::AllMountain, 1)
+    };
+    let back = a.hello(SkiPreset::AllMountain, 1);
+    a.frame([elsewhere, back, one_cut(100, 45)]);
+    assert!(a.net.open && a.net.same_world());
+    a.net.follow(&mut a.game.ride, true);
+    assert_eq!(a.game.ride.room(), room);
+}
+
+/// What came to be seen only stays so, also if the player changes that in the pause.
+#[test]
+fn a_track_that_was_only_seen_is_never_felt() {
+    let set = |pair: &mut Pair, felt| {
+        let tracks = if felt { Tracks::Felt } else { Tracks::Seen };
+        pair.sides[0].game.settings.tracks = tracks;
+    };
+    for (then, now) in [(false, true), (true, false)] {
+        let mut pair = Pair::new(TURNS, false, even());
+        set(&mut pair, then);
+        pair.run(1.);
+        let cells = |pair: &Pair| {
+            let sim = pair.sides[0].game.ride.sim().unwrap();
+            crate::cuts::tests::cells(&sim.tiles).len()
+        };
+        pair.sides[0].game.screen = Screen::Pause;
+        let before = cells(&pair);
+        pair.run(20.);
+        // Nothing new comes from here on.
+        pair.sides[1].game.screen = Screen::Pause;
+        pair.run(0.5);
+        set(&mut pair, now);
+        pair.sides[0].robot = Robot::new(Plan::Stop, 1);
+        pair.sides[0].game.screen = Screen::Skiing;
+        pair.run(0.5);
+        let more = cells(&pair) - before;
+        println!("felt {then}, then {now}: {more} cells more");
+        assert_eq!(more > 5_000, then);
+    }
 }

@@ -3,7 +3,7 @@ use crate::ride::Change;
 use firn_sim::{
     pilot::{Pilot, Plan},
     sim::{Setup, Spawn},
-    snow::{CELL, Cell, TILE_CELLS, TileKey},
+    snow::{Cell, TILE_CELLS, TileKey},
     test_hill::Lane,
 };
 
@@ -260,7 +260,7 @@ fn no_cut_lands_under_the_own_skis() {
     let cuts = run(Lane::Groomed, ski, Plan::Glide, 4.).1;
     let mut own = ride(Lane::Groomed, ski);
     // The whole track runs under the skis and ahead of them.
-    own.follow(strips(&cuts, ski), true);
+    own.follow(strips(&cuts, ski).into_iter().map(|s| (s, true)));
     let (mut waited, mut pressed) = (0, 0);
     for _ in 0..600 {
         let boots = own.snapshot().boots;
@@ -434,13 +434,74 @@ fn a_long_slide_makes_the_next_one_wait() {
     let began = std::time::Instant::now();
     wide.press(&mut SnowTiles::default(), &*own.hill);
     println!("{} steps, {:?}", wide.steps(), began.elapsed());
-    own.follow([wide; 3], true);
+    own.follow([(wide, true); 3]);
     let when: Vec<u32> = (0..60)
         .filter(|_| {
             own.advance(0.001, Default::default());
             !own.pressed().is_empty()
         })
         .collect();
-    let wait = wide.steps() / 20;
+    let wait = wide.steps() / 12;
     assert_eq!(when, [0, wait + 1, 2 * wait + 2]);
+}
+
+fn footprint(x_mm: i32, ski: SkiPreset) -> SnowTiles {
+    let hill = firn_sim::test_hill::TestHill::default();
+    let mut cut = Cut {
+        fresh: true,
+        skis: [
+            Some(Groove {
+                at: [x_mm, 45_000],
+                heading: 16_384,
+                pressed: [u16::MAX; 5],
+                ..Default::default()
+            }),
+            None,
+        ],
+    };
+
+    cut.hold(&hill);
+    let mut tiles = SnowTiles::default();
+
+    for strip in cut.since(None, ski) {
+        strip.press(&mut tiles, &hill);
+    }
+
+    tiles
+}
+
+#[test]
+fn footprint_obeys_the_snow_under_each_edge() {
+    let hill = firn_sim::test_hill::TestHill::default();
+    let tiles = footprint(240_010, SkiPreset::Powder);
+
+    assert!(!cells(&tiles).is_empty());
+
+    for ((x, z), cell) in cells(&tiles) {
+        let p = DVec2::new(f64::from(x) + 0.5, f64::from(z) + 0.5) * CELL;
+
+        if p.x < 240. {
+            let limit = deepest(&hill, p);
+            assert!(
+                f64::from(cell.packed) <= limit + 0.0001,
+                "groomed cell {p:?}: packed {}, limit {limit}",
+                cell.packed
+            );
+        }
+    }
+}
+
+#[test]
+fn maximum_map_coordinate_cannot_write_an_outside_cell() {
+    let hill = firn_sim::test_hill::TestHill::default();
+    let tiles = footprint(340_000, SkiPreset::AllMountain);
+
+    for ((x, z), _) in cells(&tiles) {
+        let p = DVec2::new(f64::from(x) + 0.5, f64::from(z) + 0.5) * CELL;
+
+        assert!(
+            hill.bounds().contains(p.x, p.y),
+            "received footprint changed outside cell {p:?}"
+        );
+    }
 }

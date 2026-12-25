@@ -29,15 +29,16 @@ const SAY: [f64; 2] = [0.1, 0.5];
 /// One who skis makes 20.
 const RATE: f64 = 25.;
 const BURST: f64 = 100.;
-/// They count only so near to the way of the other skier, m, in the poses that came in
-/// so many seconds. After a silence the way goes on from the last pose before it.
-const REACH: f64 = 6.;
+/// They count only so near to the way of the other skier, m: the straight lines between
+/// the poses that came in so many seconds. Robots in turns were up to 7.5 m beside the
+/// line after three seconds of silence.
+const REACH: f64 = 8.;
 const RECENT: f64 = 10.;
 const POSES: usize = 400;
 /// Nobody is faster, m/s, so this is no way but a leap.
 const FASTEST: f64 = 80.;
-/// How much longer than the straight line a way in turns is.
-const TURNS: f64 = 1.3;
+/// Two poses may come so much closer together than they were sent, s.
+const LATE: f64 = 0.25;
 /// Strips that may wait while the player is in a menu: ten minutes of skiing.
 const WAITING: usize = 24_000;
 
@@ -67,12 +68,23 @@ struct Theirs {
 }
 
 /// Where the other skier was, by a pose that came at a time of this machine.
-struct Trace {
+pub struct Trace {
     came: f64,
     stretch: u16,
     /// In the time of the other machine, s.
     time: f64,
     at: DVec2,
+}
+
+impl Trace {
+    pub fn new(moment: &Moment, now: f64) -> Self {
+        Self {
+            came: now,
+            stretch: moment.stretch,
+            time: f64::from(moment.time) * 1e-3,
+            at: moment.skier.com.xz(),
+        }
+    }
 }
 
 impl Default for Theirs {
@@ -95,10 +107,16 @@ pub struct Tracks {
     theirs: Theirs,
     /// Which snow of this ride has theirs, and which start of it that was.
     snow: Option<(u64, u64)>,
+    /// What came since the last picture, and what still waits for the ride. That keeps
+    /// whether the player wanted to feel tracks when it came.
     strips: Vec<Strip>,
+    waiting: VecDeque<(Strip, bool)>,
     trace: VecDeque<Trace>,
     /// Whoever made the strips that this ride still has is gone.
     parted: bool,
+    /// Cuts that were in the snow but not near the way.
+    #[cfg(test)]
+    pub refused: u32,
 }
 
 impl Tracks {
@@ -114,10 +132,10 @@ impl Tracks {
             self.snow = Some(snow);
             if cleared {
                 // The player wanted the snow without tracks. Only new ones come.
-                self.strips.clear();
+                self.drop_waiting();
                 self.theirs.last = None;
             } else if fresh {
-                self.strips.clear();
+                self.drop_waiting();
                 // Fresh snow is no way to more of them.
                 let Theirs { left, at, .. } = self.theirs;
                 self.theirs = Theirs {
@@ -129,28 +147,29 @@ impl Tracks {
         }
     }
 
-    /// The other one is gone, or on another mountain. What was pressed stays, and the
-    /// rest is dropped. Nobody goes on from where they were.
-    pub fn part(&mut self) {
+    fn drop_waiting(&mut self) {
         self.strips.clear();
+        self.waiting.clear();
+    }
+
+    /// The other one is gone, or one of the two is on another mountain. What was pressed
+    /// stays, and the rest is dropped. Nobody goes on from where they were, and what may
+    /// still come does not grow.
+    pub fn part(&mut self) {
+        self.drop_waiting();
         self.trace.clear();
         self.theirs.last = None;
         self.parted = true;
     }
 
-    /// The other skier is there now.
-    pub fn seen(&mut self, moment: &Moment, now: f64) {
+    /// The other skier is there now. Only for poses that are also shown.
+    pub fn seen(&mut self, trace: Trace) {
         while self.trace.len() >= POSES
-            || (self.trace.front()).is_some_and(|t| t.came < now - RECENT)
+            || (self.trace.front()).is_some_and(|t| t.came < trace.came - RECENT)
         {
             self.trace.pop_front();
         }
-        self.trace.push_back(Trace {
-            came: now,
-            stretch: moment.stretch,
-            time: f64::from(moment.time) * 1e-3,
-            at: moment.skier.com.xz(),
-        });
+        self.trace.push_back(trace);
     }
 
     /// Somebody new is there, or the same one again.
@@ -246,10 +265,20 @@ impl Tracks {
             return;
         }
         let known = (theirs.count - message.first) as usize;
+        let map = hill.bounds();
         for mut cut in message.cuts.into_iter().skip(known) {
             theirs.count += 1;
-            let there = cut.at().is_some_and(|at| near(&self.trace, at, now));
-            if !there || theirs.left < 1. || self.strips.len() + 2 > WAITING {
+            // Only what is left of it has to be in the right place, but all of that.
+            cut.fit(&map);
+            let mut skis = cut.skis.iter().flatten().peekable();
+            let some = skis.peek().is_some();
+            let there = skis.all(|g| near(&self.trace, g.at(), now));
+            #[cfg(test)]
+            {
+                self.refused += u32::from(!there);
+            }
+            let full = self.strips.len() + self.waiting.len() + 2 > WAITING;
+            if !some || !there || theirs.left < 1. || full {
                 theirs.last = None;
                 continue;
             }
@@ -268,26 +297,39 @@ impl Tracks {
         (got.unwrap_or(0), own.end())
     }
 
-    /// Hands the new ones to the ride, as far as it has room.
+    /// Hands the new ones to the ride, as far as it has room. `felt` is for those that
+    /// came since the last call.
     pub fn follow(&mut self, ride: &mut Ride, felt: bool) {
         if std::mem::take(&mut self.parted) {
             ride.part();
         }
-        let count = ride.room().min(self.strips.len());
-        ride.follow(self.strips.drain(..count), felt);
+        let new = self.strips.drain(..).map(|s| (s, felt));
+        self.waiting.extend(new);
+        let count = ride.room().min(self.waiting.len());
+        ride.follow(self.waiting.drain(..count));
     }
 }
 
 /// Whether the other skier went past `at` lately.
 fn near(trace: &VecDeque<Trace>, at: DVec2, now: f64) -> bool {
+    away(trace, at, now) < REACH
+}
+
+/// How far `at` is from the way of the other skier, m.
+fn away(trace: &VecDeque<Trace>, at: DVec2, now: f64) -> f64 {
     let recent = || trace.iter().filter(|t| t.came >= now - RECENT);
-    recent().any(|t| t.at.distance(at) < REACH)
-        || recent().zip(recent().skip(1)).any(|(a, b)| {
-            let straight = a.at.distance(b.at);
-            let time = b.time - a.time;
-            let goes = a.stretch == b.stretch && time > 0. && straight < FASTEST * time;
-            goes && a.at.distance(at) + at.distance(b.at) < TURNS * straight + 2. * REACH
+    let poses = recent().map(|t| t.at.distance(at));
+    let lines = recent().zip(recent().skip(1)).filter_map(|(a, b)| {
+        let way = b.at - a.at;
+        // By both clocks: the other side says what it likes about its own.
+        let time = (b.time - a.time).min(b.came - a.came + LATE);
+        let goes = a.stretch == b.stretch && b.time > a.time;
+        (goes && way.length() < FASTEST * time).then(|| {
+            let t = (at - a.at).dot(way) / way.length_squared().max(1e-9);
+            at.distance(a.at + way * t.clamp(0., 1.))
         })
+    });
+    poses.chain(lines).fold(f64::INFINITY, f64::min)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -341,7 +383,7 @@ mod tests {
             }
             let many = cuts.len() as u32;
             let at = DVec2::new(rng.range(0., 65.), rng.range(0., 65.));
-            tracks.seen(&pose(at, 1, i as u32 * 5), now);
+            tracks.seen(Trace::new(&pose(at, 1, i as u32 * 5), now));
             tracks.hear(message(count, cuts), &hill, now);
             count += many;
             let new = std::mem::take(&mut tracks.strips);
@@ -369,7 +411,7 @@ mod tests {
         let hill = TestHill::default();
         let made = crate::cuts::tests::some();
         let mut tracks = Tracks::default();
-        tracks.seen(&pose(made[4].at().unwrap(), 1, 0), 1.);
+        tracks.seen(Trace::new(&pose(made[4].at().unwrap(), 1, 0), 1.));
         let mut hear = |first: usize, count: usize| {
             let cuts = made[first..first + count].to_vec();
             tracks.hear(message(first as u32, cuts), &hill, 1.);
@@ -393,7 +435,7 @@ mod tests {
         let taken = |poses: &[(f64, DVec2, u16, u32)], now: f64| {
             let mut tracks = Tracks::default();
             for (came, at, stretch, time) in poses {
-                tracks.seen(&pose(*at, *stretch, *time), *came);
+                tracks.seen(Trace::new(&pose(*at, *stretch, *time), *came));
             }
             tracks.hear(message(0, vec![cut]), &hill, now);
             !tracks.strips.is_empty()
@@ -407,6 +449,12 @@ mod tests {
             taken(&[before, (4., at + x * 30., stretch, time)], 4.1)
         };
         assert!(way(1, 3000));
+        // The same way, beside the piece.
+        let beside = |off: f64| {
+            let [a, b] = [-30., 30.].map(|x| at + DVec2::new(x, off));
+            taken(&[(1., a, 1, 0), (4., b, 1, 3000)], 4.1)
+        };
+        assert!(beside(7.) && !beside(9.));
         assert!(!way(2, 3000), "another start");
         assert!(!way(1, 100), "nobody is that fast");
     }
@@ -421,7 +469,7 @@ mod tests {
         let (a, b) = (made[first], made[first + 1]);
         let mut tracks = Tracks::default();
         let here = pose(a.at().unwrap(), 1, 0);
-        tracks.seen(&here, 1.);
+        tracks.seen(Trace::new(&here, 1.));
         tracks.hear(message(0, vec![a]), &hill, 1.);
         assert!(!tracks.strips.is_empty());
         let left = tracks.theirs.left;
@@ -429,7 +477,7 @@ mod tests {
         assert!(tracks.strips.is_empty());
         tracks.hear(message(1, vec![b]), &hill, 1.);
         assert!(tracks.strips.is_empty(), "nobody was seen yet");
-        tracks.seen(&here, 1.);
+        tracks.seen(Trace::new(&here, 1.));
         tracks.hear(message(2, vec![b]), &hill, 1.);
         let alone: Vec<Strip> = b.since(None, SkiPreset::Powder).collect();
         assert_eq!(tracks.strips, alone);
@@ -453,5 +501,74 @@ mod tests {
         }
 
         assert_eq!(accepted, 0, "strips accepted without a pose");
+    }
+
+    fn cut_at(points: &[(i32, i32)]) -> Cut {
+        assert!((1..=2).contains(&points.len()));
+        let mut bytes = vec![(1u8 << points.len()) - 1];
+
+        for &(x, z) in points {
+            bytes.extend((x * 1000).to_le_bytes());
+            bytes.extend((z * 1000).to_le_bytes());
+            bytes.extend(0u16.to_le_bytes());
+
+            // Two edge depths followed by five pressed depths.
+            for _ in 0..7 {
+                bytes.extend(100u16.to_le_bytes());
+            }
+
+            bytes.extend([0u8, 20, 50]);
+        }
+
+        Cut::take(&mut &bytes[..]).unwrap()
+    }
+
+    #[test]
+    fn invalid_first_ski_cannot_authorize_distant_second_ski() {
+        let hill = TestHill::default();
+        let mut tracks = Tracks::default();
+
+        tracks.seen(Trace::new(&pose(DVec2::new(-19., 45.), 1, 0), 1.));
+        let cut = cut_at(&[(-21, 45), (200, 45)]);
+        tracks.hear(message(0, vec![cut]), &hill, 1.);
+
+        assert!(
+            tracks.strips.is_empty(),
+            "a distant second ski survived the location check"
+        );
+    }
+
+    #[test]
+    fn missing_poses_do_not_widen_the_permitted_path() {
+        let hill = TestHill::default();
+        let mut tracks = Tracks::default();
+
+        tracks.seen(Trace::new(&pose(DVec2::new(20., 45.), 1, 0), 1.));
+        tracks.seen(Trace::new(&pose(DVec2::new(220., 45.), 1, 3000), 4.));
+
+        let cut = cut_at(&[(120, 125)]);
+        tracks.hear(message(0, vec![cut]), &hill, 4.1);
+
+        assert!(
+            tracks.strips.is_empty(),
+            "accepted a cut 80 m sideways from the path"
+        );
+    }
+
+    #[test]
+    fn sender_time_cannot_create_an_instant_long_path() {
+        let hill = TestHill::default();
+        let mut tracks = Tracks::default();
+
+        tracks.seen(Trace::new(&pose(DVec2::new(20., 45.), 1, 0), 1.));
+        tracks.seen(Trace::new(&pose(DVec2::new(220., 45.), 1, 3000), 1.05));
+
+        let cut = cut_at(&[(120, 45)]);
+        tracks.hear(message(0, vec![cut]), &hill, 1.06);
+
+        assert!(
+            tracks.strips.is_empty(),
+            "sender time authorized 200 m of movement in 50 ms"
+        );
     }
 }
