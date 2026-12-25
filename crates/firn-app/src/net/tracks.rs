@@ -17,14 +17,12 @@ use crate::{
 
 /// Cuts sent before the other side said that it has them.
 const AHEAD: u32 = 400;
-/// Unconfirmed cuts that go along with new ones where there is room. A message mostly
-/// carries a single new cut, so this many may be lost in a row without a wait.
-const REPEAT: usize = 3;
 /// Messages sent in one go, and how often, s. Four of them bring 700 cuts a second.
 const BATCH: usize = 4;
 const EVERY: f64 = 0.05;
-/// Without any news for so long they are sent again, s. News takes a quarter of a
-/// second on a poor network.
+/// An unchanged count after a round trip means the peer is still
+/// waiting at the gap. Give a silent peer twice as long, s.
+const ROUND_TRIP: f64 = 0.25;
 const AGAIN: f64 = 0.5;
 /// How often it is said what has come, s: with news and without.
 const SAY: [f64; 2] = [0.1, 0.5];
@@ -190,7 +188,8 @@ impl Tracks {
         } else {
             0
         };
-        if !own.wanted || has < own.has {
+        let stalled = has == own.has && has < own.sent && now - own.moved >= ROUND_TRIP;
+        if !own.wanted || has < own.has || stalled {
             own.sent = has;
             own.moved = now;
         } else if has > own.has {
@@ -233,12 +232,10 @@ impl Tracks {
             if left == 0 || own.sent >= own.cuts.end() {
                 break;
             }
-            // Say the last unconfirmed ones again. A lost message then heals with
-            // the next one that comes through, not only after `AGAIN`.
-            let new = (own.cuts.end() - own.sent) as usize;
-            let overlap = ((own.sent - confirmed) as usize)
-                .min(REPEAT)
-                .min(Cuts::MOST.saturating_sub(new));
+            // At 20 cuts/s the next live packet can cover a 100 ms gap.
+            // Never displace fresh cuts or repeat confirmed ones.
+            let spare = Cuts::MOST.saturating_sub((own.cuts.end() - own.sent) as usize);
+            let overlap = spare.min(2).min((own.sent - confirmed) as usize);
             let first = (own.sent - own.cuts.gone) as usize - overlap;
             let cuts: Vec<Cut> = (own.cuts.cuts.iter().skip(first))
                 .take((left + overlap).min(Cuts::MOST))
@@ -440,34 +437,75 @@ mod tests {
     }
 
     #[test]
-    fn the_next_live_cut_recovers_lost_packets() {
+    fn repeated_acknowledgement_of_a_gap_resends_the_missing_cut() {
         let mut sender = Tracks::default();
         let mut other = Tracks::default();
         let skis = SkiPreset::AllMountain;
-        sender.told(
-            Have {
-                log: sender.own.cuts.log,
-                count: 0,
-            },
-            0.,
-        );
-        for i in 0..REPEAT {
+        let first = Have {
+            log: sender.own.cuts.log,
+            count: 0,
+        };
+        sender.told(first, 0.);
+        // Drop three cuts. The next packet overlaps only two of them.
+        sender.own.cuts.cuts.push_back(Cut::default());
+        for tick in 0..3 {
             sender.own.cuts.cuts.push_back(Cut::default());
-            let (lost, _) = sender.say(skis, i as f64 * EVERY);
-            assert_eq!(lost.len(), 1);
+            let now = f64::from(tick) * EVERY;
+            let (mut sent, _) = sender.say(skis, now);
+            if tick == 2 {
+                other.hear(sent.pop().unwrap(), &TestHill::default(), now);
+            }
         }
-        let (all, now) = (REPEAT as u32 + 1, REPEAT as f64 * EVERY);
+        assert_eq!(other.progress(&sender), (0, 4));
+        // Don't race a packet that could still be in flight.
+        let (_, early) = other.say(skis, 0.12);
+        sender.told(early.unwrap(), 0.14);
+        assert!(sender.say(skis, 0.15).0.is_empty());
         sender.own.cuts.cuts.push_back(Cut::default());
-        let (mut sent, _) = sender.say(skis, now);
-        assert_eq!(sent.len(), 1);
-        other.hear(sent.pop().unwrap(), &TestHill::default(), now);
-        assert_eq!(other.progress(&sender), (all, all));
-        let (_, have) = other.say(skis, now);
-        sender.told(have.unwrap(), now);
-        assert!(sender.say(skis, now + EVERY).0.is_empty());
-        sender.own.cuts.cuts.push_back(Cut::default());
-        let (sent, _) = sender.say(skis, now + 3. * EVERY);
-        assert_eq!(sent[0].first, all, "confirmed cuts stay home");
+        let (mut later, _) = sender.say(skis, 0.21);
+        other.hear(later.pop().unwrap(), &TestHill::default(), 0.24);
+        // Skiing may have stopped. A second report of the gap should
+        // repair the end of the track before the silence timer expires.
+        let (_, same) = other.say(skis, 0.28);
+        sender.told(same.unwrap(), 0.30);
+        let (sent, _) = sender.say(skis, 0.31);
+        for packet in sent {
+            other.hear(packet, &TestHill::default(), 0.35);
+        }
+        assert_eq!(other.progress(&sender), (5, 5));
+    }
+
+    #[test]
+    fn the_next_live_cut_recovers_one_or_two_lost_packets() {
+        let skis = SkiPreset::AllMountain;
+        for lost in [1, 2] {
+            let mut sender = Tracks::default();
+            let mut other = Tracks::default();
+            sender.told(
+                Have {
+                    log: sender.own.cuts.log,
+                    count: 0,
+                },
+                0.,
+            );
+            for i in 0..=lost {
+                sender.own.cuts.cuts.push_back(Cut::default());
+                let now = f64::from(i) * EVERY;
+                let (mut packets, _) = sender.say(skis, now);
+                assert_eq!(packets.len(), 1);
+                if i == lost {
+                    other.hear(packets.pop().unwrap(), &TestHill::default(), now);
+                }
+            }
+            let count = lost + 1;
+            assert_eq!(other.progress(&sender), (count, count));
+            let (_, have) = other.say(skis, 0.15);
+            sender.told(have.unwrap(), 0.15);
+            assert!(sender.say(skis, 0.2).0.is_empty());
+            sender.own.cuts.cuts.push_back(Cut::default());
+            let (sent, _) = sender.say(skis, 0.3);
+            assert_eq!(sent[0].first, count, "confirmed cuts stay home");
+        }
     }
 
     #[test]

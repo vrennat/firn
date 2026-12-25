@@ -187,9 +187,9 @@ a separate checkout and is merged into `main`.
 | The merge of night skiing with the new camera and snow keeps one drawing of the groomer's passes, the one that follows the piste, and the camera motion of `camera/response.rs` for the outside views. Helmet and chest keep `camera/mount.rs` | Two agents had each made both. Two sets of stripes would cross on every bend, and two dampers would add up | Agent (Claude) decided on 2026-12-25 |
 | The rail park made with night skiing is called Sidetrack. Its id was `switchyard`, which is the race course | Two places cannot share an id, and saves and run logs of the race course exist already | Agent (Claude) decided on 2026-12-25 |
 | After a flight of 0.4 s the quicker edge change comes back over 0.6 s on the snow, not at the first touch | Merged with the lower landing help it tipped over 3 of 5 landings off the 10 m cliff in deep powder, and none with either change alone. Now 0 of 5 | Agent (Claude) decided on 2026-12-25 |
-| Up to three unconfirmed cuts of a track are sent again with each new one, one before | With one message in four lost, a side was 7 of 343 cuts behind at the end of a run. Now 1 | Agent (Claude) decided on 2026-12-25 |
+| Up to two unconfirmed cuts of a track are sent again with each new one, and a receiver that reports the same gap after a quarter of a second gets it at once | With one message in four lost, a side was 7 of 343 cuts behind at the end of a run, also after the skiers had stopped | Agent (Codex) decided on 2026-12-25 |
 | The skier's weight is saved in kilograms | The live tuning panel could not read its own file with a name in it | Agent (Claude) decided on 2026-12-25 |
-| Sidetrack's bank east of the last lane is lower, 4 instead of 12 m at 100 m | It stood 53 m above the start, and no listed height could match | Agent (Claude) decided on 2026-12-25 |
+| Sidetrack's bank east of the last lane is lower, 3.75 instead of 12 m at 100 m | It stood 53 m above the start, and no listed height could match | Agents (Codex and Claude) found the same on 2026-12-25 |
 
 ## Dependencies
 
