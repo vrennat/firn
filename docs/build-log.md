@@ -11,9 +11,7 @@ a separate checkout and is merged into `main`.
 | Marks of a fallen body, combed edges of powder turns | `work/powder-look` | Agent |
 | Powder spray that looks like powder (Playtest: "a bit goofy") | `work/spray` | Agent |
 | The hip that sinks after a hard stop | `work/ski-feel` | Agent |
-
-Next after these: the two-Mac multiplayer trial, stage 1 of
-[multiplayer.md](multiplayer.md).
+| Multiplayer, stage 1 of [multiplayer.md](multiplayer.md): two games on one network see each other. Felt tracks come next | `work/multiplayer` | Agent |
 
 ## Status (SPEC section 16)
 
@@ -150,6 +148,8 @@ Next after these: the two-Mac multiplayer trial, stage 1 of
 | Hit poles never push the skier back (`course/poles.rs`). They only bend, spring back and clack | Hitting them is part of slalom. The skier stays the same everywhere, to the last bit |
 | The poles start no new stroke from 8.5 m/s and push again below 7 or with a new press; the tuck runs from 8.5 to 11 m/s, from 4 to 8 before, and never during a stroke, which also ends in the air (`PushTuning`, `tuck_from`) | Playtest: "a bunch of wonky animations when you're pushing with the poles at the highest speed". A whole tuck and the poles overlapped from 8 to 10 m/s, and at 10 the skier flipped between them. On four slopes for 25 s each no tuck is left in a stroke (`a_push_and_a_tuck_never_mix`) | the player reported; Agent (Claude) fixed |
 | Where the ground bends up at speed the hidden hand counts that push, helps from 1.5 g on top of standing instead of 4.5 g, and holds hips and chest with up to 500 instead of 250 N·m (`legs` in `skier/flight.rs`, `brace` in `skier/steady.rs`) | the player sank onto the hip twice at the foot of a steep face, at about 30 m/s. The bend alone asks for 3 to 5 g there and the waist gave in. 90 made-up bends of 2.5 to 5 g (three kinds of snow, 22 and 32 m/s, three stick positions, one run each): 73 falls before, 4 after; from 1 g 2, from 2 g 11. The player's fall on Kiln, skied again with their keys to the same face (six moments before it, six stick positions): 24 of 36 before, 0 after. Their fall on Mount Firn, from the logged place and speed only, eight moments: 38 of 48 before, 22 after. The firmer hold comes only in the bend, so stops and turns in example `feel` are the same to the last digit. Fixed patterns on Mount Firn (616 runs of 15 s: both skis, Bluebird and Boilerplate, right trigger up and held): 117 falls before, 109 after, 11 runs saved and 3 lost. The help is square to the snow and never along the path. Curved walls are left alone. A 7 m drop onto the flat and the foot of a 60 or 75 degree cliff at 40 m/s that bends within 10 m are still crashes in all runs | Agent (Claude) |
+| Two different mountains or snows do not meet, and the corner says where the other player is. The host does not move the guest | Moving a guest would throw away their run. The connection stays, so they meet as soon as both are in one place | Agent (Claude) |
+| Only addresses of a local network are accepted, and Tailscale's are not | the player's go covers one network at home. Tailscale can pass traffic through relays on the internet | Agent (Claude) |
 
 ## Dependencies
 
@@ -245,6 +245,10 @@ deny `unsafe_op_in_unsafe_fn`:
 - **Rails under a player's hands**: only robots with a key or two at a time and still
   pictures have judged them so far. Frame times in the garden have not been measured
   at the player's window size, and the browser build has not been tried with rails.
+- **Two real Macs together** (2026-12-24): two programs on one Mac over its network
+  address, a pretend uneven network and pictures only. The MacBook and the test Mac were on
+  different networks. Whether macOS asks for permission, and how it looks over real
+  Wi-Fi, is open.
 - **Real controller rumble on macOS**: `haptics/macos.rs` compiles and its unit
   test passes, but physical rumble on a real Mac controller is not confirmed.
 - **Fullscreen and controller unplugging**: `F11` / Display fullscreen toggle

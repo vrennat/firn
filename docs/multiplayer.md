@@ -1,7 +1,8 @@
 # Multiplayer
 
-State: decided, not built. The two-Mac trial (stage 1) starts once the sessions
-of 2026-12-24 are merged. Nothing is online, and putting anything online needs
+State: the first half of stage 1 is built. Two games on one network see each
+other ski. Felt tracks are not built. Not yet tried between two Macs, see "What
+stage 1 has so far". Nothing is online, and putting anything online needs
 The player's go first.
 
 Two independent designs (Astra and Carbon, 2026-12-24) were compared. This is
@@ -94,6 +95,78 @@ they stay inside the $5 plan if nothing else on the account uses the allowance.
 | 3 | Cloudflare room, private. Needs the player's go and an independent security review | Two networks; join after an hour of skiing and see all of it; cut the connection mid-run |
 | 4 | Parties: link or code, shared pin, join a friend uphill, the first two activities | Two people, start to finish |
 | 5 | Strangers | Hide, block and Solo work, limits on received cuts hold, a decision on children's access |
+
+## What stage 1 has so far
+
+One Mac starts with `--host`, the other with `--join ADDRESS` (the README has the
+lines). Without those flags no port opens and nothing about the network runs.
+
+| Part | Where in `crates/firn-app/src` |
+| --- | --- |
+| The conversation: who speaks, when, and what the corner says | `net/mod.rs` |
+| Bytes of a message, and every check on them | `net/wire.rs` |
+| The connection, behind the small trait `Link`. A WebSocket would be a second one | `net/tcp.rs` |
+| When and where the other skier is drawn | `net/partner.rs` |
+| What makes two worlds the same | `game/company.rs` |
+| The line in the corner and the arrow | `ui/screens/company.rs` |
+| A network inside one program, for tests and pictures | `net/pretend.rs` |
+| Two robots over a real connection without a window: `--robot SECONDS` | `net/robot.rs` |
+
+- **What is sent.** A greeting every 2 s: version, a number for the mountain and
+  its snow, the mountain's id, weather, skis and clothes. 20 times a second a
+  pose: at most 457 bytes, 5.6 kB/s skiing and 6.5 kB/s with falls. No name.
+  Tracks (the second half) become one more kind of message.
+- **When it is drawn.** By the sender's own clock, 100 ms late plus what the
+  network needs, at most 250 ms. A gap is bridged for 0.15 s, then the skier
+  fades out within 0.35 s and comes back when poses do. Nearer than 2 m to the
+  line from the camera to your own skier they fade, and are gone at 0.8 m.
+- **Another mountain or other snow.** The two do not meet, and the corner says
+  where the other one is. The connection stays, and they meet once both are in
+  the same place. The host does not decide for the guest.
+- **Limits.** One guest at a time. Only addresses of a local network: private,
+  link-local and this Mac itself. Tailscale's 100.64.0.0/10 is refused, because it
+  may go through relays on the internet. At most 512 bytes a message, 256 waiting
+  messages, 2,000 a second. Silence of 5 s ends a connection, and the guest tries
+  again every second.
+- **Not encrypted, and no password.** Anyone on the same network could join a
+  hosted game. All they can do is show a skier. For a home network that is fine;
+  stage 3 needs more.
+
+### Measured on a test Mac, 2026-12-24
+
+Pretend network in the tests, 625 frames each, one run each, against where the
+other skier really was at the moment shown:
+
+| Case | Behind | Body off, median / 99 % / worst | Jump between frames, 99 % / worst |
+| --- | --- | --- | --- |
+| Even network | 116 ms | 0.4 / 0.7 / 0.9 mm | 1.1 / 1.3 mm |
+| 5 to 65 ms late, uneven | 129 to 145 ms | 0.4 / 0.7 / 0.8 mm | 1.1 / 1.3 mm |
+| The same, wild steering | 129 to 145 ms | 0.4 / 1.3 / 4.3 mm | 4.0 / 7.7 mm |
+| With a fall | 116 ms | 0.4 / 6.2 / 129 mm | 19 / 65 mm |
+| After a silence of 2 s | 116 to 166 ms | 0.5 / 0.7 / 0.7 mm | 1.1 / 1.2 mm |
+
+The big misses are the instant of an impact, which falls between two poses.
+
+A frame with the other skier 3 m away costs 0.02 to 0.05 ms more on the processor
+and about 0.02 ms more on the graphics chip (median 6.98 against 6.96 ms, 3024 ×
+1964, two runs of 1,440 pairs of frames; 95 of 100 frames below 9.5 ms both ways).
+Reading and sending takes 0.011 ms of it.
+
+Your own run is the same bit for bit with and without a partner
+(`a_run_is_the_same_bit_for_bit_with_and_without_company`).
+
+Two programs on one Mac, over its address on the network, one killed after 16 s and
+started again: the host skied on, lost the other skier, and had them back.
+
+### Weak so far
+
+- **Two real Macs have not been tried.** This MacBook and the test Mac were on two
+  different networks. macOS may also ask to let the game use the local network.
+- The other skier leaves no tracks and throws no snow. In deep powder their skis
+  are under your untouched snow until tracks are shared.
+- The number for the world covers the mountain's data and the weather settings,
+  not the finished ground. Two different versions of the game with the same
+  message version could disagree about the ground.
 
 ## Still open
 
