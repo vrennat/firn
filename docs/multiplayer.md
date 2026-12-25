@@ -170,10 +170,12 @@ each, against where the other skier really was at the moment shown:
 
 The big misses are the instant of an impact, which falls between two poses.
 
-A frame with the other skier 3 m away costs 0.02 to 0.05 ms more on the processor
-and about 0.02 ms more on the graphics chip (median 6.98 against 6.96 ms, 3024 ×
-1964, two runs of 1,440 pairs of frames; 95 of 100 frames below 9.5 ms both ways).
-Reading and sending takes 0.011 ms of it.
+A frame with the other skier 3 m away costs about 0.03 to 0.05 ms more on the
+graphics chip (median 7.45 against 7.41 ms and 7.44 against 7.41 ms, 3024 × 1964, two
+runs of 1,440 pairs of frames). The drawing on the processor differs by less than the
+runs do. Listening, speaking and moving the other skier takes 0.03 ms a frame, 95 of
+100 below 0.04 ms, over the pretend network. Over a real connection between two
+programs on one busy Mac it was 0.05 to 0.08 ms on average and 1.5 ms at worst.
 
 Your own run is the same bit for bit with and without a partner
 (`a_run_is_the_same_bit_for_bit_with_and_without_company`).
