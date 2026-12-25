@@ -13,17 +13,27 @@ use super::{
 };
 use crate::{
     controls::MenuActions,
+    cuts::tests::cells,
     ride::Ride,
     settings::{TEST_HILL, Tracks, UserSettings},
 };
 use firn_sim::{
     input::InputFrame,
-    math::Pcg32,
+    math::{Pcg32, Pose},
     pilot::{Pilot, Plan},
     sim::{Setup, Spawn},
-    skier::SkierTuning,
+    skier::{Landed, SkierTuning, Trick},
     snapshot::{SkierMode, Snapshot},
+    snow::Cell as SnowCell,
     test_hill::Lane,
+    weather::presets,
+};
+use firn_world::{
+    World,
+    park::{
+        line::Sort,
+        stunt::{Stunt, attempt},
+    },
 };
 use glam::DVec2;
 
@@ -417,15 +427,178 @@ fn two_different_worlds_do_not_meet() {
     assert!(pair.line(0).contains("other snow settings"));
 }
 
+/// How the packed snow of two rides differs, m, where either is pressed for good.
+fn unlike(rides: [&Ride; 2]) -> Vec<f64> {
+    let [a, b] = rides.map(|r| cells(&r.sim().unwrap().tiles));
+    let keys: std::collections::BTreeSet<_> = a.keys().chain(b.keys()).collect();
+    let deep = |m: &std::collections::BTreeMap<_, SnowCell>, k| m.get(k).map_or(0., |c| c.packed);
+    (keys.into_iter().map(|k| (deep(&a, k), deep(&b, k))))
+        .filter(|(a, b)| a.max(*b) > 0.003)
+        .map(|(a, b)| f64::from((a - b).abs()))
+        .collect()
+}
+
+/// One of four messages is lost and the others are late, and nothing at all gets
+/// through for three seconds.
+fn bad() -> Delay {
+    let rng = RefCell::new(Pcg32::new(3, 4));
+    Rc::new(move |now| {
+        let late = rng.borrow_mut().range(0.005, 0.065);
+        let lost = rng.borrow_mut().range(0., 1.) < 0.25 || (5.0..8.0).contains(&now);
+        if lost { f64::INFINITY } else { late }
+    })
+}
+
+#[test]
+fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
+    for (name, plan, lane) in [
+        ("turns", TURNS, Lane::Groomed),
+        ("wild", Plan::Random, Lane::Groomed),
+        ("powder", TURNS, Lane::Powder),
+    ] {
+        let mut pair = Pair::new(plan, SkierTuning::default(), bad());
+        for (i, side) in pair.sides.iter_mut().enumerate() {
+            side.robot = Robot::new(if i == 0 { TURNS } else { plan }, 40 + i as u64);
+            let x = lane.centre() + i as f64 * 3.;
+            side.game.ride.restart(Some(Spawn { x, ..start(8.) }));
+        }
+        pair.run(15.);
+        // Both stand still, and what is under way arrives.
+        for side in &mut pair.sides {
+            side.robot = Robot::new(Plan::Stop, 1);
+        }
+        pair.run(8.);
+        for (i, side) in pair.sides.iter().enumerate() {
+            let (got, made) = side.net.tracks.progress(&pair.sides[1 - i].net.tracks);
+            println!("{name}: side {i} has {got} of {made} cuts");
+            assert!(made > 200 && got + 5 >= made, "{name}: {got} of {made}");
+        }
+        let off = unlike(pair.sides.each_ref().map(|s| &s.game.ride));
+        let mm = |share| worst(&off, share) * 1e3;
+        println!(
+            "{name}: {} cells, off {:.1}/{:.1}/{:.1} mm (median/90 %/99 %)",
+            off.len(),
+            mm(0.5),
+            mm(0.9),
+            mm(0.99)
+        );
+        assert!(off.len() > 5_000);
+        assert!(mm(0.5) < SAME[0] && mm(0.9) < SAME[1], "{name}");
+    }
+}
+/// How far the snow of both may be apart, half and 90 % of the cells, mm.
+const SAME: [f64; 2] = [3., 20.];
+
+/// Every pose of a skier who spins and flips, and how they are drawn elsewhere.
+#[test]
+fn a_flip_is_a_body_that_holds_together() {
+    let mut park = World::build(firn_world::mountain("park").unwrap()).unwrap();
+    park.apply_conditions(&presets()[0], &Default::default());
+    let tracks = park.park().unwrap().tracks().to_vec();
+    let jumps = tracks.iter().flat_map(|t| {
+        let parts = t.features().iter().enumerate();
+        parts
+            .filter(|(_, f)| matches!(f.sort, Sort::Jump(_)))
+            .map(move |(i, _)| (t, i))
+    });
+    let turns = [
+        (0., -1.),
+        (1., 0.),
+        (0., 1.),
+        (0.5, 0.),
+        (1., -1.),
+        (2., 0.),
+        (0., -2.),
+    ];
+    let (mut read, mut turning, mut names, mut off) = (0, 0, vec![], vec![]);
+    for ((track, i), (spin, flip)) in jumps.zip(turns.into_iter().cycle()) {
+        let stunt = Stunt {
+            spin,
+            flip,
+            pace: 1.,
+            pop: true,
+            push: 0.05,
+            ..Default::default()
+        };
+        let mut partner = Partner::default();
+        let mut truth: Vec<Snapshot> = vec![];
+        let told = attempt(&park, track, i, &stunt, |s| {
+            truth.push(s.clone());
+            if s.tick % 10 != 0 {
+                return;
+            }
+            let moment = Moment {
+                stretch: 1,
+                time: s.tick as u32,
+                knocks: Knocks::default(),
+                skier: s.clone(),
+            };
+            let bytes = Message::Skier(Box::new(moment)).bytes();
+            let Ok(Message::Skier(m)) = Message::read(&bytes) else {
+                panic!(
+                    "refused at {:.2} s of {spin} spins and {flip} flips",
+                    s.time
+                );
+            };
+            read += 1;
+            if s.tick % 50 == 0 {
+                partner.hear(*m, SkiPreset::AllMountain, s.time);
+            }
+            partner.step(s.time, &park);
+            let (seen, shown) = partner.snapshot();
+            let first = truth[0].tick;
+            let real = truth.get((shown.time * 1e3) as usize - first.min(shown.tick) as usize);
+            if let Some(real) = real.filter(|r| seen == 1. && r.mode == SkierMode::Airborne) {
+                turning += 1;
+                let far = |a: Pose, b: Pose| (a.p - real.com).distance(b.p - shown.com);
+                off.push(far(real.pelvis, shown.pelvis).max(far(real.upper, shown.upper)));
+                off.push(far(real.boots[0], shown.boots[0]));
+            }
+        });
+        names.extend(
+            told.over
+                .map(|(t, landed)| format!("{} {landed:?}", t.name())),
+        );
+    }
+    println!(
+        "{read} poses, {turning} in the air, joints off {:.0}/{:.0}/{:.0} mm: {names:?}",
+        worst(&off, 0.5) * 1e3,
+        worst(&off, 0.99) * 1e3,
+        worst(&off, 1.) * 1e3
+    );
+    assert!(turning > 300 && names.iter().any(|n| n.contains("flip")));
+    assert!(worst(&off, 0.99) < 0.1);
+}
+
+#[test]
+fn a_trick_is_told_to_the_other_side() {
+    let mut pair = Pair::new(TURNS, Default::default(), even());
+    pair.run(1.);
+    let trick = Trick {
+        spins: 2,
+        flips: -1,
+    };
+    let landed = Landed::Clean;
+    let side = &mut pair.sides[1];
+    let events = &mut side.game.last_snapshot.events;
+    events.push(SimEvent::Trick { trick, landed });
+    side.net.speak(&side.game, pair.clock.get() + 1e-3);
+    pair.run(0.5);
+    assert_eq!(pair.line(0), "Your friend: backflip 360, clean");
+    pair.run(3.);
+    assert_eq!(pair.line(0), "With a friend");
+}
+
 /// The player's run must not know about any of this.
 #[test]
 fn a_run_is_the_same_bit_for_bit_with_and_without_company() {
-    let run = |company: bool| {
+    let run = |company: bool, tracks: Tracks| {
         // Right on top of each other, one falling all the time.
         let mut pair = Pair::new(Plan::Random, clumsy(), uneven());
         let spawn = start(8.);
         pair.sides[0].robot = Robot::new(TURNS, 5);
         pair.sides[1].game.ride.restart(Some(spawn));
+        pair.sides[0].game.settings.tracks = tracks;
         let (mut out, mut met) = (vec![], 0);
         for i in 0..900 {
             if company {
@@ -445,7 +618,10 @@ fn a_run_is_the_same_bit_for_bit_with_and_without_company() {
         }
         (out, met)
     };
-    let ((alone, none), (with, met)) = (run(false), run(true));
+    let ((alone, none), (with, met)) = (run(false, Tracks::Seen), run(true, Tracks::Seen));
+    // Felt, there are tracks to ski into.
+    let felt = run(true, Tracks::Felt).0;
+    assert!(alone.iter().zip(&felt).any(|(a, b)| a.0 != b.0));
     assert!(none == 0 && met > 700, "met in {met} frames");
     for (i, (a, b)) in alone.iter().zip(&with).enumerate() {
         assert_eq!(a.0, b.0, "frame {i}");

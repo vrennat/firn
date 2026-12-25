@@ -9,7 +9,7 @@ use std::{
 
 use super::{Event, Link, wire::LONGEST};
 
-/// How long a message takes that is sent at some time, s.
+/// How long a message takes that is sent at some time, s. For ever if it is lost.
 pub type Delay = Rc<dyn Fn(f64) -> f64>;
 
 #[derive(Default)]
@@ -62,8 +62,12 @@ impl Link for Pretend {
         assert!(message.len() <= LONGEST);
         self.sent += message.len() as u64 + 2;
         let now = self.clock.get();
+        let takes = (self.delay)(now);
+        if takes.is_infinite() {
+            return;
+        }
         let mut out = self.out.borrow_mut();
-        out.last = out.last.max(now + (self.delay)(now));
+        out.last = out.last.max(now + takes);
         let at = out.last;
         out.under_way.push_back((at, Event::Message(message)));
     }

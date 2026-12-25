@@ -36,6 +36,8 @@ const FADE: f64 = 0.35;
 const MEND: f64 = 0.12;
 /// Farthest that new cuts are from the skier who made them, m.
 const REACH: f64 = 6.;
+/// How long a trick is talked about, s.
+const TOLD: f64 = 3.;
 /// Poses kept, two seconds of them.
 const KEPT: usize = 40;
 /// Nothing is seen of a skier this near to the player or between them and the
@@ -71,6 +73,8 @@ pub struct Partner {
     beyond: f64,
     slip: DVec3,
     shown: Snapshot,
+    /// The latest trick, and when it was landed in the picture.
+    trick: Option<(Trick, Landed, f64)>,
     /// The next picture is the first of a stretch.
     fresh: bool,
     animator: Animator,
@@ -91,6 +95,7 @@ impl Default for Partner {
             beyond: 0.,
             slip: DVec3::ZERO,
             shown: Snapshot::default(),
+            trick: None,
             fresh: true,
             animator: Animator::new(&Default::default()),
             pose: Default::default(),
@@ -130,6 +135,7 @@ impl Partner {
     /// Forgets the skier at once, as after a change of mountain.
     pub fn clear(&mut self) {
         self.knots.clear();
+        self.trick = None;
         self.head = None;
         self.there = false;
         self.presence = 0.;
@@ -150,6 +156,23 @@ impl Partner {
     /// Where the skier is, while there is one.
     pub fn at(&self) -> Option<DVec3> {
         (self.presence > 0.).then_some(self.shown.com)
+    }
+
+    /// The trick they have just landed.
+    pub fn trick(&self) -> Option<(Trick, Landed)> {
+        let (trick, landed, at) = self.trick?;
+        (self.now - at < TOLD).then_some((trick, landed))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn mode(&self) -> SkierMode {
+        self.shown.mode
+    }
+
+    /// No pose is newer than the picture, which only goes on as they went.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn gliding(&self) -> bool {
+        self.beyond > 0. || !self.there
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -273,11 +296,9 @@ impl Partner {
                         speed: knocks.body,
                     });
                 }
-                if knocks.sketchy {
-                    s.events.push(SimEvent::Trick {
-                        trick: Trick::default(),
-                        landed: Landed::Sketchy,
-                    });
+                if let Some((trick, landed)) = knocks.trick {
+                    s.events.push(SimEvent::Trick { trick, landed });
+                    self.trick = Some((trick, landed, now));
                 }
                 if knocks.up {
                     s.events.push(SimEvent::BackUp);
@@ -451,7 +472,6 @@ fn between(a: &Snapshot, b: &Snapshot, t: f64, span: f64) -> Snapshot {
     if p.stroke <= q.stroke && q.stroke > 0. {
         c.stroke = lerp(p.stroke, q.stroke);
     }
-    s.trick.rate = [0, 1].map(|i| lerp(a.trick.rate[i], b.trick.rate[i]));
     s.grind.stance = lerp(a.grind.stance, b.grind.stance);
     if a.grind.stance > 0. && b.grind.stance > 0. {
         s.grind.yaw = lerp(a.grind.yaw, b.grind.yaw);

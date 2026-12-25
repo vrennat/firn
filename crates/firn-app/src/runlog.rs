@@ -709,6 +709,71 @@ mod tests {
         assert_eq!(path[path.len() - 1].com, ends[1]);
     }
 
+    /// Somebody else's tracks are in the way all the time.
+    #[test]
+    fn a_logged_run_through_the_tracks_of_a_friend_skis_again_bit_for_bit() {
+        let dir = std::env::temp_dir().join(format!("firn-runlog-2-{}", std::process::id()));
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        let mut log = RunLog::new(dir.clone());
+        let mut ride = |with: bool, game: &mut GameSession| {
+            let mut ends = vec![];
+            for i in 0..500_usize {
+                if with && i % 3 == 0 {
+                    // Right across the way, a little ahead.
+                    let s = game.ride.snapshot();
+                    let at = s.com + s.velocity * 0.5;
+                    let across = DVec3::new(0.7, 0., 0.7);
+                    let strips = crate::cuts::tests::line(at - across, at + across);
+                    game.ride.follow(strips, true);
+                }
+                if i == 220 {
+                    game.apply_command(UiCommand::RestartRun);
+                }
+                let dt = [0.0167, 0.0083, 0.0004, 0.031][i % 4];
+                let steer = (i as f64 * 0.05).sin();
+                let input = InputFrame::from_axes(steer, 0.1, 0.3, 0.0, Buttons::default());
+                game.step_frame(dt, input, DVec2::ZERO, MenuActions::default());
+                if with {
+                    log.frame(game, |_| DVec3::ZERO);
+                }
+                ends.push(game.ride.snapshot().clone());
+            }
+            ends
+        };
+        let with = ride(true, &mut game);
+        let mut clean = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        clean.apply_command(UiCommand::DropTestHill);
+        let without = ride(false, &mut clean);
+        drop(log);
+        assert_ne!(with[200].com, without[200].com, "the tracks are felt");
+        let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let run = Run::parse(&text).unwrap();
+        let count: usize = run.strips.iter().map(Vec::len).sum();
+        assert!(count > 100, "{count} tracks");
+        let h = &run.header;
+        let again =
+            || Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone());
+        let mut one = again();
+        let mut path = Vec::new();
+        ski_again(&run, &mut one, &h.skier, |s| path.push(s.clone()));
+        let first = run.legs[0].1.len();
+        assert_eq!(path[first - 1].com, with[219].com);
+        let last = with.last().unwrap();
+        assert_eq!(path.last().unwrap().com, last.com);
+        assert_eq!(path.last().unwrap().skis, last.skis);
+        let snow = |ride: &Ride| crate::cuts::tests::cells(&ride.sim().unwrap().tiles);
+        assert!(snow(&one) == snow(&game.ride), "the same snow");
+        // The other way to ski it, tick by tick.
+        let (mut two, tape) = (again(), run.tape());
+        (0..tape.inputs.len()).for_each(|tick| tape.step(&mut two, tick));
+        assert_eq!(two.snapshot().com, last.com);
+        // A track nobody can read is an error and not a run without it.
+        assert!(Run::parse(&text.replacen("\n+", "\n+x", 1)).is_err());
+    }
+
     #[test]
     fn a_run_says_which_mountain_it_was_on() {
         let key = ron::to_string(&WeatherKey::default()).unwrap();

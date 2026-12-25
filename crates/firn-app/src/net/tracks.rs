@@ -223,8 +223,97 @@ impl Tracks {
         }
     }
 
+    /// Cuts of `other` that came, and all it has made.
+    #[cfg(test)]
+    pub fn progress(&self, other: &Self) -> (u32, u32) {
+        let own = &other.own.cuts;
+        let got = (self.theirs.log == own.log).then_some(self.theirs.count);
+        (got.unwrap_or(0), own.end())
+    }
+
     /// New ones to press, see [`Ride::follow`].
     pub fn take(&mut self) -> Vec<Strip> {
         std::mem::take(&mut self.strips)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use firn_sim::{math::Pcg32, snow::SnowTiles, test_hill::TestHill};
+
+    fn message(first: u32, cuts: Vec<Cut>) -> Cuts {
+        Cuts {
+            log: 7,
+            gone: 0,
+            first,
+            skis: SkiPreset::Powder,
+            cuts,
+        }
+    }
+
+    /// Any bytes that can be read as cuts, and far more than anybody makes.
+    #[test]
+    fn no_cuts_do_harm() {
+        let hill = TestHill::default();
+        let mut rng = Pcg32::new(1, 9);
+        let (mut tracks, mut tiles) = (Tracks::default(), SnowTiles::default());
+        let (mut count, mut strips, mut worst) = (0, 0, 0_f32);
+        for i in 0..30_000 {
+            let now = f64::from(i) * 0.005;
+            let mut cuts = vec![];
+            while cuts.len() < Cuts::MOST {
+                let mut bytes = [0; Cut::MOST];
+                bytes.iter_mut().for_each(|b| *b = rng.next_u32() as u8);
+                bytes[0] &= 31;
+                for at in [1, 1 + Cut::MOST / 2] {
+                    // Most of them somewhere on the map.
+                    bytes[at + 2..at + 4].fill(0);
+                    bytes[at + 6..at + 8].fill(0);
+                }
+                cuts.extend(Cut::take(&mut &bytes[..]));
+            }
+            let many = cuts.len() as u32;
+            tracks.hear(message(count, cuts), &hill, 512, |_| i % 2 == 0, now);
+            count += many;
+            let new = tracks.take();
+            strips += new.len();
+            if i % 50 == 0 {
+                for strip in new {
+                    strip.press(&mut tiles);
+                    assert!(strip.bands().count() <= 24);
+                }
+            }
+        }
+        for (_, tile) in tiles.tiles() {
+            for c in &tile.cells {
+                assert!(c.packed.is_finite() && c.loose >= 0. && c.scraped <= 1.);
+                worst = worst.max(c.packed);
+            }
+        }
+        // 150 s: what may come at once, and then as much as one skier makes.
+        let most = 2. * (KEPT as f64 + BURST + 150. * RATE);
+        println!("{strips} strips of {count} cuts, {worst} m deep");
+        assert!(strips > 1000 && strips as f64 <= most, "{strips}");
+        assert!(worst > 0.01 && worst <= 1.2);
+    }
+
+    #[test]
+    fn nothing_is_taken_twice_nor_out_of_turn_nor_without_room() {
+        let hill = TestHill::default();
+        let made = crate::cuts::tests::some();
+        let mut tracks = Tracks::default();
+        let mut hear = |first: usize, count: usize, room| {
+            let cuts = made[first..first + count].to_vec();
+            tracks.hear(message(first as u32, cuts), &hill, room, |_| true, 1.);
+            (tracks.take().len(), tracks.theirs.count)
+        };
+        assert_eq!(hear(0, 4, 512).1, 4);
+        assert_eq!(hear(0, 4, 512), (0, 4));
+        assert_eq!(hear(6, 4, 512), (0, 4), "two are missing");
+        let (strips, count) = hear(2, 6, 512);
+        assert!((1..=8).contains(&strips) && count == 8);
+        assert_eq!(hear(8, 4, 0), (0, 8));
+        assert_eq!(hear(8, 4, 3).1, 9);
     }
 }

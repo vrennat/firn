@@ -161,7 +161,7 @@ impl Voice {
                 SimEvent::BodyImpact { speed, .. } => k.body = k.body.max(*speed),
                 SimEvent::Crash { .. } => k.crash = true,
                 SimEvent::BackUp => k.up = true,
-                SimEvent::Trick { landed, .. } => k.sketchy |= *landed == Landed::Sketchy,
+                SimEvent::Trick { trick, landed } => k.trick = Some((*trick, *landed)),
                 _ => {}
             }
         }
@@ -439,6 +439,13 @@ impl Net {
         if self.same_world() {
             return if peer.away {
                 "Your friend is in the menus".into()
+            } else if let Some((trick, landed)) = self.partner.trick() {
+                let how = match landed {
+                    Landed::Clean => "clean",
+                    Landed::Sketchy => "sketchy",
+                    Landed::Bail => "bail",
+                };
+                format!("Your friend: {}, {how}", trick.name())
             } else {
                 "With a friend".into()
             };

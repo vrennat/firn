@@ -17,7 +17,7 @@ use firn_sim::{
     math::Pose,
     sim::Sim,
     ski::{SkiPreset, SkiShape},
-    snapshot::{SkierMode, Snapshot},
+    snapshot::{SKI_NODES, SkiNode, SkierMode, Snapshot},
     snow::{ContactProfile, SnowTiles},
     terrain::{Bounds, Terrain},
 };
@@ -507,9 +507,8 @@ fn draw(sim: &Sim, hill: &dyn Terrain) -> ([Option<Groove>; 2], [f64; 2]) {
     }
     let shape = SkiShape::preset(sim.setup.ski);
     for (i, ski) in s.skis.iter().enumerate().filter(|(_, k)| k.attached) {
-        // Those that cut. After a half turn the ones in the snapshot point backwards.
-        let real = sim.skier.feet[i].pose;
-        let (height, twist) = sim.skier.skis[i].deflection(0.);
+        let real = ski.pose;
+        let SkiNode { height, twist, .. } = ski.nodes[SKI_NODES / 2];
         let edge = |pose: &Pose, side: f64| {
             let half = shape.half_width(0.);
             let across = DVec3::new(1., twist, 0.).normalize();
@@ -565,4 +564,4 @@ fn read(groove: &mut Groove, tiles: &SnowTiles, own: f64, skis: SkiPreset) {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests;
+pub(crate) mod tests;

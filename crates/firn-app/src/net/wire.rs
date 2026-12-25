@@ -11,6 +11,7 @@
 use firn_sim::{
     math::Pose,
     ski::{SkiPreset, SkiShape},
+    skier::{Landed, Trick},
     snapshot::{SKI_NODES, SkierMode, Snapshot},
     snow::SurfaceKind,
 };
@@ -42,6 +43,8 @@ const BINDING: f64 = 0.6;
 /// and 0.15 from point to point, at worst in moguls.
 const BENT: [f64; 2] = [0.8, 0.7];
 const STEP: f64 = 0.2;
+/// Most half turns and flips in one jump.
+const TURNS: u8 = 20;
 /// Nobody goes faster, m/s. The edge of the map throws at 65.
 const FAST: f64 = 150.;
 
@@ -76,8 +79,8 @@ pub struct Knocks {
     pub body: f64,
     /// Got up again.
     pub up: bool,
-    /// Only just held the landing of a trick.
-    pub sketchy: bool,
+    /// A trick is over.
+    pub trick: Option<(Trick, Landed)>,
 }
 
 /// Some of what somebody's skis cut into the snow.
@@ -206,6 +209,23 @@ impl Take<'_> {
     }
     fn u32(&mut self) -> Result<u32, Bad> {
         Ok(u32::from_le_bytes(self.bytes()?))
+    }
+    fn trick(&mut self) -> Result<(Trick, Landed), Bad> {
+        let [spins, flips, landed] = self.bytes()?;
+        let trick = Trick {
+            spins: spins as i8,
+            flips: flips as i8,
+        };
+        let landed = match landed {
+            0 => Landed::Clean,
+            1 => Landed::Sketchy,
+            2 => Landed::Bail,
+            _ => return Err(Bad::Nonsense),
+        };
+        if trick.spins.unsigned_abs() > TURNS || trick.flips.unsigned_abs() > TURNS {
+            return Err(Bad::Nonsense);
+        }
+        Ok((trick, landed))
     }
     fn skis(&mut self) -> Result<SkiPreset, Bad> {
         let which = SkiPreset::ALL.get(usize::from(self.u8()?));
@@ -382,7 +402,11 @@ impl Moment {
             | u8::from(rail) << 4
             | u8::from(self.knocks.crash) << 5
             | u8::from(self.knocks.up) << 6
-            | u8::from(self.knocks.sketchy) << 7);
+            | u8::from(self.knocks.trick.is_some()) << 7);
+        if let Some((trick, landed)) = self.knocks.trick {
+            out.0
+                .extend([trick.spins as u8, trick.flips as u8, landed as u8]);
+        }
         out.u8((self.knocks.landing * 10.).round() as u8);
         out.u8((self.knocks.body * 10.).round() as u8);
         out.far(s.com);
@@ -420,10 +444,6 @@ impl Moment {
             out.share(v);
         }
         out.share(s.rise);
-        // How fast a trick turns, in 0.1 rad/s. A turn that stands still at the top
-        // of a flip is still one.
-        out.u8(u8::from(s.trick.on));
-        s.trick.rate.iter().for_each(|&v| out.small(v, 0.1));
         if rail {
             out.share(s.grind.stance);
             out.fine(s.grind.yaw, 1e-3);
@@ -436,12 +456,16 @@ impl Moment {
         let stretch = from.u16()?;
         let time = u32::from_le_bytes(from.bytes()?);
         let bits = from.u8()?;
+        let trick = match bits >> 7 & 1 {
+            0 => None,
+            _ => Some(from.trick()?),
+        };
         let knocks = Knocks {
             landing: f64::from(from.u8()?) * 0.1,
             body: f64::from(from.u8()?) * 0.1,
             crash: bits >> 5 & 1 == 1,
             up: bits >> 6 & 1 == 1,
-            sketchy: bits >> 7 & 1 == 1,
+            trick,
         };
         let mut s = Snapshot {
             tick: u64::from(time),
@@ -511,12 +535,6 @@ impl Moment {
         c.effort = from.share()?;
         c.tuck = from.share()?;
         s.rise = from.share()?;
-        s.trick.on = match from.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(Bad::Nonsense),
-        };
-        s.trick.rate = [from.small(0.1)?, from.small(0.1)?];
         if bits >> 4 & 1 == 1 {
             s.grind.stance = from.share()?;
             s.grind.yaw = from.fine(1e-3)?;
@@ -560,6 +578,8 @@ pub mod tests {
 
     /// A skier in every state, from a real run.
     fn moments() -> Vec<Moment> {
+        let (spins, flips) = (-3, 1);
+        let trick = Trick { spins, flips };
         let mut out = vec![];
         crate::net::tests::ski(12., true, |s| {
             if s.tick % 50 == 0 {
@@ -571,7 +591,7 @@ pub mod tests {
                         crash: s.tick % 100 == 0,
                         body: 0.,
                         up: s.tick % 150 == 0,
-                        sketchy: s.tick % 200 == 0,
+                        trick: (s.tick % 200 == 0).then_some((trick, Landed::Sketchy)),
                     },
                     skier: s.clone(),
                 });
@@ -598,6 +618,7 @@ pub mod tests {
             let (a, b) = (&sent.skier, &got.skier);
             assert_eq!((got.stretch, got.time), (sent.stretch, sent.time));
             assert_eq!(got.knocks.up, sent.knocks.up);
+            assert_eq!(got.knocks.trick, sent.knocks.trick);
             assert_eq!(a.mode, b.mode);
             let near = |a: &Pose, b: &Pose| {
                 assert!(a.p.distance(b.p) < 2e-3, "{} {}", a.p, b.p);

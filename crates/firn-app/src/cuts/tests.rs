@@ -131,3 +131,115 @@ fn a_track_that_was_sent_is_the_track_that_was_skied() {
         );
     }
 }
+
+/// Cuts of a skier in turns.
+pub fn some() -> Vec<Cut> {
+    let links = Plan::Links {
+        stick: 0.6,
+        across: 0.8,
+    };
+    run(Lane::Groomed, SkiPreset::AllMountain, links, 3.).1
+}
+
+/// One ski that went from `a` to `b` in the firm snow of the Test Hill.
+pub fn line(a: DVec3, b: DVec3) -> Vec<Strip> {
+    let way = (b - a).xz();
+    let groove = |p: DVec3| Groove {
+        at: [(p.x * 1e3) as i32, (p.z * 1e3) as i32],
+        heading: (way.y.atan2(way.x) / std::f64::consts::TAU * 65_536.) as i32 as u16,
+        edges: [200; 2],
+        pressed: [200; 5],
+        ..Default::default()
+    };
+    vec![Strip {
+        skis: SkiPreset::AllMountain,
+        from: groove(a),
+        to: groove(b),
+    }]
+}
+
+#[test]
+fn a_cut_is_the_same_after_every_way_it_takes() {
+    let cuts = some();
+    let mut bytes = vec![];
+    cuts.iter().for_each(|c| c.put(&mut bytes));
+    let mut rest = &bytes[..];
+    let read: Vec<_> = std::iter::from_fn(|| Cut::take(&mut rest)).collect();
+    assert!(rest.is_empty() && read == cuts && cuts.len() > 40);
+    for strip in strips(&cuts, SkiPreset::Powder) {
+        let code = strip.code();
+        assert_eq!(Strip::from_code(&code), Some(strip));
+        assert_eq!(Strip::from_code(&code[2..]), None);
+        assert_eq!(Strip::from_code(&format!("g{}", &code[1..])), None);
+    }
+    // What a skier here makes is within what is let in.
+    let hill = ride(Lane::Groomed, SkiPreset::AllMountain).hill;
+    for cut in &cuts {
+        let mut held = *cut;
+        held.hold(&*hill);
+        assert_eq!(held, *cut);
+    }
+}
+
+#[test]
+fn tracks_never_join_over_a_gap_or_a_restart() {
+    let mut r = ride(Lane::Groomed, SkiPreset::AllMountain);
+    let mut recorder = Recorder::default();
+    let go = |r: &mut Ride, recorder: &mut Recorder, jumped: bool| {
+        for i in 0..90 {
+            r.advance_driven(1. / 60., |_| Default::default(), |_| {});
+            recorder.look(r, jumped && i == 0);
+        }
+    };
+    go(&mut r, &mut recorder, false);
+    // Only three metres on, where a line would look like a stride.
+    let mut to = r.sim().unwrap().here();
+    to.z += 3.;
+    r.restart(Some(to));
+    go(&mut r, &mut recorder, true);
+    let cuts: Vec<Cut> = recorder.cuts.into();
+    assert_eq!(cuts.iter().filter(|c| c.fresh).count(), 2);
+    let ski = SkiPreset::AllMountain;
+    let all = strips(&cuts, ski);
+    let lone = all.iter().filter(|s| s.from == s.to).count();
+    assert!(lone == 4 && all.len() > 60, "{lone} of {}", all.len());
+    // A cut missing in between leaves a gap, and the two skis stay apart.
+    let mut gap = cuts[10];
+    gap.skis = [None; 2];
+    assert!(cuts[11].since(Some(gap), ski).all(|s| s.from == s.to));
+    let mut one = cuts[10];
+    one.skis[0] = None;
+    let next: Vec<_> = cuts[11].since(Some(one), ski).collect();
+    assert!(next[0].from == next[0].to && next[1].from != next[1].to);
+}
+
+/// A track that comes late does not change the snow the player stands on.
+#[test]
+fn no_cut_lands_under_the_own_skis() {
+    let ski = SkiPreset::AllMountain;
+    let cuts = run(Lane::Groomed, ski, Plan::Glide, 4.).1;
+    let mut own = ride(Lane::Groomed, ski);
+    // The whole track runs under the skis and ahead of them.
+    own.follow(strips(&cuts, ski), true);
+    let (mut waited, mut pressed) = (0, 0);
+    for _ in 0..600 {
+        let boots = own.snapshot().boots;
+        own.advance_driven(0.001, |_| Default::default(), |_| {});
+        for (_, strip) in own.pressed() {
+            pressed += 1;
+            for (g, boot) in [strip.from, strip.to].iter().zip([boots; 2]) {
+                for boot in boot {
+                    let far = g.at().distance(boot.p.xz());
+                    assert!(far > 1.4, "{far} m from a boot");
+                }
+            }
+        }
+        waited += usize::from(own.pressed().is_empty());
+    }
+    assert!(waited > 20 && pressed > 20, "{waited} {pressed}");
+    // It comes once the player is past it.
+    for _ in 0..600 {
+        own.advance_driven(1. / 60., |_| Default::default(), |_| {});
+    }
+    assert_eq!(own.room(), 512);
+}
