@@ -1,34 +1,36 @@
 // How thrown snow looks, one entry for each kind of snow. Read by the drawing
 // only: how much flies, where and how fast comes from the simulation.
 //
-// sheet, clumps, veil: shares of the copies drawn as ragged lumps of the sheet,
-//   as solid lumps and as fine crystals that sink behind the skier. The rest
-//   are grains.
-// lump, crumble: size of a lump of the sheet, m, and the time it holds, s.
-// clump, grain: radius of a solid lump and of a grain, m.
+// body, clods, dust: shares of the pieces drawn as soft puffs, which together are
+//   the body of the spray, as solid clods, and as fine dust that sinks behind the
+//   skier. The rest are grains.
+// puff, dense, hold: radius of a puff, m, how much of the light it stops, and the
+//   time it can be seen, s.
+// clod, grain: radius of a clod and of a grain, m.
 // air: time the air needs to stop a grain, s. Short floats, long flies.
 // fan, rise, scatter: spread of speed from the bottom to the top of the sheet,
 //   how much of the lift it gets, and disorder as a share of its speed.
 // glitter: flashes in the sun. wet: 0 dry, 1 soaked.
-// full: snow in one parcel that uses all its copies, kg.
+// full: snow in one parcel that uses all its pieces, kg.
+// run: how much of the snow is seen when the ski runs straight and cuts nothing.
 // life: time a grain can be seen, s.
 (
-    powder: (sheet: 0.15, clumps: 0.06, veil: 0.24, lump: 0.095, crumble: 0.55, clump: 0.012, grain: 0.0024,
-        air: 0.30, fan: 0.9, rise: 2.3, scatter: 0.16, glitter: 1.0, wet: 0.0, full: 0.05, life: 1.0),
-    groomed: (sheet: 0.24, clumps: 0.05, veil: 0.0, lump: 0.06, crumble: 0.30, clump: 0.007, grain: 0.0021,
-        air: 0.55, fan: 1.0, rise: 1.25, scatter: 0.09, glitter: 0.8, wet: 0.0, full: 0.003, life: 0.8),
-    wind_pack: (sheet: 0.10, clumps: 0.16, veil: 0.05, lump: 0.07, crumble: 0.36, clump: 0.016, grain: 0.0022,
-        air: 0.45, fan: 1.0, rise: 1.2, scatter: 0.20, glitter: 0.8, wet: 0.0, full: 0.02, life: 0.9),
-    ice: (sheet: 0.0, clumps: 0.14, veil: 0.0, lump: 0.02, crumble: 0.2, clump: 0.0045, grain: 0.0018,
-        air: 0.95, fan: 1.2, rise: 0.6, scatter: 0.10, glitter: 2.2, wet: 0.0, full: 0.0004, life: 0.75),
-    crust: (sheet: 0.07, clumps: 0.26, veil: 0.05, lump: 0.06, crumble: 0.34, clump: 0.018, grain: 0.0022,
-        air: 0.6, fan: 1.0, rise: 1.3, scatter: 0.26, glitter: 0.9, wet: 0.0, full: 0.03, life: 0.8),
-    wet: (sheet: 0.28, clumps: 0.28, veil: 0.0, lump: 0.07, crumble: 0.42, clump: 0.012, grain: 0.0036,
-        air: 1.0, fan: 0.9, rise: 1.7, scatter: 0.12, glitter: 0.7, wet: 0.55, full: 0.0007, life: 0.8),
-    hoar: (sheet: 0.10, clumps: 0.03, veil: 0.34, lump: 0.09, crumble: 0.5, clump: 0.009, grain: 0.003,
-        air: 0.26, fan: 0.9, rise: 2.3, scatter: 0.24, glitter: 2.4, wet: 0.0, full: 0.04, life: 1.0),
-    rock: (sheet: 0.0, clumps: 0.2, veil: 0.0, lump: 0.02, crumble: 0.2, clump: 0.008, grain: 0.0022,
-        air: 0.9, fan: 1.0, rise: 0.6, scatter: 0.2, glitter: 0.0, wet: 0.6, full: 0.01, life: 0.6),
+    powder: (body: 0.56, clods: 0.02, dust: 0.1, puff: 0.145, dense: 0.6, hold: 0.62, clod: 0.009, grain: 0.0022,
+        air: 0.30, fan: 0.9, rise: 1.6, scatter: 0.16, glitter: 0.5, wet: 0.0, full: 0.05, run: 0.05, life: 0.9),
+    groomed: (body: 0.5, clods: 0.015, dust: 0.0, puff: 0.11, dense: 0.22, hold: 0.4, clod: 0.005, grain: 0.0020,
+        air: 0.50, fan: 1.0, rise: 1.0, scatter: 0.10, glitter: 0.8, wet: 0.0, full: 0.003, run: 0.08, life: 0.7),
+    wind_pack: (body: 0.46, clods: 0.02, dust: 0.03, puff: 0.12, dense: 0.22, hold: 0.45, clod: 0.006, grain: 0.0021,
+        air: 0.45, fan: 1.0, rise: 1.0, scatter: 0.16, glitter: 0.8, wet: 0.0, full: 0.02, run: 0.08, life: 0.8),
+    ice: (body: 0.3, clods: 0.02, dust: 0.0, puff: 0.075, dense: 0.1, hold: 0.24, clod: 0.0035, grain: 0.0017,
+        air: 0.80, fan: 1.2, rise: 0.5, scatter: 0.10, glitter: 1.8, wet: 0.0, full: 0.0004, run: 0.15, life: 0.45),
+    crust: (body: 0.42, clods: 0.035, dust: 0.03, puff: 0.11, dense: 0.22, hold: 0.42, clod: 0.007, grain: 0.0021,
+        air: 0.55, fan: 1.0, rise: 1.1, scatter: 0.20, glitter: 0.9, wet: 0.0, full: 0.03, run: 0.1, life: 0.7),
+    wet: (body: 0.42, clods: 0.14, dust: 0.0, puff: 0.085, dense: 0.42, hold: 0.42, clod: 0.009, grain: 0.0034,
+        air: 1.0, fan: 0.9, rise: 1.5, scatter: 0.12, glitter: 0.6, wet: 0.55, full: 0.0007, run: 0.15, life: 0.7),
+    hoar: (body: 0.52, clods: 0.01, dust: 0.14, puff: 0.145, dense: 0.52, hold: 0.60, clod: 0.007, grain: 0.0028,
+        air: 0.26, fan: 0.9, rise: 1.6, scatter: 0.22, glitter: 2.0, wet: 0.0, full: 0.04, run: 0.05, life: 0.9),
+    rock: (body: 0.05, clods: 0.10, dust: 0.0, puff: 0.04, dense: 0.3, hold: 0.2, clod: 0.006, grain: 0.0022,
+        air: 0.9, fan: 1.0, rise: 0.6, scatter: 0.2, glitter: 0.0, wet: 0.6, full: 0.01, run: 0.2, life: 0.5),
     // Snow pushed out by both skis when they come down: sideways and upward
     // speed for each m/s into the snow, and the least speed that shows.
     landing: (out: 0.62, up: 0.72, least: 1.0, depth: 0.05),

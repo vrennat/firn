@@ -40,7 +40,7 @@ autonomous agent run can build the whole game from it.
 | Controls and help | One setup, nothing to choose, then tune that | 2026-12-23 |
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
-| Snow spray | Playtest: "the snow spray still doesn't look very good. And snow trails it looks like smoky stuff". Spray reads as snow at a glance, never as smoke. Solid pieces take the place of the volumetric powder above; that choice is the agent's (section 12.6) | 2026-12-24 |
+| Snow spray | Playtest: "the snow spray still doesn't look very good. And snow trails it looks like smoky stuff". Spray reads as snow at a glance, never as smoke. Later that day, of the hard white pieces that had replaced the volumetric powder above: "the powder spray effect is a bit goofy". Powder is a dense, soft, lit body with fine grains at its edge; a soft body that falls and has a sunny and a shaded side is the agent's choice (section 12.6) | 2026-12-24 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
 | Multiplayer | Drop in, drop out free roam plus parties. On by default, on Cloudflare, and everyone's tracks can be felt. See [docs/multiplayer.md](docs/multiplayer.md) | 2026-12-24 |
 
@@ -632,6 +632,9 @@ more".
 - It bends the path. A full stick asks for 1 g sideways on any snow, turning no
   faster than 1.2 rad/s. The hand adds what the snow does not give, up to 0.2 g.
   More than that takes the load off the skis, and the skier falls inward.
+- From one turn into the opposite one it starts the body across with up to 0.2 g
+  and bends the path with up to 0.4 g more, until the new edges carry. Above
+  walking pace and with the stick well over only.
 - It helps a hard stop toward 0.7 g, adding up to 0.8 g but at most half of what
   the snow gives, so ice stays slippery. In soft snow, which grabs skis set all
   the way across, they swing part of the way and throw snow. The hand helps
@@ -1059,26 +1062,40 @@ drawn, or it is out of reach. Brushwood and bent firs under 2 m give way.
 
 ### 12.6 Particles
 
-Thrown snow is drawn as solid pieces, not as a cloud. A compute shader works
-out where every piece is from the age of its parcel, so nothing is stored from
-frame to frame and replays look like the run.
+Thrown snow is a soft body of many small puffs with grains around it, neither
+a cloud nor a heap of flakes. A compute shader works out where every piece is
+from the age of its parcel, so nothing is stored from frame to frame and replays
+look like the run.
 
-- **Pieces.** Ragged lumps of the sheet, chips, fine crystals and single
-  grains. A lump is a crowd of specks. As it ages the specks go one by one, so
-  it frays into grains and never fades to grey.
+- **Pieces.** Puffs, fine dust, single grains and very few small clods. A puff is
+  a handful of snow with a torn outline. It leaves the ski packed and white,
+  some 5 to 10 cm in radius, and thins as it spreads to at most 40 cm. Where it
+  is thin it is grains with air between, never grey haze. Puffs are drawn from far to near.
 - **Motion.** Full gravity and air drag. The sheet leaves low and flat at the
   bottom, high and fast at the top. Wind carries it. Pieces land on the snow
   as drawn, trenches included, and sink into it. All of a throw is down about
   a second later.
-- **Light.** Lit like the slope, with real shadows both ways: the sheet
-  shades itself, the skier and the ground. Thin edges glow against the sun and
-  grains flash in it. In the shade spray is a little brighter than the slope.
-  Darker or evenly grey is wrong: that is smoke.
+- **Light.** A small grid of 15 cm cells round the skier holds how much snow
+  hangs where. Each puff looks through it toward the sun and the sky, so the
+  body has a white sunny side and a blue shaded side. It shades the skier and
+  the ground. Thin edges glow against the sun and grains flash in it. In the
+  shade spray is a little brighter than the slope. Darker or evenly grey is
+  wrong: that is smoke.
 - **By kind of snow** (`data/spray.ron`, reloads while the game runs). Powder:
-  a tall sheet, clumps and a low veil of crystals. Groomed: a thin, fast,
-  flat fan of grains. Ice: a few splinters that flash. Crust: plates. Corn:
+  a tall soft plume that curls over the shin. Groomed: a low, fine fan. Ice: a
+  thin, fast, short scrape that flashes. Crust: a fan with a few chips. Corn:
   heavy wet clumps that fly far. The simulation decides how much snow flies,
   where and how fast. Dense snow cut from below powder looks packed.
+- **Straight running** throws very little: the snow a ski throws only by
+  running is told apart from what it cuts (`run` in the table).
+- **The skier stays readable.** Puffs between the camera and the skier's back and
+  head are thin, and creases of what stands behind the spray do not show in it.
+  In a fall the gap follows the body, however it lies, and is wide enough for
+  arms and legs.
+- **Cost.** At most 0.5 ms of graphics time on average and 1 ms in the thickest
+  second, on an M4 Pro at 1512×982. What costs is painting the same pixels again
+  and again, so puffs that others bury are left out, near the camera only some
+  are drawn, and of very faint ones a few stand for all.
 - **Landings and falls.** Both skis push snow out to the sides as they come
   down, more the harder the landing and the softer the snow. The many blows of
   a fall are joined to at most 14 bursts a frame that keep the snow and push.
@@ -1353,6 +1370,7 @@ Exit:
 | Soak | Twenty seeds of 10 minutes of random input: no invalid numbers, speed stays under 80 m/s |
 | Mirror | Mirrored inputs stay within 1 mm over 5 s |
 | Response | A stick step changes edge angle within 50 ms and reaches 90% in 250 to 400 ms |
+| The other way | From full stick to full stick on firm snow at 9 and 16 m/s the path stops turning the old way within 0.24 s, has 70% of the new turn within 0.7 s and 90% within 1 s (powder a third longer), and never drops below half of it again |
 
 ### Stage 5: powder and mixed snow
 
