@@ -98,14 +98,20 @@ pub struct RideTuning {
     pub turn: [f64; 3],
     /// How fast the stick swings the skis in the air, rad/s.
     pub swing: f64,
-    /// A spin over the lip. The stick has to be over still that long after it, s, or a
+    /// A trick over the lip. The stick has to be over still that long after it, s, or a
     /// flick up is only for the height.
     pub held: f64,
-    /// The pace of it: how much of the flight is left out, s, the pace over the one that
-    /// would just give a whole round more than a plain air in the rest, and the slowest
-    /// and the fastest, in a tuck, rad/s.
+    /// The pace of a spin there, of one against the turn of a plain air, and of a flip:
+    /// how much of the flight is left out, s, the pace over the one that would just come
+    /// round in the rest, and the slowest and the fastest, in a tuck, rad/s. Round is for
+    /// a spin a whole turn more than a plain air, and against that only the long way.
     pub spin: [f64; 4],
-    /// Tidying it up for the landing: hardest torque, rad/s², and the miss up to which it
+    pub against: [f64; 4],
+    pub flip: [f64; 4],
+    /// The half turn of a plain air during a flip: how much of the flight is left out, s,
+    /// and the pace over the one that would just do it in the rest.
+    pub half: [f64; 2],
+    /// Tidying a spin up for the landing: hardest torque, rad/s², and the miss up to which it
     /// does so and past which it does nothing, rad.
     pub tidy: [f64; 3],
     /// After a trick on a wall: how far the skis may be across the path, rad, until the
@@ -119,6 +125,9 @@ impl Default for RideTuning {
             swing: 1.2,
             held: 0.1,
             spin: [0.35, 1.17, 2.5, 7.0],
+            against: [0.35, 1.05, 1.8, 7.0],
+            flip: [0.45, 1.05, 2.2, 7.5],
+            half: [0.4, 1.2],
             tidy: [9.0, 0.25, 0.4],
             across: [0.5, 0.7],
             holds: [0.88, 0.45, 0.25],
@@ -571,7 +580,8 @@ impl Flight {
             wall: Some(Wall {
                 way,
                 held: t.held,
-                spin: t.spin,
+                pace: [t.spin, t.against, t.flip],
+                half: t.half,
                 tidy: t.tidy,
             }),
         }

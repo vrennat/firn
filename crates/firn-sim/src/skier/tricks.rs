@@ -176,9 +176,11 @@ pub struct Wall {
     pub way: DVec3,
     /// How long after the lip a stick must still be over, s.
     pub held: f64,
-    /// How the pace of a spin is chosen, and how it is tidied up at the end, see
-    /// [`super::RideTuning`].
-    pub spin: [f64; 4],
+    /// How the pace of a spin, of one against the turn of a plain air and of a flip is
+    /// chosen, and how a spin is tidied up at the end, see [`super::RideTuning`].
+    pub pace: [[f64; 4]; 3],
+    /// How soon the half turn of a plain air is done during a flip.
+    pub half: [f64; 2],
     pub tidy: [f64; 3],
 }
 
@@ -380,7 +382,7 @@ impl Tricks {
         TrickSnap {
             on: true,
             turned: self.turned(),
-            rate: self.rate,
+            rate: [self.rate[0], self.over() * self.rate[1]],
         }
     }
 
@@ -449,11 +451,11 @@ impl Tricks {
     /// A fall ends whatever was going on.
     pub fn cut(&self, t: &TrickTuning) -> Option<Trick> {
         if self.on {
-            let [round, _] = self.turned();
-            let far = fmax(fabs(round), fabs(self.angle[1])) > 1.0;
+            let [round, over] = self.turned();
+            let far = fmax(fabs(round), fabs(over)) > 1.0;
             let mut trick = self.named(t);
-            if trick.flips == 0 && fabs(self.angle[1]) > 1.0 {
-                trick.flips = self.angle[1].signum() as i8;
+            if trick.flips == 0 && fabs(over) > 1.0 {
+                trick.flips = over.signum() as i8;
             }
             return far.then_some(trick);
         }
@@ -523,6 +525,12 @@ impl Tricks {
         if !free {
             self.mute = [0.0; 2];
         }
+        // Up a wall the skier looks away from where they come down, so what is over
+        // backward for them is forward on that way.
+        let stick = match air.wall {
+            Some(_) => [stick[0], -stick[1]],
+            None => stick,
+        };
         let early = air.time < t.popped;
         self.meant |= early && self.popped > 0.0;
         for i in 0..2 {
@@ -540,9 +548,11 @@ impl Tricks {
             let fits = rest > 0.0 && whole < t.late[1];
             let stays = i == 0 && self.stayed[0] > t.stays && fits;
             let start = over[i] && (self.fresh[i] || (meant || big || stays) && early);
-            // Only a pop says that a stick held on a wall means more than the ride.
+            // Only a pop says that a stick held on a wall means more than the ride. And
+            // forward it is held there for speed, so of the flips there is one backward.
             let start = air.wall.map_or(start, |wall| {
-                i == 0 && over[i] && self.meant && early && air.time > wall.held
+                let may = i == 0 || stick[1] > 0.0;
+                may && over[i] && self.meant && early && air.time > wall.held
             });
             let room = air.left > t.ahead && (i == 0 || long > t.hop);
             if free && start && room && !(self.on && self.asked[i]) {
@@ -564,12 +574,27 @@ impl Tricks {
                     self.fast[i] = whole;
                 }
                 if let Some(wall) = air.wall {
-                    // The turn of a plain air, that way or the other, and a round more.
-                    let [out, over, slowest, fastest] = wall.spin;
-                    let plain = -self.angle[0] * stick[0].signum();
-                    let plain = if plain > 0.0 { plain } else { TAU + plain };
-                    let pace = (TAU + plain) / fmax(air.left - out, 0.1) * over;
+                    // A spin is a round more than a plain air, or against the turn of
+                    // that the long way round. What turns them the wrong way has to
+                    // stop first.
+                    let way = stick[i].signum();
+                    let plain = -self.angle[0] * way;
+                    let [spin, against, flip] = wall.pace;
+                    let (turn, [out, over, slowest, fastest]) = match i {
+                        0 if plain > 0.0 => (TAU + plain, spin),
+                        0 => (TAU + plain, against),
+                        _ => (TAU, flip),
+                    };
+                    let pace = turn / fmax(air.left - out, 0.1) * over;
                     self.fast[i] = clamp(pace, slowest, fastest);
+                    if i == 1 && air.time < 2.0 * wall.held {
+                        // The stick was only on its way back from riding the wall.
+                        self.asked[0] = false;
+                    }
+                    if i == 0 {
+                        let round = -Whole::of(s).spin.dot(air.up) * way;
+                        self.thrown[i] += fmax(-round, 0.0) / t.torque[0];
+                    }
                 }
             }
         }
@@ -604,9 +629,14 @@ impl Tricks {
         }
     }
 
-    /// Turned to the right and forward since the lip, rad.
+    /// Turned to the right and over forward since the lip, rad, as the skier sees it.
     fn turned(&self) -> [f64; 2] {
-        [self.angle[0] - self.began, self.angle[1]]
+        [self.angle[0] - self.began, self.over() * self.angle[1]]
+    }
+
+    /// Which way is over forward for the skier, on the way they fly.
+    fn over(&self) -> f64 {
+        if self.began == 0.0 { 1.0 } else { -1.0 }
     }
 
     /// What the trick is called as far as it has come. Over a wall the half turn that
@@ -659,7 +689,15 @@ impl Tricks {
         for i in 0..2 {
             let (angle, rate) = (self.angle[i], self.rate[i]);
             if !self.asked[i] {
-                let to = clamp(-3.0 * angle, -1.5, 1.5);
+                // Off a wall that is the half turn of any air there, done in time.
+                let quick = match air.wall {
+                    Some(Wall { half, .. }) if i == 0 => {
+                        fabs(angle) / fmax(air.left - half[0], 0.1) * half[1]
+                    }
+                    _ => 0.0,
+                };
+                let quick = fmax(quick, 1.5);
+                let to = clamp(-3.0 * angle, -quick, quick);
                 help[i] = clamp(miss(to, rate, i), -level, level);
                 continue;
             }

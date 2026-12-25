@@ -717,7 +717,8 @@ round still fits in, which takes about 1.1 s of air. In anything shorter, and if
 back by then, it has only steered: players turn over every bump. Such a spin has no push
 off the snow, so the hidden throw is stronger. Held back it starts a backflip in a flight of 1 s or
 more, and ahead it needs the pop. Nothing starts with less
-than 0.25 s to the snow, on curved walls or by a rail, and no flip in a flight under 0.5 s.
+than 0.25 s to the snow or by a rail, and no flip in a flight under 0.5 s. Over curved
+walls the rules are stricter, see there.
 
 The real bodies turn. In the last 0.15 s before the lip the legs and shoulders throw the
 chest round or over against the skis on the snow, and what that gives goes on. In the
@@ -762,6 +763,30 @@ instead of the wall is a crash from 6 m/s into the snow. The hidden
 hand turns the body and may move it toward or away from the wall by up to 0.25 g in
 the air. It never pushes along the pipe: speed comes from the slope and the legs.
 Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`).
+
+**Spins and flips over the lip** (`ride.rs` tells `tricks.rs` where the skis have to point
+at the landing). The stick is held on every wall, so there only a flick up starts one,
+with the stick still over 0.1 s after the lip: to a side a spin, back a backflip. Ahead it
+is held for speed and starts nothing. Counted as pipe skiers do: a plain air turns half
+round anyway and has no name. Half a round more is a 360 that lands backwards, a whole
+round more a 540. Against the turn of a plain air the long way round is a 180, then come
+360 and 540. The pace is chosen for a whole round more, against the turn for the 180,
+and for one flip.
+
+It is the same trick as on a jump: thrown in the first 0.35 s, then on its own momentum,
+with the stick let go to open up. What turns the skier in a plain air lets go of them for
+a spin. In a backflip the half turn is still done by it. The pull back to the wall stays.
+In the last 0.4 s a spin is tidied up if it would end within 14° (fading out at 23°), less
+than on a jump. After the touch the help with the balance lets go with the skis 29° to 40°
+across the path, and forward or backward it stays.
+
+**Must:** a held stick without a flick never starts anything, and plain airs are as safe as
+without tricks. In airs of 7.5 m in the superpipe robots with uneven thumbs land a 540, a
+180 against the turn and a backflip on 8 of 10 tries when they let go 0.75 s after the lip.
+Half a second earlier more than half fall. Later more than half fall from half a second on
+with the 540 and from three quarters with the backflip, and the slower 180 forgives more.
+In airs of 3 m the spins still work, a backflip less than every second time
+(`crates/firn-world/tests/lips.rs`, example `lips`).
 
 ### 8.6 Crashes
 
