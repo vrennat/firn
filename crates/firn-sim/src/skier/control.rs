@@ -108,6 +108,9 @@ pub struct Controller {
     pub draw: f64,
     #[serde(default)]
     pub side: f64,
+    /// The same on the snow, where the body's weight has moved by now.
+    #[serde(default)]
+    shift: f64,
     #[serde(default)]
     pop: Pop,
     /// 0 while the poles push, back to 1 soon after.
@@ -521,7 +524,23 @@ impl Controller {
         let slope = fabs(right.y) / n.y;
         let room = smoothstep(slope, slope + 0.3, f.grip / t.grip_reserve);
         let standing = smoothstep(0.9, 1.0, plant) * fmax(room, f.soft);
-        self.turn += clamp(stick * (1.0 - standing) - self.turn, -most, most);
+        // Weight thrown to a side turns that way, or opens a turn the other way.
+        // A thumb that pulls down to crouch is never quite straight, and a rail or a
+        // curved wall steers for itself.
+        let over = input.side()
+            * smoothstep(0.1, 0.45, fabs(input.side()))
+            * f64::from(u8::from(ride.stick.is_none()))
+            * ground
+            * (1.0 - slowing);
+        self.shift += (over - self.shift) * ease(dt, t.shift.time);
+        let shift = self.shift;
+        let asked = clamp(stick + t.shift.turn * shift, -1.0, 1.0);
+        self.turn += clamp(asked * (1.0 - standing) - self.turn, -most, most);
+        // Into a turn that is there already it digs in deeper than the stick alone.
+        let deeper = fmax(shift * self.turn.signum(), 0.0)
+            * smoothstep(0.4, 0.9, fabs(self.turn))
+            * (1.0 - self.drift);
+        let [harder, tighter, helped] = t.shift.deeper.map(|share| share * deeper);
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
         // Slowing down shortens the legs, which takes weight off the skis and lets
         // them slip or swing. A tuck or a crouch only bends them.
@@ -641,7 +660,10 @@ impl Controller {
         let hold = |edge: f64| gn * safe.at(edge) / t.grip_reserve;
         // Back off the force ceiling with the grip. Driving a ski ever
         // steeper to make up for ice eventually tips the whole skier.
-        let cap = fmin(t.most_side * gn * fmin(1.0, f.grip), hold(t.most_edge));
+        let cap = fmin(
+            t.most_side * (1.0 + harder) * gn * fmin(1.0, f.grip),
+            hold(t.most_edge),
+        );
         let carve = v2 / (radius * fmax(cos(stick_edge), 0.2));
         // Skis already sideways brake instead, as hard as they are edged. Ease
         // off near the end, or the body falls when the push stops.
@@ -1011,7 +1033,14 @@ impl Controller {
         let slash = self.drift * mired * fabs(stick) * set;
         let stopping = [self.drift * (1.0 - mired) * sliding, slash];
         let across = [self.carried, t.carry[3] * throw];
-        let guide = self.guide.step(&t.steady, &f, intent, stopping, across, dt);
+        let guide = self.guide.step(
+            &t.steady,
+            &f,
+            intent * (1.0 + tighter),
+            stopping,
+            [across[0], across[1] + helped],
+            dt,
+        );
         // Set to land: the skis point along the path and the body is over them.
         let ready = (1.0 - smoothstep(0.5, 0.9, fabs(f.skid)))
             * smoothstep(0.2, 0.6, s.upper.pose.up().dot(n));
@@ -1117,7 +1146,8 @@ impl Controller {
         let back = t.upright * self.plumb;
         // Bent forward is for the snow. In a long flight they stand up.
         let bend = lerp(t.bend[0] + 0.22 * flexed, t.flight.bend, calm);
-        let [upper_roll, pelvis_roll] = [t.body_roll[1] * lean, t.body_roll[0] * lean];
+        let [pelvis_roll, upper_roll] =
+            [0, 1].map(|i| t.body_roll[i] * lean + t.shift.tip[i] * shift * ground);
         let upper_to = posture(upper_roll, bend + 0.12 * self.stance + hip - back, twist);
         let pelvis_to = posture(pelvis_roll, t.bend[1] + 0.10 * flexed - back, 0.5 * twist);
         let on_upper = servo(
