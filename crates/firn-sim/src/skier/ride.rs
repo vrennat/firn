@@ -98,8 +98,9 @@ pub struct RideTuning {
     pub turn: [f64; 3],
     /// How fast the stick swings the skis in the air, rad/s.
     pub swing: f64,
-    /// A trick over the lip. The stick has to be over still that long after it, s, or a
-    /// flick up is only for the height.
+    /// A trick over the lip: how long before it the flick up may come, s, and how long
+    /// after it the stick has to be over still, s. Otherwise it is only for the height.
+    pub flick: f64,
     pub held: f64,
     /// The pace of a spin there, of one against the turn of a plain air, and of a flip:
     /// how much of the flight is left out, s, the pace over the one that would just come
@@ -123,6 +124,7 @@ impl Default for RideTuning {
     fn default() -> Self {
         Self {
             swing: 1.2,
+            flick: 0.25,
             held: 0.1,
             spin: [0.35, 1.17, 2.5, 7.0],
             against: [0.35, 1.05, 1.8, 7.0],
@@ -579,6 +581,7 @@ impl Flight {
             up,
             wall: Some(Wall {
                 way,
+                flick: t.flick,
                 held: t.held,
                 pace: [t.spin, t.against, t.flip],
                 half: t.half,

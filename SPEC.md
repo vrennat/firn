@@ -766,8 +766,9 @@ Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`
 
 **Spins and flips over the lip** (`ride.rs` tells `tricks.rs` where the skis have to point
 at the landing). The stick is held on every wall, so there only a flick up starts one,
-with the stick still over 0.1 s after the lip: to a side a spin, back a backflip. Ahead it
-is held for speed and starts nothing. Counted as pipe skiers do: a plain air turns half
+from 0.25 s before the lip on, with the stick still over 0.1 s after it: to a side a spin,
+back a backflip. Standing up lower on the wall is for the height, and ahead the stick is
+held for speed, so both start nothing. Counted as pipe skiers do: a plain air turns half
 round anyway and has no name. Half a round more is a 360 that lands backwards, a whole
 round more a 540. Against the turn of a plain air the long way round is a 180, then come
 360 and 540. The pace is chosen for a whole round more, against the turn for the 180,

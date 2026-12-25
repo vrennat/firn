@@ -172,6 +172,8 @@ pub struct Air {
 /// without any trick, and rides walls with the stick held to a side.
 #[derive(Clone, Copy, Debug)]
 pub struct Wall {
+    /// The flick up comes at most that long before the lip, s.
+    pub flick: f64,
     /// Where the skis have to point when they come down.
     pub way: DVec3,
     /// How long after the lip a stick must still be over, s.
@@ -552,7 +554,9 @@ impl Tricks {
             // forward it is held there for speed, so of the flips there is one backward.
             let start = air.wall.map_or(start, |wall| {
                 let may = i == 0 || stick[1] > 0.0;
-                may && over[i] && self.meant && early && air.time > wall.held
+                // Standing up lower down is for the height.
+                let flicked = t.wound - self.popped < air.time + wall.flick;
+                may && over[i] && self.meant && flicked && early && air.time > wall.held
             });
             let room = air.left > t.ahead && (i == 0 || long > t.hop);
             if free && start && room && !(self.on && self.asked[i]) {
