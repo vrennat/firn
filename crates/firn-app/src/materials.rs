@@ -341,22 +341,27 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                         255,
                     ];
                 }
-                // 2: Alpine granite / fractured cliff stone
+                // 2: Alpine granite / fractured stratified cliff stone (domain-warped strata + fine fractures)
                 2 => {
-                    let (ve, vid) = voronoi(u, v, 6, 6, 101);
-                    let strata = fbm(u + 0.12 * v, v * 1.5, 6, 14, 113);
-                    let grit = fbm(u, v, 16, 16, 127);
-                    let crack = smoothstep(0.02, 0.15, ve);
-                    let h = (crack * (0.45 + 0.35 * strata + 0.20 * grit)).clamp(0.0, 1.0);
-                    let fleck = 0.78 + 0.24 * (vid - 0.5) + 0.32 * (grit - 0.5);
-                    let shade = fleck * (0.52 + 0.48 * crack);
+                    let wx = (fbm(u, v, 4, 4, 97) - 0.5) * 0.22;
+                    let wy = (fbm(u, v, 4, 4, 103) - 0.5) * 0.18;
+                    let strata = fbm(u + wx + 0.18 * v, v * 1.0 + wy, 6, 16, 113);
+                    let joint = fbm(u + wy * 0.8, v - wx * 0.6, 12, 6, 119);
+                    let grit = fbm(u, v, 24, 24, 127);
+                    let fine = tnoise(u, v, 48, 48, 137);
+                    // Crisp dipping rock ledges + occasional thin fracture crevices (never uniform cobblestone).
+                    let ledge = (1.0 - (strata * 2.0 - 1.0).abs()).powf(1.6);
+                    let fissure = smoothstep(0.03, 0.14, (joint - 0.52).abs());
+                    let h = (fissure * (0.38 + 0.36 * ledge + 0.18 * grit + 0.08 * fine)).clamp(0.0, 1.0);
+                    let mineral = 0.84 + 0.26 * (strata - 0.5) + 0.22 * (grit - 0.5) + 0.10 * (fine - 0.5);
+                    let shade = mineral * (0.76 + 0.24 * fissure);
                     height[i] = h;
-                    rough[i] = (0.90 - 0.22 * grit + 0.1 * (1.0 - crack)).clamp(0.45, 0.98);
-                    ao[i] = 0.40 + 0.60 * crack;
+                    rough[i] = (0.88 - 0.24 * grit + 0.08 * (1.0 - fissure)).clamp(0.42, 0.96);
+                    ao[i] = 0.64 + 0.36 * fissure * (0.65 + 0.35 * ledge);
                     albedo[i] = [
                         byte(shade * 0.96),
-                        byte(shade * 0.96),
-                        byte(shade * 1.00),
+                        byte(shade * 0.95),
+                        byte(shade * 0.98),
                         255,
                     ];
                 }

@@ -17,18 +17,20 @@ pub fn dwarf(k: &mut Kit, lod: usize) {
         let r = 0.62 * (1. - 0.78 * t) * k.range(0.85, 1.15);
         let lee = 0.34 * (1. - 0.5 * t);
         let mid = v(lee * r + 0.1 * t, y, 0.);
-        let size = v(r, 0.17, r * 0.72);
+        // Recessed inner snow/needle core so feathery alpha-tested spruce fronds define the silhouette.
+        let size = v(r * 0.68, 0.13, r * 0.52);
         k.blob(mid, size, if i % 3 == 1 { PINE } else { SNOW }, PINE);
         // Flexible spruce sprays fanning leeward so skiers brush right through krummholz.
-        let cards = if lod == 0 { 4 } else { 2 };
+        let cards = if lod == 0 { 6 } else { 3 };
         for c in 0..cards {
-            let a = -1.1 + 2.2 * (c as f32 + 0.5) / cards as f32 + k.range(-0.2, 0.2);
-            let tip = mid + level(a) * r * k.range(1.15, 1.55) - Vec3::Y * 0.06;
+            let a = -1.6 + 3.2 * (c as f32 + 0.5) / cards as f32 + k.range(-0.22, 0.22);
+            let reach = r * if a.abs() < 1.0 { k.range(1.15, 1.55) } else { k.range(0.82, 1.10) };
+            let tip = mid + level(a) * reach - Vec3::Y * 0.06;
             let roll = k.range(-0.4, 0.4);
-            k.foliage_card(mid, tip, r * 0.42, roll, PINE, 0.0, [0.35, 1.0]);
+            k.foliage_card(mid, tip, r * 0.48, roll, PINE, 0.0, [0.35, 1.0]);
         }
     }
-    k.blob(v(0.13, 0.88, 0.), v(0.12, 0.14, 0.11), SNOW, PINE);
+    k.blob(v(0.13, 0.86, 0.), v(0.09, 0.11, 0.09), SNOW, PINE);
 }
 
 /// Bare alder twigs that the snow has not buried — high flex so skiers sweep straight through them.

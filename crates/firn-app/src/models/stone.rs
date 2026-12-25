@@ -22,7 +22,7 @@ fn lava(grain: f32) -> Colour {
     )
 }
 fn ice(grain: f32) -> Colour {
-    mix([0.045, 0.28, 0.54, 0.05], [0.46, 0.82, 0.96, 0.1], grain)
+    mix([0.14, 0.40, 0.62, 0.08], [0.64, 0.86, 0.96, 0.15], grain)
 }
 
 /// Turned to `yaw`, its beds dipping by `dip` along x and `roll` along z.
