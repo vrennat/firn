@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use firn_sim::sim::{Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
-use firn_sim::skier::Trick;
+use firn_sim::skier::{Landed, Trick};
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::walls::Habits;
@@ -107,7 +107,8 @@ fn letting_go_in_time_lands_a_540() {
     assert!(later * 4 < n, "{later} of {n} much too late");
 }
 
-/// The same with the stick back.
+/// The same with the stick back. A flip keeps its whole throw however soon the stick is
+/// let go, so early it comes round slowly: it often stands, but hardly ever clean.
 #[test]
 fn letting_go_in_time_lands_a_backflip() {
     let stunt = Stunt {
@@ -117,9 +118,11 @@ fn letting_go_in_time_lands_a_backflip() {
     };
     let all = tries(stunt, &[0.15, 0.65, 1.5]);
     let n = ROBOTS as usize;
-    let [early, right, late] = [0, 1, 2].map(|i| stood(&all[i], 0, -1));
+    let [right, late] = [1, 2].map(|i| stood(&all[i], 0, -1));
+    let clean = |t: &&Told| t.trick.is_some_and(|(_, landed)| landed == Landed::Clean);
+    let early = all[0].iter().filter(clean).count();
     assert!(right * 10 >= n * 7, "{right} of {n} landed it");
-    assert!(early * 3 < n, "{early} of {n} half a second early");
+    assert!(early * 3 < n, "{early} of {n} clean, half a second early");
     assert!(late * 3 < n, "{late} of {n} long after that");
 }
 

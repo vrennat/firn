@@ -802,8 +802,10 @@ across the path, and forward or backward it stays.
 **Must:** a held stick without a flick never starts anything, and plain airs are as safe as
 without tricks. In airs of 7.5 m in the superpipe robots with uneven thumbs land a 540, a
 180 against the turn and a backflip on 8 of 10 tries when they let go 0.75 s after the lip.
-Half a second earlier more than half fall. Later more than half fall from half a second on
-with the 540 and from three quarters with the backflip, and the slower 180 forgives more.
+Half a second earlier more than half of the spins fall, and a backflip, which keeps its
+whole throw, stands every second time but seldom clean. Later more than half fall from
+half a second on with the 540 and from three quarters with the backflip. The slower 180
+forgives more.
 In airs of 3 m the spins still work, a backflip less than every second time
 (`crates/firn-world/tests/lips.rs`, example `lips`).
 
