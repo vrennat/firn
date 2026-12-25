@@ -342,6 +342,9 @@ fn events(out: &mut String, s: &Snapshot) {
             SimEvent::BodyImpact { speed, .. } => write!(out, "body:{speed:.1}"),
             SimEvent::RailOn { speed, .. } => write!(out, "rail:{speed:.1}"),
             SimEvent::RailOff { exit, .. } => write!(out, "off:{exit:?}"),
+            SimEvent::Trick { trick, landed } => {
+                write!(out, "trick:{}/{}:{landed:?}", trick.spins, trick.flips)
+            }
             SimEvent::Restart => write!(out, "restart"),
             SimEvent::BackUp => write!(out, "up"),
         };

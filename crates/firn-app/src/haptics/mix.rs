@@ -315,7 +315,10 @@ impl HapticMix {
                         pulse.trigger(0.3 * high, high, config.impacts.binding_release_ms);
                     }
                 }
-                SimEvent::EdgeChange { .. } | SimEvent::RailOff { .. } | SimEvent::BackUp => {}
+                SimEvent::EdgeChange { .. }
+                | SimEvent::RailOff { .. }
+                | SimEvent::Trick { .. }
+                | SimEvent::BackUp => {}
             }
         }
 
