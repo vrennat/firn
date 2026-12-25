@@ -79,9 +79,10 @@ pub enum PromptGlyph {
     Turn,
     Spin,
     Flip,
+    Pop,
+    Shift,
     Go,
     Slow,
-    Crouch,
     Stand,
     Look,
 }
@@ -112,7 +113,8 @@ impl PromptGlyph {
                 Self::Slow => Badge::Pill("LT", NEUTRAL),
                 Self::Turn | Self::Spin => Badge::Pill("LS LEFT / RIGHT", NEUTRAL),
                 Self::Flip => Badge::Pill("LS DOWN / UP", NEUTRAL),
-                Self::Crouch => Badge::Pill("RS DOWN", NEUTRAL),
+                Self::Pop => Badge::Pill("RS DOWN, UP", NEUTRAL),
+                Self::Shift => Badge::Pill("RS LEFT / RIGHT", NEUTRAL),
                 Self::Stand => Badge::Pill("RS UP", NEUTRAL),
                 Self::Look => Badge::Pill("LB + RS", NEUTRAL),
             },
@@ -148,7 +150,8 @@ impl PromptGlyph {
                 Self::Slow => Badge::Pill("L2", NEUTRAL),
                 Self::Turn | Self::Spin => Badge::Pill("LS LEFT / RIGHT", NEUTRAL),
                 Self::Flip => Badge::Pill("LS DOWN / UP", NEUTRAL),
-                Self::Crouch => Badge::Pill("RS DOWN", NEUTRAL),
+                Self::Pop => Badge::Pill("RS DOWN, UP", NEUTRAL),
+                Self::Shift => Badge::Pill("RS LEFT / RIGHT", NEUTRAL),
                 Self::Stand => Badge::Pill("RS UP", NEUTRAL),
                 Self::Look => Badge::Pill("L1 + RS", NEUTRAL),
             },
@@ -173,7 +176,8 @@ impl PromptGlyph {
                 Self::Slow => Badge::Pill("S / SHIFT", NEUTRAL),
                 Self::Turn | Self::Spin => Badge::Pill("A / D", NEUTRAL),
                 Self::Flip => Badge::Pill("S / W", NEUTRAL),
-                Self::Crouch => Badge::Pill("SPACE", NEUTRAL),
+                Self::Pop => Badge::Pill("SPACE, LET GO", NEUTRAL),
+                Self::Shift => Badge::Pill("PAD ONLY", NEUTRAL),
                 Self::Stand => Badge::Pill("E", NEUTRAL),
                 Self::Look => Badge::Pill("ARROWS / RIGHT-DRAG", NEUTRAL),
             },
@@ -369,7 +373,8 @@ fn paint_strip(
         let lw = galley.size().x;
         painter.galley(pos2(x, cy - galley.size().y * 0.5), galley, Color32::WHITE);
         x += lw + 18.0 * scale;
-        if x > bar.right() - 120.0 * scale {
+        // Room for one more, clear of the name of the device.
+        if x > bar.right() - 220.0 * scale {
             break;
         }
     }

@@ -67,8 +67,13 @@ fn patterns() -> Vec<(String, Input)> {
     let Ok(file) = std::env::var("KEYS") else {
         let frame = |stick: Stick, t: f64| {
             let steer = if t < 1.0 { 0.0 } else { stick(t) };
-            // Crouched for the first half of every second and let go: a pop a second.
-            let body = if pops && t.fract() < 0.5 { -1.0 } else { 0.0 };
+            // Crouched for the first half of every second and flicked up: a pop a second.
+            let body = match t.fract() {
+                _ if !pops => 0.0,
+                0.0..0.5 => -1.0,
+                0.5..0.6 => 1.0,
+                _ => 0.0,
+            };
             InputFrame::from_axes(steer, 0.0, go, 0.0, Buttons::default()).with_body(body, 0.0)
         };
         let all = PATTERNS.iter().map(|(name, stick)| {

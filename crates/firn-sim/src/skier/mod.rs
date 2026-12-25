@@ -24,12 +24,12 @@ pub use hips::HipTuning;
 pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
-pub use tricks::{Air, Landed, Trick, TrickSnap, TrickTuning, Tricks};
+pub use tricks::{Air, Landed, Shown, Trick, TrickSnap, TrickTuning, Tricks};
 pub use tuning::SkierTuning;
 
 use crate::grind::Grind;
 use crate::input::InputFrame;
-use crate::math::{Pose, clamp, exp, fmax, fmin, look_rotation};
+use crate::math::{Pose, clamp, exp, fmax, fmin, look_rotation, smoothstep};
 use crate::ski::{Body, ExternalLoad, Ski, SkiShape, SolverTuning, free_flight, step_body};
 use crate::snow::{Marks, SnowTiles, SnowTuning, Spray};
 use crate::terrain::Terrain;
@@ -53,6 +53,8 @@ pub struct Leg {
     pub boot_torque: DVec3,
     pub hip_torque: DVec3,
     pub length: f64,
+    /// How fast the boot pitches with the snow, rad/s, without its rocking.
+    pub pitching: f64,
     /// Largest share of any joint limit in use, 1 when saturated.
     pub effort: f64,
 }
@@ -246,6 +248,7 @@ impl Skier {
         let mut tricks = self.tricks;
         tricks.step(self, input, dt);
         self.tricks = tricks;
+        let input = &tricks.quiet(input);
         let mut grind = core::mem::take(&mut self.grind);
         let input = &grind.prepare(self, input, scene.terrain, dt);
         let mut control = core::mem::take(&mut self.control);
@@ -257,7 +260,7 @@ impl Skier {
 
         let mut on_pelvis = (DVec3::ZERO, DVec3::ZERO);
         for i in 0..2 {
-            let leg = self.leg(i, drive.force[i], drive.torque[i], &drive);
+            let leg = self.leg(i, drive.force[i], drive.torque[i], &drive, dt);
             on_pelvis.0 += leg.force;
             on_pelvis.1 += leg.hip_torque + (self.hip(i) - self.pelvis.com()).cross(leg.force);
             self.legs[i] = leg;
@@ -302,20 +305,12 @@ impl Skier {
         self.outside = Outside { drag, hand };
         // Turning in the air. The parts together get no push from it.
         let middle = (self.com(), self.velocity());
-        let lead = self.tricks.lead(&self.tune.tricks).unwrap_or(0.0);
-        let bent = |share: f64, bend: f64| {
-            DQuat::from_rotation_y(-share * lead) * DQuat::from_rotation_x(bend)
-        };
-        let turns = |b: &Body, bent: DQuat| {
-            let ride = self.ride.turns(&self.tune.ride, b, middle);
-            let trick = self.tricks.turns(&self.tune.tricks, b, bent, middle);
-            (ride.0 + trick.0, ride.1 + trick.1)
-        };
+        let turns = |b: &Body| self.ride.turns(&self.tune.ride, b, middle);
         let turn = [
-            turns(&self.upper, bent(1.0, self.tune.flight.bend)),
-            turns(&self.pelvis, bent(0.5, self.tune.bend[1])),
-            turns(&self.feet[0], DQuat::IDENTITY),
-            turns(&self.feet[1], DQuat::IDENTITY),
+            turns(&self.upper),
+            turns(&self.pelvis),
+            turns(&self.feet[0]),
+            turns(&self.feet[1]),
         ];
         let left_over: DVec3 = turn.iter().map(|t| t.0).sum::<DVec3>() / self.mass();
         let slows = self.tricks.slows(&self.tune.tricks, middle.1);
@@ -390,7 +385,7 @@ impl Skier {
 
     /// Turns a wanted leg wrench into one human joints can give. `force` is
     /// wanted on the pelvis side, `torque` on the foot.
-    fn leg(&self, i: usize, force: DVec3, torque: DVec3, drive: &Drive) -> Leg {
+    fn leg(&self, i: usize, force: DVec3, torque: DVec3, drive: &Drive, dt: f64) -> Leg {
         let t = &self.tune;
         let (hip, ankle) = (self.hip(i), self.ankle(i));
         let r = hip - ankle;
@@ -410,7 +405,20 @@ impl Skier {
         let side = axis.cross(fwd);
         let twist = limit(torque.dot(axis), t.twist);
         let roll = limit(torque.dot(fwd), t.boot_roll);
-        let flex = limit(torque.dot(side), t.boot_flex);
+        // That torque is for the balance alone. A ski is a spring with next to no
+        // damping, and a boot left to rock on it fore and aft, some 8 times a
+        // second, never stops while a turn lasts. The ankle calms it, and gives
+        // in to the slower pitching of the snow.
+        let [firm, slow] = t.boot_damp;
+        let rate = self.feet[i].spin.dot(side);
+        let last = self.legs[i].pitching;
+        let pitching = last + (rate - last) * (1.0 - exp(-dt / slow));
+        // A rail or a curved wall pitches the skis fast, and a foot in the air
+        // has to come back under the body.
+        let free = !self.ride.on() && !self.grind.touching();
+        let loaded = smoothstep(0.0, 200.0, self.skis[i].report.load) * f64::from(u8::from(free));
+        let calm = firm * (rate - pitching) * loaded;
+        let flex = limit(torque.dot(side), t.boot_flex) - clamp(calm, -t.boot_flex, t.boot_flex);
         let boot = fwd * roll + side * flex;
 
         // Hip: whatever is needed so that a leg with no mass is in balance.
@@ -448,6 +456,7 @@ impl Skier {
             boot_torque: boot + axis * twist,
             hip_torque: hip_torque - axis * twist,
             length,
+            pitching,
             effort: fmin(effort, 1.0),
         }
     }

@@ -521,7 +521,11 @@ struct Seen {
     /// Most the skis pointed off the path, and the chest off the skis, degrees.
     skid: f64,
     twist: f64,
-    tricks: Vec<String>,
+    /// Each flight of a third of a second or more: when, how long, how far turned to
+    /// the right and forward, degrees, and what became of it.
+    flights: Vec<String>,
+    air: f64,
+    turned: [f64; 2],
 }
 
 impl Seen {
@@ -531,12 +535,28 @@ impl Seen {
             self.falls += 1;
             self.stood.get_or_insert(self.time);
         }
-        for e in &s.events {
-            if let SimEvent::Trick { trick, landed } = e {
-                self.tricks
-                    .push(format!("{} {landed:?} at {:.1} s", trick.name(), s.time));
+        if s.mode == SkierMode::Airborne {
+            self.air += TICK;
+            if s.trick.on {
+                self.turned = s.trick.turned;
             }
+            return;
         }
+        if self.air > 0.23 {
+            let [spin, flip] = self.turned.map(f64::to_degrees);
+            let how = s.events.iter().find_map(|e| match e {
+                SimEvent::Trick { trick, landed } => Some(format!("{} {landed:?}", trick.name())),
+                _ => None,
+            });
+            self.flights.push(format!(
+                "{:6.1} s air {:.2} turned {spin:5.0} {flip:5.0} {} {:?}",
+                s.time,
+                self.air + 0.12,
+                how.unwrap_or_default(),
+                s.mode
+            ));
+        }
+        (self.air, self.turned) = (0.0, [0.0; 2]);
         if s.mode != SkierMode::Skiing {
             return;
         }
@@ -576,16 +596,18 @@ pub fn review(path: &Path) -> Result<(), String> {
         });
         for (i, s) in seen.iter().enumerate() {
             println!(
-                "{name:4} start {}: {:5.1} s, falls {}, first after {}, top speed {:.0} m/s, skid {:.0}, chest off skis {:.0}, tricks {:?}",
+                "{name:4} start {}: {:5.1} s, falls {}, first after {}, top speed {:.0} m/s, skid {:.0}, chest off skis {:.0}",
                 i + 1,
                 s.time,
                 s.falls,
                 s.stood.map_or("-".into(), |t| format!("{t:.1} s")),
                 s.fastest,
                 s.skid,
-                s.twist,
-                s.tricks
+                s.twist
             );
+            for flight in &s.flights {
+                println!("  {flight}");
+            }
         }
     }
     Ok(())
