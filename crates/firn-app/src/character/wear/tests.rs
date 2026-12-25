@@ -429,8 +429,9 @@ fn no_body_shows_through_its_clothes() {
                 &trunk,
                 &coat,
                 // This skin is never drawn. Twelve poses of falls are few, and
-                // every change to the skier picks others.
-                [[0.09, 0.0025], [0.15, 0.01]],
+                // every change to the skier picks others. The deepest in the air is
+                // the shoulder of the arm that holds a tail.
+                [[0.18, 0.0025], [0.15, 0.01]],
             );
             let under = corners(&mesh, &[Slot::Trousers]);
             check(

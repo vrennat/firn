@@ -76,14 +76,56 @@
             hands: (0.27, -0.33, 0.34), poles: (0.24, 0.40, 0.88),
         ),
         turning: (full: (5.0, 4.5), wind: 0.45, lead: 0.22, eyes: (0.95, 1.9), wobble: 0.9),
-        grab: (
-            boots: (-0.01, 0.32, -0.08), tips: 0.14, hips: (0.08, 0.02), fold: 1.0,
-            hands: (0.30, -0.25, 0.40), poles: (0.25, 0.45, 0.80),
+        grabs: (
+            safety: (
+                hold: (0.1, -0.06, -0.05),
+                first: (
+                    stance: (boots: (-0.022, 0.318, -0.076), tips: 0.188, hips: (0.106, 0.015), fold: 1.027, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
+                    turn: 0.066, cross: 0.011, lift: 0.063, twist: 0.245, lean: 0.288,
+                ),
+                full: (
+                    stance: (boots: (-0.010, 0.380, -0.023), tips: 0.235, hips: (0.078, -0.012), fold: 0.910, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
+                    turn: -0.178, cross: -0.025, lift: 0.064, twist: 0.081, lean: 0.396,
+                ),
+            ),
+            mute: (
+                hold: (0.09, -0.07, 0.38),
+                first: (
+                    stance: (boots: (-0.105, 0.464, 0.128), tips: 0.557, hips: (0.160, 0.063), fold: 1.285, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
+                    turn: 0.059, cross: 0.170, lift: 0.189, twist: 0.125, lean: -0.080,
+                ),
+                full: (
+                    stance: (boots: (-0.185, 0.415, 0.15), tips: 0.44, hips: (0.1, 0.07), fold: 1.15, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
+                    turn: 0.12, cross: 0.27, lift: 0.215, twist: 0.11, lean: 0.1,
+                ),
+            ),
+            tail: (
+                hold: (0.05, -0.08, -0.56),
+                first: (
+                    stance: (boots: (-0.037, 0.463, -0.303), tips: -0.910, hips: (0.054, -0.044), fold: 0.260, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
+                    turn: -0.155, cross: 0.009, lift: 0.002, twist: 0.247, lean: 0.365,
+                ),
+                full: (
+                    stance: (boots: (0.016, 0.423, -0.318), tips: -1.124, hips: (-0.061, 0.020), fold: 0.181, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
+                    turn: -0.134, cross: 0.044, lift: 0.006, twist: 0.016, lean: 0.191,
+                ),
+            ),
+            truck: (
+                hold: (0.05, -0.11, 0.37),
+                first: (
+                    stance: (boots: (-0.052, 0.533, 0.336), tips: 0.784, hips: (0.135, -0.043), fold: 1.011, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
+                    turn: 0.067, cross: 0.091, lift: 0.022, twist: -0.083, lean: 0.132,
+                ),
+                full: (
+                    stance: (boots: (-0.031, 0.509, 0.466), tips: 1.228, hips: (0.110, -0.033), fold: 0.768, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
+                    turn: -0.058, cross: -0.025, lift: 0.011, twist: -0.006, lean: 0.008,
+                ),
+            ),
+            tweak: (0.25, 0.9),
+            free_hand: (0.68, 0.22, -0.06),
+            elbow: 0.70,
+            quick: 17.0,
         ),
-        free_hand: (0.68, 0.22, -0.06),
-        hold: (0.10, 0.02, -0.02),
-        elbow: 0.70,
-        grab_secs: (0.85, 0.55),
         shifty: (
             skis: 0.50, hips: 0.22, against: 0.14, along: 0.14, bank: 0.14, lean: 0.10, hand: 0.14,
             spring: (6.5, 0.6),
