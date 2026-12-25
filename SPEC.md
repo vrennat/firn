@@ -740,8 +740,10 @@ their speed and turning. "Clean" and "Sketchy" only describe it: sketchy is skis
 trick shows for 1.8 s high in the picture; a turn of less than 120° has none.
 
 **Must:** robots with uneven thumbs (0.07 s) land a flip most of the time when they let go
-within 0.15 s of the right moment, on jumps with 1.3 s of air or more. Half a second off,
-or held to the snow, it is a fall, and under 1 s of air nearly always
+within 0.15 s of the right moment, on jumps with 1.4 s of air or more. Half a second off,
+or held to the snow, a backflip there is a fall, and a flip under 1.1 s of air always. At
+about 1.3 s a flip only just fits, and holding on to the end is often right. A spin is
+kinder: with 1.4 s of air it nearly always stands
 (`examples/tricks.rs`, `tests/tricks.rs`).
 
 **Curved walls** (`skier/ride.rs`). On a pipe, a bowl or a quarterpipe, and in the
