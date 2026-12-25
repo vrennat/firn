@@ -38,7 +38,7 @@ use firn_sim::{
     input::{Buttons, InputFrame},
     sim::Setup,
     ski::SkiPreset,
-    skier::SkierTuning,
+    skier::{Landed, SkierTuning, Trick},
     snapshot::{SimEvent, SkierMode, Snapshot},
     snow::SnowTuning,
     terrain::Terrain,
@@ -259,6 +259,8 @@ pub struct GameSession {
     pub pin_toast_timer: f32,
     pub transition_t: f32,
     pub status_banner: Option<(String, f32)>,
+    /// The last trick and how long its line still shows, s.
+    pub trick_note: Option<(Trick, Landed, f32)>,
     pub camera_cut_needed: bool,
     pub quit_requested: bool,
     pub settings_dirty: bool,
@@ -366,6 +368,7 @@ impl GameSession {
             pin_toast_timer: 0.0,
             transition_t: 1.0,
             status_banner: None,
+            trick_note: None,
             camera_cut_needed: true,
             quit_requested: false,
             settings_dirty: false,
@@ -533,6 +536,14 @@ impl GameSession {
     /// True only during active live skiing (not pause, menus, replay, look-back, or scout).
     pub fn wants_active_haptics(&self) -> bool {
         self.screen == Screen::Skiing && self.camera.mode != CamMode::Scout
+    }
+
+    /// Skiing with nothing under the skis.
+    pub fn aloft(&self) -> bool {
+        let s = &self.last_snapshot;
+        let light = s.skis.iter().all(|k| k.load < 1.0) && s.grind.stance == 0.0;
+        self.wants_active_haptics()
+            && (s.mode == SkierMode::Airborne || s.mode == SkierMode::Skiing && light)
     }
 
     /// True when gameplay audio should be muted/paused (pause, loading, settings from pause).
@@ -712,6 +723,12 @@ impl GameSession {
         }
         if self.pin_toast_timer > 0.0 {
             self.pin_toast_timer = (self.pin_toast_timer - dt_clamped as f32).max(0.0);
+        }
+        if let Some((.., t)) = &mut self.trick_note {
+            *t -= dt_clamped as f32;
+            if *t <= 0.0 {
+                self.trick_note = None;
+            }
         }
         if let Some((_, t)) = &mut self.status_banner {
             *t -= dt_clamped as f32;

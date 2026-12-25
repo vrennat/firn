@@ -2,10 +2,39 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{FlightTuning, PopTuning, RideTuning, SteadyTuning};
+use super::{FlightTuning, PopTuning, RideTuning, SteadyTuning, TrickTuning};
 
 // Version 1 runs predate the third value in both the course and brake
 // settings. Keep their recorded gains and fill in only the missing limit.
+/// The right stick to a side throws the body's weight there (Playtest, 2026-12-24: "maybe
+/// should shift weight?").
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShiftTuning {
+    /// Time the body takes to move over, s.
+    pub time: f64,
+    /// The turn it makes by itself, or takes from one to the other side, as a share of
+    /// the left stick.
+    pub turn: f64,
+    /// Into a turn that the left stick already holds: how much harder the skis may push
+    /// and how much tighter the path gets, as shares, and what the hidden hand may add
+    /// to that, g.
+    pub deeper: [f64; 3],
+    /// How far the hips and the chest tip over, rad.
+    pub tip: [f64; 2],
+}
+
+impl Default for ShiftTuning {
+    fn default() -> Self {
+        Self {
+            time: 0.12,
+            turn: 0.4,
+            deeper: [0.25, 0.4, 0.2],
+            tip: [0.12, 0.34],
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Gains {
@@ -102,6 +131,8 @@ pub struct SkierTuning {
     pub turn_rate: f64,
     /// How much fore-aft stance and leg extension tighten a part-stick turn.
     pub commitment: [f64; 2],
+    #[serde(default)]
+    pub shift: ShiftTuning,
     /// How fast balance errors are closed, 1/s, and how far ahead the edges look
     /// to make up for the time a ski takes to answer, s.
     pub balance: [f64; 2],
@@ -175,6 +206,7 @@ pub struct SkierTuning {
     pub absorb: f64,
     pub flight: FlightTuning,
     pub pop: PopTuning,
+    pub tricks: TrickTuning,
     /// Speeds from which going means a tuck, and only that, m/s.
     pub tuck_from: [f64; 2],
     /// Time the body takes to stand up from low, s.
@@ -342,6 +374,7 @@ impl Default for SkierTuning {
             edge_margin: 0.02,
             turn_rate: 5.0,
             commitment: [0.60, 0.40],
+            shift: ShiftTuning::default(),
             balance: [8.24, 0.15],
             lean_start: 2.5,
             cross: [0.1, 0.35],
@@ -376,6 +409,7 @@ impl Default for SkierTuning {
             absorb: 4.5,
             flight: FlightTuning::default(),
             pop: PopTuning::default(),
+            tricks: TrickTuning::default(),
             tuck_from: [8.5, 11.0],
             rise_time: 0.465,
             extend_time: 0.12,

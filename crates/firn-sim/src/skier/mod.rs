@@ -5,12 +5,14 @@
 //! only outside forces are gravity, snow, air and a hidden hand that steadies the
 //! skier without pushing them along.
 
+mod air;
 mod control;
 mod flight;
 mod hips;
 mod pop;
 mod ride;
 mod steady;
+mod tricks;
 mod tuning;
 
 use glam::{DQuat, DVec3};
@@ -22,6 +24,7 @@ pub use hips::HipTuning;
 pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
+pub use tricks::{Air, Landed, Trick, TrickSnap, TrickTuning, Tricks};
 pub use tuning::SkierTuning;
 
 use crate::grind::Grind;
@@ -84,6 +87,8 @@ pub struct Skier {
     pub grind: Grind,
     /// What riding a curved wall adds. Nothing anywhere else.
     pub ride: Ride,
+    /// Spins and flips.
+    pub tricks: Tricks,
     pub legs: [Leg; 2],
     /// What the controller asked of the muscles this tick.
     pub drive: Drive,
@@ -126,6 +131,7 @@ impl Skier {
             control: Controller::default(),
             grind: Grind::default(),
             ride: Ride::default(),
+            tricks: Tricks::default(),
             legs: [Leg::default(); 2],
             drive: Drive::default(),
             outside: Outside::default(),
@@ -224,6 +230,7 @@ impl Skier {
         self.control = Controller::default();
         self.grind.reset();
         self.ride = Ride::default();
+        self.tricks = Tricks::default();
         self.drive = Drive::default();
         self.tuck = 0.0;
         self.legs = [Leg::default(); 2];
@@ -236,6 +243,9 @@ impl Skier {
         let mut ride = self.ride;
         ride.step(self, input.steer(), scene.terrain, dt);
         self.ride = ride;
+        let mut tricks = self.tricks;
+        tricks.step(self, input, dt);
+        self.tricks = tricks;
         let mut grind = core::mem::take(&mut self.grind);
         let input = &grind.prepare(self, input, scene.terrain, dt);
         let mut control = core::mem::take(&mut self.control);
@@ -292,15 +302,24 @@ impl Skier {
         self.outside = Outside { drag, hand };
         // Turning in the air. The parts together get no push from it.
         let middle = (self.com(), self.velocity());
-        let turns = |b: &Body| self.ride.turns(&self.tune.ride, b, middle);
+        let lead = self.tricks.lead(&self.tune.tricks).unwrap_or(0.0);
+        let bent = |share: f64, bend: f64| {
+            DQuat::from_rotation_y(-share * lead) * DQuat::from_rotation_x(bend)
+        };
+        let turns = |b: &Body, bent: DQuat| {
+            let ride = self.ride.turns(&self.tune.ride, b, middle);
+            let trick = self.tricks.turns(&self.tune.tricks, b, bent, middle);
+            (ride.0 + trick.0, ride.1 + trick.1)
+        };
         let turn = [
-            turns(&self.upper),
-            turns(&self.pelvis),
-            turns(&self.feet[0]),
-            turns(&self.feet[1]),
+            turns(&self.upper, bent(1.0, self.tune.flight.bend)),
+            turns(&self.pelvis, bent(0.5, self.tune.bend[1])),
+            turns(&self.feet[0], DQuat::IDENTITY),
+            turns(&self.feet[1], DQuat::IDENTITY),
         ];
         let left_over: DVec3 = turn.iter().map(|t| t.0).sum::<DVec3>() / self.mass();
-        let drift = self.ride.drift() - left_over;
+        let slows = self.tricks.slows(&self.tune.tricks, middle.1);
+        let drift = self.ride.drift() + slows - left_over;
         let masses = [self.upper.mass, self.pelvis.mass];
         let share = masses[0] / (masses[0] + masses[1]);
 

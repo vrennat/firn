@@ -324,7 +324,8 @@ Draft 1 stored layered columns on a 2 m grid, which both reviewers put near
   (hollows fill, convex ground is scoured) and an override (groomed, bare
   rock). That is about 4 bytes × 640,000 nodes.
 - A query blends the four surrounding nodes, so snow never changes in a step.
-- Snow thins from 45° and is gone by 55°, which exposes rock.
+- Snow thins from 55° and is gone by 66°, which exposes rock (45 to 55° until vrennat
+  found the mountains "too much rocky and bare", 2026-12-24).
 
 The mountain snowpack does not change during a run.
 
@@ -561,11 +562,12 @@ option only for now". Scheme B was built and removed.
 
 | Input | What it does |
 | --- | --- |
-| Stick left-right | Turn commitment: edge angle, lean and steering |
-| Stick up-down | Fore-aft stance |
+| Stick left-right | Turn commitment: edge angle, lean and steering. Pushed afresh after a pop: a spin (8.5) |
+| Stick up-down | Fore-aft stance. Pushed afresh after a pop: a frontflip or a backflip |
 | Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
+| Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down, on rails or on curved walls |
 | Right stick up | Stand tall. In the air: stretch out, only for the look |
 | A (cross on a DualSense) | Go, as with the whole right trigger. After a fall: get up |
 | X (hold) | Restart at pin. A tap is enough after a fall |
@@ -584,7 +586,7 @@ always applied. A loaded, edged ski resists it and carves. An unloaded or flat
 ski pivots. So a hockey stop is one move: hold the left trigger and turn. The
 body comes up over the skis first, then they swing.
 
-Keyboard: A/D turn, W go, S or Shift slow down, Space crouch and pop, E stand tall,
+Keyboard: A/D turn or spin, W go, W and S pressed in the air flip, S or Shift slow down, Space crouch and pop, E stand tall,
 arrows look around, Enter go. The screen shows how to turn, go and stop while skiing.
 
 **On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
@@ -678,23 +680,47 @@ last 0.7 s it turns to that slope, no faster than 1.8 rad/s. The skis stay along
 the path. The stick swings them up to 13° to a side for style, and that comes
 back before the landing.
 
-**Big landings.** Only a really bad one should throw the skier: sideways skis,
-upside down, or flat ground from high up. A skier who comes in upright with the
-skis along the path gets help from the hidden hand. Over the last metre or two
-it takes speed out of the fall into the slope, down to 4 m/s and by at most 14
-m/s, and then holds the body where the legs alone cannot. It acts square to the
-slope, so it takes nothing from the speed along it and adds nothing. The steeper
-the slope, the more it may take: nothing on the flat, all of it from about 23°.
-Skis across the path or a skier upside down get no help, and a landing that
-still meets the snow at more than about 9 m/s is let go.
+**Big landings.** A skier who comes in upright with the skis along the path gets a
+little help from the hidden hand. Over the last metre or two it takes speed out of
+the fall into the slope, by at most 5 m/s and never below 5.5 m/s, and after the
+touch it holds the body with at most twice its weight, so that the legs are seen to
+fold. It acts square to the slope, so it takes nothing from the speed along it and
+adds nothing. The steeper the slope, the more it may take: nothing on the flat, all
+of it from about 23°. Skis across the path or a skier upside down get no help. A
+landing that still meets the snow at more than 9 m/s is a crash on any snow
+(`falls.landing`), and in soft snow somewhat gentler ones throw the skier too.
+
+Until 24 December the hand took up to 14 m/s and held the body with twelve times its
+weight. Playtest: "seems like there's too much assist on landing (couldn't bail just
+from a straight drop but felt like I should have)". They had dropped 100 m and stood.
 
 A left trigger that was down in the air does nothing at the touch
 for 0.3 s and then becomes a brake again over half a second, or at once when it is
 let go and pressed again.
 
 **Must:** landing on a slope of 15 to 30° after a drop of 2 to 5 m holds with the
-stick anywhere, and so does a flight from a cliff of 15 to 35 m onto 28 to 45°.
-Landing on the flat from 6 m is a crash.
+stick anywhere, and so does a fast flight from a cliff of 7 to 10 m onto 28 to 36°.
+A straight drop of 7 m onto the flat, 20 m onto 22°, 26 m onto 32° or 34 m onto 42°
+is a crash.
+
+**Spins and flips** (`skier/tricks.rs`). Crouch, let go at the lip to pop, and push the
+left stick over: to a side for a spin, back for a backflip, ahead for a frontflip. Holding
+it turns on, 360° and more. Letting go opens the body: it finishes a turn that is at most
+109° short of round, takes back one that is at most 43° past it, and else drifts on
+slowly. Nothing stops a skier who holds on for too long.
+
+Players hold the stick over most of the time, also over every little roll, so it only
+starts a trick if all of this is so. The flight began with a pop: a crouch let go at most
+0.35 s before or after the lip. The stick was let go and pushed over again, at most
+0.35 s before that moment. And there is time: 0.75 s to the snow for a spin, 0.85 s for a
+flip. Anything else is an ordinary jump. Tricks are off on curved walls.
+
+The hidden hand turns the skier about their middle and leaves the path alone. At the
+touch the skis against the path, the body against the slope and the turning still going
+on decide. Clean is within 22° and 18° and below 2.5 rad/s. From 54°, 43° or 6 rad/s it
+is a fall. In between it is sketchy: the arms fight, the picture shakes and the skier
+loses up to 1.4 m/s. Landing backwards is a fall for now. The name of the trick and
+how it was landed show for 1.8 s high in the picture.
 
 **Curved walls** (`skier/ride.rs`). On a pipe, a bowl or a quarterpipe, and in the
 air above one, the skier stands square to the wall, stretches the legs against the
@@ -821,7 +847,9 @@ for everybody, and boots and skis keep their real size.
    bends the knees. Hands, hips and boots are never quite still and never alike,
    and every flight has its own small differences. The same controls as on the snow
    do something here: the stick swings the skis to its side and the shoulders the
-   other way, the right stick holds a boot, or up the stretched pose. The
+   other way, the right stick holds a boot, or up the stretched pose. In a spin the
+   arms come in, the shoulders lead and the eyes go ahead of them until they find the
+   landing; in a flip the knees come up. Before the snow it all opens again. The
    wind lifts the hem of the jacket.
    The simulation decides where the skier flies and lands. Only here the drawn legs
    and skis leave their place in it, by half a metre at most, and they are back
