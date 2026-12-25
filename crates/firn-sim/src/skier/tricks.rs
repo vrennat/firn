@@ -301,6 +301,8 @@ pub struct Tricks {
     /// Time since the bodies were last in a trick, up to a little, s.
     settling: f64,
     down: Option<Down>,
+    /// Landed backwards and sliding round, rad/s to the right, and how much so, 0 to 1.
+    round: Option<(f64, f64)>,
     /// What just ended, for one tick.
     pub over: Option<(Trick, Landed)>,
 }
@@ -367,6 +369,12 @@ impl Tricks {
         self.throw
     }
 
+    /// How fast to slide round after a landing backwards, rad/s to the right, and how
+    /// much that is all the skier does, 0 to 1.
+    pub(super) fn round(&self) -> (f64, f64) {
+        self.round.unwrap_or_default()
+    }
+
     pub(super) fn tuck(&self) -> f64 {
         self.tuck
     }
@@ -377,7 +385,8 @@ impl Tricks {
             let far = fmax(fabs(self.angle[0]), fabs(self.angle[1])) > 1.0;
             return far.then(|| named(t, self.angle));
         }
-        self.down.map(|down| down.trick)
+        let down = self.down.map(|down| down.trick);
+        down.filter(|trick| *trick != Trick::default())
     }
 
     pub(super) fn step(&mut self, s: &Skier, input: &InputFrame, terrain: &dyn Terrain, dt: f64) {
@@ -457,7 +466,7 @@ impl Tricks {
 
     fn begin(&mut self, s: &Skier, up: DVec3) {
         if let Some(down) = self.down.take() {
-            self.over = Some((down.trick, Landed::Sketchy));
+            self.over = (down.trick != Trick::default()).then_some((down.trick, Landed::Sketchy));
         }
         self.on = true;
         self.asked = [false; 2];
@@ -501,17 +510,20 @@ impl Tricks {
         for i in 0..2 {
             let near = air.left < fmin(t.near[i], t.near_share * long);
             let share = fmax(fabs(stick[i]) - t.from, 0.0) / (1.0 - t.from);
-            if self.asked[i] && share > 0.0 && !near {
+            let way = stick[i].signum();
+            let step = [PI, TAU][i];
+            let next = way * step * libm::ceil(way * self.angle[i] / step + 0.05);
+            let first = fabs(self.angle[i]) < 0.5 * step;
+            // Spins land backwards as well. A flip has to come all the way round.
+            let spare = air.left + if first { t.close } else { -t.spare };
+            let no_time = i == 1 && takes(t, i, next - self.angle[i], self.rate[i]) > spare;
+            if self.asked[i] && share > 0.0 && !near && (first || !no_time) {
                 self.aim[i] = None;
-                let way = stick[i].signum();
-                let step = [PI, TAU][i];
-                let next = way * step * libm::ceil(way * self.angle[i] / step + 0.05);
                 let to_go = fabs(next - self.angle[i]);
                 // A short flight takes a quicker turn. One that would not come round
                 // even so is no more than a lean, and back.
                 let hurry = to_go / fmax(air.left - t.spare, 0.1);
-                let first = fabs(self.angle[i]) < 0.5 * step;
-                if i == 1 && first && takes(t, i, next - self.angle[i], self.rate[i]) > air.left + t.close {
+                if no_time {
                     let to = way * t.leans;
                     want[i] = clamp(4.0 * (to - self.angle[i]), -2.0, 2.0);
                     continue;
@@ -579,9 +591,8 @@ impl Tricks {
     fn touch(&mut self, t: &TrickTuning) {
         self.on = false;
         self.settling = 0.15;
-        let trick = named(t, self.angle);
-        self.down = (trick != Trick::default()).then_some(Down {
-            trick,
+        self.down = Some(Down {
+            trick: named(t, self.angle),
             way: self.rate[0].signum(),
             ..Down::default()
         });
@@ -590,6 +601,7 @@ impl Tricks {
     /// Watches how the landing goes, and helps a little.
     fn settle(&mut self, s: &Skier, dt: f64) {
         self.more = DVec3::ZERO;
+        self.round = None;
         let Some(mut down) = self.down else {
             return;
         };
@@ -623,8 +635,14 @@ impl Tricks {
             } else {
                 fabs(skew)
             };
-            let way = if fabs(skew) > 2.0 { down.way } else { -skew.signum() };
+            let way = if fabs(skew) > 2.0 {
+                down.way
+            } else {
+                -skew.signum()
+            };
             let want = -way * fmin(quick * to_go, fastest);
+            let backward = smoothstep(1.2, 1.8, fabs(skew));
+            self.round = (backward > 0.0).then_some((-want, backward));
             self.more += n * clamp((want - round) * 12.0, -most, most);
         }
         self.down = Some(down);
@@ -635,7 +653,7 @@ impl Tricks {
             } else {
                 Landed::Clean
             };
-            self.over = Some((down.trick, landed));
+            self.over = (down.trick != Trick::default()).then_some((down.trick, landed));
         }
     }
 

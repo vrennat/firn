@@ -1058,6 +1058,8 @@ impl Controller {
             let across = fabs(slide) / (fabs(f.speed) + fabs(slide) + 0.5);
             edge *= 1.0 - smoothstep(t.caught[0], t.caught[1], across);
         }
+        // Skis that come round from backwards have to be flat, or they catch.
+        edge *= 1.0 - s.tricks.round().1;
         // In a turn that has settled, the weight on the two feet takes care of
         // small upsets. Edges that answered each of them would never lie still.
         // They may still go deeper soon, or the turn would be a weaker one.
@@ -1150,6 +1152,10 @@ impl Controller {
             * ground;
         let plan = toward(skid - f.skid) * drift * (1.0 - winding) - toward(f.skid) * late;
         let rate = (rate + plan * ground) * (1.0 - first_up);
+        // Landed backwards they let the skis slide round.
+        let [round, backward] = [s.tricks.round().0, s.tricks.round().1 * ground];
+        let rate = lerp(rate, round, backward);
+        let follow = follow * (1.0 - backward);
         // A pole dragged on one side turns the whole body toward that side. It
         // is the only steering that does not cost any fore-aft balance.
         let path = (h * f.speed + right * f.side_speed).normalize_or(h);
