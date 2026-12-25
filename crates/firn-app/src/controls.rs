@@ -215,6 +215,10 @@ pub struct Controls {
     last_device: InputDevice,
     /// Keys that went down in the air.
     air_keys: HashSet<KeyCode>,
+    /// Space went down on the snow, or is still down there: letting go pops.
+    crouched: bool,
+    /// Time left of the flick up that a key cannot do, s.
+    flick: f64,
     mouse_look: DVec2,
     active_pad: Option<usize>,
     pads: Vec<(usize, PadSnapshot)>,
@@ -250,6 +254,8 @@ impl Controls {
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),
+            crouched: false,
+            flick: 0.,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
@@ -509,6 +515,20 @@ impl Controls {
         }
     }
 
+    /// Keys cannot flick, so letting go of Space does it. The game knows one rule.
+    fn note_crouch(&mut self, options: InputOptions, dt: f64) {
+        /// Long enough for a frame or two at any rate, s.
+        const FLICK: f64 = 0.06;
+        self.flick = (self.flick - dt).max(0.);
+        let held = options.riding && self.held_or_tapped(Space);
+        if held {
+            // Pressed in the air it is a grab.
+            self.crouched |= !options.aloft;
+        } else if std::mem::take(&mut self.crouched) && options.riding {
+            self.flick = FLICK;
+        }
+    }
+
     fn axes_from(&self, pad: PadSnapshot, options: InputOptions) -> (InputFrame, DVec2) {
         let air = |key| if self.air_keys.contains(&key) { 1. } else { 0. };
         let k = |key| {
@@ -564,8 +584,10 @@ impl Controls {
             let ahead = stick(pad.ly) + air(KeyW) - air(KeyS);
             let up = air(ArrowUp) - air(ArrowDown);
             let aside = air(ArrowRight) - air(ArrowLeft);
-            InputFrame::from_axes(steer, ahead, go, slow, buttons)
-                .with_body(body.y + k(KeyE) - k(Space) + up, body.x + aside)
+            InputFrame::from_axes(steer, ahead, go, slow, buttons).with_body(
+                body.y + k(KeyE) - k(Space) + up + f64::from(self.flick > 0.),
+                body.x + aside,
+            )
         } else {
             let ahead = stick(pad.ly) + k(KeyW) - k(KeyS);
             InputFrame::from_axes(steer, ahead, go + k(Space), slow, buttons)
@@ -592,6 +614,7 @@ impl Controls {
         let pad = self.poll_pad();
         let pad = self.centred(pad, dt, options.riding);
         self.note_air_keys(options.riding && options.aloft);
+        self.note_crouch(options, dt);
         let (frame, look) = self.axes_from(pad, options);
 
         let pad_edge = |now: bool, prev: bool| now && !prev;
@@ -664,6 +687,8 @@ mod tests {
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),
+            crouched: false,
+            flick: 0.,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
@@ -762,6 +787,30 @@ mod tests {
         // Down again it is the brake.
         assert_eq!(sticks(frame(&[KeyS], false)), (0., 1., 0.));
         assert_eq!(frame(&[ArrowDown, ArrowRight], true).body(), -1.);
+    }
+
+    #[test]
+    fn letting_go_of_space_flicks_the_stick_up() {
+        let mut controls = test_controls(HashSet::new());
+        let mut body = |held: bool, aloft| {
+            controls.keys = held.then_some(Space).into_iter().collect();
+            let riding = InputOptions {
+                riding: true,
+                aloft,
+                ..Default::default()
+            };
+            controls.note_crouch(riding, 0.016);
+            let frame = controls.axes_from(PadSnapshot::default(), riding).0;
+            frame.body()
+        };
+        assert_eq!(body(true, false), -1.);
+        assert_eq!(body(false, false), 1.);
+        let after: Vec<f64> = (0..5).map(|_| body(false, false)).collect();
+        assert_eq!(after.last(), Some(&0.), "{after:?}");
+        // A grab in the air is only let go. One that lasts to the snow is a crouch.
+        assert_eq!((body(true, true), body(false, true)), (-1., 0.));
+        assert_eq!((body(true, true), body(true, false)), (-1., -1.));
+        assert_eq!(body(false, false), 1.);
     }
 
     #[test]

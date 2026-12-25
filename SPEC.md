@@ -565,7 +565,7 @@ option only for now". Scheme B was built and removed.
 | Stick up-down | Fore-aft stance. Held at a pop or pushed in the air: a frontflip or a backflip |
 | Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
-| Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
+| Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it. In the air: a grab, only for the look |
 | Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down, on rails or on curved walls |
 | Right stick up | Stand tall. In the air: stretch out, only for the look |
 | A (cross on a DualSense) | Go, as with the whole right trigger. After a fall: get up |
@@ -580,18 +580,24 @@ runs the old right trigger (stretch the legs) was down 0 to 3% of the time, the 
 mostly together with the stick forward, and A was held at 10 to 25 m/s, where it did
 nothing. The rest of the layout is the agent's choice.
 
+Later that day: "can right stick maybe do a bit more than just pop? maybe should shift
+weight? I think you should have to pull up to pop it tbh". So a pop is down and then
+up. In the air the right stick counts only after it was back near the middle, or the
+flick would stretch the skier out.
+
 Carving and skidding are not separate modes. Steering torque is
 always applied. A loaded, edged ski resists it and carves. An unloaded or flat
 ski pivots. So a hockey stop is one move: hold the left trigger and turn. The
 body comes up over the skis first, then they swing.
 
-Keyboard: A/D turn or spin, W go, W and S pressed in the air flip, S or Shift slow down, Space crouch and pop, E stand tall,
-arrows look around, Enter go. The screen shows how to turn, go and stop while skiing.
+Keyboard: A/D turn or spin, W go, W and S pressed in the air flip, S or Shift slow
+down, Space crouch and, let go, pop (a key cannot flick, so the game does it), E stand
+tall, arrows look around, Enter go. The screen shows how to turn, go and stop while skiing.
 
 **On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
 "jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments
 the skier is eased sideways over it, and balance takes care of itself. A tap to a
-side lays the skis across or back, a held stick steps off, a crouch let go pops
+side lays the skis across or back, a held stick steps off, a crouch flicked up pops
 off, the left trigger slows. Thin rails turn the skis across by themselves. Help acts
 only across the way ahead, so a rail never adds speed. Legs that touch the side of a
 rail are pushed off; only a hard hit (6 m/s) is a fall. Nothing is scored.

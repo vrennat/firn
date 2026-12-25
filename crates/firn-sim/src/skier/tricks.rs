@@ -190,7 +190,7 @@ pub struct Tricks {
     fresh: [bool; 2],
     /// In a crouch that began on the snow.
     crouch: bool,
-    /// Time left in which letting go of it still counts, s.
+    /// Time left in which a pop still counts, s.
     popped: f64,
     /// This flight began with a pop.
     meant: bool,
@@ -274,10 +274,9 @@ impl Tricks {
         let stick = [input.steer(), input.stance()];
         let touching = s.skis.iter().any(|k| k.report.load > 20.0) || s.grind.touching();
         let air = (s.control.air()).filter(|_| !s.ride.on() && !touching);
-        // A crouch let go. On the way out of it the pop throws the skier up.
         let down = -input.body() > s.tune.pop.stick[0];
         self.popped = fmax(self.popped - dt, 0.0);
-        if self.crouch && !down {
+        if s.control.pop.begun() {
             self.popped = t.popped;
         }
         self.crouch = down && (self.crouch || air.is_none());

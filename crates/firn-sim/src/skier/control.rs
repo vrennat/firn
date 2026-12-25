@@ -112,8 +112,11 @@ pub struct Controller {
     /// The same on the snow, where the body's weight has moved by now.
     #[serde(default)]
     shift: f64,
+    /// The right stick was near the middle in this flight.
     #[serde(default)]
-    pop: Pop,
+    fresh: bool,
+    #[serde(default)]
+    pub(super) pop: Pop,
     /// 0 while the poles push, back to 1 soon after.
     #[serde(default)]
     glide: f64,
@@ -553,8 +556,17 @@ impl Controller {
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
         // Slowing down shortens the legs, which takes weight off the skis and lets
         // them slip or swing. A tuck or a crouch only bends them.
-        self.draw = -input.body();
-        self.side = input.side();
+        // In the air the right stick counts once it was back near the middle. Until
+        // then it is still up from a flick or down from a crouch.
+        let [body, side] = [input.body(), input.side()];
+        if self.flight.air == 0.0 {
+            self.fresh = false;
+        } else if fmax(fabs(body), fabs(side)) < 0.25 {
+            self.fresh = true;
+        }
+        let counts = f64::from(self.fresh || self.flight.air == 0.0);
+        self.draw = -body * counts;
+        self.side = side * counts;
         let given = extend;
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.
