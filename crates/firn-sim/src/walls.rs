@@ -8,7 +8,8 @@ use core::fmt;
 use glam::DVec3;
 
 use crate::input::{Buttons, InputFrame};
-use crate::math::{G, atan2, fabs, fmax, fmin, sqrt};
+
+use crate::math::{G, Pcg32, atan2, fabs, fmax, fmin, sqrt};
 use crate::sim::{Setup, Sim, Spawn, TICK};
 use crate::skier::SkierTuning;
 use crate::snapshot::{SimEvent, SkierMode, Snapshot};
@@ -40,6 +41,156 @@ impl Default for Keys {
             pop: 0.0,
             first: 0.0,
         }
+    }
+}
+
+/// Presses keys the way a player does: all the way over, a little late, and not
+/// always at the right moment. Made after the player's run of 2026-12-24.
+#[derive(Clone, Debug)]
+pub struct Player {
+    pub habits: Habits,
+    rng: Pcg32,
+    /// The stick now, and the next one with the seconds until it is pressed.
+    stick: f64,
+    next: Option<(f64, f64)>,
+    /// The wall it is on or came from: +1 to the left, going down.
+    side: f64,
+    climbing: bool,
+    crossing: Crossing,
+    /// Seconds since the stick last changed.
+    since: f64,
+    time: f64,
+    done: bool,
+}
+
+/// How the player gets from one wall to the next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Crossing {
+    /// Holds on, all the way to the other wall.
+    Held,
+    /// Already presses for the coming wall in the middle of the floor.
+    Early,
+    /// Lets the stick go on the floor.
+    Loose,
+    Over,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Habits {
+    pub seed: u64,
+    /// Seconds from seeing something to pressing the key.
+    pub late: [f64; 2],
+    /// Share of the crossings on which they press for the coming wall too early,
+    /// and on which they let the stick go.
+    pub early: f64,
+    pub loose: f64,
+    /// Share of the time that go is held, a second at a time.
+    pub go: f64,
+    /// Seconds without a wall after which they try the other way.
+    pub patience: f64,
+}
+
+impl Default for Habits {
+    fn default() -> Self {
+        Self {
+            seed: 1,
+            late: [0.2, 0.3],
+            early: 0.35,
+            loose: 0.15,
+            go: 0.33,
+            patience: 1.3,
+        }
+    }
+}
+
+impl Player {
+    pub fn new(habits: Habits) -> Self {
+        Self {
+            habits,
+            rng: Pcg32::new(habits.seed, 77),
+            stick: 0.0,
+            next: None,
+            side: 0.0,
+            climbing: false,
+            crossing: Crossing::Over,
+            since: 0.0,
+            time: 0.0,
+            done: false,
+        }
+    }
+
+    fn plan(&mut self, stick: f64) {
+        let [soon, late] = self.habits.late;
+        self.next = Some((self.rng.range(soon, late), stick));
+    }
+
+    /// The input for this tick.
+    pub fn press(&mut self, s: &Snapshot, terrain: &dyn Terrain) -> InputFrame {
+        self.time += TICK;
+        self.since += TICK;
+        let second = self.time as u64;
+        let go = Pcg32::new(self.habits.seed ^ (second << 8), 5).range(0.0, 1.0) < self.habits.go;
+        let go = f64::from(u8::from(go));
+        let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+        let spot = terrain.spot(feet).filter(|p| p.top > 2.0);
+        self.done |= spot.is_some_and(|p| p.left < 0.0);
+        let Some(spot) = spot.filter(|_| !self.done) else {
+            // Before the pipe, or let it run out behind it.
+            let go = if self.done { 0.0 } else { go };
+            return InputFrame::from_axes(0.0, 0.0, go, 0.0, Buttons::default());
+        };
+        let flying = s.skis.iter().all(|k| k.load < 20.0);
+        let climb = s.velocity.dot(spot.up);
+        let here = if spot.normal.cross(spot.down).y > 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        let low = spot.height < 0.12 * spot.top;
+        if self.side == 0.0 && self.stick == 0.0 && self.next.is_none() {
+            let first = if self.rng.range(0.0, 1.0) < 0.5 {
+                1.0
+            } else {
+                -1.0
+            };
+            self.plan(first);
+        }
+        if !low && climb > 0.5 && !flying && !(self.climbing && self.side == here) {
+            // Up a wall: turn back down the pipe.
+            (self.side, self.climbing) = (here, true);
+            self.plan(here);
+        } else if self.climbing && low && !flying {
+            self.climbing = false;
+            self.since = 0.0;
+            let dice = self.rng.range(0.0, 1.0);
+            self.crossing = if dice < self.habits.early {
+                Crossing::Early
+            } else if dice < self.habits.early + self.habits.loose {
+                Crossing::Loose
+            } else {
+                Crossing::Held
+            };
+            if self.crossing == Crossing::Loose {
+                self.plan(0.0);
+            }
+        }
+        if !self.climbing && self.crossing == Crossing::Early && here != self.side {
+            // Past the middle: the other wall is nearer now.
+            self.crossing = Crossing::Over;
+            self.plan(here);
+        }
+        if !self.climbing && self.next.is_none() && self.since > self.habits.patience {
+            let other = if self.stick == 0.0 { 1.0 } else { -self.stick };
+            self.plan(other);
+        }
+        if let Some((wait, stick)) = &mut self.next {
+            *wait -= TICK;
+            if *wait <= 0.0 {
+                (self.stick, self.since) = (*stick, 0.0);
+                self.next = None;
+            }
+        }
+        InputFrame::from_axes(self.stick, 0.0, go, 0.0, Buttons::default())
     }
 }
 
@@ -78,6 +229,15 @@ pub struct Ride {
     pub reached: f64,
     pub time: f64,
     pub speed: f64,
+    /// When it came to the end of the pipe.
+    pub done: Option<f64>,
+}
+
+impl Ride {
+    /// The hits that were a flight and not a brush with the lip.
+    pub fn airs(&self) -> impl Iterator<Item = &Hit> {
+        self.hits.iter().filter(|h| h.over > 0.3 && h.air > 0.35)
+    }
 }
 
 /// The robot and what it remembers from one tick to the next.
@@ -153,16 +313,30 @@ pub fn ride(
     tune: SkierTuning,
     keys: Keys,
     seconds: f64,
+    watch: impl FnMut(&Sim, &InputFrame),
+) -> Ride {
+    let mut rider = Rider::new(keys);
+    let press = |s: &Snapshot, t: &dyn Terrain| rider.press(s, t);
+    let sim = Sim::with_tuning(terrain, spawn, setup, tune);
+    ride_with(terrain, sim, press, seconds, false, watch)
+}
+
+/// The same with any keys. With `to_rest` it goes on after the end of the shape
+/// until the skier stands.
+pub fn ride_with(
+    terrain: &dyn Terrain,
+    mut sim: Sim,
+    mut press: impl FnMut(&Snapshot, &dyn Terrain) -> InputFrame,
+    seconds: f64,
+    to_rest: bool,
     mut watch: impl FnMut(&Sim, &InputFrame),
 ) -> Ride {
-    let mut sim = Sim::with_tuning(terrain, spawn, setup, tune);
-    let mut rider = Rider::new(keys);
     let mut out = Ride::default();
     let mut hit: Option<Hit> = None;
     let mut air = 0.0;
     let mut slow = 0.0;
     for _ in 0..(seconds / TICK) as usize {
-        let input = rider.press(sim.snapshot(), terrain);
+        let input = press(sim.snapshot(), terrain);
         sim.step(terrain, &input);
         watch(&sim, &input);
         let s = sim.snapshot();
@@ -182,7 +356,10 @@ pub fn ride(
             } = shape.plan.form
                 && out.reached > length - shape.plan.ends.1
             {
-                break;
+                out.done.get_or_insert(s.time);
+                if !to_rest {
+                    break;
+                }
             }
         }
         if s.mode == SkierMode::Crashed {
@@ -194,7 +371,7 @@ pub fn ride(
         }
         let Some(spot) = spot else {
             // Off the shape it rode, or on the way to the next one.
-            if !out.hits.is_empty() && hit.is_none() {
+            if !to_rest && !out.hits.is_empty() && hit.is_none() {
                 break;
             }
             continue;

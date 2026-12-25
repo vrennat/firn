@@ -60,6 +60,8 @@ pub struct Told {
     pub room: Vec<f64>,
     /// Speed at each gate, m/s.
     pub speeds: Vec<f64>,
+    /// Share of the time that the stick was all the way over.
+    pub full: f64,
     /// Where the feet were every 0.05 s, as metres down and left.
     pub path: Vec<(f64, f64)>,
 }
@@ -105,52 +107,68 @@ impl Racer {
 
     /// Skis a course from the start to the finish, or until it falls.
     pub fn ski(&self, world: &World, course: &Course) -> Told {
-        let setup = Setup {
-            ski: self.ski,
-            ..Setup::default()
-        };
-        let mut sim = Sim::with_tuning(world, course.spawn(), setup, SkierTuning::default());
-        let mut told = Told {
-            room: vec![f64::MAX; course.gates.len()],
-            ..Told::default()
-        };
-        let mut race = Race::default();
         let mut near = 0.0;
-        for tick in 0..(150.0 / TICK) as usize {
-            let input = self.input(course, sim.snapshot(), &mut near);
-            sim.step(world, &input);
-            let s = sim.snapshot();
-            let mut passed = Vec::new();
-            race.look(course, s, &mut |event| match event {
-                Event::Missed(i) => {
-                    told.missed.push(i + 1);
-                    passed.push(i);
-                }
-                Event::Passed(i) => passed.push(i),
-                _ => {}
-            });
-            told.speeds
-                .extend(passed.iter().map(|_| s.velocity.length()));
-            let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
-            let at = course.way.find((feet.x, feet.z), near);
-            near = at.0;
-            for (gate, room) in course.gates.iter().zip(&mut told.room) {
-                let (x, z) = gate.poles[0];
-                *room = room.min((feet.x - x).hypot(feet.z - z));
-            }
-            if tick % 50 == 0 {
-                told.path.push(at);
-            }
-            if sim.fall().is_some() {
-                told.fell = Some(at.0);
-                break;
-            }
-            if race.state == State::Done {
-                told.time = Some(race.time(course));
-                break;
-            }
-        }
-        told.race = race;
-        told
+        run(world, course, self.ski, |s| {
+            self.input(course, s, &mut near)
+        })
     }
+}
+
+/// Skis a course from the start to the finish, or until the skier falls, with what
+/// `input` does with the stick and the triggers.
+pub(super) fn run(
+    world: &World,
+    course: &Course,
+    ski: SkiPreset,
+    mut input: impl FnMut(&Snapshot) -> InputFrame,
+) -> Told {
+    let setup = Setup {
+        ski,
+        ..Setup::default()
+    };
+    let mut sim = Sim::with_tuning(world, course.spawn(), setup, SkierTuning::default());
+    let mut told = Told {
+        room: vec![f64::MAX; course.gates.len()],
+        ..Told::default()
+    };
+    let mut race = Race::default();
+    let (mut near, mut full) = (0.0, 0);
+    for tick in 0..(150.0 / TICK) as usize {
+        let input = input(sim.snapshot());
+        sim.step(world, &input);
+        full += usize::from(input.steer.unsigned_abs() > i16::MAX as u16 / 2);
+        let s = sim.snapshot();
+        let mut passed = Vec::new();
+        race.look(course, s, &mut |event| match event {
+            Event::Missed(i) => {
+                told.missed.push(i + 1);
+                passed.push(i);
+            }
+            Event::Passed(i) => passed.push(i),
+            _ => {}
+        });
+        told.speeds
+            .extend(passed.iter().map(|_| s.velocity.length()));
+        let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+        let at = course.way.find((feet.x, feet.z), near);
+        near = at.0;
+        for (gate, room) in course.gates.iter().zip(&mut told.room) {
+            let (x, z) = gate.poles[0];
+            *room = room.min((feet.x - x).hypot(feet.z - z));
+        }
+        told.full = full as f64 / (tick + 1) as f64;
+        if tick % 50 == 0 {
+            told.path.push(at);
+        }
+        if sim.fall().is_some() {
+            told.fell = Some(at.0);
+            break;
+        }
+        if race.state == State::Done {
+            told.time = Some(race.time(course));
+            break;
+        }
+    }
+    told.race = race;
+    told
 }

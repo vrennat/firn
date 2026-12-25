@@ -40,7 +40,7 @@ autonomous agent run can build the whole game from it.
 | Controls and help | One setup, nothing to choose, then tune that | 2026-12-23 |
 | Run log | Every run records where the skier's body and skis were | 2026-12-23 |
 | Edge of the map | A hard edge that blasts the skier through the air, back across the map | 2026-12-23 |
-| Snow spray | Playtest: "the snow spray still doesn't look very good. And snow trails it looks like smoky stuff". Spray reads as snow at a glance, never as smoke. Later that day, of the hard white pieces that had replaced the volumetric powder above: "the powder spray effect is a bit goofy". Powder is a dense, soft, lit body with fine grains at its edge; a soft body that falls and has a sunny and a shaded side is the agent's choice (section 12.6) | 2026-12-24 |
+| Snow spray | Playtest: "the snow spray still doesn't look very good. And snow trails it looks like smoky stuff". Spray reads as snow at a glance, never as smoke. Later that day, of the hard white pieces that had replaced the volumetric powder above: "the powder spray effect is a bit goofy". Powder is a soft, lit body with fine grains; a soft body that falls and has a sunny and a shaded side is the agent's choice (section 12.6). Of that body, first "better but not quite there", then "like too dense and too stuck to a single edge?": it is a thin veil that comes from both skis and stays behind, and only the first hand off the ski is packed | 2026-12-24 |
 | Hard stops | Less hidden help, so ice stops a skier later than firm snow | 2026-12-23 |
 | Multiplayer | Drop in, drop out free roam plus parties. On by default, on Cloudflare, and everyone's tracks can be felt. See [docs/multiplayer.md](docs/multiplayer.md) | 2026-12-24 |
 
@@ -733,7 +733,13 @@ than 120° has none.
 air above one, the skier stands square to the wall, stretches the legs against the
 pull of the bend and folds them over the lip, and turns in the air so that the skis
 come down pointing back into the pipe. The stick still decides which way and how
-much, but a turn that would miss the lip or the next wall is held back. The hidden
+much, but a turn that would miss the lip or the next wall is held back. On the way
+across the floor, from 20° off straight down, the skier goes on to the wall ahead
+whatever the stick says, and it turns them again up there: a key pressed too early
+costs nothing. Straight down the middle stays possible. Nobody tucks between two walls,
+and going (R2) there costs no height. Where the walls of a pipe sink at its end, the
+skier is turned down and out of it. Coming down on the deck or on the flat floor
+instead of the wall is a crash from 6 m/s into the snow. The hidden
 hand turns the body and may move it toward or away from the wall by up to 0.25 g in
 the air. It never pushes along the pipe: speed comes from the slope and the legs.
 Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`).
@@ -915,7 +921,12 @@ the file.
 **Halfmoon** (Playtest, 2026-12-24: "jumps and grinds and half pipes") is a place of
 curved walls: a superpipe after the FIS venue requirements (6.7 m walls, a 17° floor),
 with a second start that drops in over the lip, a mini pipe, a winding riverbed, a
-bowl, a spine, a wedge and a last wall. The walls are exact shapes laid over the grid.
+bowl, a spine and a wedge. The superpipe is 330 m long at 17.5°, twice what the rules
+ask for: nine or ten airs. Playtest, 2026-12-24: "it just doesn't quite feel "fun" enough
+yet". A short steep roll-in leads to the first wall at about 55 km/h. At the end the
+walls sink, and the hill rises again so that everybody stops by themselves. The place
+has `laps: true`: a restart goes back to the top of the pipe one is in, or came down, and
+the way out shows that key to everybody. The walls are exact shapes laid over the grid.
 The player steers left up one wall and right up the next. Hidden help turns the body
 in the air and moves it toward or away from the wall by at most 0.25 g, never along
 the pipe. Away from curved walls the skier is unchanged, and a test holds it to that.
@@ -926,9 +937,11 @@ clock runs from the wand to the finish. A missed gate adds 2 s and is shown at o
 poles bend when they are hit and cost nothing. Time, best time and the split against
 the best run show only here, and best runs are kept with the settings. Restart goes
 back to the start gate. Gates are data (`courses` in the place's file) and never touch
-the ground or the simulation. Gates stand 26 to 54 m apart, two to four times as far
-as real ones, because this skier needs about 1.8 s for a turn 4 m across.
-`docs/courses.md` has the measurements.
+the ground or the simulation. The air is still there in every weather. The slalom falls
+105 m on 7 to 11.5° with gates 18.5 to 31 m apart, about twice as far as real ones: this
+skier gets 2.7 m across in a turn of 1.2 s. Somebody with full stick, a quarter of a
+second late and go held 60% of the time skis it at about 50 km/h and misses one of its
+28 gates. `docs/courses.md` has the measurements.
 
 A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
 rollover to 38°, a compression, a banked gully, moguls, a powder field over a
@@ -1097,32 +1110,40 @@ drawn, or it is out of reach. Brushwood and bent firs under 2 m give way.
 
 ### 12.6 Particles
 
-Thrown snow is a soft body of many small puffs with grains around it, neither
-a cloud nor a heap of flakes. A compute shader works out where every piece is
-from the age of its parcel, so nothing is stored from frame to frame and replays
-look like the run.
+Thrown snow is a thin veil of many small puffs with grains in and around it,
+neither a cloud nor a heap of flakes. A compute shader works out where every
+piece is from the age of its parcel, so nothing is stored from frame to frame
+and replays look like the run.
 
-- **Pieces.** Puffs, fine dust, single grains and very few small clods. A puff is
-  a handful of snow with a torn outline. It leaves the ski packed and white,
-  some 5 to 10 cm in radius, and thins as it spreads to at most 40 cm. Where it
-  is thin it is grains with air between, never grey haze. Puffs are drawn from far to near.
-- **Motion.** Full gravity and air drag. The sheet leaves low and flat at the
-  bottom, high and fast at the top. Wind carries it. Pieces land on the snow
-  as drawn, trenches included, and sink into it. All of a throw is down about
-  a second later.
-- **Light.** A small grid of 15 cm cells round the skier holds how much snow
-  hangs where. Each puff looks through it toward the sun and the sky, so the
-  body has a white sunny side and a blue shaded side. It shades the skier and
-  the ground. Thin edges glow against the sun and grains flash in it. In the
-  shade spray is a little brighter than the slope. Darker or evenly grey is
-  wrong: that is smoke.
+- **Where it comes from.** The simulation says how much snow each half of each
+  ski throws to each side. It comes up from under the whole width of the ski. In
+  deep snow a third of it rolls over the ski instead, falls behind and parts
+  round the shins (`roll` in the table). Then it keeps to its own path in the
+  world, so the skier leaves it behind.
+- **Fingers.** Snow that leaves one spot flies in one direction, some of it fast
+  and some slow, and so draws itself out into a finger of four puffs with fine
+  threads along it. The fastest leans out and falls back, so a sheet curls. Snow
+  lies in lumps, and one lump can be followed from picture to picture.
+- **Thin.** It is packed and white for some 20 cm off the ski. Beyond that one
+  sees the slope and the trees through it. Where it is thin it is grains with air
+  between, never grey haze.
+- **How high.** The more a ski cuts, the more snow flies, and the higher: a hard
+  slash throws a sheet more than twice as high as a gentle turn. Straight
+  running throws very little, to both sides (`run`).
+- **How it ends.** Full gravity and air drag, and wind. All of a throw is down
+  about a second later, but for a little of the finest snow, which hangs a second
+  longer and drifts. One sees through that, and it is never over the skier.
+- **Light.** The same as on the slope it came from: the same sky and tint in the
+  shade, only a little brighter where it is thin, and the sun where that shines.
+  Against the sun it lights up and grains flash. A small grid of 15 cm cells
+  round the skier holds how much snow hangs where, for its sunny and its shaded
+  side. Brighter than the slope in the shade is wrong, for it looks pasted on.
+  Darker or evenly grey is wrong too: that is smoke.
 - **By kind of snow** (`data/spray.ron`, reloads while the game runs). Powder:
-  a tall soft plume that curls over the shin. Groomed: a low, fine fan. Ice: a
+  a soft veil that rolls round the shins. Groomed: a low, fine fan. Ice: a
   thin, fast, short scrape that flashes. Crust: a fan with a few chips. Corn:
   heavy wet clumps that fly far. The simulation decides how much snow flies,
   where and how fast. Dense snow cut from below powder looks packed.
-- **Straight running** throws very little: the snow a ski throws only by
-  running is told apart from what it cuts (`run` in the table).
 - **The skier stays readable.** Puffs between the camera and the skier's back and
   head are thin, and creases of what stands behind the spray do not show in it.
   In a fall the gap follows the body, however it lies, and is wide enough for

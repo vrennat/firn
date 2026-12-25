@@ -119,7 +119,7 @@ impl Poles {
                         parcel: Parcel {
                             position: at,
                             velocity: along * speed * 0.35 + snow.normal() * (0.6 + 1.2 * fast),
-                            mass: length * fast * lerp(0.03, 0.3, soft),
+                            mass: length * fast * lerp(0.03, 0.07, soft),
                             density: f64::from(look.density),
                             age: 0.,
                         },

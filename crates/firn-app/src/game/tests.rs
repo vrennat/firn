@@ -1414,3 +1414,16 @@ fn a_replay_shows_the_pole_marks_and_leaves_the_snow_cells_alone() {
     let cell = game.replay_tiles().unwrap().cell(at.x, at.z);
     assert_eq!(cell.packed, 0.);
 }
+
+#[test]
+fn the_air_is_still_on_a_race_hill_and_nowhere_else() {
+    let presets = firn_sim::weather::presets();
+    let most = |place: &str| {
+        let mut settings = UserSettings::default();
+        settings.choose_place(place);
+        let winds = (presets.iter()).map(|p| build_setup(&settings, p).wind.length());
+        winds.fold(0.0, f64::max)
+    };
+    assert_eq!(most("clatter"), 0.0);
+    assert!(most("firn") > 5.0 && most("park") > 5.0);
+}

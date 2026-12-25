@@ -81,10 +81,23 @@ pub struct Reload {
     stamp: Option<std::time::SystemTime>,
 }
 
+/// Whether this game still lies where cargo built it. A copy someone plays keeps the
+/// data it was built with, whatever is tried out in the sources meanwhile.
+#[cfg(not(target_arch = "wasm32"))]
+fn at_the_workbench() -> bool {
+    static HERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HERE.get_or_init(|| {
+        std::env::current_exe().is_ok_and(|exe| exe.components().any(|c| c.as_os_str() == "target"))
+    })
+}
+
 impl Reload {
     pub fn update<T: DeserializeOwned>(&mut self, _path: &str, _value: &mut T) {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if !at_the_workbench() {
+                return;
+            }
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../data")
                 .join(_path);

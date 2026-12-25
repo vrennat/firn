@@ -58,6 +58,9 @@ pub struct FallTuning {
     /// Landing harder than this, straight into the snow, is a crash, m/s. The player,
     /// 2026-12-24: "couldn't bail just from a straight drop but felt like I should have".
     pub landing: f64,
+    /// The same for a flight over a lip that ends on the deck or on the flat floor
+    /// instead of the wall, m/s.
+    pub beside: f64,
     /// Slower than this, a skier pushes off a tree instead of falling, m/s.
     pub bump: f64,
     /// Seconds the restart button is held. A tap is enough after a fall.
@@ -113,6 +116,7 @@ impl Default for FallTuning {
             time: 0.03,
             girth: 0.20,
             landing: 9.0,
+            beside: 6.0,
             bump: 1.5,
             hold: 0.35,
             get_up: false,
@@ -147,6 +151,8 @@ pub struct Sim {
     thrown: bool,
     /// Good places to restart, newest last.
     stable: [Spawn; 4],
+    /// Where the skier was last put down to start, east and south.
+    began: (f64, f64),
     /// Where the skier last was on their feet or in the air, before a fall.
     upright: DVec3,
     /// Seconds each binding has been overloaded in twist and in lean.
@@ -192,6 +198,7 @@ impl Sim {
             pin: None,
             thrown: false,
             stable: [spawn; 4],
+            began: (spawn.x, spawn.z),
             upright: DVec3::ZERO,
             strain: [0.0; 2],
             air: 0.0,
@@ -262,6 +269,7 @@ impl Sim {
     /// Starts again somewhere. Tracks, craters and flying snow stay.
     pub fn restart(&mut self, terrain: &dyn Terrain, spawn: Spawn) {
         self.stable = [spawn; 4];
+        self.began = (spawn.x, spawn.z);
         self.stand(terrain, spawn);
         self.publish(terrain);
         self.snapshot.events.push(SimEvent::Restart);
@@ -418,7 +426,7 @@ impl Sim {
                         (self.stable[0], self.upright)
                     };
                     terrain
-                        .again(at.x, at.z)
+                        .again(at.x, at.z, self.began)
                         .unwrap_or_else(|| crate::way::clear(terrain, last))
                 });
                 self.restart(terrain, to);
@@ -551,6 +559,7 @@ impl Sim {
         let n = s.control.sense.normal;
         let v = s.velocity();
         let slammed = touching && self.air > 0.12 && s.control.flight.hit() > self.falls.landing;
+        let slammed = slammed || s.ride.missed > self.falls.beside;
         if let Some((trick, landed)) = s.tricks.over {
             events.push(SimEvent::Trick { trick, landed });
         }

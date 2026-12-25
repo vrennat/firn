@@ -116,6 +116,7 @@ fn restart_returns_to_the_pin_and_keeps_tracks() {
 struct Lane {
     slope: Plane,
     asked_from: std::cell::Cell<f64>,
+    began: std::cell::Cell<f64>,
 }
 
 impl Lane {
@@ -136,9 +137,10 @@ impl Terrain for Lane {
         self.slope.bounds()
     }
     fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
-    fn again(&self, x: f64, z: f64) -> Option<Spawn> {
+    fn again(&self, x: f64, z: f64, from: (f64, f64)) -> Option<Spawn> {
         assert!(x.abs() < 3.0, "asked from {x}, {z}");
         self.asked_from.set(z);
+        self.began.set(from.1);
         Some(Spawn {
             z: Self::TOP,
             ..start()
@@ -215,6 +217,7 @@ fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
     let hill = Lane {
         slope: hill(),
         asked_from: Default::default(),
+        began: Default::default(),
     };
     let ski = |sim: &mut Sim, ticks: usize, buttons| {
         for _ in 0..ticks {
@@ -227,6 +230,7 @@ fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
     let hold_down = (sim.falls.hold * 1000.0) as usize + 100;
     let back = ski(&mut sim, hold_down, Buttons::RESTART);
     assert!((back - Lane::TOP).abs() < 2.5, "back at {back}");
+    assert_eq!(hill.began.get(), start().z);
 
     // After a fall it counts where the skier fell, not where they slid to.
     sim.falls.get_up = false;
@@ -236,6 +240,7 @@ fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
     let slid = ski(&mut sim, 4000, Buttons::default());
     assert_eq!(sim.snapshot().mode, SkierMode::Crashed);
     ski(&mut sim, hold_down, Buttons::RESTART);
+    assert_eq!(hill.began.get(), Lane::TOP, "where the last restart led");
     let from = hill.asked_from.get();
     assert!(from - upright < 5.0, "from {from}, fell after {upright}");
     assert!(slid - from > 3.0, "from {from}, slid to {slid}");

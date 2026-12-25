@@ -2,7 +2,8 @@
 //! `firn-app --capture spray-stop-powder --out dir`, or `spray-all` for every
 //! scene. Each scene is a robot skier on fixed snow, so two builds draw the
 //! same moment. `SHADE=1` puts the sun behind the hill, `TIME=Midday` picks the
-//! light, `STATS=1` prints how much snow the skis threw.
+//! light, `AGAINST=1` puts the sun low ahead of the skier, `SPEED=27.8` sets
+//! how fast he starts, m/s, `STATS=1` prints how much snow the skis threw.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{camera::View, game::loader::load_or_build};
 use firn_sim::{
@@ -73,6 +74,10 @@ const TURNS: Plan = Plan::Links {
     stick: 0.8,
     across: 0.8,
 };
+const GENTLE: Plan = Plan::Links {
+    stick: 0.4,
+    across: 0.35,
+};
 const CARVES: Plan = Plan::Links {
     stick: 0.55,
     across: 0.7,
@@ -104,6 +109,14 @@ const SCENES: &[Scene] = {
             TURNS,
             Start,
             (2.4, 0.2),
+        ),
+        scene(
+            "gentle-powder",
+            Mountain(BLUEBIRD, BOWL.0, BOWL.1),
+            16.7,
+            GENTLE,
+            Start,
+            (1.6, 0.2),
         ),
         scene(
             "stop-powder",
@@ -223,8 +236,9 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
         ski: SkiPreset::Powder,
         ..Setup::default()
     };
+    let speed = std::env::var("SPEED").ok().and_then(|v| v.parse().ok());
     let mut spawn = Spawn {
-        speed: scene.speed,
+        speed: speed.unwrap_or(scene.speed),
         ..Spawn::default()
     };
     renderer.cfg.storm = 0.;
@@ -242,6 +256,9 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
             let n = world.surface(x, z).normal();
             (spawn.x, spawn.z) = (x, z);
             spawn.heading = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
+            if std::env::var("AGAINST").is_ok() {
+                renderer.cfg.sun = [spawn.heading.x as f32, 0.28, spawn.heading.z as f32];
+            }
             setup.wind = crate::ride::wind_from_preset(preset);
             setup.seed = preset.seed;
             // More wind than the weather has, to see it carry snow.
@@ -428,14 +445,8 @@ mod tests {
     use super::*;
     use wgpu::*;
 
-    /// One pixel on the thin edge of a ski once became so bright that the bloom
-    /// grew it into a white ball as wide as the skier.
-    #[test]
-    #[ignore = "requires a WebGPU adapter"]
-    fn no_skier_flares_into_a_white_ball() {
-        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
-        let (width, height) = (1600, 1000);
-        let texture = gpu.device.create_texture(&TextureDescriptor {
+    fn canvas(gpu: &Gpu, width: u32, height: u32) -> Texture {
+        gpu.device.create_texture(&TextureDescriptor {
             label: None,
             size: Extent3d {
                 width,
@@ -448,7 +459,72 @@ mod tests {
             mip_level_count: 1,
             sample_count: 1,
             view_formats: &[],
-        });
+        })
+    }
+
+    /// In the shade the spray shone, and slightly green, as if it was pasted on the picture.
+    /// Thrown snow is lit like the slope behind it.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn thrown_snow_has_the_light_of_the_slope() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let texture = canvas(&gpu, 960, 600);
+        let scene = SCENES.iter().find(|s| s.name == "stop-powder").unwrap();
+        // The second picture, with and without the spray.
+        let picture = |sun: Option<[f32; 3]>, looks: fn(&mut Renderer)| {
+            let mut renderer = Renderer::new(&gpu, texture.format());
+            crate::capture::daylight(&mut renderer);
+            renderer.cfg.sun = sun.unwrap_or(renderer.cfg.sun);
+            looks(&mut renderer);
+            let mut out = vec![];
+            let keep = |i, rgba: &[u8]| {
+                if i == 1 {
+                    out = rgba.to_vec();
+                }
+                Ok(())
+            };
+            strip(scene, false, "light", &gpu, &texture, &mut renderer, keep).unwrap();
+            out
+        };
+        let bare = |r: &mut Renderer| {
+            let l = &mut r.particles.looks;
+            for look in [&mut l.powder, &mut l.wind_pack, &mut l.groomed, &mut l.hoar] {
+                (look.full, look.run) = (1e6, 0.);
+            }
+        };
+        let linear = |v: u8| (f32::from(v) / 255.).powf(2.2);
+        let pair = |sun| [|_: &mut Renderer| {}, bare].map(|looks| picture(sun, looks));
+        let [sunny, shaded] = [None, Some([0.1, 0.17, -0.98])].map(pair);
+        // To the left of the skier, where the slash goes, and there where one sees it in the sun.
+        let place: Vec<usize> = (430..590)
+            .flat_map(|y| (60..400).map(move |x| (y * 960 + x) * 4))
+            .filter(|i| linear(sunny[0][*i]) > 1.2 * linear(sunny[1][*i]))
+            .collect();
+        assert!(place.len() > 5_000, "{} pixels of spray", place.len());
+        // Mean colour with the spray over that without it.
+        let ratio = |[with, bare]: &[Vec<u8>; 2]| {
+            [0, 1, 2].map(|c| {
+                let sum = |all: &[u8]| place.iter().map(|i| linear(all[i + c])).sum::<f32>();
+                sum(with) / sum(bare)
+            })
+        };
+        let (shade, sunny) = (ratio(&shaded), ratio(&sunny));
+        println!("in the shade {shade:.3?}, in the sun {sunny:.3?}");
+        for c in shade {
+            assert!((0.95..1.14).contains(&c), "{shade:?}");
+        }
+        assert!(shade[1] < 1.01 * shade[0], "greener: {shade:?}");
+        assert!(sunny[1] > shade[1], "the sun lights it: {sunny:?}");
+    }
+
+    /// One pixel on the thin edge of a ski once became so bright that the bloom
+    /// grew it into a white ball as wide as the skier.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn no_skier_flares_into_a_white_ball() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let (width, height) = (1600, 1000);
+        let texture = canvas(&gpu, width, height);
         for (name, side) in [
             ("turns-crust", true),
             ("landing", false),

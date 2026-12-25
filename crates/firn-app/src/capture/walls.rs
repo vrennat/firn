@@ -2,9 +2,16 @@
 //! player's camera: `firn-app --capture walls-1 --mountain halfmoon --out DIR`.
 //! `FROM` and `TO` are seconds, `EVERY` the step between frames and `KEY` how hard
 //! the keys are pressed. All frames go into one sheet, `ACROSS` in a row. With
+//! `HUD=1` the last frame is also drawn with what the player reads over it, and with
 //! `EYE=along,left,up` the camera stands there from the skier instead, m.
 use super::{Gpu, Renderer, Ride, read_pixels, save};
-use crate::{camera::Camera, game::loader::load_or_build};
+use crate::{
+    camera::Camera,
+    controls::InputDevice,
+    game::{GameSession, UiCommand, loader::load_or_build},
+    settings::UserSettings,
+    ui::UiOverlay,
+};
 use firn_sim::{
     sim::{Setup, TICK},
     skier::SkierTuning,
@@ -98,6 +105,18 @@ pub(super) fn run(
             );
             shots.push(read_pixels(gpu, texture, extent));
         }
+    }
+    if std::env::var_os("HUD").is_some() {
+        let mut game = GameSession::new_sync(UserSettings::default(), true)?;
+        game.apply_command(UiCommand::DropTestHill);
+        game.last_snapshot = ride.snapshot().clone();
+        game.ride = ride;
+        let mut ui = UiOverlay::new_headless(gpu, texture.format());
+        let points = size[1] as f32 / 1000.;
+        let pad = InputDevice::Gamepad;
+        ui.draw_headless(gpu, &target, size, points, &mut game, pad);
+        let pixels = read_pixels(gpu, texture, extent);
+        save(&out.join(format!("walls-{drop}-hud.png")), extent, &pixels)?;
     }
     // One sheet, left to right and down.
     let (w, h) = (size[0] as usize, size[1] as usize);

@@ -20,7 +20,15 @@ pub enum Figure {
     },
     /// Gates in line with the hill, skied through from side to side in quick turns.
     /// Two make a hairpin, three or more a flush.
-    Flush { count: usize, step: f64 },
+    /// The two poles of each stand `long` metres apart down the hill and `across`
+    /// metres apart sideways, so that the way through is open to the eye.
+    Flush {
+        count: usize,
+        step: f64,
+        long: f64,
+        #[serde(default)]
+        across: f64,
+    },
     /// A gate on the same side as the one before, `out` metres from the middle: the
     /// way across has to be held until under it.
     Delay { step: f64, out: f64 },
@@ -50,8 +58,6 @@ impl Gate {
 
 /// Room between a pole and the feet of a skier who leans over it, m.
 pub const ROOM: f64 = 0.6;
-/// Metres between the poles of a gate in line with the hill.
-const CLOSED: f64 = 8.0;
 
 struct Setter<'a> {
     plan: &'a Plan,
@@ -112,17 +118,25 @@ pub(super) fn gates(plan: &Plan, way: &Way, from: f64) -> (Vec<Gate>, Vec<(f64, 
                 }
                 usual = step;
             }
-            Figure::Flush { count, step } => {
-                s += usual;
+            Figure::Flush {
+                count,
+                step,
+                long,
+                across,
+            } => {
+                // Some room to get in line first.
+                s += fmax(usual, step);
                 // Far enough out to clear the poles of both gates beside a turn.
-                let half = clamp(0.5 + 0.5 * CLOSED / step, 0.5, 0.95);
+                let half = clamp(0.5 + 0.5 * long / step, 0.5, 0.95);
                 let share = 2.0 * half * half * (3.0 - 2.0 * half) - 1.0;
                 let out = 0.75 * ROOM / share;
                 setter.turns.push((s, middle + setter.side * out));
                 for _ in 0..count {
                     let side = setter.side;
-                    let (top, foot) = (s + 0.5 * (step - CLOSED), s + 0.5 * (step + CLOSED));
-                    setter.stand([(foot, middle), (top, middle)], side);
+                    let (top, foot) = (s + 0.5 * (step - long), s + 0.5 * (step + long));
+                    // The upper pole stands where the way leads to.
+                    let to = 0.5 * across * side;
+                    setter.stand([(foot, middle + to), (top, middle - to)], side);
                     s += step;
                     setter.turns.push((s, middle - side * out));
                     setter.side = -side;
@@ -163,6 +177,14 @@ impl Line {
             }
         }
         Self { knots }
+    }
+
+    /// The first turn below `s`: its number, and how far down and left it is. The
+    /// finish counts as the last.
+    pub fn turn(&self, s: f64) -> (usize, (f64, f64)) {
+        let k = self.knots.partition_point(|k| k[0] <= s).max(2);
+        let k = k.min(self.knots.len() - 1);
+        (k, (self.knots[k][0], self.knots[k][1]))
     }
 
     /// Metres left of the middle at `s`, and the change of it per metre.
