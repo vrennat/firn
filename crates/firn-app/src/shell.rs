@@ -7,7 +7,7 @@ use crate::{
     haptics::{HapticsConfig, HapticsController, HapticsSink},
     pace::{Budget, Clock},
     render::{Gpu, Renderer},
-    settings::{Reload, Storage, Tracks, UserSettings, default_storage},
+    settings::{Reload, Storage, UserSettings, default_storage},
     ui::{UiOverlay, prompts::PadStyle},
 };
 use firn_sim::input::InputFrame;
@@ -340,7 +340,7 @@ impl Game {
         if let Some(net) = &mut self.net {
             self.session.company = Some(net.frame(&self.session, time));
             self.renderer.others = net.shown(&self.session);
-            let felt = self.session.settings.tracks == Tracks::Felt;
+            let felt = self.session.settings.tracks == crate::settings::Tracks::Felt;
             self.session.ride.follow(net.tracks(), felt);
         }
         self.renderer.cfg = self.session.render_cfg;
@@ -426,11 +426,12 @@ impl Game {
         if !matches!(self.session.screen, Screen::Loading { .. }) {
             let snap = self.session.last_snapshot.clone();
             let view = self.session.view();
-            let (clear_spray, mut spray) = self.session.take_pending_spray();
+            let (clear_spray, spray) = self.session.take_pending_spray();
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(net) = &mut self.net {
-                spray.extend(net.spray(&self.session));
-            }
+            let spray = match &mut self.net {
+                Some(net) => [spray, net.spray(&self.session)].concat(),
+                None => spray,
+            };
             if clear_spray || !spray.is_empty() {
                 self.renderer
                     .emit_spray(&self.gpu, &*self.session.ride.hill, clear_spray, &spray);

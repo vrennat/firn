@@ -66,6 +66,14 @@ enum Driver {
 }
 
 impl Driver {
+    fn real(&mut self) -> Option<&mut Sim> {
+        match self {
+            Self::Sim(s) => Some(s),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Demo(_) => None,
+        }
+    }
+
     fn snapshot(&self) -> &Snapshot {
         match self {
             Self::Sim(s) => s.snapshot(),
@@ -401,11 +409,7 @@ impl Ride {
     }
 
     pub fn sim_mut(&mut self) -> Option<&mut Sim> {
-        match &mut self.sim {
-            Driver::Sim(s) => Some(s),
-            #[cfg(not(target_arch = "wasm32"))]
-            Driver::Demo(_) => None,
-        }
+        self.sim.real()
     }
 
     pub fn spawn(&self) -> Spawn {

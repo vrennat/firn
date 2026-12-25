@@ -46,6 +46,7 @@ impl Ride {
 
     /// Takes tracks of somebody else, one for each tick. If they are `felt` they are
     /// pressed into the snow, else only drawn.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn follow(&mut self, strips: impl IntoIterator<Item = Strip>, felt: bool) {
         self.guest.felt = felt;
         let room = self.room();
@@ -54,7 +55,7 @@ impl Ride {
 
     /// Presses a track into the snow at once.
     pub fn press(&mut self, strip: &Strip) {
-        if let Driver::Sim(sim) = &mut self.sim {
+        if let Some(sim) = self.sim.real() {
             strip.press(&mut sim.tiles);
         }
         self.guest.bands.extend(strip.bands());
@@ -67,7 +68,7 @@ impl Ride {
                 && tick <= pb.cursor
             {
                 pb.strips.pop_front();
-                if let Driver::Sim(sim) = &mut self.sim {
+                if let Some(sim) = self.sim.real() {
                     strip.press(&mut sim.tiles);
                 }
                 self.guest.bands.extend(strip.bands());
@@ -96,6 +97,7 @@ impl Ride {
     }
 
     /// Tracks pressed in the latest frame, and before which of its ticks.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn pressed(&self) -> &[(u32, Strip)] {
         &self.guest.pressed
     }

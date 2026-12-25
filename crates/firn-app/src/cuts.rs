@@ -219,6 +219,7 @@ fn turned(v: DVec2, by: f64) -> DVec2 {
 
 impl Strip {
     /// As text, for a run log.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn code(&self) -> String {
         let mut bytes =
             vec![self.skis as u8 | u8::from(self.from.broken) << 4 | u8::from(self.to.broken) << 5];
@@ -227,6 +228,7 @@ impl Strip {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn from_code(code: &str) -> Option<Self> {
         if code.len() != 2 * (1 + 2 * GROOVE) || !code.is_ascii() {
             return None;
