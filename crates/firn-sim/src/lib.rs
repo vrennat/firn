@@ -33,6 +33,7 @@ pub mod test_hill;
 pub mod transition;
 pub mod trials;
 pub mod walls;
+mod way;
 pub mod weather;
 
 pub use glam;

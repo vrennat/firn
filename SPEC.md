@@ -536,6 +536,11 @@ Each leg is a six-axis actuator between hip and boot:
 | Knee angulation | Edge angle beyond body lean | ±15° |
 | Boot forward flex | Passes fore-aft pressure to the ski | Stiff spring |
 
+A leg can swing from 29° inward to 43° out to its side and from 49° back to 100°
+forward. Past that, bone and tendon push it back however weak the muscles are
+(`hips.rs`). Skiing stays well inside. In the air it keeps a ski that was knocked
+aside from going over the head.
+
 The joint between pelvis and upper body gives hip angulation, counter-rotation
 and forward bend. Every actuator has a stiffness, damping, force limit and
 rate limit. Twisting the legs one way turns the upper body the other way,
@@ -734,7 +739,9 @@ Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`
   burst of snow and a boom. A warning shows for the last 90 m. The run goes on
   from where the body lands, or from the pin.
 - **Restart.** Hold X at any time, or tap it in a fall: return to the last stable
-  spot, or to the pin. Tracks and craters stay.
+  spot, or to the pin. Tracks and craters stay. On the last stable spot the skier
+  turns up to 70° away from trees and rocks, to have 30 m of open snow ahead.
+  Races, parks and pins keep the way they face.
 
 ### 8.7 Robot skiers
 
@@ -969,7 +976,7 @@ A village, a church and a frozen lake lie in the valley. Groves, dead trees, ben
 firs, brushwood and boulders follow height, steepness and shelter. They stand in
 groups with ways through them. Solid things keep 12.5 m from the marked lines, 30 m
 around a start, and out of the way of jumps. What looks solid can be hit where it is
-drawn, or it is out of reach.
+drawn, or it is out of reach. Brushwood and bent firs under 2 m give way.
 
 ## 12. Rendering
 

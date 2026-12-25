@@ -7,7 +7,7 @@ use firn_sim::snapshot::{SimEvent, SkierMode};
 use firn_sim::snow::ContactProfile;
 use firn_sim::snow::SnowPreset;
 use firn_sim::snow::SurfaceDesc;
-use firn_sim::terrain::{Bounds, Obstacle, SurfacePoint, Terrain};
+use firn_sim::terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain};
 use firn_sim::test_hill::Plane;
 
 fn hill() -> Plane {
@@ -144,6 +144,70 @@ impl Terrain for Lane {
             ..start()
         })
     }
+}
+
+/// A slope with trees on it.
+struct Wood {
+    slope: Plane,
+    trees: Vec<Obstacle>,
+}
+
+impl Terrain for Wood {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        self.slope.surface(x, z)
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.slope.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.slope.appearance(x, z)
+    }
+    fn bounds(&self) -> Bounds {
+        self.slope.bounds()
+    }
+    fn obstacles(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
+        let near = |o: &&Obstacle| (o.position.x - x).hypot(o.position.z - z) < r + o.radius;
+        self.trees.iter().filter(near).for_each(visit);
+    }
+}
+
+/// Square put another tester back 3 m above the tree that had just stopped them,
+/// facing it (run-02ef2 at 293.4 s).
+#[test]
+fn restart_after_hitting_a_tree_does_not_face_it_again() {
+    let slope = hill();
+    let tree = |x: f64, z: f64| Obstacle {
+        kind: ObstacleKind::Tree,
+        position: DVec3::new(x, slope.height(x, z), z),
+        radius: 0.25,
+        height: 8.0,
+        variant: 0,
+    };
+    let trees = vec![tree(0.0, 30.0), tree(-4.0, 33.0), tree(3.0, 34.0)];
+    let wood = Wood {
+        slope: hill(),
+        trees,
+    };
+    let mut sim = Sim::new(&wood, start(), Setup::default());
+    let run = |sim: &mut Sim, ticks: usize, buttons| {
+        for _ in 0..ticks {
+            sim.step(&wood, &hold(buttons));
+        }
+    };
+    run(&mut sim, 5000, Buttons::default());
+    assert_eq!(sim.snapshot().mode, SkierMode::Crashed);
+    run(&mut sim, 100, Buttons::RESTART);
+    assert_eq!(sim.snapshot().mode, SkierMode::Skiing);
+    let at = sim.snapshot().com;
+    assert!(at.z < 28.0, "back at {at}");
+    run(&mut sim, 8000, Buttons::default());
+    let at = sim.snapshot().com;
+    assert_ne!(
+        sim.snapshot().mode,
+        SkierMode::Crashed,
+        "fell again at {at}"
+    );
+    assert!(at.z > 45.0, "only got to {at}");
 }
 
 #[test]

@@ -319,3 +319,17 @@ fn every_tree_that_can_be_hit_is_drawn() {
         assert_eq!(solid.len(), drawn.len(), "{}", place.id);
     }
 }
+
+#[test]
+fn small_bent_firs_give_way_and_tall_ones_do_not() {
+    let w = furnished("scatter: [(what:[(Dwarf,1)],per_hectare:60,size:(1.2,3.6))]");
+    let (mut small, mut tall) = (0, 0);
+    w.props.things(0., 0., 9e9, &mut |t| {
+        let mut stops = false;
+        let at = t.position;
+        w.props.solids(at.x, at.z, 0.01, &mut |_| stops = true);
+        assert_eq!(stops, t.size >= 2., "a fir of {:.1} m", t.size);
+        *(if stops { &mut tall } else { &mut small }) += 1;
+    });
+    assert!(small > 5 && tall > 5, "{small} small and {tall} tall");
+}

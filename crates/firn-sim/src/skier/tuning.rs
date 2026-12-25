@@ -207,6 +207,8 @@ pub struct SkierTuning {
     /// Torque limits, N·m: hip sideways, hip fore-aft, twist, boot roll, boot flex.
     pub hip_side: f64,
     pub hip_fore: f64,
+    /// How far a leg can swing at the hip.
+    pub hips: super::HipTuning,
     pub twist: f64,
     pub boot_roll: f64,
     pub boot_flex: f64,
@@ -373,6 +375,7 @@ impl Default for SkierTuning {
             leg_stop: [6.0e4, 1500.0],
             hip_side: 200.0,
             hip_fore: 250.0,
+            hips: super::HipTuning::default(),
             twist: 80.0,
             boot_roll: 285.0,
             boot_flex: 200.0,

@@ -7,6 +7,7 @@ use firn_sim::math::G;
 use firn_sim::pilot::{Pilot, Plan, aim, ski};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
 use firn_sim::ski::SkiPreset;
+use firn_sim::skier::Skier;
 use firn_sim::snow::{ContactProfile, SnowPreset, SnowTuning, SurfaceDesc};
 use firn_sim::terrain::{Bounds, Obstacle, SurfacePoint, Terrain};
 use firn_sim::test_hill::Plane;
@@ -891,6 +892,66 @@ fn a_held_stick_does_not_turn_the_skis_across_a_jump() {
         assert!(f.air > 1.0, "only {:.2} s of air", f.air);
         assert!(f.astray < 8.0, "skis {:.0} degrees off the path", f.astray);
     }
+}
+
+/// How far a leg points out to its own side and to the front, seen from the
+/// hips, degrees. Straight down is 0.
+fn leg_swing(s: &Skier, i: usize) -> [f64; 2] {
+    let down = (s.ankle(i) - s.hip(i)).normalize();
+    let d = s.pelvis.pose.q.conjugate() * down;
+    let out = if i == 0 { d.x } else { -d.x };
+    [out.asin(), d.z.atan2(-d.y)].map(f64::to_degrees)
+}
+
+/// A ski clipped a rock at takeoff. In the air its leg swung up past the head and
+/// stayed there until the skier landed on the other one (another tester,
+/// run-02ef2 at 152.6 s).
+#[test]
+fn a_ski_knocked_aside_in_the_air_comes_back() {
+    let hill = Jump::cliffs();
+    let spawn = Spawn {
+        z: -25.0,
+        ..start(DVec3::Z, 30.0)
+    };
+    let mut sim = Sim::new(&hill, spawn, Setup::default());
+    let mut air = 0.0;
+    while air < 0.1 {
+        sim.step(&hill, &InputFrame::default());
+        let touching = sim.skier.skis.iter().any(|ski| ski.report.load > 0.0);
+        air = if touching { 0.0 } else { air + TICK };
+    }
+    let mut bad = Vec::new();
+    for foot in 0..2 {
+        for axis in [DVec3::X, DVec3::Y, DVec3::Z] {
+            for spin in [-25.0, -12.0, 12.0, 25.0] {
+                for kick in [DVec3::ZERO, DVec3::X * 6.0, DVec3::X * -6.0, DVec3::Y * 6.0] {
+                    let mut sim = sim.clone();
+                    let foot_body = &mut sim.skier.feet[foot];
+                    foot_body.spin += foot_body.pose.q * (axis * spin);
+                    foot_body.velocity += kick;
+                    let (mut far, mut last) = ([0.0f64; 2], [0.0; 2]);
+                    for _ in 0..seconds(0.8) {
+                        sim.step(&hill, &InputFrame::default());
+                        last = leg_swing(&sim.skier, foot);
+                        for (far, last) in far.iter_mut().zip(last) {
+                            *far = far.max(last.abs());
+                        }
+                    }
+                    if far[0] > 65.0
+                        || far[1] > 125.0
+                        || last[0].abs() > 30.0
+                        || last[1].abs() > 80.0
+                    {
+                        bad.push(format!(
+                            "foot {foot} spun {:.0} and kicked {kick}: out {:.0}, front {:.0}, after 0.8 s {:.0} and {:.0}",
+                            axis * spin, far[0], far[1], last[0], last[1]
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} of 96\n{}", bad.len(), bad.join("\n"));
 }
 
 /// The player flew for 4.6 s over cliff bands and the skier flailed: the body squared

@@ -129,7 +129,7 @@ impl Model {
             // A fir is an ordinary tree. The rest of this row bends or crumbles.
             Self::Fir | Self::Sapling | Self::Bush | Self::Straw | Self::Pole | Self::Lumps => &[],
             Self::Chair | Self::Cabin => &[],
-            Self::Dwarf => &[Post(0., 0., 0.16, 0.75)],
+            Self::Dwarf => &[Post(0., 0., 0.08, 0.75)],
             Self::Snag => &[Post(0., 0., 0.045, 0.9)],
             Self::OldPine => &[Post(0., 0., 0.06, 0.8)],
             Self::Birch => &[Post(0., 0., 0.016, 0.9)],
@@ -611,6 +611,12 @@ impl Thing {
             tilt: DVec2::ZERO,
             variant,
         }
+    }
+    /// A wind-bent fir that hardly reaches the chest gives way like the bushes.
+    /// another tester fell over the same one three times
+    /// (run-02ef2 at 276.8 s).
+    fn brushed(&self) -> bool {
+        self.model == Model::Dwarf && self.size < 2.
     }
     fn turned(&self, x: f64, z: f64) -> DVec2 {
         let (s, c) = (-self.front.x, self.front.y);
@@ -1160,6 +1166,9 @@ impl Props {
                     height: t.size,
                     variant: t.variant,
                 });
+            }
+            if t.brushed() {
+                continue;
             }
             for solid in t.model.solids() {
                 let part = |kind, x, y, z, radius: f64, height: f64| Obstacle {

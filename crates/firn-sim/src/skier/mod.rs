@@ -7,6 +7,7 @@
 
 mod control;
 mod flight;
+mod hips;
 mod pop;
 mod ride;
 mod steady;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
 pub use flight::{Flight, FlightTuning};
+pub use hips::HipTuning;
 pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
@@ -401,6 +403,11 @@ impl Skier {
         let h = l.cross(axis);
         let hip_torque =
             h * limit(hip_need.dot(h), t.hip_side) + l * limit(hip_need.dot(l), t.hip_fore);
+        let hips = self.pelvis.pose.q;
+        let swing = self.feet[i].velocity_at(ankle) - self.pelvis.velocity_at(ankle);
+        let inside = hips.conjugate();
+        let out = if i == 0 { 1.0 } else { -1.0 };
+        let hip_torque = hip_torque - hips * t.hips.hold(inside * -r, inside * swing, out);
         let on_leg = -(boot + hip_torque);
         let across = on_leg.cross(r) / (length * length);
 

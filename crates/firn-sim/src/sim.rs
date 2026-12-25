@@ -413,7 +413,9 @@ impl Sim {
                     } else {
                         (self.stable[0], self.upright)
                     };
-                    terrain.again(at.x, at.z).unwrap_or(last)
+                    terrain
+                        .again(at.x, at.z)
+                        .unwrap_or_else(|| crate::way::clear(terrain, last))
                 });
                 self.restart(terrain, to);
                 // Holding on does not restart again.
