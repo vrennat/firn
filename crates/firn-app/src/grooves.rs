@@ -253,6 +253,8 @@ pub struct Grooves {
     /// Bands the lines still lack, and frames since they were last printed.
     waiting: Vec<Band>,
     waited: u32,
+    /// Lines that another player left, to be printed with the next marks.
+    pub others: Vec<Band>,
 }
 impl Grooves {
     pub fn new(d: &Device) -> Self {
@@ -288,6 +290,7 @@ impl Grooves {
             wiped: Default::default(),
             waiting: vec![],
             waited: 0,
+            others: vec![],
         }
     }
     /// Forces the next `stamp()` to print every map afresh from the bands.
@@ -358,6 +361,11 @@ impl Grooves {
             if let Some(band) = self.fresh(m) {
                 self.profile.lay(&band, &mut data);
             }
+        }
+        for band in std::mem::take(&mut self.others) {
+            self.profile.lay(&band, &mut data);
+            self.waiting.push(band);
+            bands.keep_whole(band);
         }
         self.profile.print(g, enc, &data, wipe, timer);
         self.waited += 1;

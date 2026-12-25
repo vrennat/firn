@@ -4,7 +4,9 @@
 //!
 //! One text file per run. Lines starting with `#` hold RON: first a [`Header`],
 //! then a [`Start`] wherever the skier was put on the snow. The rest is a table
-//! with one row per drawn frame.
+//! with one row per drawn frame. A line that starts with `+` in front of a row is a
+//! track of another player that was pressed into the snow in that frame: before which
+//! of its ticks, and the [`Strip`].
 
 use std::fmt::Write as _;
 use std::io::{BufWriter, Write as _};
@@ -21,6 +23,7 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::character::skeleton::Bone;
+use crate::cuts::Strip;
 use crate::game::{GameSession, Screen, WeatherKey};
 use crate::ride::{Ride, place_of};
 
@@ -131,6 +134,9 @@ impl RunLog {
             self.start = start;
             comment(&mut self.line, &Start { spawn, again });
         }
+        for (tick, strip) in game.ride.pressed() {
+            let _ = writeln!(self.line, "+{tick} {}", strip.code());
+        }
         row(&mut self.line, game, at);
         if let Some(out) = &mut self.out
             && let Err(e) = out.write_all(self.line.as_bytes())
@@ -152,7 +158,7 @@ impl RunLog {
         self.out = None;
         let Some(sim) = game.ride.sim() else { return };
         let header = Header {
-            version: 2,
+            version: 3,
             place: game.ride.place().into(),
             mountain: game.recorded_mountain(),
             drop_index: game.settings.drop_index,
@@ -354,12 +360,16 @@ pub struct Run {
     pub header: Header,
     /// Each start, with the input that followed.
     pub legs: Vec<(Start, Vec<InputFrame>)>,
+    /// Tracks of another player in each leg, and before which tick they came.
+    pub strips: Vec<Vec<(usize, Strip)>>,
 }
 
 impl Run {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut header = None;
         let mut legs: Vec<(Start, Vec<InputFrame>)> = Vec::new();
+        let mut strips: Vec<Vec<(usize, Strip)>> = Vec::new();
+        let mut coming: Vec<(usize, Strip)> = Vec::new();
         for (n, line) in text.lines().enumerate() {
             let bad = |what: &str| format!("line {}: {what}", n + 1);
             if let Some(ron) = line.strip_prefix("# ") {
@@ -369,7 +379,14 @@ impl Run {
                 } else {
                     let start: Start = ron::from_str(ron).map_err(|e| bad(&e.to_string()))?;
                     legs.push((start, Vec::new()));
+                    strips.push(Vec::new());
                 }
+                continue;
+            }
+            if let Some(strip) = line.strip_prefix('+') {
+                let (tick, code) = strip.split_once(' ').ok_or_else(|| bad("track"))?;
+                let tick = tick.parse().map_err(|_| bad("track"))?;
+                coming.push((tick, Strip::from_code(code).ok_or_else(|| bad("track"))?));
                 continue;
             }
             if line.starts_with("tick,") {
@@ -380,10 +397,14 @@ impl Run {
             let mut cells = line.split(',');
             let fresh = cells.next() == Some("0");
             let input = cells.nth(1).ok_or_else(|| bad("too short"))?;
+            let coming = std::mem::take(&mut coming);
             if fresh {
                 continue;
             }
             let (_, ticks) = legs.last_mut().ok_or_else(|| bad("no start yet"))?;
+            if let Some(strips) = strips.last_mut() {
+                strips.extend(coming.into_iter().map(|(at, s)| (ticks.len() + at, s)));
+            }
             for part in input.split(';') {
                 let (n, frame) = read_input(part).ok_or_else(|| bad("input"))?;
                 ticks.extend(std::iter::repeat_n(frame, n));
@@ -392,6 +413,7 @@ impl Run {
         Ok(Self {
             header: header.ok_or("no header")?,
             legs,
+            strips,
         })
     }
 
@@ -425,6 +447,9 @@ impl Run {
                 }
                 tape.starts.push((tape.inputs.len(), start.spawn));
             }
+            let before = tape.inputs.len();
+            let strips = self.strips[n].iter();
+            tape.strips.extend(strips.map(|(at, s)| (before + at, *s)));
             tape.inputs.extend(ticks);
         }
         tape
@@ -437,6 +462,8 @@ pub struct Tape {
     pub inputs: Vec<InputFrame>,
     /// Restarts: before which tick, and where.
     starts: Vec<(usize, Spawn)>,
+    /// Tracks of another player, and before which tick they came.
+    strips: Vec<(usize, Strip)>,
 }
 
 impl Tape {
@@ -445,14 +472,23 @@ impl Tape {
         if let Some((_, spawn)) = self.starts.iter().find(|(at, _)| *at == tick) {
             ride.restart(Some(*spawn));
         }
+        press(ride, &self.strips, tick);
         ride.advance(TICK, self.inputs[tick]);
+    }
+}
+
+/// Presses the tracks that came before this tick.
+fn press(ride: &mut Ride, strips: &[(usize, Strip)], tick: usize) {
+    let first = strips.partition_point(|(at, _)| *at < tick);
+    for (_, strip) in strips[first..].iter().take_while(|(at, _)| *at == tick) {
+        ride.press(strip);
     }
 }
 
 /// Skis a logged run again on `ride`, which must already hold its mountain.
 /// `skier` stands in for the gains of the day. Calls `each` after every tick.
 pub fn ski_again(run: &Run, ride: &mut Ride, skier: &SkierTuning, mut each: impl FnMut(&Snapshot)) {
-    for (start, ticks) in &run.legs {
+    for ((start, ticks), strips) in run.legs.iter().zip(&run.strips) {
         if start.again {
             ride.restart(Some(start.spawn));
         } else {
@@ -462,7 +498,8 @@ pub fn ski_again(run: &Run, ride: &mut Ride, skier: &SkierTuning, mut each: impl
                 sim.falls.get_up = h.gets_up;
             }
         }
-        for input in ticks {
+        for (tick, input) in ticks.iter().enumerate() {
+            press(ride, strips, tick);
             // The returned state is blended for drawing. Take the tick itself.
             ride.advance(TICK, *input);
             each(ride.snapshot());

@@ -541,6 +541,7 @@ export function js_now_ms() {
 mod bands;
 mod clip;
 mod clipboard;
+mod cuts;
 mod dye;
 mod fall;
 mod grooves;

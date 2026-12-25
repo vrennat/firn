@@ -19,6 +19,8 @@ use firn_world::Mountain;
 use firn_world::World;
 use glam::DVec3;
 
+mod guest;
+
 use crate::settings::TEST_HILL;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
@@ -165,12 +167,19 @@ pub(crate) struct RecordedRun {
     pub skier: SkierTuning,
     pub snow: SnowTuning,
     pub mountain: Option<(u64, crate::game::WeatherKey)>,
+    /// Tracks of another player, and before which tick they were pressed.
+    #[serde(default)]
+    pub strips: Vec<(usize, crate::cuts::Strip)>,
+    /// Ticks so far.
+    #[serde(skip)]
+    pub length: usize,
 }
 
 /// Active input playback state for exact tick-by-tick recording replay.
 struct PlaybackState {
     frames: Vec<InputFrame>,
     cursor: usize,
+    strips: std::collections::VecDeque<(usize, crate::cuts::Strip)>,
 }
 
 pub struct Ride {
@@ -199,6 +208,9 @@ pub struct Ride {
     spawned: Spawn,
     /// Whether the latest start kept the tracks of the one before.
     again: bool,
+    /// Counts how often the snow was made fresh, across all rides.
+    snow_age: u64,
+    guest: guest::Guest,
 }
 
 /// A new number for every hill that is built or gets new snow.
@@ -252,6 +264,8 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
+            snow_age: next_start(),
+            guest: Default::default(),
         }
     }
 
@@ -296,6 +310,8 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
+            snow_age: next_start(),
+            guest: Default::default(),
         })
     }
 
@@ -329,6 +345,8 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
+            snow_age: next_start(),
+            guest: Default::default(),
         }
     }
 
@@ -369,6 +387,8 @@ impl Ride {
             ground: next_ground(),
             spawned: spawn,
             again: false,
+            snow_age: next_start(),
+            guest: Default::default(),
         }
     }
 
@@ -460,6 +480,8 @@ impl Ride {
         self.spawned = spawn;
         self.start = next_start();
         self.again = false;
+        self.snow_age = next_start();
+        self.guest.clear();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -473,6 +495,8 @@ impl Ride {
         #[cfg(not(target_arch = "wasm32"))]
         self.end_input_session();
         self.replay_marks.clear();
+        self.snow_age = next_start();
+        self.guest.clear();
         if let Some(sim) = self.sim_mut() {
             sim.clear_tracks();
         }
@@ -569,6 +593,8 @@ impl Ride {
             skier: tune,
             snow,
             mountain,
+            strips: Vec::new(),
+            length: 0,
         });
     }
 
@@ -614,8 +640,12 @@ impl Ride {
         if let Some(sim) = self.sim_mut() {
             sim.set_pin(run.pin);
         }
+        self.playback = Some(PlaybackState {
+            frames,
+            cursor: 0,
+            strips: run.strips.iter().copied().collect(),
+        });
         self.last_recording = Some(run);
-        self.playback = Some(PlaybackState { frames, cursor: 0 });
         Ok(())
     }
 
@@ -647,6 +677,7 @@ impl Ride {
     /// Steps one tick. Returns `true` if a recording playback just reached its end.
     fn step(&mut self, input: InputFrame) -> bool {
         let mut playback_finished = false;
+        self.press_due();
         let tick_input = if let Some(pb) = &mut self.playback {
             let f = pb.frames[pb.cursor];
             pb.cursor += 1;
@@ -658,6 +689,7 @@ impl Ride {
         } else {
             if let Some(rec) = &mut self.recording {
                 rec.recording.push(input);
+                rec.length += 1;
             }
             input
         };
@@ -719,6 +751,7 @@ impl Ride {
         mut after_tick: impl FnMut(&Snapshot),
     ) -> Snapshot {
         self.inputs.clear();
+        self.guest.begin_frame();
         let clamped = dt.clamp(0., 0.05);
         if !clamped.is_finite() || clamped == 0.0 {
             let mut s = self

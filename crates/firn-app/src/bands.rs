@@ -294,6 +294,12 @@ impl Bands {
         ));
     }
 
+    /// Keeps a band made elsewhere, which has been printed already.
+    pub fn keep_whole(&mut self, band: Band) {
+        self.keep(band);
+        self.fresh.pop();
+    }
+
     fn keep(&mut self, band: Band) {
         if band.depth[0].max(band.depth[1]) <= 0. {
             return;

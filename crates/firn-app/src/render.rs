@@ -602,6 +602,8 @@ impl Renderer {
         let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
         let wind = ride.wind();
         let ground = ride.ground();
+        // Their tracks are not part of a replay.
+        self.grooves.others = if live { ride.take_bands() } else { vec![] };
         let (hill, live_tiles, spray, extras) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
