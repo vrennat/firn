@@ -37,6 +37,9 @@ pub struct Cell {
     pub scraped: f32,
     /// A crust here has broken.
     pub broken: bool,
+    /// A fallen skier pressed this patch. Its banks crumble into the
+    /// slide more readily than the walls of a clean ski cut. Drawing only.
+    pub churned: bool,
 }
 
 impl Cell {
@@ -74,6 +77,7 @@ struct Small {
     packed: u16,
     loose: u16,
     scraped: u8,
+    churned: bool,
 }
 
 const STEP: f32 = 0.000_02;
@@ -85,6 +89,7 @@ impl Small {
             packed: depth(c.packed),
             loose: depth(c.loose),
             scraped: ((c.scraped.clamp(0.0, 1.0) * 127.0 + 0.5) as u8) << 1 | u8::from(c.broken),
+            churned: c.churned,
         }
     }
 
@@ -95,6 +100,7 @@ impl Small {
             mass: 0.0,
             scraped: f32::from(self.scraped >> 1) / 127.0,
             broken: self.scraped & 1 == 1,
+            churned: self.churned,
         }
     }
 }
@@ -432,6 +438,7 @@ mod tests {
                 if packed + loose > 0.0 {
                     tiles.edit(at(x), at(z), |c| {
                         (c.packed, c.loose, c.scraped, c.broken) = (packed, loose, 0.5, x % 2 == 0);
+                        c.churned = x % 3 == 0;
                     });
                 }
             }
@@ -446,6 +453,7 @@ mod tests {
                     assert!(off < 0.000_02, "{x} {z}: {c:?}");
                     let half = if packed + loose > 0.0 { 0.5 } else { 0.0 };
                     assert!((c.scraped - half).abs() < 0.01);
+                    assert_eq!(c.churned, packed + loose > 0. && x % 3 == 0);
                 }
             }
         };

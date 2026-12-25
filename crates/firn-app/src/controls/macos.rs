@@ -6,8 +6,8 @@
 
 use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject};
-use objc2_foundation::NSArray;
+use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2_foundation::{NSArray, NSString};
 
 use super::PadSnapshot;
 
@@ -27,14 +27,14 @@ macro_rules! part {
     }};
 }
 
-pub struct MacPads {
+pub(super) struct MacPads {
     class: &'static AnyClass,
-    /// Pads whose system gestures are already off.
-    known: Vec<usize>,
+    /// Name and gesture settings are read once per connection, not per frame.
+    known: Vec<(usize, String)>,
 }
 
 impl MacPads {
-    pub fn new() -> Option<Self> {
+    pub(super) fn new() -> Option<Self> {
         let class = AnyClass::get(c"GCController")?;
         // The shell already ignores input while its window is in the background.
         // Without this, macOS also withholds it from a program that is not
@@ -49,8 +49,15 @@ impl MacPads {
         })
     }
 
+    pub(super) fn name(&self, id: usize) -> Option<&str> {
+        self.known
+            .iter()
+            .find(|(key, _)| *key == id)
+            .map(|(_, name)| name.as_str())
+    }
+
     /// State of every connected pad, with an id that lasts while it is connected.
-    pub fn poll(&mut self) -> Vec<(usize, PadSnapshot)> {
+    pub(super) fn poll(&mut self) -> Vec<(usize, PadSnapshot)> {
         // SAFETY: `+controllers` returns a non-null array of `GCController`.
         let list: Retained<NSArray<AnyObject>> = unsafe { msg_send![self.class, controllers] };
         let mut pads = Vec::new();
@@ -59,21 +66,45 @@ impl MacPads {
             let Some(pad) = part!(controller, extendedGamepad) else {
                 continue;
             };
-            if !self.known.contains(&id)
-                && let Some(select) = part!(pad, buttonOptions)
-            {
-                // SAFETY: an NSInteger enum property of every controller
-                // element, since macOS 11.
-                unsafe {
-                    let _: () =
-                        msg_send![&*select, setPreferredSystemGestureState: GESTURE_DISABLED];
+            if self.name(id).is_none() {
+                if let Some(select) = part!(pad, buttonOptions) {
+                    // SAFETY: an NSInteger enum property of every controller
+                    // element, since macOS 11.
+                    unsafe {
+                        let _: () =
+                            msg_send![&*select, setPreferredSystemGestureState: GESTURE_DISABLED];
+                    }
                 }
+                let name = if dualsense(&pad) {
+                    "DualSense Wireless Controller".to_owned()
+                } else {
+                    vendor_name(&controller).unwrap_or_else(|| "Game Controller".to_owned())
+                };
+                self.known.push((id, name));
             }
             pads.push((id, snapshot(&pad)));
         }
-        self.known = pads.iter().map(|(id, _)| *id).collect();
+        self.known
+            .retain(|(key, _)| pads.iter().any(|(id, _)| id == key));
         pads
     }
+}
+
+pub(crate) fn dualsense(pad: &AnyObject) -> bool {
+    let Some(class) = AnyClass::get(c"GCDualSenseGamepad") else {
+        return false;
+    };
+    // SAFETY: every Objective-C object answers `isKindOfClass:`.
+    let fits: Bool = unsafe { msg_send![pad, isKindOfClass: class] };
+    fits.as_bool()
+}
+
+pub(crate) fn vendor_name(ctrl: &AnyObject) -> Option<String> {
+    let ns: Option<Retained<NSString>> = {
+        // SAFETY: `ctrl` conforms to `GCDevice` which provides nullable `vendorName` (`NSString*`).
+        unsafe { msg_send![ctrl, vendorName] }
+    };
+    ns.map(|name| name.to_string())
 }
 
 fn value(part: Option<Retained<AnyObject>>) -> f64 {

@@ -85,6 +85,53 @@ fn nothing_solid_stands_on_a_line_or_at_a_jump() {
 }
 
 #[test]
+fn floodlights_stand_clear_and_cover_the_park_approaches() {
+    for id in ["halfmoon", "sidetrack", "park"] {
+        let m = mountain(id).unwrap();
+        let w = built(m);
+        let mut lamps = Vec::new();
+        w.things(0., 0., 2. * w.size(), &mut |t| {
+            if t.model == Model::Floodlight {
+                lamps.push(level(t.position));
+            }
+        });
+        assert!(!lamps.is_empty(), "{id}");
+        for (i, drop) in m.drops.iter().enumerate() {
+            // The bowl, banks and natural snow lines are lit by the headlamp.
+            if matches!(
+                drop.name.as_str(),
+                "Banks" | "Old Riverbed" | "Cliffs and Wind Lips"
+            ) {
+                continue;
+            }
+            let limit = if id == "halfmoon" { 48. } else { 38. };
+            for p in m.route(i).take(360).map(DVec2::from) {
+                assert!(
+                    lamps.iter().any(|at| at.distance(p) < limit),
+                    "gap on {} at {p}",
+                    drop.name
+                );
+            }
+        }
+        for lamp in &lamps {
+            w.things(lamp.x, lamp.y, 3., &mut |t| {
+                assert_eq!(*lamp, level(t.position), "mast overlaps {t:?} in {id}");
+            });
+            if let Some(park) = w.park() {
+                for track in park.tracks() {
+                    let away = (track.middle(lamp.y) - lamp.x).abs() - track.plan.half;
+                    assert!(
+                        away > 1.,
+                        "{lamp} only {away} m outside {} in {id}",
+                        track.plan.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn lifts_pass_over_a_skiers_head() {
     let w = world();
     assert!(w.ropes().len() >= 2);

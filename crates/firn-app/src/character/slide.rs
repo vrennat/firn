@@ -86,7 +86,7 @@ mod tests {
                 .position(|r| r.plan.name == name)
                 .unwrap();
             let mut anim = Animator::new(&CharacterTuning::default());
-            let (mut tick, mut seen) = (0, 0);
+            let (mut tick, mut seen, mut on) = (0, 0, 0);
             attempt(&world, index, &Entry::default(), |sim, _| {
                 tick += 1;
                 if tick % 16 != 0 {
@@ -100,10 +100,12 @@ mod tests {
                 };
                 let pose = anim.update(snap, &view);
                 let grind = &snap.grind;
-                // Settled on it, with the end still some way off.
+                // Settled on it, with the end still some way off. The first touch can
+                // bounce, with the legs still long.
+                on = if grind.on { on + 1 } else { 0 };
                 let left = (grind.end - snap.com).length();
                 let yaw = fabs(grind.yaw).to_degrees();
-                if !grind.on || grind.stance < 1.0 || left < 2.5 || across != (yaw > 80.0) {
+                if on < 7 || grind.stance < 1.0 || left < 2.5 || across != (yaw > 80.0) {
                     return;
                 }
                 seen += 1;

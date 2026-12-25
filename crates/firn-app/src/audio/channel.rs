@@ -12,7 +12,7 @@ use firn_sim::snow::SurfaceKind;
 
 use crate::audio::params::{Ambience, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound};
 
-const STATE_WORDS: usize = 36;
+const STATE_WORDS: usize = 40;
 const DIRTY_BIT: u8 = 0x04;
 const IDX_MASK: u8 = 0x03;
 
@@ -58,6 +58,7 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
         | (u32::from(s.volumes.paused) << 2)
         | (u32::from(s.skis[0].attached) << 3)
         | (u32::from(s.skis[1].attached) << 4)
+        | (u32::from(s.listener.support) << 5)
         | ((surface_to_u32(s.skis[0].surface) & 0x0F) << 8)
         | ((surface_to_u32(s.skis[1].surface) & 0x0F) << 12)
         | (rail_bits(s.skis[0].rail) << 16)
@@ -102,6 +103,10 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
         s.skis[1].spray_rate.to_bits(),
         s.skis[1].hardness.to_bits(),
         s.skis[1].pan.to_bits(),
+        s.listener.worn.to_bits(),
+        s.listener.tuck.to_bits(),
+        s.listener.passing[0].to_bits(),
+        s.listener.passing[1].to_bits(),
     ]
 }
 
@@ -135,6 +140,12 @@ fn unpack_state(w: &[u32; STATE_WORDS]) -> SoundState {
         airspeed: f32::from_bits(w[2]),
         wind_azimuth: f32::from_bits(w[3]),
         head_yaw: f32::from_bits(w[4]),
+        listener: super::Listener {
+            worn: f32::from_bits(w[36]),
+            tuck: f32::from_bits(w[37]),
+            passing: [f32::from_bits(w[38]), f32::from_bits(w[39])],
+            support: (flags & (1 << 5)) != 0,
+        },
         ambience: Ambience {
             wind_speed: f32::from_bits(w[5]),
             murk: f32::from_bits(w[6]),

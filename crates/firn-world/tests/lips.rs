@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 
 use firn_sim::sim::{Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
-use firn_sim::skier::{Landed, Trick};
+use firn_sim::skier::{Grab, Landed, Trick};
+use firn_sim::snapshot::SimEvent;
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::walls::Habits;
@@ -28,7 +29,7 @@ fn halfmoon() -> &'static World {
 }
 
 /// A robot that is just over the lip of one of the first walls.
-fn over_the_lip(seed: u64, stunt: Stunt) -> (Stunter, Sim) {
+fn at_drop(seed: u64, stunt: Stunt) -> (Stunter, Sim) {
     let w = halfmoon();
     let drop = &w.drop_points()[0];
     let spawn = Spawn {
@@ -41,16 +42,21 @@ fn over_the_lip(seed: u64, stunt: Stunt) -> (Stunter, Sim) {
         ski: SkiPreset::Powder,
         ..Setup::default()
     };
-    let mut sim = Sim::new(w, spawn, setup);
+    let sim = Sim::new(w, spawn, setup);
     let habits = Habits {
         seed,
         ..Habits::default()
     };
     let wall = 2 + seed as usize % 3;
-    let mut robot = Stunter::new(Stunt { wall, ..stunt }, habits);
+    (Stunter::new(Stunt { wall, ..stunt }, habits), sim)
+}
+
+fn over_the_lip(seed: u64, stunt: Stunt) -> (Stunter, Sim) {
+    let w = halfmoon();
+    let (mut robot, mut sim) = at_drop(seed, stunt);
     assert!(
         robot.ride_to_lip(w, &mut sim, |_, _| {}),
-        "robot {seed} never got to wall {wall}"
+        "robot {seed} never got to the lip"
     );
     (robot, sim)
 }
@@ -66,7 +72,14 @@ fn tries(stunt: Stunt, times: &[f64]) -> Vec<Vec<Told>> {
                         // Thumbs are up to a tenth of a second early or late.
                         let uneven = 0.1 * (seed as f64 / (ROBOTS - 1) as f64 * 2.0 - 1.0);
                         let robot = robot.letting_go(t + uneven);
-                        robot.finish(halfmoon(), sim.clone(), |_, _| {})
+                        robot.finish(halfmoon(), sim.clone(), |sim, _| {
+                            let s = sim.snapshot();
+                            assert!(
+                                s.com.is_finite() && s.velocity.is_finite(),
+                                "non-finite landing, seed {seed}, release {t}, tick {}",
+                                s.tick
+                            );
+                        })
                     };
                     times.iter().map(let_go).collect()
                 })
@@ -83,6 +96,50 @@ fn tries(stunt: Stunt, times: &[f64]) -> Vec<Vec<Told>> {
         }
     }
     all
+}
+
+/// A player can pop as they climb, then roll the stick straight from up
+/// to right. Neither a late press nor a second visit to centre is needed.
+#[test]
+fn early_flick_rolled_straight_into_a_grab() {
+    let w = halfmoon();
+    let (mut skier, mut sim) = at_drop(
+        3,
+        Stunt {
+            until: 0.75,
+            ..Stunt::default()
+        },
+    );
+    let mut start = None;
+    let mut air = None;
+    for tick in 0..30_000 {
+        let mut input = skier.press(sim.snapshot(), w);
+        if input.body() < -0.9 {
+            start.get_or_insert(tick);
+        }
+        if let Some(since) = start.map(|t| tick - t) {
+            input = match since {
+                0..=90 => input.with_body(-1., 0.),
+                91..=165 => input.with_body(1., 0.),
+                166..=1150 => input.with_body(0., 1.),
+                _ => input.with_body(0., 0.),
+            };
+            if sim.skier.ride.flight().is_some() {
+                air.get_or_insert(since - 91);
+            }
+        }
+        sim.step(w, &input);
+        for event in &sim.snapshot().events {
+            if let SimEvent::Trick { trick, landed } = event {
+                assert!(air.is_some_and(|ms| (250..600).contains(&ms)), "{air:?}");
+                assert_eq!(trick.spins.abs(), 3, "{event:?}");
+                assert_eq!(trick.grab, Some(Grab::Tail));
+                assert_ne!(*landed, Landed::Bail);
+                return;
+            }
+        }
+    }
+    panic!("no trick after a pop {air:?} ms before takeoff");
 }
 
 /// How many stand after this trick, in half rounds either way and in flips.

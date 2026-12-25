@@ -187,6 +187,9 @@
             (what: Bell, at: At(256, 504), size: 1.2),
         ],
         rows: [
+            (what: Floodlight, line: 0, from: 21, to: 380, every: 34, sides: [18, -18]),
+            (what: Floodlight, line: 2, from: 18, to: 183, every: 32, sides: [-16, 16]),
+            (what: Floodlight, line: 5, from: 28, to: 168, every: 32, sides: [18, -18]),
             (what: Lantern, line: 0, from: 26, to: 330, every: 36, sides: [22, -22]),
             (what: PaperLantern, line: 3, from: 26, to: 310, every: 38, sides: [22, -22]),
             (what: Lantern, line: 4, from: 24, to: 290, every: 42, sides: [24, -24]),

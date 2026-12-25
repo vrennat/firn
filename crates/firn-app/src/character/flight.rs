@@ -681,6 +681,9 @@ impl Flight {
     /// The snapshot with boots and skis where this flight has them, or None when
     /// they are where the simulation has them.
     pub fn carry(&self, c: &FlightTuning, skel: &Skeleton, s: &Snapshot) -> Option<Snapshot> {
+        if self.time == 0. {
+            return None;
+        }
         let legs = self.legs.each_ref().map(now);
         let lay = now(&self.lay);
         let meets = self.meets.iter().flat_map(|m| m.as_ref());
@@ -712,7 +715,7 @@ impl Flight {
             let q = DQuat::from_axis_angle(hips * DVec3::Y, turn)
                 * boot.q
                 * DQuat::from_rotation_x(-tips);
-            let meets = self.meets[i] * (1. - self.near);
+            let meets = self.meets[i] * self.hanging();
             let p = boot.p + hips * (DVec3::new(sign * out, up, ahead) * skel.scale + meets);
             let [down, back, _] = self.hips();
             let thigh = [Bone::ThighL, Bone::ThighR][i];
@@ -737,6 +740,15 @@ impl Flight {
             }
         }
         Some(own)
+    }
+
+    /// How much the boots can move away from the simulation before landing.
+    pub fn hanging(&self) -> f64 {
+        if self.time > 0. {
+            self.free.pos.clamp(0., 1.)
+        } else {
+            0.
+        }
     }
 
     /// How much of the tall stance of an easy run is left, 0 to 1.

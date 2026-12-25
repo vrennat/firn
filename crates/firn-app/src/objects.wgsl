@@ -404,7 +404,9 @@ struct Paint {
     let envDiff = envDiffuse(n);
     let fresnelIbl = f0 + (max(vec3f(1. - effRough), f0) - f0) * pow(1. - ndv, 5.);
 
-    let ambBase = mix(vec3f(.235, .293, .46), frame.ambient.rgb, frame.sun.w);
+    let ambBase = mix(vec3f(.235, .293, .46), frame.ambient.rgb, max(frame.sun.w, frame.head.w));
+    // Floodlights are off by day.
+    let emission = select(t.surface.w, 4. * frame.head.w, t.surface.w == 4.);
     let amb = mix(ambBase, envDiff * .72 + ambBase * .35, .58) * svf * baseAo;
     let lamps = warmLamps(t.p, n, 1. - effRough);
 
@@ -422,7 +424,7 @@ struct Paint {
         let backSun = pow(saturate(dot(v, -sun)), 2.8);
         let foliageGlow = vec3f(.12, .28, .08) * foliageTrans * (frame.direct.rgb * (.18 + .82 * light) * backSun + amb * .45);
         let refractGlow = iceGlow * (1. - stuck) * (amb + frame.direct.rgb * (.22 + .78 * light) * pow(saturate(dot(v, -sun) * .5 + .5), 2.));
-        col = dye * kd * (amb + directDiff + lamps + t.surface.w)
+        col = dye * kd * (amb + directDiff + lamps + emission)
             + frame.direct.rgb * light * min(specDirect, vec3f(5.))
             + envSpec * fresnelIbl * svf * baseAo * mix(.55, 1.15, effMetal)
             + foliageGlow

@@ -273,6 +273,27 @@ impl HapticsSink for FakeHapticDevice {
     fn is_connected(&self) -> bool {
         self.connected
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn device_name(&self) -> Option<&str> {
+        self.connected.then_some("DualSense Wireless Controller")
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn native_sink_preserves_the_pad_name_used_by_the_prompt_strip() {
+    let pad = FakeHapticDevice {
+        connected: true,
+        ..Default::default()
+    };
+    assert_eq!(pad.device_name(), Some("DualSense Wireless Controller"));
+    let sink: super::PlatformSink = Box::new(pad);
+    let ctrl = HapticsController::new(sink, HapticsConfig::default());
+    assert_eq!(
+        ctrl.sink().device_name(),
+        Some("DualSense Wireless Controller")
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@
 //! | --- | --- |
 //! | `AT` | One or more moments, s, with commas between them |
 //! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase`. Or `beside:5,0,0.4`: to the right of the way he travels, ahead and up, looking at him |
-//! | `SUN` | `dawn`, `morning`, `midday`, `lowsun` or `alpenglow` |
+//! | `SUN` | `dawn`, `morning`, `midday`, `lowsun`, `alpenglow` or `night` |
 //! | `MURK` | How thick the weather is, 0 to 1. The skier's run stays the same |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
@@ -97,8 +97,7 @@ fn daylight(renderer: &mut Renderer, name: &str) -> Result<(), String> {
         .into_iter()
         .find(|t| t.label().replace(' ', "").eq_ignore_ascii_case(name))
         .ok_or("unknown time of day")?;
-    let c = &mut renderer.cfg;
-    (c.sun, c.direct, c.ambient, c.exposure) = time.lighting();
+    time.apply(&mut renderer.cfg);
     Ok(())
 }
 

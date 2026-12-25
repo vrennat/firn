@@ -4,6 +4,7 @@
 //! transport to the audio thread. One-shot events from [`Snapshot::events`] and UI
 //! actions travel through a bounded [`EventQueue`].
 
+use firn_sim::glam::DVec3;
 use firn_sim::grind::Matter;
 use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
@@ -136,6 +137,31 @@ impl SkiSoundState {
     }
 }
 
+/// The acoustic perspective at the skier, independent of the volume sliders.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Listener {
+    /// 1 on the helmet or chest, 0 in chase, blended as the camera pulls out.
+    pub worn: f32,
+    /// How far the skier is sheltering behind their hands and shoulders.
+    pub tuck: f32,
+    /// Proximity to passing scenery on the left and right, 0 to 1 per ear.
+    pub passing: [f32; 2],
+    /// The sliding contact is passing over a support beneath the rail.
+    pub support: bool,
+}
+
+impl Listener {
+    fn sanitized(self) -> Self {
+        let unit = |x| clamp_finite(x, 0., 1.);
+        Self {
+            worn: unit(self.worn),
+            tuck: unit(self.tuck),
+            passing: self.passing.map(unit),
+            support: self.support,
+        }
+    }
+}
+
 /// Complete frame-rate state consumed by [`crate::audio::synth::Synth`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SoundState {
@@ -149,6 +175,7 @@ pub struct SoundState {
     pub wind_azimuth: f32,
     /// Head yaw in world space, rad.
     pub head_yaw: f32,
+    pub listener: Listener,
     pub skis: [SkiSoundState; 2],
     pub ambience: Ambience,
     pub volumes: MixVolumes,
@@ -158,6 +185,21 @@ impl SoundState {
     /// Builds a [`SoundState`] from a simulation [`Snapshot`], environment [`Ambience`],
     /// and listener `head_yaw` (radians around `+Y`, `0` facing `+Z`, `+` rotating east/`+X`).
     pub fn from_snapshot(snap: &Snapshot, ambience: Ambience, head_yaw: f32) -> Self {
+        // Offline scenes without a wind bearing use a crosswind for level.
+        let mut state = Self::from_flow(snap, ambience, head_yaw, snap.velocity);
+        state.airspeed = state
+            .speed
+            .hypot(state.ambience.wind_speed * 0.55)
+            .min(120.);
+        state
+    }
+
+    pub(super) fn from_flow(
+        snap: &Snapshot,
+        ambience: Ambience,
+        head_yaw: f32,
+        air: DVec3,
+    ) -> Self {
         let amb = ambience.sanitized();
         let yaw = finite_or_zero(head_yaw);
         let speed = clamp_finite(snap.velocity.length() as f32, 0.0, 120.0);
@@ -169,10 +211,10 @@ impl SoundState {
         let head_right_x = -cy;
         let head_right_z = sy;
 
-        let vx = finite_or_zero(snap.velocity.x as f32);
-        let vz = finite_or_zero(snap.velocity.z as f32);
+        let vx = finite_or_zero(air.x as f32);
+        let vz = finite_or_zero(air.z as f32);
 
-        // Apparent wind direction comes from the direction of travel.
+        // Direction from which the air hits this listener.
         let v_fwd = vx * head_fwd_x + vz * head_fwd_z;
         let v_right = vx * head_right_x + vz * head_right_z;
         let wind_azimuth = if (v_fwd * v_fwd + v_right * v_right) > 0.04 {
@@ -181,23 +223,26 @@ impl SoundState {
             0.0
         };
 
-        // Effective airspeed combines motion speed with a portion of ambient wind.
-        let airspeed = clamp_finite(
-            (speed * speed + (amb.wind_speed * 0.55).powi(2)).sqrt(),
-            0.0,
-            120.0,
-        );
+        let airspeed = clamp_finite(air.length() as f32, 0., 120.);
 
         let airborne = snap.mode == SkierMode::Airborne;
         let crashed = snap.mode == SkierMode::Crashed;
 
+        // Separate the two skis without sending both into one ear when
+        // the body banks a long way from the boots on a pipe wall.
+        let middle = (snap.skis[0].pose.p + snap.skis[1].pose.p) * 0.5;
+        let listener = if snap.skis.iter().all(|k| k.attached) {
+            snap.com.lerp(middle, 0.75)
+        } else {
+            snap.com
+        };
         let mut skis = [SkiSoundState::default(); 2];
         for (i, ski_snap) in snap.skis.iter().enumerate() {
             skis[i] = ski_state_from_snap(
                 ski_snap,
                 i,
                 speed,
-                snap.com,
+                listener,
                 head_right_x,
                 head_right_z,
                 airborne,
@@ -206,6 +251,7 @@ impl SoundState {
             if snap.grind.on && ski_snap.attached && !crashed {
                 skis[i].rail = Some(snap.grind.matter);
                 skis[i].load = clamp_finite(push, 0.0, 8000.0);
+                skis[i].speed = clamp_finite(snap.grind.speed.abs() as f32, 0., 120.);
             }
         }
 
@@ -216,6 +262,10 @@ impl SoundState {
             airspeed,
             wind_azimuth,
             head_yaw: yaw,
+            listener: Listener {
+                tuck: clamp_finite(snap.control.tuck as f32, 0., 1.),
+                ..Listener::default()
+            },
             skis,
             ambience: amb,
             volumes: MixVolumes::default(),
@@ -235,6 +285,7 @@ impl SoundState {
                 std::f32::consts::PI,
             ),
             head_yaw: finite_or_zero(self.head_yaw),
+            listener: self.listener.sanitized(),
             skis: [self.skis[0].sanitized(), self.skis[1].sanitized()],
             ambience: self.ambience.sanitized(),
             volumes: self.volumes.sanitized(),
@@ -246,18 +297,18 @@ fn ski_state_from_snap(
     ski: &SkiSnap,
     index: usize,
     skier_speed: f32,
-    com: firn_sim::glam::DVec3,
+    listener: DVec3,
     head_right_x: f32,
     head_right_z: f32,
     airborne: bool,
 ) -> SkiSoundState {
     let default_pan = if index == 0 { -0.38 } else { 0.38 };
-    let dx = finite_or_zero((ski.pose.p.x - com.x) as f32);
-    let dz = finite_or_zero((ski.pose.p.z - com.z) as f32);
+    let dx = finite_or_zero((ski.pose.p.x - listener.x) as f32);
+    let dz = finite_or_zero((ski.pose.p.z - listener.z) as f32);
     let lateral = dx * head_right_x + dz * head_right_z;
     let pan = if dx.abs() + dz.abs() > 1e-4 {
-        // Exaggerate stereo separation gently so left/right skis remain distinct.
-        (default_pan * 0.65 + (lateral * 1.4).clamp(-0.6, 0.6)).clamp(-0.9, 0.9)
+        // The same boot can be on either side of the lens when riding switch.
+        (lateral * 2.1).clamp(-0.73, 0.73)
     } else {
         default_pan
     };

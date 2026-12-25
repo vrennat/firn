@@ -72,6 +72,7 @@ pub struct PowderConfig {
 /// Skis on steel, plastic and wood, in this order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RailConfig {
+    pub support: f32,
     pub slide: [f32; 3],
     pub knock: [f32; 3],
     pub off: f32,
@@ -87,6 +88,8 @@ pub struct RailConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindConfig {
     pub gain: f32,
+    pub buffet: f32,
+    pub shelter: f32,
     pub onset: f32,
     pub full_speed: f32,
     pub pan: f32,
@@ -137,6 +140,7 @@ pub struct AmbienceConfig {
     pub wind: f32,
     pub full_wind: f32,
     pub foliage: f32,
+    pub pass: f32,
     pub width: f32,
 }
 

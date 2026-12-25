@@ -694,6 +694,15 @@ impl Surface {
         let unit = |v: f32| (v.clamp(-1., 1.) * 32767.).round() as i16;
         for (node, n) in self.nodes.iter().zip(&normals) {
             let (joints, weights) = node.hold.packed();
+            // A jacket and its sleeves share a material. Use the binding
+            // to keep the arms, gloves and poles in a chest camera.
+            let under_lens = joints[0] <= Bone::ClavicleL as u8
+                || joints[0] == Bone::ClavicleR as u8
+                || joints[0] >= Bone::Pack as u8
+                || matches!(
+                    node.slot,
+                    Slot::Pack | Slot::PackTrim | Slot::Scarf | Slot::Hood
+                );
             mesh.vertices.push(SkinVertex {
                 position: node.p.to_array(),
                 normal: [unit(n.x), unit(n.y), unit(n.z), unit(node.open)],
@@ -707,7 +716,7 @@ impl Surface {
                 slot: [
                     node.slot as u8,
                     (node.snow.clamp(0., 1.) * 255.) as u8,
-                    0,
+                    u8::from(under_lens),
                     0,
                 ],
                 joints,

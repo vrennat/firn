@@ -70,6 +70,20 @@ pub(super) fn draw_wardrobe(
         screen.width() / screen.height().max(1.0),
     ];
     let look = session.settings.look;
+    let (at, count) = session.settings.outfits.position(look);
+    if count > 0 {
+        let w = (inner - 132. * scale).min(280. * scale);
+        let area = Rect::from_min_size(
+            pos2(title.x + inner - w, title.y - 2. * scale),
+            vec2(w, 30. * scale),
+        );
+        let keys = match (device, session.pad_style()) {
+            (InputDevice::KeyboardMouse, _) => ["[", "]"],
+            (_, crate::ui::prompts::PadStyle::PlayStation) => ["L2", "R2"],
+            _ => ["LT", "RT"],
+        };
+        picked = history(ctx, theme, area, keys, (at, count), scale);
+    }
     turn_by_hand(ctx, &mut room, stage);
     paint_name(&bg, theme, &look, session.settings.units, stage, scale);
 
@@ -236,6 +250,75 @@ fn height_text(body: Body, units: Units) -> String {
             format!("{} ft {} in", inches / 12, inches % 12)
         }
     }
+}
+
+fn history(
+    ctx: &egui::Context,
+    theme: &UiTheme,
+    area: Rect,
+    keys: [&str; 2],
+    (at, count): (usize, usize),
+    scale: f32,
+) -> Option<Dress> {
+    let mut picked = None;
+    egui::Area::new(egui::Id::unique("outfit_history"))
+        .fade_in(false)
+        .fixed_pos(area.min)
+        .default_size(area.size())
+        .show(ctx, |ui| {
+            let scale = scale.min(area.width() / 248.);
+            let step = 77. * scale;
+            let text = if at == count {
+                format!("EDIT / {count}")
+            } else {
+                format!("{:02} / {count:02}", at + 1)
+            };
+            let (strip, _) = ui.allocate_exact_size(area.size(), egui::Sense::hover());
+            ui.painter().text(
+                strip.center(),
+                Align2::CENTER_CENTER,
+                text,
+                FontId::monospace(13. * scale),
+                theme.text_primary(),
+            );
+            for (x, label, enabled, dress) in [
+                (
+                    strip.left(),
+                    format!("{}  PREV", keys[0]),
+                    at > 0,
+                    Dress::Previous,
+                ),
+                (
+                    strip.right() - step,
+                    format!("NEXT  {}", keys[1]),
+                    at + 1 < count,
+                    Dress::Next,
+                ),
+            ] {
+                let rect = Rect::from_min_size(pos2(x, strip.top()), vec2(step, strip.height()));
+                let id = ui.scope_id().with(x == strip.left());
+                let resp = ui.interact(rect, id, egui::Sense::click());
+                let (fill, ink) = if !enabled {
+                    (theme.well(), theme.text_muted().gamma_multiply(0.55))
+                } else if resp.hovered() {
+                    (theme.accent(), theme.text_dark())
+                } else {
+                    (theme.panel_hi(), theme.accent())
+                };
+                paint_slant_rect(ui.painter(), rect, 5. * scale, fill, Stroke::NONE);
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(13. * scale),
+                    ink,
+                );
+                if enabled && resp.clicked() {
+                    picked = Some(dress);
+                }
+            }
+        });
+    picked
 }
 
 fn draw_tabs(

@@ -1,4 +1,6 @@
 use super::*;
+mod gear;
+mod summary;
 
 pub(super) fn draw_overview(
     ctx: &egui::Context,
@@ -8,11 +10,13 @@ pub(super) fn draw_overview(
     scale: f32,
 ) -> UiCommand {
     let screen = ctx.content_rect();
+    // The two fixed bars share a scale even in a short, wide window.
+    let scale = scale.min(screen.height() / 575.).min(screen.width() / 880.);
     let slide = theme.slide_offset(session.transition_t, scale);
     let units = session.settings.units;
     let mut cmd = UiCommand::None;
 
-    let panel_w = (420.0 * scale).min(screen.width() * 0.39).max(320.0);
+    let panel_w = (420.0 * scale).min(screen.width() * 0.45);
     let panel_x = screen.left() + 24.0 * scale - slide;
     let panel_y = screen.top() + 20.0 * scale;
     let panel_h = screen.height() - 78.0 * scale;
@@ -177,7 +181,7 @@ pub(super) fn draw_overview(
                 theme,
                 px,
                 &dp.name.to_uppercase(),
-                &session.settings.units.height_text(dp.position.y),
+                &units.height_text(dp.position.y.round()),
                 theme.accent_warm(),
                 scale,
             );
@@ -204,6 +208,7 @@ pub(super) fn draw_overview(
         .default_size(vec2(panel_w - 32.0 * scale, panel_h - 28.0 * scale))
         .show(ctx, |ui| {
             let inner_w = panel_w - 32.0 * scale;
+            ui.spacing_mut().item_spacing.y = (4.0 * scale).round_ui();
             ui.set_min_width(inner_w);
             ui.set_max_width(inner_w);
             ui.set_min_height(panel_h - 28.0 * scale);
@@ -256,8 +261,9 @@ pub(super) fn draw_overview(
 
             // Scrollable tab body leaving room for the fixed action footer.
             let scroll = std::mem::take(&mut session.scroll_to_focus);
-            let body_h = (panel_h - 184.0 * scale).max(200.0);
+            let body_h = panel_h - 184.0 * scale;
             egui::ScrollArea::vertical()
+                .id_salt(("overview", session.overview_tab.label()))
                 // Keep the buttons below in one place whatever the tab holds.
                 .auto_shrink(false)
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -270,7 +276,10 @@ pub(super) fn draw_overview(
                             for (i, info) in session.drop_infos.iter().enumerate() {
                                 let sub = format!(
                                     "{}  •  {} vert  •  {}°",
-                                    units.height_text(info.elevation_m.into()),
+                                    info.profile.as_ref().map_or_else(
+                                        || units.height_text(info.elevation_m.into()),
+                                        |p| units.distance_text(p.length_m),
+                                    ),
                                     units.height_text(info.vertical_m.into()),
                                     info.pitch_deg
                                 );
@@ -441,90 +450,10 @@ pub(super) fn draw_overview(
                             }
                         }
                         OverviewTab::GearAndLight => {
-                            ui.label(
-                                RichText::new("SKIS   (LEFT / RIGHT)")
-                                    .size(12.0 * scale)
-                                    .strong()
-                                    .color(theme.accent()),
-                            );
-                            ui.add_space(4.0 * scale);
-                            let ski_desc = [
-                                (
-                                    SkiPreset::Carver,
-                                    "170 cm  •  68 mm waist  •  14 m R  •  Full camber",
-                                ),
-                                (
-                                    SkiPreset::AllMountain,
-                                    "180 cm  •  96 mm waist  •  18 m R  •  Tip rocker",
-                                ),
-                                (
-                                    SkiPreset::Powder,
-                                    "186 cm  •  115 mm waist  •  24 m R  •  Dual rocker",
-                                ),
-                                (
-                                    SkiPreset::Compact,
-                                    "165 cm  •  96 mm waist  •  15 m R  •  Tip rocker",
-                                ),
-                                (
-                                    SkiPreset::Float,
-                                    "195 cm  •  115 mm waist  •  21 m R  •  Tip rocker",
-                                ),
-                            ];
-                            for (ski, desc) in ski_desc {
-                                if !session.settings.progress.ski(ski) {
-                                    continue;
-                                }
-                                let row = slant_menu_button(
-                                    ui,
-                                    theme,
-                                    inner_w - 14.0 * scale,
-                                    48.0 * scale,
-                                    &ski.name().to_uppercase(),
-                                    Some(desc),
-                                    session.settings.ski == ski,
-                                    theme.accent(),
-                                    scale,
-                                );
-                                if scroll && !session.focus_light && session.settings.ski == ski {
-                                    row.scroll_to_me(None);
-                                }
-                                if row.clicked() {
-                                    cmd = UiCommand::SelectSki(ski);
-                                }
-                                ui.add_space(5.0 * scale);
-                            }
-
-                            ui.add_space(10.0 * scale);
-                            ui.label(
-                                RichText::new("TIME OF DAY   (UP / DOWN)")
-                                    .size(12.0 * scale)
-                                    .strong()
-                                    .color(theme.accent_warm()),
-                            );
-                            ui.add_space(4.0 * scale);
-                            for tod in TimeOfDay::ALL {
-                                let sub = format!("Solar time {}", tod.hour_label());
-                                let row = slant_menu_button(
-                                    ui,
-                                    theme,
-                                    inner_w - 14.0 * scale,
-                                    42.0 * scale,
-                                    &tod.label().to_uppercase(),
-                                    Some(&sub),
-                                    session.settings.time_of_day == tod,
-                                    theme.accent_warm(),
-                                    scale,
-                                );
-                                if scroll
-                                    && session.focus_light
-                                    && session.settings.time_of_day == tod
-                                {
-                                    row.scroll_to_me(None);
-                                }
-                                if row.clicked() {
-                                    cmd = UiCommand::SelectTimeOfDay(tod);
-                                }
-                                ui.add_space(4.0 * scale);
+                            let picked =
+                                gear::draw(ui, theme, session, body_h - 3.0 * scale, scale);
+                            if picked != UiCommand::None {
+                                cmd = picked;
                             }
                         }
                     }
@@ -569,87 +498,7 @@ pub(super) fn draw_overview(
             });
         });
 
-    // Bottom-right drop summary telemetry card so the 3D mountain stays wide open.
-    if let Some(info) = session.drop_infos.get(session.settings.drop_index) {
-        let slant = theme.slant * 0.6 * scale;
-        let room_right = (screen.right() - frame_rect.right() - 48.0 * scale).max(240.0 * scale);
-        let card_w = (400.0 * scale).min(screen.width() * 0.44).min(room_right);
-        let pad_x = 18.0 * scale;
-        let pad_y = 14.0 * scale;
-        let text_w = (card_w - pad_x * 2.0 - slant * 0.5).max(120.0 * scale);
-        let title_g = bg.layout(
-            info.name.to_uppercase(),
-            FontId::proportional(16.0 * scale),
-            theme.text_primary(),
-            text_w,
-        );
-        let stats_g = bg.layout(
-            format!(
-                "{} ASL   •   {} VERT   •   {}° PITCH",
-                units.height_text(info.elevation_m.into()),
-                units.height_text(info.vertical_m.into()),
-                info.pitch_deg
-            )
-            .to_uppercase(),
-            FontId::monospace(11.0 * scale),
-            theme.accent_warm(),
-            text_w,
-        );
-        let tagline_g = bg.layout(
-            info.tagline.clone(),
-            FontId::proportional(12.0 * scale),
-            theme.text_muted(),
-            text_w,
-        );
-        let weather = session.active_weather();
-        let footer_g = bg.layout(
-            format!(
-                "{}  •  {}  •  {}",
-                weather.name,
-                session.settings.ski.name(),
-                session.settings.time_of_day.label()
-            ),
-            FontId::proportional(11.5 * scale),
-            theme.accent(),
-            text_w,
-        );
-        let gap_sm = 5.0 * scale;
-        let gap_md = 8.0 * scale;
-        let card_h = pad_y * 2.0
-            + title_g.size().y
-            + gap_sm
-            + stats_g.size().y
-            + gap_md
-            + tagline_g.size().y
-            + gap_md
-            + footer_g.size().y;
-        let card_rect = Rect::from_min_size(
-            pos2(
-                screen.right() - card_w - 24.0 * scale - slant,
-                screen.bottom() - card_h - 52.0 * scale,
-            ),
-            vec2(card_w, card_h),
-        );
-        paint_slant_rect(
-            &bg,
-            card_rect,
-            slant,
-            theme.panel_bg(),
-            Stroke::new(1.5, theme.accent()),
-        );
-        let tx = card_rect.left() + pad_x + slant * 0.35;
-        let mut ty = card_rect.top() + pad_y;
-        let h = title_g.size().y;
-        bg.galley(pos2(tx, ty), title_g, theme.text_primary());
-        ty += h + gap_sm;
-        let h = stats_g.size().y;
-        bg.galley(pos2(tx, ty), stats_g, theme.accent_warm());
-        ty += h + gap_md;
-        let h = tagline_g.size().y;
-        bg.galley(pos2(tx, ty), tagline_g, theme.text_muted());
-        ty += h + gap_md;
-        bg.galley(pos2(tx, ty), footer_g, theme.accent());
-    }
+    summary::draw(&bg, theme, session, screen, scale);
 
     paint_prompt_bar(
         ctx,

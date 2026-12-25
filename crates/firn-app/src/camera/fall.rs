@@ -209,7 +209,12 @@ impl Witness {
                 best = (score, k);
             }
         }
-        self.dodge += (best.1 - self.dodge) * soft(3.5);
+        // A gap between branches can move from one side of the trunk to
+        // the other in a single frame. Share one angular speed limit with
+        // the orbit following the slide, including when both turn together.
+        let follow = self.swing * dt;
+        let turn = follow + (best.1 - self.dodge) * soft(3.5);
+        self.dodge += turn.clamp(-1.65 * dt, 1.65 * dt) - follow;
         let mut eye = place(self.dodge);
         // Over the rim of the pit and over any bump on the way.
         let mut lift: f64 = 0.;

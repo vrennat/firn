@@ -545,7 +545,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
     let lit = softSunlight(t.p, n, deep) * shade;
     let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .30, deep) * cavity);
-    let sky = frame.ambient.rgb * svf * (skyOn(n) + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
+    let sky = frame.ambient.rgb * svf * (skyOn(n) + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*daylight();
     let light = frame.direct.rgb * glow;
     // Scraping soft snow exposes cooler, higher-gloss firm/icy subsurface base inside heavily carved lanes.
     let scrapedSub = smoothstep(.018, .085, packed) * (1. - smoothstep(.005, .026, dug.loose)) * (1. - rock) * (1. - blur);
@@ -568,26 +568,28 @@ fn surfaceColor(t:Tile)->vec4f{
         );
     }
     let absorb = vec3f(.42, .19, .03);
-    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), absorb, deep));
     // Contrast at the scale of a turn survives even in open shade.
     let grooming = cord*(.145*stripes - .095*joinLine + .035*sin(6.2831853*lanePhase));
     let reliefTone = (bank.y-.5)*(.13*powder+.21*wind) + .18*crust*plates;
-    color *= 1. + intact*(grooming + reliefTone);
+    let toned = (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder))
+        * (1. + intact*(grooming + reliefTone));
+    var color = tint * (sky + light) * toned * (1. - cavity * mix(vec3f(.34), absorb, deep));
     let facing = dot(hill.xz, sun.xz);
     color *= 1. + (1.-rock)*lit*clamp(.24*facing,-.12,.10);
     // Multi-scattered glacier-cyan fill trapped in shaded powder trenches and hollows.
     color += vec3f(.10, .32, .54) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
     // Realtime alpine IBL Fresnel reflection replaces hardcoded cyan tint so glazed snow & ice match the live sky.
     let envRef = envReflect(reflect(-v, n), clamp(.44 - gloss * .36, .06, .46)) * svf;
-    color += mix(vec3f(.68, .85, .98), envRef, .78) * fresnel * (.08 + gloss * .42 + ice * .22) + lit * shine;
+    color += mix(vec3f(.68, .85, .98) * daylight(), envRef, .78) * fresnel * (.08 + gloss * .42 + ice * .22) + lit * shine;
     // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
     let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., flute) * (.45 * wind + .25 * powder) * relief);
     let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
         * pow(saturate(dot(v, -sun)), 2.5)
         * ((.055 + .14 * powder) * lit + .22 * crest * (1. - blur) * (.22 + .78 * lit) * smoothstep(-.38, .35, dot(n, sun)));
-    color += sss * (1. - rock);
-    color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit);
-    color += tint * warmLamps(t.p, n, gloss);
+    color += sss * (1. - rock)*daylight();
+    color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit)*daylight();
+    let localLight = warmLamps(t.p, n, gloss);
+    color += tint * localLight * toned * (1.-.34*cavity);
     color *= 1.+.10*crumb.y;
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     if blur>0. {color*=mix(vec3f(1.),stainTint(stain(p,pixelFoot,drawn),dist),blur);}
@@ -595,13 +597,14 @@ fn surfaceColor(t:Tile)->vec4f{
     // Dipping beds intersect subvertical joints. Project independently
     // of the horizontal snow UV so vertical walls retain their detail.
     if rock>.01 {
-        let q=vec2f(w.x+.64*w.z,w.y+.12*w.x-.19*w.z);
+        let plane=cliffBlend(ground);
+        let q=vec3f(w.x+.17*w.y,w.y+.12*w.x-.19*w.z,w.z-.21*w.y);
         let fault=field(w.xz*.16);
-        let seam=field(q*vec2f(.39,.13)+fault.xy);
-        let grit=field(q*vec2f(2.3,3.8)+seam.zw);
+        let seam=cliffField(q*vec3f(.39,.13,.39)+fault.xyz,plane);
+        let grit=cliffField(q*vec3f(2.6,3.8,2.6)+seam.zwx,plane);
         let tilt=q.y+fault.x*2.8+.57*seam.y+.15*grit.x;
-        let bed=field(vec2f(q.x*.21,tilt*.76)+seam.yz);
-        let split=field(vec2f((q.x-w.y*.24)*1.2,tilt*.26)+grit.xy*.13);
+        let bed=cliffField(vec3f(q.x*.42,tilt*.76,q.z*.42)+seam.yzx,plane);
+        let split=cliffField(vec3f(w.x-w.y*.24,tilt*.26,w.z+w.y*.18)+grit.xyz*.13,plane);
         let blur=clamp(footprint*.36,.026,.23);
         let joint=mix(1.,smoothstep(0.,blur,abs(split.x-.43)),.72*seam.x)
             *smoothstep(.0,blur*.72,abs(bed.y-.38));
@@ -610,7 +613,7 @@ fn surfaceColor(t:Tile)->vec4f{
         let stone=mix(vec3f(.026,.037,.059),vec3f(.281,.209,.164),flake)*(.56+.44*joint);
         let ledge=shelf*smoothstep(.51,.71,t.normal.y*.57+seam.x*.36+grit.y*.23);
         let cover=smoothstep(.36,.68,rock+.25*(grit.x-.5)+.24*(seam.z-.5));
-        let face=mix(stone*(sky*1.6+light),sky+frame.direct.rgb*(.42*lit),ledge);
+        let face=mix(stone*(sky*1.6+light+localLight),sky+frame.direct.rgb*(.42*lit)+localLight,ledge);
         color=mix(color,face,cover);
     }
     let haze=air(t.p,mix(color,landscape,far));

@@ -19,19 +19,24 @@ pub(super) fn draw_controls(
     } else {
         "Hold to restart the run"
     };
-    let rows: [(PromptGlyph, &str); 16] = [
-        (PromptGlyph::Turn, "Turn: tip and steer the skis"),
-        (PromptGlyph::Go, "Go: push off, then tuck for speed"),
-        (PromptGlyph::Slow, "Slow down. While turning: hard stop"),
-        (PromptGlyph::Pop, "Crouch, then flick up: pop"),
-        (PromptGlyph::Shift, "Throw your weight there"),
-        (PromptGlyph::Spin, "Hold as you pop: spin"),
-        (PromptGlyph::Flip, "Hold as you pop: flip. Let go to land"),
+    let rows = [
+        (PromptGlyph::Turn, "Steer and carve"),
+        (PromptGlyph::Go, "Push off, then tuck for speed"),
+        (PromptGlyph::Slow, "Wedge to slow down. Steer hard to stop"),
+        (PromptGlyph::Switch, "Ski backwards or turn forward again"),
+        (PromptGlyph::Pop, "Crouch, then pop off snow or a rail"),
+        (PromptGlyph::Shift, "Shift your weight"),
         (
-            PromptGlyph::Grab,
-            "In the air, hold: grab a ski. Let go to land",
+            PromptGlyph::Spin,
+            "Hold at takeoff to spin. Land a 180 in switch",
         ),
+        (
+            PromptGlyph::Flip,
+            "Pull back or push forward in the air to flip",
+        ),
+        (PromptGlyph::Grab, "Grab in the air. Release before landing"),
         (PromptGlyph::Stand, "Stand tall"),
+        (PromptGlyph::Turn, "On a rail, tap to swap or hold to exit"),
         (PromptGlyph::HoldRestart, restart),
         (PromptGlyph::SetPin, "Drop a pin to restart from"),
         (PromptGlyph::Look, "Look around"),
@@ -41,9 +46,13 @@ pub(super) fn draw_controls(
         (PromptGlyph::Navigate, "Move through menus"),
     ];
 
-    let top = panel.top() + 76.0 * scale;
-    let bottom = panel.bottom() - 118.0 * scale;
+    let top = panel.top() + 66.0 * scale;
+    let bottom = panel.bottom() - 108.0 * scale;
     let row_h = (bottom - top - 24.0 * scale) / rows.len() as f32;
+    // Keycaps are 21 points tall. At large UI sizes on short displays
+    // the panel runs out of room before the controls do.
+    let keys = scale.min(row_h / 23.);
+    let text_size = (14.0 * scale).min(row_h * 0.74);
     let columns = [left, left + width * 0.23, left + width * 0.48];
     let style = session.pad_style();
     let pad_name = match style {
@@ -83,19 +92,18 @@ pub(super) fn draw_controls(
             (columns[0], InputDevice::Gamepad),
             (columns[1], InputDevice::KeyboardMouse),
         ] {
-            paint_badge(&bg, theme, pos2(x, y), glyph, d, style, scale);
+            paint_badge(&bg, theme, pos2(x, y), glyph, d, style, keys);
         }
         bg.text(
             pos2(columns[2], y),
             Align2::LEFT_CENTER,
             action,
-            FontId::proportional(14.0 * scale),
+            FontId::proportional(text_size),
             theme.text_primary(),
         );
     }
 
-    let tip =
-        "Turning is all you need. Let go to glide straight, and turn across the hill to slow down.";
+    let tip = "In a pipe, pop as you climb the wall. Start your spin or flip as you clear the lip.";
     bg.text(
         pos2(left, panel.bottom() - 90.0 * scale),
         Align2::LEFT_CENTER,

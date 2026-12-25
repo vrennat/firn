@@ -124,7 +124,7 @@ fn reach(model: Model, tall: f32) -> f32 {
     use Model::*;
     match model {
         // Their light shows from far away.
-        Lantern | PaperLantern => 1100.,
+        Lantern | PaperLantern | Floodlight => 1100.,
         Hut | RimeHut | Refuge | Barn | Chalet | Church => 5000.,
         Mast | GondolaTower | Pylon | Station | Bell | Cabin => 3200.,
         Bush | Straw | Sapling | Stump => 190. * tall.max(0.5),
@@ -240,6 +240,7 @@ impl Scenery {
             let s = t.size;
             let right = DVec2::new(t.front.y, -t.front.x);
             let lamp = match t.model {
+                Model::Floodlight => Some((t.position + DVec3::Y * (9.6 * s), -(s as f32))),
                 Model::Lantern => Some((
                     t.position + DVec3::new(right.x * 0.66, 2.24, right.y * 0.66) * s,
                     1.05 * s as f32,
@@ -298,18 +299,21 @@ impl Scenery {
         };
         unit * t.size as f32
     }
-    /// Up to sixteen closest warm light sources around `eye`, as `(rel_xyz, strength)`.
-    /// `glow` is how much of their light is left beside that of the day: none of it
-    /// shows on sunlit snow.
-    pub fn nearest_lamps(&self, eye: DVec3, glow: f32) -> [Vec4; 16] {
-        if glow <= 0. {
+    /// Closest lights in camera space. Negative strength marks the downward
+    /// floods along the pistes. Only the lanterns are on in a daytime storm.
+    pub fn nearest_lamps(&self, eye: DVec3, storm: f32, night: bool) -> [Vec4; 16] {
+        if !night && storm <= 0. {
             return [Vec4::ZERO; 16];
         }
+        let glow = if night { 1. } else { storm };
         const MAX_DIST_SQ: f64 = 145.0 * 145.0;
         let mut candidates: Vec<(f32, Vec4)> = self
             .lamps
             .iter()
             .filter_map(|&(pos, strength)| {
+                if !night && strength < 0. {
+                    return None;
+                }
                 let rel = pos - eye;
                 let d2 = rel.length_squared();
                 (d2 <= MAX_DIST_SQ).then(|| (d2 as f32, rel.as_vec3().extend(strength * glow)))

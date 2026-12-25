@@ -29,7 +29,7 @@ pub struct Shown {
 struct Skier {
     /// Place of the rig before the camera, and snow on the clothes.
     origin: Vec4,
-    /// How solid the skier is, and three spare.
+    /// Opacity, airspeed, snow from a fall, wearer of the camera.
     state: Vec4,
     /// Unit dual quaternions `[real, dual]` for each bone (`x, y, z, w`).
     bones: [[Vec4; 2]; MAX_BONES],
@@ -191,7 +191,7 @@ impl Skiers {
         // Clothes take a few milliseconds to make. The first skier, the
         // player's own, gets them at once; the others wait for their turn.
         let mut spare = 1;
-        for skier in shown {
+        for (index, skier) in shown.into_iter().enumerate() {
             if skier.fade <= 0. {
                 continue;
             }
@@ -242,7 +242,12 @@ impl Skiers {
 
             let mut data = Skier {
                 origin: at.extend(cling),
-                state: Vec4::new(skier.fade.min(1.), place.airspeed, place.crash_cake, 0.),
+                state: Vec4::new(
+                    skier.fade.min(1.),
+                    place.airspeed,
+                    place.crash_cake,
+                    f32::from(index == 0 && !skier.on_plinth),
+                ),
                 bones: [[Vec4::W, Vec4::ZERO]; MAX_BONES],
                 table: place.table,
             };

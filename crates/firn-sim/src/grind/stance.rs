@@ -68,7 +68,7 @@ impl Grind {
             self.yaw * share
         };
         let (c, d) = (cos(yaw), sin(yaw));
-        look_rotation(f.along * c + f.left * d, f.up) * DQuat::from_rotation_x(bend)
+        look_rotation(self.orient(f.along * c + f.left * d), f.up) * DQuat::from_rotation_x(bend)
     }
 
     /// What the muscles should do to stand on the rail, or to get ready for it.

@@ -105,6 +105,10 @@ pub struct RideTuning {
     #[serde(default = "no_flick")]
     pub flick: f64,
     pub held: f64,
+    /// Minimum flight for a turn over the lip, s. A short unweighting
+    /// halfway up a wall must not spend the throw. Old logs had no limit.
+    #[serde(default)]
+    pub trick_air: f64,
     /// The pace of a spin there, of one against the turn of a plain air, and of a flip:
     /// how much of the flight is left out, s, the pace over the one that would just come
     /// round in the rest, and the slowest and the fastest, in a tuck, rad/s. Round is for
@@ -132,11 +136,12 @@ impl Default for RideTuning {
     fn default() -> Self {
         Self {
             swing: 1.2,
-            flick: 0.25,
+            flick: 0.6,
             held: 0.1,
+            trick_air: 0.8,
             spin: [0.35, 1.17, 2.5, 7.0],
             against: [0.35, 1.05, 1.8, 7.0],
-            flip: [0.45, 1.05, 2.2, 7.5],
+            flip: [0.45, 1.085, 2.2, 7.5],
             half: [0.4, 1.2],
             tidy: [9.0, 0.25, 0.4],
             across: [0.5, 0.7],

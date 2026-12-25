@@ -492,6 +492,8 @@ pub struct Shape {
     /// Middle and radius of the circle that holds all of it.
     middle: (f64, f64),
     reach: f64,
+    /// Half extents in the shape's own axes. A pipe can be much longer than wide.
+    half_size: (f64, f64),
 }
 
 impl Shape {
@@ -549,6 +551,7 @@ impl Shape {
             fall,
             middle,
             reach,
+            half_size: (long, half),
         })
     }
 
@@ -563,6 +566,17 @@ impl Shape {
     /// The circle that holds all of it: middle and radius.
     pub fn circle(&self) -> ((f64, f64), f64) {
         (self.middle, self.reach)
+    }
+
+    /// How far the point is past the nearest side of the enclosing box.
+    /// Negative inside. Unlike a circle this leaves neighbouring pistes alone.
+    pub(crate) fn outside(&self, x: f64, z: f64) -> f64 {
+        let (x, z) = (x - self.middle.0, z - self.middle.1);
+        let (a, b) = self.down;
+        fmax(
+            fabs(x * a + z * b) - self.half_size.0,
+            fabs(z * a - x * b) - self.half_size.1,
+        )
     }
 
     /// Metres down the shape and to the left.

@@ -396,7 +396,7 @@ fn daylight(renderer: &mut Renderer) {
     let time = time.and_then(|name| ron::from_str(&name).ok());
     let time = time.unwrap_or(crate::settings::TimeOfDay::Dawn);
     let cfg = &mut renderer.cfg;
-    (cfg.sun, cfg.direct, cfg.ambient, cfg.exposure) = time.lighting();
+    time.apply(cfg);
     if std::env::var("SHADE").is_ok() {
         cfg.sun = [0.1, 0.17, -0.98];
     }

@@ -1,0 +1,33 @@
+#!/bin/bash
+# Build a local, ad-hoc signed copy. Leave installation to the owner of the Mac.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+if [[ $(uname -s) != Darwin ]]; then
+    echo "Build this bundle on a Mac." >&2
+    exit 1
+fi
+
+target=${CARGO_TARGET_DIR:-target}
+cargo build --locked --release -p firn-app --bin firn-app --target-dir "$target"
+binary="$target/release/firn-app"
+arch=$(lipo -archs "$binary")
+dest=dist/Freestyle
+mkdir -p "$dest"
+name="Firn Freestyle.app"
+bundle="$dest/$name"
+archive="Firn-Freestyle-Mac-$arch.zip"
+
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+cp "$binary" "$bundle/Contents/MacOS/Firn"
+cp packaging/macos/Firn.icns "$bundle/Contents/Resources/"
+cp packaging/macos/Info.plist "$bundle/Contents/"
+plutil -lint "$bundle/Contents/Info.plist"
+codesign --force --sign - --timestamp=none "$bundle"
+codesign --verify --deep --strict "$bundle"
+
+cd "$dest"
+ditto -c -k --keepParent "$name" "$archive"
+shasum -a 256 "$archive" > "$archive.sha256"
+shasum -a 256 -c "$archive.sha256"
+echo "$PWD/$archive"

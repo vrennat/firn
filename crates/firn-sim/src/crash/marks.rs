@@ -136,6 +136,7 @@ pub fn press(tiles: &mut SnowTiles, mark: &SkiMark) {
             if tiles.cell(q.x, q.z).packed < depth {
                 tiles.edit(q.x, q.z, |cell| {
                     cell.packed = depth;
+                    cell.churned = true;
                     cell.loose = 0.;
                 });
             }

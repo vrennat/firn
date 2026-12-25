@@ -436,4 +436,10 @@ impl Park {
     pub(crate) fn again(&self, x: f64, z: f64) -> Spawn {
         self.nearest(x).0.again(z)
     }
+
+    /// The part of a lane where holding restart goes back to the start.
+    pub fn on_runout(&self, x: f64, z: f64) -> bool {
+        let (track, past) = self.nearest(x);
+        past <= 0. && track.features().last().is_some_and(|f| z >= f.end + BELOW)
+    }
 }

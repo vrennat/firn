@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn rolls_vary_the_kit_and_keep_fitted_parts_together() {
+    let mut codes = std::collections::HashSet::new();
+    for seed in 0..512 {
+        let look = Look::random(seed);
+        let matching = |parts: &[Part]| {
+            presets().iter().any(|preset| {
+                parts
+                    .iter()
+                    .all(|&part| look.part(part).style == preset.look.part(part).style)
+            })
+        };
+        assert!(matching(&[Part::Jacket, Part::Trousers, Part::Pack]));
+        assert!(matching(&[
+            Part::Headwear,
+            Part::Eyewear,
+            Part::Hair,
+            Part::Face,
+            Part::Scarf
+        ]));
+        let hair = look.part(Part::Hair).dyes;
+        assert!((56..64).contains(&hair[0].0));
+        if matches!(look.part(Part::Face).style, 1 | 4) {
+            assert_eq!(look.part(Part::Face).dyes, hair);
+        }
+        assert!(codes.insert(look.code()), "repeated outfit for seed {seed}");
+    }
+}
+
+#[test]
 fn every_look_survives_its_code() {
     for look in (0..500)
         .map(Look::random)

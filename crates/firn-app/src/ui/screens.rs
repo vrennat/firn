@@ -1024,6 +1024,74 @@ fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
+fn all_six_times_and_three_skis_can_be_selected_above_drop_in() {
+    use crate::settings::UiSize;
+    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    session.settings.choose_place(crate::settings::TEST_HILL);
+    session.apply_command(UiCommand::GoOverview);
+    session.transition_t = 1.;
+    session.apply_command(UiCommand::SelectOverviewTab(OverviewTab::GearAndLight));
+    for size in [
+        vec2(640., 580.),
+        vec2(960., 540.),
+        vec2(1066., 884.),
+        vec2(1280., 720.),
+        vec2(1512., 949.),
+        vec2(1920., 1080.),
+    ] {
+        for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
+            session.settings.ui_size = ui_size;
+            let ctx = egui::Context::default();
+            painted(&ctx, &mut session, size, vec![]);
+            let (text, _) = painted(&ctx, &mut session, size, vec![]);
+            let find = |label: &str| {
+                text.iter()
+                    .find(|(s, _)| s == label)
+                    .unwrap_or_else(|| panic!("missing {label} at {size:?} {ui_size:?}"))
+                    .1
+            };
+            let bottom = find("DROP IN").top();
+            let visible = Rect::from_min_max(Pos2::ZERO, pos2(size.x * 0.5, bottom));
+            let lights = TimeOfDay::ALL
+                .into_iter()
+                .map(|t| (t.label(), UiCommand::SelectTimeOfDay(t)));
+            let skis = SkiPreset::ALL
+                .into_iter()
+                .map(|s| (s.name(), UiCommand::SelectSki(s)));
+            for (label, command) in lights.chain(skis) {
+                let rect = find(label);
+                assert!(
+                    visible.contains_rect(rect),
+                    "{label} {rect:?} at {size:?} {ui_size:?}"
+                );
+                let pos = rect.center();
+                let click = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                painted(
+                    &ctx,
+                    &mut session,
+                    size,
+                    vec![egui::Event::PointerMoved(pos)],
+                );
+                painted(&ctx, &mut session, size, vec![click(true)]);
+                let picked = painted(&ctx, &mut session, size, vec![click(false)]).1;
+                assert_eq!(picked, command, "{label} at {size:?} {ui_size:?}");
+                session.apply_command(picked);
+                if let UiCommand::SelectTimeOfDay(time) = command {
+                    assert!(visible.contains_rect(find(time.hour_label())));
+                    assert_eq!(session.render_cfg.night, time == TimeOfDay::Night);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
 fn narrow_overview_layout_draws_with_valid_panel_bounds() {
     let mut session = GameSession::new_sync(Default::default(), false).unwrap();
     session.settings.choose_place(crate::settings::TEST_HILL);

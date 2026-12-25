@@ -289,6 +289,28 @@ pub fn pole(k: &mut Kit) {
     k.bar(v(0., 1.55, 0.), v(0., 1.72, 0.), 0.036, 0.036, 5, YELLOW);
 }
 
+/// Padded mast with a service box, two outriggers and snow hoods.
+pub fn floodlight(k: &mut Kit) {
+    k.bar(v(0., -0.72, 0.), v(0., 9.86, 0.), 0.16, 0.10, 8, STEEL);
+    k.bar(v(0., -0.3, 0.), v(0., 1.93, 0.), 0.26, 0.26, 10, ORANGE);
+    for y in [0.44, 1.56] {
+        k.bar(v(0., y, 0.), v(0., y + 0.11, 0.), 0.265, 0.265, 10, BLACK);
+    }
+    k.block(v(0., 3.24, -0.19), v(0.37, 0.64, 0.26), 0., STEEL);
+    k.block(v(0., 9.15, 0.), v(2.95, 0.12, 0.16), 0., STEEL);
+    for side in [-1., 1.] {
+        let x = side * 0.89;
+        k.bar(v(0., 8.11, 0.), v(x, 9.15, 0.), 0.055, 0.055, 5, STEEL);
+        k.block(v(x, 9.6, 0.), v(1.03, 0.8, 0.58), 0., BLACK);
+        k.block(v(x, 10.04, 0.), v(1.13, 0.13, 0.77), 0., SNOW);
+        let glass = [1., 0.85, 0.62, -4.];
+        for z in [-0.3, 0.3] {
+            k.block(v(x, 9.61, z), v(0.89, 0.61, 0.03), 0., glass);
+        }
+        k.block(v(x, 9.19, 0.), v(0.89, 0.035, 0.53), 0., glass);
+    }
+}
+
 /// A lamp on a wooden post, lit day and night.
 pub fn lantern(k: &mut Kit) {
     k.bar(v(0., -0.6, 0.), v(0., 2.9, 0.), 0.085, 0.07, 6, TIMBER);

@@ -283,13 +283,10 @@ struct Triggers {
 impl Triggers {
     /// None for every other pad, and before macOS 12.3.
     fn of(controller: &AnyObject) -> Option<Self> {
-        let class = AnyClass::get(c"GCDualSenseGamepad")?;
         // SAFETY: `extendedGamepad` is a nullable property of every `GCController`.
         let pad: Option<Retained<AnyObject>> = unsafe { msg_send![controller, extendedGamepad] };
         let pad = pad?;
-        // SAFETY: every Objective-C object answers `isKindOfClass:`.
-        let fits: Bool = unsafe { msg_send![&*pad, isKindOfClass: class] };
-        if !fits.as_bool() {
+        if !crate::controls::macos::dualsense(&pad) {
             return None;
         }
         // SAFETY: both are non-null properties of `GCDualSenseGamepad`, checked above.
@@ -396,8 +393,8 @@ impl MacOsSink {
         self.triggers = Triggers::of(&controller);
         self.rig = device_haptics(&controller).and_then(|h| build_rig(&h));
         if self.is_connected() {
-            let name =
-                controller_vendor_name(&controller).unwrap_or_else(|| "Game Controller".to_owned());
+            let name = crate::controls::macos::vendor_name(&controller)
+                .unwrap_or_else(|| "Game Controller".to_owned());
             log::info!(
                 "'{name}' rumble {} adaptive triggers {}",
                 self.rig.is_some(),
@@ -553,14 +550,6 @@ fn find_active_controller() -> Option<Retained<AnyObject>> {
 fn device_haptics(ctrl: &AnyObject) -> Option<Retained<AnyObject>> {
     // SAFETY: `ctrl` is a GCController with a nullable GCDeviceHaptics property.
     unsafe { msg_send![ctrl, haptics] }
-}
-
-fn controller_vendor_name(ctrl: &AnyObject) -> Option<String> {
-    let ns: Option<Retained<NSString>> = {
-        // SAFETY: `ctrl` conforms to `GCDevice` which provides nullable `vendorName` (`NSString*`).
-        unsafe { msg_send![ctrl, vendorName] }
-    };
-    ns.map(|name| name.to_string())
 }
 
 fn build_rig(device_haptics: &AnyObject) -> Option<EngineRig> {

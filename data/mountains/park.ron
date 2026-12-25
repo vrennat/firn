@@ -235,6 +235,19 @@
             (what: Bell, at: At(300, 696), size: 1.3),
         ],
         rows: [
+            // Stagger the masts across the lanes. Leave Cliffs and Wind Lips
+            // unlit for a run by moonlight and headlamp.
+            (what: Floodlight, line: 0, from: 20, to: 585, every: 42, sides: [-17, 17]),
+            // Ribbon's banks swing farther toward First Flights on the runout.
+            (what: Floodlight, line: 1, from: 35, to: 570, every: 39, sides: [25, -28]),
+            (what: Floodlight, line: 2, from: 18, to: 598, every: 42, sides: [-17, 17]),
+            (what: Floodlight, line: 3, from: 23, to: 568, every: 35, sides: [17, -17]),
+            (what: Floodlight, line: 4, from: 18, to: 513, every: 34, sides: [-25, 25]),
+            (what: Floodlight, line: 5, from: 19, to: 600, every: 40, sides: [17, -17]),
+            (what: Floodlight, line: 6, from: 17, to: 587, every: 44, sides: [18.5, -18.5]),
+            (what: Floodlight, line: 7, from: 30, to: 610, every: 42, sides: [-15, 15]),
+            (what: Floodlight, line: 9, from: 16, to: 590, every: 40, sides: [24, -24]),
+            (what: Floodlight, line: 10, from: 16, to: 570, every: 40, sides: [17, -17]),
             (what: Lantern, line: 5, from: 28, to: 620, every: 46, sides: [21, -21]),
             (what: Lantern, line: 7, from: 28, to: 560, every: 48, sides: [18, -18]),
             (what: Lantern, line: 9, from: 28, to: 580, every: 46, sides: [20, -20]),

@@ -7,7 +7,7 @@ use super::impacts::{Bank, Kind};
 use super::snow::{Ski, Wind};
 use super::voices::{AirborneGate, CONTROL_BLOCK, Mountain, TailEchoQueue};
 use crate::audio::config::AudioConfig;
-use crate::audio::dsp::{MasterBus, Smoother};
+use crate::audio::dsp::{AttackRelease, MasterBus, Smoother};
 use crate::audio::params::{EventQueue, SoundEvent, SoundState};
 
 /// Source PCM sample rate, Hz.
@@ -24,6 +24,7 @@ pub struct Synth {
     prev_ski_load: [f32; 2],
     last_bump_dist_m: [f64; 2],
     tail_echoes: TailEchoQueue,
+    over_support: bool,
     // Voices
     skis: [Ski; 2],
     wind: Wind,
@@ -32,6 +33,8 @@ pub struct Synth {
     ui: Bank,
     // Gates & mix smoothers
     airborne_gate: AirborneGate,
+    impact_level: AttackRelease,
+    close: Smoother,
     pause_gate: Smoother,
     master_vol: Smoother,
     snow_vol: Smoother,
@@ -59,6 +62,7 @@ impl Synth {
             prev_ski_load: [0.0; 2],
             last_bump_dist_m: [-10.0; 2],
             tail_echoes: TailEchoQueue::new(),
+            over_support: false,
             skis: [Ski::new(sr, &config, 10), Ski::new(sr, &config, 32)],
             wind: Wind::new(sr, &config),
             ambience: Mountain::new(sr, &config),
@@ -70,6 +74,8 @@ impl Synth {
                 config.airborne_recover_ms,
             ),
             pause_gate: Smoother::new(1.0, config.pause_ms * 0.001, sr),
+            impact_level: AttackRelease::new(0., 0.004, 0.105, sr),
+            close: Smoother::new(0., 0.045, sr),
             master_vol: Smoother::new(initial.volumes.master, smooth_s, sr),
             snow_vol: Smoother::new(initial.volumes.snow, smooth_s, sr),
             wind_vol: Smoother::new(initial.volumes.wind, smooth_s, sr),
@@ -84,6 +90,12 @@ impl Synth {
     }
 
     pub fn set_state(&mut self, state: SoundState) {
+        // A shovel mark on the approach cannot reach a tail on the far side.
+        if !self.state.airborne && state.airborne
+            || self.state.skis[0].rail.is_none() && state.skis[0].rail.is_some()
+        {
+            self.tail_echoes = TailEchoQueue::new();
+        }
         self.state = state.sanitized();
         self.control_countdown = 0;
     }
@@ -137,17 +149,20 @@ impl Synth {
     }
 
     fn update_control(&mut self) {
-        let smooth_s = (self.config.param_smooth_ms * 1e-3).clamp(0.002, 0.25);
-        self.master_vol
-            .set_time_constant(smooth_s, self.sample_rate);
-        self.snow_vol.set_time_constant(smooth_s, self.sample_rate);
-        self.wind_vol.set_time_constant(smooth_s, self.sample_rate);
-        self.ambience_vol
-            .set_time_constant(smooth_s, self.sample_rate);
-        self.ui_vol.set_time_constant(smooth_s, self.sample_rate);
-
-        self.wind
-            .update(self.state.airspeed, self.state.wind_azimuth, &self.config);
+        self.wind.update(&self.state, &self.config);
+        let support = self.state.listener.support && !self.state.airborne;
+        if support && !self.over_support {
+            let [a, b] = self.state.skis;
+            if let Some(matter) = a.rail.or(b.rail) {
+                self.impacts.support(
+                    matter,
+                    a.speed.max(b.speed),
+                    (a.load + b.load) * 0.5,
+                    &self.config.rail,
+                );
+            }
+        }
+        self.over_support = support;
         let tail = &self.config.tail_echo;
         let (threshold, spacing, rut_gain) = (
             tail.load_bump_threshold_n,
@@ -157,8 +172,9 @@ impl Synth {
         for i in 0..2 {
             let ski = self.state.skis[i];
             self.skis[i].update(&ski, &self.config);
-            if !self.state.airborne && self.skis[i].fracture(&ski, self.ski_dist_m[i], &self.config)
-            {
+            let on_snow =
+                ski.attached && !self.state.airborne && ski.load > 0. && ski.rail.is_none();
+            if on_snow && self.skis[i].fracture(&ski, self.ski_dist_m[i], &self.config) {
                 let c = &self.config.impacts;
                 self.contact(
                     i,
@@ -168,8 +184,6 @@ impl Synth {
             }
             let prev = self.prev_ski_load[i];
             let delta = ski.load - prev;
-            let on_snow =
-                ski.attached && !self.state.airborne && ski.load > 0. && ski.rail.is_none();
             if on_snow
                 && ski.speed > 0.
                 && prev > 0.
@@ -187,10 +201,13 @@ impl Synth {
         }
 
         let tail = &self.config.tail_echo;
-        let loads = self
-            .state
-            .skis
-            .map(|s| if s.attached { s.load } else { 0. });
+        let loads = self.state.skis.map(|s| {
+            if s.attached && s.rail.is_none() {
+                s.load
+            } else {
+                0.
+            }
+        });
         self.tail_echoes.poll(
             self.ski_dist_m,
             loads,
@@ -228,7 +245,7 @@ impl Synth {
         let target_ui = self.state.volumes.ui * self.config.ui_gain;
 
         let steps = self.state.skis.map(|s| {
-            if !self.state.airborne && s.attached && s.load > 0. {
+            if !self.state.airborne && s.attached && s.load > 0. && s.rail.is_none() {
                 f64::from(s.speed * dt)
             } else {
                 0.
@@ -258,13 +275,19 @@ impl Synth {
             let (rl, rr) = self.skis[1].next(&self.config);
             let (il, ir) = self.impacts.next();
             let slide = self.ambience.slide();
-            let snow_scale = air_gate * s_vol * pause_g;
-            let snow_l = (ll + rl + il + slide) * snow_scale;
-            let snow_r = (lr + rr + ir + slide) * snow_scale;
+            // Let the last strike ring out over a jump. Make space for
+            // the transient without pumping the menu or the distant air.
+            let close = self.close.step(self.state.listener.worn);
+            let loud = ((il.abs() + ir.abs()) * s_vol * 2.).min(1.);
+            let focus = self.impact_level.step(loud);
+            let contact = air_gate * (1. - 0.24 * focus);
+            let snow_scale = s_vol * pause_g * (1. + 0.09 * close);
+            let snow_l = ((ll + rl + slide) * contact + il) * snow_scale;
+            let snow_r = ((lr + rr + slide) * contact + ir) * snow_scale;
 
             // Wind bus (remains active in the air so takeoff feels like weightless silence).
             let (wl, wr) = self.wind.next();
-            let wind_scale = w_vol * pause_g;
+            let wind_scale = w_vol * pause_g * (1. - 0.38 * focus);
             let wind_l = wl * wind_scale;
             let wind_r = wr * wind_scale;
 

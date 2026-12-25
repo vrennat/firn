@@ -63,10 +63,6 @@ impl Smoother {
         }
     }
 
-    pub fn set_time_constant(&mut self, time_constant_s: f32, sample_rate: f32) {
-        self.coeff = one_pole_coeff(time_constant_s, sample_rate);
-    }
-
     #[cfg(test)]
     pub fn reset(&mut self, value: f32) {
         self.value = value;

@@ -17,6 +17,9 @@ use crate::{
 
 /// Cuts sent before the other side said that it has them.
 const AHEAD: u32 = 400;
+/// Unconfirmed cuts that go along with new ones where there is room. A message mostly
+/// carries a single new cut, so this many may be lost in a row without a wait.
+const REPEAT: usize = 3;
 /// Messages sent in one go, and how often, s. Four of them bring 700 cuts a second.
 const BATCH: usize = 4;
 const EVERY: f64 = 0.05;
@@ -230,12 +233,12 @@ impl Tracks {
             if left == 0 || own.sent >= own.cuts.end() {
                 break;
             }
-            // When skiing live, a packet usually carries a single cut.
-            // Overlap by one unconfirmed cut if there is room. One dropped
-            // packet then heals with the next instead of stalling the track
-            // until the retransmission timer expires.
-            let spare = own.cuts.end() - own.sent < Cuts::MOST as u32;
-            let overlap = usize::from(spare && own.sent > confirmed);
+            // Say the last unconfirmed ones again. A lost message then heals with
+            // the next one that comes through, not only after `AGAIN`.
+            let new = (own.cuts.end() - own.sent) as usize;
+            let overlap = ((own.sent - confirmed) as usize)
+                .min(REPEAT)
+                .min(Cuts::MOST.saturating_sub(new));
             let first = (own.sent - own.cuts.gone) as usize - overlap;
             let cuts: Vec<Cut> = (own.cuts.cuts.iter().skip(first))
                 .take((left + overlap).min(Cuts::MOST))
@@ -437,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn the_next_live_cut_recovers_one_lost_packet() {
+    fn the_next_live_cut_recovers_lost_packets() {
         let mut sender = Tracks::default();
         let mut other = Tracks::default();
         let skis = SkiPreset::AllMountain;
@@ -448,20 +451,23 @@ mod tests {
             },
             0.,
         );
+        for i in 0..REPEAT {
+            sender.own.cuts.cuts.push_back(Cut::default());
+            let (lost, _) = sender.say(skis, i as f64 * EVERY);
+            assert_eq!(lost.len(), 1);
+        }
+        let (all, now) = (REPEAT as u32 + 1, REPEAT as f64 * EVERY);
         sender.own.cuts.cuts.push_back(Cut::default());
-        let (lost, _) = sender.say(skis, 0.);
-        assert_eq!(lost.len(), 1);
-        sender.own.cuts.cuts.push_back(Cut::default());
-        let (mut sent, _) = sender.say(skis, EVERY);
+        let (mut sent, _) = sender.say(skis, now);
         assert_eq!(sent.len(), 1);
-        other.hear(sent.pop().unwrap(), &TestHill::default(), EVERY);
-        assert_eq!(other.progress(&sender), (2, 2));
-        let (_, have) = other.say(skis, EVERY);
-        sender.told(have.unwrap(), EVERY);
-        assert!(sender.say(skis, 2. * EVERY).0.is_empty());
+        other.hear(sent.pop().unwrap(), &TestHill::default(), now);
+        assert_eq!(other.progress(&sender), (all, all));
+        let (_, have) = other.say(skis, now);
+        sender.told(have.unwrap(), now);
+        assert!(sender.say(skis, now + EVERY).0.is_empty());
         sender.own.cuts.cuts.push_back(Cut::default());
-        let (sent, _) = sender.say(skis, 4. * EVERY);
-        assert_eq!(sent[0].first, 2, "confirmed cuts stay home");
+        let (sent, _) = sender.say(skis, now + 3. * EVERY);
+        assert_eq!(sent[0].first, all, "confirmed cuts stay home");
     }
 
     #[test]

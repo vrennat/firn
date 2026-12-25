@@ -6,6 +6,7 @@
 //! skier without pushing them along.
 
 mod air;
+mod boots;
 mod control;
 mod flight;
 mod grabs;
@@ -323,7 +324,12 @@ impl Skier {
             self.upper.mass + self.pelvis.mass,
         );
         let hand = grind.hand(self, &drive, [on_pelvis.1, on_upper.1], hand);
-        let hand = hand.eased(self.tricks.held());
+        let mut hand = hand.eased(self.tricks.held());
+        // The assist that keeps a stopped skier from rolling back would
+        // also stop somebody intentionally travelling tails first.
+        if self.tricks.direction() < 0.0 || self.tricks.pivoting() {
+            hand.hold = DVec3::ZERO;
+        }
         self.outside = Outside { drag, hand };
         // Turning in the air. The parts together get no push from it.
         let middle = (self.com(), self.velocity());
@@ -343,6 +349,7 @@ impl Skier {
             let foot = &mut self.feet[i];
             let rail = grind.press(i, foot, &self.skis[i], scene.terrain, dt);
             let mut load = ExternalLoad {
+                edge_release: self.tricks.edge_release(),
                 force: -leg.force
                     + (hand.hold - hand.push) * 0.5
                     + (hand.guide + drift) * foot.mass
@@ -378,6 +385,7 @@ impl Skier {
             }
         }
         self.grind = grind;
+        boots::contact(&mut self.feet, dt);
         let (tip, pull) = drive.pole;
         self.poles += pull;
         let twist = (tip - self.upper.com()).cross(pull);

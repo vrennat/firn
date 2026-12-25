@@ -1558,3 +1558,39 @@ fn a_hard_landing_folds_the_legs() {
         "{big:.2} m after 9 m, {small:.2} after 3 m"
     );
 }
+
+#[test]
+fn a_bump_cannot_drive_one_boot_through_the_other() {
+    use firn_sim::test_hill::{Lane, TestHill};
+    let hill = TestHill::default();
+    for (ski, side, speed) in [
+        (SkiPreset::AllMountain, -0.65, 12.),
+        (SkiPreset::Carver, 0., 20.),
+    ] {
+        let spawn = Spawn {
+            x: Lane::Moguls.centre() + side,
+            z: 42.,
+            speed,
+            heading: DVec3::Z,
+        };
+        let mut sim = Sim::new(
+            &hill,
+            spawn,
+            Setup {
+                ski,
+                ..Default::default()
+            },
+        );
+        let mut nearest = f64::MAX;
+        for _ in 0..5000 {
+            sim.step(&hill, &InputFrame::default());
+            let [a, b] = sim.snapshot().boots;
+            nearest = nearest.min(a.p.distance(b.p));
+        }
+        assert!(sim.fall().is_none(), "{ski:?}");
+        assert!(
+            (0.17..0.22).contains(&nearest),
+            "{ski:?} ankle separation {nearest}"
+        );
+    }
+}

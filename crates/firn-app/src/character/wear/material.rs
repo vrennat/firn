@@ -94,10 +94,10 @@ impl Material {
         let [main, second, trim] = colours;
         let (gloss, folds, sheen, seam) = match weave {
             Weave::Smooth => (0.55, 0., 0., 0.0012),
-            Weave::Shell => (0.2, 0.012, 0.16, 0.0016),
-            Weave::Nylon => (0.38, 0.008, 0.12, 0.0018),
-            Weave::Knit => (0.04, 0.005, 0.35, 0.),
-            Weave::Fleece => (0.02, 0.006, 0.5, 0.0016),
+            Weave::Shell => (0.105, 0.006, 0.10, 0.0014),
+            Weave::Nylon => (0.18, 0.004, 0.10, 0.0014),
+            Weave::Knit => (0.04, 0.003, 0.28, 0.),
+            Weave::Fleece => (0.02, 0.004, 0.32, 0.0016),
             Weave::Leather => (0.3, 0.004, 0.08, 0.0014),
             Weave::Skin => (0.22, 0., 0.15, 0.),
             Weave::Hair => (0.35, 0., 0.3, 0.),

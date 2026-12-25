@@ -5,6 +5,7 @@ struct EnvParams {
     sun: vec4f,     // xyz: unit sun dir, w: storm (0..1)
     direct: vec4f,  // rgb: direct sun radiance, w: mip roughness (0..1)
     ambient: vec4f, // rgb: ambient sky radiance, w: face size (px)
+    mood: vec4f,    // x: how bright the fixed colours of the day are (1, less at night)
     sky: array<vec4f, 32>,
 }
 
@@ -47,19 +48,21 @@ fn skyRadiance(v: vec3f) -> vec3f {
     let up = saturate(v.y);
     let storm = env.sun.w;
     let haze = exp(-up * 14.2);
-    let zenith = vec3f(.011, .058, .335);
+    let day = env.mood.x;
+    // The colours of the sky as `sky` in light.wgsl draws it.
+    let zenith = vec3f(.029, .118, .282);
     let u = 31. * sqrt(up);
     let idx = min(30u, u32(u));
     let scatter = mix(env.sky[idx].xyz, env.sky[idx + 1u].xyz, u - f32(idx));
     let rayleigh = scatter * (.75 + .75 * mu * mu) * vec3f(.36, .81, 2.6);
-    var clear = mix(mix(zenith, vec3f(.42, .87, 1.35), haze), rayleigh, .24);
-    clear += vec3f(.43, .66, .83) * .35 * pow(mu, 7.)
+    var clear = mix(mix(zenith, vec3f(.58, .85, 1.10), haze), rayleigh, .19);
+    clear = (clear + vec3f(.43, .66, .83) * .35 * pow(mu, 7.)) * day
         + env.direct.rgb * (.28 * pow(mu, 24.) + .55 * pow(mu, 96.) + 4.5 * smoothstep(.9985, .9997, mu));
 
     let ovHorizon = vec3f(.44, .55, .76) + vec3f(.20, .21, .23) * (.35 * pow(mu, 4.) + .25 * pow(mu, 16.)) * (1. - .42 * storm);
     let ovZenith = vec3f(.235, .325, .515);
     let overcast = mix(ovHorizon, ovZenith, pow(up, .58));
-    let sky = mix(clear, overcast, storm);
+    let sky = mix(clear, overcast * day, storm);
 
     // Distant alpine ridge band + snow-covered slope ground bounce.
     let lon = atan2(v.x, v.z);
@@ -67,7 +70,7 @@ fn skyRadiance(v: vec3f) -> vec3f {
     let azSun = saturate(dot(normalize(v.xz + vec2f(1e-4)), normalize(env.sun.xz + vec2f(1e-4))) * .55 + .45);
     let crag = envNoise(vec2f(lon * 14., v.y * 28.));
     let snowPeak = (env.ambient.rgb * .95 + env.direct.rgb * (.22 + .72 * azSun)) * vec3f(.89, .96, 1.);
-    let rockFace = vec3f(.07, .10, .18) + env.ambient.rgb * .30;
+    let rockFace = vec3f(.07, .10, .18) * day + env.ambient.rgb * .30;
     let mountains = mix(rockFace, snowPeak, smoothstep(.26, .66, crag + v.y * .9));
     let above = mix(mountains, sky, smoothstep(ridge - .015, ridge + .025, v.y));
 

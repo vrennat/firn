@@ -547,6 +547,7 @@ impl Open {
         let hi = key * n + last + REACH as i32 + 1;
         let wide = (hi.x - lo.x) as usize;
         let mut raw = vec![[0.; 2]; wide * (hi.y - lo.y) as usize];
+        let mut slide = None;
         let ends = [lo, hi - 1].map(|v| v.div_euclid(IVec2::splat(n)));
         for (z, x) in
             (ends[0].y..=ends[1].y).flat_map(|z| (ends[0].x..=ends[1].x).map(move |x| (z, x)))
@@ -569,13 +570,56 @@ impl Open {
                 let at = ((z - corner.y) * n + a.x - corner.x) as usize;
                 let to = (z - lo.y) as usize * wide + (a.x - lo.x) as usize;
                 let len = (b.x - a.x) as usize;
-                for (out, c) in raw[to..to + len].iter_mut().zip(&cells[at..at + len]) {
-                    *out = [c.packed, c.loose];
+                for (i, c) in cells[at..at + len].iter().enumerate() {
+                    raw[to + i] = [c.packed, c.loose];
+                    if c.churned && c.packed > 0.035 {
+                        let depths = slide.get_or_insert_with(|| vec![[0.]; raw.len()]);
+                        depths[to + i] = [c.packed];
+                    }
                 }
             }
         }
         let texel = |[packed, loose]: [f32; 2]| [half(loose - packed), half(loose)];
-        soften(&raw, wide).into_iter().map(texel).collect()
+        let mut shape = soften(&raw, wide);
+        if let Some(depths) = slide {
+            slump(depths, wide, &mut shape);
+        }
+        shape.into_iter().map(texel).collect()
+    }
+}
+
+/// A sliding body crushes the narrow ridges between its contact points.
+/// Spread the deepest prints into a rounded trough, with a shorter reach for
+/// a shallow scrape. The two passes subtract the squared distance in cells,
+/// so an oblique slide gets the same width. Leave the simulation's load
+/// history and loose snow alone. Total support is REACH (5 + 3 cells).
+fn slump(mut depth: Vec<[f32; 1]>, wide: usize, shape: &mut [[f32; 2]]) {
+    for d in &mut depth {
+        d[0] = (0.9 * d[0] - 0.018).max(0.).sqrt();
+    }
+    for step in [1, wide] {
+        let from = depth.clone();
+        let edge = 5 * step;
+        for i in edge..from.len() - edge {
+            for r in 1..=5 {
+                let side = from[i - r * step][0].max(from[i + r * step][0]);
+                depth[i][0] = depth[i][0].max(side - 0.020 * (r * r) as f32);
+            }
+        }
+    }
+    for d in &mut depth {
+        d[0] *= d[0];
+    }
+    let rounded = blur(
+        &depth,
+        wide,
+        [1., 6., 15., 20., 15., 6., 1.].map(|w| w / 64.),
+    );
+    for (z, row) in shape.chunks_exact_mut(wide - 2 * REACH).enumerate() {
+        let base = (z + REACH) * wide + REACH;
+        for (x, value) in row.iter_mut().enumerate() {
+            value[0] = value[0].max(rounded[base + x][0]);
+        }
     }
 }
 
@@ -727,6 +771,32 @@ mod tests {
     }
 
     #[test]
+    fn a_slide_crushes_the_ridge_between_limbs_but_carves_stay_separate() {
+        // Two narrow prints 30 cm apart, spanning two tiles. A body should
+        // leave one trough, a pair of skis should leave two grooves.
+        let cut = |churned| {
+            let mut tiles = SnowTiles::new(4);
+            for z in 0..64 {
+                for x in [61, 67] {
+                    tiles.edit((x as f64 + 0.5) * CELL, (z as f64 + 0.5) * CELL, |c| {
+                        c.packed = 0.28;
+                        c.churned = churned;
+                    });
+                }
+            }
+            let mut open = Open::default();
+            let whole = open.read(&tiles, IVec2::X, ALL);
+            let mid = open.read(&tiles, IVec2::X, [IVec2::new(0, 31); 2])[0];
+            assert_eq!(mid, whole[31 * TILE_CELLS]);
+            assert_eq!(whole[31 * TILE_CELLS + 12], [0; 2]);
+            assert_eq!(tiles.cell(64.5 * CELL, 31.5 * CELL).packed, 0.);
+            mid[0]
+        };
+        assert_eq!(cut(false), 0);
+        assert!(cut(true) >= half(-0.07));
+    }
+
+    #[test]
     fn part_of_a_tile_is_smoothed_as_the_whole_of_it() {
         let mut tiles = SnowTiles::new(50);
         for i in 0..3000 {
@@ -734,6 +804,7 @@ mod tests {
             tiles.edit(a.cos() * r + 1.6, a.sin() * r + 1.6, |c| {
                 c.packed = 0.1 + 0.0001 * i as f32;
                 c.loose = 0.02 * (i % 3) as f32;
+                c.churned = i % 4 == 0;
             });
         }
         let whole = Open::default().read(&tiles, IVec2::ZERO, ALL);

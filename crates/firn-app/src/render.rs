@@ -231,6 +231,34 @@ fn turned([x, y, z]: [f32; 3], world: Option<&firn_world::World>) -> glam::Vec3 
     glam::Vec3::new(x * cos - z * sin, y, z * cos + x * sin)
 }
 
+/// Light the runout through a switch turn, a shoulder check or a spin. Use
+/// the downhill grade over several ski lengths so bumps can't shake the beam.
+fn headlamp(s: &Snapshot, eye: glam::DVec3, hill: &dyn firn_sim::terrain::Terrain) -> (Vec4, Vec4) {
+    use glam::DVec3;
+    let origin = s.com + DVec3::Y * 0.58;
+    let head = (origin - eye).as_vec3().extend(1.);
+    let strength = ((42. - eye.distance(s.com)) / 16.).clamp(0., 1.);
+    if strength == 0. || s.mode == firn_sim::snapshot::SkierMode::Crashed {
+        return (head, Vec4::ZERO);
+    }
+    let travel = s.velocity.with_y(0.);
+    let forward = s.upper.forward().with_y(0.).normalize_or(DVec3::Z);
+    let dir = if travel.length_squared() < 1. {
+        forward
+    } else {
+        travel.normalize()
+    };
+    let ahead = origin + dir * 18.;
+    let slope = ((hill.height(ahead.x, ahead.z) - origin.y) / 18.).clamp(-1.5, 0.65);
+    (
+        head,
+        dir.with_y(slope)
+            .normalize()
+            .as_vec3()
+            .extend(strength as f32),
+    )
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Frame {
@@ -255,6 +283,9 @@ struct Frame {
     lens: Vec4,
     look: Vec4,
     lamps: [Vec4; 16],
+    head: Vec4,
+    beam: Vec4,
+    shot: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -736,8 +767,15 @@ impl Renderer {
         let sky = self.sky_lut.1;
         let skylight = sky[21].truncate();
         let storm = self.cfg.storm.clamp(0., 1.);
-        let ambient = glam::Vec3::from(self.cfg.ambient)
-            * (0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25));
+        let night = self.cfg.night;
+        let mut ambient = glam::Vec3::from(self.cfg.ambient);
+        let (head, beam, cloud) = if night {
+            let (head, beam) = headlamp(s, view.eye, hill);
+            (head, beam, glam::Vec3::new(0.039, 0.068, 0.135))
+        } else {
+            ambient *= 0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25);
+            (Vec4::ZERO, Vec4::ZERO, glam::Vec3::new(0.39, 0.49, 0.7))
+        };
         let mut frame = Frame {
             sky,
             ski_contacts: ski_contacts(s, view.eye),
@@ -748,7 +786,10 @@ impl Renderer {
                 wind.z as f32,
                 self.light.trees,
             ),
-            lamps: self.objects.scenery.nearest_lamps(view.eye, storm),
+            lamps: self.objects.scenery.nearest_lamps(view.eye, storm, night),
+            head,
+            beam,
+            shot: Vec4::ZERO,
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,
@@ -765,13 +806,16 @@ impl Renderer {
             effects: Vec4::new(
                 self.cfg.ao,
                 self.cfg.contact,
-                self.cfg.shafts,
+                if night { 0. } else { self.cfg.shafts },
                 f32::from(self.cfg.medium),
             ),
-            direct: (glam::Vec3::from(self.cfg.direct) * (1. - storm * 0.93))
-                .extend(self.cfg.sparkle * (1. - storm)),
+            direct: (glam::Vec3::from(self.cfg.direct) * (1. - storm * 0.93)).extend(if night {
+                0.
+            } else {
+                self.cfg.sparkle * (1. - storm)
+            }),
             ambient: ambient
-                .lerp(glam::Vec3::new(0.39, 0.49, 0.7), storm)
+                .lerp(cloud, storm)
                 .extend(self.cfg.fog * (1. + storm * 6.)),
         };
         self.light.update_env(
@@ -779,6 +823,7 @@ impl Renderer {
             &mut enc,
             sun,
             storm,
+            night,
             frame.direct.truncate(),
             frame.ambient.truncate(),
             &sky,
@@ -790,7 +835,9 @@ impl Renderer {
             (lights[1], Vec4::ZERO),
             (lights[2], Vec4::ZERO),
         ];
-        for (buf, eye) in self.frames.iter().zip(eyes) {
+        for (i, (buf, eye)) in self.frames.iter().zip(eyes).enumerate() {
+            // Even with the lens inside the jacket, cast a complete shadow.
+            frame.shot.x = if i == 0 { view.shot.worn as f32 } else { 0. };
             (frame.vp, frame.lens) = eye;
             g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
         }
@@ -924,9 +971,14 @@ impl Renderer {
                 shutter,
                 stops: view.shot.stops as f32,
                 glass: (view.shot.glass as f32).max(self.branch_glass),
+                optics: view.shot.optics as f32,
                 white: {
                     // Under cloud a little of the cold stays.
-                    let share = self.cfg.white * (1. - 0.35 * storm);
+                    let share = if night {
+                        0.
+                    } else {
+                        self.cfg.white * (1. - 0.35 * storm)
+                    };
                     balance(frame.direct.truncate(), frame.ambient.truncate(), share)
                 },
                 time: s.time as f32,

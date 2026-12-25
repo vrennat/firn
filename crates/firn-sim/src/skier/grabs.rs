@@ -103,6 +103,14 @@ pub struct Hands {
 }
 
 impl Hands {
+    /// A pop rolled straight into a side grab. The stick need not cross
+    /// centre on that path, but holding the flick up alone is not a grab.
+    pub(super) fn roll(&mut self, t: &GrabTuning, [side, body]: [f64; 2]) {
+        if self.now.is_none() && fabs(side) > t.stick[0] && fabs(body) < t.stick[1] {
+            self.ready = true;
+        }
+    }
+
     /// The grab of this flight so far.
     pub fn done(&self) -> Option<Grab> {
         self.best.map(|(grab, _)| grab)

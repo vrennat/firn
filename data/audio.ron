@@ -2,8 +2,8 @@
 AudioConfig(
     master_gain: 0.90, // Leave room for impacts.
     snow_gain: 1.0, // Ski contact and falls.
-    wind_gain: 0.92, // Air passing the listener.
-    ambience_gain: 0.42, // Distant environment.
+    wind_gain: 0.90, // Air passing the listener.
+    ambience_gain: 0.58, // Distant environment and nearby trees.
     ui_gain: 0.72, // Menu sounds also play in pause.
     airborne_cut_ms: 34.0, // Fade out snow on takeoff.
     airborne_recover_ms: 24.0, // Bring contact back on touchdown.
@@ -11,7 +11,7 @@ AudioConfig(
     pause_ms: 12.0, // Fade the world under the menu.
     grain_ms: 1340.0, // Time between random reads, with a full overlap.
     glide: GlideConfig(
-        base_gain: 0.55, // Per ski on a straight run.
+        base_gain: 0.50, // Per ski on a straight run.
         full_speed: 30.0, // m/s at full snow level and brightness.
         full_load: 440.0, // N for full contact on one ski.
         low_hz: 610.0, // Hush the hiss at walking speed.
@@ -20,7 +20,7 @@ AudioConfig(
     edge: EdgeConfig(
         carve_gain: 1.28, // A loaded, holding edge.
         force_n: 690.0, // Side force for full bite.
-        scrape_gain: 0.92, // Hard snow washing out.
+        scrape_gain: 0.82, // Hard snow washing out.
         scrape_hz: 2400.0, // Roll off sustained grit separately from the glide hiss.
         slip_ms: 3.4, // m/s sideways for full scrape.
         warning: 0.75, // Fraction of grip used when the scrape starts to build.
@@ -30,7 +30,7 @@ AudioConfig(
         push_gain: 0.69, // Snow displaced sideways on soft surfaces.
     ),
     powder: PowderConfig(
-        rush_gain: 0.76, // Low wash under the bases.
+        rush_gain: 0.84, // Low wash under the bases.
         cutoff_hz: 840.0, // Soften the edge of displaced snow.
         full_sink: 0.21, // Metres of immersion for full damping.
         spray_rate: 12.0, // kg/s for full spray.
@@ -38,6 +38,7 @@ AudioConfig(
         muffle: 0.87, // Fraction of edge and glide lost at full depth.
     ),
     rail: RailConfig(
+        support: 0.18, // Muted knocks as the skis pass over supports.
         slide: (0.62, 0.55, 0.60), // Steel, plastic and wood under both skis.
         knock: (0.62, 0.66, 0.66), // Coming down on each of them.
         off: 0.42, // Leaving, as a share of that.
@@ -50,18 +51,20 @@ AudioConfig(
         off_hz: 3200.0, // Duller when the tails let go.
     ),
     wind: WindConfig(
-        gain: 0.45, // Full-speed air rush.
+        gain: 0.52, // Full-speed air rush.
+        buffet: 0.34, // Low pressure pulses against the mic at speed.
+        shelter: 0.31, // Fraction of the air rush blocked in a full tuck.
         onset: 2.0, // m/s below which only environmental air remains.
         full_speed: 33.0, // m/s for full wind.
         pan: 0.68, // Head-relative pan at right angles.
-        width: 0.38, // Spread between independent gusts.
+        width: 0.58, // Spread between independent gusts.
     ),
     impacts: ImpactsConfig(
         landing: 0.87, // Touchdown.
         soft_threshold: 0.56, // Softness at which the bases sink in.
         landing_speed: 7.0, // Vertical m/s for full landing level.
-        pole: 0.31, // Tip contact.
-        edge: 0.14, // Swish as the edges switch.
+        pole: 0.29, // Tip contact.
+        edge: 0.18, // Swish as the edges switch.
         release: 0.64, // Latch spring.
         tree: 0.81, // Wood hit.
         rock: 0.87, // Stone hit.
@@ -85,7 +88,7 @@ AudioConfig(
         gain: 0.46, // Tail level relative to the shovel.
         cutoff_hz: 950.0, // Darken the second contact.
         load_bump_threshold_n: 140.0, // Sudden load increase at a rut.
-        rut_gain: 0.19, // Rut knock.
+        rut_gain: 0.15, // Rut knock.
         min_spacing_m: 0.35, // Avoid double triggers on the same ridge.
         max_age_s: 2.5, // Drop stale tail hits after stopping.
     ),
@@ -95,6 +98,7 @@ AudioConfig(
         wind: 0.125, // Distant air in strong weather.
         full_wind: 18.0, // Weather wind speed in m/s for full level.
         foliage: 0.15, // Needles rustling close to the listener.
+        pass: 0.71, // An obstacle flashes by one ear.
         width: 0.72, // Pan the two sides of the valley apart.
     ),
     ui: UiConfig(

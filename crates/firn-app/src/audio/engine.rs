@@ -14,7 +14,7 @@ use firn_sim::snapshot::Snapshot;
 
 use crate::audio::channel::{EventRing, StateTripleBuffer};
 use crate::audio::config::AudioConfig;
-use crate::audio::params::{Ambience, MixVolumes, SoundEvent, SoundState, UiSound};
+use crate::audio::params::{MixVolumes, SoundEvent, SoundState, UiSound};
 use crate::audio::synth::{DEFAULT_SAMPLE_RATE, Synth};
 
 struct SharedAudio {
@@ -47,8 +47,7 @@ impl AudioEngine {
             events: EventRing::new(),
         });
 
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut engine = Self {
+        let engine = Self {
             shared,
             config,
             write_idx: 0,
@@ -60,9 +59,11 @@ impl AudioEngine {
         };
 
         #[cfg(not(target_arch = "wasm32"))]
-        {
+        let engine = {
+            let mut engine = engine;
             engine.try_start_stream();
-        }
+            engine
+        };
 
         engine
     }
@@ -98,8 +99,7 @@ impl AudioEngine {
     }
 
     /// Updates continuous parameters and queues one-shot events from a simulation [`Snapshot`].
-    pub fn update(&mut self, snap: &Snapshot, ambience: Ambience, head_yaw: f32) {
-        let mut state = SoundState::from_snapshot(snap, ambience, head_yaw);
+    pub fn update(&mut self, snap: &Snapshot, mut state: SoundState) {
         state.volumes = self.volumes;
         self.last_state = state;
         self.shared
@@ -107,7 +107,7 @@ impl AudioEngine {
             .publish(&mut self.write_idx, &self.last_state);
 
         for ev in &snap.events {
-            if let Some(sev) = SoundEvent::from_sim_event(ev, snap, head_yaw) {
+            if let Some(sev) = SoundEvent::from_sim_event(ev, snap, state.head_yaw) {
                 let _ = self.shared.events.push(sev);
             }
         }

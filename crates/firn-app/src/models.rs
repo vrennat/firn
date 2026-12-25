@@ -311,7 +311,6 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
     let n = [10, 7, 5, 4][lod];
     let seed = shape as u64 * 13;
     let ice = [0.84, 0.94, 1., 1.];
-    let pine = [0.008, 0.083, 0.063, 0.0];
     if shape >= 3 {
         // Sculpted stratified granite forest boulders with concave facets, cavity AO, and snow caps.
         let h = [0.76, 1.32, 0.98][shape - 3];
@@ -349,6 +348,11 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
         return k.mesh;
     } else {
         let width = RADII[shape];
+        let pine = [
+            [0.013, 0.076, 0.059, 0.0],
+            [0.021, 0.080, 0.046, 0.0],
+            [0.011, 0.057, 0.064, 0.0],
+        ][shape];
         if lod == 3 {
             // 8x8 octahedral impostor billboard: quad in local [-1, 1]^2; vertex shader
             // expands it into the camera-facing octahedral frame around (0, 0.48, 0).
@@ -414,7 +418,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                     let y = y + r * rng.range(-0.23, 0.23) as f32;
                     let r = r * rng.range(0.74, 1.13) as f32;
                     let w = r * rng.range(0.21, 0.35) as f32;
-                    let bare = rng.unit() < 0.21;
+                    let bare = rng.unit() < [0.18, 0.31, 0.12][shape];
                     let card_layer = if bare {
                         2.0
                     } else if shape == 1 {
@@ -607,6 +611,7 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
         Sign => built::sign(k),
         Pole => built::pole(k),
         Lantern => built::lantern(k),
+        Floodlight => built::floodlight(k),
         PaperLantern => built::paper_lantern(k),
         SnowBridge => built::snow_bridge(k),
         SlatFence => built::slat_fence(k),

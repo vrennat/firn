@@ -136,10 +136,18 @@ fn skis(m: &mut Maker<'_>, design: Design) {
                 } else {
                     end.min(0.55 * half - x.abs())
                 };
-                Node::new(Vec3::new(middle + x, high, z), slot, hold(m, side, z))
-                    .cloth(x * out, z)
-                    .panels(second, -0.2)
-                    .snow(if slot == Slot::SkiTop { 0.85 } else { 0.1 })
+                // Form the rocker at mesh resolution. The bones only add
+                // load-dependent flex so the curved ends can't pull a flat
+                // section of the ski down through the piste.
+                let base = m.ski.base(f64::from(z)) as f32;
+                Node::new(
+                    Vec3::new(middle + x, base + high, z),
+                    slot,
+                    hold(m, side, z),
+                )
+                .cloth(x * out, z)
+                .panels(second, -0.2)
+                .snow(if slot == Slot::SkiTop { 0.85 } else { 0.1 })
             });
         }
         binding(m, &mut s, side);

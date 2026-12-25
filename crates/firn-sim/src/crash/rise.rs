@@ -423,9 +423,8 @@ impl Ragdoll {
                 // Upside down it lies on its turned-up ends.
                 let over_snow = 0.03 + 0.08 * fmax(-old[ski].up().dot(m), 0.);
                 p.y += (ground + over_snow - p.y) * (1. - ease(BACK - 0.1, BACK)) * ease(0., 0.1);
-                let q = r.from[ski].q.slerp(goal.q, come);
-                let q = toward(old[ski].q, q, most * 1.5);
-                self.bodies[ski].pose = Pose::new(p, flatten(q, m, (p.y - ground) * m.y));
+                let q = turn_on_snow(old[ski].q, goal.q, m, (p.y - ground) * m.y, most * 1.5);
+                self.bodies[ski].pose = Pose::new(p, q);
             }
             // The leg folds the way it bends, and goes where the ski will be.
             self.hang(thigh, joint(thigh));
@@ -466,7 +465,7 @@ impl Ragdoll {
             if !r.lost[i] {
                 let ankle = self.bodies[shank].pose.point(-DVec3::Y * 0.215);
                 let room = -over(ankle, ANKLE.y);
-                let q = flatten(toward(old[ski].q, foot.q, most), n, room);
+                let q = turn_on_snow(old[ski].q, goal.q, n, room, most * ease(turn, turn + 0.12));
                 self.bodies[ski].pose = Pose::new(ankle - q * ANKLE, q);
             }
         }
@@ -493,6 +492,19 @@ impl Ragdoll {
 fn toward(from: DQuat, to: DQuat, most: f64) -> DQuat {
     let angle = 2. * acos(clamp(fmax(from.dot(to), -from.dot(to)), 0., 1.));
     from.slerp(to, fmin(most / fmax(angle, 1e-9), 1.))
+}
+
+/// A ski lying upside down and backwards cannot pitch end over end
+/// through the ground. Swing the tips around the snow normal while
+/// rolling the bases down, sharing one angular speed limit between them.
+fn turn_on_snow(from: DQuat, to: DQuat, n: DVec3, room: f64, most: f64) -> DQuat {
+    let (a, b) = (from * DVec3::Z, to * DVec3::Z);
+    let swing = crate::math::atan2(n.dot(a.cross(b)), a.reject_from(n).dot(b));
+    let roll = DQuat::from_axis_angle(n, -swing) * to;
+    let angle = swing.abs() + from.angle_between(roll);
+    let t = fmin(most / fmax(angle, 1e-9), 1.);
+    let turned = DQuat::from_axis_angle(n, swing * t) * from.slerp(roll, t);
+    flatten(turned, n, room)
 }
 
 /// Tilts a ski up until neither end is deeper than `room` below its middle.

@@ -119,6 +119,9 @@ pub struct ExternalLoad {
     pub force: DVec3,
     /// World, about the centre of mass, N·m.
     pub torque: DVec3,
+    /// Fraction of the edge deliberately released in a flat pivot, 0 to 1.
+    /// Limits transverse resistance only. The base still carries the skier.
+    pub edge_release: f64,
     /// How the load falls as the body moves away from its predicted position,
     /// body axes, order (translation, rotation). Includes damping over the
     /// time step. Lets stiff joints stay stable.
@@ -342,8 +345,6 @@ pub struct SkiReport {
     /// Force the last solve left out of balance, N. Near zero unless a hit was
     /// too hard to solve even in the smallest step.
     pub unbalanced: f64,
-    /// Height of the snow over the top of the shovel, m. Positive when buried.
-    pub shovel_burial: f64,
 }
 
 /// Contact at one slice, per metre of ski.
@@ -761,6 +762,7 @@ fn evaluate(
     ski: &mut Ski,
     frame: &Frame,
     slip_velocity: &Frame,
+    release: f64,
     snow: &SnowTuning,
     tuning: &SolverTuning,
     dt: f64,
@@ -1150,7 +1152,11 @@ fn evaluate(
         }
         st.grip_rest = grip;
         // Snow pushed aside has weight.
-        let plough = snow.inertia * rho * (if slip * lean > 0.0 { high } else { e }) * fabs(slip);
+        let plough = (1. - release)
+            * snow.inertia
+            * rho
+            * (if slip * lean > 0.0 { high } else { e })
+            * fabs(slip);
         let momentum = plough * v.dot(across);
         grip -= momentum;
         dg[0] += plough / dt;
@@ -1168,6 +1174,12 @@ fn evaluate(
             } else {
                 0.0
             };
+        // A flat pivot smears the loose wall under the base rather than
+        // driving the full length of a buried edge sideways through it. Keep
+        // sliding friction, normal support and the original along-ski drag.
+        let slide = mu + 0.085;
+        let eased = if wall > slide * force { release } else { 0. };
+        let wall = wall + (slide * force - wall) * eased;
         // Directions in which `F` and `grip` act once the wall is accounted for.
         let mut dir_f = normal;
         let mut dir_g = across;
@@ -1186,7 +1198,8 @@ fn evaluate(
             dir_f -= lateral_axis * (normal.dot(lateral_axis) * lost);
             dir_g -= lateral_axis * (across.dot(lateral_axis) * lost);
             for i in 0..3 {
-                dw[i] = wall_share * s * (held * wall_rate * de[i] + mu * df[i]);
+                let full = held * wall_rate * de[i] + mu * df[i];
+                dw[i] = wall_share * s * (full + (slide * df[i] - full) * eased);
             }
         }
 
@@ -1680,7 +1693,7 @@ fn attempt(
                 ..frame
             };
             ski.samples += ski.stations.len();
-            carried += evaluate(ski, &frame, &old, snow, tuning, dt);
+            carried += evaluate(ski, &frame, &old, load.edge_release, snow, tuning, dt);
             let work = &mut *ski.work;
             let part = &mut work.part;
 
@@ -2166,7 +2179,6 @@ fn commit(
     let mut lifted = 0.;
     let mut shear_side = 0.0;
     let mut normal_sum = DVec3::ZERO;
-    let mut burial = f64::NEG_INFINITY;
     for st in &ski.stations {
         let slice = &mut ski.slices[st.slot];
         let lean = st.side_axis.dot(slice.normal);
@@ -2181,9 +2193,6 @@ fn commit(
             report.depth_front = fmax(report.depth_front, deep);
         } else if st.part == 2 && st.s > -0.62 {
             report.depth_back = fmax(report.depth_back, deep);
-        }
-        if st.part == 1 && st.s > ski.shape.tip() - 0.25 {
-            burial = fmax(burial, 0.5 * (st.depth[0] + st.depth[1]) - st.thick);
         }
         if ski.record_trace {
             ski.trace.push(TracePoint {
@@ -2280,7 +2289,6 @@ fn commit(
         0.0
     };
     report.side_limit = capacity;
-    report.shovel_burial = burial;
 
     report.spray_rate = lifted / dt;
     ski.displacement.release(
@@ -2515,7 +2523,7 @@ mod tests {
         if let Some((e, i, v)) = bump {
             ski.bend[e][i] += v;
         }
-        evaluate(ski, &frame, &old, &sled.snow, &sled.solver, dt);
+        evaluate(ski, &frame, &old, 0., &sled.snow, &sled.solver, dt);
         assemble(&ski.stations, &mut ski.work.part);
         core::mem::swap(out, &mut ski.work.part);
         ski.bend = saved;

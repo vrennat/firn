@@ -1,0 +1,32 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <title>Firn</title>
+  <defs>
+    <linearGradient id="sky" x2=".26" y2="1">
+      <stop stop-color="#123d76"/><stop offset=".48" stop-color="#1e70ae"/><stop offset=".84" stop-color="#61d3ef"/>
+    </linearGradient>
+    <linearGradient id="sun" x2=".2" y2="1">
+      <stop stop-color="#ffda63"/><stop offset=".62" stop-color="#ff9c23"/><stop offset="1" stop-color="#fa5116"/>
+    </linearGradient>
+    <linearGradient id="snow" x2=".2" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#94eaff"/>
+    </linearGradient>
+    <linearGradient id="slope" x2=".64" y2="1">
+      <stop stop-color="#244982"/><stop offset="1" stop-color="#06122b"/>
+    </linearGradient>
+    <path id="tile" d="M512 100 C710 100 808 100 866 158 S924 314 924 512 924 808 866 866 710 924 512 924 216 924 158 866 100 710 100 512 100 216 158 158 314 100 512 100Z"/>
+    <clipPath id="mask"><use href="#tile"/></clipPath>
+  </defs>
+  <use href="#tile" transform="translate(0 10)" fill="#09152c" opacity=".24"/>
+  <g clip-path="url(#mask)">
+    <rect x="90" y="90" width="844" height="844" fill="url(#sky)"/>
+    <circle cx="687" cy="348" r="136" fill="url(#sun)"/>
+    <path fill="#94dcfb" d="M62 609 270 370 415 486 661 339 687 350 790 288 966 455 973 925 66 937Z"/>
+    <path fill="#2b88bf" d="M132 651 270 370 254 462 315 447 306 530 529 420 692 387 790 288 747 423 795 383 821 425 899 409 940 448 962 932 70 938Z"/>
+    <path fill="url(#snow)" d="M39 676 342 387 395 388 525 210 569 264 589 266 700 454 735 464 790 542 958 666 924 938 84 945Z"/>
+    <path fill="url(#slope)" d="M86 816 216 681 345 478 322 544 442 426 463 420 525 210 566 313 548 347 622 469 615 409 644 443 671 472 695 519 716 503 804 599 891 552 957 566 943 938 71 937Z"/>
+    <path fill="#1671ad" d="m385 599 120-189-12 93 65-65 31 87 67 41-132 55-97 68-177 47Z"/>
+    <path fill="#22c8ef" d="M88 819Q430 522 982 449L940 555Q502 562 256 933H96Z"/>
+    <path fill="#f7fdff" d="M86 773Q457 502 967 444L883 500Q766 508 665 540L561 600Q677 559 815 546L737 600Q596 621 475 682Q365 761 302 905L135 899Q199 743 459 608Q281 666 86 812Z"/>
+  </g>
+  <use href="#tile" fill="none" stroke="#ffffff" stroke-opacity=".22" stroke-width="4"/>
+</svg>

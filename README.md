@@ -139,7 +139,7 @@ Robots also race the clock on both courses of Clatter Hill, see
 cargo run --release -p firn-world --example course
 ```
 
-The game has 25 places, 11 mountains and 14 parks, and room for more:
+The game has 28 places, 12 mountains and 16 parks, and room for more:
 [docs/places.md](docs/places.md) describes the first of them, [docs/mountains.md](docs/mountains.md) explains their files.
 To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
 start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
@@ -160,6 +160,7 @@ to the device last used. There is one control setup:
 | Backflip or frontflip, in the air after a pop | Hold Left Stick Down/Up, let go to open up and land | The same | Hold `S` / `W`, pressed in the air, let go to land |
 | Grab a ski, in the air. Back to the middle once after a pop, and let go before the snow. Down: safety, left: mute, right: tail, up: truck driver | Hold Right Stick | Hold Right Stick | Hold an arrow key |
 | Stand tall | Right Stick Up | Right Stick Up | `E` |
+| Turn the skis around, to ski backwards or forwards again | D-pad Down | D-pad Down | `V` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
 | Look around | Hold `LB` + Right Stick | Hold `L1` + Right Stick | Arrow keys / Right-drag |
@@ -189,10 +190,14 @@ wall and right up the next.
 
 **SKIER** in the title and pause menus opens the wardrobe. `Q` / `E` or the
 bumpers change the part, the arrows choose, and `X` and `Y` are random and undo.
+`[` / `]` or the triggers go through the outfits you had before.
 Drag to turn the skier; the wheel moves closer. `C` copies your look as a short
 text code and `V` puts on the one you have copied.
 
-In **SKI & LIGHT**, try the 165 cm Compact and the 195 cm Float on the same
+In **SKI & LIGHT**, **Night** is by the moon and your headlamp. The Terrain Park,
+Halfmoon and Sidetrack have floodlights.
+
+In the same tab, try the 165 cm Compact and the 195 cm Float on the same
 line. Under **Settings → Gameplay → Skier Weight**, pick 72, 87 or 102 kg
 including equipment. The change takes effect on the next drop. The default
 is still 87 kg on the 180 cm All-mountain. Height and build in the wardrobe

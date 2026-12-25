@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{FlightTuning, PopTuning, RideTuning, SteadyTuning, TrickTuning};
+use crate::math::fabs;
 
 // Version 1 runs predate the third value in both the course and brake
 // settings. Keep their recorded gains and fill in only the missing limit.
@@ -60,7 +61,11 @@ pub(super) fn brake<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 3], 
 }
 
 /// Total equipped mass. The legs and equipment keep their 29 kg.
+///
+/// Written as kilograms: the live tuning panel keeps its files as plain values, and
+/// those have no room for the name of a choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "f64", from = "f64")]
 pub enum SkierSize {
     Light,
     #[default]
@@ -81,6 +86,23 @@ impl SkierSize {
 
     pub(super) fn torso_scale(self) -> f64 {
         (self.kg() - 29.) / 58.
+    }
+}
+
+impl From<SkierSize> for f64 {
+    fn from(size: SkierSize) -> Self {
+        size.kg()
+    }
+}
+
+/// The nearest there is.
+impl From<f64> for SkierSize {
+    fn from(kg: f64) -> Self {
+        let off = |size: &Self| fabs(size.kg() - kg);
+        let near = Self::ALL
+            .into_iter()
+            .min_by(|a, b| off(a).total_cmp(&off(b)));
+        near.unwrap_or_default()
     }
 }
 
@@ -182,6 +204,8 @@ pub struct SkierTuning {
     /// let go, and `edge_rate` meanwhile.
     pub cross_turn: f64,
     pub cross_edge: f64,
+    /// Turn and edge rates for an air, a hard stop or a transition.
+    pub measured_rates: [f64; 2],
     /// The hidden hand's pull that starts the body across, in g, the lean against
     /// the new turn from which it gives all of that, rad, the time it takes to
     /// come and go, s, and how much harder than `bend` it bends the path, in g.
@@ -242,6 +266,9 @@ pub struct SkierTuning {
     pub tricks: TrickTuning,
     /// Speeds from which going means a tuck, and only that, m/s.
     pub tuck_from: [f64; 2],
+    /// Share of a tuck that can be kept at full stick in a clean carve.
+    #[serde(default)]
+    pub carve_tuck: f64,
     /// Time the body takes to stand up from low, s.
     pub rise_time: f64,
     /// Response time of a deliberate leg extension, s.
@@ -335,6 +362,9 @@ pub struct SkierTuning {
     pub steady: SteadyTuning,
     /// Pipes, quarterpipes and other curved walls.
     pub ride: RideTuning,
+    /// Seconds of continuous tilt before stepping off a long rail. Shorter
+    /// slides scale this down.
+    pub rail_hold: f64,
     /// How fast the hand brings the body back over the feet, fore and aft, 1/s.
     pub fore_rate: f64,
     /// Seconds over which sensed acceleration is smoothed.
@@ -409,7 +439,7 @@ impl Default for SkierTuning {
             creep: [0.05, 0.0922],
             slip_speed: 2.5,
             edge_margin: 0.02,
-            turn_rate: 5.0,
+            turn_rate: 8.0,
             commitment: [0.60, 0.40],
             shift: ShiftTuning::default(),
             balance: [8.24, 0.15],
@@ -419,7 +449,10 @@ impl Default for SkierTuning {
             keen_lean: [5.0, 7.5, 1.0],
             keen_bend: [0.5, 1.5],
             cross_turn: 3.0,
-            cross_edge: 1.7,
+            // Release the old turn quickly. Give the skier time to get
+            // their weight across before the new edges bite.
+            cross_edge: 1.90,
+            measured_rates: [5.0, 1.7],
             carry: [0.2, 0.3, 0.05, 0.4],
             lean_rate: [3.0, 3.6, 0.456],
             counter_edge: 0.0467,
@@ -450,6 +483,7 @@ impl Default for SkierTuning {
             pop: PopTuning::default(),
             tricks: TrickTuning::default(),
             tuck_from: [8.5, 11.0],
+            carve_tuck: 0.3,
             rise_time: 0.465,
             extend_time: 0.12,
             leg_spring: [130.0, 24.1],
@@ -494,6 +528,7 @@ impl Default for SkierTuning {
             drag_area: [0.65, 0.25],
             steady: SteadyTuning::default(),
             ride: RideTuning::default(),
+            rail_hold: 0.42,
             fore_rate: 4.0,
             sense: 0.0143,
             skid: [0.0256, 1.46],

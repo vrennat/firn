@@ -58,6 +58,7 @@ struct EnvParams {
     sun: Vec4,
     direct: Vec4,
     ambient: Vec4,
+    mood: Vec4,
     sky: [Vec4; 32],
 }
 
@@ -71,7 +72,7 @@ pub struct Light {
     env_prefilter: ComputePipeline,
     env_bufs: [Buffer; ENV_MIPS as usize],
     env_groups: [BindGroup; ENV_MIPS as usize],
-    env_key: Option<([i32; 4], [i32; 3], [i32; 3])>,
+    env_key: Option<(bool, [i32; 4], [i32; 3], [i32; 3])>,
     pub layout: BindGroupLayout,
     pub group: BindGroup,
     pub place: Vec4,
@@ -291,6 +292,7 @@ impl Light {
         enc: &mut CommandEncoder,
         sun: Vec3,
         storm: f32,
+        night: bool,
         direct: Vec3,
         ambient: Vec3,
         sky: &[Vec4; 32],
@@ -303,6 +305,7 @@ impl Light {
             ]
         };
         let key = (
+            night,
             [
                 (sun.x * 200.).round() as i32,
                 (sun.y * 200.).round() as i32,
@@ -323,6 +326,8 @@ impl Light {
                 sun: sun.extend(storm),
                 direct: direct.extend(rough),
                 ambient: ambient.extend(size as f32),
+                // As `daylight` in light.wgsl.
+                mood: Vec4::X * if night { 0.105 } else { 1. },
                 sky: *sky,
             };
             q.write_buffer(&self.env_bufs[mip], 0, bytemuck::bytes_of(&params));

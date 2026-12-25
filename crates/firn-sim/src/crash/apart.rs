@@ -1,6 +1,6 @@
 //! Keeps limbs, trunk and skis out of each other.
 use super::*;
-use crate::math::{fmax, fmin};
+use crate::math::{closest, fmin};
 
 /// Parts that can meet. Neighbours along a limb are kept apart by their joint.
 const PAIRS: [(usize, usize); 58] = [
@@ -85,25 +85,6 @@ fn axis(b: &Body, i: usize, mirrored: bool) -> [DVec3; 2] {
         (a, z)
     };
     [b.pose.point(a), b.pose.point(z)]
-}
-
-/// How far along each of two segments they come closest.
-fn closest(a: [DVec3; 2], b: [DVec3; 2]) -> (f64, f64) {
-    let (d, e, r) = (a[1] - a[0], b[1] - b[0], a[0] - b[0]);
-    let (dd, ee, de) = (
-        fmax(d.length_squared(), 1e-9),
-        fmax(e.length_squared(), 1e-9),
-        d.dot(e),
-    );
-    let (dr, er) = (d.dot(r), e.dot(r));
-    let det = dd * ee - de * de;
-    let s = if det > 1e-6 * dd * ee {
-        ((de * er - ee * dr) / det).clamp(0., 1.)
-    } else {
-        0.5
-    };
-    let t = ((de * s + er) / ee).clamp(0., 1.);
-    (((de * t - dr) / dd).clamp(0., 1.), t)
 }
 
 /// A pair close enough to look at in this step, and the room it must keep.

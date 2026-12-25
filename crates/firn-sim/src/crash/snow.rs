@@ -493,6 +493,7 @@ impl Print {
                     // representable in the f32 tile ledger.
                     let mass = crate::math::floor(fresh * self.rho * share * 4096.) / 4096.;
                     cell.broken |= self.broken;
+                    cell.churned |= fresh > 0.;
                     cell.packed = cell.packed.max(depth as f32);
                     cell.loose = (cell.loose - fresh as f32).max(0.);
                     cell.scraped = cell.scraped.max(share as f32);

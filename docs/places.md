@@ -34,6 +34,10 @@ Four things decide whether a place earns its spot:
 | 11 | Big Top | Park | Mega ramps with landings as big as hills | Big-air contests, ramp games | Built |
 | 12 | Slow Thunder | Mountain | One glacier, one descent, twenty minutes | The long glacier runs of the Alps, endless-descent games | Built |
 
+Built besides these twelve: Splitstone (mountain), Cinderbank and Sidetrack (parks), and
+the parks and mountains that came with Switchyard. Sidetrack was called Switchyard while it
+was made; the race course had the name first.
+
 `park`, `grinds` and `half-pipe` own the shape of places 5 and 6. This list only
 counts them and passes on ideas.
 

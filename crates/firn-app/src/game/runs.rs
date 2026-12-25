@@ -238,6 +238,8 @@ impl GameSession {
     }
 
     fn finish_enter_skiing(&mut self) {
+        self.slide = None;
+        self.trick_note = None;
         if !self.ride.is_playing_back() {
             self.restore_pin();
         }
@@ -383,9 +385,35 @@ fn build_drop_infos(world: &World) -> Vec<DropInfo> {
     let about = |(i, dp): (usize, &firn_world::DropPoint)| {
         // A course ends at its finish, any other drop where its line ends.
         let course = mountain.courses.iter().find(|c| c.plan.drop == i);
-        let end = course.map(|c| c.way.at(c.finish, 0.0));
-        let end = end.or_else(|| mountain.route(i).last());
-        let low = end.map_or(dp.position.y, |(x, z)| world.height(x, z));
+        let start = (dp.position.x, dp.position.z);
+        // Pistes can curve away from the authored waypoints. Measure the
+        // route that is actually drawn, and stop races at the finish gate.
+        let mut route = vec![(0., start)];
+        let mut length_m = 0.;
+        if let Some(course) = course {
+            length_m = course.finish;
+        } else {
+            let mut prev = start;
+            for point in mountain.route(i) {
+                length_m += (point.0 - prev.0).hypot(point.1 - prev.1);
+                route.push((length_m, point));
+                prev = point;
+            }
+        }
+        let heights = std::array::from_fn(|k| {
+            let d = length_m * k as f64 / 64.;
+            let (x, z) = if let Some(c) = course {
+                c.way.at(d, 0.)
+            } else {
+                // Route samples are at most a metre apart.
+                route[route
+                    .partition_point(|&(at, _)| at < d)
+                    .min(route.len() - 1)]
+                .1
+            };
+            world.height(x, z) as f32
+        });
+        let low = f64::from(heights[64]);
         let s = world.surface(dp.position.x, dp.position.z);
         let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees().round() as i32;
         DropInfo {
@@ -395,6 +423,7 @@ fn build_drop_infos(world: &World) -> Vec<DropInfo> {
             pitch_deg: pitch,
             tagline: mountain.drops[i].note.clone(),
             is_test_hill: false,
+            profile: Some(RunProfile { length_m, heights }),
         }
     };
     world.drop_points().iter().enumerate().map(about).collect()
@@ -413,6 +442,7 @@ pub(super) fn fallback_drop_infos(mountain: Option<&'static Arc<Mountain>>) -> V
         pitch_deg: 30,
         tagline: drop.note.clone(),
         is_test_hill: false,
+        profile: None,
     };
     mountain.drops.iter().map(about).collect()
 }
@@ -425,6 +455,7 @@ fn test_hill_info() -> DropInfo {
         pitch_deg: 25,
         tagline: "Calibration lanes: groomed, powder, ice, crust, moguls, gully".into(),
         is_test_hill: true,
+        profile: None,
     }
 }
 

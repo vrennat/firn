@@ -1,4 +1,4 @@
-//! Non-blocking mountain loader, disk cache (`cache/<id>.bin`), and background
+//! Non-blocking mountain loader, per-mountain disk cache, and background
 //! or frame-stepped weather snowpack baking so world loading never freezes the
 //! window or browser tab (SPEC sections 11.2 and Stage 12).
 
@@ -355,7 +355,19 @@ pub fn load_or_build(
 
 /// Where built worlds are kept, one file for each place.
 #[cfg(not(target_arch = "wasm32"))]
-const CACHE: &str = "cache";
+fn cache_dir() -> std::path::PathBuf {
+    // Finder can launch a bundle with / as the current directory.
+    #[cfg(target_os = "macos")]
+    if let Ok(exe) = std::env::current_exe()
+        && exe
+            .parent()
+            .is_some_and(|dir| dir.ends_with("Contents/MacOS"))
+        && let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty())
+    {
+        return std::path::PathBuf::from(home).join("Library/Caches/local.firn.ski");
+    }
+    "cache".into()
+}
 
 /// The bare ground of `place`: the saved one if it was made from the same files by
 /// the same builder, or else a new one that takes its place on disk.
@@ -391,7 +403,7 @@ fn load_or_build_with_progress(
     preset: &WeatherPreset,
     snow_tune: &SnowTuning,
 ) -> Result<World, String> {
-    let mut world = ground(CACHE.as_ref(), place, &|done, stage| {
+    let mut world = ground(&cache_dir(), place, &|done, stage| {
         WorldLoader::set_progress(progress, 0.05 + 0.65 * done, stage);
     })?;
 
