@@ -14,7 +14,7 @@ use super::{
 use crate::{
     controls::MenuActions,
     ride::Ride,
-    settings::{TEST_HILL, UserSettings},
+    settings::{TEST_HILL, Tracks, UserSettings},
 };
 use firn_sim::{
     input::InputFrame,
@@ -142,6 +142,8 @@ impl Pair {
         self.clock.set(self.clock.get() + dt);
         for side in &mut self.sides {
             side.game.company = Some(side.net.frame(&side.game, self.clock.get()));
+            let felt = side.game.settings.tracks == Tracks::Felt;
+            side.game.ride.follow(side.net.tracks(), felt);
         }
         let voice = &self.sides[1].net.voice;
         let new = self.truth.len() - FRAME;

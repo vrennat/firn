@@ -299,6 +299,8 @@ impl TuningPanel {
                             skier: sim.skier.tune.clone(),
                             snow: sim.snow.clone(),
                             mountain,
+                            strips: Vec::new(),
+                            length: 0,
                         });
                     }
                     self.status = format!("Parse error: {e}");

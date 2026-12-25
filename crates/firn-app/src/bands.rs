@@ -296,13 +296,19 @@ impl Bands {
 
     /// Keeps a band made elsewhere, which has been printed already.
     pub fn keep_whole(&mut self, band: Band) {
-        self.keep(band);
-        self.fresh.pop();
+        self.store(band);
     }
 
     fn keep(&mut self, band: Band) {
+        if self.store(band) {
+            self.fresh.push(band);
+        }
+    }
+
+    /// Tells whether there is anything of it to see.
+    fn store(&mut self, band: Band) -> bool {
         if band.depth[0].max(band.depth[1]) <= 0. {
-            return;
+            return false;
         }
         if self.count >= MOST {
             // Forget the square with the most lines: it is all tracks anyway.
@@ -314,8 +320,8 @@ impl Bands {
         let at = DVec2::new(band.at[0].into(), band.at[1].into());
         let key = (at / SQUARE).floor().as_ivec2();
         self.squares.entry(key).or_default().push(band);
-        self.fresh.push(band);
         self.count += 1;
+        true
     }
 }
 

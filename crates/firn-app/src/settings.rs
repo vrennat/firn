@@ -382,6 +382,16 @@ impl Volumes {
     }
 }
 
+/// What the tracks of other players do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tracks {
+    /// They are cut into the snow for one's own skis too.
+    #[default]
+    Felt,
+    /// They are only drawn, and one's own snow is as without them.
+    Seen,
+}
+
 /// Persistent per-user game settings (SPEC 14).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -405,6 +415,7 @@ pub struct UserSettings {
     pub units: Units,
     pub button_hints: bool,
     pub pause_on_focus_loss: bool,
+    pub tracks: Tracks,
     /// 0 to 1. Older files say on or off.
     #[serde(deserialize_with = "share")]
     pub motion_blur: f32,
@@ -466,6 +477,7 @@ impl Default for UserSettings {
             units: Units::Metric,
             button_hints: true,
             pause_on_focus_loss: true,
+            tracks: Tracks::Felt,
             motion_blur: 1.0,
             camera_shake: 1.0,
             lens_curve: 1.0,

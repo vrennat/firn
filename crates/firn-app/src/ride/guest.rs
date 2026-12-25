@@ -10,6 +10,8 @@ const ROOM: usize = 512;
 #[derive(Default)]
 pub(super) struct Guest {
     waiting: VecDeque<Strip>,
+    /// They change the snow, and are not only drawn.
+    felt: bool,
     /// Pressed in the latest frame, and before which of its ticks.
     pressed: Vec<(u32, Strip)>,
     /// To draw, see [`Ride::take_bands`].
@@ -36,24 +38,23 @@ impl Ride {
 
     /// How many more strips [`Ride::follow`] takes now.
     pub fn room(&self) -> usize {
+        if self.is_playing_back() {
+            return 0;
+        }
         ROOM.saturating_sub(self.guest.waiting.len())
     }
 
-    /// Takes tracks of somebody else. `felt` ones are pressed into the snow, one
-    /// each tick, others are only drawn.
+    /// Takes tracks of somebody else, one for each tick. If they are `felt` they are
+    /// pressed into the snow, else only drawn.
     pub fn follow(&mut self, strips: impl IntoIterator<Item = Strip>, felt: bool) {
-        for strip in strips {
-            if !felt {
-                self.guest.bands.extend(strip.bands());
-            } else if self.room() > 0 {
-                self.guest.waiting.push_back(strip);
-            }
-        }
+        self.guest.felt = felt;
+        let room = self.room();
+        self.guest.waiting.extend(strips.into_iter().take(room));
     }
 
     /// Presses a track into the snow at once.
     pub fn press(&mut self, strip: &Strip) {
-        if let Some(sim) = self.sim_mut() {
+        if let Driver::Sim(sim) = &mut self.sim {
             strip.press(&mut sim.tiles);
         }
         self.guest.bands.extend(strip.bands());
@@ -76,6 +77,10 @@ impl Ride {
         let Some(strip) = self.guest.waiting.pop_front() else {
             return;
         };
+        if !self.guest.felt {
+            self.guest.bands.extend(strip.bands());
+            return;
+        }
         let s = self.sim.snapshot();
         if strip.under(s.com, s.velocity) {
             // The snow under one's own skis stays as it is. Its turn comes later.

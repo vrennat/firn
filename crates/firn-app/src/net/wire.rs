@@ -16,16 +16,18 @@ use firn_sim::{
 };
 use glam::{DQuat, DVec3};
 
-use crate::character::Look;
+use crate::{character::Look, cuts::Cut};
 
 /// Goes up whenever the bytes of any message change.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// Longest message, bytes. A fallen skier takes 457.
 pub const LONGEST: usize = 512;
 const MAGIC: [u8; 4] = *b"FIRN";
 const GREETING: u8 = 1;
 const PLACE: u8 = 2;
 const AWAY: u8 = 3;
+const CUTS: u8 = 4;
+const HAVE: u8 = 5;
 
 /// Farthest from the corner of a map that a skier can be, m.
 const FAR: f64 = 20_000.;
@@ -71,6 +73,31 @@ pub struct Knocks {
     pub body: f64,
     /// Got up again.
     pub up: bool,
+    /// Only just held the landing of a trick.
+    pub sketchy: bool,
+}
+
+/// Some of what somebody's skis cut into the snow.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cuts {
+    /// Which list of theirs, how many of it are forgotten, and which is the first here.
+    pub log: u32,
+    pub gone: u32,
+    pub first: u32,
+    pub skis: SkiPreset,
+    pub cuts: Vec<Cut>,
+}
+
+impl Cuts {
+    /// Most that fit into a message.
+    pub const MOST: usize = (LONGEST - 15) / Cut::MOST;
+}
+
+/// How many cuts of the other side's list have come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Have {
+    pub log: u32,
+    pub count: u32,
 }
 
 /// A skier at one moment.
@@ -91,6 +118,8 @@ pub enum Message {
     Skier(Box<Moment>),
     /// In a menu or loading.
     Away,
+    Cuts(Cuts),
+    Have(Have),
 }
 
 /// What a message says about whoever sent it.
@@ -172,6 +201,13 @@ impl Take<'_> {
     }
     fn u16(&mut self) -> Result<u16, Bad> {
         Ok(u16::from_le_bytes(self.bytes()?))
+    }
+    fn u32(&mut self) -> Result<u32, Bad> {
+        Ok(u32::from_le_bytes(self.bytes()?))
+    }
+    fn skis(&mut self) -> Result<SkiPreset, Bad> {
+        let which = SkiPreset::ALL.get(usize::from(self.u8()?));
+        which.copied().ok_or(Bad::Nonsense)
     }
     fn small(&mut self, step: f64) -> Result<f64, Bad> {
         Ok(f64::from(self.u8()? as i8) * step)
@@ -256,6 +292,21 @@ impl Message {
                 m.put(&mut out);
             }
             Self::Away => out.u8(AWAY),
+            Self::Cuts(c) => {
+                out.u8(CUTS);
+                for v in [c.log, c.gone, c.first] {
+                    out.0.extend(v.to_le_bytes());
+                }
+                out.u8(c.skis as u8);
+                out.u8(c.cuts.len() as u8);
+                c.cuts.iter().for_each(|c| c.put(&mut out.0));
+            }
+            Self::Have(h) => {
+                out.u8(HAVE);
+                for v in [h.log, h.count] {
+                    out.0.extend(v.to_le_bytes());
+                }
+            }
         }
         debug_assert!(out.0.len() <= LONGEST);
         out.0
@@ -277,13 +328,36 @@ impl Message {
                 Self::Greeting(Box::new(Greeting {
                     world: u64::from_le_bytes(from.bytes()?),
                     weather: from.u8()?,
-                    skis: *(SkiPreset::ALL.get(usize::from(from.u8()?))).ok_or(Bad::Nonsense)?,
+                    skis: from.skis()?,
                     place: from.text::<64>()?.to_owned(),
                     look: Look::from_code(from.text::<64>()?).map_err(|_| Bad::Nonsense)?,
                 }))
             }
             PLACE => Self::Skier(Box::new(Moment::take(&mut from)?)),
             AWAY => Self::Away,
+            CUTS => {
+                let [log, gone, first] = [from.u32()?, from.u32()?, from.u32()?];
+                let skis = from.skis()?;
+                let count = usize::from(from.u8()?);
+                if count > Cuts::MOST || first < gone || first > u32::MAX / 2 {
+                    return Err(Bad::Nonsense);
+                }
+                let mut cuts = Vec::with_capacity(Cuts::MOST);
+                for _ in 0..count {
+                    cuts.push(Cut::take(&mut from.0).ok_or(Bad::Nonsense)?);
+                }
+                Self::Cuts(Cuts {
+                    log,
+                    gone,
+                    first,
+                    skis,
+                    cuts,
+                })
+            }
+            HAVE => Self::Have(Have {
+                log: from.u32()?,
+                count: from.u32()?,
+            }),
             _ => return Err(Bad::Nonsense),
         };
         if !from.0.is_empty() {
@@ -305,7 +379,8 @@ impl Moment {
             | u8::from(s.skis[1].attached) << 3
             | u8::from(rail) << 4
             | u8::from(self.knocks.crash) << 5
-            | u8::from(self.knocks.up) << 6);
+            | u8::from(self.knocks.up) << 6
+            | u8::from(self.knocks.sketchy) << 7);
         out.u8((self.knocks.landing * 10.).round() as u8);
         out.u8((self.knocks.body * 10.).round() as u8);
         out.far(s.com);
@@ -343,6 +418,10 @@ impl Moment {
             out.share(v);
         }
         out.share(s.rise);
+        // How fast a trick turns, in 0.1 rad/s. A turn that stands still at the top
+        // of a flip is still one.
+        out.u8(u8::from(s.trick.on));
+        s.trick.rate.iter().for_each(|&v| out.small(v, 0.1));
         if rail {
             out.share(s.grind.stance);
             out.fine(s.grind.yaw, 1e-3);
@@ -360,6 +439,7 @@ impl Moment {
             body: f64::from(from.u8()?) * 0.1,
             crash: bits >> 5 & 1 == 1,
             up: bits >> 6 & 1 == 1,
+            sketchy: bits >> 7 & 1 == 1,
         };
         let mut s = Snapshot {
             tick: u64::from(time),
@@ -426,6 +506,12 @@ impl Moment {
         c.effort = from.share()?;
         c.tuck = from.share()?;
         s.rise = from.share()?;
+        s.trick.on = match from.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Bad::Nonsense),
+        };
+        s.trick.rate = [from.small(0.1)?, from.small(0.1)?];
         if bits >> 4 & 1 == 1 {
             s.grind.stance = from.share()?;
             s.grind.yaw = from.fine(1e-3)?;
@@ -480,6 +566,7 @@ pub mod tests {
                         crash: s.tick % 100 == 0,
                         body: 0.,
                         up: s.tick % 150 == 0,
+                        sketchy: s.tick % 200 == 0,
                     },
                     skier: s.clone(),
                 });

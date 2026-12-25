@@ -210,6 +210,7 @@ impl Two {
             game.step_frame(DT, input, DVec2::ZERO, MenuActions::default());
             let began = Instant::now();
             game.company = Some(self.nets[i].frame(game, now));
+            game.ride.follow(self.nets[i].tracks(), true);
             if i == 0 {
                 self.took = began.elapsed().as_secs_f64() * 1e3;
             }

@@ -10,10 +10,11 @@ use std::collections::VecDeque;
 use firn_sim::{
     math::Pose,
     ski::SkiPreset,
+    skier::{Landed, Trick},
     snapshot::{RAGDOLL_BODIES, SKI_NODES, SimEvent, SkierMode, Snapshot},
     terrain::Terrain,
 };
-use glam::DVec3;
+use glam::{DVec2, DVec3, Vec3Swizzles};
 
 use super::wire::Moment;
 use crate::character::{AnimView, Animator, Bone, Look, SKI_BONES, THICK, draw::Shown};
@@ -33,6 +34,8 @@ const LOST: f64 = 0.15;
 const FADE: f64 = 0.35;
 /// How fast a skier who glided on comes back to where they really are, s.
 const MEND: f64 = 0.12;
+/// Farthest that new cuts are from the skier who made them, m.
+const REACH: f64 = 6.;
 /// Poses kept, two seconds of them.
 const KEPT: usize = 40;
 /// Nothing is seen of a skier this near to the player or between them and the
@@ -136,6 +139,12 @@ impl Partner {
     /// Not skiing any more. Fades out where they are.
     pub fn leave(&mut self) {
         self.there = false;
+    }
+
+    /// Whether the skier was within [`REACH`] of a place in the last two seconds.
+    pub fn near(&self, at: DVec2) -> bool {
+        let far = |k: &Knot| k.moment.skier.com.xz().distance(at);
+        self.knots.iter().any(|k| far(k) < REACH)
     }
 
     /// Where the skier is, while there is one.
@@ -262,6 +271,12 @@ impl Partner {
                     s.events.push(SimEvent::BodyImpact {
                         position: s.com,
                         speed: knocks.body,
+                    });
+                }
+                if knocks.sketchy {
+                    s.events.push(SimEvent::Trick {
+                        trick: Trick::default(),
+                        landed: Landed::Sketchy,
                     });
                 }
                 if knocks.up {
@@ -414,6 +429,7 @@ fn between(a: &Snapshot, b: &Snapshot, t: f64, span: f64) -> Snapshot {
     if p.stroke <= q.stroke && q.stroke > 0. {
         c.stroke = lerp(p.stroke, q.stroke);
     }
+    s.trick.rate = [0, 1].map(|i| lerp(a.trick.rate[i], b.trick.rate[i]));
     s.grind.stance = lerp(a.grind.stance, b.grind.stance);
     if a.grind.stance > 0. && b.grind.stance > 0. {
         s.grind.yaw = lerp(a.grind.yaw, b.grind.yaw);

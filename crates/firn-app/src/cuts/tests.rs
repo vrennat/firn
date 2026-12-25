@@ -1,6 +1,5 @@
 use super::*;
 use firn_sim::{
-    math::Pcg32,
     pilot::{Pilot, Plan},
     sim::{Setup, Spawn},
     snow::{CELL, Cell, TILE_CELLS, TileKey},
@@ -34,7 +33,7 @@ fn run(lane: Lane, ski: SkiPreset, plan: Plan, seconds: f64) -> (Ride, Vec<Cut>)
     }
     let tiles = &ride.sim().unwrap().tiles;
     recorder.settle(tiles, u64::MAX, None, ski);
-    (ride, recorder.cuts)
+    (ride, recorder.cuts.into())
 }
 
 fn strips(cuts: &[Cut], ski: SkiPreset) -> Vec<Strip> {

@@ -8,12 +8,16 @@
 //! All numbers are whole steps: a strip that was sent, or written down and read
 //! again, is the same to the last bit.
 
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    hash::{BuildHasher, RandomState},
+};
 
 use firn_sim::{
     math::Pose,
+    sim::Sim,
     ski::{SkiPreset, SkiShape},
-    snapshot::{SKI_NODES, SkierMode, Snapshot},
+    snapshot::{SkierMode, Snapshot},
     snow::{ContactProfile, SnowTiles},
     terrain::{Bounds, Terrain},
 };
@@ -31,6 +35,9 @@ const SETTLED: u64 = 150;
 pub const KEPT: usize = 36_000;
 /// Longest step between two cuts, m. Nobody is faster than 80 m/s.
 const LONGEST: f64 = 5.;
+/// Farthest that the two skis are apart, m, and most they turn between two cuts, rad.
+const APART: f64 = 2.5;
+const TURN: f64 = 1.6;
 /// Depth in steps of 0.1 mm, slip in 0.1 m/s, pressure in 500 Pa.
 const FINE: f64 = 1e-4;
 const SLIP: f64 = 0.1;
@@ -184,6 +191,11 @@ impl Cut {
                 *ski = None;
             }
         }
+        if let [Some(a), Some(b)] = self.skis
+            && a.at().distance(b.at()) > APART
+        {
+            self.skis[1] = None;
+        }
     }
 
     /// The way of both skis since the cut `before`. A ski that was not in the snow
@@ -193,12 +205,9 @@ impl Cut {
         (0..2).filter_map(move |i| {
             let to = self.skis[i]?;
             let from = before.and_then(|b| b.skis[i]);
-            let from = from.filter(|g| g.at().distance(to.at()) < LONGEST);
-            Some(Strip {
-                skis,
-                from: from.unwrap_or(to),
-                to,
-            })
+            let strip = |from| Strip { skis, from, to };
+            let goes = |s: &Strip| s.from.at().distance(to.at()) < LONGEST && s.turn().abs() < TURN;
+            Some(from.map(strip).filter(goes).unwrap_or(strip(to)))
         })
     }
 }
@@ -388,9 +397,12 @@ struct Draft {
 /// Writes down what the player's own skis cut, since the snow was last fresh.
 #[derive(Default)]
 pub struct Recorder {
-    /// Another number whenever it starts anew. Never 0.
+    /// Another number whenever it starts anew, unlike that of any other game.
+    /// Never 0.
     pub log: u32,
-    pub cuts: Vec<Cut>,
+    pub cuts: VecDeque<Cut>,
+    /// How many came before those and are forgotten.
+    pub gone: u32,
     drafts: VecDeque<Draft>,
     snow: Option<u64>,
     start: u64,
@@ -400,6 +412,11 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    /// How many there were in all.
+    pub fn end(&self) -> u32 {
+        self.gone + self.cuts.len() as u32
+    }
+
     /// Call after every frame of a run. `jumped` tells that the skier was put
     /// somewhere else in it.
     pub fn look(&mut self, ride: &Ride, jumped: bool) {
@@ -408,7 +425,7 @@ impl Recorder {
         let start = ride.start().0;
         if self.snow != Some(ride.snow_age()) {
             *self = Self {
-                log: self.log.wrapping_add(1).max(1),
+                log: (RandomState::new().hash_one(self.log) as u32).max(1),
                 snow: Some(ride.snow_age()),
                 start,
                 fresh: true,
@@ -426,7 +443,7 @@ impl Recorder {
         if self.last.is_some_and(|(tick, _)| s.tick < tick + EVERY) {
             return;
         }
-        let (skis, own) = draw(s, sim.setup.ski, &*ride.hill);
+        let (skis, own) = draw(sim, &*ride.hill);
         let mut cut = Cut {
             fresh: self.fresh,
             skis,
@@ -472,37 +489,42 @@ impl Recorder {
                 }
             }
             self.drafts.pop_front();
-            if self.cuts.len() < KEPT {
-                self.cuts.push(cut);
+            if self.cuts.len() >= KEPT {
+                self.cuts.pop_front();
+                self.gone += 1;
             }
+            self.cuts.push_back(cut);
         }
     }
 }
 
 /// Where the skis are now, and how deep each is.
-fn draw(s: &Snapshot, skis: SkiPreset, hill: &dyn Terrain) -> ([Option<Groove>; 2], [f64; 2]) {
+fn draw(sim: &Sim, hill: &dyn Terrain) -> ([Option<Groove>; 2], [f64; 2]) {
+    let s = sim.snapshot();
     let mut out = ([None; 2], [0.; 2]);
     if s.mode == SkierMode::Crashed {
         return out;
     }
-    let shape = SkiShape::preset(skis);
+    let shape = SkiShape::preset(sim.setup.ski);
     for (i, ski) in s.skis.iter().enumerate().filter(|(_, k)| k.attached) {
-        let node = &ski.nodes[SKI_NODES / 2];
+        // Those that cut. After a half turn the ones in the snapshot point backwards.
+        let real = sim.skier.feet[i].pose;
+        let (height, twist) = sim.skier.skis[i].deflection(0.);
         let edge = |pose: &Pose, side: f64| {
             let half = shape.half_width(0.);
-            let across = DVec3::new(1., node.twist, 0.).normalize();
-            let p = pose.point(DVec3::Y * node.height + across * (side * half));
+            let across = DVec3::new(1., twist, 0.).normalize();
+            let p = pose.point(DVec3::Y * height + across * (side * half));
             let (at, normal) = hill.touch(p);
             (at - p).dot(normal)
         };
-        let edges = [edge(&ski.pose, 1.), edge(&ski.pose, -1.)];
+        let edges = [edge(&real, 1.), edge(&real, -1.)];
         let deep = edges[0].max(edges[1]);
         if deep <= 0. && ski.load <= 0. {
             continue;
         }
-        let forward = ski.pose.forward().xz();
+        let forward = real.forward().xz();
         let turn = forward.y.atan2(forward.x) / std::f64::consts::TAU;
-        let at = ski.pose.point(DVec3::Y * node.height).xz() * 1e3;
+        let at = real.point(DVec3::Y * height).xz() * 1e3;
         out.1[i] = deep.max(ski.sinkage).max(0.);
         out.0[i] = Some(Groove {
             at: [at.x.round() as i32, at.y.round() as i32],
@@ -533,8 +555,9 @@ fn read(groove: &mut Groove, tiles: &SnowTiles, own: f64, skis: SkiPreset) {
         forward * -END,
         forward * END,
     ];
+    let at = groove.at();
     for (pressed, by) in groove.pressed.iter_mut().zip(points) {
-        let p = groove.at() + by;
+        let p = at + by;
         let cell = tiles.cell(p.x, p.y);
         *pressed = (f64::from(cell.packed.min(most)) / FINE).round() as u16;
         groove.broken |= cell.broken;
