@@ -51,7 +51,7 @@ impl GameSession {
     }
 
     /// Lets go of the last mountain, so that there is only ever one in memory.
-    fn load_place(&mut self, next: PostLoadTarget) {
+    pub(super) fn load_place(&mut self, next: PostLoadTarget) {
         self.prepare_test_hill(build_setup(&self.settings, &self.active_weather()));
         self.cached_world = None;
         self.weather_key = None;
@@ -168,6 +168,9 @@ impl GameSession {
     }
 
     pub(super) fn restore_pin(&mut self) {
+        if self.expedition.is_some() {
+            return;
+        }
         let pin = self.settings.pins.get(self.ride.place()).copied();
         let valid = pin.filter(|p| {
             self.ride.hill.bounds().contains(p.x, p.z)
@@ -237,7 +240,7 @@ impl GameSession {
         self.finish_enter_skiing();
     }
 
-    fn finish_enter_skiing(&mut self) {
+    pub(super) fn finish_enter_skiing(&mut self) {
         self.slide = None;
         self.trick_note = None;
         if !self.ride.is_playing_back() {
@@ -336,13 +339,15 @@ impl GameSession {
     /// Loads the chosen mountain in the background. The menus need one behind them,
     /// so on the Test Hill that is the first.
     pub(super) fn start_loading(&mut self) {
-        let mountain = self.settings.mountain().unwrap_or(&mountains()[0]);
+        let mountain = match &self.expedition {
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(e) => expedition::mountain(e.seed),
+            #[cfg(target_arch = "wasm32")]
+            Some(_) => mountains()[0].clone(),
+            None => self.settings.mountain().unwrap_or(&mountains()[0]).clone(),
+        };
         let mut loader = WorldLoader::new();
-        loader.start_initial_load(
-            mountain.clone(),
-            self.active_weather(),
-            self.snow_tune.clone(),
-        );
+        loader.start_initial_load(mountain, self.active_weather(), self.snow_tune.clone());
         self.loader = Some(loader);
     }
 
@@ -364,7 +369,18 @@ impl GameSession {
                         PostLoadTarget::Title => {
                             self.camera.set_mode(CamMode::Chase);
                             self.camera.reset_cut();
-                            self.set_screen(Screen::Title);
+                            self.last_view = self.camera.update(
+                                &self.last_snapshot,
+                                &*self.ride.hill,
+                                0.,
+                                InputFrame::default(),
+                                DVec2::ZERO,
+                            );
+                            self.set_screen(if self.expedition.is_some() {
+                                Screen::Expedition
+                            } else {
+                                Screen::Title
+                            });
                         }
                         PostLoadTarget::Overview => self.set_screen(Screen::Overview),
                         PostLoadTarget::DropIn => self.finish_enter_skiing(),
@@ -372,6 +388,7 @@ impl GameSession {
                 }
                 Err(err) => {
                     log::error!("world load error: {err}");
+                    self.expedition = None;
                     self.load_error = Some(err);
                     self.set_screen(Screen::Title);
                 }

@@ -3,6 +3,7 @@
 
 mod commands;
 mod company;
+pub mod expedition;
 pub mod loader;
 mod menus;
 pub(crate) use menus::weather_sliders;
@@ -76,6 +77,7 @@ pub enum Screen {
     Title,
     /// Where to ski: every mountain and park.
     Places,
+    Expedition,
     Overview,
     Skiing,
     LookBack,
@@ -236,6 +238,8 @@ impl AttractPilot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
     None,
+    NewExpedition,
+    ExpeditionChoice(expedition::Choice),
     GoPlaces,
     SelectPlacesTab(PlacesTab),
     SelectPlace(usize),
@@ -290,6 +294,7 @@ pub enum UiCommand {
 /// trail, settings, and UI navigation state.
 pub struct GameSession {
     pub screen: Screen,
+    pub expedition: Option<expedition::Expedition>,
     pub ride: Ride,
     pub camera: Camera,
     pub settings: UserSettings,
@@ -405,6 +410,7 @@ impl GameSession {
         let drop_infos = fallback_drop_infos(settings.mountain());
         let mut session = Self {
             screen: Screen::Title,
+            expedition: None,
             ride,
             camera: Camera::default(),
             settings,
@@ -615,6 +621,7 @@ impl GameSession {
             || matches!(
                 self.screen,
                 Screen::Pause
+                    | Screen::Expedition
                     | Screen::Places
                     | Screen::LookBack
                     | Screen::Loading { .. }
@@ -653,7 +660,11 @@ impl GameSession {
         self.render_cfg.medium = self.settings.tier.is_medium();
         self.render_cfg.storm = preset.murk as f32;
         self.render_cfg.snowfall = preset.falling_snow as f32;
-        let wind = wind_here(&self.settings, &preset);
+        let wind = if self.expedition.is_some() {
+            wind_from_preset(&preset)
+        } else {
+            wind_here(&self.settings, &preset)
+        };
         let wind_mag = wind.length() as f32;
         self.render_cfg.wind = wind_mag.max(0.8);
         self.render_cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
@@ -802,6 +813,7 @@ impl GameSession {
 
         match self.screen {
             Screen::Loading { next } => self.step_loading(next),
+            Screen::Expedition => self.step_expedition(actions),
             Screen::Title => self.step_title(dt_clamped, actions),
             Screen::Places => self.step_places(actions),
             Screen::Overview => self.step_overview(dt_clamped, look, actions),

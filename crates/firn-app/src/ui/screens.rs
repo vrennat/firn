@@ -3,6 +3,7 @@
 
 mod company;
 mod confirm;
+mod expedition;
 mod help;
 mod hud;
 mod overview;
@@ -48,6 +49,7 @@ pub fn draw_screen(
 ) -> UiCommand {
     let below = match session.screen {
         Screen::Loading { .. } => draw_loading(ctx, theme, session, scale),
+        Screen::Expedition => expedition::draw(ctx, theme, session, device, scale),
         Screen::Title => draw_title(ctx, theme, session, device, scale),
         Screen::Places => places::draw_places(
             ctx,
@@ -656,10 +658,15 @@ fn paint_run_card(
         Stroke::new(1.2, theme.outline()),
     );
     let left = card.left() + 22.0 * scale;
-    let place = session
-        .drop_infos
-        .get(session.settings.drop_index)
-        .map_or("", |d| d.name.as_str());
+    let place = session.expedition.as_ref().map_or_else(
+        || {
+            session
+                .drop_infos
+                .get(session.settings.drop_index)
+                .map_or("", |d| d.name.as_str())
+        },
+        |e| e.line_name(),
+    );
     painter.text(
         pos2(left, card.top() + 22.0 * scale),
         Align2::LEFT_CENTER,
@@ -674,7 +681,11 @@ fn paint_run_card(
             "{}  •  {}  •  {}",
             session.active_weather().name,
             session.settings.time_of_day.label(),
-            session.settings.ski.name()
+            session
+                .expedition
+                .as_ref()
+                .map_or(session.settings.ski, |e| e.ski)
+                .name()
         ),
         FontId::proportional(11.5 * scale),
         theme.accent(),

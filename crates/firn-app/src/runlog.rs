@@ -80,14 +80,24 @@ fn by_themselves() -> bool {
     true
 }
 
+pub(crate) fn recorded_place(place: &str) -> Option<Arc<Mountain>> {
+    if let Some(seed) = place
+        .strip_prefix("expedition-")
+        .and_then(|s| s.parse().ok())
+    {
+        return Some(crate::game::expedition::mountain(seed));
+    }
+    firn_world::mountain(place).cloned()
+}
+
 impl Header {
     /// The mountain and weather to ski it on again, or none for the Test Hill.
-    pub fn mountain(&self) -> Result<Option<(&'static Arc<Mountain>, &WeatherKey)>, String> {
+    pub fn mountain(&self) -> Result<Option<(Arc<Mountain>, &WeatherKey)>, String> {
         let Some((_, weather)) = &self.mountain else {
             return Ok(None);
         };
         let place = place_of(&self.place, true);
-        match firn_world::mountain(place) {
+        match recorded_place(place) {
             Some(mountain) => Ok(Some((mountain, weather))),
             None => Err(format!(
                 "this run was on {place}, which is not in this game"
@@ -510,7 +520,7 @@ impl Run {
         let (setup, skier, snow) = (h.setup, skier.clone(), h.snow.clone());
         let mut ride = match h.mountain()? {
             Some((place, key)) => {
-                let world = crate::game::loader::load_or_build(place, &key.preset(), &h.snow)?;
+                let world = crate::game::loader::load_or_build(&place, &key.preset(), &h.snow)?;
                 Ride::real_mountain(world, first, setup, skier.clone(), snow.clone())
             }
             None => {

@@ -186,6 +186,25 @@ On rails, ski up to one and the skier gets on by themselves; tap to the side to 
 the skis, hold to step off, crouch and flick up to pop off. In a pipe, steer left up one
 wall and right up the next.
 
+## Expedition
+
+Choose **Expedition** from the solo title screen. Pick one of two lines before
+each of the first five descents. Each choice sets the next starting point and
+influences the next fork. Ski south until the distance counter reaches zero
+and land on your skis. The finish spans the mountain. The sixth descent is a
+single 820 m run through the trees.
+
+Start with your selected skier, skis and weather. After descents two and four,
+keep your skis or take another unlocked pair at the hut. A crash or a manual
+**Retry Line** from pause costs one of three recoveries to try the same line
+again. A crash with none left ends the trip. Pins and free restarts stay in
+Free Ride.
+
+Choose **New Expedition** on the results screen for a new seed. Native builds
+regenerate terrain on Mount Firn’s ridge layout. The browser varies the route
+and hut offers on its prebuilt mountain. The trip and borrowed skis last only
+for this session. Your usual mountain, skis and pins stay available in **Drop In**.
+
 ## Your skier
 
 **SKIER** in the title and pause menus opens the wardrobe. `Q` / `E` or the

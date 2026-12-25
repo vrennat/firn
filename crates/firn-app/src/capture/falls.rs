@@ -77,8 +77,8 @@ impl Fall {
             return Ok(ride);
         };
         let place = place_of(&self.place, true);
-        let place = firn_world::mountain(place).ok_or("unknown place")?;
-        let world = load_or_build(place, &key.preset(), &snow)?;
+        let place = crate::runlog::recorded_place(place).ok_or("unknown place")?;
+        let world = load_or_build(&place, &key.preset(), &snow)?;
         Ok(Ride::real_mountain(world, spawn, setup, skier, snow))
     }
 }
@@ -103,7 +103,7 @@ pub(super) fn collect(out: &Path) -> Result<(), String> {
         let first = run.legs.first().ok_or("the run is empty")?.0.spawn;
         let mut ride = match h.mountain()? {
             Some((place, key)) => {
-                let world = load_or_build(place, &key.preset(), &h.snow)?;
+                let world = load_or_build(&place, &key.preset(), &h.snow)?;
                 Ride::real_mountain(world, first, h.setup, h.skier.clone(), h.snow.clone())
             }
             None => Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone()),
