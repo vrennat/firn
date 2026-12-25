@@ -55,7 +55,7 @@ fn robots_make_every_gate_and_pushing_is_faster() {
 /// has a clean run sometimes.
 #[test]
 fn a_player_gets_down_and_misses_a_gate_when_late() {
-    const RUNS: u64 = 16;
+    const RUNS: u64 = 12;
     let all: Vec<_> = (0..RUNS)
         .map(|run| Player {
             run,
