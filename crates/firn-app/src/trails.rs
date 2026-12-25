@@ -274,10 +274,11 @@ pub struct Trails {
     archive: Texture,
     /// Every mip of the archive, the finest first.
     memory: Vec<u8>,
-    /// Tiles the archive still lacks, and frames since it was last brought up
-    /// to date.
+    /// Tiles the archive still lacks, and 60 Hz frame units since it was last
+    /// brought up to date.
     waiting: Vec<IVec2>,
-    waited: u32,
+    waited: f32,
+    pub step_frames: f32,
     live: Session,
     replay: Session,
     replaying: bool,
@@ -306,7 +307,8 @@ impl Trails {
             }),
             memory: vec![0; mip(MIPS).0],
             waiting: Vec::new(),
-            waited: 0,
+            waited: 0.0,
+            step_frames: 1.0,
             live: Session::default(),
             replay: Session::default(),
             replaying: false,
@@ -439,7 +441,8 @@ impl Trails {
         // Wipe what the map held of other ground at once. The tracks there come
         // in from the near side, a few in each frame.
         let jumped = new.len() * 4 > self.near.full.len();
-        let budget = if jumped { JUMP } else { STEP };
+        let step_budget = ((STEP as f32 * self.step_frames).ceil() as usize).max(2);
+        let budget = if jumped { JUMP } else { step_budget };
         for key in new {
             self.near.write(q, key, None);
             let tracked = SIDES.iter().any(|side| {
@@ -464,9 +467,9 @@ impl Trails {
             let data = session.averages.get(&key).map(|a| &*a.mid);
             self.mid.write(q, key, data);
         }
-        self.waited += 1;
-        if self.waited >= PAUSE {
-            self.waited = 0;
+        self.waited += self.step_frames;
+        if self.waited >= PAUSE as f32 {
+            self.waited = 0.0;
             self.file(q);
         }
         let (a, b) = (self.near.centre().as_vec2(), self.mid.centre().as_vec2());

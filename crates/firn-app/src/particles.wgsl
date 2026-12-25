@@ -27,7 +27,6 @@ const TILE = .62;
 @group(0) @binding(1) var terrain: texture_2d_array<f32>;
 // What skiers dug and piled up, in 5 cm and 20 cm cells. See trails.rs.
 @group(0) @binding(3) var pressed: texture_2d<f32>;
-@group(0) @binding(6) var around: sampler;
 @group(0) @binding(8) var pressed_far: texture_2d<f32>;
 // The layouts of spawn.wgsl.
 @group(2) @binding(0) var<storage, read> puffs: array<Puff>;
@@ -43,11 +42,11 @@ const QUAD = array<vec2f, 4>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1,
 fn dug(p: vec2f, l: i32) -> f32 {
     if l < 2 {
         let side = .05 * f32(textureDimensions(pressed).x);
-        return textureSampleLevel(pressed, around, p / side, 0.).x;
+        return textureSampleLevel(pressed, bilinear, p / side, 0.).x;
     }
     if l > 3 {return 0.;}
     let side = .2 * f32(textureDimensions(pressed_far).x);
-    return textureSampleLevel(pressed_far, around, p / side, 0.).x;
+    return textureSampleLevel(pressed_far, bilinear, p / side, 0.).x;
 }
 
 // Snow surface under a point near the camera, relative to the eye.

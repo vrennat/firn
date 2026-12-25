@@ -1,5 +1,7 @@
 //! Windowed application loop and headless scripted scenario runner.
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::settings::FrameRate;
 use crate::{
     audio::{Ambience, AudioConfig, AudioEngine},
     controls::{Controls, InputDevice, InputOptions, MenuActions},
@@ -71,6 +73,12 @@ struct Game {
     /// Seconds between two refreshes of the screen.
     #[cfg(not(target_arch = "wasm32"))]
     refresh: f64,
+    /// Accumulated real seconds since the last GPU timestamp span arrived.
+    #[cfg(not(target_arch = "wasm32"))]
+    gpu_span_dt: f64,
+    /// Best low-latency non-vsync present mode supported by this surface.
+    #[cfg(not(target_arch = "wasm32"))]
+    no_vsync_mode: wgpu::PresentMode,
     /// What the processor and the graphics chip worked on the last frame, s.
     #[cfg(not(target_arch = "wasm32"))]
     work: [f64; 2],
@@ -93,13 +101,25 @@ impl Game {
         let mut cfg = surface
             .get_default_config(&gpu.adapter, width, height)
             .ok_or_else(|| "surface incompatible with WebGPU adapter".to_string())?;
-        if let Some(fmt) = surface
-            .get_capabilities(&gpu.adapter)
-            .formats
-            .into_iter()
-            .find(|f| f.is_srgb())
-        {
+        let caps = surface.get_capabilities(&gpu.adapter);
+        if let Some(fmt) = caps.formats.iter().copied().find(|f| f.is_srgb()) {
             cfg.format = fmt;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let no_vsync_mode = [
+            wgpu::PresentMode::Immediate,
+            wgpu::PresentMode::Mailbox,
+            wgpu::PresentMode::AutoNoVsync,
+        ]
+        .into_iter()
+        .find(|m| caps.present_modes.contains(m))
+        .unwrap_or(wgpu::PresentMode::AutoNoVsync);
+        let storage = default_storage();
+        let mut user_settings = UserSettings::load(&*storage);
+        choice.apply(&mut user_settings);
+        #[cfg(not(target_arch = "wasm32"))]
+        if user_settings.frame_rate == FrameRate::Unlimited {
+            cfg.present_mode = no_vsync_mode;
         }
         surface.configure(&gpu.device, &cfg);
         #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
@@ -111,9 +131,6 @@ impl Game {
         }
         let ui = UiOverlay::new_windowed(&gpu, &window, cfg.format);
 
-        let storage = default_storage();
-        let mut user_settings = UserSettings::load(&*storage);
-        choice.apply(&mut user_settings);
         let session = GameSession::new_async(user_settings);
 
         let haptics_cfg =
@@ -122,6 +139,12 @@ impl Game {
         haptics.set_strength(session.settings.rumble);
         haptics.set_paused(true);
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let refresh = window
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz())
+            .filter(|hz| *hz > 0)
+            .map_or(1.0 / 120.0, |hz| 1e3 / f64::from(hz));
         window.request_redraw();
         Ok(Self {
             window,
@@ -158,7 +181,11 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             pace: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
-            refresh: 1.0 / 60.0,
+            refresh,
+            #[cfg(not(target_arch = "wasm32"))]
+            gpu_span_dt: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            no_vsync_mode,
             #[cfg(not(target_arch = "wasm32"))]
             work: [0.0; 2],
             #[cfg(not(target_arch = "wasm32"))]
@@ -209,10 +236,11 @@ impl Game {
             self.window
                 .set_fullscreen(wanted.then_some(winit::window::Fullscreen::Borderless(None)));
         }
-        let mode = if self.session.settings.vsync {
-            wgpu::PresentMode::AutoVsync
+        let unlimited = self.focused && self.session.settings.frame_rate == FrameRate::Unlimited;
+        let mode = if unlimited {
+            self.no_vsync_mode
         } else {
-            wgpu::PresentMode::AutoNoVsync
+            wgpu::PresentMode::AutoVsync
         };
         if self.cfg.present_mode != mode {
             self.cfg.present_mode = mode;
@@ -232,14 +260,28 @@ impl Game {
     }
 
     fn draw(&mut self, el: &ActiveEventLoop) {
-        self.window.request_redraw();
+        #[cfg(not(target_arch = "wasm32"))]
+        let unlimited = self.focused && self.session.settings.frame_rate == FrameRate::Unlimited;
+        #[cfg(target_arch = "wasm32")]
+        let unlimited = false;
+        if !unlimited {
+            self.window.request_redraw();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.sync_window();
-            if self.session.settings.vsync {
-                // Before reading the controls, so that waiting adds no delay.
-                let wait = self.pace.wait(now(), self.refresh);
-                std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+            match self.session.settings.frame_rate {
+                FrameRate::Unlimited => self.pace.reset(),
+                FrameRate::Sixty => {
+                    self.pace.force_sixty(self.refresh);
+                    let wait = self.pace.wait(now(), self.refresh);
+                    std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+                }
+                FrameRate::Display => {
+                    // Before reading the controls, so that waiting adds no delay.
+                    let wait = self.pace.wait(now(), self.refresh);
+                    std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+                }
             }
         }
         let frame = match self.surface.get_current_texture() {
@@ -269,15 +311,27 @@ impl Game {
         let dt = (time - self.previous).clamp(0.0, 0.1);
         self.previous = time;
         #[cfg(not(target_arch = "wasm32"))]
-        let room = self.pace.room(self.refresh);
+        let room = match self.session.settings.frame_rate {
+            // In Unlimited mode keep full resolution unless frames dip below 60 fps.
+            FrameRate::Unlimited | FrameRate::Sixty => 1.0 / 60.0,
+            FrameRate::Display => self.pace.room(self.refresh),
+        };
         #[cfg(target_arch = "wasm32")]
         let room = 1.0 / 60.0;
         let cfg = &mut self.session.render_cfg;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.gpu_span_dt = (self.gpu_span_dt + dt).min(0.25);
+        }
         match &self.renderer.timer {
             // The clock answers every few frames.
             Some(timer) => {
                 if let Some(ms) = timer.take_span_ms() {
-                    self.budget.adapt(dt, Some(ms), room, cfg);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let span_dt = std::mem::replace(&mut self.gpu_span_dt, 0.0).max(dt);
+                    #[cfg(target_arch = "wasm32")]
+                    let span_dt = dt;
+                    self.budget.adapt(span_dt, Some(ms), room, cfg);
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         self.work[1] = f64::from(ms) * 1e-3;
@@ -287,10 +341,18 @@ impl Game {
             None => self.budget.adapt(dt, None, room, cfg),
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.pace.observe(dt, self.work, self.refresh);
+        if self.session.settings.frame_rate == FrameRate::Display {
+            self.pace.observe(dt, self.work, self.refresh);
+        }
         if dt > 0.0 {
             let fps = &mut self.session.fps;
-            *fps += (1.0 / dt as f32 - *fps) * 0.08;
+            let sample = 1.0 / dt as f32;
+            let alpha = 1.0 - (-dt * 5.0).exp() as f32;
+            *fps = if *fps <= 0.0 {
+                sample
+            } else {
+                *fps + (sample - *fps) * alpha
+            };
         }
 
         let dt = self.clock.step(dt);
@@ -421,7 +483,26 @@ impl Game {
         let target = frame.texture.create_view(&Default::default());
         #[cfg(target_arch = "wasm32")]
         let draw_t0 = now();
-        if !matches!(self.session.screen, Screen::Loading { .. }) {
+        if matches!(self.session.screen, Screen::Loading { .. } | Screen::Places) {
+            let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+            {
+                let clear = wgpu::Color {
+                    r: 0.002,
+                    g: 0.005,
+                    b: 0.016,
+                    a: 1.0,
+                };
+                let _ = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[crate::render::attachment(
+                        &target,
+                        None,
+                        wgpu::LoadOp::Clear(clear),
+                    )],
+                    ..Default::default()
+                });
+            }
+            self.gpu.queue.submit([enc.finish()]);
+        } else {
             let snap = self.session.last_snapshot.clone();
             let view = self.session.view();
             let (clear_spray, spray) = self.session.take_pending_spray();
@@ -635,6 +716,25 @@ struct App {
     net: Option<crate::net::Net>,
 }
 
+impl App {
+    fn draw_and_check_smoke(&mut self, el: &ActiveEventLoop) {
+        let mut guard = self.game.borrow_mut();
+        let Some(g) = guard.as_mut() else { return };
+        g.draw(el);
+        // A smoke test of a drop has nobody to press the button.
+        if self.smoke.is_some()
+            && self.choice != Default::default()
+            && g.session.screen == Screen::Title
+        {
+            g.session.begin_drop_in();
+        }
+        if self.smoke.is_some_and(|s| now() - g.start >= s) {
+            g.shutdown();
+            el.exit();
+        }
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.started {
@@ -722,18 +822,8 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::RedrawRequested => {
-                g.draw(el);
-                // A smoke test of a drop has nobody to press the button.
-                if self.smoke.is_some()
-                    && self.choice != Default::default()
-                    && g.session.screen == Screen::Title
-                {
-                    g.session.begin_drop_in();
-                }
-                if self.smoke.is_some_and(|s| now() - g.start >= s) {
-                    g.shutdown();
-                    el.exit();
-                }
+                drop(guard);
+                self.draw_and_check_smoke(el);
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 g.resize();
@@ -761,6 +851,9 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(focused) => {
                 g.focused = focused;
                 g.haptics.set_focused(focused);
+                if focused {
+                    g.window.request_redraw();
+                }
                 // Also discard buttons pressed while this window was inactive.
                 g.input.clear_on_focus_loss();
                 if !focused {
@@ -805,6 +898,25 @@ impl ApplicationHandler for App {
                 }
             }
             _ => {}
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        use winit::event_loop::ControlFlow;
+        let unlimited = self.game.borrow().as_ref().is_some_and(|g| {
+            g.focused
+                && g.session.settings.frame_rate == FrameRate::Unlimited
+                && !g.session.quit_requested
+        });
+        if unlimited {
+            el.set_control_flow(ControlFlow::Poll);
+            self.draw_and_check_smoke(el);
+        } else if el.control_flow() != ControlFlow::Wait {
+            el.set_control_flow(ControlFlow::Wait);
+            if let Some(g) = self.game.borrow().as_ref() {
+                g.window.request_redraw();
+            }
         }
     }
 }
@@ -923,7 +1035,28 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let view = session.view();
         renderer.wear(&session.settings.look);
         renderer.model = session.model();
-        renderer.draw(&gpu, &target, size, &mut session.ride, &snap, view);
+        if matches!(session.screen, Screen::Loading { .. } | Screen::Places) {
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            {
+                let clear = Color {
+                    r: 0.002,
+                    g: 0.005,
+                    b: 0.016,
+                    a: 1.0,
+                };
+                let _ = enc.begin_render_pass(&RenderPassDescriptor {
+                    color_attachments: &[crate::render::attachment(
+                        &target,
+                        None,
+                        LoadOp::Clear(clear),
+                    )],
+                    ..Default::default()
+                });
+            }
+            gpu.queue.submit([enc.finish()]);
+        } else {
+            renderer.draw(&gpu, &target, size, &mut session.ride, &snap, view);
+        }
         ui.draw_headless(&gpu, &target, size, pixels_per_point, session, device);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();
         let pixels = read_pixels(&gpu, &texture, extent);

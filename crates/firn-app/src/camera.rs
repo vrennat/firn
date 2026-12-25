@@ -362,21 +362,21 @@ impl Camera {
         let (target, desired_eye) = if let Some(dp) = drops.get(idx) {
             let down = DVec3::new(dp.facing.x, 0.0, dp.facing.z).normalize_or(DVec3::Z);
             let right = DVec3::Y.cross(down).normalize_or(DVec3::X);
-            // Sit out over the face looking slightly up toward the drop ridge
-            // so the selected drop point and the vertical bowl below fill the frame.
-            let mid_x = (dp.position.x + down.x * 165.0).clamp(60.0, size - 60.0);
-            let mid_z = (dp.position.z + down.z * 165.0).clamp(60.0, size - 60.0);
+            // Sit out at an angled 3/4 alpine vantage so the summit crest,
+            // drop launch and the skiable bowl line below all read with depth.
+            let mid_x = (dp.position.x + down.x * 190.0).clamp(60.0, size - 60.0);
+            let mid_z = (dp.position.z + down.z * 190.0).clamp(60.0, size - 60.0);
             let mid_y = world.height(mid_x, mid_z);
-            let focus = dp.position.lerp(DVec3::new(mid_x, mid_y, mid_z), 0.32) + DVec3::Y * 8.0;
+            let focus = dp.position.lerp(DVec3::new(mid_x, mid_y, mid_z), 0.36) + DVec3::Y * 10.0;
 
-            let yaw = orbit_input.x * 0.55;
-            let pitch = orbit_input.y * 0.25;
+            let yaw = 0.22 + orbit_input.x * 0.62;
+            let pitch = orbit_input.y * 0.28;
             let offset_dir = (down * yaw.cos() + right * yaw.sin()).normalize();
-            let dist = 340.0;
-            let mut eye = focus + offset_dir * dist + DVec3::Y * (75.0 + pitch * 110.0);
+            let dist = 385.0;
+            let mut eye = focus + offset_dir * dist + DVec3::Y * (102.0 + pitch * 120.0);
             eye.x = eye.x.clamp(20.0, size - 20.0);
             eye.z = eye.z.clamp(20.0, size - 20.0);
-            eye.y = eye.y.max(world.height(eye.x, eye.z) + 28.0);
+            eye.y = eye.y.max(world.height(eye.x, eye.z) + 32.0);
             (focus, eye)
         } else {
             let mid = size * 0.5;
