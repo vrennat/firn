@@ -50,7 +50,7 @@ pub fn stages(d: &Device, groups: &[&BindGroupLayout]) -> PipelineLayout {
 /// The Test Hill: far below any mountain, and no map.
 const OPEN: Vec4 = Vec4::new(-1870., 3200., 0., 0.);
 pub struct Light {
-    pub views: [TextureView; 2],
+    pub views: [TextureView; 3],
     atlas: TextureView,
     clear: TextureView,
     pub layout: BindGroupLayout,
@@ -65,7 +65,7 @@ impl Light {
             "sun",
             1536,
             1536,
-            2,
+            3,
             TextureFormat::Depth32Float,
             1,
             TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
@@ -145,15 +145,21 @@ impl Light {
             ],
         )
     }
-    pub fn matrices(sun: Vec3, eye: Vec3, near_radius: f32) -> [Mat4; 2] {
+    pub fn matrices(sun: Vec3, eye: Vec3, near_radius: f32) -> [Mat4; 3] {
         let x = sun.cross(Vec3::Y).normalize();
         let y = x.cross(sun);
-        [near_radius, 88.].map(|radius| {
+        let elev = sun.y.max(0.18);
+        let specs = [
+            (near_radius, (420. / elev).min(1400.)),
+            (64., (520. / elev).min(1600.)),
+            (240., (900. / elev).min(2200.)),
+        ];
+        specs.map(|(radius, depth_span)| {
             let row = |axis: Vec3| {
                 let u = axis.dot(eye) / radius;
                 (axis / radius).extend(u - (u * 768.).round() / 768.)
             };
-            Mat4::from_rows(row(x), row(y), (sun / 420.).extend(0.5), Vec4::W)
+            Mat4::from_rows(row(x), row(y), (sun / depth_span).extend(0.5), Vec4::W)
         })
     }
 }

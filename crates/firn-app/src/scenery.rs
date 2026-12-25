@@ -13,7 +13,7 @@ pub type Instance = [Vec4; 3];
 /// Cells that are looked through each frame, m.
 const CELL: f64 = 128.;
 /// Beyond this nothing casts a shadow, m.
-const SHADOW: f32 = 96.;
+const SHADOW: f32 = 245.;
 /// Metres between the chairs of an old lift and the cabins of a new one.
 const SPACING: [f64; 2] = [22., 74.];
 /// Of the cabins, m/s.

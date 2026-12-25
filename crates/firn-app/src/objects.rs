@@ -215,8 +215,8 @@ impl Objects {
             if dist > 210. && p.dot(direction.as_vec3()) < -scale {
                 return;
             }
-            // Keep obstacles within the far shadow cascade (+/-88 m) even if off-screen.
-            if dist > 95. {
+            // Keep obstacles within the far shadow cascade (+/-240 m) even if off-screen.
+            if dist > 245. {
                 let c = p + glam::Vec3::Y * (scale * 0.5);
                 let r = scale * if tree { 0.65 } else { 1.15 } + 0.5;
                 if planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {

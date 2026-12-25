@@ -239,7 +239,7 @@ struct Frame {
     eye: Vec4,
     sun: Vec4,
     levels: [Vec4; 10],
-    lights: [Mat4; 2],
+    lights: [Mat4; 3],
     baked: Vec4,
     direct: Vec4,
     ambient: Vec4,
@@ -293,8 +293,8 @@ pub struct Renderer {
     /// Which hill the snow mesh and the tracks were drawn for.
     ground: u64,
     grooves: crate::grooves::Grooves,
-    frames: [Buffer; 3],
-    groups: [BindGroup; 3],
+    frames: [Buffer; 4],
+    groups: [BindGroup; 4],
     pub light: Light,
     pub cfg: Settings,
     post: Post,
@@ -400,7 +400,7 @@ impl Renderer {
             others: vec![],
             model: None,
             terrain,
-            ranges: crate::range::Range::new(d, &forward),
+            ranges: crate::range::Range::new(d, &forward, &depth),
             sky,
             caster,
             clip,
@@ -694,7 +694,12 @@ impl Renderer {
                 .extend(self.cfg.fog * (1. + storm * 6.)),
         };
         // The sun has no lens.
-        let eyes = [(vp, lens), (lights[0], Vec4::ZERO), (lights[1], Vec4::ZERO)];
+        let eyes = [
+            (vp, lens),
+            (lights[0], Vec4::ZERO),
+            (lights[1], Vec4::ZERO),
+            (lights[2], Vec4::ZERO),
+        ];
         for (buf, eye) in self.frames.iter().zip(eyes) {
             (frame.vp, frame.lens) = eye;
             g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
@@ -716,15 +721,17 @@ impl Renderer {
             hill,
             self.timer.as_ref(),
         );
-        for i in 0..2 {
+        let shadow_slots = [0u32, 1, 18];
+        let shadow_rings = [3usize, 5, 6];
+        for i in 0..3 {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(i as u32)),
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(shadow_slots[i])),
                 depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
                 ..Default::default()
             });
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
-            self.clip.draw_range(&mut pass, if i == 0 { 3 } else { 5 });
+            self.clip.draw_range(&mut pass, shadow_rings[i]);
             // Farther away they know their own shadow.
             if i == 0 {
                 self.pipes.draw(&mut pass, crate::pipes::Pass::Sun);
@@ -747,6 +754,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.groups[0], &[]);
             self.clip.draw(&mut pass);
             self.pipes.draw(&mut pass, crate::pipes::Pass::Depth);
+            self.ranges.draw_depth(&mut pass);
             self.skiers.draw(&mut pass, 1, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 1, &self.groups[0], &self.light);
@@ -783,8 +791,6 @@ impl Renderer {
             }
             self.pipes.draw(&mut pass, crate::pipes::Pass::Seen);
             self.wall_tracks.draw(&mut pass);
-            pass.set_pipeline(&self.sky);
-            pass.draw(0..3, 0..1);
             if !frozen {
                 self.ranges.draw(&mut pass);
             }
@@ -792,10 +798,26 @@ impl Renderer {
             if let Some(still) = &self.still {
                 still.draw(&g.device, &mut pass, &self.clip, &self.ranges);
             }
+            // Prepass already populated depth for terrain, ranges, skiers and props,
+            // so sky skips every occluded pixel while still lying behind alpha wisps.
+            pass.set_pipeline(&self.sky);
+            pass.set_bind_group(0, &self.groups[0], &[]);
+            pass.set_bind_group(1, &self.light.group, &[]);
+            pass.draw(0..3, 0..1);
             self.skiers.draw(&mut pass, 2, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 2, &self.groups[0], &self.light);
-            self.particles.draw(&mut pass, &self.groups[0], &self.light);
+            self.particles
+                .draw_grains(&mut pass, &self.groups[0], &self.light);
+        }
+        {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(19)),
+                color_attachments: &[attachment(&t.hdr, None, LoadOp::Load)],
+                ..Default::default()
+            });
+            self.particles
+                .draw_puffs(&g.device, &mut pass, t, &self.groups[0], &self.light);
         }
         self.post.run(
             g,
