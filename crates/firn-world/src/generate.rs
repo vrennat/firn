@@ -50,6 +50,10 @@ pub enum Lip {
     Kicker,
     /// Level with the hill, then falls away.
     Drop,
+    /// Steep backcountry booter with a punchy transition and long landing apron.
+    Boot,
+    /// Angled wind-sculpted hip with a diagonal crest and side-flared landing.
+    Hip,
 }
 
 /// Somewhere to leave the ground, beside the middle of a line so that there is
@@ -254,7 +258,17 @@ impl Mountain {
                 .collect(),
             mask: (0..m * m)
                 .map(|k| at(k, m, 4.))
-                .map(|(x, _)| park.mask(x))
+                .map(|(x, z)| {
+                    let mut flags = park.mask(x);
+                    for shape in &self.curved.list {
+                        if shape.covers(x, z, 6.) {
+                            flags |= GROOM | CLEAR | TRAIL | BUILT;
+                        } else if shape.covers(x, z, 14.) {
+                            flags |= CLEAR;
+                        }
+                    }
+                    flags
+                })
                 .collect(),
             park: Some(Box::new(park)),
         }
@@ -714,37 +728,46 @@ impl Jump {
     /// Raises the snow to a lip with a landing below it, steeper than the hill,
     /// so that the skier comes down along the snow and not onto it.
     fn sculpt(&self, land: &mut Grid, (at, d): ((f64, f64), (f64, f64))) {
-        const FACE: f64 = 3.;
         let Grid { h, mask, n, m } = land;
         let (n, m) = (*n, *m);
-        let (landing, length) = match self.lip {
-            Lip::Kicker => (0.25, 30.),
-            Lip::Drop => (0.5, 34.),
+        let (face, landing, length) = match self.lip {
+            Lip::Kicker => (3., 0.25, 30.),
+            Lip::Drop => (3., 0.5, 34.),
+            Lip::Boot => (2.6, 0.36, 38.),
+            Lip::Hip => (2.8, 0.32, 34.),
         };
         let reach = 70. + 2. * self.width;
         let posts = |c: f64| {
             ((c - reach) * 0.5).max(0.) as usize..=(((c + reach) * 0.5) as usize).min(n - 1)
         };
+        let skew_dir = if self.side < 0. { -1. } else { 1. };
         for j in posts(at.1) {
             for i in posts(at.0) {
                 let (a, b) = (i as f64 * 2. - at.0, j as f64 * 2. - at.1);
-                let run = a * d.0 + b * d.1;
-                let side = (a * d.1 - b * d.0).abs() / self.width;
+                let raw_run = a * d.0 + b * d.1;
+                let across = a * d.1 - b * d.0;
+                let run = if self.lip == Lip::Hip {
+                    raw_run + 0.26 * across * skew_dir
+                } else {
+                    raw_run
+                };
+                let side = across.abs() / self.width;
                 let up = (1. + run / self.ramp).clamp(0., 1.);
                 let up = match self.lip {
-                    Lip::Kicker => up * up,
+                    Lip::Kicker | Lip::Hip => up * up,
+                    Lip::Boot => up * up * up,
                     Lip::Drop => ease(0., 1., up),
                 };
                 let tail = landing * (1. - run / length).clamp(0., 1.);
-                let down = lerp(tail, 1., ease(FACE, 0., run));
+                let down = lerp(tail, 1., ease(face, 0., run));
                 let rise = self.height * up * down * ease(1.5, 1., side);
                 if rise > 0. {
                     h[j * n + i] += rise as f32;
                 }
                 // Nothing to hit on the way in or where the skier comes down.
-                if side < 1.6 && (-40. ..70.).contains(&run) && i % 2 == 0 && j % 2 == 0 {
+                if side < 1.6 && (-40. ..70.).contains(&raw_run) && i % 2 == 0 && j % 2 == 0 {
                     mask[j / 2 * m + i / 2] |= CLEAR;
-                    if (-self.ramp..12.).contains(&run) {
+                    if (-self.ramp..12.).contains(&raw_run) {
                         mask[j / 2 * m + i / 2] |= BUILT;
                     }
                 }

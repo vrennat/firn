@@ -2,7 +2,7 @@
 // comes from and `examples/heights.rs` draws `stormglass.heights`.
 (
     name: "Stormglass",
-    about: "Two icy ravines under a bare dome. Steep first, then deep forest",
+    about: "Two icy ravines under a bare dome: steep headwalls, linked chutes, glacial hips and deep forest",
     credit: "Shaped from Mount Washington, New Hampshire. Elevation data: U.S. Geological Survey, 3D Elevation Program",
     kind: Mountain,
     size: 3200,
@@ -48,29 +48,46 @@
             run: Some((width:28,bank:4,mouth:Some((44,12,500)),even:32,clear:Some(33),pitch:Some((9,41)))),
         ),
     ],
+    // Branching chutes and forest connectors linking the ravines.
+    ways: [
+        // Traverse out of the hidden bowl into the Cold Front gully.
+        (path:[(1002,1345),(930,1525),(888,1700)],run:(width:16,bank:3.0,even:26,clear:Some(22),pitch:Some((6,34)))),
+        // Cut from High Pressure ridge onto Fair Weather's open snowfields.
+        (path:[(1588,1395),(1645,1510),(1692,1630)],run:(width:18,bank:2.0,even:26,clear:Some(24),pitch:Some((6,32)))),
+        // Timber shortcut linking lower Falling Glass across to High Pressure.
+        (path:[(1264,2095),(1430,2150),(1568,2195)],run:(width:15,bank:2.2,even:26,clear:Some(22),pitch:Some((4,30)))),
+    ],
+    // Backcountry timber log and refuge stone wall on the wide snowfields.
+    rails: [
+        (at: (1691, 1875), turn: -4, rail: (name: "Timber log", style: Log, width: 0.4, height: 0.38, legs: [(long: 12)])),
+        (at: (1022, 1545), turn: -2, rail: (name: "Bowl wall", style: Wall, width: 0.38, height: 0.5, legs: [(long: 13)])),
+    ],
     // `line` counts the drops from 0. The way past each jump is the middle of the line.
     jumps: [
-        (line:0,at:420,side:18,width:7,height:1.5,ramp:15,lip:Kicker),
+        (line:0,at:420,side:18,width:7,height:1.7,ramp:16,lip:Hip),
         (line:0,at:960,side:-18,width:8,height:3.5,ramp:24,lip:Drop),
-        (line:0,at:1220,side:18,width:7,height:1.7,ramp:16,lip:Kicker),
+        (line:0,at:1220,side:18,width:7,height:2.0,ramp:17,lip:Boot),
         (line:0,at:1400,side:-18,width:8,height:4.2,ramp:26,lip:Drop),
-        (line:0,at:1800,side:18,width:7,height:1.6,ramp:15,lip:Kicker),
-        (line:1,at:794,side:-19,width:7,height:1.6,ramp:15,lip:Kicker),
+        (line:0,at:1800,side:18,width:7,height:1.8,ramp:16,lip:Hip),
+        (line:1,at:794,side:-19,width:7,height:1.9,ramp:16,lip:Boot),
+        (line:1,at:1080,side:19,width:7,height:1.8,ramp:16,lip:Hip),
         (line:1,at:1395,side:19,width:7,height:2.8,ramp:22,lip:Drop),
-        (line:1,at:1974,side:-19,width:7,height:1.5,ramp:15,lip:Kicker),
+        (line:1,at:1974,side:-19,width:7,height:1.8,ramp:16,lip:Boot),
         (line:1,at:2174,side:19,width:7,height:2.8,ramp:22,lip:Drop),
         (line:2,at:620,side:17,width:6,height:3.5,ramp:24,lip:Drop),
-        (line:2,at:1558,side:-17,width:6,height:1.5,ramp:15,lip:Kicker),
+        (line:2,at:1120,side:-17,width:6,height:1.7,ramp:16,lip:Hip),
+        (line:2,at:1558,side:-17,width:6,height:1.8,ramp:16,lip:Boot),
         (line:2,at:1778,side:17,width:6,height:2.8,ramp:22,lip:Drop),
-        (line:2,at:1918,side:-17,width:6,height:1.5,ramp:15,lip:Kicker),
+        (line:2,at:1918,side:-17,width:6,height:1.6,ramp:15,lip:Hip),
         (line:3,at:140,side:-17,width:6,height:3.5,ramp:24,lip:Drop),
         (line:3,at:370,side:17,width:7,height:4.2,ramp:26,lip:Drop),
-        (line:3,at:630,side:-17,width:6,height:1.6,ramp:15,lip:Kicker),
-        (line:3,at:1040,side:17,width:6,height:1.5,ramp:15,lip:Kicker),
+        (line:3,at:630,side:-17,width:6,height:1.9,ramp:17,lip:Boot),
+        (line:3,at:1040,side:17,width:6,height:1.7,ramp:16,lip:Hip),
         (line:4,at:330,side:15,width:6,height:3.5,ramp:24,lip:Drop),
-        (line:4,at:1190,side:-15,width:6,height:1.5,ramp:15,lip:Kicker),
+        (line:4,at:760,side:-15,width:6,height:1.8,ramp:16,lip:Hip),
+        (line:4,at:1190,side:-15,width:6,height:1.8,ramp:16,lip:Boot),
         (line:4,at:1470,side:15,width:6,height:3.5,ramp:24,lip:Drop),
-        (line:4,at:1605,side:-15,width:6,height:1.6,ramp:15,lip:Kicker),
+        (line:4,at:1605,side:-15,width:6,height:1.7,ramp:16,lip:Hip),
     ],
     // What stands on it: ice on the headwalls, a hut under rime, bent little trees.
     scenery: (
@@ -101,6 +118,8 @@
             (what:Serac,at:By(1,322,60),turn:120,size:4),
             (what:Refuge,at:By(1,640,56),turn:80),
             (what:Sign,at:By(1,600,37)),
+            (what:Lantern,at:By(1,615,39)),
+            (what:Lantern,at:By(1,665,39)),
             // Cold Front: ice in the shade.
             (what:Icefall,at:By(2,210,62),turn:90,size:12),
             (what:Icefall,at:By(2,236,62),turn:80,size:15),
@@ -124,14 +143,27 @@
             (what:Cairn,line:0,from:100,to:940,every:70,sides:[34,-34]),
             (what:Pole,line:0,from:980,to:2700,every:50,sides:[27,-27]),
         ],
+        lifts: [
+            (kind:Disused,from:(2310,2550),to:(2360,480),towers:14,height:14),
+        ],
+        shapes: [
+            Rib(By(1,500,-42),100,10,4.0,10),
+            Rib(By(2,420,38),110,11,4.2,-8),
+            Rib(By(3,480,-38),95,9,3.8,12),
+            Creek(1,1480,1920,-34,7,3.0),
+        ],
         plumes: [
             (what:Smoke,at:By(1,640,56),height:9),
             (what:Smoke,at:By(2,1408,-44),height:5),
             (what:Spindrift,at:By(1,14,40),size:1.6),
+            (what:Spindrift,at:By(1,80,-44),size:1.5),
             (what:Spindrift,at:By(4,10,34),size:1.2),
+            (what:Spindrift,at:By(3,20,36),size:1.4),
         ],
         flocks: [
             (at:By(1,420,30),height:60,radius:50,birds:6),
+            (at:By(4,360,0),height:52,radius:44,birds:7),
+            (at:By(0,700,-30),height:48,radius:46,birds:5),
         ],
     ),
 )
