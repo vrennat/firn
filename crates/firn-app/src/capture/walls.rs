@@ -5,6 +5,9 @@
 //! `COST=1` it keeps no pictures but times every frame, and with `HUD=1` the last frame
 //! is also drawn with what the player reads over it, and with
 //! `EYE=along,left,up` the camera stands there from the skier instead, m.
+//! `TRICK=wall,spin,flip,let go` has a robot do that on the so-many-th wall, 1 the way
+//! a plain air turns and -1 the other. `SEED` picks the robot, and `FROM` and `TO` then
+//! count from the lip. `WEATHER` is the number of the weather, 0 for a blue sky.
 use super::{Gpu, Renderer, Ride, read_pixels, save};
 use crate::{
     camera::Camera,
@@ -14,9 +17,12 @@ use crate::{
     ui::UiOverlay,
 };
 use firn_sim::{
-    sim::{Setup, TICK},
+    sim::{Setup, Sim, TICK},
     skier::SkierTuning,
-    walls::{Keys, Rider},
+    walls::{
+        Habits, Keys, Rider,
+        stunt::{Stunt, Stunter},
+    },
     weather::presets,
 };
 use glam::DVec3;
@@ -34,7 +40,7 @@ pub(super) fn run(
         Ok(v) => v.parse().map_err(|_| format!("{name} is a number")),
         Err(_) => Ok(usual),
     };
-    let (from, to, every) = (
+    let (mut from, mut to, every) = (
         number("FROM", 0.)?,
         number("TO", 12.)?,
         number("EVERY", 1.)?,
@@ -44,7 +50,7 @@ pub(super) fn run(
         .ok()
         .map(|v| v.split(',').filter_map(|v| v.parse().ok()).collect());
     let snow = Default::default();
-    let preset = &presets()[0];
+    let preset = &presets()[number("WEATHER", 0.)? as usize];
     let world = load_or_build(place, preset, &snow)?;
     let mut spawn = crate::ride::drop_spawn(&world, drop.saturating_sub(1))?;
     spawn.speed = number("SPEED", spawn.speed)?;
@@ -59,6 +65,34 @@ pub(super) fn run(
         turn: number("KEY", 1.)?,
         ..Keys::default()
     });
+    let mut stunter = match std::env::var("TRICK") {
+        Ok(text) => {
+            let n: Vec<f64> = text.split(',').filter_map(|v| v.parse().ok()).collect();
+            let &[wall, spin, flip, until] = n.as_slice() else {
+                return Err(format!("{text}: expected wall,spin,flip,let go"));
+            };
+            let stunt = Stunt {
+                wall: wall as usize,
+                spin,
+                flip,
+                until,
+                ..Stunt::default()
+            };
+            let habits = Habits {
+                seed: number("SEED", 1.)? as u64,
+                ..Habits::default()
+            };
+            let robot = Stunter::new(stunt, habits);
+            let mut sim = Sim::with_tuning(&*ride.hill, spawn, setup, SkierTuning::default());
+            if !robot.clone().ride_to_lip(&*ride.hill, &mut sim, |_, _| {}) {
+                return Err(format!("{text}: it never got to that wall"));
+            }
+            let lip = sim.snapshot().time;
+            (from, to) = (from + lip, to + lip);
+            Some(robot)
+        }
+        Err(_) => None,
+    };
     let mut camera = Camera::default();
     crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
     let target = texture.create_view(&Default::default());
@@ -74,7 +108,11 @@ pub(super) fn run(
         let began = Instant::now();
         let ms = || began.elapsed().as_secs_f64() * 1e3;
         for _ in 0..ticks {
-            let input = rider.press(ride.snapshot(), &*ride.hill);
+            let (s, hill) = (ride.snapshot(), &*ride.hill);
+            let input = match &mut stunter {
+                Some(robot) => robot.press(s, hill),
+                None => rider.press(s, hill),
+            };
             ride.advance(TICK, input);
         }
         let s = ride.snapshot().clone();

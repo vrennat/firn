@@ -24,7 +24,7 @@ pub use hips::HipTuning;
 pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
-pub use tricks::{Air, Landed, Trick, TrickSnap, TrickTuning, Tricks};
+pub use tricks::{Air, Landed, Trick, TrickSnap, TrickTuning, Tricks, Wall};
 pub use tuning::SkierTuning;
 
 use crate::grind::Grind;

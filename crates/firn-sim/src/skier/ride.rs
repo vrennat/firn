@@ -16,6 +16,7 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use super::air::{attitude, carry, turned};
+use super::tricks::{Air, Wall};
 use super::{Skier, SkierTuning};
 use crate::math::{
     G, PI, asin, atan2, clamp, cos, fabs, fmax, fmin, lerp, look_rotation, sin, smoothstep, sqrt,
@@ -97,12 +98,29 @@ pub struct RideTuning {
     pub turn: [f64; 3],
     /// How fast the stick swings the skis in the air, rad/s.
     pub swing: f64,
+    /// A spin over the lip. The stick has to be over still that long after it, s, or a
+    /// flick up is only for the height.
+    pub held: f64,
+    /// The pace of it: how much of the flight is left out, s, the pace over the one that
+    /// would just give a whole round more than a plain air in the rest, and the slowest
+    /// and the fastest, in a tuck, rad/s.
+    pub spin: [f64; 4],
+    /// Tidying it up for the landing: hardest torque, rad/s², and the miss up to which it
+    /// does so and past which it does nothing, rad.
+    pub tidy: [f64; 3],
+    /// After a trick on a wall: how far the skis may be across the path, rad, until the
+    /// help with the balance begins to let go, and has done so.
+    pub across: [f64; 2],
 }
 
 impl Default for RideTuning {
     fn default() -> Self {
         Self {
             swing: 1.2,
+            held: 0.1,
+            spin: [0.35, 1.17, 2.5, 7.0],
+            tidy: [9.0, 0.25, 0.4],
+            across: [0.5, 0.7],
             holds: [0.88, 0.45, 0.25],
             leave: [72.0, 58.0],
             cross: [62.0, 71.0, 80.0],
@@ -148,6 +166,8 @@ struct Flight {
     spin: DVec3,
     /// Ticks to the next look ahead.
     look: u32,
+    /// A trick turns the skier, and nothing else does.
+    trick: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -182,6 +202,11 @@ impl Ride {
     /// Seconds in the air so far and to come, if the skier has left a lip.
     pub fn flight(&self) -> Option<[f64; 2]> {
         self.flight.map(|f| [f.since, f.left])
+    }
+
+    /// The flight as a trick needs to know it.
+    pub(super) fn air(&self, t: &RideTuning) -> Option<Air> {
+        self.flight.as_ref().map(|f| f.air(t))
     }
 
     /// What the hidden hand adds in the air, m/s².
@@ -240,7 +265,9 @@ impl Ride {
         self.tip = DVec3::ZERO;
         if let Some(f) = &mut self.flight {
             f.fly(s, terrain, dt);
-            self.up = Some(f.up(t, f.phase()));
+            let trick = s.tricks.up();
+            f.trick = trick.is_some();
+            self.up = Some(trick.unwrap_or_else(|| f.up(t, f.phase())));
             // Folded in the air, and reaching for the snow at the end.
             let reach = smoothstep(0.32, 0.12, f.left);
             self.legs = Some([
@@ -262,7 +289,7 @@ impl Ride {
         let bent = smoothstep(0.15, 0.6, spot.bend * climb * climb / G);
         let sheer = smoothstep(t.stand[0], t.stand[1], spot.normal.y);
         self.shaken = fmax(fmax(bent, sheer), self.shaken - dt / t.calm);
-        self.tip = catch(t, s, &spot, ankles, climb) * self.shaken;
+        self.tip = catch(t, s, &spot, ankles, climb) * (self.shaken * s.tricks.held());
         self.legs = Some(legs(t, &s.tune, &spot, ankles, s.velocity().length()));
     }
 
@@ -275,6 +302,9 @@ impl Ride {
             let torque = q * (body.inertia * (q.conjugate() * self.tip));
             return (self.tip.cross(arm) * body.mass, torque);
         };
+        if f.trick {
+            return (DVec3::ZERO, DVec3::ZERO);
+        }
         let [_, quick, most] = t.turn;
         let ease = smoothstep(0.0, 0.12, f.since);
         carry(body, f.spin, rest, [quick, most], ease)
@@ -526,6 +556,25 @@ impl Flight {
         let back = (t.greet[0] - t.greet[1] * fmax(self.left, 0.0)) * soon;
         (wall + DVec3::Y * (t.upright * long * high * high) + self.up_wall(self.to) * back)
             .normalize()
+    }
+
+    /// The body stays square to the wall the whole way. That is the one axis about which
+    /// a turn that began at the lip also ends right with nothing to push against.
+    fn air(&self, t: &RideTuning) -> Air {
+        let up = self.to;
+        let along = self.along.reject_from(up).normalize_or(self.along);
+        let way = along * cos(self.angles[1]) + self.up_wall(up) * sin(self.angles[1]);
+        Air {
+            time: self.since,
+            left: self.left,
+            up,
+            wall: Some(Wall {
+                way,
+                held: t.held,
+                spin: t.spin,
+                tidy: t.tidy,
+            }),
+        }
     }
 
     /// The whole attitude at one point of the flight.
