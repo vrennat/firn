@@ -1,6 +1,6 @@
 //! Robots try spins and flips over every jump of the park:
 //! `cargo run --release -p firn-world --example tricks`.
-//! `TRIES=20` sets how often each, `TRACE=lane,part,spin,flip` prints one flight.
+//! `TRIES=20` sets how often each, `SHIFT=-0.3` pushes the stick earlier, `TRACE=lane,part,spin,flip` prints one flight.
 
 use firn_sim::math::Pcg32;
 use firn_sim::skier::Landed;
@@ -23,7 +23,7 @@ fn main() {
             flip: n[3],
             pace: 1.0,
             pop: true,
-            push: 0.05,
+            push: set("PUSH").and_then(|v| v.parse().ok()).unwrap_or(0.05),
             holds: n.len() > 4,
             ..Stunt::default()
         };
@@ -35,7 +35,7 @@ fn main() {
             &stunt,
             |s| {
                 tick += 1;
-                if tick % 50 == 0 && (s.trick.on || !s.events.is_empty())
+                if tick % 20 == 0 && (s.trick.on || !s.events.is_empty() || s.mode != firn_sim::snapshot::SkierMode::Skiing || std::env::var("ALL").is_ok())
                     || s.events
                         .iter()
                         .any(|e| matches!(e, firn_sim::snapshot::SimEvent::Trick { .. }))
@@ -64,6 +64,7 @@ fn main() {
         return;
     }
     let tries = set("TRIES").and_then(|v| v.parse().ok()).unwrap_or(12);
+    let earlier: f64 = set("SHIFT").and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let stunts: [(&str, f64, f64); 9] = [
         ("jump", 0., 0.),
         ("360", 1., 0.),
@@ -91,7 +92,9 @@ fn main() {
                     holds: spin.abs() + flip.abs() > 5.0,
                     ..Stunt::default()
                 };
-                attempt(&world, track, *i, &thumbs(&mut rng, stunt), |_| {})
+                let mut stunt = thumbs(&mut rng, stunt);
+                stunt.push += earlier;
+                attempt(&world, track, *i, &stunt, |_| {})
             })
             .collect::<Vec<_>>()
     });
