@@ -236,8 +236,18 @@ impl Bank {
             SoundEvent::BranchBrush { intensity, pan } => {
                 let level = clamp_finite(intensity, 0.05, 1.0);
                 // Crisp twig snap + soft snow-shed puff from the brushed pine bough.
-                self.play(Kind::Tree, c.tree * 0.42 * level, pan, Some(2200. + 2400. * level));
-                self.echo(Kind::Deep, c.landing * 0.28 * level, pan, Some(900. + 700. * level));
+                self.play(
+                    Kind::Tree,
+                    c.tree * 0.42 * level,
+                    pan,
+                    Some(2200. + 2400. * level),
+                );
+                self.echo(
+                    Kind::Deep,
+                    c.landing * 0.28 * level,
+                    pan,
+                    Some(900. + 700. * level),
+                );
                 return;
             }
             SoundEvent::CrustBreak { .. }

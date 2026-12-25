@@ -53,8 +53,26 @@ pub fn dwarf(k: &mut Kit, lod: usize) {
         let elbow = root + dir * (len * 0.55) + Vec3::Y * (lift * 0.7 + k.range(-0.03, 0.04));
         let tip = root + dir * len + Vec3::Y * (lift * 0.35 + k.range(-0.04, 0.05));
         let r0 = spine[node].1 * 0.58;
-        k.smooth_bar(root, elbow, r0, r0 * 0.62, 5, BARK, PropMat::Bark, [0.1, 0.45]);
-        k.smooth_bar(elbow, tip, r0 * 0.62, r0 * 0.22, 4, BARK, PropMat::Bark, [0.45, 0.85]);
+        k.smooth_bar(
+            root,
+            elbow,
+            r0,
+            r0 * 0.62,
+            5,
+            BARK,
+            PropMat::Bark,
+            [0.1, 0.45],
+        );
+        k.smooth_bar(
+            elbow,
+            tip,
+            r0 * 0.62,
+            r0 * 0.22,
+            4,
+            BARK,
+            PropMat::Bark,
+            [0.45, 0.85],
+        );
 
         // Place natural bushy 3D bough clusters at mid-limb and tip (crossed rolls & varied pitches).
         for &(center, sz) in &[(elbow, len * 0.42), (tip, len * 0.52)] {
@@ -116,11 +134,28 @@ pub fn bush(k: &mut Kit, lod: usize) {
         let out = k.range(0.12, 0.62);
         let tip = level(a) * out + v(0., k.range(0.55, 1.05), 0.);
         let bend = level(a) * out * 0.35 + v(0., tip.y * 0.55, 0.);
-        k.smooth_bar(level(a) * 0.05 - Vec3::Y * 0.3, bend, 0.022, 0.015, 4, TWIG, PropMat::Bark, [0.0, 0.5]);
+        k.smooth_bar(
+            level(a) * 0.05 - Vec3::Y * 0.3,
+            bend,
+            0.022,
+            0.015,
+            4,
+            TWIG,
+            PropMat::Bark,
+            [0.0, 0.5],
+        );
         k.smooth_bar(bend, tip, 0.015, 0., 4, TWIG, PropMat::Bark, [0.5, 1.0]);
         if lod == 0 {
             let roll = k.range(-0.5, 0.5);
-            k.foliage_card(bend, tip + Vec3::Y * 0.08, 0.22, roll, TWIG, 3.0, [0.45, 1.0]);
+            k.foliage_card(
+                bend,
+                tip + Vec3::Y * 0.08,
+                0.22,
+                roll,
+                TWIG,
+                3.0,
+                [0.45, 1.0],
+            );
         }
     }
     k.blob(v(0., 0.02, 0.), v(0.42, 0.16, 0.42), SNOW, SNOW);
@@ -140,8 +175,26 @@ pub fn straw(k: &mut Kit) {
 pub fn snag(k: &mut Kit, lod: usize) {
     let crook = v(k.range(-0.05, 0.05), 0.5, k.range(-0.05, 0.05));
     let top = v(crook.x * 2.2, 0.97, crook.z * 2.2);
-    k.smooth_bar(v(0., -0.1, 0.), crook, 0.05, 0.034, 7, SILVER, PropMat::Bark, [0.0, 0.0]);
-    k.smooth_bar(crook, top, 0.034, 0.016, 7, SILVER, PropMat::Bark, [0.0, 0.0]);
+    k.smooth_bar(
+        v(0., -0.1, 0.),
+        crook,
+        0.05,
+        0.034,
+        7,
+        SILVER,
+        PropMat::Bark,
+        [0.0, 0.0],
+    );
+    k.smooth_bar(
+        crook,
+        top,
+        0.034,
+        0.016,
+        7,
+        SILVER,
+        PropMat::Bark,
+        [0.0, 0.0],
+    );
     k.smooth_bar(
         top - Vec3::Y * 0.02,
         top + v(0.012, 0.05, 0.),
@@ -162,7 +215,16 @@ pub fn snag(k: &mut Kit, lod: usize) {
         let a = i as f32 * 2.4 + k.range(-0.4, 0.4);
         let long = k.range(0.05, 0.24) * (1.15 - t);
         let elbow = from + level(a) * long * 0.7 + Vec3::Y * long * k.range(-0.2, 0.35);
-        k.smooth_bar(from, elbow, 0.011, 0.007, 4, SILVER, PropMat::Bark, [0.0, 0.2]);
+        k.smooth_bar(
+            from,
+            elbow,
+            0.011,
+            0.007,
+            4,
+            SILVER,
+            PropMat::Bark,
+            [0.0, 0.2],
+        );
         let end = elbow + level(a + 0.7) * long * 0.5 + Vec3::Y * long * 0.5;
         if lod > 0 {
             continue;
@@ -199,7 +261,16 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
                 let long = k.range(0.2, 0.36) * (1.2 - 0.25 * i as f32);
                 let from = at.lerp(next, k.range(0.1, 0.9));
                 let tip = from + level(a) * long + Vec3::Y * long * k.range(0.05, 0.4);
-                k.smooth_bar(from, tip, r * 0.34, r * 0.16, 5, BARK, PropMat::Bark, [0.0, 0.35]);
+                k.smooth_bar(
+                    from,
+                    tip,
+                    r * 0.34,
+                    r * 0.16,
+                    5,
+                    BARK,
+                    PropMat::Bark,
+                    [0.0, 0.35],
+                );
                 tuft(k, tip, long * 0.54, lod);
                 let near = from.lerp(tip, 0.55) + Vec3::Y * 0.03;
                 tuft(k, near, long * 0.38, lod);
@@ -208,7 +279,16 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
         at = next;
         r *= 0.76;
     }
-    k.smooth_bar(at, at + v(0., 0.14, 0.), r, r * 0.4, 6, BARK, PropMat::Bark, [0.0, 0.1]);
+    k.smooth_bar(
+        at,
+        at + v(0., 0.14, 0.),
+        r,
+        r * 0.4,
+        6,
+        BARK,
+        PropMat::Bark,
+        [0.0, 0.1],
+    );
     for (x, y, z, s) in [
         (0., 0.18, 0., 0.16),
         (0.12, 0.08, 0.05, 0.14),
@@ -258,7 +338,16 @@ pub fn birch(k: &mut Kit, lod: usize) {
     let mark = [0.05, 0.045, 0.05, 0.];
     if lod == 3 {
         // A whole hillside of them: a stem and frosted twig cards.
-        k.smooth_bar(v(0., -0.05, 0.), v(0., 0.96, 0.), 0.032, 0.008, 4, bark, PropMat::Bark, [0.0, 0.2]);
+        k.smooth_bar(
+            v(0., -0.05, 0.),
+            v(0., 0.96, 0.),
+            0.032,
+            0.008,
+            4,
+            bark,
+            PropMat::Bark,
+            [0.0, 0.2],
+        );
         for i in 0..4 {
             let side = level(i as f32 * 1.57 + k.range(-0.3, 0.3));
             let root = Vec3::Y * k.range(0.32, 0.44);
@@ -292,7 +381,16 @@ pub fn birch(k: &mut Kit, lod: usize) {
         t = next;
         if lod < 2 {
             let r = thick(next) * 1.04;
-            k.smooth_bar(at(next), at(next + 0.007), r, r, sides, mark, PropMat::Bark, [0.0, 0.0]);
+            k.smooth_bar(
+                at(next),
+                at(next + 0.007),
+                r,
+                r,
+                sides,
+                mark,
+                PropMat::Bark,
+                [0.0, 0.0],
+            );
             t += 0.007;
         }
     }
@@ -309,8 +407,26 @@ pub fn birch(k: &mut Kit, lod: usize) {
             k.foliage_card(from, tip, long * 0.42, roll, TWIG, 3.0, [0.25, 0.95]);
             continue;
         }
-        k.smooth_bar(from, elbow, 0.0055 * fat, 0.0035 * fat, 4, mark, PropMat::Bark, [0.15, 0.55]);
-        k.smooth_bar(elbow, tip, 0.0035 * fat, 0., 3, TWIG, PropMat::Bark, [0.55, 1.0]);
+        k.smooth_bar(
+            from,
+            elbow,
+            0.0055 * fat,
+            0.0035 * fat,
+            4,
+            mark,
+            PropMat::Bark,
+            [0.15, 0.55],
+        );
+        k.smooth_bar(
+            elbow,
+            tip,
+            0.0035 * fat,
+            0.,
+            3,
+            TWIG,
+            PropMat::Bark,
+            [0.55, 1.0],
+        );
         // Fine frosted birch twig cards give dense delicate winter branch filigree.
         let roll = k.range(-0.6, 0.6);
         k.foliage_card(
@@ -330,7 +446,16 @@ pub fn log(k: &mut Kit) {
     let (a, b) = (v(-3.4, 0.25, 0.), v(3.4, 0.22, 0.));
     k.smooth_bar(a, b, 0.34, 0.2, 9, BARK, PropMat::Bark, [0.0, 0.0]);
     let drift = [v(-3.2, 0.42, 0.), v(3.2, 0.32, 0.)];
-    k.smooth_bar(drift[0], drift[1], 0.27, 0.16, 7, SNOW, PropMat::Snow, [0.0, 0.0]);
+    k.smooth_bar(
+        drift[0],
+        drift[1],
+        0.27,
+        0.16,
+        7,
+        SNOW,
+        PropMat::Snow,
+        [0.0, 0.0],
+    );
     for i in 0..7 {
         let t = i as f32 * TAU / 7.;
         let out = v(
@@ -350,7 +475,16 @@ pub fn log(k: &mut Kit) {
 
 /// Sawn off, half a metre high at size 1.
 pub fn stump(k: &mut Kit) {
-    k.smooth_bar(v(0., -0.4, 0.), v(0., 0.45, 0.), 0.42, 0.33, 9, BARK, PropMat::Bark, [0.0, 0.0]);
+    k.smooth_bar(
+        v(0., -0.4, 0.),
+        v(0., 0.45, 0.),
+        0.42,
+        0.33,
+        9,
+        BARK,
+        PropMat::Bark,
+        [0.0, 0.0],
+    );
     k.blob(v(0., 0.52, 0.), Vec3::new(0.38, 0.17, 0.38), SNOW, SNOW);
     for i in 0..4 {
         let d = Vec2::from_angle(i as f32 * 1.6);

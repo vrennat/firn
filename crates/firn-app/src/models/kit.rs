@@ -61,16 +61,44 @@ fn mat_for(colour: Colour) -> PropMat {
 fn icosahedron() -> (Vec<Vec3>, Vec<[usize; 3]>) {
     let t = (1.0 + 5.0_f32.sqrt()) * 0.5;
     let raw = [
-        [-1., t, 0.], [1., t, 0.], [-1., -t, 0.], [1., -t, 0.],
-        [0., -1., t], [0., 1., t], [0., -1., -t], [0., 1., -t],
-        [t, 0., -1.], [t, 0., 1.], [-t, 0., -1.], [-t, 0., 1.],
+        [-1., t, 0.],
+        [1., t, 0.],
+        [-1., -t, 0.],
+        [1., -t, 0.],
+        [0., -1., t],
+        [0., 1., t],
+        [0., -1., -t],
+        [0., 1., -t],
+        [t, 0., -1.],
+        [t, 0., 1.],
+        [-t, 0., -1.],
+        [-t, 0., 1.],
     ];
-    let verts = raw.into_iter().map(|[x, y, z]| Vec3::new(x, y, z).normalize()).collect();
+    let verts = raw
+        .into_iter()
+        .map(|[x, y, z]| Vec3::new(x, y, z).normalize())
+        .collect();
     let tris = vec![
-        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
-        [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
-        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
-        [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+        [0, 11, 5],
+        [0, 5, 1],
+        [0, 1, 7],
+        [0, 7, 10],
+        [0, 10, 11],
+        [1, 5, 9],
+        [5, 11, 4],
+        [11, 10, 2],
+        [10, 7, 6],
+        [7, 1, 8],
+        [3, 9, 4],
+        [3, 4, 2],
+        [3, 2, 6],
+        [3, 6, 8],
+        [3, 8, 9],
+        [4, 9, 5],
+        [2, 4, 11],
+        [6, 2, 10],
+        [8, 6, 7],
+        [9, 8, 1],
     ];
     (verts, tris)
 }
@@ -172,16 +200,52 @@ impl Kit {
             let p3 = at(a, 1., b);
             let span_w = p0.distance(p1) * uv_scale;
             let span_h = size.y * uv_scale;
-            self.face_mat(mid, [p0, p1, p2], [[0., 0.], [span_w, 0.], [span_w, span_h]], colour, [low_ao, low_ao, 1.0], [0.; 3], mat, 0.);
-            self.face_mat(mid, [p0, p2, p3], [[0., 0.], [span_w, span_h], [0., span_h]], colour, [low_ao, 1.0, 1.0], [0.; 3], mat, 0.);
+            self.face_mat(
+                mid,
+                [p0, p1, p2],
+                [[0., 0.], [span_w, 0.], [span_w, span_h]],
+                colour,
+                [low_ao, low_ao, 1.0],
+                [0.; 3],
+                mat,
+                0.,
+            );
+            self.face_mat(
+                mid,
+                [p0, p2, p3],
+                [[0., 0.], [span_w, span_h], [0., span_h]],
+                colour,
+                [low_ao, 1.0, 1.0],
+                [0.; 3],
+                mat,
+                0.,
+            );
         }
         for y in [-1., 1.] {
             let pts = ring.map(|(a, b)| at(a, y, b));
             let ao = if y > 0. { 1.0 } else { 0.72 };
             let uw = size.x * uv_scale;
             let vh = size.z * uv_scale;
-            self.face_mat(mid, [pts[0], pts[1], pts[2]], [[0., 0.], [uw, 0.], [uw, vh]], colour, [ao; 3], [0.; 3], mat, 0.);
-            self.face_mat(mid, [pts[0], pts[2], pts[3]], [[0., 0.], [uw, vh], [0., vh]], colour, [ao; 3], [0.; 3], mat, 0.);
+            self.face_mat(
+                mid,
+                [pts[0], pts[1], pts[2]],
+                [[0., 0.], [uw, 0.], [uw, vh]],
+                colour,
+                [ao; 3],
+                [0.; 3],
+                mat,
+                0.,
+            );
+            self.face_mat(
+                mid,
+                [pts[0], pts[2], pts[3]],
+                [[0., 0.], [uw, vh], [0., vh]],
+                colour,
+                [ao; 3],
+                [0.; 3],
+                mat,
+                0.,
+            );
         }
     }
     /// A straight bar with `n` sides from `a` to `b`, thinning from `r` to `s`.
@@ -329,8 +393,8 @@ impl Kit {
     /// contour and smooth vertex normals — no sharp low-poly origami facets).
     pub fn blob(&mut self, mid: Vec3, size: Vec3, top: Colour, low: Colour) {
         let (unit_verts, tris) = subdivided_sphere(1);
-        let p1 = self.range(0.0, 6.28);
-        let p2 = self.range(0.0, 6.28);
+        let p1 = self.range(0.0, std::f32::consts::TAU);
+        let p2 = self.range(0.0, std::f32::consts::TAU);
         let mut pts = Vec::with_capacity(unit_verts.len());
         let mut aos = Vec::with_capacity(unit_verts.len());
         for &d in &unit_verts {
@@ -449,8 +513,8 @@ impl Kit {
             let offset = self.range(0.76, 1.02);
             planes.push((dir, offset));
         }
-        let phase_a = self.range(0.0, 6.28);
-        let phase_b = self.range(0.0, 6.28);
+        let phase_a = self.range(0.0, std::f32::consts::TAU);
+        let phase_b = self.range(0.0, std::f32::consts::TAU);
         let strata_freq = if is_ice { 4.2 } else { 6.5 };
 
         let mut positions = Vec::with_capacity(unit_verts.len());
@@ -504,7 +568,9 @@ impl Kit {
             positions.push(world);
             // Recessed crevices and ground bases get darker baked cavity AO.
             let base_ao = ((d.y + 0.85) / 1.4).clamp(0.50, 1.0);
-            let ridge_ao = (0.55 + 0.45 * ((rr - 0.62) / 0.42).clamp(0.0, 1.0) + 0.15 * min_gap.min(0.4)).clamp(0.45, 1.0);
+            let ridge_ao =
+                (0.55 + 0.45 * ((rr - 0.62) / 0.42).clamp(0.0, 1.0) + 0.15 * min_gap.min(0.4))
+                    .clamp(0.45, 1.0);
             aos.push((base_ao * ridge_ao).clamp(0.42, 1.0));
             grains.push((0.5 + 0.32 * bed + 0.18 * joint).clamp(0.0, 1.0));
         }
@@ -531,7 +597,14 @@ impl Kit {
             let is_snow_ledge = fn_unit.y > 0.64 && avg_y > mid.y;
             let g = (grains[ia] + grains[ib] + grains[ic]) / 3.0;
             let (colour, mat) = if is_snow_ledge {
-                (snow, if snow == SNOW { PropMat::Snow } else { base_mat })
+                (
+                    snow,
+                    if snow == SNOW {
+                        PropMat::Snow
+                    } else {
+                        base_mat
+                    },
+                )
             } else {
                 (stone(g), base_mat)
             };
@@ -570,7 +643,16 @@ impl Kit {
         let under = mid.y - half.y * up.y + edge;
         let more = ((under + 0.08) / up.y).max(0.) * 0.6;
         let half = half + Vec3::Y * more;
-        self.sculpted_rock(mid - up * more, half, pose, subdiv, taper, stone, snow, is_ice);
+        self.sculpted_rock(
+            mid - up * more,
+            half,
+            pose,
+            subdiv,
+            taper,
+            stone,
+            snow,
+            is_ice,
+        );
     }
     /// A [`Self::chunk`] that goes on along its own beds until its whole underside
     /// is in the ground, so that the snow may fall away under it.
@@ -606,7 +688,11 @@ impl Kit {
                 v(x, y - drop + lift, z),
             ]
         };
-        let tile_mat = if tile == SNOW { PropMat::Snow } else { PropMat::Roof };
+        let tile_mat = if tile == SNOW {
+            PropMat::Snow
+        } else {
+            PropMat::Roof
+        };
         for (low, high, colour, mat, inside) in [
             (shell(0., 0.), shell(0.16, 0.), tile, tile_mat, y),
             (
@@ -621,19 +707,109 @@ impl Kit {
             let [a, b, c, d, e, f] = high;
             let rx = x * 0.7;
             let rz = (z * z + size.y * size.y).sqrt() * 0.55;
-            self.face_mat(mid, [a, b, c], [[0., 0.], [rx, 0.], [rx, rz]], colour, [0.92, 0.92, 1.0], [0.; 3], mat, 0.);
-            self.face_mat(mid, [a, c, d], [[0., 0.], [rx, rz], [0., rz]], colour, [0.92, 1.0, 1.0], [0.; 3], mat, 0.);
-            self.face_mat(mid, [d, c, f], [[0., rz], [rx, rz], [rx, 0.]], colour, [1.0, 1.0, 0.92], [0.; 3], mat, 0.);
-            self.face_mat(mid, [d, f, e], [[0., rz], [rx, 0.], [0., 0.]], colour, [1.0, 0.92, 0.92], [0.; 3], mat, 0.);
+            self.face_mat(
+                mid,
+                [a, b, c],
+                [[0., 0.], [rx, 0.], [rx, rz]],
+                colour,
+                [0.92, 0.92, 1.0],
+                [0.; 3],
+                mat,
+                0.,
+            );
+            self.face_mat(
+                mid,
+                [a, c, d],
+                [[0., 0.], [rx, rz], [0., rz]],
+                colour,
+                [0.92, 1.0, 1.0],
+                [0.; 3],
+                mat,
+                0.,
+            );
+            self.face_mat(
+                mid,
+                [d, c, f],
+                [[0., rz], [rx, rz], [rx, 0.]],
+                colour,
+                [1.0, 1.0, 0.92],
+                [0.; 3],
+                mat,
+                0.,
+            );
+            self.face_mat(
+                mid,
+                [d, f, e],
+                [[0., rz], [rx, 0.], [0., 0.]],
+                colour,
+                [1.0, 0.92, 0.92],
+                [0.; 3],
+                mat,
+                0.,
+            );
             for (i, j) in [(0, 1), (5, 4), (1, 2), (2, 5), (4, 3), (3, 0)] {
-                self.face_mat(mid, [low[i], low[j], high[j]], [[0., 0.], [rx * 0.4, 0.], [rx * 0.4, 0.4]], colour, [0.78, 0.78, 0.96], [0.; 3], mat, 0.);
-                self.face_mat(mid, [low[i], high[j], high[i]], [[0., 0.], [rx * 0.4, 0.4], [0., 0.4]], colour, [0.78, 0.96, 0.96], [0.; 3], mat, 0.);
+                self.face_mat(
+                    mid,
+                    [low[i], low[j], high[j]],
+                    [[0., 0.], [rx * 0.4, 0.], [rx * 0.4, 0.4]],
+                    colour,
+                    [0.78, 0.78, 0.96],
+                    [0.; 3],
+                    mat,
+                    0.,
+                );
+                self.face_mat(
+                    mid,
+                    [low[i], high[j], high[i]],
+                    [[0., 0.], [rx * 0.4, 0.4], [0., 0.4]],
+                    colour,
+                    [0.78, 0.96, 0.96],
+                    [0.; 3],
+                    mat,
+                    0.,
+                );
             }
             let [a, b, c, d, e, f] = low;
-            self.face_mat(v(0., y + 9., 0.), [a, b, c], [[0., 0.], [rx, 0.], [rx, rz]], tile, [0.62; 3], [0.; 3], tile_mat, 0.);
-            self.face_mat(v(0., y + 9., 0.), [a, c, d], [[0., 0.], [rx, rz], [0., rz]], tile, [0.62; 3], [0.; 3], tile_mat, 0.);
-            self.face_mat(v(0., y + 9., 0.), [d, c, f], [[0., rz], [rx, rz], [rx, 0.]], tile, [0.62; 3], [0.; 3], tile_mat, 0.);
-            self.face_mat(v(0., y + 9., 0.), [d, f, e], [[0., rz], [rx, 0.], [0., 0.]], tile, [0.62; 3], [0.; 3], tile_mat, 0.);
+            self.face_mat(
+                v(0., y + 9., 0.),
+                [a, b, c],
+                [[0., 0.], [rx, 0.], [rx, rz]],
+                tile,
+                [0.62; 3],
+                [0.; 3],
+                tile_mat,
+                0.,
+            );
+            self.face_mat(
+                v(0., y + 9., 0.),
+                [a, c, d],
+                [[0., 0.], [rx, rz], [0., rz]],
+                tile,
+                [0.62; 3],
+                [0.; 3],
+                tile_mat,
+                0.,
+            );
+            self.face_mat(
+                v(0., y + 9., 0.),
+                [d, c, f],
+                [[0., rz], [rx, rz], [rx, 0.]],
+                tile,
+                [0.62; 3],
+                [0.; 3],
+                tile_mat,
+                0.,
+            );
+            self.face_mat(
+                v(0., y + 9., 0.),
+                [d, f, e],
+                [[0., rz], [rx, 0.], [0., 0.]],
+                tile,
+                [0.62; 3],
+                [0.; 3],
+                tile_mat,
+                0.,
+            );
         }
         // Hanging glacial icicles along the eaves (high off the ground).
         let eave_y = y - drop + 0.04;
@@ -700,8 +876,20 @@ impl Kit {
                 [flex[0], flex[2], flex[1]],
             )
         };
-        let n = (pos[1] - pos[0]).cross(pos[2] - pos[0]).normalize_or(Vec3::Y);
-        tri_ext(&mut self.mesh, pos, [n; 3], uv, colour, ao, flex, mat, extra);
+        let n = (pos[1] - pos[0])
+            .cross(pos[2] - pos[0])
+            .normalize_or(Vec3::Y);
+        tri_ext(
+            &mut self.mesh,
+            pos,
+            [n; 3],
+            uv,
+            colour,
+            ao,
+            flex,
+            mat,
+            extra,
+        );
     }
     /// A window or door on a wall that looks along +z (or -z), or along x when
     /// `gable` is set. Glass panes carry explicit 0..1 UVs and `PropMat::Window`
@@ -723,10 +911,20 @@ impl Kit {
         if sill_y > 0.35 {
             if gable {
                 self.block(v(at.x, sill_y, at.z), v(0.24, 0.08, w + 0.30), 0., frame);
-                self.block(v(at.x, sill_y + 0.06, at.z), v(0.20, 0.06, w + 0.24), 0., SNOW);
+                self.block(
+                    v(at.x, sill_y + 0.06, at.z),
+                    v(0.20, 0.06, w + 0.24),
+                    0.,
+                    SNOW,
+                );
             } else {
                 self.block(v(at.x, sill_y, at.z), v(w + 0.30, 0.08, 0.24), 0., frame);
-                self.block(v(at.x, sill_y + 0.06, at.z), v(w + 0.24, 0.06, 0.20), 0., SNOW);
+                self.block(
+                    v(at.x, sill_y + 0.06, at.z),
+                    v(w + 0.24, 0.06, 0.20),
+                    0.,
+                    SNOW,
+                );
             }
         }
         let hw = w * 0.5;
@@ -742,8 +940,26 @@ impl Kit {
                     v(x, at.y + hh, at.z - hw * s),
                 ];
                 let uvs = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-                self.face_mat(at, [pts[0], pts[1], pts[2]], [uvs[0], uvs[1], uvs[2]], colour, [1.; 3], [0.; 3], PropMat::Window, 0.);
-                self.face_mat(at, [pts[0], pts[2], pts[3]], [uvs[0], uvs[2], uvs[3]], colour, [1.; 3], [0.; 3], PropMat::Window, 0.);
+                self.face_mat(
+                    at,
+                    [pts[0], pts[1], pts[2]],
+                    [uvs[0], uvs[1], uvs[2]],
+                    colour,
+                    [1.; 3],
+                    [0.; 3],
+                    PropMat::Window,
+                    0.,
+                );
+                self.face_mat(
+                    at,
+                    [pts[0], pts[2], pts[3]],
+                    [uvs[0], uvs[2], uvs[3]],
+                    colour,
+                    [1.; 3],
+                    [0.; 3],
+                    PropMat::Window,
+                    0.,
+                );
             }
         } else {
             for s in [-1.0f32, 1.0] {
@@ -755,8 +971,26 @@ impl Kit {
                     v(at.x - hw * s, at.y + hh, z),
                 ];
                 let uvs = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-                self.face_mat(at, [pts[0], pts[1], pts[2]], [uvs[0], uvs[1], uvs[2]], colour, [1.; 3], [0.; 3], PropMat::Window, 0.);
-                self.face_mat(at, [pts[0], pts[2], pts[3]], [uvs[0], uvs[2], uvs[3]], colour, [1.; 3], [0.; 3], PropMat::Window, 0.);
+                self.face_mat(
+                    at,
+                    [pts[0], pts[1], pts[2]],
+                    [uvs[0], uvs[1], uvs[2]],
+                    colour,
+                    [1.; 3],
+                    [0.; 3],
+                    PropMat::Window,
+                    0.,
+                );
+                self.face_mat(
+                    at,
+                    [pts[0], pts[2], pts[3]],
+                    [uvs[0], uvs[2], uvs[3]],
+                    colour,
+                    [1.; 3],
+                    [0.; 3],
+                    PropMat::Window,
+                    0.,
+                );
             }
         }
     }

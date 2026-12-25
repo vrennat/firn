@@ -298,9 +298,7 @@ impl HapticMix {
                     }
                 }
                 SimEvent::BranchBrush {
-                    intensity,
-                    side,
-                    ..
+                    intensity, side, ..
                 } => {
                     let mag = clamp01(finite_or_zero(intensity as f32));
                     let pan = finite_or_zero(side as f32).clamp(-1.0, 1.0);

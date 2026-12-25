@@ -54,7 +54,11 @@ pub fn crag(k: &mut Kit, black: bool, lod: usize) {
         let grow = k.range(0.85, 1.12);
         let turn = pose(k.range(-0.5, 0.5), dip, roll);
         let mid = v(x + k.range(-0.05, 0.05), h * 0.78 * grow, z);
-        let s = if idx < 2 { subdiv } else { subdiv.saturating_sub(1).max(1) };
+        let s = if idx < 2 {
+            subdiv
+        } else {
+            subdiv.saturating_sub(1).max(1)
+        };
         k.rooted_rock(mid, v(w, h * grow, d), turn, s, 0.18, &paint, snow, false);
     }
 }
@@ -150,9 +154,27 @@ pub fn icefall(k: &mut Kit) {
         let shade = ice(k.range(0., 1.));
         let mid = (high + low) * 0.5;
         let bulge = v(x + k.range(-0.02, 0.02), mid, front + 0.05);
-        k.smooth_bar(v(x, high, front - 0.12), bulge, r * 0.8, r * 1.1, 7, shade, PropMat::Ice, [0.0, 0.0]);
+        k.smooth_bar(
+            v(x, high, front - 0.12),
+            bulge,
+            r * 0.8,
+            r * 1.1,
+            7,
+            shade,
+            PropMat::Ice,
+            [0.0, 0.0],
+        );
         let foot = if low > 0. { 0.004 } else { r * 1.35 };
-        k.smooth_bar(bulge, v(x, low, front + 0.05), r * 1.1, foot, 7, shade, PropMat::Ice, [0.0, 0.0]);
+        k.smooth_bar(
+            bulge,
+            v(x, low, front + 0.05),
+            r * 1.1,
+            foot,
+            7,
+            shade,
+            PropMat::Ice,
+            [0.0, 0.0],
+        );
     }
     // The frozen apron at its foot and a lip of snow over the edge.
     for i in 0..5 {

@@ -230,7 +230,14 @@ impl Objects {
         }
     }
     /// Records a brushed tree or sapling so its branches spring back and shed snow.
-    fn record_brush(&mut self, world: DVec3, push_xz: glam::Vec2, amp: f32, radius: f32, time: f64) {
+    fn record_brush(
+        &mut self,
+        world: DVec3,
+        push_xz: glam::Vec2,
+        amp: f32,
+        radius: f32,
+        time: f64,
+    ) {
         let push_xz = push_xz.normalize_or(glam::Vec2::X);
         if let Some(slot) = self
             .brushed
@@ -409,7 +416,8 @@ impl Objects {
         for (i, b) in self.brushed.iter().take(MAX_BRUSHED).enumerate() {
             let dt = (time - b.hit_time).max(0.0) as f32;
             let osc = b.amp * (-3.2 * dt).exp() * (11.5 * dt).cos();
-            let shed = ((dt / 0.16).clamp(0.0, 1.0) * (1.0 - ((dt - 8.0) / 6.0).clamp(0.0, 1.0))) * b.amp;
+            let shed =
+                ((dt / 0.16).clamp(0.0, 1.0) * (1.0 - ((dt - 8.0) / 6.0).clamp(0.0, 1.0))) * b.amp;
             brush_u.slots[i * 2] = (b.world - eye).as_vec3().extend(b.radius);
             brush_u.slots[i * 2 + 1] = Vec4::new(b.push_xz.x, b.push_xz.y, osc, shed);
         }

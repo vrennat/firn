@@ -671,11 +671,7 @@ impl Sim {
             fell |= hit;
             // Interactive tree branches: brushing the outer bough envelope gives soft
             // foliage drag, subtle shoulder torque, and a snow-shedding brush event.
-            if !hit
-                && o.kind == crate::terrain::ObstacleKind::Tree
-                && o.is_whole()
-                && spd > 0.8
-            {
+            if !hit && o.kind == crate::terrain::ObstacleKind::Tree && o.is_whole() && spd > 0.8 {
                 let y = (s.upper.pose.p.y - o.position.y).max(0.0);
                 let share = y / fmax(o.height, 0.1);
                 if share > 0.04 && share < 0.98 {

@@ -94,7 +94,7 @@ impl PropMat {
         if r > b * 1.55 && g > r * 0.3 && r > 0.08 && a < 0.6 {
             return Self::Timber;
         }
-        if r.max(g).max(b) < 0.48 && b >= r * 0.9 && a < 0.6 && a >= 0. {
+        if r.max(g).max(b) < 0.48 && b >= r * 0.9 && (0. ..0.6).contains(&a) {
             return Self::Stone;
         }
         Self::Plain

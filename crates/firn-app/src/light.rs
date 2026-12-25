@@ -295,7 +295,13 @@ impl Light {
         ambient: Vec3,
         sky: &[Vec4; 32],
     ) {
-        let qv = |v: Vec3| [(v.x * 200.).round() as i32, (v.y * 200.).round() as i32, (v.z * 200.).round() as i32];
+        let qv = |v: Vec3| {
+            [
+                (v.x * 200.).round() as i32,
+                (v.y * 200.).round() as i32,
+                (v.z * 200.).round() as i32,
+            ]
+        };
         let key = (
             [
                 (sun.x * 200.).round() as i32,

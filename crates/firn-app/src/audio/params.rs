@@ -421,11 +421,7 @@ impl SoundEvent {
                 intensity,
                 side,
             } => {
-                let pan = clamp_finite(
-                    0.5 * pan_for(position) + 0.5 * (side as f32),
-                    -0.9,
-                    0.9,
-                );
+                let pan = clamp_finite(0.5 * pan_for(position) + 0.5 * (side as f32), -0.9, 0.9);
                 Some(Self::BranchBrush {
                     intensity: clamp_finite(intensity as f32, 0.05, 1.0),
                     pan,

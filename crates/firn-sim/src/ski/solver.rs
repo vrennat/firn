@@ -1279,7 +1279,12 @@ fn evaluate(
     let fast_film = 1.0 - 0.055 * (1.0 - wet) * clamp((run_speed - 8.5) / 14.0, 0.0, 1.0);
     let wet_suction = 1.0 + 0.16 * wet * clamp((run_speed - 5.0) / 14.0, 0.0, 1.0);
     let glide_friction = friction * dry_start * fast_film * wet_suction;
-    ski.hold = hold(&ski.stations, glide_friction, frame.velocity.dot(frame.z), snow);
+    ski.hold = hold(
+        &ski.stations,
+        glide_friction,
+        frame.velocity.dot(frame.z),
+        snow,
+    );
     carried
 }
 

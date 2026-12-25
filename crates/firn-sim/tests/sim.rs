@@ -398,9 +398,16 @@ fn brushing_tree_branches_emits_brush_event_without_crashing() {
                 brushes += 1;
             }
         }
-        assert_ne!(sim.snapshot().mode, SkierMode::Crashed, "should brush boughs without crashing");
+        assert_ne!(
+            sim.snapshot().mode,
+            SkierMode::Crashed,
+            "should brush boughs without crashing"
+        );
     }
-    assert!(brushes >= 1, "expected at least one BranchBrush event, got {brushes}");
+    assert!(
+        brushes >= 1,
+        "expected at least one BranchBrush event, got {brushes}"
+    );
 }
 
 #[test]
@@ -410,5 +417,8 @@ fn buried_crust_breaks_under_shallow_powder() {
     let dusting = SnowPreset::ColdPowder.column(0.06);
     col.layers.extend(dusting.layers);
     let profile = ContactProfile::from_column(&col, &firn_sim::snow::SnowTuning::default());
-    assert!(profile.crust_break > 0.0, "buried crust under 6 cm powder should still break");
+    assert!(
+        profile.crust_break > 0.0,
+        "buried crust under 6 cm powder should still break"
+    );
 }

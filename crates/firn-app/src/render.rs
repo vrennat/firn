@@ -623,9 +623,18 @@ impl Renderer {
                 let clumps = (3 + (amp * 4.0) as usize).min(7);
                 for c in 0..clumps {
                     let a = c as f64 * 2.39996 + s.time * 7.0;
-                    let spread = glam::DVec3::new(a.cos() * 0.45, 0.25 + (c % 3) as f64 * 0.28, a.sin() * 0.45);
+                    let spread = glam::DVec3::new(
+                        a.cos() * 0.45,
+                        0.25 + (c % 3) as f64 * 0.28,
+                        a.sin() * 0.45,
+                    );
                     let pos = position + spread;
-                    let vel = s.velocity * 0.32 + glam::DVec3::new(a.cos() * 1.4, -0.4 + (c % 2) as f64 * 0.6, a.sin() * 1.4);
+                    let vel = s.velocity * 0.32
+                        + glam::DVec3::new(
+                            a.cos() * 1.4,
+                            -0.4 + (c % 2) as f64 * 0.6,
+                            a.sin() * 1.4,
+                        );
                     let edge = [pos - glam::DVec3::X * 0.22, pos + glam::DVec3::X * 0.22];
                     branch_shed.push((
                         s.time,

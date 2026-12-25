@@ -108,7 +108,12 @@ pub fn foliage_cpu_masks() -> Vec<Vec<[u8; 2]>> {
         .collect()
 }
 
-fn upload_array(g: &Gpu, label: &str, layers: &[Vec<[u8; 4]>], alpha_preserve: bool) -> TextureView {
+fn upload_array(
+    g: &Gpu,
+    label: &str,
+    layers: &[Vec<[u8; 4]>],
+    alpha_preserve: bool,
+) -> TextureView {
     let tex = g.device.create_texture(&TextureDescriptor {
         label: Some(label),
         size: Extent3d {
@@ -352,8 +357,10 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                     // Crisp dipping rock ledges + occasional thin fracture crevices (never uniform cobblestone).
                     let ledge = (1.0 - (strata * 2.0 - 1.0).abs()).powf(1.6);
                     let fissure = smoothstep(0.03, 0.14, (joint - 0.52).abs());
-                    let h = (fissure * (0.38 + 0.36 * ledge + 0.18 * grit + 0.08 * fine)).clamp(0.0, 1.0);
-                    let mineral = 0.84 + 0.26 * (strata - 0.5) + 0.22 * (grit - 0.5) + 0.10 * (fine - 0.5);
+                    let h = (fissure * (0.38 + 0.36 * ledge + 0.18 * grit + 0.08 * fine))
+                        .clamp(0.0, 1.0);
+                    let mineral =
+                        0.84 + 0.26 * (strata - 0.5) + 0.22 * (grit - 0.5) + 0.10 * (fine - 0.5);
                     let shade = mineral * (0.76 + 0.24 * fissure);
                     height[i] = h;
                     rough[i] = (0.88 - 0.24 * grit + 0.08 * (1.0 - fissure)).clamp(0.42, 0.96);
@@ -379,10 +386,12 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                     let mu = smoothstep(0.02, 0.09, fu + j) * smoothstep(0.02, 0.09, 1.0 - fu - j);
                     let mv = smoothstep(0.04, 0.14, fv + j) * smoothstep(0.04, 0.14, 1.0 - fv - j);
                     let block = mu * mv;
-                    let stone_id = hash2(ci.rem_euclid(cols as i32), ri.rem_euclid(rows as i32), 163);
+                    let stone_id =
+                        hash2(ci.rem_euclid(cols as i32), ri.rem_euclid(rows as i32), 163);
                     let tex = fbm(u, v, 16, 16, 179);
                     let h = block * (0.62 + 0.25 * tex + 0.13 * stone_id);
-                    let shade = (0.72 + 0.32 * (stone_id - 0.5) + 0.22 * (tex - 0.5)) * (0.48 + 0.52 * block);
+                    let shade = (0.72 + 0.32 * (stone_id - 0.5) + 0.22 * (tex - 0.5))
+                        * (0.48 + 0.52 * block);
                     height[i] = h;
                     rough[i] = (0.92 - 0.15 * block * tex).clamp(0.55, 0.98);
                     ao[i] = 0.38 + 0.62 * block;
@@ -437,7 +446,9 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                     let id = hash2(ci.rem_euclid(cols as i32), ri.rem_euclid(rows as i32), 293);
                     let grain = tnoise(u, v, 16, 32, 307);
                     let h = gap * (0.25 + 0.65 * (1.0 - fv) + 0.10 * grain);
-                    let shade = (0.78 + 0.26 * (id - 0.5) + 0.16 * (grain - 0.5)) * (0.52 + 0.48 * step_ao) * (0.65 + 0.35 * gap);
+                    let shade = (0.78 + 0.26 * (id - 0.5) + 0.16 * (grain - 0.5))
+                        * (0.52 + 0.48 * step_ao)
+                        * (0.65 + 0.35 * gap);
                     height[i] = h;
                     rough[i] = (0.85 - 0.12 * grain).clamp(0.55, 0.96);
                     ao[i] = 0.42 + 0.58 * step_ao * gap;
@@ -568,7 +579,17 @@ fn bake_foliage(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
             // Slightly crooked woody central branchlet.
             let mid_x = 0.5 + (hash2(1, 2, 401 + layer) - 0.5) * 0.06;
             paint_seg(0.5, 0.03, mid_x, 0.48, 0.020, 0.012, true, 0.0, 0.0);
-            paint_seg(mid_x, 0.48, 0.5 - (mid_x - 0.5) * 0.6, 0.90, 0.012, 0.004, true, 0.0, 0.0);
+            paint_seg(
+                mid_x,
+                0.48,
+                0.5 - (mid_x - 0.5) * 0.6,
+                0.90,
+                0.012,
+                0.004,
+                true,
+                0.0,
+                0.0,
+            );
 
             // Asymmetric lateral shoots of varying lengths and angles for ragged, organic silhouette.
             let sub_count = if airy { 10 } else { 14 };
@@ -580,7 +601,9 @@ fn bake_foliage(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                 for side in [-1.0f32, 1.0] {
                     let h_len = hash2(i * 7, side as i32 + 5, 419 + layer * 19);
                     let h_ang = hash2(i * 11, side as i32 + 9, 431 + layer * 19);
-                    let span = (if airy { 0.36 } else { 0.44 }) * (0.35 + 0.65 * env) * (0.58 + 0.65 * h_len);
+                    let span = (if airy { 0.36 } else { 0.44 })
+                        * (0.35 + 0.65 * env)
+                        * (0.58 + 0.65 * h_len);
                     let ang = side * (0.62 + 0.58 * h_ang + 0.22 * (1.0 - t));
                     let bx = (spine_x + ang.sin() * span).clamp(0.06, 0.94);
                     let by = (y0 + ang.cos() * span * 0.62).clamp(0.06, 0.95);
@@ -604,7 +627,11 @@ fn bake_foliage(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                                 0.0
                             } else {
                                 let patch = fbm(nx, ny, 5, 5, 613 + layer * 17);
-                                let clump = smoothstep(0.46, 0.78, patch + (0.22 - (nx - 0.5).abs()) * 0.45);
+                                let clump = smoothstep(
+                                    0.46,
+                                    0.78,
+                                    patch + (0.22 - (nx - 0.5).abs()) * 0.45,
+                                );
                                 clump * if airy { 0.58 } else { 0.78 }
                             };
                             paint_seg(nx, ny, ex, ey, 0.0085, 0.0030, false, snow_w, 0.82);
@@ -700,9 +727,8 @@ fn bake_foliage(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
             let xp = (x + 1).min(SIZE - 1);
             let ym = y.saturating_sub(1);
             let yp = (y + 1).min(SIZE - 1);
-            let h_at = |ix: usize, iy: usize| {
-                mask[iy * SIZE + ix] * 0.6 + snow_buf[iy * SIZE + ix] * 0.5
-            };
+            let h_at =
+                |ix: usize, iy: usize| mask[iy * SIZE + ix] * 0.6 + snow_buf[iy * SIZE + ix] * 0.5;
             let dx = (h_at(xp, y) - h_at(xm, y)) * 2.2 + (u - 0.5) * 0.5;
             let dy = (h_at(x, yp) - h_at(x, ym)) * 2.2;
             let inv_l = (dx * dx + dy * dy + 1.0).sqrt().recip();

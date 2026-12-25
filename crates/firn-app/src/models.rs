@@ -15,7 +15,8 @@ fn tri(m: &mut PropMesh, a: Vec3, b: Vec3, c: Vec3, color: [f32; 4]) {
     let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
     for v in [a, b, c] {
         m.indices.push(m.vertices.len() as u32);
-        m.vertices.push(PropVertex::simple(v.to_array(), normal, color));
+        m.vertices
+            .push(PropVertex::simple(v.to_array(), normal, color));
     }
 }
 pub(crate) fn tri_ext(
@@ -90,9 +91,8 @@ fn bough(
         let w = width * scale;
         let h = (r * 0.117 + 0.005) * scale;
         let pts = profile.map(|(u, v)| center + side * (u * w) + Vec3::Y * (v * h));
-        let nors = profile.map(|(u, v)| {
-            (side * u + Vec3::Y * v + dir * (0.18 * t)).normalize_or(Vec3::Y)
-        });
+        let nors =
+            profile.map(|(u, v)| (side * u + Vec3::Y * v + dir * (0.18 * t)).normalize_or(Vec3::Y));
         let ao = (0.44 + 0.56 * t.clamp(0.0, 1.0)).clamp(0.42, 1.0);
         let flex = (0.12 + 0.88 * t.clamp(0.0, 1.0).powi(2)).clamp(0.0, 1.0);
         (pts, nors, ao, flex)
@@ -236,7 +236,11 @@ fn smooth_trunk(m: &mut PropMesh, seed: u64, sides: usize) {
         (0.985, 0.0025),
     ];
     let mut rng = Pcg32::new(seed, 911);
-    let lean = Vec3::new(rng.range(-0.009, 0.009) as f32, 0., rng.range(-0.009, 0.009) as f32);
+    let lean = Vec3::new(
+        rng.range(-0.009, 0.009) as f32,
+        0.,
+        rng.range(-0.009, 0.009) as f32,
+    );
     let rings: Vec<Vec<(Vec3, Vec3, f32, f32)>> = stations
         .iter()
         .map(|&(y, rad)| {
@@ -246,7 +250,11 @@ fn smooth_trunk(m: &mut PropMesh, seed: u64, sides: usize) {
             (0..=sides)
                 .map(|i| {
                     let a = i as f32 * std::f32::consts::TAU / sides as f32;
-                    let flare = if y < 0.05 { 1.0 + 0.18 * (a * 4.0).sin() } else { 1.0 };
+                    let flare = if y < 0.05 {
+                        1.0 + 0.18 * (a * 4.0).sin()
+                    } else {
+                        1.0
+                    };
                     let n = Vec3::new(a.cos(), 0.04, a.sin()).normalize();
                     let p = center + Vec3::new(a.cos(), 0.0, a.sin()) * (rad * flare);
                     (p, n, i as f32 / sides as f32 * 2.0, ao)
@@ -309,7 +317,8 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
         let h = [0.76, 1.32, 0.98][shape - 3];
         let mut k = kit::Kit::new(seed + 71);
         let subdiv = [2, 1, 0, 0][lod];
-        let rock_col = |g: f32| kit::mix([0.042, 0.052, 0.084, 0.18], [0.22, 0.18, 0.15, 0.35], g * g);
+        let rock_col =
+            |g: f32| kit::mix([0.042, 0.052, 0.084, 0.18], [0.22, 0.18, 0.15, 0.35], g * g);
         let dip = k.range(-0.24, 0.24);
         let roll = k.range(-0.18, 0.18);
         let pose = glam::Mat3::from_rotation_z(dip) * glam::Mat3::from_rotation_x(roll);

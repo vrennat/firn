@@ -149,7 +149,13 @@ impl Displacement {
                 }
                 if berm_mass > 0.0 {
                     let berm = centre + side * 0.075;
-                    tiles.deposit(berm.x, berm.z, berm_mass, 0.085, fmax(density * 1.12, 190.0));
+                    tiles.deposit(
+                        berm.x,
+                        berm.z,
+                        berm_mass,
+                        0.085,
+                        fmax(density * 1.12, 190.0),
+                    );
                 }
                 if spray_mass > 1e-6 {
                     let position = surface(centre, tiles);
