@@ -111,6 +111,8 @@ struct Two {
     games: [GameSession; 2],
     nets: [Net; 2],
     robots: [Robot; 2],
+    /// Time that the network of the first took in the latest frame, ms.
+    took: f64,
     /// The other one's own place in every frame, to compare.
     truth: Vec<(f64, DVec3)>,
 }
@@ -136,6 +138,7 @@ impl Two {
             nets,
             robots: [0, 1].map(|_| Robot::new(Plan::Glide, 1)),
             clock,
+            took: 0.,
             truth: vec![],
         })
     }
@@ -205,7 +208,11 @@ impl Two {
             let game = &mut self.games[i];
             let input = self.robots[i].input(game, DT);
             game.step_frame(DT, input, DVec2::ZERO, MenuActions::default());
+            let began = Instant::now();
             game.company = Some(self.nets[i].frame(game, now));
+            if i == 0 {
+                self.took = began.elapsed().as_secs_f64() * 1e3;
+            }
         }
         (self.truth).push((now, self.games[1].last_snapshot.com));
     }
@@ -364,10 +371,8 @@ fn times(
         let (clear, spray) = game.take_pending_spray();
         renderer.emit_spray(gpu, &*game.ride.hill, clear, &spray);
         let began = Instant::now();
-        // Once more, only to know what it costs. No time passes.
-        two.nets[0].frame(game, two.clock.get());
         let shown = two.nets[0].shown(game);
-        let net = began.elapsed().as_secs_f64() * 1e3;
+        let net = two.took + began.elapsed().as_secs_f64() * 1e3;
         let with = !shown.is_empty();
         let (s, view) = (game.last_snapshot.clone(), game.view());
         // The same moment twice, and who comes first takes turns.
