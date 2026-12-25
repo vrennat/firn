@@ -59,7 +59,7 @@
     ],
     // Backcountry timber log and refuge stone wall on the wide snowfields.
     rails: [
-        (at: (1691, 1875), turn: -4, rail: (name: "Timber log", style: Log, width: 0.4, height: 0.38, legs: [(long: 12)])),
+        (at: (1691, 1875), turn: -4, rail: (name: "Timber log", style: Log, width: 0.4, height: 0.54, legs: [(long: 12)])),
         (at: (1022, 1545), turn: -2, rail: (name: "Bowl wall", style: Wall, width: 0.38, height: 0.5, legs: [(long: 13)])),
     ],
     // `line` counts the drops from 0. The way past each jump is the middle of the line.

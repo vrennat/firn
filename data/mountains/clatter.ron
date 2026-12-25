@@ -66,7 +66,7 @@
                     Slope(9.5, 20),
                     Jump((name: "Cross gap", lip: 10, air: 1.1, soft: 0.6, width: 5, hollow: 1.1)),
                     Sweep((name: "Finish sweep", pitch: 8.5, to: 0.0, length: 52, bank: 32, wide: Some(9.0))),
-                    Turns((name: "Finish berms", count: 2, pitch: 8.5, bank: 36, sweep: 26, wide: Some(10.0), mirror: true)),
+                    Turns((name: "Finish berms", count: 2, pitch: 8.5, bank: 30, sweep: 28, wide: Some(10.0), mirror: true)),
                     Slope(8.5, 24),
                 ],
             ),

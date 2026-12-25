@@ -1,0 +1,118 @@
+// Alaskan coastal spine wall above a frozen fjord. Fluted snow ribs run
+// straight down a steep face to a wide ice runout.
+(
+    name: "Whalebone",
+    about: "A fluted Alaskan spine wall plunging straight into a frozen fjord",
+    kind: Mountain,
+    size: 2880,
+    heights: (1615, 2740),
+    seed: 108,
+    sun: -65,
+    trees: (full: 1620, none: 1680, density: 0.25),
+    ground: Ridge((
+        crest: [(0, 320), (480, 260), (960, 220), (1440, 190), (1920, 230), (2400, 270), (2880, 340)],
+        crown: [(0, 2460), (480, 2660), (960, 2710), (1440, 2735), (1920, 2690), (2400, 2630), (2880, 2420)],
+        face: [(0, 2710), (180, 2560), (420, 2360), (720, 2140), (1080, 1920), (1480, 1750), (1880, 1655), (2280, 1626), (2680, 1620), (2880, 1618)],
+        shoulder: [(0, 2640), (360, 2380), (760, 2100), (1200, 1850), (1680, 1690), (2200, 1630), (2880, 1618)],
+        piste_path: [(2580, 0), (2540, 900), (2500, 1800), (2460, 2880)],
+        lines: [
+            (width: 145, relief: 130, path: [(480, 240), (500, 960), (540, 1800), (600, 2680)]),
+            (width: 110, relief: -68, path: [(760, 220), (780, 960), (830, 1800), (900, 2680)]),
+            (width: 140, relief: 145, path: [(1080, 200), (1090, 960), (1120, 1800), (1160, 2680)]),
+            (width: 115, relief: -72, path: [(1380, 190), (1400, 960), (1430, 1800), (1480, 2680)]),
+            (width: 150, relief: 150, path: [(1700, 210), (1710, 960), (1690, 1800), (1660, 2680)]),
+            (width: 130, relief: -74, path: [(2020, 240), (2000, 960), (1960, 1800), (1920, 2680)]),
+        ],
+        valley: 1618,
+    )),
+    relief: Some((detail: 0.9, ridge: 1.0, rock: 1.4)),
+    drops: [
+        (
+            name: "Jawbone",
+            note: "Ride the longest razor spine crest, then drop onto the lower apron",
+            at: (1080, 260),
+            line: [(1085, 520), (1095, 860), (1108, 1240), (1120, 1660), (1145, 2120), (1175, 2560)],
+            run: Some((width: 24, bank: 2.2, even: 28, clear: Some(34), mouth: Some((44, 6, 360)), pitch: Some((6, 40)))),
+        ),
+        (
+            name: "Baleen",
+            note: "Fluted parallel ribs and deep troughs: hop from flute to flute",
+            at: (1695, 280),
+            line: [(1695, 560), (1675, 920), (1640, 1300), (1610, 1720), (1590, 2160), (1560, 2560)],
+            run: Some((width: 26, bank: 3.5, even: 28, clear: Some(36), mouth: Some((46, 8, 380)), pitch: Some((6, 42)))),
+        ),
+        (
+            name: "Ambergris",
+            note: "Wide open glacial ramp with sweeping powder turns and wind lips",
+            at: (2340, 320),
+            line: [(2320, 620), (2290, 980), (2240, 1380), (2180, 1820), (2135, 2240)],
+            run: Some((width: 38, bank: 1.5, even: 34, clear: Some(48), mouth: Some((48, 4, 340)), pitch: Some((7, 32)))),
+        ),
+        (
+            name: "Harpoon",
+            note: "Steep direct chute straight down to the broken fjord ice",
+            at: (540, 310),
+            line: [(560, 600), (610, 960), (650, 1340), (690, 1740), (740, 2160), (800, 2560)],
+            run: Some((width: 22, bank: 4.0, even: 28, clear: Some(32), mouth: Some((44, 9, 380)), pitch: Some((7, 43)))),
+        ),
+    ],
+    ways: [
+        // Rib-hop connector from Jawbone into Baleen flutes.
+        (path: [(1130, 1020), (1380, 1180), (1615, 1340)], run: (width: 16, bank: 2.5, even: 26, clear: Some(24), pitch: Some((6, 36)))),
+        // Cut from Harpoon across to Jawbone's lower fan.
+        (path: [(680, 1460), (900, 1600), (1100, 1720)], run: (width: 16, bank: 2.0, even: 26, clear: Some(24), pitch: Some((5, 34)))),
+    ],
+    jumps: [
+        (line: 0, at: 460, side: 14, width: 7, height: 2.2, ramp: 17, lip: Boot),
+        (line: 0, at: 880, side: -14, width: 7, height: 3.8, ramp: 25, lip: Drop),
+        (line: 0, at: 1320, side: 14, width: 7, height: 2.0, ramp: 17, lip: Hip),
+        (line: 1, at: 420, side: -15, width: 7, height: 2.1, ramp: 17, lip: Hip),
+        (line: 1, at: 840, side: 15, width: 8, height: 4.4, ramp: 27, lip: Drop),
+        (line: 1, at: 1280, side: -15, width: 7, height: 2.2, ramp: 18, lip: Boot),
+        (line: 2, at: 500, side: 18, width: 8, height: 1.9, ramp: 16, lip: Hip),
+        (line: 2, at: 1020, side: -18, width: 8, height: 2.2, ramp: 18, lip: Boot),
+        (line: 2, at: 1560, side: 18, width: 8, height: 3.6, ramp: 24, lip: Drop),
+        (line: 3, at: 480, side: 13, width: 6, height: 4.0, ramp: 26, lip: Drop),
+        (line: 3, at: 960, side: -13, width: 6, height: 2.2, ramp: 17, lip: Boot),
+        (line: 3, at: 1420, side: 13, width: 6, height: 2.0, ramp: 17, lip: Hip),
+    ],
+    bands: [2380, 2120],
+    stamps: [
+        Spines(1100, 900, 240, 420, 14),
+        Spines(1680, 960, 260, 460, 16),
+        Bowl(2260, 920, 260, 380, 32),
+        Gully(640, 1180, 42, 420, 10),
+        WindLip(1400, 1460, 140, 28, 3.5),
+    ],
+    scenery: (
+        drifts: 0.3,
+        scatter: [
+            (what: [(Serac, 3), (Icefall, 1)], per_hectare: 8, size: (1.2, 4.5), height: (1600, 1648), slope: (0, 22), groups: (70, 0.35), off_line: (22, 600)),
+            (what: [(Fin, 2), (Crag, 3)], per_hectare: 7, size: (2.5, 8.5), height: (1900, 2760), slope: (22, 60), groups: (85, 0.42), off_line: (38, 300)),
+        ],
+        places: [
+            (what: RimeHut, at: By(0, 36, 48), turn: 90),
+            (what: Mast, at: By(0, 56, 54)),
+            (what: Icefall, at: By(1, 180, 52), turn: 90, size: 16),
+            (what: Icefall, at: By(1, 220, -54), turn: -90, size: 18),
+            (what: Needle, at: By(3, 140, -48), size: 22),
+            (what: Needle, at: By(3, 165, 48), size: 20),
+            (what: Refuge, at: At(1500, 2720), turn: 180),
+            (what: Hut, at: At(1430, 2710), turn: 165),
+        ],
+        shapes: [
+            Rib(By(0, 620, 38), 120, 10, 4.4, 8),
+            Rib(By(1, 700, -40), 130, 11, 4.6, -10),
+            Rib(By(2, 820, 46), 110, 11, 3.8, 12),
+        ],
+        flocks: [
+            (at: By(0, 740, 30), height: 55, radius: 52, birds: 8),
+            (at: By(2, 920, -30), height: 48, radius: 46, birds: 7),
+        ],
+        plumes: [
+            (what: Spindrift, at: By(0, 30, -48), size: 1.8),
+            (what: Spindrift, at: By(1, 35, 50), size: 1.9),
+            (what: Spindrift, at: By(3, 25, -44), size: 1.7),
+        ],
+    ),
+)

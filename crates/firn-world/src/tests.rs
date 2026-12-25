@@ -745,6 +745,20 @@ fn dynamic_park_and_mountain_features() {
         .unwrap();
     assert!(slope_style.middle(hip.at) < slope_style.plan.x - 3.0);
     assert!(slope_style.middle(gap.at) > slope_style.plan.x + 3.0);
+
+    // Standalone rails stay above the settled snow surface after applying weather.
+    let mut hm = World::build(mountain("halfmoon").unwrap()).unwrap();
+    hm.apply_conditions(&winter(), &SnowTuning::default());
+    assert!(!hm.rails().is_empty());
+    for rail in hm.rails() {
+        let p = rail.at(rail.length() * 0.5).p;
+        let high = p.y - hm.surface(p.x, p.z).height;
+        assert!(
+            (0.1..2.0).contains(&high),
+            "rail {} buried or floating ({high:.2} m) after apply_conditions",
+            rail.plan.name
+        );
+    }
 }
 
 mod scenery;
