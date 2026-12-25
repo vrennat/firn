@@ -41,7 +41,8 @@ impl Miniature {
             let height = |b: &[u8; 2]| {
                 (low - BELOW + f64::from(u16::from_le_bytes(*b)) * HEIGHT_STEP) as f32
             };
-            let share = |word: u16, shift: u8, top: u16| f32::from(word >> shift & top) / top as f32;
+            let share =
+                |word: u16, shift: u8, top: u16| f32::from(word >> shift & top) / top as f32;
             return Some(Self {
                 across: SIDE,
                 step: size / (SIDE - 1) as f64,

@@ -1,5 +1,7 @@
 //! Windowed application loop and headless scripted scenario runner.
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::settings::FrameRate;
 use crate::{
     audio::{Ambience, AudioConfig, AudioEngine},
     controls::{Controls, InputDevice, InputOptions, MenuActions},
@@ -10,8 +12,6 @@ use crate::{
     settings::{Reload, Storage, UserSettings, default_storage},
     ui::{UiOverlay, prompts::PadStyle},
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::settings::FrameRate;
 use firn_sim::input::InputFrame;
 use glam::DVec2;
 use std::{cell::RefCell, rc::Rc, sync::Arc};

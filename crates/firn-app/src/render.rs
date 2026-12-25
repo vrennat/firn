@@ -630,9 +630,9 @@ impl Renderer {
         let shown = std::iter::once(&own).chain(&self.others);
         self.skiers.place(g, view.eye, seen, s.time, wind, shown);
         self.pipes.update(&g.device, hill, ground, sun, view);
-        let frame_units = self
-            .history
-            .map_or(1.0, |(_, _, last)| ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32);
+        let frame_units = self.history.map_or(1.0, |(_, _, last)| {
+            ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32
+        });
         self.trails.step_frames = frame_units;
         self.grooves.step_frames = frame_units;
         let start = crate::shell::now();

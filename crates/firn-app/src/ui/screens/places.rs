@@ -384,7 +384,12 @@ fn paint_place(
                         path.clone(),
                         Stroke::new(
                             width + 1.8 * scale,
-                            Color32::from_rgba_unmultiplied(6, 13, 30, if active { 215 } else { 145 }),
+                            Color32::from_rgba_unmultiplied(
+                                6,
+                                13,
+                                30,
+                                if active { 215 } else { 145 },
+                            ),
                         ),
                     ));
                 }
@@ -481,7 +486,11 @@ fn paint_place(
                 pos2(at.x - 8.0 * scale, at.y - 0.5 * row_h),
                 vec2(column - 10.0 * scale, row_h),
             );
-            painter.rect_filled(hi, 3.0 * scale, Color32::from_rgba_unmultiplied(42, 92, 160, 75));
+            painter.rect_filled(
+                hi,
+                3.0 * scale,
+                Color32::from_rgba_unmultiplied(42, 92, 160, 75),
+            );
         }
         number_styled(
             painter,

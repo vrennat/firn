@@ -96,19 +96,16 @@ pub(super) fn draw_overview(
                                 ),
                             );
                         }
-                        let col = if vis {
-                            core
-                        } else {
-                            core.gamma_multiply(0.24)
-                        };
+                        let col = if vis { core } else { core.gamma_multiply(0.24) };
                         route_painter.line_segment([pa, pb], Stroke::new(2.6 * scale, col));
                     } else if vis {
                         route_painter.line_segment([pa, pb], Stroke::new(1.3 * scale, core));
                     }
                 }
                 if idx != selected
-                    && let Some((u, v)) =
-                        session.last_view.project_uv(dp.position + DVec3::Y * 4.0, aspect)
+                    && let Some((u, v)) = session
+                        .last_view
+                        .project_uv(dp.position + DVec3::Y * 4.0, aspect)
                     && (0.35..=0.96).contains(&u)
                     && (0.08..=0.86).contains(&v)
                     && line_of_sight(dp.position + DVec3::Y * 4.0)

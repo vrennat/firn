@@ -198,7 +198,8 @@ impl Relief {
                 let gi = (col * every).min(g.across - 1);
                 let idx = gj * g.across + gi;
                 let p = self.post(idx);
-                let color = self.shade_live(&self.posts[idx], to_sun, to_eye, half_vec, contour_weight);
+                let color =
+                    self.shade_live(&self.posts[idx], to_sun, to_eye, half_vec, contour_weight);
                 mesh.colored_vertex(view.at(p), color);
             }
         }
@@ -206,8 +207,10 @@ impl Relief {
         // Exact perspective back-to-front painter's order: split at camera nadir `(cam_col, cam_row)`
         // and sweep from outer edges inward toward the nadir cell.
         let step_e = g.step * every as f64;
-        let cam_col = ((view.eye.x / step_e).floor() as isize).clamp(0, (across - 1) as isize) as usize;
-        let cam_row = ((view.eye.z / step_e).floor() as isize).clamp(0, (rows - 1) as isize) as usize;
+        let cam_col =
+            ((view.eye.x / step_e).floor() as isize).clamp(0, (across - 1) as isize) as usize;
+        let cam_row =
+            ((view.eye.z / step_e).floor() as isize).clamp(0, (rows - 1) as isize) as usize;
 
         let row_order = (0..cam_row.min(rows - 1)).chain((cam_row.min(rows - 1)..rows - 1).rev());
         for j in row_order {
@@ -269,7 +272,8 @@ impl Relief {
             dvec3(size.x + pad.x, foot, size.y + pad.y),
             dvec3(-pad.x, foot, size.y + pad.y),
         ];
-        let centre = view.at(dvec3(size.x * 0.5, foot, size.y * 0.5) + dvec3(0.0, -size.x * 0.012, 0.0));
+        let centre =
+            view.at(dvec3(size.x * 0.5, foot, size.y * 0.5) + dvec3(0.0, -size.x * 0.012, 0.0));
         for (grow, alpha) in [(1.07_f32, 34_u8), (1.02, 58), (0.97, 85)] {
             let mut mesh = Mesh::default();
             mesh.colored_vertex(centre, Color32::from_black_alpha(alpha));
@@ -300,7 +304,13 @@ impl Relief {
                 1,
                 across,
             ),
-            (dvec2(-1., 0.), dvec3(0., foot, size.y * 0.5), 0, across, rows),
+            (
+                dvec2(-1., 0.),
+                dvec3(0., foot, size.y * 0.5),
+                0,
+                across,
+                rows,
+            ),
             (
                 dvec2(1., 0.),
                 dvec3(size.x, foot, size.y * 0.5),
@@ -310,12 +320,15 @@ impl Relief {
             ),
         ];
         for (out, mid_edge, from, step, count) in sides {
-            let to_cam = dvec2(view.eye.x - mid_edge.x, view.eye.z - mid_edge.z).normalize_or_zero();
+            let to_cam =
+                dvec2(view.eye.x - mid_edge.x, view.eye.z - mid_edge.z).normalize_or_zero();
             let facing = out.dot(to_cam) as f32;
             if facing <= 0.01 {
                 continue;
             }
-            let sun_side = out.dot(dvec2(self.to_sun.x as f64, self.to_sun.z as f64)).max(0.0) as f32;
+            let sun_side = out
+                .dot(dvec2(self.to_sun.x as f64, self.to_sun.z as f64))
+                .max(0.0) as f32;
             let shade = 0.42 + 0.38 * facing + 0.28 * sun_side;
             let lit = |c: [f32; 3]| {
                 let [r, gr, b] = c.map(|v| (v * shade).clamp(0., 255.) as u8);
@@ -423,8 +436,7 @@ fn bake_posts(g: &Miniature, sun: DVec2, low: f64, high: f64) -> Vec<PostShade> 
         .map(|(k, cover): (usize, &Cover)| {
             let (i, j) = (k as i32 % across, k as i32 / across);
             let here = y(i, j);
-            let slope =
-                dvec2(y(i + 1, j) - y(i - 1, j), y(i, j + 1) - y(i, j - 1)) / (2. * g.step);
+            let slope = dvec2(y(i + 1, j) - y(i - 1, j), y(i, j + 1) - y(i, j - 1)) / (2. * g.step);
             let grad = slope.length();
             let normal = dvec3(-slope.x, 1., -slope.y).normalize();
 
@@ -445,20 +457,33 @@ fn bake_posts(g: &Miniature, sun: DVec2, low: f64, high: f64) -> Vec<PostShade> 
 
             // Two-scale sky ambient occlusion (tight gully + broad bowl).
             let ring = |r: i32| {
-                [(r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, -r), (r, -r), (-r, r)]
-                    .iter()
-                    .map(|&(a, b)| y(i + a, j + b))
-                    .sum::<f64>()
+                [
+                    (r, 0),
+                    (-r, 0),
+                    (0, r),
+                    (0, -r),
+                    (r, r),
+                    (-r, -r),
+                    (r, -r),
+                    (-r, r),
+                ]
+                .iter()
+                .map(|&(a, b)| y(i + a, j + b))
+                .sum::<f64>()
                     / 8.
             };
             let tight = (ring(2) - here) / (2. * g.step);
             let broad = (ring(6) - here) / (6. * g.step);
-            let sky_ao = (0.76 + 0.24 * normal.y - 0.85 * tight - 0.75 * broad).clamp(0.36, 1.16)
-                as f32;
+            let sky_ao =
+                (0.76 + 0.24 * normal.y - 0.85 * tight - 0.75 * broad).clamp(0.36, 1.16) as f32;
 
             let elev = ((here - low) / span_y).clamp(0.0, 1.0) as f32;
             let steep_rock = smooth(0.76, 0.56, normal.y) as f32;
-            let rock_share = cover.rock.max(cover.cliff * 0.85).max(steep_rock * 0.82).min(0.95);
+            let rock_share = cover
+                .rock
+                .max(cover.cliff * 0.85)
+                .max(steep_rock * 0.82)
+                .min(0.95);
             let tree_share = (cover.trees * (1.0 - rock_share * 0.65)).clamp(0.0, 1.0);
 
             // Hypsometric snow tint: crisp cold blue-white in bowls, pure bright crest snow up high.
