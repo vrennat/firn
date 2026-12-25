@@ -112,9 +112,6 @@ pub struct Controller {
     /// The same on the snow, where the body's weight has moved by now.
     #[serde(default)]
     shift: f64,
-    /// The right stick was near the middle in this flight.
-    #[serde(default)]
-    fresh: bool,
     #[serde(default)]
     pub(super) pop: Pop,
     /// 0 while the poles push, back to 1 soon after.
@@ -589,17 +586,8 @@ impl Controller {
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
         // Slowing down shortens the legs, which takes weight off the skis and lets
         // them slip or swing. A tuck or a crouch only bends them.
-        // In the air the right stick counts once it was back near the middle. Until
-        // then it is still up from a flick or down from a crouch.
-        let [body, side] = [input.body(), input.side()];
-        if self.flight.air == 0.0 {
-            self.fresh = false;
-        } else if fmax(fabs(body), fabs(side)) < 0.25 {
-            self.fresh = true;
-        }
-        let counts = f64::from(self.fresh || self.flight.air == 0.0);
-        self.draw = -body * counts;
-        self.side = side * counts;
+        self.draw = -input.body();
+        self.side = input.side();
         let given = extend;
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.
@@ -1230,8 +1218,7 @@ impl Controller {
         let tall = trick.is_some() && ride.up.is_some();
         let calm = if tall { 1.0 } else { calm };
         let bend = lerp(t.bend[0] + 0.22 * flexed, t.flight.bend, calm);
-        let balled = s.tricks.tuck();
-        let [drawn, chest, hips] = t.tricks.tucked;
+        let (balled, [drawn, chest, hips]) = s.tricks.posture(&t.tricks);
         let bend = lerp(bend, chest, balled);
         let [pelvis_roll, upper_roll] =
             [0, 1].map(|i| t.body_roll[i] * lean + t.shift.tip[i] * shift * ground);
@@ -1387,6 +1374,8 @@ impl Controller {
         // takes the load back as they compress.
         let release = transfer * (1.0 - smoothstep(0.0, 0.18, fabs(self.edge)));
         let up = gn * (1.0 - 0.62 * release) + rise;
+        // Folded up with a hand on a ski they cannot push.
+        let up = up * lerp(1.0, t.tricks.grab.legs, s.tricks.hand());
         let mut force = right * (sideways * up) + n * up + h * (a_ahead + ahead - g_ahead - wind);
         force *= mass * ground;
 
@@ -1575,7 +1564,11 @@ impl Controller {
             };
             // Pulling up into a tuck and opening out of it is quicker than that.
             let reach = lerp(reach, drawn, balled);
-            let firmly = if trick.is_some() { 30.0 } else { 12.0 };
+            let firmly = if trick.is_some() || balled > 0.0 {
+                30.0
+            } else {
+                12.0
+            };
             let ahead_want = t.stance_centre - ANKLE.z + 0.04;
             let centre = right * (-40.0 * y - 12.0 * y_rate)
                 + h * (40.0 * (ahead_want - f.offset.y) - 12.0 * x_rate);

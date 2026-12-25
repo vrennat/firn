@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Skier;
 use super::air::{attitude, carry};
+use super::grabs::{Grab, GrabTuning, Hands};
 use crate::grind::Mode;
 use crate::input::InputFrame;
 use crate::math::{
@@ -71,6 +72,9 @@ pub struct TrickTuning {
     pub fastest: [f64; 2],
     /// Inertia in that tuck for a spin and a flip, kg·m². More than that turns slower.
     pub tight: [f64; 2],
+    /// When to tell a player to let go of a flip: how long a thumb takes, s, the share of
+    /// its speed that a flip keeps opened out, and how far it has to come round, rad.
+    pub due: [f64; 3],
     /// Where the stick begins to count.
     pub from: f64,
     /// The push off the snow: how long before the lip it begins, s, and how hard the
@@ -115,6 +119,7 @@ pub struct TrickTuning {
     pub mute: f64,
     /// Less than this is no trick, rad.
     pub nothing: f64,
+    pub grab: GrabTuning,
 }
 
 impl Default for TrickTuning {
@@ -133,6 +138,7 @@ impl Default for TrickTuning {
             plan: [[0.2, 1.0, 4.8], [0.45, 1.0, 3.6], [0.2, 1.17, 3.7]],
             fastest: [7.0, 7.5],
             tight: [4.2, 20.0],
+            due: [0.2, 0.9, 6.3],
             from: 0.2,
             push_off: [0.15, 260.0, 350.0],
             torque: [16.0, 18.0, 10.0, 10.0, 0.04],
@@ -151,6 +157,7 @@ impl Default for TrickTuning {
             settled: [0.2, 1.0],
             mute: 0.35,
             nothing: 2.1,
+            grab: GrabTuning::default(),
         }
     }
 }
@@ -200,10 +207,12 @@ pub struct Trick {
     /// Half turns to the right, and whole ones forward.
     pub spins: i8,
     pub flips: i8,
+    #[serde(default)]
+    pub grab: Option<Grab>,
 }
 
 impl Trick {
-    /// What skiers call it: "360", "double backflip", "frontflip 360".
+    /// What skiers call it: "360", "double backflip", "360 mute".
     pub fn name(&self) -> String {
         let mut name = String::new();
         let mut add = |word: &str| {
@@ -227,6 +236,9 @@ impl Trick {
         if self.spins != 0 {
             add(&format!("{}", 180 * u32::from(self.spins.unsigned_abs())));
         }
+        if let Some(grab) = self.grab {
+            add(grab.name());
+        }
         name
     }
 }
@@ -238,6 +250,16 @@ pub struct TrickSnap {
     /// Turned so far to the right and forward, rad, and how fast, rad/s.
     pub turned: [f64; 2],
     pub rate: [f64; 2],
+    /// A hand on a ski, also without a turn.
+    #[serde(default)]
+    pub grab: Option<Grab>,
+    /// How far the skier is folded up, 0 to 1. Opened out they turn slower.
+    #[serde(default)]
+    pub tuck: f64,
+    /// About time to let go of the stick in a flip or a grab. Only to be told: nothing here acts
+    /// on it.
+    #[serde(default)]
+    pub due: bool,
 }
 
 /// Inertia of the chest about its long axis when there is no trick, kg·m².
@@ -299,6 +321,8 @@ struct Down {
     back: bool,
     /// It began over a curved wall.
     wall: bool,
+    /// They came down with a hand still on a ski.
+    holds: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -310,6 +334,10 @@ pub struct Tricks {
     fresh: [bool; 2],
     /// How long the stick has been over to one side in this flight, s, and which.
     stayed: [f64; 2],
+    /// The way of a flip.
+    flung: f64,
+    /// A flip let go in a moment comes round in time, or a hand has to come off a ski.
+    due: bool,
     /// This spin began that way.
     late: bool,
     /// In a crouch that began on the snow.
@@ -335,6 +363,7 @@ pub struct Tricks {
     kept: [f64; 2],
     /// Time left in which the stick steers nothing, s.
     mute: [f64; 2],
+    hands: Hands,
     /// Throwing the body round and over against the snow, -1 to 1.
     throw: [f64; 2],
     /// How far they are tucked up, 0 to 1, and the inertia of the chest about its long
@@ -379,12 +408,20 @@ impl Tricks {
 
     pub fn snap(&self) -> TrickSnap {
         if !self.on {
-            return TrickSnap::default();
+            return TrickSnap {
+                grab: self.hands.now,
+                tuck: self.hands.folded,
+                due: self.due,
+                ..TrickSnap::default()
+            };
         }
         TrickSnap {
             on: true,
             turned: self.turned(),
             rate: [self.rate[0], self.over() * self.rate[1]],
+            grab: self.hands.now,
+            tuck: fmax(self.tuck, self.hands.folded),
+            due: self.due,
         }
     }
 
@@ -446,8 +483,19 @@ impl Tricks {
         1.0 - self.across
     }
 
-    pub(super) fn tuck(&self) -> f64 {
-        self.tuck
+    /// How much a hand on a ski still folds the skier up, 0 to 1.
+    pub(super) fn hand(&self) -> f64 {
+        self.hands.folded
+    }
+
+    /// How far the skier is folded up, 0 to 1, and to what: length of the legs, m, and
+    /// bend of the chest and hips, rad. A hand on a ski decides before a tuck does.
+    pub(super) fn posture(&self, t: &TrickTuning) -> (f64, [f64; 3]) {
+        let hand = self.hands.folded;
+        let shape = (self.hands.shape).map_or(t.tucked, |grab| t.grab.shape[grab as usize]);
+        let share = hand / fmax(fmax(hand, self.tuck), 1.0e-9);
+        let to = [0, 1, 2].map(|i| lerp(t.tucked[i], shape[i], share));
+        (fmax(hand, self.tuck), to)
     }
 
     /// A fall ends whatever was going on.
@@ -459,9 +507,17 @@ impl Tricks {
             if trick.flips == 0 && fabs(over) > 1.0 {
                 trick.flips = over.signum() as i8;
             }
-            return far.then_some(trick);
+            if !far {
+                trick = Trick::default();
+            }
+            trick.grab = self.hands.done();
+            return Some(trick).filter(|trick| *trick != Trick::default());
         }
-        let down = self.down.map(|down| down.trick);
+        let grab = self.hands.done().map(|grab| Trick {
+            grab: Some(grab),
+            ..Trick::default()
+        });
+        let down = grab.or(self.down.map(|down| down.trick));
         down.filter(|trick| *trick != Trick::default())
     }
 
@@ -497,6 +553,14 @@ impl Tricks {
             self.fresh[i] &= air.is_some();
             self.mute[i] = fmax(self.mute[i] - dt, 0.0);
         }
+        // Over a curved wall there are grabs as well.
+        let ride = s.ride.flight().map(|[_, left]| left);
+        let hangs = ride.or(air.map(|a| a.left)).filter(|_| !touching);
+        let sticks = [input.side(), input.body()];
+        let grab = self.hands.step(&t.grab, sticks, hangs, dt);
+        // A thumb needs a moment for that too, and the body another one to open.
+        let open = t.due[0] + 2.0 / t.grab.quick;
+        self.due = self.hands.now.is_some() && hangs.is_some_and(|left| left < open);
         let side = stick[0].signum();
         self.stayed = if air.is_some() && over[0] {
             let so_far = if self.stayed[1] == side {
@@ -515,8 +579,8 @@ impl Tricks {
             if s.grind.touching() {
                 self.mute = [0.0; 2];
             }
-            if self.on {
-                self.touch(t);
+            if self.on || grab.is_some() {
+                self.touch(t, grab);
             }
             self.tuck = fmax(self.tuck - t.tuck[2] * 2.0 * dt, 0.0);
             self.push_off(s, stick, over, free, terrain, dt);
@@ -565,6 +629,7 @@ impl Tricks {
                 }
                 self.asked[i] = true;
                 self.thrown[i] = t.throw;
+                self.flung = stick[1].signum();
                 self.kept[i] = 0.0;
                 // As a skier does who knows the jump: just fast enough to come round
                 // with the stick held for a good part of the way.
@@ -683,6 +748,11 @@ impl Tricks {
         if self.late {
             spins = t.late[0];
         }
+        // What they still turn until a thumb has moved, and then opened out.
+        let [thumb, slower, round] = t.due;
+        let rest = thumb + slower * fmax(air.left - thumb, 0.0);
+        let ends = self.angle[1] + self.rate[1] * rest;
+        self.due |= self.asked[1] && air.time > 0.5 * thumb && fabs(ends) > round;
         let mut tuck: f64 = 0.0;
         let mut arms = CHEST;
         let mut help = [0.0; 2];
@@ -707,13 +777,16 @@ impl Tricks {
             }
             let share = fmax(fabs(stick[i]) - t.from, 0.0) / (1.0 - t.from);
             let way = stick[i].signum();
+            // A flip once thrown is thrown, also when the stick is let go meanwhile.
+            let on = i == 1 && share == 0.0 && self.thrown[i] > 0.0;
+            let (share, way) = if on { (1.0, self.flung) } else { (share, way) };
             self.thrown[i] = if share > 0.0 {
                 fmax(self.thrown[i] - dt, 0.0)
             } else {
                 0.0
             };
             let along = share > 0.0 && way * rate > -0.5;
-            let held = if along { share } else { 0.0 };
+            let held = if along && !on { share } else { 0.0 };
             // What gives the turn its momentum. After that it stays as it is.
             // Still stretched out, the same momentum is less speed.
             let now = axes[i].dot(whole.inertia * axes[i]);
@@ -754,6 +827,7 @@ impl Tricks {
             tuck = fmax(tuck, ball * held * (1.0 - ready));
             if i == 0 {
                 arms = lerp(t.arms[1], t.arms[0], held);
+                arms = lerp(arms, fmin(arms, t.grab.arms), self.hands.folded);
             }
         }
         self.tuck += clamp(tuck - self.tuck, -t.tuck[2] * dt, t.tuck[2] * dt);
@@ -793,13 +867,19 @@ impl Tricks {
         }
     }
 
-    fn touch(&mut self, t: &TrickTuning) {
+    fn touch(&mut self, t: &TrickTuning, grab: Option<Grab>) {
+        let (mut trick, mut way) = (Trick::default(), 0.0);
+        let wall = self.on && self.began != 0.0;
+        if self.on {
+            (trick, way) = (self.named(t), self.rate[0].signum());
+            self.settling = 0.15;
+        }
         self.on = false;
-        self.settling = 0.15;
         self.down = Some(Down {
-            trick: self.named(t),
-            way: self.rate[0].signum(),
-            wall: self.began != 0.0,
+            trick: Trick { grab, ..trick },
+            way,
+            wall,
+            holds: self.hands.folded > 0.5,
             ..Down::default()
         });
     }
@@ -847,6 +927,11 @@ impl Tricks {
         let near = 1.0 - smoothstep(t.saved[0], t.saved[1], tilt);
         self.lost = smoothstep(t.saved[1], t.saved[2], tilt);
         self.more = right.clamp_length_max(t.caught[3]) * (left * near * (1.0 - self.across));
+        down.rough |= down.holds;
+        if down.holds && down.time < t.grab.caught {
+            self.more = DVec3::ZERO;
+            self.lost = 1.0;
+        }
         if down.back && fabs(skew) > 0.3 {
             // On round the way they came, not back.
             let [quick, fastest, most, _] = t.slide;
@@ -940,5 +1025,6 @@ fn named(t: &TrickTuning, angle: [f64; 2]) -> Trick {
             libm::round(angle[0] / PI) as i8
         },
         flips: libm::round(angle[1] / TAU) as i8,
+        grab: None,
     }
 }

@@ -379,7 +379,12 @@ fn events(out: &mut String, s: &Snapshot) {
             SimEvent::RailOn { speed, .. } => write!(out, "rail:{speed:.1}"),
             SimEvent::RailOff { exit, .. } => write!(out, "off:{exit:?}"),
             SimEvent::Trick { trick, landed } => {
-                write!(out, "trick:{}/{}:{landed:?}", trick.spins, trick.flips)
+                write!(out, "trick:{}/{}:{landed:?}", trick.spins, trick.flips).and_then(|()| {
+                    match trick.grab {
+                        Some(grab) => write!(out, ":{grab:?}"),
+                        None => Ok(()),
+                    }
+                })
             }
             SimEvent::Restart => write!(out, "restart"),
             SimEvent::BackUp => write!(out, "up"),

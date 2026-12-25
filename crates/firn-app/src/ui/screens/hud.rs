@@ -135,6 +135,9 @@ pub(super) fn draw_skiing(
 
     if let Some((trick, landed, left)) = session.trick_note {
         draw_trick(&fg, theme, screen, (trick, landed), left, scale);
+    } else if session.says_let_go() {
+        let words = ["Let go to land", ""].map(String::from);
+        draw_note(&fg, theme, screen, words, theme.accent(), 1.0, scale);
     }
 
     // 3. Scout mode badge.
@@ -383,13 +386,27 @@ fn draw_trick(
         Landed::Sketchy => ("SKETCHY", theme.accent_warm()),
         Landed::Bail => ("BAIL", theme.accent_alert()),
     };
+    let words = [trick.name().to_uppercase(), word.into()];
+    draw_note(fg, theme, screen, words, color, fade, scale);
+}
+
+/// A few words high up, and one more behind them in `color`.
+fn draw_note(
+    fg: &egui::Painter,
+    theme: &UiTheme,
+    screen: Rect,
+    [name, word]: [String; 2],
+    color: Color32,
+    fade: f32,
+    scale: f32,
+) {
     let line = |text: String, size: f32, color: Color32| {
         let font = FontId::proportional(size * scale);
         fg.layout_no_wrap(text, font, color.gamma_multiply(fade))
     };
-    let name = line(trick.name().to_uppercase(), 21.0, theme.text_primary());
-    let word = line(word.into(), 14.0, color);
-    let gap = 14.0 * scale;
+    let name = line(name, 21.0, theme.text_primary());
+    let gap = if word.is_empty() { 0.0 } else { 14.0 * scale };
+    let word = line(word, 14.0, color);
     let wide = name.size().x + gap + word.size().x;
     let middle = pos2(screen.center().x, screen.top() + 132.0 * scale);
     let rect = Rect::from_center_size(middle, vec2(wide + 44.0 * scale, 38.0 * scale));

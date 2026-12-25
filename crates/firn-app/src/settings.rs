@@ -427,6 +427,9 @@ pub struct UserSettings {
     pub stick_deadzone: f32,
     pub units: Units,
     pub button_hints: bool,
+    /// Flips landed so far, up to [`FLIPS_LEARNT`]. Until then the game says to let go.
+    #[serde(default)]
+    pub flips_landed: u8,
     pub pause_on_focus_loss: bool,
     pub tracks: Tracks,
     /// 0 to 1. Older files say on or off.
@@ -467,6 +470,9 @@ pub struct UserSettings {
     pub look: crate::character::Look,
 }
 
+/// Who has landed this many flips knows when to let go of the stick.
+pub const FLIPS_LEARNT: u8 = 3;
+
 /// Stands for the Test Hill where others have the id of a mountain.
 pub const TEST_HILL: &str = "test-hill";
 
@@ -488,6 +494,7 @@ impl Default for UserSettings {
             stick_deadzone: 0.10,
             units: Units::Metric,
             button_hints: true,
+            flips_landed: 0,
             pause_on_focus_loss: true,
             tracks: Tracks::Felt,
             motion_blur: 1.0,

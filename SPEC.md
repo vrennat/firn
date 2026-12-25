@@ -566,9 +566,9 @@ option only for now". Scheme B was built and removed.
 | Stick up-down | Fore-aft stance. Held at a pop or pushed in the air: a frontflip or a backflip |
 | Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
-| Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it. In the air: a grab, only for the look |
-| Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down, on rails or on curved walls |
-| Right stick up | Stand tall. In the air: stretch out, only for the look |
+| Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it. In the air: a safety grab (8.5) |
+| Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down, on rails or on curved walls. In the air: a mute or a tail grab |
+| Right stick up | Stand tall. In the air: a truck driver grab |
 | A (cross on a DualSense) | Go, as with the whole right trigger. After a fall: get up |
 | X (hold) | Restart at pin. A tap is enough after a fall |
 | Y | Set pin |
@@ -723,7 +723,7 @@ walls the rules are stricter, see there.
 The real bodies turn. In the last 0.15 s before the lip the legs and shoulders throw the
 chest round or over against the skis on the snow, and what that gives goes on. In the
 first 0.35 s of the flight a hidden torque adds to it, as fast as a skier would throw who
-knows how long this jump is. After that the turning momentum stays: with the stick held
+knows how long this jump is. A flip gets all of it, also when the stick is let go sooner. After that the turning momentum stays: with the stick held
 the skier is tucked and turns faster, with the stick let go they open up and turn
 slower. **When to let go is up to the player.** Held far too long, a flip goes too far.
 With too little air it ends on the back, the head or the tails. No flip is ever stopped
@@ -741,6 +741,24 @@ forces as after any jump, and the ragdoll starts from the bodies as they are, wi
 their speed and turning. "Clean" and "Sketchy" only describe it: sketchy is skis more than
 26° across the path, a body as far out of balance, or turning left over. The name of the
 trick shows for 1.8 s high in the picture; a turn of less than 120° has none.
+
+**Grabs** (`skier/grabs.rs`, `character/flight.rs`). In the air the right stick, once it
+was back near the middle, takes a hand to a ski for as long as it is held: down safety,
+left mute, right tail, up truck driver; on the keyboard the arrow keys. The simulated
+body folds up for it: legs drawn in to about 0.6 m, chest and hips bent. That changes the
+turn. The skier in the simulation has no arms, so the arm is drawn: it reaches the ski as
+it is, and stays on it to within 5 cm while the drawn leg brings the ski the last bit.
+The longer it is held, the more the skis are tweaked. **When to let go is up to the
+player here too.** With a hand still on the ski at the snow the legs push with half of
+their strength until the body is open, half a second later, and nothing helps the
+balance: with a spin that is nearly always a fall, straight ahead a "Sketchy". Held for
+0.2 s it goes into the name: "360 mute", or "tail" alone. None starts with less than
+0.4 s to the snow.
+
+Until three flips have been landed, "Let go to land" shows high in the picture when it is
+time to let go of the stick (`due`: opened out now, the flip comes round), or with a hand
+on a ski 0.6 s before the snow. It only tells, and it goes with the button hints. A robot that lets go of a
+backflip 0.2 s after it stands on nearly every jump of 1.4 s of air or more.
 
 **Must:** robots with uneven thumbs (0.07 s) land a flip most of the time when they let go
 within 0.15 s of the right moment, on jumps with 1.4 s of air or more. Half a second off,

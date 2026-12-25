@@ -1036,18 +1036,15 @@ impl Animator {
             local_target.x += sign * 0.035 * self.skeleton.girth.max(0.);
             local_target *= self.skeleton.scale;
 
-            // A hand on the boot, as a skier holds it in a long flight.
-            let holds = flight.holds(sign);
-            if holds > 0. {
-                let boot = if side_idx == 0 {
-                    Bone::BootL
-                } else {
-                    Bone::BootR
-                };
-                let [out, up, on] = self.tuning.flight.hold;
-                let spot = DVec3::new(sign * out, up, on) * self.skeleton.scale;
-                let spot = spine3_tf.inverse().point(world[boot.idx()].point(spot));
-                local_target = local_target.lerp(spot, holds);
+            // A hand on a ski.
+            let grab = flight.holds(&self.tuning.flight, sign);
+            let holds = grab.map_or(0., |(firm, ..)| firm);
+            let mut on_ski = None;
+            if let Some((_, left, spot)) = grab {
+                let boot = if left { Bone::BootL } else { Bone::BootR };
+                let spot = world[boot.idx()].point(spot * self.skeleton.scale);
+                local_target = local_target.lerp(spine3_tf.inverse().point(spot), holds);
+                on_ski = Some(spot);
             }
 
             // Clamp hand target above snow surface when leaning low into a carve.
@@ -1074,6 +1071,10 @@ impl Animator {
                 clear::hand(hand_target_world, &body, outwards),
                 flight.aloft,
             );
+            // Once it is there it stays there.
+            let hand_target_world = on_ski.map_or(hand_target_world, |spot| {
+                hand_target_world.lerp(spot, holds)
+            });
 
             // Clavicle subtle shrug/protraction following arm target.
             let clav_p = spine3_tf.point(self.skeleton.local_offset(Bone::Spine3, b_clav));
@@ -1095,7 +1096,7 @@ impl Animator {
                 sign * (0.015
                     + 0.38 * carve_depth
                     + 0.16 * flail.max(flight.fight)
-                    + self.tuning.flight.elbow * holds),
+                    + self.tuning.flight.grabs.elbow * holds),
                 -0.62,
                 -0.74,
             )
@@ -1138,6 +1139,8 @@ impl Animator {
             let lower = upper * DQuat::from_rotation_x(-elbow);
             let mid = shoulder_p - upper * DVec3::Y * self.skeleton.upper_arm_len;
             let wrist = mid - lower * DVec3::Y * self.skeleton.forearm_len;
+            let short = on_ski.map(|spot| pelvis_q.inverse() * (spot - wrist) * holds.powi(4));
+            (self.flight).reaches(&self.tuning.flight, side_idx, short, dt);
             world[b_upper.idx()] = RigidTransform::new(shoulder_p, upper);
             world[b_fore.idx()] = RigidTransform::new(mid, lower);
             // The hand turns with the pole in it as far as a wrist can.

@@ -3,7 +3,7 @@
 //!
 //! | Variable | Meaning |
 //! | --- | --- |
-//! | `TRICK` | Lane, part, turns to the right and forward, and when the stick is let go after the lip, s, or never. More with `;` between |
+//! | `TRICK` | Lane, part, turns to the right and forward, and when the stick is let go after the lip, s, or never. `/2` or `/2,1.1` behind it: grab 1 to 4, and when that is let go. More with `;` between |
 //! | `VIEW` | `chase`, the view of the game, or `beside` |
 //! | `EVERY` | Seconds from one picture to the next |
 //! | `HUD` | Set: one more picture of each, with its name and how it was landed |
@@ -15,7 +15,7 @@ use crate::settings::UserSettings;
 use crate::ui::UiOverlay;
 use firn_sim::{
     sim::Setup,
-    skier::SkierTuning,
+    skier::{Grab, SkierTuning},
     snapshot::{SimEvent, SkierMode},
     weather::presets,
 };
@@ -57,11 +57,17 @@ pub(super) fn run(
     };
     let tricks = set("TRICK").ok_or("set TRICK=lane,part,spin,flip")?;
     for text in tricks.split(';') {
-        let n: Vec<f64> = (text.split(',')).filter_map(|v| v.parse().ok()).collect();
+        let read =
+            |text: &str| -> Vec<f64> { (text.split(',').filter_map(|v| v.parse().ok())).collect() };
+        let (turns, hand) = text.split_once('/').unwrap_or((text, ""));
+        let (n, hand) = (read(turns), read(hand));
         let (&[lane, part, spin, flip], until) = match n.len() {
             4 | 5 => (n[..4].try_into().expect("four"), n.get(4)),
             _ => return Err(format!("{text}: expected lane,part,spin,flip")),
         };
+        let grabs = [Grab::Safety, Grab::Mute, Grab::Tail, Grab::TruckDriver];
+        let grab = (hand.first()).and_then(|n| grabs.get((*n as usize).checked_sub(1)?));
+        let grab = grab.map(|grab| (*grab, hand.get(1).copied().unwrap_or(99.)));
         let (lane, part) = (lane as usize - 1, part as usize - 1);
         let track = tracks.get(lane).ok_or("no such lane")?.clone();
         let stunt = Stunt {
@@ -69,6 +75,8 @@ pub(super) fn run(
             flip,
             holds: until.is_none(),
             until: until.copied().unwrap_or_default(),
+            grab,
+            told: None,
             pace: 1.,
             pop: true,
             push: 0.,
@@ -81,7 +89,7 @@ pub(super) fn run(
         renderer.camera_cut();
         renderer.new_skier();
         let mut sheet = Sheet::new(extent, 6);
-        let (mut started, mut after) = (None, 0);
+        let (mut started, mut after, mut told) = (None, 0, 0);
         for frame in 0..60 * 12 {
             let s = ride.advance_driven(DT, |r| robot.drive(r.snapshot()), |_| {});
             for e in &s.events {
@@ -118,16 +126,29 @@ pub(super) fn run(
             if (frame - first) % every == 0 {
                 sheet.push(read_pixels(gpu, texture, extent));
             }
-            if let Some((game, ui)) = &mut hud
-                && game.trick_note.is_some()
-                && after == 12
-            {
+            if let Some((game, _)) = &mut hud {
                 game.last_snapshot = s.clone();
+                told += usize::from(game.says_let_go());
+            }
+            // The hint in the middle of the trick, and the name after it.
+            let kind = match after {
+                0 if told == 6 => Some("hint"),
+                12 => Some("hud"),
+                _ => None,
+            };
+            if let Some((game, ui)) = &mut hud
+                && let Some(kind) = kind
+            {
+                told += 1;
                 let points = size[1] as f32 / 1000.;
                 ui.draw_headless(gpu, &target, size, points, game, InputDevice::Gamepad);
-                let name = text.replace([',', '.'], "_").replace('-', "m");
+                let name = text.replace([',', '.', '/'], "_").replace('-', "m");
                 let pixels = read_pixels(gpu, texture, extent);
-                save(&out.join(format!("trick-{name}-hud.png")), extent, &pixels)?;
+                save(
+                    &out.join(format!("trick-{name}-{kind}.png")),
+                    extent,
+                    &pixels,
+                )?;
             }
             let flew = frame - first > 40;
             after += usize::from(flew && s.mode != SkierMode::Airborne);
@@ -135,7 +156,10 @@ pub(super) fn run(
                 break;
             }
         }
-        let name = text.replace([',', '.'], "_").replace('-', "m");
+        let name = text.replace([',', '.', '/'], "_").replace('-', "m");
+        if let Some((game, _)) = &mut hud {
+            game.trick_note = None;
+        }
         sheet.save(&out.join(format!("trick-{name}.png")))?;
     }
     if let Some((game, ui)) = &mut hud {

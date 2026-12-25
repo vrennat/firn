@@ -8,6 +8,7 @@
 mod air;
 mod control;
 mod flight;
+mod grabs;
 mod hips;
 mod pop;
 mod ride;
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
 pub use flight::{Flight, FlightTuning};
+pub use grabs::{Grab, GrabTuning};
 pub use hips::HipTuning;
 pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
