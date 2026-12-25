@@ -108,7 +108,9 @@ fn every_lane_is_skied_from_its_start_without_pushing() {
 #[test]
 fn restart_goes_back_to_the_part_just_tried() {
     for (track, i, f) in parts() {
-        let back = world().again(track.way(f.at + 6.0), f.at + 6.0).unwrap();
+        let back = world()
+            .again(track.way(f.at + 6.0), f.at + 6.0, (0.0, 0.0))
+            .unwrap();
         let on = track.features().iter().position(|g| g.start > back.z);
         assert!(on.is_some_and(|on| on <= i), "{} to {back:?}", f.name);
         assert!(f.start - back.z < 130.0, "{} is far back", f.name);
@@ -116,11 +118,13 @@ fn restart_goes_back_to_the_part_just_tried() {
     }
     for track in park().tracks() {
         let last = track.features().last().unwrap();
-        let back = world().again(track.plan.x, last.end + 40.0).unwrap();
+        let back = world()
+            .again(track.plan.x, last.end + 40.0, (0.0, 0.0))
+            .unwrap();
         assert_eq!(back.z, track.start().z, "{} is over", track.plan.name);
     }
     let firn = World::build(&mountains()[0]).unwrap();
-    assert!(firn.again(1600.0, 1600.0).is_none());
+    assert!(firn.again(1600.0, 1600.0, (1600.0, 900.0)).is_none());
 }
 
 #[test]

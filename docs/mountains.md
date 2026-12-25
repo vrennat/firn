@@ -54,7 +54,7 @@ above the sea. Unknown fields are errors.
 | `stamps` | Bowls, cliffs, rollers and so on, put on in order |
 | `rails` | Rails, boxes and logs to slide on. See `docs/rails.md` |
 | `shapes` | Pipes, quarterpipes, bowls and hips, see below |
-| `laps` | `true` where lines are skied over and over: a restart goes to the top of the nearest line. Its last stretch is the way out |
+| `laps` | `true` where lines are skied over and over: a restart goes to the top of the line one is on. Its last stretch is the way out, from where it goes back to the start one came from |
 | `courses` | Race courses: gates and a clock on one of the drops. See `docs/courses.md` |
 | `scenery` | Huts, crags, lifts, lone trees, birds, drifts. See `docs/scenery.md` |
 

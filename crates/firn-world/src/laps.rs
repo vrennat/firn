@@ -3,6 +3,7 @@ use firn_sim::math::{clamp, sqrt};
 use firn_sim::sim::Spawn;
 
 use crate::World;
+use crate::mountain::Descent;
 
 /// Where a skier is on such a line.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,21 +27,25 @@ impl World {
         }
         let mut best = (f64::INFINITY, None);
         for (drop, d) in mountain.drops.iter().enumerate() {
-            let mut from = d.at;
-            for (i, &to) in d.line.iter().enumerate() {
-                let far = off(from, to, (x, z));
-                if far < best.0 - 1.0e-9 {
-                    let over = i > 0 && i + 1 == d.line.len();
-                    best = (far, Some(Lap { drop, over }));
-                }
-                from = to;
+            let (far, over) = beside(d, (x, z));
+            if far < best.0 - 1.0e-9 {
+                best = (far, Some(Lap { drop, over }));
             }
         }
         best.1
     }
 
-    pub(crate) fn next_lap(&self, x: f64, z: f64) -> Option<Spawn> {
-        let start = &self.drop_points()[self.lap(x, z)?.drop];
+    /// Back to the top of the line that a skier is on. On the way out, where they
+    /// spread over one wide slope, and where two lines share a part, that is the one
+    /// they came down: the nearest start to where they began.
+    pub(crate) fn next_lap(&self, x: f64, z: f64, from: (f64, f64)) -> Option<Spawn> {
+        let near = self.lap(x, z)?;
+        let drops = &self.mountain().drops;
+        let far = |i: &usize| off(drops[*i].at, drops[*i].at, from);
+        let came = (0..drops.len()).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        let away = |i: usize| beside(&drops[i], (x, z)).0;
+        let same = near.over || away(came) < away(near.drop) + 1.0;
+        let start = &self.drop_points()[if same { came } else { near.drop }];
         Some(Spawn {
             x: start.position.x,
             z: start.position.z,
@@ -48,6 +53,20 @@ impl World {
             speed: PUSH,
         })
     }
+}
+
+/// Metres from a point to a line, and whether its last stretch is the nearest.
+fn beside(drop: &Descent, p: (f64, f64)) -> (f64, bool) {
+    let mut best = (f64::INFINITY, false);
+    let mut from = drop.at;
+    for (i, &to) in drop.line.iter().enumerate() {
+        let far = off(from, to, p);
+        if far < best.0 - 1.0e-9 {
+            best = (far, i > 0 && i + 1 == drop.line.len());
+        }
+        from = to;
+    }
+    best
 }
 
 /// Metres from a point to the stretch between two others.
