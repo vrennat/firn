@@ -134,8 +134,8 @@ lines). Without those flags no port opens and nothing about the network runs.
 
 ### Measured on a test Mac, 2026-12-24
 
-Pretend network in the tests, 625 frames each, one run each, against where the
-other skier really was at the moment shown:
+Pretend network in the tests, 625 frames each (187 after the silence), one run
+each, against where the other skier really was at the moment shown:
 
 | Case | Behind | Body off, median / 99 % / worst | Jump between frames, 99 % / worst |
 | --- | --- | --- | --- |
