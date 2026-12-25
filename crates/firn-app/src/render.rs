@@ -678,7 +678,10 @@ impl Renderer {
                 wind.z as f32,
                 self.light.trees,
             ),
-            lamps: self.objects.scenery.nearest_lamps(view.eye),
+            lamps: self
+                .objects
+                .scenery
+                .nearest_lamps(view.eye, 0.2 + 0.8 * storm),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,

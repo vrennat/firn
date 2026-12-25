@@ -299,7 +299,8 @@ impl Scenery {
         unit * t.size as f32
     }
     /// Up to sixteen closest warm light sources around `eye`, as `(rel_xyz, strength)`.
-    pub fn nearest_lamps(&self, eye: DVec3) -> [Vec4; 16] {
+    /// `glow` is how much of their light is left beside that of the day.
+    pub fn nearest_lamps(&self, eye: DVec3, glow: f32) -> [Vec4; 16] {
         const MAX_DIST_SQ: f64 = 145.0 * 145.0;
         let mut candidates: Vec<(f32, Vec4)> = self
             .lamps
@@ -307,7 +308,7 @@ impl Scenery {
             .filter_map(|&(pos, strength)| {
                 let rel = pos - eye;
                 let d2 = rel.length_squared();
-                (d2 <= MAX_DIST_SQ).then(|| (d2 as f32, rel.as_vec3().extend(strength)))
+                (d2 <= MAX_DIST_SQ).then(|| (d2 as f32, rel.as_vec3().extend(strength * glow)))
             })
             .collect();
         candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
