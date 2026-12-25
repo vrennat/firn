@@ -675,7 +675,10 @@ pub fn review(path: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let run = Run::parse(&text)?;
     let h = &run.header;
-    let now = SkierTuning::default();
+    let now = SkierTuning {
+        size: h.skier.size,
+        ..Default::default()
+    };
     for (name, skier) in [("then", &h.skier), ("now", &now)] {
         let mut ride = run.ride(skier)?;
         let mut seen = vec![Seen::default(); run.legs.len()];
@@ -741,6 +744,17 @@ mod tests {
         assert_eq!(new.course, [0.9, 0.5, 1.0]);
         assert_eq!(new.steady.brake, [0.6, 0.7, 0.3]);
         assert!(ron::from_str::<SkierTuning>("(course:(0.5,))").is_err());
+    }
+
+    #[test]
+    fn old_runs_keep_immediate_airborne_spins_and_recorded_landing_help() {
+        let old: SkierTuning =
+            ron::from_str("(tricks:(stays:0.17),flight:(spare:(0.0,5.0)))").unwrap();
+        assert_eq!(old.tricks.steer_grace, 0.0);
+        assert_eq!(old.flight.spare[1], 5.0);
+        let now = SkierTuning::default();
+        assert_eq!(now.tricks.steer_grace, 0.1);
+        assert_eq!(now.flight.spare[1], 4.0);
     }
 
     /// A pop on a wall with the stick over was only that before there were tricks.

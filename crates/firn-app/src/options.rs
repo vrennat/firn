@@ -5,6 +5,7 @@
 use crate::settings::{
     CameraPreset, FrameRate, GraphicsTier, HudMode, Tracks, UiSize, Units, UserSettings,
 };
+use firn_sim::skier::SkierSize;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OptionsTab {
@@ -44,7 +45,14 @@ impl OptionsTab {
     pub fn options(self) -> &'static [OptionId] {
         use OptionId::*;
         match self {
-            Self::Gameplay => &[Units, Hud, ButtonHints, PauseOnFocusLoss, OthersTracks],
+            Self::Gameplay => &[
+                Units,
+                Hud,
+                ButtonHints,
+                PauseOnFocusLoss,
+                OthersTracks,
+                EquippedWeight,
+            ],
             Self::Controls => &[
                 LookSensitivity,
                 InvertLookY,
@@ -80,6 +88,7 @@ pub enum OptionId {
     Units,
     Hud,
     OthersTracks,
+    EquippedWeight,
     ButtonHints,
     PauseOnFocusLoss,
     LookSensitivity,
@@ -182,6 +191,7 @@ impl OptionId {
         match self {
             Self::Units => "Units",
             Self::Hud => "Speed & Slope HUD",
+            Self::EquippedWeight => "Skier Weight",
             Self::OthersTracks => "Friends' Tracks",
             Self::ButtonHints => "Button Hints",
             Self::PauseOnFocusLoss => "Pause in Background",
@@ -215,6 +225,9 @@ impl OptionId {
         match self {
             Self::Units => "Used for speed, height and distance everywhere in the game.",
             Self::Hud => "Speed and slope angle in the corner while you ski.",
+            Self::EquippedWeight => {
+                "Includes gear. Affects turns and depth in powder on your next drop."
+            }
             Self::OthersTracks => "Whether your skis feel the tracks of others. New tracks only.",
             Self::ButtonHints => "The strip of button prompts along the bottom while you ski.",
             Self::PauseOnFocusLoss => "Pause the run when you switch to another window.",
@@ -301,6 +314,14 @@ impl OptionId {
         match self {
             Self::Units => Control::Choice(&["Metric", "Imperial"], index_of(&UNITS, s.units)),
             Self::Hud => Control::Choice(OFF_ON, index_of(&HUDS, s.hud)),
+            Self::EquippedWeight => Control::Choice(
+                if s.units == Units::Metric {
+                    &["72 kg", "87 kg", "102 kg"]
+                } else {
+                    &["159 lb", "192 lb", "225 lb"]
+                },
+                index_of(&SkierSize::ALL, s.skier_size),
+            ),
             Self::OthersTracks => {
                 Control::Choice(&["Felt", "Only Seen"], index_of(&TRACKS, s.tracks))
             }
@@ -342,6 +363,7 @@ impl OptionId {
                 match self {
                     Self::Units => pick(&UNITS, i, &mut s.units),
                     Self::Hud => pick(&HUDS, i, &mut s.hud),
+                    Self::EquippedWeight => pick(&SkierSize::ALL, i, &mut s.skier_size),
                     Self::OthersTracks => pick(&TRACKS, i, &mut s.tracks),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),
                     Self::FrameRate => pick(&FRAME_RATES, i, &mut s.frame_rate),
@@ -398,7 +420,7 @@ mod tests {
                 assert_eq!(s, default, "{id:?} did not reset");
             }
         }
-        assert_eq!(seen.len(), 27);
+        assert_eq!(seen.len(), 28);
     }
 
     #[test]

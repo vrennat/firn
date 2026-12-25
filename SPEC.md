@@ -482,6 +482,8 @@ torsional stiffness. The drawn ski mesh is generated from the same functions.
 | Carver | 170 cm | 68 mm | 14 m | Full camber, stiff in torsion |
 | All-mountain | 180 cm | 96 mm | 18 m | Tip rocker, camber underfoot |
 | Powder | 186 cm | 115 mm | 24 m | Rocker at both ends, tapered |
+| Compact | 165 cm | 96 mm | 15.1 m | Short All-mountain, tip rocker |
+| Float | 195 cm | 115 mm | 21.1 m | Tip rocker, 25% stiffer in bending than All-mountain |
 
 Bending stiffness starts near 300 N·m² under the boot and falls toward the
 ends. These are rough values, to be set from the pressure-distribution test.
@@ -526,6 +528,11 @@ Starting design: four bodies and two actuated legs.
 | Pelvis | 18 kg | Hips and part of the thighs |
 | Left foot | 14.5 kg | Lower leg, boot, binding, ski |
 | Right foot | 14.5 kg | The same |
+
+These are the default 87 kg skier's masses. Gameplay also offers 72 and 102 kg
+equipped. The upper body and pelvis share the change in proportion to their
+default masses, with their moments of inertia scaled in the same proportion.
+The foot assemblies and leg reach stay fixed.
 
 Each leg is a six-axis actuator between hip and boot:
 
@@ -688,7 +695,7 @@ back before the landing.
 
 **Big landings.** A skier who comes in upright with the skis along the path gets a
 little help from the hidden hand. Over the last metre or two it takes speed out of
-the fall into the slope, by at most 5 m/s and never below 5.5 m/s, and after the
+the fall into the slope, by at most 4 m/s and never below 5.5 m/s, and after the
 touch it holds the body with at most twice its weight, so that the legs are seen to
 fold. It acts square to the slope, so it takes nothing from the speed along it and
 adds nothing. The steeper the slope, the more it may take: nothing on the flat, all
@@ -711,10 +718,10 @@ is a crash.
 
 **Spins and flips** (`skier/tricks.rs`). Pop and hold the left stick: to a side for a
 spin, back for a backflip, ahead for a frontflip. The pop may come up to 0.7 s before the
-lip. In any flight without a pop a stick pushed afresh in the air does the same. So does
-one that was already over to a side and stays there for 0.17 s after the lip, if a whole
-round still fits in, which takes about 1.1 s of air. In anything shorter, and if it comes
-back by then, it has only steered: players turn over every bump. Such a spin has no push
+lip. Without a pop, a sideways press in the first 0.10 s of flight counts as steering
+over the lip. Like a stick held over from the approach, it starts a spin only if held
+to the same side for 0.17 s in the air and a whole round still fits. A fresh sideways
+press later in flight can start a spin immediately. Such a held spin has no push
 off the snow, so the hidden throw is stronger. Held back it starts a backflip in a flight of 1 s or
 more, and ahead it needs the pop. Nothing starts with less
 than 0.25 s to the snow or by a rail, and no flip in a flight under 0.5 s. Over curved
@@ -885,8 +892,8 @@ build, hips to shoulders), a skin tone, and for each of twelve parts a style, a
 pattern and up to three colours. The parts are hair, headwear, eyewear, face,
 jacket, trousers, gloves, boots, backpack, scarf, skis and poles. Each part has
 a module of its own under `character/wear`. A new style is one entry in the
-`STYLES` list of its part. Bodies are for drawing only; the physics is the same
-for everybody, and boots and skis keep their real size.
+`STYLES` list of its part. Wardrobe proportions are for drawing only. Equipped mass is
+chosen separately in Gameplay. Boots and skis keep their real size.
 
 - Up to four bone weights per vertex, blended as dual quaternions so that
   shoulders, hips and knees keep their volume.

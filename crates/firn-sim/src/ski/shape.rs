@@ -17,16 +17,27 @@ pub enum SkiPreset {
     #[default]
     AllMountain,
     Powder,
+    // Append only. Tapes and multiplayer use these indices.
+    Compact,
+    Float,
 }
 
 impl SkiPreset {
-    pub const ALL: [Self; 3] = [Self::Carver, Self::AllMountain, Self::Powder];
+    pub const ALL: [Self; 5] = [
+        Self::Carver,
+        Self::AllMountain,
+        Self::Powder,
+        Self::Compact,
+        Self::Float,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Carver => "Carver",
             Self::AllMountain => "All-mountain",
             Self::Powder => "Powder",
+            Self::Compact => "Compact",
+            Self::Float => "Float",
         }
     }
 }
@@ -68,6 +79,26 @@ pub struct SkiShape {
 impl SkiShape {
     pub fn preset(preset: SkiPreset) -> Self {
         match preset {
+            SkiPreset::Compact | SkiPreset::Float => {
+                let mut ski = Self::preset(SkiPreset::AllMountain);
+                let long = preset == SkiPreset::Float;
+                let ratio = if long { 195. / 180. } else { 165. / 180. };
+                // Preserve sidecut depth as the contact points move.
+                ski.length *= ratio;
+                ski.radius *= ratio * ratio;
+                ski.setback *= ratio;
+                ski.wide_tip *= ratio;
+                ski.wide_tail *= ratio;
+                ski.rise_from_tip *= ratio;
+                ski.rise_from_tail *= ratio;
+                if long {
+                    ski.waist = 0.115;
+                    ski.bend_mid *= 1.25;
+                    ski.bend_tip *= 1.25;
+                    ski.bend_tail *= 1.25;
+                }
+                ski
+            }
             SkiPreset::Carver => Self {
                 length: 1.70,
                 waist: 0.068,
