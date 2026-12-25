@@ -728,7 +728,7 @@ or turned back.
 Hidden help beyond the throw, and nothing else: it keeps a flip from tipping sideways and
 the wind from slowing it. In the last 0.4 s it tidies up a flip that would end within 23°
 of a landing (fading out at 32°) or a spin within 32° (out at 40°). For half a second
-after the touch it helps the balance, and past 43° out of balance it and the rest of the
+after the touch it helps the balance, and past 34° out of balance it and the rest of the
 hidden hand let go. A landing backwards, within 40° of straight, slides round to the
 front in about 0.8 s.
 

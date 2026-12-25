@@ -54,11 +54,11 @@ pub struct TrickTuning {
     /// The throw that starts a turn goes on this long after the lip, s. From then on
     /// the skier can only tuck or open up.
     pub throw: f64,
-    /// How its pace is chosen, for a spin and a flip: how much of the flight is left
-    /// out, s, and the pace over the one that would just come round in the rest.
-    pub plan: [[f64; 2]; 2],
-    /// Slowest and fastest throw of a spin and a flip in a tuck, rad/s.
-    pub slowest: [f64; 2],
+    /// How its pace is chosen, for a spin, a backflip and a frontflip: how much of the
+    /// flight is left out, s, the pace over the one that would just come round in the
+    /// rest, and the slowest, in a tuck, rad/s.
+    pub plan: [[f64; 3]; 3],
+    /// Fastest throw of a spin and a flip in a tuck, rad/s.
     pub fastest: [f64; 2],
     /// Inertia in that tuck for a spin and a flip, kg·m². More than that turns slower.
     pub tight: [f64; 2],
@@ -119,8 +119,7 @@ impl Default for TrickTuning {
             ahead: 0.25,
             hop: 0.5,
             throw: 0.35,
-            plan: [[0.2, 1.0], [0.45, 1.0]],
-            slowest: [4.8, 3.6],
+            plan: [[0.2, 1.0, 4.8], [0.45, 1.0, 3.6], [0.2, 1.17, 3.7]],
             fastest: [7.0, 7.5],
             tight: [4.2, 20.0],
             from: 0.2,
@@ -135,7 +134,7 @@ impl Default for TrickTuning {
             together: [12.0, 90.0],
             arms: [0.9, 3.2],
             caught: [0.5, 60.0, 10.0, 30.0],
-            saved: [0.5, 0.75, 1.0],
+            saved: [0.4, 0.6, 0.9],
             slide: [6.0, 6.0, 40.0, 0.7],
             sketchy: [0.45, 0.45, 2.5],
             settled: [0.2, 1.0],
@@ -372,7 +371,7 @@ impl Tricks {
     /// How far the shoulders are ahead of the skis, rad to the right.
     pub(super) fn lead(&self, t: &TrickTuning) -> f64 {
         let rate = if self.on {
-            self.rate[0] / t.slowest[0]
+            self.rate[0] / t.plan[0][2]
         } else {
             self.throw[0]
         };
@@ -486,9 +485,10 @@ impl Tricks {
                 self.kept[i] = 0.0;
                 // As a skier does who knows the jump: just fast enough to come round
                 // with the stick held for a good part of the way.
-                let [out, over] = t.plan[i];
+                let kind = if stick[1] > 0.0 { 2 * i } else { i };
+                let [out, over, slowest] = t.plan[kind];
                 let round = TAU / fmax(air.left - out, 0.1) * over;
-                self.fast[i] = clamp(round, t.slowest[i], t.fastest[i]);
+                self.fast[i] = clamp(round, slowest, t.fastest[i]);
             }
         }
         if !self.on {
