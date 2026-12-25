@@ -1306,8 +1306,10 @@ to zero. The numbers are in `data/haptics.ron`.
   `firn --review FILE` skis one again.
 - **Another player** (native builds, only with `--host` or `--join ADDRESS`): on
   the same local network, mountain and snow, the other person is drawn as a real
-  skier about 0.12 s late. Nobody collides, and they fade when close. They never
-  change your own run. A small line in the corner tells whether you are together,
+  skier about 0.12 s late. Nobody collides, and they fade when close. Their
+  tracks are cut into your snow and you feel them; with "Friends' Tracks" on Only
+  Seen they are drawn and never change your own run. Run logs hold the tracks, so
+  that a run skis again exactly. A small line in the corner tells whether you are together,
   and an arrow with the distance points to them when they are out of the picture
   or over 40 m away. See `docs/multiplayer.md`.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,

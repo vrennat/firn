@@ -1,11 +1,12 @@
-//! The snow that the other skier throws. Their poses say how much, and the rest is
-//! worked out here as for one's own skis, only coarser: spray costs much of a frame
-//! when two throw it.
+//! The snow that the other skier throws. It is worked out here from how their skis
+//! move and how deep they are, as for one's own skis but coarser: spray costs much of
+//! a frame when two throw it. The rate in a pose is no use, because it is that of one
+//! tick, and most ticks press no new snow.
 
 use firn_sim::{
     ski::{SkiPreset, SkiShape, launch},
     snapshot::{SkierMode, Snapshot},
-    snow::{Parcel, Thrown},
+    snow::{CELL, Parcel, SnowTuning, Thrown},
     terrain::Terrain,
 };
 use glam::DVec3;
@@ -13,9 +14,10 @@ use glam::DVec3;
 /// Up to how far from the camera it is thrown this often, m and s. Farther off there
 /// is none.
 const BUDGET: [(f64, f64); 2] = [(25., 1. / 30.), (70., 1. / 12.)];
-/// Slower than this, m/s, or less than this, kg/s, and the snow only falls over.
+/// Slower than this, m/s, or less than this, kg/s for a ski, and the snow only falls
+/// over.
 const SLOW: f64 = 2.5;
-const LITTLE: f64 = 0.3;
+const LITTLE: f64 = 0.01;
 
 #[derive(Default)]
 pub struct Spray {
@@ -34,7 +36,7 @@ impl Spray {
         &mut self,
         s: &Snapshot,
         skis: SkiPreset,
-        hill: &dyn Terrain,
+        (hill, snow): (&dyn Terrain, &SnowTuning),
         eye: DVec3,
         time: f64,
     ) -> Vec<(f64, Thrown)> {
@@ -42,7 +44,7 @@ impl Spray {
         let every = BUDGET.iter().find(|(reach, _)| far < *reach);
         let mut out = vec![];
         for (ski, last) in s.skis.iter().zip(&mut self.last) {
-            let throws = s.mode == SkierMode::Skiing && ski.attached && ski.spray_rate > LITTLE;
+            let throws = s.mode == SkierMode::Skiing && ski.attached && ski.sinkage > 0.;
             let Some((_, every)) = every.filter(|_| throws) else {
                 *last = None;
                 continue;
@@ -70,6 +72,22 @@ impl Spray {
                 DVec3::new(p.x, hill.height(p.x, p.z), p.z)
             });
             let density = f64::from(hill.appearance(at.x, at.z).density);
+            // What the solver moves aside of the snow that the ski comes over anew.
+            let ploughing = (slip.abs() / 3.).min(1.);
+            let moved =
+                snow.displace_straight + (snow.displace_side - snow.displace_straight) * ploughing;
+            // A tilted ski touches hard snow with a narrow edge only.
+            let width = 2. * shape.half_width(0.);
+            let tilt = ski.edge_angle.sin().abs();
+            let touching = (ski.sinkage / tilt.max(1e-6)).min(width);
+            let depth = ski.sinkage - 0.5 * tilt * touching;
+            let cover = (touching / CELL).min(1.);
+            let area =
+                along.abs() * width + slip.abs() * (shape.rise_from_tail + shape.rise_from_tip);
+            let rate = depth * cover * density * moved * area;
+            if rate < LITTLE {
+                continue;
+            }
             let share = 0.5 + 0.5 * to_left.abs();
             let previous_edge = last.as_ref().map_or(edge, |l| l.edge);
             *last = Some(Cast { time, edge });
@@ -79,7 +97,7 @@ impl Spray {
                     parcel: Parcel {
                         position: (edge[0] + edge[1]) * 0.5,
                         velocity: launch(forward, side, normal, along, slip, bank, density),
-                        mass: ski.spray_rate * share * span,
+                        mass: rate * share * span,
                         density,
                         age: 0.,
                     },
@@ -96,7 +114,13 @@ impl Spray {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use firn_sim::test_hill::TestHill;
+    use crate::net::tests::{TURNS, game, start};
+    use crate::ride::Ride;
+    use firn_sim::{
+        pilot::{Pilot, Plan},
+        sim::Spawn,
+        test_hill::{Lane, TestHill},
+    };
 
     #[test]
     fn the_spray_of_a_friend_keeps_to_its_budget() {
@@ -107,14 +131,16 @@ mod tests {
             ..Default::default()
         };
         for ski in &mut s.skis {
-            (ski.attached, ski.spray_rate) = (true, 1e3);
+            (ski.attached, ski.sinkage) = (true, 1.);
         }
         let casts = |s: &Snapshot, far: f64, frame: f64| {
             let mut spray = Spray::default();
+            let snow = SnowTuning::default();
+            let on: (&dyn Terrain, _) = (&hill, &snow);
             let mut all = vec![];
             for i in 0..(1. / frame) as usize {
                 let now = 5. + i as f64 * frame;
-                all.extend(spray.throw(s, SkiPreset::Powder, &hill, DVec3::Z * far, now));
+                all.extend(spray.throw(s, SkiPreset::Powder, on, DVec3::Z * far, now));
             }
             for (_, t) in &all {
                 let p = t.parcel;
@@ -132,5 +158,41 @@ mod tests {
         assert_eq!(casts(&s, 90., 1. / 60.), 0);
         s.mode = SkierMode::Airborne;
         assert_eq!(casts(&s, 5., 1. / 60.), 0);
+    }
+
+    /// Against what the solver throws from the same skis.
+    #[test]
+    fn a_friend_throws_about_as_much_as_they_do_at_home() {
+        for (name, lane, plan) in [
+            ("firm, turns", Lane::Groomed, TURNS),
+            ("firm, wild", Lane::Groomed, Plan::Random),
+            ("powder, turns", Lane::Powder, TURNS),
+            ("powder, wild", Lane::Powder, Plan::Random),
+        ] {
+            let mut own = game(Spawn {
+                x: lane.centre(),
+                ..start(12.)
+            });
+            let mut pilot = Pilot::new(plan, 43);
+            let (mut spray, mut real, mut shown) = (Spray::default(), 0., 0.);
+            own.take_pending_spray();
+            for _ in 0..900 {
+                let drive = |r: &Ride| pilot.drive(r.sim().unwrap(), &*r.hill);
+                own.ride.advance_driven(1. / 60., drive, |_| ());
+                let sim = own.ride.sim_mut().unwrap();
+                real += sim
+                    .spray
+                    .drain_new()
+                    .iter()
+                    .map(|t| t.parcel.mass)
+                    .sum::<f64>();
+                let (sim, s) = (own.ride.sim().unwrap(), own.ride.sim().unwrap().snapshot());
+                let skis = SkiPreset::AllMountain;
+                let now = spray.throw(s, skis, (&*own.ride.hill, &sim.snow), s.com, s.time);
+                shown += now.iter().map(|(_, t)| t.parcel.mass).sum::<f64>();
+            }
+            println!("{name}: {real:.1} kg from the solver, {shown:.1} kg here");
+            assert!(real > 0.5 && (real / 3.0..real * 3.0).contains(&shown));
+        }
     }
 }

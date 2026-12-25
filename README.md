@@ -53,7 +53,8 @@ cargo run --release -p firn-app -- --join 192.168.1.20 --mountain firn --drop 6
 If macOS asks whether the game may use the local network or accept connections, say
 yes. The corner of the picture shows whether you are together, and an arrow points
 to the other skier when they are out of sight. Each of you skis, restarts and sets
-pins alone. You only meet on the same mountain in the same weather. If one of you
+pins alone. Your friend's tracks are cut into your snow and you feel them; Gameplay,
+"Friends' Tracks" changes that to only seeing them. You only meet on the same mountain in the same weather. If one of you
 leaves, the other skis on, and joining again works at any time.
 
 The game talks to the other Mac directly, without a server, and tries to stay on the

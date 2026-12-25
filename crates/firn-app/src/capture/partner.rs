@@ -397,7 +397,11 @@ fn stretches(
     let names = ["alone", "a friend without spray", "a friend with spray"];
     // Frame by frame, all rounds of each way.
     let mut all = vec![[const { Vec::<[f64; 2]>::new() }; 3]; FRAMES];
-    let mut thrown = [0; 2];
+    let mut thrown = [(0, 0.); 2];
+    let add = |to: &mut (usize, f64), items: &[(f64, firn_sim::snow::Thrown)]| {
+        to.0 += items.len();
+        to.1 += items.iter().map(|(_, t)| t.parcel.mass).sum::<f64>();
+    };
     for round in 0..12 {
         let way = [0, 1, 2, 2, 1, 0][round % 6];
         two.start(place, scene)?;
@@ -407,10 +411,10 @@ fn stretches(
             let game = &mut two.games[0];
             renderer.cfg = game.render_cfg;
             let (clear, mut spray) = game.take_pending_spray();
-            thrown[0] += spray.len();
+            add(&mut thrown[0], &spray);
             let theirs = two.nets[0].spray(game);
             if way == 2 {
-                thrown[1] += theirs.len();
+                add(&mut thrown[1], &theirs);
                 spray.extend(theirs);
             }
             renderer.emit_spray(gpu, &*game.ride.hill, clear, &spray);
@@ -431,7 +435,7 @@ fn stretches(
         }
     }
     println!(
-        "{} own throws in all rounds, {} of the friend",
+        "throws and kg: own in 12 rounds {:.0?}, of the friend in 4 {:.0?}",
         thrown[0], thrown[1]
     );
     for (kind, what) in ["processor", "graphics"].iter().enumerate() {

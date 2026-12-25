@@ -9,7 +9,7 @@ a separate checkout and is merged into `main`.
 | --- | --- | --- |
 | Marks of a fallen body, combed edges of powder turns | `work/powder-look` | Agent |
 | The hip that sinks after a hard stop | `work/ski-feel` | Agent |
-| Multiplayer, stage 1 of [multiplayer.md](multiplayer.md): two games on one network see each other. Felt tracks come next | `work/multiplayer` | Agent |
+| Multiplayer, stage 1 of [multiplayer.md](multiplayer.md): two games on one network see each other and feel each other's tracks | `work/multiplayer-tracks` | Agent |
 
 ## Status (SPEC section 16)
 

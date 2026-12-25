@@ -268,7 +268,7 @@ fn uneven() -> Delay {
     Rc::new(move |_| rng.borrow_mut().range(0.005, 0.065))
 }
 
-const TURNS: Plan = Plan::Links {
+pub const TURNS: Plan = Plan::Links {
     stick: 0.5,
     across: 0.7,
 };

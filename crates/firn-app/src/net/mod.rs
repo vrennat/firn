@@ -298,9 +298,12 @@ impl Net {
         if !self.seen || !self.same_world() {
             return vec![];
         }
-        let (hill, eye) = (&*game.ride.hill, game.last_view.eye);
+        let Some(sim) = game.ride.sim() else {
+            return vec![];
+        };
+        let (snow, eye) = ((&*game.ride.hill, &sim.snow), game.last_view.eye);
         let time = game.last_snapshot.time;
-        self.spray.throw(s, peer.greeting.skis, hill, eye, time)
+        self.spray.throw(s, peer.greeting.skis, snow, eye, time)
     }
 
     /// Tracks of the other skier for [`crate::ride::Ride::follow`].

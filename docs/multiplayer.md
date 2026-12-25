@@ -1,8 +1,8 @@
 # Multiplayer
 
-State: the first half of stage 1 is built. Two games on one network see each
-other ski. Felt tracks are not built. Not yet tried between two Macs, see "What
-stage 1 has so far". Nothing is online, and putting anything online needs
+State: stage 1 is built. Two games on one network see each other ski, and each
+other's tracks and spray, and feel the tracks. Not yet tried between two Macs, see
+"What stage 1 has so far". Nothing is online, and putting anything online needs
 The player's go first.
 
 Two independent designs (Astra and Carbon, 2026-12-24) were compared. This is
@@ -107,6 +107,9 @@ lines). Without those flags no port opens and nothing about the network runs.
 | Bytes of a message, and every check on them | `net/wire.rs` |
 | The connection, behind the small trait `Link`. A WebSocket would be a second one | `net/tcp.rs` |
 | When and where the other skier is drawn | `net/partner.rs` |
+| Tracks: cut them out of the poses of the skis, press them into the snow | `cuts.rs`, `ride/guest.rs` |
+| Send tracks, count them, ask again for lost ones, and the limits | `net/tracks.rs` |
+| The snow the other skier throws | `net/spray.rs` |
 | What makes two worlds the same | `game/company.rs` |
 | The line in the corner and the arrow | `ui/screens/company.rs` |
 | A network inside one program, for tests and pictures | `net/pretend.rs` |
@@ -114,8 +117,28 @@ lines). Without those flags no port opens and nothing about the network runs.
 
 - **What is sent.** A greeting every 2 s: version, a number for the mountain and
   its snow, the mountain's id, weather, skis and clothes. 20 times a second a
-  pose: at most 457 bytes, 5.6 kB/s skiing and 6.5 kB/s with falls. No name.
-  Tracks (the second half) become one more kind of message.
+  pose: at most 460 bytes. With the tracks it is 6.8 kB/s skiing and 8.1 kB/s with falls.
+  No name.
+- **Tracks.** Each game cuts the track of its own skis out of their poses and sends
+  the pieces in numbered messages. The other side says up to which number it has
+  everything, and gets the rest again after half a second. The last 36,000 pieces are
+  kept, for a friend who comes later or was away. One piece is pressed before each
+  tick, from the tail to the tip of the ski and less deep where the tip bends up. Pieces
+  never join across a jump, a fall or a new run. Loose snow beside a track is not sent.
+- **Felt or Seen.** Gameplay, "Friends' Tracks". Felt is the start setting. With Only
+  Seen the tracks are drawn and your own run stays the same bit for bit.
+- **Never under your own skis.** A piece within about 2.2 m of your skis waits until
+  you are away from it.
+- **Limits on tracks.** 25 messages a second with 100 to spare. A piece must be as wide,
+  deep and long as a ski can make it, on the map, at most 5 m long, and near the place
+  where the other skier just was. A message that breaks this ends the conversation. 270,000 made-up
+  pieces dug 1.16 m at the deepest.
+- **Run logs** hold the friend's pieces with the tick before which each was pressed
+  (version 3 of the format). `--review` skis such a run again bit for bit. The friend is
+  not in the log, only the tracks.
+- **Spray.** Worked out on this side from how the friend's skis move and how deep they
+  are: 30 times a second for each ski up to 25 m from the camera, 12 times up to 70 m, and
+  none beyond.
 - **When it is drawn.** By the sender's own clock, 100 ms late plus what the
   network needs, at most 250 ms. A gap is bridged for 0.15 s, then the skier
   fades out within 0.35 s and comes back when poses do. Nearer than 2 m to the
@@ -164,7 +187,8 @@ lines). Without those flags no port opens and nothing about the network runs.
   have a second each to greet. If more come, the one who has waited longest goes. The
   first who greets is the guest, and new callers are hung up on until the place is free
   again. A second after calling a greeting counts for nothing. A game of another version
-  is told so and never gets the place. A guest who has not
+  is told so and never gets the place, and its corner keeps saying that the two games are
+  different versions. A guest who has not
   greeted again for 8 s is let go, whatever else they send; a game that runs greets
   every 2 s. So is one of whom nothing comes for 5 s. The network's own thread keeps
   this time, so a hidden window changes nothing. The guest calls again every second.
