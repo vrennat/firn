@@ -173,6 +173,9 @@ pub fn attempt(
         }
         if s.mode == SkierMode::Crashed {
             told.fell = true;
+            if told.air == 0.0 {
+                told.air = robot.lip.map_or(0.0, |lip| s.time - lip);
+            }
             break;
         }
         if robot.down {

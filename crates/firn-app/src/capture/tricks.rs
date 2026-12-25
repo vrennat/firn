@@ -57,9 +57,7 @@ pub(super) fn run(
     };
     let tricks = set("TRICK").ok_or("set TRICK=lane,part,spin,flip")?;
     for text in tricks.split(';') {
-        let n: Vec<f64> = (text.split(','))
-            .filter_map(|v| v.parse().ok())
-            .collect();
+        let n: Vec<f64> = (text.split(',')).filter_map(|v| v.parse().ok()).collect();
         let (&[lane, part, spin, flip], until) = match n.len() {
             4 | 5 => (n[..4].try_into().expect("four"), n.get(4)),
             _ => return Err(format!("{text}: expected lane,part,spin,flip")),

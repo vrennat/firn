@@ -3,10 +3,12 @@
 //! The legs and the shoulders push against the snow just before the lip, and what that
 //! gives goes on in the air: with nothing else the turning momentum stays, so a skier
 //! who tucks goes round faster and one who opens up slower. A hidden torque helps on
-//! top ([`TrickTuning::help`]), limited and soft: it brings the turning to the pace the
-//! stick asks for, keeps a flip straight, and with the snow close turns the skier to the
-//! nearest landing. It pushes nobody along. How it ends is up to the snow and the
-//! balance, as in any landing; [`Landed`] only says how that went.
+//! top ([`TrickTuning::torque`]), limited and soft: it adds to the throw in the first third
+//! of a second, keeps a flip straight, and just before the snow tidies up the last few
+//! degrees of a turn that nearly fits. It never turns anybody back and pushes nobody
+//! along. Holding the stick keeps the tuck and letting go opens it, so when to let go is
+//! up to the player. How it ends is up to the snow and the balance, as in any landing;
+//! [`Landed`] only says how that went.
 //!
 //! The left stick also steers, and players hold it over nearly always, so it starts a
 //! trick only after a pop or with a fresh push in the air.
@@ -22,8 +24,8 @@ use super::air::{attitude, carry};
 use crate::grind::Mode;
 use crate::input::InputFrame;
 use crate::math::{
-    G, PI, TAU, acos, asin, atan2, clamp, cos, exp, fabs, fmax, fmin, lerp,
-    look_rotation, sin, smoothstep,
+    G, PI, TAU, acos, asin, atan2, clamp, cos, exp, fabs, fmax, fmin, lerp, look_rotation, sin,
+    smoothstep,
 };
 use crate::ski::Body;
 use crate::terrain::Terrain;
@@ -49,11 +51,12 @@ pub struct TrickTuning {
     pub ahead: f64,
     /// Nobody throws a flip in a whole flight shorter than this, s.
     pub hop: f64,
-    /// The throw that starts a turn: for how long after the lip it goes on, s, how much
-    /// of the flight is left out in choosing its pace, s, and that pace over the one that
-    /// would just come round, for a spin and a flip. From then on the skier can only
-    /// tuck or open up.
-    pub throw: [f64; 4],
+    /// The throw that starts a turn goes on this long after the lip, s. From then on
+    /// the skier can only tuck or open up.
+    pub throw: f64,
+    /// How its pace is chosen, for a spin and a flip: how much of the flight is left
+    /// out, s, and the pace over the one that would just come round in the rest.
+    pub plan: [[f64; 2]; 2],
     /// Slowest and fastest throw of a spin and a flip in a tuck, rad/s.
     pub slowest: [f64; 2],
     pub fastest: [f64; 2],
@@ -66,12 +69,12 @@ pub struct TrickTuning {
     pub push_off: [f64; 3],
     /// Hardest the hidden torque throws a spin and a flip, and keeps a turn straight,
     /// rad/s², how firmly it follows, 1/s, and how softly it comes and goes, s.
-    pub help: [f64; 5],
+    pub torque: [f64; 5],
     /// Tidying up for the landing, for a spin and a flip: hardest torque, rad/s², and the
     /// miss up to which it does so and past which it does nothing, rad.
     pub tidy: [[f64; 3]; 2],
     /// That long before the snow, s.
-    pub near: f64,
+    pub before: f64,
     /// The same for keeping a trick from tipping over sideways: 1/s and rad/s.
     pub level: [f64; 2],
     /// How far a whole spin and a whole flip tuck the skier up, 0 to 1, and how
@@ -115,23 +118,24 @@ impl Default for TrickTuning {
             big: 1.0,
             ahead: 0.25,
             hop: 0.5,
-            throw: [0.35, 0.2, 1.0, 1.2],
-            slowest: [4.8, 4.2],
+            throw: 0.35,
+            plan: [[0.2, 1.0], [0.45, 1.0]],
+            slowest: [4.8, 3.6],
             fastest: [7.0, 7.5],
-            tight: [4.2, 19.0],
+            tight: [4.2, 20.0],
             from: 0.2,
             push_off: [0.15, 260.0, 350.0],
-            help: [16.0, 18.0, 10.0, 10.0, 0.04],
+            torque: [16.0, 18.0, 10.0, 10.0, 0.04],
             tidy: [[9.0, 0.55, 0.7], [8.0, 0.4, 0.55]],
-            near: 0.4,
+            before: 0.4,
             level: [4.0, 2.5],
-            tuck: [0.35, 0.9, 4.0],
+            tuck: [0.35, 0.8, 4.0],
             tucked: [0.58, 1.05, 0.35],
             lead: 0.45,
             together: [12.0, 90.0],
             arms: [0.9, 3.2],
-            caught: [0.5, 60.0, 10.0, 25.0],
-            saved: [0.4, 0.6, 0.9],
+            caught: [0.5, 60.0, 10.0, 30.0],
+            saved: [0.5, 0.75, 1.0],
             slide: [6.0, 6.0, 40.0, 0.7],
             sketchy: [0.45, 0.45, 2.5],
             settled: [0.2, 1.0],
@@ -288,6 +292,9 @@ pub struct Tricks {
     /// be, rad/s.
     thrown: [f64; 2],
     fast: [f64; 2],
+    /// Turning momentum of both, kg·m²/s. After the throw it stays, whatever the wind
+    /// does to a body that flies across it.
+    kept: [f64; 2],
     /// Time left in which the stick steers nothing, s.
     mute: [f64; 2],
     /// Throwing the body round and over against the snow, -1 to 1.
@@ -475,10 +482,12 @@ impl Tricks {
                     self.begin(s, air.up);
                 }
                 self.asked[i] = true;
-                self.thrown[i] = t.throw[0];
+                self.thrown[i] = t.throw;
+                self.kept[i] = 0.0;
                 // As a skier does who knows the jump: just fast enough to come round
                 // with the stick held for a good part of the way.
-                let round = TAU / fmax(air.left - t.throw[1], 0.1) * t.throw[2 + i];
+                let [out, over] = t.plan[i];
+                let round = TAU / fmax(air.left - out, 0.1) * over;
                 self.fast[i] = clamp(round, t.slowest[i], t.fastest[i]);
             }
         }
@@ -532,15 +541,14 @@ impl Tricks {
         self.rate = [0, 1].map(|i| whole.spin.dot(axes[i]));
         let tipping = whole.spin.dot(axes[2]);
 
-        let [spins, flips, level, firm, soft] = t.help;
+        let [spins, flips, level, firm, soft] = t.torque;
         let mut tuck: f64 = 0.0;
         let mut arms = CHEST;
         let mut help = [0.0; 2];
         // The long axis goes over with a flip, and a spin about it with that.
         let along = -self.up.cross(self.spin) * self.rate[0];
-        let miss = |to: f64, now: f64, i: usize| {
-            (to - now) * firm + (along - whole.free()).dot(axes[i])
-        };
+        let miss =
+            |to: f64, now: f64, i: usize| (to - now) * firm + (along - whole.free()).dot(axes[i]);
         for i in 0..2 {
             let (angle, rate) = (self.angle[i], self.rate[i]);
             if !self.asked[i] {
@@ -565,10 +573,10 @@ impl Tricks {
             if self.thrown[i] > 0.0 {
                 help[i] = way * clamp(short, 0.0, [spins, flips][i]);
             } else {
-                help[i] = clamp(miss(rate, rate, i), -level, level);
+                help[i] = clamp(miss(self.kept[i] / now, rate, i), -level, level);
             }
             let mut good = 0.0;
-            if air.left < t.near && air.time > t.near {
+            if air.left < t.before && air.time > t.before {
                 // Where it ends if nobody does anything.
                 let ends = angle + rate * air.left;
                 let step = [PI, TAU][i];
@@ -579,6 +587,9 @@ impl Tricks {
                 let to = (aim - angle) * rate.signum() / fmax(air.left, 0.1);
                 let to = rate.signum() * fmax(to, 0.0);
                 help[i] += clamp((to - rate) * firm, -most, most) * good;
+            }
+            if self.thrown[i] > 0.0 || good > 0.0 {
+                self.kept[i] = rate * now;
             }
             // Legs out for a landing that is going to work.
             let ready = good * (1.0 - smoothstep(0.15, 0.3, air.left));

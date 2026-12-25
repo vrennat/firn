@@ -1,6 +1,6 @@
 //! Robots try spins and flips over every jump of the park:
 //! `cargo run --release -p firn-world --example tricks`.
-//! `TRIES=20` sets how often each, `TRACE=lane,part,spin,flip,let go` prints one flight.
+//! `TRIES=20` sets how often each, `ONLY=360` picks one trick, `TRACE=lane,part,spin,flip,let go` prints one flight.
 
 use firn_sim::math::Pcg32;
 use firn_sim::snow::SnowTuning;
@@ -34,7 +34,11 @@ fn main() {
             &stunt,
             |s| {
                 tick += 1;
-                if tick % 20 == 0 && (s.trick.on || !s.events.is_empty() || s.mode != firn_sim::snapshot::SkierMode::Skiing || std::env::var("ALL").is_ok())
+                if tick % 20 == 0
+                    && (s.trick.on
+                        || !s.events.is_empty()
+                        || s.mode != firn_sim::snapshot::SkierMode::Skiing
+                        || std::env::var("ALL").is_ok())
                     || s.events
                         .iter()
                         .any(|e| matches!(e, firn_sim::snapshot::SimEvent::Trick { .. }))
@@ -75,7 +79,12 @@ fn main() {
         ("360", 1., 0.),
         ("180", 0.5, 0.),
     ] {
-        println!("\n{name}: stands out of {tries}, let go too early or late by {late:?} s, or held");
+        if set("ONLY").is_some_and(|only| only != name) {
+            continue;
+        }
+        println!(
+            "\n{name}: stands out of {tries}, let go too early or late by {late:?} s, or held"
+        );
         let told = share(&jumps, |(track, i)| {
             let mut rng = Pcg32::new(7, *i as u64);
             let stunt = Stunt {
@@ -86,7 +95,18 @@ fn main() {
                 push: 0.0,
                 ..Stunt::default()
             };
-            let air = attempt(&world, track, *i, &Stunt { spin: 0., flip: 0., ..stunt }, |_| {}).air;
+            let air = attempt(
+                &world,
+                track,
+                *i,
+                &Stunt {
+                    spin: 0.,
+                    flip: 0.,
+                    ..stunt
+                },
+                |_| {},
+            )
+            .air;
             let best = window(&world, track, *i, &stunt);
             // Without a good moment, the end of a flip that is far too short.
             let until = best.map_or(0.8 * air, |b| b[0]);
@@ -108,8 +128,13 @@ fn main() {
         let mut rows: Vec<_> = jumps.iter().zip(told).collect();
         rows.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
         for ((track, i), (air, best, row)) in rows {
-            let window = best.map_or("never".into(), |[at, long]| format!("{at:.2} +-{:.2}", 0.5 * long));
-            print!("{:18} air {air:.2} s, let go at {window:12} |", track.features()[*i].name);
+            let window = best.map_or("never".into(), |[at, long]| {
+                format!("{at:.2} +-{:.2}", 0.5 * long)
+            });
+            print!(
+                "{:18} air {air:.2} s, let go at {window:12} |",
+                track.features()[*i].name
+            );
             for [stood, right] in row {
                 // Standing after some other trick shows in brackets.
                 match stood - right {

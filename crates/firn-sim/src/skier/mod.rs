@@ -125,7 +125,11 @@ impl Skier {
         Self {
             // About the spine: trunk and head 0.4, and 4 kg an arm held out with
             // the poles, 0.4 m away.
-            upper: body(40.0, DVec3::new(2.3, tricks::CHEST, 2.2), DVec3::new(0.0, 0.03, 0.03)),
+            upper: body(
+                40.0,
+                DVec3::new(2.3, tricks::CHEST, 2.2),
+                DVec3::new(0.0, 0.03, 0.03),
+            ),
             pelvis: body(18.0, DVec3::new(0.24, 0.22, 0.24), DVec3::ZERO),
             feet: [foot; 2],
             skis: [ski(), ski()],

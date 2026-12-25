@@ -126,8 +126,8 @@ to the device last used. There is one control setup:
 | Slow down: a wedge. Held while turning: a hard stop | `LT` | `L2` | `S` or `Shift` |
 | Crouch, then flick up to pop. Letting go only stands up. In the air: grab | Right Stick Down, then Up | Right Stick Down, then Up | Hold `Space`, let go to pop |
 | Throw your weight to a side | Right Stick Left/Right | Right Stick Left/Right | - |
-| Spin, in the air after a pop | Hold Left Stick Left/Right | Hold Left Stick Left/Right | Hold `A` / `D` |
-| Backflip or frontflip, in the air after a pop | Hold Left Stick Down/Up | Hold Left Stick Down/Up | Press `S` / `W` in the air |
+| Spin, in the air after a pop | Hold Left Stick Left/Right, let go to open up | The same | Hold `A` / `D`, let go to open up |
+| Backflip or frontflip, in the air after a pop | Hold Left Stick Down/Up, let go to open up and land | The same | Hold `S` / `W`, pressed in the air, let go to land |
 | Stand tall. In the air: stretch out | Right Stick Up | Right Stick Up | `E` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
