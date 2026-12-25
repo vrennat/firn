@@ -571,7 +571,8 @@ option only for now". Scheme B was built and removed.
 | --- | --- |
 | Stick left-right | Turn commitment: edge angle, lean and steering. Held at a pop or pushed in the air: a spin (8.5) |
 | Stick up-down | Fore-aft stance. Held at a pop or pushed in the air: a frontflip or a backflip |
-| Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
+| Right trigger | Go. Push with both poles to 8.5 m/s and again below 7 m/s when facing forward. Tuck from 8.5 m/s, fully at 11. A clean turn can retain 30% of the tuck at full steering. Slip, compression or loss of contact opens the stance. Braking takes priority |
+| D-pad down | Slide around to switch or back to forward. The left stick picks the direction of the pivot |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it. In the air: a safety grab (8.5) |
 | Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down, on rails or on curved walls. In the air: a mute or a tail grab |
@@ -600,7 +601,13 @@ body comes up over the skis first, then they swing.
 
 Keyboard: A/D turn or spin, W go, W and S pressed in the air flip, S or Shift slow
 down, Space crouch and, let go, pop (a key cannot flick, so the game does it), E stand
-tall, arrows look around, Enter go. The screen shows how to turn, go and stop while skiing.
+tall, V switch, arrows look around or grab in the air, Enter go. The screen shows how to turn, go and stop while skiing.
+
+**Switch.** A tap above 1.5 m/s on open snow releases the edges and turns
+both skis flat under the skier. The pivot adds no takeoff impulse and earns
+no trick. Steering stays relative to travel. Going backwards on the tails
+still allows a stop, a turn and another jump. Pipes, rail slides and landing
+recovery keep control until they finish.
 
 **On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
 "jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments
@@ -636,6 +643,10 @@ There is no assist setting. A hidden hand always helps. Playtest, 2026-12-23, on
 the draft's ban on hidden help: "that's dumb skier who feels good matters much
 more".
 
+- On open snow, steering input can move at 8 per second and the edge can
+  transfer at 1.9 rad/s. In airs, on a pipe and under hard braking these
+  return to 5 and 1.7 so a quicker turn doesn't throw off the landing or stop.
+  After a flight the quick rates come back over 0.6 s on the snow.
 - It keeps the body on the lean the controller plans. The force it puts on the
   body it takes back from the feet.
 - It turns hips and chest to where they should face, and stops the skis
@@ -740,8 +751,8 @@ Hidden help beyond the throw, and nothing else: it keeps a flip from tipping sid
 the wind from slowing it. In the last 0.4 s it tidies up a flip that would end within 23°
 of a landing (fading out at 32°) or a spin within 32° (out at 40°). For half a second
 after the touch it helps the balance, and past 34° out of balance it and the rest of the
-hidden hand let go. A landing backwards, within 40° of straight, slides round to the
-front in about 0.8 s.
+hidden hand let go. A 180 landed on the tails rides away in switch. Another
+odd half-turn out of switch can land forward.
 
 No rule says what a landing was. The skier stands or falls by the same contacts and
 forces as after any jump, and the ragdoll starts from the bodies as they are, with
@@ -790,10 +801,13 @@ the air. It never pushes along the pipe: speed comes from the slope and the legs
 Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`).
 
 **Spins and flips over the lip** (`ride.rs` tells `tricks.rs` where the skis have to point
-at the landing). The stick is held on every wall, so there only a flick up starts one,
-from 0.25 s before the lip on, with the stick still over 0.1 s after it: to a side a spin,
-back a backflip. Standing up lower on the wall is for the height, and ahead the stick is
-held for speed, so both start nothing. Counted as pipe skiers do: a plain air turns half
+at the landing). Crouch and flick up near the rim, then keep the left stick
+over for at least 0.1 s into flight. Sideways asks for a spin and back asks
+for a backflip. A flick can start up to 0.6 s before takeoff if released.
+Holding the right stick up for over 0.3 s before the lip is a pump for
+height. The wall must give at least 0.8 s of flight for a trick. A short
+break in contact on the way up leaves the input available for the lip.
+Roll straight into a grab after the flick. A plain air turns half
 round anyway and has no name. Half a round more is a 360 that lands backwards, a whole
 round more a 540. Against the turn of a plain air the long way round is a 180, then come
 360 and 540. The pace is chosen for a whole round more, against the turn for the 180,
@@ -817,6 +831,10 @@ In airs of 3 m the spins still work, a backflip less than every second time
 (`crates/firn-world/tests/lips.rs`, example `lips`).
 
 ### 8.6 Crashes
+
+- A skier sliding seated at speed with the boots forced into a full split
+  falls before the balance assist can spring them upright. This needs snow
+  contact and excludes an active grind.
 
 - **Binding release.** A ski releases when twist or forward-lean torque at the
   boot stays at twice a threshold for 30 ms, or a little above it for longer.
@@ -903,6 +921,9 @@ chosen separately in Gameplay. Boots and skis keep their real size.
 - Colours, patterns and ski designs are worked out in `skier.wgsl` from a small
   table, so a new colour needs no new mesh.
 - Ten ready-made looks are in `data/looks.ron`.
+- The wardrobe keeps up to 100 distinct outfits, including the look worn
+  before a shuffle. Use [ and ] or the two triggers to browse them. Undo
+  still steps through individual edits.
 - A look packs into a text code of 57 characters: a version, the look and a
   check sum. Anything else is refused.
 - `Renderer::others` is a list of other skiers, set per frame, each with a pose,
@@ -1110,8 +1131,9 @@ drawn, or it is out of reach. Brushwood and bent firs under 2 m give way.
 - **Shape:** smooth rolling snow; faceted, chunky props and character.
 - **Colour:** cobalt and cyan shadows on snow, warm near-white highlights, a
   deep gradient sky, bright primary outfits.
-- **Light:** hard sun, long shadows, big soft bloom, star-shaped sparkles, lens
-  flare into the sun.
+- **Light** uses long shadows, restrained bloom and sun glints by day.
+  Night uses moonlight, a skier's headlamp and local pools of light below
+  park floodlights.
 - **Texture:** painted, low-frequency and procedural. Nothing photographic.
 - **Interface:** slanted panels, bright gradient bars, big type, snappy
   transitions.
@@ -1264,8 +1286,9 @@ bent its picture is, and its shutter.
 
 - **Action cam (default):** a small wide camera on a pole behind and above.
 - **Chase:** further back with a plain lens. **Close:** at the shoulder.
-- **Helmet** and **Chest:** worn. They look where the skier travels, not where
-  the body wobbles, and step back when he falls.
+- **Helmet** and **Chest** look along the path. Small rotations and vertical
+  movement follow pressure, chatter and landing compression. The chest mount
+  has more give than the helmet. Both step back on a fall.
 - **Ski height:** low beside the tails. **Drone:** high behind, comes round late.
 - Also: scout (free flight at a drop point), look-back (frames the face and your
   line), replay, where the camera button goes through all of the above.
@@ -1299,6 +1322,7 @@ Each one-shot has three takes and skips the last one played.
 | Glide | Speed and snow type |
 | Powder | Sinkage and speed: soft low rush |
 | Wind | Airspeed, with head direction in stereo |
+| Passing trees and rocks | Near misses follow the side of the camera that passed the object. The skier's height above the object matters |
 | Rails | Steel, plastic and wood each slide with their own sound, by speed and weight, and knock when getting on or off. The snow is silent meanwhile |
 | Impacts | Soft or firm landings, pole plants, edge sets, bindings, crust, tree and rock hits, falls and slides |
 | Menu | Short catches, taps and brushes |

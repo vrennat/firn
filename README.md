@@ -5,6 +5,14 @@ simulation, with a WebGPU renderer (Metal on macOS, WebGPU in browsers), an
 IK-driven character with a crash ragdoll that braces, tucks and gets up again, weather-built layered snowpacks,
 and recorded CC0 foley audio.
 
+Try **Sidetrack → Third Rail → Ski & Light → Night** for a lit run
+through six rails. [Freestyle playtest](docs/freestyle.md) covers controls,
+the two new mountain grids, and a short test route.
+
+Splitstone and Cinderbank use elevation data from the USGS 3D Elevation
+Program. [Source grids and transforms](docs/freestyle.md#elevation-data)
+describe how to edit or rebuild them. All runs and park layouts are fictional.
+
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 current status and known faults, [docs/web.md](docs/web.md) for the browser build,
 [docs/multiplayer.md](docs/multiplayer.md) for skiing together,
@@ -13,6 +21,11 @@ and dressing a mountain,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 
 ## Build and run
+
+On macOS, `bash packaging/macos/build.sh` builds the local ad-hoc signed
+**Firn Freestyle.app** in `dist/Freestyle` along with a ZIP and checksum.
+Copy the app to Applications. It can sit alongside Firn and uses the same
+Firn player profile.
 
 Requires the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml)
 (`1.100.1`, with `rustfmt`, `clippy`, and the `wasm32-unknown-unknown` target).
