@@ -711,24 +711,40 @@ is a crash.
 
 **Spins and flips** (`skier/tricks.rs`). Pop and hold the left stick: to a side for a
 spin, back for a backflip, ahead for a frontflip. The pop may come up to 0.7 s before the
-lip. The stick sets how fast it turns, up to one round in about 1.2 s, and the other way
-it brakes. In any flight without a pop a stick pushed afresh in the air does the same.
-One that was already over does not: players hold it over most of the time, also over every
-little roll. Only in a flight of 1 s or more it does, to a side or back. Nothing starts
-with less than 0.25 s to the snow, on curved walls or by a rail.
+lip. In any flight without a pop a stick pushed afresh in the air does the same. One that
+was already over does not: players hold it over most of the time, also over every little
+roll. Only held back it does, in a flight of 1 s or more: to a side they steer, and a real
+spin that nobody asked for ends in a fall. Nothing starts with less
+than 0.25 s to the snow, on curved walls or by a rail, and no flip in a flight under 0.5 s.
 
-Nobody has to let go in time. In the last 0.45 s of a spin and 0.6 s of a flip, or the
-last half of a short flight, the skier eases round to the nearest landing they can reach,
-stick held or not. Letting go does that earlier. A flip that cannot come round is brought
-back. A landing backwards slides round to the front within about half a second.
+The real bodies turn. In the last 0.15 s before the lip the legs and shoulders throw the
+chest round or over against the skis on the snow, and what that gives goes on. In the
+first 0.35 s of the flight a hidden torque adds to it, as fast as a skier would throw who
+knows how long this jump is. After that the turning momentum stays: with the stick held
+the skier is tucked and turns faster, with the stick let go they open up and turn
+slower. **When to let go is up to the player.** Held far too long, a flip goes too far.
+With too little air it ends on the back, the head or the tails. No flip is ever stopped
+or turned back.
 
-The skier flies and lands as in any other jump, and the turning lies on top of that: it
-turns the bodies in the snapshot, and those of a fall. So a trick changes nothing about
-the path. Only what is left at the touch counts: up to 26° off is clean, from 66° it is a
-fall. In between, and backwards, it is sketchy: the arms fight, the picture shakes and
-the skier loses up to 1.2 m/s. A landing that is too hard is a fall as always. The name
-of the trick and how it was landed show for 1.8 s high in the picture; a turn of less
-than 120° has none.
+Hidden help beyond the throw, and nothing else: it keeps a flip from tipping sideways and
+the wind from slowing it. In the last 0.4 s it tidies up a flip that would end within 23°
+of a landing (fading out at 32°) or a spin within 32° (out at 40°). For half a second
+after the touch it helps the balance, and past 34° out of balance it and the rest of the
+hidden hand let go. A landing backwards, within 40° of straight, slides round to the
+front in about 0.8 s.
+
+No rule says what a landing was. The skier stands or falls by the same contacts and
+forces as after any jump, and the ragdoll starts from the bodies as they are, with
+their speed and turning. "Clean" and "Sketchy" only describe it: sketchy is skis more than
+26° across the path, a body as far out of balance, or turning left over. The name of the
+trick shows for 1.8 s high in the picture; a turn of less than 120° has none.
+
+**Must:** robots with uneven thumbs (0.07 s) land a flip most of the time when they let go
+within 0.15 s of the right moment, on jumps with 1.4 s of air or more. Half a second off,
+or held to the snow, a backflip there is a fall, and a flip under 1.1 s of air always. At
+about 1.3 s a flip only just fits, and holding on to the end is often right. A spin is
+kinder: with 1.4 s of air it nearly always stands
+(`examples/tricks.rs`, `tests/tricks.rs`).
 
 **Curved walls** (`skier/ride.rs`). On a pipe, a bowl or a quarterpipe, and in the
 air above one, the skier stands square to the wall, stretches the legs against the

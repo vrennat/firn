@@ -4,7 +4,7 @@
 use super::Track;
 use crate::World;
 use firn_sim::input::{Buttons, InputFrame};
-use firn_sim::math::{PI, Pcg32, TAU, fabs};
+use firn_sim::math::Pcg32;
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
 use firn_sim::skier::{Landed, Trick};
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
@@ -12,7 +12,7 @@ use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 /// What the robot is after.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stunt {
-    /// Turns to the right, and forward.
+    /// Turns to the right, and forward. The thumb only knows which way.
     pub spin: f64,
     pub flip: f64,
     /// Speed over that of a skier who glides from the top.
@@ -21,10 +21,19 @@ pub struct Stunt {
     pub pop: bool,
     /// Pushes the stick this long after the lip, s, or before it.
     pub push: f64,
-    /// Lets go this much too late, s, or too early.
-    pub late: f64,
+    /// Lets go this long after the lip, s.
+    pub until: f64,
     /// Never lets go.
     pub holds: bool,
+}
+
+impl Stunt {
+    pub fn trick(&self) -> Trick {
+        Trick {
+            spins: (2.0 * self.spin) as i8,
+            flips: self.flip as i8,
+        }
+    }
 }
 
 /// How it went.
@@ -44,7 +53,7 @@ pub struct Told {
 pub fn thumbs(rng: &mut Pcg32, stunt: Stunt) -> Stunt {
     Stunt {
         push: 0.08 + 0.07 * rng.normal(),
-        late: 0.10 * rng.normal(),
+        until: stunt.until + 0.07 * rng.normal(),
         pace: 1.0 + 0.04 * rng.normal(),
         pop: true,
         ..stunt
@@ -60,7 +69,6 @@ pub struct Robot {
     speed: f64,
     /// When the skier went over it.
     lip: Option<f64>,
-    let_go: [bool; 2],
     down: bool,
 }
 
@@ -72,7 +80,6 @@ impl Robot {
             at: feature.at,
             speed: feature.speed,
             lip: None,
-            let_go: [false; 2],
             down: false,
         }
     }
@@ -98,11 +105,8 @@ impl Robot {
         self.down |= since > 0.3 && s.mode != SkierMode::Airborne;
         let mut stick = [0.0; 2];
         for (i, turns) in [self.stunt.spin, self.stunt.flip].into_iter().enumerate() {
-            // Let go about where the turn is a twelfth short of round.
-            let left = fabs(turns) * TAU - fabs(s.trick.turned[i]) - PI / 6.0;
-            let done = left < fabs(s.trick.rate[i]) * -self.stunt.late;
-            self.let_go[i] |= !self.stunt.holds && s.trick.on && done;
-            if turns != 0.0 && since > self.stunt.push && !self.let_go[i] && !self.down {
+            let done = !self.stunt.holds && since > self.stunt.until;
+            if turns != 0.0 && since > self.stunt.push && !done && !self.down {
                 stick[i] = turns.signum();
             }
         }
@@ -115,6 +119,28 @@ impl Robot {
         };
         InputFrame::from_axes(stick[0], stick[1], 0.0, 0.0, Buttons::default()).with_body(body, 0.0)
     }
+}
+
+/// When to let go for a trick to come round over a jump: the middle of the longest
+/// stretch of times at which a robot that pushes at `stunt.push` stands, and how long
+/// that stretch is, s.
+pub fn window(world: &World, track: &Track, index: usize, stunt: &Stunt) -> Option<[f64; 2]> {
+    let step = 0.1;
+    let stands = |k: usize| {
+        let until = f64::from(k as u32) * step;
+        let told = attempt(world, track, index, &Stunt { until, ..*stunt }, |_| {});
+        !told.fell && told.over.is_some_and(|(trick, _)| trick == stunt.trick())
+    };
+    let (mut best, mut now) = ((0, 0), 0);
+    for k in 1..25 {
+        now = if stands(k) { now + 1 } else { 0 };
+        if now > best.1 {
+            best = (k, now);
+        }
+    }
+    let (last, long) = best;
+    let middle = last as f64 - 0.5 * (long as f64 - 1.0);
+    (long > 0).then_some([middle * step, long as f64 * step])
 }
 
 /// Skis up to one jump, does the trick and skis on for a second and a half.
@@ -147,6 +173,9 @@ pub fn attempt(
         }
         if s.mode == SkierMode::Crashed {
             told.fell = true;
+            if told.air == 0.0 {
+                told.air = robot.lip.map_or(0.0, |lip| s.time - lip);
+            }
             break;
         }
         if robot.down {

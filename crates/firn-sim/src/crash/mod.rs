@@ -308,8 +308,8 @@ pub struct Ragdoll {
     /// The player asked to go on.
     asked: bool,
     rise: Option<Rise>,
-    /// Against the ground, and against trees and rocks.
-    blows: [Blows; 2],
+    /// Against the ground, against trees and rocks, and those that throw up snow.
+    blows: [Blows; 3],
     overload: [f64; 2],
     work: f64,
     displaced: f64,
