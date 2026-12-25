@@ -2,6 +2,7 @@
 //! and pause-exact session controller (SPEC section 14).
 
 mod commands;
+mod company;
 pub mod loader;
 mod menus;
 pub(crate) use menus::weather_sliders;
@@ -287,6 +288,8 @@ pub struct GameSession {
     pub wardrobe: Option<Box<wardrobe::Wardrobe>>,
     /// Smoothed frames per second, measured by the window loop.
     pub fps: f32,
+    /// What to say about the other player. None without `--host` or `--join`.
+    pub company: Option<crate::net::Company>,
     // Internals
     loader: Option<WorldLoader>,
     weather_key: Option<WeatherKey>,
@@ -382,6 +385,7 @@ impl GameSession {
             stats: RunStats::default(),
             wardrobe: None,
             fps: 0.0,
+            company: None,
             custom_focus: 0,
             scroll_to_focus: false,
             loader: None,

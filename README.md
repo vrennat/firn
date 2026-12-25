@@ -7,7 +7,7 @@ and recorded CC0 foley audio.
 
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 current status and known faults, [docs/web.md](docs/web.md) for the browser build,
-[docs/multiplayer.md](docs/multiplayer.md) for the multiplayer plan,
+[docs/multiplayer.md](docs/multiplayer.md) for skiing together,
 [docs/mountains.md](docs/mountains.md) and [docs/scenery.md](docs/scenery.md) for making
 and dressing a mountain,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
@@ -34,6 +34,35 @@ Useful flags:
   draws moments of a logged run, from any view and in any light: the variables
   (`RUN`, `AT`, `EYE`, `SUN`, `MURK`, `OLD`, `STRIP`, `TIMES`) are explained in
   `crates/firn-app/src/capture/logged.rs`
+
+### Two Macs, one mountain
+
+Both Macs need the same version of the game and the same network at home. On the
+first:
+
+```bash
+cargo run --release -p firn-app -- --host --mountain firn --drop 6
+```
+
+It prints the line for the second Mac, with the first one's address in it:
+
+```bash
+cargo run --release -p firn-app -- --join 192.168.1.20 --mountain firn --drop 6
+```
+
+If macOS asks whether the game may use the local network or accept connections, say
+yes. The corner of the picture shows whether you are together, and an arrow points
+to the other skier when they are out of sight. Each of you skis, restarts and sets
+pins alone. You only meet on the same mountain in the same weather. If one of you
+leaves, the other skis on, and joining again works at any time.
+
+The game talks to the other Mac directly, without a server, and tries to stay on the
+network your Mac uses for everything else, if that is a home network. It cannot be sure
+of that. Turn VPNs off first: one that all traffic goes through, or one with the same
+private addresses as your home, can look like it, and then the game would use it, or at
+least knock there once. There is no password: anyone on your network can take the place
+of your friend and keep it just by repeating one greeting. What exactly is checked is in
+[docs/multiplayer.md](docs/multiplayer.md).
 
 ### Browser (WebGPU)
 
