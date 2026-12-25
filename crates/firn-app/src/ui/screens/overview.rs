@@ -12,12 +12,122 @@ pub(super) fn draw_overview(
     let units = session.settings.units;
     let mut cmd = UiCommand::None;
 
-    // 3D-projected drop point marker on the live mountain.
+    // 3D-projected route lines and drop-point beacons on the live mountain.
     if let Some(world) = session.ride.hill.world()
         && session.settings.drop_index < world.drop_points().len()
     {
-        let dp = &world.drop_points()[session.settings.drop_index];
+        use firn_sim::terrain::Terrain;
         let aspect = screen.width() / screen.height().max(1.0);
+        let route_painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Background,
+            egui::Id::unique("overview_routes"),
+        ));
+        let eye = session.last_view.eye;
+        let line_of_sight = |p: DVec3| -> bool {
+            let to = eye - p;
+            let dist = to.length();
+            if dist < 8.0 {
+                return true;
+            }
+            for step in [0.12, 0.26, 0.44, 0.65, 0.84] {
+                let q = p + to * step;
+                if world.height(q.x, q.z) > q.y + 1.8 {
+                    return false;
+                }
+            }
+            true
+        };
+        let mountain = world.mountain();
+        let selected = session.settings.drop_index;
+        // Draw sibling drop lines softly first, then the active drop line crisp on top.
+        for pass in 0..2 {
+            for idx in 0..world.drop_points().len() {
+                if (idx == selected) != (pass == 1) {
+                    continue;
+                }
+                let dp = &world.drop_points()[idx];
+                let core = if idx == selected {
+                    if mountain.drops[idx].on_piste {
+                        theme.accent()
+                    } else {
+                        theme.accent_warm()
+                    }
+                } else {
+                    Color32::from_rgba_unmultiplied(110, 185, 240, 62)
+                };
+                let mut pts = Vec::new();
+                let start = dp.position + DVec3::Y * 0.65;
+                pts.push((start, line_of_sight(start)));
+                for (x, z) in mountain.route(idx).step_by(14).take(90) {
+                    let p = DVec3::new(x, world.height(x, z) + 0.65, z);
+                    pts.push((p, line_of_sight(p)));
+                }
+                for pair in pts.windows(2) {
+                    let ((a, sa), (b, sb)) = (pair[0], pair[1]);
+                    let Some((ua, va)) = session.last_view.project_uv(a, aspect) else {
+                        continue;
+                    };
+                    let Some((ub, vb)) = session.last_view.project_uv(b, aspect) else {
+                        continue;
+                    };
+                    if !((-0.1..=1.1).contains(&ua)
+                        && (-0.1..=1.1).contains(&ub)
+                        && (-0.1..=1.1).contains(&va)
+                        && (-0.1..=1.1).contains(&vb))
+                    {
+                        continue;
+                    }
+                    let pa = pos2(
+                        screen.left() + ua * screen.width(),
+                        screen.top() + va * screen.height(),
+                    );
+                    let pb = pos2(
+                        screen.left() + ub * screen.width(),
+                        screen.top() + vb * screen.height(),
+                    );
+                    let vis = sa && sb;
+                    if idx == selected {
+                        if vis {
+                            route_painter.line_segment(
+                                [pa, pb],
+                                Stroke::new(
+                                    5.4 * scale,
+                                    Color32::from_rgba_unmultiplied(6, 13, 30, 175),
+                                ),
+                            );
+                        }
+                        let col = if vis {
+                            core
+                        } else {
+                            core.gamma_multiply(0.24)
+                        };
+                        route_painter.line_segment([pa, pb], Stroke::new(2.6 * scale, col));
+                    } else if vis {
+                        route_painter.line_segment([pa, pb], Stroke::new(1.3 * scale, core));
+                    }
+                }
+                if idx != selected
+                    && let Some((u, v)) =
+                        session.last_view.project_uv(dp.position + DVec3::Y * 4.0, aspect)
+                    && (0.35..=0.96).contains(&u)
+                    && (0.08..=0.86).contains(&v)
+                    && line_of_sight(dp.position + DVec3::Y * 4.0)
+                {
+                    let px = pos2(
+                        screen.left() + u * screen.width(),
+                        screen.top() + v * screen.height(),
+                    );
+                    route_painter.circle(
+                        px,
+                        5.0 * scale,
+                        Color32::from_rgba_unmultiplied(8, 18, 38, 185),
+                        Stroke::new(1.2 * scale, theme.accent().gamma_multiply(0.65)),
+                    );
+                }
+            }
+        }
+
+        let dp = &world.drop_points()[selected];
         if let Some((u, v)) = session
             .last_view
             .project_uv(dp.position + DVec3::Y * 5.0, aspect)

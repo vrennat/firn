@@ -2,10 +2,14 @@
 //! `cargo xtask world ID` writes it to `data/mountains/ID.map`.
 use crate::{Mountain, World, weights};
 
-/// Posts along each side of the file.
-const SIDE: usize = 161;
-/// The file counts height in steps of 0.1 m from this far below the lowest ground.
+/// Posts along each side of the current v2 miniature file (~11 m spacing on 3.2 km).
+const SIDE: usize = 289;
+/// Legacy v1 miniature post count (161x161, 3 bytes/post).
+const LEGACY_SIDE: usize = 161;
+/// The file counts height from this far below the lowest ground.
 const BELOW: f64 = 100.;
+/// v2 height step in metres (0.05 m gives 3,276 m vertical range in u16).
+const HEIGHT_STEP: f64 = 0.05;
 
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/miniatures.rs"));
 
@@ -26,25 +30,57 @@ pub struct Cover {
     pub trees: f32,
     pub rock: f32,
     pub groomed: f32,
+    pub piste: f32,
+    pub cliff: f32,
 }
 
 impl Miniature {
     fn read(bytes: &[u8], size: f64, low: f64) -> Option<Self> {
-        let (heights, cover) = bytes.split_at_checked(2 * SIDE * SIDE)?;
-        if cover.len() != SIDE * SIDE {
+        if bytes.len() == 4 * SIDE * SIDE {
+            let (heights, cover) = bytes.split_at_checked(2 * SIDE * SIDE)?;
+            let height = |b: &[u8; 2]| {
+                (low - BELOW + f64::from(u16::from_le_bytes(*b)) * HEIGHT_STEP) as f32
+            };
+            let share = |word: u16, shift: u8, top: u16| f32::from(word >> shift & top) / top as f32;
+            return Some(Self {
+                across: SIDE,
+                step: size / (SIDE - 1) as f64,
+                heights: heights.as_chunks::<2>().0.iter().map(height).collect(),
+                cover: cover
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|b| {
+                        let w = u16::from_le_bytes(*b);
+                        Cover {
+                            trees: share(w, 12, 15),
+                            rock: share(w, 8, 15),
+                            groomed: share(w, 5, 7),
+                            piste: share(w, 3, 3),
+                            cliff: share(w, 0, 7),
+                        }
+                    })
+                    .collect(),
+            });
+        }
+        // Fallback reader for older 161x161 3-byte miniatures.
+        let (heights, cover) = bytes.split_at_checked(2 * LEGACY_SIDE * LEGACY_SIDE)?;
+        if cover.len() != LEGACY_SIDE * LEGACY_SIDE {
             return None;
         }
         let height = |b: &[u8; 2]| (low - BELOW + f64::from(u16::from_le_bytes(*b)) * 0.1) as f32;
         let share = |byte: u8, shift: u8, top: u8| f32::from(byte >> shift & top) / f32::from(top);
         Some(Self {
-            across: SIDE,
-            step: size / (SIDE - 1) as f64,
+            across: LEGACY_SIDE,
+            step: size / (LEGACY_SIDE - 1) as f64,
             heights: heights.as_chunks::<2>().0.iter().map(height).collect(),
             cover: (cover.iter())
                 .map(|&b| Cover {
                     trees: share(b, 5, 7),
                     rock: share(b, 2, 7),
                     groomed: share(b, 0, 3),
+                    piste: 0.0,
+                    cliff: 0.0,
                 })
                 .collect(),
         })
@@ -77,19 +113,29 @@ impl Mountain {
 impl World {
     /// The contents of `data/mountains/ID.map`.
     pub fn miniature_file(&self) -> Vec<u8> {
+        use firn_sim::terrain::Terrain;
         let step = self.size() / (SIDE - 1) as f64;
         let low = self.mountain().heights.0 - BELOW;
         let at = |k: usize| ((k % SIDE) as f64 * step, (k / SIDE) as f64 * step);
-        // The mean over a square of posts 2 m apart, half as wide as the step.
-        let reach = (step / 8.).round() as i32;
+        // Tight 3x3 anti-aliasing kernel preserves couloirs, cliff lips and pipes.
+        let reach = 1_i32;
         let around = move |k: usize| {
             let (x, z) = at(k);
             (-reach..=reach).flat_map(move |j| {
-                (-reach..=reach).map(move |i| (x + 2. * f64::from(i), z + 2. * f64::from(j)))
+                (-reach..=reach).map(move |i| {
+                    (
+                        (x + 2. * f64::from(i)).clamp(0., self.size()),
+                        (z + 2. * f64::from(j)).clamp(0., self.size()),
+                    )
+                })
             })
         };
         let count = f64::from((2 * reach + 1).pow(2));
         let height = |(x, z)| -> f64 {
+            // Include curved park/pipe walls so Halfmoon and Park show their walls!
+            if self.park().is_some() || self.shapes().is_some() {
+                return self.surface(x, z).height;
+            }
             let posts = weights(x, z, 2., self.posts());
             posts
                 .iter()
@@ -98,17 +144,38 @@ impl World {
         };
         let heights = (0..SIDE * SIDE).flat_map(|k| {
             let y = around(k).map(height).sum::<f64>() / count;
-            (((y - low) * 10.).round() as u16).to_le_bytes()
+            let code = ((y - low) / HEIGHT_STEP).round().clamp(0., 65535.) as u16;
+            code.to_le_bytes()
         });
-        let cover = (0..SIDE * SIDE).map(|k| {
+        let paint = self.paint();
+        let cover = (0..SIDE * SIDE).flat_map(|k| {
             let mean = |f: &dyn Fn(f64, f64) -> f64, top: f64| {
                 let sum: f64 = around(k).map(|(x, z)| f(x, z)).sum();
-                (sum / count * top).round() as u8
+                (sum / count * top).round().clamp(0., top) as u16
             };
             let trees = |x, z| f64::from(self.land(x, z).tree_density).min(1.);
             let rock = |x, z| f64::from(self.land(x, z).rock).min(1.);
             let groomed = |x, z| f64::from(u8::from(self.groomed(x, z)));
-            mean(&trees, 7.) << 5 | mean(&rock, 7.) << 2 | mean(&groomed, 3.)
+            let piste = |x, z| {
+                let dyed = paint.as_ref().is_some_and(|p| {
+                    let s = p.side;
+                    let i = ((x / self.size() * s as f64) as usize).min(s - 1);
+                    let j = ((z / self.size() * s as f64) as usize).min(s - 1);
+                    let c = p.cells[j * s + i];
+                    c[0].max(c[1]) > 40
+                });
+                f64::from(u8::from(self.piste(x, z) || dyed))
+            };
+            let cliff = |x, z| {
+                let ny = self.surface(x, z).normal().y;
+                ((0.76 - ny) / 0.34).clamp(0., 1.)
+            };
+            let word = mean(&trees, 15.) << 12
+                | mean(&rock, 15.) << 8
+                | mean(&groomed, 7.) << 5
+                | mean(&piste, 3.) << 3
+                | mean(&cliff, 7.);
+            word.to_le_bytes()
         });
         heights.chain(cover).collect()
     }

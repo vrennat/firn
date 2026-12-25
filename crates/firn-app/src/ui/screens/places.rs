@@ -1,5 +1,14 @@
 use super::*;
-use crate::game::places::Place;
+use crate::game::places::{LineKind, Place};
+
+/// Interactive drag-orbit state stored in egui memory for the diorama stage.
+#[derive(Clone, Copy, Default)]
+struct StageSpin {
+    place_focus: usize,
+    offset: f64,
+    touched_at: f64,
+    base_turn: f64,
+}
 
 /// Where to ski: a list of all places, and a model of the one in focus.
 pub(super) fn draw_places(
@@ -110,12 +119,49 @@ pub(super) fn draw_places(
         let left = panel.right() + 34.0 * scale;
         let right = screen.right() - 30.0 * scale;
         let stage = Rect::from_min_max(pos2(left, panel.top()), pos2(right, panel.bottom()));
-        let turn = if session.settings.reduced_motion {
-            0.5
+        let now = ctx.input(|i| i.time);
+        let auto_turn = if session.settings.reduced_motion {
+            0.48
         } else {
-            (0.22 * ctx.input(|i| i.time)).sin()
+            (0.22 * now).sin()
         };
-        paint_place(&bg, theme, session, place, stage, turn, scale);
+        let spin_id = egui::Id::unique("places_diorama_spin");
+        let mut spin = ctx
+            .data_mut(|d| d.get_temp::<StageSpin>(spin_id))
+            .unwrap_or_default();
+        if spin.place_focus != session.places_focus {
+            spin = StageSpin {
+                place_focus: session.places_focus,
+                ..Default::default()
+            };
+        }
+        // Let the player drag the diorama left and right with the pointer.
+        let (drag_dx, pointer_pos) = ctx.input(|i| {
+            let dragging = i.pointer.any_down()
+                && i.pointer
+                    .press_origin()
+                    .is_some_and(|p| stage.contains(p) && p.y < stage.bottom() - 170.0 * scale);
+            (
+                if dragging { i.pointer.delta().x } else { 0.0 },
+                i.pointer.hover_pos(),
+            )
+        });
+        if drag_dx.abs() > 0.0 {
+            if now - spin.touched_at > 4.0 {
+                spin.base_turn = auto_turn;
+            }
+            spin.offset = (spin.offset - f64::from(drag_dx) * 0.011).clamp(-3.2, 3.2);
+            spin.touched_at = now;
+        } else if now - spin.touched_at > 3.5 && spin.offset.abs() > 1e-3 {
+            spin.offset *= 0.94;
+        }
+        ctx.data_mut(|d| d.insert_temp(spin_id, spin));
+        let turn = if now - spin.touched_at <= 3.5 {
+            spin.base_turn + spin.offset
+        } else {
+            auto_turn + spin.offset
+        };
+        paint_place(&bg, theme, session, place, stage, turn, pointer_pos, scale);
     }
 
     paint_prompt_bar(
@@ -133,7 +179,7 @@ pub(super) fn draw_places(
     cmd
 }
 
-/// A row of the list with a small picture.
+/// A row of the list with a crisp miniature preview.
 fn place_row(
     ui: &mut Ui,
     theme: &UiTheme,
@@ -161,7 +207,7 @@ fn place_row(
         vec2(92.0 * scale, height - 10.0 * scale),
     );
     if let Some(relief) = &place.relief {
-        relief.paint(painter, &relief.view(picture, 0.9), 5);
+        relief.paint(painter, &relief.view(picture, 0.82), 4);
     }
     let left = picture.right() + 14.0 * scale;
     painter.text(
@@ -193,7 +239,16 @@ fn place_row(
     response
 }
 
-/// The model with its lines, over the name, character, numbers and drops.
+fn line_color(theme: &UiTheme, kind: LineKind) -> Color32 {
+    match kind {
+        LineKind::Freeride => theme.accent_warm(),
+        LineKind::Groomed => theme.accent(),
+        LineKind::Race => Color32::from_rgb(255, 96, 84),
+        LineKind::Park => Color32::from_rgb(255, 214, 78),
+    }
+}
+
+/// The model with its lifts, landmarks and lines, over the name, numbers and drops.
 fn paint_place(
     painter: &egui::Painter,
     theme: &UiTheme,
@@ -201,6 +256,7 @@ fn paint_place(
     place: &Place,
     stage: Rect,
     turn: f64,
+    pointer_pos: Option<Pos2>,
     scale: f32,
 ) {
     let columns = 2;
@@ -219,39 +275,148 @@ fn paint_place(
     );
     let text_h = 104.0 * scale + about.size().y + rows as f32 * row_h + credit_h;
     let (left, mut y) = (stage.left(), stage.bottom() - text_h);
+    let column = stage.width() / columns as f32;
+    let legend_top = y + 40.0 * scale + 22.0 * scale + about.size().y + 12.0 * scale + 20.0 * scale;
+
+    // Detect if the pointer is hovering a specific drop in the legend below.
+    let mut hovered_line = None;
+    if let Some(ptr) = pointer_pos {
+        for i in 0..place.lines.len() {
+            let row_rect = Rect::from_min_size(
+                pos2(
+                    left + (i / rows) as f32 * column,
+                    legend_top + (i % rows) as f32 * row_h,
+                ),
+                vec2(column - 6.0 * scale, row_h),
+            );
+            if row_rect.contains(ptr) {
+                hovered_line = Some(i);
+                break;
+            }
+        }
+    }
 
     let model = Rect::from_min_max(stage.min, pos2(stage.right(), y - 8.0 * scale));
     if let Some(relief) = &place.relief {
         let view = relief.view(model, turn);
+        // Subtle alpine atmosphere halo behind the model summit.
+        let glow_c = pos2(model.center().x, model.center().y - model.height() * 0.06);
+        painter.circle_filled(
+            glow_c,
+            model.width().min(model.height()) * 0.36,
+            Color32::from_rgba_unmultiplied(36, 92, 168, 22),
+        );
+
         relief.paint(painter, &view, 1);
-        let ink = theme.accent_warm();
-        for (_, line) in &place.lines {
+
+        // 1. Lift cables and towers suspended above the snow.
+        for lift in &place.lifts {
+            let steps = (lift.towers + 1).max(6);
+            let mut cable = Vec::with_capacity(steps + 1);
+            let rope_col = if lift.gondola {
+                Color32::from_rgba_unmultiplied(195, 220, 248, 155)
+            } else {
+                Color32::from_rgba_unmultiplied(145, 165, 192, 115)
+            };
+            for s in 0..=steps {
+                let t = s as f64 / steps as f64;
+                let xz = lift.from.lerp(lift.to, t);
+                let (ground, seen) = relief.ground(&view, xz.x, xz.y);
+                let end_taper = if s == 0 || s == steps { 0.35 } else { 1.0 };
+                let top = ground + DVec3::Y * (lift.height * end_taper);
+                let p_top = view.at(top);
+                cable.push(p_top);
+                if seen && (s == 0 || s == steps || s % 2 == 1) {
+                    painter.line_segment(
+                        [view.at(ground), p_top],
+                        Stroke::new(1.0 * scale, rope_col.gamma_multiply(0.65)),
+                    );
+                }
+            }
+            painter.add(Shape::line(cable, Stroke::new(1.1 * scale, rope_col)));
+        }
+
+        // 2. Huts, refuges, churches and summit landmarks.
+        for lm in &place.landmarks {
+            let (at, seen) = relief.ground(&view, lm.at.x, lm.at.y);
+            if !seen {
+                continue;
+            }
+            let pt = view.at(at + DVec3::Y * 3.0);
+            let col = if lm.shelter {
+                Color32::from_rgba_unmultiplied(255, 196, 98, 220)
+            } else {
+                Color32::from_rgba_unmultiplied(160, 234, 255, 200)
+            };
+            painter.circle_filled(pt, 2.2 * scale, col);
+        }
+
+        // 3. Ski routes with dark casing, occlusion dimming and hover emphasis.
+        for (idx, (_, line)) in place.lines.iter().enumerate() {
+            let kind = place
+                .line_kinds
+                .get(idx)
+                .copied()
+                .unwrap_or(LineKind::Freeride);
+            let active = hovered_line == Some(idx);
+            let dimmed = hovered_line.is_some() && !active;
+            let base_ink = line_color(theme, kind);
+            let ink = if dimmed {
+                base_ink.gamma_multiply(0.36)
+            } else {
+                base_ink
+            };
+            let width = if active { 2.9 } else { 1.85 } * scale;
+
             let points: Vec<_> = (line.iter())
                 .map(|p| {
                     let (at, seen) = relief.ground(&view, p.x, p.y);
-                    (view.at(at), seen)
+                    (view.at(at + DVec3::Y * 1.2), seen)
                 })
                 .collect();
-            // Faint where the ground hides it.
             let mut from = 0;
             for part in points.chunk_by(|a, b| a.1 == b.1) {
                 let to = (from + part.len()).min(points.len() - 1);
-                let path = points[from..=to].iter().map(|p| p.0).collect();
-                let ink = if part[0].1 {
+                let path: Vec<Pos2> = points[from..=to].iter().map(|p| p.0).collect();
+                let visible = part[0].1;
+                if visible && !dimmed {
+                    painter.add(Shape::line(
+                        path.clone(),
+                        Stroke::new(
+                            width + 1.8 * scale,
+                            Color32::from_rgba_unmultiplied(6, 13, 30, if active { 215 } else { 145 }),
+                        ),
+                    ));
+                }
+                let seg_ink = if visible {
                     ink
                 } else {
                     ink.gamma_multiply(0.22)
                 };
-                painter.add(Shape::line(path, Stroke::new(1.8 * scale, ink)));
+                painter.add(Shape::line(path, Stroke::new(width, seg_ink)));
                 from += part.len();
             }
         }
+
         let mut dots: Vec<Pos2> = (place.lines.iter())
-            .map(|(_, line)| view.at(relief.ground(&view, line[0].x, line[0].y).0))
+            .map(|(_, line)| view.at(relief.ground(&view, line[0].x, line[0].y).0 + DVec3::Y * 2.0))
             .collect();
         spread(&mut dots, 18.0 * scale);
-        for (n, &at) in (1..).zip(&dots) {
-            number(painter, theme, at, n, scale);
+        for (i, &at) in dots.iter().enumerate() {
+            let kind = place
+                .line_kinds
+                .get(i)
+                .copied()
+                .unwrap_or(LineKind::Freeride);
+            number_styled(
+                painter,
+                theme,
+                at,
+                i + 1,
+                line_color(theme, kind),
+                hovered_line == Some(i),
+                scale,
+            );
         }
     } else {
         painter.text(
@@ -300,19 +465,43 @@ fn paint_place(
         theme.accent(),
     );
     y += 20.0 * scale;
-    let column = stage.width() / columns as f32;
     for (i, (name, _)) in place.lines.iter().enumerate() {
+        let active = hovered_line == Some(i);
+        let kind = place
+            .line_kinds
+            .get(i)
+            .copied()
+            .unwrap_or(LineKind::Freeride);
         let at = pos2(
             left + (i / rows) as f32 * column + 8.0 * scale,
             y + ((i % rows) as f32 + 0.5) * row_h,
         );
-        number(painter, theme, at, i + 1, scale);
+        if active {
+            let hi = Rect::from_min_size(
+                pos2(at.x - 8.0 * scale, at.y - 0.5 * row_h),
+                vec2(column - 10.0 * scale, row_h),
+            );
+            painter.rect_filled(hi, 3.0 * scale, Color32::from_rgba_unmultiplied(42, 92, 160, 75));
+        }
+        number_styled(
+            painter,
+            theme,
+            at,
+            i + 1,
+            line_color(theme, kind),
+            active,
+            scale,
+        );
         painter.text(
             at + vec2(16.0 * scale, 0.0),
             Align2::LEFT_CENTER,
             name,
             FontId::proportional(13.0 * scale),
-            theme.text_primary(),
+            if active {
+                line_color(theme, kind)
+            } else {
+                theme.text_primary()
+            },
         );
     }
     if !place.credit.is_empty() {
@@ -348,20 +537,29 @@ fn spread(dots: &mut [Pos2], room: f32) {
     }
 }
 
-/// A numbered dot, on the model and in the list of drops.
-fn number(painter: &egui::Painter, theme: &UiTheme, at: Pos2, n: usize, scale: f32) {
-    painter.circle(
-        at,
-        8.0 * scale,
-        theme.text_dark(),
-        Stroke::new(1.4 * scale, theme.accent_warm()),
-    );
+fn number_styled(
+    painter: &egui::Painter,
+    theme: &UiTheme,
+    at: Pos2,
+    n: usize,
+    ring: Color32,
+    active: bool,
+    scale: f32,
+) {
+    let r = if active { 9.2 } else { 8.0 } * scale;
+    let fill = if active { ring } else { theme.text_dark() };
+    let text = if active {
+        theme.text_dark()
+    } else {
+        theme.text_primary()
+    };
+    painter.circle(at, r, fill, Stroke::new(1.5 * scale, ring));
     painter.text(
         at,
         Align2::CENTER_CENTER,
         n,
         FontId::proportional(10.5 * scale),
-        theme.text_primary(),
+        text,
     );
 }
 
