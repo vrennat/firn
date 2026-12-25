@@ -75,8 +75,22 @@ pub struct RideTuning {
     /// side of what the turn asks for, that is left alone, rad, how firmly the rest
     /// is taken back, 1/s² and 1/s, and the hardest, rad/s².
     pub catch: [f64; 5],
+    /// Pull of slope and bend together, g, from which all that grows with it. A
+    /// body topples faster the harder it is pressed into the snow.
+    pub heavy: f64,
+    /// Level share of the wall's normal at which the skier begins to stand square to
+    /// the wall instead of leaning into the turn, and does so fully.
+    pub stand: [f64; 2],
     /// Seconds that this goes on after the bend.
     pub calm: f64,
+    /// Direction across the floor, degrees off straight down the pipe, from which
+    /// the skier begins to be carried on to the wall ahead, and always is. The
+    /// stick may then ask for anything: it turns them again on the wall.
+    pub carry: [f64; 2],
+    /// Metres before the walls of a pipe sink at its end from which the skier begins
+    /// to be turned down and out of it, and always is, and how far off straight
+    /// down they may still go there, degrees.
+    pub exit: [f64; 3],
     /// Turning in the air: how firmly the body follows, 1/s and 1/s, and the
     /// hardest it is turned, rad/s².
     pub turn: [f64; 3],
@@ -104,7 +118,11 @@ impl Default for RideTuning {
             upright: 0.9,
             greet: [0.18, 0.8],
             catch: [0.28, 0.1, 60.0, 8.0, 30.0],
+            heavy: 2.2,
+            stand: [0.6, 0.25],
             calm: 0.5,
+            carry: [10.0, 20.0],
+            exit: [14.0, 2.0, 32.0],
             turn: [10.0, 18.0, 30.0],
         }
     }
@@ -234,7 +252,8 @@ impl Ride {
         self.gives = (1.0 - least) * smoothstep(from, to, spot.normal.y);
         self.stick = Some(steer(t, &spot, ankles, stick));
         let bent = smoothstep(0.15, 0.6, spot.bend * climb * climb / G);
-        self.shaken = fmax(bent, self.shaken - dt / t.calm);
+        let sheer = smoothstep(t.stand[0], t.stand[1], spot.normal.y);
+        self.shaken = fmax(fmax(bent, sheer), self.shaken - dt / t.calm);
         self.tip = catch(t, s, &spot, ankles, climb) * self.shaken;
         self.legs = Some(legs(t, &s.tune, &spot, ankles, s.velocity().length()));
     }
@@ -265,6 +284,9 @@ impl Ride {
 fn catch(t: &RideTuning, s: &Skier, spot: &Spot, v: DVec3, climb: f64) -> DVec3 {
     let ahead = v.reject_from(spot.normal).normalize_or(DVec3::ZERO);
     let [slack, aside, firm, calm, most] = t.catch;
+    let pull = spot.normal.y + spot.bend * climb * climb / G;
+    let more = fmax(pull / t.heavy, 1.0);
+    let (firm, calm, most) = (firm * more, calm * sqrt(more), most * more);
     // Pitching forward turns round this.
     let axis = spot.normal.cross(ahead);
     let bend = spot.normal.cross(-spot.up) * (spot.bend * climb);
@@ -280,7 +302,9 @@ fn catch(t: &RideTuning, s: &Skier, spot: &Spot, v: DVec3, climb: f64) -> DVec3 
         )
     };
     let right = ahead.cross(spot.normal);
-    let side = body.dot(right) - sin(s.control.lean);
+    // Nothing to lean on where the wall stands up straight.
+    let lean = s.control.lean * smoothstep(t.stand[1], t.stand[0], spot.normal.y);
+    let side = body.dot(right) - sin(lean);
     axis * back(body.dot(ahead), slack, trunk.dot(ahead) - bend.dot(axis))
         + ahead * back(side, aside, trunk.dot(right) - bend.dot(ahead))
 }
@@ -295,10 +319,45 @@ fn angle(spot: &Spot, v: DVec3) -> f64 {
 /// floor after it does that by itself.
 fn steer(t: &RideTuning, spot: &Spot, v: DVec3, stick: f64) -> f64 {
     let speed = v.length();
-    if speed < 2.0 || stick == 0.0 || spot.top < 0.8 {
+    if speed < 2.0 || spot.top < 0.8 {
         return stick;
     }
     // Positive turns up the wall, toward it.
+    let left = spot.normal.cross(spot.down).dot(spot.up);
+    let toward = -left.signum();
+    let way = angle(spot, v);
+    let on_wall = smoothstep(0.05, 0.3, spot.height / spot.top);
+    let deg = PI / 180.0;
+    // On the way across they go on to the other wall, whatever the stick says.
+    // Up there it counts again.
+    let going = smoothstep(t.carry[0] * deg, t.carry[1] * deg, fabs(way));
+    let low = if way > 0.0 { 1.0 - on_wall } else { 1.0 };
+    let carried = going * low * sheer(t, spot);
+    let ahead = toward * way.signum();
+    let [from, to, most] = t.exit;
+    let ending = smoothstep(from, to, spot.left) * low;
+    if ending > 0.0 {
+        let room = (most * deg - fabs(way)) * t.steer;
+        let out = ahead * fmax(fmin(stick * ahead, room), -1.0);
+        return lerp(keep(t, spot, v, stick), out, ending);
+    }
+    if stick * ahead <= 0.0 && carried > 0.0 {
+        let own = if on_wall > 0.0 || carried < 1.0 {
+            keep(t, spot, v, stick)
+        } else {
+            0.0
+        };
+        return lerp(own, keep(t, spot, v, ahead), carried);
+    }
+    keep(t, spot, v, stick)
+}
+
+/// The stick as asked for, but not farther than that way.
+fn keep(t: &RideTuning, spot: &Spot, v: DVec3, stick: f64) -> f64 {
+    if stick == 0.0 {
+        return stick;
+    }
+    let speed = v.length();
     let left = spot.normal.cross(spot.down).dot(spot.up);
     let toward = -left.signum();
     let way = angle(spot, v);

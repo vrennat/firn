@@ -319,6 +319,20 @@ pub(super) fn draw_skiing(
             ],
             scale,
         );
+    } else if session.lap_over() {
+        // Shown to everybody: nobody should have to ask what to do down here.
+        paint_prompt_bar(
+            ctx,
+            theme,
+            device,
+            session.pad_style(),
+            &[
+                (PromptGlyph::HoldRestart, "Again from the Top"),
+                (PromptGlyph::LookBack, "Look Back"),
+                (PromptGlyph::Pause, "Pause"),
+            ],
+            scale,
+        );
     } else if session.settings.button_hints {
         // How to ski comes first: nobody should have to look that up.
         let mut items = vec![(PromptGlyph::Turn, "Turn")];

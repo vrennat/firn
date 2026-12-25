@@ -160,6 +160,65 @@ fn hands_off_stands_too() {
     assert!(falls.is_empty(), "{falls:?}");
 }
 
+/// Playtest, 2026-12-24, on a run from 8.6 to 16 s: at 11 m/s across the floor, full
+/// stick for the coming wall long before it, then left and right in turn. That
+/// went straight down the middle for 90 m. Now it gets up a wall.
+#[test]
+fn a_stick_pressed_too_early_still_reaches_the_wall() {
+    // Seconds that each is held, as they were then.
+    let pressed = [
+        (1.0, 1.5),
+        (0.0, 0.25),
+        (-1.0, 1.0),
+        (1.0, 0.3),
+        (-1.0, 0.5),
+        (1.0, 0.25),
+        (-0.5, 0.4),
+        (1.0, 0.25),
+        (-0.7, 0.5),
+        (1.0, 1.5),
+    ];
+    let highest = |tune: SkierTuning, turned: f64| {
+        let hill = superpipe();
+        let mut sim = Sim::with_tuning(&hill, start(12.6, turned * 58.0), Setup::default(), tune);
+        let (mut top, mut left) = (0f64, 0.0);
+        let mut keys = pressed.iter();
+        let mut stick = 0.0;
+        for _ in 0..6_400 {
+            left -= TICK;
+            if left <= 0.0 {
+                (stick, left) = keys.next().copied().unwrap_or((0.0, 9.0));
+            }
+            let input = InputFrame::from_axes(turned * stick, 0.0, 0.0, 0.0, Buttons::default());
+            sim.step(&hill, &input);
+            assert!(
+                sim.fall().is_none(),
+                "falls at {:.1} s",
+                sim.snapshot().time
+            );
+            let s = sim.snapshot();
+            if let Some(spot) = hill.spot((s.boots[0].p + s.boots[1].p) * 0.5) {
+                top = top.max(spot.height);
+            }
+        }
+        top
+    };
+    let mut before = SkierTuning::default();
+    before.ride.carry = [400.0, 401.0];
+    for turned in [1.0, -1.0] {
+        let (now, then) = (
+            highest(SkierTuning::default(), turned),
+            highest(before.clone(), turned),
+        );
+        println!("{now:.1} m up the wall, {then:.1} m before");
+        assert!(now > 5.0, "only {now:.1} m up a wall");
+        assert!(
+            then < 4.0,
+            "the old way got {then:.1} m up, so this shows nothing"
+        );
+    }
+}
+
 /// Legs that work with the bend give a slow skier height. 0.18 m a wall when this
 /// was written.
 #[test]

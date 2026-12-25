@@ -176,6 +176,13 @@ impl GameSession {
         );
     }
 
+    /// On the way out at the end of a line that is skied over and over.
+    pub fn lap_over(&self) -> bool {
+        let at = self.last_snapshot.com;
+        let lap = self.ride.hill.world().and_then(|w| w.lap(at.x, at.z));
+        self.ride.pin().is_none() && lap.is_some_and(|l| l.over)
+    }
+
     pub(super) fn step_look_back(
         &mut self,
         dt_clamped: f64,

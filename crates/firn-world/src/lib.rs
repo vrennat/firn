@@ -4,6 +4,7 @@
 pub use firn_sim;
 pub mod course;
 mod generate;
+mod laps;
 mod markers;
 mod miniature;
 mod mountain;
@@ -55,6 +56,7 @@ use firn_sim::{
     transition::Shapes,
 };
 use glam::DVec3;
+pub use laps::Lap;
 pub use maps::Land;
 use sample::Sample;
 pub use snow::WeatherBake;
@@ -312,7 +314,7 @@ impl Terrain for World {
         let courses = &self.mountain().courses;
         match courses.iter().find(|c| c.holds(x, z)) {
             Some(course) => Some(course.spawn()),
-            None => Some(self.park()?.again(x, z)),
+            None => (self.next_lap(x, z)).or_else(|| Some(self.park()?.again(x, z))),
         }
     }
     fn valley(&self) -> Option<f64> {
