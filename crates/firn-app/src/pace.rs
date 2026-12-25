@@ -45,6 +45,7 @@ impl Clock {
 
 /// Draws every refresh of the screen, or every second one when the machine
 /// cannot keep up. A mix of the two is seen as stutter, more than a steady 60.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub struct Pace {
     half: bool,
     late: f64,
@@ -56,11 +57,15 @@ pub struct Pace {
 
 /// How much of its time the graphics chip still needs for the smallest picture
 /// that is shown at the full rate.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 const SHRUNK: f64 = 0.75;
 /// The share of late frames, over about a second, that is too much.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 const TOO_MANY: f64 = 0.12;
+#[cfg(any(not(target_arch = "wasm32"), test))]
 const FIRST_TRY: f64 = 4.0;
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 impl Default for Pace {
     fn default() -> Self {
         Self {
@@ -73,10 +78,22 @@ impl Default for Pace {
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 impl Pace {
     /// Time from one frame to the next, s.
     pub fn room(&self, refresh: f64) -> f64 {
         if self.half { 2.0 * refresh } else { refresh }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Forces half refresh on a high-refresh screen (e.g. 60 Hz on a 120 Hz panel).
+    pub fn force_sixty(&mut self, refresh: f64) {
+        self.half = refresh <= 0.0101;
+        self.late = 0.0;
+        self.calm = 0.0;
     }
 
     /// Takes the time since the last frame, what the processor and the graphics
@@ -89,7 +106,7 @@ impl Pace {
         }
         let share = (dt / 1.0).min(1.0);
         if self.half {
-            let room = cpu.max(gpu * SHRUNK) < refresh * 0.8;
+            let room = cpu.max(gpu * SHRUNK) < refresh * 0.88;
             self.calm = if room { self.calm + dt } else { 0.0 };
             if self.calm > self.patience {
                 *self = Self {
@@ -102,10 +119,12 @@ impl Pace {
         let late = f64::from(dt > refresh * 1.5);
         self.late += (late - self.late) * share;
         self.calm += dt;
-        if self.late > TOO_MANY {
-            // It did not last: wait longer before the next try.
+        // Give dynamic resolution ~0.35 s to settle before dropping to half rate.
+        if self.calm > 0.35 && self.late > TOO_MANY {
+            // It did not last: wait longer before the next try, capped at 8 s so
+            // transient background load never pins a 120 Hz run at 60 fps.
             self.patience = if self.calm < 8.0 {
-                (self.patience * 2.0).min(60.0)
+                (self.patience * 1.5).min(8.0)
             } else {
                 FIRST_TRY
             };
@@ -135,9 +154,9 @@ impl Pace {
 /// reason leaves it alone: a smaller picture would not make that faster.
 #[derive(Default)]
 pub struct Budget {
-    heavy: u8,
-    light: u16,
-    late: u8,
+    heavy: f32,
+    light: f32,
+    late: f32,
 }
 
 const SMALLEST: f32 = 0.5625;
@@ -162,44 +181,49 @@ impl Budget {
         if !c.dynamic || c.era {
             return;
         }
+        let step = (dt as f32).clamp(0.001, 0.1);
         let Some(ms) = gpu_ms else {
             // Browsers do not say what a frame cost. Go by late frames.
             self.late = if dt > 0.0185 {
-                self.late + 1
+                self.late + step
             } else {
-                self.late.saturating_sub(1)
+                (self.late - step).max(0.0)
             };
-            if self.late >= 6 {
+            if self.late >= 0.11 {
                 c.scale = (c.scale * 0.9).max(SMALLEST.min(c.scale));
                 c.particles = (c.particles * 0.75).max(0.25);
                 *self = Self::default();
             } else {
-                self.light = if self.late == 0 { self.light + 1 } else { 0 };
-                self.grow(150, c);
+                self.light = if self.late == 0.0 {
+                    self.light + step
+                } else {
+                    0.0
+                };
+                self.grow(2.35, c);
             }
             return;
         };
         let (most, aim, smallest) = limits(room);
         self.heavy = if ms > most {
-            self.heavy + 1
+            self.heavy + step
         } else {
-            self.heavy.saturating_sub(1)
+            (self.heavy - step).max(0.0)
         };
-        self.light = if ms < aim { self.light + 1 } else { 0 };
-        if self.heavy >= 6 {
+        self.light = if ms < aim { self.light + step } else { 0.0 };
+        if self.heavy >= 0.048 {
             let fit = (aim / ms).sqrt().clamp(0.8, 0.95);
             c.scale = (c.scale * fit).max(smallest.min(c.scale));
             c.particles = (c.particles * 0.75).max(0.25);
             *self = Self::default();
         }
-        self.grow(40, c);
+        self.grow(0.62, c);
     }
 
-    fn grow(&mut self, after: u16, c: &mut RenderSettings) {
+    fn grow(&mut self, after: f32, c: &mut RenderSettings) {
         if self.light >= after {
             c.scale = (c.scale + 0.03125).min(1.0);
             c.particles = (c.particles + 0.0625).min(1.0);
-            self.light = 0;
+            self.light = 0.0;
         }
     }
 }
