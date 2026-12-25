@@ -2,7 +2,8 @@
 //! player's camera: `firn-app --capture walls-1 --mountain halfmoon --out DIR`.
 //! `FROM` and `TO` are seconds, `EVERY` the step between frames and `KEY` how hard
 //! the keys are pressed. All frames go into one sheet, `ACROSS` in a row. With
-//! `HUD=1` the last frame is also drawn with what the player reads over it, and with
+//! `COST=1` it keeps no pictures but times every frame, and with `HUD=1` the last frame
+//! is also drawn with what the player reads over it, and with
 //! `EYE=along,left,up` the camera stands there from the skier instead, m.
 use super::{Gpu, Renderer, Ride, read_pixels, save};
 use crate::{
@@ -19,7 +20,7 @@ use firn_sim::{
     weather::presets,
 };
 use glam::DVec3;
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 pub(super) fn run(
     place: &std::sync::Arc<firn_world::Mountain>,
@@ -64,14 +65,20 @@ pub(super) fn run(
     let extent = texture.size();
     let size = [extent.width, extent.height];
     let mut shots = Vec::new();
+    let cost = std::env::var_os("COST").is_some();
+    // Simulation, graphics card and the whole frame, ms.
+    let mut times: [Vec<f64>; 3] = Default::default();
     let mut next = from;
     let ticks = 16;
     for _ in 0..(to / (ticks as f64 * TICK)) as usize + 1 {
+        let began = Instant::now();
+        let ms = || began.elapsed().as_secs_f64() * 1e3;
         for _ in 0..ticks {
             let input = rider.press(ride.snapshot(), &*ride.hill);
             ride.advance(TICK, input);
         }
         let s = ride.snapshot().clone();
+        let sim = ms();
         let dt = ticks as f64 * TICK;
         let mut view = camera.update(&s, &*ride.hill, dt, Default::default(), Default::default());
         if let Some([along, left, up]) = eye.as_deref() {
@@ -84,8 +91,25 @@ pub(super) fn run(
         if s.time + 2.0 < from {
             continue;
         }
+        let timed = cost && s.time >= from;
+        if timed {
+            renderer.timer = crate::timing::Timer::new(&gpu.device);
+        }
         renderer.draw(gpu, &target, size, &mut ride, &s, view);
         (gpu.device.poll(wgpu::PollType::wait_indefinitely())).map_err(|e| e.to_string())?;
+        if timed {
+            let whole = ms();
+            let mut timer = renderer.timer.take().ok_or("GPU timestamps unavailable")?;
+            timer.resolve_ready(gpu);
+            (gpu.device.poll(wgpu::PollType::wait_indefinitely())).map_err(|e| e.to_string())?;
+            // A frame now and then comes back without its clock. Leave it out.
+            if let Some(span) = timer.span_ms() {
+                for (all, ms) in times.iter_mut().zip([sim, f64::from(span), whole]) {
+                    all.push(ms);
+                }
+            }
+            continue;
+        }
         if s.time >= next && s.time <= to + dt {
             next += every;
             let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
@@ -105,6 +129,22 @@ pub(super) fn run(
             );
             shots.push(read_pixels(gpu, texture, extent));
         }
+    }
+    for (name, all) in ["simulation", "graphics card", "whole frame"]
+        .iter()
+        .zip(&mut times)
+    {
+        all.sort_by(f64::total_cmp);
+        let at = |share: f64| all.get((all.len() as f64 * share) as usize).copied();
+        if let (Some(half), Some(most), Some(worst)) = (at(0.5), at(0.95), at(0.99)) {
+            println!(
+                "{name:14} p50 {half:6.2} p95 {most:6.2} p99 {worst:6.2} ms, {} frames",
+                all.len()
+            );
+        }
+    }
+    if cost {
+        return Ok(());
     }
     if std::env::var_os("HUD").is_some() {
         let mut game = GameSession::new_sync(UserSettings::default(), true)?;
