@@ -139,8 +139,8 @@ Robots also race the clock on both courses of Clatter Hill, see
 cargo run --release -p firn-world --example course
 ```
 
-The game has four mountains, two parks and a race hill, and room for more:
-[docs/places.md](docs/places.md) lists them and plans twelve, [docs/mountains.md](docs/mountains.md) explains their files.
+The game has 25 places, 11 mountains and 14 parks, and room for more:
+[docs/places.md](docs/places.md) describes the first of them, [docs/mountains.md](docs/mountains.md) explains their files.
 To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
 start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
 
