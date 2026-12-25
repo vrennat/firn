@@ -117,7 +117,7 @@ lines). Without those flags no port opens and nothing about the network runs.
 
 - **What is sent.** A greeting every 2 s: version, a number for the mountain and
   its snow, the mountain's id, weather, skis and clothes. 20 times a second a
-  pose: at most 460 bytes. With the tracks it is 6.8 kB/s skiing and 8.1 kB/s with falls.
+  pose: at most 471 bytes. With the tracks it is 6.8 kB/s skiing and 8.1 kB/s with falls.
   No name.
 - **Tracks.** Each game cuts the track of its own skis out of their poses and sends
   the pieces in numbered messages. The other side says up to which number it has
