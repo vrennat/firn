@@ -56,6 +56,7 @@ pub struct Light {
     pub layout: BindGroupLayout,
     pub group: BindGroup,
     pub place: Vec4,
+    pub trees: f32,
 }
 impl Light {
     pub fn new(d: &Device) -> Self {
@@ -105,18 +106,22 @@ impl Light {
             layout,
             group,
             place: OPEN,
+            trees: -1.,
         }
     }
     /// No distant shadows: for a hill without a baked map.
     pub fn open_sky(&mut self, d: &Device) {
         self.group = Self::bind_map(d, &self.layout, &self.atlas, &self.clear);
         self.place = OPEN;
+        self.trees = -1.;
     }
-    /// The map holds blocked sunlight, forest and pistes over a square of `size`
-    /// metres that lies `lift` metres higher than the first mountain.
-    pub fn baked(&mut self, d: &Device, map: &TextureView, lift: f32, size: f32) {
+    /// The map holds blocked sunlight, forest, pistes and sky-view occlusion
+    /// over a square of `size` metres that lies `lift` metres higher than the
+    /// first mountain.
+    pub fn baked(&mut self, d: &Device, map: &TextureView, lift: f32, size: f32, trees: u8) {
         self.group = Self::bind_map(d, &self.layout, &self.atlas, map);
         self.place = Vec4::new(lift, size, 1. / size, 1. / size);
+        self.trees = f32::from(trees) / 255.;
     }
     fn bind_map(
         d: &Device,
@@ -140,10 +145,10 @@ impl Light {
             ],
         )
     }
-    pub fn matrices(sun: Vec3, eye: Vec3) -> [Mat4; 2] {
+    pub fn matrices(sun: Vec3, eye: Vec3, near_radius: f32) -> [Mat4; 2] {
         let x = sun.cross(Vec3::Y).normalize();
         let y = x.cross(sun);
-        [11., 88.].map(|radius| {
+        [near_radius, 88.].map(|radius| {
             let row = |axis: Vec3| {
                 let u = axis.dot(eye) / radius;
                 (axis / radius).extend(u - (u * 768.).round() / 768.)

@@ -286,10 +286,11 @@ impl Objects {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
+                let phase = (flag.foot.x * 0.73 + flag.foot.z * 1.19) as f32;
                 batches[PROPS + usize::from(flag.cliff)].push([
                     p.extend(1.),
                     Vec4::new(flag.out.x, flag.out.y, 0., fade),
-                    Vec4::new(-1., 0., 0., 0.),
+                    Vec4::new(-1., 0.35, -0.35, phase),
                 ]);
             }
         }

@@ -243,6 +243,14 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
         let near = exp(-seam * select(130., 75., weave == NYLON));
         let pucker = noise(vec2f(at.x * 95., at.y * 95.));
         h += near * (select(.0009, .0024, weave == NYLON) * pucker - .0014);
+        // High-speed airflow sets loose shell panels into travelling micro-ripples.
+        if frame.look.x >= .5 {
+            let flutter = saturate((skier.state.y - 5.) / 24.) * (.28 + .72 * saturate(edge.w));
+            if flutter > 0. {
+                let phase = frame.eye.w * (18. + .55 * skier.state.y) - at.y * 28. + noise(at * 13.) * 4.5;
+                h += .0016 * flutter * sin(phase);
+            }
+        }
     }
     if fine > 0. {
         if weave == KNIT {
@@ -259,18 +267,48 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
     return h;
 }
 
-// What a shiny thing on a snowy mountain mirrors: sky, far ridges and snow.
+// What a shiny thing on a snowy mountain mirrors: sky, sun, treeline, far ridges and snow.
 fn around(d: vec3f, rough: f32) -> vec3f {
     let up = d.y;
     let lon = atan2(d.x, d.z);
-    let zenith = mix(vec3f(.05, .15, .55), frame.ambient.rgb, frame.sun.w);
-    let low = mix(vec3f(.50, .74, 1.05), frame.ambient.rgb * 1.2, frame.sun.w);
-    let sky = mix(low, zenith, smoothstep(0., .75, up));
-    let ridge = .05 + .13 * noise(vec2f(lon * 2.3 + 9., 2.)) + .05 * noise(vec2f(lon * 7.1, 7.));
-    let rock = mix(vec3f(.17, .23, .36), vec3f(.62, .74, .95), noise(vec2f(lon * 13., up * 26.)));
-    let ground = (frame.ambient.rgb * .75 + frame.direct.rgb * .36 * saturate(frame.sun.y + .25)) * vec3f(.86, .94, 1.);
-    let soft = .012 + rough * .35;
-    let far = mix(rock, sky, smoothstep(ridge - soft, ridge + soft, up));
+    if frame.look.x < .5 {
+        let zenith = mix(vec3f(.05, .15, .55), frame.ambient.rgb, frame.sun.w);
+        let low = mix(vec3f(.50, .74, 1.05), frame.ambient.rgb * 1.2, frame.sun.w);
+        let sky = mix(low, zenith, smoothstep(0., .75, up));
+        let ridge = .05 + .13 * noise(vec2f(lon * 2.3 + 9., 2.)) + .05 * noise(vec2f(lon * 7.1, 7.));
+        let rock = mix(vec3f(.17, .23, .36), vec3f(.62, .74, .95), noise(vec2f(lon * 13., up * 26.)));
+        let ground = (frame.ambient.rgb * .75 + frame.direct.rgb * .36 * saturate(frame.sun.y + .25)) * vec3f(.86, .94, 1.);
+        let soft = .012 + rough * .35;
+        let far = mix(rock, sky, smoothstep(ridge - soft, ridge + soft, up));
+        return mix(ground, far, smoothstep(-soft, soft, up + .02));
+    }
+    let mu = saturate(dot(d, frame.sun.xyz));
+    let u = 31. * sqrt(saturate(up));
+    let idx = min(30u, u32(u));
+    let lut = mix(frame.sky[idx].xyz, frame.sky[idx + 1u].xyz, u - f32(idx)) * vec3f(.36, .81, 2.6);
+    let haze = exp(-max(up, 0.) * 11.);
+    let clearSky = mix(mix(vec3f(.014, .062, .35), vec3f(.44, .84, 1.32), haze), lut, .26)
+        + vec3f(.55, .72, .92) * .35 * pow(mu, 8.);
+    let sky = mix(clearSky, overcastSky(d, mu), frame.sun.w);
+
+    let ridge = .055 + .14 * noise(vec2f(lon * 2.3 + 9., 2.)) + .055 * noise(vec2f(lon * 7.1, 7.));
+    let azSun = saturate(dot(normalize(vec2f(d.x, d.z) + vec2f(1e-4)), normalize(frame.sun.xz + vec2f(1e-4))) * .55 + .45);
+    let strata = noise(vec2f(lon * 13., up * 26.));
+    let snowPeak = (frame.ambient.rgb * .85 + frame.direct.rgb * (.25 + .65 * azSun) * (1. - frame.sun.w * .8)) * vec3f(.88, .95, 1.);
+    let darkCrag = vec3f(.08, .12, .22) + frame.ambient.rgb * .28;
+    var farFace = mix(darkCrag, snowPeak, smoothstep(.28, .68, strata + up * .8));
+
+    // Nearby forest silhouette reflected in goggles when skiing among trees.
+    let forest = terrainMap(vec3f(0.)).y * (1. - bareLand());
+    if forest > .05 {
+        let crown = .03 + .11 * forest * (.55 + .45 * noise(vec2f(lon * 19., 4.)));
+        let pineCol = (vec3f(.02, .065, .06) + vec3f(.22, .30, .38) * strata * .4) * (frame.ambient.rgb * 1.4 + frame.direct.rgb * .22);
+        farFace = mix(farFace, pineCol, (1. - smoothstep(crown - .02 - rough * .18, crown + .02 + rough * .18, up)) * saturate(forest * 1.4));
+    }
+
+    let ground = (frame.ambient.rgb * .80 + frame.direct.rgb * .40 * saturate(frame.sun.y + .22)) * vec3f(.87, .945, 1.);
+    let soft = .010 + rough * .34;
+    let far = mix(farFace, sky, smoothstep(ridge - soft, ridge + soft, up));
     return mix(ground, far, smoothstep(-soft, soft, up + .02));
 }
 
@@ -352,9 +390,10 @@ struct Shade {
         dye *= .72 + .56 * mix(.5, strand, saturate(1.5 - w * 500.));
     }
 
-    // Snow lies where it can: on what faces up, in folds and on edges, first
-    // as dust and then in clumps. It follows the cloth, not the air.
-    let load = skier.origin.w * t.state.y;
+    // Snow lies where it can: powder spray cakes boots, cuffs and shins most,
+    // whereas a tumble cakes shoulders, back and helmet too.
+    let sprayBias = mix(smoothstep(.36, -.52, t.bind.y) * 1.15 + .24, 1., skier.state.z);
+    let load = skier.origin.w * t.state.y * mix(1., sprayBias, frame.look.x);
     var snow = 0.;
     var lump = 1.;
     if load > .004 {
@@ -380,9 +419,11 @@ struct Shade {
     let ndl = dot(n, sun);
     let storm = frame.sun.w;
     let shut = open * hollow;
+    let svf = terrainSky(t.p);
+    let lampLight = warmLamps(t.p, n, gloss);
     // Snow all around lights the skier from below nearly as much as the sky.
-    let sky = mix(vec3f(.23, .31, .50), frame.ambient.rgb, storm) * (.50 + .50 * (n.y * .5 + .5));
-    let bounce = vec3f(.72, .83, .98) * (.5 - .5 * n.y) * (.26 + .34 * lit) * (1. - storm * .5);
+    let sky = mix(vec3f(.23, .31, .50), frame.ambient.rgb, storm) * svf * (.50 + .50 * (n.y * .5 + .5));
+    let bounce = vec3f(.72, .83, .98) * (.5 - .5 * n.y) * (.26 + .34 * lit * svf) * (1. - storm * .5);
     let fill = (sky + bounce) * shut;
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
@@ -395,16 +436,16 @@ struct Shade {
         let coat = mix(m.main, m.second + vec3f(.10, .02, .16), .55 * pow(1. - ndv, 1.5));
         var seen = around(r, 0.) * mix(coat * 1.5 + .04, vec3f(1.), pow(1. - ndv, 5.));
         let glare = pow(saturate(dot(r, sun)), 900.) * 14. + pow(saturate(dot(r, sun)), 60.) * .55;
-        seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3);
-        var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit) + seen * glass * (.55 + .45 * open) * 1.45;
-        c = mix(c, clinging(n, lit, open, lump), snow);
+        seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
+        var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;
+        c = mix(c, clinging(n, lit, open * svf, lump) + vec3f(.86, .92, .98) * lampLight * .6, snow);
         return Shade(vec4f(air(t.p, c), 0.), veil(t.pos));
     }
 
     // Pile and folds let a little sun around the edge.
     let wrap = select(select(.10, .28, m.sheen > .4), .34, weave == SKIN);
     let key = frame.direct.rgb * 1.2 * saturate((ndl + wrap) / (1. + wrap)) * lit * mix(1., hollow, .5);
-    var c = dye * (fill + key);
+    var c = dye * (fill + key + lampLight);
     if weave == SKIN {
         // Blood under the skin warms the edge of the shadow.
         c += dye * vec3f(.34, .07, .03) * frame.direct.rgb * lit * saturate(.45 - abs(ndl - .05));
@@ -427,12 +468,12 @@ struct Shade {
         if smooth_ > 0. {
             let r = reflect(-v, n);
             let edge = tint + (1. - tint) * pow(1. - ndv, 5.) * .8;
-            c = c * (1. - metal) + around(r, 1. - gloss) * edge * smooth_ * shut;
+            c = c * (1. - metal) + (around(r, 1. - gloss) + lampLight * .45) * edge * smooth_ * shut;
         }
     }
     // Light caught in the pile of cloth at a slant.
     let fuzz = m.sheen * pow(1. - ndv, 3.);
-    c += mix(dye, vec3f(.6, .75, 1.), .45) * fuzz * (fill + .35 * frame.direct.rgb * lit * saturate(ndl + .5));
-    c = mix(c, clinging(n, lit, open, lump), snow);
+    c += mix(dye, vec3f(.6, .75, 1.), .45) * fuzz * (fill + .35 * frame.direct.rgb * lit * saturate(ndl + .5) + .3 * lampLight);
+    c = mix(c, clinging(n, lit, open * svf, lump) + vec3f(.86, .92, .98) * lampLight * .6, snow);
     return Shade(vec4f(air(t.p, c), 0.), veil(t.pos));
 }

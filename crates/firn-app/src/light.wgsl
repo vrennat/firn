@@ -18,11 +18,21 @@ struct Frame {
     viewport: vec4f,
     skiContacts: array<array<vec4f,2>,2>,
     lens: vec4f,
-    // The picture since 2026-12-24, 1, or the classic one, 0.
+    // x: the picture since 2026-12-24 (1) or classic (0); yz: wind (m/s); w: tree line code.
     look: vec4f,
+    // Closest warm lanterns and mountain buildings: (rel_x, rel_y, rel_z, strength), 0-terminated.
+    lamps: array<vec4f, 16>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(6) var bilinear: sampler;
+@group(0) @binding(7) var grains: texture_2d<f32>;
+
+// Four uncorrelated C1-smooth value fields in one hardware-filtered texture tap.
+fn field(p: vec2f) -> vec4f {
+    let f = fract(p);
+    return textureSampleLevel(grains, bilinear, (floor(p) + .5 + f * f * (3. - 2. * f)) / 512., 0.);
+}
 
 // Where a point, from the camera in world axes, lands on the picture. Everything
 // that is drawn has to go through here, or it stands beside the ground it is on
@@ -39,10 +49,7 @@ fn hash(p: vec2f) -> f32 {
 }
 
 fn noise(p: vec2f) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3. - 2. * f);
-    return mix(mix(hash(i), hash(i + vec2f(1, 0)), u.x), mix(hash(i + vec2f(0, 1)), hash(i + 1.), u.x), u.y);
+    return field(p).x;
 }
 
 // How much of the sun a slope takes, by the cosine between them. The classic
@@ -61,31 +68,113 @@ fn skyOn(n: vec3f) -> f32 {
 // The sun mirrored in the snow. `facing` is the cosine between the slope and
 // the direction half way from the eye to the sun, `patches` a noise from 0 to 1.
 // Hard snow is no mirror: glazed patches flash, the frost between them does not,
-// and the glare fades out over many degrees. The classic one is an even strip.
+// and dual-lobe GGX tails fade smoothly across many degrees.
 fn glare(facing: f32, gloss: f32, patches: f32) -> vec3f {
     let g = saturate(gloss);
     if frame.look.x < .5 {return vec3f(pow(facing, mix(24., 155., g)) * (.14 + gloss * 2.));}
-    let skirt = pow(facing, mix(16., 34., g)) * (.07 + .17 * g);
-    let core = pow(facing, mix(50., 170., g)) * .30 * g;
-    return frame.direct.rgb * (skirt + core) * (.25 + 1.6 * smoothstep(.34, .72, patches));
+    let f2 = facing * facing;
+    let a1 = mix(.16, .065, g);
+    let a2 = mix(.028, .0055, g);
+    let d1 = (a1 * a1) / pow(f2 * (a1 - 1.) + 1., 2.);
+    let d2 = (a2 * a2) / pow(f2 * (a2 - 1.) + 1., 2.);
+    let skirt = d1 * (.075 + .18 * g);
+    let core = d2 * (.04 + .34 * g);
+    return frame.direct.rgb * (skirt + core) * (.24 + 1.62 * smoothstep(.33, .72, patches));
 }
-// Under cloud the air between is as grey as the sky.
+
+fn cloudDrift() -> vec2f {
+    return frame.eye.w * (vec2f(4.5, -2.2) + frame.look.yz * 1.15);
+}
+
+fn cloudField(xz: vec2f) -> f32 {
+    let a = field(xz * .0021);
+    let b = field(xz * .0058 + a.yz * 1.4 + 9.);
+    return a.x + .43 * b.x + .16 * field(xz * .0145 + 3.).z;
+}
+
+fn overcastHorizon(dir: vec3f) -> vec3f {
+    let mu = saturate(dot(dir, frame.sun.xyz));
+    let base = vec3f(.44, .55, .76);
+    let veil = vec3f(.20, .21, .23) * (.35 * pow(mu, 4.) + .25 * pow(mu, 16.)) * (1. - .42 * frame.sun.w);
+    return base + veil;
+}
+
+fn overcastSky(v: vec3f, mu: f32) -> vec3f {
+    if frame.look.x < .5 {return vec3f(.39, .5, .73);}
+    let up = saturate(v.y);
+    let horizon = overcastHorizon(v);
+    let zenith = vec3f(.235, .325, .515);
+    var deck = mix(horizon, zenith, pow(up, .58));
+    let ceiling = frame.eye.xz + v.xz / max(.09, up + .05) * 950. - cloudDrift() * 1.45;
+    let roll = field(ceiling * .0013);
+    let detail = field(ceiling * .0037 + roll.yz * 1.4);
+    let wave = (roll.x * .62 + detail.x * .38) - .5;
+    let fade = smoothstep(.02, .26, up);
+    deck *= 1. + wave * .26 * fade;
+    let silver = vec3f(.42, .45, .50) * (.22 * pow(mu, 7.) + .34 * pow(mu, 38.)) * (1. - .52 * frame.sun.w) * (1. - .35 * wave);
+    return deck + silver * fade;
+}
+
+// Under cloud the air between joins the directional snow-blink horizon of the storm deck.
+fn murkDir(mist: vec3f, dir: vec3f) -> vec3f {
+    let stormMist = select(vec3f(.39, .5, .73), overcastHorizon(dir), frame.look.x >= .5);
+    return mix(mist, stormMist, frame.sun.w * frame.look.x);
+}
 fn murk(mist: vec3f) -> vec3f {return mix(mist, vec3f(.39, .5, .73), frame.sun.w * frame.look.x);}
+
+// Warm pools of light cast by nearby lanterns and lit mountain huts/refuges.
+fn warmLamps(p: vec3f, n: vec3f, gloss: f32) -> vec3f {
+    if frame.look.x < .5 || frame.lamps[0].w <= 0. {
+        return vec3f(0.);
+    }
+    let v = normalize(-p);
+    var total = vec3f(0.);
+    for (var i = 0; i < 16; i++) {
+        let lamp = frame.lamps[i];
+        if lamp.w <= 0. {
+            break;
+        }
+        let toLamp = lamp.xyz - p;
+        let d2 = dot(toLamp, toLamp);
+        let reach = 11. + 13. * lamp.w;
+        if d2 > reach * reach {
+            continue;
+        }
+        let invD = inverseSqrt(max(d2, .09));
+        let l = toLamp * invD;
+        let dist = d2 * invD;
+        let window = saturate(1. - dist / reach);
+        let falloff = (lamp.w * 3.4) / (1. + .22 * d2) * window * window;
+        let wrap = saturate((dot(n, l) + .28) / 1.28);
+        let h = normalize(l + v);
+        let g = saturate(gloss);
+        let spec = pow(saturate(dot(n, h)), mix(14., 64., g)) * (.06 + .32 * g);
+        total += vec3f(1., .46, .13) * falloff * (wrap + spec * saturate(dot(n, l) + .1));
+    }
+    return total;
+}
 
 @group(1) @binding(0) var shadows: texture_depth_2d_array;
 @group(1) @binding(1) var comparison: sampler_comparison;
 @group(1) @binding(2) var horizon: texture_2d<f32>;
 
-// Shadow of the land, forest and pistes, inside the map of a mountain.
-fn terrainMap(p:vec3f)->vec3f{
+// Shadow of the land, forest, pistes and baked sky-view factor inside a mountain map.
+fn terrainMap4(p:vec3f)->vec4f{
     let uv=(p.xz+frame.eye.xz)*frame.baked.zw;
-    if any(uv<vec2f(0)) || any(uv>vec2f(1.)) || frame.baked.z==0. {return vec3f(0);}
-    let xy=uv*(vec2f(textureDimensions(horizon))-1.);
-    let i=min(vec2i(floor(xy)),vec2i(textureDimensions(horizon))-2);
+    if any(uv<vec2f(0)) || any(uv>vec2f(1.)) || frame.baked.z==0. {return vec4f(0.,0.,0.,1.);}
+    let dims=vec2i(textureDimensions(horizon));
+    let xy=uv*vec2f(dims-1);
+    let i=min(vec2i(floor(xy)),dims-2);
     let t=xy-vec2f(i);
-    let a=mix(textureLoad(horizon,i,0).rgb,textureLoad(horizon,i+vec2i(1,0),0).rgb,t.x);
-    let b=mix(textureLoad(horizon,i+vec2i(0,1),0).rgb,textureLoad(horizon,i+1,0).rgb,t.x);
+    let a=mix(textureLoad(horizon,i,0),textureLoad(horizon,i+vec2i(1,0),0),t.x);
+    let b=mix(textureLoad(horizon,i+vec2i(0,1),0),textureLoad(horizon,i+1,0),t.x);
     return mix(a,b,t.y);
+}
+fn terrainMap(p:vec3f)->vec3f{
+    return terrainMap4(p).xyz;
+}
+fn terrainSky(p:vec3f)->f32{
+    return mix(1.,mix(.48,1.03,terrainMap4(p).w),frame.look.x);
 }
 // Sun that a curved wall gets past the walls around it. The wide shadow map is
 // too coarse for their long straight edges, and they are not in it. Everything
@@ -93,19 +182,21 @@ fn terrainMap(p:vec3f)->vec3f{
 var<private> pastWalls: f32 = 1.;
 fn terrainLight(p:vec3f)->f32{return (1.-terrainMap(p).x)*cloudShade(p);}
 // 1 where no tree grows on the mountain, so none do around it either.
-fn bareLand()->f32{return select(0.,step(.99,textureLoad(horizon,vec2i(0),0).a),frame.baked.z>0.);}
+fn bareLand()->f32{return select(0.,step(.99,frame.look.w),frame.baked.z>0. && frame.look.w>=0.);}
 // How much higher trees grow here than on the first mountain, m.
 fn treeRise()->f32{
-    if frame.baked.z==0. {return 0.;}
-    return round(textureLoad(horizon,vec2i(0),0).a*255.)*10.-500.;
+    if frame.baked.z==0. || frame.look.w<0. {return 0.;}
+    return round(frame.look.w*255.)*10.-500.;
 }
-// Shadows of fair-weather clouds that drift over the mountain. None on the
-// Test Hill and none under a closed sky.
+// Shadows of fair-weather clouds that drift over the mountain, projected from
+// the same wind-advected cloud deck drawn in `sky()`.
 fn cloudShade(p:vec3f)->f32{
     if frame.baked.z==0. {return 1.;}
-    let w=p.xz+frame.eye.xz-frame.eye.w*vec2f(7.,-3.4);
-    let field=noise(w*.0023)+.42*noise(w*.0061+9.);
-    return 1.-.5*(1.-frame.sun.w)*smoothstep(.84,1.1,field);
+    let w=p+frame.eye.xyz;
+    let lift=max(0.,frame.baked.x+3600.-w.y);
+    let hit=w.xz+frame.sun.xz/max(.22,frame.sun.y)*lift-cloudDrift();
+    let f=cloudField(hit);
+    return 1.-.5*(1.-frame.sun.w)*smoothstep(.86,1.18,f);
 }
 
 // At landscape scale, slope controls where snow can settle. Dipping
@@ -114,8 +205,8 @@ fn cloudShade(p:vec3f)->f32{
 fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f)->vec3f{
     if n.y>.92 {return snow;}
     let q=vec2f(.92*w.x+.39*w.z,w.y+.13*w.x-.07*w.z);
-    let fold=noise(w.xz*.013);
-    let seam=noise(q*vec2f(.025,.067)+fold);
+    let fold=field(w.xz*.013).x;
+    let seam=field(q*vec2f(.025,.067)+fold).y;
     let dist=length(w-frame.eye.xyz);
     let close=1.-smoothstep(410.,1420.,dist);
     let resolved=1.-smoothstep(3800.,9500.,dist);
@@ -123,13 +214,13 @@ fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f)->vec3f{
     var chip=0.;
     var cleft=0.;
     if close>0. {
-        let fissure=noise(vec2f((q.x-.25*w.y)*.43,tilt*.24));
-        let strata=noise(vec2f(q.x*.32,tilt*1.17)+fissure*.60);
+        let fissure=field(vec2f((q.x-.25*w.y)*.43,tilt*.24)).z;
+        let strata=field(vec2f(q.x*.32,tilt*1.17)+fissure*.60).w;
         chip=close*(.64*strata+.36*fissure-.5);
         cleft=close*(1.-smoothstep(.008,.10,abs(fissure-.51)))*smoothstep(.27,.66,strata);
     }
-    let bed=mix(seam,noise(vec2f(q.x*.043,tilt*.19)+.38*chip),resolved);
-    let joint=mix(.5,noise(vec2f((q.x-.21*q.y)*.138,q.y*.032)+.34*seam),resolved);
+    let bed=mix(seam,field(vec2f(q.x*.043,tilt*.19)+.38*chip).z,resolved);
+    let joint=mix(.5,field(vec2f((q.x-.21*q.y)*.138,q.y*.032)+.34*seam).w,resolved);
     let shelf=smoothstep(.48,.69,bed)*smoothstep(.31,.73,seam);
     let settle=n.y+.22*(fold-.5)+.13*(seam-.5)+.17*shelf+.087*(joint-.5)+.19*chip;
     let cover=smoothstep(.59,.735,settle-.047*close);
@@ -150,49 +241,55 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
     let size=frame.baked.y;
     // Rotate every octave so clearings have no shared grid axes.
     let q=mat2x2f(.8,.6,-.6,.8)*w.xz;
-    let field=noise(q*.0026);
+    let macroField=field(q*.0026).x;
     var c=base;
     if altitude<2470. && d>385. {
         let distant=smoothstep(720.,2300.,d);
-        let tuft=mix(noise(w.xz*.183),noise(q*.075),distant);
+        let fineTap=field(mix(w.xz*.183,q*.075,distant));
+        let tuft=fineTap.x;
         let edge=max(abs(w.x-size*.5),abs(w.z-size*.5))-size*.5;
         // Around the mountain avalanches keep chutes free from the tops down.
         // The forest closes over everything else.
         let wild=smoothstep(-150.,200.,edge);
-        let chutes=noise(w.xz*vec2f(.0117,.0019)+2.6*field);
-        let clumps=noise(w.xz*.008+field);
-        let stands=field*mix(.48,.24,wild)+.34*mix(clumps,chutes,wild)+.13*noise(q*.024)+.05*tuft;
+        let chutes=field(w.xz*vec2f(.0117,.0019)+2.6*macroField).y;
+        let clumps=field(w.xz*.008+macroField).z;
+        let detailTap=field(q*.021);
+        let stands=macroField*mix(.48,.24,wild)+.34*mix(clumps,chutes,wild)+.13*detailTap.x+.05*tuft;
         let land=terrainMap(p);
         let habitat=mix(land.y,1.35,wild);
         let piste=1.-smoothstep(.12,.5,land.z-tuft*.2);
         let density=stands+.19*habitat+.13*n.y+.095*n.x;
-        let limit=1.-smoothstep(2010.,2350.,altitude+230.*(field-.5)+tuft*65.);
+        let limit=1.-smoothstep(2010.,2350.,altitude+230.*(macroField-.5)+tuft*65.);
         let forest=limit*smoothstep(mix(.54,.575,wild),mix(.67,.612,wild),density)*piste*(1.-bareLand())*smoothstep(385.,780.,d);
         let aspect=saturate(dot(n,normalize(vec3f(-.78,.53,.35))));
-        let snow=.018+.067*tuft*tuft+.045*noise(q*.019);
+        let snow=.018+.067*tuft*tuft+.045*detailTap.y;
         let canopy=(vec3f(.024,.068,.092)+snow*vec3f(.68,.84,1.))*(.32+aspect*1.24)+base*.046;
         c=mix(c,canopy,forest);
         if w.z>size+90. && frame.baked.z>0. {
             let x=w.x-size*.5+120.;
             let river=w.z-size-610.-148.*sin(x*.003)-54.*sin(x*.0067);
-            let bank=abs(river)-33.-230.*smoothstep(0.,1.,1.-abs(x/1720.))+103.*(stands-.5)+55.*(noise(q*.011)-.5)+11.*(tuft-.5);
-            let scud=noise(w.xz*vec2f(.003,.034)+stands*1.4);
-            let frost=.16*field+.31*scud+.42*smoothstep(-120.,9.,bank);
+            let bank=abs(river)-33.-230.*smoothstep(0.,1.,1.-abs(x/1720.))+103.*(stands-.5)+55.*(detailTap.z-.5)+11.*(tuft-.5);
+            let scud=field(w.xz*vec2f(.003,.034)+stands*1.4).w;
+            let frost=.16*macroField+.31*scud+.42*smoothstep(-120.,9.,bank);
             let ice=mix(vec3f(.023,.168,.29),vec3f(.66,.88,.98),frost);
             c=mix(c,ice,(1.-smoothstep(-3.,8.,bank))*smoothstep(385.,740.,d)*(1.-smoothstep(1580.,1700.,abs(x))));
         }
     }
-    return farAir(p,c);
+    return farAirWith(p,c,macroField);
 }
 // The air between the camera and something `p` away of colour `c`: thin and blue
 // in the heights, thicker in the valleys, grey in a storm.
 fn farAir(p:vec3f,c:vec3f)->vec3f{
+    let w=p+frame.eye.xyz;
+    return farAirWith(p,c,field(mat2x2f(.8,.6,-.6,.8)*w.xz*.0026).x);
+}
+fn farAirWith(p:vec3f,c:vec3f,macroField:f32)->vec3f{
     let d=length(p);
+    let dir=p/max(d,1e-4);
     let w=p+frame.eye.xyz;
     let altitude=w.y-frame.baked.x;
-    let field=noise(mat2x2f(.8,.6,-.6,.8)*w.xz*.0026);
-    let scatter=pow(saturate(dot(normalize(p),frame.sun.xyz)),8.);
-    let valley=1.-smoothstep(1450.,2730.,altitude+field*128.);
+    let scatter=pow(saturate(dot(dir,frame.sun.xyz)),8.);
+    let valley=1.-smoothstep(1450.,2730.,altitude+macroField*128.);
     let blue=mix(vec3f(.084,.26,.65),vec3f(.4,.68,1.),smoothstep(2000.,32000.,d));
     let mist=mix(blue,vec3f(.41,.657,.985),valley*.72)+vec3f(.84,.61,.36)*scatter;
     let thick=(.23+valley*.41)*smoothstep(0.,4000.,d)+valley*.39*smoothstep(2000.,12000.,d);
@@ -200,8 +297,15 @@ fn farAir(p:vec3f,c:vec3f)->vec3f{
     // air between the ridges, so that each stands out from the next.
     let clear=mix(1.,.62,frame.look.x);
     let optical=(.000043*d+thick*clear)*frame.ambient.w/.00043;
-    let deep=mist*mix(vec3f(1.),vec3f(.62,.76,.93),frame.look.x*(1.-scatter));
-    return mix(c,murk(deep),1.-exp(-optical));
+    var deep=mist*mix(vec3f(1.),vec3f(.62,.76,.93),frame.look.x*(1.-scatter));
+    // Cold valley cloud-inversion ribbon pooling below the lower forests in fair weather.
+    if frame.look.x>=.5 && frame.baked.z>0. && altitude<1760. && d>420. {
+        let swell=field(w.xz*.0014-cloudDrift()*.00018).y;
+        let pool=(1.-smoothstep(1480.,1690.,altitude+macroField*85.+swell*55.))*smoothstep(420.,2600.,d)*(1.-frame.sun.w*.85);
+        let topLit=frame.ambient.rgb*1.12+frame.direct.rgb*(.26+.22*scatter);
+        deep=mix(deep,topLit,pool*.52);
+    }
+    return mix(c,murkDir(deep,dir),1.-exp(-optical));
 }
 
 // Compare a small receiver footprint at contact. Widen only where
@@ -241,10 +345,11 @@ fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {
 
 fn air(p: vec3f, col: vec3f) -> vec3f {
     let d = length(p);
-    let forward = saturate(dot(p / d, frame.sun.xyz));
+    let dir = p / max(d, 1e-4);
+    let forward = saturate(dot(dir, frame.sun.xyz));
     let mist = vec3f(.39, .635, 1.) + vec3f(.94, .58, .26) * pow(forward, 9.);
     let optical = d * frame.ambient.w * exp(clamp(-p.y * .002, -1., .6));
-    return mix(col, murk(mist), 1. - exp(-optical));
+    return mix(col, murkDir(mist, dir), 1. - exp(-optical));
 }
 
 struct Screen {
@@ -267,9 +372,19 @@ struct Screen {
     let scatter = mix(frame.sky[idx].xyz, frame.sky[idx + 1u].xyz, u - f32(idx));
     let rayleigh = scatter * (.75 + .75 * mu * mu) * vec3f(.36, .81, 2.6);
     var c = mix(mix(zenith, vec3f(.42, .87, 1.35), haze), rayleigh, .24);
-    let cloud = v.xz / max(.02, v.y) * vec2f(1.5, 3.) + frame.eye.xz * .0003;
-    let field = noise(cloud) + .43 * noise(cloud * 2.9) + .17 * noise(cloud * 7.8);
-    c = mix(c, vec3f(1.2, 1.27, 1.5), .87 * smoothstep(.91, 1.27, field) * smoothstep(.03, .24, v.y));
+    let lift = select(1700., max(450., frame.baked.x + 3600. - frame.eye.y), frame.baked.z > 0.);
+    let cloudHit = frame.eye.xz + v.xz / max(.042, v.y) * lift - cloudDrift();
+    let f = cloudField(cloudHit);
+    let cover = smoothstep(.88, 1.25, f) * smoothstep(.025, .22, v.y);
+    let thickCloud = smoothstep(1.04, 1.38, f);
+    let silver = frame.direct.rgb * .52 * pow(mu, 6.) * (1. - .55 * thickCloud);
+    let cloudCol = mix(vec3f(1.20, 1.27, 1.48), vec3f(.56, .67, .86), thickCloud * .42 * frame.look.x) + silver * frame.look.x;
+    c = mix(c, cloudCol, .88 * cover);
+    // Delicate 22-degree high-altitude ice-crystal halo in cold winter air.
+    let haloRing = exp(-pow((mu - .9272) / .018, 2.));
+    let haloWarm = exp(-pow((mu - .9325) / .013, 2.));
+    let halo = frame.look.x * (.05 + .15 * frame.sun.w * (1. - .6 * frame.sun.w)) * smoothstep(.04, .22, frame.sun.y);
+    c += (vec3f(.70, .85, 1.08) * haloRing + vec3f(.32, .17, .04) * haloWarm) * halo;
     c += vec3f(.43,.66,.83)*.43*pow(mu,7.) + vec3f(1., .86, .58) * (.35 * pow(mu, 23.) + .74 * pow(mu, 96.) + 13. * smoothstep(.99956, .99973, mu));
-    return vec4f(mix(c, vec3f(.39, .5, .73), frame.sun.w), 1);
+    return vec4f(mix(c, overcastSky(v, mu), frame.sun.w), 1);
 }

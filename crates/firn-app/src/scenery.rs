@@ -114,6 +114,8 @@ pub struct Scenery {
     /// Mesh, its instances, and how many of them cast shadows. A cable has a
     /// number after the last of the meshes.
     draws: Vec<(usize, Range<u32>, u32)>,
+    /// Warm point lights (lanterns and lit mountain buildings) in world coordinates.
+    lamps: Vec<(DVec3, f32)>,
     ground: Option<u64>,
 }
 
@@ -189,6 +191,7 @@ impl Scenery {
             data: vec![],
             instances: buffer(d, 48, BufferUsages::VERTEX),
             draws: vec![],
+            lamps: vec![],
             ground: None,
         }
     }
@@ -201,6 +204,7 @@ impl Scenery {
         self.saplings.clear();
         self.cables.clear();
         self.flock.clear();
+        self.lamps.clear();
         let Some(world) = ride.hill.world() else {
             self.wisps.place(d, &[]);
             return;
@@ -231,6 +235,32 @@ impl Scenery {
     }
     /// Puts things down. Only a sheet of models calls this itself.
     pub fn show(&mut self, things: &[Thing]) {
+        self.lamps.clear();
+        for t in things {
+            let s = t.size;
+            let right = DVec2::new(t.front.y, -t.front.x);
+            let lamp = match t.model {
+                Model::Lantern => Some((
+                    t.position + DVec3::new(right.x * 0.66, 2.24, right.y * 0.66) * s,
+                    1.05 * s as f32,
+                )),
+                Model::PaperLantern => Some((
+                    t.position + DVec3::new(right.x * 0.55, 1.80, right.y * 0.55) * s,
+                    0.78 * s as f32,
+                )),
+                Model::Hut => Some((t.position + DVec3::Y * (1.75 * s), 1.45 * s as f32)),
+                Model::Chalet => Some((t.position + DVec3::Y * (2.3 * s), 1.85 * s as f32)),
+                Model::Refuge => Some((
+                    t.position + DVec3::new(t.front.x * 2.4, 2.4, t.front.y * 2.4) * s,
+                    2.45 * s as f32,
+                )),
+                Model::Church => Some((t.position + DVec3::Y * (2.8 * s), 1.75 * s as f32)),
+                _ => None,
+            };
+            if let Some(entry) = lamp {
+                self.lamps.push(entry);
+            }
+        }
         // The small things of a cell are looked through only close by, although
         // the hut among them is seen from the other end of the valley.
         let mut cells = std::collections::BTreeMap::<_, Vec<Thing>>::new();
@@ -267,6 +297,25 @@ impl Scenery {
             kind.middle + kind.radius
         };
         unit * t.size as f32
+    }
+    /// Up to sixteen closest warm light sources around `eye`, as `(rel_xyz, strength)`.
+    pub fn nearest_lamps(&self, eye: DVec3) -> [Vec4; 16] {
+        const MAX_DIST_SQ: f64 = 145.0 * 145.0;
+        let mut candidates: Vec<(f32, Vec4)> = self
+            .lamps
+            .iter()
+            .filter_map(|&(pos, strength)| {
+                let rel = pos - eye;
+                let d2 = rel.length_squared();
+                (d2 <= MAX_DIST_SQ).then(|| (d2 as f32, rel.as_vec3().extend(strength)))
+            })
+            .collect();
+        candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = [Vec4::ZERO; 16];
+        for (slot, (_, lamp)) in out.iter_mut().zip(candidates) {
+            *slot = lamp;
+        }
+        out
     }
     /// Calls `visit` for the saplings near the eye, which are drawn with the forest.
     pub fn saplings(&self, eye: DVec3, visit: &mut dyn FnMut(&Thing, f32)) {
