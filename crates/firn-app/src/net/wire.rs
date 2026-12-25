@@ -104,17 +104,16 @@ pub enum Word {
     /// It is another version of it.
     Version,
     Other,
+    Nonsense,
 }
 
 impl Word {
     pub fn of(bytes: &[u8]) -> Self {
-        if bytes.first() != Some(&GREETING) {
-            return Self::Other;
-        }
         match Message::read(bytes) {
-            Ok(_) => Self::Greeting,
+            Ok(Message::Greeting(_)) => Self::Greeting,
+            Ok(_) => Self::Other,
             Err(Bad::Version) => Self::Version,
-            Err(Bad::Nonsense) => Self::Other,
+            Err(Bad::Nonsense) => Self::Nonsense,
         }
     }
 }

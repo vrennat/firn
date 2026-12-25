@@ -75,12 +75,18 @@ fn near(own: Ipv4Addr, other: Ipv4Addr) -> bool {
 /// The address of this machine on the network it uses for everything that has no
 /// way of its own, if that is a home network. Nothing is sent to find out.
 fn own_address() -> Option<Ipv4Addr> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     // An address for examples, which leads nowhere.
-    socket.connect(("192.0.2.1", 9)).ok()?;
+    from_here_to(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 9)).filter(Ipv4Addr::is_private)
+}
+
+/// The address of this machine that a call to `at` would leave from now. Nothing is
+/// sent to find out.
+fn from_here_to(at: SocketAddrV4) -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect(at).ok()?;
     match socket.local_addr().ok()?.ip() {
-        IpAddr::V4(ip) if ip.is_private() => Some(ip),
-        _ => None,
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(_) => None,
     }
 }
 
@@ -301,6 +307,9 @@ struct Caller {
 impl Caller {
     /// Whether they may come in, or not, or nothing while that is open.
     fn hear(&mut self) -> Option<bool> {
+        if self.since.elapsed() > FIRST {
+            return Some(false);
+        }
         let mut some = [0; 2 * LONGEST];
         while self.held.len() < some.len() {
             match self.stream.read(&mut some) {
@@ -322,8 +331,8 @@ impl Caller {
         });
         match word {
             // Another version is let in for a moment, so that both can say so.
-            Some(word) => Some(word != Word::Other),
-            None if whole.is_err() || self.since.elapsed() > FIRST => Some(false),
+            Some(word) => Some(matches!(word, Word::Greeting | Word::Version)),
+            None if whole.is_err() => Some(false),
             None => None,
         }
     }
@@ -376,12 +385,23 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
             .collect();
         if let Some(guest) = guest {
             number += 1;
+            // The place is taken. Whoever else comes is told at once, and calls again
+            // later: a greeting that lay around says nothing about who is there.
+            waiting.clear();
+            let turn_away = || {
+                for _ in 0..KNOCKS {
+                    if listener.accept().is_err() {
+                        break;
+                    }
+                }
+            };
             let done = talk(
                 &guest.stream,
                 number,
                 guest.held,
                 FIRST,
                 &mut patience,
+                &turn_away,
                 shared,
             );
             broken |= done.is_err();
@@ -402,7 +422,15 @@ fn call(own: fn() -> Option<Ipv4Addr>, at: SocketAddrV4, shared: &Shared) {
         number += 1;
         // A machine that is asleep now may be there later, so nothing here is final.
         let trouble = match reach(own, at) {
-            Ok(stream) => match talk(&stream, number, vec![], ANSWERED, &mut patience, shared) {
+            Ok(stream) => match talk(
+                &stream,
+                number,
+                vec![],
+                ANSWERED,
+                &mut patience,
+                &|| (),
+                shared,
+            ) {
                 Ok(()) => None,
                 Err(_) => Some("The connection to your friend could not be set up"),
             },
@@ -422,11 +450,15 @@ fn call(own: fn() -> Option<Ipv4Addr>, at: SocketAddrV4, shared: &Shared) {
 fn reach(own: fn() -> Option<Ipv4Addr>, at: SocketAddrV4) -> Result<TcpStream, &'static str> {
     const AWAY: &str = "That address is not on the home network of this Mac";
     let own = own().filter(|own| near(*own, *at.ip())).ok_or(AWAY)?;
+    // Another network may have a way of its own to that very address.
+    if from_here_to(at) != Some(own) {
+        return Err(AWAY);
+    }
     let stream = TcpStream::connect_timeout(&at.into(), ANSWER).map_err(|e| match e.kind() {
         ErrorKind::ConnectionRefused => "Nobody is hosting a game at that address yet",
         _ => "Nothing answers at that address yet",
     })?;
-    // It went out through another network. Nothing is said there.
+    // The way changed in between. Nothing is said there.
     match stream.local_addr() {
         Ok(SocketAddr::V4(from)) if *from.ip() == own => Ok(stream),
         _ => Err(AWAY),
@@ -435,13 +467,14 @@ fn reach(own: fn() -> Option<Ipv4Addr>, at: SocketAddrV4) -> Result<TcpStream, &
 
 /// One conversation, from the first word until either side is gone and both
 /// threads are done with it. `held` is what came already, and `first` how long the
-/// other side may take to greet.
+/// other side may take to greet. `meanwhile` is called every now and then.
 fn talk(
     stream: &TcpStream,
     number: u64,
     held: Vec<u8>,
     first: Duration,
     patience: &mut Patience,
+    meanwhile: &dyn Fn(),
     shared: &Shared,
 ) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
@@ -463,7 +496,7 @@ fn talk(
         // The game may have ended in between, with nobody left to hang up.
         if !shared.over() {
             shared.tell(number, Event::Opened);
-            read(stream, number, held, first, patience, shared);
+            read(stream, number, held, first, patience, meanwhile, shared);
             shared.tell(number, Event::Closed);
         }
         // The writer notices either of these, and nothing goes on before it has.
@@ -496,8 +529,10 @@ fn read(
     mut held: Vec<u8>,
     first: Duration,
     patience: &mut Patience,
+    meanwhile: &dyn Fn(),
     shared: &Shared,
 ) {
+    let mut glanced = Instant::now();
     let mut cutter = Cutter::default();
     let mut heard = Instant::now();
     // Anything can be said to stay, so only a greeting counts, and by this clock:
@@ -509,18 +544,27 @@ fn read(
             if !patience.allows(heard) {
                 return Err(());
             }
-            if Word::of(message) == Word::Greeting {
-                until = heard + GREETED;
+            if message.is_empty() {
+                return Ok(());
             }
-            if !message.is_empty() {
-                shared.tell(talk, Event::Message(message.to_vec()));
+            // Here and not in the game, which may not look for a while and then finds
+            // only the latest.
+            match Word::of(message) {
+                Word::Greeting => until = heard + GREETED,
+                Word::Version | Word::Other => {}
+                Word::Nonsense => return Err(()),
             }
+            shared.tell(talk, Event::Message(message.to_vec()));
             Ok(())
         });
         held.clear();
         let now = Instant::now();
         if whole.is_err() || shared.over() || now > until || now - heard > SILENCE {
             return;
+        }
+        if now - glanced > GLANCE {
+            glanced = now;
+            meanwhile();
         }
         match stream.read(&mut some) {
             Ok(0) => return,
@@ -572,7 +616,7 @@ impl Cutter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::wire::{Message, tests::greeting};
+    use crate::net::wire::{Greeting, Message, tests::greeting};
     use firn_sim::math::Pcg32;
 
     fn wait(link: &mut Tcp, what: &str, mut is: impl FnMut(&Event) -> bool) {
@@ -588,7 +632,17 @@ mod tests {
     }
 
     fn hello() -> Vec<u8> {
-        Message::Greeting(Box::new(greeting())).bytes()
+        word(0)
+    }
+
+    /// Greetings that can be told apart.
+    fn word(n: u64) -> Vec<u8> {
+        let world = n;
+        let all = Greeting {
+            world,
+            ..greeting()
+        };
+        Message::Greeting(Box::new(all)).bytes()
     }
 
     fn framed(message: &[u8]) -> Vec<u8> {
@@ -622,18 +676,15 @@ mod tests {
     #[test]
     fn messages_go_both_ways_and_a_game_that_ends_is_noticed_and_may_come_back() {
         let (mut host, at) = host();
-        for round in 0..2 {
+        for round in [100, 200] {
             let mut guest = meet(&mut host, &at);
             for i in 0..50 {
-                host.send(vec![round, i]);
-                guest.send(vec![i; LONGEST]);
+                host.send(word(round + i));
+                guest.send(word(round + 1000 + i));
             }
-            wait(&mut guest, "word", |e| {
-                *e == Event::Message(vec![round, 49])
-            });
-            wait(&mut host, "word", |e| {
-                *e == Event::Message(vec![49; LONGEST])
-            });
+            let last = |n| move |e: &Event| *e == Event::Message(word(n));
+            wait(&mut guest, "word", last(round + 49));
+            wait(&mut host, "word", last(round + 1049));
             drop(guest);
             wait(&mut host, "end", |e| *e == Event::Closed);
         }
@@ -681,17 +732,15 @@ mod tests {
         let mut guest = join(&at);
         wait(&mut guest, "host", |e| *e == Event::Opened);
         guest.send(hello());
-        for i in 0..590_u16 {
-            guest.send(i.to_le_bytes().into());
+        for i in 0..590 {
+            guest.send(word(i));
             thread::sleep(Duration::from_millis(1));
         }
         thread::sleep(Duration::from_millis(300));
         assert!(hold(&host.shared.inbox).len() <= WAITING);
         // The start is kept and the latest is there.
         assert_eq!(host.next(), Some(Event::Opened));
-        wait(&mut host, "latest", |e| {
-            *e == Event::Message(589_u16.to_le_bytes().into())
-        });
+        wait(&mut host, "latest", |e| *e == Event::Message(word(589)));
     }
 
     /// Only a few of one address may wait, and here all have the same.
@@ -719,6 +768,85 @@ mod tests {
             thread::sleep(Duration::from_millis(2));
         }
         println!("in after {:.2} s", since.elapsed().as_secs_f64());
+    }
+
+    /// Three who greet once and say nothing more, two of them while the first has the
+    /// place, and then a friend.
+    #[test]
+    fn greetings_that_lay_around_earn_no_place() {
+        let (mut host, at) = host();
+        let call = || {
+            let mut stream = TcpStream::connect(&at).unwrap();
+            stream.write_all(&framed(&hello())).unwrap();
+            stream
+        };
+        let _first = call();
+        wait(&mut host, "caller", |e| *e == Event::Opened);
+        let _others = [call(), call()];
+        let since = Instant::now();
+        let mut guest = join(&at);
+        loop {
+            if guest.next() == Some(Event::Opened) {
+                guest.send(word(5));
+            }
+            if host.next() == Some(Event::Message(word(5))) {
+                break;
+            }
+            assert!(since.elapsed() < Duration::from_secs(20), "still outside");
+            thread::sleep(Duration::from_millis(2));
+        }
+        let took = since.elapsed();
+        println!("in after {:.2} s", took.as_secs_f64());
+        assert!(took < SILENCE + AGAIN * 2, "{took:?}");
+    }
+
+    #[test]
+    fn a_greeting_that_comes_too_late_opens_nothing() {
+        let (mine, theirs) = {
+            let listener = TcpListener::bind((HERE, 0)).unwrap();
+            let theirs = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            (listener.accept().unwrap().0, theirs)
+        };
+        mine.set_nonblocking(true).unwrap();
+        let mut caller = Caller {
+            stream: mine,
+            from: HERE,
+            since: Instant::now(),
+            held: vec![],
+        };
+        assert_eq!(caller.hear(), None);
+        (&theirs).write_all(&framed(&hello())).unwrap();
+        thread::sleep(FIRST + GLANCE);
+        assert_eq!(caller.hear(), Some(false));
+    }
+
+    /// The game does not look, and what comes later would push it out of the list.
+    #[test]
+    fn nonsense_is_not_forgotten() {
+        let (mut host, at) = host();
+        let mut stream = TcpStream::connect(&at).unwrap();
+        let mut all = framed(&hello());
+        all.extend(framed(&[9]));
+        (0..256).for_each(|_| all.extend(framed(&Message::Away.bytes())));
+        all.extend(framed(&hello()));
+        stream.write_all(&all).unwrap();
+        thread::sleep(GLANCE * 5);
+        assert!(hold(&host.shared.line).is_none());
+        assert_eq!(
+            std::iter::from_fn(|| host.next()).last(),
+            Some(Event::Closed)
+        );
+        // Another version is not nonsense, and both hear of it.
+        let mut other = hello();
+        other[5] ^= 0xff;
+        let mut stream = TcpStream::connect(&at).unwrap();
+        stream.write_all(&framed(&other)).unwrap();
+        wait(&mut host, "word", |e| *e == Event::Message(other.clone()));
+        host.send(hello());
+        stream.set_read_timeout(Some(BEAT * 3)).unwrap();
+        let mut some = vec![0; framed(&hello()).len()];
+        stream.read_exact(&mut some).unwrap();
+        assert_eq!(some, framed(&hello()));
     }
 
     #[test]
@@ -769,7 +897,7 @@ mod tests {
             assert!(Instant::now() < end, "no second caller");
             thread::sleep(Duration::from_millis(5));
         }
-        host.send(vec![7; 9]);
+        host.send(word(7));
         host.hang_up();
         second.set_read_timeout(Some(BEAT * 3)).unwrap();
         let mut some = [1; 2];
@@ -777,10 +905,10 @@ mod tests {
         assert_eq!(some, [0; 2], "only a sign of life");
         // Once the game knows of the second one, both work again.
         wait(&mut host, "caller", |e| *e == Event::Opened);
-        host.send(vec![7; 9]);
-        let mut some = [0; 11];
+        host.send(word(7));
+        let mut some = vec![0; framed(&word(7)).len()];
         second.read_exact(&mut some).unwrap();
-        assert_eq!(some[..3], [9, 0, 7]);
+        assert_eq!(some, framed(&word(7)));
         host.hang_up();
         wait(&mut host, "end", |e| *e == Event::Closed);
     }
@@ -928,7 +1056,11 @@ mod tests {
             panic!("not IPv4");
         };
         assert!(reach(|| Some(HERE), at).is_ok());
+        listener.accept().unwrap();
         // The way there starts at another address than the one of the home network.
+        // The other side does not even notice.
         assert!(reach(|| Some(Ipv4Addr::new(127, 0, 1, 1)), at).is_err());
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     }
 }
