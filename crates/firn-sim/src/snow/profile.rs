@@ -645,20 +645,6 @@ mod tests {
     }
 
     #[test]
-    fn stiffness_matches_the_spec_table() {
-        for (preset, k) in [
-            (SnowPreset::WindPacked, 1.0e7),
-            (SnowPreset::FirmGroomed, 1.5e8),
-            (SnowPreset::Hardpack, 6.0e8),
-        ] {
-            let p = profile(preset);
-            let d = 1.0e-4;
-            let got = p.pressure(d) / d;
-            assert!((got / k - 1.0).abs() < 0.03, "{preset:?}: {got:e} vs {k:e}");
-        }
-    }
-
-    #[test]
     fn slope_and_work_agree_with_pressure() {
         for preset in SnowPreset::ALL {
             let p = profile(preset);

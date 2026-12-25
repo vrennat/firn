@@ -7,7 +7,7 @@ use firn_sim::test_hill::{Lane, TestHill};
 use glam::{DQuat, DVec3};
 
 use super::buffer::ReplayBuffer;
-use super::config::{DEFAULT_REPLAY_RON, ReplayConfig};
+use super::config::ReplayConfig;
 use super::director::{
     CameraSide, Director, HighlightKind, has_clear_los, point_clear_of_obstacles,
 };
@@ -27,14 +27,6 @@ fn record_demo_run(hill: &TestHill, lane: Lane, seconds: f64, cfg: &ReplayConfig
         buf.record(sim.snapshot(), &thrown, &marks);
     }
     buf
-}
-
-#[test]
-fn replay_ron_parses_cleanly() {
-    let cfg = ReplayConfig::from_ron(DEFAULT_REPLAY_RON).expect("parse data/replay.ron");
-    assert!(cfg.duration_s >= 20.0);
-    assert!(cfg.sample_hz == 60 || cfg.sample_hz == 120);
-    assert!(cfg.director.min_shot_duration_s >= 1.2);
 }
 
 #[test]

@@ -283,7 +283,7 @@ deny `unsafe_op_in_unsafe_fn`:
 - **Stage 5 powder exit suite**: no automated test suite yet verifies standing
   sinkage, speed float, pitch, tip dive, width ratio, firm-base load share,
   powder turn shear share, own-track second pass, seam crossing, or sweeps.
-- **Long soak, ignored GPU/bake tests, and fresh benchmarks**: `skier::long_soak`
+- **Long soak, ignored GPU/bake tests, and fresh benchmarks**: the long soak
   (`cargo xtask scenarios soak`), the 3 `#[ignore]` tests in `firn-app`
   (`game::tests` mountain bake and 2 WebGPU `grooves` tests), and `cargo xtask bench`
   have not been re-run after commit `036c658`.

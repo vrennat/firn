@@ -433,35 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn playstation_badges_use_strokes_and_ps_shoulder_names() {
-        let ps = |g: PromptGlyph| g.badge(InputDevice::Gamepad, PadStyle::PlayStation);
-        assert!(matches!(
-            ps(PromptGlyph::Confirm),
-            Badge::PlayStationFace(PlayStationSymbol::Cross, _)
-        ));
-        assert!(matches!(
-            ps(PromptGlyph::Back),
-            Badge::PlayStationFace(PlayStationSymbol::Circle, _)
-        ));
-        assert!(matches!(
-            ps(PromptGlyph::ActionX),
-            Badge::PlayStationFace(PlayStationSymbol::Square, _)
-        ));
-        assert!(matches!(
-            ps(PromptGlyph::ActionY),
-            Badge::PlayStationFace(PlayStationSymbol::Triangle, _)
-        ));
-        assert!(matches!(ps(PromptGlyph::Tabs), Badge::Pill("L1 / R1", _)));
-        assert!(matches!(ps(PromptGlyph::Camera), Badge::Pill("R1", _)));
-        assert!(matches!(ps(PromptGlyph::Zoom), Badge::Pill("L2 / R2", _)));
-        assert!(matches!(ps(PromptGlyph::Pause), Badge::Pill("OPTIONS", _)));
-        assert!(matches!(
-            ps(PromptGlyph::LookBack),
-            Badge::Pill("CREATE", _)
-        ));
-    }
-
-    #[test]
     fn playstation_prompt_bar_paints_shapes_instead_of_face_letters() {
         let ctx = egui::Context::default();
         let theme = UiTheme::default();

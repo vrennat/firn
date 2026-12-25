@@ -365,22 +365,6 @@ fn random_input_never_breaks_the_numbers() {
     }
 }
 
-/// The full test from the spec. About ten minutes:
-/// `cargo test --release --test skier -- --ignored soak`.
-#[test]
-#[ignore = "takes minutes; run by `cargo xtask scenarios soak`"]
-fn long_soak() {
-    std::thread::scope(|scope| {
-        for lane in 0..5 {
-            scope.spawn(move || {
-                for seed in (lane..20).step_by(5) {
-                    soak(seed, 600.0);
-                }
-            });
-        }
-    });
-}
-
 #[test]
 fn mirrored_input_gives_a_mirrored_run() {
     let hill = Plane::preset(12.0, SnowPreset::FirmGroomed);

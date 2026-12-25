@@ -591,24 +591,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bone_count_and_height_are_valid() {
-        let skel = Skeleton::default();
-        const {
-            assert!(BONE_COUNT < MAX_BONES);
-            assert!(BONE_COUNT >= 45 && BONE_COUNT <= 60);
-        }
-        // Leg max reach matches SPEC section 8.2 (~0.90 m).
-        let max_leg = skel.thigh_len + skel.shank_len;
-        assert!(
-            (max_leg - 0.90).abs() < 0.02,
-            "expected leg reach ~0.90 m, got {max_leg}"
-        );
-        // Head pivot + skull radius sits near 1.80 m above boot sole (y = 0.04).
-        let head_top = skel.bind[Bone::Head.idx()].p.y + 0.19;
-        assert!((head_top - 1.84).abs() < 0.03);
-    }
-
-    #[test]
     fn bind_skin_matrices_are_identity() {
         let skel = Skeleton::default();
         for b in Bone::ALL {

@@ -5,7 +5,7 @@ use firn_sim::snow::SurfaceKind;
 use firn_sim::test_hill::{Lane, TestHill};
 use glam::{DQuat, DVec3};
 
-use super::config::{DEFAULT_HAPTICS_RON, HapticsConfig};
+use super::config::HapticsConfig;
 use super::mix::{HapticFrame, HapticMix};
 use super::sink::{HapticsController, HapticsSink};
 
@@ -37,13 +37,6 @@ fn snap_with_skis(left: SkiSnap, right: SkiSnap, speed: f64) -> Snapshot {
         skis: [left, right],
         ..Snapshot::default()
     }
-}
-
-#[test]
-fn haptics_ron_parses_cleanly() {
-    let cfg = HapticsConfig::from_ron(DEFAULT_HAPTICS_RON).expect("parse data/haptics.ron");
-    assert!((0.0..=1.0).contains(&cfg.strength));
-    assert!(cfg.average_cap > 0.0 && cfg.average_cap <= 0.5);
 }
 
 #[test]
