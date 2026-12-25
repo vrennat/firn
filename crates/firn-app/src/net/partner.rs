@@ -158,6 +158,11 @@ impl Partner {
         (self.presence > 0.).then_some(self.shown.com)
     }
 
+    /// The skier, if there and not on the way in or out.
+    pub fn whole(&self) -> Option<&Snapshot> {
+        (self.presence >= 1. && self.beyond <= 0.).then_some(&self.shown)
+    }
+
     /// The trick they have just landed.
     pub fn trick(&self) -> Option<(Trick, Landed)> {
         let (trick, landed, at) = self.trick?;

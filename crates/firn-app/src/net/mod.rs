@@ -15,12 +15,13 @@ mod partner;
 pub mod pretend;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod robot;
+mod spray;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tcp;
 mod tracks;
 pub mod wire;
 
-use firn_sim::{ski::SkiPreset, skier::Landed, snapshot::SimEvent};
+use firn_sim::{ski::SkiPreset, skier::Landed, snapshot::SimEvent, snow::Thrown};
 use glam::DVec3;
 
 use crate::{
@@ -124,6 +125,7 @@ pub struct Net {
     voice: Voice,
     seen: bool,
     tracks: Tracks,
+    spray: spray::Spray,
 }
 
 /// Turns the player's own run into moments to send.
@@ -215,6 +217,7 @@ impl Net {
             voice: Voice::default(),
             seen: false,
             tracks: Tracks::default(),
+            spray: Default::default(),
         }
     }
 
@@ -285,6 +288,19 @@ impl Net {
             (Some(peer), Some((.., own))) => peer.greeting.world == own.world,
             _ => false,
         }
+    }
+
+    /// Snow that the other skier has thrown since the last picture.
+    pub fn spray(&mut self, game: &GameSession) -> Vec<(f64, Thrown)> {
+        let Some((peer, s)) = self.peer.as_ref().zip(self.partner.whole()) else {
+            return vec![];
+        };
+        if !self.seen || !self.same_world() {
+            return vec![];
+        }
+        let (hill, eye) = (&*game.ride.hill, game.last_view.eye);
+        let time = game.last_snapshot.time;
+        self.spray.throw(s, peer.greeting.skis, hill, eye, time)
     }
 
     /// Tracks of the other skier for [`crate::ride::Ride::follow`].

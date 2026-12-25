@@ -6,14 +6,15 @@
 use std::{thread, time::Duration, time::Instant};
 
 use firn_sim::{
+    crash::CrashStart,
     input::{Buttons, InputFrame},
     pilot::{Pilot, Plan},
     snapshot::SkierMode,
 };
-use glam::DVec2;
+use glam::{DVec2, DVec3};
 
 use super::Net;
-use crate::{controls::MenuActions, game::GameSession, settings::UserSettings};
+use crate::{controls::MenuActions, game::GameSession, ride::Ride, settings::UserSettings};
 
 const FRAME: f64 = 1. / 60.;
 
@@ -52,6 +53,21 @@ impl Robot {
             .last()
             .unwrap_or_default()
     }
+}
+
+/// A real fall that begins now, with one ski lost and a push to the side.
+pub(crate) fn trip(ride: &mut Ride) {
+    let Some(sim) = ride.sim_mut() else { return };
+    let mut upper = sim.skier.upper;
+    upper.velocity += DVec3::X * 3.;
+    let start = CrashStart {
+        upper,
+        pelvis: sim.skier.pelvis,
+        feet: sim.skier.feet,
+        attached: [true, false],
+        seed: 5,
+    };
+    sim.topple(&start);
 }
 
 /// What was seen of the other skier.

@@ -8,7 +8,7 @@ use std::{
 
 use super::{
     pretend::{self, Delay},
-    robot::Robot,
+    robot::{Robot, trip},
     *,
 };
 use crate::{
@@ -18,7 +18,6 @@ use crate::{
     settings::{TEST_HILL, Tracks, UserSettings},
 };
 use firn_sim::{
-    crash::CrashStart,
     input::InputFrame,
     math::{Pcg32, Pose},
     pilot::{Pilot, Plan},
@@ -38,21 +37,6 @@ use firn_world::{
 use glam::DVec2;
 
 const FRAME: usize = 16;
-
-/// A real fall that begins now, with one ski lost and a push to the side.
-fn trip(ride: &mut Ride) {
-    let sim = ride.sim_mut().unwrap();
-    let mut upper = sim.skier.upper;
-    upper.velocity += DVec3::X * 3.;
-    let start = CrashStart {
-        upper,
-        pelvis: sim.skier.pelvis,
-        feet: sim.skier.feet,
-        attached: [true, false],
-        seed: 5,
-    };
-    sim.topple(&start);
-}
 
 pub fn start(speed: f64) -> Spawn {
     Spawn {

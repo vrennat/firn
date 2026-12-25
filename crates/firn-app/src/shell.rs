@@ -426,7 +426,11 @@ impl Game {
         if !matches!(self.session.screen, Screen::Loading { .. }) {
             let snap = self.session.last_snapshot.clone();
             let view = self.session.view();
-            let (clear_spray, spray) = self.session.take_pending_spray();
+            let (clear_spray, mut spray) = self.session.take_pending_spray();
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(net) = &mut self.net {
+                spray.extend(net.spray(&self.session));
+            }
             if clear_spray || !spray.is_empty() {
                 self.renderer
                     .emit_spray(&self.gpu, &*self.session.ride.hill, clear_spray, &spray);
