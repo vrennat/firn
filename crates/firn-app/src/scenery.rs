@@ -2,7 +2,7 @@
 //! crags, huts, lifts and birds from `firn_world::scenery`. It shares the
 //! pipelines and the instance layout of `objects.rs`.
 use crate::{light::Light, models, objects::Mesh, render::*, ride::Ride, wisps::Wisps};
-use firn_sim::math::Pcg32;
+use firn_sim::{math::Pcg32, terrain::Terrain};
 use firn_world::scenery::{LiftKind, Model, RAMP, Rope, Thing};
 use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
 use std::{f64::consts::TAU, ops::Range};
@@ -45,6 +45,56 @@ struct Bird {
     radius: f64,
     phase: f64,
     pace: f64,
+    /// How much higher than the middle to fly all around the circle, m, so that
+    /// the hill beside it stays well below.
+    rise: [f64; RING],
+}
+
+/// Places around a bird's circle where the hill is looked at.
+const RING: usize = 32;
+/// Room between a bird and the snow, m. Trees reach up to 20.
+const ROOM: f64 = 24.;
+/// How far they drift in and out while they circle, as a share of the radius, and
+/// up and down, m.
+const DRIFT: f64 = 0.28;
+const FLOAT: f64 = 4.;
+
+impl Bird {
+    /// `ground` is the height of the snow.
+    fn new(middle: DVec3, radius: f64, rng: &mut Pcg32, ground: impl Fn(f64, f64) -> f64) -> Self {
+        let over: [f64; RING] = std::array::from_fn(|i| {
+            let (s, c) = (TAU * i as f64 / RING as f64).sin_cos();
+            let tops = [1. - DRIFT, 1., 1. + DRIFT].map(|share| {
+                let r = radius * share;
+                ground(middle.x + c * r, middle.z + s * r)
+            });
+            let top = tops.into_iter().fold(f64::MIN, f64::max);
+            (top + ROOM + FLOAT - middle.y).max(0.)
+        });
+        // They see the hill coming, and climb and sink gently.
+        let near = |i: usize, k: usize| (i + RING + k - 3) % RING;
+        let most: [f64; RING] =
+            std::array::from_fn(|i| (0..7).map(|k| over[near(i, k)]).fold(0., f64::max));
+        let rise = std::array::from_fn(|i| (0..7).map(|k| most[near(i, k)]).sum::<f64>() / 7.);
+        Self {
+            middle,
+            radius,
+            phase: rng.range(0., TAU),
+            pace: rng.range(8., 11.),
+            rise,
+        }
+    }
+    /// Where it is, and which way round the circle.
+    fn at(&self, time: f64) -> (DVec3, f64) {
+        let slow = 0.13 * time + self.phase;
+        let r = self.radius * (1. + DRIFT * slow.sin());
+        let a = self.phase + self.pace * time / self.radius;
+        let ring = a.rem_euclid(TAU) / TAU * RING as f64;
+        let (i, share) = (ring as usize % RING, ring.fract());
+        let rise = self.rise[i] * (1. - share) + self.rise[(i + 1) % RING] * share;
+        let y = rise + FLOAT * (0.23 * time + 2. * self.phase).sin();
+        (self.middle + DVec3::new(a.cos() * r, y, a.sin() * r), a)
+    }
 }
 
 pub struct Scenery {
@@ -172,12 +222,10 @@ impl Scenery {
         for (flock, foot) in world.flocks() {
             for _ in 0..flock.birds {
                 let spread = DVec3::new(rng.range(-7., 7.), rng.range(-5., 9.), rng.range(-7., 7.));
-                self.flock.push(Bird {
-                    middle: foot + DVec3::Y * flock.height + spread,
-                    radius: flock.radius * rng.range(0.7, 1.2),
-                    phase: rng.range(0., TAU),
-                    pace: rng.range(8., 11.),
-                });
+                let middle = foot + DVec3::Y * flock.height + spread;
+                let radius = flock.radius * rng.range(0.7, 1.2);
+                let ground = |x, z| Terrain::height(world, x, z);
+                self.flock.push(Bird::new(middle, radius, &mut rng, ground));
             }
         }
     }
@@ -398,12 +446,7 @@ impl Scenery {
     }
     fn fly(&mut self, eye: DVec3, time: f64) {
         for (k, b) in self.flock.iter().enumerate() {
-            // They drift in and out while they circle.
-            let slow = 0.13 * time + b.phase;
-            let r = b.radius * (1. + 0.28 * slow.sin());
-            let a = b.phase + b.pace * time / b.radius;
-            let y = 4. * (0.23 * time + 2. * b.phase).sin();
-            let p = b.middle + DVec3::new(a.cos() * r, y, a.sin() * r);
+            let (p, a) = b.at(time);
             let p = (p - eye).as_vec3();
             let dist = p.length();
             if dist > 900. {
@@ -445,6 +488,23 @@ impl Scenery {
         }
         if stage == 2 {
             self.wisps.draw(p);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Playtest, 2026-12-24: "the birds just fly into the mountiain".
+    #[test]
+    fn birds_stay_clear_of_the_mountain() {
+        let ground = |x: f64, _: f64| 0.9 * x;
+        let mut rng = Pcg32::new(1, 1);
+        let bird = Bird::new(DVec3::Y * 26., 41., &mut rng, ground);
+        for i in 0..4000 {
+            let p = bird.at(f64::from(i) * 0.1).0;
+            assert!(p.y - ground(p.x, p.z) > 15., "{p} is too close");
         }
     }
 }

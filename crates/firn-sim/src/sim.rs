@@ -10,7 +10,7 @@ use crate::grind::Moment;
 use crate::input::{Buttons, InputFrame};
 use crate::math::{PI, Pcg32, Pose, TAU, clamp, cos, fabs, fmax, fmin, sin, smoothstep, sqrt};
 use crate::ski::{Ski, SkiPreset, SkiShape, SolverTuning};
-use crate::skier::{Scene, Skier, SkierTuning};
+use crate::skier::{Landed, Scene, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
 use crate::snow::{Marks, Parcel, SkiMark, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
@@ -55,6 +55,9 @@ pub struct FallTuning {
     pub time: f64,
     /// Size of a body part when it meets a tree or a rock, m.
     pub girth: f64,
+    /// Landing harder than this, straight into the snow, is a crash, m/s. The player,
+    /// 2026-12-24: "couldn't bail just from a straight drop but felt like I should have".
+    pub landing: f64,
     /// Slower than this, a skier pushes off a tree instead of falling, m/s.
     pub bump: f64,
     /// Seconds the restart button is held. A tap is enough after a fall.
@@ -109,6 +112,7 @@ impl Default for FallTuning {
             lean: 700.0,
             time: 0.03,
             girth: 0.20,
+            landing: 9.0,
             bump: 1.5,
             hold: 0.35,
             get_up: false,
@@ -546,6 +550,12 @@ impl Sim {
         }
         let n = s.control.sense.normal;
         let v = s.velocity();
+        let slammed = touching && self.air > 0.12 && s.control.flight.hit() > self.falls.landing;
+        if let Some((trick, landed)) = s.tricks.over {
+            // Too hard is a fall, however straight.
+            let landed = if slammed { Landed::Bail } else { landed };
+            events.push(SimEvent::Trick { trick, landed });
+        }
         if touching {
             if self.air > 0.12 {
                 events.push(SimEvent::Landing {
@@ -614,11 +624,13 @@ impl Sim {
             s.skis[0].report.depth_mid,
             fmax(s.skis[1].report.depth_mid, 0.0),
         );
-        let mut fell = attached != [true; 2]
+        let mut fell = slammed
+            || attached != [true; 2]
             || above(s.pelvis.pose.p) + sunk < self.falls.hip_height
             || above(head) + 0.5 * sunk < self.falls.head_height
             || s.control.sense.lean.abs() > 1.35
-            || s.grind.blow > s.grind.tune.trip;
+            || s.grind.blow > s.grind.tune.trip
+            || matches!(s.tricks.over, Some((_, Landed::Bail)));
         let parts = [
             s.pelvis.pose.p,
             s.upper.pose.p,
@@ -716,6 +728,7 @@ impl Sim {
         if let Some(fall) = &self.fall {
             fall.write_snapshot(out);
             out.grind = Default::default();
+            out.trick = Default::default();
             for ski in &mut out.skis {
                 ski.load = 0.0;
                 ski.side_force = 0.0;
@@ -788,6 +801,7 @@ impl Sim {
             ..out.control
         };
         out.grind = s.grind.snap(terrain);
+        out.trick = s.tricks.snap();
     }
 }
 

@@ -53,7 +53,7 @@ fn continuous_gradient_and_snow() {
     let rock = w
         .land
         .iter()
-        .position(|m| m.slope.to_degrees() >= 55.)
+        .position(|m| m.slope.to_degrees() >= 66.)
         .unwrap();
     let (m, n) = (w.side.m(), w.posts());
     let x = (rock % m * 4) as f64;

@@ -9,7 +9,8 @@
 use std::f64::consts::TAU;
 
 use firn_sim::math::{Pose, lerp, smoothstep};
-use firn_sim::snapshot::{SkierMode, Snapshot};
+use firn_sim::skier::Landed;
+use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
@@ -112,6 +113,22 @@ pub struct Settle {
     pub hands: [f64; 3],
 }
 
+/// Shoulders and eyes in a spin or a flip.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Turning {
+    /// Rates at which the body is as small as it gets, sideways and over, rad/s.
+    pub full: [f64; 2],
+    /// Wound up against the turn to come in the crouch before a pop, and ahead of the
+    /// hips in it, rad.
+    pub wind: f64,
+    pub lead: f64,
+    /// The eyes lead the chest by so much, until the landing is within the second,
+    /// rad.
+    pub eyes: [f64; 2],
+    /// How long the arms work after a landing that was only just held, s.
+    pub wobble: f64,
+}
+
 /// How the skier is drawn in the air. Lengths belong to a skier of 1.80 m.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FlightTuning {
@@ -143,6 +160,10 @@ pub struct FlightTuning {
     pub tucked: Stance,
     pub float: Stance,
     pub down: Stance,
+    /// Small for a spin, and rolled up for a flip.
+    pub spin: Stance,
+    pub flip: Stance,
+    pub turning: Turning,
     /// With a hand on a boot, for whoever holds the left trigger.
     pub grab: Stance,
     /// The free hand meanwhile, from the chest: outwards, up and forward, m.
@@ -199,12 +220,19 @@ pub struct Flight {
     reach: f64,
     /// Really off balance: the arms fight for it.
     pub fight: f64,
+    /// Left of a landing that was only just held, 1 to 0.
+    wobble: f64,
     /// Low before a lip, and still low after a landing.
     load: f64,
     low: f64,
     /// Where the skis will meet the snow, and how much the eyes are on it.
     landing: Option<DVec3>,
     spot: f64,
+    /// How much of a spin and of a flip goes on, and to the right and forward or not.
+    whirl: f64,
+    ball: f64,
+    /// Where the eyes go before they find the landing, and how much they do.
+    search: (DVec3, f64),
     /// The legs hang free: how much they may leave their place.
     free: DampedSpring1,
     /// Left and right leg: outwards, up, ahead, turned left and tips up.
@@ -354,12 +382,18 @@ impl Flight {
         let stretch = smoothstep(0.3, 0.8, -asked) * size;
         let hold = self.grab.pos.clamp(0., 1.);
         self.stick.step(
-            s.control.stick * up,
+            s.control.stick * up * f64::from(!s.trick.on),
             c.shifty.spring[0],
             c.shifty.spring[1],
             dt,
         );
         let stick = self.stick.pos * (1. - self.reach);
+        // A trick has the body to itself.
+        let trick = s.trick;
+        let [spin, flip] = [0, 1].map(|i| trick.rate[i] / c.turning.full[i]);
+        ease(&mut self.whirl, spin.abs().min(1.), 0.07);
+        ease(&mut self.ball, flip.abs().min(1.), 0.09);
+        self.search = self.eyes(c, s);
 
         // --- The stance ---
         let rise = c.roll.to(&c.rise, size);
@@ -368,6 +402,8 @@ impl Flight {
         let stance = rise
             .to(&tucked, together)
             .to(&c.float, open)
+            .to(&c.spin, self.whirl)
+            .to(&c.flip, self.ball)
             .to(&c.grab, hold)
             .to(&c.down, self.reach * lerp(0.6, 1., size));
 
@@ -397,7 +433,8 @@ impl Flight {
         let slope = self.slope_to_come(s, ground);
         let dive = c.dive[0] * slope * smoothstep(0.05, 0.7, far)
             + c.dive[1] * s.control.stance * (1. - self.reach);
-        let dive = ((dive - tipped.max(0.)) * size).clamp(-0.3, 0.6);
+        let calm = f64::from(!trick.on);
+        let dive = ((dive - tipped.max(0.)) * size).clamp(-0.3, 0.6) * calm;
         let bank = stick * sh.bank * size;
         follow(
             &mut self.lay,
@@ -439,11 +476,14 @@ impl Flight {
             hips * up,
             // Tipped far forward already, the chest folds less, and the skier
             // still sees where they are going.
-            (stance.fold - 0.8 * (self.lay[0].pos + tipped).max(0.)) * up
+            (stance.fold - 0.8 * (self.lay[0].pos + tipped * calm).max(0.)) * up
                 + c.load.fold * self.load
                 + c.settle.fold * self.low,
             // From the hips, which turn already.
-            (shoulders - 1.6 * rock - hips + 0.25 * self.side * hold) * up,
+            (shoulders - 1.6 * rock - hips + 0.25 * self.side * hold
+                - c.turning.lead * spin.clamp(-1., 1.) * (1. - self.reach))
+                * up
+                + c.turning.wind * s.control.stick * s.control.draw.max(0.) * (1. - up),
             (stick * sh.lean * lerp(0.5, 1., size) + tilt - 0.30 * self.side * hold) * up,
         ];
         follow(&mut self.trunk, to, c.quick[1], dt);
@@ -483,7 +523,46 @@ impl Flight {
         // Lying on the side in the air is off balance, however it came about.
         let side = s.pelvis.left().y.clamp(-1., 1.).asin().abs();
         let lost = smoothstep(c.lost_from, c.lost_full, side);
-        ease(&mut self.fight, up * lost, 0.22);
+        // So is a trick that was only just held, for as long as it slows the skier.
+        for e in &s.events {
+            if let SimEvent::Trick { landed, .. } = e {
+                self.wobble = f64::from(*landed == Landed::Sketchy);
+            }
+        }
+        self.wobble = (self.wobble - dt / c.turning.wobble).max(0.);
+        ease(
+            &mut self.fight,
+            (up * lost * calm).max(self.wobble.sqrt()),
+            0.12,
+        );
+    }
+
+    /// In a turn the eyes go ahead of the chest until they find the landing.
+    fn eyes(&self, c: &FlightTuning, s: &Snapshot) -> (DVec3, f64) {
+        let [front, up] = [DVec3::Z, DVec3::Y].map(|v| s.upper.q * v);
+        let way = self.landing.map_or(s.velocity, |p| p - s.com);
+        let way = way.normalize_or(front);
+        let [lead, seen] = c.turning.eyes;
+        let side = s.trick.rate[0].signum();
+        // How far the chest still has to turn until it faces the landing.
+        let over = up.cross(front);
+        let to_go = (-side * way.dot(over)).atan2(way.dot(front));
+        let blind = if to_go < 0. { to_go + TAU } else { to_go };
+        let blind = smoothstep(seen, seen + 0.3, blind);
+        let ahead = DQuat::from_axis_angle(up, -side * lead) * front - up * 0.15;
+        // Head back to look for the snow, or chin on the chest.
+        let back = front - up * (1.4 * s.trick.rate[1].signum());
+        let hidden = 1. - smoothstep(0.2, 0.6, back.normalize().dot(way));
+        if self.ball > self.whirl {
+            (back.normalize(), self.ball * hidden)
+        } else {
+            (ahead.normalize(), self.whirl * blind)
+        }
+    }
+
+    /// How much the skier turns over, so that the horizon says nothing, 0 to 1.
+    pub fn over(&self) -> f64 {
+        self.ball
     }
 
     /// Something of this flight's own, -1 to 1.
@@ -588,7 +667,7 @@ impl Flight {
         let usual = usual + DVec3::new(sign * 0.02, up, on) * self.load;
         let [out, up, on] = c.settle.hands;
         let usual = usual + DVec3::new(sign * out, up, on) * self.low;
-        if self.aloft < 0.001 {
+        if self.aloft < 0.001 && self.fight < 0.001 {
             return usual;
         }
         let phase = t * 4.1 + if side == 0 { 0. } else { 1.8 };
@@ -599,7 +678,7 @@ impl Flight {
             0.05 + 0.20 * (sign * fallen).max(0.) + 0.07 * (phase * 1.15).cos(),
             -0.05 + 0.06 * phase.cos(),
         );
-        usual.lerp(calm + fight * self.fight, self.aloft)
+        usual.lerp(calm, self.aloft) + fight * self.fight * self.aloft.max(self.wobble.sqrt())
     }
 
     /// How firmly a hand holds the boot on its side, 0 to 1.
@@ -626,7 +705,9 @@ impl Flight {
         let near = landing + flat * 0.25;
         let far = landing + flat * 1.6;
         let turn = DQuat::from_rotation_y(-0.35 * self.stick.pos * (1. - self.reach));
-        Some(head + turn * (far.lerp(near, self.spot) - head))
+        let to = turn * (far.lerp(near, self.spot) - head);
+        let (search, share) = self.search;
+        Some(head + to.lerp(search * to.length(), share))
     }
 
     /// How much the wind of the flight gets under the clothes, 0 to 1.

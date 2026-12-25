@@ -304,3 +304,36 @@ fn both_sticks_are_told_in_the_air() {
     }
     panic!("never flew for 0.3 s");
 }
+
+/// Playtest, 2026-12-24: "can right stick maybe do a bit more than just pop? maybe should
+/// shift weight?" To a side it turns by itself, digs a held turn in deeper, and opens it
+/// when thrown the other way.
+#[test]
+fn weight_thrown_to_a_side_bends_the_path() {
+    for snow in [SnowPreset::SoftGroomed, SnowPreset::ColdPowder] {
+        let turned = |left: f64, right: f64| {
+            let hill = Plane::preset(20., snow);
+            let start = Spawn {
+                heading: DVec3::Z,
+                speed: 14.,
+                ..Spawn::default()
+            };
+            let mut sim = Sim::new(&hill, start, Setup::default());
+            let set = InputFrame::from_axes(left, 0., 0., 0., Buttons::default());
+            for i in 0..2500 {
+                let right = if i < 500 { 0. } else { right };
+                sim.step(&hill, &set.with_body(0., right));
+            }
+            assert!(sim.fall().is_none(), "{snow:?}, {left}, {right}");
+            let v = sim.skier.velocity();
+            (-v.x).atan2(v.z).to_degrees()
+        };
+        let [alone, half, with, against] =
+            [(0., 1.), (0.5, 0.), (0.5, 1.), (0.5, -1.)].map(|(l, r)| turned(l, r));
+        println!("{snow:?}: {alone:.0}, {half:.0}, {with:.0}, {against:.0} degrees");
+        assert!(alone > 10. && with > half + 8. && against < half - 8.);
+        assert!(turned(1., 1.) > turned(1., 0.) + 5.);
+        // A thumb that pulls down is never quite straight.
+        assert!(turned(0., 0.1).abs() < 1.);
+    }
+}
