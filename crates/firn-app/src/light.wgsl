@@ -123,16 +123,21 @@ fn warmLamps(p: vec3f, n: vec3f, gloss: f32) -> vec3f {
     if frame.lamps[0].w <= 0. {
         return vec3f(0.);
     }
-    let v = normalize(-p);
+    let away = length(p);
+    let v = -p / away;
     var total = vec3f(0.);
     for (var i = 0; i < 16; i++) {
         let lamp = frame.lamps[i];
         if lamp.w <= 0. {
             break;
         }
+        let reach = 11. + 13. * lamp.w;
+        // They come by distance: the rest are out of reach too.
+        if length(lamp.xyz) - 45. > away {
+            break;
+        }
         let toLamp = lamp.xyz - p;
         let d2 = dot(toLamp, toLamp);
-        let reach = 11. + 13. * lamp.w;
         if d2 > reach * reach {
             continue;
         }

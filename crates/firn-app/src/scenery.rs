@@ -299,8 +299,12 @@ impl Scenery {
         unit * t.size as f32
     }
     /// Up to sixteen closest warm light sources around `eye`, as `(rel_xyz, strength)`.
-    /// `glow` is how much of their light is left beside that of the day.
+    /// `glow` is how much of their light is left beside that of the day: none of it
+    /// shows on sunlit snow.
     pub fn nearest_lamps(&self, eye: DVec3, glow: f32) -> [Vec4; 16] {
+        if glow <= 0. {
+            return [Vec4::ZERO; 16];
+        }
         const MAX_DIST_SQ: f64 = 145.0 * 145.0;
         let mut candidates: Vec<(f32, Vec4)> = self
             .lamps
