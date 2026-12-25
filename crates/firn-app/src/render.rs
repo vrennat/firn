@@ -578,6 +578,13 @@ impl Renderer {
         }
         let shutter = (self.cfg.motion_blur * view.shot.shutter as f32).clamp(0., 0.5);
         let tangent = ride.hill.grain(s.com.x, s.com.z);
+        // Pivot the groomer's stripes about the local piste centre. Using
+        // the map origin here sweeps them sideways as the trail bends.
+        let offset = ride
+            .hill
+            .world()
+            .and_then(|w| w.mountain().piste_x(s.com.z))
+            .map_or(0., |x| x * tangent.y - s.com.z * tangent.x);
         let groom = Vec4::new(
             tangent.y as f32,
             -tangent.x as f32,
@@ -735,7 +742,12 @@ impl Renderer {
             sky,
             ski_contacts: ski_contacts(s, view.eye),
             lens,
-            look: Vec4::new(0., wind.x as f32, wind.z as f32, self.light.trees),
+            look: Vec4::new(
+                offset as f32,
+                wind.x as f32,
+                wind.z as f32,
+                self.light.trees,
+            ),
             lamps: self.objects.scenery.nearest_lamps(view.eye, storm),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,

@@ -8,5 +8,5 @@
  storm: 0.0, snowfall: 0.0, spindrift: 0.0, wind: 1.2, plume: 1.0, medium: false, particles: 1.0,
  dynamic: true, scale: 1.0, ao: 0.3, contact: 0.4, shafts: 0.18, flare: 0.14, motion_blur: 1.0,
  clarity: 0.95, sharpen: 0.35, grain: 0.0, glass: 1.0, shade: 0.3, white: 0.82,
- meter: 0.8, grey: 0.0, meter_range: 0.9, meter_speed: 1.6,
+ meter: 0.85, grey: -0.08, meter_range: 1.0, meter_speed: 2.1,
 )

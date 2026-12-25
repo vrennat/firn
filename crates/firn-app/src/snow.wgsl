@@ -348,7 +348,8 @@ fn surfaceColor(t:Tile)->vec4f{
     let drawn=line(p,pixelFoot)*mapped;
     // Project last frame's pixel travel onto the local rib phase. The
     // rib footprint is the sum of spatial and shutter-time footprints.
-    let lines = dot(p, frame.groom.xy) * (6.2831853 / frame.groom.z);
+    let across = dot(p, frame.groom.xy) - frame.look.x;
+    let lines = across * (6.2831853 / frame.groom.z);
     let clip = straight(t.p);
     let old = frame.previous * clip;
     let viewport = frame.viewport.xy;
@@ -514,7 +515,20 @@ fn surfaceColor(t:Tile)->vec4f{
     let flute=pow(scour.x,3.)-.22;
     let relief=(1.-smoothstep(.026,.12,footprint))*(1.-cord);
     let dune=relief*wDir*((.19*wind+.031*powder)*ripple+(.27*wind+.067*powder+.065*crust)*flute);
-    let bump = dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
+    // Keep the larger shapes when individual grains and ribs are subpixel.
+    // Passes run along the groomer, drifts across the wind. Both stay in
+    // world space and disappear where a ski has broken the surface.
+    let intact = (1.-rock)*(1.-track)*(1.-broken)*(1.-smoothstep(.12,.65,footprint));
+    let along = select(p.x,p.y,abs(frame.groom.x) >= abs(frame.groom.y));
+    let lanePhase = across * .22 + .023 * sin(along * .09);
+    let joinLine = 1.-smoothstep(.006,.037,abs(fract(lanePhase+.5)-.5));
+    let brush = field(vec2f(across*3.2, along*.26));
+    let stripes = (brush.x-.5)*(1.-smoothstep(.05,.23,footprint));
+    let bank = field(fetch*vec2f(.16,.49)+big.gb*.21);
+    let plates = smoothstep(.38,.62,small.z+.28*(big.g-.5))-.5;
+    let shape = (bank.xy-.5)*powder*.13 + wDir*(bank.z-.5)*wind*.23
+        + frame.groom.xy*cord*stripes*.075 + (small.xy-.5)*crust*.14;
+    let bump = shape*intact + dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
     + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
     let n = normalize(ground + crumb*.30 - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
@@ -555,11 +569,17 @@ fn surfaceColor(t:Tile)->vec4f{
     }
     let absorb = vec3f(.42, .19, .03);
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), absorb, deep));
+    // Contrast at the scale of a turn survives even in open shade.
+    let grooming = cord*(.145*stripes - .095*joinLine + .035*sin(6.2831853*lanePhase));
+    let reliefTone = (bank.y-.5)*(.13*powder+.21*wind) + .18*crust*plates;
+    color *= 1. + intact*(grooming + reliefTone);
+    let facing = dot(hill.xz, sun.xz);
+    color *= 1. + (1.-rock)*clamp(.24*facing,-.12,.10);
     // Multi-scattered glacier-cyan fill trapped in shaded powder trenches and hollows.
     color += vec3f(.10, .32, .54) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
     // Realtime alpine IBL Fresnel reflection replaces hardcoded cyan tint so glazed snow & ice match the live sky.
     let envRef = envReflect(reflect(-v, n), clamp(.44 - gloss * .36, .06, .46)) * svf;
-    color += mix(vec3f(.68, .85, .98), envRef, .78) * fresnel * (.08 + gloss * .42) + lit * shine;
+    color += mix(vec3f(.68, .85, .98), envRef, .78) * fresnel * (.08 + gloss * .42 + ice * .22) + lit * shine;
     // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
     let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., flute) * (.45 * wind + .25 * powder) * relief);
     let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)

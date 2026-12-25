@@ -18,7 +18,7 @@ struct Frame {
     viewport: vec4f,
     skiContacts: array<array<vec4f,2>,2>,
     lens: vec4f,
-    // yz: wind (m/s); w: tree line code. x is free.
+    // x: piste offset (m); yz: wind (m/s); w: tree line code.
     look: vec4f,
     // Closest warm lanterns and mountain buildings: (rel_x, rel_y, rel_z, strength), 0-terminated.
     lamps: array<vec4f, 16>,

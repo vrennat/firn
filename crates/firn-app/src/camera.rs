@@ -4,6 +4,7 @@
 mod fall;
 mod flight;
 pub mod lens;
+mod response;
 pub mod rig;
 
 use crate::game::trail::Trail;
@@ -238,6 +239,7 @@ pub struct Camera {
     way: DVec3,
     trauma: f64,
     landing: f64,
+    response: response::Response,
     ready: bool,
     height: f64,
     boom: f64,
@@ -277,6 +279,7 @@ impl Default for Camera {
             way: DVec3::Z,
             trauma: 0.0,
             landing: 0.0,
+            response: Default::default(),
             ready: false,
             height: 0.0,
             boom: 1.0,
@@ -463,6 +466,7 @@ impl Camera {
     ) -> View {
         let dt = dt.min(0.05);
         self.feel(s, dt);
+        self.response.update(s, dt, !self.ready);
         if self.mode != Mode::Scout && self.ready {
             let (c, last) = (self.cfg.fall, [self.free, self.way]);
             self.witness.step(&c, s, terrain, dt, last, self.next, look);
@@ -470,7 +474,6 @@ impl Camera {
         self.flight.step(&self.cfg.air, s, terrain, dt);
         let rig = self.rig();
         let share = self.witness.weight();
-        let speed = s.velocity.length();
         let calm = if self.reduced_motion { 0.0 } else { 1.0 };
         let mut eye;
         let mut direction;
@@ -496,6 +499,10 @@ impl Camera {
         let jolt = rig.shake * self.trauma.powi(2) * self.shake * calm;
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + rig.floor);
         (self.free, self.way) = (eye, direction);
+        // A few millimetres of vertical travel, with no horizon rotation.
+        if self.mode != Mode::Scout {
+            eye.y += self.response.vibration(s.time) * rig.shake * self.shake * calm * (1. - share);
+        }
         eye += jolt * DVec3::new((113. * s.time).sin(), (87. * s.time).sin(), 0.);
         let shot = Shot {
             bend: (rig.lens.bend + (self.cfg.fall.bend - rig.lens.bend) * share) * self.curve,
@@ -513,14 +520,14 @@ impl Camera {
             };
         }
         let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
-        let widen = rig.lens.widen * calm * (speed / 32.).min(1.)
+        let widen = rig.lens.widen * calm * self.response.wide
             + self.cfg.air.wide * calm * self.flight.share(rig.aloft);
         let widen = widen * (1. - share);
         let fov = rig.lens.fov + (self.cfg.fall.fov - rig.lens.fov) * share;
         View {
             eye,
             direction,
-            roll: (rig.roll * s.control.edge_target + jolt * (69. * s.time).sin()) * calm,
+            roll: (rig.roll * self.response.lean + jolt * (69. * s.time).sin()) * calm,
             fov: (fov + wider + widen).clamp(25., 115.),
             shot,
         }
@@ -553,14 +560,15 @@ impl Camera {
         // Deep snow at speed flies into the lens. The wind clears it again.
         let deep = s.skis.iter().map(|k| k.sinkage).fold(0., f64::max);
         let speed = s.velocity.length();
-        let hit = firn_sim::math::smoothstep(0.16, 0.45, deep) * (speed / 18.).min(1.);
+        let plume = smoothstep(3., 24., s.skis[0].spray_rate + s.skis[1].spray_rate);
+        let hit = smoothstep(0.11, 0.36, deep) * smoothstep(4., 17., speed) * plume;
         // In a fall it steps back out of the snow, and has to show the skier.
         let (hit, dry) = if s.mode == SkierMode::Crashed {
             (0., 3.5)
         } else {
-            (hit * 0.5, 0.16 + 0.02 * speed)
+            (hit * 0.72, 0.42 + 0.036 * speed)
         };
-        self.glass += (hit - self.glass).max(0.) * (1. - (-1.6 * dt).exp());
+        self.glass += (hit - self.glass).max(0.) * (1. - (-5. * dt).exp());
         self.glass *= (-dry * dt).exp();
     }
 

@@ -165,7 +165,9 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
     // Cover the entire derivative footprint of the mechanical cut.
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.
     let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;
-    return vec4f(sqrt(depth / .38) * blend, rim * blend * lip, imprint, mask);
+    // Fade the depth at the tips of a broad wipe without breaking its polish.
+    let pressure = mix(1., 1.-smoothstep(.54,1.,abs(x)/base), ends);
+    return vec4f(sqrt(depth / .38 * pressure) * blend, rim * blend * lip, imprint, mask);
 }
 
 // The same track on a coarser map: how much darker a texel is on average. A
