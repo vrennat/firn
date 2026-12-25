@@ -310,11 +310,11 @@ impl Terrain for World {
             max_z: self.size(),
         }
     }
-    fn again(&self, x: f64, z: f64) -> Option<Spawn> {
+    fn again(&self, x: f64, z: f64, from: (f64, f64)) -> Option<Spawn> {
         let courses = &self.mountain().courses;
         match courses.iter().find(|c| c.holds(x, z)) {
             Some(course) => Some(course.spawn()),
-            None => (self.next_lap(x, z)).or_else(|| Some(self.park()?.again(x, z))),
+            None => (self.next_lap(x, z, from)).or_else(|| Some(self.park()?.again(x, z))),
         }
     }
     fn valley(&self) -> Option<f64> {

@@ -177,23 +177,32 @@ fn a_run_down_the_pipe_is_a_string_of_airs() {
     assert!(fell <= 1, "{fell} of 6 bailed");
 }
 
-/// Restarting goes back to the top of the pipe one is in or under.
+/// Restarting goes back to the top of the pipe one is in, and from the open slope below
+/// them all to the top of the one that was ridden, wherever one comes to a stand there.
 #[test]
 fn a_restart_goes_to_the_top_of_the_same_pipe() {
     let w = halfmoon();
-    for (at, name, over) in [
-        ((200.0, 150.0), "Superpipe", false),
-        ((192.0, 440.0), "Superpipe", true),
-        ((330.0, 145.0), "Mini Pipe", false),
-        ((110.0, 180.0), "Old Riverbed", false),
-        ((475.0, 440.0), "Banks", true),
+    let start = |name: &str| {
+        let all = w.drop_points();
+        let drop = all.iter().find(|d| d.name == name).unwrap();
+        (drop.position.x, drop.position.z)
+    };
+    for (from, at, to) in [
+        ("Superpipe", (200.0, 150.0), "Superpipe"),
+        ("Drop In", (200.0, 150.0), "Drop In"),
+        ("Superpipe", (110.0, 180.0), "Old Riverbed"),
+        // Where robots stood below the superpipe. Two of these are nearer to the riverbed.
+        ("Superpipe", (157.0, 467.0), "Superpipe"),
+        ("Superpipe", (126.0, 445.0), "Superpipe"),
+        ("Superpipe", (245.0, 468.0), "Superpipe"),
+        ("Mini Pipe", (470.0, 440.0), "Mini Pipe"),
+        ("Banks", (440.0, 440.0), "Banks"),
     ] {
-        let lap = w.lap(at.0, at.1).unwrap();
-        let drop = &w.drop_points()[lap.drop];
-        assert_eq!((drop.name.as_str(), lap.over), (name, over), "{at:?}");
-        let to = w.again(at.0, at.1).unwrap();
-        assert_eq!((to.x, to.z), (drop.position.x, drop.position.z));
+        let back = w.again(at.0, at.1, start(from)).unwrap();
+        assert_eq!((back.x, back.z), start(to), "from {from} at {at:?}");
     }
+    assert!(w.lap(157.0, 467.0).unwrap().over);
+    assert!(!w.lap(200.0, 150.0).unwrap().over);
 }
 
 /// Two keys, from every start, at four speeds. The superpipe is ridden without a

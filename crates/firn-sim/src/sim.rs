@@ -151,6 +151,8 @@ pub struct Sim {
     thrown: bool,
     /// Good places to restart, newest last.
     stable: [Spawn; 4],
+    /// Where the skier was last put down to start, east and south.
+    began: (f64, f64),
     /// Where the skier last was on their feet or in the air, before a fall.
     upright: DVec3,
     /// Seconds each binding has been overloaded in twist and in lean.
@@ -196,6 +198,7 @@ impl Sim {
             pin: None,
             thrown: false,
             stable: [spawn; 4],
+            began: (spawn.x, spawn.z),
             upright: DVec3::ZERO,
             strain: [0.0; 2],
             air: 0.0,
@@ -266,6 +269,7 @@ impl Sim {
     /// Starts again somewhere. Tracks, craters and flying snow stay.
     pub fn restart(&mut self, terrain: &dyn Terrain, spawn: Spawn) {
         self.stable = [spawn; 4];
+        self.began = (spawn.x, spawn.z);
         self.stand(terrain, spawn);
         self.publish(terrain);
         self.snapshot.events.push(SimEvent::Restart);
@@ -425,7 +429,7 @@ impl Sim {
                         (self.stable[0], self.upright)
                     };
                     terrain
-                        .again(at.x, at.z)
+                        .again(at.x, at.z, self.began)
                         .unwrap_or_else(|| crate::way::clear(terrain, last))
                 });
                 self.restart(terrain, to);
