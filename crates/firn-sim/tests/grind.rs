@@ -83,6 +83,11 @@ fn start(x: f64, speed: f64) -> Spawn {
     }
 }
 
+/// Down until it is time, and then up: a pop.
+fn flick(now: bool) -> f64 {
+    if now { 1.0 } else { -1.0 }
+}
+
 fn keys(steer: f64, extend: f64) -> InputFrame {
     InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default()).with_body(extend, 0.0)
 }
@@ -261,16 +266,14 @@ fn high(hill: &Garden, ride: &Ride) -> f64 {
 fn a_pop_leaves_upward_and_a_held_stick_steps_off_that_side() {
     let hill = one(plan(Style::Box, 0.6, 14.0));
     let glide = ride(&hill, start(0.0, 9.0), |_, _| keys(0.0, 0.0));
-    let pop = ride(&hill, start(0.0, 9.0), |s, _| {
-        keys(0.0, f64::from(s > 11.5))
-    });
+    let pop = ride(&hill, start(0.0, 9.0), |s, _| keys(0.0, flick(s > 11.5)));
     assert!(glide.stood() && pop.stood());
     let [low, top] = [&glide, &pop].map(|r| high(&hill, r));
     assert!(top > low + 0.15, "{top} {low}");
     // As good at the very end, where hands are always a little early or late.
     for before in [0.02, 0.1, 0.2] {
         let late = ride(&hill, start(0.0, 9.0), |s, _| {
-            keys(0.0, f64::from(s > 14.0 - 9.0 * before))
+            keys(0.0, flick(s > 14.0 - 9.0 * before))
         });
         let top = high(&hill, &late);
         assert!(late.stood() && top > low + 0.35, "{before}: {top} {low}");
@@ -292,16 +295,20 @@ fn a_pop_leaves_upward_and_a_held_stick_steps_off_that_side() {
 
 #[test]
 fn a_pop_asked_for_just_over_the_rail_still_comes() {
-    // The first landing after the lip, with Space down 60 ms before it and let go
-    // at once.
+    // The first landing after the lip, crouched on the way to it and flicked up 60 ms
+    // before it.
     let hill = one(plan(Style::Box, 0.6, 14.0));
     let run = |press: Option<usize>| {
         let mut sim = Sim::new(&hill, start(0.0, 10.0), Setup::default());
         let mut fast = f64::MIN;
         let mut down = None;
         for i in 0..2600 {
-            let extend = press.is_some_and(|p| (p..p + 40).contains(&i));
-            sim.step(&hill, &keys(0.0, f64::from(extend)));
+            let extend = match press {
+                Some(p) if (p - 200..p).contains(&i) => -1.0,
+                Some(p) if (p..p + 40).contains(&i) => 1.0,
+                _ => 0.0,
+            };
+            sim.step(&hill, &keys(0.0, extend));
             // The skis may brush the rail before the weight comes onto it.
             if down.is_some() || sim.skier.grind.load[0] > 500.0 {
                 down.get_or_insert(i);

@@ -17,7 +17,7 @@ pub struct Stunt {
     pub flip: f64,
     /// Speed over that of a skier who glides from the top.
     pub pace: f64,
-    /// Crouches before the lip and lets go of it there.
+    /// Crouches before the lip and flicks up there.
     pub pop: bool,
     /// Pushes the stick this long after the lip, s, or before it.
     pub push: f64,
@@ -106,9 +106,14 @@ impl Robot {
                 stick[i] = turns.signum();
             }
         }
-        let crouch = self.stunt.pop && (0.06..0.45).contains(&to_lip);
-        InputFrame::from_axes(stick[0], stick[1], 0.0, 0.0, Buttons::default())
-            .with_body(if crouch { -1.0 } else { 0.0 }, 0.0)
+        let body = match to_lip {
+            _ if !self.stunt.pop => 0.0,
+            0.1..0.5 => -1.0,
+            // Through the middle in a few hundredths, and up for a tenth.
+            -0.04..0.06 => 1.0,
+            _ => 0.0,
+        };
+        InputFrame::from_axes(stick[0], stick[1], 0.0, 0.0, Buttons::default()).with_body(body, 0.0)
     }
 }
 

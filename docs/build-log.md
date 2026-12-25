@@ -164,6 +164,7 @@ Next after these: the two-Mac multiplayer trial, stage 1 of
 | A trick turns the bodies in the snapshot, not those that fly (`Tricks::shown`). The first try turned the real ones | The path stays the same to the last bit, and no landing fails for the physics of a skier who comes in crooked | Agent (Claude) decided |
 | A landing backwards slides round to the front and counts as sketchy | Skiing backwards is not in the game | Agent (Claude) decided |
 | A crouch let go up to 0.7 s before the lip counts as a pop (0.35 s before), and in a flight of 1 s and more a stick already held to a side or back starts a trick without one (`wound`, `big`) | Playtest: "it should let you rotate on any jump". In their run-11a6f the crouch ended 0.39 s before the lip of a 4 s flight, and nothing turned | Agent (Claude) decided |
+| A pop is the right stick down and then flicked up; letting go of a crouch only stands up (`PopTuning::flick`). Up counts past 0.4 and within 0.25 s, and up to 0.1 s after the lip. Space let go sends the flick. Runs from before it pop as they did | Playtest: "I think you should have to pull up to pop it tbh" | the player decided; the numbers are the agent's (Claude) choice |
 
 ## Dependencies
 
