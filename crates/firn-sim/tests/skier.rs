@@ -735,6 +735,12 @@ struct Flight {
     fell: bool,
 }
 
+/// What a player does who steers over a lip: the stick comes back in the air, and is over
+/// again on the snow. One that stays over up there is a spin.
+fn steering(steer: f64, air: f64, landed: bool) -> f64 {
+    if landed || air < 0.1 { steer } else { 0.0 }
+}
+
 fn jump(hill: &Jump, steer: f64) -> Flight {
     jump_at(hill, 16.0, steer)
 }
@@ -764,6 +770,7 @@ fn jump_grabbing(hill: &Jump, speed: f64, steer: f64, grab: f64) -> Flight {
         } else {
             0.0
         };
+        let steer = steering(steer, air, landed > 0.0);
         sim.step(hill, &stick(if past { steer } else { 0.0 }, 0.0, left));
         let s = &sim.skier;
         let loaded = s.skis.iter().any(|ski| ski.report.load > 0.0);
@@ -1114,7 +1121,8 @@ fn a_long_flight_over_cliffs_is_calm() {
         let mut spine = Vec::new();
         let (mut astray, mut held) = (0.0, 0.0);
         for _ in 0..seconds(8.0) {
-            let steer = if held > 0.0 { hold(held) } else { 0.0 };
+            // Short of what starts a spin.
+            let steer = if held > 0.0 { 0.55 * hold(held) } else { 0.0 };
             if sim.snapshot().com.z > -8.0 {
                 held += TICK;
             }
@@ -1449,6 +1457,7 @@ fn straight_drop(snow: SnowPreset, drop: f64, landing: f64, steer: f64) -> (bool
     let (mut air, mut landed, mut low) = (0.0, 0.0, f64::MAX);
     while landed < 1.5 && sim.fall().is_none() {
         let past = sim.snapshot().com.z > 0.0;
+        let steer = steering(steer, air, landed > 0.0);
         sim.step(&hill, &stick(if past { steer } else { 0.0 }, 0.0, 0.0));
         let loaded = sim.skier.skis.iter().any(|k| k.report.load > 0.0);
         if landed > 0.0 || air > 0.3 && loaded {

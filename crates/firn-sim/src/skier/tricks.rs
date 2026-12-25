@@ -11,7 +11,8 @@
 //! [`Landed`] only says how that went.
 //!
 //! The left stick also steers, and players hold it over nearly always, so it starts a
-//! trick only after a pop or with a fresh push in the air.
+//! trick only after a pop, with a fresh push in the air, or if it stays over for a while
+//! after the lip. Who steers lets it back there.
 
 use alloc::format;
 use alloc::string::String;
@@ -47,6 +48,14 @@ pub struct TrickTuning {
     /// In a flight this long, s, a stick that was back already starts a backflip as
     /// well, without a pop.
     pub big: f64,
+    /// A stick that stays over to one side for so long after the lip means a spin, s.
+    /// Who only steers lets it back.
+    pub stays: f64,
+    /// The hidden throw for that, rad/s², the fastest turn, rad/s, and the time to spare
+    /// at the end, s. It has no push off the snow. Where this does not make a whole round
+    /// nothing starts: they turn over every bump, and half a round that nobody asked for
+    /// ends in a fall.
+    pub late: [f64; 3],
     /// Time to the snow below which nothing starts, s.
     pub ahead: f64,
     /// Nobody throws a flip in a whole flight shorter than this, s.
@@ -116,6 +125,8 @@ impl Default for TrickTuning {
             popped: 0.35,
             wound: 0.7,
             big: 1.0,
+            stays: 0.17,
+            late: [22.0, 9.5, 0.06],
             ahead: 0.25,
             hop: 0.5,
             throw: 0.35,
@@ -275,6 +286,10 @@ pub struct Tricks {
     ready: [bool; 2],
     /// It was pushed afresh in this flight.
     fresh: [bool; 2],
+    /// How long the stick has been over to one side in this flight, s, and which.
+    stayed: [f64; 2],
+    /// This spin began that way.
+    late: bool,
     /// In a crouch that began on the snow.
     crouch: bool,
     /// Time left in which a pop still counts, s.
@@ -445,6 +460,17 @@ impl Tricks {
             self.fresh[i] &= air.is_some();
             self.mute[i] = fmax(self.mute[i] - dt, 0.0);
         }
+        let side = stick[0].signum();
+        self.stayed = if air.is_some() && over[0] {
+            let so_far = if self.stayed[1] == side {
+                self.stayed[0]
+            } else {
+                0.0
+            };
+            [so_far + dt, side]
+        } else {
+            [0.0; 2]
+        };
         // By a rail the stick says what to do there.
         let free = s.grind.mode == Mode::Free;
         let Some(air) = air else {
@@ -470,11 +496,17 @@ impl Tricks {
             // Nobody steers with the stick back or forward, so for a flip a crouch
             // taken over the lip is enough.
             let meant = self.meant || i == 1 && self.crouch;
-            // Off a cliff there is time for it, and a stick held back has no other use.
-            // Forward may just be the way they stood, and to a side they steer.
-            let big = air.time + air.left > t.big && i == 1 && stick[1] < 0.0;
-            let start = over[i] && (self.fresh[i] || (meant || big) && early);
             let long = air.time + air.left;
+            // Off a cliff there is time for it, and a stick held back has no other use.
+            // Forward may just be the way they stood.
+            let big = long > t.big && i == 1 && stick[1] < 0.0;
+            // At this pace a whole round is done a little before the snow.
+            let time = fmax(air.left - t.late[2], 0.0);
+            let rest = time * time - 2.0 * TAU / t.late[0];
+            let whole = t.late[0] * (time - libm::sqrt(fmax(rest, 0.0)));
+            let fits = rest > 0.0 && whole < t.late[1];
+            let stays = i == 0 && self.stayed[0] > t.stays && fits;
+            let start = over[i] && (self.fresh[i] || (meant || big || stays) && early);
             let room = air.left > t.ahead && (i == 0 || long > t.hop);
             if free && start && room && !(self.on && self.asked[i]) {
                 if !self.on {
@@ -489,6 +521,11 @@ impl Tricks {
                 let [out, over, slowest] = t.plan[kind];
                 let round = TAU / fmax(air.left - out, 0.1) * over;
                 self.fast[i] = clamp(round, slowest, t.fastest[i]);
+                self.late = stays && !meant && !self.fresh[i];
+                if self.late {
+                    self.thrown[i] += t.stays;
+                    self.fast[i] = whole;
+                }
             }
         }
         if !self.on {
@@ -541,7 +578,10 @@ impl Tricks {
         self.rate = [0, 1].map(|i| whole.spin.dot(axes[i]));
         let tipping = whole.spin.dot(axes[2]);
 
-        let [spins, flips, level, firm, soft] = t.torque;
+        let [mut spins, flips, level, firm, soft] = t.torque;
+        if self.late {
+            spins = t.late[0];
+        }
         let mut tuck: f64 = 0.0;
         let mut arms = CHEST;
         let mut help = [0.0; 2];
