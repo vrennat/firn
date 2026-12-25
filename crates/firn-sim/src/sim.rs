@@ -9,7 +9,7 @@ use crate::crash::{CrashStart, Ragdoll};
 use crate::grind::Moment;
 use crate::input::{Buttons, InputFrame};
 use crate::math::{PI, Pcg32, Pose, TAU, clamp, cos, fabs, fmax, fmin, sin, smoothstep, sqrt};
-use crate::ski::{Ski, SkiPreset, SkiShape, SolverTuning};
+use crate::ski::{Body, Ski, SkiPreset, SkiShape, SolverTuning};
 use crate::skier::{Landed, Scene, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
 use crate::snow::{Marks, Parcel, SkiMark, SnowTiles, SnowTuning, Spray, Thrown};
@@ -349,10 +349,13 @@ impl Sim {
             ski.settle_snow(&mut self.tiles);
         }
         let s = &self.skier;
+        // In the middle of a trick they fall as they are seen.
+        let shown = s.tricks.shown(s);
+        let turned = |b: &Body| shown.map_or(*b, |shown| shown.body(b));
         let start = CrashStart {
-            upper: s.upper,
-            pelvis: s.pelvis,
-            feet: s.feet,
+            upper: turned(&s.upper),
+            pelvis: turned(&s.pelvis),
+            feet: s.feet.each_ref().map(turned),
             attached,
             seed: self.setup.seed ^ self.snapshot.tick,
         };
@@ -807,6 +810,13 @@ impl Sim {
         };
         out.grind = s.grind.snap(terrain);
         out.trick = s.tricks.snap();
+        if let Some(shown) = s.tricks.shown(s) {
+            let poses = [&mut out.upper, &mut out.pelvis];
+            let skis = out.skis.iter_mut().map(|k| &mut k.pose);
+            for pose in poses.into_iter().chain(&mut out.boots).chain(skis) {
+                *pose = shown.pose(*pose);
+            }
+        }
     }
 }
 

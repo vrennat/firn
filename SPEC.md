@@ -561,8 +561,8 @@ option only for now". Scheme B was built and removed.
 
 | Input | What it does |
 | --- | --- |
-| Stick left-right | Turn commitment: edge angle, lean and steering. Pushed afresh after a pop: a spin (8.5) |
-| Stick up-down | Fore-aft stance. Pushed afresh after a pop: a frontflip or a backflip |
+| Stick left-right | Turn commitment: edge angle, lean and steering. Held at a pop or pushed in the air: a spin (8.5) |
+| Stick up-down | Fore-aft stance. Held at a pop or pushed in the air: a frontflip or a backflip |
 | Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
@@ -702,24 +702,25 @@ stick anywhere, and so does a fast flight from a cliff of 7 to 10 m onto 28 to 3
 A straight drop of 7 m onto the flat, 20 m onto 22°, 26 m onto 32° or 34 m onto 42°
 is a crash.
 
-**Spins and flips** (`skier/tricks.rs`). Crouch, let go at the lip to pop, and push the
-left stick over: to a side for a spin, back for a backflip, ahead for a frontflip. Holding
-it turns on, 360° and more. Letting go opens the body: it finishes a turn that is at most
-109° short of round, takes back one that is at most 43° past it, and else drifts on
-slowly. Nothing stops a skier who holds on for too long.
+**Spins and flips** (`skier/tricks.rs`). Pop and hold the left stick: to a side for a
+spin, back for a backflip, ahead for a frontflip. The stick sets how fast it turns, up to
+one round in about 1.2 s, and the other way it brakes. In any flight without a pop a stick
+pushed afresh in the air does the same. A stick that was already over does not: players
+hold it over most of the time, also over every little roll. Nothing starts with less than
+0.25 s to the snow, on curved walls or by a rail.
 
-Players hold the stick over most of the time, also over every little roll, so it only
-starts a trick if all of this is so. The flight began with a pop: a crouch let go at most
-0.35 s before or after the lip. The stick was let go and pushed over again, at most
-0.35 s before that moment. And there is time: 0.75 s to the snow for a spin, 0.85 s for a
-flip. Anything else is an ordinary jump. Tricks are off on curved walls.
+Nobody has to let go in time. In the last 0.45 s of a spin and 0.6 s of a flip, or the
+last half of a short flight, the skier eases round to the nearest landing they can reach,
+stick held or not. Letting go does that earlier. A flip that cannot come round is brought
+back. A landing backwards slides round to the front within about half a second.
 
-The hidden hand turns the skier about their middle and leaves the path alone. At the
-touch the skis against the path, the body against the slope and the turning still going
-on decide. Clean is within 22° and 18° and below 2.5 rad/s. From 54°, 43° or 6 rad/s it
-is a fall. In between it is sketchy: the arms fight, the picture shakes and the skier
-loses up to 1.4 m/s. Landing backwards is a fall for now. The name of the trick and
-how it was landed show for 1.8 s high in the picture.
+The skier flies and lands as in any other jump, and the turning lies on top of that: it
+turns the bodies in the snapshot, and those of a fall. So a trick changes nothing about
+the path. Only what is left at the touch counts: up to 26° off is clean, from 66° it is a
+fall. In between, and backwards, it is sketchy: the arms fight, the picture shakes and
+the skier loses up to 1.2 m/s. A landing that is too hard is a fall as always. The name
+of the trick and how it was landed show for 1.8 s high in the picture; a turn of less
+than 120° has none.
 
 **Curved walls** (`skier/ride.rs`). On a pipe, a bowl or a quarterpipe, and in the
 air above one, the skier stands square to the wall, stretches the legs against the

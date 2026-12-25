@@ -1,6 +1,6 @@
 //! Turning the whole skier in the air. Forces and torques of the hidden hand on
 //! the parts together, which push nobody along: used over curved walls
-//! ([`super::Ride`]) and for tricks ([`super::Tricks`]).
+//! ([`super::Ride`]).
 
 use glam::{DQuat, DVec3};
 
