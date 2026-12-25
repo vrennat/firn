@@ -7,7 +7,9 @@ impl GameSession {
     /// Which ground and snow the skier is on. Two games with the same number
     /// here can share a slope.
     pub fn grounds(&self) -> Grounds {
-        let key = self.weather_key.clone();
+        let ground = self.ride.hill.world();
+        // On the Test Hill it is the one of the mountain behind it.
+        let key = self.weather_key.clone().filter(|_| ground.is_some());
         let mut key = key.unwrap_or_else(|| WeatherKey {
             weather_index: self.settings.weather_index,
             custom: self.settings.custom_weather,
@@ -17,7 +19,6 @@ impl GameSession {
             // The sliders do nothing then.
             key.custom = CustomWeather::default();
         }
-        let ground = self.ride.hill.world();
         // Its name changes with every change to the mountain.
         let ground = ground.map_or(TEST_HILL.into(), |w| w.mountain().web_file());
         let snow = ron::to_string(&key).unwrap_or_default();
@@ -77,5 +78,13 @@ mod tests {
             assert_ne!(a.world, plain.world);
             assert!(others[..i].iter().all(|b| b.world != a.world));
         }
+        // What was baked into a mountain says nothing about the Test Hill.
+        let back = game(|g| {
+            let dummy = loader::tests::dummy("Dummy", "not in the game");
+            g.install_world(World::build(&dummy).unwrap());
+            g.settings.weather_index = 2;
+            g.apply_command(UiCommand::DropTestHill);
+        });
+        assert_eq!(back, others[0]);
     }
 }
