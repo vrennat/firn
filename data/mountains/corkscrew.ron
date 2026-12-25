@@ -1,0 +1,136 @@
+// Corkscrew: extreme winding alpine bobsled & luge chutes carved as giant
+// curved-wall wandering halfpipes plunging down a steep 17-degree face.
+(
+    name: "Corkscrew",
+    about: "Wild winding alpine bobsled tubes and twin-spine luge chutes plunging down a 17-degree wall",
+    kind: Park,
+    size: 960,
+    heights: (1725, 1960),
+    seed: 192,
+    sun: -52,
+    trees: (full: 2050, none: 2240, density: 0.9, south: Some((740, 820))),
+    // Constant 17.0-degree slope from z=60 (1940.0) to z=740 (1732.10), tan(17)=0.30573068.
+    ground: Slope([
+        (0, 1956.0), (30, 1949.2), (60, 1940.0), (140, 1915.54), (240, 1884.97),
+        (360, 1848.28), (480, 1811.59), (600, 1774.91), (700, 1744.33),
+        (740, 1732.10), (790, 1726.0), (850, 1734.0), (960, 1748.0),
+    ]),
+    relief: Some((detail: 0, ridge: 0, rock: 0)),
+    laps: true,
+    shapes: [
+        // The Luge: tight fast 600 m winding bobsled chute!
+        (
+            name: "The Luge",
+            at: (170, 100, 1927.77),
+            bearing: 180,
+            pitch: 17.0,
+            form: Pipe(floor: 3.6, length: 580, wander: Some((12.0, 140.0))),
+            wall: (height: 5.2, radius: 5.4, steep: 72, ease: 1.3, lip: 0.6),
+            deck: 6,
+            ends: (20, 32),
+        ),
+        // Serpent: massive wide-swinging S-bend canyon pipe!
+        (
+            name: "Serpent",
+            at: (400, 100, 1927.77),
+            bearing: 180,
+            pitch: 17.0,
+            form: Pipe(floor: 4.8, length: 590, wander: Some((18.0, 180.0))),
+            wall: (height: 6.2, radius: 6.4, steep: 78, ease: 1.3, lip: 0.3),
+            deck: 8,
+            ends: (22, 36),
+        ),
+        // Twin Tube: 520 m side-by-side twin-spine mega-pipe!
+        (
+            name: "Twin Tube",
+            at: (650, 110, 1924.71),
+            bearing: 180,
+            pitch: 17.0,
+            form: Pipe(floor: 6.5, length: 520, twin: Some(21.0)),
+            wall: (height: 4.0, radius: 4.8, steep: 64, ease: 1.2, lip: 0.35),
+            deck: 7,
+            ends: (20, 28),
+        ),
+        // Whirlpool: rapid-fire narrow corkscrew into a giant exit bowl!
+        (
+            name: "Whirlpool Tube",
+            at: (835, 110, 1924.71),
+            bearing: 180,
+            pitch: 17.0,
+            form: Pipe(floor: 4.0, length: 390, wander: Some((9.0, 95.0))),
+            wall: (height: 4.6, radius: 5.0, steep: 70, ease: 1.2, lip: 0.5),
+            deck: 6,
+            ends: (18, 24),
+        ),
+        (
+            name: "Whirlpool Bowl",
+            at: (835, 595, 1776.44),
+            bearing: 180,
+            pitch: 16.0,
+            form: Bowl(floor: 13, open: (44, 44)),
+            wall: (height: 4.8, radius: 5.0, steep: 74, ease: 1.1, lip: 0.22),
+            deck: 7,
+            ends: (10, 10),
+        ),
+    ],
+    drops: [
+        (
+            name: "The Luge",
+            note: "Narrow 600 m snaking bobsled track — bank high up the sweeping walls at full speed",
+            at: (170, 68),
+            line: [(170, 100), (170, 680), (170, 820)],
+            run: Some((width: 12, bank: 0, even: 14, groomed: true, clear: Some(36))),
+        ),
+        (
+            name: "Serpent",
+            note: "Giant 6.2 m superpipe swinging 18 m left and right down the entire mountainside",
+            at: (400, 68),
+            line: [(400, 100), (400, 690), (400, 820)],
+            run: Some((width: 14, bank: 0, even: 14, groomed: true, clear: Some(46))),
+        ),
+        (
+            name: "Twin Tube",
+            note: "Half a kilometre of twin side-by-side pipes — hop the center spine back and forth",
+            at: (650, 74),
+            line: [(650, 110), (650, 630), (650, 820)],
+            run: Some((width: 14, bank: 0, even: 14, groomed: true, clear: Some(38))),
+        ),
+        (
+            name: "Whirlpool",
+            note: "Tight rapid-fire corkscrew tube spitting you straight into a 13 m deep bowl",
+            at: (835, 74),
+            line: [(835, 110), (835, 500), (835, 620), (835, 820)],
+            run: Some((width: 12, bank: 0, even: 14, groomed: true, clear: Some(34))),
+        ),
+    ],
+    scenery: (
+        lifts: [
+            (kind: Gondola, from: (62, 860), to: (62, 48), towers: 8, height: 18),
+        ],
+        scatter: [
+            (what: [(Fir, 3), (Birch, 2), (OldPine, 1)], per_hectare: 150, size: (6, 15), slope: (0, 38), groups: (38, 0.55), off_line: (48, 130)),
+            (what: [(Crag, 2), (Icefall, 1)], per_hectare: 8, size: (2.5, 8.0), slope: (14, 52), groups: (60, 0.35), off_line: (48, 150)),
+        ],
+        places: [
+            (what: Hut, at: At(285, 42), turn: 180),
+            (what: Mast, at: At(276, 36)),
+            (what: Icefall, at: At(285, 280), turn: 90, size: 16),
+            (what: Icefall, at: At(525, 360), turn: -90, size: 17),
+            (what: Refuge, at: At(480, 912), turn: 180),
+            (what: Chalet, at: At(300, 912), turn: 170),
+            (what: Chalet, at: At(660, 912), turn: 190),
+            (what: Bell, at: At(480, 886), size: 1.4),
+        ],
+        rows: [
+            (what: Lantern, line: 0, from: 40, to: 620, every: 52, sides: [32, -32]),
+            (what: Lantern, line: 1, from: 40, to: 630, every: 54, sides: [42, -42]),
+            (what: Lantern, line: 2, from: 40, to: 580, every: 52, sides: [34, -34]),
+        ],
+        flocks: [
+            (at: At(480, 380), height: 50, radius: 64, birds: 9),
+        ],
+        plumes: [
+            (what: Spindrift, at: At(480, 48), size: 1.7),
+        ],
+    ),
+)

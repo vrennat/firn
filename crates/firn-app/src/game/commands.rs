@@ -24,8 +24,24 @@ impl GameSession {
                 self.play_ui(UiSound::Select);
                 let chosen = |p: &Place| p.id == self.settings.place;
                 self.places_focus = places().iter().position(chosen).unwrap_or(0);
+                if !self.places_tab.matches(&places()[self.places_focus]) {
+                    self.places_tab = PlacesTab::All;
+                }
                 self.scroll_to_focus = true;
                 self.set_screen(Screen::Places);
+            }
+            UiCommand::SelectPlacesTab(tab) => {
+                if self.places_tab != tab {
+                    self.places_tab = tab;
+                    let all = places();
+                    if !tab.matches(&all[self.places_focus])
+                        && let Some(first) = all.iter().position(|p| tab.matches(p))
+                    {
+                        self.places_focus = first;
+                    }
+                    self.scroll_to_focus = true;
+                    self.play_ui(UiSound::Move);
+                }
             }
             UiCommand::SelectPlace(i) => {
                 self.places_focus = i.min(places().len() - 1);
@@ -33,6 +49,16 @@ impl GameSession {
             }
             UiCommand::ChoosePlace => {
                 self.settings.choose_place(&places()[self.places_focus].id);
+                self.settings_dirty = true;
+                self.apply_command(UiCommand::GoOverview);
+            }
+            UiCommand::ChoosePlaceDrop(drop_index) => {
+                self.settings.choose_place(&places()[self.places_focus].id);
+                if let Some(m) = self.settings.mountain()
+                    && !m.drops.is_empty()
+                {
+                    self.settings.drop_index = drop_index.min(m.drops.len() - 1);
+                }
                 self.settings_dirty = true;
                 self.apply_command(UiCommand::GoOverview);
             }

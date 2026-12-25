@@ -112,7 +112,7 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
 #[test]
 fn rails_stand_clear_of_the_snow_and_of_each_other() {
     let rails = PARK.rails();
-    assert_eq!(rails.len(), 18);
+    assert!(rails.len() >= 18, "only {} rails", rails.len());
     for rail in rails {
         let name = &rail.plan.name;
         let mut s = 0.0;

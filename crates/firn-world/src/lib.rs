@@ -141,8 +141,10 @@ impl World {
         self.placement = maps::Placement::build(self);
         self.update_drops();
     }
-    /// Lifts the scenery and the drop points onto new snow.
+    /// Lifts the rails, scenery and the drop points onto new snow.
     fn settle(&mut self) {
+        self.rails = rails::Rails::default();
+        self.rails = rails::Rails::build(self);
         let mut props = std::mem::take(&mut self.props);
         props.settle(&|x, z| self.height(x, z));
         self.props = props;

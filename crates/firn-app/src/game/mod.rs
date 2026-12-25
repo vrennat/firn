@@ -94,6 +94,51 @@ pub enum Screen {
     },
 }
 
+/// Active category filter inside the Mountains / Places screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlacesTab {
+    #[default]
+    All,
+    Mountains,
+    Parks,
+}
+
+impl PlacesTab {
+    pub const ALL: [Self; 3] = [Self::All, Self::Mountains, Self::Parks];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "ALL",
+            Self::Mountains => "MOUNTAINS",
+            Self::Parks => "PARKS",
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::All => Self::Parks,
+            Self::Mountains => Self::All,
+            Self::Parks => Self::Mountains,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Mountains,
+            Self::Mountains => Self::Parks,
+            Self::Parks => Self::All,
+        }
+    }
+
+    pub fn matches(self, place: &places::Place) -> bool {
+        match self {
+            Self::All => true,
+            Self::Mountains => place.kind == "MOUNTAIN",
+            Self::Parks => place.kind == "PARK",
+        }
+    }
+}
+
 /// Active tab inside the Mountain Overview screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OverviewTab {
@@ -183,9 +228,12 @@ impl AttractPilot {
 pub enum UiCommand {
     None,
     GoPlaces,
+    SelectPlacesTab(PlacesTab),
     SelectPlace(usize),
     /// Goes to the place in focus.
     ChoosePlace,
+    /// Goes to the place in focus and picks a specific drop on it.
+    ChoosePlaceDrop(usize),
     GoOverview,
     DropTestHill,
     OpenSettings,
@@ -266,6 +314,7 @@ pub struct GameSession {
     pub title_focus: usize,
     /// Counts in `places()`.
     pub places_focus: usize,
+    pub places_tab: PlacesTab,
     pub overview_tab: OverviewTab,
     /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
     pub(crate) custom_focus: usize,
@@ -372,6 +421,7 @@ impl GameSession {
             scout_from_overview: false,
             title_focus: 0,
             places_focus: 0,
+            places_tab: PlacesTab::All,
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
             options_tab: OptionsTab::default(),

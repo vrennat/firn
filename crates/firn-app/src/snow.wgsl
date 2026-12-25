@@ -372,7 +372,7 @@ fn surfaceColor(t:Tile)->vec4f{
         let lit=terrainLight(t.p)*pastWalls;
         let bounce=frame.ambient.rgb*svf*(.10+1.05*skyOn(n));
         let key=frame.direct.rgb*lit*sunOn(dot(n,sun));
-        let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09);
+        let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.24,.16,.08);
         var snow=(bounce+key)*snowTint;
         if midRelief>0. && lit>.01 {
             let midGloss=t.a.w*.75+t.b.x*.45;
@@ -535,7 +535,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let light = frame.direct.rgb * glow;
     // Scraping soft snow exposes cooler, higher-gloss firm/icy subsurface base inside heavily carved lanes.
     let scrapedSub = smoothstep(.018, .085, packed) * (1. - smoothstep(.005, .026, dug.loose)) * (1. - rock) * (1. - blur);
-    let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93)
+    let tint = vec3f(.89, .972, 1.) - ice * vec3f(.24, .16, .08) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93)
         - scrapedSub * vec3f(.12, .06, .01);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
     // The walls of a trench hide the sky that its floor would mirror; back-slopes hide sun glare.
@@ -559,7 +559,7 @@ fn surfaceColor(t:Tile)->vec4f{
     color += vec3f(.10, .32, .54) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
     // Realtime alpine IBL Fresnel reflection replaces hardcoded cyan tint so glazed snow & ice match the live sky.
     let envRef = envReflect(reflect(-v, n), clamp(.44 - gloss * .36, .06, .46)) * svf;
-    color += mix(vec3f(.38, .77, 1.), envRef, .78) * fresnel * (.12 + gloss * .58) + lit * shine;
+    color += mix(vec3f(.68, .85, .98), envRef, .78) * fresnel * (.08 + gloss * .42) + lit * shine;
     // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
     let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., flute) * (.45 * wind + .25 * powder) * relief);
     let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)

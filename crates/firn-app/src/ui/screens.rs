@@ -15,7 +15,10 @@ mod wardrobe;
 use crate::{
     camera::Mode as CamMode,
     controls::InputDevice,
-    game::{Confirm, GameSession, MenuItem, OverviewTab, Screen, Tone, UiCommand, trail::Trail},
+    game::{
+        Confirm, GameSession, MenuItem, OverviewTab, PlacesTab, Screen, Tone, UiCommand,
+        trail::Trail,
+    },
     replay::ShotKind,
     settings::{HudMode, TimeOfDay},
     ui::{

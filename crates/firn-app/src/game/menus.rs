@@ -262,11 +262,45 @@ impl GameSession {
     /// The skier behind the list stands still. He is hardly visible there, and a
     /// browser needs the time for the model.
     pub(super) fn step_places(&mut self, actions: MenuActions) {
-        let count = places::places().len();
+        if actions.tab_prev {
+            self.apply_command(UiCommand::SelectPlacesTab(self.places_tab.prev()));
+            return;
+        }
+        if actions.tab_next {
+            self.apply_command(UiCommand::SelectPlacesTab(self.places_tab.next()));
+            return;
+        }
+        let visible: Vec<usize> = places::places()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| self.places_tab.matches(p).then_some(i))
+            .collect();
+        let count = visible.len();
+        if count == 0 {
+            if actions.back {
+                self.apply_command(UiCommand::Back);
+            }
+            return;
+        }
+        let pos = visible
+            .iter()
+            .position(|&i| i == self.places_focus)
+            .unwrap_or(0);
         if actions.up || actions.down {
             let step = if actions.down { 1 } else { count - 1 };
             self.scroll_to_focus = true;
-            self.apply_command(UiCommand::SelectPlace((self.places_focus + step) % count));
+            self.apply_command(UiCommand::SelectPlace(visible[(pos + step) % count]));
+        } else if actions.left || actions.right {
+            let jump = 5usize.min(count.saturating_sub(1));
+            let next = if actions.right {
+                (pos + jump).min(count - 1)
+            } else {
+                pos.saturating_sub(jump)
+            };
+            if next != pos {
+                self.scroll_to_focus = true;
+                self.apply_command(UiCommand::SelectPlace(visible[next]));
+            }
         } else if actions.confirm {
             self.apply_command(UiCommand::ChoosePlace);
         } else if actions.back {

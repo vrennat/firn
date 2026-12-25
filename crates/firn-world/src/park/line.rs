@@ -2,7 +2,7 @@
 //! that every part is built for the speed they really arrive at.
 
 use super::flight::{Flying, Glider, Landing, STEP, impact};
-use super::parts::{Garden, Hits, Jump, Lane, Part, Pipe, Rollers, Spot, Turns};
+use super::parts::{Garden, Hits, Jump, Lane, Part, Pipe, Rollers, Spot, Sweep, Turns};
 use crate::rails::Placed;
 use firn_sim::math::{
     G, PI, asin, atan, clamp, cos, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt, tan,
@@ -212,6 +212,8 @@ pub(super) struct Walk<'a> {
     pub speed: f64,
     /// Radians above level.
     pub angle: f64,
+    /// Current lateral shift of the line from the lane's axis, + left, m.
+    pub shift: f64,
     pub line: Line,
 }
 
@@ -226,6 +228,7 @@ impl Line {
             lane,
             speed: build.push,
             angle: -2.0_f64.to_radians(),
+            shift: 0.0,
             line: Self::default(),
         };
         // A shelf along the top joins the lanes.
@@ -239,6 +242,7 @@ impl Line {
                 Part::Jump(jump) => walk.jump(jump),
                 Part::Rollers(rollers) => walk.rollers(rollers),
                 Part::Turns(turns) => walk.turns(turns),
+                Part::Sweep(sweep) => walk.sweep(sweep),
                 Part::Hits(hits) => walk.hits(hits),
                 Part::Garden(garden) => walk.garden(garden),
                 Part::Pipe(pipe) => walk.pipe(pipe),
@@ -282,7 +286,7 @@ impl Walk<'_> {
             mid,
             side: mid,
             half: self.lane.half,
-            shift: 0.0,
+            shift: self.shift,
         });
         self.line.speeds.push(self.speed);
         self.line.ways.push(0.0);
@@ -492,12 +496,14 @@ impl Walk<'_> {
         let wave = speed * r.beat;
         let k = 2.0 * PI / wave;
         let swell = r.lift * G * cos(base) / (speed * k).powi(2);
-        let steps = (r.count as f64 * wave / STEP).round() as usize;
+        let total = r.count as f64 * wave;
+        let steps = (total / STEP).round() as usize;
         for i in 1..=steps {
             let x = i as f64 * STEP;
-            // The first trough comes in gently.
+            // The first trough comes in gently; optional `build` scales crests progressively.
             let gentle = smoothstep(0.0, 0.4 * wave, x);
-            let rise = tan(base) + gentle * swell * k * sin(k * x);
+            let ramp = 1.0 + r.build * (x / fmax(total, 1.0) - 0.5);
+            let rise = tan(base) + gentle * ramp * swell * k * sin(k * x);
             self.go(atan(rise));
         }
         self.bend(base, self.build.press[1]);
@@ -522,6 +528,8 @@ impl Walk<'_> {
         let radius = speed * speed / (G * bank);
         let k = 1.0 / (radius * lean);
         let swing = lean / k;
+        let sign = if t.mirror { -1.0 } else { 1.0 };
+        let trough = t.wide.unwrap_or(TROUGH);
         let steps = (t.count as f64 * PI / k / STEP).round() as usize;
         let first = self.line.sections.len();
         for i in 0..steps {
@@ -533,15 +541,15 @@ impl Walk<'_> {
             let x = (i + 1) as f64 * STEP;
             let ends = smoothstep(0.0, 0.5 * PI / k, x)
                 * (1.0 - smoothstep(length - 0.5 * PI / k, length, x));
-            self.line.sections[first + i].shift = swing * sin(k * x) * ends;
+            self.line.sections[first + i].shift = self.shift + sign * swing * sin(k * x) * ends;
         }
         // At the usual speed the skier rides most of the way up the bank.
-        let ride = 0.7 * TROUGH;
+        let ride = 0.7 * trough;
         self.line.across.push(Across {
             from: start - 14.0,
             to: start + length + 14.0,
             ease: [18.0, 18.0],
-            form: Form::Trough(ride / bank, TROUGH),
+            form: Form::Trough(ride / bank, trough),
         });
         self.line.features.push(Feature {
             name: t.name.clone(),
@@ -549,7 +557,53 @@ impl Walk<'_> {
             at: start,
             end: self.z(),
             speed,
-            half: TROUGH,
+            half: trough,
+            side: 0.0,
+            sort: Sort::Turns { radius },
+        });
+    }
+
+    fn sweep(&mut self, s: &Sweep) {
+        self.slope(-s.pitch.to_radians(), 4.0);
+        let (start, speed) = (self.z(), self.speed);
+        let from_shift = self.shift;
+        let delta = s.to - from_shift;
+        let length = s.length;
+        let bank = tan(s.bank.to_radians());
+        let trough = s.wide.unwrap_or(8.0);
+        let steps = (length / STEP).round().max(4.0) as usize;
+        let first = self.line.sections.len();
+        for i in 0..steps {
+            let t = (i as f64 + 0.5) / steps as f64;
+            let dt = 1.0 - t;
+            // Quintic ease: zero slope and zero curvature at both ends.
+            let slope = (delta / length) * 30.0 * t * t * dt * dt;
+            let d2 = (delta / (length * length)) * 60.0 * t * dt * (1.0 - 2.0 * t);
+            let curve = fabs(d2) / (1.0 + slope * slope).powf(1.5);
+            self.swerve(self.angle, fabs(slope), curve);
+        }
+        for i in 0..steps {
+            let t = (i + 1) as f64 / steps as f64;
+            let q = t * t * t * (t * (6.0 * t - 15.0) + 10.0);
+            self.line.sections[first + i].shift = from_shift + delta * q;
+        }
+        self.shift = s.to;
+        let actual_len = steps as f64 * STEP;
+        let ride = 0.7 * trough;
+        self.line.across.push(Across {
+            from: start - 12.0,
+            to: start + actual_len + 12.0,
+            ease: [16.0, 16.0],
+            form: Form::Trough(ride / bank, trough),
+        });
+        let radius = (length * length) / fmax(5.7735 * fabs(delta), 0.5);
+        self.line.features.push(Feature {
+            name: s.name.clone(),
+            start,
+            at: start,
+            end: self.z(),
+            speed,
+            half: trough,
             side: 0.0,
             sort: Sort::Turns { radius },
         });
@@ -647,7 +701,7 @@ impl Walk<'_> {
         self.line
             .rails
             .extend(garden.rails.iter().map(|spot| Placed {
-                at: (self.lane.x + spot.side, start + spot.at),
+                at: (self.lane.x + self.shift + spot.side, start + spot.at),
                 turn: spot.turn,
                 rail: spot.rail.clone(),
             }));
@@ -676,6 +730,8 @@ impl Walk<'_> {
     fn finish(&mut self, length: f64) {
         let bank = 60.0;
         let up = 7.0_f64.to_radians();
+        let first = self.line.sections.len();
+        let from_shift = self.shift;
         let left = fmax(length - bank - self.z(), 1.0);
         let level = atan((-self.lane.drop - self.height()) / left);
         let pitch = clamp(level, -14.0_f64.to_radians(), -4.0_f64.to_radians());
@@ -687,6 +743,15 @@ impl Walk<'_> {
         self.line.sections.truncate((length / STEP) as usize + 1);
         self.line.speeds.truncate(self.line.sections.len());
         self.line.ways.truncate(self.line.sections.len());
+        if from_shift != 0.0 {
+            let tail = self.line.sections.len().saturating_sub(first);
+            let ease_steps = tail.min((60.0 / STEP) as usize).max(1);
+            for i in 0..tail {
+                let t = clamp(i as f64 / ease_steps as f64, 0.0, 1.0);
+                self.line.sections[first + i].shift = from_shift * (1.0 - smoothstep(0.0, 1.0, t));
+            }
+            self.shift = 0.0;
+        }
     }
 }
 
