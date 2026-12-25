@@ -107,13 +107,16 @@ pub struct Guide {
 
 impl Guide {
     /// `turn` is the stick, and `stop` how hard the skier means to stop, 0 to 1:
-    /// on skis swung sideways, and by a slash through deep snow.
+    /// on skis swung sideways, and by a slash through deep snow. `across` is for
+    /// going from one turn into the next: what the hand already pulls to the
+    /// right, m/s², and how much more than `bend` it may add, in g.
     pub fn step(
         &mut self,
         t: &SteadyTuning,
         f: &Sense,
         turn: f64,
         stop: [f64; 2],
+        across: [f64; 2],
         dt: f64,
     ) -> DVec3 {
         let speed = f.travel.length();
@@ -122,6 +125,7 @@ impl Guide {
         let soon = 1.0 - exp(-dt / t.guide_time);
         let own = [f.acceleration.dot(right), -f.acceleration.dot(path)];
         let [pull, quick, most] = t.bend;
+        let most = most + across[1];
         let moving = smoothstep(1.5, 4.0, speed);
         let wish = turn * fmin(pull * G, quick * speed);
         let side = turn.signum();
@@ -135,8 +139,11 @@ impl Guide {
         // signum(+0.0) is +1. A centred stick must never request right turns.
         let authority = smoothstep(0.0, 0.25, turn.abs());
         let to = [
-            side * clamp((wish - self.own[0]) * side, 0.0, most * G * authority)
-                * moving
+            side * clamp(
+                (wish - self.own[0] - across[0]) * side,
+                0.0,
+                most * G * authority,
+            ) * moving
                 * (1.0 - stop[0]),
             clamp(slow * G - self.own[1], 0.0, most_slow) * ending * fmax(stop[0], stop[1]),
         ];

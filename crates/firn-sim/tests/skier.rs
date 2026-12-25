@@ -427,6 +427,63 @@ fn the_skis_answer_the_stick() {
     assert!((250..=400).contains(&most), "90% after {most} ms");
 }
 
+/// The stick goes from full left to full right. A player sees the path stop turning
+/// left, turn right and go on turning right, and the body roll over without a snap.
+#[test]
+fn a_turn_the_other_way_comes_at_once() {
+    let late = |snow, slope: f64, speed: f64| {
+        let hill = Plane::preset(slope, snow);
+        let setup = Setup {
+            ski: SkiPreset::AllMountain,
+            ..Setup::default()
+        };
+        let mut sim = stand(&hill, DVec3::Z, speed, setup);
+        for _ in 0..seconds(1.0) {
+            sim.step(&hill, &stick(-1.0, 0.0, 0.0));
+        }
+        let way = |sim: &Sim| {
+            let v = sim.skier.velocity();
+            (-v.x).atan2(v.z).to_degrees()
+        };
+        let (mut ways, mut chest) = (vec![way(&sim)], 0.0f64);
+        for _ in 0..seconds(2.0) {
+            sim.step(&hill, &stick(1.0, 0.0, 0.0));
+            assert!(sim.fall().is_none());
+            ways.push(way(&sim));
+            let turns = sim.skier.upper.spin.dot(sim.skier.control.sense.normal);
+            chest = chest.max(turns.abs().to_degrees());
+        }
+        // Degrees per second over the last 80 ms.
+        let rate = |i: usize| (ways[i] - ways[i - 80]) / (80.0 * TICK);
+        let end = (1500..2000).map(rate).sum::<f64>() / 500.0;
+        let from = |share: f64| (80..2000).find(|i| rate(*i) > share * end).unwrap_or(9999);
+        let marks = [0.0, 0.7, 0.9].map(from);
+        let dip = (marks[1]..1400).map(rate).fold(f64::MAX, f64::min) / end;
+        println!(
+            "{snow:?} {slope} deg {speed} m/s: {end:.0} deg/s; stops the old way after {}, \
+             70% after {}, 90% after {} ms, then at least {dip:.2}; chest {chest:.0} deg/s",
+            marks[0], marks[1], marks[2]
+        );
+        (marks, dip, chest)
+    };
+    use SnowPreset::{FirmGroomed, SettledPowder};
+    for (snow, slope, longer) in [
+        (FirmGroomed, 12.0, 1.0),
+        (FirmGroomed, 25.0, 1.0),
+        (SettledPowder, 25.0, 1.33),
+    ] {
+        for speed in [9.0, 16.0] {
+            let (marks, dip, chest) = late(snow, slope, speed);
+            let within = [240.0, 700.0, 1000.0].map(|ms| ms * longer);
+            for (at, within) in marks.into_iter().zip(within) {
+                assert!(at as f64 <= within, "{at} ms, not within {within:.0}");
+            }
+            assert!(dip > 0.5, "falls back to {dip:.2} of the turn");
+            assert!(chest < 85.0, "the chest whips round at {chest:.0} deg/s");
+        }
+    }
+}
+
 #[test]
 fn all_skis_link_turns() {
     for ski_kind in SkiPreset::ALL {

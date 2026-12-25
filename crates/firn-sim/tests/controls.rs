@@ -133,7 +133,7 @@ fn braking_assistance_follows_the_grip_left_in_the_snow() {
         acceleration: -DVec3::Z * 4.,
         ..Sense::default()
     };
-    let mut brake = |f: &Sense| -guide.step(&tune, f, 1., [1., 0.], TICK).z;
+    let mut brake = |f: &Sense| -guide.step(&tune, f, 1., [1., 0.], [0.; 2], TICK).z;
     for _ in 0..500 {
         brake(&f);
     }
