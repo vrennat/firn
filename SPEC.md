@@ -631,6 +631,9 @@ more".
 - It bends the path. A full stick asks for 1 g sideways on any snow, turning no
   faster than 1.2 rad/s. The hand adds what the snow does not give, up to 0.2 g.
   More than that takes the load off the skis, and the skier falls inward.
+- From one turn into the opposite one it starts the body across with up to 0.2 g
+  and bends the path with up to 0.4 g more, until the new edges carry. Above
+  walking pace and with the stick well over only.
 - It helps a hard stop toward 0.7 g, adding up to 0.8 g but at most half of what
   the snow gives, so ice stays slippery. In soft snow, which grabs skis set all
   the way across, they swing part of the way and throw snow. The hand helps
@@ -1346,6 +1349,7 @@ Exit:
 | Soak | Twenty seeds of 10 minutes of random input: no invalid numbers, speed stays under 80 m/s |
 | Mirror | Mirrored inputs stay within 1 mm over 5 s |
 | Response | A stick step changes edge angle within 50 ms and reaches 90% in 250 to 400 ms |
+| The other way | From full stick to full stick on firm snow at 9 and 16 m/s the path stops turning the old way within 0.24 s, has 70% of the new turn within 0.7 s and 90% within 1 s (powder a third longer), and never drops below half of it again |
 
 ### Stage 5: powder and mixed snow
 

@@ -130,6 +130,9 @@ pub struct Controller {
     /// How recently the skier tipped across a loaded ski, 0 to 1.
     #[serde(default)]
     transfer: f64,
+    /// Sideways pull of the hidden hand that starts the body across, m/s².
+    #[serde(default)]
+    carried: f64,
     /// Fore-aft shift used to steer, m.
     pub press: f64,
     /// Wanted leg length, m.
@@ -488,7 +491,11 @@ impl Controller {
         // --- Stick and triggers ---
         let ride = &s.ride;
         let stick = ride.stick.unwrap_or_else(|| input.steer());
-        let most = t.turn_rate * dt;
+        // Letting go of one side to go to the other takes no thought.
+        // Small corrections stay gentle.
+        let keen = |stick: f64| smoothstep(t.keen[0], t.keen[1], fabs(stick));
+        let back = f64::from(u8::from(stick * self.turn < 0.0)) * keen(stick);
+        let most = t.turn_rate * lerp(1.0, t.cross_turn, back) * dt;
         // A held stop ends with the skier standing across the slope.
         // Ease out of the pivot onto the uphill edges. A centred stick
         // with LT still means sideslip, and steering alone steps around.
@@ -735,7 +742,31 @@ impl Controller {
         // be stopped in time.
         let now = atan2(y, z);
         let now_rate = (y_rate * z - y * f.offset_rate.z) / (y * y + z * z);
-        let [brisk, most, slack] = t.lean_rate;
+        // Crossing from an opposing lean takes time. Keep both legs moving
+        // together until the new outside ski takes the load.
+        let crossing = smoothstep(0.0, 0.1, -now * self.turn);
+        self.transfer = fmax(crossing, self.transfer * exp(-dt / 0.45));
+        let crossed = smoothstep(0.1, 0.5, self.transfer);
+        let transfer = crossed * ground * (1.0 - drift);
+        // How hard the ground bends up under the skier, m/s². On a curved wall
+        // they stand square to it and it does not count.
+        let hollow = if s.ride.on() {
+            0.0
+        } else {
+            fmax(-self.tilting.dot(f.travel), 0.0)
+        };
+        // With the stick well over they mean it, and throw themselves into the
+        // turn. At walking pace the skis are only placed, and pressed down at the
+        // foot of a steep face nobody can hurry.
+        let pressed = smoothstep(t.keen_bend[0] * G, t.keen_bend[1] * G, hollow);
+        let eager = keen(self.turn)
+            * smoothstep(3.0, 6.0, f.travel.length())
+            * ground
+            * (1.0 - drift)
+            * (1.0 - pressed);
+        let [brisk, most, slack] = [0, 1, 2].map(|i| lerp(t.lean_rate[i], t.keen_lean[i], eager));
+        // From one turn into the next the ski rolls quicker, too, and the hand helps.
+        let throw = crossed * eager;
         let pace = lerp(1.0, t.deep_lean, f.deep) * lerp(1.0, 1.55, hard_skid);
         let brisk = brisk * pace;
         let most = most * pace;
@@ -743,11 +774,6 @@ impl Controller {
         let fast = fmin(brisk * fabs(to_go), sqrt(1.6 * most * fabs(to_go)));
         let fast = to_go.signum() * fast;
         let old = self.tipping[0];
-        // Crossing from an opposing lean takes time. Keep both legs moving
-        // together until the new outside ski takes the load.
-        let crossing = smoothstep(0.0, 0.1, -now * self.turn);
-        self.transfer = fmax(crossing, self.transfer * exp(-dt / 0.45));
-        let transfer = smoothstep(0.1, 0.5, self.transfer) * ground * (1.0 - drift);
         // From neutral, unloaded legs can tip quickly at the start, but
         // deceleration and changes of direction need time to catch the body.
         // Use a continuous gain even when a small sway takes the rate past zero.
@@ -851,6 +877,14 @@ impl Controller {
         // Skis answer late, so look ahead by about that much.
         let soon = y + y_rate * (1.0 / w + lead);
         let mut side_push = w * w * (soon + (close * (soon - wanted) - coming) / w);
+        // To tip over to the other side, the feet would first have to turn harder
+        // the old way. The hidden hand starts the body across instead, which
+        // also bends the path the new way.
+        let to = self.turn.signum()
+            * throw
+            * (1.0 - smoothstep(-t.carry[1], t.carry[1], now * self.turn.signum()));
+        self.carried += (to * t.carry[0] * G - self.carried) * ease(dt, t.carry[2]);
+        side_push += self.carried;
         // Leaning further needs the feet to turn less than the lean does. Ease
         // the edge for that, but never let go of the snow. Coming back from the
         // other side has no such limit. With the stick over, both edges roll
@@ -943,7 +977,7 @@ impl Controller {
         }
         // Roll through the transition at a rate the legs can follow.
         let roll = (edge - self.edge) * ease(dt, t.edge_time);
-        let limit = t.edge_rate * dt;
+        let limit = lerp(t.edge_rate, t.cross_edge, throw) * dt;
         self.edge += lerp(roll, clamp(roll, -limit, limit), transfer);
 
         // --- Steering ---
@@ -976,14 +1010,15 @@ impl Controller {
         );
         let slash = self.drift * mired * fabs(stick) * set;
         let stopping = [self.drift * (1.0 - mired) * sliding, slash];
-        let guide = self.guide.step(&t.steady, &f, intent, stopping, dt);
+        let across = [self.carried, t.carry[3] * throw];
+        let guide = self.guide.step(&t.steady, &f, intent, stopping, across, dt);
         // Set to land: the skis point along the path and the body is over them.
         let ready = (1.0 - smoothstep(0.5, 0.9, fabs(f.skid)))
             * smoothstep(0.2, 0.6, s.upper.pose.up().dot(n));
         let fall = self
             .flight
             .cushion(&t.flight, self.gap, s.velocity(), ready, dt);
-        let bent = self.guide.adds[0] / fmax(f.feet_speed, 2.0);
+        let bent = (self.guide.adds[0] + self.carried) / fmax(f.feet_speed, 2.0);
         let gliding = clamp(
             needed * cos(f.skid) / fmax(f.feet_speed, 2.0) + bent,
             -2.5,
@@ -1185,21 +1220,16 @@ impl Controller {
         );
         // Ground that bends up at speed pushes on top of that, and folds the waist
         // long before the legs run out. What they cannot take, the hidden hand
-        // does. On a curved wall the skier stands square and needs no help.
-        let bend = if s.ride.on() {
-            0.0
-        } else {
-            fmax(-self.tilting.dot(f.travel), 0.0)
-        };
-        let bent_up = clamp(bend / G, 0.0, 1.0);
+        // does.
+        let bent_up = clamp(hollow / G, 0.0, 1.0);
         let take = lerp(fmax(t.absorb, 2.0), t.flight.legs, bent_up) * G;
         let helped = ground * ready * self.flight.bearable(&t.flight);
         let lift = clamp(
-            coming * coming / (2.0 * room) + bend - take,
+            coming * coming / (2.0 * room) + hollow - take,
             0.0,
             t.flight.cushion[1] * G,
         ) * helped;
-        let held = smoothstep(0.0, G, bend - t.flight.legs * G) * helped;
+        let held = smoothstep(0.0, G, hollow - t.flight.legs * G) * helped;
         // In a bend the smoothed normal lags and leans down the path. The hand
         // must not push that way.
         let path = s.velocity().normalize_or_zero();
@@ -1466,7 +1496,8 @@ impl Controller {
             // the hill, not stepping through another complete turn.
             turn: self.turn * (1.0 - self.drift),
             guide: guide + fall,
-            lift,
+            // Square to the path, so that it adds no speed.
+            lift: lift + f.travel.cross(n).normalize_or_zero() * (self.carried * ground),
             brace: held,
             lean: [self.led, pace],
         };

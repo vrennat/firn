@@ -115,6 +115,20 @@ pub struct SkierTuning {
     /// How far over the stick must be before the skier starts to leave the old
     /// edges, and before none of the lean against the turn is left.
     pub cross: [f64; 2],
+    /// How far over the stick must be for the skier to hurry, and to hurry fully,
+    /// and `lean_rate` then.
+    pub keen: [f64; 2],
+    pub keen_lean: [f64; 3],
+    /// Ground that bends up this hard starts to stop them, and stops them, in g.
+    pub keen_bend: [f64; 2],
+    /// From one turn into the opposite one: how many times faster the old turn is
+    /// let go, and `edge_rate` meanwhile.
+    pub cross_turn: f64,
+    pub cross_edge: f64,
+    /// The hidden hand's pull that starts the body across, in g, the lean against
+    /// the new turn from which it gives all of that, rad, the time it takes to
+    /// come and go, s, and how much harder than `bend` it bends the path, in g.
+    pub carry: [f64; 4],
     /// Edge rolled into a new turn before the body follows, rad.
     pub first_edge: f64,
     /// Least sideways push while leaning in further, as a share of the push that
@@ -331,6 +345,12 @@ impl Default for SkierTuning {
             balance: [8.24, 0.15],
             lean_start: 2.5,
             cross: [0.1, 0.35],
+            keen: [0.35, 0.7],
+            keen_lean: [5.0, 7.5, 1.0],
+            keen_bend: [0.5, 1.5],
+            cross_turn: 3.0,
+            cross_edge: 1.7,
+            carry: [0.2, 0.3, 0.05, 0.4],
             lean_rate: [3.0, 3.6, 0.456],
             counter_edge: 0.0467,
             first_edge: 0.08,
