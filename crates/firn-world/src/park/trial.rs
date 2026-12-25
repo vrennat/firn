@@ -325,7 +325,12 @@ pub fn attempt(world: &World, track: &Track, index: usize, entry: &Entry) -> Tol
         let steer = if hands_off { None } else { rider.steer(&sim) };
         let steer = steer.unwrap_or(tapped);
         let to_lip = (feature.at - s.com.z) / feature.speed;
-        let up = f64::from(entry.pop && (-0.15..0.2).contains(&to_lip));
+        let up = match to_lip {
+            _ if !entry.pop => 0.0,
+            0.1..0.5 => -1.0,
+            -0.05..0.06 => 1.0,
+            _ => 0.0,
+        };
         let input =
             InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default()).with_body(up, 0.0);
         sim.step(world, &input);

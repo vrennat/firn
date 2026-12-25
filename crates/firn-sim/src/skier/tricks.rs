@@ -34,7 +34,7 @@ pub struct TrickTuning {
     /// A stick that is over this long after the lip of a flight that began with a pop
     /// starts a trick, s.
     pub popped: f64,
-    /// How long before the lip a crouch let go still counts as that pop, s.
+    /// How long before the lip that pop may be, s.
     pub wound: f64,
     /// In a flight this long, s, a stick to a side or back that was over already starts
     /// one as well, without a pop.
@@ -197,7 +197,7 @@ pub struct Tricks {
     fresh: [bool; 2],
     /// In a crouch that began on the snow.
     crouch: bool,
-    /// Time left in which letting go of it still counts, s.
+    /// Time left in which a pop still counts, s.
     popped: f64,
     /// This flight began with a pop.
     meant: bool,
@@ -281,10 +281,9 @@ impl Tricks {
         let stick = [input.steer(), input.stance()];
         let touching = s.skis.iter().any(|k| k.report.load > 20.0) || s.grind.touching();
         let air = (s.control.air()).filter(|_| !s.ride.on() && !touching);
-        // A crouch let go. On the way out of it the pop throws the skier up.
         let down = -input.body() > s.tune.pop.stick[0];
         self.popped = fmax(self.popped - dt, 0.0);
-        if self.crouch && !down {
+        if s.control.pop.begun() {
             self.popped = t.wound;
         }
         self.crouch = down && (self.crouch || air.is_none());

@@ -112,8 +112,11 @@ pub struct Controller {
     /// The same on the snow, where the body's weight has moved by now.
     #[serde(default)]
     shift: f64,
+    /// The right stick was near the middle in this flight.
     #[serde(default)]
-    pop: Pop,
+    fresh: bool,
+    #[serde(default)]
+    pub(super) pop: Pop,
     /// 0 while the poles push, back to 1 soon after.
     #[serde(default)]
     glide: f64,
@@ -569,8 +572,17 @@ impl Controller {
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
         // Slowing down shortens the legs, which takes weight off the skis and lets
         // them slip or swing. A tuck or a crouch only bends them.
-        self.draw = -input.body();
-        self.side = input.side();
+        // In the air the right stick counts once it was back near the middle. Until
+        // then it is still up from a flick or down from a crouch.
+        let [body, side] = [input.body(), input.side()];
+        if self.flight.air == 0.0 {
+            self.fresh = false;
+        } else if fmax(fabs(body), fabs(side)) < 0.25 {
+            self.fresh = true;
+        }
+        let counts = f64::from(self.fresh || self.flight.air == 0.0);
+        self.draw = -body * counts;
+        self.side = side * counts;
         let given = extend;
         // The stick already sets the pivot angle. Let part-travel LT
         // free the skis at ordinary steering angles as well as full lock.
@@ -1292,14 +1304,15 @@ impl Controller {
         // long before the legs run out. What they cannot take, the hidden hand
         // does.
         let bent_up = clamp(hollow / G, 0.0, 1.0);
-        let take = lerp(fmax(t.absorb, 2.0), t.flight.legs, bent_up) * G;
+        let theirs = lerp(t.flight.legs, t.flight.soft_legs, f.soft);
+        let take = lerp(fmax(t.absorb, 2.0), theirs, bent_up) * G;
         let helped = ground * ready * self.flight.bearable(&t.flight);
         let lift = clamp(
             coming * coming / (2.0 * room) + hollow - take,
             0.0,
             lerp(t.flight.cushion[1], t.flight.valley, bent_up) * G,
         ) * helped;
-        let held = smoothstep(0.0, G, hollow - t.flight.legs * G) * helped;
+        let held = smoothstep(0.0, G, hollow - theirs * G) * helped;
         // In a bend the smoothed normal lags and leans down the path. The hand
         // must not push that way.
         let path = s.velocity().normalize_or_zero();
