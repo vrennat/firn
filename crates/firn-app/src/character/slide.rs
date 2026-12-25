@@ -25,7 +25,7 @@ pub fn gaze(grind: &GrindSnap, ahead: DVec3, head: DVec3) -> DVec3 {
 /// time.
 pub fn hand(grind: &GrindSnap, tune: &CharacterTuning, sign: f64, usual: DVec3, t: f64) -> DVec3 {
     let [out, up, fore] = tune.slide_hand;
-    let across = smoothstep(0.3, 1.2, fabs(grind.yaw));
+    let across = smoothstep(0.3, 0.93, fabs(grind.yaw.sin()));
     // The arm on the side the rail runs to points along it, the other one trails
     // a little higher.
     let leads = sign * grind.yaw < 0.0;

@@ -63,6 +63,8 @@ pub struct GrindTuning {
     /// Turning the skis: how fast it closes, 1/s, how hard it starts and stops,
     /// rad/s², and at most, rad/s.
     pub swing: [f64; 3],
+    /// Full-stick angular acceleration (rad/s²) and damping at body weight (/s).
+    pub twist: [f64; 2],
     /// Stiffness and damping per kilogram: up, across and along the rail.
     pub up: [f64; 2],
     pub side: [f64; 2],
@@ -139,6 +141,7 @@ impl Default for GrindTuning {
             erect: 1.7,
             height: [0.86, 0.98, 1.10],
             swing: [14.0, 90.0, 9.0],
+            twist: [40.5, 3.5],
             up: [130.0, 22.0],
             side: [60.0, 15.0],
             fore: [70.0, 15.0],

@@ -384,3 +384,109 @@ fn a_touch_from_the_side_stops_the_skier_and_a_hard_hit_hurts() {
         assert!(!falls(speed), "fell from a touch at {speed} m/s");
     }
 }
+
+#[test]
+fn twist_keeps_turning_on_contact_in_either_direction() {
+    for (style, width) in [(Style::Box, 0.8), (Style::Tube, 0.1)] {
+        let hill = one(plan(style, width, 22.0));
+        for sign in [-1.0, 1.0] {
+            let run = ride(&hill, start(0., 9.), |_, t| {
+                keys(0., 0.).with_body(0., if t < 1.25 { sign } else { 0. })
+            });
+            let mut angle = 0.;
+            let mut last = DVec3::Z;
+            for snap in run.on() {
+                let f = snap.skis[0].pose.forward();
+                angle -= sign * last.cross(f).y.atan2(last.dot(f));
+                last = f;
+            }
+            assert!(angle > 6., "turned {angle} radians");
+            assert_eq!(
+                run.exit,
+                Some(Exit::End),
+                "{style:?} {sign} {angle} {:?}",
+                run.on().last().unwrap().grind
+            );
+            assert!(run.stood());
+        }
+    }
+}
+
+#[test]
+fn twist_through_the_lip_and_carry_spin_off_the_end() {
+    let hill = one(plan(Style::Box, 0.8, 12.));
+    for sign in [-1., 1.] {
+        let mut sim = Sim::new(&hill, start(0., 9.), Setup::default());
+        let mut first = None;
+        let mut last = None;
+        let mut carried = 0.0_f64;
+        let mut landed = false;
+        for _ in 0..4500 {
+            let g = &sim.skier.grind;
+            let active = (g.mode == Mode::Aim && g.weight > 0.) || g.mode == Mode::On;
+            let jump = flick(g.s > -2. && g.mode != Mode::Free);
+            sim.step(
+                &hill,
+                &keys(0., 0.).with_body(jump, if active { sign } else { 0. }),
+            );
+            let snap = sim.snapshot();
+            let f = snap.skis[0].pose.forward();
+            if snap.grind.on {
+                first.get_or_insert(-sign * f.x.atan2(f.z));
+                last = Some(f);
+            }
+            if sim.skier.grind.mode == Mode::Away && snap.trick.on {
+                let start = last.unwrap();
+                carried = carried.max(-sign * start.cross(f).y.atan2(start.dot(f)));
+            }
+            if carried > 0. && snap.skis.iter().any(|k| k.load > 40.) {
+                landed = true;
+            }
+            assert_ne!(snap.mode, SkierMode::Crashed);
+        }
+        assert!(first.unwrap() > 0.1);
+        assert!(carried > 0.45);
+        assert!(landed);
+    }
+}
+
+#[test]
+fn loading_the_legs_longer_gives_more_air_off_a_box() {
+    let hill = one(plan(Style::Box, 0.6, 14.0));
+    let peak = |from: f64| {
+        let run = ride(&hill, start(0., 9.), |s, _| {
+            keys(0., if s < from { 0. } else { flick(s > 12.) })
+        });
+        assert!(run.stood());
+        high(&hill, &run)
+    };
+    let (tap, full) = (peak(11.6), peak(7.));
+    assert!(full > tap + 0.08, "{tap} vs {full}");
+}
+
+#[test]
+fn countersteering_checks_the_spin_without_snapping_to_an_axis() {
+    let hill = one(plan(Style::Box, 0.8, 16.));
+    let run = ride(&hill, start(0., 9.), |_, t| {
+        let twist = if t < 0.35 {
+            0.7
+        } else if t < 0.7 {
+            -0.7
+        } else {
+            0.
+        };
+        keys(0., 0.).with_body(0., twist)
+    });
+    let mut furthest = 0.0_f64;
+    let mut last = 0.;
+    for s in run.on() {
+        let front = s.skis[0].pose.forward();
+        last = front.x.atan2(front.z);
+        furthest = furthest.min(last);
+    }
+    assert!(
+        furthest < -1. && last > furthest + 0.8,
+        "{furthest}, {last}"
+    );
+    assert!(run.stood());
+}

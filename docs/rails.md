@@ -12,10 +12,11 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Do this | What happens |
 | --- | --- |
 | Ski up the heap toward the rail | In the last moments the skier is eased sideways over it. Up to about 40 cm or 10° off is made up for |
+| Right stick sideways or ← / → during the approach in the air or on the rail | Twist continuously. Release to coast, push back to check the turn. Braking increases resistance. Carry the rotation off the end into the landing |
 | Nothing | On a box the skis stay straight. On thin rails they go across by themselves, and straight again before the end |
-| Tap left or right | On a box: skis across to that side, tap back to straighten. On a thin rail: a small jump that swaps sides |
-| Hold left or right, 0.9 s | Step off that side |
-| Crouch and let go (Space, right stick down) | Pop, with the stick to that side. It counts from touching down to 0.08 s after the end |
+| Tap left stick or A / D | On a box: skis across to that side, tap back to straighten. On a thin rail: a small jump that swaps sides |
+| Hold left stick or A / D, 0.9 s | Step off that side |
+| Crouch and let go (Space, right stick down) | Load longer for a higher pop. Steer for a side exit. It counts from touching down to 0.08 s after the end |
 | Slow down (S, Shift, left trigger) | Slow down |
 
 Help only ever acts across the way the skier goes, so a rail never adds speed:
