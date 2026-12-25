@@ -249,7 +249,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
             }
         }
     } else if cfg.picture.y > 0. && !old {
-        c = sharpen(c, texel, vec2i(size) - 1, cfg.picture.y * (1. - smear * center.a));
+        c = sharpen(c, texel, vec2i(size) - 1, cfg.picture.y * (1. - smear * max(center.a, 0.)));
     }
     if broken(c) {
         c = vec3f(exp2(textureSampleLevel(glow, linear, q.uv, 0).a));
@@ -258,7 +258,9 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     if cfg.output.w > .5 {
         c = textureLoad(source, texel, 0).rgb;
     }
-    c = c * ao.x + ao.y * vec3f(1., .73, .43);
+    // Creases of what stands behind thrown snow do not show through it.
+    let veil = saturate(-center.a / 7.);
+    c = c * mix(ao.x, 1., veil) + ao.y * vec3f(1., .73, .43);
     let around = textureSampleLevel(glow, linear, q.uv, 0);
     if !old {
         // Bumps and tracks are a few percent lighter or darker than the snow
