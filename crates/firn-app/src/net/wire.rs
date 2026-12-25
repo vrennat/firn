@@ -11,7 +11,7 @@
 use firn_sim::{
     math::Pose,
     ski::{SkiPreset, SkiShape},
-    skier::{Landed, Trick},
+    skier::{Grab, Landed, Trick, TrickSnap},
     snapshot::{SKI_NODES, SkierMode, Snapshot},
     snow::SurfaceKind,
 };
@@ -20,7 +20,7 @@ use glam::{DQuat, DVec3};
 use crate::{character::Look, cuts::Cut};
 
 /// Goes up whenever the bytes of any message change.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// Longest message, bytes. A fallen skier takes 457.
 pub const LONGEST: usize = 512;
 const MAGIC: [u8; 4] = *b"FIRN";
@@ -222,10 +222,11 @@ impl Take<'_> {
         Ok(u32::from_le_bytes(self.bytes()?))
     }
     fn trick(&mut self) -> Result<(Trick, Landed), Bad> {
-        let [spins, flips, landed] = self.bytes()?;
+        let [spins, flips, grab, landed] = self.bytes()?;
         let trick = Trick {
             spins: spins as i8,
             flips: flips as i8,
+            grab: grabbed(grab)?,
         };
         let landed = match landed {
             0 => Landed::Clean,
@@ -300,6 +301,20 @@ impl Take<'_> {
             return Err(Bad::Nonsense);
         }
         std::str::from_utf8(text).map_err(|_| Bad::Nonsense)
+    }
+}
+
+const GRABS: [Grab; 4] = [Grab::Safety, Grab::Mute, Grab::Tail, Grab::TruckDriver];
+
+/// 0 is none.
+fn grab(which: Option<Grab>) -> u8 {
+    which.map_or(0, |g| g as u8 + 1)
+}
+
+fn grabbed(which: u8) -> Result<Option<Grab>, Bad> {
+    match which.checked_sub(1) {
+        None => Ok(None),
+        Some(i) => (GRABS.get(usize::from(i)).copied().map(Some)).ok_or(Bad::Nonsense),
     }
 }
 
@@ -418,8 +433,9 @@ impl Moment {
             | u8::from(self.knocks.up) << 6
             | u8::from(self.knocks.trick.is_some()) << 7);
         if let Some((trick, landed)) = self.knocks.trick {
-            out.0
-                .extend([trick.spins as u8, trick.flips as u8, landed as u8]);
+            let turns = [trick.spins as u8, trick.flips as u8];
+            out.0.extend(turns);
+            out.0.extend([grab(trick.grab), landed as u8]);
         }
         out.u8((self.knocks.landing * 10.).round() as u8);
         out.u8((self.knocks.body * 10.).round() as u8);
@@ -458,6 +474,14 @@ impl Moment {
             out.share(v);
         }
         out.share(s.rise);
+        let t = &s.trick;
+        let tricks = t.on || t.grab.is_some() || t.tuck > 0.;
+        out.u8(grab(t.grab) | u8::from(t.on) << 3 | u8::from(tricks) << 4);
+        if tricks {
+            out.share(t.tuck);
+            t.rate.iter().for_each(|&v| out.fine(v, 1e-3));
+            t.turned.iter().for_each(|&v| out.fine(v, 2e-3));
+        }
         if rail {
             out.share(s.grind.stance);
             out.fine(s.grind.yaw, 1e-3);
@@ -548,6 +572,20 @@ impl Moment {
         c.effort = from.share()?;
         c.tuck = from.share()?;
         s.rise = from.share()?;
+        let tricks = from.u8()?;
+        if tricks > 31 {
+            return Err(Bad::Nonsense);
+        }
+        if tricks >> 4 == 1 {
+            s.trick = TrickSnap {
+                on: tricks >> 3 & 1 == 1,
+                grab: grabbed(tricks & 7)?,
+                tuck: from.share()?,
+                rate: [from.fine(1e-3)?, from.fine(1e-3)?],
+                turned: [from.fine(2e-3)?, from.fine(2e-3)?],
+                due: false,
+            };
+        }
         if bits >> 4 & 1 == 1 {
             s.grind.stance = from.share()?;
             s.grind.yaw = from.fine(1e-3)?;
@@ -592,7 +630,8 @@ pub mod tests {
     /// A skier in every state, from a real run.
     fn moments() -> Vec<Moment> {
         let (spins, flips) = (-3, 1);
-        let trick = Trick { spins, flips };
+        let grab = Some(Grab::TruckDriver);
+        let trick = Trick { spins, flips, grab };
         let mut out = vec![];
         crate::net::tests::ski(12., true, |s| {
             if s.tick % 50 == 0 {
@@ -606,7 +645,17 @@ pub mod tests {
                         up: s.tick % 150 == 0,
                         trick: (s.tick % 200 == 0).then_some((trick, Landed::Sketchy)),
                     },
-                    skier: s.clone(),
+                    skier: Snapshot {
+                        trick: TrickSnap {
+                            on: s.tick % 100 == 0,
+                            turned: [-9.4, 6.2],
+                            rate: [4.5, -8.1],
+                            grab: GRABS.get((s.tick / 50 % 5) as usize).copied(),
+                            tuck: 0.6,
+                            due: false,
+                        },
+                        ..s.clone()
+                    },
                 });
             }
         });
@@ -661,6 +710,12 @@ pub mod tests {
             }
             assert!((a.control.edge_target - b.control.edge_target).abs() < 1e-3);
             assert!((a.rise - b.rise).abs() < 0.01);
+            assert_eq!((a.trick.on, a.trick.grab), (b.trick.on, b.trick.grab));
+            assert!((a.trick.tuck - b.trick.tuck).abs() < 0.01);
+            for i in 0..2 {
+                assert!((a.trick.rate[i] - b.trick.rate[i]).abs() < 2e-3);
+                assert!((a.trick.turned[i] - b.trick.turned[i]).abs() < 4e-3);
+            }
         }
         println!("longest message {longest} bytes");
         assert!(longest <= LONGEST);

@@ -577,6 +577,7 @@ fn a_trick_is_told_to_the_other_side() {
     let trick = Trick {
         spins: 2,
         flips: -1,
+        grab: Some(firn_sim::skier::Grab::Mute),
     };
     let landed = Landed::Clean;
     let side = &mut pair.sides[1];
@@ -584,7 +585,7 @@ fn a_trick_is_told_to_the_other_side() {
     events.push(SimEvent::Trick { trick, landed });
     side.net.speak(&side.game, pair.clock.get() + 1e-3);
     pair.run(0.5);
-    assert_eq!(pair.line(0), "Your friend: backflip 360, clean");
+    assert_eq!(pair.line(0), "Your friend: backflip 360 mute, clean");
     pair.run(3.);
     assert_eq!(pair.line(0), "With a friend");
 }
