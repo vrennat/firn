@@ -338,6 +338,8 @@ fn steer(t: &RideTuning, spot: &Spot, v: DVec3, stick: f64) -> f64 {
     let [from, to, most] = t.exit;
     // Whoever goes up steeply there flies once more.
     let flat = smoothstep(55.0 * deg, 40.0 * deg, fabs(way));
+    // Turning takes some push from the snow, and there is none where it stands up.
+    let flat = flat * smoothstep(t.stand[1], t.stand[0], spot.normal.y);
     let ending = smoothstep(from, to, spot.left) * fmax(low, flat);
     if ending > 0.0 {
         let room = (most * deg - fabs(way)) * t.steer;
