@@ -645,7 +645,9 @@ impl Controller {
         } else {
             fmin(self.glide + dt / 0.4, 1.0)
         };
-        let tuck = go * (1.0 - fabs(stick)) * fast * (1.0 - slowing) * self.glide;
+        // A bend folds up whoever goes into it crouched, so they stand up for it.
+        let open = f64::from(u8::from(!ride.on()));
+        let tuck = go * open * (1.0 - fabs(stick)) * fast * (1.0 - slowing) * self.glide;
         let down = fmax(flex, fmax(tuck, legs.crouch)) * (1.0 - extend);
         let [low, rest, high] = t.leg;
         let wanted = if ground < 0.5 {

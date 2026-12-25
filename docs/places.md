@@ -46,7 +46,7 @@ How they differ, side by side:
 | Stormglass | Two deep bowls under a dome | 1,130 m | 38 to 42° for 200 m, then 10 to 25° | Wind-packed and icy up high | Dense below, narrow trails | Bowls in shade, summit in sun | Slow and careful, then flowing |
 | Paperwood | Stream-cut forest hill | 780 m | 16 to 29° | Deep and soft | Everywhere, spaced to ski | Low sun through the trunks | Bouncy, quick turns |
 | Terrain Park | Side-by-side lanes | 210 m | 7 to 12° between jumps | Groomed | A strip | Clear day | One feature after another |
-| Halfmoon | Pipes and bowls | Small | 17° floor, upright walls | Firm | Few | Clear day | Rhythm: wall to wall |
+| Halfmoon | Pipes and bowls | Small | 17.5° floor, upright walls | Firm | Few | Clear day | Rhythm: wall to wall |
 | Clatter Hill | Two pistes side by side | 105 and 121 m | 7 to 11.5° | Firm groomed in any weather | Between and beside the pistes | From the side, so that gates shine | 50 s, one more run |
 | Switchyard | Walled lanes, bridges | 450 m | 12 to 22° | Groomed | Lining the lanes | Clear morning | Flat out, 90 s |
 | Whalebone | Ribs and flutes | 1,100 m | 40 to 48°, long flat run-out | Sticky, deep, sheds as you ski | None | Sun from the side, sea glare | One committed minute |

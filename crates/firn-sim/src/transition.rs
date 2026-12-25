@@ -466,6 +466,9 @@ pub struct Spot {
     /// wall across. Endless where there is none.
     pub out: DVec3,
     pub across: f64,
+    /// Metres down a pipe until its walls begin to sink. Negative from there on,
+    /// and endless in any other shape.
+    pub left: f64,
     /// Up the wall and along it, down the hill: unit vectors along the snow.
     pub up: DVec3,
     pub down: DVec3,
@@ -803,6 +806,10 @@ impl Shape {
             out,
             across: match self.plan.form {
                 Form::Pipe { floor, .. } => floor,
+                _ => f64::INFINITY,
+            },
+            left: match self.plan.form {
+                Form::Pipe { length, .. } => length - self.plan.ends.1 - a,
                 _ => f64::INFINITY,
             },
             up,

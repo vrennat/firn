@@ -733,7 +733,13 @@ than 120° has none.
 air above one, the skier stands square to the wall, stretches the legs against the
 pull of the bend and folds them over the lip, and turns in the air so that the skis
 come down pointing back into the pipe. The stick still decides which way and how
-much, but a turn that would miss the lip or the next wall is held back. The hidden
+much, but a turn that would miss the lip or the next wall is held back. On the way
+across the floor, from 20° off straight down, the skier goes on to the wall ahead
+whatever the stick says, and it turns them again up there: a key pressed too early
+costs nothing. Straight down the middle stays possible. Nobody tucks between two walls,
+and going (R2) there costs no height. Where the walls of a pipe sink at its end, the
+skier is turned down and out of it. Coming down on the deck or on the flat floor
+instead of the wall is a crash from 6 m/s into the snow. The hidden
 hand turns the body and may move it toward or away from the wall by up to 0.25 g in
 the air. It never pushes along the pipe: speed comes from the slope and the legs.
 Off these shapes none of this acts, bit for bit (`crates/firn-sim/tests/pipe.rs`).
@@ -915,7 +921,12 @@ the file.
 **Halfmoon** (Playtest, 2026-12-24: "jumps and grinds and half pipes") is a place of
 curved walls: a superpipe after the FIS venue requirements (6.7 m walls, a 17° floor),
 with a second start that drops in over the lip, a mini pipe, a winding riverbed, a
-bowl, a spine, a wedge and a last wall. The walls are exact shapes laid over the grid.
+bowl, a spine and a wedge. The superpipe is 330 m long at 17.5°, twice what the rules
+ask for: nine or ten airs. Playtest, 2026-12-24: "it just doesn't quite feel "fun" enough
+yet". A short steep roll-in leads to the first wall at about 55 km/h. At the end the
+walls sink, and the hill rises again so that everybody stops by themselves. The place
+has `laps: true`: a restart goes back to the top of the pipe one is in or under, and
+the way out shows that key to everybody. The walls are exact shapes laid over the grid.
 The player steers left up one wall and right up the next. Hidden help turns the body
 in the air and moves it toward or away from the wall by at most 0.25 g, never along
 the pipe. Away from curved walls the skier is unchanged, and a test holds it to that.

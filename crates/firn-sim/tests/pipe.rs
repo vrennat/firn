@@ -8,11 +8,12 @@ use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::{G, PI};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
 use firn_sim::skier::SkierTuning;
+use firn_sim::snapshot::Snapshot;
 use firn_sim::snow::SnowPreset;
 use firn_sim::terrain::Terrain;
 use firn_sim::test_hill::{Plane, Shaped};
 use firn_sim::transition::{Form, Plan, Shapes, Wall};
-use firn_sim::walls::{Hit, Keys, Ride, Rider, ride, spread};
+use firn_sim::walls::{Hit, Keys, Ride, Rider, ride, ride_with, spread};
 
 /// 6.7 m walls, 20 m from lip to lip, 17 degrees, 190 m.
 fn superpipe() -> Shaped {
@@ -160,6 +161,65 @@ fn hands_off_stands_too() {
     assert!(falls.is_empty(), "{falls:?}");
 }
 
+/// Playtest, 2026-12-24, on a run from 8.6 to 16 s: at 11 m/s across the floor, full
+/// stick for the coming wall long before it, then left and right in turn. That
+/// went straight down the middle for 90 m. Now it gets up a wall.
+#[test]
+fn a_stick_pressed_too_early_still_reaches_the_wall() {
+    // Seconds that each is held, as they were then.
+    let pressed = [
+        (1.0, 1.5),
+        (0.0, 0.25),
+        (-1.0, 1.0),
+        (1.0, 0.3),
+        (-1.0, 0.5),
+        (1.0, 0.25),
+        (-0.5, 0.4),
+        (1.0, 0.25),
+        (-0.7, 0.5),
+        (1.0, 1.5),
+    ];
+    let highest = |tune: SkierTuning, turned: f64| {
+        let hill = superpipe();
+        let mut sim = Sim::with_tuning(&hill, start(12.6, turned * 58.0), Setup::default(), tune);
+        let (mut top, mut left) = (0f64, 0.0);
+        let mut keys = pressed.iter();
+        let mut stick = 0.0;
+        for _ in 0..6_400 {
+            left -= TICK;
+            if left <= 0.0 {
+                (stick, left) = keys.next().copied().unwrap_or((0.0, 9.0));
+            }
+            let input = InputFrame::from_axes(turned * stick, 0.0, 0.0, 0.0, Buttons::default());
+            sim.step(&hill, &input);
+            assert!(
+                sim.fall().is_none(),
+                "falls at {:.1} s",
+                sim.snapshot().time
+            );
+            let s = sim.snapshot();
+            if let Some(spot) = hill.spot((s.boots[0].p + s.boots[1].p) * 0.5) {
+                top = top.max(spot.height);
+            }
+        }
+        top
+    };
+    let mut before = SkierTuning::default();
+    before.ride.carry = [400.0, 401.0];
+    for turned in [1.0, -1.0] {
+        let (now, then) = (
+            highest(SkierTuning::default(), turned),
+            highest(before.clone(), turned),
+        );
+        println!("{now:.1} m up the wall, {then:.1} m before");
+        assert!(now > 5.0, "only {now:.1} m up a wall");
+        assert!(
+            then < 4.0,
+            "the old way got {then:.1} m up, so this shows nothing"
+        );
+    }
+}
+
 /// Legs that work with the bend give a slow skier height. 0.18 m a wall when this
 /// was written.
 #[test]
@@ -178,6 +238,94 @@ fn legs_pump() {
         with > without + 0.1,
         "{with:.2} m with the legs, {without:.2} without"
     );
+}
+
+/// Crouching on the floor and standing up through the bend gives height and never
+/// costs it, also when it comes a little early or late or go is held all the time.
+#[test]
+fn pumping_never_costs_height() {
+    let hill = superpipe();
+    let heights = |body: &dyn Fn(f64, f64) -> f64, go: f64| {
+        let tune = SkierTuning::default();
+        let sim = Sim::with_tuning(&hill, start(9.0, 60.0), Setup::default(), tune);
+        let mut rider = Rider::new(Keys::default());
+        let press = |s: &Snapshot, t: &dyn Terrain| {
+            let keys = rider.press(s, t);
+            let spot = t.spot((s.boots[0].p + s.boots[1].p) * 0.5);
+            let b = spot.map_or(0.0, |p| body(p.height, s.velocity.dot(p.up)));
+            InputFrame::from_axes(keys.steer(), 0.0, go, 0.0, Buttons::default()).with_body(b, 0.0)
+        };
+        let r = ride_with(&hill, sim, press, 24.0, false, |_, _| {});
+        assert!(r.fall.is_none(), "{:?}", r.fall);
+        let over: Vec<f64> = r.hits.iter().skip(1).take(4).map(|h| h.over).collect();
+        assert_eq!(over.len(), 4, "{} hits", r.hits.len());
+        spread(over.into_iter()).0
+    };
+    let still = heights(&|_, _| 0.0, 0.0);
+    // Low until so far up the wall on the way up, then tall.
+    for from in [0.2, 0.8, 2.0] {
+        let pumped = heights(
+            &|height, climb| match () {
+                _ if climb > 0.0 && height > from => 1.0,
+                _ if height < 2.0 => -1.0,
+                _ => 0.0,
+            },
+            0.0,
+        );
+        println!("{pumped:.2} m standing up from {from} m, {still:.2} m without");
+        assert!(pumped > still - 0.1, "{pumped:.2} m, {still:.2} m without");
+    }
+    let held = heights(&|_, _| 0.0, 1.0);
+    println!("{held:.2} m with go held");
+    assert!(
+        held > still - 0.1,
+        "{held:.2} m with go held, {still:.2} without"
+    );
+}
+
+/// Four metres over the lip, a push away from the wall drops the skier on the deck, and one
+/// toward the other side on the flat floor. Both are a bail. Left alone they come
+/// down along the wall and ride on.
+#[test]
+fn only_the_wall_catches_a_high_air() {
+    let hill = superpipe();
+    let outcome = |push: f64| {
+        let tune = SkierTuning::default();
+        let mut sim = Sim::with_tuning(&hill, start(16.0, 65.0), Setup::default(), tune);
+        let mut rider = Rider::new(Keys::default());
+        let mut from = None;
+        for _ in 0..20_000 {
+            let keys = rider.press(sim.snapshot(), &hill);
+            sim.step(&hill, &keys);
+            let s = sim.snapshot();
+            let (time, rising) = (s.time, s.velocity.y > 0.5);
+            let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+            let Some(spot) = hill.spot(feet) else { break };
+            if from.is_none() && spot.over > 4.0 && !rising {
+                from = Some((time, spot.over));
+                let push = spot.out * push;
+                let k = &mut sim.skier;
+                let [a, b] = &mut k.feet;
+                for body in [&mut k.upper, &mut k.pelvis, a, b] {
+                    body.velocity += push;
+                }
+            }
+            if sim.fall().is_some() || from.is_some_and(|f| time > f.0 + 3.0) {
+                break;
+            }
+        }
+        let (_, over) = from.expect("a high air");
+        let end = sim.snapshot();
+        println!(
+            "{push} m/s at {over:.1} m over the lip: {:.1} m from the middle, fell {}",
+            end.com.x,
+            sim.fall().is_some()
+        );
+        sim.fall().is_some()
+    };
+    assert!(!outcome(0.0), "falls without a push");
+    assert!(outcome(3.0), "stands after landing on the deck");
+    assert!(outcome(-6.0), "stands after landing on the flat");
 }
 
 /// The hidden help turns the skier in the air and moves the landing toward or
