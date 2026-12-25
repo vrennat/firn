@@ -120,27 +120,39 @@ lines). Without those flags no port opens and nothing about the network runs.
   network needs, at most 250 ms. A gap is bridged for 0.15 s, then the skier
   fades out within 0.35 s and comes back when poses do. Nearer than 2 m to the
   line from the camera to your own skier they fade, and are gone at 0.8 m. For each
-  joint and the ends of the skis that is 0.9 and 0.3 m.
+  bone as it is drawn that is 1 and 0.45 m, and no part of the mesh is farther than
+  0.35 m from a bone.
 - **Another mountain or other snow.** The two do not meet, and the corner says
   where the other one is. The connection stays, and they meet once both are in
   the same place. The host does not decide for the guest.
-- **Who can connect.** One guest at a time, by number and not by name, because
-  looking a name up can take any time and asks other machines. Only private and
-  link-local IPv4 addresses and this Mac itself. Tailscale's 100.64.0.0/10 is
-  refused, because it may go through relays on the internet. Packets have a time to
-  live of 1, so no router passes them on. The one gap: a VPN that hands out private
-  addresses and ends on both Macs looks like one network. Closing it takes a list of
-  the Mac's network cards, which the standard library does not have.
+- **Which network.** The one this Mac uses for everything that has no way of its own,
+  and only if its address there is a private IPv4 one. Tailscale's 100.64.0.0/10 is
+  refused, because it may go through relays on the internet. The host listens on
+  that one address and on no other. Both sides talk only to an address that shares
+  the first 22 bits with their own, and the guest checks that before each call. The
+  size of the network cannot be asked for without a new dependency or `unsafe`, and
+  some home routers give out networks of 22 bits. The address is given in numbers,
+  because looking up a name can take any time and asks other machines.
+- **What that does not cover.** A VPN that all traffic goes through and that gives out
+  private addresses counts as the network. A home network larger than 22 bits only
+  works for near addresses. If a router stands between two addresses that look like
+  neighbours, the guest's first packets can pass it. The host's answers cannot, as
+  they have a time to live of 1, so no connection comes about.
 - **Limits.** At most 512 bytes a message, 256 waiting messages, and 200 messages a
   second with 600 to spare, which calling again does not refill. A frame looks at 64
   of them. A joint is at most 2 m from the middle of the body, a ski 0.6 m from its
-  boot, and a lost ski 1 km away. Other clothes or skis show after 5 s at the
-  earliest, because their meshes take a few milliseconds to make.
-- **Who is let go.** Nothing at all for 5 s, no greeting within 5 s, or signs of life
-  without a real message for 15 s. The guest calls again every second. Leaving the
-  game waits for the network's threads, at most a second.
+  boot, and a lost ski 1 km away. Other clothes or skis are made every 5 s at the
+  most, because their meshes take a few milliseconds. Someone new is not seen before
+  their own are made.
+- **Who gets the place, and who loses it.** Up to eight callers, two from one address,
+  have a second each to greet. The first who does is the guest. A guest who has not
+  greeted again for 8 s is let go, whatever else they send; a game that runs greets
+  every 2 s. So is one of whom nothing comes for 5 s. The network's own thread keeps
+  this time, so a hidden window changes nothing. The guest calls again every second.
+  Leaving the game waits for that thread, about a second at most.
 - **Not encrypted, and no password.** Anyone on the same network could join a
-  hosted game, and stay in it by talking properly. All they can do is show a skier.
+  hosted game, and stay in it by talking like the game does, so that nobody else gets
+  in. All else they can do is show a skier.
   For a home network that is fine; stage 3 needs more.
 
 ### Measured on a test Mac, 2026-12-24
