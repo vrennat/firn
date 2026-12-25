@@ -1,0 +1,3 @@
+skiShort Carver:glide 0 155 1 action 0 60
+skiMid glide 0 155 1 action 0 60
+skiLong Powder:glide 0 155 1 action 0 60

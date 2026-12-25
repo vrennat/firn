@@ -16,6 +16,8 @@ describe how to edit or rebuild them. All runs and park layouts are fictional.
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 current status and known faults, [docs/web.md](docs/web.md) for the browser build,
 [docs/multiplayer.md](docs/multiplayer.md) for skiing together,
+[docs/audits/skier-motion](docs/audits/skier-motion/README.md) for faults in how the
+skier moves,
 [docs/mountains.md](docs/mountains.md) and [docs/scenery.md](docs/scenery.md) for making
 and dressing a mountain,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.

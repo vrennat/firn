@@ -265,6 +265,10 @@ deny `unsafe_op_in_unsafe_fn`:
    the player's own fall on Mount Firn with the stick over: 22 of 48 tries still fall.
 3. **Browser WASM `deep_powder` sim budget**: previously measured at
    19.75–20.51 ms/frame p95 in Chrome V8 (SPEC 15 target: 6 ms p95).
+4. **Parts of the skier still go through each other** (2026-12-25, `145e0b7`): legs
+   through the helmet in tight flips, poles through a leg in a hard stop and through
+   the jacket in a tuck, ski tips across each other in a wedge. The
+   [motion audit](audits/skier-motion/README.md) has the counts and what is fixed.
 
 ## Unverified
 
