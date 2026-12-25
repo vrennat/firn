@@ -100,6 +100,9 @@ pub struct RideTuning {
     pub swing: f64,
     /// A trick over the lip: how long before it the flick up may come, s, and how long
     /// after it the stick has to be over still, s. Otherwise it is only for the height.
+    ///
+    /// Runs from before 25 December have no such numbers. There nothing started a trick.
+    #[serde(default = "no_flick")]
     pub flick: f64,
     pub held: f64,
     /// The pace of a spin there, of one against the turn of a plain air, and of a flip:
@@ -118,6 +121,11 @@ pub struct RideTuning {
     /// After a trick on a wall: how far the skis may be across the path, rad, until the
     /// help with the balance begins to let go, and has done so.
     pub across: [f64; 2],
+}
+
+/// Longer after the lip than any trick may start.
+fn no_flick() -> f64 {
+    -10.0
 }
 
 impl Default for RideTuning {
