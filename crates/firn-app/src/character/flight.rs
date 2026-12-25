@@ -9,7 +9,8 @@
 use std::f64::consts::TAU;
 
 use firn_sim::math::{Pose, lerp, smoothstep};
-use firn_sim::snapshot::{SkierMode, Snapshot};
+use firn_sim::skier::Landed;
+use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
@@ -124,6 +125,8 @@ pub struct Turning {
     /// The eyes lead the chest by so much, until the landing is within the second,
     /// rad.
     pub eyes: [f64; 2],
+    /// How long the arms work after a landing that was only just held, s.
+    pub wobble: f64,
 }
 
 /// How the skier is drawn in the air. Lengths belong to a skier of 1.80 m.
@@ -217,6 +220,8 @@ pub struct Flight {
     reach: f64,
     /// Really off balance: the arms fight for it.
     pub fight: f64,
+    /// Left of a landing that was only just held, 1 to 0.
+    wobble: f64,
     /// Low before a lip, and still low after a landing.
     load: f64,
     low: f64,
@@ -518,7 +523,18 @@ impl Flight {
         // Lying on the side in the air is off balance, however it came about.
         let side = s.pelvis.left().y.clamp(-1., 1.).asin().abs();
         let lost = smoothstep(c.lost_from, c.lost_full, side);
-        ease(&mut self.fight, up * lost * calm, 0.22);
+        // So is a trick that was only just held, for as long as it slows the skier.
+        for e in &s.events {
+            if let SimEvent::Trick { landed, .. } = e {
+                self.wobble = f64::from(*landed == Landed::Sketchy);
+            }
+        }
+        self.wobble = (self.wobble - dt / c.turning.wobble).max(0.);
+        ease(
+            &mut self.fight,
+            (up * lost * calm).max(self.wobble.sqrt()),
+            0.12,
+        );
     }
 
     /// In a turn the eyes go ahead of the chest until they find the landing.
@@ -651,7 +667,7 @@ impl Flight {
         let usual = usual + DVec3::new(sign * 0.02, up, on) * self.load;
         let [out, up, on] = c.settle.hands;
         let usual = usual + DVec3::new(sign * out, up, on) * self.low;
-        if self.aloft < 0.001 {
+        if self.aloft < 0.001 && self.fight < 0.001 {
             return usual;
         }
         let phase = t * 4.1 + if side == 0 { 0. } else { 1.8 };
@@ -662,7 +678,7 @@ impl Flight {
             0.05 + 0.20 * (sign * fallen).max(0.) + 0.07 * (phase * 1.15).cos(),
             -0.05 + 0.06 * phase.cos(),
         );
-        usual.lerp(calm + fight * self.fight, self.aloft)
+        usual.lerp(calm, self.aloft) + fight * self.fight * self.aloft.max(self.wobble.sqrt())
     }
 
     /// How firmly a hand holds the boot on its side, 0 to 1.

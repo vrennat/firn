@@ -548,12 +548,14 @@ impl Sim {
                 Moment::Off(exit) => SimEvent::RailOff { matter, exit },
             });
         }
-        if let Some((trick, landed)) = s.tricks.over {
-            events.push(SimEvent::Trick { trick, landed });
-        }
         let n = s.control.sense.normal;
         let v = s.velocity();
         let slammed = touching && self.air > 0.12 && s.control.flight.hit() > self.falls.landing;
+        if let Some((trick, landed)) = s.tricks.over {
+            // Too hard is a fall, however straight.
+            let landed = if slammed { Landed::Bail } else { landed };
+            events.push(SimEvent::Trick { trick, landed });
+        }
         if touching {
             if self.air > 0.12 {
                 events.push(SimEvent::Landing {

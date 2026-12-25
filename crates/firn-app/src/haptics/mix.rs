@@ -7,6 +7,7 @@
 
 use std::f32::consts::TAU;
 
+use firn_sim::skier::Landed;
 use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
 
@@ -315,10 +316,24 @@ impl HapticMix {
                         pulse.trigger(0.3 * high, high, config.impacts.binding_release_ms);
                     }
                 }
-                SimEvent::EdgeChange { .. }
-                | SimEvent::RailOff { .. }
-                | SimEvent::Trick { .. }
-                | SimEvent::BackUp => {}
+                // Clean is one short click in both hands. Only just held rattles in one.
+                SimEvent::Trick { landed, .. } => {
+                    let high = config.impacts.obstacle_high_gain;
+                    let ms = config.impacts.binding_release_ms;
+                    match landed {
+                        Landed::Clean => {
+                            for pulse in &mut self.impact_pulses {
+                                pulse.trigger(0.0, 0.8 * high, ms);
+                            }
+                        }
+                        Landed::Sketchy => {
+                            self.impact_pulses[0].trigger(0.6 * high, 0.3 * high, 3.0 * ms);
+                        }
+                        // The fall has its own.
+                        Landed::Bail => {}
+                    }
+                }
+                SimEvent::EdgeChange { .. } | SimEvent::RailOff { .. } | SimEvent::BackUp => {}
             }
         }
 

@@ -738,6 +738,33 @@ mod tests {
     }
 
     #[test]
+    fn keys_pressed_in_the_air_flip_and_those_from_the_snow_go_on() {
+        let mut controls = test_controls(HashSet::from([KeyW]));
+        let mut frame = |keys: &[KeyCode], aloft| {
+            controls.prev_keys = std::mem::take(&mut controls.keys);
+            controls.keys = keys.iter().copied().collect();
+            controls.note_air_keys(aloft);
+            let riding = InputOptions {
+                riding: true,
+                aloft,
+                ..Default::default()
+            };
+            controls.axes_from(PadSnapshot::default(), riding).0
+        };
+        let sticks = |f: InputFrame| (f.go(), f.slow(), f.stance());
+        assert_eq!(sticks(frame(&[KeyW], false)), (1., 0., 0.));
+        // Still held over the lip: go on. Pressed again: over forward.
+        assert_eq!(sticks(frame(&[KeyW], true)), (1., 0., 0.));
+        assert_eq!(sticks(frame(&[], true)), (0., 0., 0.));
+        assert_eq!(sticks(frame(&[KeyW], true)), (0., 0., 1.));
+        assert_eq!(sticks(frame(&[KeyS], true)), (0., 0., -1.));
+        assert_eq!(sticks(frame(&[KeyS], true)), (0., 0., -1.));
+        // Down again it is the brake.
+        assert_eq!(sticks(frame(&[KeyS], false)), (0., 1., 0.));
+        assert_eq!(frame(&[ArrowDown, ArrowRight], true).body(), -1.);
+    }
+
+    #[test]
     fn p_and_r_also_drive_pin_and_restart() {
         let mut controls = test_controls(HashSet::from([KeyP, KeyR]));
         let (frame, _) = controls.sample();
