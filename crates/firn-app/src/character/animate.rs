@@ -378,20 +378,29 @@ impl Animator {
         }
     }
 
-    /// Where every part of a skier in `pose` is: no part of the mesh is farther than
-    /// [`THICK`] from one of these.
-    pub fn points(&self, pose: &SkinPose) -> impl Iterator<Item = (Bone, DVec3)> {
-        let up = |bone| match bone {
-            Bone::Head => &[0., 0.2][..],
-            Bone::PoleL | Bone::PoleR => &[0., -0.4, -0.8, -1.2],
-            _ => &[0.],
-        };
+    /// Where every part of a skier in `pose` is: lines along the body and the skis,
+    /// from bone to bone. In poses that skiers take, no part of the mesh is farther
+    /// than [`THICK`] from one of them.
+    pub fn parts(&self, pose: &SkinPose) -> impl Iterator<Item = (Bone, [DVec3; 2])> {
         let at = move |bone: Bone, up: f64| {
             let p = self.skeleton.bind[bone.idx()].p + DVec3::Y * up;
             let m = pose.bones.get(bone.idx()).copied().unwrap_or_default();
             pose.origin + m.transform_point3(p.as_vec3()).as_dvec3()
         };
-        (Bone::ALL.into_iter()).flat_map(move |b| up(b).iter().map(move |&up| (b, at(b, up))))
+        let along = move |bone: Bone| {
+            let from = match bone.parent() {
+                Some(parent) => parent,
+                // The skis hang on nothing, but their pieces on each other.
+                None => (0..2)
+                    .flat_map(|side| (1..SKI_BONES).map(move |j| (side, j)))
+                    .find(|&(side, j)| Bone::ski_bone(side, j) == bone)
+                    .map_or(bone, |(side, j)| Bone::ski_bone(side, j - 1)),
+            };
+            (bone, [at(from, 0.), at(bone, 0.)])
+        };
+        let end = move |(bone, up)| (bone, [at(bone, 0.), at(bone, up)]);
+        let ends = [(Bone::Head, 0.2), (Bone::PoleL, -1.2), (Bone::PoleR, -1.2)];
+        (Bone::ALL.into_iter().map(along)).chain(ends.into_iter().map(end))
     }
 
     fn raw_mean_leg_distance(&self, snapshot: &Snapshot) -> f64 {
@@ -1486,7 +1495,7 @@ impl Animator {
     }
 }
 
-/// See [`Animator::points`], m.
+/// See [`Animator::parts`], m.
 pub const THICK: f64 = 0.35;
 /// How hair hangs from an upright head: down and a little back.
 const HAIR_REST: DVec3 = DVec3::new(0., -0.9689, -0.2474);

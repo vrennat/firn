@@ -37,8 +37,11 @@ const LOST: f64 = 1_000.;
 /// boot in it. In runs with falls it is 1.1 and 0.14.
 const REACH: f64 = 2.;
 const BINDING: f64 = 0.6;
-/// Farthest a ski bends, m, and twists, rad. In runs it is 0.31 and 0.15.
-const BENT: f64 = 1.;
+/// Farthest a ski bends, m, and twists, rad, and either of them from one point of it
+/// to the next. In 27 minutes of robots with and without falls it was 0.58 and 0.49,
+/// and 0.15 from point to point, at worst in moguls.
+const BENT: [f64; 2] = [0.8, 0.7];
+const STEP: f64 = 0.2;
 /// Nobody goes faster, m/s. The edge of the map throws at 65.
 const FAST: f64 = 150.;
 
@@ -130,17 +133,16 @@ pub enum Word {
     /// It is another version of it.
     Version,
     Other,
+    Nonsense,
 }
 
 impl Word {
     pub fn of(bytes: &[u8]) -> Self {
-        if bytes.first() != Some(&GREETING) {
-            return Self::Other;
-        }
         match Message::read(bytes) {
-            Ok(_) => Self::Greeting,
+            Ok(Message::Greeting(_)) => Self::Greeting,
+            Ok(_) => Self::Other,
             Err(Bad::Version) => Self::Version,
-            Err(Bad::Nonsense) => Self::Other,
+            Err(Bad::Nonsense) => Self::Nonsense,
         }
     }
 }
@@ -479,11 +481,14 @@ impl Moment {
             if ski.pose.p.distance(root) > most {
                 return Err(Bad::Nonsense);
             }
+            let mut last: Option<[f64; 2]> = None;
             for (j, node) in ski.nodes.iter_mut().enumerate() {
                 node.s = j as f64 / (SKI_NODES - 1) as f64;
                 node.height = from.fine(1e-4)?;
                 node.twist = from.fine(1e-4)?;
-                if node.height.abs().max(node.twist.abs()) > BENT {
+                let bend = [node.height, node.twist];
+                let from = last.replace(bend).unwrap_or(bend);
+                if (0..2).any(|i| bend[i].abs() > BENT[i] || (bend[i] - from[i]).abs() > STEP) {
                     return Err(Bad::Nonsense);
                 }
             }

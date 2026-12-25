@@ -292,16 +292,16 @@ impl Partner {
     /// The skier for the picture from `eye`, with the player's own at `own`.
     pub fn shown(&self, eye: DVec3, own: DVec3) -> Option<Shown> {
         // Of the body as it is drawn. The animator does not take a pose as it is.
-        let seen = |p: DVec3| clear(p, eye, own, LIMB);
+        let seen = |part| clear(part, eye, own, LIMB);
         let (mut limbs, mut lost) = (1_f64, [1_f64; 2]);
-        for (bone, p) in self.animator.points(&self.pose) {
+        for (bone, part) in self.animator.parts(&self.pose) {
             let ski = (0..2).find(|&i| (0..SKI_BONES).any(|j| Bone::ski_bone(i, j) == bone));
             match ski.filter(|&i| !self.shown.skis[i].attached) {
-                Some(i) => lost[i] = lost[i].min(seen(p)),
-                None => limbs = limbs.min(seen(p)),
+                Some(i) => lost[i] = lost[i].min(seen(part)),
+                None => limbs = limbs.min(seen(part)),
             }
         }
-        let fade = self.presence * limbs.min(clear(self.shown.com, eye, own, NEAR));
+        let fade = self.presence * limbs.min(clear([self.shown.com; 2], eye, own, NEAR));
         (fade > 0.).then(|| {
             let mut pose = self.pose.clone();
             for i in (0..2).filter(|&i| lost[i] < 1.) {
@@ -320,14 +320,36 @@ impl Partner {
     }
 }
 
-/// How much is seen of something at `at`: nothing at `near[0]` from the player or
-/// from the line between them and the camera, and all of it at `near[1]`.
-fn clear(at: DVec3, eye: DVec3, own: DVec3, near: [f64; 2]) -> f64 {
-    let arm = own - eye;
-    let along = (at - eye).dot(arm) / arm.length_squared().max(1e-6);
-    let gap = at.distance(eye + arm * along.clamp(0., 1.));
-    let t = ((gap - near[0]) / (near[1] - near[0])).clamp(0., 1.);
+/// How much is seen of something that goes from `a` to `b`: nothing at `near[0]`
+/// from the player or from the line between them and the camera, and all of it at
+/// `near[1]`.
+fn clear(part: [DVec3; 2], eye: DVec3, own: DVec3, near: [f64; 2]) -> f64 {
+    let t = ((gap([eye, own], part) - near[0]) / (near[1] - near[0])).clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+/// Between two straight lines from end to end, m.
+fn gap([a, b]: [DVec3; 2], [c, d]: [DVec3; 2]) -> f64 {
+    let to = |p: DVec3, from: DVec3, way: DVec3| {
+        let t = (p - from).dot(way) / way.length_squared().max(1e-9);
+        p.distance(from + way * t.clamp(0., 1.))
+    };
+    let (u, v, w) = (b - a, d - c, a - c);
+    let ends = [to(a, c, v), to(b, c, v), to(c, a, u), to(d, a, u)];
+    let ends = ends.into_iter().fold(f64::INFINITY, f64::min);
+    // Or they are nearest somewhere between their ends.
+    let (uu, uv, vv) = (u.dot(u), u.dot(v), v.dot(v));
+    let flat = uu * vv - uv * uv;
+    if flat <= 1e-9 {
+        return ends;
+    }
+    let s = (uv * v.dot(w) - vv * u.dot(w)) / flat;
+    let t = (uu * v.dot(w) - uv * u.dot(w)) / flat;
+    if (0. ..=1.).contains(&s) && (0. ..=1.).contains(&t) {
+        ends.min((a + u * s).distance(c + v * t))
+    } else {
+        ends
+    }
 }
 
 fn poses(s: &mut Snapshot) -> impl Iterator<Item = &mut Pose> {
@@ -445,8 +467,16 @@ fn between(a: &Snapshot, b: &Snapshot, t: f64, span: f64) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::wire::{Knocks, Message};
-    use firn_sim::{math::Pcg32, test_hill::TestHill};
+    use crate::{
+        character::{
+            Skeleton,
+            draw::dual_quat,
+            wear::{self, Detail},
+        },
+        mesh::SkinMesh,
+        net::wire::{Knocks, Message},
+    };
+    use firn_sim::{math::Pcg32, ski::SkiShape, test_hill::TestHill};
 
     fn moment(stretch: u16, time: u32) -> Moment {
         Moment {
@@ -490,6 +520,7 @@ mod tests {
         let hill = TestHill::default();
         let mut rng = Pcg32::new(2, 6);
         let (mut some, mut none, mut hidden) = (0, 0, 0);
+        let meshes = [Detail::Middle, Detail::Far].map(|d| mesh(&Look::default(), d));
         for round in 0..400 {
             let mut any = |far: f64| {
                 let mut one = || rng.range(-1., 1.);
@@ -506,9 +537,19 @@ mod tests {
                 let ski = &mut s.skis[i];
                 ski.attached = i == 0 && round % 2 == 0;
                 ski.pose.p = s.boots[i].p + any(if ski.attached { 0.5 } else { 3. });
-                let bend = any(0.9).x;
-                let end = |j| (j as f64 / (SKI_NODES - 1) as f64 - 0.5) * 2.;
-                (ski.nodes.iter_mut().enumerate()).for_each(|(j, n)| n.height = bend * end(j));
+                // As bent and twisted as is let in.
+                let (mut height, mut twist) = (any(0.7).x, any(0.6).x);
+                let way = any(0.19);
+                for (j, n) in ski.nodes.iter_mut().enumerate() {
+                    let back = if round % 3 == 0 && j / 4 % 2 == 1 {
+                        -1.
+                    } else {
+                        1.
+                    };
+                    height = (height + way.x * back).clamp(-0.79, 0.79);
+                    twist = (twist + way.y * back).clamp(-0.69, 0.69);
+                    (n.height, n.twist) = (height, twist);
+                }
             }
             let mut partner = Partner::default();
             for i in 0..20 {
@@ -528,25 +569,111 @@ mod tests {
                 continue;
             };
             some += 1;
-            for (bone, p) in partner.animator.points(&shown.pose) {
-                let arm = own - eye;
-                let t = ((p - eye).dot(arm) / arm.length_squared()).clamp(0., 1.);
-                let gap = p.distance(eye + arm * t);
-                assert!(gap > THICK, "{bone:?} {gap} m from the line");
-                hidden += usize::from(p.y < -100.);
+            let mesh = &meshes[round % 2];
+            let at = skinned(mesh, &shown.pose);
+            for face in mesh.indices.chunks(3) {
+                let p = [0, 1, 2].map(|i| at[face[i] as usize]);
+                let edges = [[p[0], p[1]], [p[1], p[2]], [p[2], p[0]]];
+                let near = edges.map(|e| gap([eye, own], e));
+                let near = near.into_iter().fold(f64::INFINITY, f64::min);
+                assert!(near > 0.12, "{near} m from the line");
             }
+            let ski = |i| shown.pose.bones[Bone::ski_bone(i, 3).idx()].w_axis.y;
+            hidden += usize::from(ski(0).min(ski(1)) < -100.);
         }
         assert!(
-            some > 40 && none > 40 && hidden > 40,
+            some > 40 && none > 40 && hidden > 20,
             "{some} {none} {hidden}"
         );
+    }
+
+    fn mesh(look: &Look, detail: Detail) -> SkinMesh {
+        let ski = SkiShape::preset(SkiPreset::Carver);
+        let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
+        wear::build(look, &skeleton, &ski, detail, false).0
+    }
+
+    /// Every corner of a mesh, moved as in skier.wgsl.
+    fn skinned(mesh: &SkinMesh, pose: &crate::mesh::SkinPose) -> Vec<DVec3> {
+        use glam::{Quat, Vec3, Vec4Swizzles};
+        let bones: Vec<_> = pose.bones.iter().map(|&m| dual_quat(m)).collect();
+        let corner = |v: &crate::mesh::SkinVertex| {
+            let first = bones[usize::from(v.joints[0])][0];
+            let mut sum = [glam::Vec4::ZERO; 2];
+            for (&j, w) in v.joints.iter().zip(v.weights) {
+                let [q, d] = bones[usize::from(j)];
+                let w = f32::from(w) / 255. * if q.dot(first) < 0. { -1. } else { 1. };
+                sum = [sum[0] + q * w, sum[1] + d * w];
+            }
+            let [q, d] = sum.map(|v| v / sum[0].length());
+            let by = 2. * (q.w * d.xyz() - d.w * q.xyz() + q.xyz().cross(d.xyz()));
+            let at = Quat::from_vec4(q) * Vec3::from(v.position) + by;
+            pose.origin + at.as_dvec3()
+        };
+        mesh.vertices.iter().map(corner).collect()
+    }
+
+    /// Up and down between two parts of a ski, with every bone a metre away.
+    #[test]
+    fn a_ski_bends_only_as_skis_do() {
+        let read = |height: &dyn Fn(usize) -> f64| {
+            let mut m = moment(1, 0);
+            for (j, node) in m.skier.skis[1].nodes.iter_mut().enumerate() {
+                node.height = height(j);
+            }
+            Message::read(&Message::Skier(Box::new(m)).bytes()).is_ok()
+        };
+        assert!(!read(&|j| if j < 9 { -1. } else { 1. }));
+        assert!(!read(&|j| if j % 2 == 0 { -0.3 } else { 0.3 }));
+        assert!(!read(&|j| j as f64 * 0.1));
+        // The most in runs with falls through moguls.
+        assert!(read(&|j| 0.6 - (j.min(4) as f64 * 0.15)));
+    }
+
+    /// Should bones ever be that far apart, what is stretched between them counts.
+    #[test]
+    fn what_is_between_two_bones_is_not_in_the_way_either() {
+        let mut m = moment(1, 0);
+        m.skier.skis[1].attached = false;
+        let at = m.skier.com + DVec3::X * 4.;
+        m.skier.skis[1].pose.p = at;
+        let mut partner = Partner::default();
+        for i in 0..20 {
+            m.time = i * 50;
+            partner.hear(m.clone(), SkiPreset::Carver, f64::from(i) * 0.05);
+            partner.step(f64::from(i) * 0.05, &TestHill::default());
+        }
+        let line = [at - DVec3::X, at + DVec3::X].map(|p| p + DVec3::Z * 0.1);
+        for j in 0..SKI_BONES {
+            let up = if j < 3 { 1.5 } else { -1.5 };
+            partner.pose.bones[Bone::ski_bone(1, j).idx()].w_axis.y += up;
+        }
+        for (bone, [_, p]) in partner.animator.parts(&partner.pose) {
+            assert!(gap(line, [p; 2]) > LIMB[1], "{bone:?} itself is near");
+        }
+        let shown = partner.shown(line[0], line[1]).unwrap();
+        assert!(shown.pose.bones[Bone::ski_bone(1, 3).idx()].w_axis.y < -100.);
+    }
+
+    #[test]
+    fn the_gap_between_two_lines() {
+        let v = DVec3::new;
+        let line = [v(0., 0., 0.), v(4., 0., 0.)];
+        for (other, far) in [
+            ([v(1., 2., -1.), v(1., 2., 1.)], 2.),
+            ([v(5., 0., 0.), v(9., 0., 0.)], 1.),
+            ([v(2., 1., 0.), v(2., 7., 0.)], 1.),
+            ([v(1., -1., 0.), v(3., 1., 0.)], 0.),
+            ([v(1., 3., 0.); 2], 3.),
+        ] {
+            assert!((gap(line, other) - far).abs() < 1e-9);
+            assert!((gap(other, line) - far).abs() < 1e-9);
+        }
     }
 
     /// What [`clear`] leaves room for is the whole mesh, in any clothes.
     #[test]
     fn no_clothes_reach_farther_than_there_is_room_for() {
-        use crate::character::{Skeleton, wear};
-        use firn_sim::ski::SkiShape;
         let (mut n, mut worst) = (0_u64, (0., None));
         let mut animator = Animator::new(&Default::default());
         crate::net::tests::ski(8., true, |s| {
@@ -563,22 +690,13 @@ mod tests {
             if n % 500 != 250 {
                 return;
             }
-            let skis = animator.skis();
-            let ski = SkiShape::preset(skis);
+            let ski = SkiShape::preset(animator.skis());
             let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-            let (mesh, _) = wear::build(&look, &skeleton, &ski, wear::Detail::Middle, false);
-            let points: Vec<_> = animator.points(&pose).collect();
-            for v in &mesh.vertices {
-                let at = glam::Vec3::from(v.position);
-                let parts = v.joints.iter().zip(v.weights);
-                let at: glam::Vec3 = parts
-                    .map(|(&j, w)| {
-                        pose.bones[usize::from(j)].transform_point3(at) * (f32::from(w) / 255.)
-                    })
-                    .sum();
-                let at = pose.origin + at.as_dvec3();
-                let far = |(_, p): &(Bone, DVec3)| p.distance(at);
-                let near = points.iter().map(far).fold(f64::INFINITY, f64::min);
+            let (mesh, _) = wear::build(&look, &skeleton, &ski, Detail::Middle, false);
+            let parts: Vec<_> = animator.parts(&pose).map(|(_, part)| part).collect();
+            for (v, at) in mesh.vertices.iter().zip(skinned(&mesh, &pose)) {
+                let near = parts.iter().map(|part| gap([at; 2], *part));
+                let near = near.fold(f64::INFINITY, f64::min);
                 if near > worst.0 {
                     worst = (near, Bone::ALL.get(usize::from(v.joints[0])).copied());
                 }
@@ -612,7 +730,7 @@ mod tests {
     #[test]
     fn nobody_stands_in_the_picture_of_the_player() {
         let (eye, own) = (DVec3::new(0., 2., -5.), DVec3::new(0., 1., 0.));
-        let seen = |x, y, z| clear(DVec3::new(x, y, z), eye, own, NEAR);
+        let seen = |x, y, z| clear([DVec3::new(x, y, z); 2], eye, own, NEAR);
         // In the player, in the camera and between them.
         assert_eq!(seen(0.3, 1., 0.2), 0.);
         assert_eq!(seen(0.2, 1.9, -5.), 0.);

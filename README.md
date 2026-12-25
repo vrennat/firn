@@ -56,10 +56,13 @@ to the other skier when they are out of sight. Each of you skis, restarts and se
 pins alone. You only meet on the same mountain in the same weather. If one of you
 leaves, the other skis on, and joining again works at any time.
 
-The game talks to the other Mac directly, without a server, and only on the network
-your Mac uses for everything else, if that is a home network. Turn VPNs off first: one
-that all traffic goes through can look like a home network, and then the game would
-use it. What exactly is checked is in [docs/multiplayer.md](docs/multiplayer.md).
+The game talks to the other Mac directly, without a server, and tries to stay on the
+network your Mac uses for everything else, if that is a home network. It cannot be sure
+of that. Turn VPNs off first: one that all traffic goes through, or one with the same
+private addresses as your home, can look like it, and then the game would use it, or at
+least knock there once. There is no password: anyone on your network can take the place
+of your friend and keep it just by repeating one greeting. What exactly is checked is in
+[docs/multiplayer.md](docs/multiplayer.md).
 
 ### Browser (WebGPU)
 

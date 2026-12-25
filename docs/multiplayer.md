@@ -119,9 +119,11 @@ lines). Without those flags no port opens and nothing about the network runs.
 - **When it is drawn.** By the sender's own clock, 100 ms late plus what the
   network needs, at most 250 ms. A gap is bridged for 0.15 s, then the skier
   fades out within 0.35 s and comes back when poses do. Nearer than 2 m to the
-  line from the camera to your own skier they fade, and are gone at 0.8 m. For each
-  bone as it is drawn that is 1 and 0.45 m, and no part of the mesh is farther than
-  0.35 m from a bone.
+  line from the camera to your own skier they fade, and are gone at 0.8 m. For the
+  lines from bone to bone, as they are drawn, that is 1 and 0.45 m. In poses that
+  skiers take, no part of the mesh is farther than 0.35 m from those lines. That does
+  not hold for every pose somebody could make up. In 400 made-up ones that pass the
+  checks, with skis as bent as is let in, the mesh stayed 12 cm clear of the view.
 - **Another mountain or other snow.** The two do not meet, and the corner says
   where the other one is. The connection stays, and they meet once both are in
   the same place. The host does not decide for the guest.
@@ -129,30 +131,42 @@ lines). Without those flags no port opens and nothing about the network runs.
   and only if its address there is a private IPv4 one. Tailscale's 100.64.0.0/10 is
   refused, because it may go through relays on the internet. The host listens on
   that one address and on no other. Both sides talk only to an address that shares
-  the first 22 bits with their own, and the guest checks that before each call. The
+  the first 22 bits with their own. Before each call the guest also asks the system
+  which of its addresses that call would leave from, which sends nothing, and does not
+  call if it is another one. It checks that once more when the connection stands. The
   size of the network cannot be asked for without a new dependency or `unsafe`, and
   some home routers give out networks of 22 bits. The address is given in numbers,
   because looking up a name can take any time and asks other machines.
-- **What that does not cover.** A VPN that all traffic goes through and that gives out
-  private addresses counts as the network. A home network larger than 22 bits only
+- **What that does not cover** (open points). None of this proves that a connection
+  stays in the house. A VPN that all traffic goes through and that gives out
+  private addresses counts as the network. So does one that uses the same private
+  addresses as the home network, if the system gives the call the home address and
+  still sends it through the VPN. The way can change between the question and the call,
+  and then the first handshake goes out before the second check ends it. The guest's
+  own packets are kept from passing routers only after that handshake. A home network larger than 22 bits only
   works for near addresses. If a router stands between two addresses that look like
   neighbours, the guest's first packets can pass it. The host's answers cannot, as
   they have a time to live of 1, so no connection comes about.
 - **Limits.** At most 512 bytes a message, 256 waiting messages, and 200 messages a
   second with 600 to spare, which calling again does not refill. A frame looks at 64
   of them. A joint is at most 2 m from the middle of the body, a ski 0.6 m from its
-  boot, and a lost ski 1 km away. Other clothes or skis are made every 5 s at the
+  boot, and a lost ski 1 km away. A ski bends 0.8 m and twists 0.7 rad at most, and
+  0.2 from one of its 17 points to the next; in 27 minutes of robots, most of them with
+  falls, it was 0.58, 0.49 and 0.15. A message that breaks a rule ends the
+  conversation in the network's thread, before the game sees it. Other clothes or skis are made every 5 s at the
   most, because their meshes take a few milliseconds. Someone new is not seen before
   their own are made.
 - **Who gets the place, and who loses it.** Up to eight callers, two from one address,
-  have a second each to greet. The first who does is the guest. A guest who has not
+  have a second each to greet. The first who does is the guest, and all others are
+  hung up on until the place is free again, so that no old greeting counts. A guest who has not
   greeted again for 8 s is let go, whatever else they send; a game that runs greets
   every 2 s. So is one of whom nothing comes for 5 s. The network's own thread keeps
   this time, so a hidden window changes nothing. The guest calls again every second.
   Leaving the game waits for that thread, about a second at most.
 - **Not encrypted, and no password.** Anyone on the same network could join a
-  hosted game, and stay in it by talking like the game does, so that nobody else gets
-  in. All else they can do is show a skier.
+  hosted game and keep everybody else out. That takes little: the same greeting, sent
+  again every few seconds, is enough, without ever showing a skier. All else they can
+  do is show one. What messages made to be costly add to a frame is not measured.
   For a home network that is fine; stage 3 needs more.
 
 ### Measured on a test Mac, 2026-12-24
