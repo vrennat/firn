@@ -574,7 +574,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let reliefTone = (bank.y-.5)*(.13*powder+.21*wind) + .18*crust*plates;
     color *= 1. + intact*(grooming + reliefTone);
     let facing = dot(hill.xz, sun.xz);
-    color *= 1. + (1.-rock)*clamp(.24*facing,-.12,.10);
+    color *= 1. + (1.-rock)*lit*clamp(.24*facing,-.12,.10);
     // Multi-scattered glacier-cyan fill trapped in shaded powder trenches and hollows.
     color += vec3f(.10, .32, .54) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
     // Realtime alpine IBL Fresnel reflection replaces hardcoded cyan tint so glazed snow & ice match the live sky.
