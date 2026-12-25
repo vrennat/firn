@@ -117,7 +117,6 @@ fn overcastSky(v: vec3f, mu: f32) -> vec3f {
 fn murkDir(mist: vec3f, dir: vec3f) -> vec3f {
     return mix(mist, overcastHorizon(dir), frame.sun.w);
 }
-fn murk(mist: vec3f) -> vec3f {return mix(mist, vec3f(.39, .5, .73), frame.sun.w);}
 
 // Warm pools of light cast by nearby lanterns and lit mountain huts/refuges.
 fn warmLamps(p: vec3f, n: vec3f, gloss: f32) -> vec3f {

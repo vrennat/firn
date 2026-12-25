@@ -183,7 +183,7 @@ impl<T: Default + Clone> FixedRing<T> {
         }
     }
 
-    #[inline]
+    #[cfg(test)]
     fn front(&self) -> Option<&T> {
         self.get(0)
     }
@@ -218,6 +218,7 @@ impl<'a, T: Default + Clone> Iterator for FixedRingIter<'a, T> {
 }
 
 /// Memory layout breakdown reported by [`ReplayBuffer::memory_usage`].
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BufferMemory {
     pub snapshot_bytes: usize,
@@ -225,7 +226,6 @@ pub struct BufferMemory {
     pub spray_bytes: usize,
     pub mark_bytes: usize,
     pub total_bytes: usize,
-    pub cap_bytes: usize,
     pub snapshot_capacity: usize,
     pub event_capacity: usize,
     pub spray_capacity: usize,
@@ -235,10 +235,7 @@ pub struct BufferMemory {
 /// Result of sampling a recorded timeline at an arbitrary time.
 #[derive(Clone, Debug)]
 pub struct SampledFrame {
-    pub record_time: f64,
     pub segment_id: u32,
-    /// True if the queried time fell directly on a discontinuity boundary.
-    pub crossed_cut: bool,
     pub snapshot: Snapshot,
 }
 
@@ -247,7 +244,6 @@ pub struct SampledFrame {
 pub struct ReplayBuffer {
     duration_s: f64,
     sample_dt: f64,
-    hard_cap_bytes: usize,
     teleport_margin_m: f64,
     max_plausible_speed_ms: f64,
 
@@ -297,7 +293,6 @@ impl ReplayBuffer {
         Self {
             duration_s,
             sample_dt,
-            hard_cap_bytes: cap,
             teleport_margin_m: config.teleport_margin_m.max(0.5),
             max_plausible_speed_ms: config.max_plausible_speed_ms.max(20.0),
             snapshots: FixedRing::with_capacity(snap_cap),
@@ -313,6 +308,7 @@ impl ReplayBuffer {
         }
     }
 
+    #[cfg(test)]
     pub fn memory_usage(&self) -> BufferMemory {
         let snapshot_bytes = self.snapshots.capacity() * size_of::<SnapshotSlot>();
         let event_bytes = self.events.capacity() * size_of::<TimedEvent>();
@@ -324,7 +320,6 @@ impl ReplayBuffer {
             spray_bytes,
             mark_bytes,
             total_bytes: snapshot_bytes + event_bytes + spray_bytes + mark_bytes,
-            cap_bytes: self.hard_cap_bytes,
             snapshot_capacity: self.snapshots.capacity(),
             event_capacity: self.events.capacity(),
             spray_capacity: self.spray.capacity(),
@@ -345,35 +340,18 @@ impl ReplayBuffer {
         self.segment_id = 0;
     }
 
-    pub fn sample_dt(&self) -> f64 {
-        self.sample_dt
-    }
-
-    pub fn duration_s(&self) -> f64 {
-        self.duration_s
-    }
-
-    pub fn snapshot_count(&self) -> usize {
-        self.snapshots.len()
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
+    #[cfg(test)]
     pub fn spray_count(&self) -> usize {
         self.spray.len()
     }
 
+    #[cfg(test)]
     pub fn mark_count(&self) -> usize {
         self.marks.len()
     }
 
-    pub fn current_segment_id(&self) -> u32 {
-        self.segment_id
-    }
-
     /// Covered `[start, end]` interval on the monotonic recording timeline.
+    #[cfg(test)]
     pub fn time_range(&self) -> Option<(f64, f64)> {
         let first = self.snapshots.front()?.record_time;
         let last = self.snapshots.back()?.record_time;
@@ -539,59 +517,8 @@ impl ReplayBuffer {
         }
     }
 
-    /// Samples an interpolated snapshot at `record_time` using [`Snapshot::mix`].
-    /// Never interpolates across a restart, teleport or crash boundary.
-    pub fn sample_snapshot(&self, record_time: f64) -> Option<SampledFrame> {
-        let len = self.snapshots.len();
-        if len == 0 {
-            return None;
-        }
-        if len == 1 {
-            let s = self.snapshots.get(0)?;
-            return Some(SampledFrame {
-                record_time: s.record_time,
-                segment_id: s.segment_id,
-                crossed_cut: false,
-                snapshot: s.snapshot.clone(),
-            });
-        }
-
-        let first = self.snapshots.get(0)?;
-        if record_time <= first.record_time {
-            return Some(SampledFrame {
-                record_time: first.record_time,
-                segment_id: first.segment_id,
-                crossed_cut: false,
-                snapshot: first.snapshot.clone(),
-            });
-        }
-        let last = self.snapshots.get(len - 1)?;
-        if record_time >= last.record_time {
-            return Some(SampledFrame {
-                record_time: last.record_time,
-                segment_id: last.segment_id,
-                crossed_cut: false,
-                snapshot: last.snapshot.clone(),
-            });
-        }
-
-        // Binary search for the first slot with `slot.record_time >= record_time`.
-        let mut lo = 0usize;
-        let mut hi = len - 1;
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if self.snapshots.get(mid)?.record_time < record_time {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        let b = self.snapshots.get(lo)?;
-        let a = self.snapshots.get(lo.saturating_sub(1))?;
-        Some(interpolate_pair(a, b, record_time))
-    }
-
     /// Freezes the entire currently buffered window into an immutable [`ReplayClip`].
+    #[cfg(test)]
     pub fn freeze_clip(&self) -> ReplayClip {
         self.freeze(None)
     }
@@ -626,40 +553,6 @@ impl ReplayBuffer {
             marks,
         }
     }
-
-    /// Freezes only the latest continuous run segment (e.g. since the last Restart/teleport).
-    pub fn freeze_latest_segment(&self) -> ReplayClip {
-        let Some(last) = self.snapshots.back() else {
-            return ReplayClip::default();
-        };
-        let seg = last.segment_id;
-        ReplayClip {
-            snapshots: self
-                .snapshots
-                .iter()
-                .filter(|s| s.segment_id == seg)
-                .cloned()
-                .collect(),
-            events: self
-                .events
-                .iter()
-                .copied()
-                .filter(|e| e.segment_id == seg)
-                .collect(),
-            spray: self
-                .spray
-                .iter()
-                .copied()
-                .filter(|s| s.segment_id == seg)
-                .collect(),
-            marks: self
-                .marks
-                .iter()
-                .copied()
-                .filter(|m| m.segment_id == seg)
-                .collect(),
-        }
-    }
 }
 
 /// Immutable frozen clip used by [`crate::replay::Director`] and [`crate::replay::ReplayPlayer`].
@@ -684,10 +577,6 @@ impl ReplayClip {
         self.snapshots.last().map_or(0.0, |s| s.record_time)
     }
 
-    pub fn duration(&self) -> f64 {
-        (self.end_time() - self.start_time()).max(0.0)
-    }
-
     /// Samples an interpolated snapshot at `record_time` without smearing across segment cuts.
     pub fn sample_snapshot(&self, record_time: f64) -> Option<SampledFrame> {
         let len = self.snapshots.len();
@@ -697,18 +586,14 @@ impl ReplayClip {
         if len == 1 || record_time <= self.snapshots[0].record_time {
             let s = &self.snapshots[0];
             return Some(SampledFrame {
-                record_time: s.record_time,
                 segment_id: s.segment_id,
-                crossed_cut: false,
                 snapshot: s.snapshot.clone(),
             });
         }
         let last = &self.snapshots[len - 1];
         if record_time >= last.record_time {
             return Some(SampledFrame {
-                record_time: last.record_time,
                 segment_id: last.segment_id,
-                crossed_cut: false,
                 snapshot: last.snapshot.clone(),
             });
         }
@@ -721,17 +606,6 @@ impl ReplayClip {
             &self.snapshots[idx],
             record_time,
         ))
-    }
-
-    /// Returns events in `(t_start, t_end]` matching `segment_id`.
-    pub fn events_in(&self, t_start: f64, t_end: f64, segment_id: u32) -> Vec<TimedEvent> {
-        self.events
-            .iter()
-            .copied()
-            .filter(|e| {
-                e.segment_id == segment_id && e.record_time > t_start && e.record_time <= t_end
-            })
-            .collect()
     }
 
     /// Returns thrown spray parcels in `(t_start, t_end]` matching `segment_id`.
@@ -791,9 +665,7 @@ fn interpolate_pair(a: &SnapshotSlot, b: &SnapshotSlot, record_time: f64) -> Sam
     if a.segment_id != b.segment_id || a.snapshot.mode != b.snapshot.mode {
         let chosen = if record_time >= b.record_time { b } else { a };
         return SampledFrame {
-            record_time: chosen.record_time,
             segment_id: chosen.segment_id,
-            crossed_cut: true,
             snapshot: chosen.snapshot.clone(),
         };
     }
@@ -821,9 +693,7 @@ fn interpolate_pair(a: &SnapshotSlot, b: &SnapshotSlot, record_time: f64) -> Sam
     }
 
     SampledFrame {
-        record_time,
         segment_id: a.segment_id,
-        crossed_cut: false,
         snapshot: mixed,
     }
 }

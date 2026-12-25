@@ -2,10 +2,10 @@
 //! See `SPEC.md` sections 10 to 14.
 
 pub mod audio;
-pub mod character;
-pub mod haptics;
-pub mod mesh;
-pub mod replay;
+mod character;
+mod haptics;
+mod mesh;
+mod replay;
 
 pub use firn_sim;
 pub use firn_world;
@@ -545,7 +545,7 @@ mod dye;
 mod fall;
 mod grooves;
 mod impostors;
-pub mod light;
+mod light;
 mod models;
 #[cfg_attr(
     target_arch = "wasm32",

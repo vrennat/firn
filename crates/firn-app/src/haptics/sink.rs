@@ -1,4 +1,4 @@
-//! Platform-agnostic [`HapticsSink`] trait, [`SilentSink`], and lifecycle-managed
+//! Platform-agnostic [`HapticsSink`] trait and lifecycle-managed
 //! [`HapticsController`] handling pause, focus loss, sleep/wake recovery, and hot-plug.
 
 use firn_sim::snapshot::Snapshot;
@@ -23,50 +23,10 @@ pub trait HapticsSink {
     /// True if a haptics-capable controller is currently attached and ready.
     fn is_connected(&self) -> bool;
 
-    /// Human-readable backend identifier.
-    fn backend_name(&self) -> &'static str;
-
     /// Optional connected controller label.
+    #[cfg(not(target_arch = "wasm32"))]
     fn device_name(&self) -> Option<&str> {
         None
-    }
-}
-
-/// No-op haptics sink used when rumble is unavailable or disabled.
-#[derive(Clone, Debug, Default)]
-pub struct SilentSink {
-    last_frame: HapticFrame,
-}
-
-impl SilentSink {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn last_frame(&self) -> HapticFrame {
-        self.last_frame
-    }
-}
-
-impl HapticsSink for SilentSink {
-    fn set(&mut self, frame: HapticFrame) {
-        self.last_frame = frame;
-    }
-
-    fn stop(&mut self) {
-        self.last_frame = HapticFrame::ZERO;
-    }
-
-    fn on_resume(&mut self) {}
-
-    fn poll(&mut self) {}
-
-    fn is_connected(&self) -> bool {
-        false
-    }
-
-    fn backend_name(&self) -> &'static str {
-        "silent"
     }
 }
 
@@ -98,24 +58,13 @@ impl<S: HapticsSink> HapticsController<S> {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn sink(&self) -> &S {
         &self.sink
     }
 
     pub fn sink_mut(&mut self) -> &mut S {
         &mut self.sink
-    }
-
-    pub fn config(&self) -> &HapticsConfig {
-        &self.config
-    }
-
-    pub fn set_config(&mut self, config: HapticsConfig) {
-        self.config = config;
-    }
-
-    pub fn strength(&self) -> f32 {
-        self.strength
     }
 
     /// Sets user rumble strength in `0.0..=1.0`. Setting `0.0` immediately silences output.
@@ -135,10 +84,6 @@ impl<S: HapticsSink> HapticsController<S> {
         }
     }
 
-    pub fn is_paused(&self) -> bool {
-        self.paused
-    }
-
     /// Stops rumble immediately when the game pauses; recovers engine on resume.
     pub fn set_paused(&mut self, paused: bool) {
         if self.paused == paused {
@@ -154,10 +99,6 @@ impl<S: HapticsSink> HapticsController<S> {
         }
     }
 
-    pub fn is_focused(&self) -> bool {
-        self.focused
-    }
-
     /// Stops rumble on window focus loss and recovers haptic engines when focus returns.
     pub fn set_focused(&mut self, focused: bool) {
         if self.focused == focused {
@@ -171,21 +112,6 @@ impl<S: HapticsSink> HapticsController<S> {
         } else if !self.paused && self.strength > 1e-4 {
             self.sink.on_resume();
         }
-    }
-
-    /// Explicitly triggers engine recovery after OS sleep/wake.
-    pub fn on_sleep_wake(&mut self) {
-        if !self.paused && self.focused {
-            self.sink.on_resume();
-        }
-    }
-
-    pub fn last_frame(&self) -> HapticFrame {
-        self.last_frame
-    }
-
-    pub fn rolling_average(&self) -> f32 {
-        self.mix.rolling_average()
     }
 
     /// Polls device hot-plug state, computes the mix for `snap`, and drives the sink.
@@ -232,11 +158,5 @@ impl HapticsSink for Box<dyn HapticsSink> {
     }
     fn is_connected(&self) -> bool {
         (**self).is_connected()
-    }
-    fn backend_name(&self) -> &'static str {
-        (**self).backend_name()
-    }
-    fn device_name(&self) -> Option<&str> {
-        (**self).device_name()
     }
 }

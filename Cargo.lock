@@ -2811,7 +2811,6 @@ dependencies = [
  "glam",
  "png",
  "ron",
- "serde",
 ]
 
 [[package]]

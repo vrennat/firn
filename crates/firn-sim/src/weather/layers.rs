@@ -88,15 +88,6 @@ impl ColumnBuf {
         h
     }
 
-    #[inline]
-    pub fn total_depth(&self) -> f64 {
-        let mut d = 0.0;
-        for i in 0..self.len {
-            d += self.layers[i].thickness();
-        }
-        d
-    }
-
     /// Pushes a new surface layer, merging first if the working buffer is full.
     pub fn push(&mut self, layer: Layer) {
         if layer.mass <= 1e-12 {

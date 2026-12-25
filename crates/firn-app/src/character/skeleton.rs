@@ -311,13 +311,6 @@ impl RigidTransform {
     }
 
     #[inline]
-    pub fn to_mat4_relative(self, origin: DVec3) -> Mat4 {
-        let t = (self.p - origin).as_vec3();
-        let q = dquat_to_quat(self.q);
-        Mat4::from_rotation_translation(q, t)
-    }
-
-    #[inline]
     pub fn to_mat4(self) -> Mat4 {
         Mat4::from_rotation_translation(dquat_to_quat(self.q), self.p.as_vec3())
     }
@@ -363,8 +356,6 @@ pub const ARM_OUT: f64 = 0.80;
 pub struct Skeleton {
     /// World/character-space bind pose of each bone.
     pub bind: [RigidTransform; BONE_COUNT],
-    /// Inverse bind matrix in f32 for skinning (`M_current * inv_bind`).
-    pub inv_bind: [Mat4; BONE_COUNT],
     /// Inverse bind rigid transform in f64 for exact composition.
     pub inv_bind_rigid: [RigidTransform; BONE_COUNT],
     /// Key limb dimensions derived directly from bind poses.
@@ -531,17 +522,14 @@ impl Skeleton {
         let thigh_len = (bind[Bone::ShankL.idx()].p - bind[Bone::ThighL.idx()].p).length();
         let shank_len = (bind[Bone::BootL.idx()].p - bind[Bone::ShankL.idx()].p).length();
 
-        let mut inv_bind = [Mat4::IDENTITY; BONE_COUNT];
         let mut inv_bind_rigid = [RigidTransform::IDENTITY; BONE_COUNT];
         for i in 0..BONE_COUNT {
             let inv = bind[i].inverse();
             inv_bind_rigid[i] = inv;
-            inv_bind[i] = inv.to_mat4();
         }
 
         Self {
             bind,
-            inv_bind,
             inv_bind_rigid,
             thigh_len,
             shank_len,

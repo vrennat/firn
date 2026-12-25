@@ -778,7 +778,8 @@ fn recording_and_playback_begin_clean_runs_even_from_replay() {
     game.start_recording();
     assert_eq!(game.screen, Screen::Skiing);
     assert!(game.replay_player.is_none());
-    assert_eq!(game.replay_buffer.freeze_clip().duration(), 0.0);
+    let clip = game.replay_buffer.freeze_clip();
+    assert_eq!(clip.start_time(), clip.end_time());
     tick(&mut game);
     let tape = game.ride.stop_recording().unwrap();
     game.enter_replay();
@@ -786,7 +787,8 @@ fn recording_and_playback_begin_clean_runs_even_from_replay() {
     assert_eq!(game.screen, Screen::Skiing);
     assert!(game.replay_player.is_none());
     assert_eq!(game.trail.points().len(), 1);
-    assert_eq!(game.replay_buffer.freeze_clip().duration(), 0.0);
+    let clip = game.replay_buffer.freeze_clip();
+    assert_eq!(clip.start_time(), clip.end_time());
     tick(&mut game);
     assert_eq!(game.last_snapshot.tick, 20);
 }
@@ -1028,7 +1030,7 @@ fn replay_records_and_plays_back_spray_within_memory_budget() {
         mem_before, mem_after,
         "recording spray must stay within the pre-allocated ring budget"
     );
-    assert!(mem_after.total_bytes <= mem_after.cap_bytes);
+    assert!(mem_after.total_bytes <= ReplayConfig::default().hard_memory_cap_bytes);
     assert!(
         game.replay_buffer.spray_count() > 0,
         "expected skiing turns to record spray into ReplayBuffer"

@@ -1,7 +1,5 @@
 //! Mix and contact response. The embedded RON is also the source of defaults.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
 /// Default embedded configuration matching `data/audio.ron`.
@@ -35,24 +33,6 @@ impl AudioConfig {
             fill_missing(&mut overrides, ron::from_str(DEFAULT_AUDIO_RON)?);
             overrides.into_rust().map_err(|_| error)
         })
-    }
-
-    /// Loads `data/audio.ron` from `path`, falling back to the embedded default
-    /// if the file cannot be read or parsed.
-    pub fn load_or_default(path: impl AsRef<Path>) -> Self {
-        match std::fs::read_to_string(path.as_ref()) {
-            Ok(text) => match Self::from_ron(&text) {
-                Ok(cfg) => cfg,
-                Err(err) => {
-                    log::warn!(
-                        "audio config parse failed for {}: {err}; using defaults",
-                        path.as_ref().display()
-                    );
-                    Self::default()
-                }
-            },
-            Err(_) => Self::from_ron(DEFAULT_AUDIO_RON).unwrap_or_default(),
-        }
     }
 }
 

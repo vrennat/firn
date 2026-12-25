@@ -29,32 +29,10 @@ impl SideRumble {
         high: 0.0,
     };
 
-    #[inline]
-    pub fn clamped(self) -> Self {
-        Self {
-            low: clamp01(self.low),
-            high: clamp01(self.high),
-        }
-    }
-
-    #[inline]
-    pub fn scaled(self, gain: f32) -> Self {
-        Self {
-            low: clamp01(self.low * gain),
-            high: clamp01(self.high * gain),
-        }
-    }
-
     /// Mean energy of this side in `0.0..=1.0`.
     #[inline]
     pub fn mean(self) -> f32 {
         0.5 * (self.low + self.high)
-    }
-
-    /// Peak intensity across low and high bands.
-    #[inline]
-    pub fn peak(self) -> f32 {
-        self.low.max(self.high)
     }
 }
 
@@ -75,16 +53,6 @@ impl HapticFrame {
         right: SideRumble::ZERO,
         triggers: [TriggerFeel::Loose; 2],
     };
-
-    #[inline]
-    pub fn scaled(self, gain: f32) -> Self {
-        let g = clamp01(gain);
-        Self {
-            left: self.left.scaled(g),
-            right: self.right.scaled(g),
-            triggers: self.triggers,
-        }
-    }
 
     /// Mean intensity across all four channels (`0.0..=1.0`).
     #[inline]
@@ -190,10 +158,6 @@ impl HapticMix {
         self.impact_pulses = [PulseEnvelope::default(); 2];
         self.bed = [SideRumble::ZERO; 2];
         self.rolling_avg = 0.0;
-    }
-
-    pub fn rolling_average(&self) -> f32 {
-        self.rolling_avg
     }
 
     /// Evaluates one frame of controller haptics from `snap` (including `snap.events`),

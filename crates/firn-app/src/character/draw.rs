@@ -279,16 +279,6 @@ impl Skiers {
             p.draw_indexed(0..mesh.count, 0, 0..1);
         }
     }
-
-    /// Triangles drawn for the picture itself.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn triangles(&self) -> u32 {
-        (self.places[..self.count].iter())
-            .filter(|p| p.seen)
-            .filter_map(|p| p.meshes[p.detail as usize].as_ref())
-            .map(|m| m.count / 3)
-            .sum()
-    }
 }
 
 impl Place {

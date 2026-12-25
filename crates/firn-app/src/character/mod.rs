@@ -24,11 +24,10 @@ mod tests;
 
 use serde::{Deserialize, Serialize};
 
-pub use animate::{AnimDiagnostics, AnimView, Animator, THICK};
+pub use animate::{AnimView, Animator, THICK};
 pub use flight::FlightTuning;
-pub use ik::{TwoBoneSolution, solve_two_bone};
 pub use look::Look;
-pub use skeleton::{BONE_COUNT, Bone, JointLimits, RigidTransform, SKI_BONES, Skeleton};
+pub use skeleton::{Bone, SKI_BONES, Skeleton};
 
 /// Tunables loaded from `data/character.ron`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -86,15 +85,6 @@ impl CharacterTuning {
     /// Parses tuning data from a RON string (works on native and `wasm32`).
     pub fn from_ron(src: &str) -> Result<Self, ron::error::SpannedError> {
         ron::from_str(src)
-    }
-
-    /// Loads tuning data from a file on disk on native targets.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn load_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
-        let src = std::fs::read_to_string(path.as_ref())
-            .map_err(|e| format!("failed to read {}: {e}", path.as_ref().display()))?;
-        Self::from_ron(&src)
-            .map_err(|e| format!("failed to parse {}: {e}", path.as_ref().display()))
     }
 }
 

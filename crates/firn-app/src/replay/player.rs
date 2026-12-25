@@ -32,16 +32,12 @@ pub struct ReplayFrame {
     pub aperture: f32,
     /// True on the first frame or across any shot cut / scrub jump so temporal effects reset.
     pub cut: bool,
-    /// Active planned shot index.
-    pub shot_index: usize,
     /// Active shot kind (or current director shot while in free orbit).
     pub shot_kind: ShotKind,
     /// True when the player has taken manual free-orbit control.
     pub free_orbit: bool,
     /// Interpolated skier/ragdoll snapshot at `replay_time`.
     pub snapshot: Snapshot,
-    /// False once [`exit_to_skiing`] has been called.
-    pub active: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -88,7 +84,6 @@ pub struct ReplayPlayer {
     /// Optional user slow-motion override (`None` = use director's automatic slow-mo ramp).
     manual_speed: Option<f64>,
     reduced_motion: bool,
-    active: bool,
     pending_cut: bool,
     last_shot_index: usize,
     last_segment: Option<u32>,
@@ -118,7 +113,6 @@ impl ReplayPlayer {
             paused: false,
             manual_speed: None,
             reduced_motion: false,
-            active: true,
             pending_cut: true,
             last_shot_index: 0,
             last_segment: None,
@@ -131,6 +125,7 @@ impl ReplayPlayer {
         &self.clip
     }
 
+    #[cfg(test)]
     pub fn plan(&self) -> &ShotPlan {
         &self.plan
     }
@@ -143,16 +138,8 @@ impl ReplayPlayer {
         self.paused
     }
 
-    pub fn is_active(&self) -> bool {
-        self.active
-    }
-
     pub fn is_free_orbit(&self) -> bool {
         self.orbit.enabled
-    }
-
-    pub fn reduced_motion(&self) -> bool {
-        self.reduced_motion
     }
 
     pub fn set_reduced_motion(&mut self, enabled: bool) {
@@ -164,7 +151,7 @@ impl ReplayPlayer {
         if self.clip.is_empty() {
             return None;
         }
-        let dt = if self.paused || !self.active {
+        let dt = if self.paused {
             0.0
         } else {
             real_dt.clamp(0.0, 0.1)
@@ -173,7 +160,7 @@ impl ReplayPlayer {
         self.real_clock += real_dt.clamp(0.0, 0.1);
 
         let auto_speed = self.plan.speed_at(self.replay_time);
-        let playback_speed = if self.paused || !self.active {
+        let playback_speed = if self.paused {
             0.0
         } else {
             self.manual_speed.unwrap_or(auto_speed)
@@ -327,11 +314,9 @@ impl ReplayPlayer {
             },
             aperture,
             cut,
-            shot_index,
             shot_kind,
             free_orbit: self.orbit.enabled,
             snapshot: sampled.snapshot,
-            active: self.active,
         })
     }
 
@@ -480,16 +465,6 @@ impl ReplayPlayer {
 // Plain-function player controls for the app shell
 // ---------------------------------------------------------------------------
 
-/// Resumes replay playback.
-pub fn play(player: &mut ReplayPlayer) {
-    player.paused = false;
-}
-
-/// Pauses replay playback at the current frame.
-pub fn pause(player: &mut ReplayPlayer) {
-    player.paused = true;
-}
-
 /// Toggles between play and pause.
 pub fn toggle_pause(player: &mut ReplayPlayer) {
     player.paused = !player.paused;
@@ -506,12 +481,6 @@ pub fn scrub(player: &mut ReplayPlayer, replay_time: f64) {
 /// Scrubs relatively by `delta_s` seconds (positive forward, negative backward).
 pub fn scrub_delta(player: &mut ReplayPlayer, delta_s: f64) {
     scrub(player, player.replay_time + delta_s);
-}
-
-/// Sets a manual slow-motion (or fast-forward) playback scale, or `None` to restore the
-/// director's automatic slow-motion ramps.
-pub fn set_slow_motion(player: &mut ReplayPlayer, scale: Option<f64>) {
-    player.manual_speed = scale.map(|s| clamp(s, 0.05, 4.0));
 }
 
 /// Toggles manual slow-motion (`config.director.slow_mo_scale`) on and off.
@@ -607,10 +576,4 @@ pub fn orbit_camera(player: &mut ReplayPlayer, yaw_delta: f64, pitch_delta: f64,
         fc.min_distance_m,
         fc.max_distance_m,
     );
-}
-
-/// Signals exit from replay mode back to live skiing.
-pub fn back_to_skiing(player: &mut ReplayPlayer) {
-    player.active = false;
-    player.paused = true;
 }

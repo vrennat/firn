@@ -44,8 +44,6 @@ pub struct Gate {
     pub at: f64,
     pub end: f64,
     pub side: [f64; 2],
-    /// Which way a skier turns there: 1 left, -1 right.
-    pub turn: f64,
     /// Red or blue, in turn.
     pub red: bool,
 }
@@ -70,13 +68,12 @@ struct Setter<'a> {
 }
 
 impl Setter<'_> {
-    fn stand(&mut self, [a, b]: [(f64, f64); 2], turn: f64) {
+    fn stand(&mut self, [a, b]: [(f64, f64); 2]) {
         self.gates.push(Gate {
             poles: [self.way.at(a.0, a.1), self.way.at(b.0, b.1)],
             at: a.0.min(b.0),
             end: a.0.max(b.0),
             side: [a.1, b.1],
-            turn,
             red: self.gates.len().is_multiple_of(2),
         });
     }
@@ -84,7 +81,7 @@ impl Setter<'_> {
     fn open(&mut self, s: f64, middle: f64, out: f64) {
         let side = self.side;
         let u = middle + side * out;
-        self.stand([(s, u), (s, u + side * self.plan.gate)], -side);
+        self.stand([(s, u), (s, u + side * self.plan.gate)]);
         self.turns.push((s, u + side * ROOM));
         self.side = -side;
     }
@@ -136,7 +133,7 @@ pub(super) fn gates(plan: &Plan, way: &Way, from: f64) -> (Vec<Gate>, Vec<(f64, 
                     let (top, foot) = (s + 0.5 * (step - long), s + 0.5 * (step + long));
                     // The upper pole stands where the way leads to.
                     let to = 0.5 * across * side;
-                    setter.stand([(foot, middle + to), (top, middle - to)], side);
+                    setter.stand([(foot, middle + to), (top, middle - to)]);
                     s += step;
                     setter.turns.push((s, middle - side * out));
                     setter.side = -side;

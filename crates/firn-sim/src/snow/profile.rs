@@ -181,15 +181,6 @@ impl SnowPreset {
         Self::Slush,
     ];
 
-    /// Presets on which a ski holds an edge.
-    pub const FIRM: [Self; 5] = [
-        Self::WindPacked,
-        Self::SoftGroomed,
-        Self::FirmGroomed,
-        Self::Hardpack,
-        Self::Ice,
-    ];
-
     fn layer(self, depth: f64) -> Layer {
         let (density, temperature, water, grain, grain_mm, bond) = match self {
             Self::ColdPowder => (70.0, -10.0, 0.0, Grain::New, 1.0, 0.0),

@@ -9,20 +9,17 @@ use super::skeleton::limb_frame;
 #[derive(Clone, Copy, Debug)]
 pub struct TwoBoneSolution {
     /// World position of the mid joint (knee or elbow).
+    #[cfg(test)]
     pub mid: DVec3,
     /// Effective world position of the end joint (ankle or wrist), after soft
     /// limiting and reach clamping.
+    #[cfg(test)]
     pub end: DVec3,
     /// Orientation of the upper bone (local `-Y` toward `mid`, local `+Z`
     /// toward `forward_dir`).
     pub upper_q: DQuat,
-    /// Orientation of the lower bone (local `-Y` toward `end`, local `+Z`
-    /// toward `forward_dir`).
-    pub lower_q: DQuat,
     /// Flexion angle at the mid joint in radians (`0` = straight, `PI` = folded).
     pub bend_angle: f64,
-    /// True if the requested target exceeded `soft_ratio * (l1 + l2)`.
-    pub clamped: bool,
 }
 
 /// Softly compresses `dist` above `soft_start = soft_ratio * max_reach` using
@@ -89,9 +86,7 @@ pub fn solve_two_bone(
     let min_reach = (l1 - l2).abs() + 1e-3;
     // Keep a tiny clearance below l1 + l2 so acos stays away from its singularity.
     let max_reach = (l1 + l2) * 0.9992;
-    let (d, clamped) = soft_reach_distance(raw_dist, min_reach, max_reach, soft_ratio);
-
-    let end = root + dir * d;
+    let (d, _) = soft_reach_distance(raw_dist, min_reach, max_reach, soft_ratio);
 
     // Law of cosines for angle at root and interior angle at mid joint.
     let cos_root = ((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)).clamp(-1.0, 1.0);
@@ -126,15 +121,14 @@ pub fn solve_two_bone(
         -bend_axis
     };
     let upper_q = limb_frame(mid - root, forward_hint);
-    let lower_q = limb_frame(end - mid, forward_hint);
 
     TwoBoneSolution {
+        #[cfg(test)]
         mid,
-        end,
+        #[cfg(test)]
+        end: root + dir * d,
         upper_q,
-        lower_q,
         bend_angle,
-        clamped,
     }
 }
 
@@ -226,15 +220,12 @@ mod tests {
         let l2 = 0.45;
         let sol = solve_two_bone(root, target, DVec3::Z, l1, l2, 0.94, true);
 
-        assert!(!sol.clamped);
         assert!((sol.end - target).length() < 1e-12);
         assert!(((sol.mid - root).length() - l1).abs() < 1e-12);
         assert!(((sol.end - sol.mid).length() - l2).abs() < 1e-12);
         // Bone local -Y aligns with segment direction.
         let upper_dir = sol.upper_q * DVec3::NEG_Y;
-        let lower_dir = sol.lower_q * DVec3::NEG_Y;
         assert!((upper_dir - (sol.mid - root).normalize()).length() < 1e-12);
-        assert!((lower_dir - (sol.end - sol.mid).normalize()).length() < 1e-12);
     }
 
     #[test]
@@ -303,7 +294,7 @@ mod tests {
             0.94,
             true,
         );
-        assert!(s2.mid.is_finite() && s2.lower_q.is_finite());
+        assert!(s2.mid.is_finite() && s2.upper_q.is_finite());
 
         // 3. Zero pole vector and huge unreachable target.
         let s3 = solve_two_bone(
@@ -315,7 +306,7 @@ mod tests {
             0.94,
             false,
         );
-        assert!(s3.mid.is_finite() && s3.end.is_finite() && s3.clamped);
+        assert!(s3.mid.is_finite() && s3.end.is_finite());
         assert!((s3.end - root).length() < 0.90);
     }
 }
