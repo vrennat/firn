@@ -31,9 +31,14 @@ pub struct TrickTuning {
     /// A stick that goes both ways at once does two things if the smaller way is at
     /// least this share of the other.
     pub both: f64,
-    /// A flight belongs to a pop this long before or after the lip, and a stick that is
-    /// over in that time starts a trick, s.
+    /// A stick that is over this long after the lip of a flight that began with a pop
+    /// starts a trick, s.
     pub popped: f64,
+    /// How long before the lip a crouch let go still counts as that pop, s.
+    pub wound: f64,
+    /// In a flight this long, s, a stick to a side or back that was over already starts
+    /// one as well, without a pop.
+    pub big: f64,
     /// Time to the snow below which nothing starts, s.
     pub ahead: f64,
     /// How fast the whole stick turns a spin and a flip, rad/s, where the stick begins
@@ -72,6 +77,8 @@ impl Default for TrickTuning {
             push: [0.6, 0.35],
             both: 0.8,
             popped: 0.35,
+            wound: 0.7,
+            big: 1.0,
             ahead: 0.25,
             pace: [5.6, 6.2],
             from: 0.2,
@@ -278,7 +285,7 @@ impl Tricks {
         let down = -input.body() > s.tune.pop.stick[0];
         self.popped = fmax(self.popped - dt, 0.0);
         if self.crouch && !down {
-            self.popped = t.popped;
+            self.popped = t.wound;
         }
         self.crouch = down && (self.crouch || air.is_none());
         let mut over = [false; 2];
@@ -317,7 +324,10 @@ impl Tricks {
             // Nobody steers with the stick back or forward, so for a flip a crouch
             // taken over the lip is enough.
             let meant = self.meant || i == 1 && self.crouch;
-            let start = over[i] && (self.fresh[i] || meant && early);
+            // Off a cliff there is time for it, and nothing else to do with the stick.
+            // Forward may just be the way they stood.
+            let big = air.time + air.left > t.big && (i == 0 || stick[1] < 0.0);
+            let start = over[i] && (self.fresh[i] || (meant || big) && early);
             if free && start && air.left > t.ahead {
                 self.asked[i] = true;
                 self.on = true;
