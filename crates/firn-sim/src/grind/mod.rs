@@ -211,10 +211,6 @@ impl Grind {
         self.load[0] + self.load[1] > 20.0
     }
 
-    pub fn lost(&self) -> bool {
-        self.mode == Mode::Away && self.exit == Exit::Lost
-    }
-
     /// Looks where the rails are and reads the stick. Returns the controls to
     /// ski with, which steer a little toward a rail ahead.
     pub(crate) fn prepare(

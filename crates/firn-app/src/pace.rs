@@ -178,7 +178,7 @@ impl Budget {
     /// `gpu_ms` is a new measurement, or None where there is no clock. `room`
     /// is the time from one frame to the next, s.
     pub fn adapt(&mut self, dt: f64, gpu_ms: Option<f32>, room: f64, c: &mut RenderSettings) {
-        if !c.dynamic || c.era {
+        if !c.dynamic {
             return;
         }
         let step = (dt as f32).clamp(0.001, 0.1);

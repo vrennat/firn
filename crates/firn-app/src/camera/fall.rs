@@ -110,7 +110,6 @@ impl Witness {
 
     /// Follows the fall. `last` is the eye and the way of the last picture, `next`
     /// the eye of the view that takes over, from the middle of the body.
-    #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
         t: &Tuning,

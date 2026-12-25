@@ -10,10 +10,9 @@ mod code;
 mod dyes;
 mod presets;
 
-pub use code::CodeError;
 pub(super) use dyes::linear;
 pub use dyes::{DYES, Dye, SKIN_TONES};
-pub use presets::{Preset, presets};
+pub use presets::presets;
 
 use serde::{Deserialize, Serialize};
 

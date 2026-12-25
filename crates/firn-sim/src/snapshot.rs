@@ -42,8 +42,6 @@ pub enum RagdollBone {
     ShankL,
     ThighR,
     ShankR,
-    /// Reserved for the backpack-sized mass behind the chest.
-    Pack,
 }
 
 /// One ski and the snow under it.

@@ -1,7 +1,5 @@
 //! Replay buffer, director and camera configuration loaded from `data/replay.ron`.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
 /// Embedded default configuration matching `data/replay.ron`.
@@ -50,22 +48,6 @@ impl Default for ReplayConfig {
 impl ReplayConfig {
     pub fn from_ron(src: &str) -> Result<Self, ron::error::SpannedError> {
         ron::from_str(src)
-    }
-
-    pub fn load_or_default(path: impl AsRef<Path>) -> Self {
-        match std::fs::read_to_string(path.as_ref()) {
-            Ok(text) => match Self::from_ron(&text) {
-                Ok(cfg) => cfg,
-                Err(err) => {
-                    log::warn!(
-                        "replay config parse failed for {}: {err}; using defaults",
-                        path.as_ref().display()
-                    );
-                    Self::default()
-                }
-            },
-            Err(_) => Self::from_ron(DEFAULT_REPLAY_RON).unwrap_or_default(),
-        }
     }
 }
 

@@ -29,8 +29,7 @@ use crate::{
     },
     ride::{Ride, drop_spawn, wind_from_preset},
     settings::{
-        CameraPreset, Picture, Settings as RenderSettings, Storage, TEST_HILL, TimeOfDay,
-        UserSettings,
+        CameraPreset, Settings as RenderSettings, Storage, TEST_HILL, TimeOfDay, UserSettings,
     },
     ui::prompts::PadStyle,
 };
@@ -221,8 +220,6 @@ pub enum UiCommand {
     ReplayToggleOrbit,
     /// From the director's shots to the views to ski with, and back.
     ReplayNextView,
-    /// Between the new and the classic picture.
-    FlipPicture,
     ReplayScrub(f64),
     ExitReplay,
     SaveSettings,
@@ -606,8 +603,6 @@ impl GameSession {
         self.camera.reduced_motion = self.settings.reduced_motion;
         self.camera.shake = f64::from(self.settings.camera_shake);
         self.camera.curve = f64::from(self.settings.lens_curve);
-        self.camera.old = self.settings.picture == Picture::Classic;
-        self.render_cfg.old = self.camera.old;
         self.render_cfg.glass = self.settings.lens_snow;
         if let Some(player) = &mut self.replay_player {
             player.set_reduced_motion(self.settings.reduced_motion);
@@ -735,10 +730,6 @@ impl GameSession {
             if *t <= 0.0 {
                 self.status_banner = None;
             }
-        }
-
-        if actions.picture {
-            self.apply_command(UiCommand::FlipPicture);
         }
 
         // The scene behind a dialog keeps moving, but only the dialog hears input.

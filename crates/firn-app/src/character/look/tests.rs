@@ -46,9 +46,12 @@ fn any_text_is_safe() {
             .collect();
         assert!(Look::from_code(&text).is_err());
     }
-    assert_eq!(Look::from_code(""), Err(CodeError::Shape));
+    assert_eq!(Look::from_code(""), Err(super::code::CodeError::Shape));
     let newer = Look::default().code().replacen("F1", "F2", 1);
-    assert_eq!(Look::from_code(&newer), Err(CodeError::Version));
+    assert_eq!(
+        Look::from_code(&newer),
+        Err(super::code::CodeError::Version)
+    );
 }
 
 /// Codes that players have already sent to each other must go on working.

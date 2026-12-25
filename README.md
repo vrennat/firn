@@ -32,7 +32,7 @@ Useful flags:
 - `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario
 - `--capture <scene> --out DIR` — render an offscreen capture scene. `--capture run`
   draws moments of a logged run, from any view and in any light: the variables
-  (`RUN`, `AT`, `EYE`, `SUN`, `MURK`, `OLD`, `STRIP`, `TIMES`) are explained in
+  (`RUN`, `AT`, `EYE`, `SUN`, `MURK`, `STRIP`, `TIMES`) are explained in
   `crates/firn-app/src/capture/logged.rs`
 
 ### Two Macs, one mountain
@@ -172,7 +172,6 @@ Native hotkeys:
 
 - `F1` — toggle live tuning panel and GPU pass timings
 - `F2` — A/B swap tuning slots from the same start
-- `V` — flip between the new and the classic picture
 - `F11` — toggle fullscreen
 - `-` / `=` — lower / raise master volume
 

@@ -15,17 +15,10 @@ pub mod player;
 #[cfg(test)]
 mod tests;
 
-pub use buffer::{
-    BufferMemory, ReplayBuffer, ReplayClip, SampledFrame, SnapshotSlot, TimedEvent, TimedMark,
-    TimedThrown,
-};
-pub use config::{DEFAULT_REPLAY_RON, DirectorConfig, FreeOrbitConfig, ReplayConfig};
-pub use director::{
-    CameraSide, Director, Highlight, HighlightKind, PlannedShot, ShotKind, ShotParams, ShotPlan,
-    TimeRamp,
-};
+pub use buffer::ReplayBuffer;
+pub use config::{DEFAULT_REPLAY_RON, ReplayConfig};
+pub use director::ShotKind;
 pub use player::{
-    ReplayFrame, ReplayPlayer, back_to_skiing, enter_free_orbit, exit_free_orbit, next_shot,
-    orbit_camera, pause, play, prev_shot, scrub, scrub_delta, set_slow_motion, toggle_pause,
-    toggle_slow_motion,
+    ReplayFrame, ReplayPlayer, enter_free_orbit, exit_free_orbit, next_shot, orbit_camera,
+    prev_shot, scrub, scrub_delta, toggle_pause, toggle_slow_motion,
 };

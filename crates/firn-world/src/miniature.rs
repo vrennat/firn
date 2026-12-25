@@ -4,8 +4,6 @@ use crate::{Mountain, World, weights};
 
 /// Posts along each side of the current v2 miniature file (~11 m spacing on 3.2 km).
 const SIDE: usize = 289;
-/// Legacy v1 miniature post count (161x161, 3 bytes/post).
-const LEGACY_SIDE: usize = 161;
 /// The file counts height from this far below the lowest ground.
 const BELOW: f64 = 100.;
 /// v2 height step in metres (0.05 m gives 3,276 m vertical range in u16).
@@ -36,52 +34,30 @@ pub struct Cover {
 
 impl Miniature {
     fn read(bytes: &[u8], size: f64, low: f64) -> Option<Self> {
-        if bytes.len() == 4 * SIDE * SIDE {
-            let (heights, cover) = bytes.split_at_checked(2 * SIDE * SIDE)?;
-            let height = |b: &[u8; 2]| {
-                (low - BELOW + f64::from(u16::from_le_bytes(*b)) * HEIGHT_STEP) as f32
-            };
-            let share =
-                |word: u16, shift: u8, top: u16| f32::from(word >> shift & top) / top as f32;
-            return Some(Self {
-                across: SIDE,
-                step: size / (SIDE - 1) as f64,
-                heights: heights.as_chunks::<2>().0.iter().map(height).collect(),
-                cover: cover
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|b| {
-                        let w = u16::from_le_bytes(*b);
-                        Cover {
-                            trees: share(w, 12, 15),
-                            rock: share(w, 8, 15),
-                            groomed: share(w, 5, 7),
-                            piste: share(w, 3, 3),
-                            cliff: share(w, 0, 7),
-                        }
-                    })
-                    .collect(),
-            });
-        }
-        // Fallback reader for older 161x161 3-byte miniatures.
-        let (heights, cover) = bytes.split_at_checked(2 * LEGACY_SIDE * LEGACY_SIDE)?;
-        if cover.len() != LEGACY_SIDE * LEGACY_SIDE {
+        if bytes.len() != 4 * SIDE * SIDE {
             return None;
         }
-        let height = |b: &[u8; 2]| (low - BELOW + f64::from(u16::from_le_bytes(*b)) * 0.1) as f32;
-        let share = |byte: u8, shift: u8, top: u8| f32::from(byte >> shift & top) / f32::from(top);
+        let (heights, cover) = bytes.split_at_checked(2 * SIDE * SIDE)?;
+        let height =
+            |b: &[u8; 2]| (low - BELOW + f64::from(u16::from_le_bytes(*b)) * HEIGHT_STEP) as f32;
+        let share = |word: u16, shift: u8, top: u16| f32::from(word >> shift & top) / top as f32;
         Some(Self {
-            across: LEGACY_SIDE,
-            step: size / (LEGACY_SIDE - 1) as f64,
+            across: SIDE,
+            step: size / (SIDE - 1) as f64,
             heights: heights.as_chunks::<2>().0.iter().map(height).collect(),
-            cover: (cover.iter())
-                .map(|&b| Cover {
-                    trees: share(b, 5, 7),
-                    rock: share(b, 2, 7),
-                    groomed: share(b, 0, 3),
-                    piste: 0.0,
-                    cliff: 0.0,
+            cover: cover
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| {
+                    let w = u16::from_le_bytes(*b);
+                    Cover {
+                        trees: share(w, 12, 15),
+                        rock: share(w, 8, 15),
+                        groomed: share(w, 5, 7),
+                        piste: share(w, 3, 3),
+                        cliff: share(w, 0, 7),
+                    }
                 })
                 .collect(),
         })

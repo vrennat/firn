@@ -50,10 +50,6 @@ impl Model {
         }
     }
 
-    pub fn skis(&self) -> SkiPreset {
-        self.skis
-    }
-
     /// The skier `dt` seconds on, in the middle of a block of snow at `at` and
     /// turned by `turn` radians from +Z toward +X.
     pub fn show(&mut self, look: &Look, dt: f64, at: DVec3, turn: f64) -> Shown {

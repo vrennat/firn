@@ -231,7 +231,6 @@ fn chin_strap(h: &Head, s: &mut Surface) {
 }
 
 /// A peak over the eyes.
-#[allow(clippy::too_many_arguments)]
 fn brim(
     h: &Head,
     s: &mut Surface,

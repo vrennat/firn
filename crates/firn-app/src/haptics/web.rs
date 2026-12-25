@@ -1,5 +1,5 @@
 //! Browser dual-rumble output. The actuator is optional even on a connected pad.
-use super::{HapticFrame, HapticsSink};
+use super::{mix::HapticFrame, sink::HapticsSink};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
@@ -89,8 +89,5 @@ impl HapticsSink for WebSink {
     fn poll(&mut self) {}
     fn is_connected(&self) -> bool {
         self.actuator.is_some()
-    }
-    fn backend_name(&self) -> &'static str {
-        "browser-gamepad"
     }
 }

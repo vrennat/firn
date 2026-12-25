@@ -9,7 +9,6 @@ publish.workspace = true
 firn-sim.workspace = true
 firn-world = { workspace = true, features = ["fit"] }
 glam.workspace = true
-serde.workspace = true
 ron.workspace = true
 png.workspace = true
 

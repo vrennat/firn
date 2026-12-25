@@ -551,11 +551,7 @@ impl Renderer {
         override_marks: Option<Vec<firn_sim::snow::SkiMark>>,
         override_tiles: Option<&mut firn_sim::snow::SnowTiles>,
     ) {
-        let scale = if self.cfg.era {
-            (540. / size[1] as f32).min(1.)
-        } else {
-            self.cfg.scale.clamp(0.4, 1.)
-        };
+        let scale = self.cfg.scale.clamp(0.4, 1.);
         let full = size;
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
@@ -624,11 +620,7 @@ impl Renderer {
             s.time,
         );
         let own = self.model.take().unwrap_or_else(|| self.own());
-        let near_shadow = if !self.cfg.old && own.on_plinth {
-            4.8
-        } else {
-            11.
-        };
+        let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
         self.skiers.place(g, view.eye, seen, s.time, wind, shown);
         self.pipes.update(&g.device, hill, ground, sun, view);
@@ -674,12 +666,7 @@ impl Renderer {
             sky,
             ski_contacts: ski_contacts(s, view.eye),
             lens,
-            look: Vec4::new(
-                if self.cfg.old { 0. } else { 1. },
-                wind.x as f32,
-                wind.z as f32,
-                self.light.trees,
-            ),
+            look: Vec4::new(0., wind.x as f32, wind.z as f32, self.light.trees),
             lamps: self.objects.scenery.nearest_lamps(view.eye, storm),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
@@ -825,9 +812,7 @@ impl Renderer {
                 shutter,
                 stops: view.shot.stops as f32,
                 glass: view.shot.glass as f32,
-                white: if self.cfg.old {
-                    glam::Vec3::ONE
-                } else {
+                white: {
                     // Under cloud a little of the cold stays.
                     let share = self.cfg.white * (1. - 0.35 * storm);
                     balance(frame.direct.truncate(), frame.ambient.truncate(), share)

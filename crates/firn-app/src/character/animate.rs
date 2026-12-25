@@ -56,13 +56,13 @@ pub struct AnimView<'a> {
 }
 
 /// Diagnostic readout from the most recent `Animator::update` call.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnimDiagnostics {
     pub ragdoll_weight: f64,
     pub pole_planted: [bool; 2],
     pub pole_tip_world: [DVec3; 2],
     pub snow_cling: f32,
-    pub landing_compression: f64,
     pub glance_yaw: f64,
     pub shakeoff_active: bool,
 }
@@ -125,7 +125,6 @@ pub struct Animator {
     at_pin: bool,
     last_ragdoll: [Pose; RAGDOLL_BODIES],
     snow_cling: f64,
-    last_diag: AnimDiagnostics,
 }
 
 impl Animator {
@@ -191,7 +190,6 @@ impl Animator {
             at_pin: false,
             last_ragdoll: [Pose::IDENTITY; RAGDOLL_BODIES],
             snow_cling: 0.0,
-            last_diag: AnimDiagnostics::default(),
         }
     }
 
@@ -230,8 +228,16 @@ impl Animator {
         }
     }
 
+    #[cfg(test)]
     pub fn diagnostics(&self) -> AnimDiagnostics {
-        self.last_diag
+        AnimDiagnostics {
+            ragdoll_weight: smoothstep(0.0, 1.0, self.ragdoll_blend),
+            pole_planted: self.pole_plants.map(|p| p.tip().is_some()),
+            pole_tip_world: self.pole_plants.map(|p| p.tip().unwrap_or_default()),
+            snow_cling: self.snow_cling as f32,
+            glance_yaw: self.glance_yaw.pos,
+            shakeoff_active: self.shakeoff_active,
+        }
     }
 
     pub fn update(&mut self, snapshot: &Snapshot, view: &AnimView<'_>) -> SkinPose {
@@ -347,7 +353,6 @@ impl Animator {
         // 3. Always drive skis from snapshot.skis (supports flexing & detached skis).
         self.solve_skis(snapshot, &mut world);
 
-        let ragdoll_w = smoothstep(0.0, 1.0, self.ragdoll_blend);
         // 4. Emit SkinPose relative to origin (f64 origin keeps f32 matrices jitter-free).
         let origin = if snapshot.pelvis.p.is_finite() {
             snapshot.pelvis.p
@@ -360,16 +365,6 @@ impl Animator {
             let m: Mat4 = self.skeleton.skin_matrix(b, world[b.idx()], origin);
             bones.push(m);
         }
-
-        self.last_diag = AnimDiagnostics {
-            ragdoll_weight: ragdoll_w,
-            pole_planted: self.pole_plants.map(|p| p.tip().is_some()),
-            pole_tip_world: self.pole_plants.map(|p| p.tip().unwrap_or_default()),
-            snow_cling: self.snow_cling as f32,
-            landing_compression: self.landing_comp.pos,
-            glance_yaw: self.glance_yaw.pos,
-            shakeoff_active: self.shakeoff_active,
-        };
 
         SkinPose {
             origin,

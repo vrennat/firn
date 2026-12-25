@@ -172,9 +172,9 @@ pushes the repository.
 
 ### 4.5 If something has to be cut
 
-Cut in this order: era filter, sculpt editor, attract mode, first-person
-camera, lens flare, ambient occlusion, hand drag, Mac rumble, surface hoar,
-custom conditions, cinematic replay cameras.
+Cut in this order: sculpt editor, attract mode, first-person camera, lens
+flare, ambient occlusion, hand drag, Mac rumble, surface hoar, custom
+conditions, cinematic replay cameras.
 
 Never cut: groove memory, the equilibrium ski solve, the two-legged skier, mass
 conservation, the boned and IK-driven character, or any test.
@@ -705,16 +705,18 @@ for 0.3 s and then becomes a brake again over half a second, or at once when it 
 let go and pressed again.
 
 **Must:** landing on a slope of 15 to 30° after a drop of 2 to 5 m holds with the
-stick anywhere, and so does a fast flight from a cliff of 7 to 10 m onto 28 to 36°.
+stick anywhere, if it comes back in the air (kept over there it is a spin), and so does a fast flight from a cliff of 7 to 10 m onto 28 to 36°.
 A straight drop of 7 m onto the flat, 20 m onto 22°, 26 m onto 32° or 34 m onto 42°
 is a crash.
 
 **Spins and flips** (`skier/tricks.rs`). Pop and hold the left stick: to a side for a
 spin, back for a backflip, ahead for a frontflip. The pop may come up to 0.7 s before the
-lip. In any flight without a pop a stick pushed afresh in the air does the same. One that
-was already over does not: players hold it over most of the time, also over every little
-roll. Only held back it does, in a flight of 1 s or more: to a side they steer, and a real
-spin that nobody asked for ends in a fall. Nothing starts with less
+lip. In any flight without a pop a stick pushed afresh in the air does the same. So does
+one that was already over to a side and stays there for 0.17 s after the lip, if a whole
+round still fits in, which takes about 1.1 s of air. In anything shorter, and if it comes
+back by then, it has only steered: players turn over every bump. Such a spin has no push
+off the snow, so the hidden throw is stronger. Held back it starts a backflip in a flight of 1 s or
+more, and ahead it needs the pop. Nothing starts with less
 than 0.25 s to the snow, on curved walls or by a rail, and no flip in a flight under 0.5 s.
 
 The real bodies turn. In the last 0.15 s before the lip the legs and shoulders throw the
@@ -980,7 +982,7 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
    roller, wind lip, pillows, piste, cat track, flatten, raise, lower and
    smooth. Stamps are data, applied without destroying what is under them.
 6. **Derived maps:** slope, aspect, curvature, wind exposure in eight
-   directions, horizon, flow, tree density, rock exposure.
+   directions, horizon, tree density, rock exposure.
 7. **Placement:** trees and boulders by density map; drop points.
 8. **Validation:** statistics against the fitted targets, and robot skiers
    that must complete a line from every drop point.
@@ -1188,8 +1190,6 @@ and replays look like the run.
 - Wide lenses bend the picture in the vertex stage. Every shader places points
   with `onScreen` and finds view rays with `lookAlong`.
 - `docs/picture.md` ranks these techniques, with what was left out and why.
-- **Era filter** (off by default): low internal resolution with sharp
-  upscaling and ordered dither.
 
 ### 12.8 Tiers
 
@@ -1230,8 +1230,7 @@ In a flight of more than 0.8 s the camera eases back and lower, looks along the
 path and then down to the landing, and closes in with it (`air` in the data;
 `aloft` is the share a view takes). An edge ahead never pulls the picture down.
 Shake, blur, bent edges and snow on the glass each have a slider to zero, and
-Reduced Motion turns off all of them but the bent edges. `V` shows the picture and
-the chase view as they were before 2026-12-24.
+Reduced Motion turns off all of them but the bent edges.
 
 ### 13.2 Sound
 
@@ -1311,7 +1310,7 @@ to zero. The numbers are in `data/haptics.ron`.
   - Gameplay: units, HUD (off, or speed and slope angle), button
     hints, pause in background.
   - Controls: look sensitivity, look inversion, stick dead zone, rumble.
-  - Camera: default camera, picture (new or classic), field of view, camera
+  - Camera: default camera, field of view, camera
     shake, motion blur, lens curve, snow on the lens, reduced motion.
   - Display: fullscreen and V-Sync (native), graphics tier, menu size, frame
     rate.

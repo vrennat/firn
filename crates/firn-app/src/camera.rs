@@ -43,8 +43,6 @@ pub struct Settings {
     pub drone: Rig,
     /// Every view during a fall.
     pub fall: fall::Tuning,
-    /// The chase view as it was before 2026-12-24, for the old look.
-    pub old: Rig,
 }
 
 impl Settings {
@@ -233,8 +231,6 @@ pub struct Camera {
     /// The player's share of the bend of the lenses and of the shaking, 0 to 1.
     pub curve: f64,
     pub shake: f64,
-    /// Ski with the chase view from before the new cameras.
-    pub old: bool,
     angles: DVec2,
     velocity: DVec2,
     free: DVec3,
@@ -275,7 +271,6 @@ impl Default for Camera {
             reduced_motion: false,
             curve: 1.0,
             shake: 1.0,
-            old: false,
             angles: DVec2::ZERO,
             velocity: DVec2::ZERO,
             free: DVec3::ZERO,
@@ -455,11 +450,7 @@ impl Camera {
 
     /// The numbers of the view in use.
     pub fn rig(&self) -> Rig {
-        if self.old && matches!(self.mode, Mode::Action | Mode::Chase) {
-            self.cfg.old
-        } else {
-            *self.cfg.rig(self.mode)
-        }
+        *self.cfg.rig(self.mode)
     }
 
     pub fn update(

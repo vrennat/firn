@@ -206,7 +206,7 @@ fn deterministic_static_cache() {
     assert!(loaded.to_bytes() == bytes);
     assert_eq!(w.trees(), loaded.trees());
     assert_eq!(w.rocks(), loaded.rocks());
-    assert_eq!(w.land(3., 832.).flow, loaded.land(3., 832.).flow);
+    assert_eq!(w.land(3., 832.).slope, loaded.land(3., 832.).slope);
     for n in [0, 9, 150, bytes.len() - 1] {
         assert!(World::from_bytes(m, &bytes[..n]).is_err())
     }
