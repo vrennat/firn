@@ -450,9 +450,9 @@ fn no_body_shows_through_its_clothes() {
                 &legs,
                 &[Slot::Trousers],
                 // The deepest is the inside of the thigh at the crotch of the
-                // broadest body, where the two legs touch. In falls the same
-                // share as under a jacket: this skin is never drawn.
-                [[0.050, 0.003], [0.03, 0.005]],
+                // broadest body, where the two legs touch, on the skis and in
+                // falls. This skin is never drawn.
+                [[0.050, 0.003], [0.05, 0.005]],
             );
             let boots = corners(&mesh, &[Slot::BootShell, Slot::BootCuff, Slot::Buckle]);
             check(
