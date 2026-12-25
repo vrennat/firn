@@ -56,14 +56,7 @@ pub enum Style {
     Giant,
 }
 
-impl Style {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Slalom => "Slalom",
-            Self::Giant => "Giant slalom",
-        }
-    }
-}
+impl Style {}
 
 /// The middle of a run, metre by metre.
 #[derive(Clone, Debug)]

@@ -1,7 +1,5 @@
 //! Haptics mix and quiet-language configuration loaded from `data/haptics.ron`.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
 use super::triggers::TriggerConfig;
@@ -53,22 +51,6 @@ impl Default for HapticsConfig {
 impl HapticsConfig {
     pub fn from_ron(src: &str) -> Result<Self, ron::error::SpannedError> {
         ron::from_str(src)
-    }
-
-    pub fn load_or_default(path: impl AsRef<Path>) -> Self {
-        match std::fs::read_to_string(path.as_ref()) {
-            Ok(text) => match Self::from_ron(&text) {
-                Ok(cfg) => cfg,
-                Err(err) => {
-                    log::warn!(
-                        "haptics config parse failed for {}: {err}; using defaults",
-                        path.as_ref().display()
-                    );
-                    Self::default()
-                }
-            },
-            Err(_) => Self::from_ron(DEFAULT_HAPTICS_RON).unwrap_or_default(),
-        }
     }
 }
 

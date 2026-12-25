@@ -102,11 +102,6 @@ impl AttackRelease {
         }
     }
 
-    pub fn set_times(&mut self, attack_s: f32, release_s: f32, sample_rate: f32) {
-        self.attack = one_pole_coeff(attack_s, sample_rate);
-        self.release = one_pole_coeff(release_s, sample_rate);
-    }
-
     #[inline]
     pub fn step(&mut self, target: f32) -> f32 {
         let t = if target.is_finite() { target } else { 0.0 };

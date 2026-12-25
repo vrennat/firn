@@ -254,6 +254,7 @@ struct Frame {
     ski_contacts: [[Vec4; 2]; 2],
     lens: Vec4,
     look: Vec4,
+    lamps: [Vec4; 16],
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -550,11 +551,7 @@ impl Renderer {
         override_marks: Option<Vec<firn_sim::snow::SkiMark>>,
         override_tiles: Option<&mut firn_sim::snow::SnowTiles>,
     ) {
-        let scale = if self.cfg.era {
-            (540. / size[1] as f32).min(1.)
-        } else {
-            self.cfg.scale.clamp(0.4, 1.)
-        };
+        let scale = self.cfg.scale.clamp(0.4, 1.);
         let full = size;
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
@@ -621,9 +618,15 @@ impl Renderer {
             s.time,
         );
         let own = self.model.take().unwrap_or_else(|| self.own());
+        let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
-        self.skiers.place(g, view.eye, seen, shown);
+        self.skiers.place(g, view.eye, seen, s.time, wind, shown);
         self.pipes.update(&g.device, hill, ground, sun, view);
+        let frame_units = self.history.map_or(1.0, |(_, _, last)| {
+            ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32
+        });
+        self.trails.step_frames = frame_units;
+        self.grooves.step_frames = frame_units;
         let start = crate::shell::now();
         let levels = self.clip.update(&g.queue, hill, view, self.cfg.medium);
         let wiped = (self.trails).show(&g.queue, tiles, replaying);
@@ -638,7 +641,7 @@ impl Renderer {
         let timer = self.timer.as_ref();
         let [grooves, lines @ ..] = (self.grooves).stamp(g, &mut enc, ahead, marks, bands, timer);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
-        let lights = Light::matrices(sun, view.eye.as_vec3());
+        let lights = Light::matrices(sun, view.eye.as_vec3(), near_shadow);
         // Never integrate a pause, teleport or skipped stretch of a replay into
         // one shutter. Identity also disables temporal corduroy filtering.
         let previous = self
@@ -661,7 +664,8 @@ impl Renderer {
             sky,
             ski_contacts: ski_contacts(s, view.eye),
             lens,
-            look: Vec4::new(if self.cfg.old { 0. } else { 1. }, 0., 0., 0.),
+            look: Vec4::new(0., wind.x as f32, wind.z as f32, self.light.trees),
+            lamps: self.objects.scenery.nearest_lamps(view.eye, storm),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,
@@ -806,9 +810,7 @@ impl Renderer {
                 shutter,
                 stops: view.shot.stops as f32,
                 glass: view.shot.glass as f32,
-                white: if self.cfg.old {
-                    glam::Vec3::ONE
-                } else {
+                white: {
                     // Under cloud a little of the cold stays.
                     let share = self.cfg.white * (1. - 0.35 * storm);
                     balance(frame.direct.truncate(), frame.ambient.truncate(), share)

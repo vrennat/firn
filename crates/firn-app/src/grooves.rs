@@ -250,9 +250,10 @@ pub struct Grooves {
     last: [Option<SkiMark>; 4],
     /// The newest slices of each skidding ski, from tail to tip.
     wiped: [VecDeque<SkiMark>; 4],
-    /// Bands the lines still lack, and frames since they were last printed.
+    /// Bands the lines still lack, and 60 Hz frame units since they were last printed.
     waiting: Vec<Band>,
-    waited: u32,
+    waited: f32,
+    pub step_frames: f32,
 }
 impl Grooves {
     pub fn new(d: &Device) -> Self {
@@ -287,7 +288,8 @@ impl Grooves {
             last: [None; 4],
             wiped: Default::default(),
             waiting: vec![],
-            waited: 0,
+            waited: 0.0,
+            step_frames: 1.0,
         }
     }
     /// Forces the next `stamp()` to print every map afresh from the bands.
@@ -360,8 +362,8 @@ impl Grooves {
             }
         }
         self.profile.print(g, enc, &data, wipe, timer);
-        self.waited += 1;
-        let due = self.waited >= PAUSE;
+        self.waited += self.step_frames;
+        let due = self.waited >= PAUSE as f32;
         for map in &mut self.lines {
             let (areas, wipe) = map.scroll(&g.queue, viewer);
             data.clear();
@@ -379,7 +381,7 @@ impl Grooves {
         }
         if due {
             self.waiting.clear();
-            self.waited = 0;
+            self.waited = 0.0;
         }
         let lines = &self.lines;
         std::array::from_fn(|i| match i {

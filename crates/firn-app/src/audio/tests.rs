@@ -12,7 +12,6 @@ use firn_sim::snow::SurfaceKind;
 
 use crate::audio::channel::{EventRing, StateTripleBuffer};
 use crate::audio::config::{AudioConfig, DEFAULT_AUDIO_RON};
-use crate::audio::engine::AudioEngine;
 use crate::audio::params::{Ambience, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound};
 use crate::audio::synth::{DEFAULT_SAMPLE_RATE, Synth};
 
@@ -376,14 +375,17 @@ fn extreme_overload_stays_below_configured_ceiling() {
             rock: true,
             pan: 0.0,
         });
-        synth.play_ui(UiSound::Drop);
+        synth.push_event(SoundEvent::Ui(UiSound::Drop));
     }
 
     let mut buf = vec![0.0f32; 48_000 * 2];
     synth.render(&mut buf);
     let peak = buf.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
     println!("Overload peak {peak:.6}");
-    let ceiling = synth.config().master.limiter_ceiling;
+    let ceiling = AudioConfig::from_ron(DEFAULT_AUDIO_RON)
+        .unwrap()
+        .master
+        .limiter_ceiling;
     assert!(peak < ceiling, "overload peak {peak} > {ceiling}");
     assert!(peak > 0.5, "overload peak unexpectedly low: {peak}");
 }
@@ -462,7 +464,7 @@ fn silence_decays_to_true_zero() {
         speed: 10.0,
         softness: 0.5,
     });
-    synth.play_ui(UiSound::Drop);
+    synth.push_event(SoundEvent::Ui(UiSound::Drop));
 
     let mut warmup = vec![0.0f32; 24_000 * 2];
     synth.render(&mut warmup);
@@ -956,43 +958,6 @@ fn tail_echo_repeats_load_bump_after_one_meter() {
 }
 
 #[test]
-fn silent_engine_and_snapshot_translation() {
-    let mut engine = AudioEngine::silent(AudioConfig::default());
-    assert!(!engine.is_active());
-    engine.set_master_volume(0.8);
-    engine.set_snow_volume(0.9);
-    engine.set_wind_volume(0.7);
-    engine.set_ambience_volume(0.5);
-    engine.set_paused(true);
-    assert!(engine.is_paused());
-
-    let mut snap = Snapshot {
-        mode: SkierMode::Skiing,
-        velocity: DVec3::new(0.0, -3.0, 15.0),
-        ..Snapshot::default()
-    };
-    snap.skis[0].surface = SurfaceKind::Groomed;
-    snap.skis[0].hardness = 0.6;
-    snap.skis[0].load = 500.0;
-    snap.events.push(SimEvent::Landing { speed: 6.5 });
-    snap.events.push(SimEvent::PolePush);
-    snap.events.push(SimEvent::BindingRelease { ski: 1 });
-    snap.events.push(SimEvent::ObstacleHit {
-        position: DVec3::new(1.0, 0.0, 0.0),
-        speed: 12.0,
-        rock: true,
-    });
-    snap.events.push(SimEvent::BodyImpact {
-        position: DVec3::new(-1.0, 0.0, 0.0),
-        speed: 7.0,
-    });
-    snap.events.push(SimEvent::CrustBreak { ski: 0 });
-
-    engine.update(&snap, Ambience::default(), 0.0);
-    engine.play_ui(UiSound::Select);
-}
-
-#[test]
 fn level_rises_with_speed_on_each_surface() {
     for surface in SurfaceKind::ALL {
         let mut previous = 0.;
@@ -1073,7 +1038,7 @@ fn pause_keeps_menu_audible_and_mutes_the_world() {
     m.render(&mut buf);
     assert_eq!(rms_range(&buf, 40000, 48000), 0.);
     for sound in [UiSound::Move, UiSound::Select, UiSound::Back, UiSound::Drop] {
-        m.play_ui(sound);
+        m.push_event(SoundEvent::Ui(sound));
         m.render(&mut buf);
         assert!(rms_range(&buf, 0, 2400) > 0.001);
         assert_eq!(rms_range(&buf, 40000, 48000), 0.);

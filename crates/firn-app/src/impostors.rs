@@ -1,12 +1,13 @@
-//! Bake the three highest-detail crowns from eight azimuths. Store the
-//! view normal and material, so changing sun direction needs no rebake.
+//! Bake the three highest-detail crowns from sixteen azimuths. Store the
+//! view normal (scaled by interior crown openness) and material, so changing
+//! sun direction needs no rebake.
 use crate::{mesh::PropMesh, models, render::*};
 use glam::{Mat2, Vec2, Vec3, Vec3Swizzles};
 use wgpu::*;
 
-const W: usize = 112;
-const H: usize = 192;
-const STEPS: usize = 8;
+const W: usize = 224;
+const H: usize = 384;
+const STEPS: usize = 16;
 pub const WIDTH: f32 = 0.68;
 pub const HEIGHT: f32 = 1.2;
 
@@ -40,7 +41,7 @@ fn bake(mesh: &PropMesh, angle: f32) -> Vec<[u8; 4]> {
         let lo = a.min(b).min(c).floor().as_uvec3();
         let hi = a.max(b).max(c).ceil().as_uvec3();
         let v = &mesh.vertices[tri[0] as usize];
-        let n = rotate(v.normal.into()) * 127. + 128.;
+        let unit_n = rotate(v.normal.into()).normalize_or_zero();
         let mat = if v.color[3] > 0.9 {
             255
         } else if v.color[0] > 0.1 {
@@ -58,6 +59,14 @@ fn bake(mesh: &PropMesh, angle: f32) -> Vec<[u8; 4]> {
                 let i = y as usize * W + x as usize;
                 if z < depth[i] {
                     depth[i] = z;
+                    let height_t = ((y as f32 / H as f32) * HEIGHT - 0.1).clamp(0., 1.);
+                    let ao = if mat == 128 {
+                        (0.56 + 0.25 * height_t + 0.23 * (-z / 0.15).clamp(-0.25, 1.0))
+                            .clamp(0.52, 1.0)
+                    } else {
+                        (0.86 + 0.14 * height_t).clamp(0.86, 1.0)
+                    };
+                    let n = unit_n * (ao * 127.) + 128.;
                     pixels[i] = [n.x as u8, n.y as u8, n.z as u8, mat];
                 }
             }

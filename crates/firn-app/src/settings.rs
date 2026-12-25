@@ -35,7 +35,6 @@ pub struct Settings {
     pub plume: f32,
     pub medium: bool,
     pub particles: f32,
-    pub era: bool,
     pub dynamic: bool,
     pub scale: f32,
     pub ao: f32,
@@ -60,8 +59,6 @@ pub struct Settings {
     pub grey: f32,
     pub meter_range: f32,
     pub meter_speed: f32,
-    /// The picture as it was before 2026-12-24.
-    pub old: bool,
 }
 
 impl Default for Settings {
@@ -194,6 +191,18 @@ pub enum UiSize {
     Large,
 }
 
+/// Native frame pacing mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FrameRate {
+    /// Draws as fast as the machine can without waiting for display refresh.
+    #[default]
+    Unlimited,
+    /// Matches the display's full refresh rate (e.g. 120 Hz on ProMotion).
+    Display,
+    /// Paces evenly at 60 Hz for battery life or heavy background load.
+    Sixty,
+}
+
 impl UiSize {
     pub fn factor(self) -> f32 {
         match self {
@@ -252,15 +261,6 @@ impl CameraPreset {
             Self::Drone => "Drone",
         }
     }
-}
-
-/// How the picture is developed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Picture {
-    #[default]
-    New,
-    /// The picture and the chase view from before 2026-12-24, to compare.
-    Classic,
 }
 
 /// Which of the changes to saved settings a file has been through.
@@ -426,12 +426,11 @@ pub struct UserSettings {
     pub lens_curve: f32,
     /// Snow that sticks to the lens, 0 to 1.
     pub lens_snow: f32,
-    pub picture: Picture,
     pub ui_size: UiSize,
     pub show_fps: bool,
     /// Native window options. The browser owns both.
     pub fullscreen: bool,
-    pub vsync: bool,
+    pub frame_rate: FrameRate,
     /// The mountain or park chosen last, or [`TEST_HILL`].
     #[serde(default)]
     pub place: String,
@@ -483,11 +482,10 @@ impl Default for UserSettings {
             camera_shake: 1.0,
             lens_curve: 1.0,
             lens_snow: 1.0,
-            picture: Picture::New,
             ui_size: UiSize::Normal,
             show_fps: false,
             fullscreen: false,
-            vsync: true,
+            frame_rate: FrameRate::Unlimited,
             place: mountains()[0].id.clone(),
             drop_index: 3,
             drops: BTreeMap::new(),

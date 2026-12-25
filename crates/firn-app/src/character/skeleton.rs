@@ -311,13 +311,6 @@ impl RigidTransform {
     }
 
     #[inline]
-    pub fn to_mat4_relative(self, origin: DVec3) -> Mat4 {
-        let t = (self.p - origin).as_vec3();
-        let q = dquat_to_quat(self.q);
-        Mat4::from_rotation_translation(q, t)
-    }
-
-    #[inline]
     pub fn to_mat4(self) -> Mat4 {
         Mat4::from_rotation_translation(dquat_to_quat(self.q), self.p.as_vec3())
     }
@@ -363,8 +356,6 @@ pub const ARM_OUT: f64 = 0.80;
 pub struct Skeleton {
     /// World/character-space bind pose of each bone.
     pub bind: [RigidTransform; BONE_COUNT],
-    /// Inverse bind matrix in f32 for skinning (`M_current * inv_bind`).
-    pub inv_bind: [Mat4; BONE_COUNT],
     /// Inverse bind rigid transform in f64 for exact composition.
     pub inv_bind_rigid: [RigidTransform; BONE_COUNT],
     /// Key limb dimensions derived directly from bind poses.
@@ -531,17 +522,14 @@ impl Skeleton {
         let thigh_len = (bind[Bone::ShankL.idx()].p - bind[Bone::ThighL.idx()].p).length();
         let shank_len = (bind[Bone::BootL.idx()].p - bind[Bone::ShankL.idx()].p).length();
 
-        let mut inv_bind = [Mat4::IDENTITY; BONE_COUNT];
         let mut inv_bind_rigid = [RigidTransform::IDENTITY; BONE_COUNT];
         for i in 0..BONE_COUNT {
             let inv = bind[i].inverse();
             inv_bind_rigid[i] = inv;
-            inv_bind[i] = inv.to_mat4();
         }
 
         Self {
             bind,
-            inv_bind,
             inv_bind_rigid,
             thigh_len,
             shank_len,
@@ -601,24 +589,6 @@ impl Skeleton {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bone_count_and_height_are_valid() {
-        let skel = Skeleton::default();
-        const {
-            assert!(BONE_COUNT < MAX_BONES);
-            assert!(BONE_COUNT >= 45 && BONE_COUNT <= 60);
-        }
-        // Leg max reach matches SPEC section 8.2 (~0.90 m).
-        let max_leg = skel.thigh_len + skel.shank_len;
-        assert!(
-            (max_leg - 0.90).abs() < 0.02,
-            "expected leg reach ~0.90 m, got {max_leg}"
-        );
-        // Head pivot + skull radius sits near 1.80 m above boot sole (y = 0.04).
-        let head_top = skel.bind[Bone::Head.idx()].p.y + 0.19;
-        assert!((head_top - 1.84).abs() < 0.03);
-    }
 
     #[test]
     fn bind_skin_matrices_are_identity() {

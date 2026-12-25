@@ -29,15 +29,6 @@ impl CameraSide {
             Self::Center => 0.0,
         }
     }
-
-    #[inline]
-    pub fn opposite(self) -> Self {
-        match self {
-            Self::Left => Self::Right,
-            Self::Right => Self::Left,
-            Self::Center => Self::Center,
-        }
-    }
 }
 
 /// Distinct cinematic camera setups available to the director.
@@ -60,22 +51,6 @@ pub enum ShotKind {
 }
 
 impl ShotKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::LowTracksidePan => "LOW TRACKSIDE PAN",
-            Self::LongLensFollow => "LONG LENS FOLLOW",
-            Self::SkiTip => "SKI TIP",
-            Self::Helmet => "HELMET POV",
-            Self::HelicopterOrbit => "HELI ORBIT",
-            Self::SprayInLens => "SPRAY IN LENS",
-            Self::LandingFromBelow => "LANDING BELOW",
-        }
-    }
-
-    pub fn is_on_axis(self) -> bool {
-        matches!(self, Self::Helmet | Self::SkiTip)
-    }
-
     pub fn aperture(self) -> f32 {
         match self {
             Self::LongLensFollow => 2.0,
@@ -204,7 +179,6 @@ impl PlannedShot {
 #[derive(Clone, Debug, Default)]
 pub struct ShotPlan {
     pub shots: Vec<PlannedShot>,
-    pub highlights: Vec<Highlight>,
     pub slow_mo: Option<TimeRamp>,
 }
 
@@ -231,7 +205,6 @@ impl ShotPlan {
 #[derive(Clone, Copy, Debug)]
 pub struct IdealCamera {
     pub position: DVec3,
-    pub target: DVec3,
     pub orientation: DQuat,
     pub fov_y_rad: f64,
     pub focus_distance: f32,
@@ -303,11 +276,7 @@ impl Director {
             shots.push(shot);
         }
 
-        ShotPlan {
-            shots,
-            highlights,
-            slow_mo,
-        }
+        ShotPlan { shots, slow_mo }
     }
 
     /// Scans the clip for notable moments: big carves, deep powder, heavy spray,
@@ -1345,7 +1314,6 @@ impl Director {
 
         IdealCamera {
             position: cam_pos,
-            target,
             orientation,
             fov_y_rad: fov_y,
             focus_distance,

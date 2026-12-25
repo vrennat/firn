@@ -38,6 +38,7 @@ pub(super) enum Plant {
 }
 
 impl Plant {
+    #[cfg(test)]
     pub fn tip(self) -> Option<DVec3> {
         match self {
             Self::Contact { tip, .. } => Some(tip),

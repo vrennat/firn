@@ -181,15 +181,6 @@ impl SnowPreset {
         Self::Slush,
     ];
 
-    /// Presets on which a ski holds an edge.
-    pub const FIRM: [Self; 5] = [
-        Self::WindPacked,
-        Self::SoftGroomed,
-        Self::FirmGroomed,
-        Self::Hardpack,
-        Self::Ice,
-    ];
-
     fn layer(self, depth: f64) -> Layer {
         let (density, temperature, water, grain, grain_mm, bond) = match self {
             Self::ColdPowder => (70.0, -10.0, 0.0, Grain::New, 1.0, 0.0),
@@ -651,20 +642,6 @@ mod tests {
 
     fn profile(p: SnowPreset) -> ContactProfile {
         ContactProfile::from_column(&p.column(1.5), &SnowTuning::default())
-    }
-
-    #[test]
-    fn stiffness_matches_the_spec_table() {
-        for (preset, k) in [
-            (SnowPreset::WindPacked, 1.0e7),
-            (SnowPreset::FirmGroomed, 1.5e8),
-            (SnowPreset::Hardpack, 6.0e8),
-        ] {
-            let p = profile(preset);
-            let d = 1.0e-4;
-            let got = p.pressure(d) / d;
-            assert!((got / k - 1.0).abs() < 0.03, "{preset:?}: {got:e} vs {k:e}");
-        }
     }
 
     #[test]

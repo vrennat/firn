@@ -1,6 +1,6 @@
 use crate::{
     Mountainside, World,
-    generate::{CLEAR, flow, noise},
+    generate::{CLEAR, noise},
 };
 use firn_sim::{
     math::{Pcg32, TAU, atan, atan2, cos, lerp, sin, smoothstep},
@@ -14,14 +14,13 @@ pub(crate) fn horizon_posts(size: usize) -> usize {
 }
 pub(crate) type Horizon = [u8; 16];
 /// 4 m grid. Radians, compass bearings from north, positive Laplacian
-/// for hollows, contributing area in m². Exposure starts at north.
+/// for hollows. Exposure starts at north.
 #[derive(Default, Clone, Copy)]
 pub struct Land {
     pub slope: f32,
     pub aspect: f32,
     pub curvature: f32,
     pub exposure: [i8; 8],
-    pub flow: f32,
     pub tree_density: f32,
     pub rock: f32,
 }
@@ -66,11 +65,6 @@ pub(crate) fn derive(side: &Mountainside) -> Vec<Land> {
     let ground: Vec<_> = (0..m * m)
         .map(|k| side.ground[k / m * 2 * n + k % m * 2])
         .collect();
-    // Subsampling can skip a narrow outlet. Recondition the drainage
-    // surface without changing the measured local slope and curvature.
-    let mut drainage = ground.clone();
-    crate::generate::drain(&mut drainage, m);
-    let catchment = flow(&drainage, m);
     let directions: [_; 8] = std::array::from_fn(|i| {
         let a = i as f64 * TAU / 8.;
         (
@@ -110,7 +104,6 @@ pub(crate) fn derive(side: &Mountainside) -> Vec<Land> {
             aspect: atan2(-dx, dz).rem_euclid(TAU) as f32,
             curvature: curvature as f32,
             exposure,
-            flow: catchment[k] * 16.,
             tree_density: density as f32,
             rock: smoothstep(BARE.0, BARE.1, slope.to_degrees()) as f32,
         })

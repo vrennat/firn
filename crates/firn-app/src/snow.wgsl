@@ -6,8 +6,6 @@
 @group(0) @binding(3) var cells: texture_2d<f32>;
 @group(0) @binding(4) var archive: texture_2d<f32>;
 @group(0) @binding(5) var imprints: texture_2d<f32>;
-@group(0) @binding(6) var bilinear: sampler;
-@group(0) @binding(7) var grains: texture_2d<f32>;
 @group(0) @binding(8) var blocks: texture_2d<f32>;
 // The tracks as lines of a few centimetres, from 2.5 cm texels near the viewer
 // to 40 cm far away. See grooves.rs.
@@ -17,11 +15,6 @@
 const CELLS=153.6;
 const BLOCKS=614.4;
 const ARCHIVE=4096.;
-
-fn field(p:vec2f)->vec4f{
-    let f=fract(p);
-    return textureSampleLevel(grains,bilinear,(floor(p)+.5+f*f*(3.-2.*f))/512.,0.);
-}
 
 fn detail(p: vec2f) -> vec4f {
     let d = textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0);
@@ -355,14 +348,31 @@ fn surfaceColor(t:Tile)->vec4f{
     let ribFilter=1. - smoothstep(.65, 3.12, fwidth(lines) + shutter);
     // Filter out the metre-scale material classification before it
     // turns into isolated flecks. The archive still records long tracks.
+    let svf=terrainSky(t.p);
     let far=smoothstep(70.,175.,dist);
     var landscape=vec3f(0.);
     if far>0. {
-        let n=normalize(t.normal);
+        var n=normalize(t.normal);
+        let midRelief=(1.-smoothstep(150.,480.,dist))*(1.-step(.5,t.a.y))*select(1.,0.,built);
+        var macroDrift=vec4f(.5);
+        if midRelief>0. {
+            macroDrift=field(p*.14);
+            let swell=(macroDrift.xy-.5)*(.13*t.a.z+.055*t.a.x+.05*t.b.x)*midRelief;
+            n=normalize(n+vec3f(swell.x,0.,swell.y));
+        }
         let lit=terrainLight(t.p)*pastWalls;
-        let bounce=frame.ambient.rgb*mix(.71+.34*n.y+.15*n.x,.10+1.05*skyOn(n),frame.look.x);
-        let key=frame.direct.rgb*lit*mix(smoothstep(-.15,.76,dot(n,sun)),sunOn(dot(n,sun)),frame.look.x);
-        let snow=(bounce+key)*(vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09));
+        let bounce=frame.ambient.rgb*svf*(.10+1.05*skyOn(n));
+        let key=frame.direct.rgb*lit*sunOn(dot(n,sun));
+        let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09);
+        var snow=(bounce+key)*snowTint;
+        if midRelief>0. && lit>.01 {
+            let midGloss=t.a.w*.75+t.b.x*.45;
+            let horizonGuard=smoothstep(-.03,.18,dot(n,sun));
+            snow+=lit*horizonGuard*midRelief*glare(saturate(dot(n,normalize(v+sun))),midGloss,macroDrift.z);
+        }
+        if dist<155. {
+            snow+=snowTint*warmLamps(t.p,n,t.a.w*.6+t.b.x*.35);
+        }
         // A built wall is snow however steep it is.
         landscape=snow;
         if !built {landscape=mix(alpineFace(w,n,lit,snow),snow,t.a.y);}
@@ -482,16 +492,27 @@ fn surfaceColor(t:Tile)->vec4f{
     + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
     let n = normalize(ground + crumb*.30 - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
+    // Raking low-sun micro-horizon self-shadowing in corduroy troughs and wind-scoured flutes.
+    let sunAcrossCord = dot(sun.xz, frame.groom.xy);
+    let cordShadow = 1. - cord * ribFilter * (1. - track) * .42
+        * saturate((abs(sunAcrossCord) * .42 - sun.y) * 2.3)
+        * smoothstep(.22, -.78, sin(lines + .68 * sign(sunAcrossCord)));
+    let sunAcrossFlute = dot(sun.xz, vec2f(-.34, .94));
+    let fluteShadow = 1. - relief * (.42 * wind + .20 * crust) * .34
+        * saturate((abs(sunAcrossFlute) * .38 - sun.y) * 2.1)
+        * smoothstep(.04, -.22, flute);
+    shade *= cordShadow * fluteShadow;
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
     let lit = softSunlight(t.p, n, deep) * shade;
     let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .30, deep) * cavity);
-    let sky = frame.ambient.rgb * (skyOn(n) + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
+    let sky = frame.ambient.rgb * svf * (skyOn(n) + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
     let light = frame.direct.rgb * glow;
     let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
-    // The walls of a trench hide the sky that its floor would mirror.
+    // The walls of a trench hide the sky that its floor would mirror; back-slopes hide sun glare.
     let gloss = ice + (.36+.65*scour.z) * crust + track * (.58 - .45 * deep) + .12 * cord;
-    let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5*scour.x+.32*small.r+.18*(grain.x+.5));
+    let horizonGuard = smoothstep(-.04, .16, dot(ground, sun));
+    let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5*scour.x+.32*small.r+.18*(grain.x+.5)) * horizonGuard;
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
     let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
@@ -502,10 +523,19 @@ fn surfaceColor(t:Tile)->vec4f{
             max(crystals(w, ground, v, sun, pixel, 2.9, crystal, radius),
                 crystals(w, ground, v, sun, pixel, .8, crystal, radius)));
     }
-    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), vec3f(.30, .16, .04), deep));
+    let absorb = vec3f(.42, .19, .03);
+    var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), absorb, deep));
+    // Multi-scattered glacier-cyan fill trapped in shaded powder trenches and hollows.
+    color += vec3f(.10, .32, .54) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine;
-    color += vec3f(1.0, 0.93, 0.82) * pow(saturate(dot(v, -sun)), 3.0) * lit * (0.06 + 0.14 * powder) * (1. - rock);
+    // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
+    let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., flute) * (.45 * wind + .25 * powder) * relief);
+    let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
+        * pow(saturate(dot(v, -sun)), 2.5)
+        * ((.055 + .14 * powder) * lit + .22 * crest * (1. - blur) * (.22 + .78 * lit) * smoothstep(-.38, .35, dot(n, sun)));
+    color += sss * (1. - rock);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit);
+    color += tint * warmLamps(t.p, n, gloss);
     color *= 1.+.10*crumb.y;
     color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
     if blur>0. {color*=mix(vec3f(1.),stainTint(stain(p,pixelFoot,drawn),dist),blur);}

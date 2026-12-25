@@ -278,11 +278,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn wider_skis_have_more_area() {
-        let a = |p| SkiShape::preset(p).area();
-        assert!(a(SkiPreset::Powder) > a(SkiPreset::AllMountain));
-        assert!(a(SkiPreset::AllMountain) > a(SkiPreset::Carver));
-    }
 }

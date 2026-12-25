@@ -26,7 +26,7 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
     let radius = clamp(size.y * .068 / d, 1., 22.);
     // Contact shadows are the sun's. Without it a slope that faces away would
     // shade itself, with an edge wherever the snow grid changes its step.
-    let sunny = mix(1., terrainLight(p) * (1. - frame.sun.w), frame.look.x);
+    let sunny = terrainLight(p) * (1. - frame.sun.w);
     if d<36. {
         for (var i = 0; i < steps; i++) {
             let f = (f32(i) + jitter) / f32(steps);
@@ -44,7 +44,7 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
         }
     }
     let towards = pow(saturate(dot(normalize(look), frame.sun.xyz)), 7.);
-    let strength = towards * frame.effects.z * saturate(d / 60.) * (1. - frame.sun.w * frame.look.x);
+    let strength = towards * frame.effects.z * saturate(d / 60.) * (1. - frame.sun.w);
     var shafts = 0.;
     // Fully lit air bounds the possible contribution. Avoid walking the
     // cascades for rays whose maximum scatter is below 1/4096 linear.

@@ -80,12 +80,6 @@ impl AirborneGate {
         }
     }
 
-    pub fn configure(&mut self, sample_rate: f32, cut_ms: f32, recover_ms: f32) {
-        let cut_tau = (cut_ms * 1e-3 / 4.2).max(0.002);
-        let rec_tau = (recover_ms * 1e-3 / 3.0).max(0.002);
-        self.env.set_times(rec_tau, cut_tau, sample_rate);
-    }
-
     #[inline]
     pub fn step(&mut self, airborne: bool) -> f32 {
         // Remove the exponential tail below -60 dB so the snow bus

@@ -6,8 +6,37 @@ use firn_sim::{
     snow::SurfaceKind,
     test_hill::{LANES, LENGTH, TestHill},
 };
-use firn_world::{Cover, Kind, Miniature};
+use firn_world::{
+    Cover, Kind, Miniature,
+    scenery::{LiftKind, Model as PropModel, Spot},
+};
 use std::sync::LazyLock;
+
+/// Visual role of a marked route on the tabletop map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Freeride,
+    Groomed,
+    Race,
+    Park,
+}
+
+/// Lift cable shown on the tabletop relief.
+#[derive(Clone, Debug)]
+pub struct MapLift {
+    pub gondola: bool,
+    pub from: DVec2,
+    pub to: DVec2,
+    pub towers: usize,
+    pub height: f64,
+}
+
+/// Notable alpine landmark pin on the tabletop relief.
+#[derive(Clone, Copy, Debug)]
+pub struct MapLandmark {
+    pub at: DVec2,
+    pub shelter: bool,
+}
 
 /// One entry of the list of places.
 pub struct Place {
@@ -23,6 +52,12 @@ pub struct Place {
     pub heights: (f64, f64),
     /// Name and course of each line, as (x, z).
     pub lines: Vec<(String, Vec<DVec2>)>,
+    /// Style of each line in `lines`.
+    pub line_kinds: Vec<LineKind>,
+    /// Lifts standing on this mountain.
+    pub lifts: Vec<MapLift>,
+    /// Refuges, churches, huts and summit beacons.
+    pub landmarks: Vec<MapLandmark>,
     /// What to call the lines.
     pub lines_are: &'static str,
     /// None until `cargo xtask world ID` has made its miniature.
@@ -50,16 +85,81 @@ fn front(lines: &[(String, Vec<DVec2>)]) -> DVec2 {
         .normalize_or(DVec2::Y)
 }
 
+fn spot_xz(m: &Mountain, spot: Spot) -> Option<DVec2> {
+    match spot {
+        Spot::At(x, z) => Some(DVec2::new(x, z)),
+        Spot::By(line, at, side) => {
+            if line >= m.drops.len() {
+                return None;
+            }
+            let from = at.saturating_sub(16);
+            let part: Vec<_> = m.route(line).skip(from).take(33).collect();
+            if part.len() < 2 {
+                return None;
+            }
+            let idx = (at - from).min(part.len() - 1);
+            let (a, b) = (part[0], part[part.len() - 1]);
+            let (x, z) = part[idx];
+            let len = (b.0 - a.0).hypot(b.1 - a.1).max(1e-6);
+            let (dx, dz) = ((b.0 - a.0) / len, (b.1 - a.1) / len);
+            Some(DVec2::new(x + dz * side, z - dx * side))
+        }
+    }
+}
+
 impl Place {
     pub fn new(m: &Mountain) -> Self {
-        // Corners enough for a curve.
+        // Fine enough (~12 m) to hug ridges and bowls cleanly in 3D perspective.
         let line = |i: usize| {
             let start = m.drops[i].at;
-            let way = m.route(i).step_by(20).chain(m.route(i).last());
+            let way = m.route(i).step_by(12).chain(m.route(i).last());
             std::iter::once(start).chain(way).map(DVec2::from).collect()
         };
         let lines: Vec<(_, Vec<_>)> = (0..m.drops.len())
             .map(|i| (m.drops[i].name.clone(), line(i)))
+            .collect();
+        let line_kinds = (0..m.drops.len())
+            .map(|i| {
+                if m.courses.iter().any(|c| c.plan.drop == i) {
+                    LineKind::Race
+                } else if m.kind == Kind::Park {
+                    LineKind::Park
+                } else if m.drops[i].on_piste {
+                    LineKind::Groomed
+                } else {
+                    LineKind::Freeride
+                }
+            })
+            .collect();
+        let lifts = m
+            .scenery
+            .lifts
+            .iter()
+            .map(|l| MapLift {
+                gondola: l.kind == LiftKind::Gondola,
+                from: DVec2::from(l.from),
+                to: DVec2::from(l.to),
+                towers: l.towers,
+                height: l.height,
+            })
+            .collect();
+        let landmarks = m
+            .scenery
+            .places
+            .iter()
+            .filter_map(|p| {
+                let shelter = match p.what {
+                    PropModel::Refuge | PropModel::Church | PropModel::Hut | PropModel::RimeHut => {
+                        true
+                    }
+                    PropModel::Mast | PropModel::Bell | PropModel::Cross => false,
+                    _ => return None,
+                };
+                Some(MapLandmark {
+                    at: spot_xz(m, p.at)?,
+                    shelter,
+                })
+            })
             .collect();
         Self {
             id: m.id.clone(),
@@ -74,6 +174,9 @@ impl Place {
             heights: m.heights,
             relief: m.miniature().map(|g| Relief::new(g, front(&lines))),
             lines,
+            line_kinds,
+            lifts,
+            landmarks,
             lines_are: "DROPS",
         }
     }
@@ -81,7 +184,7 @@ impl Place {
     fn test_hill() -> Self {
         let hill = TestHill::default();
         let b = hill.bounds();
-        let step = 5.;
+        let step = 4.;
         let size = DVec2::new(b.max_x - b.min_x, LENGTH);
         let (across, rows) = ((size.x / step) as usize + 1, (size.y / step) as usize + 1);
         let at = |k: usize| {
@@ -107,6 +210,16 @@ impl Place {
                 (format!("{lane:?}"), way.collect())
             })
             .collect();
+        let line_kinds = LANES
+            .iter()
+            .map(|lane| {
+                if *lane == firn_sim::test_hill::Lane::Groomed {
+                    LineKind::Groomed
+                } else {
+                    LineKind::Freeride
+                }
+            })
+            .collect();
         let info = &fallback_drop_infos(None)[0];
         Self {
             id: TEST_HILL.into(),
@@ -118,6 +231,9 @@ impl Place {
             heights: (hill.height(20., LENGTH), hill.height(20., b.min_z)),
             relief: Some(Relief::new(ground, front(&lines))),
             lines,
+            line_kinds,
+            lifts: Vec::new(),
+            landmarks: Vec::new(),
             lines_are: "LANES",
         }
     }

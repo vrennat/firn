@@ -317,10 +317,6 @@ impl HapticsSink for GilrsSink {
         self.active_pad.is_some()
     }
 
-    fn backend_name(&self) -> &'static str {
-        "gilrs"
-    }
-
     fn device_name(&self) -> Option<&str> {
         self.active_name.as_deref()
     }

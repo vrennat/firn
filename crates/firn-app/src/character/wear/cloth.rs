@@ -180,9 +180,6 @@ impl Grid {
         let start = self.first + row * self.cols;
         start..start + self.cols
     }
-    pub fn all(&self) -> std::ops::Range<usize> {
-        self.first..self.first + self.rows * self.cols
-    }
 }
 
 #[derive(Clone, Default)]

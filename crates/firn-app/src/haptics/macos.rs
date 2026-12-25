@@ -489,10 +489,6 @@ impl HapticsSink for MacOsSink {
         self.rig.is_some()
     }
 
-    fn backend_name(&self) -> &'static str {
-        "macos-corehaptics"
-    }
-
     fn device_name(&self) -> Option<&str> {
         self.device_name.as_deref()
     }

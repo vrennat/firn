@@ -67,26 +67,6 @@ impl AudioEngine {
         engine
     }
 
-    /// Creates a headless silent engine without touching any OS audio device.
-    /// Useful for offline tools and tests.
-    pub fn silent(config: AudioConfig) -> Self {
-        let initial = SoundState::default();
-        let shared = Arc::new(SharedAudio {
-            state: StateTripleBuffer::new(initial),
-            events: EventRing::new(),
-        });
-        Self {
-            shared,
-            config,
-            write_idx: 0,
-            volumes: MixVolumes::default(),
-            last_state: initial,
-            stream: None,
-            sample_rate: DEFAULT_SAMPLE_RATE as u32,
-            start_attempted: true,
-        }
-    }
-
     /// Call on the first user input (key press, pointer click, gamepad button).
     /// On `wasm32` this creates and resumes the WebAudio stream; on native it is
     /// an idempotent no-op once started.
@@ -99,16 +79,9 @@ impl AudioEngine {
     }
 
     /// Returns `true` when backed by an active output stream.
+    #[cfg(target_arch = "wasm32")]
     pub fn is_active(&self) -> bool {
         self.stream.is_some()
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn volumes(&self) -> MixVolumes {
-        self.volumes
     }
 
     pub fn set_volumes(&mut self, volumes: MixVolumes) {
@@ -119,38 +92,9 @@ impl AudioEngine {
             .publish(&mut self.write_idx, &self.last_state);
     }
 
-    pub fn set_master_volume(&mut self, v: f32) {
-        self.volumes.master = v;
-        self.set_volumes(self.volumes);
-    }
-
-    pub fn set_snow_volume(&mut self, v: f32) {
-        self.volumes.snow = v;
-        self.set_volumes(self.volumes);
-    }
-
-    pub fn set_wind_volume(&mut self, v: f32) {
-        self.volumes.wind = v;
-        self.set_volumes(self.volumes);
-    }
-
-    pub fn set_ambience_volume(&mut self, v: f32) {
-        self.volumes.ambience = v;
-        self.set_volumes(self.volumes);
-    }
-
-    pub fn set_ui_volume(&mut self, v: f32) {
-        self.volumes.ui = v;
-        self.set_volumes(self.volumes);
-    }
-
     pub fn set_paused(&mut self, paused: bool) {
         self.volumes.paused = paused;
         self.set_volumes(self.volumes);
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.volumes.paused
     }
 
     /// Updates continuous parameters and queues one-shot events from a simulation [`Snapshot`].
@@ -167,15 +111,6 @@ impl AudioEngine {
                 let _ = self.shared.events.push(sev);
             }
         }
-    }
-
-    /// Publishes an explicit [`SoundState`] (applying the engine's current volumes and pause flag).
-    pub fn set_state(&mut self, mut state: SoundState) {
-        state.volumes = self.volumes;
-        self.last_state = state.sanitized();
-        self.shared
-            .state
-            .publish(&mut self.write_idx, &self.last_state);
     }
 
     /// Queues an explicit one-shot [`SoundEvent`].

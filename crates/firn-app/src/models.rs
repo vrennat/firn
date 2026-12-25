@@ -141,6 +141,20 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                 let r = width
                     * (1. - 0.87 * t.powf([1.18, 0.89, 1.67][shape]))
                     * rng.range(0.85, 1.10) as f32;
+                let outer_shade = 0.78 + 0.28 * t;
+                let bough_pine = [
+                    pine[0] * outer_shade,
+                    pine[1] * outer_shade,
+                    pine[2] * outer_shade,
+                    0.0,
+                ];
+                let core_shade = 0.48 + 0.34 * t;
+                let core_pine = [
+                    pine[0] * core_shade,
+                    pine[1] * core_shade,
+                    pine[2] * core_shade,
+                    0.0,
+                ];
                 let count = 8 - i / 5;
                 for j in 0..count {
                     let phi = j as f32 * std::f32::consts::TAU / count as f32
@@ -152,7 +166,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                     let w = r * rng.range(0.21, 0.35) as f32;
                     let bare = rng.unit() < 0.21;
                     if lod == 0 {
-                        bough(&mut m, dir, y, r, w, ice, pine, bare);
+                        bough(&mut m, dir, y, r, w, ice, bough_pine, bare);
                         // Drooping lateral shoots leave a notched fringe below the cap.
                         for sign in [-1., 1.] {
                             let side = dir.cross(Vec3::Y) * sign;
@@ -160,20 +174,20 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                             let tip = root + dir * r * 0.4 + side * w * 1.31 - Vec3::Y * r * 0.32;
                             let shoulder = root + side * w + dir * r * 0.16;
                             let end = root + dir * r * 0.52;
-                            tri(&mut m, root, tip, shoulder, pine);
-                            tri(&mut m, shoulder, tip, end, pine);
+                            tri(&mut m, root, tip, shoulder, bough_pine);
+                            tri(&mut m, shoulder, tip, end, bough_pine);
                         }
                     } else {
                         let side = dir.cross(Vec3::Y) * w;
                         let root = Vec3::Y * (y + 0.29 * r);
                         let mid = Vec3::Y * y + dir * r * 0.52;
                         let tip = Vec3::Y * (y - 0.21 * r) + dir * r;
-                        let cap = if bare { pine } else { ice };
+                        let cap = if bare { bough_pine } else { ice };
                         tri(&mut m, root, mid + side, tip, cap);
                         tri(&mut m, root, tip, mid - side, cap);
                         let low = mid - Vec3::Y * (r * 0.22);
-                        tri(&mut m, mid + side, low, tip, pine);
-                        tri(&mut m, mid - side, tip, low, pine);
+                        tri(&mut m, mid + side, low, tip, bough_pine);
+                        tri(&mut m, mid - side, tip, low, bough_pine);
                     }
                 }
                 ring(
@@ -182,7 +196,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                     n,
                     [r * 0.46, y - r * 0.08],
                     [0., (y + 0.112).min(1.)],
-                    pine,
+                    core_pine,
                 );
             }
             ring(&mut m, seed, 5, [0.009, 0.94], [0., 1.], ice);

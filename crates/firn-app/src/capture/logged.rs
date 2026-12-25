@@ -7,7 +7,6 @@
 //! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase`. Or `beside:5,0,0.4`: to the right of the way he travels, ahead and up, looking at him |
 //! | `SUN` | `dawn`, `morning`, `midday`, `lowsun` or `alpenglow` |
 //! | `MURK` | How thick the weather is, 0 to 1. The skier's run stays the same |
-//! | `OLD` | `1` for the classic picture and chase view, to compare |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
@@ -119,12 +118,6 @@ pub(super) fn run(
     moments.sort_unstable();
     let mut eye = Eye::parse(&set("EYE").unwrap_or("0.8,-3.6,1.9".into()))?;
     crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
-    if set("OLD").is_some() {
-        renderer.cfg.old = true;
-        if let Eye::Game(camera) = &mut eye {
-            camera.old = true;
-        }
-    }
     if let Some(name) = set("SUN") {
         daylight(&mut renderer, &name)?;
     }

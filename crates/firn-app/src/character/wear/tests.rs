@@ -533,21 +533,3 @@ fn hands_hold_the_poles() {
         }
     }
 }
-
-#[test]
-#[ignore = "prints sizes and times"]
-fn sizes() {
-    for detail in Detail::ALL {
-        for preset in presets() {
-            let start = std::time::Instant::now();
-            let (mesh, _) = made(&preset.look, detail);
-            println!(
-                "{detail:?} {:14} {:6} triangles {:6} vertices {:?}",
-                preset.name,
-                mesh.indices.len() / 3,
-                mesh.vertices.len(),
-                start.elapsed()
-            );
-        }
-    }
-}

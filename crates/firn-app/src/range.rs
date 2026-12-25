@@ -346,15 +346,48 @@ impl Range {
                 true => 255,
                 false => tree_line(w.mountain()),
             };
+            let heights: Vec<f32> = (0..n * n)
+                .map(|i| w.height(f64::from(i % n) * STEP, f64::from(i / n) * STEP) as f32)
+                .collect();
+            let ni = n as i32;
+            let dirs: [(i32, i32, f32); 8] = [
+                (1, 0, STEP as f32),
+                (-1, 0, STEP as f32),
+                (0, 1, STEP as f32),
+                (0, -1, STEP as f32),
+                (1, 1, (STEP * std::f64::consts::SQRT_2) as f32),
+                (-1, -1, (STEP * std::f64::consts::SQRT_2) as f32),
+                (1, -1, (STEP * std::f64::consts::SQRT_2) as f32),
+                (-1, 1, (STEP * std::f64::consts::SQRT_2) as f32),
+            ];
             for i in 0..n * n {
+                let ix = (i % n) as i32;
+                let iz = (i / n) as i32;
                 let x = f64::from(i % n) * STEP;
                 let z = f64::from(i / n) * STEP;
                 let visible = w.sun_visibility(x, z, azimuth, elevation);
+                let h0 = heights[i as usize];
+                let mut sky_sum = 0.0f32;
+                for (dx, dz, unit) in dirs {
+                    let mut max_slope = 0.0f32;
+                    for step in [1, 2, 4, 8, 16, 32, 64] {
+                        let sx = ix + dx * step;
+                        let sz = iz + dz * step;
+                        if sx < 0 || sz < 0 || sx >= ni || sz >= ni {
+                            break;
+                        }
+                        let dh = heights[(sz * ni + sx) as usize] - h0;
+                        max_slope = max_slope.max(dh / (unit * step as f32));
+                    }
+                    let sin_h = max_slope / (1.0 + max_slope * max_slope).sqrt();
+                    sky_sum += 1.0 - sin_h;
+                }
+                let svf = ((sky_sum * 0.125).clamp(0.0, 1.0) * 255.0).round() as u8;
                 data.push([
                     ((1. - visible) * 255.) as u8,
                     (w.land(x, z).tree_density * 255.) as u8,
                     u8::from(w.piste(x, z)) * 255,
-                    trees,
+                    svf,
                 ]);
             }
             let t = texture(
@@ -382,6 +415,7 @@ impl Range {
                 &t.create_view(&Default::default()),
                 lift(&**w) as f32,
                 size as f32,
+                trees,
             );
         } else {
             light.open_sky(&g.device);

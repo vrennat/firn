@@ -8,7 +8,7 @@ use super::snow::{Ski, Wind};
 use super::voices::{AirborneGate, CONTROL_BLOCK, Mountain, TailEchoQueue};
 use crate::audio::config::AudioConfig;
 use crate::audio::dsp::{MasterBus, Smoother};
-use crate::audio::params::{EventQueue, SoundEvent, SoundState, UiSound};
+use crate::audio::params::{EventQueue, SoundEvent, SoundState};
 
 /// Source PCM sample rate, Hz.
 pub const DEFAULT_SAMPLE_RATE: f32 = 48_000.0;
@@ -83,46 +83,21 @@ impl Synth {
         }
     }
 
-    pub fn sample_rate(&self) -> f32 {
-        self.sample_rate
-    }
-
-    /// Accumulated on-snow travel distance per ski (m).
-    pub fn ski_distance_m(&self) -> [f64; 2] {
-        self.ski_dist_m
-    }
-
-    pub fn config(&self) -> &AudioConfig {
-        &self.config
-    }
-
-    pub fn set_config(&mut self, config: AudioConfig) {
-        self.airborne_gate.configure(
-            self.sample_rate,
-            config.airborne_cut_ms,
-            config.airborne_recover_ms,
-        );
-        self.pause_gate
-            .set_time_constant(config.pause_ms * 0.001, self.sample_rate);
-        self.master.configure(&config.master);
-        self.config = config;
-        self.control_countdown = 0;
-    }
-
     pub fn set_state(&mut self, state: SoundState) {
         self.state = state.sanitized();
         self.control_countdown = 0;
+    }
+
+    /// Accumulated on-snow travel distance per ski (m).
+    #[cfg(test)]
+    pub fn ski_distance_m(&self) -> [f64; 2] {
+        self.ski_dist_m
     }
 
     /// Enqueues a one-shot simulation or UI event into the bounded queue.
     /// Returns `false` if the queue is full.
     pub fn push_event(&mut self, event: SoundEvent) -> bool {
         self.events.push(event)
-    }
-
-    /// Convenience helper for triggering a UI sound directly.
-    pub fn play_ui(&mut self, sound: UiSound) -> bool {
-        self.push_event(SoundEvent::Ui(sound))
     }
 
     fn contact(&mut self, i: usize, kind: Kind, gain: f32) {

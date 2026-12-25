@@ -111,7 +111,6 @@ pub struct Figure {
     pub leg: [[Vec3; 3]; 2],
     /// Shoulder joint, elbow and wrist of each arm.
     pub arm: [[Vec3; 3]; 2],
-    pub neck: Vec3,
     pub head: Vec3,
     pub chest: Vec3,
     pub waist: Vec3,
@@ -173,7 +172,6 @@ impl Figure {
                 [Bone::UpperArmL, Bone::ForearmL, Bone::HandL].map(at),
                 [Bone::UpperArmR, Bone::ForearmR, Bone::HandR].map(at),
             ],
-            neck: at(Bone::Neck),
             head: at(Bone::Head),
             chest: at(Bone::Spine3),
             waist: at(Bone::Spine1),
