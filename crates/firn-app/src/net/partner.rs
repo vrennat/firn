@@ -1,0 +1,418 @@
+//! The other skier, as drawn here: a little late, so that there is always a pose
+//! before and one after the moment shown.
+//!
+//! Poses carry the time of the simulation they come from. That time runs evenly,
+//! while the network brings them early or late, so the moment to show follows
+//! the quickest of the last second and never the latest.
+
+use std::collections::VecDeque;
+
+use firn_sim::{
+    math::Pose,
+    ski::SkiPreset,
+    snapshot::{RAGDOLL_BODIES, SKI_NODES, SimEvent, SkierMode, Snapshot},
+    terrain::Terrain,
+};
+use glam::DVec3;
+
+use super::wire::Moment;
+use crate::character::{AnimView, Animator, Look, draw::Shown};
+
+/// How late the skier is shown, s, and the most when the network is uneven.
+pub const LATE: [f64; 2] = [0.1, 0.25];
+/// On top of what the network varies by: the time between two poses and a frame
+/// here, s.
+const ROOM: f64 = 0.065;
+/// How much faster or slower than life the skier may be shown to get back in time.
+const HURRY: f64 = 0.05;
+/// Farther off than this the time jumps, s.
+const JUMP: f64 = 0.4;
+/// A skier of whom nothing new comes glides on and fades after so long, s.
+const LOST: f64 = 0.15;
+/// How long fading out or in takes, s.
+const FADE: f64 = 0.35;
+/// How fast a skier who glided on comes back to where they really are, s.
+const MEND: f64 = 0.12;
+/// Poses kept, two seconds of them.
+const KEPT: usize = 40;
+/// Nothing is seen of a skier this near to the player or between them and the
+/// camera, and all of one farther off, m.
+const NEAR: [f64; 2] = [0.8, 2.0];
+
+struct Knot {
+    stretch: u16,
+    /// s
+    time: f64,
+    came: f64,
+    moment: Moment,
+}
+
+pub struct Partner {
+    knots: VecDeque<Knot>,
+    /// The stretch being shown.
+    stretch: u16,
+    /// The moment shown, in the time of the other machine.
+    head: Option<f64>,
+    now: f64,
+    /// Until where the knocks have been told.
+    told: f64,
+    /// In a run, as far as is known.
+    there: bool,
+    /// 0 is gone, 1 is there.
+    presence: f64,
+    /// How far beyond the last pose, s.
+    beyond: f64,
+    slip: DVec3,
+    shown: Snapshot,
+    /// The next picture is the first of a stretch.
+    fresh: bool,
+    animator: Animator,
+    pose: crate::mesh::SkinPose,
+    look: Look,
+}
+
+impl Default for Partner {
+    fn default() -> Self {
+        Self {
+            knots: VecDeque::with_capacity(KEPT),
+            stretch: 0,
+            head: None,
+            now: 0.,
+            told: 0.,
+            there: false,
+            presence: 0.,
+            beyond: 0.,
+            slip: DVec3::ZERO,
+            shown: Snapshot::default(),
+            fresh: true,
+            animator: Animator::new(&Default::default()),
+            pose: Default::default(),
+            look: Look::default(),
+        }
+    }
+}
+
+impl Partner {
+    pub fn wear(&mut self, look: Look) {
+        self.look = look;
+        self.animator.fit(look.body);
+    }
+
+    pub fn hear(&mut self, mut moment: Moment, skis: SkiPreset, now: f64) {
+        moment.fit(skis);
+        let time = f64::from(moment.time) * 1e-3;
+        self.there = true;
+        if let Some(last) = self.knots.back()
+            && last.stretch == moment.stretch
+            && time <= last.time
+        {
+            return;
+        }
+        if self.knots.len() >= KEPT {
+            self.knots.pop_front();
+        }
+        self.knots.push_back(Knot {
+            stretch: moment.stretch,
+            time,
+            came: now,
+            moment,
+        });
+    }
+
+    /// Forgets the skier at once, as after a change of mountain.
+    pub fn clear(&mut self) {
+        self.knots.clear();
+        self.head = None;
+        self.there = false;
+        self.presence = 0.;
+        self.fresh = true;
+    }
+
+    /// Not skiing any more. Fades out where they are.
+    pub fn leave(&mut self) {
+        self.there = false;
+    }
+
+    /// Where the skier is, while there is one.
+    pub fn at(&self) -> Option<DVec3> {
+        (self.presence > 0.).then_some(self.shown.com)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn velocity(&self) -> DVec3 {
+        self.shown.velocity
+    }
+
+    #[cfg(test)]
+    pub fn snapshot(&self) -> (f64, &Snapshot) {
+        (self.presence, &self.shown)
+    }
+
+    pub fn step(&mut self, now: f64, hill: &dyn Terrain) {
+        let gone = (now - self.now).max(0.);
+        self.now = now;
+        let dt = gone.min(0.1);
+        let goal = self.follow(now, gone, dt, hill);
+        let way = if goal { dt / FADE } else { -dt / FADE };
+        self.presence = (self.presence + way).clamp(0., 1.);
+        if self.presence > 0. {
+            self.pose = self.animator.update(
+                &self.shown,
+                &AnimView {
+                    ground: &|x, z| hill.height(x, z),
+                    look_ahead: None,
+                    dt: dt.min(0.05),
+                },
+            );
+        }
+    }
+
+    /// Moves on to the pose of `now`. Tells whether the skier is to be seen.
+    fn follow(&mut self, now: f64, gone: f64, dt: f64, hill: &dyn Terrain) -> bool {
+        let Some(newest) = self.knots.back().map(|k| k.stretch) else {
+            return false;
+        };
+        let known = self.knots.iter().any(|k| k.stretch == self.stretch);
+        if newest != self.stretch && (self.presence <= 0. || !known) {
+            // Out of sight, so now is the time to go somewhere else.
+            self.knots.retain(|k| k.stretch == newest);
+            self.stretch = newest;
+            self.fresh = true;
+            self.head = None;
+            self.presence = 0.;
+        }
+        let count = (self.knots.iter())
+            .take_while(|k| k.stretch == self.stretch)
+            .count();
+        let knots = &self.knots;
+        let last = &knots[count - 1];
+        let recent = || (knots.iter().take(count)).filter(|k| k.came > last.came - 1.);
+        let delays = || recent().map(|k| k.came - k.time);
+        let quick = delays().fold(f64::INFINITY, f64::min);
+        let slow = delays().fold(f64::NEG_INFINITY, f64::max);
+        let late = (ROOM + slow - quick).clamp(LATE[0], LATE[1]);
+        let wanted = now - quick - late;
+        let head = match self.head {
+            Some(head) if gone < JUMP => {
+                let head = head + dt;
+                let off = wanted - head;
+                if off.abs() > JUMP {
+                    wanted
+                } else {
+                    head + off.clamp(-HURRY * dt, HURRY * dt)
+                }
+            }
+            _ => wanted,
+        };
+        self.head = Some(head);
+        if head < knots[0].time {
+            return false;
+        }
+        let i = (0..count).rfind(|&i| knots[i].time <= head).unwrap_or(0);
+        let glided = self.beyond;
+        self.beyond = (head - last.time).max(0.);
+        let mut s = if i + 1 < count {
+            let (a, b) = (&knots[i], &knots[i + 1]);
+            let span = b.time - a.time;
+            between(
+                &a.moment.skier,
+                &b.moment.skier,
+                (head - a.time) / span,
+                span,
+            )
+        } else {
+            glide(&last.moment.skier, self.beyond, hill)
+        };
+        s.time = head;
+        s.tick = (head * 1e3) as u64;
+        if self.fresh {
+            self.fresh = false;
+            self.told = head;
+            self.slip = DVec3::ZERO;
+            s.events.push(SimEvent::Restart);
+        } else {
+            if glided > 0. && self.presence > 0. && self.beyond < glided {
+                let expected = self.shown.com + s.velocity * dt;
+                self.slip = (expected - s.com).clamp_length_max(3.);
+            }
+            self.slip *= (-dt / MEND).exp();
+            shift(&mut s, self.slip);
+            let new = (knots.iter().take(count)).filter(|k| k.time > self.told && k.time <= head);
+            for knot in new {
+                let knocks = &knot.moment.knocks;
+                if knocks.landing > 0. {
+                    let speed = knocks.landing;
+                    s.events.push(SimEvent::Landing { speed });
+                }
+                if knocks.crash {
+                    s.events.push(SimEvent::Crash { energy: 0. });
+                }
+                if knocks.body > 0. {
+                    s.events.push(SimEvent::BodyImpact {
+                        position: s.com,
+                        speed: knocks.body,
+                    });
+                }
+                if knocks.up {
+                    s.events.push(SimEvent::BackUp);
+                }
+            }
+            self.told = head;
+        }
+        self.shown = s;
+        self.there && newest == self.stretch && self.beyond < LOST
+    }
+
+    /// The skier for the picture from `eye`, with the player's own at `own`.
+    pub fn shown(&self, eye: DVec3, own: DVec3) -> Option<Shown> {
+        let fade = self.presence * clear(self.shown.com, eye, own);
+        (fade > 0.).then(|| Shown {
+            pose: self.pose.clone(),
+            look: self.look,
+            skis: self.animator.skis(),
+            fade: fade as f32,
+            on_plinth: false,
+        })
+    }
+}
+
+/// How much is seen of a skier at `at`: nothing right next to the player or
+/// between them and the camera.
+fn clear(at: DVec3, eye: DVec3, own: DVec3) -> f64 {
+    let arm = own - eye;
+    let along = (at - eye).dot(arm) / arm.length_squared().max(1e-6);
+    let gap = at.distance(eye + arm * along.clamp(0., 1.));
+    let t = ((gap - NEAR[0]) / (NEAR[1] - NEAR[0])).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+fn poses(s: &mut Snapshot) -> impl Iterator<Item = &mut Pose> {
+    [&mut s.pelvis, &mut s.upper]
+        .into_iter()
+        .chain(&mut s.boots)
+        .chain(s.skis.iter_mut().map(|k| &mut k.pose))
+        .chain(&mut s.ragdoll)
+}
+
+fn shift(s: &mut Snapshot, by: DVec3) {
+    s.com += by;
+    poses(s).for_each(|p| p.p += by);
+}
+
+/// Goes on for `time` seconds from the last that is known, slower and slower.
+fn glide(from: &Snapshot, time: f64, hill: &dyn Terrain) -> Snapshot {
+    let mut s = from.clone();
+    let slowing = 0.3;
+    let time = slowing * (1. - (-time / slowing).exp());
+    let mut way = s.velocity * time;
+    if s.mode == SkierMode::Airborne {
+        way.y -= 4.9 * time * time;
+    } else {
+        let (a, b) = (s.com, s.com + way);
+        way.y = hill.height(b.x, b.z) - hill.height(a.x, a.z);
+    }
+    shift(&mut s, way);
+    s
+}
+
+/// The skier `t` of the way from `a` to `b`, which are `span` seconds apart. The
+/// centre of mass follows the curve that its speeds ask for, everything else goes
+/// along with it.
+fn between(a: &Snapshot, b: &Snapshot, t: f64, span: f64) -> Snapshot {
+    let lerp = |a: f64, b: f64| a + (b - a) * t;
+    let mut s = if t < 0.5 { a.clone() } else { b.clone() };
+    let (t2, t3) = (t * t, t * t * t);
+    s.com = a.com * (2. * t3 - 3. * t2 + 1.)
+        + a.velocity * (span * (t3 - 2. * t2 + t))
+        + b.com * (3. * t2 - 2. * t3)
+        + b.velocity * (span * (t3 - t2));
+    s.velocity = a.velocity.lerp(b.velocity, t);
+    let com = s.com;
+    let mix = |p: &Pose, q: &Pose| {
+        let at = com + (p.p - a.com).lerp(q.p - b.com, t);
+        Pose::new(at, p.q.slerp(q.q, t))
+    };
+    s.pelvis = mix(&a.pelvis, &b.pelvis);
+    s.upper = mix(&a.upper, &b.upper);
+    for i in 0..2 {
+        s.boots[i] = mix(&a.boots[i], &b.boots[i]);
+        let (k, p, q) = (&mut s.skis[i], &a.skis[i], &b.skis[i]);
+        // A ski that has come off does not travel with the skier.
+        k.pose = if p.attached && q.attached {
+            mix(&p.pose, &q.pose)
+        } else {
+            p.pose.mix(&q.pose, t)
+        };
+        for j in 0..SKI_NODES {
+            k.nodes[j].height = lerp(p.nodes[j].height, q.nodes[j].height);
+            k.nodes[j].twist = lerp(p.nodes[j].twist, q.nodes[j].twist);
+        }
+        k.edge_angle = lerp(p.edge_angle, q.edge_angle);
+        k.load = lerp(p.load, q.load);
+        k.sinkage = lerp(p.sinkage, q.sinkage);
+        k.spray_rate = lerp(p.spray_rate, q.spray_rate);
+        k.hardness = lerp(p.hardness, q.hardness);
+    }
+    let fallen = |s: &Snapshot| s.mode == SkierMode::Crashed;
+    match (fallen(a), fallen(b)) {
+        (true, true) => {
+            for i in 0..RAGDOLL_BODIES {
+                s.ragdoll[i] = mix(&a.ragdoll[i], &b.ragdoll[i]);
+            }
+            s.rise = lerp(a.rise, b.rise);
+        }
+        // Only one of the two knows how the body lies.
+        (true, false) | (false, true) => {
+            let known = if fallen(a) { a } else { b };
+            for i in 0..RAGDOLL_BODIES {
+                let p = known.ragdoll[i];
+                s.ragdoll[i] = Pose::new(com + (p.p - known.com), p.q);
+            }
+        }
+        (false, false) => {}
+    }
+    let (c, p, q) = (&mut s.control, &a.control, &b.control);
+    c.edge_target = lerp(p.edge_target, q.edge_target);
+    c.stance = lerp(p.stance, q.stance);
+    c.effort = lerp(p.effort, q.effort);
+    c.tuck = lerp(p.tuck, q.tuck);
+    c.pole = lerp(p.pole, q.pole);
+    c.stick = lerp(p.stick, q.stick);
+    c.draw = lerp(p.draw, q.draw);
+    c.side = lerp(p.side, q.side);
+    c.leg_extension = [0, 1].map(|i| lerp(p.leg_extension[i], q.leg_extension[i]));
+    // It starts from nothing again after each push.
+    if p.stroke <= q.stroke && q.stroke > 0. {
+        c.stroke = lerp(p.stroke, q.stroke);
+    }
+    s.grind.stance = lerp(a.grind.stance, b.grind.stance);
+    if a.grind.stance > 0. && b.grind.stance > 0. {
+        s.grind.yaw = lerp(a.grind.yaw, b.grind.yaw);
+        s.grind.sway = lerp(a.grind.sway, b.grind.sway);
+    } else if a.grind.stance > 0. {
+        s.grind.end = a.grind.end;
+    } else {
+        s.grind.end = b.grind.end;
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_stands_in_the_picture_of_the_player() {
+        let (eye, own) = (DVec3::new(0., 2., -5.), DVec3::new(0., 1., 0.));
+        let seen = |x, y, z| clear(DVec3::new(x, y, z), eye, own);
+        // In the player, in the camera and between them.
+        assert_eq!(seen(0.3, 1., 0.2), 0.);
+        assert_eq!(seen(0.2, 1.9, -5.), 0.);
+        assert_eq!(seen(0., 1.5, -2.5), 0.);
+        // Beside, ahead and behind the camera.
+        assert_eq!(seen(2.5, 1., 0.), 1.);
+        assert_eq!(seen(0., 0., 3.), 1.);
+        assert_eq!(seen(0., 3., -8.), 1.);
+        assert!((0.2..0.8).contains(&seen(1.4, 1., 0.)));
+    }
+}

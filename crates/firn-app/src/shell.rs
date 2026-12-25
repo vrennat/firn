@@ -47,6 +47,8 @@ struct Game {
     storage: Box<dyn Storage>,
     #[cfg(not(target_arch = "wasm32"))]
     runs: crate::runlog::RunLog,
+    #[cfg(not(target_arch = "wasm32"))]
+    net: Option<crate::net::Net>,
     audio: Option<AudioEngine>,
     haptics: HapticsController<crate::haptics::PlatformSink>,
     input: Controls,
@@ -134,6 +136,8 @@ impl Game {
             runs: crate::runlog::RunLog::new(
                 crate::settings::FileStorage::platform_default().runs(),
             ),
+            #[cfg(not(target_arch = "wasm32"))]
+            net: None,
             audio: None,
             haptics,
             input: Controls::new(),
@@ -331,6 +335,11 @@ impl Game {
         self.session.step_frame(dt, sim_input, look, actions);
         #[cfg(target_arch = "wasm32")]
         let sim_ms = (now() - sim_t0) * 1000.0;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(net) = &mut self.net {
+            self.session.company = Some(net.frame(&self.session, time));
+            self.renderer.others = net.shown(&self.session);
+        }
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {
             self.renderer.camera_cut();
@@ -621,6 +630,8 @@ struct App {
     game: Rc<RefCell<Option<Game>>>,
     smoke: Option<f64>,
     started: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    net: Option<crate::net::Net>,
 }
 
 impl ApplicationHandler for App {
@@ -652,6 +663,8 @@ impl ApplicationHandler for App {
         let slot = self.game.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let smoke = self.smoke.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let net = self.net.take();
         let choice = self.choice.clone();
         let init = async move {
             match Game::new(window, choice).await {
@@ -659,6 +672,7 @@ impl ApplicationHandler for App {
                     #[cfg(not(target_arch = "wasm32"))]
                     let game = {
                         let mut game = game;
+                        game.net = net;
                         if smoke {
                             game.toggle_panel();
                         }
@@ -795,8 +809,13 @@ impl ApplicationHandler for App {
 }
 
 pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
+    // Before there is a window, so that what goes wrong can be read.
+    #[cfg(not(target_arch = "wasm32"))]
+    let net = choice.way.as_ref().map(crate::net::Net::open).transpose()?;
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let app = App {
+        #[cfg(not(target_arch = "wasm32"))]
+        net,
         choice,
         game: Default::default(),
         smoke,
