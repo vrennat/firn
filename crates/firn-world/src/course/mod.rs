@@ -4,10 +4,12 @@
 //! [`set`] turns a course setter's figures into gates and the line a tidy skier
 //! takes through them. [`clock`] watches a skier: which gates were passed, the
 //! splits and the time. [`poles`] bend when they are hit. [`racer`] holds robots
-//! that ski a course.
+//! that ski a course with a steady hand, [`player`] robots that ski it like a
+//! person: full stick from side to side, and late.
 
 pub mod clock;
 pub(crate) mod dye;
+pub mod player;
 pub mod poles;
 pub mod racer;
 pub mod set;

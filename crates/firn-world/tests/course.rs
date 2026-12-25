@@ -7,6 +7,7 @@ use firn_sim::sim::{Setup, Sim};
 use firn_sim::skier::SkierTuning;
 use firn_sim::terrain::Terrain;
 use firn_world::course::clock::{Event, Race, State};
+use firn_world::course::player::Player;
 use firn_world::course::poles::Poles;
 use firn_world::course::racer::{Racer, Told};
 use firn_world::park::trial::share;
@@ -46,6 +47,35 @@ fn robots_make_every_gate_and_pushing_is_faster() {
         let [fast, tidy] = [0, 1].map(|k| told[k].time.expect("the finish"));
         println!("{}: {fast:.2} s, without a push {tidy:.2} s", course.name);
         assert!(fast > 25.0 && fast + 2.0 < tidy && tidy < 75.0);
+    }
+}
+
+/// Somebody with a pad, full stick from side to side and a quarter of a second
+/// late, gets down both courses at a good speed, misses a gate now and then, and
+/// has a clean run sometimes.
+#[test]
+fn a_player_gets_down_and_misses_a_gate_when_late() {
+    const RUNS: u64 = 16;
+    let all: Vec<_> = (0..RUNS)
+        .map(|run| Player {
+            run,
+            ..Player::default()
+        })
+        .collect();
+    let courses = &hill().mountain().courses;
+    for (course, kmh) in courses.iter().zip([48.0..57.0, 55.0..66.0]) {
+        let told = share(&all, |p| p.ski(hill(), course));
+        let missed: usize = told.iter().map(|t| t.missed.len()).sum();
+        let clean = told.iter().filter(|t| t.missed.is_empty()).count();
+        let speeds: Vec<f64> = told.iter().flat_map(|t| &t.speeds).copied().collect();
+        let speed = speeds.iter().sum::<f64>() / speeds.len() as f64 * 3.6;
+        println!(
+            "{}: {missed} missed in {RUNS} runs, {clean} clean, {speed:.0} km/h",
+            course.name
+        );
+        assert!(told.iter().all(|t| t.time.is_some()), "{}", course.name);
+        assert!((1..=3 * RUNS as usize).contains(&missed) && clean > 0);
+        assert!(kmh.contains(&speed), "{speed} km/h");
     }
 }
 
@@ -203,9 +233,9 @@ fn mistakes_in_a_course_are_named() {
         Mountain::parse("race", &text, &[]).err().expect(to)
     };
     assert!(error("drop: 1, style", "drop: 7, style").contains("no drop"));
-    assert!(error("count: 6, step: 26", "count: 60, step: 26").contains("needs"));
-    assert!(error("swing: 3.5", "swing: 35").contains("gate 1"));
-    assert!(error("splits: [7, 14]", "splits: [7, 74]").contains("split"));
+    assert!(error("count: 6, step: 22", "count: 60, step: 22").contains("needs"));
+    assert!(error("swing: 2.5", "swing: 35").contains("gate 1"));
+    assert!(error("splits: [8, 18]", "splits: [8, 78]").contains("split"));
 }
 
 /// Best times are kept for the gates they were skied through.
@@ -217,7 +247,7 @@ fn a_moved_gate_changes_the_key() {
     assert_eq!(key(text), key(&same));
     assert_ne!(
         key(text),
-        key(&text.replacen("swing: 3.5", "swing: 3.6", 1))
+        key(&text.replacen("swing: 2.5", "swing: 2.6", 1))
     );
 }
 
