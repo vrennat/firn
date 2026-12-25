@@ -125,7 +125,7 @@ impl Skier {
         Self {
             // About the spine: trunk and head 0.4, and 4 kg an arm held out with
             // the poles, 0.4 m away.
-            upper: body(40.0, DVec3::new(2.3, 1.7, 2.2), DVec3::new(0.0, 0.03, 0.03)),
+            upper: body(40.0, DVec3::new(2.3, tricks::CHEST, 2.2), DVec3::new(0.0, 0.03, 0.03)),
             pelvis: body(18.0, DVec3::new(0.24, 0.22, 0.24), DVec3::ZERO),
             feet: [foot; 2],
             skis: [ski(), ski()],
@@ -233,6 +233,7 @@ impl Skier {
         self.grind.reset();
         self.ride = Ride::default();
         self.tricks = Tricks::default();
+        self.upper.inertia.y = tricks::CHEST;
         self.drive = Drive::default();
         self.tuck = 0.0;
         self.legs = [Leg::default(); 2];
@@ -249,6 +250,14 @@ impl Skier {
         tricks.step(self, input, scene.terrain, dt);
         self.tricks = tricks;
         let input = &tricks.quiet(input);
+        if let Some(arms) = tricks.arms() {
+            // Arms go in and out without a push from outside.
+            let chest = &mut self.upper;
+            let long = chest.pose.up();
+            let spin = chest.spin.dot(long);
+            chest.spin += long * (spin * (chest.inertia.y / arms - 1.0));
+            chest.inertia.y = arms;
+        }
         let mut grind = core::mem::take(&mut self.grind);
         let input = &grind.prepare(self, input, scene.terrain, dt);
         let mut control = core::mem::take(&mut self.control);
@@ -302,6 +311,7 @@ impl Skier {
             self.upper.mass + self.pelvis.mass,
         );
         let hand = grind.hand(self, &drive, [on_pelvis.1, on_upper.1], hand);
+        let hand = hand.eased(self.tricks.held());
         self.outside = Outside { drag, hand };
         // Turning in the air. The parts together get no push from it.
         let middle = (self.com(), self.velocity());

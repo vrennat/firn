@@ -22,8 +22,8 @@ use super::air::{attitude, carry};
 use crate::grind::Mode;
 use crate::input::InputFrame;
 use crate::math::{
-    G, PI, TAU, acos, asin, atan2, clamp, cos, exp, fabs, fmax, fmin, look_rotation, sin,
-    smoothstep, sqrt,
+    G, PI, TAU, acos, asin, atan2, clamp, cos, exp, fabs, fmax, fmin, lerp,
+    look_rotation, sin, smoothstep,
 };
 use crate::ski::Body;
 use crate::terrain::Terrain;
@@ -47,24 +47,31 @@ pub struct TrickTuning {
     pub big: f64,
     /// Time to the snow below which nothing starts, s.
     pub ahead: f64,
-    /// How fast the whole stick turns a spin and a flip, rad/s, and where the stick
-    /// begins to turn.
-    pub pace: [f64; 2],
+    /// Nobody throws a flip in a whole flight shorter than this, s.
+    pub hop: f64,
+    /// The throw that starts a turn: for how long after the lip it goes on, s, how much
+    /// of the flight is left out in choosing its pace, s, and that pace over the one that
+    /// would just come round, for a spin and a flip. From then on the skier can only
+    /// tuck or open up.
+    pub throw: [f64; 4],
+    /// Slowest and fastest throw of a spin and a flip in a tuck, rad/s.
+    pub slowest: [f64; 2],
+    pub fastest: [f64; 2],
+    /// Inertia in that tuck for a spin and a flip, kg·m². More than that turns slower.
+    pub tight: [f64; 2],
+    /// Where the stick begins to count.
     pub from: f64,
-    /// Fastest in a flight that is short for the turn, rad/s, and the time kept back for
-    /// the landing, s.
-    pub hurry: [f64; 2],
-    pub spare: f64,
-    /// A flip that comes out this much short of time is still tried, s.
-    pub close: f64,
-    /// How far they lean into one that there is no time for, rad.
-    pub leans: f64,
     /// The push off the snow: how long before the lip it begins, s, and how hard the
     /// chest is thrown round and over against the skis, N·m.
     pub push_off: [f64; 3],
-    /// Hardest the hidden torque speeds up a spin and a flip, and turns to a landing,
+    /// Hardest the hidden torque throws a spin and a flip, and keeps a turn straight,
     /// rad/s², how firmly it follows, 1/s, and how softly it comes and goes, s.
     pub help: [f64; 5],
+    /// Tidying up for the landing, for a spin and a flip: hardest torque, rad/s², and the
+    /// miss up to which it does so and past which it does nothing, rad.
+    pub tidy: [[f64; 3]; 2],
+    /// That long before the snow, s.
+    pub near: f64,
     /// The same for keeping a trick from tipping over sideways: 1/s and rad/s.
     pub level: [f64; 2],
     /// How far a whole spin and a whole flip tuck the skier up, 0 to 1, and how
@@ -76,23 +83,17 @@ pub struct TrickTuning {
     pub lead: f64,
     /// How firmly the parts go round together, 1/s and rad/s² at most.
     pub together: [f64; 2],
-    /// With the snow this near the skier turns to a landing whatever the stick does, s,
-    /// for a spin and a flip, and at most for this share of the flight.
-    pub near: [f64; 2],
-    pub near_share: f64,
-    /// Fastest that turns, rad/s.
-    pub home: [f64; 2],
-    /// Fastest a turn that went too far comes back, rad/s.
-    pub back: f64,
-    /// Where they would come round to in this time counts as where they are, s, and
-    /// landing backwards as so much further away, rad.
-    pub coast: f64,
-    pub backward: f64,
+    /// Inertia of the chest about its long axis with the arms in and out, kg·m².
+    pub arms: [f64; 2],
     /// Help with the balance after the landing: for how long, s, how firmly it rights
     /// the skier, 1/s², and slows their tipping, 1/s, and at most, rad/s².
     pub caught: [f64; 4],
-    /// Help to slide round to the front: 1/s, rad/s and at most rad/s².
-    pub slide: [f64; 3],
+    /// That far out of balance the help begins to end, ends, and the rest of the hidden
+    /// hand lets go as well, rad.
+    pub saved: [f64; 3],
+    /// Help to slide round to the front: 1/s, rad/s and at most rad/s², and how far off
+    /// straight backwards it still comes, rad.
+    pub slide: [f64; 4],
     /// From here on a landing was sketchy: skis across the path, a body out of
     /// balance, rad, and turning left over, rad/s.
     pub sketchy: [f64; 3],
@@ -113,27 +114,25 @@ impl Default for TrickTuning {
             wound: 0.7,
             big: 1.0,
             ahead: 0.25,
-            pace: [5.6, 6.2],
+            hop: 0.5,
+            throw: [0.35, 0.2, 1.0, 1.2],
+            slowest: [4.8, 4.2],
+            fastest: [7.0, 7.5],
+            tight: [4.2, 19.0],
             from: 0.2,
-            hurry: [6.5, 7.5],
-            spare: 0.25,
-            close: 0.15,
-            leans: 0.35,
             push_off: [0.15, 260.0, 350.0],
-            help: [16.0, 18.0, 24.0, 10.0, 0.04],
+            help: [16.0, 18.0, 10.0, 10.0, 0.04],
+            tidy: [[9.0, 0.55, 0.7], [8.0, 0.4, 0.55]],
+            near: 0.4,
             level: [4.0, 2.5],
             tuck: [0.35, 0.9, 4.0],
             tucked: [0.58, 1.05, 0.35],
             lead: 0.45,
             together: [12.0, 90.0],
-            near: [0.45, 0.6],
-            near_share: 0.5,
-            home: [7.0, 7.5],
-            back: 1.5,
-            coast: 0.2,
-            backward: 1.0,
+            arms: [0.9, 3.2],
             caught: [0.5, 60.0, 10.0, 25.0],
-            slide: [6.0, 6.0, 40.0],
+            saved: [0.4, 0.6, 0.9],
+            slide: [6.0, 6.0, 40.0, 0.7],
             sketchy: [0.45, 0.45, 2.5],
             settled: [0.2, 1.0],
             mute: 0.35,
@@ -207,6 +206,9 @@ pub struct TrickSnap {
     pub rate: [f64; 2],
 }
 
+/// Inertia of the chest about its long axis when there is no trick, kg·m².
+pub(super) const CHEST: f64 = 1.7;
+
 /// The whole skier as one body.
 #[derive(Clone, Copy, Debug)]
 struct Whole {
@@ -258,8 +260,9 @@ struct Down {
     /// Time without trouble, s, and whether there was any.
     calm: f64,
     rough: bool,
-    /// Way round to the front.
+    /// Way round to the front, and whether they landed backwards.
     way: f64,
+    back: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -281,14 +284,20 @@ pub struct Tricks {
     /// Turned to the right of the way they fly and forward, rad, and how fast.
     angle: [f64; 2],
     rate: [f64; 2],
-    /// Where the landing is.
-    aim: [Option<f64>; 2],
+    /// Time left of the throw that gives a turn its momentum, s, and how fast it is to
+    /// be, rad/s.
+    thrown: [f64; 2],
+    fast: [f64; 2],
     /// Time left in which the stick steers nothing, s.
     mute: [f64; 2],
     /// Throwing the body round and over against the snow, -1 to 1.
     throw: [f64; 2],
-    /// How far they are tucked up, 0 to 1.
+    /// How far they are tucked up, 0 to 1, and the inertia of the chest about its long
+    /// axis with the arms held in or out, kg·m².
     tuck: f64,
+    arms: Option<f64>,
+    /// How badly out of balance they landed, 0 to 1.
+    lost: f64,
     /// The way they fly.
     way: DVec3,
     /// Up of the skier as they are turned.
@@ -323,7 +332,7 @@ impl Tricks {
 
     pub fn snap(&self) -> TrickSnap {
         if !self.on {
-            let mut x = TrickSnap::default(); x.rate = self.throw; x.turned=[-self.spin.y,self.spin.x]; return x; // DBG
+            return TrickSnap::default();
         }
         TrickSnap {
             on: true,
@@ -356,7 +365,7 @@ impl Tricks {
     /// How far the shoulders are ahead of the skis, rad to the right.
     pub(super) fn lead(&self, t: &TrickTuning) -> f64 {
         let rate = if self.on {
-            self.rate[0] / t.pace[0]
+            self.rate[0] / t.slowest[0]
         } else {
             self.throw[0]
         };
@@ -375,6 +384,16 @@ impl Tricks {
         self.round.unwrap_or_default()
     }
 
+    /// Arms pulled in turn faster and arms held out slower.
+    pub(super) fn arms(&self) -> Option<f64> {
+        self.arms
+    }
+
+    /// Nobody is held up who comes down on their back.
+    pub(super) fn held(&self) -> f64 {
+        1.0 - self.lost
+    }
+
     pub(super) fn tuck(&self) -> f64 {
         self.tuck
     }
@@ -383,7 +402,11 @@ impl Tricks {
     pub fn cut(&self, t: &TrickTuning) -> Option<Trick> {
         if self.on {
             let far = fmax(fabs(self.angle[0]), fabs(self.angle[1])) > 1.0;
-            return far.then(|| named(t, self.angle));
+            let mut trick = named(t, self.angle);
+            if trick.flips == 0 && fabs(self.angle[1]) > 1.0 {
+                trick.flips = self.angle[1].signum() as i8;
+            }
+            return far.then_some(trick);
         }
         let down = self.down.map(|down| down.trick);
         down.filter(|trick| *trick != Trick::default())
@@ -445,11 +468,18 @@ impl Tricks {
             // Forward may just be the way they stood.
             let big = air.time + air.left > t.big && (i == 0 || stick[1] < 0.0);
             let start = over[i] && (self.fresh[i] || (meant || big) && early);
-            if free && start && air.left > t.ahead {
+            let long = air.time + air.left;
+            let room = air.left > t.ahead && (i == 0 || long > t.hop);
+            if free && start && room && !(self.on && self.asked[i]) {
                 if !self.on {
                     self.begin(s, air.up);
                 }
                 self.asked[i] = true;
+                self.thrown[i] = t.throw[0];
+                // As a skier does who knows the jump: just fast enough to come round
+                // with the stick held for a good part of the way.
+                let round = TAU / fmax(air.left - t.throw[1], 0.1) * t.throw[2 + i];
+                self.fast[i] = clamp(round, t.slowest[i], t.fastest[i]);
             }
         }
         if !self.on {
@@ -470,8 +500,8 @@ impl Tricks {
         }
         self.on = true;
         self.asked = [false; 2];
-        self.aim = [None; 2];
         self.angle = [0.0; 2];
+        self.thrown = [0.0; 2];
         self.help = DVec3::ZERO;
         let skis = s.feet[0].pose.forward() + s.feet[1].pose.forward();
         self.way = s.velocity().reject_from(up).normalize_or(skis);
@@ -502,63 +532,70 @@ impl Tricks {
         self.rate = [0, 1].map(|i| whole.spin.dot(axes[i]));
         let tipping = whole.spin.dot(axes[2]);
 
-        let long = air.time + air.left;
-        let [gather, over, home, firm, soft] = t.help;
+        let [spins, flips, level, firm, soft] = t.help;
         let mut tuck: f64 = 0.0;
-        let mut want = [0.0; 2];
-        let mut most = [gather, over];
+        let mut arms = CHEST;
+        let mut help = [0.0; 2];
+        // The long axis goes over with a flip, and a spin about it with that.
+        let along = -self.up.cross(self.spin) * self.rate[0];
+        let miss = |to: f64, now: f64, i: usize| {
+            (to - now) * firm + (along - whole.free()).dot(axes[i])
+        };
         for i in 0..2 {
-            let near = air.left < fmin(t.near[i], t.near_share * long);
+            let (angle, rate) = (self.angle[i], self.rate[i]);
+            if !self.asked[i] {
+                let to = clamp(-3.0 * angle, -1.5, 1.5);
+                help[i] = clamp(miss(to, rate, i), -level, level);
+                continue;
+            }
             let share = fmax(fabs(stick[i]) - t.from, 0.0) / (1.0 - t.from);
             let way = stick[i].signum();
-            let step = [PI, TAU][i];
-            let next = way * step * libm::ceil(way * self.angle[i] / step + 0.05);
-            let first = fabs(self.angle[i]) < 0.5 * step;
-            // Spins land backwards as well. A flip has to come all the way round.
-            let spare = air.left + if first { t.close } else { -t.spare };
-            let no_time = i == 1 && takes(t, i, next - self.angle[i], self.rate[i]) > spare;
-            if self.asked[i] && share > 0.0 && !near && (first || !no_time) {
-                self.aim[i] = None;
-                let to_go = fabs(next - self.angle[i]);
-                // A short flight takes a quicker turn. One that would not come round
-                // even so is no more than a lean, and back.
-                let hurry = to_go / fmax(air.left - t.spare, 0.1);
-                if no_time {
-                    let to = way * t.leans;
-                    want[i] = clamp(4.0 * (to - self.angle[i]), -2.0, 2.0);
-                    continue;
-                }
-                let hurry = if i == 1 { hurry } else { 0.0 };
-                want[i] = way * share * clamp(hurry, t.pace[i], t.hurry[i]);
-                // Against the turn it opens up.
-                if want[i] * self.rate[i] >= 0.0 {
-                    tuck = fmax(tuck, share * t.tuck[i]);
-                }
+            self.thrown[i] = if share > 0.0 {
+                fmax(self.thrown[i] - dt, 0.0)
             } else {
-                let best = || choose(t, i, self.angle[i], self.rate[i], air.left);
-                let aim = self.aim[i].unwrap_or_else(best);
-                self.aim[i] = Some(aim);
-                most[i] = home;
-                let to_go = aim - self.angle[i];
-                // As fast as can still be stopped in time.
-                let quick = fmin(6.0 * fabs(to_go), sqrt(1.2 * home * fabs(to_go)));
-                let back = to_go * self.rate[i] < 0.0 || fabs(self.rate[i]) < t.back;
-                want[i] = to_go.signum() * fmin(quick, if back { t.back } else { t.home[i] });
-                // Too slow to get there: stay tucked a little longer.
-                let late = fabs(to_go) - fabs(self.rate[i]) * air.left;
-                tuck = fmax(tuck, t.tuck[i] * smoothstep(0.3, 1.2, late));
+                0.0
+            };
+            let along = share > 0.0 && way * rate > -0.5;
+            let held = if along { share } else { 0.0 };
+            // What gives the turn its momentum. After that it stays as it is.
+            // Still stretched out, the same momentum is less speed.
+            let now = axes[i].dot(whole.inertia * axes[i]);
+            let fast = self.fast[i] * fmin(t.tight[i] / now, 1.0);
+            let short = way * miss(way * share * fast, rate, i);
+            if self.thrown[i] > 0.0 {
+                help[i] = way * clamp(short, 0.0, [spins, flips][i]);
+            } else {
+                help[i] = clamp(miss(rate, rate, i), -level, level);
+            }
+            let mut good = 0.0;
+            if air.left < t.near && air.time > t.near {
+                // Where it ends if nobody does anything.
+                let ends = angle + rate * air.left;
+                let step = [PI, TAU][i];
+                let aim = libm::round(ends / step) * step;
+                let [most, full, none] = t.tidy[i];
+                good = 1.0 - smoothstep(full, none, fabs(ends - aim));
+                // On the way it goes, and never back.
+                let to = (aim - angle) * rate.signum() / fmax(air.left, 0.1);
+                let to = rate.signum() * fmax(to, 0.0);
+                help[i] += clamp((to - rate) * firm, -most, most) * good;
+            }
+            // Legs out for a landing that is going to work.
+            let ready = good * (1.0 - smoothstep(0.15, 0.3, air.left));
+            tuck = fmax(tuck, t.tuck[i] * held * (1.0 - ready));
+            if i == 0 {
+                arms = lerp(t.arms[1], t.arms[0], held);
             }
         }
         self.tuck += clamp(tuck - self.tuck, -t.tuck[2] * dt, t.tuck[2] * dt);
+        let now = self.arms.unwrap_or(CHEST);
+        self.arms = Some(now + clamp(arms - now, -10.0 * dt, 10.0 * dt));
 
         let free = whole.free();
-        // The long axis goes over with a flip, and a spin about it with that.
-        let along = -self.up.cross(self.spin) * self.rate[0];
-        let miss = |to: f64, now: f64, i: usize| (to - now) * firm + (along - free).dot(axes[i]);
         let upright = clamp(-t.level[0] * tipped, -t.level[1], t.level[1]);
-        let help = axes[0] * clamp(miss(want[0], self.rate[0], 0), -most[0], most[0])
-            + axes[1] * clamp(miss(want[1], self.rate[1], 1), -most[1], most[1])
-            + axes[2] * clamp(miss(upright, tipping, 2), -home, home);
+        let help = axes[0] * help[0]
+            + axes[1] * help[1]
+            + axes[2] * clamp(miss(upright, tipping, 2), -level, level);
         self.help += (help - self.help) * (1.0 - exp(-dt / soft));
         self.more = free + self.help;
     }
@@ -576,7 +613,6 @@ impl Tricks {
         let t = &s.tune.tricks;
         let meant = [self.popped > 0.0; 2];
         let may = free && !s.ride.on() && (0..2).any(|i| over[i] && meant[i]);
-        self.spin = Whole::of(s).spin; // DBG
         let now = may && lip_within(s, terrain, t.push_off[0]);
         for i in 0..2 {
             let to = if now && over[i] && meant[i] {
@@ -602,6 +638,8 @@ impl Tricks {
     fn settle(&mut self, s: &Skier, dt: f64) {
         self.more = DVec3::ZERO;
         self.round = None;
+        self.lost = 0.0;
+        self.arms = (self.arms).map(|now| now + clamp(CHEST - now, -8.0 * dt, 8.0 * dt));
         let Some(mut down) = self.down else {
             return;
         };
@@ -626,10 +664,17 @@ impl Tricks {
         let left = 1.0 - smoothstep(0.6 * t.caught[0], t.caught[0], down.time);
         let tipping = whole.spin - n * round;
         let right = up.cross(n) * t.caught[1] - tipping * t.caught[2];
-        self.more = right.clamp_length_max(t.caught[3]) * left;
-        if fabs(skew) > 0.3 {
+        let near = 1.0 - smoothstep(t.saved[0], t.saved[1], tilt);
+        self.more = right.clamp_length_max(t.caught[3]) * (left * near);
+        self.lost = smoothstep(t.saved[1], t.saved[2], tilt);
+        // Backwards they keep turning until they look ahead again. Straight across
+        // the path nobody helps.
+        if down.time < 0.05 && PI - fabs(skew) < t.slide[3] {
+            down.back = true;
+        }
+        if down.back && fabs(skew) > 0.3 {
             // On round the way they came, not back.
-            let [quick, fastest, most] = t.slide;
+            let [quick, fastest, most, _] = t.slide;
             let to_go = if fabs(skew) > 2.0 && skew * down.way > 0.0 {
                 TAU - fabs(skew)
             } else {
@@ -721,33 +766,4 @@ fn named(t: &TrickTuning, angle: [f64; 2]) -> Trick {
         },
         flips: libm::round(angle[1] / TAU) as i8,
     }
-}
-
-/// The best landing for a turn that is this far and this fast, `left` seconds before
-/// the snow: any whole flip, and for a spin also a half.
-fn choose(t: &TrickTuning, i: usize, angle: f64, rate: f64, left: f64) -> f64 {
-    let step = [PI, TAU][i];
-    let from = angle + rate * t.coast;
-    let first = libm::floor(from / step);
-    let cost = |n: f64| {
-        let backward = i == 0 && n as i64 % 2 != 0;
-        let late = takes(t, i, n * step - angle, rate) - left;
-        fabs(n * step - from) + 20.0 * fmax(late, 0.0) + if backward { t.backward } else { 0.0 }
-    };
-    let best = [first - 1.0, first + 1.0, first + 2.0]
-        .into_iter()
-        .fold(first, |a, b| if cost(b) < cost(a) { b } else { a });
-    best * step
-}
-
-/// How long it takes to turn this much further and stop there, s.
-fn takes(t: &TrickTuning, i: usize, far: f64, rate: f64) -> f64 {
-    let rate = rate * far.signum();
-    let far = fabs(far);
-    let [up, down] = [t.help[i], t.help[2]];
-    // Up to some pace and down again.
-    let top = sqrt(fmax((far + rate * rate / (2.0 * up)) * 2.0 * up * down / (up + down), 0.0));
-    let top = clamp(top, fabs(rate), fmax(t.hurry[i], fabs(rate)));
-    let ends = (top * top - rate * rate) / (2.0 * up) + top * top / (2.0 * down);
-    (top - rate) / up + top / down + fmax(far - ends, 0.0) / top.max(1.0)
 }

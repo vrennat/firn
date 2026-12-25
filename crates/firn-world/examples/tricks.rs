@@ -1,13 +1,12 @@
 //! Robots try spins and flips over every jump of the park:
 //! `cargo run --release -p firn-world --example tricks`.
-//! `TRIES=20` sets how often each, `SHIFT=-0.3` pushes the stick earlier, `TRACE=lane,part,spin,flip` prints one flight.
+//! `TRIES=20` sets how often each, `TRACE=lane,part,spin,flip,let go` prints one flight.
 
 use firn_sim::math::Pcg32;
-use firn_sim::skier::Landed;
 use firn_sim::snow::SnowTuning;
 use firn_sim::weather::presets;
 use firn_world::park::line::Sort;
-use firn_world::park::stunt::{Stunt, attempt, thumbs};
+use firn_world::park::stunt::{Stunt, attempt, thumbs, window};
 use firn_world::park::trial::share;
 use firn_world::{World, mountain};
 
@@ -24,7 +23,7 @@ fn main() {
             pace: 1.0,
             pop: true,
             push: set("PUSH").and_then(|v| v.parse().ok()).unwrap_or(0.05),
-            holds: n.len() > 4,
+            until: n.get(4).copied().unwrap_or(9.0),
             ..Stunt::default()
         };
         let mut tick = 0;
@@ -63,79 +62,62 @@ fn main() {
         println!("{told:?}");
         return;
     }
-    let tries = set("TRIES").and_then(|v| v.parse().ok()).unwrap_or(12);
-    let earlier: f64 = set("SHIFT").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let stunts: [(&str, f64, f64); 9] = [
-        ("jump", 0., 0.),
-        ("360", 1., 0.),
-        ("720", -2., 0.),
-        ("backflip", 0., -1.),
-        ("frontflip", 0., 1.),
-        ("double back", 0., -2.),
-        ("180", 0.5, 0.),
-        ("held spin", 9., 0.),
-        ("held flip", 0., -9.),
-    ];
-    let jobs: Vec<_> = tracks
+    let jumps: Vec<_> = tracks
         .iter()
         .flat_map(|t| (0..t.features().len()).map(move |i| (t, i)))
         .filter(|(t, i)| matches!(t.features()[*i].sort, Sort::Jump(_)))
-        .flat_map(|(t, i)| stunts.iter().map(move |s| (t, i, s)))
         .collect();
-    let told = share(&jobs, |(track, i, (_, spin, flip))| {
-        let mut rng = Pcg32::new(7, *i as u64);
-        (0..tries)
-            .map(|_| {
-                let stunt = Stunt {
-                    spin: *spin,
-                    flip: *flip,
-                    holds: spin.abs() + flip.abs() > 5.0,
-                    ..Stunt::default()
-                };
-                let mut stunt = thumbs(&mut rng, stunt);
-                stunt.push += earlier;
-                attempt(&world, track, *i, &stunt, |_| {})
-            })
-            .collect::<Vec<_>>()
-    });
-    println!("clean/sketchy/bail/other fall/no trick, share that did the turns asked for");
-    for (jobs, told) in jobs.chunks(stunts.len()).zip(told.chunks(stunts.len())) {
-        let air = told[0].iter().map(|t| t.air).sum::<f64>() / tries as f64;
-        print!("{:20} air {air:.2}", jobs[0].0.features()[jobs[0].1].name);
-        for ((_, _, (name, spin, flip)), told) in jobs.iter().zip(told) {
-            let how = |l: Landed| {
-                told.iter()
-                    .filter(|t| t.over.is_some_and(|o| o.1 == l))
-                    .count()
+    let tries = set("TRIES").and_then(|v| v.parse().ok()).unwrap_or(5);
+    let late = [-0.5, -0.3, -0.15, 0.0, 0.15, 0.3, 0.5];
+    for (name, spin, flip) in [
+        ("backflip", 0., -1.),
+        ("frontflip", 0., 1.),
+        ("360", 1., 0.),
+        ("180", 0.5, 0.),
+    ] {
+        println!("\n{name}: stands out of {tries}, let go too early or late by {late:?} s, or held");
+        let told = share(&jumps, |(track, i)| {
+            let mut rng = Pcg32::new(7, *i as u64);
+            let stunt = Stunt {
+                spin,
+                flip,
+                pace: 1.0,
+                pop: true,
+                push: 0.0,
+                ..Stunt::default()
             };
-            let none = |fell| {
-                let none = told.iter().filter(|t| t.over.is_none() && t.fell == fell);
-                none.count()
-            };
-            let right = told.iter().filter(|t| {
-                t.over.is_some_and(|(k, l)| {
-                    0.5 * f64::from(k.spins) == *spin
-                        && f64::from(k.flips) == *flip
-                        && l != Landed::Bail
-                })
-            });
-            let later = told
-                .iter()
-                .filter(|t| t.fell && t.over.is_some_and(|o| o.1 != Landed::Bail));
-            print!(
-                " | {name} {}/{}/{}/{}/{} {:.0}%{}",
-                how(Landed::Clean),
-                how(Landed::Sketchy),
-                how(Landed::Bail),
-                none(true),
-                none(false),
-                100.0 * right.count() as f64 / tries as f64,
-                match later.count() {
-                    0 => String::new(),
-                    n => format!(" fell after {n}"),
+            let air = attempt(&world, track, *i, &Stunt { spin: 0., flip: 0., ..stunt }, |_| {}).air;
+            let best = window(&world, track, *i, &stunt);
+            // Without a good moment, the end of a flip that is far too short.
+            let until = best.map_or(0.8 * air, |b| b[0]);
+            let row = late.map(Some).into_iter().chain([None]).map(|late| {
+                let mut sums = [0; 2];
+                for _ in 0..tries {
+                    let mut thumb = thumbs(&mut rng, stunt);
+                    thumb.until = until + late.unwrap_or(0.0);
+                    thumb.holds = late.is_none();
+                    let told = attempt(&world, track, *i, &thumb, |_| {});
+                    sums[0] += usize::from(!told.fell);
+                    let right = told.over.is_some_and(|(trick, _)| trick == stunt.trick());
+                    sums[1] += usize::from(!told.fell && right);
                 }
-            );
+                sums
+            });
+            (air, best, row.collect::<Vec<_>>())
+        });
+        let mut rows: Vec<_> = jumps.iter().zip(told).collect();
+        rows.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
+        for ((track, i), (air, best, row)) in rows {
+            let window = best.map_or("never".into(), |[at, long]| format!("{at:.2} +-{:.2}", 0.5 * long));
+            print!("{:18} air {air:.2} s, let go at {window:12} |", track.features()[*i].name);
+            for [stood, right] in row {
+                // Standing after some other trick shows in brackets.
+                match stood - right {
+                    0 => print!("  {right}    "),
+                    n => print!("  {right}({n}) "),
+                }
+            }
+            println!();
         }
-        println!();
     }
 }

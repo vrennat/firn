@@ -98,6 +98,21 @@ pub struct Hand {
     pub catch: DVec3,
 }
 
+impl Hand {
+    /// Only this share of it.
+    pub(super) fn eased(self, share: f64) -> Self {
+        Self {
+            push: self.push * share,
+            pelvis: self.pelvis * share,
+            upper: self.upper * share,
+            skis: self.skis * share,
+            hold: self.hold * share,
+            guide: self.guide * share,
+            catch: self.catch * share,
+        }
+    }
+}
+
 /// Bends the path and slows a stop as far as the snow falls short.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Guide {
