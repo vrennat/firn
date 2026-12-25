@@ -19,8 +19,9 @@ const AHEAD: u32 = 400;
 /// Messages sent in one go, and how often, s. Four of them bring 700 cuts a second.
 const BATCH: usize = 4;
 const EVERY: f64 = 0.05;
-/// Without any news for so long they are sent again, s.
-const AGAIN: f64 = 1.;
+/// Without any news for so long they are sent again, s. News takes a quarter of a
+/// second on a poor network.
+const AGAIN: f64 = 0.5;
 /// How often it is said what has come, s: with news and without.
 const SAY: [f64; 2] = [0.1, 0.5];
 /// Cuts that may come near the other skier in a second, and how many more at once.

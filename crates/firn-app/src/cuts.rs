@@ -46,8 +46,6 @@ const PRESS: f64 = 500.;
 const END: f64 = 0.55;
 /// Between points pressed along a ski, across it, and as it slides sideways, m.
 const ALONG: f64 = 0.04;
-/// A ski that bends and tilts between two cuts sweeps this much more on each side, m.
-const WIDER: f64 = 0.0125;
 const ACROSS: f64 = 0.025;
 const ASIDE: f64 = 0.03;
 /// Snow does not change this close to the player's own skis, m, or where they are
@@ -289,7 +287,7 @@ impl Strip {
     /// Presses the track into the snow.
     pub fn press(&self, tiles: &mut SnowTiles) {
         let shape = SkiShape::preset(self.skis);
-        let (back, front) = (shape.rise_from_tail, shape.rise_from_tip);
+        let (back, front) = (-shape.tail(), shape.tip());
         let way = self.to.at().distance(self.from.at());
         let steps = (self.aside() / ASIDE).max(way / 0.5).ceil().max(1.) as u32;
         let points = ((back + front) / ALONG).ceil() as u32;
@@ -311,10 +309,21 @@ impl Strip {
             let scraped = mix(&scraped) as f32;
             for i in 0..=points {
                 let s = -back + (back + front) * f64::from(i) / f64::from(points);
-                let half = shape.half_width(s) + WIDER;
+                let half = shape.half_width(s);
                 let middle = at + forward * s - left * (0.5 * bend * s * s);
                 let end = depth[if s < 0. { 3 } else { 4 }];
-                let level = depth[1] + (end - depth[1]) * (s.abs() / END).min(1.);
+                // Deep snow also feels the ends of the ski, which curve up.
+                let from = if s < 0. {
+                    -shape.rise_from_tail
+                } else {
+                    shape.rise_from_tip
+                };
+                let rise = if s.abs() > from.abs() {
+                    shape.base(s) - shape.base(from)
+                } else {
+                    0.
+                };
+                let level = depth[1] + (end - depth[1]) * (s.abs() / END).min(1.) - rise;
                 let across = (2. * half / ACROSS).ceil() as u32;
                 for j in 0..=across {
                     let u = 1. - 2. * f64::from(j) / f64::from(across);

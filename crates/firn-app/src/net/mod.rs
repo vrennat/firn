@@ -80,6 +80,8 @@ pub enum Way {
     Join(String),
 }
 
+const OTHER_VERSION: &str = "Your friend has another version of Firn";
+
 /// What the player is told.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Company {
@@ -300,7 +302,8 @@ impl Net {
                     self.partner = Partner::default();
                     self.own_clothes = false;
                     self.tracks.meet();
-                    self.trouble = None;
+                    // Only a greeting shows that another version is no more.
+                    self.trouble = self.trouble.filter(|t| *t == OTHER_VERSION);
                     self.open = true;
                 }
                 Event::Closed => self.forget(),
@@ -312,7 +315,7 @@ impl Net {
                     Ok(message) => self.hear(message, game, now),
                     // The other one has to hear this too, so the link ends it.
                     Err(Bad::Version) => {
-                        self.trouble = Some("Your friend has another version of Firn");
+                        self.trouble = Some(OTHER_VERSION);
                     }
                     Err(Bad::Nonsense) => {
                         self.link.hang_up();

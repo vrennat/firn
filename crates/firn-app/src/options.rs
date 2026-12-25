@@ -400,7 +400,7 @@ mod tests {
                 assert_eq!(s, default, "{id:?} did not reset");
             }
         }
-        assert_eq!(seen.len(), 27);
+        assert_eq!(seen.len(), 28);
     }
 
     #[test]

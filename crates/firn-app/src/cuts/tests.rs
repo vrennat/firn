@@ -58,6 +58,27 @@ pub fn cells(tiles: &SnowTiles) -> std::collections::BTreeMap<(i32, i32), Cell> 
     out
 }
 
+/// How far the packed snow of two is apart in each cell where one of them has more
+/// than `least`, m. The edge of a track may fall on the next cell, so what counts is
+/// how far a depth is outside of those around the same place in the other snow.
+pub fn unlike(tiles: [&SnowTiles; 2], least: f32) -> Vec<f64> {
+    let all = tiles.map(cells);
+    let deep = |i: usize, x, z| all[i].get(&(x, z)).map_or(0., |c| c.packed);
+    let outside = |i: usize, (x, z): (i32, i32)| {
+        let own = deep(i, x, z);
+        let around = (-1..=1).flat_map(|a| (-1..=1).map(move |b| (a, b)));
+        let around = around.map(|(a, b)| deep(1 - i, x + a, z + b));
+        let (low, high) = around.fold((f32::MAX, 0_f32), |(l, h), v| (l.min(v), h.max(v)));
+        f64::from((low - own).max(own - high).max(0.))
+    };
+    let keys: std::collections::BTreeSet<_> = all[0].keys().chain(all[1].keys()).collect();
+    (keys
+        .into_iter()
+        .filter(|k| deep(0, k.0, k.1).max(deep(1, k.0, k.1)) > least))
+    .map(|k| outside(0, *k).max(outside(1, *k)))
+    .collect()
+}
+
 /// The snow of the one who skied against the snow of the one who got the cuts.
 #[test]
 fn a_track_that_was_sent_is_the_track_that_was_skied() {
@@ -114,6 +135,15 @@ fn a_track_that_was_sent_is_the_track_that_was_skied() {
             let own = f64::from(*s.to.pressed.iter().max().unwrap()) * FINE;
             most = most.max(own / cap);
         }
+        let mut near = unlike([real, &sent], shallow);
+        near.sort_by(f64::total_cmp);
+        let near = |share: f64| near[((near.len() - 1) as f64 * share) as usize] * 1e3;
+        println!(
+            "  with the cells around: {:.1}/{:.1}/{:.1} mm",
+            near(0.5),
+            near(0.9),
+            near(0.99)
+        );
         println!(
             "{name} {lane:?}: {} cuts, {pressed} cells, deepest {:.0} mm, off {:.1}/{:.1}/{:.1} mm \
              (median/90 %/99 %), missed {:.1} %, extra {:.1} %, loose {:.3} and {:.3} m3, \
@@ -129,6 +159,15 @@ fn a_track_that_was_sent_is_the_track_that_was_skied() {
             loose(&b),
             most,
         );
+        // A few mm on firm snow, and the walls of a trench within a cell in powder.
+        let (some, many) = if lane == Lane::Powder {
+            (3., 40.)
+        } else {
+            (2., 4.)
+        };
+        assert!(near(0.5) < some && near(0.9) < many, "{name} {lane:?}");
+        assert!((missed as f64) < 0.05 * pressed as f64, "{name} {lane:?}");
+        assert!(most < 1., "{name} {lane:?}: a real track is cut short");
     }
 }
 

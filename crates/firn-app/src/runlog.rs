@@ -722,7 +722,8 @@ mod tests {
                 if with && i % 3 == 0 {
                     // Right across the way, a little ahead.
                     let s = game.ride.snapshot();
-                    let at = s.com + s.velocity * 0.5;
+                    let at = s.com
+                        + s.velocity.normalize_or(DVec3::Z) * s.velocity.length().max(8.) * 0.5;
                     let across = DVec3::new(0.7, 0., 0.7);
                     let strips = crate::cuts::tests::line(at - across, at + across);
                     game.ride.follow(strips, true);
