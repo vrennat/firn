@@ -2,7 +2,8 @@
 //! every piece from the age of its parcel, so a still needs no warm-up frames,
 //! find out how the spray shades itself, and put its puffs in order. The puffs
 //! are drawn soft, far to near, over the world and the solid grains, and into
-//! the near shadow map as well.
+//! the near shadow map as well. What others hide or what would only fill the
+//! lens is left out, for the cost is in the pixels painted over and over.
 use crate::{
     camera::View,
     light::*,
@@ -12,7 +13,7 @@ use crate::{
     spray::{self, Burst, FRAME_LIMIT, SIDE, Seed, SprayLooks},
 };
 use firn_sim::{
-    snapshot::Snapshot,
+    snapshot::{RagdollBone, SkierMode, Snapshot},
     snow::{Spray, Thrown},
     terrain::Terrain,
 };
@@ -39,6 +40,8 @@ pub struct Particles {
     pub looks: SprayLooks,
     seeds: Buffer,
     indirect: Buffer,
+    /// Corners of the two triangles that every piece is drawn as.
+    square: Buffer,
     grid: Buffer,
     bins: Buffer,
     #[cfg(test)]
@@ -64,14 +67,28 @@ pub struct Subject {
     pub hip: DVec3,
     pub head: DVec3,
     pub velocity: DVec3,
+    /// How far around the line from hip to head the snow in front is thin, m.
+    pub clear: f64,
 }
 
 impl Subject {
     pub fn of(s: &Snapshot) -> Self {
+        const STANDING: f64 = 0.16;
+        // Arms and legs point anywhere, and he is in the middle of the snow he throws.
+        const FALLEN: f64 = 0.5;
+        if s.mode == SkierMode::Crashed {
+            return Self {
+                hip: s.ragdoll[RagdollBone::Pelvis as usize].p,
+                head: s.ragdoll[RagdollBone::Head as usize].p,
+                velocity: s.velocity,
+                clear: FALLEN + (STANDING - FALLEN) * s.rise,
+            };
+        }
         Self {
             hip: s.com - DVec3::Y * 0.1,
             head: s.com + DVec3::Y * 0.7,
             velocity: s.velocity,
+            clear: STANDING,
         }
     }
 }
@@ -92,9 +109,12 @@ impl Particles {
         );
         let indirect = buffer(
             d,
-            32,
+            40,
             BufferUsages::INDIRECT | BufferUsages::STORAGE | BufferUsages::COPY_SRC,
         );
+        let square = buffer(d, 12, BufferUsages::INDEX);
+        g.queue
+            .write_buffer(&square, 0, bytemuck::cast_slice(&[0u16, 1, 2, 2, 1, 3]));
         let params = buffer(d, 128, BufferUsages::UNIFORM);
         let cells = CELLS.iter().product::<usize>();
         let grid = buffer(d, 32 + 4 * cells, BufferUsages::STORAGE);
@@ -217,6 +237,7 @@ impl Particles {
             pieces: [puffs, grains, order],
             seeds,
             indirect,
+            square,
             grid,
             bins,
             params,
@@ -317,7 +338,7 @@ impl Particles {
             Vec4::new(0., 0., c.plume, 0.),
             Vec4::new(wind.x, wind.z, 0., 0.),
             from_eye(subject.hip).extend(1.),
-            from_eye(subject.head).extend(0.),
+            from_eye(subject.head).extend(subject.clear as f32),
             sun.extend(0.),
             view.direction.as_vec3().extend(0.),
         ];
@@ -326,7 +347,7 @@ impl Particles {
         g.queue.write_buffer(
             &self.indirect,
             0,
-            bytemuck::cast_slice(&[6u32, 0, 0, 0, 6, 0, 0, 0]),
+            bytemuck::cast_slice(&[6u32, 0, 0, 0, 0, 6, 0, 0, 0, 0]),
         );
         // The snow trails behind the skier, so most cells do too. They keep to a
         // raster in the world, or the light would crawl over the spray.
@@ -366,7 +387,8 @@ impl Particles {
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, &self.empty, &[]);
         pass.set_bind_group(2, &self.drawn, &[]);
-        pass.draw_indirect(&self.indirect, 0);
+        pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
+        pass.draw_indexed_indirect(&self.indirect, 0);
     }
 
     pub fn draw(&self, pass: &mut RenderPass, scene: &BindGroup, light: &Light) {
@@ -377,9 +399,10 @@ impl Particles {
             a: -VEIL,
             ..Color::TRANSPARENT
         });
-        for (pipe, at) in [(&self.grain, 16), (&self.puff, 0)] {
+        pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
+        for (pipe, at) in [(&self.grain, 20), (&self.puff, 0)] {
             pass.set_pipeline(pipe);
-            pass.draw_indirect(&self.indirect, at);
+            pass.draw_indexed_indirect(&self.indirect, at);
         }
     }
 }
@@ -439,6 +462,24 @@ mod tests {
     }
 
     impl Placed {
+        /// The puffs that the camera draws. The others are buried behind them.
+        fn drawn(&self) -> impl Iterator<Item = &[Vec4; 4]> {
+            self.puffs.iter().filter(|p| p[3].w >= 0.)
+        }
+
+        /// Snow within `r` of a point, as seen from the camera.
+        fn over(&self, point: DVec3, r: f32) -> f32 {
+            let back = (point - self.eye).as_vec3();
+            (self.drawn())
+                .filter(|p| {
+                    let q = p[0].truncate();
+                    let near = q.dot(back.normalize());
+                    near > 0. && (q * back.length() / near).distance(back) < r
+                })
+                .map(|p| p[1].x)
+                .sum()
+        }
+
         /// Heights of the puffs and of the grains above the snow.
         fn heights(&self, hill: &TestHill) -> [Vec<f64>; 2] {
             let over = |p: Vec3| {
@@ -454,8 +495,20 @@ mod tests {
 
     /// Throws 70 ms of a hard stop, up and to the side.
     fn throw(g: &Gpu, p: &mut Particles, hill: &TestHill, at: DVec3, mass: f64) {
+        throw_steps(g, p, hill, at, mass, 5);
+    }
+
+    /// Throws a number of steps of 14 ms, the last of them at time 0.
+    fn throw_steps(
+        g: &Gpu,
+        p: &mut Particles,
+        hill: &TestHill,
+        at: DVec3,
+        mass: f64,
+        steps: usize,
+    ) {
         let edge = [at + DVec3::Z * 0.4, at - DVec3::Z * 0.4];
-        let throw = |i: u32| {
+        let throw = |i: usize| {
             let parcel = Parcel {
                 position: at,
                 velocity: DVec3::new(4.5, 2.5, 1.),
@@ -469,19 +522,38 @@ mod tests {
                 previous_edge: edge,
                 span: 0.014,
             };
-            (f64::from(i) * 0.014 - 0.056, thrown)
+            (i as f64 * -0.014, thrown)
         };
         p.clear();
         p.emit_timed(
             &g.queue,
             hill,
-            (0..5).map(throw).collect::<Vec<_>>().into_iter(),
+            (0..steps).rev().map(throw).collect::<Vec<_>>().into_iter(),
         );
     }
 
     /// Snow `age` seconds after a ski threw it at `at`, with a skier whose hip
     /// is at `hip`.
     fn placed(g: &Gpu, p: &Particles, hill: &TestHill, at: DVec3, age: f64, hip: DVec3) -> Placed {
+        let subject = Subject {
+            hip,
+            head: hip + DVec3::Y,
+            velocity: DVec3::ZERO,
+            clear: 0.16,
+        };
+        let eye = at + DVec3::new(0., 2., -4.);
+        seen(g, p, hill, [eye, at], age, subject)
+    }
+
+    /// The same from an `eye` that looks at a point.
+    fn seen(
+        g: &Gpu,
+        p: &Particles,
+        hill: &TestHill,
+        [eye, at]: [DVec3; 2],
+        age: f64,
+        subject: Subject,
+    ) -> Placed {
         let cfg = Settings {
             snowfall: 0.,
             storm: 0.,
@@ -490,18 +562,12 @@ mod tests {
             particles: 1.,
             ..Settings::default()
         };
-        let eye = at + DVec3::new(0., 2., -4.);
         let view = View {
             eye,
             direction: (at - eye).normalize(),
             ..Default::default()
         };
         let mut enc = g.device.create_command_encoder(&Default::default());
-        let subject = Subject {
-            hip,
-            head: hip + DVec3::Y,
-            velocity: DVec3::ZERO,
-        };
         p.place(
             g,
             &mut enc,
@@ -543,7 +609,7 @@ mod tests {
                 .as_chunks::<FLAKE>()
                 .0
                 .iter()
-                .take(draws[5] as usize)
+                .take(draws[6] as usize)
                 .map(|f| bytemuck::pod_read_unaligned(&f[..12]))
                 .collect(),
             order: read(&copies[3])
@@ -637,7 +703,7 @@ mod tests {
         assert!(aside.puffs.len() > 100 && each.iter().copied().eq(0..each.len() as u32));
 
         // The third of the puffs next to the sun against the third behind them.
-        let mut lit: Vec<[f32; 2]> = (aside.puffs.iter())
+        let mut lit: Vec<[f32; 2]> = (aside.drawn())
             .map(|p| [p[0].truncate().dot(sun()), p[3].w])
             .collect();
         lit.sort_by(|a, b| a[0].total_cmp(&b[0]));
@@ -654,18 +720,102 @@ mod tests {
         }
         let hip = aside.eye + middle.as_dvec3() * 1.25 - DVec3::Y * 0.5;
         let covered = placed(&gpu, &p, &hill, at, 0.25, hip);
-        let back = (hip + DVec3::Y * 0.5 - aside.eye).as_vec3();
-        let cover = |all: &Placed| -> f32 {
-            (all.puffs.iter())
-                .filter(|p| {
-                    let q = p[0].truncate();
-                    (q * back.length() / q.dot(back.normalize())).distance(back) < 0.2
-                })
-                .map(|p| p[1].x)
-                .sum()
-        };
-        let (shown, hidden) = (cover(&covered), cover(&aside));
+        let back = hip + DVec3::Y * 0.5;
+        let (shown, hidden) = (covered.over(back, 0.2), aside.over(back, 0.2));
         println!("snow over the back {shown:.2}, without a skier there {hidden:.2}");
         assert!(hidden > 2. && shown < 0.25 * hidden, "{shown} of {hidden}");
+    }
+
+    /// A fall in powder hid the skier in the snow that he threw up himself.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_fallen_skier_shows_through_the_snow() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        at.y = hill.height(at.x, at.z) + 0.02;
+        throw(&gpu, &mut p, &hill, at, 0.3);
+        // He lies across the view behind the snow. The centre of mass, which stands for a skier
+        // on his feet, says little about where that is.
+        let hip = at + DVec3::new(0.8, 0.4, 1.);
+        let mut s = Snapshot {
+            mode: SkierMode::Crashed,
+            com: hip + DVec3::new(0., 0.5, 0.5),
+            ..Default::default()
+        };
+        s.ragdoll[RagdollBone::Pelvis as usize].p = hip;
+        s.ragdoll[RagdollBone::Head as usize].p = hip + DVec3::X * 0.7;
+        let eye = at + DVec3::new(0., 2., -4.);
+        let from = |s: &Snapshot| seen(&gpu, &p, &hill, [eye, at], 0.25, Subject::of(s));
+        let lying = from(&s);
+        s.com.x -= 6.;
+        s.mode = SkierMode::Skiing;
+        let away = from(&s);
+        for (part, spot) in [("hip", 0.), ("chest", 0.35), ("head", 0.7)] {
+            let spot = hip + DVec3::X * spot;
+            // As wide as arms and legs reach.
+            let (shown, hidden) = (lying.over(spot, 0.4), away.over(spot, 0.4));
+            println!("snow over the {part} {shown:.2}, without a skier there {hidden:.2}");
+            assert!(
+                hidden > 2. && shown < 0.1 * hidden,
+                "{part}: {shown} of {hidden}"
+            );
+        }
+    }
+
+    /// Thick snow near the camera more than doubled the time for a picture: it was
+    /// painted over many times with puffs that others then hid.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn thick_snow_is_not_painted_over_and_over() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        at.y = hill.height(at.x, at.z) + 0.02;
+        throw_steps(&gpu, &mut p, &hill, at, 0.3, 40);
+        let nobody = Subject {
+            hip: at - DVec3::X * 3.,
+            head: at - DVec3::X * 3. + DVec3::Y,
+            velocity: DVec3::ZERO,
+            clear: 0.16,
+        };
+        let eye = at + DVec3::new(0., 2., -4.);
+        let far = seen(&gpu, &p, &hill, [eye, at], 0.1, nobody);
+        let middle = far.puffs.iter().map(|p| p[0].truncate()).sum::<Vec3>();
+        let body = eye + (middle / far.puffs.len() as f32).as_dvec3();
+        let look = |back: f64| {
+            let eye = body + DVec3::new(0., 0.4, -back);
+            let all = seen(&gpu, &p, &hill, [eye, body], 0.1, nobody);
+            // Puffs over each point of the picture, on average over 20 degrees round its middle.
+            let round = 0.18f32;
+            let layers = (all.drawn())
+                .map(|p| {
+                    let q = p[0].truncate();
+                    let deep = q.dot(all.ahead);
+                    let wide = p[0].w / deep;
+                    let off = (q / deep).distance(all.ahead);
+                    if off < round {
+                        (wide / round).powi(2)
+                    } else {
+                        0.
+                    }
+                })
+                .sum::<f32>();
+            let over = all.over(body, 0.15);
+            println!(
+                "from {back} m: {layers:.1} layers, {} of {} puffs drawn, {over:.1} over the middle",
+                all.drawn().count(),
+                all.puffs.len()
+            );
+            assert!(over > 1., "the snow is gone from {back} m");
+            layers
+        };
+        let (near, far) = (look(2.), look(4.));
+        // 23 and 52 now. 155 from 2 m without the limit near the lens, and 113 from 4 m if all
+        // that is buried were drawn as well.
+        assert!(near < 60., "{near:.0} layers from 2 m");
+        assert!(far < 85., "{far:.0} layers from 4 m");
     }
 }

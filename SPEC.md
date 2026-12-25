@@ -1064,6 +1064,12 @@ look like the run.
   running is told apart from what it cuts (`run` in the table).
 - **The skier stays readable.** Puffs between the camera and the skier's back and
   head are thin, and creases of what stands behind the spray do not show in it.
+  In a fall the gap follows the body, however it lies, and is wide enough for
+  arms and legs.
+- **Cost.** At most 0.5 ms of graphics time on average and 1 ms in the thickest
+  second, on an M4 Pro at 1512×982. What costs is painting the same pixels again
+  and again, so puffs that others bury are left out, near the camera only some
+  are drawn, and of very faint ones a few stand for all.
 - **Landings and falls.** Both skis push snow out to the sides as they come
   down, more the harder the landing and the softer the snow. The many blows of
   a fall are joined to at most 14 bursts a frame that keep the snow and push.

@@ -37,7 +37,7 @@ const TILE = .62;
 @group(2) @binding(4) var crumbs: texture_2d<f32>;
 @group(2) @binding(5) var wrap: sampler;
 
-const QUAD = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1));
+const QUAD = array<vec2f, 4>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, 1));
 
 // Height change by skiers at a point of the hill, as fine as ring `l` shows it.
 fn dug(p: vec2f, l: i32) -> f32 {
@@ -170,17 +170,34 @@ fn body(i: u32, f: Puff, right: vec3f, up: vec3f) -> Soft {
     return out;
 }
 
+fn nothing() -> Soft {
+    var out: Soft;
+    out.pos = hidden();
+    return out;
+}
+
 @vertex fn puff(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Soft {
     let f = puffs[order[instance]];
+    if f.light.w < 0. {
+        return nothing();
+    }
     var out = body(i, f, normalize(frame.inverse[0].xyz), normalize(frame.inverse[1].xyz));
-    out.light.w *= openSun(f.p.xyz);
+    if out.how.x >= .01 {
+        out.light.w *= openSun(f.p.xyz);
+    }
     return out;
 }
 
 // The same puffs seen from the sun.
 @vertex fn puff_shadow(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Soft {
+    // Half of them, each twice as thick, make the same shadow.
+    var f = puffs[instance];
+    if fract(f.info.y * 37.3) < .5 {
+        return nothing();
+    }
+    f.info.x *= 2.;
     let x = normalize(cross(frame.sun.xyz, vec3f(0., 1., 0.)));
-    return body(i, puffs[instance], x, cross(x, frame.sun.xyz));
+    return body(i, f, x, cross(x, frame.sun.xyz));
 }
 
 // 0 for a veil of grains, 1 for a handful of snow.

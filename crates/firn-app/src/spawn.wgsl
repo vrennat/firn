@@ -8,7 +8,8 @@ struct Config {
     counts: vec4f,
     wind: vec4f,
     windDir: vec4f,
-    // The skier's hip and head, from the eye. w: 1 if there is a skier to see.
+    // The skier's hip and head, from the eye. w: 1 if there is a skier to see, and how far around
+    // that line the snow in front of him is thin, m.
     hip: vec4f,
     head: vec4f,
     // Unit vectors: to the sun, and the way the camera looks.
@@ -38,7 +39,7 @@ struct Puff {
     // Velocity, and the share of the sky that reaches it.
     v: vec4f,
     // Outward from the body of the spray, shorter inside it, and the share of
-    // the sun that gets through the spray.
+    // the sun that gets through the spray. That is below 0 if the camera cannot see it.
     light: vec4f,
 }
 
@@ -69,13 +70,19 @@ const SIDE = vec3i(64, 32, 64);
 // Cells count optical depth for each metre, times this.
 const FIXED = 256.;
 const BINS = 256u;
+// Radius over distance from where on puffs near the lens are left out.
+const BROAD = .055;
+// Optical depth below which only some puffs are drawn.
+const FAINT = .16;
+// Optical depth that hides what is behind it.
+const BURIED = 3.;
 
 @group(0) @binding(0) var<uniform> cfg: Config;
 @group(0) @binding(1) var<storage, read> seeds: array<Seed>;
 @group(0) @binding(2) var<storage, read_write> puffs: array<Puff>;
 @group(0) @binding(3) var<storage, read_write> grains: array<Flake>;
-// Two indirect draws of six vertices: puffs, then the rest.
-@group(0) @binding(4) var<storage, read_write> indirect: array<atomic<u32>, 8>;
+// Two indexed draws of a square, five numbers each: puffs, then the rest.
+@group(0) @binding(4) var<storage, read_write> indirect: array<atomic<u32>, 10>;
 @group(0) @binding(5) var<storage, read_write> grid: Grid;
 @group(0) @binding(6) var<storage, read_write> bins: array<atomic<u32>, 256>;
 @group(0) @binding(7) var<storage, read_write> order: array<u32>;
@@ -102,7 +109,7 @@ fn open(p: vec3f) -> f32 {
     let q = p * reach / near;
     let spine = cfg.head.xyz - cfg.hip.xyz;
     let along = saturate(dot(q - cfg.hip.xyz, spine) / max(dot(spine, spine), .01));
-    return smoothstep(.16, .62, length(q - cfg.hip.xyz - spine * along));
+    return smoothstep(cfg.head.w, 1.35 * cfg.head.w + .4, length(q - cfg.hip.xyz - spine * along));
 }
 
 fn cell(at: vec3i) -> u32 {
@@ -150,10 +157,23 @@ fn thick(p: vec3f) -> f32 {
     return sum / FIXED;
 }
 
+// Near the lens a few puffs cover the picture, and all the others would be painted over them
+// again and again. The broader one looks, the fewer are drawn; the light still counts them.
+fn few(p: vec3f, r: f32) -> f32 {
+    let broad = BROAD * length(p) / r;
+    return min(1., broad * broad);
+}
+
+// Share of the snow at a point that is drawn. Against the lens it would cover the screen.
+fn clear(p: vec3f) -> f32 {
+    return smoothstep(.7, 2.4, length(p)) * mix(.05, 1., open(p));
+}
+
 fn soft(p: vec3f, r: f32, depth: f32, info: vec3f, v: vec3f) {
-    // Snow against the lens would cover the screen.
-    let seen = depth * smoothstep(.7, 2.4, length(p)) * mix(.05, 1., open(p));
     thicken(p, r, depth);
+    // Of faint ones a few stand for the rest as well.
+    let faint = depth * clear(p);
+    let seen = max(faint, FAINT) * saturate(6. * few(p, r) * min(1., faint / FAINT) - 5. * fract(info.x * 61.7));
     if seen <= .01 || dot(p, cfg.ahead.xyz) < -r {
         return;
     }
@@ -171,7 +191,7 @@ fn emit(f: Flake) {
     if flake.p.w < .00001 || flake.info.x <= .02 {
         return;
     }
-    grains[atomicAdd(&indirect[5], 1u)] = flake;
+    grains[atomicAdd(&indirect[6], 1u)] = flake;
 }
 
 fn thrown(i: u32, copies: u32) {
@@ -276,7 +296,7 @@ fn thrown(i: u32, copies: u32) {
     if kind == CLOD {
         radius = seed.sizes.y * (.4 + 1.5 * r.y * r.y * r.y);
     }
-    emit(Flake(vec4f(p, radius), vec4f(mix(.5, 1., open(p)), kind + wet * .5, r.x, 0.), vec4f(velocity, seed.throwing.w)));
+    emit(Flake(vec4f(p, radius), vec4f(mix(select(.5, .1, cfg.head.w > .3), 1., open(p)), kind + wet * .5, r.x, 0.), vec4f(velocity, seed.throwing.w)));
 }
 
 @compute @workgroup_size(64) fn spawn(@builtin(global_invocation_id) id: vec3u) {
@@ -330,6 +350,21 @@ fn count() -> u32 {
     }
     let p = puffs[id.x].p.xyz;
     let side = grid.corner.w;
+    // What lies behind snow that nothing shows through need not be drawn.
+    let far = length(p);
+    var front = 0.;
+    for (var k = 0; k < 14 && front < BURIED; k++) {
+        let q = p * (1. - (puffs[id.x].p.w + side * (1. + 1.6 * f32(k))) / far);
+        if dot(p, q) <= 0. {
+            break;
+        }
+        front += thick(q) * side * 1.6 * clear(q) * few(q, .25);
+    }
+    if front >= BURIED {
+        puffs[id.x].light.w = -1.;
+        atomicAdd(&bins[slice(p)], 1u);
+        return;
+    }
     // Out through the spray to the sun, in steps that grow.
     var through = 0.;
     var at = side * .9;
