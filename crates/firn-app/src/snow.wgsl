@@ -193,39 +193,48 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     return Tile(onScreen(p), p, normalize(vec3f(-data.y, 1, -data.z)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), data.wyz);
 }
 
-// One world-anchored facet per cell. Project its offset on the local
-// tangent plane. Differentiating the interpolated XZ instead gives a
-// singular Jacobian along partially covered triangles and lights whole cells.
-// On steep slopes (n.y < 0.72), blend XY/ZY coordinates to prevent stretching.
-fn crystals(w: vec3f, n: vec3f, v: vec3f, sun: vec3f, pixel: f32, scale: f32, density: f32, radius: f32) -> f32 {
-    let footprint = pixel * scale / max(.08, dot(n,v));
-    if footprint >= .19 || density <= 0. {return 0.;}
-    let plane = select(
-        select(w.zy, w.xy, abs(n.z) >= abs(n.x)),
-        w.xz,
-        abs(n.y) >= 0.72
-    );
+// Seam-free microfacet glint on one 2D projection plane.
+fn crystalPlane(plane: vec2f, n: vec3f, v: vec3f, sun: vec3f, pixel: f32, scale: f32, density: f32, radius: f32, isXZ: bool, useXY: bool) -> f32 {
     let q = plane * scale;
     let cell = floor(q);
     let h = hash(cell);
-    if h < 1.-density {return 0.;}
+    if h < 1. - density { return 0.; }
     let halfVec = normalize(v + sun);
     let angle = dot(halfVec, vec3f(h - .5, .42, hash(cell - 35.) - .5));
-    let glow = smoothstep(.78, 1., cos(angle * 26. + h * 96.));
-    if glow == 0. {return 0.;}
+    let glow = smoothstep(.80, 1., cos(angle * 28. + h * 96.));
+    if glow == 0. { return 0.; }
     let uv = fract(q);
     let dxz = (uv - .22 - .56 * vec2f(hash(cell + 31.), hash(cell - 58.))) / scale;
     let delta = select(
-        select(vec3f(0., dxz.y, dxz.x), vec3f(dxz.x, dxz.y, 0.), abs(n.z) >= abs(n.x)),
+        select(vec3f(0., dxz.y, dxz.x), vec3f(dxz.x, dxz.y, 0.), useXY),
         vec3f(dxz.x, -dot(n.xz, dxz) / max(.25, n.y), dxz.y),
-        abs(n.y) >= 0.72
+        isXZ
     );
-    let screen = delta - dot(delta,v)*v;
+    let screen = delta - dot(delta, v) * v;
     let r = abs(vec2f(dot(screen, normalize(frame.inverse[0].xyz)), dot(screen, normalize(frame.inverse[1].xyz)))) / max(.00001, pixel);
-    let core = exp(-dot(r,r) * 1.65 / (radius * radius));
-    let rays = .23 * smoothstep(.976,1.,h) * exp(-min(r.x,r.y)*2.5-max(r.x,r.y)*.42);
-    let edge = max(abs(uv.x-.5),abs(uv.y-.5));
-    return (core+rays) * glow * (1.-smoothstep(.34,.50,edge)) * (1.-smoothstep(.06,.19,footprint));
+    let core = exp(-dot(r, r) * 1.8 / (radius * radius));
+    let rays = .26 * smoothstep(.972, 1., h) * exp(-min(r.x, r.y) * 2.6 - max(r.x, r.y) * .45);
+    let edge = max(abs(uv.x - .5), abs(uv.y - .5));
+    return (core + rays) * glow * (1. - smoothstep(.34, .50, edge));
+}
+
+// Smoothly blends horizontal XZ and wall XY/ZY projections across 45 deg slopes
+// to eliminate axis-switching seams while staying fast.
+fn crystals(w: vec3f, n: vec3f, v: vec3f, sun: vec3f, pixel: f32, scale: f32, density: f32, radius: f32) -> f32 {
+    let footprint = pixel * scale / max(.08, dot(n, v));
+    if footprint >= .19 || density <= 0. { return 0.; }
+    let fade = 1. - smoothstep(.06, .19, footprint);
+    let flatW = smoothstep(.55, .80, abs(n.y));
+    var g = 0.;
+    if flatW > .01 {
+        g = max(g, crystalPlane(w.xz, n, v, sun, pixel, scale, density, radius, true, false) * flatW);
+    }
+    if flatW < .99 {
+        let useXY = abs(n.z) >= abs(n.x);
+        let wallPlane = select(w.zy, w.xy, useXY);
+        g = max(g, crystalPlane(wallPlane, n, v, sun, pixel, scale, density, radius, false, useXY) * (1. - flatW));
+    }
+    return g * fade;
 }
 
 // Broken snow lies in soft crumbs a few centimetres across. Include elevation
@@ -437,15 +446,31 @@ fn surfaceColor(t:Tile)->vec4f{
     var slope=vec2f(0.);
     var print=vec4f(0.,min(1.,drawn*1.2),0.,0.);
     var ribbon=min(1.,drawn*3.);
-    if printed>0. {
-        let fine=detail_filtered(p,footprint);
+    var pTrack = p;
+    if printed > 0. {
+        // Near-field 4-step Parallax Occlusion Mapping on carved tracks & powder lips.
+        let pomFade = (1. - smoothstep(6., 16., dist)) * (1. - deep) * (1. - frame.effects.w);
+        if pomFade > .01 {
+            let vRay = (-v.xz / max(v.y, .28)) * (.048 * pomFade);
+            var hCur = .024;
+            let hStep = hCur * .25;
+            var q = p;
+            for (var s = 0; s < 4; s++) {
+                let dSample = detail(q).x;
+                if dSample >= hCur { break; }
+                q += vRay * .25;
+                hCur -= hStep;
+            }
+            pTrack = q;
+        }
+        let fine=detail_filtered(pTrack,footprint);
         print=mix(print,fine,printed);
         ribbon=mix(ribbon,smoothstep(.02,.09,fine.w),printed);
         let bed=printed*floor;
         let dx=vec2f(max(frame.grooves.w,footprint*.22),0);
         let dz=dx.yx;
-        slope=vec2f(detail_filtered(p+dx,footprint).x-detail_filtered(p-dx,footprint).x,detail_filtered(p+dz,footprint).x-detail_filtered(p-dz,footprint).x)*(blend+.30*bed)/(2.*dx.x);
-        let wall=detail_filtered(p+normalize(sun.xz)*.033,footprint).x-fine.x;
+        slope=vec2f(detail_filtered(pTrack+dx,footprint).x-detail_filtered(pTrack-dx,footprint).x,detail_filtered(pTrack+dz,footprint).x-detail_filtered(pTrack-dz,footprint).x)*(blend+.30*bed)/(2.*dx.x);
+        let wall=detail_filtered(pTrack+normalize(sun.xz)*.033,footprint).x-fine.x;
         shade=1.-(blend+.25*bed)*smoothstep(.003,.023,wall-.033*sun.y);
     }
     // Height change, polish, loose and packed snow.
@@ -480,14 +505,15 @@ fn surfaceColor(t:Tile)->vec4f{
     let fine = 1. - smoothstep(.005, .025, footprint);
     // Loose snow lies on the ribs where a body slid. A ski throws up less.
     let ribs = sin(lines) * cord * ribFilter * (1. - max(track, smoothstep(.002, .006, cut.z)));
-    // Wind scour leaves long asymmetric flutes and short crossing
-    // capillaries. Both disappear before their wavelength is subpixel.
-    let fetch=vec2f(.94*p.x+.34*p.y,.94*p.y-.34*p.x);
+    // Wind scour aligns with the live mountain wind direction (falling back gently when calm).
+    let wDir = normalize(frame.look.yz + vec2f(.34, .94) * .28);
+    let wPerp = vec2f(-wDir.y, wDir.x);
+    let fetch = vec2f(dot(p, wPerp), dot(p, wDir));
     let scour=field(fetch*vec2f(.83,4.7)+big.gb*1.6);
     let ripple=sin(fetch.y*18.+drift*7.+scour.z*2.)*(.38+.62*small.z);
     let flute=pow(scour.x,3.)-.22;
     let relief=(1.-smoothstep(.026,.12,footprint))*(1.-cord);
-    let dune=relief*vec2f(-.34,.94)*((.19*wind+.031*powder)*ripple+(.27*wind+.067*powder+.065*crust)*flute);
+    let dune=relief*wDir*((.19*wind+.031*powder)*ripple+(.27*wind+.067*powder+.065*crust)*flute);
     let bump = dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
     + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
@@ -497,7 +523,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let cordShadow = 1. - cord * ribFilter * (1. - track) * .42
         * saturate((abs(sunAcrossCord) * .42 - sun.y) * 2.3)
         * smoothstep(.22, -.78, sin(lines + .68 * sign(sunAcrossCord)));
-    let sunAcrossFlute = dot(sun.xz, vec2f(-.34, .94));
+    let sunAcrossFlute = dot(sun.xz, wDir);
     let fluteShadow = 1. - relief * (.42 * wind + .20 * crust) * .34
         * saturate((abs(sunAcrossFlute) * .38 - sun.y) * 2.1)
         * smoothstep(.04, -.22, flute);
@@ -507,21 +533,25 @@ fn surfaceColor(t:Tile)->vec4f{
     let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .30, deep) * cavity);
     let sky = frame.ambient.rgb * svf * (skyOn(n) + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y);
     let light = frame.direct.rgb * glow;
-    let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93);
+    // Scraping soft snow exposes cooler, higher-gloss firm/icy subsurface base inside heavily carved lanes.
+    let scrapedSub = smoothstep(.018, .085, packed) * (1. - smoothstep(.005, .026, dug.loose)) * (1. - rock) * (1. - blur);
+    let tint = vec3f(.89, .972, 1.) - ice * vec3f(.61, .37, .09) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93)
+        - scrapedSub * vec3f(.12, .06, .01);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
     // The walls of a trench hide the sky that its floor would mirror; back-slopes hide sun glare.
-    let gloss = ice + (.36+.65*scour.z) * crust + track * (.58 - .45 * deep) + .12 * cord;
+    let gloss = saturate(ice + (.36+.65*scour.z) * crust + track * (.58 - .45 * deep) + .12 * cord + scrapedSub * .28);
     let horizonGuard = smoothstep(-.04, .16, dot(ground, sun));
     let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5*scour.x+.32*small.r+.18*(grain.x+.5)) * horizonGuard;
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
     let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
-    // A third of the cost of snow, and nothing sparkles in the shade.
+    // Two-octave seam-free microfacet glint (33% cheaper than 3 octaves, zero 45-deg slope seam).
     var sparkle = 0.;
     if glow > .01 && frame.direct.w > 0. {
-        sparkle = max(crystals(w, ground, v, sun, pixel, 10., crystal, radius),
-            max(crystals(w, ground, v, sun, pixel, 2.9, crystal, radius),
-                crystals(w, ground, v, sun, pixel, .8, crystal, radius)));
+        sparkle = max(
+            crystals(w, ground, v, sun, pixel, 8.5, crystal, radius),
+            crystals(w, ground, v, sun, pixel, 2.2, crystal, radius)
+        );
     }
     let absorb = vec3f(.42, .19, .03);
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), absorb, deep));

@@ -1270,7 +1270,16 @@ fn evaluate(
             }
         }
     }
-    ski.hold = hold(&ski.stations, friction, frame.velocity.dot(frame.z), snow);
+    // Colbeck/Stribeck speed- & wetness-dependent longitudinal glide friction:
+    // higher dry breakaway below 2 m/s, normalized to 1.0 at moderate speed (~6.5 m/s),
+    // faster meltwater-film glide at high dry speed, and capillary suction drag in wet snow.
+    let run_speed = fabs(slip_velocity.velocity.dot(frame.z));
+    let wet = 0.5 * f64::from(ski.front_profile.surface.wetness + ski.back_profile.surface.wetness);
+    let dry_start = 1.0 + 0.16 * exp(-run_speed / 1.3);
+    let fast_film = 1.0 - 0.055 * (1.0 - wet) * clamp((run_speed - 8.5) / 14.0, 0.0, 1.0);
+    let wet_suction = 1.0 + 0.16 * wet * clamp((run_speed - 5.0) / 14.0, 0.0, 1.0);
+    let glide_friction = friction * dry_start * fast_film * wet_suction;
+    ski.hold = hold(&ski.stations, glide_friction, frame.velocity.dot(frame.z), snow);
     carried
 }
 
