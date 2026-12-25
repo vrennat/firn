@@ -215,9 +215,12 @@ impl Map {
         if data.is_empty() && !wipe {
             return;
         }
+        // A picture may lack lines, but nothing may ask for a buffer that is too big.
+        let limit = g.device.limits().max_buffer_size as usize;
+        let data = &data[..data.len().min(limit / size_of::<[Vec4; 4]>())];
         let bytes = bytemuck::cast_slice(data);
         if bytes.len() as u64 > self.instances.size() {
-            let size = bytes.len().next_power_of_two();
+            let size = bytes.len().next_power_of_two().min(limit);
             self.instances = buffer(&g.device, size, BufferUsages::VERTEX);
         }
         if !bytes.is_empty() {
@@ -365,7 +368,7 @@ impl Grooves {
         for band in std::mem::take(&mut self.others) {
             self.profile.lay(&band, &mut data);
             self.waiting.push(band);
-            bands.keep_whole(band);
+            bands.keep_other(band);
         }
         self.profile.print(g, enc, &data, wipe, timer);
         self.waited += 1;
@@ -911,5 +914,62 @@ mod tests {
         for w in &widths {
             assert!((w / widths[0] - 1.).abs() < 0.25, "{widths:?}");
         }
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn received_bands_fit_the_device_on_redraw() {
+        use crate::cuts::Cut;
+        use firn_sim::{ski::SkiPreset, test_hill::TestHill};
+
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut maps = Grooves::new(&gpu.device);
+        maps.profile.origin = Some(IVec2::splat(N / 2));
+
+        let hill = TestHill::default();
+        let cut = |x: i32, heading: u16| {
+            let mut bytes = vec![3u8];
+            for _ in 0..2 {
+                bytes.extend(x.to_le_bytes());
+                bytes.extend(38_400i32.to_le_bytes());
+                bytes.extend(heading.to_le_bytes());
+                for _ in 0..7 {
+                    bytes.extend(100i16.to_le_bytes());
+                }
+                bytes.extend([0, 1, 1]);
+            }
+            let mut c = Cut::take(&mut &bytes[..]).unwrap();
+            c.hold(&hill);
+            c
+        };
+
+        let a = cut(38_350, 0);
+        let b = cut(38_450, 16_384);
+        let mut bands = Bands::default();
+        let mut previous = a;
+
+        for i in 1..50_000 {
+            let next = if i % 2 == 1 { b } else { a };
+            for strip in next.since(Some(previous), SkiPreset::Powder) {
+                for band in strip.bands() {
+                    bands.keep_other(band);
+                }
+            }
+            previous = next;
+        }
+
+        let mut sample = Vec::new();
+        let mut instances = 0usize;
+        for band in bands.within(DVec2::splat(20.), DVec2::splat(56.)) {
+            sample.clear();
+            maps.profile.lay(band, &mut sample);
+            instances += sample.len();
+        }
+
+        let bytes = instances * std::mem::size_of::<[Vec4; 4]>();
+        let requested = bytes.next_power_of_two() as u64;
+        let limit = gpu.device.limits().max_buffer_size;
+
+        assert!(requested <= limit, "{requested} exceeds {limit}");
     }
 }

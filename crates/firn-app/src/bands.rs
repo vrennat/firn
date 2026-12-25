@@ -8,7 +8,7 @@ use firn_sim::{
     snow::{BODY, SkiMark},
 };
 use glam::{DVec2, IVec2, Vec3Swizzles};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// Longest band, m.
 const LONG: f64 = 0.5;
@@ -22,6 +22,9 @@ pub const SLICES: u32 = 10;
 const SQUARE: f64 = 6.4;
 /// Bands kept before the oldest squares are forgotten, about 80 MB.
 const MOST: usize = 2_000_000;
+/// The same for lines of another player, of whom nobody knows what they send: in one
+/// square, which is about twenty times across it, and in all, about 10 MB.
+const OTHERS: [usize; 2] = [1_000, 200_000];
 
 /// A straight piece of a track.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -139,9 +142,52 @@ struct Wipe {
     depth: [f32; 2],
 }
 
+/// Lines of another player. The oldest go first.
+#[derive(Default)]
+struct Others {
+    squares: HashMap<IVec2, Square>,
+    /// The square of each line that came, the oldest first.
+    order: VecDeque<IVec2>,
+}
+
+#[derive(Default)]
+struct Square {
+    bands: VecDeque<Band>,
+    /// How often it is in the order. More than it has bands if some went early.
+    listed: usize,
+}
+
+impl Others {
+    fn store(&mut self, key: IVec2, band: Band) {
+        let [here, all] = OTHERS;
+        let square = self.squares.entry(key).or_default();
+        square.bands.push_back(band);
+        square.listed += 1;
+        if square.bands.len() > here {
+            square.bands.pop_front();
+        }
+        self.order.push_back(key);
+        if self.order.len() <= all {
+            return;
+        }
+        if let Some(old) = self.order.pop_front()
+            && let Some(square) = self.squares.get_mut(&old)
+        {
+            square.listed -= 1;
+            if square.bands.len() > square.listed {
+                square.bands.pop_front();
+            }
+            if square.listed == 0 {
+                self.squares.remove(&old);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Bands {
     squares: HashMap<IVec2, Vec<Band>>,
+    others: Others,
     count: usize,
     pens: [Pen; 4],
     /// Kept since the last [`Bands::fresh`].
@@ -167,8 +213,11 @@ impl Bands {
         let last = ((hi + reach) / SQUARE).floor().as_ivec2();
         (first.y..=last.y)
             .flat_map(move |z| (first.x..=last.x).map(move |x| IVec2::new(x, z)))
-            .filter_map(|k| self.squares.get(&k))
-            .flatten()
+            .flat_map(|k| {
+                let others = self.others.squares.get(&k).map(|s| &s.bands);
+                let own = self.squares.get(&k).into_iter().flatten();
+                own.chain(others.into_iter().flatten())
+            })
             .filter(move |b| {
                 let at = DVec2::new(b.at[0].into(), b.at[1].into());
                 (at - lo).cmpge(DVec2::splat(-reach)).all()
@@ -294,9 +343,11 @@ impl Bands {
         ));
     }
 
-    /// Keeps a band made elsewhere, which has been printed already.
-    pub fn keep_whole(&mut self, band: Band) {
-        self.store(band);
+    /// Keeps a band of another player, which has been printed already.
+    pub fn keep_other(&mut self, band: Band) {
+        if band.depth[0].max(band.depth[1]) > 0. {
+            self.others.store(square(&band), band);
+        }
     }
 
     fn keep(&mut self, band: Band) {
@@ -317,12 +368,16 @@ impl Bands {
                 self.count -= self.squares.remove(&key).map_or(0, |s| s.len());
             }
         }
-        let at = DVec2::new(band.at[0].into(), band.at[1].into());
-        let key = (at / SQUARE).floor().as_ivec2();
-        self.squares.entry(key).or_default().push(band);
+        self.squares.entry(square(&band)).or_default().push(band);
         self.count += 1;
         true
     }
+}
+
+/// The square that lists a band.
+fn square(band: &Band) -> IVec2 {
+    let at = DVec2::new(band.at[0].into(), band.at[1].into());
+    (at / SQUARE).floor().as_ivec2()
 }
 
 /// A mark as it comes, before it is joined to others. `sweep` is the way since
@@ -471,5 +526,38 @@ mod tests {
         let all = bands.within(DVec2::ZERO, DVec2::splat(12.));
         assert_eq!(all.filter(gap).count(), 0);
         assert!(bands.within(DVec2::splat(40.), DVec2::splat(50.)).count() == 0);
+    }
+
+    /// Whoever sends them, wherever they go.
+    #[test]
+    fn lines_of_others_never_grow_beyond_their_share() {
+        let mut bands = Bands::default();
+        let band = |x: f32, i: u32| Band {
+            at: [x, 1.],
+            path: [0.3, 0.],
+            half_width: 0.05,
+            depth: [0.01; 2],
+            hardness: i as f32,
+            ..Default::default()
+        };
+        let own = band(1., 7);
+        bands.keep(own);
+        let near = |bands: &Bands| -> Vec<Band> {
+            (bands.within(DVec2::ZERO, DVec2::splat(2.)).copied()).collect()
+        };
+        for i in 0..5_000 {
+            bands.keep_other(band(1., i));
+        }
+        let kept = near(&bands);
+        assert!(kept.len() == 1 + OTHERS[0] && kept[0] == own);
+        assert_eq!(kept.last().unwrap().hardness, 4_999.);
+        // All over the place, until the first ones are forgotten.
+        for i in 0..OTHERS[1] as u32 + 10 {
+            bands.keep_other(band(20. + (i % 997) as f32 * 7., i));
+        }
+        assert_eq!(near(&bands), [own]);
+        let all: usize = bands.others.squares.values().map(|s| s.bands.len()).sum();
+        assert_eq!(all, OTHERS[1]);
+        assert_eq!(bands.others.order.len(), OTHERS[1]);
     }
 }

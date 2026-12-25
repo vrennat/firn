@@ -1,4 +1,5 @@
 use super::*;
+use crate::ride::Change;
 use firn_sim::{
     pilot::{Pilot, Plan},
     sim::{Setup, Spawn},
@@ -103,7 +104,7 @@ fn a_track_that_was_sent_is_the_track_that_was_skied() {
         let mut sent = SnowTiles::default();
         let strips = strips(&cuts, ski);
         let began = std::time::Instant::now();
-        strips.iter().for_each(|s| s.press(&mut sent));
+        strips.iter().for_each(|s| s.press(&mut sent, &*ride.hill));
         let each = began.elapsed().as_secs_f64() * 1e6 / strips.len() as f64;
         let (a, b) = (cells(real), cells(&sent));
         let deep = a.values().map(|c| c.packed).fold(0., f32::max);
@@ -264,7 +265,10 @@ fn no_cut_lands_under_the_own_skis() {
     for _ in 0..600 {
         let boots = own.snapshot().boots;
         own.advance_driven(0.001, |_| Default::default(), |_| {});
-        for (_, strip) in own.pressed() {
+        for (_, change) in own.pressed() {
+            let Change::Track(strip) = change else {
+                panic!("nobody cleared anything");
+            };
             pressed += 1;
             for (g, boot) in [strip.from, strip.to].iter().zip([boots; 2]) {
                 for boot in boot {
@@ -341,4 +345,102 @@ fn falls_on_a_tracked_slope() {
             );
         }
     }
+}
+
+#[test]
+fn a_received_footprint_respects_local_limits() {
+    use firn_sim::test_hill::TestHill;
+
+    let hill = TestHill::default();
+    let mut tiles = SnowTiles::default();
+    let at = DVec2::new(60., 45.);
+    let limit = deepest(&hill, at);
+
+    let mut cut = Cut {
+        fresh: true,
+        skis: [
+            Some(Groove {
+                at: [60_000, 45_000],
+                pressed: [u16::MAX, 0, u16::MAX, u16::MAX, u16::MAX],
+                broken: true,
+                ..Default::default()
+            }),
+            None,
+        ],
+    };
+
+    cut.hold(&hill);
+    for strip in cut.since(None, SkiPreset::AllMountain) {
+        strip.press(&mut tiles, &hill);
+    }
+
+    let peak = cells(&tiles)
+        .values()
+        .map(|c| c.packed)
+        .fold(0f32, f32::max);
+    let origin_changed = tiles.cell(0., 0.) != Cell::default();
+
+    let mut edge = cut;
+    edge.skis[0].as_mut().unwrap().at = [-19_990, 45_000];
+    edge.hold(&hill);
+    for strip in edge.since(None, SkiPreset::AllMountain) {
+        strip.press(&mut tiles, &hill);
+    }
+
+    let outside = cells(&tiles).keys().any(|&(x, z)| {
+        !hill
+            .bounds()
+            .contains((f64::from(x) + 0.5) * CELL, (f64::from(z) + 0.5) * CELL)
+    });
+
+    assert!(
+        f64::from(peak) <= limit + 0.0001 && !origin_changed && !outside,
+        "peak={peak}, limit={limit}, origin={origin_changed}, \
+         outside={outside}"
+    );
+}
+
+#[test]
+fn a_damaged_log_cannot_request_a_giant_strip() {
+    let bad = Strip {
+        skis: SkiPreset::Powder,
+        from: Groove {
+            at: [0, i32::MIN],
+            pressed: [100; 5],
+            ..Default::default()
+        },
+        to: Groove {
+            at: [0, i32::MAX],
+            pressed: [100; 5],
+            ..Default::default()
+        },
+    };
+
+    let code = bad.code();
+    assert_eq!(code.len(), 110);
+    assert!(Strip::from_code(&code).is_none());
+}
+
+/// One tick never has the work of several long slides.
+#[test]
+fn a_long_slide_makes_the_next_one_wait() {
+    let far = DVec3::new(Lane::Groomed.centre(), 0., 90.);
+    let mut wide = line(far, far + DVec3::X * 4.9).remove(0);
+    for g in [&mut wide.from, &mut wide.to] {
+        g.heading = 16_384;
+    }
+    assert!(wide.sound() && wide.steps() > 100, "{}", wide.steps());
+    let mut own = ride(Lane::Groomed, SkiPreset::AllMountain);
+    let began = std::time::Instant::now();
+    wide.press(&mut SnowTiles::default(), &*own.hill);
+    println!("{} steps, {:?}", wide.steps(), began.elapsed());
+    own.follow([wide; 3], true);
+    let when: Vec<u32> = (0..60)
+        .filter(|_| {
+            own.advance(0.001, Default::default());
+            !own.pressed().is_empty()
+        })
+        .collect();
+    let wait = wide.steps() / 20;
+    assert_eq!(when, [0, wait + 1, 2 * wait + 2]);
 }

@@ -148,7 +148,7 @@ impl Pair {
         for side in &mut self.sides {
             side.game.company = Some(side.net.frame(&side.game, self.clock.get()));
             let felt = side.game.settings.tracks == Tracks::Felt;
-            side.game.ride.follow(side.net.tracks(), felt);
+            side.net.follow(&mut side.game.ride, felt);
         }
         let voice = &self.sides[1].net.voice;
         let new = self.truth.len() - FRAME;
@@ -475,6 +475,7 @@ fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
         );
         assert!(off.len() > 5_000);
         assert!(mm(0.5) < SAME[0] && mm(0.9) < SAME[1], "{name}");
+        assert!(mm(0.99) < 100., "{name}: real tracks were left out");
     }
 }
 /// How far the snow of both may be apart, half and 90 % of the cells, mm.
@@ -841,4 +842,45 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
         assert!(s.com.is_finite() && s.velocity.is_finite());
     }
     assert_eq!(hung_up.get(), 299);
+}
+
+#[test]
+fn a_deferred_cut_dies_with_its_connection() {
+    let mut a = Alone::new();
+    a.frame([a.hello(SkiPreset::AllMountain, 1)]);
+
+    let p = a.game.ride.snapshot().com;
+    let strips = crate::cuts::tests::line(p - DVec3::X * 0.4, p + DVec3::X * 0.4);
+    a.game.ride.follow(strips, true);
+    a.game.ride.advance(0.001, InputFrame::default());
+    assert!(a.game.ride.pressed().is_empty());
+
+    a.frame([Event::Closed]);
+    a.net.follow(&mut a.game.ride, true);
+
+    let mut away = start(8.);
+    away.z += 20.;
+    a.game.ride.restart(Some(away));
+    a.game.ride.advance(0.001, InputFrame::default());
+
+    assert!(a.game.ride.pressed().is_empty());
+}
+
+/// The other one skis on while this player is in the menu.
+#[test]
+fn a_pause_loses_no_tracks() {
+    let mut pair = Pair::new(TURNS, false, even());
+    pair.run(1.);
+    let got = |pair: &Pair| {
+        let sim = pair.sides[0].game.ride.sim().unwrap();
+        crate::cuts::tests::cells(&sim.tiles).len()
+    };
+    pair.sides[0].game.screen = Screen::Pause;
+    let before = got(&pair);
+    pair.run(20.);
+    assert_eq!(got(&pair), before);
+    pair.sides[0].game.screen = Screen::Skiing;
+    pair.run(0.5);
+    let after = got(&pair);
+    assert!(after > before + 5_000, "{before} {after}");
 }

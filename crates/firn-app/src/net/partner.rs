@@ -14,7 +14,7 @@ use firn_sim::{
     snapshot::{RAGDOLL_BODIES, SKI_NODES, SimEvent, SkierMode, Snapshot},
     terrain::Terrain,
 };
-use glam::{DVec2, DVec3, Vec3Swizzles};
+use glam::DVec3;
 
 use super::wire::Moment;
 use crate::character::{AnimView, Animator, Bone, Look, SKI_BONES, THICK, draw::Shown};
@@ -34,8 +34,6 @@ const LOST: f64 = 0.15;
 const FADE: f64 = 0.35;
 /// How fast a skier who glided on comes back to where they really are, s.
 const MEND: f64 = 0.12;
-/// Farthest that new cuts are from the skier who made them, m.
-const REACH: f64 = 6.;
 /// How long a trick is talked about, s.
 const TOLD: f64 = 3.;
 /// Poses kept, two seconds of them.
@@ -145,12 +143,6 @@ impl Partner {
     /// Not skiing any more. Fades out where they are.
     pub fn leave(&mut self) {
         self.there = false;
-    }
-
-    /// Whether the skier was within [`REACH`] of a place in the last two seconds.
-    pub fn near(&self, at: DVec2) -> bool {
-        let far = |k: &Knot| k.moment.skier.com.xz().distance(at);
-        self.knots.iter().any(|k| far(k) < REACH)
     }
 
     /// Where the skier is, while there is one.

@@ -121,20 +121,29 @@ lines). Without those flags no port opens and nothing about the network runs.
   No name.
 - **Tracks.** Each game cuts the track of its own skis out of their poses and sends
   the pieces in numbered messages. The other side says up to which number it has
-  everything, and gets the rest again after half a second. The last 36,000 pieces are
-  kept, for a friend who comes later or was away. One piece is pressed before each
+  everything, and gets the rest again after half a second. The last ten
+  seconds are kept for that. What somebody skied before the two met is not sent, because
+  nobody could check it. While the player is in a menu, up to ten minutes of tracks wait.
+  When the friend leaves, what still waits is dropped, and what is pressed stays. One piece is pressed before each
   tick, from the tail to the tip of the ski and less deep where the tip bends up. Pieces
   never join across a jump, a fall or a new run. Loose snow beside a track is not sent.
 - **Felt or Seen.** Gameplay, "Friends' Tracks". Felt is the start setting. With Only
   Seen the tracks are drawn and your own run stays the same bit for bit.
 - **Never under your own skis.** A piece within about 2.2 m of your skis waits until
   you are away from it.
-- **Limits on tracks.** 25 messages a second with 100 to spare. A piece must be as wide,
-  deep and long as a ski can make it, on the map, at most 5 m long, and near the place
-  where the other skier just was. A message that breaks this ends the conversation. 270,000 made-up
-  pieces dug 1.16 m at the deepest.
+- **Limits on tracks.** A piece counts only if it lies near the way of the friend's own
+  poses in the last ten seconds of the same connection, at most 25 pieces a second with
+  100 to spare, and calling again does not refill that. The rest is left out. A piece is at
+  most 5 m long, and turns by 1.6 rad at most. Where it is pressed, nothing goes outside of
+  the map or deeper than skis get in that snow. A long slide sideways makes the next piece
+  wait, so one tick has little work. Of the lines that are drawn, 1,000 are kept in a
+  square of 6.4 m and 200,000 in all, the newest ones. A message that cannot be read ends
+  the conversation. 270,000 made-up pieces dug 0.6 m at the deepest, in snow where that is
+  the limit.
 - **Run logs** hold the friend's pieces with the tick before which each was pressed
-  (version 3 of the format). `--review` skis such a run again bit for bit. The friend is
+  (version 4 of the format), and also when all tracks were cleared. `--review` skis such a
+  run again bit for bit, also with pauses. Pieces in a log keep to the same limits, or the
+  log is refused. A log ends at 1 GB. The friend is
   not in the log, only the tracks.
 - **Spray.** Worked out on this side from how the friend's skis move and how deep they
   are: 30 times a second for each ski up to 25 m from the camera, 12 times up to 70 m, and
@@ -249,8 +258,8 @@ the depths differ by, beyond what the cells next to them explain:
 
 | Run | Half of the cells | 90 % | 99 % |
 | --- | --- | --- | --- |
-| Turns on a groomed run | 1.4 mm | 17 mm | 37 mm |
-| Wild steering | 1.5 mm | 17 mm | 38 mm |
+| Turns on a groomed run | 1.4 mm | 17 mm | 40 mm |
+| Wild steering | 1.6 mm | 17 mm | 40 mm |
 | Turns in powder, tracks up to 0.3 m deep | 0.0 mm | 9 mm | 56 mm |
 
 So it is the same track to the eye and under the skis, not the same bits.

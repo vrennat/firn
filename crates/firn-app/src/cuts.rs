@@ -9,6 +9,7 @@
 //! again, is the same to the last bit.
 
 use std::{
+    cell::RefCell,
     collections::VecDeque,
     hash::{BuildHasher, RandomState},
 };
@@ -31,8 +32,10 @@ const EVERY: u64 = 50;
 /// The rest of the ski has passed when it moved this far, m, or after this long, ms.
 const PASSED: f64 = 1.1;
 const SETTLED: u64 = 150;
-/// Cuts kept for somebody who comes later: half an hour of skiing.
-pub const KEPT: usize = 36_000;
+/// Cuts kept until the other side has them: ten seconds of skiing.
+const KEPT: usize = 200;
+/// The deepest groove of all, m.
+const DEEPEST: f64 = 1.2;
 /// Longest step between two cuts, m. Nobody is faster than 80 m/s.
 const LONGEST: f64 = 5.;
 /// Farthest that the two skis are apart, m, and most they turn between two cuts, rad.
@@ -143,11 +146,16 @@ impl Groove {
 /// The deepest that a ski gets here, m: twice as deep as under a skier who stands
 /// on the edge of one ski in a hard turn, and never to the ground.
 fn deepest(hill: &dyn Terrain, at: DVec2) -> f64 {
-    let mut snow = ContactProfile::default();
-    hill.profile(at.x, at.y, &mut snow);
-    (2. * snow.depth_at(HARDEST) + 0.02)
-        .min(snow.depth)
-        .min(1.2)
+    // A new one takes far longer to make than to fill.
+    thread_local! {
+        static SNOW: RefCell<ContactProfile> = RefCell::default();
+    }
+    SNOW.with_borrow_mut(|snow| {
+        hill.profile(at.x, at.y, snow);
+        (2. * snow.depth_at(HARDEST) + 0.02)
+            .min(snow.depth)
+            .min(DEEPEST)
+    })
 }
 const HARDEST: f64 = 60_000.;
 
@@ -206,8 +214,7 @@ impl Cut {
             let to = self.skis[i]?;
             let from = before.and_then(|b| b.skis[i]);
             let strip = |from| Strip { skis, from, to };
-            let goes = |s: &Strip| s.from.at().distance(to.at()) < LONGEST && s.turn().abs() < TURN;
-            Some(from.map(strip).filter(goes).unwrap_or(strip(to)))
+            Some(from.map(strip).filter(Strip::goes).unwrap_or(strip(to)))
         })
     }
 }
@@ -236,11 +243,27 @@ impl Strip {
         let bytes = (0..code.len() / 2).map(|i| u8::from_str_radix(&code[2 * i..2 * i + 2], 16));
         let bytes: Vec<u8> = bytes.collect::<Result<_, _>>().ok()?;
         let (bits, mut rest) = (bytes[0], &bytes[1..]);
-        Some(Self {
+        let strip = Self {
             skis: *SkiPreset::ALL.get(usize::from(bits & 15))?,
             from: Groove::take(&mut rest, bits >> 4 & 1 == 1)?,
             to: Groove::take(&mut rest, bits >> 5 & 1 == 1)?,
-        })
+        };
+        strip.sound().then_some(strip)
+    }
+
+    /// Whether a ski can go from one end to the other between two cuts.
+    fn goes(&self) -> bool {
+        self.from.at().distance(self.to.at()) < LONGEST && self.turn().abs() < TURN
+    }
+
+    /// Whether this can come from [`Cut::since`]. What was read from a file may not.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn sound(&self) -> bool {
+        let most = (DEEPEST / FINE) as u16;
+        let held = |g: &Groove| {
+            g.pressed.iter().all(|v| *v <= most) && g.edges.iter().all(|v| *v <= most as i16)
+        };
+        self.goes() && held(&self.from) && held(&self.to)
     }
 
     /// Turn of the ski on the way, radians.
@@ -286,12 +309,20 @@ impl Strip {
         })
     }
 
-    /// Presses the track into the snow.
-    pub fn press(&self, tiles: &mut SnowTiles) {
+    /// How often the whole ski is pressed on the way. The work grows with it.
+    pub fn steps(&self) -> u32 {
+        let way = self.to.at().distance(self.from.at());
+        (self.aside() / ASIDE).max(way / 0.5).ceil().max(1.) as u32
+    }
+
+    /// Presses the track into the snow of `hill`: only on the map, and nowhere
+    /// deeper than skis get there.
+    pub fn press(&self, tiles: &mut SnowTiles, hill: &dyn Terrain) {
+        let map = hill.bounds();
         let shape = SkiShape::preset(self.skis);
         let (back, front) = (-shape.tail(), shape.tip());
         let way = self.to.at().distance(self.from.at());
-        let steps = (self.aside() / ASIDE).max(way / 0.5).ceil().max(1.) as u32;
+        let steps = self.steps();
         let points = ((back + front) / ALONG).ceil() as u32;
         // How much the groove of a carving ski bends away from a straight line.
         let bend = if self.aside() < 0.05 && way > 0.1 {
@@ -309,6 +340,14 @@ impl Strip {
             let mix = |f: &dyn Fn(&Groove) -> f64| f(&self.from) * (1. - t) + f(&self.to) * t;
             let depth: [f64; 5] = std::array::from_fn(|i| mix(&|g| f64::from(g.pressed[i]) * FINE));
             let scraped = mix(&scraped) as f32;
+            let most = [-END, 0., END].map(|s| {
+                let p = at + forward * s;
+                if map.contains(p.x, p.y) {
+                    deepest(hill, p)
+                } else {
+                    0.
+                }
+            });
             for i in 0..=points {
                 let s = -back + (back + front) * f64::from(i) / f64::from(points);
                 let half = shape.half_width(s);
@@ -325,16 +364,19 @@ impl Strip {
                 } else {
                     0.
                 };
-                let level = depth[1] + (end - depth[1]) * (s.abs() / END).min(1.) - rise;
-                let across = (2. * half / ACROSS).ceil() as u32;
+                let out = (s.abs() / END).min(1.);
+                let level = depth[1] + (end - depth[1]) * out - rise;
+                let most = most[1] + (most[if s < 0. { 0 } else { 2 }] - most[1]) * out;
+                // The round end of a tail has no width.
+                let across = (2. * half / ACROSS).ceil().max(1.) as u32;
                 for j in 0..=across {
                     let u = 1. - 2. * f64::from(j) / f64::from(across);
                     let tilt = if u > 0. { depth[0] } else { depth[2] } - depth[1];
-                    let deep = (level + tilt * u.abs()) as f32;
-                    if deep <= 0. {
+                    let deep = (level + tilt * u.abs()).min(most) as f32;
+                    let p = middle + left * (half * u);
+                    if deep <= 0. || !map.contains(p.x, p.y) {
                         continue;
                     }
-                    let p = middle + left * (half * u);
                     tiles.edit(p.x, p.y, |c| {
                         c.packed = c.packed.max(deep);
                         c.loose = c.loose.min((c.packed - deep).max(0.));

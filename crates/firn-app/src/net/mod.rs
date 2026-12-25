@@ -27,8 +27,8 @@ use glam::DVec3;
 use crate::{
     camera::Mode,
     character::{Look, draw::Shown},
-    cuts::Strip,
     game::{GameSession, ReturnTo, Screen},
+    ride::Ride,
 };
 use partner::Partner;
 use tracks::Tracks;
@@ -306,9 +306,10 @@ impl Net {
         self.spray.throw(s, peer.greeting.skis, snow, eye, time)
     }
 
-    /// Tracks of the other skier for [`crate::ride::Ride::follow`].
-    pub fn tracks(&mut self) -> Vec<Strip> {
-        self.tracks.take()
+    /// Brings the tracks of the other skier into the snow of the player. Call after
+    /// every [`Net::frame`].
+    pub fn follow(&mut self, ride: &mut Ride, felt: bool) {
+        self.tracks.follow(ride, felt);
     }
 
     fn listen(&mut self, game: &GameSession, now: f64) {
@@ -352,6 +353,7 @@ impl Net {
         self.peer = None;
         self.greeted = None;
         self.partner.leave();
+        self.tracks.part();
     }
 
     fn hear(&mut self, message: Message, game: &GameSession, now: f64) {
@@ -389,13 +391,14 @@ impl Net {
             }
             (Message::Cuts(cuts), Some(_)) => {
                 if self.same_world() {
-                    let near = |at| self.partner.near(at);
-                    let room = game.ride.room();
-                    self.tracks.hear(cuts, &*game.ride.hill, room, near, now);
+                    self.tracks.hear(cuts, &*game.ride.hill, now);
                 }
             }
             (Message::Skier(moment), Some(peer)) => {
                 peer.away = false;
+                if self.same_world() {
+                    self.tracks.seen(&moment, now);
+                }
                 let skis = (self.dressed.filter(|_| self.own_clothes)).map(|(_, skis, _)| skis);
                 if let Some(skis) = skis.filter(|_| self.same_world()) {
                     self.partner.hear(*moment, skis, now);
@@ -442,6 +445,7 @@ impl Net {
         }
         if !self.same_world() {
             self.partner.leave();
+            self.tracks.part();
         } else if let Some(sim) = game.ride.sim() {
             let (cuts, have) = self.tracks.say(sim.setup.ski, now);
             let cuts = cuts.into_iter().map(Message::Cuts);
