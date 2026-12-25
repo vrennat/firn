@@ -227,19 +227,66 @@ Your own run is the same bit for bit with and without a partner
 Two programs on one Mac, over its address on the network, one killed after 16 s and
 started again: the host skied on, lost the other skier, and had them back.
 
+**Why one try showed 99 of 100 pictures below 111 mm and another below 17 mm.** Because
+of friends who leave, not because of the load. When nothing new comes, the picture glides
+to a stop in 0.15 s and fades, and those frames are far from "straight on at the last
+speed", which is what the robot compares with. Host's side, 60 s each:
+
+| Two robots on a test Mac | Load average | All frames, 99 % | Skiing only | Nothing new |
+| --- | --- | --- | --- | --- |
+| Nobody leaves, twice | 10 and 19 | 19.8 and 16.3 mm | 19.3 and 16.1 mm | 24 and 21 frames |
+| Friend killed three times, twice | 10 | 97.4 and 84.0 mm | 17.4 and 13.9 mm | 60 and 61 frames, up to 227 mm |
+| Nobody leaves, two busy programs for each core | up to 159 | 35.1 mm | 34.5 mm | 34 frames |
+
+Three departures are about 2 of 100 frames, just enough to move the 99 % mark. Load
+alone doubles it. Single frames are off by up to 0.46 m when one game stalls for
+0.1 s, which also happened once without extra load.
+
+**The same snow on both Macs.** Two games, 15 s of skiing, one of four messages lost, the
+rest 5 to 65 ms late, and 3 s of silence. All tracks but the last one or two pieces of a
+ski arrive (324 of 325, 348 of 349, 235 of 235, 347 of 349, 296 of 296, 309 of 309). What
+the depths differ by, beyond what the cells next to them explain:
+
+| Run | Half of the cells | 90 % | 99 % |
+| --- | --- | --- | --- |
+| Turns on a groomed run | 1.4 mm | 17 mm | 37 mm |
+| Wild steering | 1.5 mm | 17 mm | 38 mm |
+| Turns in powder, tracks up to 0.3 m deep | 0.0 mm | 9 mm | 56 mm |
+
+So it is the same track to the eye and under the skis, not the same bits.
+
+**Falls.** 40 robots of each kind for 15 s, on a clean slope and on one with 12 tracks:
+steady turns and gliding 0 and 0, wild steering 20 and 20 on groomed snow, 3 and 3 in
+powder. Speeds differ by 0.5 m/s at most.
+
+**Two skiers in soft snow.** Storm day, the softest open slope of Firn, 3024 × 1964, 12
+rounds of 6 s in each of two runs. Your own skier throws 4.9 kg/s there and the friend
+2.5 kg/s. In the powder of the Test Hill one skier throws about 14 kg/s, so this is not
+the thickest snow there is; a friend there has not been measured.
+
+| Graphics chip | Mean | Dearest second |
+| --- | --- | --- |
+| Alone | 8.04 and 8.04 ms | 8.16 and 8.18 ms |
+| Friend without spray | 8.11 and 8.08 ms | 8.35 and 8.34 ms |
+| Friend with spray | 8.15 and 8.13 ms | 8.34 and 8.31 ms |
+
+So the friend costs about 0.1 ms, their spray about half of that. The drawing on the
+processor differs by less than the two runs do.
+
 ### Weak so far
 
 - **Two real Macs have not been tried.** This MacBook and the test Mac were on two
   different networks. macOS may also ask to let the game use the local network.
-- The other skier leaves no tracks and throws no snow. In deep powder their skis
-  are under your untouched snow until tracks are shared.
+- When the other skier is right beside you, their tracks wait, so their skis are partly
+  under your untouched snow for that time.
+- Loose snow beside a track is not shared.
+- What the friend throws is 0.6 to 1.4 times what the solver throws at home.
 - The number for the world covers the mountain's data and the weather settings,
   not the finished ground. Two different versions of the game with the same
   message version could disagree about the ground.
 
 ## Still open
 
-- Whether tracks feel fair at 20 updates a second in a hard stop, where a ski
-  sweeps sideways. If they look stepped, send 30.
+- Whether tracks feel fair to two people. Only robots have skied over them.
 - How fast a stranger's tracks should heal, and when a mountain gets fresh snow.
 - What friends on different mountains see, now that there will be a dozen.

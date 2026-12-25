@@ -16,7 +16,7 @@ use crate::{
     settings::UserSettings,
     ui::UiOverlay,
 };
-use firn_sim::{math::Pcg32, pilot::Plan, sim::Spawn};
+use firn_sim::{math::Pcg32, pilot::Plan, sim::Spawn, terrain::Terrain};
 use glam::{DVec2, DVec3};
 use std::{
     cell::{Cell, RefCell},
@@ -40,6 +40,8 @@ struct Scene {
     at: &'static [f64],
     /// Starts so far before a lip.
     jump: Option<f64>,
+    /// Starts where the snow is softest, and not at the drop.
+    deep: bool,
     /// Which of the weathers, by its place in the list.
     weather: usize,
 }
@@ -52,6 +54,7 @@ const SCENES: [Scene; 10] = [
         falls: false,
         at: &[2.0, 4.0],
         jump: None,
+        deep: false,
         weather: 0,
     },
     Scene {
@@ -61,6 +64,7 @@ const SCENES: [Scene; 10] = [
         falls: false,
         at: &[2.0, 4.0],
         jump: None,
+        deep: false,
         weather: 0,
     },
     Scene {
@@ -70,6 +74,7 @@ const SCENES: [Scene; 10] = [
         falls: false,
         at: &[2.0],
         jump: None,
+        deep: false,
         weather: 0,
     },
     Scene {
@@ -79,6 +84,7 @@ const SCENES: [Scene; 10] = [
         falls: false,
         at: &[2.0],
         jump: None,
+        deep: false,
         weather: 0,
     },
     Scene {
@@ -88,6 +94,7 @@ const SCENES: [Scene; 10] = [
         falls: false,
         at: &[2.0, 2.25, 2.5],
         jump: Some(34.),
+        deep: false,
         weather: 0,
     },
     Scene {
@@ -97,6 +104,7 @@ const SCENES: [Scene; 10] = [
         falls: true,
         at: &[0.4, 1.5, 2.6, 3.5],
         jump: None,
+        deep: false,
         weather: 0,
     },
     Scene {
@@ -106,6 +114,7 @@ const SCENES: [Scene; 10] = [
         falls: false,
         at: &[1.5, 2.5],
         jump: None,
+        deep: false,
         weather: 0,
     },
     // Both in deep snow, and one's own line across the tracks of the other.
@@ -116,6 +125,7 @@ const SCENES: [Scene; 10] = [
         falls: false,
         at: &[1.5, 2.2, 3.0],
         jump: None,
+        deep: true,
         weather: 2,
     },
     Scene {
@@ -125,6 +135,7 @@ const SCENES: [Scene; 10] = [
         falls: false,
         at: &[2.5, 4.5],
         jump: None,
+        deep: false,
         weather: 2,
     },
     Scene {
@@ -134,9 +145,36 @@ const SCENES: [Scene; 10] = [
         falls: false,
         at: &[2.5, 4.5],
         jump: None,
+        deep: false,
         weather: 0,
     },
 ];
+
+/// Where a run of 130 m straight down has the softest snow and nothing in the way.
+fn softest(hill: &dyn Terrain) -> Option<(f64, f64)> {
+    let b = hill.bounds();
+    let run = |from: DVec2| {
+        let (mut p, mut hard) = (from, 0.);
+        for _ in 0..13 {
+            let normal = hill.surface(p.x, p.y).normal();
+            let mut free = (0.86..0.95).contains(&normal.y) && b.contains(p.x, p.y);
+            hill.obstacles(p.x, p.y, 7., &mut |_| free = false);
+            if !free {
+                return None;
+            }
+            let snow = hill.appearance(p.x, p.y);
+            hard += f64::from(snow.density) - 100. * f64::from(snow.depth.min(1.));
+            p += DVec2::new(normal.x, normal.z).normalize() * 10.;
+        }
+        Some((hard, from))
+    };
+    let along = |lo: f64, hi: f64| (1..80).map(move |i| lo + (hi - lo) * f64::from(i) / 80.);
+    along(b.min_x, b.max_x)
+        .flat_map(|x| along(b.min_z, b.max_z).map(move |z| DVec2::new(x, z)))
+        .filter_map(run)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, at)| (at.x, at.y))
+}
 
 /// A network that takes from 5 to 35 ms.
 fn network() -> Delay {
@@ -195,6 +233,11 @@ impl Two {
                 let jump = place.jumps().first().ok_or("no jump here")?;
                 let ((x, z), (dx, dz)) = place.lip(jump);
                 (x - dx * before, z - dz * before, DVec3::new(dx, 0., dz))
+            }
+            None if scene.deep => {
+                let (x, z) = softest(&*self.games[0].ride.hill).ok_or("no soft snow")?;
+                let down = self.games[0].ride.hill.surface(x, z).normal();
+                (x, z, down.with_y(0.).normalize())
             }
             None => {
                 let s = self.games[0].ride.spawn();
