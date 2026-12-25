@@ -693,6 +693,15 @@ impl Renderer {
                 .lerp(glam::Vec3::new(0.39, 0.49, 0.7), storm)
                 .extend(self.cfg.fog * (1. + storm * 6.)),
         };
+        self.light.update_env(
+            &g.queue,
+            &mut enc,
+            sun,
+            storm,
+            frame.direct.truncate(),
+            frame.ambient.truncate(),
+            &sky,
+        );
         // The sun has no lens.
         let eyes = [
             (vp, lens),

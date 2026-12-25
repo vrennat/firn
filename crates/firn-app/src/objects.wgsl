@@ -1,5 +1,23 @@
 @group(2) @binding(0) var trees: texture_2d_array<f32>;
 @group(2) @binding(1) var treeSampler: sampler;
+@group(2) @binding(2) var pbrAlbedo: texture_2d_array<f32>;
+@group(2) @binding(3) var pbrDetail: texture_2d_array<f32>;
+@group(2) @binding(4) var foliageAlbedo: texture_2d_array<f32>;
+@group(2) @binding(5) var foliageDetail: texture_2d_array<f32>;
+@group(2) @binding(6) var pbrSampler: sampler;
+@group(2) @binding(7) var foliageSampler: sampler;
+
+const MAT_PLAIN = 0u;
+const MAT_BARK = 1u;
+const MAT_TIMBER = 2u;
+const MAT_STONE = 3u;
+const MAT_MASONRY = 4u;
+const MAT_ICE = 5u;
+const MAT_METAL = 6u;
+const MAT_ROOF = 7u;
+const MAT_SNOW = 8u;
+const MAT_FOLIAGE = 9u;
+const MAT_WINDOW = 10u;
 
 struct Object {
     @invariant @builtin(position) pos: vec4f,
@@ -10,6 +28,10 @@ struct Object {
     @location(4) fade: vec2f,
     @location(5) uv: vec2f,
     @location(6) @interpolate(flat) bill: vec3f,
+    @location(7) pbrUv: vec2f,
+    // x: baked vertex AO (0..1), y: extra (roughness override or foliage card layer),
+    // z: prop material id, w: foot height for contact collars
+    @location(8) props: vec4f,
 }
 
 // Rise per metre east and south, packed into one number. 0 is level.
@@ -18,8 +40,16 @@ fn slopeOf(packed: f32) -> vec2f {
     return select(vec2f(0.), (vec2f(east, packed - east * 2048.) - 1024.) / 256., packed > 0.);
 }
 
-@vertex fn prop(@location(0) pos: vec3f, @location(1) n: vec3f, @location(2) color: vec4f,
-@location(3) origin: vec4f, @location(4) axis: vec4f, @location(5) atlas: vec4f) -> Object {
+@vertex fn prop(
+    @location(0) pos: vec3f,
+    @location(1) n: vec3f,
+    @location(2) color: vec4f,
+    @location(6) vertUv: vec2f,
+    @location(7) vertMeta: vec4f,
+    @location(3) origin: vec4f,
+    @location(4) axis: vec4f,
+    @location(5) atlas: vec4f,
+) -> Object {
     let rot = mat2x2f(axis.xy, vec2f(-axis.y, axis.x));
     var localPos = pos;
     let windVec = frame.look.yz;
@@ -36,17 +66,20 @@ fn slopeOf(packed: f32) -> vec2f {
     let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
         + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
     let h2 = max(0., pos.y) * max(0., pos.y);
-    let sway = osc * .0045 * gust * h2 * atlas.y;
+    // Outer branch tips with flex_weight > 0 get extra high-frequency wind flutter.
+    let tipFlutter = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
+        * .0032 * gust * vertMeta.y * max(atlas.y, 0.);
+    let sway = osc * .0045 * gust * h2 * atlas.y + tipFlutter;
     let windLean = windVec * (.00055 * h2 * max(atlas.y, 0.));
     var p = origin.xyz + vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y) * origin.w;
     // What stands on a slope goes on below its foot as far as the snow falls away.
-    if atlas.z<0. && pos.y<0. {p.y+=atlas.z;}
+    if atlas.z < 0. && pos.y < 0. { p.y += atlas.z; }
     // What lies there follows it. Only it has a slope and does not sway.
-    if atlas.y==0. {p.y+=dot(p.xz-origin.xz,slopeOf(atlas.w));}
+    if atlas.y == 0. { p.y += dot(p.xz - origin.xz, slopeOf(atlas.w)); }
     // A cable is never thinner than a pixel.
-    if atlas.y<0. {p=origin.xyz+pos+n*max(0.,length(origin.xyz+pos)*.00045-.03);}
-    let bare=max(atlas.z,0.)*step(.85,color.w);
-    let tint=mix(color.rgb,vec3f(.012,.074,.056),bare);
+    if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
+    let bare = max(atlas.z, 0.) * step(.85, color.w);
+    let tint = mix(color.rgb, vec3f(.012, .074, .056), bare);
     let normal = rot * n.xz;
     // From 2 up it is not snow that lies on it but how much it shines.
     let metal = color.w >= 2.;
@@ -58,12 +91,23 @@ fn slopeOf(packed: f32) -> vec2f {
         vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2),
         atlas.x >= 0.
     );
-    return Object(onScreen(p), p, vec3f(normal.x, n.y, normal.y), tint, vec4f(shine, max(atlas.z,0.), snow, max(-color.w, 0.)), axis.zw, uv, vec3f(axis.xy, atlas.x));
+    return Object(
+        onScreen(p),
+        p,
+        vec3f(normal.x, n.y, normal.y),
+        tint,
+        vec4f(shine, max(atlas.z, 0.), snow, max(-color.w, 0.)),
+        axis.zw,
+        uv,
+        vec3f(axis.xy, atlas.x),
+        vertUv,
+        vec4f(vertMeta.x, vertMeta.w, vertMeta.z, localPos.y * origin.w),
+    );
 }
 
 fn atlasSample(t: Object) -> vec4f {
     if t.bill.z < 0. {
-        return vec4f(0);
+        return vec4f(0.);
     }
     let texel = textureSampleLevel(trees, treeSampler, clamp(t.uv, vec2f(0.), vec2f(1.)), i32(t.bill.z), 0.);
     if texel.w < .25 {
@@ -77,12 +121,68 @@ fn atlasSample(t: Object) -> vec4f {
 fn coverage(t: Object) -> u32 {
     let prefix = array<u32, 5>(0u, 4u, 5u, 13u, 15u);
     let bounds = vec2u(round(saturate(t.fade) * 4.));
-    return prefix[bounds.y]^prefix[bounds.x];
+    return prefix[bounds.y] ^ prefix[bounds.x];
 }
 
 @fragment fn mask(t: Object) -> @builtin(sample_mask) u32 {
     _ = atlasSample(t);
+    let matId = u32(t.props.z + .5);
+    if matId == MAT_FOLIAGE {
+        let layer = i32(clamp(round(t.props.y), 0., 3.));
+        let a = textureSampleLevel(foliageAlbedo, foliageSampler, clamp(t.pbrUv, vec2f(0.), vec2f(1.)), layer, 0.).w;
+        if a < .38 {
+            discard;
+        }
+    }
     return coverage(t);
+}
+
+// GGX microfacet specular (NDF * Vis * Fresnel).
+fn ggxSpec(ndv: f32, ndl: f32, ndh: f32, vdh: f32, rough: f32, f0: vec3f) -> vec3f {
+    let a = max(rough * rough, .003);
+    let a2 = a * a;
+    let dDen = ndh * ndh * (a2 - 1.) + 1.;
+    let D = a2 / (3.14159265 * dDen * dDen);
+    let k = (rough + 1.) * (rough + 1.) * .125;
+    let gv = ndv / (ndv * (1. - k) + k);
+    let gl = ndl / (ndl * (1. - k) + k);
+    let F = f0 + (1. - f0) * pow(1. - vdh, 5.);
+    return F * (D * gv * gl / max(4. * ndv * ndl, .001));
+}
+
+// 3D parallax interior room mapping behind lit/unlit alpine windows.
+fn interiorRoom(uv: vec2f, viewDir: vec3f, n: vec3f, litStrength: f32) -> vec3f {
+    let upRef = select(vec3f(0., 1., 0.), vec3f(1., 0., 0.), abs(n.y) > .95);
+    let right = normalize(cross(upRef, n));
+    let up = cross(n, right);
+    // Ray direction into the room in local pane space (x right, y up, z into room).
+    let d = vec3f(dot(-viewDir, right), dot(-viewDir, up), max(dot(-viewDir, -n), .08));
+    let o = vec3f(uv * 2. - 1., 0.);
+    // Intersect unit room box x in [-1,1], y in [-1,1], z in [0, 1.4].
+    let tx = (select(-1., 1., d.x >= 0.) - o.x) / select(min(d.x, -1e-4), max(d.x, 1e-4), d.x >= 0.);
+    let ty = (select(-1., 1., d.y >= 0.) - o.y) / select(min(d.y, -1e-4), max(d.y, 1e-4), d.y >= 0.);
+    let tz = 1.4 / max(d.z, 1e-4);
+    let tHit = min(min(tx, ty), tz);
+    let hit = o + d * tHit;
+    let isBack = tHit == tz;
+    let isFloor = tHit == ty && d.y < 0.;
+    let isCeil = tHit == ty && d.y >= 0.;
+    let plank = .82 + .18 * sin(hit.y * 14. + hit.x * 3.);
+    // Warm timber cabin walls, slightly darker ceiling & warm hearth glow on back wall.
+    var wall = vec3f(.34, .18, .08) * plank;
+    if isFloor { wall = vec3f(.20, .11, .05); }
+    if isCeil { wall = vec3f(.26, .15, .07); }
+    if isBack {
+        let hearth = exp(-dot(hit.xy - vec2f(0., -.18), hit.xy - vec2f(0., -.18)) * 2.6);
+        wall += vec3f(1.25, .64, .18) * hearth;
+    }
+    let lamp = exp(-dot(hit.xy - vec2f(0., .55), hit.xy - vec2f(0., .55)) * 3.5);
+    let depthFade = mix(1., .52, saturate(hit.z / 1.4));
+    let warm = (wall * .85 + vec3f(1.05, .58, .18) * (.35 + .85 * lamp)) * depthFade;
+    // Wooden window mullions (crossbar) in front of the glass.
+    let mullion = step(.91, abs(o.x)) + step(.91, abs(o.y)) + step(abs(o.x), .055) + step(abs(o.y), .055);
+    let room = warm * max(litStrength, .04);
+    return select(room, vec3f(.10, .055, .03) * (1. + .2 * litStrength), mullion > .5);
 }
 
 struct Paint {
@@ -95,11 +195,46 @@ struct Paint {
     var n = normalize(t.n);
     var pigment = t.color;
     let dist = length(t.p);
+    let v = normalize(-t.p);
     let w = t.p + frame.eye.xyz;
-    var shineAmt = t.surface.x;
-    var baseAo = 1.;
+    let matId = u32(t.props.z + .5);
+
+    // Precompute derivatives in uniform control flow for anisotropic sampling inside branches.
+    let uvDx = dpdx(t.pbrUv);
+    let uvDy = dpdy(t.pbrUv);
+    let wDx = dpdx(w);
+    let wDy = dpdy(w);
+
+    // Seamless world-space triplanar coordinates for solid PBR props without authored UVs.
+    let useX = abs(n.x) > abs(n.z) && abs(n.y) <= .78;
+    let useY = abs(n.y) > .78;
+    let triScale = select(
+        select(.42, .65, matId == MAT_TIMBER || matId == MAT_BARK || matId == MAT_ROOF),
+        .32,
+        matId == MAT_STONE || matId == MAT_ICE
+    );
+    let triUv = select(select(w.xy, w.zy, useX), w.xz, useY) * triScale;
+    let triDx = select(select(wDx.xy, wDx.zy, useX), wDx.xz, useY) * triScale;
+    let triDy = select(select(wDy.xy, wDy.zy, useX), wDy.xz, useY) * triScale;
+    let hasAuthoredUv = abs(t.pbrUv.x) + abs(t.pbrUv.y) > 1e-5;
+    let pbrCoord = select(triUv, t.pbrUv, hasAuthoredUv);
+    let pbrGradX = select(triDx, uvDx, hasAuthoredUv);
+    let pbrGradY = select(triDy, uvDy, hasAuthoredUv);
+
+    var rough = clamp(.82 - t.surface.x * .62, .12, .94);
+    var metallic = select(0., saturate((t.surface.x - .22) * 1.4), t.surface.x > .22);
+    var baseAo = saturate(t.props.x);
     var collar = 0.;
     var iceGlow = vec3f(0.);
+    var foliageTrans = 0.;
+    var cardSnow = 0.;
+    var windowCol = vec3f(0.);
+    var isWindow = false;
+
+    // Build an orthonormal tangent frame around `n` for tangent-space normal perturbation.
+    let upRef = select(vec3f(0., 1., 0.), vec3f(1., 0., 0.), abs(n.y) > .94);
+    let tanX = normalize(cross(upRef, n));
+    let tanY = cross(n, tanX);
 
     if t.bill.z >= 0. {
         let local = texel.xyz * 2. - 1.;
@@ -107,83 +242,130 @@ struct Paint {
         let xz = mat2x2f(t.bill.xy, vec2f(-t.bill.y, t.bill.x)) * local.xz;
         n = normalize(vec3f(xz.x, local.y, xz.y));
         if texel.w > .8 {
-            pigment = mix(vec3f(.87,.95,1.),vec3f(.012,.074,.056),t.surface.y);
-        }
-        if texel.w < .35 {
+            pigment = mix(vec3f(.87, .95, 1.), vec3f(.012, .074, .056), t.surface.y);
+            rough = .62;
+        } else if texel.w < .35 {
             pigment = vec3f(.13, .06, .045);
+            rough = .88;
+        } else {
+            rough = .78;
+            foliageTrans = .28;
         }
-        pigment *= crownAo;
-    } else if t.surface.w == 0. {
-        let near = 1. - smoothstep(45., 115., dist);
-        // Triplanar world-space surface coordinates for wood grain, masonry strata and glacial ice.
-        let faceUv = select(
-            select(w.xy, w.zy, abs(n.x) > abs(n.z)),
-            w.xz,
-            abs(n.y) > .78
-        );
-        // Told by colour: ice is light, needles and window panes are dark, red paint is no wood.
-        let isIce = pigment.b > pigment.r * 1.55 && pigment.g > max(.2, pigment.r * 1.22) && t.surface.z < .6;
-        let isPlain = !isIce && pigment.b > pigment.r * 3.;
-        let isWood = pigment.r > pigment.b * 1.55 && pigment.g > pigment.r * .3 && pigment.r > .08 && t.surface.x < .15 && t.surface.z < .6;
-        let isStone = !isIce && !isWood && !isPlain && max(pigment.r, max(pigment.g, pigment.b)) < .48 && t.surface.x < .15 && t.surface.z < .6;
-
-        if near > 0. {
-            if isWood {
-                let plank = field(faceUv * vec2f(1.8, 11.5));
-                let fiber = field(faceUv * vec2f(6.5, 34.) + plank.xy);
-                let streak = (plank.x * .6 + fiber.y * .4) - .5;
-                let seam = smoothstep(.04, .14, abs(fract(faceUv.y * 3.6) - .5));
-                pigment *= 1. + near * (.20 * streak - .14 * (1. - seam));
-                n = normalize(n + vec3f(streak, (1. - seam) * .35, -streak) * (.11 * near));
-            } else if isStone {
-                let bed = field(faceUv * vec2f(.9, 2.7));
-                let grit = field(faceUv * 7.4 + bed.zw);
-                let fleck = (bed.x * .58 + grit.y * .42) - .5;
-                pigment *= 1. + near * .24 * fleck;
-                n = normalize(n + (vec3f(grit.x, bed.y, grit.z) - .5) * (.16 * near));
-            } else if isIce {
-                let facet = field(faceUv * vec2f(2.2, 1.4));
-                let crack = field(faceUv * 6.8 + facet.xy * 1.3);
-                shineAmt = max(shineAmt, .62);
-                n = normalize(n + (vec3f(facet.z, crack.x, crack.y) - .5) * (.22 * near));
-            }
+        baseAo *= crownAo;
+    } else if matId == MAT_FOLIAGE {
+        let layer = i32(clamp(round(t.props.y), 0., 3.));
+        let fUv = clamp(t.pbrUv, vec2f(0.), vec2f(1.));
+        let fa = textureSampleGrad(foliageAlbedo, foliageSampler, fUv, layer, uvDx, uvDy);
+        if fa.w < .38 {
+            discard;
         }
-        if isIce {
-            shineAmt = max(shineAmt, .48);
-            iceGlow = vec3f(.045, .30, .52) * (.45 + .55 * saturate(n.y + .4));
+        let fd = textureSampleGrad(foliageDetail, foliageSampler, fUv, layer, uvDx, uvDy);
+        // Two-sided normal flips toward the viewer so thin cards light naturally from both sides.
+        if dot(n, v) < 0. {
+            n = -n;
         }
-        // Ground-contact snow collar and soft base occlusion where standing props meet the slope.
-        if t.uv.y > .25 && t.surface.z < .85 {
-            let driftNoise = field(w.xz * 1.7).x - .5;
-            let footH = t.uv.x + driftNoise * .14;
-            // Cabins and chairs hang metres below the point that carries them.
-            let stands = smoothstep(-1.1, -.7, footH);
-            baseAo = mix(1., mix(.76, 1., smoothstep(-.05, .55, footH)), stands);
-            if !isIce && t.surface.x < .25 {
-                collar = stands * (1. - smoothstep(-.04, .28, footH)) * .55 * (1. - smoothstep(60., 160., dist));
-            }
+        let tn = (fd.xy * 2. - 1.) * .55;
+        n = normalize(n + tanX * tn.x + tanY * tn.y);
+        pigment = fa.rgb * mix(vec3f(1.), t.color * 10., .18);
+        cardSnow = fd.z * (1. - t.surface.y) * smoothstep(-.15, .55, n.y);
+        foliageTrans = fd.w * (1. - cardSnow * .7);
+        rough = mix(.78, .55, cardSnow);
+        metallic = 0.;
+    } else if matId == MAT_WINDOW {
+        isWindow = true;
+        let litStrength = t.surface.w;
+        windowCol = interiorRoom(t.pbrUv, v, n, litStrength);
+        rough = .05;
+        metallic = 0.;
+    } else if matId >= MAT_BARK && matId <= MAT_SNOW && t.surface.w == 0. {
+        let layer = i32(matId - 1u);
+        let aTex = textureSampleGrad(pbrAlbedo, pbrSampler, pbrCoord, layer, pbrGradX, pbrGradY);
+        let dTex = textureSampleGrad(pbrDetail, pbrSampler, pbrCoord, layer, pbrGradX, pbrGradY);
+        let near = 1. - smoothstep(55., 165., dist);
+        // Modulate vertex tint by high-frequency procedural PBR texture albedo & micro-AO.
+        pigment *= mix(vec3f(1.), aTex.rgb * 1.18, .72 * near + .28);
+        baseAo *= mix(1., dTex.w, .75 * near + .25);
+        rough = dTex.z;
+        if t.props.y > .01 {
+            rough = t.props.y;
+        }
+        let nStrength = select(.42, .62, matId == MAT_STONE || matId == MAT_BARK || matId == MAT_MASONRY) * (.35 + .65 * near);
+        let tn = (dTex.xy * 2. - 1.) * nStrength;
+        n = normalize(n + tanX * tn.x + tanY * tn.y);
+        if matId == MAT_METAL {
+            metallic = max(metallic, .78);
+        } else if matId == MAT_ICE {
+            metallic = 0.;
+            rough = clamp(dTex.z, .08, .38);
+            // Parallax internal glacial crack depth + Beer-Lambert cyan absorption.
+            let pOff = vec2f(dot(v, tanX), dot(v, tanY)) * .12;
+            let deepCrack = textureSampleGrad(pbrDetail, pbrSampler, pbrCoord + pOff, layer, pbrGradX, pbrGradY).z;
+            iceGlow = vec3f(.045, .33, .56) * (.42 + .58 * saturate(n.y + .45)) * (1. + .35 * deepCrack);
         }
     }
 
-    let v = normalize(-t.p);
+    // Ground-contact snow collar and soft base occlusion where standing props meet the slope.
+    if t.bill.z < 0. && t.surface.w == 0. && !isWindow && matId != MAT_FOLIAGE && t.uv.y > .25 && t.surface.z < .85 {
+        let driftNoise = field(w.xz * 1.7).x - .5;
+        let footH = t.props.w + driftNoise * .14;
+        // Cabins and chairs hang metres below the point that carries them.
+        let stands = smoothstep(-1.1, -.7, footH);
+        baseAo *= mix(1., mix(.76, 1., smoothstep(-.05, .55, footH)), stands);
+        if matId != MAT_ICE && metallic < .3 {
+            collar = stands * (1. - smoothstep(-.04, .28, footH)) * .55 * (1. - smoothstep(60., 160., dist));
+        }
+    }
+
     let sun = frame.sun.xyz;
     let light = sunlight(t.p, n);
-    let diffuse = saturate(dot(n, sun) * .78 + .32);
-    let rim = pow(saturate(1. - abs(dot(n, v))), 3.);
-    let shine = pow(saturate(dot(n, normalize(sun + v))), 38.) * shineAmt;
-    let stuck = saturate(max(collar, t.surface.z * (.42 + n.y + .4 * noise(w.xz * 22.))));
-    let edge = .09 + .48 * shineAmt;
-    let dye = mix(pigment, vec3f(.94, .98, 1.), stuck);
     let svf = terrainSky(t.p);
-    let amb = mix(vec3f(.235,.293,.46), frame.ambient.rgb, frame.sun.w) * svf * baseAo;
-    let refractGlow = iceGlow * (1. - stuck) * (amb + frame.direct.rgb * (.22 + .78 * light) * pow(saturate(dot(v, -sun) * .5 + .5), 2.));
-    let col = dye * (amb + frame.direct.rgb * 1.22 * diffuse * light + warmLamps(t.p, n, shineAmt) + t.surface.w)
-        + refractGlow
-        + vec3f(1., .87, .66) * light * shine * (1. + t.surface.y)
-        + vec3f(.3, .53, 1.) * rim * edge * svf;
+    let stuck = saturate(max(max(collar, cardSnow), t.surface.z * (.42 + n.y + .4 * noise(w.xz * 22.))));
+    let dye = mix(pigment, vec3f(.94, .98, 1.), stuck);
+    let effRough = mix(rough, .56, stuck);
+    let effMetal = metallic * (1. - stuck);
+
+    let ndv = max(dot(n, v), .02);
+    let ndl = saturate(dot(n, sun));
+    let wrapDiff = saturate(dot(n, sun) * .80 + .24);
+    let h = normalize(sun + v);
+    let ndh = saturate(dot(n, h));
+    let vdh = saturate(dot(v, h));
+
+    let f0 = mix(vec3f(.04), dye, effMetal);
+    let specDirect = ggxSpec(ndv, max(ndl, .001), ndh, vdh, effRough, f0) * ndl;
+    let r = reflect(-v, n);
+    let envSpec = envReflect(r, effRough);
+    let envDiff = envDiffuse(n);
+    let fresnelIbl = f0 + (max(vec3f(1. - effRough), f0) - f0) * pow(1. - ndv, 5.);
+
+    let ambBase = mix(vec3f(.235, .293, .46), frame.ambient.rgb, frame.sun.w);
+    let amb = mix(ambBase, envDiff * .72 + ambBase * .35, .58) * svf * baseAo;
+    let lamps = warmLamps(t.p, n, 1. - effRough);
+
+    var col: vec3f;
+    if isWindow {
+        // Glass reflects the alpine environment while revealing the 3D parallax interior room.
+        let glassF = .05 + .95 * pow(1. - ndv, 4.);
+        let sunGlint = ggxSpec(ndv, max(ndl, .001), ndh, vdh, .06, vec3f(.06)) * ndl * light;
+        col = windowCol * (1. - glassF * .45)
+            + (envSpec * svf * .85 + frame.direct.rgb * sunGlint) * glassF;
+    } else {
+        let kd = (1. - fresnelIbl) * (1. - effMetal);
+        let directDiff = frame.direct.rgb * 1.15 * wrapDiff * light;
+        // Backlit subsurface scattering for foliage cards & thin snow rims.
+        let backSun = pow(saturate(dot(v, -sun)), 2.8);
+        let foliageGlow = vec3f(.12, .28, .08) * foliageTrans * (frame.direct.rgb * (.18 + .82 * light) * backSun + amb * .45);
+        let refractGlow = iceGlow * (1. - stuck) * (amb + frame.direct.rgb * (.22 + .78 * light) * pow(saturate(dot(v, -sun) * .5 + .5), 2.));
+        col = dye * kd * (amb + directDiff + lamps + t.surface.w)
+            + frame.direct.rgb * light * min(specDirect, vec3f(5.))
+            + envSpec * fresnelIbl * svf * baseAo * mix(.55, 1.15, effMetal)
+            + foliageGlow
+            + refractGlow;
+    }
+
     // Spare resolved alpha carries background coverage through MSAA.
     // The same haze as on the ground behind it.
-    var hazed=air(t.p, col);
-    if dist>180. {hazed=mix(hazed,farAir(t.p,col),smoothstep(180.,510.,dist));}
+    var hazed = air(t.p, col);
+    if dist > 180. { hazed = mix(hazed, farAir(t.p, col), smoothstep(180., 510., dist)); }
     return Paint(vec4f(hazed, step(-1.5, t.bill.z)), coverage(t));
 }

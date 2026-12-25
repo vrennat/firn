@@ -74,6 +74,7 @@ impl Objects {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
         let d = &g.device;
         let atlas = crate::impostors::atlas(g);
+        let mats = crate::materials::Materials::new(g);
         let tree_sampler = d.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::ClampToEdge,
             address_mode_v: AddressMode::ClampToEdge,
@@ -81,15 +82,23 @@ impl Objects {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
+        let tex_arr = BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2Array,
+            multisampled: false,
+        };
+        let filt_samp = BindingType::Sampler(SamplerBindingType::Filtering);
         let crowns = layout(
             d,
             &[
-                BindingType::Texture {
-                    sample_type: TextureSampleType::Float { filterable: true },
-                    view_dimension: TextureViewDimension::D2Array,
-                    multisampled: false,
-                },
-                BindingType::Sampler(SamplerBindingType::Filtering),
+                tex_arr,
+                filt_samp,
+                tex_arr,
+                tex_arr,
+                tex_arr,
+                tex_arr,
+                filt_samp,
+                filt_samp,
             ],
         );
         let trees = bind(
@@ -98,6 +107,12 @@ impl Objects {
             &[
                 BindingResource::TextureView(&atlas),
                 BindingResource::Sampler(&tree_sampler),
+                BindingResource::TextureView(&mats.pbr_albedo),
+                BindingResource::TextureView(&mats.pbr_detail),
+                BindingResource::TextureView(&mats.foliage_albedo),
+                BindingResource::TextureView(&mats.foliage_detail),
+                BindingResource::Sampler(&mats.repeat),
+                BindingResource::Sampler(&mats.clamp),
             ],
         );
         let dummy = layout(d, &[]);
@@ -105,7 +120,13 @@ impl Objects {
         let prop = VertexBufferLayout {
             array_stride: size_of::<PropVertex>() as u64,
             step_mode: VertexStepMode::Vertex,
-            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4],
+            attributes: &vertex_attr_array![
+                0 => Float32x3,
+                1 => Float32x3,
+                2 => Float32x4,
+                6 => Float32x2,
+                7 => Float32x4
+            ],
         };
         let inst = VertexBufferLayout {
             array_stride: 48,

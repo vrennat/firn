@@ -163,6 +163,16 @@ fn warmLamps(p: vec3f, n: vec3f, gloss: f32) -> vec3f {
 @group(1) @binding(0) var shadows: texture_depth_2d_array;
 @group(1) @binding(1) var comparison: sampler_comparison;
 @group(1) @binding(2) var horizon: texture_2d<f32>;
+@group(1) @binding(3) var envMap: texture_cube<f32>;
+@group(1) @binding(4) var envSampler: sampler;
+
+// GGX-prefiltered realtime alpine environment reflection (mip 0 = mirror, mip 4 = rough diffuse).
+fn envReflect(r: vec3f, rough: f32) -> vec3f {
+    return textureSampleLevel(envMap, envSampler, r, clamp(rough, 0., 1.) * 4.).rgb;
+}
+fn envDiffuse(n: vec3f) -> vec3f {
+    return textureSampleLevel(envMap, envSampler, n, 4.).rgb;
+}
 
 // Shadow of the land, forest, pistes and baked sky-view factor inside a mountain map.
 fn terrainMap4(p:vec3f)->vec4f{

@@ -15,12 +15,34 @@ fn tri(m: &mut PropMesh, a: Vec3, b: Vec3, c: Vec3, color: [f32; 4]) {
     let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
     for v in [a, b, c] {
         m.indices.push(m.vertices.len() as u32);
-        m.vertices.push(PropVertex {
-            position: v.to_array(),
-            normal,
-            color,
-        });
+        m.vertices.push(PropVertex::simple(v.to_array(), normal, color));
     }
+}
+pub(crate) fn tri_ext(
+    m: &mut PropMesh,
+    pos: [Vec3; 3],
+    nor: [Vec3; 3],
+    uv: [[f32; 2]; 3],
+    color: [f32; 4],
+    ao: [f32; 3],
+    flex: [f32; 3],
+    mat: PropMat,
+    extra: f32,
+) {
+    let base = m.vertices.len() as u32;
+    for k in 0..3 {
+        m.vertices.push(PropVertex::new(
+            pos[k].to_array(),
+            nor[k].normalize_or(Vec3::Y).to_array(),
+            color,
+            uv[k],
+            ao[k],
+            flex[k],
+            mat,
+            extra,
+        ));
+    }
+    m.indices.extend([base, base + 1, base + 2]);
 }
 fn ring(m: &mut PropMesh, seed: u64, n: usize, low: [f32; 2], high: [f32; 2], color: [f32; 4]) {
     let mut rng = Pcg32::new(seed, 457);
@@ -293,11 +315,16 @@ pub fn cable(rope: &firn_world::scenery::Rope, start: glam::DVec3) -> PropMesh {
             for i in 0..N {
                 let a = f64::from(i) * std::f64::consts::TAU / f64::from(N);
                 let normal = side * a.cos() + glam::DVec3::Y * a.sin();
-                m.vertices.push(PropVertex {
-                    position: (p + normal * 0.03).as_vec3().to_array(),
-                    normal: normal.as_vec3().to_array(),
-                    color: [0.03, 0.032, 0.045, 0.],
-                });
+                m.vertices.push(PropVertex::new(
+                    (p + normal * 0.03).as_vec3().to_array(),
+                    normal.as_vec3().to_array(),
+                    [0.03, 0.032, 0.045, 2.3],
+                    [0., 0.],
+                    1.0,
+                    0.0,
+                    PropMat::Metal,
+                    0.35,
+                ));
             }
         }
         for k in 0..steps as u32 {

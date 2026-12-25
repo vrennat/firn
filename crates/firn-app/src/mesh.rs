@@ -46,14 +46,110 @@ pub struct SkinPose {
     pub snow_cling: f32,
 }
 
+/// Explicit PBR material class for rigid props and scenery.
+#[allow(dead_code)]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PropMat {
+    /// Painted metal, plastic, cloth, flags, plaster, plain tint.
+    #[default]
+    Plain = 0,
+    /// PBR array layer 0: furrowed conifer / birch bark.
+    Bark = 1,
+    /// PBR array layer 1: alpine planks / weathered timber.
+    Timber = 2,
+    /// PBR array layer 2: fractured alpine granite / cliff stone.
+    Stone = 3,
+    /// PBR array layer 3: coursed building stone masonry.
+    Masonry = 4,
+    /// PBR array layer 4: glacial ice / serac / icefall.
+    Ice = 5,
+    /// PBR array layer 5: brushed / weathered steel & rust.
+    Metal = 6,
+    /// PBR array layer 6: alpine shingles / roof.
+    Roof = 7,
+    /// PBR array layer 7: organic snow pillow / cap.
+    Snow = 8,
+    /// Alpha-tested foliage cards (`meta[3]` selects card layer 0..3).
+    Foliage = 9,
+    /// Architectural glass with 3D parallax interior room mapping.
+    Window = 10,
+}
+
+impl PropMat {
+    /// Infers a reasonable PBR material for legacy colour-only vertices.
+    pub fn infer(color: [f32; 4]) -> Self {
+        let [r, g, b, a] = color;
+        if a < -0.5 {
+            return Self::Plain;
+        }
+        if a >= 2.35 {
+            return Self::Metal;
+        }
+        if a >= 0.85 && r > 0.7 && g > 0.8 && b > 0.85 {
+            return Self::Snow;
+        }
+        if b > r * 1.55 && g > (r * 1.22).max(0.2) && a < 0.6 {
+            return Self::Ice;
+        }
+        if r > b * 1.55 && g > r * 0.3 && r > 0.08 && a < 0.6 {
+            return Self::Timber;
+        }
+        if r.max(g).max(b) < 0.48 && b >= r * 0.9 && a < 0.6 && a >= 0. {
+            return Self::Stone;
+        }
+        Self::Plain
+    }
+}
+
 /// Vertex of trees, rocks and other rigid props.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct PropVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
-    /// Linear RGB. Alpha is how readily snow lies here.
+    /// Linear RGB. Alpha: snow affinity (0..1), emissive (<0), or metal shine (>=2).
     pub color: [f32; 4],
+    /// Authored UVs (0,0 falls back to seamless world triplanar projection for solid PBR mats).
+    pub uv: [f32; 2],
+    /// `[ao (0..1), flex_weight (0..1), mat_id (PropMat as f32), extra (roughness or foliage layer)]`.
+    pub meta: [f32; 4],
+}
+
+impl PropVertex {
+    #[inline]
+    pub fn new(
+        position: [f32; 3],
+        normal: [f32; 3],
+        color: [f32; 4],
+        uv: [f32; 2],
+        ao: f32,
+        flex: f32,
+        mat: PropMat,
+        extra: f32,
+    ) -> Self {
+        Self {
+            position,
+            normal,
+            color,
+            uv,
+            meta: [ao, flex, mat as u8 as f32, extra],
+        }
+    }
+
+    #[inline]
+    pub fn simple(position: [f32; 3], normal: [f32; 3], color: [f32; 4]) -> Self {
+        Self::new(
+            position,
+            normal,
+            color,
+            [0., 0.],
+            1.0,
+            0.0,
+            PropMat::infer(color),
+            0.0,
+        )
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -547,6 +547,7 @@ mod fall;
 mod grooves;
 mod impostors;
 mod light;
+mod materials;
 mod models;
 #[cfg_attr(
     target_arch = "wasm32",

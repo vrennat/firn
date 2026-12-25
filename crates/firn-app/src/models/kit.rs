@@ -1,6 +1,6 @@
 //! Simple solids that the scenery is put together from, and its one palette.
-use super::tri;
-use crate::mesh::PropMesh;
+use super::{tri, tri_ext};
+use crate::mesh::{PropMat, PropMesh};
 use firn_sim::math::Pcg32;
 use glam::{Mat3, Vec3};
 
@@ -292,8 +292,36 @@ impl Kit {
             self.face(mid, [v(x, y, -z), v(x, y, z), v(x, y + size.y, 0.)], colour);
         }
     }
+    /// One face with explicit UVs, per-vertex AO, flex weight, and PBR material.
+    pub fn face_mat(
+        &mut self,
+        inside: Vec3,
+        pos: [Vec3; 3],
+        uv: [[f32; 2]; 3],
+        colour: Colour,
+        ao: [f32; 3],
+        flex: [f32; 3],
+        mat: PropMat,
+        extra: f32,
+    ) {
+        let [a, b, c] = pos;
+        let out = (b - a).cross(c - a).dot((a + b + c) / 3. - inside) >= 0.;
+        let (pos, uv, ao, flex) = if out {
+            (pos, uv, ao, flex)
+        } else {
+            (
+                [a, c, b],
+                [uv[0], uv[2], uv[1]],
+                [ao[0], ao[2], ao[1]],
+                [flex[0], flex[2], flex[1]],
+            )
+        };
+        let n = (pos[1] - pos[0]).cross(pos[2] - pos[0]).normalize_or(Vec3::Y);
+        tri_ext(&mut self.mesh, pos, [n; 3], uv, colour, ao, flex, mat, extra);
+    }
     /// A window or door on a wall that looks along +z (or -z), or along x when
-    /// `gable` is set.
+    /// `gable` is set. Glass panes carry explicit 0..1 UVs and `PropMat::Window`
+    /// for 3D parallax interior room mapping.
     pub fn pane(&mut self, at: Vec3, w: f32, h: f32, gable: bool, colour: Colour, frame: Colour) {
         let (size, rim) = if gable {
             (v(0.1, h, w), v(0.07, h + 0.22, w + 0.22))
@@ -301,7 +329,41 @@ impl Kit {
             (v(w, h, 0.1), v(w + 0.22, h + 0.22, 0.07))
         };
         self.block(at, rim, 0., frame);
-        self.block(at, size, 0., colour);
+        let is_glass = colour == WINDOW || colour == GLASS;
+        if !is_glass {
+            self.block(at, size, 0., colour);
+            return;
+        }
+        let hw = w * 0.5;
+        let hh = h * 0.5;
+        let depth = 0.052;
+        if gable {
+            for s in [-1.0f32, 1.0] {
+                let x = at.x + s * depth;
+                let pts = [
+                    v(x, at.y - hh, at.z - hw * s),
+                    v(x, at.y - hh, at.z + hw * s),
+                    v(x, at.y + hh, at.z + hw * s),
+                    v(x, at.y + hh, at.z - hw * s),
+                ];
+                let uvs = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+                self.face_mat(at, [pts[0], pts[1], pts[2]], [uvs[0], uvs[1], uvs[2]], colour, [1.; 3], [0.; 3], PropMat::Window, 0.);
+                self.face_mat(at, [pts[0], pts[2], pts[3]], [uvs[0], uvs[2], uvs[3]], colour, [1.; 3], [0.; 3], PropMat::Window, 0.);
+            }
+        } else {
+            for s in [-1.0f32, 1.0] {
+                let z = at.z + s * depth;
+                let pts = [
+                    v(at.x - hw * s, at.y - hh, z),
+                    v(at.x + hw * s, at.y - hh, z),
+                    v(at.x + hw * s, at.y + hh, z),
+                    v(at.x - hw * s, at.y + hh, z),
+                ];
+                let uvs = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+                self.face_mat(at, [pts[0], pts[1], pts[2]], [uvs[0], uvs[1], uvs[2]], colour, [1.; 3], [0.; 3], PropMat::Window, 0.);
+                self.face_mat(at, [pts[0], pts[2], pts[3]], [uvs[0], uvs[2], uvs[3]], colour, [1.; 3], [0.; 3], PropMat::Window, 0.);
+            }
+        }
     }
 }
 

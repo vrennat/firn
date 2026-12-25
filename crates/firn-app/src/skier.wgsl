@@ -265,38 +265,19 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
     return h;
 }
 
-// What a shiny thing on a snowy mountain mirrors: sky, sun, treeline, far ridges and snow.
+// Realtime GGX-prefiltered alpine cubemap reflection, augmented with subtle
+// local pine silhouettes when skiing inside dense forest.
 fn around(d: vec3f, rough: f32) -> vec3f {
-    let up = d.y;
-    let lon = atan2(d.x, d.z);
-    let mu = saturate(dot(d, frame.sun.xyz));
-    let u = 31. * sqrt(saturate(up));
-    let idx = min(30u, u32(u));
-    let lut = mix(frame.sky[idx].xyz, frame.sky[idx + 1u].xyz, u - f32(idx)) * vec3f(.36, .81, 2.6);
-    let haze = exp(-max(up, 0.) * 11.);
-    let clearSky = mix(mix(vec3f(.014, .062, .35), vec3f(.44, .84, 1.32), haze), lut, .26)
-        + vec3f(.55, .72, .92) * .35 * pow(mu, 8.);
-    let sky = mix(clearSky, overcastSky(d, mu), frame.sun.w);
-
-    let ridge = .055 + .14 * noise(vec2f(lon * 2.3 + 9., 2.)) + .055 * noise(vec2f(lon * 7.1, 7.));
-    let azSun = saturate(dot(normalize(vec2f(d.x, d.z) + vec2f(1e-4)), normalize(frame.sun.xz + vec2f(1e-4))) * .55 + .45);
-    let strata = noise(vec2f(lon * 13., up * 26.));
-    let snowPeak = (frame.ambient.rgb * .85 + frame.direct.rgb * (.25 + .65 * azSun) * (1. - frame.sun.w * .8)) * vec3f(.88, .95, 1.);
-    let darkCrag = vec3f(.08, .12, .22) + frame.ambient.rgb * .28;
-    var farFace = mix(darkCrag, snowPeak, smoothstep(.28, .68, strata + up * .8));
-
-    // Nearby forest silhouette reflected in goggles when skiing among trees.
+    var env = envReflect(d, rough);
     let forest = terrainMap(vec3f(0.)).y * (1. - bareLand());
-    if forest > .05 {
+    if forest > .05 && rough < .35 {
+        let lon = atan2(d.x, d.z);
         let crown = .03 + .11 * forest * (.55 + .45 * noise(vec2f(lon * 19., 4.)));
-        let pineCol = (vec3f(.02, .065, .06) + vec3f(.22, .30, .38) * strata * .4) * (frame.ambient.rgb * 1.4 + frame.direct.rgb * .22);
-        farFace = mix(farFace, pineCol, (1. - smoothstep(crown - .02 - rough * .18, crown + .02 + rough * .18, up)) * saturate(forest * 1.4));
+        let pineCol = vec3f(.025, .07, .065) * (frame.ambient.rgb * 1.4 + frame.direct.rgb * .22);
+        let mask = (1. - smoothstep(crown - .02 - rough * .18, crown + .02 + rough * .18, d.y)) * saturate(forest * 1.4) * (1. - rough * 2.5);
+        env = mix(env, pineCol, saturate(mask));
     }
-
-    let ground = (frame.ambient.rgb * .80 + frame.direct.rgb * .40 * saturate(frame.sun.y + .22)) * vec3f(.87, .945, 1.);
-    let soft = .010 + rough * .34;
-    let far = mix(farFace, sky, smoothstep(ridge - soft, ridge + soft, up));
-    return mix(ground, far, smoothstep(-soft, soft, up + .02));
+    return env;
 }
 
 // Snow on the skier, in the same light as the snow under the skis: sunny lumps
@@ -408,10 +389,11 @@ struct Shade {
     let shut = open * hollow;
     let svf = terrainSky(t.p);
     let lampLight = warmLamps(t.p, n, gloss);
-    // Snow all around lights the skier from below nearly as much as the sky.
+    // Realtime diffuse IBL blends true sky radiance and snow bounce underneath the skier.
     let sky = mix(vec3f(.23, .31, .50), frame.ambient.rgb, storm) * svf * (.50 + .50 * (n.y * .5 + .5));
     let bounce = vec3f(.72, .83, .98) * (.5 - .5 * n.y) * (.26 + .34 * lit * svf) * (1. - storm * .5);
-    let fill = (sky + bounce) * shut;
+    let iblFill = envDiffuse(n) * svf * .68;
+    let fill = mix(sky + bounce, iblFill, .45) * shut;
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
 
