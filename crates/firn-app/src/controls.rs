@@ -28,6 +28,9 @@ pub struct InputOptions {
     /// Someone is skiing: the right stick is the body, W goes and S slows down, and a
     /// stick held still may be meant. Otherwise these fly a camera.
     pub riding: bool,
+    /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
+    /// right stick. The same keys held since the snow go on as they were.
+    pub aloft: bool,
 }
 
 impl Default for InputOptions {
@@ -38,6 +41,7 @@ impl Default for InputOptions {
             look_sensitivity: 1.0,
             deadzone: 0.1,
             riding: false,
+            aloft: false,
         }
     }
 }
@@ -209,6 +213,8 @@ pub struct Controls {
     prev_pad: PadSnapshot,
     nav: NavRepeat,
     last_device: InputDevice,
+    /// Keys that went down in the air.
+    air_keys: HashSet<KeyCode>,
     mouse_look: DVec2,
     active_pad: Option<usize>,
     pads: Vec<(usize, PadSnapshot)>,
@@ -243,6 +249,7 @@ impl Controls {
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
+            air_keys: HashSet::new(),
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
@@ -489,8 +496,25 @@ impl Controls {
         pad
     }
 
+    fn note_air_keys(&mut self, aloft: bool) {
+        const KEYS: [KeyCode; 6] = [KeyW, KeyS, ArrowUp, ArrowDown, ArrowLeft, ArrowRight];
+        for key in KEYS {
+            let held = aloft && self.held_or_tapped(key);
+            let new = held && !self.prev_keys.contains(&key);
+            if new || held && self.air_keys.contains(&key) {
+                self.air_keys.insert(key);
+            } else {
+                self.air_keys.remove(&key);
+            }
+        }
+    }
+
     fn axes_from(&self, pad: PadSnapshot, options: InputOptions) -> (InputFrame, DVec2) {
-        let k = |key| if self.held_or_tapped(key) { 1. } else { 0. };
+        let air = |key| if self.air_keys.contains(&key) { 1. } else { 0. };
+        let k = |key| {
+            let held = self.held_or_tapped(key) && !self.air_keys.contains(&key);
+            if held { 1. } else { 0. }
+        };
         let dead = options.deadzone;
         let stick = |x: f64| x.signum() * (x.abs() - dead).max(0.) / (1. - dead);
         // Some controllers report a small positive value at rest.
@@ -537,8 +561,11 @@ impl Controls {
         );
         let frame = if options.riding {
             let (go, slow) = (go + k(KeyW), slow + k(KeyS));
-            InputFrame::from_axes(steer, stick(pad.ly), go, slow, buttons)
-                .with_body(body.y + k(KeyE) - k(Space), body.x)
+            let ahead = stick(pad.ly) + air(KeyW) - air(KeyS);
+            let up = air(ArrowUp) - air(ArrowDown);
+            let aside = air(ArrowRight) - air(ArrowLeft);
+            InputFrame::from_axes(steer, ahead, go, slow, buttons)
+                .with_body(body.y + k(KeyE) - k(Space) + up, body.x + aside)
         } else {
             let ahead = stick(pad.ly) + k(KeyW) - k(KeyS);
             InputFrame::from_axes(steer, ahead, go + k(Space), slow, buttons)
@@ -564,6 +591,7 @@ impl Controls {
     ) -> (InputFrame, DVec2, MenuActions) {
         let pad = self.poll_pad();
         let pad = self.centred(pad, dt, options.riding);
+        self.note_air_keys(options.riding && options.aloft);
         let (frame, look) = self.axes_from(pad, options);
 
         let pad_edge = |now: bool, prev: bool| now && !prev;
@@ -635,6 +663,7 @@ mod tests {
             prev_pad: PadSnapshot::default(),
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
+            air_keys: HashSet::new(),
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
