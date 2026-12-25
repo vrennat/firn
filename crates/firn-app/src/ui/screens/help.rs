@@ -19,14 +19,15 @@ pub(super) fn draw_controls(
     } else {
         "Hold to restart the run"
     };
-    let rows: [(PromptGlyph, &str); 14] = [
+    let rows: [(PromptGlyph, &str); 15] = [
         (PromptGlyph::Turn, "Turn: tip and steer the skis"),
         (PromptGlyph::Go, "Go: push off, then tuck for speed"),
         (PromptGlyph::Slow, "Slow down. While turning: hard stop"),
         (
-            PromptGlyph::Crouch,
-            "Crouch, let go to pop. In the air: grab",
+            PromptGlyph::Pop,
+            "Crouch, then flick up: pop. In the air: grab",
         ),
+        (PromptGlyph::Shift, "Throw your weight there"),
         (PromptGlyph::Spin, "After a pop: spin. Let go to land"),
         (PromptGlyph::Flip, "After a pop: backflip or frontflip"),
         (PromptGlyph::Stand, "Stand tall. In the air: stretch out"),

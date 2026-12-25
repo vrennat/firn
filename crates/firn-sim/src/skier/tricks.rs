@@ -31,7 +31,7 @@ pub struct TrickTuning {
     pub both: f64,
     /// A push this long before the lip still counts, s: thumbs are early.
     pub early: f64,
-    /// So does a crouch that was let go this long before it, s.
+    /// So does a pop this long before it, s.
     pub popped: f64,
     /// Time to the snow a spin and a flip need to begin, s.
     pub least: [f64; 2],
@@ -47,8 +47,11 @@ pub struct TrickTuning {
     /// Turning with the stick let go, rad/s.
     pub open: f64,
     /// A turn is finished by the hand when it is this short of round, or past it, rad,
-    /// and how firmly, 1/s.
+    /// and how firmly, 1/s. Further past than that, up to `past` for a spin and a flip,
+    /// it is turned back at `back`, rad/s, and never lands clean.
     pub finish: [f64; 2],
+    pub past: [f64; 2],
+    pub back: f64,
     pub settle: f64,
     /// How firmly the body follows, 1/s and 1/s, and the hardest it is turned, rad/s².
     pub follow: [f64; 3],
@@ -80,11 +83,13 @@ impl Default for TrickTuning {
             wind: [55.0, 60.0],
             open: 1.5,
             finish: [1.9, 0.75],
+            past: [2.1, 1.4],
+            back: 4.5,
             settle: 6.0,
             follow: [12.0, 24.0, 90.0],
             lead: 0.45,
-            skew: [0.38, 0.95],
-            tilt: [0.32, 0.75],
+            skew: [0.38, 1.1],
+            tilt: [0.32, 0.85],
             still: [2.5, 6.0],
             scrub: [4.5, 0.6],
             nothing: 0.8,
@@ -171,6 +176,8 @@ struct Turning {
     /// Where it started.
     from: f64,
     time: f64,
+    /// Let go too late, and turned back.
+    swung: [bool; 2],
     /// Turning of the whole skier, rad/s, the attitude it is on the way to, and what
     /// brings the middle of the body back over the feet, rad/s.
     spin: DVec3,
@@ -185,7 +192,7 @@ pub struct Tricks {
     ready: [bool; 2],
     /// Time left in which a push still counts, s.
     pushed: [f64; 2],
-    /// The same for the crouch before a pop.
+    /// The same for a pop.
     popped: f64,
     /// This flight began with a pop.
     meant: bool,
@@ -246,10 +253,8 @@ impl Tricks {
         self.scrub = fmax(self.scrub - dt, 0.0);
         self.settling = fmax(self.settling - dt, 0.0);
         let stick = [input.steer(), input.stance()];
-        // A crouch let go. On the way out of it the pop throws the skier up.
-        let crouched = -input.body() > s.tune.pop.stick[0];
         let air = s.control.air();
-        if crouched && air.is_none() {
+        if s.control.pop.begun() {
             self.popped = t.popped;
         } else {
             self.popped = fmax(self.popped - dt, 0.0);
@@ -280,8 +285,8 @@ impl Tricks {
             self.land(t, s, &turning);
             return;
         }
-        // Off the lip with the crouch just let go, or even still held.
-        self.meant |= air.time < t.popped && self.popped > 0.0 && !crouched;
+        // Off the lip with a pop, or with one right after it.
+        self.meant |= air.time < t.popped && self.popped > 0.0;
         for i in 0..2 {
             let fresh = self.pushed[i] > 0.0 && !self.ready[i];
             let on = self.turning.is_some_and(|now| now.pace[i] > 0.0);
@@ -328,8 +333,8 @@ impl Tricks {
             .fold(f64::MIN, fmax);
         let landed = if worst > 1.0 {
             Landed::Bail
-        } else if worst > 0.0 {
-            self.scrub = t.scrub[1] * lerp(0.6, 1.0, worst);
+        } else if worst > 0.0 || now.swung != [false; 2] {
+            self.scrub = t.scrub[1] * lerp(0.6, 1.0, fmax(worst, 0.0));
             Landed::Sketchy
         } else {
             Landed::Clean
@@ -394,6 +399,7 @@ impl Turning {
             }
             let faster = t.gather * smoothstep(0.5 * TAU, 1.5 * TAU, fabs(self.angle[i]));
             let held = stick[i].signum() * pace * (1.0 + faster);
+            self.swung[i] &= hold == 0.0;
             let to = lerp(self.let_go(t, i), held, hold);
             let slower = fabs(to) < fabs(self.rate[i]);
             let most = t.wind[usize::from(slower)] * dt;
@@ -410,8 +416,12 @@ impl Turning {
     }
 
     /// How fast to turn with the stick let go, rad/s.
-    fn let_go(&self, t: &TrickTuning, i: usize) -> f64 {
+    fn let_go(&mut self, t: &TrickTuning, i: usize) -> f64 {
         let (angle, pace) = (self.angle[i], self.pace[i]);
+        if self.swung[i] {
+            let to_go = TAU * libm::round(angle / TAU) - angle;
+            return clamp(t.settle * to_go, -t.back, t.back);
+        }
         // Going on is ahead, whichever way that is.
         let way = if self.rate[i] < 0.0 || self.rate[i] == 0.0 && angle < 0.0 {
             -1.0
@@ -422,6 +432,9 @@ impl Turning {
         let short = TAU - past;
         let to_go = if past < t.finish[1] {
             -past
+        } else if past < t.past[i] && fabs(angle) > TAU {
+            self.swung[i] = true;
+            return -way * t.back;
         } else if short < t.finish[0] {
             short
         } else {

@@ -564,7 +564,7 @@ option only for now". Scheme B was built and removed.
 | Stick up-down | Fore-aft stance. Pushed afresh after a pop: a frontflip or a backflip |
 | Right trigger | Go. Slow: push off with both poles, stroke after stroke while held, up to 8.5 m/s, and again once below 7. Above 8.5 m/s this turns into a tuck, whole at 11 m/s, which opens as far as the skier turns. Never both at once. Not with the left trigger held |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
-| Right stick down | Crouch. Letting go pops off the snow, higher after a longer crouch (0.35 s for all of it). On a rail the same pops off it. In the air: a grab, only for the look |
+| Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it. In the air: a grab, only for the look |
 | Right stick up | Stand tall. In the air: stretch out, only for the look |
 | A (cross on a DualSense) | Go, as with the whole right trigger. After a fall: get up |
 | X (hold) | Restart at pin. A tap is enough after a fall |
@@ -578,18 +578,23 @@ runs the old right trigger (stretch the legs) was down 0 to 3% of the time, the 
 mostly together with the stick forward, and A was held at 10 to 25 m/s, where it did
 nothing. The rest of the layout is the agent's choice.
 
+Later that day: "can right stick maybe do a bit more than just pop? maybe should shift
+weight? I think you should have to pull up to pop it tbh". So a pop is down and then
+up. In the air the right stick counts only after it was back near the middle, or the
+flick would stretch the skier out.
+
 Carving and skidding are not separate modes. Steering torque is
 always applied. A loaded, edged ski resists it and carves. An unloaded or flat
 ski pivots. So a hockey stop is one move: hold the left trigger and turn. The
 body comes up over the skis first, then they swing.
 
-Keyboard: A/D turn or spin, W go, W and S pressed in the air flip, S or Shift slow down, Space crouch and pop, E stand tall,
+Keyboard: A/D turn or spin, W go, W and S pressed in the air flip, S or Shift slow down, Space crouch and, let go, pop (a key cannot flick, so the game does it), E stand tall,
 arrows look around, Enter go. The screen shows how to turn, go and stop while skiing.
 
 **On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
 "jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments
 the skier is eased sideways over it, and balance takes care of itself. A tap to a
-side lays the skis across or back, a held stick steps off, a crouch let go pops
+side lays the skis across or back, a held stick steps off, a crouch flicked up pops
 off, the left trigger slows. Thin rails turn the skis across by themselves. Help acts
 only across the way ahead, so a rail never adds speed. Legs that touch the side of a
 rail are pushed off; only a hard hit (6 m/s) is a fall. Nothing is scored.
@@ -700,21 +705,22 @@ stick anywhere, and so does a fast flight from a cliff of 7 to 10 m onto 28 to 3
 A straight drop of 7 m onto the flat, 20 m onto 22°, 26 m onto 32° or 34 m onto 42°
 is a crash.
 
-**Spins and flips** (`skier/tricks.rs`). Crouch, let go at the lip to pop, and push the
+**Spins and flips** (`skier/tricks.rs`). Crouch, flick up at the lip to pop, and push the
 left stick over: to a side for a spin, back for a backflip, ahead for a frontflip. Holding
 it turns on, 360° and more. Letting go opens the body: it finishes a turn that is at most
 109° short of round, takes back one that is at most 43° past it, and else drifts on
-slowly. Nothing stops a skier who holds on for too long.
+slowly. One let go later, up to 120° past round in a spin and 80° in a flip, is turned
+back too, but slowly and never lands clean. Nothing stops a skier who holds on for too long.
 
 Players hold the stick over most of the time, also over every little roll, so it only
-starts a trick if all of this is so. The flight began with a pop: a crouch let go at most
-0.35 s before or after the lip. The stick was let go and pushed over again, at most
+starts a trick if all of this is so. The flight began with a pop at most 0.35 s before the lip or
+0.1 s after it. The stick was let go and pushed over again, at most
 0.35 s before that moment. And there is time: 0.75 s to the snow for a spin, 0.85 s for a
 flip. Anything else is an ordinary jump. Tricks are off on curved walls.
 
 The hidden hand turns the skier about their middle and leaves the path alone. At the
 touch the skis against the path, the body against the slope and the turning still going
-on decide. Clean is within 22° and 18° and below 2.5 rad/s. From 54°, 43° or 6 rad/s it
+on decide. Clean is within 22° and 18° and below 2.5 rad/s. From 63°, 49° or 6 rad/s it
 is a fall. In between it is sketchy: the arms fight, the picture shakes and the skier
 loses up to 1.4 m/s. Landing backwards is a fall for now. The name of the trick and
 how it was landed show for 1.8 s high in the picture.

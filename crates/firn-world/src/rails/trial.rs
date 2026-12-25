@@ -173,16 +173,15 @@ pub fn pace(world: &World, x: f64, z: f64) -> f64 {
 pub fn keys(trick: Trick, along: f64, length: f64, on: f64) -> InputFrame {
     let half = 0.45 * length;
     let tap = |at: f64| (at..at + 0.12).contains(&on);
+    // Down for the way before it, and up.
+    let flick = if along > half { 1.0 } else { -1.0 };
     let (steer, extend) = match trick {
         Trick::Glide => (0.0, 0.0),
         Trick::Turns if tap(0.05) => (-1.0, 0.0),
         Trick::Turns if tap(0.55) || tap(0.75) => (1.0, 0.0),
         Trick::Turns => (0.0, 0.0),
-        Trick::Pop => (0.0, f64::from(along > half)),
-        Trick::PopLeft => (
-            if along > half - 0.4 { -1.0 } else { 0.0 },
-            f64::from(along > half),
-        ),
+        Trick::Pop => (0.0, flick),
+        Trick::PopLeft => (if along > half - 0.4 { -1.0 } else { 0.0 }, flick),
         Trick::Hold => (1.0, 0.0),
     };
     InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default()).with_body(extend, 0.0)

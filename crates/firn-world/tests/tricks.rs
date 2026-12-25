@@ -97,10 +97,10 @@ fn a_hop_is_too_short_for_a_trick() {
     let mut flew = 0;
     for tick in 0..3000 {
         let stick = if tick > 1400 { 1.0 } else { 0.0 };
-        let body = if (900..1400).contains(&tick) {
-            -1.0
-        } else {
-            0.0
+        let body = match tick {
+            900..1400 => -1.0,
+            1400..1500 => 1.0,
+            _ => 0.0,
         };
         let input =
             InputFrame::from_axes(stick, 0., 0., 0., Buttons::default()).with_body(body, 0.);
@@ -149,6 +149,38 @@ fn holding_on_is_a_fall() {
             "{name}: {told:?}"
         );
     }
+}
+
+/// Letting go too late swings past the front. The skier turns back and stands, but it
+/// is not clean.
+#[test]
+fn a_little_too_late_is_sketchy_and_stands() {
+    let mut wrong = Vec::new();
+    for (name, spin, flip) in [
+        ("Medium gap", 1.0, 0.0),
+        ("Medium table", 1.0, 0.0),
+        ("Large table", -1.0, 0.0),
+        ("Large table", 0.0, -1.0),
+        ("Large table", 0.0, 1.0),
+    ] {
+        for late in [0.1, 0.13, 0.16, 0.2] {
+            let told = over(
+                name,
+                &Stunt {
+                    late,
+                    ..stunt(spin, flip)
+                },
+            );
+            // A flip turns slower, so a tenth of a second is still good there.
+            let good = flip != 0.0 && late == 0.1;
+            let sketchy = matches!(told.over, Some((_, how)) if how == Landed::Sketchy
+                || good && how == Landed::Clean);
+            if !sketchy || told.fell {
+                wrong.push(format!("{name} {spin} {flip} {late}: {told:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
 /// The hidden hand turns the skier and leaves the path alone.

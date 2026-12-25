@@ -243,10 +243,12 @@ impl Grind {
         } else {
             fmax(self.stands - dt, 0.0)
         };
-        let legs = self
-            .legs
-            .step(&s.tune.pop, input.body(), self.stands > 0.0, dt);
-        let extend = legs.extend > 0.5;
+        // On the way to a rail the legs may bend for it and ask a little early.
+        // Runs from before the flick popped off a rail with the stick up alone.
+        let old = s.tune.pop.flick[0] == 0.0;
+        let firm = self.stands > 0.0 || !old && self.mode == Mode::Aim;
+        let legs = self.legs.step(&s.tune.pop, input.body(), firm, dt);
+        let extend = if old { legs.extend } else { legs.pop } > 0.5;
         self.asked = if extend && !self.extended {
             self.tune.memory
         } else {

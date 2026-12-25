@@ -131,8 +131,13 @@ impl Rider {
             }
             // Going up the wall on the left, the pipe goes on to the right.
             turn = self.keys.turn * self.side;
-            if climb > 0.0 && spot.to_lip < self.keys.pop {
-                pop = 1.0;
+            // Down for the last metres before it, and up.
+            if climb > 0.0 && self.keys.pop > 0.0 && spot.to_lip < self.keys.pop + 3.0 {
+                pop = if spot.to_lip < self.keys.pop {
+                    1.0
+                } else {
+                    -1.0
+                };
             }
         }
         InputFrame::from_axes(turn, 0.0, 0.0, 0.0, Buttons::default()).with_body(pop, 0.0)

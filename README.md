@@ -123,7 +123,8 @@ to the device last used. There is one control setup:
 | Turn (tip and steer skis) | Left Stick Left/Right | Left Stick Left/Right | `A` / `D` |
 | Go: push off when slow, tuck when fast | `RT` or `A` | `R2` or Cross | `W` or `Enter` |
 | Slow down: a wedge. Held while turning: a hard stop | `LT` | `L2` | `S` or `Shift` |
-| Crouch, let go to pop. In the air: grab | Right Stick Down | Right Stick Down | `Space` |
+| Crouch, then flick up to pop. Letting go only stands up. In the air: grab | Right Stick Down, then Up | Right Stick Down, then Up | Hold `Space`, let go to pop |
+| Throw your weight to a side | Right Stick Left/Right | Right Stick Left/Right | - |
 | Spin, after a pop | Push Left Stick Left/Right | Push Left Stick Left/Right | Press `A` / `D` |
 | Backflip or frontflip, after a pop | Push Left Stick Down/Up | Push Left Stick Down/Up | Press `S` / `W` |
 | Stand tall. In the air: stretch out | Right Stick Up | Right Stick Up | `E` |
@@ -146,11 +147,11 @@ Native hotkeys:
 
 Turning is all you need: let go to glide straight, and turn across the hill to
 slow down. `RT` / `W` goes faster. `LT` / `S` on its own sets the skis in a wedge.
-To stop quickly, hold it together with a turn. Crouch before a lip and let go on top
-of it to jump.
+To stop quickly, hold it together with a turn. Before a lip pull the right stick down, and
+flick it up on top of it to jump. On the keyboard hold `Space` and let go.
 
 On rails, ski up to one and the skier gets on by themselves; tap to the side to turn
-the skis, hold to step off, crouch and let go to pop off. In a pipe, steer left up one
+the skis, hold to step off, crouch and flick up to pop off. In a pipe, steer left up one
 wall and right up the next.
 
 ## Your skier
