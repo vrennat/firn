@@ -50,16 +50,25 @@ fn over(name: &str, stunt: &Stunt) -> Told {
 }
 
 /// Players hold the stick over most of the time, and into turns over every little roll.
-/// Only in a big flight, `big` in the tuning, a stick held back means a trick.
+/// Only in a big flight, `big` in the tuning, a stick held back means a trick. Over to a
+/// side it means one if it stays there after the lip.
 #[test]
-fn a_stick_held_over_a_small_lip_without_a_pop_is_only_a_jump() {
+fn without_a_pop_only_a_stick_that_stays_over_is_a_trick() {
     let mut tries = Vec::new();
     for (track, i) in jumps() {
-        for (spin, flip) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        for (spin, flip, holds) in [
+            (1.0, 0.0, true),
+            (-1.0, 0.0, true),
+            (1.0, 0.0, false),
+            (-1.0, 0.0, false),
+            (0.0, 1.0, true),
+            (0.0, -1.0, true),
+        ] {
             let stunt = Stunt {
                 pop: false,
                 push: -0.3,
-                holds: true,
+                until: 0.05,
+                holds,
                 ..stunt(spin, flip)
             };
             tries.push((track, i, stunt));
@@ -70,10 +79,16 @@ fn a_stick_held_over_a_small_lip_without_a_pop_is_only_a_jump() {
     });
     for ((t, i, stunt), told) in tries.iter().zip(told) {
         let name = &t.features()[*i].name;
-        if told.air < 0.9 || stunt.flip >= 0.0 {
+        let turns = stunt.flip < 0.0 || stunt.spin != 0.0 && stunt.holds;
+        let enough = if stunt.flip < 0.0 {
+            [0.9, 1.1]
+        } else {
+            [0.4, 0.6]
+        };
+        if !turns || told.air < enough[0] {
             assert!(told.over.is_none(), "{name}: {stunt:?} {told:?}");
             assert!(told.turned == [0.0; 2], "{name}: {stunt:?} {told:?}");
-        } else if told.air > 1.1 {
+        } else if told.air > enough[1] {
             assert!(told.turned != [0.0; 2], "{name}: {stunt:?} {told:?}");
         }
     }
