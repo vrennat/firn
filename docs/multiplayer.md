@@ -128,7 +128,8 @@ lines). Without those flags no port opens and nothing about the network runs.
   tick, from the tail to the tip of the ski and less deep where the tip bends up. Pieces
   never join across a jump, a fall or a new run. Loose snow beside a track is not sent.
 - **Felt or Seen.** Gameplay, "Friends' Tracks". Felt is the start setting. With Only
-  Seen the tracks are drawn and your own run stays the same bit for bit.
+  Seen the tracks are drawn and your own run stays the same bit for bit. That also goes
+  for pieces that already wait when you change to Only Seen.
 - **Never under your own skis.** A piece within about 2.2 m of your skis waits until
   you are away from it.
 - **Limits on tracks.** A piece counts only if all its skis lie within 8 m of the way of

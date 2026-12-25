@@ -996,14 +996,15 @@ fn going_away_and_back_at_once_needs_a_new_pose() {
     assert_eq!(a.game.ride.room(), room);
 }
 
-/// What came to be seen only stays so, also if the player changes that in the pause.
+/// A track is felt only if the player wanted that when it came and still does when its
+/// turn comes, also if that changes in the pause.
 #[test]
-fn a_track_that_was_only_seen_is_never_felt() {
+fn a_waiting_track_is_never_felt_against_the_setting() {
     let set = |pair: &mut Pair, felt| {
         let tracks = if felt { Tracks::Felt } else { Tracks::Seen };
         pair.sides[0].game.settings.tracks = tracks;
     };
-    for (then, now) in [(false, true), (true, false)] {
+    for (then, now) in [(true, true), (false, true), (true, false)] {
         let mut pair = Pair::new(TURNS, false, even());
         set(&mut pair, then);
         pair.run(1.);
@@ -1023,6 +1024,6 @@ fn a_track_that_was_only_seen_is_never_felt() {
         pair.run(0.5);
         let more = cells(&pair) - before;
         println!("felt {then}, then {now}: {more} cells more");
-        assert_eq!(more > 5_000, then);
+        assert_eq!(more > 5_000, then && now);
     }
 }
