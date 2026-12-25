@@ -85,7 +85,7 @@ impl Subject {
             };
         }
         Self {
-            hip: s.com - DVec3::Y * 0.1,
+            hip: s.com - DVec3::Y * 0.2,
             head: s.com + DVec3::Y * 0.7,
             velocity: s.velocity,
             clear: STANDING,
@@ -115,7 +115,7 @@ impl Particles {
         let square = buffer(d, 12, BufferUsages::INDEX);
         g.queue
             .write_buffer(&square, 0, bytemuck::cast_slice(&[0u16, 1, 2, 2, 1, 3]));
-        let params = buffer(d, 128, BufferUsages::UNIFORM);
+        let params = buffer(d, 144, BufferUsages::UNIFORM);
         let cells = CELLS.iter().product::<usize>();
         let grid = buffer(d, 32 + 4 * cells, BufferUsages::STORAGE);
         let bins = buffer(d, BINS as usize, BufferUsages::STORAGE);
@@ -341,6 +341,7 @@ impl Particles {
             from_eye(subject.head).extend(subject.clear as f32),
             sun.extend(0.),
             view.direction.as_vec3().extend(0.),
+            subject.velocity.as_vec3().extend(0.),
         ];
         g.queue
             .write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
@@ -454,7 +455,7 @@ mod tests {
     struct Placed {
         eye: DVec3,
         ahead: Vec3,
-        /// Place and radius, thickness and age, way and sky, facing and sun.
+        /// Place and radius, thickness and age, half its length and sky, facing and sun.
         puffs: Vec<[Vec4; 4]>,
         grains: Vec<Vec3>,
         /// Puffs in the order they are drawn.
@@ -480,39 +481,60 @@ mod tests {
                 .sum()
         }
 
-        /// Heights of the puffs and of the grains above the snow.
-        fn heights(&self, hill: &TestHill) -> [Vec<f64>; 2] {
-            let over = |p: Vec3| {
-                let q = self.eye + p.as_dvec3();
-                q.y - hill.height(q.x, q.z)
-            };
-            [
-                self.puffs.iter().map(|p| over(p[0].truncate())).collect(),
-                self.grains.iter().map(|p| over(*p)).collect(),
-            ]
+        /// Height of each puff above the snow, and how much of the picture it covers.
+        fn body(&self, hill: &TestHill) -> Vec<(f64, f64)> {
+            (self.puffs.iter())
+                .map(|p| (self.height(p[0].truncate(), hill), f64::from(cover(p))))
+                .collect()
+        }
+
+        fn height(&self, p: Vec3, hill: &TestHill) -> f64 {
+            let q = self.eye + p.as_dvec3();
+            q.y - hill.height(q.x, q.z)
+        }
+
+        /// Height that nine tenths of the body stay below.
+        fn top(&self, hill: &TestHill) -> f64 {
+            let mut body = self.body(hill);
+            body.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut left = 0.9 * body.iter().map(|b| b.1).sum::<f64>();
+            let top = body.iter().find(|b| {
+                left -= b.1;
+                left <= 0.
+            });
+            top.map_or(0., |b| b.0)
         }
     }
 
-    /// Throws 70 ms of a hard stop, up and to the side.
-    fn throw(g: &Gpu, p: &mut Particles, hill: &TestHill, at: DVec3, mass: f64) {
-        throw_steps(g, p, hill, at, mass, 5);
+    /// Optical depth of a puff times its area.
+    fn cover(p: &[Vec4; 4]) -> f32 {
+        let r = p[0].w;
+        3.1 * p[1].x * r * (r + p[2].truncate().length())
     }
 
-    /// Throws a number of steps of 14 ms, the last of them at time 0.
-    fn throw_steps(
-        g: &Gpu,
-        p: &mut Particles,
-        hill: &TestHill,
-        at: DVec3,
+    /// What a ski throws.
+    #[derive(Clone, Copy)]
+    struct Throw {
+        velocity: DVec3,
         mass: f64,
         steps: usize,
-    ) {
+    }
+
+    /// 70 ms of a hard stop, up and to the side.
+    const STOP: Throw = Throw {
+        velocity: DVec3::new(4.5, 2.5, 1.),
+        mass: 0.3,
+        steps: 5,
+    };
+
+    /// Throws in steps of 14 ms, the last of them at time 0.
+    fn throw(g: &Gpu, p: &mut Particles, hill: &TestHill, at: DVec3, what: Throw) {
         let edge = [at + DVec3::Z * 0.4, at - DVec3::Z * 0.4];
         let throw = |i: usize| {
             let parcel = Parcel {
                 position: at,
-                velocity: DVec3::new(4.5, 2.5, 1.),
-                mass,
+                velocity: what.velocity,
+                mass: what.mass,
                 density: 120.,
                 age: 0.,
             };
@@ -528,7 +550,11 @@ mod tests {
         p.emit_timed(
             &g.queue,
             hill,
-            (0..steps).rev().map(throw).collect::<Vec<_>>().into_iter(),
+            (0..what.steps)
+                .rev()
+                .map(throw)
+                .collect::<Vec<_>>()
+                .into_iter(),
         );
     }
 
@@ -638,44 +664,215 @@ mod tests {
         for (lane, mass) in [(Lane::Powder, 0.3), (Lane::Groomed, 0.01)] {
             let mut at = DVec3::new(lane.centre(), 0., 200.);
             at.y = hill.height(at.x, at.z) + 0.02;
-            throw(&gpu, &mut p, &hill, at, mass);
+            throw(&gpu, &mut p, &hill, at, Throw { mass, ..STOP });
             // Beside the spray, so that all of it is drawn.
             let hip = at - DVec3::X * 3.;
-            // Pieces above 25 cm, and the height that one in ten is above.
+            // What covers the picture above 25 cm, body and grains, and the top of the body.
             let tall = |age: f64| {
-                let [puffs, grains] = placed(&gpu, &p, &hill, at, age, hip).heights(&hill);
-                let mut all = [&puffs[..], &grains].concat();
-                all.sort_by(f64::total_cmp);
-                let high = all.iter().filter(|h| **h > 0.25).count();
-                let top = all.get(all.len() * 9 / 10).copied().unwrap_or(0.);
+                let seen = placed(&gpu, &p, &hill, at, age, hip);
+                let high = |h: f64| h > 0.25;
+                let body: f64 = (seen.body(&hill).iter())
+                    .filter(|b| high(b.0))
+                    .map(|b| b.1)
+                    .sum();
+                let grains = (seen.grains.iter())
+                    .filter(|p| high(seen.height(**p, &hill)))
+                    .count();
+                let top = seen.top(&hill);
                 println!(
-                    "{lane:?} {age} s: {} puffs, {} grains, {high} high, top {top:.2} m",
-                    puffs.len(),
-                    grains.len()
+                    "{lane:?} {age} s: {} puffs, {} grains, high {body:.3} m² and {grains}, top {top:.2} m",
+                    seen.puffs.len(),
+                    seen.grains.len()
                 );
-                (puffs.len(), high, top)
+                (body, grains, top)
             };
-            let (puffs, early, _) = tall(0.2);
-            assert!(puffs > 15 && early > 40, "{lane:?} throws a sheet");
-            let peak = tall(0.3).2.max(tall(0.4).2);
-            let mut before = early;
+            let (body, grains, _) = tall(0.2);
+            assert!(body > 0.005 && grains > 40, "{lane:?} throws a sheet");
+            let mut before = (body, grains);
             for age in [0.5, 0.7, 0.9, 1.1] {
-                let (_, high, _) = tall(age);
-                assert!(high <= before, "{lane:?} rises again at {age} s");
-                before = high;
+                let (body, grains, _) = tall(age);
+                assert!(
+                    body <= before.0 && grains <= before.1,
+                    "{lane:?} rises again at {age} s"
+                );
+                before = (body, grains);
             }
-            // What is still there has fallen. Fading out in the air is smoke.
-            let top = tall(0.9).2;
+            // Fading out in the air is smoke. A little of the finest snow may.
+            let (late, _, _) = tall(0.9);
+            let (still, few, _) = tall(1.3);
             assert!(
-                top < 0.5 * peak,
-                "{lane:?} hangs at {top:.2} of {peak:.2} m"
-            );
-            let (_, high, _) = tall(1.3);
-            assert!(
-                high * 20 <= early,
-                "{lane:?}: {high} of {early} pieces still hang"
+                late < 0.15 * body && still < 0.08 * body && few * 12 <= grains,
+                "{lane:?}: {late} and {still} of {body} m² and {few} of {grains} grains hang"
             );
         }
+    }
+
+    /// Playtest: "too dense and too stuck to a single edge". It is packed right at the ski only, one
+    /// sees the slope through the rest, it comes from under the whole ski, some of it rolls over
+    /// the ski, and all of it stays behind.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn powder_is_a_veil_that_leaves_the_ski() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        at.y = hill.height(at.x, at.z) + 0.02;
+        // A turn at 47 km/h.
+        let ski = 13.;
+        let what = Throw {
+            velocity: DVec3::new(3.5, 3., 0.38 * ski),
+            mass: 0.09,
+            steps: 5,
+        };
+        throw(&gpu, &mut p, &hill, at, what);
+        let away = at - DVec3::X * 3.;
+        let look = |age: f64| {
+            let seen = placed(&gpu, &p, &hill, at, age, away);
+            let all = seen.puffs.iter().map(cover).sum::<f32>();
+            let middle = |f: &dyn Fn(Vec3) -> f32| {
+                let sum = seen.puffs.iter().map(|p| cover(p) * f(p[0].truncate()));
+                sum.sum::<f32>() / all
+            };
+            let from = (at - seen.eye).as_vec3();
+            let place = Vec3::new(middle(&|q| q.x), middle(&|q| q.y), middle(&|q| q.z));
+            let wide = middle(&|q| (q.x - place.x).powi(2)).sqrt();
+            let still = middle(&|q| f32::from(q.x < from.x + 0.1));
+            let over = seen.over(seen.eye + place.as_dvec3(), 0.2);
+            println!(
+                "{age} s: {over:.2} thick, {:.2} m on, {wide:.2} m wide, {still:.2} over the ski",
+                place.z - from.z
+            );
+            (over, f64::from(place.z - from.z), wide, still)
+        };
+        let (young, _, start, _) = look(0.);
+        let (old, on, wide, over) = look(0.25);
+        assert!(young > 2., "{young}: nothing to see at the ski");
+        assert!(old < 1., "{old}: the slope is hidden");
+        assert!(start > 0.04, "all from one line: {start} m");
+        assert!(wide > 2.5 * start, "it does not spread");
+        assert!((0.08..0.6).contains(&over), "{over} rolls over the ski");
+        assert!(on < 0.4 * ski * 0.25, "it rides along: {on} m");
+    }
+
+    /// Three things a ski does in deep snow, with the speeds and the snow that the simulation has
+    /// for them in the player's run of 24 December: running straight, a gentle turn and a slash. All
+    /// of them threw the same hedge.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_slash_throws_a_tall_sheet_and_a_gentle_turn_a_low_one() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        at.y = hill.height(at.x, at.z) + 0.02;
+        let mut look = |aside: f64, up: f64, mass: f64| {
+            let velocity = DVec3::new(aside, up, 4.);
+            let steps = 15;
+            let what = Throw {
+                velocity,
+                mass,
+                steps,
+            };
+            throw(&gpu, &mut p, &hill, at, what);
+            let seen = [0.1, 0.2, 0.3, 0.4]
+                .map(|age| placed(&gpu, &p, &hill, at, age, at - DVec3::X * 3.));
+            let top = seen.iter().map(|s| s.top(&hill)).fold(0., f64::max);
+            let body = seen[0].body(&hill).iter().map(|b| b.1).sum::<f64>();
+            println!("aside {aside} m/s, {mass} kg: {top:.2} m high, {body:.3} m²");
+            (top, body)
+        };
+        let straight = look(1.3, 2.4, 0.009);
+        let gentle = look(2.6, 2.7, 0.025);
+        let slash = look(4.7, 4.2, 0.16);
+        assert!(straight.1 > 0. && straight.1 < 0.1 * slash.1);
+        assert!(gentle.1 < 0.5 * slash.1 && gentle.1 > 2. * straight.1);
+        assert!(
+            slash.0 > 2. * gentle.0 && slash.0 > 0.8,
+            "{slash:?} {gentle:?}"
+        );
+    }
+
+    /// Nothing showed that the snow was thrown: it was round tufts of wool.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn snow_flies_in_fingers_along_its_way() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        at.y = hill.height(at.x, at.z) + 0.02;
+        throw(&gpu, &mut p, &hill, at, STOP);
+        let seen = placed(&gpu, &p, &hill, at, 0.2, at - DVec3::X * 3.);
+        let way = STOP.velocity.as_vec3().normalize();
+        let (mut all, mut drawn_out) = (0., 0.);
+        for p in &seen.puffs {
+            let half = p[2].truncate();
+            all += cover(p);
+            if half.length() > 0.5 * p[0].w && half.normalize().dot(way) > 0.6 {
+                drawn_out += cover(p);
+            }
+        }
+        let share = drawn_out / all;
+        println!("{share:.2} of the snow is drawn out along its way");
+        assert!(share > 0.5, "{share}");
+    }
+
+    /// Slow snow hardly draws itself out, and the puffs of one finger on one spot were a row of
+    /// white balls behind the pole and round the shins.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn slow_snow_is_no_ball_of_wool() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        at.y = hill.height(at.x, at.z) + 0.02;
+        let slow = Throw {
+            velocity: DVec3::new(1., 0.8, 0.),
+            mass: 0.1,
+            steps: 1,
+        };
+        throw(&gpu, &mut p, &hill, at, slow);
+        let puffs = placed(&gpu, &p, &hill, at, 0.05, at - DVec3::X * 3.).puffs;
+        // Those with two others less than half their radius away.
+        let near = |a: &Vec4, b: &Vec4| a.truncate().distance(b.truncate()) < 0.5 * a.w;
+        let stacked = (puffs.iter())
+            .filter(|a| puffs.iter().filter(|b| near(&a[0], &b[0])).count() > 2)
+            .count();
+        println!("{stacked} of {} puffs in stacks", puffs.len());
+        assert!(puffs.len() > 4, "{} puffs", puffs.len());
+        assert!(stacked * 4 < puffs.len(), "{stacked} of {}", puffs.len());
+    }
+
+    /// The end of the spray is a little fine snow that hangs for a second. It must never be the
+    /// smoke that the player disliked, nor lie over the skier.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn the_last_of_the_powder_is_a_veil_that_one_sees_through() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        at.y = hill.height(at.x, at.z) + 0.02;
+        throw(&gpu, &mut p, &hill, at, Throw { steps: 40, ..STOP });
+        let late = placed(&gpu, &p, &hill, at, 1., at - DVec3::X * 3.);
+        let hanging: Vec<_> = (late.puffs.iter())
+            .map(|p| p[0].truncate())
+            .filter(|p| late.height(*p, &hill) > 0.3)
+            .collect();
+        assert!(hanging.len() > 2, "{} puffs hang", hanging.len());
+        let (spot, most) = (hanging.iter())
+            .map(|p| (*p, late.over(late.eye + p.as_dvec3(), 0.3)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        println!("{} puffs hang, {most:.2} thick at most", hanging.len());
+        assert!(most < 0.6, "{most} is a cloud");
+        // The same with the skier behind the thickest of it.
+        let back = late.eye + spot.as_dvec3() * 1.25;
+        let hip = back - DVec3::Y * 0.5;
+        let over = placed(&gpu, &p, &hill, at, 1., hip).over(back, 0.3);
+        assert!(over < 0.3 * most, "{over} of {most} over the skier");
     }
 
     /// The player called flat white flakes goofy. Powder is a body with a sunny and a
@@ -688,8 +885,8 @@ mod tests {
         let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
         let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
         at.y = hill.height(at.x, at.z) + 0.02;
-        throw(&gpu, &mut p, &hill, at, 0.3);
-        let aside = placed(&gpu, &p, &hill, at, 0.25, at - DVec3::X * 3.);
+        throw(&gpu, &mut p, &hill, at, Throw { steps: 40, ..STOP });
+        let aside = placed(&gpu, &p, &hill, at, 0.1, at - DVec3::X * 3.);
 
         // From far to near, to the depth of a slice, and every puff once.
         let deep = |i: &u32| aside.puffs[*i as usize][0].truncate().dot(aside.ahead);
@@ -711,7 +908,7 @@ mod tests {
         let light = |part: &[[f32; 2]]| part.iter().map(|p| p[1]).sum::<f32>() / part.len() as f32;
         let (shaded, sunny) = (light(&lit[..third]), light(&lit[2 * third..]));
         println!("sun on the near third {sunny:.2}, on the far third {shaded:.2}");
-        assert!(sunny > 1.25 * shaded, "{sunny:.2} against {shaded:.2}");
+        assert!(sunny > 1.1 * shaded, "{sunny:.2} against {shaded:.2}");
 
         // The same snow with the skier right behind it.
         let mut middle = Vec3::ZERO;
@@ -719,11 +916,11 @@ mod tests {
             middle += p[0].truncate() / aside.puffs.len() as f32;
         }
         let hip = aside.eye + middle.as_dvec3() * 1.25 - DVec3::Y * 0.5;
-        let covered = placed(&gpu, &p, &hill, at, 0.25, hip);
+        let covered = placed(&gpu, &p, &hill, at, 0.1, hip);
         let back = hip + DVec3::Y * 0.5;
         let (shown, hidden) = (covered.over(back, 0.2), aside.over(back, 0.2));
         println!("snow over the back {shown:.2}, without a skier there {hidden:.2}");
-        assert!(hidden > 2. && shown < 0.25 * hidden, "{shown} of {hidden}");
+        assert!(hidden > 0.5 && shown < 0.25 * hidden, "{shown} of {hidden}");
     }
 
     /// A fall in powder hid the skier in the snow that he threw up himself.
@@ -735,7 +932,7 @@ mod tests {
         let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
         let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
         at.y = hill.height(at.x, at.z) + 0.02;
-        throw(&gpu, &mut p, &hill, at, 0.3);
+        throw(&gpu, &mut p, &hill, at, Throw { steps: 40, ..STOP });
         // He lies across the view behind the snow. The centre of mass, which stands for a skier
         // on his feet, says little about where that is.
         let hip = at + DVec3::new(0.8, 0.4, 1.);
@@ -747,7 +944,7 @@ mod tests {
         s.ragdoll[RagdollBone::Pelvis as usize].p = hip;
         s.ragdoll[RagdollBone::Head as usize].p = hip + DVec3::X * 0.7;
         let eye = at + DVec3::new(0., 2., -4.);
-        let from = |s: &Snapshot| seen(&gpu, &p, &hill, [eye, at], 0.25, Subject::of(s));
+        let from = |s: &Snapshot| seen(&gpu, &p, &hill, [eye, at], 0.05, Subject::of(s));
         let lying = from(&s);
         s.com.x -= 6.;
         s.mode = SkierMode::Skiing;
@@ -758,7 +955,7 @@ mod tests {
             let (shown, hidden) = (lying.over(spot, 0.4), away.over(spot, 0.4));
             println!("snow over the {part} {shown:.2}, without a skier there {hidden:.2}");
             assert!(
-                hidden > 2. && shown < 0.1 * hidden,
+                hidden > 0.3 && shown < 0.1 * hidden,
                 "{part}: {shown} of {hidden}"
             );
         }
@@ -774,7 +971,7 @@ mod tests {
         let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
         let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
         at.y = hill.height(at.x, at.z) + 0.02;
-        throw_steps(&gpu, &mut p, &hill, at, 0.3, 40);
+        throw(&gpu, &mut p, &hill, at, Throw { steps: 40, ..STOP });
         let nobody = Subject {
             hip: at - DVec3::X * 3.,
             head: at - DVec3::X * 3. + DVec3::Y,
@@ -795,9 +992,10 @@ mod tests {
                     let q = p[0].truncate();
                     let deep = q.dot(all.ahead);
                     let wide = p[0].w / deep;
+                    let long = p[2].truncate().reject_from(all.ahead).length() / deep;
                     let off = (q / deep).distance(all.ahead);
                     if off < round {
-                        (wide / round).powi(2)
+                        wide * (wide + long) / round.powi(2)
                     } else {
                         0.
                     }
@@ -809,13 +1007,13 @@ mod tests {
                 all.drawn().count(),
                 all.puffs.len()
             );
-            assert!(over > 1., "the snow is gone from {back} m");
+            assert!(over > 0.15, "the snow is gone from {back} m");
             layers
         };
         let (near, far) = (look(2.), look(4.));
-        // 23 and 52 now. 155 from 2 m without the limit near the lens, and 113 from 4 m if all
-        // that is buried were drawn as well.
-        assert!(near < 60., "{near:.0} layers from 2 m");
-        assert!(far < 85., "{far:.0} layers from 4 m");
+        // 10 and 25 now. The body that the player called too dense had 23 and 52, and without its limits
+        // near the lens and for buried snow 155 and 113.
+        assert!(near < 30., "{near:.0} layers from 2 m");
+        assert!(far < 40., "{far:.0} layers from 4 m");
     }
 }

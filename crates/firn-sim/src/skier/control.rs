@@ -1304,14 +1304,15 @@ impl Controller {
         // long before the legs run out. What they cannot take, the hidden hand
         // does.
         let bent_up = clamp(hollow / G, 0.0, 1.0);
-        let take = lerp(fmax(t.absorb, 2.0), t.flight.legs, bent_up) * G;
+        let theirs = lerp(t.flight.legs, t.flight.soft_legs, f.soft);
+        let take = lerp(fmax(t.absorb, 2.0), theirs, bent_up) * G;
         let helped = ground * ready * self.flight.bearable(&t.flight);
         let lift = clamp(
             coming * coming / (2.0 * room) + hollow - take,
             0.0,
             lerp(t.flight.cushion[1], t.flight.valley, bent_up) * G,
         ) * helped;
-        let held = smoothstep(0.0, G, hollow - t.flight.legs * G) * helped;
+        let held = smoothstep(0.0, G, hollow - theirs * G) * helped;
         // In a bend the smoothed normal lags and leans down the path. The hand
         // must not push that way.
         let path = s.velocity().normalize_or_zero();
