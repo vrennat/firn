@@ -17,11 +17,11 @@ use crate::{
     settings::{TEST_HILL, UserSettings},
 };
 use firn_sim::{
+    crash::CrashStart,
     input::InputFrame,
     math::Pcg32,
     pilot::{Pilot, Plan},
     sim::{Setup, Spawn},
-    skier::SkierTuning,
     snapshot::{SkierMode, Snapshot},
     test_hill::Lane,
 };
@@ -29,19 +29,19 @@ use glam::DVec2;
 
 const FRAME: usize = 16;
 
-/// One who cannot keep the balance.
-fn clumsy() -> SkierTuning {
-    let mut tune = SkierTuning {
-        balance: [0.0; 2],
-        ..Default::default()
+/// A real fall that begins now, with one ski lost and a push to the side.
+fn trip(ride: &mut Ride) {
+    let sim = ride.sim_mut().unwrap();
+    let mut upper = sim.skier.upper;
+    upper.velocity += DVec3::X * 3.;
+    let start = CrashStart {
+        upper,
+        pelvis: sim.skier.pelvis,
+        feet: sim.skier.feet,
+        attached: [true, false],
+        seed: 5,
     };
-    tune.steady.side[1] = 0.0;
-    tune.steady.fore[1] = 0.0;
-    tune.steady.body = 0.0;
-    tune.steady.skis[2] = 0.0;
-    tune.steady.step[2] = 0.0;
-    tune.steady.hold[1] = 0.0;
-    tune
+    sim.topple(&start);
 }
 
 fn start(speed: f64) -> Spawn {
@@ -55,11 +55,15 @@ fn start(speed: f64) -> Spawn {
 
 /// Every tick of a run on the Test Hill, which ends in a fall if `falls`.
 pub fn ski(seconds: f64, falls: bool, mut each: impl FnMut(&Snapshot)) {
-    let tune = if falls { clumsy() } else { Default::default() };
-    let mut ride = Ride::real_test_hill(Lane::Groomed, Setup::default(), tune, Default::default());
+    let setup = Setup::default();
+    let mut ride =
+        Ride::real_test_hill(Lane::Groomed, setup, Default::default(), Default::default());
     ride.restart(Some(start(14.)));
     let mut pilot = Pilot::new(Plan::Random, 43);
-    for _ in 0..(seconds * 60.) as usize {
+    for i in 0..(seconds * 60.) as usize {
+        if falls && i == 240 {
+            trip(&mut ride);
+        }
         let drive = |r: &Ride| pilot.drive(r.sim().unwrap(), &*r.hill);
         ride.advance_driven(1. / 60., drive, &mut each);
     }
@@ -77,20 +81,21 @@ struct Pair {
     clock: Rc<Cell<f64>>,
     sides: [Side; 2],
     truth: Vec<(u16, u32, Snapshot)>,
+    /// `b` falls every few seconds.
+    falls: bool,
 }
 
-fn game(tune: SkierTuning, spawn: Spawn) -> GameSession {
+fn game(spawn: Spawn) -> GameSession {
     let mut settings = UserSettings::default();
     settings.choose_place(TEST_HILL);
     let mut game = GameSession::new_sync(settings, false).unwrap();
     game.drop_in_sync().unwrap();
-    game.ride.sim_mut().unwrap().skier.tune = tune;
     game.ride.restart(Some(spawn));
     game
 }
 
 impl Pair {
-    fn new(plan: Plan, tune: SkierTuning, delay: Delay) -> Self {
+    fn new(plan: Plan, falls: bool, delay: Delay) -> Self {
         let clock = Rc::new(Cell::new(0.));
         let side = |link: pretend::Pretend, game, robot| Side {
             hung_up: link.hung_up.clone(),
@@ -104,11 +109,12 @@ impl Pair {
         let [a, b] = pretend::pair(&clock, &delay);
         Self {
             sides: [
-                side(a, game(Default::default(), start(8.)), glide),
-                side(b, game(tune, beside), Robot::new(plan, 43)),
+                side(a, game(start(8.)), glide),
+                side(b, game(beside), Robot::new(plan, 43)),
             ],
             clock,
             truth: vec![],
+            falls,
         }
     }
 
@@ -128,6 +134,11 @@ impl Pair {
         let input = a.robot.input(&a.game, dt);
         a.game
             .step_frame(dt, input, DVec2::ZERO, MenuActions::default());
+        let frame = (self.clock.get() / dt).round() as u32;
+        let up = b.game.ride.snapshot().mode != SkierMode::Crashed;
+        if self.falls && frame % 300 == 150 && up {
+            trip(&mut b.game.ride);
+        }
         let input = b.robot.input(&b.game, dt);
         let mut events = vec![];
         for _ in 0..FRAME {
@@ -268,13 +279,13 @@ const TURNS: Plan = Plan::Links {
 
 #[test]
 fn the_other_skier_is_drawn_where_they_were_a_moment_ago() {
-    for (name, plan, tune, delay) in [
-        ("even", TURNS, SkierTuning::default(), even()),
-        ("uneven", TURNS, SkierTuning::default(), uneven()),
-        ("random", Plan::Random, SkierTuning::default(), uneven()),
-        ("fall", Plan::Random, clumsy(), even()),
+    for (name, plan, falls, delay) in [
+        ("even", TURNS, false, even()),
+        ("uneven", TURNS, false, uneven()),
+        ("random", Plan::Random, false, uneven()),
+        ("fall", Plan::Random, true, even()),
     ] {
-        let mut pair = Pair::new(plan, tune, delay);
+        let mut pair = Pair::new(plan, falls, delay);
         pair.run(1.);
         let r = Report::of(&mut pair, 10.);
         r.print(name);
@@ -309,7 +320,7 @@ fn a_stall_fades_the_other_skier_out_and_in_again() {
             jitter
         }
     });
-    let mut pair = Pair::new(TURNS, Default::default(), stall);
+    let mut pair = Pair::new(TURNS, false, stall);
     pair.run(1.);
     let before = Report::of(&mut pair, 2.9);
     before.print("before");
@@ -329,7 +340,7 @@ fn a_stall_fades_the_other_skier_out_and_in_again() {
 
 #[test]
 fn a_restart_a_pause_and_a_game_that_ends_and_comes_back() {
-    let mut pair = Pair::new(TURNS, Default::default(), even());
+    let mut pair = Pair::new(TURNS, false, even());
     pair.run(1.5);
     assert_eq!(pair.presence(), 1.);
     assert_eq!(pair.line(0), "With a friend");
@@ -388,7 +399,7 @@ fn a_restart_a_pause_and_a_game_that_ends_and_comes_back() {
 
 #[test]
 fn two_different_worlds_do_not_meet() {
-    let mut pair = Pair::new(TURNS, Default::default(), even());
+    let mut pair = Pair::new(TURNS, false, even());
     pair.run(1.);
     assert_eq!(pair.presence(), 1.);
     // New snow on one side only.
@@ -420,7 +431,7 @@ fn two_different_worlds_do_not_meet() {
 fn a_run_is_the_same_bit_for_bit_with_and_without_company() {
     let run = |company: bool| {
         // Right on top of each other, one falling all the time.
-        let mut pair = Pair::new(Plan::Random, clumsy(), uneven());
+        let mut pair = Pair::new(Plan::Random, true, uneven());
         let spawn = start(8.);
         pair.sides[0].robot = Robot::new(TURNS, 5);
         pair.sides[1].game.ride.restart(Some(spawn));
@@ -470,7 +481,7 @@ impl Alone {
         Self {
             hung_up: link.hung_up.clone(),
             net: Net::new(Box::new(link), "alone".into()),
-            game: game(Default::default(), start(8.)),
+            game: game(start(8.)),
             clock,
             other,
         }
@@ -597,7 +608,7 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
     let [link, stranger] = pretend::pair(&clock, &even());
     let hung_up = link.hung_up.clone();
     let mut net = Net::new(Box::new(link), "alone".into());
-    let mut game = game(Default::default(), start(8.));
+    let mut game = game(start(8.));
     let mut rng = Pcg32::new(1, 2);
     let mut frame = |net: &mut Net, events: Vec<Event>| {
         events.into_iter().for_each(|e| stranger.happen(e));
