@@ -914,8 +914,8 @@ fn a_face_that_flattens_at_speed_does_not_fold_the_skier() {
             }
         }
     }
-    // There a quarter of a metre per second decides who falls, so one run says
-    // nothing. Out of many most have to stand.
+    // There a quarter of a metre per second once decided who falls, so one run says
+    // nothing.
     let (from, to, over, _) = faces[1];
     let falls = (0..18)
         .filter(|i| {
@@ -924,8 +924,7 @@ fn a_face_that_flattens_at_speed_does_not_fold_the_skier() {
             ride(SnowPreset::ColdPowder, (from, to, over, speed), steer)
         })
         .count();
-    println!("{falls} of 18 fell in the powder");
-    assert!(falls <= 6, "{falls} of 18 fell in the powder");
+    assert_eq!(falls, 0, "of 18 in the powder");
 }
 
 /// The hand has its limits: a cliff that ends on the flat stops anybody.

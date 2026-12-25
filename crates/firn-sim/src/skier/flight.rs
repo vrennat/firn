@@ -46,6 +46,9 @@ pub struct FlightTuning {
     /// What the legs and waist take where the ground bends up under the skier
     /// before the hand helps, in g.
     pub legs: f64,
+    /// The same on soft snow. It pushes back in bursts and folds a leaning skier
+    /// long before the legs are at their limit.
+    pub soft_legs: f64,
     /// Hardest it brakes the fall just before the touch, and the body alone
     /// once the skis are down and the legs cannot do it, in g. The skier should be
     /// seen to fold.
@@ -82,6 +85,7 @@ impl Default for FlightTuning {
             steep: [0.1, 0.4],
             worst: [8.0, 9.5],
             legs: 1.5,
+            soft_legs: 0.8,
             cushion: [9.0, 2.0],
             valley: 12.0,
             held: [0.2, 0.4],
