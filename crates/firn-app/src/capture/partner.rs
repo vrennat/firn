@@ -1,0 +1,409 @@
+//! Two games on one slope: `firn-app --capture partner --out DIR` draws the first
+//! one with the other skier in it, sent over a network that is a little slow and
+//! uneven. `ONLY=air,fallen` picks from the scenes. `TIMES=1` measures instead what
+//! the other skier costs, in turn with and without.
+use super::{Gpu, Renderer, read_pixels, save};
+use crate::{
+    camera::View,
+    controls::{InputDevice, MenuActions},
+    game::GameSession,
+    net::{
+        Net,
+        pretend::{self, Delay},
+        robot::Robot,
+    },
+    settings::UserSettings,
+    ui::UiOverlay,
+};
+use firn_sim::{math::Pcg32, pilot::Plan, sim::Spawn, skier::SkierTuning, snapshot::SkierMode};
+use glam::{DVec2, DVec3};
+use std::{
+    cell::{Cell, RefCell},
+    fmt::Write,
+    path::Path,
+    rc::Rc,
+    sync::Arc,
+    time::Instant,
+};
+
+const DT: f64 = 1. / 60.;
+
+struct Scene {
+    name: &'static str,
+    /// Where the other one starts from the player, m: ahead and to the left.
+    from: [f64; 2],
+    speed: f64,
+    /// Whether they fall.
+    falls: bool,
+    /// Seconds after the start, or after the fall, at which a picture is taken.
+    at: &'static [f64],
+    /// Starts so far before a lip.
+    jump: Option<f64>,
+}
+
+const SCENES: [Scene; 7] = [
+    Scene {
+        name: "beside",
+        from: [2., 3.],
+        speed: 9.,
+        falls: false,
+        at: &[2.0, 4.0],
+        jump: None,
+    },
+    Scene {
+        name: "ahead",
+        from: [14., 2.],
+        speed: 9.,
+        falls: false,
+        at: &[2.0, 4.0],
+        jump: None,
+    },
+    Scene {
+        name: "far",
+        from: [70., 6.],
+        speed: 9.,
+        falls: false,
+        at: &[2.0],
+        jump: None,
+    },
+    Scene {
+        name: "behind",
+        from: [-25., 5.],
+        speed: 9.,
+        falls: false,
+        at: &[2.0],
+        jump: None,
+    },
+    Scene {
+        name: "air",
+        from: [9., 2.],
+        speed: 14.,
+        falls: false,
+        at: &[2.0, 2.25, 2.5],
+        jump: Some(34.),
+    },
+    Scene {
+        name: "fallen",
+        from: [7., 1.5],
+        speed: 14.,
+        falls: true,
+        at: &[0.4, 1.5, 2.6, 3.5],
+        jump: None,
+    },
+    Scene {
+        name: "close",
+        from: [0.6, 1.5],
+        speed: 9.,
+        falls: false,
+        at: &[1.5, 2.5],
+        jump: None,
+    },
+];
+
+/// A network that takes from 5 to 35 ms.
+fn network() -> Delay {
+    let rng = RefCell::new(Pcg32::new(9, 4));
+    Rc::new(move |_| rng.borrow_mut().range(0.005, 0.035))
+}
+
+struct Two {
+    clock: Rc<Cell<f64>>,
+    games: [GameSession; 2],
+    nets: [Net; 2],
+    robots: [Robot; 2],
+    /// The other one's own place in every frame, to compare.
+    truth: Vec<(f64, DVec3)>,
+}
+
+impl Two {
+    fn new(place: &Arc<firn_world::Mountain>, drop: usize) -> Result<Self, String> {
+        let game = |look| {
+            let mut settings = UserSettings::default();
+            settings.choose_place(&place.id);
+            settings.drop_index = drop;
+            if let Some(seed) = look {
+                settings.look = crate::character::Look::random(seed);
+            }
+            let mut game = GameSession::new_sync(settings, true)?;
+            game.drop_in_sync()?;
+            Ok::<_, String>(game)
+        };
+        let clock = Rc::new(Cell::new(0.));
+        let nets = pretend::pair(&clock, &network())
+            .map(|link| Net::new(Box::new(link), "Waiting for a friend".into()));
+        Ok(Self {
+            games: [game(None)?, game(Some(12))?],
+            nets,
+            robots: [0, 1].map(|_| Robot::new(Plan::Glide, 1)),
+            clock,
+            truth: vec![],
+        })
+    }
+
+    fn start(&mut self, place: &firn_world::Mountain, scene: &Scene) -> Result<(), String> {
+        let (x, z, ahead) = match scene.jump {
+            Some(before) => {
+                let jump = place.jumps().first().ok_or("no jump here")?;
+                let ((x, z), (dx, dz)) = place.lip(jump);
+                (x - dx * before, z - dz * before, DVec3::new(dx, 0., dz))
+            }
+            None => {
+                let s = self.games[0].ride.spawn();
+                (s.x, s.z, s.heading)
+            }
+        };
+        let own = Spawn {
+            x,
+            z,
+            heading: ahead,
+            speed: scene.speed,
+        };
+        let [far, left] = scene.from;
+        let to = ahead * far + DVec3::Y.cross(ahead) * left;
+        let other = Spawn {
+            x: x + to.x,
+            z: z + to.z,
+            ..own
+        };
+        for (game, spawn) in self.games.iter_mut().zip([own, other]) {
+            game.ride.clear_tracks();
+            game.ride.restart(Some(spawn));
+        }
+        let plan = if scene.jump.is_some() {
+            Plan::Glide
+        } else {
+            Plan::Links {
+                stick: 0.45,
+                across: 0.5,
+            }
+        };
+        self.robots = [
+            Robot::new(plan, 1),
+            Robot::new(if scene.falls { Plan::Random } else { plan }, 1),
+        ];
+        let mut tune = SkierTuning::default();
+        if scene.falls {
+            // Without balance or the steadying hand the skier soon goes down.
+            tune.balance = [0.0; 2];
+            tune.steady.side[1] = 0.0;
+            tune.steady.fore[1] = 0.0;
+            tune.steady.body = 0.0;
+            tune.steady.skis[2] = 0.0;
+            tune.steady.step[2] = 0.0;
+            tune.steady.hold[1] = 0.0;
+        }
+        let sim = self.games[1].ride.sim_mut().ok_or("no simulation")?;
+        sim.skier.tune = tune;
+        self.truth.clear();
+        Ok(())
+    }
+
+    fn frame(&mut self) {
+        self.clock.set(self.clock.get() + DT);
+        let now = self.clock.get();
+        for i in 0..2 {
+            let game = &mut self.games[i];
+            let input = self.robots[i].input(game, DT);
+            game.step_frame(DT, input, DVec2::ZERO, MenuActions::default());
+            game.company = Some(self.nets[i].frame(game, now));
+        }
+        (self.truth).push((now, self.games[1].last_snapshot.com));
+    }
+}
+
+/// From the side, at the middle between the two skiers or at the other one alone.
+fn beside(game: &GameSession, at: DVec3, own: Option<DVec3>) -> View {
+    let s = &game.last_snapshot;
+    let way = s.velocity.with_y(0.).normalize_or(DVec3::Z);
+    let middle = own.map_or(at, |own| (at + own) * 0.5);
+    let wide = own.map_or(5., |own| 4. + at.distance(own));
+    let offset = DVec3::Y.cross(way) * wide + way * wide * 0.35 + DVec3::Y * 0.6;
+    let mut eye = middle + offset;
+    eye.y = eye.y.max(game.ride.hill.height(eye.x, eye.z) + 0.8);
+    View {
+        eye,
+        direction: (middle - DVec3::Y * 0.3 - eye).normalize(),
+        fov: 34.,
+        ..Default::default()
+    }
+}
+
+pub(super) fn run(
+    place: &Arc<firn_world::Mountain>,
+    drop: usize,
+    out: &Path,
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    mut renderer: Renderer,
+) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let mut two = Two::new(place, drop)?;
+    if std::env::var("TIMES").is_ok() {
+        return times(&mut two, place, out, gpu, texture, renderer);
+    }
+    let mut ui = UiOverlay::new_headless(gpu, texture.format());
+    let target = texture.create_view(&Default::default());
+    let extent = texture.size();
+    let size = [extent.width, extent.height];
+    let scale = extent.width as f32 / 1600.;
+    let only = std::env::var("ONLY").ok();
+    let chosen = |s: &&Scene| {
+        only.as_ref()
+            .is_none_or(|o| o.split(',').any(|n| n == s.name))
+    };
+    for scene in SCENES.iter().filter(chosen) {
+        two.start(place, scene)?;
+        let mut left = scene.at.iter();
+        let mut next = left.next();
+        let mut frame = 0;
+        while let Some(&at) = next {
+            two.frame();
+            let down = two.games[1].last_snapshot.mode == SkierMode::Crashed;
+            if !scene.falls || down || frame > 0 {
+                frame += 1;
+            } else if two.truth.len() > 1200 {
+                return Err("the other skier did not fall".into());
+            }
+            let shown = two.nets[0].shown(&two.games[0]);
+            let game = &mut two.games[0];
+            renderer.cfg = game.render_cfg;
+            if game.take_camera_cut() {
+                renderer.camera_cut();
+            }
+            let (clear, spray) = game.take_pending_spray();
+            renderer.emit_spray(gpu, &*game.ride.hill, clear, &spray);
+            renderer.wear(&game.settings.look);
+            renderer.others = shown;
+            let (s, view) = (game.last_snapshot.clone(), game.view());
+            renderer.draw(gpu, &target, size, &mut game.ride, &s, view);
+            if f64::from(frame) * DT < at {
+                continue;
+            }
+            next = left.next();
+            ui.draw_headless(gpu, &target, size, scale, game, InputDevice::KeyboardMouse);
+            let file = |what: &str| out.join(format!("{}-{at}-{what}.png", scene.name));
+            save(&file("view"), extent, &read_pixels(gpu, texture, extent))?;
+            let Some(other) = game.company.as_ref().and_then(|c| c.at) else {
+                println!("{} {at}: nobody there", scene.name);
+                continue;
+            };
+            let now = two.truth.last().map_or(0., |t| t.0);
+            let was = |ago: f64| {
+                let i = (two.truth).partition_point(|t| t.0 < now - ago);
+                two.truth[i.min(two.truth.len() - 1)].1
+            };
+            let moment = (0..40)
+                .map(|i| f64::from(i) * 0.008)
+                .min_by(|a, b| {
+                    let off = |ago: f64| was(ago).distance(other);
+                    off(*a).total_cmp(&off(*b))
+                })
+                .unwrap_or(0.);
+            println!(
+                "{} {at}: {:.1} m away, {:.2} m over the snow, as they were {:.0} ms ago, seen {:.2}",
+                scene.name,
+                other.distance(s.com),
+                other.y - game.ride.hill.height(other.x, other.z),
+                moment * 1e3,
+                renderer.others.first().map_or(0., |o| o.fade),
+            );
+            let both = (other.distance(s.com) < 12.).then_some(s.com);
+            let views = [("side", both), ("near", None)];
+            for (name, own) in views {
+                let view = beside(game, other, own);
+                // It sees them from the side, so nobody is in the way.
+                let fade = renderer.others.first().map(|o| o.fade);
+                if name == "near" {
+                    renderer.others.iter_mut().for_each(|o| o.fade = 1.);
+                }
+                for _ in 0..3 {
+                    renderer.camera_cut();
+                    renderer.draw(gpu, &target, size, &mut game.ride, &s, view);
+                }
+                if let Some(fade) = fade {
+                    renderer.others.iter_mut().for_each(|o| o.fade = fade);
+                }
+                save(&file(name), extent, &read_pixels(gpu, texture, extent))?;
+            }
+            renderer.camera_cut();
+        }
+    }
+    Ok(())
+}
+
+/// The cost of a frame with the other skier three metres away, against the same
+/// frame without.
+fn times(
+    two: &mut Two,
+    place: &firn_world::Mountain,
+    out: &Path,
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    mut renderer: Renderer,
+) -> Result<(), String> {
+    let target = texture.create_view(&Default::default());
+    let size = [texture.width(), texture.height()];
+    let mut table = String::from("with,net_ms,cpu_ms,gpu_ms,whole_ms\n");
+    let mut all: [[Vec<f64>; 4]; 2] = Default::default();
+    let wait = || {
+        (gpu.device.poll(wgpu::PollType::wait_indefinitely()))
+            .map(drop)
+            .map_err(|e| e.to_string())
+    };
+    let mut frame = 0;
+    while frame < 1500 {
+        if frame % 300 == 0 {
+            two.start(place, &SCENES[0])?;
+            // Clothes are made and buffers have settled before it counts.
+            (0..60).for_each(|_| two.frame());
+        }
+        frame += 1;
+        two.frame();
+        let game = &mut two.games[0];
+        renderer.cfg = game.render_cfg;
+        let (clear, spray) = game.take_pending_spray();
+        renderer.emit_spray(gpu, &*game.ride.hill, clear, &spray);
+        let began = Instant::now();
+        // Once more, only to know what it costs. No time passes.
+        two.nets[0].frame(game, two.clock.get());
+        let shown = two.nets[0].shown(game);
+        let net = began.elapsed().as_secs_f64() * 1e3;
+        let with = !shown.is_empty();
+        let (s, view) = (game.last_snapshot.clone(), game.view());
+        // The same moment twice, and who comes first takes turns.
+        for with in [frame % 2 == 0, frame % 2 == 1].map(|w| w && with) {
+            renderer.others = if with { shown.clone() } else { vec![] };
+            renderer.timer = crate::timing::Timer::new(&gpu.device);
+            let began = Instant::now();
+            renderer.draw(gpu, &target, size, &mut game.ride, &s, view);
+            let cpu = began.elapsed().as_secs_f64() * 1e3;
+            wait()?;
+            let whole = began.elapsed().as_secs_f64() * 1e3;
+            let mut timer = renderer.timer.take().ok_or("no clock")?;
+            timer.resolve_ready(gpu);
+            wait()?;
+            let Some(span) = timer.span_ms().filter(|_| frame > 60) else {
+                continue;
+            };
+            let row = [if with { net } else { 0. }, cpu, f64::from(span), whole];
+            let cells = row.map(|v| format!("{v:.4}")).join(",");
+            writeln!(table, "{},{cells}", u8::from(with)).map_err(|e| e.to_string())?;
+            for (all, v) in all[usize::from(with)].iter_mut().zip(row) {
+                all.push(v);
+            }
+        }
+    }
+    for (name, rows) in ["alone", "with a friend"].iter().zip(&mut all) {
+        let count = rows[0].len();
+        let shares = rows.each_mut().map(|v| {
+            v.sort_by(f64::total_cmp);
+            let at = |share: f64| v.get((count as f64 * share) as usize).copied();
+            format!("{:.3}/{:.3}", at(0.5).unwrap_or(0.), at(0.95).unwrap_or(0.))
+        });
+        println!(
+            "{name}, {count} frames, median/95 % ms: net {}, cpu {}, gpu {}, whole {}",
+            shares[0], shares[1], shares[2], shares[3]
+        );
+    }
+    std::fs::write(out.join("partner-times.csv"), table).map_err(|e| e.to_string())
+}
