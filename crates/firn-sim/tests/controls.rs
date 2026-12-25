@@ -283,7 +283,8 @@ fn both_sticks_are_told_in_the_air() {
         heading: DVec3::Z,
     };
     let mut sim = Sim::new(&hill, start, Setup::default());
-    let held = InputFrame::from_axes(0.8, 0., 0., 0., Buttons::default()).with_body(-1., 0.5);
+    // Less than a trick asks for.
+    let held = InputFrame::from_axes(0.55, 0., 0., 0., Buttons::default()).with_body(-1., 0.5);
     let mut flown = 0;
     for _ in 0..12_000 {
         let air = sim.snapshot().mode == SkierMode::Airborne;
@@ -295,7 +296,7 @@ fn both_sticks_are_told_in_the_air() {
                 "stick {:.2}, draw {:.2}, edge {:.2}",
                 c.stick, c.draw, c.edge_target
             );
-            assert!(c.stick > 0.5 && c.draw > 0.99, "{c:?}");
+            assert!(c.stick > 0.4 && c.draw > 0.99, "{c:?}");
             assert!((c.side - 0.5).abs() < 0.01, "{c:?}");
             return;
         }

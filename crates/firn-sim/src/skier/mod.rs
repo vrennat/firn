@@ -24,7 +24,7 @@ pub use hips::HipTuning;
 pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
-pub use tricks::{Air, Landed, Trick, TrickSnap, TrickTuning, Tricks};
+pub use tricks::{Air, Landed, Shown, Trick, TrickSnap, TrickTuning, Tricks};
 pub use tuning::SkierTuning;
 
 use crate::grind::Grind;
@@ -246,6 +246,7 @@ impl Skier {
         let mut tricks = self.tricks;
         tricks.step(self, input, dt);
         self.tricks = tricks;
+        let input = &tricks.quiet(input);
         let mut grind = core::mem::take(&mut self.grind);
         let input = &grind.prepare(self, input, scene.terrain, dt);
         let mut control = core::mem::take(&mut self.control);
@@ -302,20 +303,12 @@ impl Skier {
         self.outside = Outside { drag, hand };
         // Turning in the air. The parts together get no push from it.
         let middle = (self.com(), self.velocity());
-        let lead = self.tricks.lead(&self.tune.tricks).unwrap_or(0.0);
-        let bent = |share: f64, bend: f64| {
-            DQuat::from_rotation_y(-share * lead) * DQuat::from_rotation_x(bend)
-        };
-        let turns = |b: &Body, bent: DQuat| {
-            let ride = self.ride.turns(&self.tune.ride, b, middle);
-            let trick = self.tricks.turns(&self.tune.tricks, b, bent, middle);
-            (ride.0 + trick.0, ride.1 + trick.1)
-        };
+        let turns = |b: &Body| self.ride.turns(&self.tune.ride, b, middle);
         let turn = [
-            turns(&self.upper, bent(1.0, self.tune.flight.bend)),
-            turns(&self.pelvis, bent(0.5, self.tune.bend[1])),
-            turns(&self.feet[0], DQuat::IDENTITY),
-            turns(&self.feet[1], DQuat::IDENTITY),
+            turns(&self.upper),
+            turns(&self.pelvis),
+            turns(&self.feet[0]),
+            turns(&self.feet[1]),
         ];
         let left_over: DVec3 = turn.iter().map(|t| t.0).sum::<DVec3>() / self.mass();
         let slows = self.tricks.slows(&self.tune.tricks, middle.1);

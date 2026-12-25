@@ -124,8 +124,8 @@ to the device last used. There is one control setup:
 | Go: push off when slow, tuck when fast | `RT` or `A` | `R2` or Cross | `W` or `Enter` |
 | Slow down: a wedge. Held while turning: a hard stop | `LT` | `L2` | `S` or `Shift` |
 | Crouch, let go to pop. In the air: grab | Right Stick Down | Right Stick Down | `Space` |
-| Spin, after a pop | Push Left Stick Left/Right | Push Left Stick Left/Right | Press `A` / `D` |
-| Backflip or frontflip, after a pop | Push Left Stick Down/Up | Push Left Stick Down/Up | Press `S` / `W` |
+| Spin, in the air after a pop | Hold Left Stick Left/Right | Hold Left Stick Left/Right | Hold `A` / `D` |
+| Backflip or frontflip, in the air after a pop | Hold Left Stick Down/Up | Hold Left Stick Down/Up | Press `S` / `W` in the air |
 | Stand tall. In the air: stretch out | Right Stick Up | Right Stick Up | `E` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
