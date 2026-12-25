@@ -29,7 +29,7 @@ pub(super) fn draw_controls(
         ),
         (PromptGlyph::Shift, "Throw your weight there"),
         (PromptGlyph::Spin, "Hold as you pop: spin"),
-        (PromptGlyph::Flip, "Hold as you pop: backflip or frontflip"),
+        (PromptGlyph::Flip, "Hold as you pop: flip. Let go to land"),
         (PromptGlyph::Stand, "Stand tall. In the air: stretch out"),
         (PromptGlyph::HoldRestart, restart),
         (PromptGlyph::SetPin, "Drop a pin to restart from"),

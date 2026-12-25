@@ -3,11 +3,10 @@
 //!
 //! | Variable | Meaning |
 //! | --- | --- |
-//! | `TRICK` | Lane, part, turns to the right and forward. `h` behind them holds the stick to the end. More with `;` between |
+//! | `TRICK` | Lane, part, turns to the right and forward, and when the stick is let go after the lip, s, or never. More with `;` between |
 //! | `VIEW` | `chase`, the view of the game, or `beside` |
 //! | `EVERY` | Seconds from one picture to the next |
 //! | `HUD` | Set: one more picture of each, with its name and how it was landed |
-//! | `LATE` | How much too late the stick is let go, s |
 use super::save;
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, skier::Sheet};
 use crate::controls::InputDevice;
@@ -58,23 +57,21 @@ pub(super) fn run(
     };
     let tricks = set("TRICK").ok_or("set TRICK=lane,part,spin,flip")?;
     for text in tricks.split(';') {
-        let holds = text.ends_with('h');
-        let n: Vec<f64> = (text.trim_end_matches('h').split(','))
-            .filter_map(|v| v.parse().ok())
-            .collect();
-        let [lane, part, spin, flip] = n[..] else {
-            return Err(format!("{text}: expected lane,part,spin,flip"));
+        let n: Vec<f64> = (text.split(',')).filter_map(|v| v.parse().ok()).collect();
+        let (&[lane, part, spin, flip], until) = match n.len() {
+            4 | 5 => (n[..4].try_into().expect("four"), n.get(4)),
+            _ => return Err(format!("{text}: expected lane,part,spin,flip")),
         };
         let (lane, part) = (lane as usize - 1, part as usize - 1);
         let track = tracks.get(lane).ok_or("no such lane")?.clone();
         let stunt = Stunt {
             spin,
             flip,
-            holds,
+            holds: until.is_none(),
+            until: until.copied().unwrap_or_default(),
             pace: 1.,
             pop: true,
-            push: 0.05,
-            late: number("LATE", 0.)?,
+            push: 0.,
         };
         let mut robot = Robot::new(&track, part, stunt);
         let spawn = robot.spawn(&track, part);
