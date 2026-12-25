@@ -359,3 +359,56 @@ fn the_edge_of_the_map_throws_the_skier_back_over_it() {
     assert_eq!(s.mode, SkierMode::Skiing);
     assert!((s.com - down).with_y(0.0).length() < 10.0);
 }
+
+#[test]
+fn brushing_tree_branches_emits_brush_event_without_crashing() {
+    struct OneTree(Plane);
+    impl Terrain for OneTree {
+        fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+            self.0.surface(x, z)
+        }
+        fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+            self.0.profile(x, z, out);
+        }
+        fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+            self.0.appearance(x, z)
+        }
+        fn bounds(&self) -> Bounds {
+            self.0.bounds()
+        }
+        fn obstacles(&self, _: f64, _: f64, _: f64, visit: &mut dyn FnMut(&Obstacle)) {
+            let y = self.0.height(1.15, 6.0);
+            visit(&Obstacle {
+                kind: ObstacleKind::Tree,
+                position: DVec3::new(1.15, y, 6.0),
+                radius: 0.22,
+                height: 12.0,
+                variant: 1, // wide spruce crown (~2.1 m branch radius at torso height)
+            });
+        }
+    }
+    let hill = OneTree(hill());
+    let mut sim = Sim::new(&hill, start(), Setup::default());
+    let mut brushes = 0;
+    for _ in 0..1200 {
+        sim.step(&hill, &hold(Buttons::default()));
+        for e in &sim.snapshot().events {
+            if let SimEvent::BranchBrush { intensity, .. } = *e {
+                assert!(intensity > 0.05 && intensity <= 1.0);
+                brushes += 1;
+            }
+        }
+        assert_ne!(sim.snapshot().mode, SkierMode::Crashed, "should brush boughs without crashing");
+    }
+    assert!(brushes >= 1, "expected at least one BranchBrush event, got {brushes}");
+}
+
+#[test]
+fn buried_crust_breaks_under_shallow_powder() {
+    let mut col = SnowPreset::Crust.column(0.8);
+    // Add 6 cm of light cold powder on top of the surface crust.
+    let dusting = SnowPreset::ColdPowder.column(0.06);
+    col.layers.extend(dusting.layers);
+    let profile = ContactProfile::from_column(&col, &firn_sim::snow::SnowTuning::default());
+    assert!(profile.crust_break > 0.0, "buried crust under 6 cm powder should still break");
+}

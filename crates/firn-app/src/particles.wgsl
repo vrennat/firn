@@ -35,6 +35,7 @@ const TILE = .62;
 @group(2) @binding(3) var<storage, read> grid: Grid;
 @group(2) @binding(4) var crumbs: texture_2d<f32>;
 @group(2) @binding(5) var wrap: sampler;
+@group(3) @binding(0) var zbuf: texture_depth_multisampled_2d;
 
 const QUAD = array<vec2f, 4>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, 1));
 
@@ -75,22 +76,26 @@ fn clearOfSlope(p: vec3f) -> f32 {
     return light;
 }
 
-// Sun past trees, rocks, slopes and clouds. Only the wide shadow map knows them
-// and not the spray, which has its own way to shade itself.
+// Sun past trees, rocks, slopes and clouds. Uses mid (64 m) and far (240 m) cascades
+// so spray plumes stay shadowed cleanly without self-shadowing in cascade 0.
 fn openSun(p: vec3f) -> f32 {
-    let q = frame.lights[1] * vec4f(p, 1.);
     let open = clearOfSlope(p) * terrainLight(p);
-    if max(abs(q.x), abs(q.y)) > .98 || q.z <= 0. || q.z >= 1. {
-        return open;
-    }
-    let uv = q.xy * vec2f(.5, -.5) + .5;
     let step = 1.2 / vec2f(textureDimensions(shadows));
-    var light = 0.;
-    for (var k = 0; k < 4; k++) {
-        let at = uv + step * vec2f(f32(k & 1) - .5, f32(k>>1) - .5) * 1.6;
-        light += .25 * textureSampleCompareLevel(shadows, comparison, at, 1, q.z + .0009);
+    for (var c = 1; c < 3; c++) {
+        let q = frame.lights[c] * vec4f(p, 1.);
+        if max(abs(q.x), abs(q.y)) > .98 || q.z <= 0. || q.z >= 1. {
+            continue;
+        }
+        let uv = q.xy * vec2f(.5, -.5) + .5;
+        let bias = select(.0009, .0014, c == 2);
+        var light = 0.;
+        for (var k = 0; k < 4; k++) {
+            let at = uv + step * vec2f(f32(k & 1) - .5, f32(k>>1) - .5) * 1.6;
+            light += .25 * textureSampleCompareLevel(shadows, comparison, at, c, q.z + bias);
+        }
+        return open * light;
     }
-    return open * light;
+    return open;
 }
 
 fn hidden() -> vec4f {
@@ -124,6 +129,8 @@ struct Soft {
     @location(8) @interpolate(flat) sky: f32,
     // Place in the texture for the finest grain, which nothing stretches.
     @location(9) grain: vec2f,
+    // Puff world radius for soft-particle intersection fading.
+    @location(10) @interpolate(flat) radius: f32,
 }
 
 fn body(i: u32, f: Puff, right: vec3f, up: vec3f) -> Soft {
@@ -162,6 +169,7 @@ fn body(i: u32, f: Puff, right: vec3f, up: vec3f) -> Soft {
     out.up = side;
     out.light = f.light;
     out.sky = f.v.w;
+    out.radius = r;
     return out;
 }
 
@@ -257,7 +265,23 @@ fn through(p: vec3f, lit: f32) -> vec3f {
     let tex = textureSample(crumbs, wrap, t.tile);
     // Where it is thin it is grains with air between, not haze.
     let fine = textureSample(crumbs, wrap, t.grain).y;
-    let share = 1. - exp(-depth(t, tex.x) * (.45 + 1.1 * fine));
+    var share = 1. - exp(-depth(t, tex.x) * (.45 + 1.1 * fine));
+    if share < .004 {
+        discard;
+    }
+    // Soft-particle depth fade across all 4 MSAA depth samples: crisp edges
+    // around poles/skis and smooth blending into rocks, trees, rails and pipe walls.
+    let hi = vec2i(textureDimensions(zbuf)) - 1;
+    let tc = clamp(vec2i(t.pos.xy), vec2i(0), hi);
+    let fragD = .06 / max(t.pos.z, 1e-5);
+    let fadeRange = max(.09, t.radius * .45);
+    var vis = 0.;
+    for (var s = 0; s < 4; s++) {
+        let sz = textureLoad(zbuf, tc, s);
+        let sceneD = .06 / max(sz, 1e-5);
+        vis += smoothstep(0., fadeRange, sceneD - fragD) * .25;
+    }
+    share *= vis;
     if share < .004 {
         discard;
     }

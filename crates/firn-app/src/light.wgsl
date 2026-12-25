@@ -4,7 +4,7 @@ struct Frame {
     eye: vec4f,
     sun: vec4f,
     levels: array<vec4f, 10>,
-    lights: array<mat4x4f, 2>,
+    lights: array<mat4x4f, 3>,
     baked: vec4f,
     direct: vec4f,
     ambient: vec4f,
@@ -46,6 +46,11 @@ fn hash(p: vec2f) -> f32 {
     var q = fract(vec3f(p.xyx) * vec3f(.1031, .1030, .0973));
     q += dot(q, q.yzx + 33.33);
     return fract((q.x + q.y) * q.z);
+}
+
+// Interleaved gradient noise: blue-noise-like high-frequency distribution.
+fn ign(p: vec2f) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2f(.06711056, .00583715))));
 }
 
 fn noise(p: vec2f) -> f32 {
@@ -158,6 +163,16 @@ fn warmLamps(p: vec3f, n: vec3f, gloss: f32) -> vec3f {
 @group(1) @binding(0) var shadows: texture_depth_2d_array;
 @group(1) @binding(1) var comparison: sampler_comparison;
 @group(1) @binding(2) var horizon: texture_2d<f32>;
+@group(1) @binding(3) var envMap: texture_cube<f32>;
+@group(1) @binding(4) var envSampler: sampler;
+
+// GGX-prefiltered realtime alpine environment reflection (mip 0 = mirror, mip 4 = rough diffuse).
+fn envReflect(r: vec3f, rough: f32) -> vec3f {
+    return textureSampleLevel(envMap, envSampler, r, clamp(rough, 0., 1.) * 4.).rgb;
+}
+fn envDiffuse(n: vec3f) -> vec3f {
+    return textureSampleLevel(envMap, envSampler, n, 4.).rgb;
+}
 
 // Shadow of the land, forest, pistes and baked sky-view factor inside a mountain map.
 fn terrainMap4(p:vec3f)->vec4f{
@@ -308,6 +323,18 @@ fn farAirWith(p:vec3f,c:vec3f,macroField:f32)->vec3f{
     return mix(c,murkDir(deep,dir),1.-exp(-optical));
 }
 
+// 8-tap Vogel disk for smooth, shimmer-free contact-hardening PCSS shadows.
+const POISSON8 = array<vec2f, 8>(
+    vec2f(.250, .000),
+    vec2f(-.312, .289),
+    vec2f(.043, -.539),
+    vec2f(.453, .456),
+    vec2f(-.717, -.174),
+    vec2f(.573, -.578),
+    vec2f(-.084, .878),
+    vec2f(-.667, -.666)
+);
+
 // Compare a small receiver footprint at contact. Widen only where
 // the blocker lies several metres above the receiving surface.
 fn sunlight(p: vec3f, n: vec3f) -> f32 {return softSunlight(p,n,0.);}
@@ -315,25 +342,57 @@ fn sunlight(p: vec3f, n: vec3f) -> f32 {return softSunlight(p,n,0.);}
 // about the 5 cm the walls themselves are good for.
 fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {
     let baked=terrainLight(p);
+    let ndl=saturate(dot(n,frame.sun.xyz));
+    let slopeScale=.45+.85*(1.-ndl*ndl);
     var illumination=0.;
     var remaining=1.;
-    for(var i=0;i<2;i++){
+    let texels=vec2f(textureDimensions(shadows));
+    for(var i=0;i<3;i++){
         let near=i==0;
-        let q=frame.lights[i]*vec4f(p+n*select(.183,.024,near),1.);
+        let mid=i==1;
+        let nOff=select(select(.24,.085,mid),.018,near)*slopeScale;
+        let q=frame.lights[i]*vec4f(p+n*nOff,1.);
         let edge=max(abs(q.x),abs(q.y));
         if edge>=.99 || q.z<=0. || q.z>=1. {continue;}
         let uv=q.xy*vec2f(.5,-.5)+.5;
-        let bias=select(.00068,.000071,near);
-        let texels=vec2f(textureDimensions(shadows));
-        let blocker=textureLoad(shadows,vec2i(uv*texels),i,0);
-        let penumbra=smoothstep(.0,.014,blocker-q.z);
-        let r=(select(.59,1.05,near)+penumbra*.81+select(0.,1.3*soft,near))/texels;
+        let bias=select(select(.00090,.00042,mid),.000065,near);
         let z=q.z+bias;
-        var tap=textureSampleCompareLevel(shadows,comparison,uv,i,z);
-        if frame.effects.w<.5 || near {
-            let a=r*vec2f(.94,.33);
-            let b=r*vec2f(-.33,.94);
-            tap=(tap+textureSampleCompareLevel(shadows,comparison,uv+a,i,z)+textureSampleCompareLevel(shadows,comparison,uv-a,i,z)+textureSampleCompareLevel(shadows,comparison,uv+b,i,z)+textureSampleCompareLevel(shadows,comparison,uv-b,i,z))*.2;
+        var penumbra=0.;
+        if near || mid {
+            // 4-tap blocker search for smooth contact-hardening penumbrae.
+            let bRad=select(1.6,2.4,near);
+            let baseTc=uv*texels;
+            let hi=vec2i(texels)-1;
+            var bSum=0.;
+            var bCnt=0.;
+            for(var k=0;k<4;k++){
+                let off=POISSON8[k*2]*bRad;
+                let b=textureLoad(shadows,clamp(vec2i(baseTc+off),vec2i(0),hi),i,0);
+                if b>z {
+                    bSum+=b-q.z;
+                    bCnt+=1.;
+                }
+            }
+            if bCnt>0. {
+                penumbra=smoothstep(0.,select(.018,.012,near),bSum/bCnt);
+            }
+        }
+        let baseR=select(select(.85,.95,mid),1.05,near);
+        let r=(baseR+penumbra*select(1.05,1.45,near)+select(0.,1.3*soft,near))/texels;
+        var tap=0.;
+        let medium=frame.effects.w>.5;
+        if !medium && (near || mid) {
+            for(var k=0;k<8;k++){
+                tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k]*r,i,z);
+            }
+            tap*=.125;
+        } else if near || !medium {
+            for(var k=0;k<4;k++){
+                tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k*2]*r,i,z);
+            }
+            tap*=.25;
+        } else {
+            tap=textureSampleCompareLevel(shadows,comparison,uv,i,z);
         }
         let weight=remaining*(1.-smoothstep(.80,.99,edge));
         illumination+=weight*tap*select(pastWalls,1.,near);

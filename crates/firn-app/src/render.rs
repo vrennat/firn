@@ -239,7 +239,7 @@ struct Frame {
     eye: Vec4,
     sun: Vec4,
     levels: [Vec4; 10],
-    lights: [Mat4; 2],
+    lights: [Mat4; 3],
     baked: Vec4,
     direct: Vec4,
     ambient: Vec4,
@@ -293,8 +293,8 @@ pub struct Renderer {
     /// Which hill the snow mesh and the tracks were drawn for.
     ground: u64,
     grooves: crate::grooves::Grooves,
-    frames: [Buffer; 3],
-    groups: [BindGroup; 3],
+    frames: [Buffer; 4],
+    groups: [BindGroup; 4],
     pub light: Light,
     pub cfg: Settings,
     post: Post,
@@ -305,6 +305,8 @@ pub struct Renderer {
     pub fill_ms: f64,
     sky_lut: (f32, [Vec4; 32]),
     dof: [f32; 2],
+    /// Decaying snow-on-lens boost from brushing snow-laden pine boughs at speed.
+    branch_glass: f32,
 }
 impl Renderer {
     pub fn new(g: &Gpu, format: TextureFormat) -> Self {
@@ -400,7 +402,7 @@ impl Renderer {
             others: vec![],
             model: None,
             terrain,
-            ranges: crate::range::Range::new(d, &forward),
+            ranges: crate::range::Range::new(d, &forward, &depth),
             sky,
             caster,
             clip,
@@ -422,6 +424,7 @@ impl Renderer {
             fill_ms: 0.,
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
             dof: [0., 0.],
+            branch_glass: 0.,
         }
     }
     /// Forgets the last skier, so that the next starts with cloth at rest.
@@ -604,10 +607,57 @@ impl Renderer {
         let (hill, live_tiles, spray, extras) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
+        // Interactive tree branch powder dump, snow deposit, and lens snow flakes.
+        let mut branch_hits: Vec<(glam::DVec3, f32)> = Vec::new();
+        let mut branch_shed: Vec<(f64, firn_sim::snow::Thrown)> = Vec::new();
+        for ev in &s.events {
+            if let firn_sim::snapshot::SimEvent::BranchBrush {
+                position,
+                intensity,
+                ..
+            } = *ev
+            {
+                let amp = intensity as f32;
+                branch_hits.push((position, amp));
+                self.branch_glass = (self.branch_glass + amp * 0.42).min(0.85);
+                let clumps = (3 + (amp * 4.0) as usize).min(7);
+                for c in 0..clumps {
+                    let a = c as f64 * 2.39996 + s.time * 7.0;
+                    let spread = glam::DVec3::new(a.cos() * 0.45, 0.25 + (c % 3) as f64 * 0.28, a.sin() * 0.45);
+                    let pos = position + spread;
+                    let vel = s.velocity * 0.32 + glam::DVec3::new(a.cos() * 1.4, -0.4 + (c % 2) as f64 * 0.6, a.sin() * 1.4);
+                    let edge = [pos - glam::DVec3::X * 0.22, pos + glam::DVec3::X * 0.22];
+                    branch_shed.push((
+                        s.time,
+                        firn_sim::snow::Thrown {
+                            parcel: firn_sim::snow::Parcel {
+                                position: pos,
+                                velocity: vel,
+                                mass: 0.45 * intensity,
+                                density: 110.0,
+                                age: 0.0,
+                            },
+                            edge,
+                            previous_edge: edge,
+                            span: 0.04,
+                        },
+                    ));
+                }
+                if !replaying {
+                    tiles.deposit(position.x, position.z, 0.8 * intensity, 0.35, 160.0);
+                }
+            }
+        }
         self.particles.emit(&g.queue, hill, spray, s.time);
         self.particles
             .emit_timed(&g.queue, hill, sprayed.into_iter());
+        if !branch_shed.is_empty() {
+            self.particles
+                .emit_timed(&g.queue, hill, branch_shed.into_iter());
+        }
         self.particles.land(&g.queue, hill, s);
+        let skier_hip = s.pelvis.p;
+        let skier_head = s.upper.p + glam::DVec3::Y * 0.42;
         self.objects.update(
             g,
             view.eye,
@@ -616,6 +666,10 @@ impl Renderer {
             hill,
             extras,
             self.pose.origin,
+            skier_hip,
+            skier_head,
+            s.velocity,
+            &branch_hits,
             wind,
             s.time,
         );
@@ -653,6 +707,12 @@ impl Renderer {
                 m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
             });
         let step = self.history.map(|(_, _, time)| (s.time - time) as f32);
+        if let Some(dt) = step.filter(|dt| (0.0..0.5).contains(dt)) {
+            self.branch_glass *= (-dt * 1.15).exp();
+            if self.branch_glass < 0.005 {
+                self.branch_glass = 0.0;
+            }
+        }
         self.history = Some((vp, view.eye, s.time));
         if self.sky_lut.0 != sun.y {
             self.sky_lut = (sun.y, skylight(sun.y));
@@ -693,8 +753,22 @@ impl Renderer {
                 .lerp(glam::Vec3::new(0.39, 0.49, 0.7), storm)
                 .extend(self.cfg.fog * (1. + storm * 6.)),
         };
+        self.light.update_env(
+            &g.queue,
+            &mut enc,
+            sun,
+            storm,
+            frame.direct.truncate(),
+            frame.ambient.truncate(),
+            &sky,
+        );
         // The sun has no lens.
-        let eyes = [(vp, lens), (lights[0], Vec4::ZERO), (lights[1], Vec4::ZERO)];
+        let eyes = [
+            (vp, lens),
+            (lights[0], Vec4::ZERO),
+            (lights[1], Vec4::ZERO),
+            (lights[2], Vec4::ZERO),
+        ];
         for (buf, eye) in self.frames.iter().zip(eyes) {
             (frame.vp, frame.lens) = eye;
             g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
@@ -716,15 +790,17 @@ impl Renderer {
             hill,
             self.timer.as_ref(),
         );
-        for i in 0..2 {
+        let shadow_slots = [0u32, 1, 18];
+        let shadow_rings = [3usize, 5, 6];
+        for i in 0..3 {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(i as u32)),
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(shadow_slots[i])),
                 depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
                 ..Default::default()
             });
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
-            self.clip.draw_range(&mut pass, if i == 0 { 3 } else { 5 });
+            self.clip.draw_range(&mut pass, shadow_rings[i]);
             // Farther away they know their own shadow.
             if i == 0 {
                 self.pipes.draw(&mut pass, crate::pipes::Pass::Sun);
@@ -747,6 +823,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.groups[0], &[]);
             self.clip.draw(&mut pass);
             self.pipes.draw(&mut pass, crate::pipes::Pass::Depth);
+            self.ranges.draw_depth(&mut pass);
             self.skiers.draw(&mut pass, 1, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 1, &self.groups[0], &self.light);
@@ -783,8 +860,6 @@ impl Renderer {
             }
             self.pipes.draw(&mut pass, crate::pipes::Pass::Seen);
             self.wall_tracks.draw(&mut pass);
-            pass.set_pipeline(&self.sky);
-            pass.draw(0..3, 0..1);
             if !frozen {
                 self.ranges.draw(&mut pass);
             }
@@ -792,10 +867,26 @@ impl Renderer {
             if let Some(still) = &self.still {
                 still.draw(&g.device, &mut pass, &self.clip, &self.ranges);
             }
+            // Prepass already populated depth for terrain, ranges, skiers and props,
+            // so sky skips every occluded pixel while still lying behind alpha wisps.
+            pass.set_pipeline(&self.sky);
+            pass.set_bind_group(0, &self.groups[0], &[]);
+            pass.set_bind_group(1, &self.light.group, &[]);
+            pass.draw(0..3, 0..1);
             self.skiers.draw(&mut pass, 2, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 2, &self.groups[0], &self.light);
-            self.particles.draw(&mut pass, &self.groups[0], &self.light);
+            self.particles
+                .draw_grains(&mut pass, &self.groups[0], &self.light);
+        }
+        {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(19)),
+                color_attachments: &[attachment(&t.hdr, None, LoadOp::Load)],
+                ..Default::default()
+            });
+            self.particles
+                .draw_puffs(&g.device, &mut pass, t, &self.groups[0], &self.light);
         }
         self.post.run(
             g,
@@ -811,7 +902,7 @@ impl Renderer {
                 lens,
                 shutter,
                 stops: view.shot.stops as f32,
-                glass: view.shot.glass as f32,
+                glass: (view.shot.glass as f32).max(self.branch_glass),
                 white: {
                     // Under cloud a little of the cold stays.
                     let share = self.cfg.white * (1. - 0.35 * storm);

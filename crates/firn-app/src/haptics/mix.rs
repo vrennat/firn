@@ -297,6 +297,20 @@ impl HapticMix {
                         Landed::Bail => {}
                     }
                 }
+                SimEvent::BranchBrush {
+                    intensity,
+                    side,
+                    ..
+                } => {
+                    let mag = clamp01(finite_or_zero(intensity as f32));
+                    let pan = finite_or_zero(side as f32).clamp(-1.0, 1.0);
+                    let wl = (0.55 - 0.45 * pan).clamp(0.1, 1.0);
+                    let wr = (0.55 + 0.45 * pan).clamp(0.1, 1.0);
+                    let high = 0.42 * mag;
+                    let low = 0.18 * mag;
+                    self.snow_pulses[0].trigger(low * wl, high * wl, 55.0);
+                    self.snow_pulses[1].trigger(low * wr, high * wr, 55.0);
+                }
                 SimEvent::EdgeChange { .. } | SimEvent::RailOff { .. } | SimEvent::BackUp => {}
             }
         }

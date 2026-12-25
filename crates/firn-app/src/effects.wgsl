@@ -22,7 +22,7 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
     let p = look * d;
     var occlusion = 0.;
     var contact = 0.;
-    let jitter = hash(floor(s.pos.xy));
+    let jitter = ign(floor(s.pos.xy));
     let radius = clamp(size.y * .068 / d, 1., 22.);
     // Contact shadows are the sun's. Without it a slope that faces away would
     // shade itself, with an edge wherever the snow grid changes its step.
@@ -30,7 +30,7 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
     if d<36. {
         for (var i = 0; i < steps; i++) {
             let f = (f32(i) + jitter) / f32(steps);
-            let dir = vec2f(cos(f * 6.28), sin(f * 6.28));
+            let dir = vec2f(cos(f * 6.2831853), sin(f * 6.2831853));
             let delta = vec2i(round(dir * radius * (.48 + .52 * fract(f * 3.))));
             let a = readZ(pixel + delta);
             let b = readZ(pixel - delta);
@@ -49,7 +49,7 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
     // Fully lit air bounds the possible contribution. Avoid walking the
     // cascades for rays whose maximum scatter is below 1/4096 linear.
     if strength > .00024414 {
-        let fogRay = look * min(d, 175.);
+        let fogRay = look * min(d, 240.);
         for (var i = 0; i < steps; i++) {
             let point = fogRay * ((f32(i) + jitter) / f32(steps));
             shafts += sunlight(point, vec3f(0, 1, 0));

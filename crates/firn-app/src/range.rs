@@ -282,33 +282,47 @@ fn tree_line(mountain: &firn_world::Mountain) -> u8 {
 
 pub struct Range {
     pipe: RenderPipeline,
+    depth: RenderPipeline,
     pub mesh: Option<(Buffer, Buffer, u32)>,
     /// The ground and the sun the mesh was made for.
     made_for: (u64, Vec3),
 }
 impl Range {
-    pub fn new(d: &Device, layout: &PipelineLayout) -> Self {
+    pub fn new(d: &Device, layout: &PipelineLayout, depth_layout: &PipelineLayout) -> Self {
         let module = shader(
             d,
             concat!(include_str!("light.wgsl"), include_str!("range.wgsl")),
         );
+        let attrs = [Some(VertexBufferLayout {
+            array_stride: 28,
+            step_mode: VertexStepMode::Vertex,
+            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32],
+        })];
         let pipe = pipeline_culled(
             d,
             &module,
             Some(layout),
             "massif",
             Some(("alpine", HDR.into())),
-            &[Some(VertexBufferLayout {
-                array_stride: 28,
-                step_mode: VertexStepMode::Vertex,
-                attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32],
-            })],
+            &attrs,
+            Some((CompareFunction::GreaterEqual, false)),
+            4,
+            Some(Face::Back),
+        );
+        let depth = pipeline_culled(
+            d,
+            &module,
+            Some(depth_layout),
+            "massif_depth",
+            None,
+            &attrs,
             Some((CompareFunction::Greater, true)),
             4,
             Some(Face::Back),
         );
         Self {
             pipe,
+            depth,
             mesh: None,
             made_for: (0, Vec3::ZERO),
         }
@@ -420,6 +434,13 @@ impl Range {
         } else {
             light.open_sky(&g.device);
         }
+    }
+    pub fn draw_depth(&self, p: &mut RenderPass) {
+        let (v, i, n) = self.mesh.as_ref().unwrap();
+        p.set_pipeline(&self.depth);
+        p.set_vertex_buffer(0, v.slice(..));
+        p.set_index_buffer(i.slice(..), IndexFormat::Uint32);
+        p.draw_indexed(0..*n, 0, 0..1);
     }
     pub fn draw(&self, p: &mut RenderPass) {
         let (v, i, n) = self.mesh.as_ref().unwrap();

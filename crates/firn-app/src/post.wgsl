@@ -99,13 +99,76 @@ fn broken(c: vec3f) -> bool {
     return vec4f(sum.rgb * saturate((m - cfg.bloom.x) / max(.001, m)), sum.a);
 }
 
+// Jimenez 2014 13-tap downsample: suppresses box artifacts and firefly pulsing.
 @fragment fn down(q: Quad) -> @location(0) vec4f {
-    return blur(q.uv, .6 * cfg.bloom.w);
+    let t = (cfg.bloom.w * .9) / vec2f(textureDimensions(source));
+    let a = textureSampleLevel(source, linear, q.uv + vec2f(-2., 2.) * t, 0);
+    let b = textureSampleLevel(source, linear, q.uv + vec2f(0., 2.) * t, 0);
+    let c = textureSampleLevel(source, linear, q.uv + vec2f(2., 2.) * t, 0);
+    let d = textureSampleLevel(source, linear, q.uv + vec2f(-2., 0.) * t, 0);
+    let e = textureSampleLevel(source, linear, q.uv, 0);
+    let f = textureSampleLevel(source, linear, q.uv + vec2f(2., 0.) * t, 0);
+    let g = textureSampleLevel(source, linear, q.uv + vec2f(-2., -2.) * t, 0);
+    let h = textureSampleLevel(source, linear, q.uv + vec2f(0., -2.) * t, 0);
+    let i = textureSampleLevel(source, linear, q.uv + vec2f(2., -2.) * t, 0);
+    let j = textureSampleLevel(source, linear, q.uv + vec2f(-1., 1.) * t, 0);
+    let k = textureSampleLevel(source, linear, q.uv + vec2f(1., 1.) * t, 0);
+    let l = textureSampleLevel(source, linear, q.uv + vec2f(-1., -1.) * t, 0);
+    let m = textureSampleLevel(source, linear, q.uv + vec2f(1., -1.) * t, 0);
+    return e * .125 + (a + c + g + i) * .03125 + (b + d + f + h) * .0625 + (j + k + l + m) * .125;
 }
 
+// 9-tap tent filter upsample: smooth radial falloff with no diamond grid.
 @fragment fn up(q: Quad) -> @location(0) vec4f {
-    let c = blur(q.uv, .66 * cfg.bloom.w);
-    return vec4f(c.rgb * .79, c.a);
+    let t = (.85 * cfg.bloom.w) / vec2f(textureDimensions(source));
+    let a = textureSampleLevel(source, linear, q.uv + vec2f(-t.x, t.y), 0);
+    let b = textureSampleLevel(source, linear, q.uv + vec2f(0., t.y), 0);
+    let c = textureSampleLevel(source, linear, q.uv + vec2f(t.x, t.y), 0);
+    let d = textureSampleLevel(source, linear, q.uv + vec2f(-t.x, 0.), 0);
+    let e = textureSampleLevel(source, linear, q.uv, 0);
+    let f = textureSampleLevel(source, linear, q.uv + vec2f(t.x, 0.), 0);
+    let g = textureSampleLevel(source, linear, q.uv + vec2f(-t.x, -t.y), 0);
+    let h = textureSampleLevel(source, linear, q.uv + vec2f(0., -t.y), 0);
+    let i = textureSampleLevel(source, linear, q.uv + vec2f(t.x, -t.y), 0);
+    let s = (e * 4. + (b + d + f + h) * 2. + (a + c + g + i)) * (1. / 16.);
+    return vec4f(s.rgb * .79, s.a);
+}
+
+// Depth-aware bilateral upsample of half-res AO, contact shadows and shafts.
+// Prevents dark occlusion halos from bleeding across foreground skier/tree silhouettes.
+fn sampleEffects(uv: vec2f, centerD: f32, fullSize: vec2f) -> vec2f {
+    let effSize = vec2f(textureDimensions(effects));
+    let effHi = vec2i(effSize) - 1;
+    let fullHi = vec2i(fullSize) - 1;
+    let h = uv * effSize - .5;
+    let base = vec2i(floor(h));
+    let f = fract(h);
+    let bw = array<f32, 4>(
+        (1. - f.x) * (1. - f.y),
+        f.x * (1. - f.y),
+        (1. - f.x) * f.y,
+        f.x * f.y
+    );
+    var sum = vec2f(0.);
+    var wSum = 0.;
+    var bestVal = vec2f(1., 0.);
+    var bestDiff = 1e9;
+    for (var k = 0; k < 4; k++) {
+        let off = vec2i(k & 1, k >> 1u);
+        let tc = clamp(base + off, vec2i(0), effHi);
+        let val = textureLoad(effects, tc, 0).xy;
+        let sz = textureLoad(depth, clamp(tc * 2, vec2i(0), fullHi), 0);
+        let sd = .06 / max(sz, 1e-5);
+        let rel = abs(sd - centerD) / max(min(sd, centerD), .25);
+        if rel < bestDiff {
+            bestDiff = rel;
+            bestVal = val;
+        }
+        let w = bw[k] * exp(-rel * 10.);
+        sum += val * w;
+        wSum += w;
+    }
+    return select(bestVal, sum / wSum, wSum > 1e-4);
 }
 
 // How bright the snow is: the bright parts of the picture count most, so that
@@ -253,7 +316,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     if broken(c) {
         c = vec3f(exp2(textureSampleLevel(glow, linear, q.uv, 0).a));
     }
-    let ao = textureSampleLevel(effects, linear, q.uv, 0).xy;
+    let ao = sampleEffects(q.uv, .06 / max(z, 1e-5), size);
     // Creases of what stands behind thrown snow do not show through it.
     let veil = saturate(-center.a / 7.);
     c = c * mix(ao.x, 1., veil) + ao.y * vec3f(1., .73, .43);

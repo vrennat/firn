@@ -71,11 +71,11 @@ impl Kit {
     pub fn quad(&mut self, p: [Vec3; 4], n: [Vec3; 4], color: Colour) {
         let first = self.mesh.vertices.len() as u32;
         for (p, n) in p.iter().zip(n) {
-            self.mesh.vertices.push(PropVertex {
-                position: p.to_array(),
-                normal: n.normalize_or(Vec3::Y).to_array(),
+            self.mesh.vertices.push(PropVertex::simple(
+                p.to_array(),
+                n.normalize_or(Vec3::Y).to_array(),
                 color,
-            });
+            ));
         }
         let corners = [0, 1, 2, 2, 1, 3].map(|i| first + i);
         self.mesh.indices.extend(corners);

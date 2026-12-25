@@ -5,11 +5,11 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 use wgpu::*;
-const N: usize = 18;
+const N: usize = 20;
 #[cfg(not(target_arch = "wasm32"))]
 pub const NAMES: [&str; N] = [
     "near shadow",
-    "far shadow",
+    "mid shadow",
     "prepass",
     "forward",
     "grooves",
@@ -26,6 +26,8 @@ pub const NAMES: [&str; N] = [
     "up 2",
     "up 1",
     "grade",
+    "far shadow",
+    "spray",
 ];
 pub struct Timer {
     active: std::cell::Cell<u32>,
