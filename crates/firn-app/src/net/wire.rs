@@ -110,6 +110,14 @@ pub enum Word {
     Nonsense,
 }
 
+/// Enough of a greeting for a game of another version to say that it is one.
+pub fn version() -> Vec<u8> {
+    let mut out = Put(vec![GREETING]);
+    out.0.extend(MAGIC);
+    out.u16(VERSION);
+    out.0
+}
+
 impl Word {
     pub fn of(bytes: &[u8]) -> Self {
         match Message::read(bytes) {

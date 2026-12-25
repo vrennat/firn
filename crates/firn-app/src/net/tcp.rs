@@ -27,7 +27,7 @@ use std::{
 
 use super::{
     Event, Link,
-    wire::{LONGEST, Word},
+    wire::{LONGEST, Word, version},
 };
 
 pub const PORT: u16 = 47_811;
@@ -49,11 +49,12 @@ const GLANCE: Duration = Duration::from_millis(100);
 const FIRST: Duration = Duration::from_secs(1);
 const ANSWERED: Duration = Duration::from_secs(5);
 const GREETED: Duration = Duration::from_secs(8);
-/// Callers who have not greeted yet, and how many of them from one address.
-const ROOM: usize = 8;
-const PLACES: usize = 2;
-/// New callers looked at in one go.
-const KNOCKS: usize = 64;
+/// Callers who have not come in yet, and how many of them from one address. When
+/// there are more, the one who has waited longest goes: a game greets at once.
+const ROOM: usize = 32;
+const PLACES: usize = 8;
+/// How long new callers are looked at in one go.
+const KNOCKS: Duration = Duration::from_millis(20);
 /// How long a call waits for an answer. The end of a game waits for it too.
 const ANSWER: Duration = Duration::from_secs(1);
 /// Messages one may send in a second, and how many more at once after a stall. A
@@ -296,104 +297,178 @@ impl Link for Tcp {
     }
 }
 
-/// Somebody who has not greeted yet. The game does not know of them.
+/// What a caller has said so far.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Said {
+    Nothing,
+    /// They play the same game and may come in.
+    Hello,
+    OtherVersion,
+    /// They are gone or late, or talk nonsense.
+    End,
+}
+
+/// Somebody who has not come in yet. The game does not know of them.
 struct Caller {
     stream: TcpStream,
     from: Ipv4Addr,
     since: Instant,
     held: Vec<u8>,
+    /// They have another version and know it. Nothing more is said.
+    told: bool,
 }
 
 impl Caller {
-    /// Whether they may come in, or not, or nothing while that is open.
-    fn hear(&mut self) -> Option<bool> {
-        if self.since.elapsed() > FIRST {
-            return Some(false);
+    fn late(&self) -> bool {
+        self.since.elapsed() > FIRST
+    }
+
+    fn hear(&mut self) -> Said {
+        if self.late() {
+            return Said::End;
         }
         let mut some = [0; 2 * LONGEST];
         while self.held.len() < some.len() {
             match self.stream.read(&mut some) {
-                Ok(0) => return Some(false),
+                Ok(0) => return Said::End,
                 Ok(count) => self.held.extend_from_slice(&some[..count]),
                 Err(e) => match e.kind() {
                     ErrorKind::WouldBlock => break,
                     ErrorKind::Interrupted => {}
-                    _ => return Some(false),
+                    _ => return Said::End,
                 },
             }
         }
+        if self.told {
+            self.held.clear();
+            return Said::Nothing;
+        }
         let mut word = None;
         let whole = Cutter::default().cut(&self.held, |message| {
+            let new = Word::of(message);
+            if new == Word::Nonsense && !message.is_empty() {
+                return Err(());
+            }
             if word.is_none() && !message.is_empty() {
-                word = Some(Word::of(message));
+                word = Some(new);
             }
             Ok(())
         });
+        if whole.is_err() {
+            return Said::End;
+        }
         match word {
-            // Another version is let in for a moment, so that both can say so.
-            Some(word) => Some(matches!(word, Word::Greeting | Word::Version)),
-            None if whole.is_err() => Some(false),
-            None => None,
+            Some(Word::Greeting) => Said::Hello,
+            Some(Word::Version) => Said::OtherVersion,
+            Some(_) => Said::End,
+            None => Said::Nothing,
         }
     }
+
+    /// Tells a game of another version which one this is. It stays until it hangs
+    /// up or is late, because closing at once could take the answer away again.
+    fn turn_down(&mut self) {
+        self.told = true;
+        let answer = version();
+        let mut bytes = (answer.len() as u16).to_le_bytes().to_vec();
+        bytes.extend(answer);
+        // It does not wait, and a new connection has room for a few bytes.
+        let _ = self.stream.write_all(&bytes);
+        let _ = self.stream.shutdown(Shutdown::Write);
+    }
+}
+
+const CLOSED: &str = "Nobody can connect to this Mac";
+const OTHER_VERSION: &str = "Your friend has another version of Firn";
+
+/// All who call now. It ends even if they never stop.
+fn knocks(
+    listener: &TcpListener,
+) -> impl Iterator<Item = std::io::Result<(TcpStream, SocketAddr)>> {
+    let end = Instant::now() + KNOCKS;
+    std::iter::from_fn(move || {
+        let next = listener.accept();
+        let none = matches!(&next, Err(e) if e.kind() == ErrorKind::WouldBlock);
+        (!none && Instant::now() < end).then_some(next)
+    })
 }
 
 fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
     let mut patience = Patience::new();
     let mut waiting: Vec<Caller> = Vec::with_capacity(ROOM);
-    let mut told = false;
+    let mut told = None;
     let mut number = 0;
     while !shared.over() {
-        let mut broken = false;
-        for _ in 0..KNOCKS {
-            if waiting.len() >= ROOM {
-                break;
-            }
-            let (stream, from) = match listener.accept() {
+        let mut trouble = None;
+        for knock in knocks(listener) {
+            let (stream, from) = match knock {
                 Ok((stream, SocketAddr::V4(from))) => (stream, *from.ip()),
                 Ok(_) => continue,
-                Err(e) => {
-                    broken = !matches!(
-                        e.kind(),
-                        ErrorKind::WouldBlock
-                            | ErrorKind::Interrupted
-                            | ErrorKind::ConnectionAborted
-                    );
-                    break;
-                }
+                Err(e) => match e.kind() {
+                    ErrorKind::Interrupted | ErrorKind::ConnectionAborted => continue,
+                    _ => {
+                        trouble = Some(CLOSED);
+                        break;
+                    }
+                },
             };
-            let others = waiting.iter().filter(|c| c.from == from).count();
-            if near(own, from) && others < PLACES && stream.set_nonblocking(true).is_ok() {
-                waiting.push(Caller {
-                    stream,
-                    from,
-                    since: Instant::now(),
-                    held: vec![],
-                });
+            if !near(own, from) || stream.set_nonblocking(true).is_err() {
+                continue;
             }
+            let mut caller = Caller {
+                stream,
+                from,
+                since: Instant::now(),
+                held: vec![],
+                told: false,
+            };
+            // Some are gone already, and take no place from anybody.
+            match caller.hear() {
+                Said::End => continue,
+                Said::OtherVersion => {
+                    trouble = Some(OTHER_VERSION);
+                    caller.turn_down();
+                }
+                Said::Nothing | Said::Hello => {}
+            }
+            let others = waiting.iter().filter(|c| c.from == from).count();
+            if others >= PLACES || waiting.len() >= ROOM {
+                let same = |c: &Caller| others < PLACES || c.from == from;
+                let goes = (waiting.iter().position(|c| c.told && same(c)))
+                    .or_else(|| waiting.iter().position(same));
+                goes.map(|i| waiting.remove(i));
+            }
+            waiting.push(caller);
         }
         let mut guest = None;
         waiting = (waiting.into_iter())
             .filter_map(|mut caller| match caller.hear() {
-                Some(true) if guest.is_none() => {
+                Said::Hello if guest.is_none() => {
                     guest = Some(caller);
                     None
                 }
-                Some(false) => None,
-                _ => Some(caller),
+                Said::OtherVersion => {
+                    trouble = Some(OTHER_VERSION);
+                    caller.turn_down();
+                    Some(caller)
+                }
+                Said::End => None,
+                Said::Hello | Said::Nothing => Some(caller),
             })
             .collect();
+        if let Some(why) = trouble.filter(|_| trouble != told) {
+            shared.tell(number, Event::Failed(why));
+            told = trouble;
+        }
         if let Some(guest) = guest {
             number += 1;
-            // The place is taken. Whoever else comes is told at once, and calls again
-            // later: a greeting that lay around says nothing about who is there.
-            waiting.clear();
-            let turn_away = || {
-                for _ in 0..KNOCKS {
-                    if listener.accept().is_err() {
-                        break;
-                    }
-                }
+            // The place is taken. Whoever else comes is hung up on, and calls again
+            // later. Those who wait already stay until they are late, and are next if
+            // this one leaves before: a greeting that lay around for longer says
+            // nothing about who is there.
+            let mut turn_away = || {
+                waiting.retain(|c| !c.late());
+                knocks(listener).take_while(Result::is_ok).for_each(drop);
             };
             let done = talk(
                 &guest.stream,
@@ -401,15 +476,14 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
                 guest.held,
                 FIRST,
                 &mut patience,
-                &turn_away,
+                &mut turn_away,
                 shared,
             );
-            broken |= done.is_err();
+            told = done.is_err().then_some(CLOSED);
+            if let Some(why) = told {
+                shared.tell(number, Event::Failed(why));
+            }
         }
-        if broken && !told {
-            shared.tell(number, Event::Failed("Nobody can connect to this Mac"));
-        }
-        told = broken;
         thread::sleep(GLANCE / 2);
     }
 }
@@ -428,7 +502,7 @@ fn call(own: fn() -> Option<Ipv4Addr>, at: SocketAddrV4, shared: &Shared) {
                 vec![],
                 ANSWERED,
                 &mut patience,
-                &|| (),
+                &mut || (),
                 shared,
             ) {
                 Ok(()) => None,
@@ -474,7 +548,7 @@ fn talk(
     held: Vec<u8>,
     first: Duration,
     patience: &mut Patience,
-    meanwhile: &dyn Fn(),
+    meanwhile: &mut dyn FnMut(),
     shared: &Shared,
 ) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
@@ -529,7 +603,7 @@ fn read(
     mut held: Vec<u8>,
     first: Duration,
     patience: &mut Patience,
-    meanwhile: &dyn Fn(),
+    meanwhile: &mut dyn FnMut(),
     shared: &Shared,
 ) {
     let mut glanced = Instant::now();
@@ -783,19 +857,7 @@ mod tests {
         let _first = call();
         wait(&mut host, "caller", |e| *e == Event::Opened);
         let _others = [call(), call()];
-        let since = Instant::now();
-        let mut guest = join(&at);
-        loop {
-            if guest.next() == Some(Event::Opened) {
-                guest.send(word(5));
-            }
-            if host.next() == Some(Event::Message(word(5))) {
-                break;
-            }
-            assert!(since.elapsed() < Duration::from_secs(20), "still outside");
-            thread::sleep(Duration::from_millis(2));
-        }
-        let took = since.elapsed();
+        let took = welcome(&mut host, &at);
         println!("in after {:.2} s", took.as_secs_f64());
         assert!(took < SILENCE + AGAIN * 2, "{took:?}");
     }
@@ -813,11 +875,12 @@ mod tests {
             from: HERE,
             since: Instant::now(),
             held: vec![],
+            told: false,
         };
-        assert_eq!(caller.hear(), None);
+        assert_eq!(caller.hear(), Said::Nothing);
         (&theirs).write_all(&framed(&hello())).unwrap();
         thread::sleep(FIRST + GLANCE);
-        assert_eq!(caller.hear(), Some(false));
+        assert_eq!(caller.hear(), Said::End);
     }
 
     /// The game does not look, and what comes later would push it out of the list.
@@ -825,8 +888,9 @@ mod tests {
     fn nonsense_is_not_forgotten() {
         let (mut host, at) = host();
         let mut stream = TcpStream::connect(&at).unwrap();
-        let mut all = framed(&hello());
-        all.extend(framed(&[9]));
+        stream.write_all(&framed(&hello())).unwrap();
+        wait(&mut host, "guest", |e| *e == Event::Opened);
+        let mut all = framed(&[9]);
         (0..256).for_each(|_| all.extend(framed(&Message::Away.bytes())));
         all.extend(framed(&hello()));
         stream.write_all(&all).unwrap();
@@ -836,17 +900,174 @@ mod tests {
             std::iter::from_fn(|| host.next()).last(),
             Some(Event::Closed)
         );
-        // Another version is not nonsense, and both hear of it.
-        let mut other = hello();
-        other[5] ^= 0xff;
+    }
+
+    fn other_version() -> Vec<u8> {
+        let mut out = hello();
+        out[5] ^= 0xff;
+        out
+    }
+
+    /// Both hear of it, and the place stays free.
+    #[test]
+    fn another_version_gets_an_answer_and_no_place() {
+        let (mut host, at) = host();
         let mut stream = TcpStream::connect(&at).unwrap();
-        stream.write_all(&framed(&other)).unwrap();
-        wait(&mut host, "word", |e| *e == Event::Message(other.clone()));
-        host.send(hello());
-        stream.set_read_timeout(Some(BEAT * 3)).unwrap();
-        let mut some = vec![0; framed(&hello()).len()];
-        stream.read_exact(&mut some).unwrap();
-        assert_eq!(some, framed(&hello()));
+        stream.write_all(&framed(&other_version())).unwrap();
+        let mut answer = vec![];
+        stream.read_to_end(&mut answer).unwrap();
+        assert_eq!(answer, framed(&version()));
+        // The other game reads it as we would read the one of the other game.
+        let mut theirs = version();
+        theirs[5] ^= 0xff;
+        assert_eq!(Word::of(&theirs), Word::Version);
+        let failed = |e: &Event| {
+            assert_ne!(*e, Event::Opened);
+            matches!(e, Event::Failed(why) if why.contains("another version"))
+        };
+        wait(&mut host, "word", failed);
+        assert!(hold(&host.shared.line).is_none());
+    }
+
+    /// Everybody but a friend, each calling again as soon as they are hung up on, for
+    /// as long as the friend is outside. Not here: whoever greets well and stays, who
+    /// is a guest like any other.
+    #[test]
+    fn a_friend_gets_in_past_every_kind_of_caller() {
+        type Ways = &'static [fn(&mut TcpStream) -> std::io::Result<()>];
+        fn hold_on(stream: &mut TcpStream) -> std::io::Result<()> {
+            // Until the host hangs up.
+            stream.read_to_end(&mut vec![]).map(|_| ())
+        }
+        /// Who does not even wait could call so often that this machine runs out of
+        /// ports, and then nobody calls any more. This is still 200 times a second.
+        fn pause() -> std::io::Result<()> {
+            thread::sleep(GLANCE / 20);
+            Ok(())
+        }
+        fn silent(stream: &mut TcpStream) -> std::io::Result<()> {
+            hold_on(stream)
+        }
+        fn alive(stream: &mut TcpStream) -> std::io::Result<()> {
+            loop {
+                stream.write_all(&[0; 2])?;
+                thread::sleep(GLANCE);
+            }
+        }
+        fn slow(stream: &mut TcpStream) -> std::io::Result<()> {
+            for byte in framed(&hello()) {
+                stream.write_all(&[byte])?;
+                thread::sleep(GLANCE);
+            }
+            hold_on(stream)
+        }
+        fn other(stream: &mut TcpStream) -> std::io::Result<()> {
+            stream.write_all(&framed(&other_version()))?;
+            hold_on(stream)
+        }
+        /// And does not even listen.
+        fn other_and_away(stream: &mut TcpStream) -> std::io::Result<()> {
+            stream.write_all(&framed(&other_version()))?;
+            pause()
+        }
+        fn nonsense(stream: &mut TcpStream) -> std::io::Result<()> {
+            stream.write_all(&framed(&[9, 9, 9]))?;
+            hold_on(stream)
+        }
+        fn too_long(stream: &mut TcpStream) -> std::io::Result<()> {
+            stream.write_all(&[0xff; 9000])?;
+            hold_on(stream)
+        }
+        fn away(stream: &mut TcpStream) -> std::io::Result<()> {
+            stream.write_all(&framed(&hello()))?;
+            pause()
+        }
+        fn hello_and_nonsense(stream: &mut TcpStream) -> std::io::Result<()> {
+            stream.write_all(&[framed(&hello()), framed(&[9])].concat())?;
+            hold_on(stream)
+        }
+        fn flood(stream: &mut TcpStream) -> std::io::Result<()> {
+            stream.write_all(&framed(&hello()).repeat(2000))?;
+            hold_on(stream)
+        }
+        let table: [(&str, usize, Ways); 13] = [
+            ("nobody", 0, &[]),
+            ("silent", 2, &[silent]),
+            ("silent, many of them", 12, &[silent]),
+            ("only signs of life", 4, &[alive]),
+            ("slow", 4, &[slow]),
+            ("another version", 1, &[other]),
+            ("another version, many", 12, &[other]),
+            ("another version that leaves", 4, &[other_and_away]),
+            ("nonsense", 4, &[nonsense, too_long]),
+            ("greets and leaves", 1, &[away]),
+            ("greets and talks nonsense", 1, &[hello_and_nonsense]),
+            ("greets and floods", 1, &[flood]),
+            (
+                "one of each",
+                9,
+                &[
+                    silent,
+                    alive,
+                    slow,
+                    other,
+                    other_and_away,
+                    nonsense,
+                    too_long,
+                    away,
+                    hello_and_nonsense,
+                ],
+            ),
+        ];
+        let mut late = vec![];
+        for (name, count, ways) in table {
+            for _ in 0..3 {
+                let (mut host, at) = host();
+                let over = AtomicBool::new(false);
+                let took = thread::scope(|threads| {
+                    for i in 0..count {
+                        let (way, at, over) = (ways[i % ways.len()], &at, &over);
+                        threads.spawn(move || {
+                            while !over.load(Relaxed) {
+                                let Ok(mut stream) = TcpStream::connect(at) else {
+                                    thread::sleep(GLANCE / 10);
+                                    continue;
+                                };
+                                let _ = stream.set_read_timeout(Some(BEAT * 2));
+                                let _ = way(&mut stream);
+                            }
+                        });
+                    }
+                    thread::sleep(GLANCE * 3);
+                    let took = welcome(&mut host, &at);
+                    over.store(true, Relaxed);
+                    // Those who hold on are hung up on.
+                    drop(host);
+                    took
+                });
+                println!("{name}: in after {:.2} s", took.as_secs_f64());
+                if took > Duration::from_secs(2) {
+                    late.push((name, took));
+                }
+            }
+        }
+        assert!(late.is_empty(), "{late:?}");
+    }
+
+    /// How long a friend takes to get in, who calls as a game does.
+    fn welcome(host: &mut Tcp, at: &str) -> Duration {
+        let since = Instant::now();
+        let mut guest = join(at);
+        while since.elapsed() < Duration::from_secs(20) {
+            if guest.next() == Some(Event::Opened) {
+                guest.send(word(5));
+            }
+            if host.next() == Some(Event::Message(word(5))) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        since.elapsed()
     }
 
     #[test]
