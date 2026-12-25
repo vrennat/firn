@@ -225,20 +225,27 @@ impl Tracks {
         let mut out = vec![];
         for _ in 0..BATCH {
             own.sent = own.sent.max(own.cuts.gone);
-            let first = (own.sent - own.cuts.gone) as usize;
-            let left = (own.has.max(own.cuts.gone) + AHEAD).saturating_sub(own.sent) as usize;
-            let cuts: Vec<Cut> = (own.cuts.cuts.iter().skip(first))
-                .take(left.min(Cuts::MOST))
-                .copied()
-                .collect();
-            if cuts.is_empty() {
+            let confirmed = own.has.max(own.cuts.gone);
+            let left = (confirmed + AHEAD).saturating_sub(own.sent) as usize;
+            if left == 0 || own.sent >= own.cuts.end() {
                 break;
             }
-            let count = cuts.len() as u32;
+            // When skiing live, a packet usually carries a single cut.
+            // Overlap by one unconfirmed cut if there is room. One dropped
+            // packet then heals with the next instead of stalling the track
+            // until the retransmission timer expires.
+            let spare = own.cuts.end() - own.sent < Cuts::MOST as u32;
+            let overlap = usize::from(spare && own.sent > confirmed);
+            let first = (own.sent - own.cuts.gone) as usize - overlap;
+            let cuts: Vec<Cut> = (own.cuts.cuts.iter().skip(first))
+                .take((left + overlap).min(Cuts::MOST))
+                .copied()
+                .collect();
+            let count = (cuts.len() - overlap) as u32;
             out.push(Cuts {
                 log: own.cuts.log,
                 gone: own.cuts.gone,
-                first: own.sent,
+                first: own.sent - overlap as u32,
                 skis,
                 cuts,
             });
@@ -427,6 +434,34 @@ mod tests {
         assert_eq!(hear(6, 4), (0, 4), "two are missing");
         let (strips, count) = hear(2, 6);
         assert!((1..=8).contains(&strips) && count == 8);
+    }
+
+    #[test]
+    fn the_next_live_cut_recovers_one_lost_packet() {
+        let mut sender = Tracks::default();
+        let mut other = Tracks::default();
+        let skis = SkiPreset::AllMountain;
+        sender.told(
+            Have {
+                log: sender.own.cuts.log,
+                count: 0,
+            },
+            0.,
+        );
+        sender.own.cuts.cuts.push_back(Cut::default());
+        let (lost, _) = sender.say(skis, 0.);
+        assert_eq!(lost.len(), 1);
+        sender.own.cuts.cuts.push_back(Cut::default());
+        let (mut sent, _) = sender.say(skis, EVERY);
+        assert_eq!(sent.len(), 1);
+        other.hear(sent.pop().unwrap(), &TestHill::default(), EVERY);
+        assert_eq!(other.progress(&sender), (2, 2));
+        let (_, have) = other.say(skis, EVERY);
+        sender.told(have.unwrap(), EVERY);
+        assert!(sender.say(skis, 2. * EVERY).0.is_empty());
+        sender.own.cuts.cuts.push_back(Cut::default());
+        let (sent, _) = sender.say(skis, 4. * EVERY);
+        assert_eq!(sent[0].first, 2, "confirmed cuts stay home");
     }
 
     #[test]
