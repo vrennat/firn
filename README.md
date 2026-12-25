@@ -56,8 +56,10 @@ to the other skier when they are out of sight. Each of you skis, restarts and se
 pins alone. You only meet on the same mountain in the same weather. If one of you
 leaves, the other skis on, and joining again works at any time.
 
-It works only within one network. Nothing goes over the internet. More in
-[docs/multiplayer.md](docs/multiplayer.md).
+The game talks to the other Mac directly, without a server, and only on the network
+your Mac uses for everything else, if that is a home network. Turn VPNs off first: one
+that all traffic goes through can look like a home network, and then the game would
+use it. What exactly is checked is in [docs/multiplayer.md](docs/multiplayer.md).
 
 ### Browser (WebGPU)
 

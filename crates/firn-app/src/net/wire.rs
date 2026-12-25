@@ -93,6 +93,29 @@ pub enum Message {
     Away,
 }
 
+/// What a message says about whoever sent it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Word {
+    /// It is this game, and it runs: it greets every other second.
+    Greeting,
+    /// It is another version of it.
+    Version,
+    Other,
+}
+
+impl Word {
+    pub fn of(bytes: &[u8]) -> Self {
+        if bytes.first() != Some(&GREETING) {
+            return Self::Other;
+        }
+        match Message::read(bytes) {
+            Ok(_) => Self::Greeting,
+            Err(Bad::Version) => Self::Version,
+            Err(Bad::Nonsense) => Self::Other,
+        }
+    }
+}
+
 struct Put(Vec<u8>);
 
 impl Put {
