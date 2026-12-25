@@ -47,8 +47,11 @@ pub struct FlightTuning {
     /// before the hand helps, in g.
     pub legs: f64,
     /// Hardest it brakes the fall just before the touch, and the body alone
-    /// once the skis are down and the legs cannot do it, in g.
+    /// once the skis are down and the legs cannot do it, in g. The skier should be
+    /// seen to fold.
     pub cushion: [f64; 2],
+    /// The same where the ground bends up under a skier who is already on it, in g.
+    pub valley: f64,
     /// Time in the air over which the left trigger turns from a brake into a
     /// grab, s.
     pub held: [f64; 2],
@@ -74,12 +77,13 @@ impl Default for FlightTuning {
             reach: 0.86,
             style: [0.06, 0.22],
             swing: [6.0, 1.4],
-            soft: 4.0,
-            spare: [0.0, 14.0],
+            soft: 5.5,
+            spare: [0.0, 5.0],
             steep: [0.1, 0.4],
             worst: [8.0, 9.5],
             legs: 1.5,
-            cushion: [9.0, 12.0],
+            cushion: [9.0, 2.0],
+            valley: 12.0,
             held: [0.2, 0.4],
             again: [0.3, 0.5],
             squeeze: [0.5, 0.3, 0.12],
@@ -113,6 +117,12 @@ impl Flight {
             hit: self.hit * exp(-dt / 1.5),
             ..Self::default()
         };
+    }
+
+    /// Speed straight into the snow of the landing now going on, m/s, with the
+    /// help already taken off.
+    pub fn hit(&self) -> f64 {
+        self.hit
     }
 
     /// How much the hand still helps with a landing, 0 to 1. One that is too hard

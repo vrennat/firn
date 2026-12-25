@@ -1227,7 +1227,7 @@ impl Controller {
         let lift = clamp(
             coming * coming / (2.0 * room) + hollow - take,
             0.0,
-            t.flight.cushion[1] * G,
+            lerp(t.flight.cushion[1], t.flight.valley, bent_up) * G,
         ) * helped;
         let held = smoothstep(0.0, G, hollow - t.flight.legs * G) * helped;
         // In a bend the smoothed normal lags and leans down the path. The hand

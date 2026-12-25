@@ -762,11 +762,12 @@ fn jumps_onto_a_slope_land_and_onto_the_flat_do_not() {
 /// The player fell in 6 of 6 big landings on 24 December: upright, skis along the path,
 /// 35 to 43 m/s, onto slopes of 27 to 47 degrees. The snow stopped the boots at
 /// once, the legs ran to their stop and the body tipped over in 0.1 s. A flight that
-/// ends like that has to hold, wherever the stick is.
+/// ends like that has to hold, wherever the stick is, up to the size where a bail is
+/// what anybody expects ([`a_long_straight_drop_is_a_bail`]).
 #[test]
 fn big_flights_onto_steep_slopes_land() {
     for snow in [SnowPreset::ColdPowder, SnowPreset::Hardpack] {
-        for (cliff, landing) in [(15.0, 28.0), (25.0, 36.0), (35.0, 45.0)] {
+        for (cliff, landing) in [(7.0, 28.0), (10.0, 28.0), (10.0, 36.0)] {
             let hill = Jump::shaped(snow, |z| match z {
                 z if z < 0.0 => tan(12.0),
                 z if z < 0.5 * cliff => 2.0,
@@ -1346,4 +1347,72 @@ fn an_unsteady_thumb_keeps_the_wedge() {
         let (_, wedges) = slow_stops(snow, |t| 0.25 + 0.2 * (t * 7.0).sin());
         assert_eq!(wedges, 1, "{snow:?}: wedges started in one run");
     }
+}
+
+/// Skis off a ledge at 11 m/s, `drop` metres above the slope below. Returns whether
+/// the skier fell and how low the hips came over the snow, m.
+fn straight_drop(snow: SnowPreset, drop: f64, landing: f64, steer: f64) -> (bool, f64) {
+    let hill = Jump::shaped(snow, |z| match z {
+        z if z < 0.0 => tan(8.0),
+        z if z < drop / 2.5 => 2.5,
+        _ => tan(landing),
+    });
+    let spawn = Spawn {
+        z: -8.0,
+        ..start(DVec3::Z, 11.0)
+    };
+    let setup = Setup {
+        ski: SkiPreset::Powder,
+        ..Setup::default()
+    };
+    let mut sim = Sim::new(&hill, spawn, setup);
+    let (mut air, mut landed, mut low) = (0.0, 0.0, f64::MAX);
+    while landed < 1.5 && sim.fall().is_none() {
+        let past = sim.snapshot().com.z > 0.0;
+        sim.step(&hill, &stick(if past { steer } else { 0.0 }, 0.0, 0.0));
+        let loaded = sim.skier.skis.iter().any(|k| k.report.load > 0.0);
+        if landed > 0.0 || air > 0.3 && loaded {
+            landed += TICK;
+            low = low.min(sim.skier.control.sense.offset.z);
+        } else if past && !loaded {
+            air += TICK;
+        }
+        assert!(air < 12.0, "never came down");
+    }
+    (sim.fall().is_some(), low)
+}
+
+/// Playtest, 2026-12-24: "seems like there's too much assist on landing (couldn't bail
+/// just from a straight drop but felt like I should have)". They had come down 100 m
+/// onto 43 degrees, 17 m/s straight into the snow, and stood there.
+#[test]
+fn a_long_straight_drop_is_a_bail() {
+    for snow in [SnowPreset::ColdPowder, SnowPreset::Hardpack] {
+        for (drop, landing) in [(7.0, 5.0), (20.0, 22.0), (26.0, 32.0), (34.0, 42.0)] {
+            for steer in [0.0, 1.0] {
+                let (fell, _) = straight_drop(snow, drop, landing, steer);
+                assert!(fell, "{snow:?}: stood after {drop} m onto {landing}");
+            }
+        }
+        for (drop, landing) in [(3.0, 5.0), (9.0, 22.0), (12.0, 32.0), (12.0, 42.0)] {
+            for steer in [0.0, 1.0] {
+                let (fell, low) = straight_drop(snow, drop, landing, steer);
+                println!("{snow:?} {drop} m onto {landing}, stick {steer}: hips to {low:.2} m");
+                assert!(!fell, "{snow:?}: fell after {drop} m onto {landing}");
+            }
+        }
+    }
+}
+
+/// The same help also hid the landings that hold: hips that stay up look as if
+/// nothing had happened.
+#[test]
+fn a_hard_landing_folds_the_legs() {
+    let snow = SnowPreset::ColdPowder;
+    let [small, big] = [3.0, 12.0].map(|drop| straight_drop(snow, drop, 22.0, 0.0).1);
+    println!("hips down to {small:.2} m after 3 m, {big:.2} m after 9 m");
+    assert!(
+        big < small - 0.1,
+        "{big:.2} m after 9 m, {small:.2} after 3 m"
+    );
 }

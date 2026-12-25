@@ -677,23 +677,28 @@ last 0.7 s it turns to that slope, no faster than 1.8 rad/s. The skis stay along
 the path. The stick swings them up to 13° to a side for style, and that comes
 back before the landing.
 
-**Big landings.** Only a really bad one should throw the skier: sideways skis,
-upside down, or flat ground from high up. A skier who comes in upright with the
-skis along the path gets help from the hidden hand. Over the last metre or two
-it takes speed out of the fall into the slope, down to 4 m/s and by at most 14
-m/s, and then holds the body where the legs alone cannot. It acts square to the
-slope, so it takes nothing from the speed along it and adds nothing. The steeper
-the slope, the more it may take: nothing on the flat, all of it from about 23°.
-Skis across the path or a skier upside down get no help, and a landing that
-still meets the snow at more than about 9 m/s is let go.
+**Big landings.** A skier who comes in upright with the skis along the path gets a
+little help from the hidden hand. Over the last metre or two it takes speed out of
+the fall into the slope, by at most 5 m/s and never below 5.5 m/s, and after the
+touch it holds the body with at most twice its weight, so that the legs are seen to
+fold. It acts square to the slope, so it takes nothing from the speed along it and
+adds nothing. The steeper the slope, the more it may take: nothing on the flat, all
+of it from about 23°. Skis across the path or a skier upside down get no help. A
+landing that still meets the snow at more than 9 m/s is a crash on any snow
+(`falls.landing`), and in soft snow somewhat gentler ones throw the skier too.
+
+Until 24 December the hand took up to 14 m/s and held the body with twelve times its
+weight. Playtest: "seems like there's too much assist on landing (couldn't bail just
+from a straight drop but felt like I should have)". They had dropped 100 m and stood.
 
 A left trigger that was down in the air does nothing at the touch
 for 0.3 s and then becomes a brake again over half a second, or at once when it is
 let go and pressed again.
 
 **Must:** landing on a slope of 15 to 30° after a drop of 2 to 5 m holds with the
-stick anywhere, and so does a flight from a cliff of 15 to 35 m onto 28 to 45°.
-Landing on the flat from 6 m is a crash.
+stick anywhere, and so does a fast flight from a cliff of 7 to 10 m onto 28 to 36°.
+A straight drop of 7 m onto the flat, 20 m onto 22°, 26 m onto 32° or 34 m onto 42°
+is a crash.
 
 **Curved walls** (`skier/ride.rs`). On a pipe, a bowl or a quarterpipe, and in the
 air above one, the skier stands square to the wall, stretches the legs against the
