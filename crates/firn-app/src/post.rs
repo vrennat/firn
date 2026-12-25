@@ -107,7 +107,7 @@ pub struct Post {
     film: TextureView,
     develop: ComputePipeline,
     bake: BindGroup,
-    last: [f32; 4],
+    last: [f32; 3],
     params: Buffer,
     sampler: Sampler,
     srgb: bool,
@@ -190,7 +190,7 @@ impl Post {
             film,
             develop,
             bake,
-            last: [f32::NAN; 4],
+            last: [f32::NAN; 3],
             metering: stage("metering", metering),
             metered,
             bright: stage("bright", HDR.into()),
@@ -283,8 +283,8 @@ impl Post {
                 c.vignette,
                 if self.srgb { 1. } else { 0. },
                 take.shutter,
-                // The ring it draws over the snow is in the way of the line.
-                if c.old { c.flare } else { c.flare * 0.3 },
+                // Faint: the ring it draws over the snow is in the way of the line.
+                c.flare * 0.3,
                 f32::from(c.era),
                 take.sun.x,
                 take.sun.y,
@@ -309,13 +309,13 @@ impl Post {
                 c.clarity,
                 c.sharpen,
                 c.grain,
-                if c.old { 0. } else { take.glass * c.glass },
-                if c.old { 0. } else { c.meter },
+                take.glass * c.glass,
+                c.meter,
                 c.grey,
                 c.meter_range,
                 take.step.map_or(1., |dt| 1. - (-dt * c.meter_speed).exp()),
                 take.time,
-                f32::from(c.old),
+                0.,
                 size[1] as f32 / t.size[1] as f32,
                 c.shade,
                 take.white.x,
@@ -324,7 +324,7 @@ impl Post {
                 0.,
             ]),
         );
-        let controls = [c.saturation, c.contrast, c.shade, f32::from(c.old)];
+        let controls = [c.saturation, c.contrast, c.shade];
         if self.last != controls {
             let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
                 timestamp_writes: timer.and_then(|t| t.compute(7)),
@@ -465,7 +465,7 @@ mod tests {
     const SIZE: [u32; 2] = [256, 160];
 
     /// The finished picture of plain snow with one odd pixel in the middle.
-    fn develop(odd: &str, old: bool) -> Vec<u8> {
+    fn develop(odd: &str) -> Vec<u8> {
         let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
         let d = &gpu.device;
         let mut post = Post::new(d, TextureFormat::Rgba8Unorm);
@@ -510,7 +510,6 @@ mod tests {
             TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
         );
         let cfg = Settings {
-            old,
             flare: 0.,
             ..Settings::default()
         };
@@ -535,19 +534,17 @@ mod tests {
     #[test]
     #[ignore = "requires a WebGPU adapter"]
     fn one_broken_pixel_stays_one_pixel() {
-        for old in [false, true] {
-            let clean = develop("vec3f(.6)", old);
-            for odd in ["nan", "1e30 * f32(at.x) * 1e9", "60000."] {
-                let mut most = [0_u8; 2];
-                for (i, (a, b)) in clean.iter().zip(develop(odd, old)).enumerate() {
-                    let (x, y) = (i as i32 / 4 % 256 - 128, i as i32 / 4 / 256 - 80);
-                    let near = usize::from(x.abs().max(y.abs()) > 3);
-                    most[near] = most[near].max(a.abs_diff(b));
-                }
-                eprintln!("{odd}, classic {old}: {most:?} of 255 on and around it");
-                assert!(most[1] < 12, "{odd} spreads: {most:?}");
-                assert!(odd == "60000." || most[0] < 40, "{odd} shows: {most:?}");
+        let clean = develop("vec3f(.6)");
+        for odd in ["nan", "1e30 * f32(at.x) * 1e9", "60000."] {
+            let mut most = [0_u8; 2];
+            for (i, (a, b)) in clean.iter().zip(develop(odd)).enumerate() {
+                let (x, y) = (i as i32 / 4 % 256 - 128, i as i32 / 4 / 256 - 80);
+                let near = usize::from(x.abs().max(y.abs()) > 3);
+                most[near] = most[near].max(a.abs_diff(b));
             }
+            eprintln!("{odd}: {most:?} of 255 on and around it");
+            assert!(most[1] < 12, "{odd} spreads: {most:?}");
+            assert!(odd == "60000." || most[0] < 40, "{odd} shows: {most:?}");
         }
     }
 

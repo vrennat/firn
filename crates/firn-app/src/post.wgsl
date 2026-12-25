@@ -11,7 +11,7 @@ struct Options {
     // Light meter: how much of a change it follows, the brightness it aims at,
     // the most it changes (all in stops), and the share it moves this frame.
     meter: vec4f,
-    // Time, the old look, the height the source is stretched by, warmth of shade.
+    // Time, nothing, the height the source is stretched by, warmth of shade.
     more: vec4f,
     white: vec4f,
 }
@@ -34,7 +34,7 @@ const LUMA = vec3f(.23, .68, .09);
 @compute @workgroup_size(4, 4, 4) fn develop(@builtin(global_invocation_id) id: vec3u) {
     let u = vec3f(id) / 31.;
     var c = u / max(1. - u, vec3f(.02));
-    if cfg.more.y < .5 {c = whiten(c);}
+    c = whiten(c);
     c = mix(vec3f(dot(c, LUMA)), c, cfg.film.y);
     c = pow(max(c, vec3f(0)), vec3f(clamp(cfg.film.z, .1, 3.)));
     c = c * (1. + .29 * c) / (.94 + .71 * c + .29 * c * c);
@@ -202,7 +202,6 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
 @fragment fn grade(q: Quad) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(source));
     let texel = vec2i(q.uv * size);
-    let old = cfg.more.y > .5;
     let z = textureLoad(depth, texel, 0);
     let here = unbend(q.uv * vec2f(2, -2) + vec2f(-1, 1), cfg.lens);
     let reproject = bend(cfg.previous * vec4f(here, z, 1.), cfg.lens);
@@ -214,7 +213,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     let span = length(travel);
     var c = center.rgb;
     let larger = cfg.more.z > 1.02;
-    if larger && !old {
+    if larger {
         c = enlarge(q.uv, size);
     }
     let smear = smoothstep(.75, 1.5, span);
@@ -248,7 +247,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
                 c += (tap.rgb - center.rgb) * (.20 * smear * step(.99, tap.a));
             }
         }
-    } else if cfg.picture.y > 0. && !old {
+    } else if cfg.picture.y > 0. {
         c = sharpen(c, texel, vec2i(size) - 1, cfg.picture.y * (1. - smear * max(center.a, 0.)));
     }
     if broken(c) {
@@ -262,13 +261,11 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     let veil = saturate(-center.a / 7.);
     c = c * mix(ao.x, 1., veil) + ao.y * vec3f(1., .73, .43);
     let around = textureSampleLevel(glow, linear, q.uv, 0);
-    if !old {
-        // Bumps and tracks are a few percent lighter or darker than the snow
-        // around them. Raise that, and leave large steps such as a tree against
-        // the snow as they are, so that nothing gets a halo.
-        let off = log2(max(dot(c, LUMA), .002)) - around.a;
-        c *= exp2(cfg.picture.x * off * exp(-off * off * 2.4));
-    }
+    // Bumps and tracks are a few percent lighter or darker than the snow
+    // around them. Raise that, and leave large steps such as a tree against
+    // the snow as they are, so that nothing gets a halo.
+    let off = log2(max(dot(c, LUMA), .002)) - around.a;
+    c *= exp2(cfg.picture.x * off * exp(-off * off * 2.4));
     let sun = cfg.sun.xy / max(.001, cfg.sun.w) * vec2f(.5, -.5) + .5;
     let energy = textureSampleLevel(glow, linear, clamp(sun, vec2f(0), vec2f(1)), 0).r;
     if cfg.sun.w > 0. && all(sun > vec2f(0)) && all(sun < vec2f(1)) {
@@ -298,7 +295,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
         let xy = vec2u(texel)&vec2u(3);
         let threshold = array<f32, 16>(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)[xy.y * 4u + xy.x] / 16.;
         c = floor(c * 31. + threshold) / 31.;
-    } else if !old {
+    } else {
         // Even without grain, half a step of noise hides the bands of a clear sky.
         let n = scatter2(q.p.xy + fract(cfg.more.x) * 173.);
         c *= 1. + (n.x + n.y - 1.) * (.006 + cfg.picture.z);

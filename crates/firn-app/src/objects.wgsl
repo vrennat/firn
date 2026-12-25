@@ -25,19 +25,19 @@ fn slopeOf(packed: f32) -> vec2f {
     let windVec = frame.look.yz;
     let windSpeed = length(windVec);
     // Pennant cloth flutter on bamboo lip/cliff markers (`0 < atlas.y < 0.6`).
-    if frame.look.x >= .5 && atlas.y > 0. && atlas.y < .6 && pos.x > .05 {
+    if atlas.y > 0. && atlas.y < .6 && pos.x > .05 {
         let rate = 7.5 + windSpeed * .65;
         let wave = sin(frame.eye.w * rate - pos.x * 8.2 + atlas.w)
             + .45 * sin(frame.eye.w * (rate * 1.63) - pos.x * 14.5 + atlas.w * 1.7);
         localPos.z += wave * pos.x * (.022 + .0045 * min(windSpeed, 18.));
     }
     let xz = rot * localPos.xz;
-    let gust = mix(1., .75 + .14 * min(windSpeed, 18.), frame.look.x);
+    let gust = .75 + .14 * min(windSpeed, 18.);
     let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
-        + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1) * frame.look.x;
+        + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
     let h2 = max(0., pos.y) * max(0., pos.y);
     let sway = osc * .0045 * gust * h2 * atlas.y;
-    let windLean = windVec * (.00055 * h2 * max(atlas.y, 0.) * frame.look.x);
+    let windLean = windVec * (.00055 * h2 * max(atlas.y, 0.));
     var p = origin.xyz + vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y) * origin.w;
     // What stands on a slope goes on below its foot as far as the snow falls away.
     if atlas.z<0. && pos.y<0. {p.y+=atlas.z;}
@@ -103,7 +103,7 @@ struct Paint {
 
     if t.bill.z >= 0. {
         let local = texel.xyz * 2. - 1.;
-        let crownAo = select(1., clamp(length(local), .48, 1.04), frame.look.x >= .5);
+        let crownAo = clamp(length(local), .48, 1.04);
         let xz = mat2x2f(t.bill.xy, vec2f(-t.bill.y, t.bill.x)) * local.xz;
         n = normalize(vec3f(xz.x, local.y, xz.y));
         if texel.w > .8 {
@@ -113,7 +113,7 @@ struct Paint {
             pigment = vec3f(.13, .06, .045);
         }
         pigment *= crownAo;
-    } else if frame.look.x >= .5 && t.surface.w == 0. {
+    } else if t.surface.w == 0. {
         let near = 1. - smoothstep(45., 115., dist);
         // Triplanar world-space surface coordinates for wood grain, masonry strata and glacial ice.
         let faceUv = select(

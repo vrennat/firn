@@ -3,7 +3,7 @@
 //! pad navigation edits through it, so the two cannot disagree.
 
 use crate::settings::{
-    CameraPreset, FrameRate, GraphicsTier, HudMode, Picture, UiSize, Units, UserSettings,
+    CameraPreset, FrameRate, GraphicsTier, HudMode, UiSize, Units, UserSettings,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -54,7 +54,6 @@ impl OptionsTab {
             ],
             Self::Camera => &[
                 Camera,
-                Picture,
                 FieldOfView,
                 CameraShake,
                 MotionBlur,
@@ -88,7 +87,6 @@ pub enum OptionId {
     StickDeadzone,
     Rumble,
     Camera,
-    Picture,
     FieldOfView,
     CameraShake,
     MotionBlur,
@@ -174,7 +172,6 @@ fn index_of<T: PartialEq>(all: &[T], value: T) -> usize {
 const UNITS: [Units; 2] = [Units::Metric, Units::Imperial];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
 const TIERS: [GraphicsTier; 2] = [GraphicsTier::Medium, GraphicsTier::High];
-const PICTURES: [Picture; 2] = [Picture::New, Picture::Classic];
 const FRAME_RATES: [FrameRate; 3] = [FrameRate::Unlimited, FrameRate::Display, FrameRate::Sixty];
 const UI_SIZES: [UiSize; 3] = [UiSize::Small, UiSize::Normal, UiSize::Large];
 
@@ -192,7 +189,6 @@ impl OptionId {
             Self::Rumble => "Rumble Strength",
             Self::Camera => "Default Camera",
             Self::FieldOfView => "Field of View",
-            Self::Picture => "Picture",
             Self::CameraShake => "Camera Shake",
             Self::MotionBlur => "Motion Blur",
             Self::LensCurve => "Wide Lens Curve",
@@ -224,9 +220,6 @@ impl OptionId {
             Self::StickDeadzone => "Raise this if the skier drifts with the stick at rest.",
             Self::Rumble => "Controller vibration from snow, chatter and landings.",
             Self::Camera => "The view each run starts in. You can still switch while skiing.",
-            Self::Picture => {
-                "Classic is the old picture and chase view. The V key switches at any time."
-            }
             Self::FieldOfView => "Added to every view. Wider feels faster and shows more.",
             Self::CameraShake => "Knocks from landings and the sway of the camera's arm.",
             Self::MotionBlur => "Blur from fast movement. Reduced Motion turns this off too.",
@@ -308,7 +301,6 @@ impl OptionId {
                 const { &CameraPreset::LABELS },
                 index_of(&CameraPreset::ALL, s.camera),
             ),
-            Self::Picture => Control::Choice(&["New", "Classic"], index_of(&PICTURES, s.picture)),
             Self::FrameRate => Control::Choice(
                 &["Unlimited", "Display", "60 Hz"],
                 index_of(&FRAME_RATES, s.frame_rate),
@@ -344,7 +336,6 @@ impl OptionId {
                     Self::Units => pick(&UNITS, i, &mut s.units),
                     Self::Hud => pick(&HUDS, i, &mut s.hud),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),
-                    Self::Picture => pick(&PICTURES, i, &mut s.picture),
                     Self::FrameRate => pick(&FRAME_RATES, i, &mut s.frame_rate),
                     Self::Graphics => pick(&TIERS, i, &mut s.tier),
                     Self::UiSize => pick(&UI_SIZES, i, &mut s.ui_size),

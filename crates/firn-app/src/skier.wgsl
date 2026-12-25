@@ -244,12 +244,10 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
         let pucker = noise(vec2f(at.x * 95., at.y * 95.));
         h += near * (select(.0009, .0024, weave == NYLON) * pucker - .0014);
         // High-speed airflow sets loose shell panels into travelling micro-ripples.
-        if frame.look.x >= .5 {
-            let flutter = saturate((skier.state.y - 5.) / 24.) * (.28 + .72 * saturate(edge.w));
-            if flutter > 0. {
-                let phase = frame.eye.w * (18. + .55 * skier.state.y) - at.y * 28. + noise(at * 13.) * 4.5;
-                h += .0016 * flutter * sin(phase);
-            }
+        let flutter = saturate((skier.state.y - 5.) / 24.) * (.28 + .72 * saturate(edge.w));
+        if flutter > 0. {
+            let phase = frame.eye.w * (18. + .55 * skier.state.y) - at.y * 28. + noise(at * 13.) * 4.5;
+            h += .0016 * flutter * sin(phase);
         }
     }
     if fine > 0. {
@@ -271,17 +269,6 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
 fn around(d: vec3f, rough: f32) -> vec3f {
     let up = d.y;
     let lon = atan2(d.x, d.z);
-    if frame.look.x < .5 {
-        let zenith = mix(vec3f(.05, .15, .55), frame.ambient.rgb, frame.sun.w);
-        let low = mix(vec3f(.50, .74, 1.05), frame.ambient.rgb * 1.2, frame.sun.w);
-        let sky = mix(low, zenith, smoothstep(0., .75, up));
-        let ridge = .05 + .13 * noise(vec2f(lon * 2.3 + 9., 2.)) + .05 * noise(vec2f(lon * 7.1, 7.));
-        let rock = mix(vec3f(.17, .23, .36), vec3f(.62, .74, .95), noise(vec2f(lon * 13., up * 26.)));
-        let ground = (frame.ambient.rgb * .75 + frame.direct.rgb * .36 * saturate(frame.sun.y + .25)) * vec3f(.86, .94, 1.);
-        let soft = .012 + rough * .35;
-        let far = mix(rock, sky, smoothstep(ridge - soft, ridge + soft, up));
-        return mix(ground, far, smoothstep(-soft, soft, up + .02));
-    }
     let mu = saturate(dot(d, frame.sun.xyz));
     let u = 31. * sqrt(saturate(up));
     let idx = min(30u, u32(u));
@@ -393,7 +380,7 @@ struct Shade {
     // Snow lies where it can: powder spray cakes boots, cuffs and shins most,
     // whereas a tumble cakes shoulders, back and helmet too.
     let sprayBias = mix(smoothstep(.36, -.52, t.bind.y) * 1.15 + .24, 1., skier.state.z);
-    let load = skier.origin.w * t.state.y * mix(1., sprayBias, frame.look.x);
+    let load = skier.origin.w * t.state.y * sprayBias;
     var snow = 0.;
     var lump = 1.;
     if load > .004 {

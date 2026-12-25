@@ -5,8 +5,9 @@ it, and what Firn does. Written 2026-12-24 for the player's request: "visual acu
 and visual performance ... realistic camera things".
 
 The numbers to tune are in `data/camera.ron` (views) and `data/render.ron`
-(picture). Both reload while the game runs. `V` flips between the new and the
-classic picture, `C` or `RB` changes the view.
+(picture). Both reload while the game runs. `C` or `RB` changes the view. The
+picture from before this work ("classic" below) could be shown with `V` until it
+was taken out later that day.
 
 ## What was wrong
 

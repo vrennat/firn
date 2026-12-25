@@ -353,7 +353,7 @@ fn surfaceColor(t:Tile)->vec4f{
     var landscape=vec3f(0.);
     if far>0. {
         var n=normalize(t.normal);
-        let midRelief=(1.-smoothstep(150.,480.,dist))*frame.look.x*(1.-step(.5,t.a.y))*select(1.,0.,built);
+        let midRelief=(1.-smoothstep(150.,480.,dist))*(1.-step(.5,t.a.y))*select(1.,0.,built);
         var macroDrift=vec4f(.5);
         if midRelief>0. {
             macroDrift=field(p*.14);
@@ -361,8 +361,8 @@ fn surfaceColor(t:Tile)->vec4f{
             n=normalize(n+vec3f(swell.x,0.,swell.y));
         }
         let lit=terrainLight(t.p)*pastWalls;
-        let bounce=frame.ambient.rgb*svf*mix(.71+.34*n.y+.15*n.x,.10+1.05*skyOn(n),frame.look.x);
-        let key=frame.direct.rgb*lit*mix(smoothstep(-.15,.76,dot(n,sun)),sunOn(dot(n,sun)),frame.look.x);
+        let bounce=frame.ambient.rgb*svf*(.10+1.05*skyOn(n));
+        let key=frame.direct.rgb*lit*sunOn(dot(n,sun));
         let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.61,.37,.09);
         var snow=(bounce+key)*snowTint;
         if midRelief>0. && lit>.01 {
@@ -496,11 +496,11 @@ fn surfaceColor(t:Tile)->vec4f{
     let sunAcrossCord = dot(sun.xz, frame.groom.xy);
     let cordShadow = 1. - cord * ribFilter * (1. - track) * .42
         * saturate((abs(sunAcrossCord) * .42 - sun.y) * 2.3)
-        * smoothstep(.22, -.78, sin(lines + .68 * sign(sunAcrossCord))) * frame.look.x;
+        * smoothstep(.22, -.78, sin(lines + .68 * sign(sunAcrossCord)));
     let sunAcrossFlute = dot(sun.xz, vec2f(-.34, .94));
     let fluteShadow = 1. - relief * (.42 * wind + .20 * crust) * .34
         * saturate((abs(sunAcrossFlute) * .38 - sun.y) * 2.1)
-        * smoothstep(.04, -.22, flute) * frame.look.x;
+        * smoothstep(.04, -.22, flute);
     shade *= cordShadow * fluteShadow;
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
     let lit = softSunlight(t.p, n, deep) * shade;
@@ -511,7 +511,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
     // The walls of a trench hide the sky that its floor would mirror; back-slopes hide sun glare.
     let gloss = ice + (.36+.65*scour.z) * crust + track * (.58 - .45 * deep) + .12 * cord;
-    let horizonGuard = mix(1., smoothstep(-.04, .16, dot(ground, sun)), frame.look.x);
+    let horizonGuard = smoothstep(-.04, .16, dot(ground, sun));
     let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5*scour.x+.32*small.r+.18*(grain.x+.5)) * horizonGuard;
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
@@ -523,18 +523,17 @@ fn surfaceColor(t:Tile)->vec4f{
             max(crystals(w, ground, v, sun, pixel, 2.9, crystal, radius),
                 crystals(w, ground, v, sun, pixel, .8, crystal, radius)));
     }
-    let absorb = mix(vec3f(.30, .16, .04), vec3f(.42, .19, .03), frame.look.x);
+    let absorb = vec3f(.42, .19, .03);
     var color = tint * (sky + light) * (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder)) * (1. - cavity * mix(vec3f(.34), absorb, deep));
     // Multi-scattered glacier-cyan fill trapped in shaded powder trenches and hollows.
-    color += vec3f(.10, .32, .54) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock) * frame.look.x;
+    color += vec3f(.10, .32, .54) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6) + lit * shine;
     // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
     let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., flute) * (.45 * wind + .25 * powder) * relief);
-    let sssClassic = vec3f(1.0, 0.93, 0.82) * pow(saturate(dot(v, -sun)), 3.0) * lit * (0.06 + 0.14 * powder);
-    let sssModern = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
+    let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
         * pow(saturate(dot(v, -sun)), 2.5)
         * ((.055 + .14 * powder) * lit + .22 * crest * (1. - blur) * (.22 + .78 * lit) * smoothstep(-.38, .35, dot(n, sun)));
-    color += mix(sssClassic, sssModern, frame.look.x) * (1. - rock);
+    color += sss * (1. - rock);
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit);
     color += tint * warmLamps(t.p, n, gloss);
     color *= 1.+.10*crumb.y;

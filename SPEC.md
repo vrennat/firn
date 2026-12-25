@@ -1213,8 +1213,7 @@ In a flight of more than 0.8 s the camera eases back and lower, looks along the
 path and then down to the landing, and closes in with it (`air` in the data;
 `aloft` is the share a view takes). An edge ahead never pulls the picture down.
 Shake, blur, bent edges and snow on the glass each have a slider to zero, and
-Reduced Motion turns off all of them but the bent edges. `V` shows the picture and
-the chase view as they were before 2026-12-24.
+Reduced Motion turns off all of them but the bent edges.
 
 ### 13.2 Sound
 
@@ -1294,7 +1293,7 @@ to zero. The numbers are in `data/haptics.ron`.
   - Gameplay: units, HUD (off, or speed and slope angle), button
     hints, pause in background.
   - Controls: look sensitivity, look inversion, stick dead zone, rumble.
-  - Camera: default camera, picture (new or classic), field of view, camera
+  - Camera: default camera, field of view, camera
     shake, motion blur, lens curve, snow on the lens, reduced motion.
   - Display: fullscreen and V-Sync (native), graphics tier, menu size, frame
     rate.

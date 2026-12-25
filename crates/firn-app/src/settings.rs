@@ -60,8 +60,6 @@ pub struct Settings {
     pub grey: f32,
     pub meter_range: f32,
     pub meter_speed: f32,
-    /// The picture as it was before 2026-12-24.
-    pub old: bool,
 }
 
 impl Default for Settings {
@@ -266,15 +264,6 @@ impl CameraPreset {
     }
 }
 
-/// How the picture is developed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Picture {
-    #[default]
-    New,
-    /// The picture and the chase view from before 2026-12-24, to compare.
-    Classic,
-}
-
 /// Which of the changes to saved settings a file has been through.
 const CAMERA_SET: u32 = 1;
 
@@ -438,7 +427,6 @@ pub struct UserSettings {
     pub lens_curve: f32,
     /// Snow that sticks to the lens, 0 to 1.
     pub lens_snow: f32,
-    pub picture: Picture,
     pub ui_size: UiSize,
     pub show_fps: bool,
     /// Native window options. The browser owns both.
@@ -495,7 +483,6 @@ impl Default for UserSettings {
             camera_shake: 1.0,
             lens_curve: 1.0,
             lens_snow: 1.0,
-            picture: Picture::New,
             ui_size: UiSize::Normal,
             show_fps: false,
             fullscreen: false,
