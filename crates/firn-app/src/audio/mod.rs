@@ -12,6 +12,7 @@ pub mod engine;
 mod impacts;
 pub mod params;
 mod playback;
+mod scene;
 mod snow;
 pub mod synth;
 pub mod voices;
@@ -22,6 +23,6 @@ mod tests;
 pub use config::AudioConfig;
 pub use engine::AudioEngine;
 pub use params::{
-    Ambience, EventQueue, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound,
+    Ambience, EventQueue, Listener, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound,
 };
 pub use synth::{DEFAULT_SAMPLE_RATE, Synth};

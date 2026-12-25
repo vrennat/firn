@@ -21,7 +21,8 @@ const STEP: f64 = 0.2;
 /// Linear RGB. The last number is how readily snow lies on it, or 2 plus how
 /// much it shines.
 pub(crate) type Colour = [f32; 4];
-const STEEL: Colour = [0.36, 0.40, 0.46, 2.9];
+// The thin crown needs contrast even when the snow and the glint are sunlit.
+const STEEL: Colour = [0.14, 0.17, 0.215, 2.6];
 const MARK: Colour = [0.74, 0.78, 0.82, 2.16];
 const DARK: Colour = [0.035, 0.045, 0.07, 2.12];
 const FOOT: Colour = [0.09, 0.10, 0.13, 2.2];
@@ -278,15 +279,19 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
     let ends = [path[0], path[path.len() - 1]];
     match rail.plan.style {
         Style::Tube | Style::Square => {
-            // Worn to bare steel where skis go.
-            let dress = |up: f32| if up > 0.55 { STEEL } else { paint };
             let hooks = [
                 hook(&ends[0], -1., 0.28, 1.6),
                 hook(&ends[1], 1., 0.28, 1.6),
             ];
-            for part in [&path, &hooks[0], &hooks[1]] {
+            // Worn to bare steel where skis go, with paint at both ends.
+            for (part, crown) in [(&path, STEEL), (&hooks[0], paint), (&hooks[1], paint)] {
                 if rail.plan.style == Style::Tube {
-                    kit.round(part, 14, |_| width * 0.5, |d| dress(d.y));
+                    kit.round(
+                        part,
+                        14,
+                        |_| width * 0.5,
+                        |d| if d.y > 0.55 { crown } else { paint },
+                    );
                 } else {
                     let (x, b) = (width * 0.5, width * 0.14);
                     let ring = [
@@ -300,7 +305,7 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
                         Vec2::new(x, -b),
                     ];
                     kit.walls(part, &ring, |i| {
-                        if matches!(i, 0 | 1 | 7) { STEEL } else { paint }
+                        if matches!(i, 0 | 1 | 7) { crown } else { paint }
                     });
                 }
             }

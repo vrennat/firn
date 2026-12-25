@@ -192,6 +192,8 @@ pub enum Dress {
     Focus(usize),
     Set(Row, usize),
     Random,
+    Previous,
+    Next,
     Undo,
     Copy,
     Paste,
@@ -200,6 +202,68 @@ pub enum Dress {
 /// Changes of one row that follow each other this fast are undone together, s.
 const ONE_CHANGE: f64 = 0.7;
 const UNDO_STEPS: usize = 100;
+
+/// A roll saves both its result and any custom look it would replace.
+/// The worn look determines the position, including after Undo or a restart.
+/// Browsing and editing never discard newer rolls.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "Vec<String>", into = "Vec<String>")]
+pub struct Outfits(Vec<Look>);
+
+impl Outfits {
+    const CAPACITY: usize = 100;
+
+    fn keep(&mut self, look: Look) {
+        if self.0.contains(&look) {
+            return;
+        }
+        if self.0.len() == Self::CAPACITY {
+            self.0.remove(0);
+        }
+        self.0.push(look);
+    }
+
+    /// Zero-based position. An edited look sits just past the newest outfit.
+    pub fn position(&self, look: Look) -> (usize, usize) {
+        let count = self.0.len();
+        (
+            self.0.iter().position(|&l| l == look).unwrap_or(count),
+            count,
+        )
+    }
+
+    fn browse(&mut self, worn: Look, next: bool) -> Option<Look> {
+        let (at, count) = self.position(worn);
+        let target = *self.0.get(if next { at + 1 } else { at.checked_sub(1)? })?;
+        // Save a custom edit only when leaving it. Read the destination
+        // first because a full history shifts left on insertion.
+        if at == count {
+            self.keep(worn);
+        }
+        Some(target)
+    }
+}
+
+impl From<Vec<String>> for Outfits {
+    fn from(codes: Vec<String>) -> Self {
+        let mut outfits = Self::default();
+        for code in codes
+            .iter()
+            .skip(codes.len().saturating_sub(Self::CAPACITY))
+        {
+            if let Ok(look) = Look::from_code(code) {
+                outfits.keep(look);
+            }
+        }
+        outfits
+    }
+}
+
+impl From<Outfits> for Vec<String> {
+    fn from(outfits: Outfits) -> Self {
+        outfits.0.iter().map(Look::code).collect()
+    }
+}
 
 pub struct Wardrobe {
     pub tab: Tab,
@@ -397,6 +461,7 @@ impl GameSession {
     pub(super) fn light_wardrobe(&mut self) {
         if let Some(room) = &self.wardrobe {
             let to = &mut self.render_cfg;
+            to.night = false;
             to.direct = room.cfg.direct;
             to.ambient = room.cfg.ambient;
             to.exposure = room.cfg.exposure;
@@ -449,6 +514,12 @@ impl GameSession {
             Some(Dress::Random)
         } else if actions.action_y {
             Some(Dress::Undo)
+        } else if actions.outfit_prev != actions.outfit_next {
+            Some(if actions.outfit_prev {
+                Dress::Previous
+            } else {
+                Dress::Next
+            })
         } else if actions.copy {
             Some(Dress::Copy)
         } else if actions.paste {
@@ -522,7 +593,14 @@ impl GameSession {
                 room.seed = room.seed.wrapping_mul(0x5851_f42d_4c95_7f2d) | 1;
                 room.seed = room.seed.rotate_left(17);
                 let look = Look::random(room.seed);
+                self.settings.outfits.keep(before);
+                self.settings.outfits.keep(look);
                 self.change_look(look, None);
+            }
+            Dress::Previous | Dress::Next => {
+                if let Some(look) = self.settings.outfits.browse(before, command == Dress::Next) {
+                    self.change_look(look, None);
+                }
             }
             Dress::Undo => match room.past.pop() {
                 Some(look) => {
@@ -606,6 +684,72 @@ mod tests {
 
     fn room(session: &GameSession) -> &Wardrobe {
         session.wardrobe.as_ref().unwrap()
+    }
+
+    #[test]
+    fn rolls_survive_undo_edits_reopening_and_relaunching() {
+        let mut session = open();
+        let first = session.settings.look;
+        session.wardrobe.as_mut().unwrap().seed = 123;
+        press(&mut session, |a| a.action_x = true);
+        let second = session.settings.look;
+        assert_ne!(second, first);
+        press(&mut session, |a| a.action_x = true);
+        let third = session.settings.look;
+        assert_ne!(third, second);
+        press(&mut session, |a| a.outfit_prev = true);
+        assert_eq!(session.settings.look, second);
+        press(&mut session, |a| a.outfit_prev = true);
+        press(&mut session, |a| a.outfit_prev = true);
+        assert_eq!(session.settings.look, first);
+        press(&mut session, |a| a.outfit_next = true);
+        assert_eq!(session.settings.look, second);
+        press(&mut session, |a| a.action_x = true);
+        let fourth = session.settings.look;
+        assert_eq!(session.settings.outfits.position(fourth), (3, 4));
+        session.dress(Dress::Undo);
+        assert_eq!(session.settings.look, second);
+        session.apply_command(UiCommand::Back);
+        session.apply_command(UiCommand::OpenWardrobe);
+        press(&mut session, |a| a.outfit_next = true);
+        assert_eq!(session.settings.look, third);
+        let ron = ron::to_string(&session.settings).unwrap();
+        let mut session = open();
+        session.settings = crate::settings::UserSettings::from_ron_recover(&ron);
+        assert_eq!(
+            session.settings.outfits.position(session.settings.look),
+            (2, 4)
+        );
+        session.dress(Dress::Next);
+        assert_eq!(session.settings.look, fourth);
+        session.dress(Dress::Tab(Tab::Part(Part::Jacket)));
+        press(&mut session, |a| a.right = true);
+        let edit = session.settings.look;
+        assert_ne!(edit, fourth);
+        session.dress(Dress::Previous);
+        assert_eq!(session.settings.look, fourth);
+        session.dress(Dress::Next);
+        assert_eq!(session.settings.look, edit);
+        session.dress(Dress::Previous);
+        session.dress(Dress::Undo);
+        assert_eq!(session.settings.look, edit);
+        session.dress(Dress::Random);
+        session.dress(Dress::Previous);
+        assert_eq!(session.settings.look, edit);
+    }
+
+    #[test]
+    fn outfit_history_is_bounded_and_skips_a_broken_code() {
+        let mut history = Outfits::default();
+        for i in 1..=125 {
+            history.keep(Look::random(i));
+        }
+        assert_eq!(history.0.len(), Outfits::CAPACITY);
+        assert_eq!(history.0[0], Look::random(26));
+        let mut saved: Vec<String> = history.clone().into();
+        saved[1] = String::from("?");
+        history.0.remove(1);
+        assert_eq!(Outfits::from(saved), history);
     }
 
     #[test]

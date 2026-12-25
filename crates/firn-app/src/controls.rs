@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use winit::keyboard::KeyCode::{self, *};
 
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 
 /// Which input family the player touched most recently; drives button prompt glyphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,6 +64,8 @@ pub struct MenuActions {
     pub look_back: bool,
     pub action_x: bool,
     pub action_y: bool,
+    pub outfit_prev: bool,
+    pub outfit_next: bool,
     /// For text codes: C and V, with or without a command key.
     pub copy: bool,
     pub paste: bool,
@@ -209,6 +211,7 @@ pub struct Controls {
     pressed: HashSet<KeyCode>,
     prev_keys: HashSet<KeyCode>,
     prev_pad: PadSnapshot,
+    trigger_held: [bool; 2],
     nav: NavRepeat,
     last_device: InputDevice,
     /// Keys that went down in the air.
@@ -249,6 +252,7 @@ impl Controls {
             prev_keys: HashSet::new(),
             pressed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
+            trigger_held: [false; 2],
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),
@@ -279,6 +283,12 @@ impl Controls {
 
     pub fn gamepad_connected(&self) -> bool {
         self.active_pad.is_some()
+    }
+
+    /// The controller actually providing input, even if it cannot rumble.
+    #[cfg(target_os = "macos")]
+    pub fn mac_pad_name(&self) -> Option<&str> {
+        self.mac.as_ref()?.name(self.active_pad?)
     }
 
     pub fn key_event(&mut self, key: KeyCode, down: bool) {
@@ -359,15 +369,15 @@ impl Controls {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn poll_pad(&mut self) -> PadSnapshot {
-        #[allow(unused_mut)]
-        let mut pads = self.poll_gilrs();
+        let pads = self.poll_gilrs();
         // Both see the same pads. Apple's framework is the one that can read them all.
         #[cfg(target_os = "macos")]
-        if let Some(found) = self.mac.as_mut().map(macos::MacPads::poll)
-            && !found.is_empty()
-        {
-            pads = found;
-        }
+        let pads = self
+            .mac
+            .as_mut()
+            .map(macos::MacPads::poll)
+            .filter(|found| !found.is_empty())
+            .unwrap_or(pads);
         self.select_pad(&pads)
     }
 
@@ -548,6 +558,9 @@ impl Controls {
         if pad.north || k(KeyY) > 0.5 || k(KeyP) > 0.5 {
             buttons = buttons.with(Buttons::SET_PIN);
         }
+        if options.riding && (pad.dpad_down || k(KeyV) > 0.5) {
+            buttons = buttons.with(Buttons::SWITCH);
+        }
         // On skis the right stick is the body, and looks around with LB held.
         let (right, looking) = (
             DVec2::new(stick(pad.rx), stick(pad.ry)),
@@ -637,6 +650,7 @@ impl Controls {
         ];
         let [up, down, left, right] = self.nav.update(raw_nav, dt.clamp(0.0, 0.1));
 
+        let [older, newer] = self.trigger_edges(pad);
         let key_edge = |code: KeyCode| self.held_or_tapped(code) && !self.prev_keys.contains(&code);
         let actions = MenuActions {
             up,
@@ -655,6 +669,8 @@ impl Controls {
                 || pad_edge(pad.select, self.prev_pad.select),
             action_x: key_edge(KeyX) || key_edge(KeyR) || pad_edge(pad.west, self.prev_pad.west),
             action_y: key_edge(KeyY) || key_edge(KeyP) || pad_edge(pad.north, self.prev_pad.north),
+            outfit_prev: key_edge(BracketLeft) || older,
+            outfit_next: key_edge(BracketRight) || newer,
             copy: key_edge(KeyC),
             paste: key_edge(KeyV),
             slow_mo: key_edge(KeyT) || pad_edge(pad.west, self.prev_pad.west),
@@ -669,6 +685,17 @@ impl Controls {
 
         (frame, look, actions)
     }
+
+    // An analog trigger hovering near half travel must not skip through outfits.
+    fn trigger_edges(&mut self, pad: PadSnapshot) -> [bool; 2] {
+        let values = [pad.lt, pad.rt];
+        std::array::from_fn(|i| {
+            let held = &mut self.trigger_held[i];
+            let edge = !*held && values[i] >= 0.55;
+            *held = edge || (*held && values[i] > 0.25);
+            edge
+        })
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -681,6 +708,7 @@ mod tests {
             prev_keys: HashSet::new(),
             pressed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
+            trigger_held: [false; 2],
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),
@@ -696,6 +724,29 @@ mod tests {
             mac: None,
             active_pad: None,
         }
+    }
+
+    #[test]
+    fn one_history_step_per_key_or_trigger_pull() {
+        let mut controls = test_controls(HashSet::from([BracketLeft]));
+        let poll = |c: &mut Controls| c.poll_frame(0.016, InputOptions::default()).2;
+        assert!(poll(&mut controls).outfit_prev);
+        assert!(!poll(&mut controls).outfit_prev);
+        controls.key_event(BracketRight, true);
+        assert!(poll(&mut controls).outfit_next);
+        let mut sample = |lt, rt| {
+            controls.trigger_edges(PadSnapshot {
+                lt,
+                rt,
+                ..Default::default()
+            })
+        };
+        assert_eq!(sample(0.04, 0.), [false, false]);
+        assert_eq!(sample(0.9, 0.), [true, false]);
+        assert_eq!(sample(0.5, 0.8), [false, true]);
+        assert_eq!(sample(0.9, 1.), [false, false]);
+        assert_eq!(sample(0.2, 0.), [false, false]);
+        assert_eq!(sample(0.8, 0.), [true, false]);
     }
 
     #[test]
@@ -720,6 +771,25 @@ mod tests {
             InputFrame::from_axes(-1., -1., 0., 1., Buttons::default())
         );
         assert_eq!(look, DVec2::Y);
+    }
+
+    #[test]
+    fn down_and_v_only_turn_the_skis_around_while_riding() {
+        for riding in [false, true] {
+            let options = InputOptions {
+                riding,
+                ..Default::default()
+            };
+            let pad = PadSnapshot {
+                dpad_down: true,
+                ..Default::default()
+            };
+            let (controller, _) = test_controls(HashSet::new()).axes_from(pad, options);
+            let (keyboard, _) =
+                test_controls(HashSet::from([KeyV])).axes_from(PadSnapshot::default(), options);
+            assert_eq!(controller, keyboard);
+            assert_eq!(controller.buttons.has(Buttons::SWITCH), riding);
+        }
     }
 
     #[test]

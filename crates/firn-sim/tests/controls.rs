@@ -338,3 +338,88 @@ fn weight_thrown_to_a_side_bends_the_path() {
         assert!(turned(0., 0.1).abs() < 1.);
     }
 }
+
+/// Measure the change of path, not how quickly a control target changes.
+/// Both runs start on exactly the same loaded edges.
+#[test]
+fn reversing_an_edge_is_quicker_without_changing_the_stop() {
+    let steer = |sign, slow| InputFrame::from_axes(sign, 0., 1., slow, Buttons::default());
+    for snow in [SnowPreset::FirmGroomed, SnowPreset::SettledPowder] {
+        let hill = Plane::preset(20., snow);
+        let mut start = Sim::new(
+            &hill,
+            Spawn {
+                speed: 20.,
+                heading: DVec3::Z,
+                ..Default::default()
+            },
+            Setup::default(),
+        );
+        let tune = start.skier.tune.clone();
+        let [turn, edge] = tune.measured_rates;
+        start.skier.tune.turn_rate = turn;
+        start.skier.tune.cross_edge = edge;
+        start.skier.tune.carve_tuck = 0.;
+        for _ in 0..1000 {
+            start.step(&hill, &steer(-1., 0.));
+        }
+        let heading = |s: &Sim| {
+            let v = s.skier.velocity();
+            (-v.x).atan2(v.z).to_degrees()
+        };
+        let initial = heading(&start);
+        let reverse = |fast, brake| {
+            let mut sim = start.clone();
+            if fast {
+                sim.skier.tune = tune.clone();
+            }
+            let mut five = None;
+            let input = steer(1., brake);
+            for ms in 1..=1200 {
+                sim.step(&hill, &input);
+                if heading(&sim) > initial + 5. {
+                    five.get_or_insert(ms);
+                }
+            }
+            assert!(sim.fall().is_none());
+            (five, sim.snapshot().com, sim.skier.velocity())
+        };
+        let (quick, _, _) = reverse(true, 0.);
+        let (steady, _, _) = reverse(false, 0.);
+        assert!(
+            quick.unwrap() + 50 < steady.unwrap(),
+            "{snow:?}: {quick:?} vs {steady:?}"
+        );
+        assert_eq!(reverse(true, 1.), reverse(false, 1.), "{snow:?}");
+    }
+}
+
+#[test]
+fn keeping_a_tuck_in_a_carve_requires_go() {
+    let hill = Plane::preset(25., SnowPreset::FirmGroomed);
+    let start = Sim::new(
+        &hill,
+        Spawn {
+            speed: 28.,
+            heading: DVec3::Z,
+            ..Default::default()
+        },
+        Setup::default(),
+    );
+    let link = |go, hold: bool| {
+        let mut sim = start.clone();
+        if !hold {
+            sim.skier.tune.carve_tuck = 0.;
+        }
+        for side in [0., 0.6, -0.6, 0.6, -0.6] {
+            let input = InputFrame::from_axes(side, 0., go, 0., Buttons::default());
+            for _ in 0..1200 {
+                sim.step(&hill, &input);
+            }
+        }
+        assert!(sim.fall().is_none());
+        sim.skier.velocity().length()
+    };
+    assert_eq!(link(0., true), link(0., false));
+    assert!(link(1., true) > link(1., false) + 0.25);
+}

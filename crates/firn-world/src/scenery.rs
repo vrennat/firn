@@ -64,6 +64,7 @@ pub enum Model {
     Cabin,
     /// A few lumps that the wind broke out of the crust.
     Lumps,
+    Floodlight,
 }
 
 /// A part of a model that stops a skier, in units of the model.
@@ -76,7 +77,7 @@ pub enum Solid {
 }
 
 impl Model {
-    pub const ALL: [Self; 41] = {
+    pub const ALL: [Self; 42] = {
         use Model::*;
         [
             Fir,
@@ -120,6 +121,7 @@ impl Model {
             GondolaTower,
             Cabin,
             Lumps,
+            Floodlight,
         ]
     };
     /// Empty for what a skier brushes through or cannot reach.
@@ -258,6 +260,7 @@ impl Model {
                 Post(3.6, -3.8, 1.7, 3.4),
             ],
             Self::Pylon => &[Post(0., 0., 0.4, 11.)],
+            Self::Floodlight => &[Post(0., 0., 0.26, 10.)],
             Self::FallenChair => &[Ball(-0.4, 0.3, 0., 0.45), Ball(0.4, 0.3, 0., 0.45)],
             Self::GondolaTower => &[Post(0., 0., 0.75, 20.)],
         }
@@ -288,6 +291,7 @@ impl Model {
             Self::Pylon | Self::GondolaTower => (0., 0.),
             Self::Snag | Self::OldPine | Self::Birch => (0.07, 0.07),
             Self::Sign | Self::Pole | Self::Lantern | Self::PaperLantern => (0.1, 0.1),
+            Self::Floodlight => (0.26, 0.26),
             Self::Dwarf => (0.6, 0.3),
             Self::Bush | Self::Straw => (0.28, 0.28),
             Self::Log => (4., 0.85),

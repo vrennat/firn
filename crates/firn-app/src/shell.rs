@@ -3,7 +3,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use crate::settings::FrameRate;
 use crate::{
-    audio::{Ambience, AudioConfig, AudioEngine},
+    audio::{AudioConfig, AudioEngine, SoundState},
     controls::{Controls, InputDevice, InputOptions, MenuActions},
     game::{GameSession, Screen},
     haptics::{HapticsConfig, HapticsController, HapticsSink},
@@ -426,11 +426,15 @@ impl Game {
         // Feed controller status and prompt glyph style into the session.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let name = self.haptics.sink().device_name().map(str::to_owned);
-            let style = name
-                .as_deref()
-                .map_or(PadStyle::Xbox, PadStyle::from_controller_name);
-            self.session.set_controller(name.as_deref(), style);
+            let name = self.haptics.sink().device_name();
+            #[cfg(target_os = "macos")]
+            let name = self
+                .input
+                .mac_pad_name()
+                .or(name)
+                .filter(|_| self.input.gamepad_connected());
+            let style = name.map_or(PadStyle::Xbox, PadStyle::from_controller_name);
+            self.session.set_controller(name, style);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -460,25 +464,9 @@ impl Game {
                 }
                 let s = &self.session.last_snapshot;
                 let view = self.session.last_view;
-                let mut trees = 0;
-                self.session
-                    .ride
-                    .hill
-                    .obstacles(s.com.x, s.com.z, 18., &mut |o| {
-                        trees += i32::from(
-                            o.kind == firn_sim::terrain::ObstacleKind::Tree && o.is_whole(),
-                        );
-                    });
-                let env = Ambience {
-                    wind_speed: self.renderer.cfg.wind,
-                    murk: self.renderer.cfg.storm,
-                    altitude: ((s.com.y as f32 - 1640.) / 1280.).clamp(0., 1.),
-                    trees_nearby: (trees as f32 / 24.).min(1.),
-                };
-                let forward = s.upper.forward();
-                let yaw = (forward.x * view.direction.z - forward.z * view.direction.x)
-                    .atan2(forward.x * view.direction.x + forward.z * view.direction.z);
-                engine.update(s, env, yaw as f32);
+                let state =
+                    SoundState::on_hill(s, &self.session.ride, view, self.renderer.cfg.storm);
+                engine.update(s, state);
             }
         }
 
@@ -1007,11 +995,16 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     use wgpu::*;
 
     let mut out = std::path::PathBuf::from("evidence/11");
+    let mut overview_only = false;
     let mut size = [1280u32, 720u32];
     let mut pixels_per_point = 1.0f32;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--overview" => {
+                overview_only = true;
+                i += 1;
+            }
             "--out" if i + 1 < args.len() => {
                 out = std::path::PathBuf::from(&args[i + 1]);
                 i += 2;
@@ -1130,6 +1123,76 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             .particles
             .emit(&gpu.queue, hill, spray, session.last_snapshot.time);
     };
+
+    if overview_only {
+        use crate::{game::OverviewTab, settings::TimeOfDay};
+        use firn_sim::ski::SkiPreset;
+        session.set_controller(
+            Some("DualSense Wireless Controller"),
+            PadStyle::from_controller_name("DualSense Wireless Controller"),
+        );
+        session.apply_command(UiCommand::GoOverview);
+        session.apply_command(UiCommand::SelectSki(SkiPreset::Powder));
+        for (label, drop, tab, time, device, frames) in [
+            (
+                "comb",
+                2,
+                OverviewTab::GearAndLight,
+                TimeOfDay::Alpenglow,
+                InputDevice::KeyboardMouse,
+                90,
+            ),
+            (
+                "moving",
+                4,
+                OverviewTab::DropPoint,
+                TimeOfDay::LowSun,
+                InputDevice::KeyboardMouse,
+                6,
+            ),
+            (
+                "flute",
+                4,
+                OverviewTab::DropPoint,
+                TimeOfDay::LowSun,
+                InputDevice::KeyboardMouse,
+                90,
+            ),
+            (
+                "weather",
+                4,
+                OverviewTab::Conditions,
+                TimeOfDay::Midday,
+                InputDevice::Gamepad,
+                60,
+            ),
+            (
+                "late",
+                2,
+                OverviewTab::GearAndLight,
+                *TimeOfDay::ALL.last().unwrap(),
+                InputDevice::Gamepad,
+                90,
+            ),
+        ] {
+            session.apply_command(UiCommand::SelectDrop(drop));
+            session.apply_command(UiCommand::SelectOverviewTab(tab));
+            session.apply_command(UiCommand::SelectTimeOfDay(time));
+            for i in 0..frames {
+                session.step_frame(
+                    dt,
+                    InputFrame::default(),
+                    DVec2::ZERO,
+                    MenuActions::default(),
+                );
+                if i + 2 >= frames {
+                    capture(label, &mut session, &mut renderer, &mut ui, device)?;
+                }
+            }
+            assert_eq!(session.screen, Screen::Overview);
+        }
+        return Ok(());
+    }
 
     // 1. Title screen over live attract skiing (exercise PlayStation controller display).
     session.set_controller(
@@ -1628,6 +1691,32 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
                 let none = MenuActions::default();
                 session.step_frame(0., InputFrame::default(), DVec2::ZERO, none);
             }
+        }
+        let current = session.settings.look;
+        session.apply_command(dress(Dress::Random));
+        let roll = session.settings.look;
+        session.apply_command(dress(Dress::Random));
+        session.apply_command(dress(Dress::Previous));
+        assert_eq!(session.settings.look, roll);
+        session.apply_command(dress(Dress::Previous));
+        assert_eq!(session.settings.look, current);
+        session.apply_command(dress(Dress::Tab(Tab::Looks)));
+        for _ in 0..60 {
+            session.step_frame(
+                dt,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+        }
+        for _ in 0..2 {
+            capture(
+                "13c-history",
+                &mut session,
+                &mut renderer,
+                &mut ui,
+                InputDevice::Gamepad,
+            )?;
         }
         session.apply_command(UiCommand::Back);
         assert_eq!(session.screen, Screen::Pause);

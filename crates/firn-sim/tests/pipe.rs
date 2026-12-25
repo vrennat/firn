@@ -434,3 +434,27 @@ fn no_change_away_from_walls() {
     );
     assert_eq!(a.snapshot(), b.snapshot());
 }
+
+/// Adding a pipe to one side of a mountain must leave carving on the
+/// adjacent slope alone, even level with the middle of a long pipe.
+#[test]
+fn a_distant_pipe_does_not_change_an_ordinary_turn() {
+    let hill = superpipe();
+    let at = Spawn {
+        x: 150.,
+        z: 85.,
+        speed: 20.,
+        heading: DVec3::Z,
+    };
+    let mut plain = Sim::new(&hill.plane, at, Setup::default());
+    let mut beside = Sim::new(&hill, at, Setup::default());
+    for side in [0., 1., -1.] {
+        let input = InputFrame::from_axes(side, 0., 1., 0., Buttons::default());
+        for _ in 0..700 {
+            plain.step(&hill.plane, &input);
+            beside.step(&hill, &input);
+        }
+        assert!(plain.fall().is_none());
+        assert_eq!(beside.skier.velocity(), plain.skier.velocity());
+    }
+}

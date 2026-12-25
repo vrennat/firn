@@ -25,9 +25,7 @@ pub trait HapticsSink {
 
     /// Optional connected controller label.
     #[cfg(not(target_arch = "wasm32"))]
-    fn device_name(&self) -> Option<&str> {
-        None
-    }
+    fn device_name(&self) -> Option<&str>;
 }
 
 /// High-level controller pairing [`HapticMix`] with a [`HapticsSink`].
@@ -158,5 +156,9 @@ impl HapticsSink for Box<dyn HapticsSink> {
     }
     fn is_connected(&self) -> bool {
         (**self).is_connected()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn device_name(&self) -> Option<&str> {
+        (**self).device_name()
     }
 }

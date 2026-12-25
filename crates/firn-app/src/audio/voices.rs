@@ -10,6 +10,7 @@ pub const CONTROL_BLOCK: usize = 32;
 pub(super) struct Mountain {
     air: [Bed; 2],
     trees: [Bed; 2],
+    rush: [Bed; 2],
     slide: Bed,
     scuff: Bed,
     spread: (f32, f32),
@@ -21,6 +22,7 @@ impl Mountain {
         Self {
             air: [201, 202].map(|seed| bed(clip!("air"), seed)),
             trees: [203, 204].map(|seed| bed(clip!("trees"), seed)),
+            rush: [207, 208].map(|seed| bed(clip!("wind"), seed)),
             slide: bed(clip!("push"), 205),
             scuff: bed(clip!("skid"), 206),
             spread: (0., 0.),
@@ -40,6 +42,10 @@ impl Mountain {
         for bed in &mut self.trees {
             bed.set(a.foliage * env.trees_nearby);
         }
+        let speed = (s.speed / c.glide.full_speed).min(1.3);
+        for (bed, close) in self.rush.iter_mut().zip(s.listener.passing) {
+            bed.set(close * speed * speed * a.pass);
+        }
         let slide = if s.crashed {
             (s.speed / c.glide.full_speed).min(1.).sqrt()
         } else {
@@ -51,8 +57,8 @@ impl Mountain {
     }
 
     pub fn next(&mut self) -> (f32, f32) {
-        let l = self.air[0].next() + self.trees[0].next();
-        let r = self.air[1].next() + self.trees[1].next();
+        let l = self.air[0].next() + self.trees[0].next() + self.rush[0].next();
+        let r = self.air[1].next() + self.trees[1].next() + self.rush[1].next();
         let (far, near) = self.spread;
         (l * near + r * far, r * near + l * far)
     }

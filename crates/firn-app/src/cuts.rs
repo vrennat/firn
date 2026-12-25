@@ -652,7 +652,14 @@ fn read(groove: &mut Groove, tiles: &SnowTiles, own: f64, skis: SkiPreset) {
     for (pressed, by) in groove.pressed.iter_mut().zip(points) {
         let p = at + by;
         let cell = tiles.cell(p.x, p.y);
-        *pressed = (f64::from(cell.packed.min(most)) / FINE).round() as u16;
+        // On ice a loaded edge can barely score the surface. Reserve zero
+        // for untouched cells so these marks survive quantization.
+        let depth = f64::from(cell.packed.min(most));
+        *pressed = if depth > 0. {
+            (depth / FINE).round().max(1.) as u16
+        } else {
+            0
+        };
         groove.broken |= cell.broken;
     }
 }

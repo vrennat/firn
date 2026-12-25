@@ -124,11 +124,17 @@ struct Paint {
         // Told by colour: ice is light, needles and window panes are dark, red paint is no wood.
         let isIce = pigment.b > pigment.r * 1.55 && pigment.g > max(.2, pigment.r * 1.22) && t.surface.z < .6;
         let isPlain = !isIce && pigment.b > pigment.r * 3.;
-        let isWood = pigment.r > pigment.b * 1.55 && pigment.g > pigment.r * .3 && pigment.r > .08 && t.surface.x < .15 && t.surface.z < .6;
+        let needles = t.surface.z < .1 && pigment.g > pigment.r * 2. && pigment.g > pigment.b * .76 && pigment.g < .15;
+        let isWood = pigment.r > pigment.b * 1.85 && pigment.g > pigment.r * .3 && pigment.r > .08 && t.surface.x < .15 && t.surface.z < .1;
         let isStone = !isIce && !isWood && !isPlain && max(pigment.r, max(pigment.g, pigment.b)) < .48 && t.surface.x < .15 && t.surface.z < .6;
 
         if near > 0. {
-            if isWood {
+            if needles {
+                // Let the outer shoots catch the sun in clumps.
+                let sprig = field(faceUv * vec2f(7.2, 3.1)) - .5;
+                pigment *= 1. + near * (.64 * sprig.x + .31 * sprig.z);
+                n = normalize(n + sprig.xyz * (.21 * near));
+            } else if isWood {
                 let plank = field(faceUv * vec2f(1.8, 11.5));
                 let fiber = field(faceUv * vec2f(6.5, 34.) + plank.xy);
                 let streak = (plank.x * .6 + fiber.y * .4) - .5;
@@ -136,11 +142,12 @@ struct Paint {
                 pigment *= 1. + near * (.20 * streak - .14 * (1. - seam));
                 n = normalize(n + vec3f(streak, (1. - seam) * .35, -streak) * (.11 * near));
             } else if isStone {
-                let bed = field(faceUv * vec2f(.9, 2.7));
+                let bed = field(vec2f(faceUv.x * .55, (faceUv.y + faceUv.x * .17) * 1.8));
                 let grit = field(faceUv * 7.4 + bed.zw);
                 let fleck = (bed.x * .58 + grit.y * .42) - .5;
-                pigment *= 1. + near * .24 * fleck;
-                n = normalize(n + (vec3f(grit.x, bed.y, grit.z) - .5) * (.16 * near));
+                let fissure = 1. - smoothstep(.03, .16, abs(bed.y + .15 * (grit.z - .5) - .36));
+                pigment *= 1. + near * (.51 * fleck - .31 * fissure);
+                n = normalize(n + (vec3f(grit.x, bed.y, grit.z) - .5) * (.29 * near));
             } else if isIce {
                 let facet = field(faceUv * vec2f(2.2, 1.4));
                 let crack = field(faceUv * 6.8 + facet.xy * 1.3);
@@ -175,12 +182,13 @@ struct Paint {
     let edge = .09 + .48 * shineAmt;
     let dye = mix(pigment, vec3f(.94, .98, 1.), stuck);
     let svf = terrainSky(t.p);
-    let amb = mix(vec3f(.235,.293,.46), frame.ambient.rgb, frame.sun.w) * svf * baseAo;
+    let amb = mix(vec3f(.235,.293,.46), frame.ambient.rgb, max(frame.sun.w,frame.head.w)) * svf * baseAo;
     let refractGlow = iceGlow * (1. - stuck) * (amb + frame.direct.rgb * (.22 + .78 * light) * pow(saturate(dot(v, -sun) * .5 + .5), 2.));
-    let col = dye * (amb + frame.direct.rgb * 1.22 * diffuse * light + warmLamps(t.p, n, shineAmt) + t.surface.w)
+    let emission = select(t.surface.w,4.*frame.head.w,t.surface.w==4.);
+    let col = dye * (amb + frame.direct.rgb * 1.22 * diffuse * light + warmLamps(t.p, n, shineAmt) + emission)
         + refractGlow
-        + vec3f(1., .87, .66) * light * shine * (1. + t.surface.y)
-        + vec3f(.3, .53, 1.) * rim * edge * svf;
+        + vec3f(1., .87, .66) * light * shine * (1. + t.surface.y)*daylight()
+        + vec3f(.3, .53, 1.) * rim * edge * svf*daylight();
     // Spare resolved alpha carries background coverage through MSAA.
     // The same haze as on the ground behind it.
     var hazed=air(t.p, col);

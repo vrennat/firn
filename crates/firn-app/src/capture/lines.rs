@@ -39,9 +39,9 @@ pub(super) fn run(
 ) -> Result<(), String> {
     let light = TimeOfDay::ALL
         .get(number("LIGHT", 0.) as usize)
-        .ok_or("LIGHT is 0 to 4")?;
+        .ok_or("LIGHT is 0 to 5")?;
     let cfg = &mut renderer.cfg;
-    (cfg.sun, cfg.direct, cfg.ambient, cfg.exposure) = light.lighting();
+    light.apply(cfg);
     let weathers = presets();
     let preset = weathers
         .get(number("WEATHER", 0.) as usize)

@@ -65,6 +65,7 @@ impl Kind {
 #[derive(Clone, Copy)]
 struct Shot {
     cursor: Cursor,
+    wait: usize,
     gains: (f32, f32),
     filter: Option<OnePoleLp>,
 }
@@ -130,6 +131,10 @@ impl Bank {
     /// Plays without the limit on repeats. For sounds that follow one that
     /// has passed it.
     pub fn echo(&mut self, kind: Kind, gain: f32, pan: f32, cutoff: Option<f32>) {
+        self.after(0., kind, gain, pan, cutoff);
+    }
+
+    fn after(&mut self, seconds: f32, kind: Kind, gain: f32, pan: f32, cutoff: Option<f32>) {
         // Under overload prefer dropping a hit to cutting an audible transient.
         if gain <= 0. || !gain.is_finite() {
             return;
@@ -139,6 +144,7 @@ impl Bank {
         };
         let (l, r) = pan_gains(clamp_finite(pan, -1., 1.));
         self.slots[i] = Some(Shot {
+            wait: (self.sr * seconds) as usize,
             cursor: Cursor {
                 clip: self.choose(kind),
                 pos: 0.,
@@ -158,13 +164,28 @@ impl Bank {
         self.play(kind, gain, 0., None);
     }
 
-    /// Skis or a body on a rail.
-    pub fn rail(&mut self, matter: Matter, speed: f32, off: bool, c: &RailConfig) {
-        let kind = match matter {
+    fn knock(matter: Matter) -> Kind {
+        match matter {
             Matter::Steel => Kind::Clank,
             Matter::Plastic => Kind::Clack,
             Matter::Wood => Kind::Tree,
-        };
+        }
+    }
+
+    /// The rail stiffens over its supports. A muted change in the
+    /// slide, well below the level of getting on the rail.
+    pub fn support(&mut self, matter: Matter, speed: f32, load: f32, c: &RailConfig) {
+        let force = (speed / c.full_speed * load / c.full_load)
+            .clamp(0., 1.)
+            .sqrt();
+        let hz = [1750., 1180., 740.][matter as usize];
+        let level = c.slide[matter as usize] * c.support * force * (0.7 + 0.55 * self.rng.unit());
+        self.play(Self::knock(matter), level, 0., Some(hz));
+    }
+
+    /// Skis or a body on a rail.
+    pub fn rail(&mut self, matter: Matter, speed: f32, off: bool, c: &RailConfig) {
+        let kind = Self::knock(matter);
         let full = c.knock[matter as usize];
         if off {
             self.play(kind, full * c.off, 0., Some(c.off_hz));
@@ -179,16 +200,38 @@ impl Bank {
             |x: f32, full: f32| clamp_finite(x / full, clamp_finite(c.minimum, 0., 1.), 1.);
         let side = |right: bool| if right { c.side_pan } else { -c.side_pan };
         let (kind, level, pan) = match event {
-            SoundEvent::Landing { speed, softness } => (
-                if softness >= c.soft_threshold {
+            SoundEvent::Landing { speed, softness } => {
+                let hard = 1. - clamp_finite(softness, 0., 1.);
+                let kind = if softness >= c.soft_threshold {
                     Kind::Deep
                 } else {
                     Kind::Firm
-                },
-                c.landing * strength(speed, c.landing_speed),
-                0.,
-            ),
-            SoundEvent::PolePush => (Kind::Pole, c.pole, 0.),
+                };
+                let weight = strength(speed, c.landing_speed);
+                let hit = c.landing * weight;
+                if self.play(kind, hit, 0., Some(2300. + 9500. * hard)) {
+                    // The bases hit first, then the boots load and the
+                    // torso catches up. A soft landing absorbs the crack.
+                    self.after(0.014, Kind::Rut, hit * 0.23 * hard, -0.34, Some(1600.));
+                    self.after(0.032, Kind::Body, hit * 0.40 * weight, 0.12, Some(270.));
+                }
+                return;
+            }
+            SoundEvent::PolePush => {
+                // The pair plant a few milliseconds apart. Move between
+                // hands and use a different take for the quieter one.
+                let side = if self.rng.unit() < 0.5 {
+                    c.side_pan
+                } else {
+                    -c.side_pan
+                };
+                if self.play(Kind::Pole, c.pole * 0.84, side, None) {
+                    let lag = 0.012 + self.rng.unit() * 0.023;
+                    self.after(lag, Kind::Pole, c.pole * 0.64, -side, Some(4700.));
+                }
+                return;
+            }
+            SoundEvent::Takeoff => (Kind::Edge, c.edge * 0.7, 0.),
             SoundEvent::EdgeChange { right, load } => {
                 (Kind::Edge, c.edge * strength(load, c.load_n), side(right))
             }
@@ -233,10 +276,7 @@ impl Bank {
                 };
                 (kind, gain * strength(speed, c.impact_speed), pan)
             }
-            SoundEvent::CrustBreak { .. }
-            | SoundEvent::Takeoff
-            | SoundEvent::Rail { .. }
-            | SoundEvent::Ui(_) => return,
+            SoundEvent::CrustBreak { .. } | SoundEvent::Rail { .. } | SoundEvent::Ui(_) => return,
         };
         self.play(kind, level, pan, None);
     }
@@ -247,6 +287,10 @@ impl Bank {
         let step = f64::from(DEFAULT_SAMPLE_RATE / self.sr);
         for slot in &mut self.slots {
             let Some(shot) = slot else { continue };
+            if shot.wait > 0 {
+                shot.wait -= 1;
+                continue;
+            }
             let Some(mut x) = shot.cursor.next(step) else {
                 *slot = None;
                 continue;

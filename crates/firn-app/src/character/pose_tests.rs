@@ -534,3 +534,57 @@ fn a_push_drives_both_hands_past_the_hips() {
         }
     }
 }
+
+#[test]
+fn a_small_drift_each_way_in_switch_keeps_the_same_shoulder() {
+    let mut s = on_snow(0.);
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut side = 0.;
+    for frame in 0..180 {
+        s.time = f64::from(frame) / 60.;
+        s.velocity = DVec3::new((s.time * 12.).cos() * 0.36, 0., -16.);
+        let pose = anim.update(&s, &flat());
+        let facing = anim.skeleton().world_bone_rotation(Bone::Head, &pose.bones) * DVec3::Z;
+        if frame == 48 {
+            side = facing.x.signum();
+        }
+        if frame >= 48 {
+            assert!(
+                facing.x * side > 0.6,
+                "shoulder changed at {frame}: {facing}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pole_push_recovers_without_whipping_the_basket_past_the_skier() {
+    let mut s = on_snow(0.);
+    s.velocity = DVec3::Z * 2.;
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut previous = None::<[DVec3; 2]>;
+    for i in 0..135 {
+        s.time = f64::from(i) / 60.;
+        s.control.stroke = if (60..90).contains(&i) {
+            f64::from(i - 59) / 30.
+        } else {
+            0.
+        };
+        let pose = anim.update(&s, &flat());
+        let skel = anim.skeleton();
+        let tips = [Bone::PoleL, Bone::PoleR].map(|pole| {
+            skel.world_bone_position(pole, pose.origin, &pose.bones)
+                - skel.world_bone_rotation(pole, &pose.bones) * DVec3::Y * skel.pole_len
+        });
+        if i >= 60 {
+            for (a, b) in previous.unwrap().into_iter().zip(tips) {
+                assert!(
+                    a.distance(b) < 0.30,
+                    "basket travelled {} m at frame {i}",
+                    a.distance(b)
+                );
+            }
+        }
+        previous = Some(tips);
+    }
+}

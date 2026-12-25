@@ -71,6 +71,44 @@ fn transfer_preserves_both_momenta() {
     assert!((l - w).length() < 1e-8);
 }
 
+/// Flashover, 45.3 s. One ski ran away fore/aft while the other still
+/// carried weight. The seat cleared the ground until after both legs split.
+#[test]
+fn a_grounded_split_cannot_spring_back_into_a_turn() {
+    let hill = Plane::preset(12., SnowPreset::Ice);
+    let n = hill.surface(0., 0.).normal();
+    let forward = DVec3::Z.reject_from(n).normalize();
+    let falls = |gap: f64, height: f64, lift: f64, speed: f64| {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                speed,
+                heading: DVec3::Z,
+                ..Default::default()
+            },
+            Setup::default(),
+        );
+        for _ in 0..300 {
+            sim.step(&hill, &InputFrame::default());
+        }
+        let s = &mut sim.skier;
+        let seat = (s.pelvis.pose.p - (s.ankle(0) + s.ankle(1)) * 0.5).dot(n);
+        for (i, side) in [1.0, -1.0].into_iter().enumerate() {
+            s.feet[i].pose.p += forward * (gap * 0.5 * side) + n * lift;
+        }
+        s.pelvis.pose.p += n * (height - seat + lift);
+        s.upper.pose.p += n * (height - seat + lift);
+        sim.step(&hill, &InputFrame::default());
+        sim.fall().is_some()
+    };
+    assert!(!falls(0.14, 0.22, 0., 22.), "low carve");
+    assert!(!falls(1.30, 0.43, 0., 22.), "still upright");
+    assert!(!falls(1.30, 0.22, 2., 22.), "airborne");
+    assert!(!falls(1.30, 0.22, 0., 0.), "stepping");
+    assert!(falls(1.30, 0.22, 0., 22.), "seated split");
+    assert!(falls(-1.30, 0.22, 0., 22.), "mirrored split");
+}
+
 struct Field<'a> {
     base: &'a dyn Terrain,
     objects: Vec<Obstacle>,

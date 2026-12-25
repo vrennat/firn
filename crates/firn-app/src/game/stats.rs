@@ -1,5 +1,7 @@
 //! Totals for the run in progress, shown on the pause screen.
 
+use firn_sim::grind::Exit;
+use firn_sim::sim::TICK;
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 use glam::DVec3;
 
@@ -38,6 +40,45 @@ impl RunStats {
     }
 }
 
+/// A single slide. Keep it through a stance swap, but do not count
+/// distance in the air, riding the approach, or bouncing after the end.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Slide {
+    pub rail: Option<usize>,
+    pub metres: f64,
+    pub exit: Option<(Exit, f64)>,
+}
+
+impl Slide {
+    pub fn tick(slot: &mut Option<Self>, snap: &Snapshot) {
+        if snap.mode == SkierMode::Crashed
+            || slot.is_some_and(|s| s.exit.is_some_and(|(_, at)| snap.time - at >= 1.15))
+        {
+            *slot = None;
+        }
+        for event in &snap.events {
+            match *event {
+                SimEvent::Restart => *slot = None,
+                SimEvent::RailOn { .. } if slot.is_none_or(|s| s.exit.is_some()) => {
+                    *slot = Some(Self::default());
+                }
+                SimEvent::RailOff { exit, .. } => {
+                    if let Some(slide) = slot {
+                        slide.exit = Some((exit, snap.time));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(slide) = slot
+            && slide.exit.is_none()
+            && snap.grind.on
+        {
+            slide.metres += snap.grind.speed.abs() * TICK;
+        }
+    }
+}
+
 #[test]
 fn stats_accumulate_and_start_over_on_restart() {
     let mut snap = Snapshot::default();
@@ -60,4 +101,32 @@ fn stats_accumulate_and_start_over_on_restart() {
     snap.events.push(SimEvent::Restart);
     stats.record(&snap);
     assert_eq!((stats.time, stats.distance), (0.0, 0.0));
+}
+
+#[test]
+fn only_loaded_ticks_count_toward_one_continuous_slide() {
+    use firn_sim::grind::Matter;
+    let mut snap = Snapshot::default();
+    let mut note = None;
+    let matter = Matter::Steel;
+    snap.grind.speed = 12.;
+    let on = SimEvent::RailOn { matter, speed: 12. };
+    for event in [on, on] {
+        snap.events = vec![event];
+        snap.grind.on = true;
+        Slide::tick(&mut note, &snap);
+        snap.events.clear();
+        snap.grind.on = false;
+        Slide::tick(&mut note, &snap);
+    }
+    snap.events.push(SimEvent::RailOff {
+        matter,
+        exit: Exit::Pop,
+    });
+    Slide::tick(&mut note, &snap);
+    assert_eq!(note.unwrap().metres, 24. * TICK);
+    assert_eq!(note.unwrap().exit.unwrap().0, Exit::Pop);
+    snap.events = vec![SimEvent::Restart];
+    Slide::tick(&mut note, &snap);
+    assert!(note.is_none());
 }

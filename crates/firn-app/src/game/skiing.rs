@@ -119,10 +119,16 @@ impl GameSession {
             if tick.events.contains(&SimEvent::Restart) {
                 self.replay_buffer.clear();
             }
+            Slide::tick(&mut self.slide, tick);
             self.replay_buffer.record(tick, &[], &[]);
             let bests = &mut self.settings.bests;
             self.settings_dirty |= self.race.look(tick, !playback, bests);
         });
+        if let Some(slide) = &mut self.slide
+            && slide.rail.is_none()
+        {
+            slide.rail = self.ride.sim().map(|s| s.skier.grind.rail);
+        }
         self.race.follow(&self.last_snapshot, &snap);
         let restarted = snap.events.iter().any(|e| matches!(e, SimEvent::Restart));
         if restarted {
@@ -208,8 +214,12 @@ impl GameSession {
     /// On the way out at the end of a line that is skied over and over.
     pub fn lap_over(&self) -> bool {
         let at = self.last_snapshot.com;
-        let lap = self.ride.hill.world().and_then(|w| w.lap(at.x, at.z));
-        self.ride.pin().is_none() && lap.is_some_and(|l| l.over)
+        self.ride.pin().is_none()
+            && self.ride.hill.world().is_some_and(|w| {
+                w.lap(at.x, at.z).is_some_and(|l| l.over)
+                    || (w.mountain().courses.is_empty()
+                        && w.park().is_some_and(|p| p.on_runout(at.x, at.z)))
+            })
     }
 
     pub(super) fn step_look_back(

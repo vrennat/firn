@@ -21,7 +21,7 @@ pub struct SkinVertex {
     /// Signed distance into the second colour, into the trim, and from the
     /// nearest seam, in [`EDGE_RANGE`]; then how much the cloth creases, 0 to 1.
     pub edge: [i16; 4],
-    /// Material, how readily snow sticks (0 to 255), and two spare.
+    /// Material, snow adhesion (0 to 255), hidden under a worn lens, spare.
     pub slot: [u8; 4],
     pub joints: [u8; 4],
     /// Sums to 255.

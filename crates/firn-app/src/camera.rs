@@ -4,6 +4,7 @@
 mod fall;
 mod flight;
 pub mod lens;
+mod mount;
 pub mod rig;
 
 use crate::game::trail::Trail;
@@ -78,6 +79,11 @@ pub struct View {
 /// plain one: straight lines, no blur of its own, brightness as metered.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shot {
+    /// How much of the wearer's head and torso to hide. Fades out when
+    /// the camera leaves the skier to watch a fall.
+    pub worn: f64,
+    /// Peripheral falloff and colour at the rim of a wide action lens.
+    pub optics: f64,
     /// See [`lens::Lens::bend`].
     pub bend: f64,
     /// Share of the time between two frames that the shutter is open.
@@ -91,6 +97,8 @@ pub struct Shot {
 impl Default for Shot {
     fn default() -> Self {
         Self {
+            worn: 0.0,
+            optics: 0.0,
             bend: 0.0,
             shutter: 0.5,
             stops: 0.0,
@@ -242,6 +250,10 @@ pub struct Camera {
     height: f64,
     boom: f64,
     side: f64,
+    lead: f64,
+    bank: f64,
+    lens_speed: f64,
+    mount: mount::Mount,
     /// Steepness of the slope ahead, smoothed, radians.
     steep: f64,
     /// Where the camera hangs behind its place, and how fast that changes.
@@ -281,6 +293,10 @@ impl Default for Camera {
             height: 0.0,
             boom: 1.0,
             side: 0.0,
+            lead: 0.0,
+            bank: 0.0,
+            lens_speed: 0.0,
+            mount: mount::Mount::default(),
             steep: 0.0,
             drag: DVec3::ZERO,
             drift: DVec3::ZERO,
@@ -474,6 +490,7 @@ impl Camera {
         let calm = if self.reduced_motion { 0.0 } else { 1.0 };
         let mut eye;
         let mut direction;
+        let mut tilt = DVec2::ZERO;
         if self.mode == Mode::Scout {
             (eye, direction) = self.fly(terrain, dt, input, look);
         } else {
@@ -483,7 +500,17 @@ impl Camera {
                 (self.angles.x, self.velocity.x) = (self.witness.yaw(), 0.);
             }
             (eye, direction) = if rig.worn {
-                self.ride_along(s, dt, slope, &rig)
+                if !self.ready {
+                    self.mount = mount::Mount::default();
+                }
+                tilt = self
+                    .mount
+                    .step(s, dt, self.landing, self.mode == Mode::Chest)
+                    * self.shake
+                    * calm;
+                let (mut place, aim) = self.ride_along(s, dt, slope, &rig);
+                place.y += rig.press * tilt.x;
+                (place, Self::raise(aim, tilt.x))
             } else {
                 self.follow(s, terrain, dt, slope, &rig, calm)
             };
@@ -497,7 +524,10 @@ impl Camera {
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + rig.floor);
         (self.free, self.way) = (eye, direction);
         eye += jolt * DVec3::new((113. * s.time).sin(), (87. * s.time).sin(), 0.);
+        let worn = f64::from(rig.worn) * smoothstep(0.38, 0.10, share);
         let shot = Shot {
+            worn,
+            optics: worn * self.curve * calm,
             bend: (rig.lens.bend + (self.cfg.fall.bend - rig.lens.bend) * share) * self.curve,
             shutter: rig.shutter,
             stops: rig.stops,
@@ -513,14 +543,19 @@ impl Camera {
             };
         }
         let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
-        let widen = rig.lens.widen * calm * (speed / 32.).min(1.)
+        // Speed at the lens follows the run, filtering impacts and the
+        // short impulses from unweighting the skis.
+        self.lens_speed += (speed - self.lens_speed) * (1. - (-dt * 9.).exp());
+        let widen = rig.lens.widen * calm * (self.lens_speed / 29.).min(1.)
             + self.cfg.air.wide * calm * self.flight.share(rig.aloft);
         let widen = widen * (1. - share);
         let fov = rig.lens.fov + (self.cfg.fall.fov - rig.lens.fov) * share;
         View {
             eye,
             direction,
-            roll: (rig.roll * s.control.edge_target + jolt * (69. * s.time).sin()) * calm,
+            roll: (rig.roll * self.bank + tilt.y + jolt * (69. * s.time).sin())
+                * calm
+                * (1. - share),
             fov: (fov + wider + widen).clamp(25., 115.),
             shot,
         }
@@ -575,8 +610,12 @@ impl Camera {
         rig: &Rig,
     ) -> f64 {
         let speed = s.velocity.length();
-        let heading = if speed > 0.7 {
+        // At the top of a wall the motion can be almost vertical. Hold
+        // the last bearing instead of following a spinning pair of boots.
+        let heading = if s.velocity.x.hypot(s.velocity.z) > 0.7 {
             s.velocity
+        } else if self.ready && (speed > 0.7 || s.trick.on) {
+            DVec3::new(self.angles.x.sin(), 0., self.angles.x.cos())
         } else {
             s.pelvis.forward()
         };
@@ -595,6 +634,8 @@ impl Camera {
             self.height = p.y;
             self.boom = 1.;
             self.side = 0.;
+            self.bank = s.control.edge_target;
+            self.lens_speed = speed;
             self.drag = DVec3::ZERO;
             self.drift = DVec3::ZERO;
             self.last_velocity = s.velocity;
@@ -609,6 +650,7 @@ impl Camera {
         let pitch = self.flight.pitch(pitch, rig.aloft);
         let inside = -rig.inside * s.control.edge_target;
         self.side += (inside - self.side) * (1. - (-dt * 7.).exp());
+        self.bank += (s.control.edge_target - self.bank) * (1. - (-dt * 14.).exp());
         let target = DVec2::new(yaw - look.x * 1.65, pitch + look.y * 0.68);
         if !self.ready {
             self.angles = target;
@@ -731,14 +773,38 @@ impl Camera {
     /// On the helmet or the chest: goes where the body goes, but looks where he
     /// travels, as footage does after it has been steadied.
     fn ride_along(&mut self, s: &Snapshot, dt: f64, slope: f64, rig: &Rig) -> (DVec3, DVec3) {
-        let place = s.upper.point(DVec3::new(-rig.side, rig.up, rig.back)) - s.com;
+        let chest = s.upper.forward();
+        let (sin, cos) = self.angles.x.sin_cos();
+        let ahead = DVec3::new(sin, 0., cos);
+        // The horizontal projection is continuous through a full turn
+        // and goes to zero when the chest points straight up or down.
+        let lead = chest.x * cos - chest.z * sin;
+        // Keep the lens on the downhill side during switch and spins.
+        // Near inversion a helmet would otherwise pass through the skis.
+        let across = smoothstep(0.5, -0.4, chest.dot(ahead));
+        let up = s
+            .upper
+            .up()
+            .lerp(DVec3::Y, smoothstep(0.6, -0.4, s.upper.up().y));
+        let mut place = s.upper.p - s.com + up * rig.up - s.upper.left() * rig.side
+            + chest.lerp(ahead, across) * rig.back;
+        // A stabilised lens keeps looking down the line even as the
+        // shoulders turn over it. Keep the near shoulder and waist behind
+        // that lens. Move in the horizontal plane so the clearance cannot
+        // drive the camera into the snow.
+        let look = Self::raise(self.facing() * DVec3::Z, rig.tilt.to_radians());
+        let shoulder = s.upper.p + s.upper.up() * 0.13;
+        let near = (shoulder - s.com - place).dot(look) + 0.21 * s.upper.left().dot(look).abs();
+        let waist = (s.pelvis.p - s.com - place).dot(look);
+        let shift = ((near.max(waist) + 0.13) / look.dot(ahead).max(0.55)).clamp(0., 0.86);
+        place += ahead * shift;
         if !self.ready {
             self.drag = place;
+            self.lead = lead;
         }
         self.drag += (place - self.drag) * (1. - (-dt * rig.carry).exp());
-        let chest = s.upper.forward();
-        let lead = wrap_angle(chest.x.atan2(chest.z) - self.angles.x).clamp(-0.9, 0.9);
-        let way = DQuat::from_rotation_y(lead * 0.3) * self.facing() * DVec3::Z;
+        self.lead += (lead - self.lead) * (1. - (-dt * 14.).exp());
+        let way = DQuat::from_rotation_y(self.lead * 0.24) * self.facing() * DVec3::Z;
         let lift = rig.tilt.to_radians() + rig.level * (-slope).max(0.);
         (s.com + self.drag, Self::raise(way, lift))
     }
@@ -768,6 +834,109 @@ mod tests {
     use super::*;
     use crate::ride::Ride;
     use firn_sim::test_hill::Lane;
+
+    #[test]
+    fn steadying_a_flip_keeps_the_jacket_out_of_the_lens() {
+        let ride = Ride::new(Lane::Groomed);
+        for mode in [Mode::Helmet, Mode::Chest] {
+            let mut camera = Camera {
+                mode,
+                ..Camera::default()
+            };
+            let mut s = ride.snapshot().clone();
+            s.velocity = DVec3::Z * 19.;
+            s.mode = SkierMode::Airborne;
+            s.trick.on = true;
+            s.com.y += 6.;
+            let mut last: Option<View> = None;
+            for i in 0..=96 {
+                let angle = f64::from(i) * std::f64::consts::TAU / 96.;
+                s.upper.q = DQuat::from_rotation_x(angle);
+                s.upper.p = s.com + s.upper.up() * 0.28;
+                s.pelvis.p = s.com - s.upper.up() * 0.15;
+                let v = camera.update(
+                    &s,
+                    &*ride.hill,
+                    1. / 60.,
+                    InputFrame::default(),
+                    DVec2::ZERO,
+                );
+                let chest = (s.upper.p - v.eye).dot(v.direction);
+                assert!(chest < 0.05, "{mode:?} frame {i}, chest {chest} m in front");
+                if let Some(prev) = last {
+                    assert!(v.eye.distance(prev.eye) < 0.12);
+                }
+                last = Some(v);
+            }
+        }
+    }
+
+    #[test]
+    fn reduced_motion_and_lens_settings_apply_to_worn_cameras() {
+        let ride = Ride::new(Lane::Groomed);
+        let mut s = ride.snapshot().clone();
+        s.velocity = DVec3::Z * 24.;
+        s.events.push(SimEvent::Landing { speed: 6. });
+        for mode in [Mode::Helmet, Mode::Chest] {
+            let view = |reduced_motion, shake, curve| {
+                Camera {
+                    mode,
+                    reduced_motion,
+                    shake,
+                    curve,
+                    ..Camera::default()
+                }
+                .update(
+                    &s,
+                    &*ride.hill,
+                    1. / 60.,
+                    InputFrame::default(),
+                    DVec2::ZERO,
+                )
+            };
+            let full = view(false, 1., 1.);
+            let still = view(true, 1., 1.);
+            let plain = view(false, 0., 0.);
+            assert_eq!(still.shot.worn, 1.);
+            assert_eq!(
+                (still.shot.optics, plain.shot.optics, plain.shot.bend),
+                (0., 0., 0.)
+            );
+            assert!(full.shot.optics > 0.);
+            assert_eq!(still.direction, plain.direction);
+            assert_ne!(full.direction, plain.direction);
+        }
+    }
+
+    #[test]
+    fn a_full_spin_never_snaps_a_worn_camera_across_the_run() {
+        let ride = Ride::new(Lane::Groomed);
+        for mode in [Mode::Helmet, Mode::Chest] {
+            let mut cam = Camera {
+                mode,
+                ..Camera::default()
+            };
+            let mut s = ride.snapshot().clone();
+            s.velocity = DVec3::Z * 18.;
+            let mut last: Option<View> = None;
+            for frame in 0..=90 {
+                s.upper.q = DQuat::from_rotation_y(frame as f64 * std::f64::consts::TAU / 90.);
+                let v = cam.update(
+                    &s,
+                    &*ride.hill,
+                    1. / 60.,
+                    InputFrame::default(),
+                    DVec2::ZERO,
+                );
+                assert_eq!(v.shot.worn, 1.);
+                if let Some(prev) = last {
+                    let turn = v.direction.angle_between(prev.direction).to_degrees();
+                    assert!(turn < 2., "{mode:?} frame {frame} swung {turn} degrees");
+                }
+                last = Some(v);
+            }
+        }
+    }
 
     #[test]
     fn chase_keeps_head_and_centre_in_safe_area_at_sixty_hz() {

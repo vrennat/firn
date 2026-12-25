@@ -10,7 +10,7 @@ use firn_sim::{
 };
 use firn_world::scenery::Model;
 use glam::Vec3;
-pub const RADII: [f32; 3] = [0.117, 0.145, 0.093];
+pub const RADII: [f32; 3] = [0.134, 0.168, 0.110];
 fn tri(m: &mut PropMesh, a: Vec3, b: Vec3, c: Vec3, color: [f32; 4]) {
     let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
     for v in [a, b, c] {
@@ -54,9 +54,10 @@ fn bough(
 ) {
     let side = Vec3::Y.cross(dir);
     let row = |t: f32, scale: f32| {
-        let center = r * dir * t + Vec3::Y * (y + r * (0.24 - 0.15 * t - 0.29 * t * t));
+        let sag = if bare { 0.31 } else { 0.50 };
+        let center = r * dir * t + Vec3::Y * (y + r * (0.22 - 0.09 * t - sag * t * t));
         let w = width * scale;
-        let h = (r * 0.117 + 0.005) * scale;
+        let h = (r * if bare { 0.105 } else { 0.154 } + 0.005) * scale;
         [
             (-1., 0.),
             (-0.68, 0.62),
@@ -70,7 +71,7 @@ fn bough(
         .map(|(u, v)| center + side * (u * w) + Vec3::Y * (v * h))
     };
     let mut prev = row(-0.09, 0.);
-    for (t, k) in [(0.42, 1.), (0.8, 0.62), (0.91, 0.51), (1., 0.)] {
+    for (t, k) in [(0.42, 1.), (0.73, 0.85), (0.91, 0.45), (1., 0.)] {
         let curr = row(t, k);
         for j in 0..8 {
             let i = (j + 1) % 8;
@@ -106,7 +107,6 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
     let n = [10, 7, 5, 4][lod];
     let seed = shape as u64 * 13;
     let ice = [0.84, 0.94, 1., 1.];
-    let pine = [0.008, 0.083, 0.063, 0.0];
     let stone = [0.083, 0.095, 0.16, 0.];
     if shape >= 3 {
         let h = [0.72, 1.35, 0.96][shape - 3];
@@ -115,6 +115,11 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
         ring(&mut m, seed, n, [0.55, h * 0.91], [0., h], ice);
     } else {
         let width = RADII[shape];
+        let pine = [
+            [0.013, 0.076, 0.059, 0.0],
+            [0.021, 0.080, 0.046, 0.0],
+            [0.011, 0.057, 0.064, 0.0],
+        ][shape];
         if lod == 3 {
             use crate::impostors::{HEIGHT, WIDTH};
             let x = Vec3::X * WIDTH * 0.5;
@@ -163,29 +168,36 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                     let dir = Vec3::new(phi.cos(), 0., phi.sin());
                     let y = y + r * rng.range(-0.23, 0.23) as f32;
                     let r = r * rng.range(0.74, 1.13) as f32;
-                    let w = r * rng.range(0.21, 0.35) as f32;
-                    let bare = rng.unit() < 0.21;
+                    let w = r * rng.range(0.24, 0.39) as f32;
+                    let bare = rng.unit() < [0.18, 0.31, 0.12][shape];
                     if lod == 0 {
                         bough(&mut m, dir, y, r, w, ice, bough_pine, bare);
                         // Drooping lateral shoots leave a notched fringe below the cap.
                         for sign in [-1., 1.] {
                             let side = dir.cross(Vec3::Y) * sign;
                             let root = Vec3::Y * y + dir * r * 0.32;
-                            let tip = root + dir * r * 0.4 + side * w * 1.31 - Vec3::Y * r * 0.32;
+                            let tip = root + dir * r * 0.4 + side * w * 1.38 - Vec3::Y * r * 0.45;
                             let shoulder = root + side * w + dir * r * 0.16;
                             let end = root + dir * r * 0.52;
                             tri(&mut m, root, tip, shoulder, bough_pine);
                             tri(&mut m, shoulder, tip, end, bough_pine);
+                            // Stagger the hanging fans, so a spray of needles
+                            // breaks up the lower edge of each snowy bough.
+                            let drop = r * (0.50 + 0.07 * (phi * 4. + sign).sin());
+                            let spray = end + dir * r * 0.15 + side * w * 0.66 - Vec3::Y * drop;
+                            tri(&mut m, end, spray, shoulder, bough_pine);
+                            tri(&mut m, end, tip, spray, bough_pine);
                         }
                     } else {
                         let side = dir.cross(Vec3::Y) * w;
                         let root = Vec3::Y * (y + 0.29 * r);
                         let mid = Vec3::Y * y + dir * r * 0.52;
-                        let tip = Vec3::Y * (y - 0.21 * r) + dir * r;
+                        let drop = if bare { 0.18 } else { 0.37 };
+                        let tip = Vec3::Y * (y - drop * r) + dir * r;
                         let cap = if bare { bough_pine } else { ice };
                         tri(&mut m, root, mid + side, tip, cap);
                         tri(&mut m, root, tip, mid - side, cap);
-                        let low = mid - Vec3::Y * (r * 0.22);
+                        let low = mid - Vec3::Y * (r * 0.38);
                         tri(&mut m, mid + side, low, tip, bough_pine);
                         tri(&mut m, mid - side, tip, low, bough_pine);
                     }
@@ -264,6 +276,7 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
         Sign => built::sign(k),
         Pole => built::pole(k),
         Lantern => built::lantern(k),
+        Floodlight => built::floodlight(k),
         PaperLantern => built::paper_lantern(k),
         SnowBridge => built::snow_bridge(k),
         SlatFence => built::slat_fence(k),

@@ -160,7 +160,7 @@ impl Maker<'_> {
         let middle = Vec3::new(x, f.up(1.42), -0.015 * f.scale);
         let inside = |p: Vec3| {
             // Beside the collar, not up along it.
-            if f.down(p.y) > 1.552 {
+            if f.down(p.y) > jacket::NECKLINE {
                 return false;
             }
             let slice = self.outer.at(p.y);
@@ -186,17 +186,21 @@ impl Maker<'_> {
             .map(|i| {
                 let a = cloth::mix(from, to, i as f32 / (n - 1) as f32);
                 let way = Vec3::new(0., a.sin(), a.cos());
+                // Fan out around the base of the collar, then return to the
+                // chest. A straight line here runs right through the neck.
+                let bend = cloth::step(0.32, 0.98, way.y);
+                let origin = middle + Vec3::X * (0.031 * f.scale * x.signum() * bend);
                 let (mut near, mut far) = (0.01, 0.4);
                 for _ in 0..12 {
                     let at = (near + far) * 0.5;
-                    if inside(middle + way * at) {
+                    if inside(origin + way * at) {
                         near = at;
                     } else {
                         far = at;
                     }
                 }
-                let out = (way + Vec3::X * x.signum() * 0.35 * a.sin().max(0.)).normalize();
-                (middle + way * near + out * lift, out)
+                let out = (way + Vec3::X * x.signum() * 0.6 * way.y.max(0.)).normalize();
+                (origin + way * near + out * lift, out)
             })
             .collect()
     }

@@ -95,32 +95,63 @@ pub fn surface(h: &dyn Terrain, x: f64, z: f64) -> SurfacePoint {
     }
 }
 
-fn relief(p: Vec2) -> f32 {
-    let warp = Vec2::new(noise(p / 4300.), noise(p / 3800. + 73.)) * 1480.;
-    let q = p + warp;
-    let d = q.length();
-    let belt = |r: f32, width: f32| (1. - ((d - r) / width).abs()).max(0.);
-    let mass =
-        1650. * belt(6700., 3300.) + 2920. * belt(14200., 6100.) + 4100. * belt(28600., 11300.);
-    let hero = (1. - (q - Vec2::new(-2750., 10800.)).length() / 5020.).max(0.);
-    let mut coord = q / 3200.;
-    let mut ridge = 0.;
-    let mut amp = 1.;
-    let mut weight = 1.;
-    for _ in 0..6 {
-        let n = 1. - noise(coord).abs();
-        ridge += amp * (n * n - 0.41) * weight;
-        weight = (n * 1.55).min(1.);
-        coord = Vec2::new(
-            1.73 * coord.x + 1.14 * coord.y,
-            1.73 * coord.y - 1.14 * coord.x,
-        ) + 13.;
-        amp *= 0.435;
+// A place has its own skyline. Keep the divide opposite the fall line,
+// but vary its strike, crags and saddles with the mountain's seed.
+struct Divide {
+    offset: Vec2,
+    strike: Vec2,
+}
+
+impl Divide {
+    fn new(seed: u64) -> Self {
+        let phase = (seed % 4096) as f32;
+        let angle = 0.54 * (phase * 2.39).sin();
+        Self {
+            offset: Vec2::new((phase * 1.71).cos(), (phase * 0.79).sin()) * 29.,
+            strike: Vec2::new(angle.cos(), angle.sin()),
+        }
     }
-    1530.
-        + mass * (0.70 + noise(q / 2550. + 13.) * 0.37)
-        + hero * 2770.
-        + ridge * (340. + mass * 0.32 + hero * 580.)
+
+    fn height(&self, p: Vec2) -> f32 {
+        let p = Vec2::new(
+            self.strike.dot(p),
+            self.strike.x * p.y - self.strike.y * p.x,
+        );
+        let landscape = |at: Vec2| noise(at + self.offset);
+        let warp = Vec2::new(landscape(p / 4300.), landscape(p / 3800. + 73.)) * 1480.;
+        let q = p + warp;
+        let d = q.length();
+        let belt = |r: f32, width: f32| (1. - ((d - r) / width).abs()).max(0.);
+        let mass =
+            1650. * belt(6700., 3300.) + 2920. * belt(14200., 6100.) + 4100. * belt(28600., 11300.);
+        // Glacial cirques bite into one side of the divide. Its tops come
+        // from intersecting ridges, so the spurs run right up to the summit.
+        let spine = q.y - 9000. - 820. * landscape(Vec2::new(q.x / 2400., 11.));
+        let rib = landscape(Vec2::new((q.x + 0.31 * spine) / 1460., q.y / 4300.));
+        let tooth = (1. - rib.abs()).powi(2);
+        let step = (1. - (q.x * 0.00011).abs()).max(0.);
+        let face = if spine < 0. { 3050. } else { 5100. };
+        let crest = (1. - spine.abs() / face).max(0.) * step;
+        let summit = crest * (1080. + 1510. * tooth + 485. * landscape(q / 1140.));
+        let mut coord = q / 3200.;
+        let mut ridge = 0.;
+        let mut amp = 1.;
+        let mut weight = 1.;
+        for _ in 0..6 {
+            let n = 1. - landscape(coord).abs();
+            ridge += amp * (n * n - 0.41) * weight;
+            weight = (n * 1.55).min(1.);
+            coord = Vec2::new(
+                1.73 * coord.x + 1.14 * coord.y,
+                1.73 * coord.y - 1.14 * coord.x,
+            ) + 13.;
+            amp *= 0.435;
+        }
+        1530.
+            + mass * (0.64 + landscape(q / 2550. + 13.) * 0.36)
+            + summit
+            + ridge * (350. + mass * 0.33 + crest * 480.)
+    }
 }
 
 // Steepest descent gives a drainage forest. Accumulate area upstream to
@@ -176,7 +207,7 @@ fn filter_relief(h: &mut [f32], axis: &[f32]) {
             for i in 1..n - 1 {
                 let width = (axis[i + 1] - axis[i - 1]).max(axis[j + 1] - axis[j - 1]);
                 let radius =
-                    width * 0.86 * ease((axis[i].abs().max(axis[j].abs()) - 2550.) / 1650.);
+                    width * 0.72 * ease((axis[i].abs().max(axis[j].abs()) - 2550.) / 1650.);
                 let centre = if stride == 1 { i } else { j };
                 let k = j * n + i;
                 let mut sum = input[k];
@@ -210,7 +241,13 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
         let v = half.last().unwrap() + step;
         half.push(v);
         if v > 2300. {
-            step = (step * 1.026).min(238.);
+            // Keep ridgelines resolved across the bowl and spend fewer
+            // triangles on the third range behind them.
+            step = if v < 9800. {
+                (step * 1.020).min(162.)
+            } else {
+                (step * 1.053).min(340.)
+            };
         }
     }
     let axis: Vec<_> = half
@@ -222,6 +259,10 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
         .collect();
     let n = axis.len();
     let mut h = Vec::with_capacity(n * n);
+    let divide = Divide::new(match hill {
+        Hill::Mountain(world) => world.mountain().seed,
+        _ => 0,
+    });
     for &z in &axis {
         for &x in &axis {
             let p = Vec2::new(x, z);
@@ -234,7 +275,8 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
             } else {
                 hill.height(q.x as f64, q.y as f64) as f32 + 1870.
             };
-            h.push(y * (1. - t) + t * (relief(p) + lift) - if real { 0. } else { 1870. });
+            let background = if t > 0. { divide.height(p) + lift } else { 0. };
+            h.push(y * (1. - t) + t * background - if real { 0. } else { 1870. });
         }
     }
     erode(&mut h, &axis);

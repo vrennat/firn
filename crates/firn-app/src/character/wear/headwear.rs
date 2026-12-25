@@ -81,7 +81,7 @@ fn helmet(m: &mut Maker<'_>, visor: bool) {
     let [_, second, trim] = choice.dyes.map(|d| d.linear());
     m.paint(
         Slot::Head,
-        Material::of(choice, Weave::Smooth).gloss(if visor { 0.45 } else { 0.7 }),
+        Material::of(choice, Weave::Smooth).gloss(if visor { 0.30 } else { 0.22 }),
     );
     m.paint(
         Slot::HeadTrim,

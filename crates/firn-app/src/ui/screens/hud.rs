@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::prompts::paint_badge;
+use firn_sim::grind::{Exit, Mode as RailMode};
 
 pub(super) fn draw_skiing(
     ctx: &egui::Context,
@@ -9,6 +10,10 @@ pub(super) fn draw_skiing(
     scale: f32,
 ) -> UiCommand {
     let screen = ctx.content_rect();
+    let skier = session.ride.sim().map(|sim| &sim.skier);
+    let switch = skier.is_some_and(|s| s.tricks.in_switch())
+        && session.last_snapshot.mode == SkierMode::Skiing;
+    let on_rail = session.slide.is_some_and(|s| s.exit.is_none());
     let aspect = screen.width() / screen.height().max(1.0);
     let mut cmd = UiCommand::None;
 
@@ -95,6 +100,16 @@ pub(super) fn draw_skiing(
             theme.accent(),
         );
 
+        if switch {
+            fg.text(
+                pos2(rect.left() + 103.0 * scale, rect.bottom() - 12.0 * scale),
+                Align2::RIGHT_CENTER,
+                "SWITCH",
+                FontId::proportional(10.5 * scale),
+                theme.accent_warm(),
+            );
+        }
+
         // Divider + slope angle.
         let div_x = rect.left() + 114.0 * scale;
         fg.line_segment(
@@ -133,11 +148,64 @@ pub(super) fn draw_skiing(
         );
     }
 
-    if let Some((trick, landed, left)) = session.trick_note {
-        draw_trick(&fg, theme, screen, (trick, landed), left, scale);
-    } else if session.says_let_go() {
-        let words = ["Let go to land", ""].map(String::from);
-        draw_note(&fg, theme, screen, words, theme.accent(), 1.0, scale);
+    if session.camera.mode != CamMode::Scout {
+        let live = session.settings.hud == HudMode::Minimal;
+        let air = &session.last_snapshot.trick;
+        if session.says_let_go() {
+            let words = ["Let go to land", ""].map(String::from);
+            draw_note(&fg, theme, screen, words, theme.accent(), 1.0, scale);
+        } else if live && (air.on || air.grab.is_some()) {
+            let [spin, flip] = air.turned;
+            let move_name = if flip.abs() > 0.65 && flip.abs() > spin.abs() {
+                if flip < 0. {
+                    "BACKFLIP".into()
+                } else {
+                    "FRONTFLIP".into()
+                }
+            } else if spin.abs() > 0.5 {
+                let degrees = (spin.to_degrees().abs() / 15.).floor() * 15.;
+                format!("{degrees:.0}°")
+            } else {
+                "AIR".into()
+            };
+            let grab = air.grab.map_or(String::new(), |g| g.name().to_uppercase());
+            draw_note(
+                &fg,
+                theme,
+                screen,
+                [move_name, grab],
+                theme.accent(),
+                1.,
+                scale,
+            );
+        } else if live
+            && let Some(slide) = session.slide
+            && slide.metres > 0.1
+        {
+            let name = slide
+                .rail
+                .and_then(|i| session.ride.hill.rails().get(i))
+                .map_or("RAIL", |r| r.plan.name.as_str());
+            let snap = &session.last_snapshot;
+            let (label, fade) = match slide.exit {
+                Some((exit, at)) => {
+                    let word = match exit {
+                        Exit::Pop => "POP OUT",
+                        Exit::Side => "STEP OFF",
+                        Exit::End => "RIDE OFF",
+                        Exit::Lost => "SLIP",
+                    };
+                    (word, ((1.15 - (snap.time - at)) / 0.3).clamp(0., 1.) as f32)
+                }
+                None if snap.grind.yaw.abs() > 0.75 => ("SLIDE", 1.),
+                None => ("50-50", 1.),
+            };
+            let (length, unit) = session.settings.units.height(slide.metres);
+            let words = [name.to_uppercase(), format!("{label}   {length:.1} {unit}")];
+            draw_note(&fg, theme, screen, words, theme.accent(), fade, scale);
+        } else if let Some((trick, landed, left)) = session.trick_note {
+            draw_trick(&fg, theme, screen, (trick, landed), left, scale);
+        }
     }
 
     // 3. Scout mode badge.
@@ -341,18 +409,44 @@ pub(super) fn draw_skiing(
             scale,
         );
     } else if session.settings.button_hints {
-        // How to ski comes first: nobody should have to look that up.
-        let mut items = vec![(PromptGlyph::Turn, "Turn")];
-        if session.last_snapshot.velocity.length() < 2.5 {
-            items.push((PromptGlyph::Go, "Go"));
+        let on_wall = skier.is_some_and(|s| s.ride.on());
+        let rail = on_rail || skier.is_some_and(|s| s.grind.mode == RailMode::Aim);
+        let snap = &session.last_snapshot;
+        let mut items = if rail {
+            vec![
+                (PromptGlyph::Turn, "Tap to rotate, hold to exit"),
+                (PromptGlyph::Pop, "Pop out"),
+                (PromptGlyph::Slow, "Slow"),
+            ]
+        } else if snap.trick.on
+            || snap.trick.grab.is_some()
+            || on_wall && snap.mode == SkierMode::Airborne
+        {
+            vec![
+                (PromptGlyph::Spin, "Spin"),
+                (PromptGlyph::Flip, "Flip"),
+                (PromptGlyph::Grab, "Grab"),
+            ]
+        } else if on_wall {
+            vec![
+                (PromptGlyph::Turn, "Ride wall"),
+                (PromptGlyph::Pop, "Pop at lip"),
+                (PromptGlyph::Spin, "Spin"),
+                (PromptGlyph::Flip, "Flip"),
+            ]
+        } else if snap.velocity.length() < 2.5 {
+            vec![(PromptGlyph::Turn, "Turn"), (PromptGlyph::Go, "Go")]
         } else {
-            items.push((PromptGlyph::Slow, "Slow, + Turn: Stop"));
-            items.push((PromptGlyph::Pop, "Pop"));
-            // The keyboard has no keys for it.
-            if device == InputDevice::Gamepad {
-                items.push((PromptGlyph::Shift, "Weight"));
-            }
-        }
+            vec![
+                (PromptGlyph::Turn, "Turn"),
+                (PromptGlyph::Slow, "Brake"),
+                (PromptGlyph::Pop, "Pop"),
+                (
+                    PromptGlyph::Switch,
+                    if switch { "Face forward" } else { "Switch" },
+                ),
+            ]
+        };
         let restart = if session.ride.pin().is_some() {
             "Return to Pin"
         } else {

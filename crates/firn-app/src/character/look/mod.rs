@@ -252,35 +252,55 @@ impl Look {
             z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
             ((z ^ (z >> 31)) % n as u64) as u8
         };
-        let look = presets()[usize::from(roll(presets().len()))].look;
-        let bright = |r: u8, n: u8| Dye(8 + (r % 6) * 8 + 2 + n % 5);
-        let (a, b) = (roll(6), roll(5));
-        let first = bright(a, b);
-        let second = [bright(a + 1 + roll(4), roll(5)), Dye(roll(8))][usize::from(roll(2))];
-        let third = bright(a + 2 + roll(3), 2 + roll(3));
-        let dark = Dye(3 + roll(5));
-        let mut out = look;
+        // Choose the cut independently of the colourway. A hat, hair,
+        // goggles and neckwear stay together, as do a jacket and its bib.
+        // This keeps the wardrobe's fit decisions when a new kit is rolled.
+        let choices = presets();
+        let mut pick = || choices[usize::from(roll(choices.len()))].look;
+        let mut out = pick();
+        let layers = pick();
+        let head = pick();
+        for part in [Part::Jacket, Part::Trousers, Part::Pack] {
+            out.part_mut(part).style = layers.part(part).style;
+        }
+        for part in [
+            Part::Headwear,
+            Part::Eyewear,
+            Part::Face,
+            Part::Hair,
+            Part::Scarf,
+        ] {
+            out.part_mut(part).style = head.part(part).style;
+        }
+        // Keep one set of accents, including small details like baskets
+        // and buckles. Put the strongest graphics on the topsheets.
+        for part in [Part::Gloves, Part::Boots, Part::Skis, Part::Poles] {
+            out.part_mut(part).style = roll(part.styles().len());
+        }
+        let topsheet = [
+            Pattern::Plain,
+            Pattern::Plain,
+            Pattern::Peaks,
+            Pattern::Fade,
+            Pattern::Blocks,
+            Pattern::Stripes,
+        ];
+        out.part_mut(Part::Skis).pattern = topsheet[usize::from(roll(topsheet.len()))];
+        if roll(3) == 0 {
+            out.part_mut(Part::Jacket).dyes.swap(0, 1);
+        }
+        let hair = Dye(56 + roll(8));
+        out.part_mut(Part::Hair).dyes = [hair; 3];
+        // Facial hair uses the hair colour of the wearer.
+        if matches!(out.part(Part::Face).style, 1 | 4) {
+            out.part_mut(Part::Face).dyes = [hair; 3];
+        }
         out.skin = roll(SKIN_TONES.len());
         out.body = Body {
             height: 3 + roll(10),
             build: 2 + roll(11),
             shape: 3 + roll(10),
         };
-        for part in Part::ALL {
-            let set = [first, second, third, dark];
-            let choice = out.part_mut(part);
-            choice.style = roll(part.styles().len());
-            choice.pattern = part.patterns()[usize::from(roll(part.patterns().len()))];
-            let start = roll(4);
-            for i in 0..part.dyes().len() {
-                choice.dyes[i] = set[(usize::from(start) + i) % 4];
-            }
-        }
-        // Natural hair, a bright lens and a calm face covering.
-        out.part_mut(Part::Hair).dyes = [Dye(56 + roll(8)); 3];
-        out.part_mut(Part::Eyewear).dyes[0] = third;
-        out.part_mut(Part::Face).dyes[0] = dark;
-        out.part_mut(Part::Gloves).dyes[0] = dark;
         out.sanitized()
     }
 }

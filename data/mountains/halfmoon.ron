@@ -14,6 +14,12 @@
     ]),
     relief: Some((detail: 0, ridge: 0, rock: 0)),
     laps: true,
+    scenery: (
+        rows: [
+            (what: Floodlight, line: 0, from: 21, to: 380, every: 34, sides: [18, -18]),
+            (what: Floodlight, line: 2, from: 18, to: 183, every: 32, sides: [-16, 16]),
+        ],
+    ),
     shapes: [
         // Walls of 6.7 m, 19.8 m from lip to lip and 17.5 degrees, as the rules of the
         // World Cup ask (FIS, "HP Venue Requirements"), and twice as long as theirs. The

@@ -452,6 +452,9 @@ impl Sim {
             }
             self.get_up(terrain);
         } else {
+            if pressed(Buttons::SWITCH, old) {
+                self.skier.begin_pivot(input.steer());
+            }
             self.push_off(input, pressed(Buttons::POLE_PUSH, old));
             self.ski(terrain, input);
         }
@@ -498,14 +501,22 @@ impl Sim {
                 self.poling = None;
             }
         }
-        let speed = self.skier.velocity().length();
-        if self.air > 0.1 {
+        let s = &self.skier;
+        let speed = s.velocity().length();
+        // Speed drops on the way up a wall, long before the airborne
+        // timer notices takeoff. Go is still held for the run-in.
+        let occupied = s.tricks.pivoting()
+            || s.ride.up.is_some()
+            || s.ride.on() && s.control.sense.normal.y < 0.75
+            || s.grind.touching()
+            || s.control.sense.speed < -1.25;
+        if self.air > 0.1 || occupied {
             // Nothing to push against. The arms are for the flight.
             self.poling = None;
         }
         let wanted = input.go() > 0.5 || self.push_again;
         self.outrun = speed > t.last || self.outrun && wanted && speed > t.again;
-        let able = !self.outrun && self.air < 0.05 && input.slow() < 0.5;
+        let able = !occupied && !self.outrun && self.air < 0.05 && input.slow() < 0.5;
         if self.poling.is_none() {
             self.push_again = false;
             if wanted && able {
@@ -631,7 +642,18 @@ impl Sim {
             s.skis[0].report.depth_mid,
             fmax(s.skis[1].report.depth_mid, 0.0),
         );
+        // A ski can shoot ahead during a skid. The stance servo can pull a
+        // seated skier back out of a full split even though neither foot is
+        // under them. Measure along the slope, including fore/aft separation.
+        // Leave low carves, a wide step, grabs and rail poses alone.
+        let split = touching && !s.grind.touching() && v.length() > 4.0 && {
+            let (a, b) = (s.ankle(0), s.ankle(1));
+            let reach = s.tune.leg_limits[1];
+            (s.pelvis.pose.p - (a + b) * 0.5).dot(n) < 0.35 * reach
+                && (a - b).reject_from(n).length() > 1.30 * reach
+        };
         let mut fell = slammed
+            || split
             || attached != [true; 2]
             || above(s.pelvis.pose.p) + sunk < self.falls.hip_height
             || above(head) + 0.5 * sunk < self.falls.head_height

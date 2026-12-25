@@ -92,3 +92,6 @@ impl CharacterTuning {
 mod flight_tests;
 #[cfg(test)]
 mod pose_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod motion_tests;

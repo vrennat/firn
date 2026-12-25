@@ -33,6 +33,8 @@ impl Buttons {
     pub const POLE_PUSH: Self = Self(1);
     pub const RESTART: Self = Self(2);
     pub const SET_PIN: Self = Self(4);
+    /// Tap while sliding to turn the skis around on the snow.
+    pub const SWITCH: Self = Self(8);
 
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0

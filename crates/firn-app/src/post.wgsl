@@ -11,7 +11,7 @@ struct Options {
     // Light meter: how much of a change it follows, the brightness it aims at,
     // the most it changes (all in stops), and the share it moves this frame.
     meter: vec4f,
-    // Time, nothing, the height the source is stretched by, warmth of shade.
+    // Time, action lens, height the source is stretched by, warmth of shade.
     more: vec4f,
     white: vec4f,
 }
@@ -95,7 +95,9 @@ fn broken(c: vec3f) -> bool {
         good += trust;
     }
     sum /= max(good, .01);
-    let m = max(max(sum.x, sum.y), sum.z);
+    // A bright blue channel on a sunlit snowfield used to light up the
+    // whole bloom chain. Keep the meter independent of this highlight pass.
+    let m = mix(dot(sum.rgb, LUMA), max(max(sum.x, sum.y), sum.z), .18);
     return vec4f(sum.rgb * saturate((m - cfg.bloom.x) / max(.001, m)), sum.a);
 }
 
@@ -285,12 +287,23 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
         c = mix(c, max(exp2(around.a), .45) * vec3f(1.02, 1.08, 1.2) + .06, .62 * stuck);
     }
     let d = q.uv - .5;
+    // A small wide-angle lens loses light and registration at the edge.
+    // Keep the centre sharp, including on a small internal render target.
+    let rim = cfg.more.y * smoothstep(.08, .50, dot(d,d));
+    if rim > .001 {
+        let off = d * (1.55 * rim) / size;
+        let a = textureSampleLevel(source, linear, q.uv + off, 0).rgb;
+        let b = textureSampleLevel(source, linear, q.uv - off, 0).rgb;
+        let edge = vec3f(a.r, (a.g + b.g) * .5, b.b);
+        c += clamp(edge - center.rgb, vec3f(-.42), vec3f(.42)) * (.50 * rim);
+        c *= 1. - .24 * rim;
+    }
     c *= cfg.film.x * (1. - cfg.film.w * dot(d, d)) * exp2(stops()) * cfg.white.rgb;
     c = max(c, vec3f(0.));
     c = textureSampleLevel(film, linear, (31. * c / (1. + c) + .5) / 32., 0).xyz;
     // Even without grain, half a step of noise hides the bands of a clear sky.
     let n = scatter2(q.p.xy + fract(cfg.more.x) * 173.);
-    c *= 1. + (n.x + n.y - 1.) * (.006 + cfg.picture.z);
+    c *= 1. + (n.x + n.y - 1.) * (.006 + cfg.picture.z + .012 * cfg.more.y);
     if cfg.output.x < .5 {
         c = pow(c, vec3f(.45455));
     }

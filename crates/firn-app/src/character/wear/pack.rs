@@ -94,7 +94,7 @@ fn make(m: &mut Maker<'_>, cut: &Cut) {
         let slice = m.outer.at(up(y));
         slice.z - slice.back
     };
-    let base = back(1.36).min(back(1.25)) + 0.018 * size;
+    let base = back(1.36).min(back(1.25)) + 0.010 * size;
     let shape = Trunk(
         [
             (0.00, 0.80, 0.50),
@@ -209,10 +209,24 @@ fn straps(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
     /// Distance of the straps from the middle of the chest, m.
     const APART: f32 = 0.098;
     let size = m.fig.scale;
+    // Trousers cover the fleece as far as the chest. Run the harness
+    // outside that extra layer, easing back onto the bare shoulders.
+    let bib = if super::trousers::bib_over(m) {
+        0.014 * size
+    } else {
+        0.
+    };
+    let padded = |x, n, extra: f32| {
+        let mut path = m.over_shoulder(x, [1.315, 1.455], n, (0.011 + extra) * size);
+        for (point, out) in &mut path {
+            *point += *out * (bib * step(1.49, 1.415, m.fig.down(point.y)));
+        }
+        path
+    };
     let strap = |p: Vec3| Node::new(Vec3::ZERO, Slot::PackTrim, m.fig.trunk_hold(p)).snow(0.65);
     for sign in SIDES {
         // Padded, from the top of the pack over the shoulder to the chest.
-        let path = m.over_shoulder(sign * APART, [1.315, 1.455], m.n(24).max(8), 0.007);
+        let path = padded(sign * APART, m.n(28).max(10), 0.);
         s.strap(
             &path,
             |t| mix(0.052, 0.058, t) * size,
@@ -230,7 +244,10 @@ fn straps(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
                 let t = i as f32 / (n - 1) as f32;
                 let y = m.fig.up(mix(1.330, cut.low + 0.075, t));
                 let a = sign * mix(from, 2.45, t.powf(1.15));
-                (m.outer.point(y, a, 0.004), m.outer.at(y).out(a))
+                (
+                    m.outer.point(y, a, 0.012 * size + bib),
+                    m.outer.at(y).out(a),
+                )
             })
             .collect();
         s.strap(&path, |_| 0.021 * size, 0.0035, |r| strap(path[r].0));
@@ -240,11 +257,11 @@ fn straps(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
         1.375,
         m.outer.angle(m.fig.up(1.375), APART * size, true),
         0.014,
-        0.007,
+        0.013 * size + bib,
     )];
     if cut.kind != Kind::Freeride {
         // Over the flaps of the pockets.
-        belts.push((cut.low + 0.03, 2.3, 0.030, 0.017));
+        belts.push((cut.low + 0.03, 2.3, 0.030, 0.023 * size + bib));
     }
     for (y, end, wide, lift) in belts {
         let y = m.fig.up(y);
@@ -269,7 +286,7 @@ fn straps(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
     }
     if cut.kind == Kind::Airbag && m.detail != Detail::Far {
         // The handle that sets it off.
-        let path = m.over_shoulder(APART, [1.315, 1.455], 24, 0.020);
+        let path = padded(APART, 24, 0.013);
         let (a, b) = (path[2].0, path[6].0);
         let on = m.fig.trunk_hold(a);
         let line = [0., 0.25, 0.75, 1.].map(|t| (a.lerp(b, t) + Vec3::Z * 0.004, 0.0125 * size));

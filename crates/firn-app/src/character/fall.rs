@@ -53,7 +53,7 @@ impl Strap {
             let old = self.tip;
             let mut tip = old + self.velocity * h;
             for _ in 0..3 {
-                let floor = ground(tip.x, tip.z) + 0.02;
+                let floor = ground(tip.x, tip.z);
                 if tip.y < floor {
                     tip.y = floor;
                     let slip = (tip - old).with_y(0.);
@@ -95,6 +95,6 @@ mod tests {
             assert!((at + way * 1.15).y > -0.03, "tip under the snow");
         }
         let end = hand(4.) + way * 1.15;
-        assert!(end.y < 0.08, "it hangs in the air at {end}");
+        assert!(end.y.abs() < 0.006, "it misses the snow at {end}");
     }
 }

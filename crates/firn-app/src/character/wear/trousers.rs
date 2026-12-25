@@ -36,7 +36,7 @@ const SHELL: Cut = Cut {
     room: [0.026, 0.030, 0.030, 0.038, 0.050],
     hem: 0.026,
     weave: Weave::Shell,
-    folds: 0.013,
+    folds: 0.006,
     bib: false,
     cargo: false,
     // Dark lower legs and a vent zip down the outer seam.
@@ -55,7 +55,7 @@ const BAGGY: Cut = Cut {
     room: [0.038, 0.050, 0.056, 0.066, 0.074],
     hem: 0.014,
     weave: Weave::Shell,
-    folds: 0.018,
+    folds: 0.009,
     bib: false,
     cargo: true,
     panels: |s| ((s.t - 1.72) * 0.45, -0.2),
@@ -65,7 +65,7 @@ const SLIM: Cut = Cut {
     room: [0.014, 0.015, 0.017, 0.026, 0.040],
     hem: 0.044,
     weave: Weave::Shell,
-    folds: 0.008,
+    folds: 0.004,
     bib: false,
     cargo: false,
     // Wide side panels with piping.
@@ -79,7 +79,7 @@ const BIB: Cut = Cut {
     room: [0.034, 0.042, 0.044, 0.052, 0.060],
     hem: 0.020,
     weave: Weave::Shell,
-    folds: 0.015,
+    folds: 0.007,
     bib: true,
     cargo: false,
     // Hard-wearing patches over knees and hems.
@@ -137,7 +137,8 @@ fn sew(m: &mut Maker<'_>, cut: &Cut) {
         });
     }
     m.add(&s);
-    if over {
+    // Under a pack, the braces sit under the wider padded straps.
+    if over && m.choice(Part::Pack).style == 0 {
         straps(m);
     }
     if cut.cargo && m.detail != super::Detail::Far {
@@ -169,9 +170,10 @@ fn seat(m: &Maker<'_>, cut: &Cut, s: &mut Surface, over: bool) {
         let body = fig.trunk.at(fig.up(y)).grown(cut.room[0] * size);
         let coat = m.coat.at(fig.up(y));
         if over {
-            let coat = coat.grown(0.010 * size);
-            let t = step(0.93, 1.02, y);
+            let coat = coat.grown(0.014 * size);
+            let t = step(0.98, 1.11, y);
             return Slice {
+                square: mix(body.square, coat.square, t),
                 side: mix(body.side, coat.side.max(body.side), t),
                 front: mix(body.front, coat.front.max(body.front), t),
                 back: mix(body.back, coat.back.max(body.back), t),
@@ -295,7 +297,7 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
             let (si, co) = a.sin_cos();
             // Fuller at knee and heel, and gathered over the boot.
             let knee = 0.010 * step(0.22, 0., (t - 1.02).abs()) * co.max(0.) * size;
-            let sag = 0.012 * step(1.45, 1.75, t) * (TAU * t * 5.).sin() * cut.room[4] / 0.06;
+            let sag = 0.006 * step(1.45, 1.75, t) * (TAU * t * 5.).sin() * cut.room[4] / 0.06;
             let heel = 0.026 * step(1.55, hem, t) * (0.5 - 0.5 * co) * size;
             centre(t) + across * si * (r + sag * 0.6) + Vec3::Z * co * (r * 1.06 + knee + sag)
                 - Vec3::Y * heel
@@ -335,7 +337,12 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
 fn straps(m: &mut Maker<'_>) {
     let mut s = Surface::default();
     for sign in SIDES {
-        let path = m.over_shoulder(sign * 0.082, [1.39, 1.32], m.n(22).max(7), 0.007);
+        let path = m.over_shoulder(
+            sign * 0.093,
+            [1.39, 1.32],
+            m.n(22).max(7),
+            0.014 * m.fig.scale,
+        );
         let holds: Vec<_> = path.iter().map(|p| m.fig.trunk_hold(p.0)).collect();
         s.strap(
             &path,

@@ -58,7 +58,7 @@ impl Grind {
     fn body_pose(&self, share: f64, bend: f64) -> DQuat {
         let f = &self.frame;
         let (c, d) = (cos(self.yaw * share), sin(self.yaw * share));
-        look_rotation(f.along * c + f.left * d, f.up) * DQuat::from_rotation_x(bend)
+        look_rotation(self.orient(f.along * c + f.left * d), f.up) * DQuat::from_rotation_x(bend)
     }
 
     /// What the muscles should do to stand on the rail, or to get ready for it.

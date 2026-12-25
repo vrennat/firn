@@ -14,7 +14,7 @@ mod skiing;
 mod stats;
 pub mod wardrobe;
 use runs::fallback_drop_infos;
-use stats::RunStats;
+use stats::{RunStats, Slide};
 pub mod trail;
 
 use crate::{
@@ -148,6 +148,15 @@ pub struct DropInfo {
     pub pitch_deg: i32,
     pub tagline: String,
     pub is_test_hill: bool,
+    pub profile: Option<RunProfile>,
+}
+
+/// Centre line sampled once when the mountain loads. Distance is on the map.
+#[derive(Clone, Debug)]
+pub struct RunProfile {
+    pub length_m: f64,
+    /// Equally spaced samples, in metres above sea level.
+    pub heights: [f32; 65],
 }
 
 /// Simple deterministic attract-mode pilot producing real [`InputFrame`]s so the
@@ -258,6 +267,7 @@ pub struct GameSession {
     pub status_banner: Option<(String, f32)>,
     /// The last trick and how long its line still shows, s.
     pub trick_note: Option<(Trick, Landed, f32)>,
+    pub slide: Option<Slide>,
     pub camera_cut_needed: bool,
     pub quit_requested: bool,
     pub settings_dirty: bool,
@@ -366,6 +376,7 @@ impl GameSession {
             transition_t: 1.0,
             status_banner: None,
             trick_note: None,
+            slide: None,
             camera_cut_needed: true,
             quit_requested: false,
             settings_dirty: false,
@@ -585,11 +596,7 @@ impl GameSession {
     /// `camera`, and the live `Sim.setup`.
     pub fn sync_settings_to_subsystems(&mut self) {
         let preset = self.active_weather();
-        let (sun, direct, ambient, exposure) = self.settings.time_of_day.lighting();
-        self.render_cfg.sun = sun;
-        self.render_cfg.direct = direct;
-        self.render_cfg.ambient = ambient;
-        self.render_cfg.exposure = exposure;
+        self.settings.time_of_day.apply(&mut self.render_cfg);
         self.render_cfg.medium = self.settings.tier.is_medium();
         self.render_cfg.storm = preset.murk as f32;
         self.render_cfg.snowfall = preset.falling_snow as f32;

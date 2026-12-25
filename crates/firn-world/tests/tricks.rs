@@ -285,3 +285,63 @@ fn letting_go_when_the_game_says_so_lands_a_backflip() {
     println!("{stands} of {all} stand");
     assert!(stands * 4 > all * 3, "{stands} of {all}");
 }
+
+/// A half turn is a way into switch. The next steering input still means
+/// left or right relative to travel, even while the tips point back up the hill.
+#[test]
+fn land_a_half_turn_and_ski_both_ways_in_switch() {
+    use firn_sim::input::{Buttons, InputFrame};
+    use firn_sim::sim::{Setup, Sim};
+    use firn_sim::snapshot::{SimEvent, SkierMode};
+    use firn_world::park::stunt::Robot;
+
+    let (track, i) = named("Small spine");
+    for side in [-1.0, 1.0] {
+        let mut robot = Robot::new(
+            track,
+            i,
+            Stunt {
+                until: 0.35,
+                ..stunt(side, 0.)
+            },
+        );
+        let mut sim = Sim::new(world(), robot.spawn(track, i), Setup::default());
+        let mut flew = false;
+        let mut landed = None;
+        let mut turns = None;
+        for ms in 0..12_000 {
+            let input = if let Some(at) = landed {
+                let steer = if (500..1500).contains(&(ms - at)) {
+                    0.5 * side
+                } else {
+                    0.
+                };
+                InputFrame::from_axes(steer, 0., 0., 0., Buttons::default())
+            } else {
+                robot.drive(sim.snapshot())
+            };
+            sim.step(world(), &input);
+            let s = sim.snapshot();
+            assert_ne!(s.mode, SkierMode::Crashed);
+            flew |= s.mode == SkierMode::Airborne;
+            if flew && s.mode == SkierMode::Skiing {
+                landed.get_or_insert(ms);
+            }
+            for e in &s.events {
+                if let SimEvent::Trick { trick, .. } = e {
+                    turns = Some(trick.spins.abs());
+                }
+            }
+            if landed == Some(ms - 3000) {
+                break;
+            }
+        }
+        let s = sim.snapshot();
+        assert!(landed.is_some());
+        assert_eq!(turns, Some(1));
+        for foot in s.boots {
+            assert!(foot.forward().dot(s.velocity.normalize()) < -0.9);
+        }
+        assert!(-side * s.velocity.x > 2.);
+    }
+}

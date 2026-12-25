@@ -382,6 +382,72 @@ fn corners(mesh: &SkinMesh, slots: &[Slot]) -> Vec<Under> {
         .collect()
 }
 
+/// The sharp rise of a short carver used to pull the middle of its top
+/// sheet through a groomer, leaving the tip and tail floating separately.
+#[test]
+fn groomed_glide_keeps_both_ends_of_the_ski_connected() {
+    let hill = TestHill::default();
+    let look = Look::default();
+    let view = AnimView {
+        dt: 1. / 60.,
+        look_ahead: None,
+        ground: &|x, z| hill.height(x, z),
+    };
+    for preset in SkiPreset::ALL {
+        let ski = SkiShape::preset(preset);
+        let skel = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
+        let top = [Detail::Near, Detail::Close].map(|detail| {
+            let (mesh, _) = build(&look, &skel, &ski, detail, true);
+            mesh.vertices
+                .into_iter()
+                .filter(|v| v.slot[0] == Slot::SkiTop as u8)
+                .collect::<Vec<_>>()
+        });
+        let start = Spawn {
+            x: Lane::Groomed.centre(),
+            z: 52.,
+            heading: DVec3::Z,
+            speed: 12.,
+        };
+        let mut sim = Sim::new(
+            &hill,
+            start,
+            firn_sim::sim::Setup {
+                ski: preset,
+                ..Default::default()
+            },
+        );
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut least = (f64::INFINITY, 0., 0);
+        for frame in 0..=155 {
+            let pose = anim.update(sim.snapshot(), &view);
+            if frame % 5 == 0 {
+                let rig = Rig::new(&pose);
+                for vertices in &top {
+                    assert!(!vertices.is_empty());
+                    for v in vertices {
+                        let p = Vec3::from_array(v.position);
+                        let point =
+                            rig.moved(v.joints, v.weights, p, Vec3::Y).0.as_dvec3() + pose.origin;
+                        let height = point.y - hill.height(point.x, point.z);
+                        if height < least.0 {
+                            least = (height, p.z, frame);
+                        }
+                    }
+                }
+            }
+            for _ in 0..(frame + 1) * 1000 / 60 - frame * 1000 / 60 {
+                sim.step(&hill, &Default::default());
+            }
+        }
+        eprintln!("{preset:?} top at {least:?}");
+        assert!(
+            least.0 > 0.,
+            "{preset:?} top below groomer (height, z, frame) {least:?}"
+        );
+    }
+}
+
 #[test]
 fn no_body_shows_through_its_clothes() {
     let figure = |body| {
@@ -531,6 +597,99 @@ fn hands_hold_the_poles() {
             let off = grip - at(pole);
             let miss = (off - along * off.dot(along)).length();
             assert!(miss < 0.02, "the pole misses the fist by {miss} m");
+        }
+    }
+}
+
+#[test]
+fn tucked_fleece_stays_inside_the_bib() {
+    for body in BODIES {
+        let mut look = with(Part::Jacket, usize::from(jacket::UNDER_BIB));
+        look.part_mut(Part::Trousers).style = 3;
+        look.body = body;
+        let ski = SkiShape::preset(SkiPreset::AllMountain);
+        let fig = Figure::new(&Skeleton::fitted([ski.tail(), ski.tip()], body), body);
+        let poses = extreme(body);
+        for detail in [Detail::Near, Detail::Far] {
+            let (mesh, _) = made(&look, detail);
+            let bib = Cloth::new(&mesh, &[Slot::Trousers], 0.17);
+            // Start inside both layers. Starting at the fleece would skip
+            // exactly the places where it already shows through at rest.
+            let mut inside = Vec::new();
+            let mut exposed = 0;
+            for v in mesh
+                .vertices
+                .iter()
+                .filter(|v| v.slot[0] == Slot::Jacket as u8)
+            {
+                let p = Vec3::from_array(v.position);
+                let y = fig.down(p.y);
+                if !(0.92..1.23).contains(&y) {
+                    continue;
+                }
+                let radial = Vec3::new(p.x, 0., p.z - fig.trunk.at(p.y).z);
+                if radial.length() > 0.25 * fig.scale {
+                    continue;
+                }
+                let out = radial.normalize();
+                let offset = 0.060 * fig.scale;
+                if !matches!(bib.over(p - offset * out, out), Some((d, ..)) if d > offset) {
+                    exposed += 1;
+                }
+                inside.push((p, out, v.joints, v.weights));
+            }
+            assert!(inside.len() > 12);
+            assert_eq!(
+                exposed,
+                0,
+                "{body:?} {detail:?} of {} samples",
+                inside.len()
+            );
+            for poses in [&poses.skiing, &poses.flying, &poses.falling] {
+                let (worst, share) = holes(&mesh, &inside, &[Slot::Trousers], poses);
+                assert!(worst >= -0.003, "{body:?} {detail:?} {worst} ({share})");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_harness_stays_on_top_of_the_jacket_and_bib() {
+    for body in BODIES {
+        let ski = SkiShape::preset(SkiPreset::AllMountain);
+        let fig = Figure::new(&Skeleton::fitted([ski.tail(), ski.tip()], body), body);
+        let size = fig.scale;
+        for style in 0..Part::Jacket.styles().len() {
+            let mut look = with(Part::Jacket, style);
+            look.part_mut(Part::Trousers).style = 3;
+            look.part_mut(Part::Pack).style = 3;
+            look.body = body;
+            for detail in [Detail::Close, Detail::Near] {
+                let (mesh, _) = made(&look, detail);
+                let harness = Cloth::new(&mesh, &[Slot::PackTrim], 0.29);
+                let clothes = Cloth::new(&mesh, &[Slot::Trousers, Slot::Jacket, Slot::Zip], 0.29);
+                let check = |x: f32, y: f32| {
+                    let start = Vec3::new(x * size, fig.up(y), 0.);
+                    let distance =
+                        |cloth: &Cloth| cloth.over(start, Vec3::Z).map(|v| v.0).unwrap_or_default();
+                    let (strap, fabric) = (distance(&harness), distance(&clothes));
+                    assert!(
+                        strap > fabric && fabric > 0.,
+                        "{body:?} jacket {style} {detail:?} at ({x}, {y}): strap {strap} cloth {fabric}"
+                    );
+                };
+                for side in [-1., 1.] {
+                    for i in 0..7 {
+                        check(side * 0.098, 1.345 + i as f32 * 0.027);
+                        check(side * (i as f32 + 0.5) * 0.011, 1.375);
+                        check(side * (i as f32 + 0.5) * 0.014, 1.105);
+                    }
+                    // Above the chest the straps fan out around the collar.
+                    check(side * 0.115, 1.519);
+                    check(side * 0.123, 1.533);
+                    check(side * 0.130, 1.546);
+                }
+            }
         }
     }
 }

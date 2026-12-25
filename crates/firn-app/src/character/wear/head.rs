@@ -37,6 +37,10 @@ impl Head {
             ( 0.170, 0.000, 0.048, 0.053, 0.065, 1.0),
             ( 0.183, 0.000, 0.022, 0.025, 0.030, 1.0),
         ];
+        // Vary the cheeks and lower jaw with the chosen build. Leave
+        // the hat band, ears and goggles on the same fittings.
+        let girth = m.look.body.girth();
+        let frame = m.look.body.frame();
         Self {
             origin: m.fig.head,
             size: m.fig.small * SIZE,
@@ -45,10 +49,13 @@ impl Head {
                     .map(|&(y, z, side, front, back, square)| Slice {
                         y,
                         z,
-                        side,
+                        side: side
+                            * (1.
+                                + 0.08 * girth * step(0.075, -0.025, y)
+                                + 0.07 * frame * step(0.01, -0.05, y)),
                         front,
                         back,
-                        square,
+                        square: square - 0.075 * frame * step(0.04, -0.02, y),
                     })
                     .collect(),
             ),
@@ -92,15 +99,22 @@ impl Head {
                 ],
                 y,
             );
-            let wide = 0.010 + 0.006 * step(0.05, 0.022, y);
+            let wide = 0.009 + 0.004 * step(0.05, 0.022, y);
             p.z += nose * bump(0., wide);
-            // Sockets under the brow.
-            let eye = step(0.022, 0.006, (y - 0.066).abs());
-            p.z -= 0.009 * eye * (bump(0.031, 0.016) + bump(-0.031, 0.016));
-            p.z += 0.004 * step(0.012, 0., (y - 0.090).abs()) * bump(0., 0.05);
-            let lips = step(0.012, 0.002, (y + 0.006).abs());
-            p.z += 0.0045 * lips * bump(0., 0.020);
-            p.z += 0.005 * step(0.016, 0., (y + 0.040).abs()) * bump(0., 0.020);
+            let pair = |at: f32, width| bump(at, width) + bump(-at, width);
+            let band = |at: f32, width| step(width, 0., (y - at).abs());
+            p.z += 0.006 * band(0.023, 0.010) * pair(0.012, 0.006);
+            // Cheekbones support the lower lid. Round the lid back into
+            // the socket so there is no gap at the corner in profile.
+            p.z += 0.005 * band(0.037, 0.03) * pair(0.042, 0.019);
+            p.z -= 0.007 * band(0.066, 0.022) * pair(0.031, 0.019);
+            p.z += 0.005 * band(0.065, 0.013) * pair(0.031, 0.014);
+            p.z += 0.004 * band(0.086, 0.016) * pair(0.028, 0.025);
+            let mouth = -0.006 + 0.005 * (x / 0.024).powi(2).min(1.);
+            p.z +=
+                0.004 * (band(mouth - 0.004, 0.006) + band(mouth + 0.003, 0.006)) * bump(0., 0.020);
+            p.z -= 0.0015 * band(mouth, 0.006) * pair(0.024, 0.006);
+            p.z += 0.005 * band(-0.036, 0.017) * bump(0., 0.021);
         }
         p
     }
@@ -110,25 +124,24 @@ impl Head {
 pub(super) fn head(m: &mut Maker<'_>, eyes: bool) {
     let h = Head::new(m);
     let mut s = Surface::default();
-    let (rows, cols) = (m.n(26), m.n(36));
+    let (rows, cols) = if m.small() {
+        (m.n(36), m.n(44))
+    } else {
+        (m.n(26), m.n(36))
+    };
     let grid = s.tube(rows, cols, |r, a| {
         let v = r as f32 / (rows - 1) as f32;
-        // Denser over the face than over the crown.
-        let y = -0.056 + 0.239 * (v * 0.86 + 0.14 * v * v);
-        // More columns toward the nose.
-        let a = a + 0.34 * if m.small() { -a.sin() } else { 0. };
+        let y = curve(
+            &[(0., -0.056), (0.11, -0.024), (0.78, 0.103), (1., 0.183)],
+            v,
+        );
+        let a = a - if m.small() { 0.54 } else { 0.32 } * a.sin();
         let p = h.face(y, a, 0.);
-        let front = step(0.2, 0.9, a.cos());
-        let mouth = 0.0045 - (y + 0.006).abs() - (p.x.abs() - 0.018).max(0.) * 0.7;
-        let brow = 0.0042
-            - (y - 0.088 + 0.10 * (p.x.abs() - 0.030).powi(2) * 40.).abs()
-            - ((p.x.abs() - 0.031).abs() - 0.017).max(0.);
+        // The first channel masks the front of the skull. The second
+        // tells the shader when the lids are visible past the eyewear.
         Node::new(h.to(p), Slot::Skin, h.hold())
             .cloth(p.x, y)
-            .panels(
-                if front > 0. { mouth } else { -0.2 },
-                if front > 0. { brow } else { -0.2 },
-            )
+            .panels(a.cos() * 0.20 - 0.075, if eyes { 0.1 } else { -0.1 })
             .snow(0.1)
             .open(1. - 0.3 * step(-0.02, -0.05, y))
     });
@@ -161,22 +174,6 @@ pub(super) fn head(m: &mut Maker<'_>, eyes: bool) {
             [m.n(7), m.n(9)],
             |_| Node::new(Vec3::ZERO, Slot::Skin, h.hold()).snow(0.),
         );
-        if eyes && m.small() {
-            let at = h.to(Vec3::new(sign * 0.031, 0.065, 0.0705));
-            s.lump(
-                at,
-                Quat::from_rotation_y(sign * 0.12),
-                Vec3::new(0.0135, 0.0082, 0.0085) * h.size,
-                1.,
-                [9, 14],
-                |u| {
-                    let iris = 0.52 - u.x.hypot(u.y * 0.62);
-                    Node::new(Vec3::ZERO, Slot::Eye, h.hold())
-                        .panels(iris * 0.012, (iris - 0.27) * 0.012)
-                        .snow(0.)
-                },
-            );
-        }
     }
     m.add(&s);
 }

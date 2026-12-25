@@ -13,6 +13,25 @@ pub const TAU: f64 = core::f64::consts::TAU;
 /// Standard gravity, m/s².
 pub const G: f64 = 9.81;
 
+/// How far along each of two segments they come closest.
+pub(crate) fn closest(a: [DVec3; 2], b: [DVec3; 2]) -> (f64, f64) {
+    let (d, e, r) = (a[1] - a[0], b[1] - b[0], a[0] - b[0]);
+    let (dd, ee, de) = (
+        fmax(d.length_squared(), 1e-9),
+        fmax(e.length_squared(), 1e-9),
+        d.dot(e),
+    );
+    let (dr, er) = (d.dot(r), e.dot(r));
+    let det = dd * ee - de * de;
+    let s = if det > 1e-6 * dd * ee {
+        ((de * er - ee * dr) / det).clamp(0., 1.)
+    } else {
+        0.5
+    };
+    let t = ((de * s + er) / ee).clamp(0., 1.);
+    (((de * t - dr) / dd).clamp(0., 1.), t)
+}
+
 #[inline]
 pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
     if x < lo {

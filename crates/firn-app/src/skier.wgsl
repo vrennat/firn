@@ -21,7 +21,7 @@ struct Material {
 struct Skier {
     // Place of the rig before the camera, and snow on the clothes.
     origin: vec4f,
-    // How solid (0 to 1), and three spare.
+    // Opacity, airspeed, snow from a fall, wearer of the camera.
     state: vec4f,
     bones: array<array<vec4f, 2>, 96>,
     table: array<Material, 31>
@@ -47,8 +47,8 @@ struct Body {
     @location(2) @interpolate(perspective, centroid) bind: vec3f,
     @location(3) @interpolate(perspective, centroid) cloth: vec2f,
     @location(4) @interpolate(perspective, centroid) edge: vec4f,
-    // Light from around, readiness for snow, squeeze of the cloth at a joint.
-    @location(5) @interpolate(perspective, centroid) state: vec3f,
+    // Light from around, readiness for snow, squeeze at a joint, under lens.
+    @location(5) @interpolate(perspective, centroid) state: vec4f,
     @location(6) @interpolate(flat) slot: u32
 }
 
@@ -75,12 +75,18 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
     return Body(onScreen(p), p, turned(real, n.xyz), pos, cloth, edge * vec4f(.25, .25, .25, 1.),
-        vec3f(n.w, f32(slot.y) / 255., squeeze), slot.x);
+        vec4f(n.w, f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x);
 }
 
 // Fades by leaving out samples, so that nothing has to be sorted.
-fn veil(at: vec4f) -> u32 {
-    let solid = skier.state.x;
+fn veil(t: Body) -> u32 {
+    let at = t.pos;
+    var solid = skier.state.x;
+    let worn = frame.look.x * skier.state.w;
+    if worn > 0. {
+        let visible = (1. - smoothstep(.1, .65, t.state.w)) * smoothstep(.13, .25, length(t.p));
+        solid *= mix(1., visible, worn);
+    }
     if solid >= 1. {
         return 15u;
     }
@@ -92,7 +98,7 @@ fn veil(at: vec4f) -> u32 {
 }
 
 @fragment fn mask(t: Body) -> @builtin(sample_mask) u32 {
-    return veil(t.pos);
+    return veil(t);
 }
 
 fn grain(p: vec3f) -> f32 {
@@ -110,6 +116,79 @@ fn grain(p: vec3f) -> f32 {
 // Share of a pixel on the positive side of a signed distance.
 fn inside(d: f32, w: f32) -> f32 {
     return saturate(d / max(w, 1e-5) + .5);
+}
+
+// Coordinates in mm on the sculpted face. The face follows the same surface
+// as the beard and goggles, so a profile cannot show a detached eyeball.
+fn complexion(m: Material, uv: vec2f, lids: bool, width: f32) -> vec3f {
+    let p = vec2f(abs(uv.x), uv.y) * 1000.;
+    let x = p.x;
+    let y = p.y;
+    let aa = max(width * 1000., .48);
+    let fine = 1. - smoothstep(2., 9., aa);
+    let cheek = 1. - smoothstep(.08, 1., length((p - vec2f(43., 36.)) / vec2f(28., 24.)));
+    let nose = 1. - smoothstep(.15, 1., length((p - vec2f(0., 26.)) / vec2f(19., 17.)));
+    var c = mix(m.main, m.second, .34 * cheek + .23 * nose);
+
+    // Under the nose, the nostril turns outwards into the wing.
+    let wing = (p - vec2f(9., 20.)) / vec2f(6., 2.7);
+    let shade = 1. - smoothstep(0., 1., length((p - vec2f(0., 17.)) / vec2f(16., 6.)));
+    c *= 1. - .29 * shade;
+    let nostril = length(vec2f(wing.x, wing.y - .45 * wing.x));
+    c *= 1. - fine * .66 * (1. - smoothstep(.1, 1., nostril));
+
+    // Slightly lifted corners and a soft highlight under the lip.
+    let u = min(x / 24., 1.);
+    let smile = -6. + 5.0 * u * u - .8 * smoothstep(0., 6., x) * (1. - u);
+    let lip = y - smile;
+    let full = 1. - u * u;
+    let shape = min(24. - x, min(4.7 * full + lip, (3. + 1.3 * sin(u * 6.)) * full - lip));
+    let blush = m.second * mix(.60, .96, smoothstep(-1., 1., -lip));
+    c = mix(c, blush, inside(shape, aa + 1.6));
+    let crease = min(24.5 - x, 1.05 + .35 * full - abs(lip));
+    c = mix(c, m.second * .16, inside(crease, aa + .55));
+    let dimple = 1. - smoothstep(0., 4., length(p - vec2f(23., -1.5)));
+    c *= 1. - .35 * dimple - .10 * (1. - smoothstep(0., 6., abs(y + 15.))) * full;
+
+    if lids && y > 33. && y < 115. {
+        let dx = x - 31.;
+        let socket = 1. - smoothstep(.2, 1., length(vec2f(dx / 25., (y - 69.) / 23.)));
+        c *= 1. - .25 * socket;
+        // The brow rises and tapers towards the temple.
+        let brow = (x - 32.) / 21.;
+        let arch = 87. + 3.8 * brow - 5.2 * brow * brow;
+        let thick = 3.6 - 1.55 * brow * brow - .86 * brow;
+        let hair = min(m.trim * .56, m.main * .32);
+        let edge = min(20.5 - abs(x - 32.), thick - abs(y - arch));
+        c = mix(c, hair, inside(edge, aa + 1.1));
+
+        // Both lids meet on a blink. The upper lid casts a shadow over
+        // the iris. The small reflection sits on the same side of both eyes.
+        let blink = 1. - smoothstep(.009, .075, abs(fract(frame.eye.w / 4.15 + .19) - .5) * 4.15);
+        let arc = saturate(1. - dx * dx / 222.);
+        let outer = y - 65. - dx * .082;
+        let upper = arc * (5.9 - 7. * blink) - outer;
+        let lower = outer + arc * (4.25 - 3.2 * blink);
+        let sides = 15. - abs(dx);
+        let eye = skier.table[1u];
+        let iris = vec2f(dx + .55, y - 65.7);
+        let r = length(iris);
+        let ring = smoothstep(4.35, 6.0, r);
+        var colour = mix(eye.second, eye.trim, ring);
+        colour *= 1. - .45 * smoothstep(-3., 4., iris.y);
+        colour = mix(colour, eye.trim, inside(3.25 - r, aa));
+        colour = mix(eye.main, colour, inside(6.25 - r, aa));
+        colour *= .52 + .48 * smoothstep(0., 5., upper);
+        let light = length(iris - vec2f(sign(uv.x) * 2.1, 2.45));
+        colour += vec3f(.92, .96, 1.) * fine * inside(1.18 - light, aa);
+        c = mix(c, colour, inside(min(sides, min(upper, lower)), aa));
+        let lash = min(sides + 1., 1.1 + .026 * dx - abs(upper + .43));
+        c = mix(c, hair * .42, inside(lash, aa + .45));
+        let fold = min(sides, .74 - abs(upper + 5.4));
+        c *= 1. - .24 * inside(fold, aa + 1.6) * fine;
+        c *= 1. - .26 * inside(min(sides, .9 - abs(lower)), aa + .7);
+    }
+    return c;
 }
 
 // Drawings on a ski: distance into the second and the third colour. `at.x` goes
@@ -242,7 +321,7 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
         // Stitching pulls the cloth in and puckers it.
         let near = exp(-seam * select(130., 75., weave == NYLON));
         let pucker = noise(vec2f(at.x * 95., at.y * 95.));
-        h += near * (select(.0009, .0024, weave == NYLON) * pucker - .0014);
+        h += near * (select(.0007, .0012, weave == NYLON) * pucker - .0014);
         // High-speed airflow sets loose shell panels into travelling micro-ripples.
         let flutter = saturate((skier.state.y - 5.) / 24.) * (.28 + .72 * saturate(edge.w));
         if flutter > 0. {
@@ -276,13 +355,13 @@ fn around(d: vec3f, rough: f32) -> vec3f {
     let haze = exp(-max(up, 0.) * 11.);
     let clearSky = mix(mix(vec3f(.014, .062, .35), vec3f(.44, .84, 1.32), haze), lut, .26)
         + vec3f(.55, .72, .92) * .35 * pow(mu, 8.);
-    let sky = mix(clearSky, overcastSky(d, mu), frame.sun.w);
+    let sky = mix(clearSky, overcastSky(d, mu), frame.sun.w)*daylight();
 
     let ridge = .055 + .14 * noise(vec2f(lon * 2.3 + 9., 2.)) + .055 * noise(vec2f(lon * 7.1, 7.));
     let azSun = saturate(dot(normalize(vec2f(d.x, d.z) + vec2f(1e-4)), normalize(frame.sun.xz + vec2f(1e-4))) * .55 + .45);
     let strata = noise(vec2f(lon * 13., up * 26.));
     let snowPeak = (frame.ambient.rgb * .85 + frame.direct.rgb * (.25 + .65 * azSun) * (1. - frame.sun.w * .8)) * vec3f(.88, .95, 1.);
-    let darkCrag = vec3f(.08, .12, .22) + frame.ambient.rgb * .28;
+    let darkCrag = vec3f(.08, .12, .22)*daylight() + frame.ambient.rgb * .28;
     var farFace = mix(darkCrag, snowPeak, smoothstep(.28, .68, strata + up * .8));
 
     // Nearby forest silhouette reflected in goggles when skiing among trees.
@@ -305,7 +384,7 @@ fn around(d: vec3f, rough: f32) -> vec3f {
 fn clinging(n: vec3f, lit: f32, open: f32, lump: f32) -> vec3f {
     let sun = frame.direct.rgb * sunOn(dot(n, frame.sun.xyz)) * lit;
     // The slope he stands on lights him from all sides, from below the most.
-    let sky = frame.ambient.rgb * max(skyOn(n), .10) + vec3f(.17, .21, .25) * (.8 - .3 * n.y);
+    let sky = frame.ambient.rgb * max(skyOn(n), .10) + vec3f(.17, .21, .25) * (.8 - .3 * n.y)*daylight();
     return vec3f(.76, .87, .965) * (sun + sky * open) * mix(.72, 1., lump);
 }
 
@@ -352,14 +431,21 @@ struct Shade {
         let slope = (r1 * hx + r2 * hy) * sign(det) / max(abs(det), 1e-12);
         let steep = length(slope);
         // At a seam between pieces the coordinates jump.
-        let sane = select(0., min(1., 1.1 / max(steep, 1e-4)), steep < 6.);
+        let sane = select(0., min(1., .64 / max(steep, 1e-4)), steep < 6.);
         n = normalize(flat_n - slope * sane);
         if m.folds > 0. {
-            hollow = mix(1., .72 + .56 * saturate(h / (m.folds * 1.5)), saturate(t.edge.w + t.state.z));
+            hollow = mix(1., .89 + .22 * saturate(h / (m.folds * 1.5)), saturate(t.edge.w + t.state.z));
         }
     }
 
-    var dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)));
+    var dye = m.main;
+    if weave == SKIN {
+        if t.edge.x > 0. && away < 26. {
+            dye = complexion(m, t.cloth, t.edge.y > 0., w);
+        }
+    } else {
+        dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)));
+    }
     var gloss = saturate(m.gloss);
     let seam = abs(t.edge.z);
     if m.seam > 0. {
@@ -409,8 +495,8 @@ struct Shade {
     let svf = terrainSky(t.p);
     let lampLight = warmLamps(t.p, n, gloss);
     // Snow all around lights the skier from below nearly as much as the sky.
-    let sky = mix(vec3f(.23, .31, .50), frame.ambient.rgb, storm) * svf * (.50 + .50 * (n.y * .5 + .5));
-    let bounce = vec3f(.72, .83, .98) * (.5 - .5 * n.y) * (.26 + .34 * lit * svf) * (1. - storm * .5);
+    let sky = mix(vec3f(.23, .31, .50), frame.ambient.rgb, max(storm,frame.head.w)) * svf * (.50 + .50 * (n.y * .5 + .5));
+    let bounce = vec3f(.72, .83, .98) * (.5 - .5 * n.y) * (.26 + .34 * lit * svf) * (1. - storm * .5)*daylight();
     let fill = (sky + bounce) * shut;
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
@@ -426,7 +512,7 @@ struct Shade {
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;
         c = mix(c, clinging(n, lit, open * svf, lump) + vec3f(.86, .92, .98) * lampLight * .6, snow);
-        return Shade(vec4f(air(t.p, c), 0.), veil(t.pos));
+        return Shade(vec4f(air(t.p, c), 0.), veil(t));
     }
 
     // Pile and folds let a little sun around the edge.
@@ -462,5 +548,5 @@ struct Shade {
     let fuzz = m.sheen * pow(1. - ndv, 3.);
     c += mix(dye, vec3f(.6, .75, 1.), .45) * fuzz * (fill + .35 * frame.direct.rgb * lit * saturate(ndl + .5) + .3 * lampLight);
     c = mix(c, clinging(n, lit, open * svf, lump) + vec3f(.86, .92, .98) * lampLight * .6, snow);
-    return Shade(vec4f(air(t.p, c), 0.), veil(t.pos));
+    return Shade(vec4f(air(t.p, c), 0.), veil(t));
 }

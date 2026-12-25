@@ -92,7 +92,7 @@ const SHELL: Cut = Cut {
             right: true,
         },
     ],
-    piping: 0.007,
+    piping: 0.0035,
     // A yoke over the shoulders that dips in front, and dark forearms.
     panels: |s| {
         let v = 1.405 + 0.30 * (s.p.x.abs() - 0.06).max(0.) - if s.p.z < 0. { 0.02 } else { 0. };
@@ -110,7 +110,7 @@ const PUFFER: Cut = Cut {
     collar: 1.655,
     collar_room: 0.046,
     hood: true,
-    quilt: Some((0.070, 0.017)),
+    quilt: Some((0.084, 0.010)),
     band: 0.030,
     weave: Weave::Nylon,
     vest: false,
@@ -139,7 +139,7 @@ const ANORAK: Cut = Cut {
     vest: false,
     front: Front::Pouch,
     pockets: &[],
-    piping: 0.007,
+    piping: 0.0035,
     // The classic: a broad band across chest and arms.
     panels: |s| {
         let off = (s.p.y - 1.375).abs();
@@ -154,7 +154,7 @@ const VEST: Cut = Cut {
     collar: 1.640,
     collar_room: 0.040,
     hood: false,
-    quilt: Some((0.082, 0.015)),
+    quilt: Some((0.094, 0.009)),
     band: 0.028,
     weave: Weave::Nylon,
     vest: true,
@@ -203,7 +203,7 @@ const FLEECE: Cut = Cut {
     vest: false,
     front: Front::Pouch,
     pockets: &[],
-    piping: 0.007,
+    piping: 0.0035,
     panels: |s| {
         let v = 1.375 + 0.12 * (s.p.x.abs() - 0.08).max(0.);
         if s.arm >= 0. {
@@ -257,7 +257,7 @@ pub(super) fn hooded(m: &Maker<'_>) -> bool {
 }
 
 /// Where the seam between collar and body runs.
-const NECKLINE: f32 = 1.578;
+pub(super) const NECKLINE: f32 = 1.578;
 
 /// The outside of a jacket.
 pub(super) fn coat(fig: &Figure, style: u8) -> Trunk {
@@ -345,7 +345,13 @@ fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
         Some((high, _)) if m.small() => high / 4.,
         _ => 0.70 / m.n(27) as f32,
     };
-    let low = cut.hem;
+    // The fleece is tucked in under bibs. End it where both garments are
+    // still driven by the torso, before the thighs start pulling on the seat.
+    let low = if super::trousers::bib_over(m) {
+        1.15
+    } else {
+        cut.hem
+    };
     let rows = ((cut.collar - low) / gap).ceil() as usize + 1;
     let height = |r: usize| mix(low, cut.collar, r as f32 / (rows - 1) as f32);
     let quilt = |y: f32| match cut.quilt {
@@ -606,7 +612,7 @@ fn folds(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
         return;
     }
     let depth = match cut.weave {
-        Weave::Shell => 0.011,
+        Weave::Shell => 0.006,
         Weave::Fleece => 0.005,
         _ => 0.006,
     } * m.fig.scale;
@@ -764,6 +770,8 @@ fn hood(m: &mut Maker<'_>, cut: &Cut) {
     let (rows, cols) = (m.n(17), m.n(14));
     let neck = m.coat.at(m.fig.up(NECKLINE + 0.004));
     let puff = if cut.quilt.is_some() { 1.25 } else { 1. };
+    // A rucksack folds the lower half back up against the collar.
+    let packed = m.choice(Part::Pack).style != 0;
     // Swept around the neck from one collarbone over the back to the other.
     let round = |r: usize| mix(-1.95, 1.95, r as f32 / (rows - 1) as f32);
     let grid = s.tube(rows, cols, |r, a| {
@@ -775,12 +783,17 @@ fn hood(m: &mut Maker<'_>, cut: &Cut) {
         // Full behind, where the bag of the hood sags down the back.
         let thick = (0.010 + 0.020 * full + 0.018 * back) * puff * size;
         let high = (0.012 + 0.024 * full + 0.034 * back.powi(2)) * puff * size;
-        let sag = 0.060 * back.powi(3) * step(0.2, -1., a.cos()) * size;
+        let fold = if packed {
+            back * step(0.45, -0.85, a.cos())
+        } else {
+            0.
+        };
+        let sag = 0.060 * back.powi(3) * step(0.2, -1., a.cos()) * size * (1. - fold);
         let crumple = (noise(Vec2::new(turn * 3.1 + 5., a * 1.3)) - 0.5) * 0.016 * full * size;
         let p = middle
             + out * (a.sin() * thick + crumple)
-            + Vec3::Y * (a.cos() * high - sag + (0.010 + 0.014 * full) * size);
-        let hang = back * step(0.3, -0.9, a.cos()) * 0.8;
+            + Vec3::Y * (a.cos() * high * (1. - 0.46 * fold) - sag + (0.010 + 0.014 * full) * size);
+        let hang = back * step(0.3, -0.9, a.cos()) * 0.8 * (1. - fold);
         let hold = m.fig.trunk_hold(middle - Vec3::Y * 0.05 * size);
         // The lining shows in the opening on top.
         let lining = step(0.5, 0.15, (a - 5.9).abs()) * full;

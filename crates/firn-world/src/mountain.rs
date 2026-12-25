@@ -42,7 +42,7 @@ macro_rules! place {
 
 /// Every mountain and park. Settings and run logs from before there was a choice
 /// mean the first.
-const PLACES: [Source; 7] = [
+const PLACES: [Source; 10] = [
     place!("firn"),
     place!("kiln", heights),
     place!("stormglass", heights),
@@ -50,6 +50,9 @@ const PLACES: [Source; 7] = [
     place!("park"),
     place!("halfmoon"),
     place!("clatter"),
+    place!("splitstone", heights),
+    place!("cinderbank", heights),
+    place!("switchyard"),
 ];
 
 struct Source {

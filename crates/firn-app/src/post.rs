@@ -75,6 +75,7 @@ pub struct Take {
     pub stops: f32,
     /// Snow on the glass, 0 to 1.
     pub glass: f32,
+    pub optics: f32,
     /// White balance.
     pub white: glam::Vec3,
     pub time: f32,
@@ -284,7 +285,7 @@ impl Post {
                 if self.srgb { 1. } else { 0. },
                 take.shutter,
                 // Faint: the ring it draws over the snow is in the way of the line.
-                c.flare * 0.3,
+                if c.night { 0. } else { c.flare * 0.3 },
                 0.,
                 take.sun.x,
                 take.sun.y,
@@ -310,14 +311,14 @@ impl Post {
                 c.sharpen,
                 c.grain,
                 take.glass * c.glass,
-                c.meter,
+                if c.night { c.meter * 0.17 } else { c.meter },
                 c.grey,
                 c.meter_range,
                 take.step.map_or(1., |dt| 1. - (-dt * c.meter_speed).exp()),
                 take.time,
-                0.,
+                take.optics,
                 size[1] as f32 / t.size[1] as f32,
-                c.shade,
+                if c.night { 0. } else { c.shade },
                 take.white.x,
                 take.white.y,
                 take.white.z,
@@ -521,6 +522,7 @@ mod tests {
             shutter: 0.,
             stops: 0.,
             glass: 0.,
+            optics: 0.,
             white: glam::Vec3::ONE,
             time: 0.,
             step: None,
@@ -556,8 +558,18 @@ mod tests {
             let cast = |c: glam::Vec3| c.max_element() / c.min_element();
             let snow = glam::Vec3::new(0.89, 0.972, 1.);
             let sunny = snow * (direct + ambient * 0.8);
-            let gain = balance(direct, ambient, 0.9);
-            if time == crate::settings::TimeOfDay::Alpenglow {
+            let gain = balance(
+                direct,
+                ambient,
+                if time == crate::settings::TimeOfDay::Night {
+                    0.
+                } else {
+                    0.9
+                },
+            );
+            if time == crate::settings::TimeOfDay::Night {
+                assert!(sunny.z > 1.8 * sunny.x && sunny.max_element() < 0.3);
+            } else if time == crate::settings::TimeOfDay::Alpenglow {
                 let glow = sunny * gain;
                 assert!(glow.x > glow.y * 1.12, "the glow is gone: {glow}");
             } else {

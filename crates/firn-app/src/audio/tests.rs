@@ -195,6 +195,7 @@ fn make_carve_state(
         airspeed: speed,
         wind_azimuth: 0.0,
         head_yaw: 0.0,
+        listener: Default::default(),
         skis: [ski(-0.4), ski(0.4)],
         ambience: Ambience::default(),
         volumes: MixVolumes {
@@ -243,6 +244,7 @@ fn sixty_seconds_random_parameters_no_nan_denormal_or_clip() {
             airspeed: rng.range(0.0, 65.0) as f32,
             wind_azimuth: rng.range(-PI as f64, PI as f64) as f32,
             head_yaw: rng.range(-PI as f64, PI as f64) as f32,
+            listener: Default::default(),
             skis: std::array::from_fn(|i| {
                 let kind = SurfaceKind::ALL[(rng.next_u32() as usize) % SurfaceKind::ALL.len()];
                 SkiSoundState {
@@ -724,6 +726,7 @@ fn loudest_tone(config: AudioConfig, surface: SurfaceKind, speed: f32) -> (f32, 
         airspeed: speed,
         wind_azimuth: 0.0,
         head_yaw: 0.0,
+        listener: Default::default(),
         skis: [ski(-0.35), ski(0.35)],
         ambience: Ambience::default(),
         volumes: MixVolumes {
@@ -1189,4 +1192,124 @@ fn a_rail_in_the_game_is_heard_and_getting_on_knocks() {
     });
     assert!(hard > soft && soft > 0.002, "{hard} {soft}");
     assert!(off > 0.002 && off < hard, "{off} against {hard}");
+}
+
+#[test]
+fn listener_survives_transport_with_invalid_controls_clamped() {
+    let tb = StateTripleBuffer::default();
+    let mut state = SoundState {
+        listener: super::Listener {
+            worn: 0.73,
+            tuck: 0.54,
+            passing: [0.25, 0.6],
+            support: true,
+        },
+        ..Default::default()
+    };
+    let (mut write, mut read) = (0, 1);
+    tb.publish(&mut write, &state);
+    assert_eq!(tb.fetch(&mut read), Some(state));
+    state.listener.tuck = f32::NAN;
+    state.listener.worn = 26.;
+    state.listener.passing = [-1., f32::INFINITY];
+    tb.publish(&mut write, &state);
+    let received = tb.fetch(&mut read).unwrap().listener;
+    assert_eq!(received.tuck, 0.);
+    assert_eq!(received.worn, 1.);
+    assert_eq!(received.passing, [0.; 2]);
+}
+
+#[test]
+fn tucking_shelters_the_mic_and_air_exposes_it() {
+    let level = |worn, tuck, airborne| {
+        let mut synth = Synth::new(SR, AudioConfig::default());
+        let mut state = SoundState {
+            airspeed: 32.,
+            airborne,
+            ..Default::default()
+        };
+        state.listener.worn = worn;
+        state.listener.tuck = tuck;
+        synth.set_state(state);
+        let mut buf = vec![0.; 96000];
+        synth.render(&mut buf);
+        rms_range(&buf, 8000, 48000)
+    };
+    let open = level(1., 0., false);
+    let covered = level(1., 1., false);
+    assert!(covered > 0.005 && covered < open * 0.8);
+    assert!(open > level(0., 0., false) * 1.1);
+    assert!(level(1., 1., true) > open);
+}
+
+#[test]
+fn close_passes_are_directional_and_depend_on_speed() {
+    let hear = |speed, passing| {
+        let mut synth = Synth::new(SR, AudioConfig::default());
+        let mut state = SoundState {
+            speed,
+            ..Default::default()
+        };
+        state.listener.passing = passing;
+        synth.set_state(state);
+        let mut buf = [0.; 9600];
+        synth.render(&mut buf);
+        [0, 1].map(|i| {
+            buf.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|s| s[i] * s[i])
+                .sum::<f32>()
+        })
+    };
+    let left = hear(26., [0.75, 0.]);
+    let right = hear(26., [0., 0.75]);
+    assert!(left[0] > 3. * left[1] && right[1] > 3. * right[0]);
+    assert!(left[0] > 1.);
+    assert_eq!(hear(0., [0.75, 0.]), [0.; 2]);
+}
+
+#[test]
+fn a_rail_never_advances_a_snow_echo_or_repeats_a_support() {
+    let mut state = make_carve_state(SurfaceKind::Crust, 0.8, 16., 0., 0.);
+    for ski in &mut state.skis {
+        ski.rail = Some(Matter::Steel);
+    }
+    let mut plain = Synth::new(SR, AudioConfig::default());
+    let mut posts = Synth::new(SR, AudioConfig::default());
+    plain.set_state(state);
+    state.listener.support = true;
+    posts.set_state(state);
+    let mut a = vec![0.; 96000];
+    let mut b = a.clone();
+    plain.render(&mut a);
+    posts.render(&mut b);
+    assert_ne!(&a[..9600], &b[..9600]);
+    assert_eq!(posts.ski_distance_m(), [0.; 2]);
+    // Once the strike has died away, holding the same support under
+    // the skis cannot start another.
+    let peak = a[90000..]
+        .iter()
+        .zip(&b[90000..])
+        .map(|(l, r)| (l - r).abs())
+        .fold(0_f32, f32::max);
+    assert!(peak < 0.001, "unexpected extra support, {peak}");
+}
+
+#[test]
+fn banking_moves_both_skis_without_losing_their_separation() {
+    let mut s = Snapshot::default();
+    for (i, ski) in s.skis.iter_mut().enumerate() {
+        ski.attached = true;
+        ski.pose.p = s.com + DVec3::X * [0.74, 0.42][i];
+    }
+    let pan = |yaw| {
+        SoundState::from_snapshot(&s, Ambience::default(), yaw)
+            .skis
+            .map(|k| k.pan)
+    };
+    let [l, r] = pan(0.);
+    assert!(r - l > 0.5 && l > -0.75);
+    let [a, b] = pan(PI);
+    assert!((a + l).abs() < 0.001 && (b + r).abs() < 0.001);
 }

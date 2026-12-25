@@ -15,6 +15,9 @@ pub const SETTINGS_KEY: &str = "settings.ron";
 /// renderer and capture pipelines.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Settings {
+    /// Derived from the selected time, including in an offscreen capture.
+    #[serde(skip)]
+    pub night: bool,
     pub sun: [f32; 3],
     pub direct: [f32; 3],
     pub ambient: [f32; 3],
@@ -276,15 +279,17 @@ pub enum TimeOfDay {
     #[default]
     LowSun,
     Alpenglow,
+    Night,
 }
 
 impl TimeOfDay {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Dawn,
         Self::Morning,
         Self::Midday,
         Self::LowSun,
         Self::Alpenglow,
+        Self::Night,
     ];
 
     pub fn label(self) -> &'static str {
@@ -294,6 +299,7 @@ impl TimeOfDay {
             Self::Midday => "Midday",
             Self::LowSun => "Low Sun",
             Self::Alpenglow => "Alpenglow",
+            Self::Night => "Night",
         }
     }
 
@@ -304,7 +310,13 @@ impl TimeOfDay {
             Self::Midday => "13:00",
             Self::LowSun => "16:15",
             Self::Alpenglow => "17:10",
+            Self::Night => "21:30",
         }
+    }
+
+    pub fn apply(self, cfg: &mut Settings) {
+        cfg.night = self == Self::Night;
+        (cfg.sun, cfg.direct, cfg.ambient, cfg.exposure) = self.lighting();
     }
 
     /// Returns `(sun_direction, direct_rgb, ambient_rgb, exposure)` tuned for the
@@ -341,6 +353,12 @@ impl TimeOfDay {
                 [1.18, 0.72, 0.48],
                 [0.088, 0.145, 0.40],
                 1.32,
+            ),
+            Self::Night => (
+                [-0.29, 0.37, 0.88],
+                [0.066, 0.105, 0.175],
+                [0.017, 0.035, 0.078],
+                1.05,
             ),
         }
     }
@@ -468,6 +486,8 @@ pub struct UserSettings {
     pub(crate) test_hill_pin: Option<Spawn>,
     /// Body, clothes and gear of the skier.
     pub look: crate::character::Look,
+    /// Complete looks saved when the skier rolls a new outfit.
+    pub outfits: crate::game::wardrobe::Outfits,
 }
 
 /// Who has landed this many flips knows when to let go of the stick.
@@ -517,6 +537,7 @@ impl Default for UserSettings {
             mountain_pin: None,
             test_hill_pin: None,
             look: Default::default(),
+            outfits: Default::default(),
         };
         if cfg!(target_arch = "wasm32") {
             s.tier = GraphicsTier::Medium;

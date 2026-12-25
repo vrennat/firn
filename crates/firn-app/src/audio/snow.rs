@@ -1,7 +1,7 @@
 //! The two skis have independent contact, surface blends and stereo positions.
 use super::config::AudioConfig;
 use super::dsp::{OnePoleLp, Smoother, TakeRng, pan_gains};
-use super::params::SkiSoundState;
+use super::params::{SkiSoundState, SoundState};
 use super::playback::{Bed, clip};
 use firn_sim::snow::SurfaceKind;
 
@@ -15,6 +15,9 @@ pub(super) struct Ski {
     filters: [OnePoleLp; 2],
     scrape_filter: OnePoleLp,
     powder_filter: OnePoleLp,
+    flex: OnePoleLp,
+    weight: Smoother,
+    thrum: f32,
     pan: [Smoother; 2],
     balance: (f32, f32),
     rng: TakeRng,
@@ -48,6 +51,9 @@ impl Ski {
             filters: [OnePoleLp::default(); 2],
             scrape_filter: OnePoleLp::default(),
             powder_filter: OnePoleLp::default(),
+            flex: OnePoleLp::new(215., sr),
+            weight: Smoother::new(0., 0.024, sr),
+            thrum: 0.,
             pan: [Smoother::new(0., smooth, sr); 2],
             balance: (0., 0.),
             rng: TakeRng::new(seed, 8),
@@ -74,7 +80,11 @@ impl Ski {
         // On a rail the snow is silent.
         let r = &c.rail;
         let pace = (s.speed / r.full_speed).min(1.);
-        let push = (s.load / r.full_load).min(1.);
+        let push = if s.attached {
+            (s.load / r.full_load).min(1.)
+        } else {
+            0.
+        };
         for (i, bed) in self.rail.iter_mut().enumerate() {
             let on = s.rail.is_some_and(|m| m as usize == i);
             bed.set(if on {
@@ -106,19 +116,27 @@ impl Ski {
         let slip = (s.slip_speed / e.slip_ms).min(1.);
         let wash = slip.max(warning * e.warning_gain);
         let bite = (s.side_force / e.force_n).min(1.);
-        self.carve.set(base * e.carve_gain * bite * (1. - wash));
+        let angle = (s.edge_angle / 0.94).min(1.);
+        let smear = (s.slip_angle / 0.62).min(1.);
+        self.carve
+            .set(base * e.carve_gain * bite * (1. - wash) * (0.94 + 0.25 * angle));
         self.skid
             .set(base * e.scrape_gain * wash * s.hardness.sqrt());
+        // As the ski flexes under pressure a little of the low, solid
+        // part of the contact reaches the skier through the boots.
+        self.thrum = (s.load / g.full_load).min(2.) * (0.17 + 0.37 * bite + 0.21 * smear);
         let spray = (s.spray_rate / p.spray_rate).min(1.);
         self.push.set(
             contact
-                * (depth * (p.rush_gain + p.spray_gain * spray)
+                * (depth * p.rush_gain
+                    + p.spray_gain * spray * (depth + 0.36 * (1. - s.hardness))
                     + wash * (1. - s.hardness) * e.push_gain),
         );
 
         // Keep the slow chatter of slipping ice without opening up the grit
         // as far as the glide hiss at speed. Buried edges fade into the wash.
         let scrape = e.scrape_hz + (p.cutoff_hz - e.scrape_hz) * depth;
+        let scrape = scrape * (1. + 0.24 * smear * s.hardness);
         self.scrape_filter.set_cutoff(scrape, self.sr);
         let cutoff = g.low_hz + (g.high_hz - g.low_hz) * speed * speed * clear;
         for filter in &mut self.filters {
@@ -158,8 +176,10 @@ impl Ski {
         // Keep the slice clearer than the base hiss, even as a turn slows.
         let scrape = self.scrape_filter.process(self.skid.next()) * self.chatter.step(self.gap);
         let base = self.filters[0].process(glide + scrape);
-        let x = self.filters[1].process(base + self.carve.next())
+        let snow = self.filters[1].process(base + self.carve.next())
             + self.powder_filter.process(self.push.next())
+            + self.flex.process(base) * self.weight.step(self.thrum);
+        let x = snow
             + self
                 .rail_filter
                 .process(self.rail.iter_mut().map(Bed::next).sum());
@@ -172,6 +192,10 @@ impl Ski {
 
 pub(super) struct Wind {
     gusts: [Bed; 2],
+    rush: [OnePoleLp; 2],
+    pressure: [OnePoleLp; 2],
+    low: [Bed; 2],
+    sr: f32,
     balance: [(f32, f32); 2],
     pan: [[Smoother; 2]; 2],
 }
@@ -181,25 +205,44 @@ impl Wind {
         let smooth = c.param_smooth_ms * 0.001;
         Self {
             gusts: [101, 102].map(|seed| Bed::new(clip!("wind"), seed, sr, c.grain_ms, smooth)),
+            // Longer, independent gusts below the brighter wind layer.
+            low: [103, 104].map(|seed| Bed::new(clip!("trees"), seed, sr, c.grain_ms * 1.6, 0.064)),
+            pressure: [OnePoleLp::new(145., sr); 2],
+            rush: [OnePoleLp::default(); 2],
+            sr,
             balance: [(0., 0.); 2],
             pan: [[Smoother::new(0., smooth, sr); 2]; 2],
         }
     }
 
-    pub fn update(&mut self, airspeed: f32, azimuth: f32, c: &AudioConfig) {
+    pub fn update(&mut self, s: &SoundState, c: &AudioConfig) {
         let w = &c.wind;
-        let speed =
-            ((airspeed - w.onset) / (w.full_speed - w.onset).max(f32::EPSILON)).clamp(0., 1.);
+        let speed = ((s.airspeed - w.onset) / (w.full_speed - w.onset).max(0.1)).clamp(0., 1.25);
+        let side = s.wind_azimuth.sin();
+        // The shoulders screen the mic less in a crosswind. A jump
+        // uncovers it and the rushing air fills the space left by the skis.
+        let shelter = s.listener.tuck * (1. - side.abs()) * f32::from(!s.airborne);
+        let worn = s.listener.worn;
+        let level = w.gain
+            * speed
+            * std::f32::consts::FRAC_1_SQRT_2
+            * (1. - w.shelter * shelter)
+            * (0.93 + 0.16 * worn + 0.12 * f32::from(s.airborne));
         for (i, offset) in [-w.width, w.width].into_iter().enumerate() {
-            self.gusts[i].set(w.gain * speed * std::f32::consts::FRAC_1_SQRT_2);
-            self.balance[i] = pan_gains(azimuth.sin() * w.pan + offset);
+            let lee = (-offset.signum() * side).max(0.);
+            let open = (1. - 0.52 * shelter) * (1. - 0.56 * lee);
+            self.rush[i].set_cutoff(1350. + 7900. * speed * open, self.sr);
+            self.gusts[i].set(level);
+            self.low[i].set(level * speed * w.buffet * (0.52 + 1.2 * worn));
+            self.balance[i] = pan_gains(side * w.pan + offset);
         }
     }
 
     pub fn next(&mut self) -> (f32, f32) {
         let mut sum = (0., 0.);
         for i in 0..2 {
-            let x = self.gusts[i].next();
+            let x = self.rush[i].process(self.gusts[i].next())
+                + self.pressure[i].process(self.low[i].next());
             sum.0 += x * self.pan[i][0].step(self.balance[i].0);
             sum.1 += x * self.pan[i][1].step(self.balance[i].1);
         }

@@ -52,22 +52,33 @@ pub fn crag(k: &mut Kit, black: bool, lod: usize) {
         k.rooted(mid, v(w, h * grow, d), turn, cuts, 0.16, &paint, snow);
     }
 }
-/// Blades of rock that stand on edge in a row along x.
+/// A split fin, with broken shoulders and scree at its foot.
 pub fn fin(k: &mut Kit) {
     let dip = k.range(0.16, 0.34) * if k.range(0., 1.) < 0.5 { -1. } else { 1. };
-    for i in 0..5 {
-        let x = -0.62 + 0.31 * i as f32;
-        let tall = 0.52 * (1. - 0.9 * (x * x)) * k.range(0.72, 1.06);
-        let half = v(k.range(0.15, 0.21), tall, k.range(0.11, 0.17));
-        let turn = pose(k.range(-0.25, 0.25), dip, k.range(-0.06, 0.06));
-        let mid = v(x, tall * 0.8, k.range(-0.03, 0.03));
-        k.rooted(mid, half, turn, 6, 0.42, &stone, SNOW);
+    for (x, z, width, height) in [
+        (-0.58, 0.03, 0.26, 0.21),
+        (-0.31, -0.09, 0.28, 0.4),
+        (0.02, 0.00, 0.34, 0.57),
+        (0.32, 0.11, 0.23, 0.34),
+        (0.54, -0.09, 0.29, 0.29),
+    ] {
+        let tall = height * k.range(0.84, 1.1);
+        let half = v(width, tall, k.range(0.13, 0.23));
+        let turn = pose(
+            k.range(-0.4, 0.4),
+            dip + k.range(-0.1, 0.14),
+            k.range(-0.22, 0.18),
+        );
+        let mid = v(x, tall * 0.8, z);
+        let split = k.range(0.45, 0.83);
+        k.rooted(mid, half, turn, 10, split, &stone, SNOW);
     }
-    for x in [-0.42, 0.1, 0.55] {
-        let half = v(0.2, 0.13, 0.15);
-        let turn = pose(k.range(-0.5, 0.5), dip * 0.6, 0.);
-        let z = 0.17 * if k.range(0., 1.) < 0.5 { -1. } else { 1. };
-        k.rooted(v(x, 0.07, z), half, turn, 6, 0.1, &stone, SNOW);
+    for i in 0..8 {
+        let half = v(k.range(0.12, 0.27), k.range(0.08, 0.22), 0.14);
+        let turn = pose(k.range(-0.65, 0.65), dip * 0.6, k.range(-0.26, 0.26));
+        let x = k.range(-0.63, 0.6);
+        let z = k.range(0.11, 0.25) * if i % 2 == 0 { 1. } else { -1. };
+        k.rooted(v(x, half.y * 0.72, z), half, turn, 6, 0.28, &stone, SNOW);
     }
 }
 /// A tower that thins to a point.
