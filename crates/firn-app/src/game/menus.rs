@@ -37,7 +37,7 @@ pub struct MenuItem {
 }
 
 impl MenuItem {
-    fn new(label: &'static str, command: UiCommand, tone: Tone) -> Self {
+    pub(super) fn new(label: &'static str, command: UiCommand, tone: Tone) -> Self {
         Self {
             label,
             detail: String::new(),
@@ -46,7 +46,7 @@ impl MenuItem {
         }
     }
 
-    fn detail(mut self, detail: impl Into<String>) -> Self {
+    pub(super) fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = detail.into();
         self
     }
@@ -139,6 +139,13 @@ impl GameSession {
             MenuItem::new("SETTINGS", UiCommand::OpenSettings, Tone::Normal)
                 .detail("Camera, controls, display and audio"),
         ];
+        if self.company.is_none() {
+            items.insert(
+                2,
+                MenuItem::new("EXPEDITION", UiCommand::NewExpedition, Tone::Warm)
+                    .detail("Six descents, two huts, three recoveries"),
+            );
+        }
         if CAN_QUIT {
             items.push(
                 MenuItem::new("QUIT", UiCommand::Ask(Confirm::Quit), Tone::Danger)
@@ -150,6 +157,30 @@ impl GameSession {
 
     pub fn pause_items(&self) -> Vec<MenuItem> {
         use Tone::*;
+        if let Some(e) = &self.expedition {
+            let mut items = vec![
+                MenuItem::new("RESUME", UiCommand::Resume, Normal),
+                MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal),
+                MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
+                MenuItem::new(
+                    "END EXPEDITION",
+                    UiCommand::Ask(Confirm::QuitToTitle),
+                    Danger,
+                ),
+            ];
+            if e.recoveries > 0 {
+                items.insert(
+                    1,
+                    MenuItem::new(
+                        "RETRY LINE",
+                        UiCommand::ExpeditionChoice(expedition::Choice::Retry),
+                        Warm,
+                    )
+                    .detail(format!("Spend one recovery   /   {} left", e.recoveries)),
+                );
+            }
+            return items;
+        }
         let pinned = self.ride.pin().is_some();
         let restart = if pinned {
             "RESTART FROM PIN"
@@ -372,7 +403,7 @@ impl GameSession {
     }
 
     /// Moves the focus through a vertical menu and returns the confirmed command.
-    fn step_list(
+    pub(super) fn step_list(
         &mut self,
         items: &[MenuItem],
         focus: &mut usize,

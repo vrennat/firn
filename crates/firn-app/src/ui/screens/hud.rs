@@ -42,6 +42,10 @@ pub(super) fn draw_skiing(
         egui::Id::unique("skiing_hud"),
     ));
 
+    if let Some(e) = &session.expedition {
+        expedition::hud(&fg, theme, session, e, scale);
+    }
+
     // 2. Minimal HUD (speed and slope angle) when enabled.
     if session.settings.hud == HudMode::Minimal && session.camera.mode != CamMode::Scout {
         let (speed, speed_unit) = session
@@ -358,9 +362,13 @@ pub(super) fn draw_skiing(
         } else {
             "Restart"
         };
+        if session.expedition.is_none() {
+            items.extend([
+                (PromptGlyph::HoldRestart, restart),
+                (PromptGlyph::SetPin, "Set Pin"),
+            ]);
+        }
         items.extend([
-            (PromptGlyph::HoldRestart, restart),
-            (PromptGlyph::SetPin, "Set Pin"),
             (PromptGlyph::Camera, "Camera"),
             (PromptGlyph::LookBack, "Look Back"),
             (PromptGlyph::Pause, "Pause"),

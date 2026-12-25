@@ -604,6 +604,7 @@ impl Game {
             let screen_name = match self.session.screen {
                 Screen::Loading { .. } => "Loading",
                 Screen::Title => "Title",
+                Screen::Expedition => "Expedition",
                 Screen::Places => "Places",
                 Screen::Overview => "Overview",
                 Screen::Skiing => "Skiing",

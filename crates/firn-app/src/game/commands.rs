@@ -20,6 +20,8 @@ impl GameSession {
         }
         match cmd {
             UiCommand::None => {}
+            UiCommand::NewExpedition => self.new_expedition(),
+            UiCommand::ExpeditionChoice(choice) => self.choose_expedition(choice),
             UiCommand::GoPlaces => {
                 self.play_ui(UiSound::Select);
                 let chosen = |p: &Place| p.id == self.settings.place;
@@ -121,6 +123,10 @@ impl GameSession {
                 self.play_ui(UiSound::Back);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();
+                if self.expedition.take().is_some() {
+                    self.reload_title_world();
+                    return;
+                }
                 self.restore_world_if_needed();
                 // The attract run starts fresh, not mid-crash or off at the pin.
                 self.ride.restart(Some(self.ride.spawn()));
@@ -173,6 +179,9 @@ impl GameSession {
                 self.set_screen(Screen::Skiing);
             }
             UiCommand::RestartRun => {
+                if self.expedition.is_some() {
+                    return;
+                }
                 self.play_ui(UiSound::Drop);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();

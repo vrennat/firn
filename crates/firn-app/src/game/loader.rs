@@ -365,6 +365,10 @@ fn ground(
     place: &Arc<Mountain>,
     tell: &dyn Fn(f32, &str),
 ) -> Result<World, String> {
+    // One-off seeds must not fill the disk with a large cache per trip.
+    if place.id.starts_with("expedition-") {
+        return World::build_telling(place, &|done| tell(done, "Raising the ridge..."));
+    }
     let cache = dir.join(format!("{}.bin", place.id));
     if let Ok(bytes) = std::fs::read(&cache) {
         match World::from_bytes(place, &bytes) {

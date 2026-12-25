@@ -1326,6 +1326,13 @@ to zero. The numbers are in `data/haptics.ron`.
 
 ## 14. Game shell
 
+- **Expedition** is a solo option on the title screen. Six descents share
+  three recoveries. The first five give a seeded choice of lines. Huts after
+  the second and fourth let the skier borrow skis. Finish the longer sixth
+  descent upright to win. Results show elapsed ski time, completed vertical,
+  peak speed and falls, with a fresh seed one selection away. The trip stays
+  in memory and uses the same skiing and landing rules as free riding.
+
 - **Flow:** title, list of mountains (pick the place), overview (pick drop
   point, conditions, ski and time of day), drop in, ski. The title can also drop
   straight in at the last choice. Pause offers resume, restart, remove pin,
