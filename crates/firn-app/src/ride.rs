@@ -20,6 +20,7 @@ use firn_world::World;
 use glam::DVec3;
 
 mod guest;
+#[cfg(not(target_arch = "wasm32"))]
 pub use guest::Change;
 
 use crate::settings::TEST_HILL;
