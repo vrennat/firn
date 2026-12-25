@@ -88,7 +88,7 @@
             note: "Walls of 6.7 m. Hold toward a wall, let the lip throw you, and turn back down",
             at: (200, 30),
             line: [(200, 48), (200, 260), (200, 386), (200, 480)],
-            run: Some((width: 9, bank: 0, even: 14, groomed: true)),
+            run: Some((width: 9, bank: 0, even: 14, groomed: true, clear: Some(32))),
         ),
         (
             name: "Drop In",
