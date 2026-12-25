@@ -133,6 +133,125 @@ impl Kit {
             self.face(mid, [q, p, a], colour);
         }
     }
+    /// Smooth tapered bark/wood cylinder with cylindrical UVs and explicit PBR material & flex.
+    #[allow(clippy::too_many_arguments)]
+    pub fn smooth_bar(
+        &mut self,
+        a: Vec3,
+        b: Vec3,
+        r: f32,
+        s: f32,
+        n: usize,
+        colour: Colour,
+        mat: PropMat,
+        flex: [f32; 2],
+    ) {
+        let axis = (b - a).normalize_or(Vec3::Y);
+        let side = axis.any_orthonormal_vector();
+        let up = axis.cross(side);
+        let len = (b - a).length().max(0.05);
+        let ring_dir = |i: usize| {
+            let t = i as f32 * std::f32::consts::TAU / n as f32;
+            side * t.cos() + up * t.sin()
+        };
+        for i in 0..n {
+            let d0 = ring_dir(i);
+            let d1 = ring_dir(i + 1);
+            let p0 = a + d0 * r;
+            let p1 = a + d1 * r;
+            let q0 = b + d0 * s;
+            let q1 = b + d1 * s;
+            let u0 = i as f32 / n as f32 * 2.0;
+            let u1 = (i + 1) as f32 / n as f32 * 2.0;
+            let v1 = len * 2.0;
+            if s > 0. {
+                tri_ext(
+                    &mut self.mesh,
+                    [p0, p1, q1],
+                    [d0, d1, d1],
+                    [[u0, 0.0], [u1, 0.0], [u1, v1]],
+                    colour,
+                    [0.78, 0.78, 0.94],
+                    [flex[0], flex[0], flex[1]],
+                    mat,
+                    0.0,
+                );
+                tri_ext(
+                    &mut self.mesh,
+                    [p0, q1, q0],
+                    [d0, d1, d0],
+                    [[u0, 0.0], [u1, v1], [u0, v1]],
+                    colour,
+                    [0.78, 0.94, 0.94],
+                    [flex[0], flex[1], flex[1]],
+                    mat,
+                    0.0,
+                );
+            } else {
+                tri_ext(
+                    &mut self.mesh,
+                    [p0, p1, b],
+                    [d0, d1, axis],
+                    [[u0, 0.0], [u1, 0.0], [0.5 * (u0 + u1), v1]],
+                    colour,
+                    [0.82, 0.82, 1.0],
+                    [flex[0], flex[0], flex[1]],
+                    mat,
+                    0.0,
+                );
+            }
+        }
+    }
+    /// Alpha-tested foliage spray card (layers 0=spruce, 1=pine, 2=bare, 3=birch twigs).
+    #[allow(clippy::too_many_arguments)]
+    pub fn foliage_card(
+        &mut self,
+        root: Vec3,
+        tip: Vec3,
+        half_width: f32,
+        roll: f32,
+        colour: Colour,
+        layer: f32,
+        flex: [f32; 2],
+    ) {
+        let span = tip - root;
+        let len = span.length();
+        if len < 1e-4 {
+            return;
+        }
+        let dir = span / len;
+        let base_side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = base_side.cross(dir).normalize_or(Vec3::Y);
+        let (sr, cr) = roll.sin_cos();
+        let side = (base_side * cr + up * sr).normalize_or(base_side);
+        let normal = side.cross(dir).normalize_or(Vec3::Y);
+        let a = root - side * (half_width * 0.7);
+        let b = root + side * (half_width * 0.7);
+        let c = tip + side * half_width;
+        let d = tip - side * half_width;
+        tri_ext(
+            &mut self.mesh,
+            [a, b, c],
+            [normal; 3],
+            [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+            colour,
+            [0.62, 0.62, 1.0],
+            [flex[0], flex[0], flex[1]],
+            PropMat::Foliage,
+            layer,
+        );
+        tri_ext(
+            &mut self.mesh,
+            [a, c, d],
+            [normal; 3],
+            [[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            colour,
+            [0.62, 1.0, 1.0],
+            [flex[0], flex[1], flex[1]],
+            PropMat::Foliage,
+            layer,
+        );
+    }
     /// Lumpy ball, flattened by `size`.
     pub fn blob(&mut self, mid: Vec3, size: Vec3, top: Colour, low: Colour) {
         const RINGS: [(f32, f32); 4] = [(0.62, -0.62), (1., -0.05), (0.72, 0.58), (0., 1.)];

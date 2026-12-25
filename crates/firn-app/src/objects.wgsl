@@ -7,6 +7,14 @@
 @group(2) @binding(6) var pbrSampler: sampler;
 @group(2) @binding(7) var foliageSampler: sampler;
 
+struct BrushData {
+    hip: vec4f,
+    head: vec4f,
+    vel: vec4f,
+    slots: array<vec4f, 64>,
+}
+@group(2) @binding(8) var<uniform> brush: BrushData;
+
 const MAT_PLAIN = 0u;
 const MAT_BARK = 1u;
 const MAT_TIMBER = 2u;
@@ -61,42 +69,93 @@ fn slopeOf(packed: f32) -> vec2f {
             + .45 * sin(frame.eye.w * (rate * 1.63) - pos.x * 14.5 + atlas.w * 1.7);
         localPos.z += wave * pos.x * (.022 + .0045 * min(windSpeed, 18.));
     }
-    let xz = rot * localPos.xz;
-    let gust = .75 + .14 * min(windSpeed, 18.);
-    let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
-        + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
-    let h2 = max(0., pos.y) * max(0., pos.y);
-    // Outer branch tips with flex_weight > 0 get extra high-frequency wind flutter.
-    let tipFlutter = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
-        * .0032 * gust * vertMeta.y * max(atlas.y, 0.);
-    let sway = osc * .0045 * gust * h2 * atlas.y + tipFlutter;
-    let windLean = windVec * (.00055 * h2 * max(atlas.y, 0.));
-    var p = origin.xyz + vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y) * origin.w;
-    // What stands on a slope goes on below its foot as far as the snow falls away.
-    if atlas.z < 0. && pos.y < 0. { p.y += atlas.z; }
-    // What lies there follows it. Only it has a slope and does not sway.
-    if atlas.y == 0. { p.y += dot(p.xz - origin.xz, slopeOf(atlas.w)); }
-    // A cable is never thinner than a pixel.
-    if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
-    let bare = max(atlas.z, 0.) * step(.85, color.w);
+    let isImpostor = atlas.x >= 0.;
+    var p: vec3f;
+    var normalOut: vec3f;
+    var uv: vec2f;
+    var shedAmt = 0.;
+
+    if isImpostor {
+        // 8x8 hemispherical octahedral impostor billboard facing camera from tree center.
+        let center = origin.xyz + vec3f(0., .48 * origin.w, 0.);
+        let toCam = normalize(vec3f(-center.x, max(-center.y, 0.), -center.z));
+        let upRef = select(vec3f(0., 1., 0.), vec3f(0., 0., 1.), toCam.y > .995);
+        let right = normalize(cross(upRef, toCam));
+        let up = normalize(cross(toCam, right));
+        let rad = .62 * origin.w;
+        p = center + (right * pos.x + up * pos.y) * rad;
+        normalOut = toCam;
+        uv = vertUv;
+    } else {
+        let xz = rot * localPos.xz;
+        let gust = .75 + .14 * min(windSpeed, 18.);
+        let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
+            + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
+        let h2 = max(0., pos.y) * max(0., pos.y);
+        let flex = vertMeta.y;
+        // Outer branch tips with flex_weight > 0 get extra high-frequency wind flutter.
+        let tipFlutter = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
+            * .0032 * gust * flex * max(atlas.y, 0.);
+        let sway = osc * .0045 * gust * h2 * atlas.y + tipFlutter;
+        let windLean = windVec * (.00055 * h2 * max(atlas.y, 0.));
+        p = origin.xyz + vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y) * origin.w;
+        // Interactive skier-to-branch capsule arc-bending & damped spring-back whip.
+        if flex > .001 && atlas.y > 0. {
+            // 1. Live torso-to-head capsule push with arc-preserving droop.
+            let seg = brush.head.xyz - brush.hip.xyz;
+            let segLen2 = max(dot(seg, seg), 1e-4);
+            let proj = saturate(dot(p - brush.hip.xyz, seg) / segLen2);
+            let closest = brush.hip.xyz + seg * proj;
+            let delta = p - closest;
+            let distC = length(delta);
+            let capR = brush.hip.w;
+            if distC < capR && capR > .01 {
+                let k = 1. - distC / capR;
+                let push = k * k * (3. - 2. * k);
+                let outDir = normalize(vec3f(delta.x, delta.y * .25, delta.z) + vec3f(1e-4, 0., 0.));
+                let velDir = brush.vel.xyz / max(brush.head.w, 1.);
+                let bend = (outDir * .72 + velDir * (.28 * saturate(brush.head.w / 10.))) * (push * flex * .82);
+                p += bend;
+                // Preserve approximate bough length by dipping slightly as the branch swings aside.
+                p.y -= length(bend.xz) * .18;
+            }
+            // 2. Damped harmonic spring-back + snow shedding for recently brushed trees/bushes.
+            for (var bi = 0u; bi < 32u; bi++) {
+                let sPos = brush.slots[bi * 2u];
+                if sPos.w <= 0. { break; }
+                let dTree = length(origin.xz - sPos.xz);
+                if dTree < .85 {
+                    let sInfo = brush.slots[bi * 2u + 1u];
+                    let whip = sInfo.z * flex * min(origin.w * .18, .95);
+                    p.x += sInfo.x * whip;
+                    p.z += sInfo.y * whip;
+                    p.y += abs(whip) * .12 * sin(frame.eye.w * 14. + f32(bi));
+                    shedAmt = max(shedAmt, sInfo.w * smoothstep(.15, .65, flex));
+                }
+            }
+        }
+        // What stands on a slope goes on below its foot as far as the snow falls away.
+        if atlas.z < 0. && pos.y < 0. { p.y += atlas.z; }
+        // What lies there follows it. Only it has a slope and does not sway.
+        if atlas.y == 0. { p.y += dot(p.xz - origin.xz, slopeOf(atlas.w)); }
+        // A cable is never thinner than a pixel.
+        if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
+        let normal = rot * n.xz;
+        normalOut = vec3f(normal.x, n.y, normal.y);
+        uv = vec2f(localPos.y * origin.w, origin.w);
+    }
+    let bare = saturate(max(max(atlas.z, 0.), shedAmt)) * step(.85, color.w);
     let tint = mix(color.rgb, vec3f(.012, .074, .056), bare);
-    let normal = rot * n.xz;
     // From 2 up it is not snow that lies on it but how much it shines.
     let metal = color.w >= 2.;
     let snow = select(max(color.w, 0.) * (1. - bare), 0., metal);
     let shine = select(.065, color.w - 2., metal);
-    // Impostor billboards read atlas UVs; 3D meshes carry world height above foot for contact collars & AO.
-    let uv = select(
-        vec2f(localPos.y * origin.w, origin.w),
-        vec2f(pos.x / .68 + .5, (pos.y + .1) / 1.2),
-        atlas.x >= 0.
-    );
     return Object(
         onScreen(p),
         p,
-        vec3f(normal.x, n.y, normal.y),
+        normalOut,
         tint,
-        vec4f(shine, max(atlas.z, 0.), snow, max(-color.w, 0.)),
+        vec4f(shine, saturate(max(max(atlas.z, 0.), shedAmt)), snow, max(-color.w, 0.)),
         axis.zw,
         uv,
         vec3f(axis.xy, atlas.x),
@@ -116,11 +175,12 @@ fn atlasSample(t: Object) -> vec4f {
     return texel;
 }
 
-// Adjacent LODs own disjoint subsets of the four samples. Bit zero
-// changes near the midpoint for the one-sample shadow cascades.
+// Adjacent LODs own disjoint subsets of the four samples, jittered with blue-noise
+// IGN across the transition band for silky-smooth LOD crossfades with zero banding.
 fn coverage(t: Object) -> u32 {
     let prefix = array<u32, 5>(0u, 4u, 5u, 13u, 15u);
-    let bounds = vec2u(round(saturate(t.fade) * 4.));
+    let jit = (ign(floor(t.pos.xy)) - .5) * .22;
+    let bounds = vec2u(round(saturate(t.fade + select(jit, 0., t.fade.y >= .999 && t.fade.x <= .001)) * 4.));
     return prefix[bounds.y] ^ prefix[bounds.x];
 }
 
