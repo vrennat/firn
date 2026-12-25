@@ -27,10 +27,10 @@ pub struct ShiftTuning {
 impl Default for ShiftTuning {
     fn default() -> Self {
         Self {
-            time: 0.12,
-            turn: 0.4,
+            time: 0.08,
+            turn: 0.53,
             deeper: [0.25, 0.4, 0.2],
-            tip: [0.12, 0.34],
+            tip: [0.17, 0.45],
         }
     }
 }
