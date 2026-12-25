@@ -95,7 +95,7 @@
         ],
         rows: [
             (what: Pole, line: 3, from: 60, to: 1800, every: 50, sides: [28, -28]),
-            (what: Lantern, line: 3, from: 120, to: 1800, every: 90, sides: [30, -30]),
+            (what: Lantern, line: 3, from: 210, to: 1800, every: 90, sides: [30, -30]),
         ],
         flocks: [
             (at: By(1, 740, 0), height: 55, radius: 50, birds: 8),

@@ -95,8 +95,8 @@
         places: [
             (what: Cross, at: By(0, 36, -50), size: 1.5),
             (what: RimeHut, at: By(2, 36, 52), turn: 95),
-            (what: Needle, at: By(1, 200, 42), size: 28),
-            (what: Needle, at: By(1, 210, -42), size: 30),
+            (what: Needle, at: By(1, 200, 45), size: 28),
+            (what: Needle, at: By(1, 210, -45), size: 30),
             (what: Needle, at: By(1, 640, 38), size: 24),
             (what: Needle, at: By(1, 650, -38), size: 26),
             (what: Icefall, at: By(3, 380, -56), turn: -90, size: 18),

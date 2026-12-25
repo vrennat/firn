@@ -107,9 +107,9 @@
             (what: Chalet, at: At(1960, 2440), turn: 175),
         ],
         rows: [
-            (what: Lantern, line: 3, from: 60, to: 1080, every: 90, sides: [24, -24]),
+            (what: Lantern, line: 3, from: 240, to: 1080, every: 90, sides: [24, -24]),
             (what: Lantern, line: 3, from: 1320, to: 1980, every: 90, sides: [24, -24]),
-            (what: PaperLantern, line: 2, from: 80, to: 1020, every: 80, sides: [24, -24]),
+            (what: PaperLantern, line: 2, from: 240, to: 1020, every: 80, sides: [24, -24]),
             (what: PaperLantern, line: 2, from: 1200, to: 1440, every: 80, sides: [24, -24]),
             (what: PaperLantern, line: 2, from: 1640, to: 1920, every: 80, sides: [24, -24]),
         ],
