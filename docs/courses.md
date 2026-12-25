@@ -22,7 +22,7 @@ stays without any score.
 
 A missed gate costs time and does not end the run, so that a run with one mistake is
 still worth finishing. Two seconds is more than any gate saves: robots that skip one to
-five gates on purpose are 1.5 to 11 s slower than those that make them all.
+five gates on purpose are 1.5 to 9 s slower than those that make them all.
 
 On a race hill the air is still and the snow is firm whatever the weather, so times can
 be compared. The player's first run on Short Fuse was on the storm day, with 11 m/s of wind
@@ -37,15 +37,17 @@ course, measured on 2026-12-24:
 
 | | Finish | Without a miss | Gates missed a run | Time, penalties included | At the gates |
 | --- | --- | --- | --- | --- | --- |
-| Short Fuse | 100 | 17 | 1.9 of 26 | 48.6 to 59.4 s, mean 53.2, standard deviation 2.6 | 43 to 59 km/h |
-| Long Reach | 100 | 37 | 1.1 of 15 | 44.7 to 53.3 s, mean 47.5, standard deviation 2.2 | 48 to 69 km/h |
+| Short Fuse | 100 | 36 | 0.9 of 28 | 49.2 to 58.1 s, mean 52.3, standard deviation 2.0 | 43 to 59 km/h |
+| Long Reach | 100 | 27 | 1.2 of 15 | 44.7 to 53.3 s, mean 47.7, standard deviation 2.0 | 48 to 69 km/h |
 
-On Short Fuse most misses are in the hairpin (gates 12 and 13) and the flush (22 to 24).
-A player who leaves 0.4 m less room at every pole misses 3.3 gates a run.
+On Short Fuse the misses are spread over the whole course, at most one run in ten at any
+gate. A player who leaves 0.4 m less room at every pole misses 1.6 gates a run and gains
+nothing (mean 52.6 s). One who leaves 0.4 m more is 2.2 s slower (54.5 s).
 
 Robots with a steady hand show what a good line is worth. On Short Fuse the closest one
-takes 36.9 s, a wide one 41.0 s, one that lets go of R2 above 58 km/h 43.2 s and one that
-never pushes 46.4 s. Only 49 of 144 make every gate there. On Long Reach it is 36.4 s, and 45.3 s without a push.
+takes 37.6 s, those with 0.4 to 0.8 m more room 40.1 to 42.1 s, and one that never pushes
+47.3 s. Only 55 of 144 make every gate there. On Long Reach it is 36.4 s, and 45.3 s
+without a push.
 
 "Without a miss" goes by the easy rule for gates above.
 
@@ -63,11 +65,11 @@ That is about twice as far as before one turn went into the next at once. The pi
 the speed: in turns of 1.2 to 1.5 s it is 9 m/s on 6°, 15 on 9°, 19 on 12° and 22 on 15°.
 
 Real slalom gates stand about 8 to 13 m apart, under a second a turn. **Short Fuse** has
-19 to 27 m from turn to turn, 32 at the delay gate, and a turn every 1.3 to 2 s, because
-a person also needs a quarter of a second to react. At 18 m on 9° the player above misses
-one gate in six. The course changes its rhythm with the hill: round turns on 9.5°, quick
-ones and a hairpin on 7°, the steep pitch of 11.5° with rounder turns and a delay gate,
-then 7.5° with a flush and two last quick gates. **Long Reach** is a giant slalom with 42
+18.5 to 25 m from turn to turn, 31 at the delay gate, and a turn every 1.3 to 2 s, because
+a person also needs a quarter of a second to react. With 30 gates at 17 to 24 m only 2 of
+40 runs by the player above were clean. The course changes its rhythm with the hill: round
+turns on 9.5°, quick ones and a hairpin on 7°, the steep pitch of 11.5° with rounder turns
+and a delay gate, then 7.5° with a flush and two last quick gates. **Long Reach** is a giant slalom with 42
 to 54 m and a turn every 2.3 to 3 s.
 
 To set gates, take the speed there and give a turn about a fifth more time than the table
@@ -93,8 +95,12 @@ A list in the place's file. Courses stand on the finished ground and never chang
 | Figure | What it is |
 | --- | --- |
 | `Open(count, step, swing, drift)` | Gates across the hill: `step` metres down from turn to turn, `swing` metres across. `drift` moves the course to the left from gate to gate |
-| `Flush(count, step, long)` | Gates in line with the hill, `long` metres from pole to pole. Two make a hairpin, three or more a flush |
+| `Flush(count, step, long, across)` | Gates in line with the hill, `long` metres from pole to pole. Two make a hairpin, three or more a flush. The upper pole stands `across` metres to the side the way leads to |
 | `Delay(step, out)` | A gate on the same side as the one before, `out` metres from the middle |
+
+Leave `across` at 2 or so. With 0 the two poles stand behind each other and look like one
+from behind the skier. The way through is also narrower: with gates 15 m long the player
+missed 27 of 80 hairpin gates at 0 and none at 2.
 
 A change of `step` where the slope changes is a change of rhythm. A course that does
 not fit its run, or a split at a gate that is not there, is named when the file is

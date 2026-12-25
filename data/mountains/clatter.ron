@@ -40,7 +40,7 @@
                 ],
             ),
             (
-                name: "Long Reach", tagline: "Giant slalom. Long turns between panels, twice as fast", level: Red, x: 556, half: 19, drop: 120,
+                name: "Long Reach", tagline: "Giant slalom. Long, faster turns between panels", level: Red, x: 556, half: 19, drop: 120,
                 parts: [
                     Slope(16, 30),
                     Slope(9, 220),

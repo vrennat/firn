@@ -927,10 +927,10 @@ poles bend when they are hit and cost nothing. Time, best time and the split aga
 the best run show only here, and best runs are kept with the settings. Restart goes
 back to the start gate. Gates are data (`courses` in the place's file) and never touch
 the ground or the simulation. The air is still there in every weather. The slalom falls
-100 m on 7 to 11.5° with gates 19 to 32 m apart, about twice as far as real ones: this
+105 m on 7 to 11.5° with gates 18.5 to 31 m apart, about twice as far as real ones: this
 skier gets 2.7 m across in a turn of 1.2 s. Somebody with full stick, a quarter of a
-second late and go held 60% of the time skis it at about 50 km/h and misses two of its
-26 gates. `docs/courses.md` has the measurements.
+second late and go held 60% of the time skis it at about 50 km/h and misses one of its
+28 gates. `docs/courses.md` has the measurements.
 
 A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
 rollover to 38°, a compression, a banked gully, moguls, a powder field over a
