@@ -14,14 +14,19 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Ski up the heap toward the rail | In the last moments the skier is eased sideways over it. Up to about 40 cm or 10° off is made up for |
 | Nothing | On a box the skis stay straight. On thin rails they go across by themselves, and straight again before the end |
 | Tap left or right | On a box: skis across to that side, tap back to straighten. On a thin rail: a small jump that swaps sides |
-| Hold left or right, 0.9 s | Step off that side |
-| Crouch and let go (Space, right stick down) | Pop, with the stick to that side. It counts from touching down to 0.08 s after the end |
+| Hold left or right | Step off after 55% of the estimated slide time, clamped to 0.19–0.42 s |
+| Release Space or flick the right stick from down to up | Pop off. Steer to pick a side. The window runs from contact to 0.08 s after the end |
 | Slow down (S, Shift, left trigger) | Slow down |
 
 Help only ever acts across the way the skier goes, so a rail never adds speed:
 `a_rail_never_pushes_along`. Skis against the side of a rail are stopped or pushed
 off. Only a hit faster than 6 m/s (`trip`) is a fall. All numbers are in
-`grind/tuning.rs`.
+`grind/tuning.rs` except the upper hold time in `skier/tuning.rs`.
+
+Start on Sidecar in Switchyard for five boxes in a row. Third Rail links
+six narrow rails, ending on the 29 m Marathon. For a transfer, try Freight.
+The tests in `crates/firn-world/tests/switchyard.rs` start at the actual
+drop points so each dismount sets up the approach to the next feature.
 
 ## Writing one
 

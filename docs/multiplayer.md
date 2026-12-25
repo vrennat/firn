@@ -117,11 +117,13 @@ lines). Without those flags no port opens and nothing about the network runs.
 
 - **What is sent.** A greeting every 2 s: version, a number for the mountain and
   its snow, the mountain's id, weather, skis and clothes. 20 times a second a
-  pose: at most 471 bytes. With the tracks it is 6.8 kB/s skiing and 8.1 kB/s with falls.
+  pose: at most 471 bytes. With tracks, four 11 s simulations sent 7.35–8.33 kB/s.
   No name.
 - **Tracks.** Each game cuts the track of its own skis out of their poses and sends
   the pieces in numbered messages. The other side says up to which number it has
-  everything, and gets the rest again after half a second. The last ten
+  everything. A live packet can repeat up to two unconfirmed cuts where
+  there is space. A stalled count after 250 ms restarts sending from the
+  first missing cut. A silent peer gets a retry after 500 ms. The last ten
   seconds are kept for that. What somebody skied before the two met is not sent, because
   nobody could check it. While the player is in a menu, up to ten minutes of tracks wait.
   When the friend leaves, what still waits is dropped, and what is pressed stays. One piece is pressed before each
