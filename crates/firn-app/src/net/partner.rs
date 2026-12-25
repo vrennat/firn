@@ -646,6 +646,10 @@ mod tests {
         assert!(!read(&|j| if j < 9 { -1. } else { 1. }));
         assert!(!read(&|j| if j % 2 == 0 { -0.3 } else { 0.3 }));
         assert!(!read(&|j| j as f64 * 0.1));
+        // Just as far as is let in, and a step more.
+        assert!(read(&|j| if j < 9 { 0.6 } else { 0.8 }));
+        assert!(!read(&|j| if j < 9 { 0.5999 } else { 0.8 }));
+        assert!(!read(&|_| -0.8001));
         // The most in runs with falls through moguls.
         assert!(read(&|j| 0.6 - (j.min(4) as f64 * 0.15)));
     }

@@ -46,6 +46,8 @@ const PRESS: f64 = 500.;
 const END: f64 = 0.55;
 /// Between points pressed along a ski, across it, and as it slides sideways, m.
 const ALONG: f64 = 0.04;
+/// A ski that bends and tilts between two cuts sweeps this much more on each side, m.
+const WIDER: f64 = 0.0125;
 const ACROSS: f64 = 0.025;
 const ASIDE: f64 = 0.03;
 /// Snow does not change this close to the player's own skis, m, or where they are
@@ -309,7 +311,7 @@ impl Strip {
             let scraped = mix(&scraped) as f32;
             for i in 0..=points {
                 let s = -back + (back + front) * f64::from(i) / f64::from(points);
-                let half = shape.half_width(s);
+                let half = shape.half_width(s) + WIDER;
                 let middle = at + forward * s - left * (0.5 * bend * s * s);
                 let end = depth[if s < 0. { 3 } else { 4 }];
                 let level = depth[1] + (end - depth[1]) * (s.abs() / END).min(1.);

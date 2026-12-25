@@ -122,8 +122,12 @@ lines). Without those flags no port opens and nothing about the network runs.
   line from the camera to your own skier they fade, and are gone at 0.8 m. For the
   lines from bone to bone, as they are drawn, that is 1 and 0.45 m. In poses that
   skiers take, no part of the mesh is farther than 0.35 m from those lines. That does
-  not hold for every pose somebody could make up. In 400 made-up ones that pass the
-  checks, with skis as bent as is let in, the mesh stayed 12 cm clear of the view.
+  not hold for every pose somebody could make up. A test takes 400 made-up ones that
+  pass the checks, with skis as bent as is let in, and measures the edges of all
+  triangles of whatever is still drawn: they stay 12 cm away from the line from the
+  camera to your own skier. That is with the Carver ski, the clothes a game starts
+  with and two of the detail levels, the middle and the far one. The insides of the
+  triangles, other skis, clothes and details are not measured.
 - **Another mountain or other snow.** The two do not meet, and the corner says
   where the other one is. The connection stays, and they meet once both are in
   the same place. The host does not decide for the guest.
@@ -156,9 +160,11 @@ lines). Without those flags no port opens and nothing about the network runs.
   conversation in the network's thread, before the game sees it. Other clothes or skis are made every 5 s at the
   most, because their meshes take a few milliseconds. Someone new is not seen before
   their own are made.
-- **Who gets the place, and who loses it.** Up to eight callers, two from one address,
-  have a second each to greet. The first who does is the guest, and all others are
-  hung up on until the place is free again, so that no old greeting counts. A guest who has not
+- **Who gets the place, and who loses it.** Up to 32 callers, eight from one address,
+  have a second each to greet. If more come, the one who has waited longest goes. The
+  first who greets is the guest, and new callers are hung up on until the place is free
+  again. A second after calling a greeting counts for nothing. A game of another version
+  is told so and never gets the place. A guest who has not
   greeted again for 8 s is let go, whatever else they send; a game that runs greets
   every 2 s. So is one of whom nothing comes for 5 s. The network's own thread keeps
   this time, so a hidden window changes nothing. The guest calls again every second.
