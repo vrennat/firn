@@ -149,8 +149,6 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         let logbook =
             crate::logbook::Logbook::open_windowed(&file_storage, &window, &cfg, &session, refresh);
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::logbook::attach_wgpu(&gpu.device);
         window.request_redraw();
         Ok(Self {
             window,
@@ -903,6 +901,9 @@ impl ApplicationHandler for App {
                         game.net = net;
                         if smoke {
                             game.toggle_panel();
+                        } else {
+                            // In play an error of the graphics chip is only written down.
+                            crate::logbook::attach_wgpu(&game.gpu.device);
                         }
                         game
                     };

@@ -16,6 +16,9 @@ fn volume_change_and_two_seconds_at_16_7_ms() {
         if i == 481 {
             log.push_str("4000 volume key=level value=0.56 prev=0.50\n");
         }
+        if i == 553 {
+            log.push_str("5200 volume key=level value=0.62 prev=0.56\n");
+        }
         tracker.record(
             Frame {
                 ms,
@@ -67,6 +70,11 @@ fn volume_change_and_two_seconds_at_16_7_ms() {
         "run-1.csv 108.0 fps",
     ] {
         assert!(out.contains(expected), "{out}");
+    }
+    // The second press falls into the same stretch, and before it all was well.
+    let second = out.split("0.56 -> 0.62").nth(1).unwrap();
+    for expected in ["3s before 8.33 ms", "during (2.00s) 16.70 ms"] {
+        assert!(second.contains(expected), "{out}");
     }
 }
 
@@ -121,11 +129,7 @@ fn volume_after_loading_and_a_change_of_pace() {
         fs::write(dir.join(format!("sessions/session-{id}.log")), log).unwrap();
     }
     let out = report(&dir).unwrap();
-    if std::env::var_os("FIRN_KEEP_VOLUME_FIXTURE").is_some() {
-        println!("{}", dir.display());
-    } else {
-        fs::remove_dir_all(dir).unwrap();
-    }
+    fs::remove_dir_all(dir).unwrap();
     for expected in [
         "3s before 8.33 ms",
         "3s before 13.33 ms",

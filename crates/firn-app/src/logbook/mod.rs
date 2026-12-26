@@ -234,6 +234,7 @@ impl Logbook {
             self.start = start;
             self.sink.send(Msg::Run(
                 ms,
+                writer::unix_ms(),
                 format!(
                     "place={} drop={} again={again} tick={}",
                     game.ride.place(),

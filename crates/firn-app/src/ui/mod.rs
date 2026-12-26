@@ -118,9 +118,11 @@ impl UiOverlay {
             && let Some(state) = &mut self.winit_state
         {
             let raw = state.egui_input_mut().take();
-            let _ = self.ctx.run_pass(raw, |ctx| {
+            let mut output = self.ctx.run_pass(raw, |ctx| {
                 book.show(ctx, &self.theme, game, Default::default(), None);
             });
+            // Nothing is drawn any more, and egui asserts that textures are not lost.
+            output.textures_delta.clear();
         }
     }
 
