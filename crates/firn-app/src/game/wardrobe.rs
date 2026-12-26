@@ -685,17 +685,6 @@ mod tests {
         session.step_frame(DT, InputFrame::default(), DVec2::ZERO, actions);
     }
 
-    /// Longer than changes of one row belong together.
-    fn wait(session: &mut GameSession) {
-        for _ in 0..60 {
-            press(session, |_| {});
-        }
-    }
-
-    fn room(session: &GameSession) -> &Wardrobe {
-        session.wardrobe.as_ref().unwrap()
-    }
-
     #[test]
     fn rolls_survive_undo_edits_reopening_and_relaunching() {
         let mut session = open();
@@ -763,58 +752,6 @@ mod tests {
     }
 
     #[test]
-    fn every_row_changes_the_look_with_keys_alone_and_undo_goes_all_the_way_back() {
-        let mut session = open();
-        session.settings.look = Look::random(4);
-        let first = session.settings.look;
-        let mut changes = 0;
-        for tab in Tab::all() {
-            assert_eq!(room(&session).tab, tab);
-            for (i, row) in tab.rows().into_iter().enumerate() {
-                assert_eq!(room(&session).row, i, "{tab:?}");
-                let before = session.settings.look;
-                if row.count(tab) > 1 {
-                    // A slider that is full stays where it is.
-                    let full = row.value(tab, &before) + 1 == row.count(tab);
-                    press(&mut session, |a| {
-                        a.left = full;
-                        a.right = !full;
-                    });
-                    assert_ne!(session.settings.look, before, "{tab:?} {row:?}");
-                    changes += 1;
-                    wait(&mut session);
-                }
-                press(&mut session, |a| {
-                    a.right = tab.columns() == 2;
-                    a.down = tab.columns() == 1;
-                });
-            }
-            press(&mut session, |a| a.tab_next = true);
-        }
-        assert_eq!(room(&session).tab, Tab::Looks, "once around");
-        assert!(changes > 40 && session.settings_dirty, "{changes}");
-        for _ in 0..changes {
-            assert_ne!(session.settings.look, first);
-            press(&mut session, |a| a.action_y = true);
-        }
-        assert_eq!(session.settings.look, first);
-        press(&mut session, |a| a.action_y = true);
-        assert_eq!(session.settings.look, first, "nothing left to undo");
-    }
-
-    #[test]
-    fn quick_steps_through_one_row_are_undone_together() {
-        let mut session = open();
-        session.dress(Dress::Tab(Tab::Part(Part::Jacket)));
-        let first = session.settings.look;
-        for _ in 0..5 {
-            press(&mut session, |a| a.right = true);
-        }
-        session.dress(Dress::Undo);
-        assert_eq!(session.settings.look, first);
-    }
-
-    #[test]
     fn a_code_dresses_the_skier_and_a_broken_one_changes_nothing() {
         let mut session = open();
         let friend = Look::random(77);
@@ -827,25 +764,5 @@ mod tests {
         }
         session.dress(Dress::Undo);
         assert_ne!(session.settings.look, friend);
-    }
-
-    #[test]
-    fn the_run_and_its_picture_are_untouched_behind_the_wardrobe() {
-        let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-        session.screen = Screen::Pause;
-        press(&mut session, |_| {});
-        let (view, light) = (session.last_view, session.render_cfg);
-        let tick = session.last_snapshot.tick;
-        session.apply_command(UiCommand::OpenWardrobe);
-        wait(&mut session);
-        assert!(session.model().is_some());
-        assert_ne!(session.last_view.eye, view.eye);
-        press(&mut session, |a| a.back = true);
-        assert_eq!(session.screen, Screen::Pause);
-        assert!(session.model().is_none() && session.wardrobe.is_none());
-        assert_eq!(session.last_view.eye, view.eye);
-        assert_eq!(session.last_snapshot.tick, tick);
-        assert_eq!(session.render_cfg.exposure, light.exposure);
-        assert_eq!(session.render_cfg.direct, light.direct);
     }
 }

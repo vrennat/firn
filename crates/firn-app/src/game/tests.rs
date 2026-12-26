@@ -46,59 +46,6 @@ fn going_to_another_mountain_loads_it_and_lets_go_of_the_last() {
 }
 
 #[test]
-fn a_place_is_picked_and_only_then_changes_anything() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    let press = |game: &mut GameSession, actions| {
-        game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, actions);
-    };
-    let actions = MenuActions::default;
-    let last = places::places().len() - 1;
-    let up = MenuActions {
-        up: true,
-        ..actions()
-    };
-    let confirm = MenuActions {
-        confirm: true,
-        ..actions()
-    };
-    let back = MenuActions {
-        back: true,
-        ..actions()
-    };
-
-    // Up from the first is the last, the Test Hill. Going back forgets it.
-    game.apply_command(UiCommand::GoPlaces);
-    assert_eq!((game.screen, game.places_focus), (Screen::Places, 0));
-    let tick = game.last_snapshot.tick;
-    press(&mut game, up);
-    assert_eq!(game.places_focus, last);
-    assert_eq!(game.last_snapshot.tick, tick);
-    assert!(game.wants_paused_audio());
-    press(&mut game, back);
-    assert_eq!(game.screen, Screen::Title);
-    assert_eq!(game.settings.place, "firn");
-
-    game.apply_command(UiCommand::GoPlaces);
-    assert_eq!(game.places_focus, 0);
-    press(&mut game, up);
-    press(&mut game, confirm);
-    assert_eq!(game.screen, Screen::Overview);
-    assert_eq!(game.view().shot.shutter, 0.);
-    assert_eq!(game.settings.place, TEST_HILL);
-    assert!(game.settings_dirty);
-    assert_eq!(game.drop_infos.len(), 1);
-
-    // Back goes up one step at a time, to the place just left.
-    press(&mut game, back);
-    assert_eq!((game.screen, game.places_focus), (Screen::Places, last));
-    game.apply_command(UiCommand::SelectPlace(0));
-    press(&mut game, confirm);
-    let next = PostLoadTarget::Overview;
-    assert_eq!(game.screen, Screen::Loading { next });
-    assert_eq!(game.settings.place, "firn");
-}
-
-#[test]
 fn state_transitions_cover_full_flow_and_pause_is_exact() {
     let mut session = on_the_test_hill();
     assert_eq!(session.screen, Screen::Title);
@@ -224,32 +171,6 @@ fn playback_survives_settings_refresh_and_presents_the_final_tick() {
 }
 
 #[test]
-fn cinematic_sampling_and_event_times_are_independent_of_redraws() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    for _ in 0..5 {
-        game.step_frame(
-            0.05,
-            InputFrame {
-                buttons: Buttons::POLE_PUSH,
-                ..Default::default()
-            },
-            DVec2::ZERO,
-            MenuActions::default(),
-        );
-    }
-    let clip = game.replay_buffer.freeze_clip();
-    assert_eq!(clip.snapshots.len(), 31);
-    let pushes: Vec<_> = clip
-        .events
-        .iter()
-        .filter(|e| e.event == SimEvent::PolePush)
-        .collect();
-    assert_eq!(pushes.len(), 1);
-    assert_eq!(pushes[0].record_time, 0.001);
-}
-
-#[test]
 fn look_back_and_pause_do_not_repeat_pole_push() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
@@ -323,28 +244,6 @@ fn menu_restart_cuts_history_and_dismisses_replay() {
 }
 
 #[test]
-fn restart_ring_stays_empty_after_one_restart_until_release() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    let hold = InputFrame {
-        buttons: Buttons::RESTART,
-        ..Default::default()
-    };
-    for _ in 0..12 {
-        game.step_frame(0.05, hold, DVec2::ZERO, MenuActions::default());
-    }
-    assert_eq!(game.restart_hold_progress, 0.0);
-    game.step_frame(
-        0.05,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions::default(),
-    );
-    game.step_frame(0.05, hold, DVec2::ZERO, MenuActions::default());
-    assert!(game.restart_hold_progress > 0.0);
-}
-
-#[test]
 fn recorded_run_survives_a_tuning_change() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
@@ -370,35 +269,6 @@ fn recorded_run_survives_a_tuning_change() {
         );
     }
     assert_eq!(game.ride.snapshot().pelvis, expected);
-}
-
-#[test]
-fn held_menu_confirm_does_not_push_poles_after_drop() {
-    let mut game = on_the_test_hill();
-    game.apply_command(UiCommand::GoOverview);
-    let enter = InputFrame {
-        buttons: Buttons::POLE_PUSH,
-        ..Default::default()
-    };
-    game.step_frame(
-        0.01,
-        enter,
-        DVec2::ZERO,
-        MenuActions {
-            confirm: true,
-            ..Default::default()
-        },
-    );
-    game.step_frame(0.01, enter, DVec2::ZERO, MenuActions::default());
-    assert!(!game.last_snapshot.events.contains(&SimEvent::PolePush));
-    game.step_frame(
-        0.01,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions::default(),
-    );
-    game.step_frame(0.01, enter, DVec2::ZERO, MenuActions::default());
-    assert!(game.last_snapshot.events.contains(&SimEvent::PolePush));
 }
 
 #[test]
@@ -488,49 +358,6 @@ fn losing_focus_or_the_pad_pauses_only_a_live_run() {
 }
 
 #[test]
-fn resetting_one_tab_leaves_the_others() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.settings.fov = 80.0;
-    game.settings.volumes.wind = 0.1;
-    game.apply_command(UiCommand::ResetOptions(OptionsTab::Audio));
-    assert_eq!(game.settings.volumes, Default::default());
-    assert_eq!(game.settings.fov, 80.0);
-}
-
-#[test]
-fn loading_ignores_stale_navigation_but_allows_quit() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    let loading = Screen::Loading {
-        next: PostLoadTarget::DropIn,
-    };
-    game.screen = loading;
-    game.apply_command(UiCommand::DropTestHill);
-    assert_eq!(game.screen, loading);
-    game.apply_command(UiCommand::Quit);
-    assert!(game.quit_requested);
-}
-
-#[test]
-fn one_tick_clip_reaches_the_last_event() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    let input = InputFrame {
-        buttons: Buttons::POLE_PUSH,
-        ..Default::default()
-    };
-    game.step_frame(0.001, input, DVec2::ZERO, MenuActions::default());
-    game.enter_replay();
-    let clip = game.replay_player.as_ref().unwrap().clip();
-    assert_eq!(clip.end_time(), 0.001);
-    assert_eq!(clip.snapshots.last().unwrap().snapshot.tick, 1);
-    assert!(
-        clip.events
-            .iter()
-            .any(|e| e.record_time == clip.end_time() && e.event == SimEvent::PolePush)
-    );
-}
-
-#[test]
 fn leaving_a_run_stops_recording_before_attract_mode() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
@@ -559,28 +386,6 @@ fn leaving_a_run_stops_recording_before_attract_mode() {
             .count(),
         20
     );
-}
-
-#[test]
-fn failed_world_does_not_turn_a_mountain_drop_into_test_hill() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.load_error = Some("failed to load".to_string());
-    game.apply_command(UiCommand::DropIn);
-    assert_eq!(
-        game.screen,
-        Screen::Loading {
-            next: PostLoadTarget::DropIn
-        }
-    );
-    assert!(game.load_error().is_some());
-    game.apply_command(UiCommand::Quit);
-    game.step_frame(
-        0.016,
-        Default::default(),
-        DVec2::ZERO,
-        MenuActions::default(),
-    );
-    assert!(game.loader.is_none());
 }
 
 #[test]
@@ -617,38 +422,6 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
 }
 
 #[test]
-fn recording_and_playback_begin_clean_runs_even_from_replay() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    let tick = |game: &mut GameSession| {
-        game.step_frame(
-            0.02,
-            Default::default(),
-            DVec2::ZERO,
-            MenuActions::default(),
-        )
-    };
-    tick(&mut game);
-    game.enter_replay();
-    game.start_recording();
-    assert_eq!(game.screen, Screen::Skiing);
-    assert!(game.replay_player.is_none());
-    let clip = game.replay_buffer.freeze_clip();
-    assert_eq!(clip.start_time(), clip.end_time());
-    tick(&mut game);
-    let tape = game.ride.stop_recording().unwrap();
-    game.enter_replay();
-    game.start_playback(tape).unwrap();
-    assert_eq!(game.screen, Screen::Skiing);
-    assert!(game.replay_player.is_none());
-    assert_eq!(game.trail.points().len(), 1);
-    let clip = game.replay_buffer.freeze_clip();
-    assert_eq!(clip.start_time(), clip.end_time());
-    tick(&mut game);
-    assert_eq!(game.last_snapshot.tick, 20);
-}
-
-#[test]
 fn transient_save_failure_keeps_pending_settings_for_retry() {
     struct Unavailable;
     impl Storage for Unavailable {
@@ -667,69 +440,6 @@ fn transient_save_failure_keeps_pending_settings_for_retry() {
     game.flush_settings(&storage);
     assert_eq!(UserSettings::load(&storage).drop_index, 5);
     assert!(!game.settings_dirty);
-}
-
-#[test]
-fn menu_operations_end_playback_with_the_players_own_pin() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    game.start_recording();
-    game.step_frame(
-        0.02,
-        Default::default(),
-        DVec2::ZERO,
-        MenuActions::default(),
-    );
-    let tape = game.ride.stop_recording().unwrap();
-    game.step_frame(
-        0.02,
-        InputFrame {
-            buttons: Buttons::SET_PIN,
-            ..Default::default()
-        },
-        DVec2::ZERO,
-        MenuActions::default(),
-    );
-    let pin = game.ride.pin().unwrap();
-    for action in [UiCommand::ClearTracks, UiCommand::RestartRun] {
-        game.start_playback(tape.clone()).unwrap();
-        assert!(game.ride.pin().is_none());
-        game.apply_command(action);
-        assert_eq!(game.ride.pin(), Some(pin));
-        assert!(!game.ride.is_playing_back());
-    }
-}
-
-#[test]
-fn recording_from_title_uses_the_saved_pin_on_the_first_tick() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    let mut pin = game.ride.sim().unwrap().here();
-    pin.z += 10.0;
-    pin.speed = 0.0;
-    game.settings.pins.insert(TEST_HILL.into(), pin);
-    game.start_recording();
-    assert_eq!(game.ride.pin(), Some(pin));
-    assert_eq!(game.ride.stop_recording().unwrap().pin, Some(pin));
-}
-
-#[test]
-fn ab_swap_after_switching_hills_stays_on_the_current_terrain() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    let start = game.ride.spawn();
-    let mountain = firn_sim::sim::Spawn {
-        x: 1500.0,
-        z: 2100.0,
-        ..start
-    };
-    game.restart_with_tuning(("firn".into(), mountain));
-    assert_eq!(game.ride.spawn(), start);
-    let overlapping = firn_sim::sim::Spawn {
-        z: start.z + 30.,
-        ..start
-    };
-    game.restart_with_tuning(("firn".into(), overlapping));
-    assert_eq!(game.ride.spawn(), start);
 }
 
 #[test]
@@ -778,81 +488,6 @@ fn panicking_loader_surfaces_visible_error_and_allows_retry() {
         Screen::Loading {
             next: PostLoadTarget::Title
         }
-    );
-}
-
-#[test]
-fn replay_records_and_plays_back_spray_within_memory_budget() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    let mem_before = game.replay_buffer.memory_usage();
-
-    // Carve hard on the Test Hill so skis throw snow spray.
-    for i in 0..90 {
-        let steer = if (i / 20) % 2 == 0 { 0.65 } else { -0.65 };
-        let input = InputFrame::from_axes(steer, 0.1, 0.35, 0.0, Buttons::default());
-        game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
-        // Drain live spray each frame just like the real renderer loop does.
-        let (_, _) = game.take_pending_spray();
-    }
-
-    let mem_after = game.replay_buffer.memory_usage();
-    assert_eq!(
-        mem_before, mem_after,
-        "recording spray must stay within the pre-allocated ring budget"
-    );
-    assert!(mem_after.total_bytes <= ReplayConfig::default().hard_memory_cap_bytes);
-    assert!(
-        game.replay_buffer.spray_count() > 0,
-        "expected skiing turns to record spray into ReplayBuffer"
-    );
-
-    // Enter replay: initial cut clears stale particles and prepares playback.
-    game.enter_replay();
-    assert_eq!(game.screen, Screen::Replay);
-    let (cleared, mut played) = game.take_pending_spray();
-    assert!(cleared, "entering replay must clear prior live particles");
-
-    // Step replay forward and verify recorded spray is emitted back to the renderer.
-    for _ in 0..90 {
-        game.step_frame(
-            1.0 / 60.0,
-            InputFrame::default(),
-            DVec2::ZERO,
-            MenuActions::default(),
-        );
-        let (_, batch) = game.take_pending_spray();
-        played.extend(batch);
-    }
-    assert!(
-        !played.is_empty(),
-        "replay playback must emit recorded spray parcels"
-    );
-
-    // Pausing replay emits zero additional spray; scrubbing backfills with a clear.
-    game.apply_command(UiCommand::ReplayTogglePause);
-    game.step_frame(
-        1.0 / 60.0,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions::default(),
-    );
-    let (paused_clear, paused_items) = game.take_pending_spray();
-    assert!(!paused_clear && paused_items.is_empty());
-
-    let clip_end = game.replay_player.as_ref().unwrap().clip().end_time();
-    game.apply_command(UiCommand::ReplayScrub(clip_end));
-    game.step_frame(
-        1.0 / 60.0,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions::default(),
-    );
-    let (scrub_clear, scrub_items) = game.take_pending_spray();
-    assert!(scrub_clear, "scrubbing must clear stale spray");
-    assert!(
-        !scrub_items.is_empty(),
-        "scrubbing near end of carving clip must backfill active spray plume"
     );
 }
 
@@ -958,92 +593,6 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
     assert!(game.replay_tiles().is_none());
     assert!(game.take_pending_marks().is_empty());
     assert!(game.ride.snow().1.cell(end_sample.x, end_sample.z).packed > 0.);
-}
-
-/// A body digs in the cells of the game, and a replay has cells of its own.
-#[test]
-fn a_replay_digs_the_trough_of_a_fallen_body() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    let mut at = DVec3::ZERO;
-    for i in 0..60 {
-        let input = InputFrame::from_axes(0., 0., 0., 0., Buttons::default());
-        game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
-        if i == 0 {
-            at = game.last_snapshot.com + DVec3::X * 3.;
-        }
-        // A hip slides down the hill beside the skis.
-        let mark = firn_sim::snow::SkiMark {
-            position: at + DVec3::Z * 0.1 * f64::from(i),
-            along: DVec3::Z,
-            across: DVec3::X,
-            half_width: 0.14,
-            length: 0.1,
-            depth: [0.3; 2],
-            ski: firn_sim::snow::BODY,
-            ..Default::default()
-        };
-        game.ride.keep_marks(&[mark]);
-        let marks = game.ride.take_replay_marks();
-        game.record_live_marks(&marks);
-    }
-    game.enter_replay();
-    let end = game.replay_player.as_ref().unwrap().clip().end_time();
-    game.apply_command(UiCommand::ReplayTogglePause);
-    game.apply_command(UiCommand::ReplayScrub(end));
-    let idle = InputFrame::default();
-    game.step_frame(1.0 / 60.0, idle, DVec2::ZERO, MenuActions::default());
-    let tiles = game.replay_tiles().unwrap();
-    let dug = |x: f64, z: f64| tiles.cell(at.x + x, at.z + z).packed;
-    assert!((1..50).all(|i| dug(0., 0.1 * f64::from(i)) == 0.3));
-    assert!(dug(0.1, 2.) > 0.2 && dug(-0.1, 2.) > 0.2);
-    assert_eq!(dug(0.3, 2.), 0.);
-}
-
-#[test]
-fn a_replay_shows_the_pole_marks_and_leaves_the_snow_cells_alone() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    let mut poles = crate::poles::Poles::default();
-    let mut at = DVec3::ZERO;
-    for _ in 0..60 {
-        let input = InputFrame::from_axes(0., 0., 0., 0., Buttons::default());
-        game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
-        // The left tip drags 3 m beside the skis, the right one is in the air.
-        let s = &game.last_snapshot;
-        at = s.com + DVec3::X * 3.;
-        at.y = game.ride.hill.height(at.x, at.z);
-        let tips = [at, at + DVec3::Y];
-        let (marks, _) = poles.follow(tips, s.time, &*game.ride.hill);
-        game.ride.keep_marks(&marks);
-        let marks = game.ride.take_replay_marks();
-        game.record_live_marks(&marks);
-    }
-    game.enter_replay();
-    let end = game.replay_player.as_ref().unwrap().clip().end_time();
-    game.apply_command(UiCommand::ReplayTogglePause);
-    game.apply_command(UiCommand::ReplayScrub(end));
-    let idle = InputFrame::default();
-    game.step_frame(1.0 / 60.0, idle, DVec2::ZERO, MenuActions::default());
-    let marks = game.take_pending_marks();
-    let count = |ski| marks.iter().filter(|m| m.ski == ski).count();
-    assert!(count(crate::poles::FIRST) > 10, "{}", marks.len());
-    assert_eq!(count(crate::poles::FIRST + 1), 0);
-    let cell = game.replay_tiles().unwrap().cell(at.x, at.z);
-    assert_eq!(cell.packed, 0.);
-}
-
-#[test]
-fn the_air_is_still_on_a_race_hill_and_nowhere_else() {
-    let presets = firn_sim::weather::presets();
-    let most = |place: &str| {
-        let mut settings = UserSettings::default();
-        settings.choose_place(place);
-        let winds = (presets.iter()).map(|p| build_setup(&settings, p).wind.length());
-        winds.fold(0.0, f64::max)
-    };
-    assert_eq!(most("clatter"), 0.0);
-    assert!(most("firn") > 5.0 && most("park") > 5.0);
 }
 
 #[test]

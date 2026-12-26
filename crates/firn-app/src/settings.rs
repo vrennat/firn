@@ -978,25 +978,24 @@ mod tests {
     }
 
     #[test]
-    fn nested_duplicate_does_not_discard_schema_protection() {
-        let s = UserSettings::from_ron_recover(
-            "(schema_version: 19, volumes: (wind: 0.1, wind: 0.5, snow: bad), fov: 75.0)",
-        );
-        assert_eq!(s.schema_version, 19);
-        assert_eq!(s.fov, 75.);
-        assert_eq!(s.volumes.wind, 0.5);
-        assert!(s.save(&MemoryStorage::default()).is_err());
-    }
-
-    #[test]
     fn truncated_settings_keep_complete_fields_and_version() {
-        let s = UserSettings::from_ron_recover("(schema_version: 19, fov: 78.0, rumble: ");
-        assert_eq!(s.schema_version, 19);
-        assert_eq!(s.fov, 78.0);
+        for (text, fov) in [
+            (
+                "(schema_version: 19, volumes: (wind: 0.1, wind: 0.5, snow: bad), fov: 75.0)",
+                75.,
+            ),
+            ("(schema_version: 19, fov: 78.0, rumble: ", 78.),
+        ] {
+            let s = UserSettings::from_ron_recover(text);
+            assert_eq!((s.schema_version, s.fov), (19, fov), "{text}");
+            assert!(s.save(&MemoryStorage::default()).is_err(), "{text}");
+            if text.contains("wind") {
+                assert_eq!(s.volumes.wind, 0.5);
+            }
+        }
         let s =
             UserSettings::from_ron_recover("(fov: 70.0, hud: invalid, rumble: 0.25, fov: 79.0)");
-        assert_eq!(s.rumble, 0.25);
-        assert_eq!(s.fov, 79.0);
+        assert_eq!((s.rumble, s.fov), (0.25, 79.));
     }
 
     #[test]
@@ -1049,6 +1048,19 @@ mod tests {
         // Corrupt fields fall back cleanly to defaults.
         assert_eq!(recovered.fov, def.fov);
         assert_eq!(recovered.volumes.wind, def.volumes.wind);
+
+        let recovered = UserSettings::from_ron_recover("{{{not valid ron at all!!!");
+        assert_eq!(recovered, UserSettings::default());
+
+        let settings = UserSettings::from_ron_recover(
+            "(custom_weather:(wind_ms: 12.0, sun: NaN), rumble: 0.4)",
+        );
+        assert_eq!(settings.custom_weather.wind_ms, 12.0);
+        assert_eq!(settings.custom_weather.sun, CustomWeather::default().sun);
+        assert_eq!(settings.rumble, 0.4);
+        let mut bad = UserSettings::default();
+        bad.custom_weather.wind_ms = f64::NAN;
+        assert!(bad.sanitized().custom_weather.wind_ms.is_finite());
     }
 
     #[test]
@@ -1077,12 +1089,6 @@ mod tests {
             assert_eq!(read.fov, 63., "{broken}");
             assert_eq!(read.look, read.look.sanitized(), "{broken}");
         }
-    }
-
-    #[test]
-    fn completely_corrupt_file_falls_back_to_defaults() {
-        let recovered = UserSettings::from_ron_recover("{{{not valid ron at all!!!");
-        assert_eq!(recovered, UserSettings::default());
     }
 
     #[test]
@@ -1153,18 +1159,5 @@ mod tests {
         std::fs::remove_dir(store.dir).unwrap();
         assert_eq!(saved.as_deref(), Some("ours"));
         assert_eq!(original.as_deref(), Some("in progress"));
-    }
-
-    #[test]
-    fn partial_custom_weather_keeps_valid_fields_and_replaces_nan() {
-        let settings = UserSettings::from_ron_recover(
-            "(custom_weather:(wind_ms: 12.0, sun: NaN), rumble: 0.4)",
-        );
-        assert_eq!(settings.custom_weather.wind_ms, 12.0);
-        assert_eq!(settings.custom_weather.sun, CustomWeather::default().sun);
-        assert_eq!(settings.rumble, 0.4);
-        let mut bad = UserSettings::default();
-        bad.custom_weather.wind_ms = f64::NAN;
-        assert!(bad.sanitized().custom_weather.wind_ms.is_finite());
     }
 }

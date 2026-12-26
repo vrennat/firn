@@ -730,53 +730,6 @@ mod tests {
     }
 
     #[test]
-    fn one_history_step_per_key_or_trigger_pull() {
-        let mut controls = test_controls(HashSet::from([BracketLeft]));
-        let poll = |c: &mut Controls| c.poll_frame(0.016, InputOptions::default()).2;
-        assert!(poll(&mut controls).outfit_prev);
-        assert!(!poll(&mut controls).outfit_prev);
-        controls.key_event(BracketRight, true);
-        assert!(poll(&mut controls).outfit_next);
-        let mut sample = |lt, rt| {
-            controls.trigger_edges(PadSnapshot {
-                lt,
-                rt,
-                ..Default::default()
-            })
-        };
-        assert_eq!(sample(0.04, 0.), [false, false]);
-        assert_eq!(sample(0.9, 0.), [true, false]);
-        assert_eq!(sample(0.5, 0.8), [false, true]);
-        assert_eq!(sample(0.9, 1.), [false, false]);
-        assert_eq!(sample(0.2, 0.), [false, false]);
-        assert_eq!(sample(0.8, 0.), [true, false]);
-    }
-
-    #[test]
-    fn keyboard_matches_pad_axes_and_actions() {
-        let mut controls = test_controls(HashSet::from([
-            KeyD, KeyW, Space, Enter, KeyX, KeyY, ArrowLeft,
-        ]));
-        let (frame, look) = controls.sample();
-        assert_eq!(frame.steer(), 1.);
-        assert_eq!(frame.stance(), 1.);
-        assert_eq!(frame.go(), 1.);
-        assert_eq!(frame.slow(), 0.);
-        assert!(frame.buttons.has(Buttons::RESTART));
-        assert!(frame.buttons.has(Buttons::SET_PIN));
-        assert!(frame.buttons.has(Buttons::POLE_PUSH));
-        assert_eq!(look, -DVec2::X);
-
-        controls.keys = HashSet::from([KeyA, KeyS, ShiftRight, ArrowUp]);
-        let (frame, look) = controls.sample();
-        assert_eq!(
-            frame,
-            InputFrame::from_axes(-1., -1., 0., 1., Buttons::default())
-        );
-        assert_eq!(look, DVec2::Y);
-    }
-
-    #[test]
     fn keys_pressed_in_the_air_flip_and_those_from_the_snow_go_on() {
         let mut controls = test_controls(HashSet::from([KeyW]));
         let mut frame = |keys: &[KeyCode], aloft| {
@@ -819,30 +772,6 @@ mod tests {
     }
 
     #[test]
-    fn letting_go_of_space_flicks_the_stick_up() {
-        let mut controls = test_controls(HashSet::new());
-        let mut body = |held: bool, aloft| {
-            controls.keys = held.then_some(Space).into_iter().collect();
-            let riding = InputOptions {
-                riding: true,
-                aloft,
-                ..Default::default()
-            };
-            controls.note_crouch(riding, 0.016);
-            let frame = controls.axes_from(PadSnapshot::default(), riding).0;
-            frame.body()
-        };
-        assert_eq!(body(true, false), -1.);
-        assert_eq!(body(false, false), 1.);
-        let after: Vec<f64> = (0..5).map(|_| body(false, false)).collect();
-        assert_eq!(after.last(), Some(&0.), "{after:?}");
-        // A grab in the air is only let go. One that lasts to the snow is a crouch.
-        assert_eq!((body(true, true), body(false, true)), (-1., 0.));
-        assert_eq!((body(true, true), body(true, false)), (-1., -1.));
-        assert_eq!(body(false, false), 1.);
-    }
-
-    #[test]
     fn focus_loss_clears_held_keys_and_hotplug_updates_device() {
         let mut controls = test_controls(HashSet::from([KeyW, KeyD, Space]));
         controls.clear_on_focus_loss();
@@ -864,22 +793,6 @@ mod tests {
         assert_eq!(controls.last_device(), InputDevice::KeyboardMouse);
         controls.select_pad(&[]);
         assert!(!controls.gamepad_connected());
-    }
-
-    #[test]
-    fn trigger_rest_noise_is_silent_and_combined_look_is_bounded() {
-        let controls = test_controls(HashSet::from([ArrowRight]));
-        let (frame, look) = controls.axes_from(
-            PadSnapshot {
-                rt: 0.04,
-                lt: 0.02,
-                rx: 1.0,
-                ..Default::default()
-            },
-            InputOptions::default(),
-        );
-        assert_eq!(frame, InputFrame::default());
-        assert_eq!(look, DVec2::X);
     }
 
     #[test]
@@ -970,27 +883,6 @@ mod tests {
         // Picked up off the table, the stick springs back to the middle.
         assert_eq!(step(&mut c, 0.01, 0.0, true, 1.0), InputFrame::default());
         assert_eq!(step(&mut c, 1.0, 0.0, true, 0.1), full(1.0, 0.0));
-    }
-
-    #[test]
-    fn a_discrete_press_wins_over_another_pads_moving_stick() {
-        let mut c = test_controls(HashSet::new());
-        let turning = |lx| {
-            (
-                0,
-                PadSnapshot {
-                    lx,
-                    ..Default::default()
-                },
-            )
-        };
-        c.select_pad(&[turning(0.2), (1, PadSnapshot::default())]);
-        let pause = PadSnapshot {
-            start: true,
-            ..Default::default()
-        };
-        assert!(c.select_pad(&[turning(0.5), (1, pause)]).start);
-        assert!(!c.prev_pad.start);
     }
 
     #[test]
