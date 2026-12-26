@@ -568,30 +568,40 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
         vec2u(0,0),vec2u(1,1),vec2u(0,1))[i%6u];
     let uv = vec2f(cell+corner)/vec2f(8.,6.) - 1.;
     let size = min(1.,sqrt(head.w*.12));
-    let offset = uv * vec2f(.89,.79) * (.68+.32*size);
-    let h = .19*size*swell(uv,f32(id)*2.39,frame.eye.w);
+    let span = vec2f(.89,.79) * (.68+.32*size);
+    let offset = uv * span;
+    let phase = f32(id)*2.39;
+    let h = .19*size*swell(uv,phase,frame.eye.w);
     let xz = head.xz + across*offset.x + along*(offset.y-.09);
     let bed = slideBed(xz);
     let rise = select(h, .6*h-.065, shadow);
     let p = vec3f(xz.x,bed.x+rise,xz.y);
-    return Front(onScreen(p),p,bed.yz,h);
+    // Interpolate the slope of the swell instead of lighting each
+    // triangle separately. At the edge only the bed normal remains.
+    var slope = bed.yz;
+    if !shadow && h > 0. {
+        let dx = swell(uv+vec2f(.06,0.),phase,frame.eye.w) - swell(uv-vec2f(.06,0.),phase,frame.eye.w);
+        let dy = swell(uv+vec2f(0.,.06),phase,frame.eye.w) - swell(uv-vec2f(0.,.06),phase,frame.eye.w);
+        let tilt = .19*size*vec2f(dx,dy)/(.12*span);
+        slope += (across*tilt.x+along*tilt.y)*(.63*smoothstep(.0,.12,h));
+    }
+    return Front(onScreen(p),p,slope,h);
 }
 
 @fragment fn front_paint(f: Front) -> Paint {
-    let face = normalize(cross(dpdy(f.p),dpdx(f.p)));
-    let ground = normalize(vec3f(-f.slope.x,1.,-f.slope.y));
-    let weight = smoothstep(.005,.14,f.height);
-    let n = normalize(mix(ground,select(face,-face,face.y<0.),weight*.65));
+    let n = normalize(vec3f(-f.slope.x,1.,-f.slope.y));
+    let weight = smoothstep(.005,.18,f.height);
     // Let the actual bed show through the thinning edge. The same
     // powder albedo, diffuse sun and bounced skylight as snow.wgsl.
-    let samples = covered(weight,hash(floor(f.pos.xy)));
+    let grain = hash(floor(f.pos.xy));
+    let samples = covered(weight*(.89+.10*grain),grain);
     if samples == 0u {discard;}
     let lit = softSunlight(f.p,n,.5);
     let sky = frame.ambient.rgb*skyOn(n)
         + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*daylight();
     let key = frame.direct.rgb * sunOn(dot(n,frame.sun.xyz)) * lit;
     let snow = vec3f(.89,.972,1.)*(sky+key+warmLamps(f.p,n,.07));
-    return Paint(vec4f(air(f.p,snow*(1.-.12*weight)),0.),samples);
+    return Paint(vec4f(air(f.p,snow*(1.-.11*weight)),0.),samples);
 }
 
 // Turn over loose chips as the sliding snow runs beneath them. Keep
@@ -612,7 +622,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let age = fract(cycle);
     let random = fract(seed*vec3f(43.3,19.7,71.5) + floor(cycle)*vec3f(.39,.61,.77));
     let size = min(1.,sqrt(head.w*.12));
-    let radius = (.015+.052*seed.x*seed.x)*(.7+.3*size);
+    let radius = (.014+.048*seed.x*seed.x)*(.7+.3*size);
     let side = (random.y-.5)*1.41 + (random.z-.5)*age*.26;
     // A few clods shed speed and settle. The derivative of the lag
     // reaches the speed of the front, leaving these at rest in the cut.
@@ -621,7 +631,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let slowing = max(0.,age-.25);
     let drift = min(slowing,.50);
     let lag = select(.33*age,length(velocity)*seconds*(drift*drift+slowing-drift),shed);
-    let off = vec2f(side,.42-.61*random.z) * (.68+.32*size) - vec2f(0.,lag);
+    let off = vec2f(side,.56-.81*random.z) * (.68+.32*size) - vec2f(0.,lag);
     let xz = head.xz + across*off.x + along*(off.y-.09);
     let bed = slideBed(xz);
     let uv = off / (vec2f(.89,.79)*(.68+.32*size));
@@ -640,7 +650,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let corner = p+radius*(local.x*normalize(frame.inverse[0].xyz)+local.y*normalize(frame.inverse[1].xyz));
     let face = normalize(vec3f(-bed.y,1.,-bed.z) + vec3f(axis.x,.1,axis.y)*.9);
     let lit = openSun(p);
-    let color = snowLight(face,lit,0.,.03,.09) * (.72+.33*random.z);
+    let color = snowLight(face,lit,0.,.03,.09) * (.78+.29*random.z);
     let cover = smoothstep(0.,.09,age)*(1.-smoothstep(.78,1.,age))*smoothstep(0.,1.,head.w);
     return Speck(onScreen(corner),q,air(p,color),vec3f(cover,random.x,1.));
 }
@@ -671,7 +681,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let bed = normalize(vec3f(-grid.lean.x,1.,-grid.lean.y));
     let color = snowLight(bed,lit,0.,.92,.8)+through(p,lit)*.45;
     let opacity = smoothstep(0.,1.8,head.w)*smoothstep(1.,2.5,length(p));
-    let veil = .20*smoothstep(0.,.10,age)*(1.-smoothstep(.22,1.,age));
+    let veil = .24*smoothstep(0.,.10,age)*(1.-smoothstep(.22,1.,age));
     return Drift(onScreen(corner),q,seed.xy*13.+q*.42,vec4f(air(p,color*1.13),opacity*veil));
 }
 
