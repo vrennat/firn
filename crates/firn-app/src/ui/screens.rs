@@ -123,7 +123,7 @@ fn limits(session: &GameSession) -> Option<String> {
         p.goal.period().recip(),
         p.size * 100.0
     );
-    if let Some(who) = p.held_by(session.fps) {
+    if let Some(who) = p.held_by {
         text += "  limit: ";
         text += who;
     }

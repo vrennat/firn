@@ -145,6 +145,7 @@ impl Scenario {
             waited: 0.,
             room: 1. / 120.,
             size: renderer.cfg.scale,
+            held_by: None,
         });
         game.fps = frame.recip() as f32;
         self.runs.frame(game, |bone| renderer.part(bone));

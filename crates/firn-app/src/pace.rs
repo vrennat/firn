@@ -182,7 +182,7 @@ impl Pace {
         let room = self.room(goal);
         let late = f64::from(dt > room + 0.5 * goal.refresh);
         self.since += dt;
-        if budget.since < 0.2 || budget.fading {
+        if budget.since < 0.2 || budget.fading || budget.searching {
             // The picture just got lighter. How late it was before says nothing now.
             self.late = 0.0;
         } else if self.since > SETTLE {
@@ -253,7 +253,7 @@ impl Pace {
 pub struct Report {
     pub goal: Goal,
     /// Time since the frame before, and what the processor and the graphics chip worked
-    /// on a frame, s.
+    /// on a frame, s. Nothing for the chip while its clock is silent.
     pub frame: f64,
     pub work: [f64; 2],
     /// Time the game stood still until a picture was free to draw into, s.
@@ -262,20 +262,70 @@ pub struct Report {
     pub room: f64,
     /// Size of the picture, as a share of the width of the window.
     pub size: f32,
+    /// Who keeps the game from more, or from a sharper picture, see [`Blame`].
+    pub held_by: Option<&'static str>,
 }
 
-impl Report {
-    /// Who keeps the game from more, or a sharper picture, at `fps` frames a second.
-    /// None if there is nothing to complain about.
-    pub fn held_by(&self, fps: f32) -> Option<&'static str> {
-        let served = f64::from(fps) * self.goal.period() > 0.97 && self.size > 0.99;
-        let [cpu, gpu] = self.work;
-        match () {
-            () if served => None,
-            // The screen itself may be slower than it says, as while saving power.
-            () if cpu.max(gpu) < 0.8 * self.goal.period() && self.size > 0.99 => Some("screen"),
-            () if cpu > gpu => Some("processor"),
-            () => Some("graphics chip"),
+/// Finds out who holds the game up, from how frames went over the last half second. A
+/// single one says little: a frame that comes late is made up for by the next.
+#[derive(Default)]
+pub struct Blame {
+    /// Time from frame to frame, how much of it the processor worked and the game stood
+    /// still for a picture, and what the chip worked on a frame, s.
+    frame: f64,
+    cpu: f64,
+    waited: f64,
+    gpu: f64,
+}
+
+impl Blame {
+    /// Seconds over which frames are evened out.
+    const OVER: f64 = 0.4;
+
+    /// Takes a frame, of which the chip had `gpu` seconds if its clock says so, and tells
+    /// who is in the way of more. None if there is nothing to complain about.
+    pub fn see(
+        &mut self,
+        frame: Frame,
+        gpu: Option<f64>,
+        goal: Goal,
+        size: f32,
+    ) -> Option<&'static str> {
+        // A pause or a new place says nothing.
+        let share = if self.frame == 0.0 {
+            1.0
+        } else {
+            1.0 - (-frame.dt.min(0.1) / Self::OVER).exp()
+        };
+        let known = gpu.is_some();
+        for (mean, new) in [
+            (&mut self.frame, frame.dt.min(0.25)),
+            (&mut self.cpu, frame.work.min(0.25)),
+            (&mut self.waited, frame.waited.min(0.25)),
+            (&mut self.gpu, gpu.unwrap_or(0.0)),
+        ] {
+            *mean += (new - *mean) * share;
+        }
+        let period = goal.period();
+        if self.frame < 1.04 * period {
+            return (size < 0.99 && known).then_some("graphics chip");
+        }
+        if self.cpu > 0.9 * period && self.cpu > self.waited {
+            return Some("processor");
+        }
+        // In step with the screen a picture stands for whole refreshes.
+        let needs = if goal.sync {
+            (self.gpu / goal.refresh).ceil() * goal.refresh
+        } else {
+            self.gpu
+        };
+        if known && needs > 0.8 * self.frame {
+            Some("graphics chip")
+        } else if cfg!(target_os = "macos") {
+            // Or what macOS lays over the game, such as its volume display.
+            Some("screen or macOS")
+        } else {
+            Some("screen")
         }
     }
 }
@@ -302,6 +352,8 @@ const FADE: f32 = 1.5;
 const STALE: f32 = 0.12;
 /// Seconds of room before the picture grows by the last size: at first, and at most.
 const GROW: [f32; 2] = [1.5, 24.0];
+/// The same at first when no clock says how much room there is.
+const BLIND: f32 = 2.35;
 /// The same before it goes back at once to the size it had before something came up.
 const GO_BACK: f32 = 0.35;
 /// The same after the rate fell. That may not be for long.
@@ -366,6 +418,9 @@ pub struct Budget {
     /// their way out.
     effects: bool,
     fading: bool,
+    /// Without a clock only trying tells which size fits. Until the smallest did not, the
+    /// rate stays.
+    searching: bool,
 }
 
 impl Default for Budget {
@@ -393,6 +448,7 @@ impl Default for Budget {
             tried: None,
             effects: true,
             fading: false,
+            searching: false,
         }
     }
 }
@@ -427,6 +483,7 @@ impl Budget {
         if self.fixed(c) {
             return;
         }
+        self.searching = false;
         // A pause or a new place must not count for more than a slow frame.
         let step = (frame.dt as f32).clamp(0.001, 0.05);
         self.since += step;
@@ -597,16 +654,34 @@ impl Budget {
         all < 1.04 * self.room
     }
 
-    /// Goes by late frames alone. Browsers, and some graphics chips, do not say what a
-    /// frame cost.
-    pub fn adapt_blind(&mut self, dt: f64, c: &mut RenderSettings) {
+    /// The same while the clock of the chip is silent, or if there is none.
+    pub fn adapt_silent(&mut self, frame: Frame, goal: Goal, room: f64, c: &mut RenderSettings) {
+        // If the processor was late, no other picture would have come sooner.
+        if frame.work < 0.97 * room {
+            let slack = if goal.sync {
+                0.5 * goal.refresh
+            } else {
+                0.06 * room
+            };
+            self.adapt_blind(frame.dt, room + slack, c);
+        }
+    }
+
+    /// Goes by late frames alone, those that take more than `most` seconds. Browsers, and
+    /// some graphics chips, do not say what a frame cost, and a clock can fall silent.
+    pub fn adapt_blind(&mut self, dt: f64, most: f64, c: &mut RenderSettings) {
         if self.fixed(c) {
             return;
         }
+        // What a clock said before is too old.
+        (self.ms, self.told, self.taken) = (None, [0.0; 3], 0.0);
+        self.room = most as f32 * 1e3;
         let step = (dt as f32).clamp(0.001, 0.1);
         self.since += step;
         self.fade(step, c);
-        self.heavy = (self.heavy + if dt > 0.0185 { step } else { -step }).max(0.0);
+        // One late frame in twenty is too many.
+        let late = if dt > most { step } else { -0.1 * step };
+        self.heavy = (self.heavy + late).max(0.0);
         self.light = if self.heavy == 0.0 {
             self.light + step
         } else {
@@ -614,9 +689,17 @@ impl Budget {
         };
         if self.heavy >= 0.11 {
             self.shrink(0.8, c);
-        } else if self.light >= 2.35 {
+        } else if self.light >= self.patience.max(BLIND) {
+            if self.grew {
+                // The last step held, so the next one may too.
+                self.patience = (0.5 * self.patience).max(GROW[0]);
+            }
             self.grow(next(c.scale), c);
         }
+        if self.since > 100.0 {
+            self.patience = GROW[0];
+        }
+        self.searching = c.scale > SMALLEST + 0.01;
     }
 
     /// Goes down to the largest size that takes less than `share` of the time now.
@@ -749,6 +832,8 @@ mod tests {
         others: f64,
         /// Whether macOS makes frames wait for the screen, asked or not.
         forced: bool,
+        /// Whether the clock of the chip says nothing.
+        silent: bool,
         pace: Pace,
         budget: Budget,
         c: RenderSettings,
@@ -790,6 +875,7 @@ mod tests {
                 cpu: 0.003,
                 others: 0.0,
                 forced: false,
+                silent: false,
                 pace: Pace::default(),
                 budget: Budget::default(),
                 c: RenderSettings::default(),
@@ -842,7 +928,11 @@ mod tests {
                 let room = self.pace.room(self.goal);
                 let before = self.c.scale;
                 let told = self.frame.is_multiple_of(5).then_some(ms as f32);
-                (self.budget).adapt(frame, told, self.goal, room, &mut self.c);
+                if self.silent {
+                    (self.budget).adapt_silent(frame, self.goal, room, &mut self.c);
+                } else {
+                    (self.budget).adapt(frame, told, self.goal, room, &mut self.c);
+                }
                 sizes += usize::from(before != self.c.scale);
                 (self.pace).observe(self.began, frame, self.goal, &self.budget);
                 self.now += self.cpu;
@@ -1132,12 +1222,12 @@ mod tests {
         let mut c = RenderSettings::default();
         let mut budget = Budget::default();
         for _ in 0..60 {
-            budget.adapt_blind(0.025, &mut c);
+            budget.adapt_blind(0.025, 0.0185, &mut c);
         }
         // The effects go before the snow.
         assert!(c.scale < 0.7 && c.effects < 0.5 && c.particles == 1.0);
         for _ in 0..60 {
-            budget.adapt_blind(0.025, &mut c);
+            budget.adapt_blind(0.025, 0.0185, &mut c);
         }
         assert!(c.effects == 0.0 && c.particles < 0.8);
         let mut chosen = RenderSettings {
@@ -1145,10 +1235,10 @@ mod tests {
             ..c
         };
         for _ in 0..5000 {
-            budget.adapt_blind(0.016, &mut c);
+            budget.adapt_blind(0.016, 0.0185, &mut c);
         }
         assert_eq!((c.scale, c.effects, c.particles), (1.0, 1.0, 1.0));
-        budget.adapt_blind(0.025, &mut chosen);
+        budget.adapt_blind(0.025, 0.0185, &mut chosen);
         assert_eq!((chosen.effects, chosen.particles), (1.0, 1.0));
     }
 
@@ -1164,5 +1254,71 @@ mod tests {
         mac.c.effects = 0.1;
         mac.play(0.4, 10.5);
         assert!(mac.c.effects < 1.0 && mac.c.scale < 0.8, "{}", mac.c.scale);
+    }
+
+    /// On the player's M2 Max the clock stopped at 6.75 ms, and the picture stayed at half
+    /// size for minutes.
+    #[test]
+    fn a_silent_clock_does_not_keep_the_picture_small() {
+        for (sync, limit) in [(true, FrameRate::Display), (false, FrameRate::Display)] {
+            let mut mac = Machine::new(120.0, sync, limit);
+            let heavy = mac.play(20.0, 13.0);
+            assert!(heavy.size < 0.55, "{heavy:?}");
+            mac.silent = true;
+            mac.play(40.0, 7.0);
+            assert_eq!((mac.c.scale, mac.c.effects), (1.0, 1.0), "sync {sync}");
+            // It cannot know what fits and has to try now and then.
+            mac.play(30.0, 10.5);
+            let went = mac.play(60.0, 10.5);
+            assert!(
+                went.rate > 117.0 && went.sizes < 26,
+                "sync {sync}: {went:?}"
+            );
+            assert!(went.size > 0.5, "sync {sync}: {went:?}");
+            // A smaller picture does not help a slow processor.
+            mac.play(80.0, 5.0);
+            mac.cpu = 0.0105;
+            let went = mac.play(10.0, 5.0);
+            assert_eq!((went.sizes, went.size), (0, 1.0), "sync {sync}");
+            // It speaks again.
+            (mac.cpu, mac.silent) = (0.003, false);
+            mac.play(61.0, 10.5);
+            let went = mac.play(20.0, 10.5);
+            assert!(went.rate > 119.0 && went.sizes < 5, "sync {sync}: {went:?}");
+        }
+    }
+
+    #[test]
+    fn who_holds_the_game_up_is_named_and_does_not_flicker() {
+        let goal = |sync| Goal {
+            refresh: 1.0 / 120.0,
+            sync,
+            limit: FrameRate::Display,
+        };
+        // Time from frame to frame, what the processor worked and what was waited, ms.
+        let see = |frames: &[[f64; 3]], gpu: Option<f64>, sync| {
+            let mut blame = Blame::default();
+            let mut said = vec![];
+            for i in 0..200 {
+                let [dt, work, waited] = frames[i % frames.len()].map(|ms| ms * 1e-3);
+                let frame = Frame { dt, work, waited };
+                let gpu = gpu.map(|ms| ms * 1e-3);
+                said.push(blame.see(frame, gpu, goal(sync), 0.5));
+            }
+            assert!(said[40..].iter().all(|w| *w == said[40]), "{said:?}");
+            said[40].unwrap_or("nobody")
+        };
+        // The volume display of macOS, from the player's log of 2026-12-26.
+        let volume = [[24.4, 2.3, 22.1], [6.0, 5.8, 0.0], [44.7, 3.5, 41.2]];
+        for sync in [false, true] {
+            assert!(see(&volume, Some(6.75), sync).starts_with("screen"));
+            assert!(see(&volume, None, sync).starts_with("screen"));
+        }
+        assert_eq!(see(&[[11.9, 3.0, 8.0]], Some(11.7), false), "graphics chip");
+        assert_eq!(see(&[[16.7, 3.0, 13.0]], Some(9.0), true), "graphics chip");
+        assert_eq!(see(&[[13.0, 12.9, 0.0]], Some(6.0), false), "processor");
+        // In time, but only with a smaller picture.
+        assert_eq!(see(&[[8.3, 3.0, 5.0]], Some(7.5), true), "graphics chip");
+        assert_eq!(see(&[[8.3, 3.0, 5.0]], None, true), "nobody");
     }
 }

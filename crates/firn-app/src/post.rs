@@ -384,6 +384,8 @@ impl Post {
 
 pub struct Effects {
     pipe: RenderPipeline,
+    /// The targets that hold no shade and no shafts, and need not be wiped again.
+    blank: Option<u64>,
     cached_id: u64,
     cached_z: Option<BindGroup>,
 }
@@ -413,6 +415,7 @@ impl Effects {
                 None,
                 1,
             ),
+            blank: None,
             cached_id: 0,
             cached_z: None,
         }
@@ -435,9 +438,15 @@ impl Effects {
             ));
             self.cached_id = t.id;
         }
+        let blank = (!wanted).then_some(t.id);
+        if blank.is_some() && self.blank == blank {
+            return;
+        }
+        self.blank = blank;
         let z = self.cached_z.as_ref().unwrap();
         let mut p = enc.begin_render_pass(&RenderPassDescriptor {
-            timestamp_writes: timer.and_then(|t| t.writes(5)),
+            // An M2 Max has no clock for a pass that only wipes.
+            timestamp_writes: timer.filter(|_| wanted).and_then(|t| t.writes(5)),
             // No shade and no shafts.
             color_attachments: &[attachment(&t.effects, None, LoadOp::Clear(Color::RED))],
             ..Default::default()
