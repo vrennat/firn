@@ -886,10 +886,10 @@ mod tests {
     #[test]
     fn a_busy_moment_does_not_pin_the_lower_rate() {
         // It may end just as the full rate is tried again, or was a moment ago.
-        for part in 0..40 {
+        for part in 0..80 {
             let mut mac = Machine::new(120.0, true, FrameRate::Display);
             mac.play(10.0, 10.0);
-            let busy = mac.play(20.0 + 0.1 * f64::from(part), 26.0);
+            let busy = mac.play(10.0 + 0.25 * f64::from(part), 26.0);
             assert!(busy.rate < 75.0, "{busy:?}");
             // Out of the woods.
             mac.play(2.0, 10.0);
