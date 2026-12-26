@@ -66,6 +66,7 @@ pub(super) struct Rise {
     brace: DVec3,
     speed: [f64; 2],
     support: f64,
+    support_speed: f64,
     /// Body weight distributed over a pair of ski bases, Pa on level snow.
     pressure: f64,
     /// Vertical settling under load. Carry this through the handoff to skiing.
@@ -377,6 +378,7 @@ impl Ragdoll {
             yaw,
             speed: [speed, spawn.speed],
             support: 0.,
+            support_speed: 0.,
             pressure: w.mass * G / (2. * 1.7 * 0.095),
             sink: 0.,
             time,
@@ -510,7 +512,7 @@ impl Ragdoll {
             self.push_from(4 + 3 * r.low, glove, load);
         }
         for i in 4..10 {
-            self.follow(i, old, most * 1.5);
+            self.follow(i, old, most * 1.5, 0.);
         }
         for i in 0..2 {
             // One foot after the other, and never through the snow.
@@ -588,8 +590,15 @@ impl Ragdoll {
             self.bodies[thigh].pose.q = aim.slerp(thigh_q, lock);
             self.bodies[shank].pose.q = (aim * joint(shank)).slerp(shank_q, lock);
             // No joint turns faster than legs can.
-            self.follow(thigh, old, most);
-            self.follow(shank, old, most);
+            // A loose boot has no ski to brake its swing. Start braking
+            // before it meets the binding, then let the binding guide it.
+            let brake = if r.lost[i] {
+                0.42 * ease(0.22, 0.42) * (1. - ease(0.60, 0.80))
+            } else {
+                0.
+            };
+            self.follow(thigh, old, most, brake);
+            self.follow(shank, old, most, brake);
             if !r.lost[i] {
                 let ankle = self.bodies[shank].pose.point(-DVec3::Y * 0.215);
                 let room = -over(ankle, ANKLE.y);
@@ -666,7 +675,12 @@ impl Ragdoll {
             gap = fmin(gap, clearance(self.boot(i).p, ANKLE.y));
         }
         let spare = fmax(gap - 0.012, 0.) * ease(0., 0.30) + fmin(gap + deep * n.y + 0.01, 0.);
-        r.support += h * clamp((spare - r.support) / 0.047, -1.45, 1.40);
+        // A swinging heel can replace a hand as the lowest point in one
+        // tick. The new contact changes the force on the hips, not their
+        // velocity. Give the new support about 60 ms to take the load.
+        let rate = 34.;
+        r.support_speed += h * rate * (rate * (spare - r.support) - 2. * r.support_speed);
+        r.support += h * clamp(r.support_speed, -1.45, 1.40);
         let correction = r.support * (1. - ease(0.56, 0.82));
         // As the knees come under the skier, transfer the weight onto two
         // bases. Stop short of full static sink so the first live ski step
@@ -692,9 +706,9 @@ impl Ragdoll {
     }
 
     /// Lets a limb turn from its old pose to the new one as fast as it can.
-    fn follow(&mut self, i: usize, old: &[Pose; N], most: f64) {
+    fn follow(&mut self, i: usize, old: &[Pose; N], most: f64, brake: f64) {
         let j = self.joints[i - 1];
-        let q = toward(old[i].q, self.bodies[i].pose.q, most);
+        let q = turn_limb(old[i].q, self.bodies[i].pose.q, most, brake);
         let parent = self.bodies[j.parent].pose.q;
         self.hang(i, j.limit.project(parent.conjugate() * q));
     }
@@ -710,8 +724,12 @@ impl Ragdoll {
 
 /// Turns from one pose toward another, by `most` radians at the most.
 fn toward(from: DQuat, to: DQuat, most: f64) -> DQuat {
+    turn_limb(from, to, most, 0.)
+}
+
+fn turn_limb(from: DQuat, to: DQuat, most: f64, brake: f64) -> DQuat {
     let angle = 2. * acos(clamp(fmax(from.dot(to), -from.dot(to)), 0., 1.));
-    from.slerp(to, fmin(most / fmax(angle, 1e-9), 1.))
+    from.slerp(to, fmin(most / fmax(angle, fmax(brake, 1e-9)), 1.))
 }
 
 /// A ski lying upside down and backwards cannot pitch end over end
@@ -767,6 +785,16 @@ impl Rise {
 mod tests {
     use super::*;
     use crate::terrain::{Obstacle, ObstacleKind};
+
+    #[test]
+    fn a_loose_boot_slows_down_before_it_seats() {
+        let target = DQuat::IDENTITY;
+        let from = DQuat::from_rotation_x(0.1);
+        let step = turn_limb(from, target, 0.013, 0.42);
+        assert!(step.angle_between(from) < 0.004);
+        assert!(step.angle_between(target) < from.angle_between(target));
+        assert!(toward(from, target, 0.013).angle_between(from) > 0.012);
+    }
 
     #[test]
     fn a_stopped_skier_sets_edges_across_the_hill_and_looks_beyond_the_first_four_metres() {
