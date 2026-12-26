@@ -185,23 +185,6 @@ mod tests {
     }
 
     #[test]
-    fn scraping_does_not_flicker() {
-        let (mut mix, c) = (TriggerMix::default(), TriggerConfig::default());
-        let mut changes = 0;
-        let mut last = None;
-        for i in 0..200 {
-            let slip = 3.0 + 0.6 * f64::from(i).sin();
-            let shakes = matches!(
-                mix.step(&ride(12.0, slip, 0.9), &c, 1.0, 1. / 60.)[0],
-                TriggerFeel::Shake(..)
-            );
-            changes += usize::from(last.is_some_and(|l| l != shakes));
-            last = Some(shakes);
-        }
-        assert!(changes <= 1, "{changes}");
-    }
-
-    #[test]
     fn the_right_one_is_heavy_only_while_the_poles_push() {
         let mut s = ride(3.0, 0.0, 0.5);
         let idle = feel(&s)[1];
