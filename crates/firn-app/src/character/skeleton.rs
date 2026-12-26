@@ -550,6 +550,17 @@ impl Skeleton {
         rel.compose(self.inv_bind_rigid[bone.idx()]).to_mat4()
     }
 
+    /// Same bend weights for the ski mesh and its clearance through the snow.
+    pub(crate) fn ski_weights(&self, side: usize, s: f32) -> [(Bone, f32); 2] {
+        let bone = |i: usize| Bone::ski_bone(side, i);
+        let at = |i: usize| self.bind[bone(i).idx()].p.z as f32;
+        let next = (1..SKI_BONES - 1)
+            .find(|&i| s < at(i))
+            .unwrap_or(SKI_BONES - 1);
+        let t = ((s - at(next - 1)) / (at(next) - at(next - 1))).clamp(0., 1.);
+        [(bone(next - 1), 1. - t), (bone(next), t)]
+    }
+
     /// Recovers a bone's world position from a `SkinPose`.
     #[inline]
     pub fn world_bone_position(&self, bone: Bone, origin: DVec3, bones: &[Mat4]) -> DVec3 {

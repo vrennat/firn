@@ -16,7 +16,7 @@ struct Frame {
     previous: mat4x4f,
     sky: array<vec4f, 32>,
     viewport: vec4f,
-    skiContacts: array<array<vec4f,2>,2>,
+    skiContacts: array<array<vec4f,35>,2>,
     lens: vec4f,
     // x: piste offset (m); yz: wind (m/s); w: tree line code.
     look: vec4f,

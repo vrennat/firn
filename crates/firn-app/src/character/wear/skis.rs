@@ -1,11 +1,11 @@
 //! Skis with their bindings, in the shape that the simulation rides.
 
-use super::cloth::{Hold, Node, Surface, mix};
+use super::cloth::{mix, Hold, Node, Surface};
 use super::figure::SIDES;
-use super::material::{Material, RUBBER, STEEL, Slot, Weave};
+use super::material::{Material, Slot, Weave, RUBBER, STEEL};
 use super::{Maker, Style};
 use crate::character::look::Part;
-use crate::character::skeleton::{Bone, SKI_BONES};
+use crate::character::skeleton::Bone;
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -41,17 +41,6 @@ pub(super) const STYLES: &[Style] = &[
         make: |m| skis(m, Design::Tips),
     },
 ];
-
-/// Bones that bend a ski at a distance from the boot.
-fn hold(m: &Maker<'_>, side: usize, s: f32) -> Hold {
-    let bone = |i: usize| Bone::ski_bone(side, i);
-    let at = |i: usize| m.skeleton.bind[bone(i).idx()].p.z as f32;
-    let next = (1..SKI_BONES - 1)
-        .find(|&i| s < at(i))
-        .unwrap_or(SKI_BONES - 1);
-    let t = ((s - at(next - 1)) / (at(next) - at(next - 1))).clamp(0., 1.);
-    Hold::of(&[(bone(next - 1), 1. - t), (bone(next), t)])
-}
 
 /// One strip along the ski. Points are `(x, y)`: `x` of the half width, `y`
 /// from 0 at the base over 0.5 at the top of the steel edge to 1 at the top.
@@ -143,7 +132,7 @@ fn skis(m: &mut Maker<'_>, design: Design) {
                 Node::new(
                     Vec3::new(middle + x, base + high, z),
                     slot,
-                    hold(m, side, z),
+                    Hold::of(&m.skeleton.ski_weights(side, z)),
                 )
                 .cloth(x * out, z)
                 .panels(second, -0.2)

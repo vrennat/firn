@@ -1,3 +1,5 @@
+mod contact;
+
 use crate::{camera::View, character::Bone, ride::Ride};
 use firn_sim::snapshot::Snapshot;
 use wgpu::*;
@@ -202,28 +204,6 @@ fn on_picture(clip: Vec4, lens: Vec4) -> Vec4 {
     let at = crate::camera::lens::place((clip.truncate().truncate() / clip.w).as_dvec2(), lens);
     (at.as_vec2() * clip.w).extend(clip.z).extend(clip.w)
 }
-// Retain the simulation's exact binding height. The fine track is
-// permanent, but clearance around a loaded ski only lasts until it passes.
-fn ski_contacts(s: &Snapshot, eye: glam::DVec3) -> [[Vec4; 2]; 2] {
-    s.skis.map(|ski| {
-        let dir = ski.pose.q * glam::DVec3::Z;
-        let horizontal = dir.x.hypot(dir.z);
-        if s.mode != firn_sim::snapshot::SkierMode::Skiing
-            || !ski.attached
-            || ski.load <= 0.
-            || ski.sinkage <= 0.009
-            || horizontal < 0.4
-        {
-            return [Vec4::ZERO; 2];
-        }
-        let base = (ski.pose.p - eye).as_vec3().extend(ski.sinkage as f32);
-        let axis = (dir / horizontal)
-            .as_vec3()
-            .extend(horizontal.recip() as f32);
-        [base, axis]
-    })
-}
-
 /// The sun of the time of day, moved round to where the place has it.
 fn turned([x, y, z]: [f32; 3], world: Option<&firn_world::World>) -> glam::Vec3 {
     let turn = world.map_or(0., |w| w.mountain().sun.to_radians() as f32);
@@ -279,7 +259,7 @@ struct Frame {
     previous: Mat4,
     sky: [Vec4; 32],
     viewport: Vec4,
-    ski_contacts: [[Vec4; 2]; 2],
+    ski_contacts: [contact::Channel; 2],
     lens: Vec4,
     look: Vec4,
     lamps: [Vec4; 16],
@@ -802,7 +782,7 @@ impl Renderer {
         };
         let mut frame = Frame {
             sky,
-            ski_contacts: ski_contacts(s, view.eye),
+            ski_contacts: contact::channels(s, view.eye, &self.animator, &self.pose),
             lens,
             look: Vec4::new(
                 offset as f32,
@@ -1020,34 +1000,6 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use firn_sim::snapshot::SkierMode;
-    use glam::{DQuat, DVec3};
-
-    #[test]
-    fn clearance_follows_the_loaded_base_only() {
-        let eye = DVec3::new(1550., 2550., 1980.);
-        let mut s = Snapshot::default();
-        let ski = &mut s.skis[0];
-        ski.attached = true;
-        ski.load = 480.;
-        ski.sinkage = 0.12;
-        ski.pose.p = eye + DVec3::new(0.01, -2., 4.);
-        ski.pose.q = DQuat::from_rotation_x(0.5);
-        let [base, axis] = ski_contacts(&s, eye)[0];
-        assert_eq!(base, Vec4::new(0.01, -2., 4., 0.12));
-        assert!((axis.y + 0.5_f32.tan()).abs() < 1e-6);
-        assert_eq!(ski_contacts(&s, eye)[1], [Vec4::ZERO; 2]);
-        for mode in [SkierMode::Crashed, SkierMode::Airborne] {
-            s.mode = mode;
-            assert_eq!(ski_contacts(&s, eye)[0], [Vec4::ZERO; 2]);
-        }
-        s.mode = SkierMode::Skiing;
-        s.skis[0].load = 0.;
-        assert_eq!(ski_contacts(&s, eye)[0], [Vec4::ZERO; 2]);
-        s.skis[0].load = 400.;
-        s.skis[0].attached = false;
-        assert_eq!(ski_contacts(&s, eye)[0], [Vec4::ZERO; 2]);
-    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

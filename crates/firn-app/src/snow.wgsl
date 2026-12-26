@@ -121,23 +121,27 @@ fn dent(p: vec2f, l: i32) -> vec2f {
     return vec2f(m, smoothstep(.01, .05, abs(m)));
 }
 
-// The filtered groove on its own can cover the binding and tail in
-// deep powder. Part the top layer around the current ski, tapering
-// into the undisturbed snow at the tip and the recorded cut behind.
-fn partSnow(p:vec3f)->f32 {
+// Clear the grid vertices that carry the base, out to the rocker
+// at both ends. Leave the physical snow untouched once a ski passes.
+// See render/contact.rs for the camera-relative sections.
+fn partSnow(p:vec3f, spacing:f32)->f32 {
     var y=p.y;
     for(var i=0;i<2;i++){
         let base=frame.skiContacts[i][0];
         let d=p.xz-base.xz;
-        if base.w<=.009 || dot(d,d)>1.44 {continue;}
+        if base.w<=0. || dot(d,d)>1.96 {continue;}
         let axis=frame.skiContacts[i][1];
-        let along=dot(d,axis.xz);
-        let lateral=abs(dot(d,vec2f(axis.z,-axis.x)));
-        let s=along*axis.w;
-        let end=smoothstep(-1.10,-.73,s)*(1.-smoothstep(.23,.82,s));
-        let amount=end*(1.-smoothstep(.064,.147,lateral))*smoothstep(.009,.048,base.w);
-        let surface=base.y+along*axis.y-.003;
-        y=min(y,p.y-amount*clamp(p.y-surface,0.,base.w*1.45));
+        let s=(dot(d,axis.xy)-axis.z)*axis.w;
+        let beyond=abs(s-clamp(s,0.,32.))/axis.w;
+        let across=dot(d,vec2f(axis.y,-axis.x));
+        if beyond>spacing+.12 || abs(across)>.21+spacing {continue;}
+        let j=clamp(i32(s),0,31);
+        let row=mix(frame.skiContacts[i][2+j],frame.skiContacts[i][3+j],saturate(s-f32(j)));
+        let off=across-row.x;
+        let rim=max(beyond,abs(off)-row.z);
+        let amount=1.-smoothstep(.73*spacing,spacing+.078,rim);
+        let surface=base.y+row.y+row.w*clamp(off,-row.z,row.z)-.005;
+        y=min(y,p.y-amount*clamp(p.y-surface,0.,base.w));
     }
     return y;
 }
@@ -191,7 +195,8 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     let skirt=select(0.,150.*smoothstep(49.,59.,f32(edge)),l==9);
     var p = vec3f(xz.x - frame.eye.x, altitude + height-skirt, xz.y - frame.eye.z);
     if l<=2 && (frame.skiContacts[0][0].w>0. || frame.skiContacts[1][0].w>0.) {
-        p.y=mix(partSnow(p),p.y,smoothstep(.20,.40,origin.z*(1.+morph)));
+        let spacing=origin.z*(1.+morph);
+        p.y=mix(partSnow(p,spacing),p.y,smoothstep(.20,.40,spacing));
     }
     return Tile(onScreen(p), p, normalize(vec3f(-data.y, 1, -data.z)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), data.wyz);
 }
