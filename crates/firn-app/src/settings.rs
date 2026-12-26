@@ -40,6 +40,10 @@ pub struct Settings {
     /// Lighter still than `medium`, which it includes.
     #[serde(default)]
     pub low: bool,
+    /// Share of the shade in hollows and of the light shafts that is shown. At 0 they
+    /// are not worked out at all.
+    #[serde(skip, default = "whole")]
+    pub effects: f32,
     pub particles: f32,
     pub dynamic: bool,
     pub scale: f32,
@@ -65,6 +69,10 @@ pub struct Settings {
     pub grey: f32,
     pub meter_range: f32,
     pub meter_speed: f32,
+}
+
+fn whole() -> f32 {
+    1.0
 }
 
 impl Default for Settings {

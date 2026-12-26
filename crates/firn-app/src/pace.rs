@@ -291,6 +291,11 @@ const FIXED: f32 = 0.55;
 /// Share of the time from one frame to the next that the chip may be busy. The rest is
 /// for what no clock sees: the interface, and the hand-over to the screen.
 const AIM: f32 = 0.91;
+/// Share of the work at the smallest size that shade and light shafts take: 0.25 to
+/// 0.44 ms of 5 to 9 on an M4 Pro. They fade over [`FADE`] seconds, so that nobody sees
+/// them go.
+const EFFECTS: f32 = 0.05;
+const FADE: f32 = 0.5;
 /// Seconds for which the clocks still answer for the size before.
 const STALE: f32 = 0.12;
 /// Seconds of room before the picture grows by the last size: at first, and at most.
@@ -355,6 +360,8 @@ pub struct Budget {
     same_rate: f32,
     /// The size before a higher rate was tried.
     tried: Option<f32>,
+    /// Whether there is time for shade and light shafts.
+    effects: bool,
 }
 
 impl Default for Budget {
@@ -380,6 +387,7 @@ impl Default for Budget {
             room: 0.0,
             same_rate: 0.0,
             tried: None,
+            effects: true,
         }
     }
 }
@@ -413,13 +421,14 @@ impl Budget {
     ) {
         if !c.dynamic {
             *self = Self::default();
-            c.particles = 1.0;
+            (c.particles, c.effects) = (1.0, 1.0);
             return;
         }
         // A pause or a new place must not count for more than a slow frame.
         let step = (frame.dt as f32).clamp(0.001, 0.05);
         self.since += step;
         self.same_rate += step;
+        self.fade(step, c);
         if let Some(new) = gpu_ms
             && self.since > STALE
         {
@@ -451,7 +460,9 @@ impl Budget {
         } else {
             most
         };
-        let fits = |s: &f32| ms * cost(c.scale, *s) < most_for_more;
+        // The effects come back before the picture grows.
+        let all = ms * if self.effects { 1.0 } else { 1.0 + EFFECTS };
+        let fits = |s: &f32| all * cost(c.scale, *s) < most_for_more;
         let (to, wait) = match self.before {
             Some(size) => (
                 (SIZES.into_iter().filter(|s| *s < size + 0.01)).find(fits),
@@ -463,20 +474,21 @@ impl Budget {
                 let easy = self.load < 0.8 * most_for_more && self.trust <= TRUST[0];
                 let patience = if easy { GROW[0] } else { self.patience };
                 let larger = SIZES.iter().filter(|s| **s > c.scale + 0.01 && fits(s));
-                let steps = larger.count() as f32 + (1.0 - c.particles) * 8.0;
+                let lacking = (1.0 - c.particles) * 8.0 + f32::from(!self.effects);
+                let steps = larger.count() as f32 + lacking;
                 let wait = patience / (steps - 2.0).max(1.0);
                 (next(c.scale).filter(fits), wait.max(GO_BACK))
             }
         };
         let to = to.filter(|s| *s > c.scale + 0.01);
-        let room_for_snow = c.scale > 0.99 && c.particles < 1.0 && ms < most;
-        self.light = if to.is_some() || room_for_snow {
+        let lacks = c.particles < 1.0 || !self.effects;
+        self.light = if to.is_some() || c.scale > 0.99 && lacks && all < most {
             self.light + step
         } else {
             self.light.min(0.0)
         };
         if self.heavy >= 0.08 {
-            if much {
+            if much && c.effects == f32::from(self.effects) {
                 self.shrink(most / ms, c);
             }
             self.heavy = 0.0;
@@ -581,6 +593,7 @@ impl Budget {
         }
         let step = (dt as f32).clamp(0.001, 0.1);
         self.since += step;
+        self.fade(step, c);
         self.heavy = (self.heavy + if dt > 0.0185 { step } else { -step }).max(0.0);
         self.light = if self.heavy == 0.0 {
             self.light + step
@@ -611,8 +624,12 @@ impl Budget {
             self.patience = (self.patience * 2.0).min(GROW[1]);
             self.before = None;
         }
+        // Without the effects it would be just enough, or nobody knows.
+        let close = self.ms.is_none_or(|ms| ms < 1.1 * self.room);
         if to < from {
             self.resize(to, c);
+        } else if self.effects && close && !c.low {
+            (self.effects, self.grew, self.heavy) = (false, false, 0.0);
         } else {
             // Nothing is left but to throw less snow.
             c.particles = (c.particles * 0.75).max(0.25);
@@ -624,20 +641,42 @@ impl Budget {
         self.light = 0.0;
         if self.before.is_some() {
             c.particles = 1.0;
+            self.effects = true;
         }
         if c.particles < 1.0 {
             c.particles = (c.particles + 0.125).min(1.0);
+        } else if !self.effects {
+            (self.effects, self.grew) = (true, true);
         } else if let Some(to) = to {
             self.resize(to, c);
         }
     }
 
+    /// Lets shade and light shafts come and go.
+    fn fade(&mut self, step: f32, c: &mut RenderSettings) {
+        let (now, step) = (c.effects, step / FADE);
+        c.effects = if self.effects {
+            (now + step).min(1.0)
+        } else {
+            (now - step).max(0.0)
+        };
+        if now > 0.0 && c.effects == 0.0 {
+            self.expect(1.0 - EFFECTS);
+        } else if now == 0.0 && c.effects > 0.0 {
+            self.expect(1.0 + EFFECTS);
+        }
+    }
+
     fn resize(&mut self, to: f32, c: &mut RenderSettings) {
         (self.grew, self.last) = (to > c.scale, c.scale);
-        let less = cost(c.scale, to);
-        self.ms = self.ms.map(|ms| ms * less);
-        self.told = self.told.map(|ms| ms * less);
+        self.expect(cost(c.scale, to));
         c.scale = to;
+    }
+
+    /// Starts over with a frame that takes `share` of what it did.
+    fn expect(&mut self, share: f32) {
+        self.ms = self.ms.map(|ms| ms * share);
+        self.told = self.told.map(|ms| ms * share);
         (self.heavy, self.light, self.since) = (0.0, 0.0, 0.0);
         (self.old, self.late, self.seen, self.quiet) = (4, 0, 0, 0.0);
     }
@@ -784,6 +823,7 @@ mod tests {
                 };
                 let size = f64::from(self.c.scale).powi(2);
                 let ms = full * (STAYS + (1.0 - STAYS) * size) + 0.35 * wobble(self.frame);
+                let ms = ms * if self.c.effects > 0.0 { 1.0 } else { 0.95 };
                 let room = self.pace.room(self.goal);
                 let before = self.c.scale;
                 let told = self.frame.is_multiple_of(5).then_some(ms as f32);
@@ -926,6 +966,25 @@ mod tests {
             }
             assert_eq!((mac.c.scale, mac.c.particles), (1.0, 1.0), "sync {sync}");
         }
+    }
+
+    /// At 13 ms the smallest size alone would leave it at 60.
+    #[test]
+    fn shade_and_shafts_make_the_last_bit_of_room() {
+        let mut mac = Machine::new(120.0, true, FrameRate::Display);
+        mac.play(20.0, 13.0);
+        let went = mac.play(60.0, 13.0);
+        assert!(went.rate > 119.5 && went.uneven < 8, "{went:?}");
+        assert_eq!((mac.c.effects, mac.c.particles), (0.0, 1.0));
+        // They fade in and out, and are the first to come back.
+        let mut last = mac.c.effects;
+        while mac.c.scale == SIZES[SIZES.len() - 1] {
+            mac.play(0.001, 5.0);
+            assert!((mac.c.effects - last).abs() < 0.04);
+            last = mac.c.effects;
+            assert!(mac.now < 100.0, "never grows again");
+        }
+        assert!(last > 0.5, "{last}");
     }
 
     /// A clock can be far off once, and the first frames of a place take long.
