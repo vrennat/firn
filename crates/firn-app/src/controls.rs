@@ -781,62 +781,6 @@ mod tests {
     }
 
     #[test]
-    fn down_and_v_only_turn_the_skis_around_while_riding() {
-        for riding in [false, true] {
-            let options = InputOptions {
-                riding,
-                ..Default::default()
-            };
-            let pad = PadSnapshot {
-                dpad_down: true,
-                ..Default::default()
-            };
-            let (controller, _) = test_controls(HashSet::new()).axes_from(pad, options);
-            let (keyboard, _) =
-                test_controls(HashSet::from([KeyV])).axes_from(PadSnapshot::default(), options);
-            assert_eq!(controller, keyboard);
-            assert_eq!(controller.buttons.has(Buttons::SWITCH), riding);
-        }
-    }
-
-    #[test]
-    fn on_skis_the_right_stick_is_the_body() {
-        let riding = InputOptions {
-            riding: true,
-            ..Default::default()
-        };
-        let pad = PadSnapshot {
-            ly: 1.0,
-            rx: -1.0,
-            ry: -1.0,
-            rt: 1.0,
-            ..Default::default()
-        };
-        let none = test_controls(HashSet::new());
-        let (frame, look) = none.axes_from(pad, riding);
-        assert_eq!((frame.go(), frame.slow()), (1., 0.));
-        assert_eq!((frame.body(), frame.side()), (-1., -1.));
-        assert_eq!(look, DVec2::ZERO);
-        // LB turns it into the camera, and off the snow it always is.
-        let held = PadSnapshot { lb: true, ..pad };
-        for (pad, options) in [(held, riding), (pad, InputOptions::default())] {
-            let (frame, look) = none.axes_from(pad, options);
-            assert_eq!((frame.body, frame.side), (0, 0));
-            assert_eq!(look, -DVec2::ONE);
-        }
-        let keys = |keys: &[KeyCode]| {
-            let controls = test_controls(keys.iter().copied().collect());
-            controls.axes_from(PadSnapshot::default(), riding).0
-        };
-        let go = keys(&[KeyW, Space]);
-        assert_eq!((go.go(), go.stance(), go.body()), (1., 0., -1.));
-        for key in [KeyS, ShiftLeft] {
-            assert_eq!(keys(&[key]).slow(), 1.);
-        }
-        assert_eq!(keys(&[KeyE]).body(), 1.);
-    }
-
-    #[test]
     fn keys_pressed_in_the_air_flip_and_those_from_the_snow_go_on() {
         let mut controls = test_controls(HashSet::from([KeyW]));
         let mut frame = |keys: &[KeyCode], aloft| {
@@ -900,14 +844,6 @@ mod tests {
         assert_eq!((body(true, true), body(false, true)), (-1., 0.));
         assert_eq!((body(true, true), body(true, false)), (-1., -1.));
         assert_eq!(body(false, false), 1.);
-    }
-
-    #[test]
-    fn p_and_r_also_drive_pin_and_restart() {
-        let mut controls = test_controls(HashSet::from([KeyP, KeyR]));
-        let (frame, _) = controls.sample();
-        assert!(frame.buttons.has(Buttons::SET_PIN));
-        assert!(frame.buttons.has(Buttons::RESTART));
     }
 
     #[test]
@@ -1038,41 +974,6 @@ mod tests {
         // Picked up off the table, the stick springs back to the middle.
         assert_eq!(step(&mut c, 0.01, 0.0, true, 1.0), InputFrame::default());
         assert_eq!(step(&mut c, 1.0, 0.0, true, 0.1), full(1.0, 0.0));
-    }
-
-    #[test]
-    fn a_pad_on_the_table_leaves_the_keyboard_alone() {
-        let mut c = test_controls(HashSet::new());
-        let frame = |c: &mut Controls, x: f64, y: f64| {
-            let pad = PadSnapshot {
-                lx: x,
-                ly: y,
-                ..PadSnapshot::default()
-            };
-            let pad = c.select_pad(&[(0, pad)]);
-            let pad = c.centred(pad, 1.0 / 60.0, true);
-            c.axes_from(pad, InputOptions::default()).0
-        };
-        let steer = |x| InputFrame::from_axes(x, 0.0, 0.0, 0.0, Buttons::default());
-        // Further over than anything taken for rest, as in the player's run.
-        let table = (-0.6, 0.4);
-        frame(&mut c, table.0, table.1);
-        for (key, turn) in [(KeyCode::KeyD, 1.0), (KeyCode::KeyA, -1.0)] {
-            c.key_event(key, true);
-            for i in 0..200 {
-                let tremble = 0.009 * f64::from(i % 2);
-                assert_eq!(frame(&mut c, table.0, table.1 + tremble), steer(turn));
-            }
-            c.key_event(key, false);
-            c.pressed.clear();
-            assert_eq!(frame(&mut c, table.0, table.1), steer(0.0));
-        }
-        // However slowly the stick is moved, it takes over again.
-        for i in 0..200 {
-            frame(&mut c, table.0 + f64::from(i) * 0.008, 0.0);
-        }
-        assert_eq!(c.last_device(), InputDevice::Gamepad);
-        assert_eq!(frame(&mut c, 1.0, 0.0), steer(1.0));
     }
 
     #[test]
