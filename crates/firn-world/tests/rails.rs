@@ -81,7 +81,8 @@ fn far_off_means_past_it() {
 #[test]
 fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
     let mut fell = Vec::new();
-    for trick in [Trick::There, Trick::Pop, Trick::PopAside, Trick::StepOff] {
+    let [_, _, up, aside, _, spin, ..] = Trick::all();
+    for trick in [Trick::There, up, aside, spin] {
         let tries = [Entry {
             trick,
             ..Entry::default()
@@ -99,7 +100,9 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
                         let round = if thin { left - right } else { left.max(-right) };
                         assert!(round > 75.0, "{name}: {right} {left}");
                     }
-                    Trick::PopAside => assert_eq!(t.exit, Some(Exit::Pop), "{name}"),
+                    Trick::Pop(_) if trick != up => {
+                        assert_eq!(t.exit, Some(Exit::Pop), "{name}");
+                    }
                     _ => {}
                 }
             }

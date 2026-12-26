@@ -61,21 +61,27 @@ fn boxes_and_steel_link_from_the_start_at_both_paces() {
 }
 
 #[test]
-fn holding_to_either_side_clears_the_widest_box_and_lands_once() {
+fn popping_to_either_side_clears_the_widest_box_and_lands_once() {
     for side in [-1., 1.] {
         let mut sim = start(0);
         let initial = sim.snapshot().com.x;
         let mut left = None;
         let mut landings = 0;
+        let mut on = 0;
         for tick in 1..=10000 {
-            let on = sim.skier.grind.mode == Mode::On;
-            let aside = if on { side } else { 0. };
-            sim.step(&*YARD, &InputFrame::default().with_body(0., aside));
+            on += u32::from(sim.skier.grind.mode == Mode::On);
+            let (steer, body) = match on {
+                1..300 => (0., -1.),
+                300..400 => (side, 1.),
+                _ => (0., 0.),
+            };
+            let input = InputFrame::from_axes(steer, 0., 0., 0., Buttons::default());
+            sim.step(&*YARD, &input.with_body(body, 0.));
             let s = sim.snapshot();
             for &event in &s.events {
                 match event {
                     SimEvent::RailOff { exit, .. } => {
-                        assert_eq!(exit, Exit::Side);
+                        assert_eq!(exit, Exit::Pop);
                         assert!(left.replace(tick).is_none());
                     }
                     SimEvent::Landing { .. } if left.is_some() => landings += 1,
