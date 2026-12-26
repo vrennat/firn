@@ -295,7 +295,7 @@ fn scatter2(p: vec2f) -> vec2f {
     return fract((q.xx + q.yz) * q.zy);
 }
 
-// Flakes stuck to the glass, out of focus. Few in the middle, where he looks.
+// Flakes stuck to the glass, out of focus.
 fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     var cover = 0.;
     for (var k = 0; k < 2; k++) {
@@ -306,11 +306,11 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
             let r = scatter2(c + f32(k) * 71.);
             let more = scatter2(c + 19.7);
             let at = (c + .5 + (r - .5) * .7) / grid;
-            // None where the skier is.
-            let clear = smoothstep(.16, .5, length((at - vec2f(.5, .7)) * vec2f(1.2, 1.)));
+            // Only near the edges, away from the skier and the way ahead.
+            let clear = smoothstep(.36, .66, length((at - vec2f(.5, .6)) * vec2f(1.2, 1.)));
             let there = smoothstep(0., .25, amount * clear - more.x);
-            let d = length((uv - at) * grid) / (.1 + .22 * more.y);
-            cover = max(cover, there * (1. - smoothstep(.55, 1., d)) * (.55 + .45 * more.y));
+            let d = length((uv - at) * grid) / (.06 + .14 * more.y);
+            cover = max(cover, there * (1. - smoothstep(.2, 1., d)) * (.55 + .45 * more.y));
         }
     }
     return cover;
@@ -402,7 +402,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     c += cfg.bloom.y * around.rgb + rays * cfg.bloom.z;
     if cfg.picture.w > .01 {
         let stuck = flakes(q.uv, size.x / size.y, cfg.picture.w);
-        c = mix(c, max(exp2(around.a), .45) * vec3f(1.02, 1.08, 1.2) + .06, .62 * stuck);
+        c = mix(c, max(exp2(around.a), .45) * vec3f(1.02, 1.08, 1.2) + .06, .5 * stuck);
     }
     let d = q.uv - .5;
     // A small wide-angle lens loses light and registration at the edge.
