@@ -11,7 +11,7 @@
 //! | `NOW` | Set: with the gains of this build in place of those of the day |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 //! | `HZ` | With `TIMES`: frames follow each other as in play, this many a second, in place of waiting for each |
-//! | `SCALE` | Size of the picture before it is enlarged, 0.4 to 1 |
+//! | `SCALE` | Size of the picture before it is enlarged, 0.4 to 1. Several take turns every half second, to see what a change costs |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{runlog::Run, settings::TimeOfDay};
 use firn_sim::{
@@ -131,12 +131,13 @@ pub(super) fn run(
         renderer.cfg.storm = murk.parse().map_err(|_| "MURK is a number")?;
         renderer.cfg.snowfall = renderer.cfg.storm;
     }
-    if let Some(scale) = set("SCALE") {
-        renderer.cfg.scale = scale.parse().map_err(|_| "SCALE is a number")?;
-    }
+    let scales = set("SCALE").unwrap_or(renderer.cfg.scale.to_string());
+    let scales = (scales.split(',').map(str::parse::<f32>)).collect::<Result<Vec<_>, _>>();
+    let scales = scales.map_err(|_| "SCALE is a number, or several")?;
     let hz = set("HZ").map(|hz| hz.parse::<f64>()).transpose();
     let hz = hz.map_err(|_| "HZ is a number")?;
     let ticks = hz.map_or(TICKS, |hz| (1. / hz / TICK).round() as usize);
+    let turn = (0.5 / TICK) as usize / ticks;
     let strip = set("STRIP").map_or(Ok(1), |n| n.parse::<usize>());
     let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
     let times = set("TIMES");
@@ -161,7 +162,7 @@ pub(super) fn run(
             .map_err(|e| e.to_string())
     };
     let mut table = format!(
-        "time,speed_mps,sim_ms,clip_ms,cpu_ms,gpu_ms,frame_ms,{}\n",
+        "time,speed_mps,sim_ms,clip_ms,cpu_ms,gpu_ms,frame_ms,{},size\n",
         crate::timing::NAMES.join(",")
     );
     let mut tick = first;
@@ -184,6 +185,8 @@ pub(super) fn run(
             tape.step(&mut ride, tick);
             events.extend(ride.snapshot().events.iter().cloned());
         }
+        tick = frame.end;
+        renderer.cfg.scale = scales[(n / turn) % scales.len()];
         // The game hands over all that happened since the last frame as well.
         let mut s = ride.snapshot().clone();
         s.events = events;
@@ -197,7 +200,12 @@ pub(super) fn run(
                 .copied()
                 .chain(passes.iter().map(|&v| f64::from(v)));
             let all: String = all.map(|v| format!(",{v:.4}")).collect();
-            _ = writeln!(table, "{:.3},{:.2}{all}", s.time, s.velocity.length());
+            let (time, speed) = (s.time, s.velocity.length());
+            _ = writeln!(
+                table,
+                "{time:.3},{speed:.2}{all},{}",
+                scales[(n / turn) % scales.len()]
+            );
         };
         if hz.is_some() {
             // Two frames on their way, as with a screen.
@@ -223,7 +231,6 @@ pub(super) fn run(
                     &passes,
                 );
             }
-            tick += frame.len();
             continue;
         }
         wait()?;
@@ -241,7 +248,6 @@ pub(super) fn run(
                 &passes,
             );
         }
-        tick += frame.len();
         let Some(&at) = moments.iter().rfind(|&&at| at <= tick) else {
             continue;
         };
