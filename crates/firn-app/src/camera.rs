@@ -265,7 +265,7 @@ pub struct Camera {
     boom: f64,
     side: f64,
     /// Smooth lateral peek around the skier when an obstacle sits dead ahead.
-    peek: f64,
+    peek: DampedSpring1,
     mount: mount::Mount,
     /// Steepness of the slope ahead, smoothed, radians.
     steep: f64,
@@ -315,7 +315,7 @@ impl Default for Camera {
             height: 0.0,
             boom: 1.0,
             side: 0.0,
-            peek: 0.0,
+            peek: DampedSpring1::new(0.),
             mount: mount::Mount::default(),
             steep: 0.0,
             drag: DVec3::ZERO,
@@ -557,7 +557,8 @@ impl Camera {
         let flex = rig.flex * self.shake * calm * (1. - share);
         let [aside, up] = self.response.give.map(|g| g.pos * flex);
         if self.mode != Mode::Scout && up != 0. {
-            direction = Self::raise(direction, -up);
+            // The end of the pole sags when he is thrown up, and so it looks up.
+            direction = Self::raise(direction, up);
         }
         (self.free, self.way) = (eye, direction);
         // The mount flexes along the camera axes. Start a knock at its
@@ -700,7 +701,7 @@ impl Camera {
             self.height = p.y;
             self.boom = 1.;
             self.side = 0.;
-            self.peek = 0.;
+            self.peek = DampedSpring1::new(0.);
             self.drag = DVec3::ZERO;
             self.drift = DVec3::ZERO;
             self.course = heading.normalize_or(DVec3::Z);
@@ -809,8 +810,8 @@ impl Camera {
                     // Step to the clearer side; hold the current side if dead center.
                     best_dir = if lat.abs() > 0.25 {
                         -lat.signum()
-                    } else if self.peek.abs() > 0.05 {
-                        self.peek.signum()
+                    } else if self.peek.pos.abs() > 0.05 {
+                        self.peek.pos.signum()
                     } else {
                         1.0
                     };
@@ -818,14 +819,10 @@ impl Camera {
             });
             peek_target = best_dir * (1.15 * urgency).clamp(0.0, 1.15);
         }
-        let peek_rate = if peek_target.abs() > self.peek.abs() {
-            4.2
-        } else {
-            2.0
-        };
-        let peek_step = ((peek_target - self.peek) * (1.0 - (-dt * peek_rate).exp()))
-            .clamp(-2.8 * dt, 2.8 * dt);
-        self.peek += peek_step;
+        // In a turn trees come and go before him many times a second. It takes its time.
+        let aside = peek_target.abs() > self.peek.pos.abs();
+        self.peek
+            .step(peek_target, if aside { 3.5 } else { 2. }, 1., dt);
         let sway =
             rig.sway * self.shake * calm * (0.35 + 0.65 * (s.velocity.length() / 25.).min(1.));
         let wave = |a: f64, b: f64| (a * s.time).sin() * 0.6 + (b * s.time + 1.3).sin() * 0.4;
@@ -833,7 +830,7 @@ impl Camera {
             * (rig.up - rig.press * self.response.compression * self.shake * calm
                 + sway * wave(2.9, 5.3))
             - f * rig.back
-            + q * DVec3::X * (self.side * calm + self.peek - rig.side + sway * wave(2.1, 3.7))
+            + q * DVec3::X * (self.side * calm + self.peek.pos - rig.side + sway * wave(2.1, 3.7))
             + self.drag
             - self.course * soft(self.behind.pos, [0.22, 0.30].map(|k| k * rig.back));
         // The end of the arm hangs this far above an even slope at the least.
@@ -1628,9 +1625,9 @@ mod tests {
         }
         // Boulder is slightly to +X (skier left), so Chase peeks toward -X (right) to look round.
         assert!(
-            cam.peek < -0.4,
+            cam.peek.pos < -0.4,
             "expected Chase to peek around boulder, got peek={}",
-            cam.peek
+            cam.peek.pos
         );
     }
 }

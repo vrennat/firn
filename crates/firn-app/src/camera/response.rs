@@ -35,8 +35,8 @@ pub(super) struct Response {
     pub compression: f64,
     rate: f64,
     chatter: f64,
-    /// How a light pole gives way to what the snow does to the skier: to the right, and
-    /// down when it throws him up, m/s2.
+    /// How the snow pushes the skier, to the right and up, as a light pole passes it on
+    /// to the camera at its end, m/s2.
     pub give: [DampedSpring1; 2],
 }
 
