@@ -304,20 +304,28 @@ fn look_back_and_pause_do_not_repeat_pole_push() {
     assert!(game.last_snapshot.events.contains(&SimEvent::PolePush));
     for action in [
         MenuActions {
-            look_back: true,
-            ..Default::default()
-        },
-        MenuActions::default(),
-        MenuActions {
-            back: true,
-            ..Default::default()
-        },
-        MenuActions {
             pause: true,
             ..Default::default()
         },
+        MenuActions::default(),
     ] {
         game.step_frame(0.01, Default::default(), DVec2::ZERO, action);
+        assert!(game.last_snapshot.events.is_empty());
+    }
+    game.apply_command(UiCommand::EnterLookBack);
+    for (action, then) in [
+        (MenuActions::default(), Screen::LookBack),
+        (
+            MenuActions {
+                back: true,
+                ..Default::default()
+            },
+            Screen::Pause,
+        ),
+        (MenuActions::default(), Screen::Pause),
+    ] {
+        game.step_frame(0.01, Default::default(), DVec2::ZERO, action);
+        assert_eq!(game.screen, then);
         assert!(game.last_snapshot.events.is_empty());
     }
 }

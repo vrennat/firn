@@ -180,7 +180,6 @@ to the device last used. There is one control setup:
 | Set pin | `Y` | Triangle | `P` or `Y` |
 | Look around | Hold `LB` + Right Stick | Hold `L1` + Right Stick | Arrow keys / Right-drag |
 | Change camera, also in a replay | `RB` (replay: D-pad up) | `R1` (replay: D-pad up) | `C` |
-| Look back at your line | `View` | `Create` | `L` or `Tab` |
 | Pause / Back | `Start` / `B` | `Options` / Circle | `Esc` (`Backspace` for Back) |
 | Menu tabs | `LB` / `RB` | `L1` / `R1` | `Q` / `E` |
 | Replay slow-mo / free orbit | `X` / `Y` | Square / Triangle | `T` / `F` |
