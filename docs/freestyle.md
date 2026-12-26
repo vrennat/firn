@@ -29,7 +29,8 @@ approach on narrow steel. Use **Rewind** for the three wide takeoffs.
 - **Rails.** Get lined up before the dyed lip. Let the skis turn across a
   narrow rail on contact. Tap left or right to turn to the next stance,
   hold to spin all the way round, and let go to run out into a stance.
-  Push the right stick to a side to step off, or pop to leave early.
+  Pop to leave early: with the stick held you go off to that side, let
+  go you go straight up and back onto the rail.
   A 360 fits on the boxes of Sidecar. Watch the slide distance through
   the dismount.
 - **Halfmoon.** Start on Superpipe. Hold a turn up the wall, crouch,

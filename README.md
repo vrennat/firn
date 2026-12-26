@@ -197,8 +197,8 @@ To stop quickly, hold it together with a turn. Before a lip pull the right stick
 flick it up on top of it to jump. On the keyboard hold `Space` and let go.
 
 On rails, ski up to one and the skier gets on by themselves; tap to the side to turn the
-skis, hold to spin, push the right stick to a side to step off, crouch and flick up to pop
-off. In a pipe, steer left up one wall and right up the next.
+skis, hold to spin, crouch and flick up to pop off, to the side you hold. In a pipe, steer
+left up one wall and right up the next.
 
 ## Expedition
 

@@ -17,14 +17,26 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Hold left stick or A / D | The skis keep turning at an even rate, all the way round and on. Let go, and they run out into the next stance. Push the other way to brake and turn back |
 | Hold it from the lip, with a pop | The spin starts in the air and goes on on the rail |
 | Hold it from the lip, without one | That may only have been steering. The skis go across, and turn on once the stick has been over past 60% for 0.3 s on the rail |
-| Hold right stick sideways or ← / → for 0.22 s | Step off to that side |
-| Release Space or flick the right stick from down to up | Pop off. Load longer for a higher pop. Right stick or arrow clearly to a side as well: off to that side. The window runs from contact to 0.08 s after the end |
+| Release Space or flick the right stick from down to up | Pop straight up, and back onto the rail if there is any left below. Load longer for a higher pop. The window runs from contact to 0.08 s after the end |
+| The same with the left stick or A / D held to a side | Pop off to that side, and a spin goes on. Near the end the jump goes straight on and only the spin goes along |
 | Slow down (S, Shift, left trigger) | Slow down |
 
+A pop is the only way off before the end. (Playtest, 2026-12-26, of stepping off with the
+right stick: "feels kinda janky".) The left stick picks the side of it over a short while
+after the flick, because two thumbs never move at once (`pick`): it counts if it is over
+for 0.05 s and came over at the latest 0.12 s after the flick. Let go before the flick, or
+up to 0.05 s after it, and the pop goes straight up. A pop that would come down past the
+end anyway gets less and less sideways speed (`short`): all of it with a whole jump of
+rail left, none with less than 0.6 of one, so a 270 out is not pushed off its line. Skis
+that swing past straight on a thin rail have nothing to push off from, so a pop asked for
+then waits until they are across again. A skier who has nearly stopped on a rail steps
+down by themselves.
+
 A stick that is still held at the end of the rail takes the turn on into the air, where
-it counts as a spin. Let go in time, or the skis may come down across the way. Without the
-stick a turn runs out into line, and a finished stance lines up before the end with the
-nearer of forward and backward, from straight across with the way it last stood. A stick
+it counts as a spin. Let go there, and it runs out into line for the snow, onward if there
+is time for that. Held all the way down, the skis may land across. Without the stick a
+turn runs out into line, and a finished stance lines up before the end with the nearer of
+forward and backward, from straight across with the way it last stood. A stick
 that comes over only in the last 0.16 s (`unwind`) turns nothing: it may already steer for
 the snow. After a 180 or a 540 the skier rides away in switch.
 
@@ -74,8 +86,12 @@ cargo run --release -p firn-app -- --capture rail-7-3 --mountain park --out DIR
 ```
 
 The first sends 51 robots at every rail with different speeds, offsets, angles and
-keys. The second tries every way to turn on every rail, forward and in switch and to
-both sides, one line each. The third is a third of the first as a test. The picture
+keys. The second tries every way to turn and to pop on every rail, forward and in switch
+and to both sides, with thumbs up to 0.1 s apart, one line each. The third is a third of
+the first as a test. The picture
 shows one try from the player's camera: rail 7, trick 3 (0 nothing, 1 tap, 2 pop, 3 pop
-to the side, 4 hold, 5 step off, 6 two taps, 7 spin in, 8 hold for 0.6 s). `SIDE=-1` is
-the same to the left, `SWITCH=1` comes in backward and `HOLD=0.4` holds that long.
+to the side, 4 hold, 5 pop a spin off to the side, 6 two taps, 7 spin in, 8 hold for
+0.6 s, 9 pop a spin out over the end). `SIDE=-1` is the same to the left, `SWITCH=1` comes
+in backward and `HOLD=0.4` holds that long. `OVER=-0.1,0.2` pops with the stick over from
+0.1 s before the flick to 0.2 s after it, `LOAD=0.06` after so short a crouch, and
+`LATE=1` in the last metre.
