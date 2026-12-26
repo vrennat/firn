@@ -3,8 +3,8 @@
 mod bench;
 mod capture;
 mod ci;
-mod logs;
 mod frames;
+mod logs;
 mod scenario;
 mod scenarios;
 mod terrain_fit;
