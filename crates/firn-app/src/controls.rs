@@ -305,6 +305,16 @@ impl Controls {
         }
     }
 
+    /// Lets go of a Shift key whose release never arrived. macOS can swallow it,
+    /// for example under a system shortcut, and the brake then stayed on.
+    #[cfg(target_os = "macos")]
+    pub fn release_lost_shift(&mut self) {
+        let lost = |k: &KeyCode| matches!(k, KeyCode::ShiftLeft | KeyCode::ShiftRight);
+        if self.keys.iter().any(lost) && !macos::shift_held() {
+            self.keys.retain(|k| !lost(k));
+        }
+    }
+
     fn held_or_tapped(&self, key: KeyCode) -> bool {
         self.keys.contains(&key) || self.pressed.contains(&key)
     }

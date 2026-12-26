@@ -374,6 +374,8 @@ impl Game {
 
         let dt = self.clock.step(dt);
 
+        #[cfg(target_os = "macos")]
+        self.input.release_lost_shift();
         let had_pad =
             self.input.last_device() == InputDevice::Gamepad && self.input.gamepad_connected();
         let (mut sim_input, mut look, mut actions) = self.input.poll_frame(
