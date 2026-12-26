@@ -372,6 +372,7 @@ fn render_hockey_stop_ice(config: &AudioConfig) -> Vec<f32> {
         let state = SoundState {
             airborne: false,
             crashed: false,
+            rising: false,
             speed,
             airspeed: (speed * speed + 9.0).sqrt(),
             wind_azimuth: if t >= 2.3 { 1.1 } else { 0.15 },
@@ -456,6 +457,7 @@ fn render_powder_landing(config: &AudioConfig) -> Vec<f32> {
         let state = SoundState {
             airborne,
             crashed: false,
+            rising: false,
             speed,
             airspeed: (speed * speed + 4.0).sqrt(),
             wind_azimuth: 0.2 * (t * 1.4).sin(),

@@ -191,6 +191,7 @@ fn make_carve_state(
     SoundState {
         airborne: false,
         crashed: false,
+        rising: false,
         speed,
         airspeed: speed,
         wind_azimuth: 0.0,
@@ -240,6 +241,7 @@ fn sixty_seconds_random_parameters_no_nan_denormal_or_clip() {
         let mut st = SoundState {
             airborne: rng.unit() < 0.12,
             crashed: rng.unit() < 0.05,
+            rising: false,
             speed: rng.range(0.0, 55.0) as f32,
             airspeed: rng.range(0.0, 65.0) as f32,
             wind_azimuth: rng.range(-PI as f64, PI as f64) as f32,
@@ -722,6 +724,7 @@ fn loudest_tone(config: AudioConfig, surface: SurfaceKind, speed: f32) -> (f32, 
     synth.set_state(SoundState {
         airborne: false,
         crashed: false,
+        rising: false,
         speed,
         airspeed: speed,
         wind_azimuth: 0.0,
@@ -1198,6 +1201,7 @@ fn a_rail_in_the_game_is_heard_and_getting_on_knocks() {
 fn listener_survives_transport_with_invalid_controls_clamped() {
     let tb = StateTripleBuffer::default();
     let mut state = SoundState {
+        rising: true,
         listener: super::Listener {
             worn: 0.73,
             tuck: 0.54,
@@ -1217,6 +1221,56 @@ fn listener_survives_transport_with_invalid_controls_clamped() {
     assert_eq!(received.tuck, 0.);
     assert_eq!(received.worn, 1.);
     assert_eq!(received.passing, [0.; 2]);
+}
+
+#[test]
+fn shell_moves_once_per_recovery_and_only_at_the_mic_for_a_tuck() {
+    let mut synth = Synth::new(SR, AudioConfig::default());
+    let mut render = |rising, tuck, worn| {
+        let mut state = SoundState {
+            crashed: rising,
+            rising,
+            ..Default::default()
+        };
+        state.listener.tuck = tuck;
+        state.listener.worn = worn;
+        let mut buf = vec![0.; 96000];
+        for chunk in buf.chunks_mut(1600) {
+            synth.set_state(state);
+            synth.render(chunk);
+        }
+        rms_range(&buf, 0, 48000)
+    };
+    let moving = render(true, 0., 0.);
+    assert!(moving > 0.001);
+    assert!(render(true, 0., 0.) < moving * 0.001);
+    assert!(render(false, 1., 0.) < moving * 0.001);
+    render(false, 0., 1.);
+    assert!(render(false, 1., 1.) > 0.001);
+    // Oscillating about the threshold is still one tuck.
+    render(false, 0.5, 1.);
+    assert!(render(false, 0.8, 1.) < moving * 0.001);
+}
+
+#[test]
+fn a_weightless_touch_and_unloaded_edges_cannot_make_a_knock() {
+    let render = |speed| {
+        let mut synth = Synth::new(SR, AudioConfig::default());
+        let mut out = vec![0.; 48000];
+        synth.push_event(SoundEvent::Landing {
+            speed,
+            softness: 0.9,
+        });
+        synth.push_event(SoundEvent::EdgeChange {
+            right: true,
+            load: 800.,
+        });
+        synth.render(&mut out);
+        rms_range(&out, 0, 24000)
+    };
+    let landed = render(6.);
+    assert!(landed > 0.008);
+    assert!(render(0.) < landed * 0.001);
 }
 
 #[test]

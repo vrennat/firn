@@ -1,4 +1,16 @@
-# Snow and mountain recordings
+# Snow and mountain sounds
+
+## Original ski foley
+
+OpenAI Sound generated a 23.5 s effects take on 2026-12-25. The three
+plant cuts start at 0.66, 3.63 and 5.17 s, the shell fabric at 6.32,
+8.01 and 9.65 s, and the loose snow landing at 11.73, 13.92 and
+15.69 s. The powder spray bed runs from 17.95 to 23.20 s. All are
+downmixed to 48 kHz mono PCM, filtered and faded. The nine short cuts
+are peak normalised. The spray uses local RMS levelling. These files
+are separate from the CC0 recordings below.
+
+## Field recordings
 
 The first 12 recordings are [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/),
 as marked on Freesound. Fetched 2026-12-23 (America/Chicago). Each SHA-256

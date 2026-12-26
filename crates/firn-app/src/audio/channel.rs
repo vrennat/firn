@@ -59,6 +59,7 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
         | (u32::from(s.skis[0].attached) << 3)
         | (u32::from(s.skis[1].attached) << 4)
         | (u32::from(s.listener.support) << 5)
+        | (u32::from(s.rising) << 6)
         | ((surface_to_u32(s.skis[0].surface) & 0x0F) << 8)
         | ((surface_to_u32(s.skis[1].surface) & 0x0F) << 12)
         | (rail_bits(s.skis[0].rail) << 16)
@@ -136,6 +137,7 @@ fn unpack_state(w: &[u32; STATE_WORDS]) -> SoundState {
     SoundState {
         airborne: (flags & 1) != 0,
         crashed: (flags & (1 << 1)) != 0,
+        rising: (flags & (1 << 6)) != 0,
         speed: f32::from_bits(w[1]),
         airspeed: f32::from_bits(w[2]),
         wind_azimuth: f32::from_bits(w[3]),

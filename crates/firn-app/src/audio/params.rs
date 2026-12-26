@@ -167,6 +167,8 @@ impl Listener {
 pub struct SoundState {
     pub airborne: bool,
     pub crashed: bool,
+    /// Getting up after a fall, including the first push off the snow.
+    pub rising: bool,
     /// Skier speed, m/s.
     pub speed: f32,
     /// Apparent airspeed past the helmet, m/s.
@@ -258,6 +260,7 @@ impl SoundState {
         Self {
             airborne,
             crashed,
+            rising: snap.rise > 0.,
             speed,
             airspeed,
             wind_azimuth,
@@ -277,6 +280,7 @@ impl SoundState {
         Self {
             airborne: self.airborne,
             crashed: self.crashed,
+            rising: self.rising,
             speed: clamp_finite(self.speed, 0.0, 120.0),
             airspeed: clamp_finite(self.airspeed, 0.0, 120.0),
             wind_azimuth: clamp_finite(

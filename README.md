@@ -3,7 +3,7 @@
 Firn is a freeride skiing game in Rust built around a 1,000 Hz snow and flexing-ski
 simulation, with a WebGPU renderer (Metal on macOS, WebGPU in browsers), an
 IK-driven character with a crash ragdoll that braces, tucks and gets up again, weather-built layered snowpacks,
-and recorded CC0 foley audio.
+and a mix of CC0 field recordings and original ski sound effects.
 
 Try **Switchyard → Third Rail → Ski & Light → Night** for a lit run
 through six rails. [Freestyle playtest](docs/freestyle.md) covers controls,

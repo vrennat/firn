@@ -1,8 +1,7 @@
 //! Bounded one-shot playback. Each family remembers its last actual take.
 use super::config::{ImpactsConfig, RailConfig, UiConfig};
 use super::dsp::{OnePoleLp, TakeRng, pan_gains};
-use super::params::UiSound;
-use super::params::{SoundEvent, clamp_finite};
+use super::params::{SoundEvent, SoundState, UiSound, clamp_finite};
 use super::playback::{Clip, Cursor, clip};
 use super::synth::DEFAULT_SAMPLE_RATE;
 use firn_sim::grind::Matter;
@@ -12,6 +11,9 @@ pub(super) enum Kind {
     Firm,
     Deep,
     Pole,
+    Plant,
+    Shell,
+    Scatter,
     Edge,
     Release,
     Fall,
@@ -44,6 +46,9 @@ impl Kind {
             Self::Firm => takes!("firm"),
             Self::Deep => takes!("deep"),
             Self::Pole => takes!("pole"),
+            Self::Plant => takes!("plant"),
+            Self::Shell => takes!("shell"),
+            Self::Scatter => takes!("scatter"),
             Self::Edge => takes!("edge"),
             Self::Release => takes!("release"),
             Self::Fall => takes!("fall"),
@@ -68,6 +73,9 @@ struct Shot {
     wait: usize,
     gains: (f32, f32),
     filter: Option<OnePoleLp>,
+    bass: Option<OnePoleLp>,
+    step: f64,
+    attack: f32,
 }
 
 const KINDS: usize = Kind::Clack as usize + 1;
@@ -143,7 +151,29 @@ impl Bank {
             return;
         };
         let (l, r) = pan_gains(clamp_finite(pan, -1., 1.));
+        // The close recordings contain boot and mic thumps. Keep the weight
+        // of the torso, let a pole sound like a point, and leave UI takes dry.
+        let (cut, ms, rate) = match kind {
+            Kind::Pole => (640., 5., 1.07),
+            Kind::Plant => (0., 3., 0.98),
+            Kind::Shell => (0., 8., 0.96),
+            Kind::Scatter => (0., 5., 0.91),
+            Kind::Edge => (410., 35., 0.86),
+            Kind::Deep => (148., 18., 0.94),
+            Kind::Body | Kind::Fall => (95., 16., 0.98),
+            Kind::Firm | Kind::Rut => (150., 2., 1.),
+            Kind::Move | Kind::Select | Kind::Back | Kind::Drop => (0., 0., 1.),
+            _ => (0., 1., 1.),
+        };
+        let rate = if ms > 0. {
+            rate * (0.935 + self.rng.unit() * 0.13)
+        } else {
+            rate
+        };
         self.slots[i] = Some(Shot {
+            bass: (cut > 0.).then(|| OnePoleLp::new(cut, self.sr)),
+            step: f64::from(rate * DEFAULT_SAMPLE_RATE / self.sr),
+            attack: 1. / (ms * 0.001 * DEFAULT_SAMPLE_RATE).max(1.),
             wait: (self.sr * seconds) as usize,
             cursor: Cursor {
                 clip: self.choose(kind),
@@ -195,60 +225,92 @@ impl Bank {
         }
     }
 
-    pub fn event(&mut self, event: SoundEvent, c: &ImpactsConfig) {
+    pub fn event(&mut self, event: SoundEvent, state: &SoundState, c: &ImpactsConfig) {
+        let hardness = (state.skis[0].hardness + state.skis[1].hardness) * 0.5;
         let strength =
             |x: f32, full: f32| clamp_finite(x / full, clamp_finite(c.minimum, 0., 1.), 1.);
         let side = |right: bool| if right { c.side_pan } else { -c.side_pan };
         let (kind, level, pan) = match event {
             SoundEvent::Landing { speed, softness } => {
                 let hard = 1. - clamp_finite(softness, 0., 1.);
-                let kind = if softness >= c.soft_threshold {
+                let soft = 1. - hard;
+                let kind = if soft >= c.soft_threshold {
                     Kind::Deep
                 } else {
                     Kind::Firm
                 };
-                let weight = strength(speed, c.landing_speed);
+                // A terrain transition can touch down with no closing
+                // speed. Ease in instead of applying the knock minimum.
+                let weight = clamp_finite(speed / c.landing_speed, 0., 1.).sqrt();
                 let hit = c.landing * weight;
-                if self.play(kind, hit, 0., Some(2300. + 9500. * hard)) {
+                if self.play(
+                    kind,
+                    hit * (1. - 0.34 * soft),
+                    0.,
+                    Some(1250. + 9900. * hard * hard),
+                ) {
                     // The bases hit first, then the boots load and the
                     // torso catches up. A soft landing absorbs the crack.
                     self.after(0.014, Kind::Rut, hit * 0.23 * hard, -0.34, Some(1600.));
-                    self.after(0.032, Kind::Body, hit * 0.40 * weight, 0.12, Some(270.));
+                    self.after(0.044, Kind::Body, hit * 0.25 * weight, 0.12, Some(530.));
+                    self.after(0.009, Kind::Scatter, hit * 0.98 * soft, 0.24, Some(4900.));
                 }
                 return;
             }
             SoundEvent::PolePush => {
-                // The pair plant a few milliseconds apart. Move between
-                // hands and use a different take for the quieter one.
+                // Two hands, slightly out of sync. The point clicks on
+                // hardpack. In powder we hear snow give under the basket.
                 let side = if self.rng.unit() < 0.5 {
                     c.side_pan
                 } else {
                     -c.side_pan
                 };
-                if self.play(Kind::Pole, c.pole * 0.84, side, None) {
-                    let lag = 0.012 + self.rng.unit() * 0.023;
-                    self.after(lag, Kind::Pole, c.pole * 0.64, -side, Some(4700.));
+                let force = c.pole * (0.77 + 0.42 * self.rng.unit());
+                let basket = force * (1.28 - 0.97 * hardness);
+                let sweep = (state.speed / 8.).min(1.);
+                if self.play(Kind::Plant, basket, side, Some(2900. + 3300. * sweep)) {
+                    let lag = 0.019 + self.rng.unit() * 0.032;
+                    self.after(
+                        lag,
+                        Kind::Plant,
+                        basket * 0.61,
+                        -side,
+                        Some(1800. + 1950. * sweep),
+                    );
+                    let tip = force * hardness * 0.78;
+                    self.after(0., Kind::Pole, tip, side, Some(8200.));
+                    self.after(lag, Kind::Pole, tip * 0.68, -side, Some(5200.));
                 }
                 return;
             }
-            SoundEvent::Takeoff => (Kind::Edge, c.edge * 0.7, 0.),
-            SoundEvent::EdgeChange { right, load } => {
-                (Kind::Edge, c.edge * strength(load, c.load_n), side(right))
+            // The ski loop already falls quiet and bites again with edge
+            // pressure. A change of direction alone makes no impact.
+            SoundEvent::EdgeChange { .. } => return,
+            SoundEvent::Takeoff => {
+                let speed = (state.speed / 22.).min(1.);
+                self.play(
+                    Kind::Edge,
+                    c.edge * speed * 0.34,
+                    0.,
+                    Some(2050. + 1800. * hardness),
+                );
+                return;
             }
             SoundEvent::BindingRelease { ski } => (Kind::Release, c.release, side(ski != 0)),
             SoundEvent::Crash { energy } => {
-                // Only the edge of the map hits this hard. Under the fall goes
-                // a boom: the heaviest thuds together, with the top cut off.
-                if energy >= 50_000. {
-                    for (kind, gain, hz) in [
-                        (Kind::Rock, 1., 260.),
-                        (Kind::Tree, 1., 420.),
-                        (Kind::Body, 1., 900.),
-                    ] {
-                        self.play(kind, gain, 0., Some(hz));
-                    }
+                // The obstacle and binding have their own attacks. Let the
+                // snow absorb the body instead of stacking three more hits.
+                let hit = c.crash * strength(energy, c.energy).sqrt();
+                if self.play(Kind::Fall, hit, 0., Some(1350. + 4900. * hardness)) {
+                    self.after(
+                        0.068,
+                        Kind::Scatter,
+                        hit * (1. - hardness),
+                        -0.26,
+                        Some(5200.),
+                    );
                 }
-                (Kind::Fall, c.crash * strength(energy, c.energy).sqrt(), 0.)
+                return;
             }
             SoundEvent::BodyImpact {
                 speed,
@@ -284,20 +346,23 @@ impl Bank {
     pub fn next(&mut self) -> (f32, f32) {
         self.clock += 1;
         let mut sum = (0., 0.);
-        let step = f64::from(DEFAULT_SAMPLE_RATE / self.sr);
         for slot in &mut self.slots {
             let Some(shot) = slot else { continue };
             if shot.wait > 0 {
                 shot.wait -= 1;
                 continue;
             }
-            let Some(mut x) = shot.cursor.next(step) else {
+            let Some(mut x) = shot.cursor.next(shot.step) else {
                 *slot = None;
                 continue;
             };
             if let Some(f) = &mut shot.filter {
                 x = f.process(x);
             }
+            if let Some(bass) = &mut shot.bass {
+                x -= bass.process(x);
+            }
+            x *= (shot.cursor.pos as f32 * shot.attack).min(1.);
             sum.0 += x * shot.gains.0;
             sum.1 += x * shot.gains.1;
         }
@@ -311,7 +376,7 @@ fn consecutive_contacts_use_different_recordings() {
     let mut bank = Bank::new(48000.);
     for kind in [
         Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
-        Drop, Clank, Clack,
+        Drop, Plant, Shell, Scatter, Clank, Clack,
     ] {
         let mut last = bank.choose(kind);
         for _ in 0..100 {
@@ -327,7 +392,7 @@ fn no_knock_repeats_fast_enough_to_become_a_tone() {
     use Kind::*;
     for kind in [
         Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
-        Drop, Clank, Clack,
+        Drop, Plant, Shell, Scatter, Clank, Clack,
     ] {
         let mut bank = Bank::new(48000.);
         let mut played = 0;

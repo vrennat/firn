@@ -10,6 +10,12 @@ pub(super) struct Ski {
     carve: Bed,
     skid: Bed,
     push: Bed,
+    spray: Bed,
+    spray_low: OnePoleLp,
+    spray_high: OnePoleLp,
+    change: f32,
+    change_decay: f32,
+    rumble: OnePoleLp,
     rail: [Bed; 3],
     rail_filter: OnePoleLp,
     filters: [OnePoleLp; 2],
@@ -41,7 +47,15 @@ impl Ski {
             ],
             carve: bed(clip!("carve"), 5),
             skid: bed(clip!("skid"), 6),
-            push: bed(clip!("push"), 7),
+            // Loose powder and its finer plume disperse more slowly than
+            // the cut itself. The airborne gate still lifts both off at once.
+            push: Bed::new(clip!("push"), seed + 7, sr, c.grain_ms, 0.058),
+            spray: Bed::new(clip!("powder"), seed + 11, sr, c.grain_ms, 0.039),
+            spray_low: OnePoleLp::new(840., sr),
+            spray_high: OnePoleLp::default(),
+            change: 0.,
+            change_decay: (-1. / (0.095 * sr)).exp(),
+            rumble: OnePoleLp::new(138., sr),
             rail: [
                 bed(clip!("steel"), 8),
                 bed(clip!("plastic"), 9),
@@ -65,11 +79,18 @@ impl Ski {
         }
     }
 
+    /// One plume for the new outside ski. A flurry of edge reversals
+    /// sustains it, without stacking one drum-like attack per reversal.
+    pub fn change_edge(&mut self, load: f32, c: &AudioConfig) {
+        let strength = (load / c.impacts.load_n).clamp(0., 1.);
+        self.change = self.change.max(strength * c.impacts.edge);
+    }
+
     pub fn update(&mut self, s: &SkiSoundState, c: &AudioConfig) {
         let g = &c.glide;
         let e = &c.edge;
         let p = &c.powder;
-        self.powder_filter.set_cutoff(p.cutoff_hz, self.sr);
+
         let speed = (s.speed / g.full_speed).min(1.);
         let load = if s.attached {
             (s.load / g.full_load).min(1.)
@@ -100,6 +121,7 @@ impl Ski {
         }
         let depth = (s.sinkage / p.full_sink).min(1.);
         let clear = 1. - p.muffle * depth;
+        let soft = 1. - s.hardness;
         let base = contact * clear;
         let surface = match s.surface {
             SurfaceKind::Groomed => 0,
@@ -119,30 +141,39 @@ impl Ski {
         let angle = (s.edge_angle / 0.94).min(1.);
         let smear = (s.slip_angle / 0.62).min(1.);
         self.carve
-            .set(base * e.carve_gain * bite * (1. - wash) * (0.94 + 0.25 * angle));
+            .set(base * clear * e.carve_gain * bite * (1. - wash) * (0.94 + 0.25 * angle));
         self.skid
             .set(base * e.scrape_gain * wash * s.hardness.sqrt());
         // As the ski flexes under pressure a little of the low, solid
         // part of the contact reaches the skier through the boots.
-        self.thrum = (s.load / g.full_load).min(2.) * (0.17 + 0.37 * bite + 0.21 * smear);
+        self.thrum = load * s.hardness * (0.12 + 0.28 * bite + 0.13 * smear);
         let spray = (s.spray_rate / p.spray_rate).min(1.);
-        self.push.set(
-            contact
-                * (depth * p.rush_gain
-                    + p.spray_gain * spray * (depth + 0.36 * (1. - s.hardness))
-                    + wash * (1. - s.hardness) * e.push_gain),
-        );
+        // Sinkage and sideways slip often spike together in powder. They
+        // describe the same snow going under the base. Keep a separate,
+        // brighter spray above it driven by the actual mass leaving the ski.
+        // A loaded turn displaces more snow than a straight glide at
+        // the same immersion. Let the outside ski carry that swell.
+        let drive = 0.77 + 0.37 * bite + 0.26 * wash;
+        self.push
+            .set(contact * drive * (depth * p.rush_gain).max(wash * soft * e.push_gain));
+        self.powder_filter
+            .set_cutoff(p.cutoff_hz * (0.47 + 0.61 * speed), self.sr);
+        self.spray
+            .set(contact * (self.change + p.spray_gain * soft * spray));
+        self.spray_high
+            .set_cutoff(1020. + 5400. * speed * (1. - 0.68 * depth), self.sr);
 
         // Keep the slow chatter of slipping ice without opening up the grit
         // as far as the glide hiss at speed. Buried edges fade into the wash.
         let scrape = e.scrape_hz + (p.cutoff_hz - e.scrape_hz) * depth;
         let scrape = scrape * (1. + 0.24 * smear * s.hardness);
         self.scrape_filter.set_cutoff(scrape, self.sr);
-        let cutoff = g.low_hz + (g.high_hz - g.low_hz) * speed * speed * clear;
+        let cutoff = g.low_hz * (1. - 0.38 * depth)
+            + (g.high_hz - g.low_hz) * speed * (0.31 + 0.69 * speed) * clear;
         for filter in &mut self.filters {
             filter.set_cutoff(cutoff, self.sr);
         }
-        self.balance = pan_gains(s.pan);
+        self.balance = pan_gains((s.pan * 1.22).clamp(-1., 1.));
     }
 
     /// Sparse, randomly spaced surface fractures between large crust events.
@@ -176,10 +207,19 @@ impl Ski {
         // Keep the slice clearer than the base hiss, even as a turn slows.
         let scrape = self.scrape_filter.process(self.skid.next()) * self.chatter.step(self.gap);
         let base = self.filters[0].process(glide + scrape);
+        if self.change > 0. {
+            self.change *= self.change_decay;
+            if self.change < 1e-5 {
+                self.change = 0.;
+            }
+        }
+        let plume = self.spray_high.process(self.spray.next());
+        let plume = plume - self.spray_low.process(plume);
         let snow = self.filters[1].process(base + self.carve.next())
             + self.powder_filter.process(self.push.next())
             + self.flex.process(base) * self.weight.step(self.thrum);
-        let x = snow
+        let x = snow - 0.72 * self.rumble.process(snow)
+            + plume
             + self
                 .rail_filter
                 .process(self.rail.iter_mut().map(Bed::next).sum());
@@ -225,13 +265,14 @@ impl Wind {
         let worn = s.listener.worn;
         let level = w.gain
             * speed
+            * (0.54 + 0.46 * speed)
             * std::f32::consts::FRAC_1_SQRT_2
             * (1. - w.shelter * shelter)
             * (0.93 + 0.16 * worn + 0.12 * f32::from(s.airborne));
         for (i, offset) in [-w.width, w.width].into_iter().enumerate() {
             let lee = (-offset.signum() * side).max(0.);
             let open = (1. - 0.52 * shelter) * (1. - 0.56 * lee);
-            self.rush[i].set_cutoff(1350. + 7900. * speed * open, self.sr);
+            self.rush[i].set_cutoff(860. + 6600. * speed * open, self.sr);
             self.gusts[i].set(level);
             self.low[i].set(level * speed * w.buffet * (0.52 + 1.2 * worn));
             self.balance[i] = pan_gains(side * w.pan + offset);

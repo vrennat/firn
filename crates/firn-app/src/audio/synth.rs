@@ -25,6 +25,8 @@ pub struct Synth {
     last_bump_dist_m: [f64; 2],
     tail_echoes: TailEchoQueue,
     over_support: bool,
+    rising: bool,
+    tucked: bool,
     // Voices
     skis: [Ski; 2],
     wind: Wind,
@@ -63,6 +65,8 @@ impl Synth {
             last_bump_dist_m: [-10.0; 2],
             tail_echoes: TailEchoQueue::new(),
             over_support: false,
+            rising: false,
+            tucked: false,
             skis: [Ski::new(sr, &config, 10), Ski::new(sr, &config, 32)],
             wind: Wind::new(sr, &config),
             ambience: Mountain::new(sr, &config),
@@ -143,13 +147,36 @@ impl Synth {
                 SoundEvent::Rail { matter, speed, off } => {
                     self.impacts.rail(matter, speed, off, &self.config.rail)
                 }
-                other => self.impacts.event(other, &self.config.impacts),
+                SoundEvent::EdgeChange { right, load } => {
+                    // The left ski takes the outside of a right turn.
+                    self.skis[usize::from(!right)].change_edge(load, &self.config);
+                }
+                other => self.impacts.event(other, &self.state, &self.config.impacts),
             }
         }
     }
 
     fn update_control(&mut self) {
         self.wind.update(&self.state, &self.config);
+        // The jacket moves once as the skier braces and once when folding
+        // into a tuck. Only a worn mic picks up that smaller movement.
+        let listener = self.state.listener;
+        let rising = self.state.rising;
+        let tucked = !self.state.crashed && listener.tuck > if self.tucked { 0.24 } else { 0.68 };
+        let gain = self.config.impacts.body;
+        if rising && !self.rising {
+            self.impacts.play(
+                Kind::Shell,
+                gain * (0.60 + 0.46 * listener.worn),
+                -0.16,
+                Some(5600.),
+            );
+        } else if tucked && !self.tucked {
+            self.impacts
+                .play(Kind::Shell, gain * 0.54 * listener.worn, 0.14, Some(4100.));
+        }
+        self.tucked = tucked;
+        self.rising = rising;
         let support = self.state.listener.support && !self.state.airborne;
         if support && !self.over_support {
             let [a, b] = self.state.skis;
@@ -193,7 +220,9 @@ impl Synth {
                 self.contact(
                     i,
                     Kind::Rut,
-                    rut_gain * (delta / self.config.impacts.load_n).min(1.),
+                    rut_gain
+                        * (0.32 + 0.94 * ski.hardness)
+                        * (delta / self.config.impacts.load_n).min(1.),
                 );
                 self.last_bump_dist_m[i] = self.ski_dist_m[i];
             }

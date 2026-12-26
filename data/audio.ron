@@ -2,45 +2,45 @@
 AudioConfig(
     master_gain: 0.90, // Leave room for impacts.
     snow_gain: 1.0, // Ski contact and falls.
-    wind_gain: 0.90, // Air passing the listener.
+    wind_gain: 0.83, // Air passing the listener.
     ambience_gain: 0.58, // Distant environment and nearby trees.
     ui_gain: 0.72, // Menu sounds also play in pause.
     airborne_cut_ms: 34.0, // Fade out snow on takeoff.
     airborne_recover_ms: 24.0, // Bring contact back on touchdown.
-    param_smooth_ms: 16.0, // Blend simulation frames.
+    param_smooth_ms: 18.0, // Blend simulation frames.
     pause_ms: 12.0, // Fade the world under the menu.
     grain_ms: 1340.0, // Time between random reads, with a full overlap.
     glide: GlideConfig(
-        base_gain: 0.50, // Per ski on a straight run.
+        base_gain: 0.51, // Per ski on a straight run.
         full_speed: 30.0, // m/s at full snow level and brightness.
         full_load: 440.0, // N for full contact on one ski.
-        low_hz: 610.0, // Hush the hiss at walking speed.
-        high_hz: 12600.0, // Open up the top end at speed.
+        low_hz: 1450.0, // Hush the hiss at walking speed.
+        high_hz: 15800.0, // Open up the top end at speed.
     ),
     edge: EdgeConfig(
-        carve_gain: 1.28, // A loaded, holding edge.
+        carve_gain: 0.91, // A loaded, holding edge.
         force_n: 690.0, // Side force for full bite.
-        scrape_gain: 0.82, // Hard snow washing out.
-        scrape_hz: 2400.0, // Roll off sustained grit separately from the glide hiss.
+        scrape_gain: 0.94, // Hard snow washing out.
+        scrape_hz: 1650.0, // Roll off sustained grit separately from the glide hiss.
         slip_ms: 3.4, // m/s sideways for full scrape.
         warning: 0.75, // Fraction of grip used when the scrape starts to build.
-        warning_gain: 0.94, // Advance warning even with little slip.
-        chatter_depth: 0.68, // Irregular gaps between hard edge contacts.
+        warning_gain: 0.9, // Advance warning even with little slip.
+        chatter_depth: 0.63, // Irregular gaps between hard edge contacts.
         chatter_ms: 16.0, // Typical spacing of the gaps, independent of speed.
-        push_gain: 0.69, // Snow displaced sideways on soft surfaces.
+        push_gain: 0.26, // Snow displaced sideways on soft surfaces.
     ),
     powder: PowderConfig(
-        rush_gain: 0.84, // Low wash under the bases.
-        cutoff_hz: 840.0, // Soften the edge of displaced snow.
-        full_sink: 0.21, // Metres of immersion for full damping.
-        spray_rate: 12.0, // kg/s for full spray.
-        spray_gain: 0.25, // Extra displaced snow under load.
-        muffle: 0.87, // Fraction of edge and glide lost at full depth.
+        rush_gain: 0.43, // Low wash under the bases.
+        cutoff_hz: 1490.0, // Soften the edge of displaced snow.
+        full_sink: 0.285, // Metres of immersion for full damping.
+        spray_rate: 24.0, // kg/s for full spray.
+        spray_gain: 0.32, // Fine snow scattering above the skis.
+        muffle: 0.76, // Fraction of edge and glide lost at full depth.
     ),
     rail: RailConfig(
         support: 0.18, // Muted knocks as the skis pass over supports.
-        slide: (0.62, 0.55, 0.60), // Steel, plastic and wood under both skis.
-        knock: (0.62, 0.66, 0.66), // Coming down on each of them.
+        slide: (0.48, 0.44, 0.48), // Steel, plastic and wood under both skis.
+        knock: (0.40, 0.43, 0.44), // Coming down on each of them.
         off: 0.42, // Leaving, as a share of that.
         full_speed: 16.0, // m/s for the full slide.
         full_load: 420.0, // N on one ski for full contact.
@@ -52,34 +52,34 @@ AudioConfig(
     ),
     wind: WindConfig(
         gain: 0.52, // Full-speed air rush.
-        buffet: 0.34, // Low pressure pulses against the mic at speed.
+        buffet: 0.26, // Low pressure pulses against the mic at speed.
         shelter: 0.31, // Fraction of the air rush blocked in a full tuck.
         onset: 2.0, // m/s below which only environmental air remains.
         full_speed: 33.0, // m/s for full wind.
         pan: 0.68, // Head-relative pan at right angles.
-        width: 0.58, // Spread between independent gusts.
+        width: 0.77, // Spread between independent gusts.
     ),
     impacts: ImpactsConfig(
-        landing: 0.87, // Touchdown.
+        landing: 0.52, // Touchdown.
         soft_threshold: 0.56, // Softness at which the bases sink in.
         landing_speed: 7.0, // Vertical m/s for full landing level.
-        pole: 0.29, // Tip contact.
-        edge: 0.18, // Swish as the edges switch.
-        release: 0.64, // Latch spring.
-        tree: 0.81, // Wood hit.
-        rock: 0.87, // Stone hit.
-        crash: 0.84, // First body contact.
-        body: 0.54, // Subsequent tumble.
+        pole: 0.18, // Tip contact.
+        edge: 0.22, // Brief widening of the spray during an edge change.
+        release: 0.39, // Latch spring.
+        tree: 0.59, // Wood hit.
+        rock: 0.57, // Stone hit.
+        crash: 0.32, // First body contact.
+        body: 0.32, // Subsequent tumble.
         body_low_hz: 820.0, // Deep snow absorbs the tumble.
         body_high_hz: 11400.0, // Hard ground keeps its crack.
-        slide: 0.73, // Body ploughing through loose snow.
-        scuff: 0.38, // Rougher slide on a firm surface.
+        slide: 0.46, // Body ploughing through loose snow.
+        scuff: 0.32, // Rougher slide on a firm surface.
         crust_spacing_m: 3.5, // Average distance between small breaks on each ski.
-        crust_flake: 0.135, // Small fractures between large simulation hits.
+        crust_flake: 0.082, // Small fractures between large simulation hits.
         crust: 0.39, // Fracture at the shovel.
-        side_pan: 0.48, // Position of left and right equipment.
+        side_pan: 0.55, // Position of left and right equipment.
         impact_speed: 12.0, // m/s for full body and obstacle impacts.
-        energy: 5000.0, // Joules for a full crash.
+        energy: 16500.0, // Joules for a full crash.
         load_n: 800.0, // N for a full edge or crust sound.
         minimum: 0.18, // Quietest audible contact as a share of full gain.
     ),
@@ -87,9 +87,9 @@ AudioConfig(
         offset_m: 1.0, // Shovel to tail travel.
         gain: 0.46, // Tail level relative to the shovel.
         cutoff_hz: 950.0, // Darken the second contact.
-        load_bump_threshold_n: 140.0, // Sudden load increase at a rut.
-        rut_gain: 0.15, // Rut knock.
-        min_spacing_m: 0.35, // Avoid double triggers on the same ridge.
+        load_bump_threshold_n: 265.0, // Sudden load increase at a rut.
+        rut_gain: 0.145, // Rut knock.
+        min_spacing_m: 0.74, // Avoid double triggers on the same ridge.
         max_age_s: 2.5, // Drop stale tail hits after stopping.
     ),
     ambience: AmbienceConfig(
@@ -98,7 +98,7 @@ AudioConfig(
         wind: 0.125, // Distant air in strong weather.
         full_wind: 18.0, // Weather wind speed in m/s for full level.
         foliage: 0.15, // Needles rustling close to the listener.
-        pass: 0.71, // An obstacle flashes by one ear.
+        pass: 0.43, // An obstacle flashes by one ear.
         width: 0.72, // Pan the two sides of the valley apart.
     ),
     ui: UiConfig(
