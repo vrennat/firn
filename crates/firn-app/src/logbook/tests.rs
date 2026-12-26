@@ -198,3 +198,17 @@ fn privacy() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn offscreen_errors_are_fatal() {
+    let gpu = pollster::block_on(crate::render::Gpu::new(&wgpu::Instance::default(), None));
+    let invalid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl("bad shader".into()),
+            });
+    }));
+    assert!(invalid.is_err());
+}

@@ -45,12 +45,19 @@ pub fn error(source: &str) {
 }
 
 pub fn attach_wgpu(device: &wgpu::Device) {
-    device.on_uncaptured_error(Arc::new(|e| {
-        error(match e {
+    let seen = std::sync::Mutex::new(std::collections::HashSet::new());
+    device.on_uncaptured_error(Arc::new(move |e| {
+        let source = match &e {
             wgpu::Error::OutOfMemory { .. } => "wgpu_oom",
             wgpu::Error::Validation { .. } => "wgpu_validation",
             wgpu::Error::Internal { .. } => "wgpu_internal",
-        })
+        };
+        let text = e.to_string();
+        if seen.lock().unwrap().insert(text.clone()) {
+            log::error!("{text}");
+            let detail = format::private_text(&text);
+            writer::event(format!("error source={source} text={detail:?}"), false);
+        }
     }));
     device.set_device_lost_callback(|_, _| error("wgpu_device_lost"));
 }

@@ -149,6 +149,8 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         let logbook =
             crate::logbook::Logbook::open_windowed(&file_storage, &window, &cfg, &session, refresh);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::logbook::attach_wgpu(&gpu.device);
         window.request_redraw();
         Ok(Self {
             window,
