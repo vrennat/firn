@@ -571,7 +571,8 @@ impl GameSession {
     }
 
     pub fn controller_name(&self) -> Option<&str> {
-        self.controller_name.as_deref()
+        let name = self.controller_name.as_deref()?;
+        Some(if self.note_open { "Controller" } else { name })
     }
 
     pub fn drain_ui_sounds(&mut self) -> Vec<UiSound> {

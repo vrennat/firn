@@ -75,17 +75,36 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     let mut controls = Controls::new();
     let ctx = egui::Context::default();
     let theme = UiTheme::default();
+    let clicks = std::cell::Cell::new(0);
+    let hint = std::cell::Cell::new(0.);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 720.));
     let draw = |book: &mut Logbook, game: &mut GameSession, events, pad| {
         let mut output = ctx.run_pass(
             egui::RawInput {
+                screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
             |ctx| {
+                egui::Area::new(egui::Id::unique("behind"))
+                    .fixed_pos(egui::Pos2::ZERO)
+                    .show(ctx, |ui| {
+                        if ui.allocate_rect(screen, egui::Sense::click()).clicked() {
+                            clicks.set(clicks.get() + 1);
+                        }
+                    });
                 book.show(ctx, &theme, game, pad, None);
             },
         );
         output.textures_delta.clear();
+        hint.set(0.);
+        for shape in output.shapes {
+            if let egui::Shape::Text(t) = shape.shape
+                && t.galley.text() == "Enter saves, Esc cancels"
+            {
+                hint.set(t.pos.y);
+            }
+        }
     };
     controls.key_event(KeyF, true);
     let (_, _, mut actions) = controls.poll_frame(0.016, Default::default());
@@ -94,13 +113,13 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     book.input(&mut game, &controls, &mut actions, size);
     let ms = book.note.as_ref().unwrap().ms;
     assert!(game.note_open);
-    draw(
-        &mut book,
-        &mut game,
-        vec![egui::Event::Text("f".into())],
-        Default::default(),
-    );
+    for _ in 0..2 {
+        let repeat = egui::Event::Text("f".into());
+        draw(&mut book, &mut game, vec![repeat], Default::default());
+    }
+    assert!((350.0..420.0).contains(&hint.get()));
     controls.key_event(KeyF, false);
+    book.input(&mut game, &controls, &mut actions, size);
     let keys = [KeyS, KeyR, KeyC, KeyD, KeyP, KeyO, Space, Enter];
     for key in keys {
         controls.key_event(key, true);
@@ -137,6 +156,36 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     for cancel in [true, false] {
         book.begin_note(&mut game, size);
         draw(&mut book, &mut game, vec![], Default::default());
+        if cancel {
+            draw(
+                &mut book,
+                &mut game,
+                vec![egui::Event::Paste("W".repeat(500))],
+                Default::default(),
+            );
+            let pos = egui::pos2(100., 100.);
+            for pressed in [true, false, true, false] {
+                draw(
+                    &mut book,
+                    &mut game,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                    Default::default(),
+                );
+            }
+            assert_eq!(clicks.get(), 0);
+            let edit = ctx
+                .read_response(egui::Id::unique("feedback_note_input"))
+                .unwrap();
+            assert!(edit.rect.bottom() < hint.get() && hint.get() < 700.);
+        }
         let pad = MenuActions {
             confirm: !cancel,
             ..Default::default()
@@ -163,7 +212,31 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     );
     assert!(root.join("sessions/running").exists());
     let mut next = Logbook::open(root.clone(), &game, String::new());
+    // Force a failed append, then retry with the original text intact.
+    let notes = root.join("notes.log");
+    fs::rename(&notes, root.join("saved.log")).unwrap();
+    fs::create_dir(&notes).unwrap();
+    next.begin_note(&mut game, size);
+    draw(&mut next, &mut game, vec![], Default::default());
+    let enter = press(egui::Key::Enter);
+    let save = vec![egui::Event::Paste("retry me".into()), enter.clone()];
+    draw(&mut next, &mut game, save, Default::default());
+    next.sink.flush();
+    next.input(&mut game, &controls, &mut MenuActions::default(), size);
+    assert!(game.note_open);
+    fs::remove_dir(&notes).unwrap();
+    draw(&mut next, &mut game, vec![], Default::default());
+    draw(&mut next, &mut game, vec![enter], Default::default());
+    next.begin_note(&mut game, size);
+    draw(&mut next, &mut game, vec![], Default::default());
+    let draft = "too slow @ the lip 👩‍👩‍👦";
+    let paste = egui::Event::Paste(draft.into());
+    draw(&mut next, &mut game, vec![paste], Default::default());
     next.shutdown();
+    next.shutdown();
+    let saved = fs::read_to_string(notes).unwrap();
+    assert!(saved.contains("retry me"));
+    assert_eq!(saved.matches(draft).count(), 1, "{saved}");
     assert!(!root.join("sessions/running").exists());
     assert!(fs::read_dir(root.join("sessions")).unwrap().any(|f| {
         fs::read_to_string(f.unwrap().path())
@@ -180,15 +253,19 @@ fn privacy() {
         Some("Alice’s Pad"),
         crate::ui::prompts::PadStyle::PlayStation,
     );
+    let delay: crate::net::pretend::Delay = std::rc::Rc::new(|_| 0.);
+    let [link, _] = crate::net::pretend::pair(&Default::default(), &delay);
+    let mut net = crate::net::Net::new(Box::new(link), "Waiting for a friend at 192.0.2.1".into());
+    assert!(net.frame(&game, 0.).line.contains("192.0.2.1"));
+    assert_eq!(game.controller_name(), Some("Alice’s Pad"));
+    book.begin_note(&mut game, [1280, 720]);
+    assert_eq!(net.frame(&game, 0.016).line, "Waiting for a friend");
+    assert_eq!(game.controller_name(), Some("Controller"));
     book.watch(&game, true);
     book.shutdown();
-    let file = fs::read_dir(root.join("sessions"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let text = fs::read_to_string(file).unwrap();
+    let mut sessions = fs::read_dir(root.join("sessions")).unwrap();
+    let file = sessions.next().unwrap().unwrap();
+    let text = fs::read_to_string(file.path()).unwrap();
     assert!(text.contains("key=controller value=true") && !text.contains("Alice"));
     assert_eq!(
         format::private_text(
@@ -197,4 +274,33 @@ fn privacy() {
         "~/w ~/x [private] [private] [private] [private] [private] "
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offscreen_errors_are_fatal() {
+    let gpu = pollster::block_on(crate::render::Gpu::new(&wgpu::Instance::default(), None));
+    let invalid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl("bad shader".into()),
+            });
+    }));
+    assert!(invalid.is_err());
+    // Only the live game installs this handler. Even a lost device must
+    // return a readback error without killing the thread saving notes.
+    attach_wgpu(&gpu.device);
+    let tex = crate::render::texture(
+        &gpu.device,
+        "lost",
+        2,
+        2,
+        1,
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+        wgpu::TextureUsages::COPY_SRC,
+    );
+    gpu.device.destroy();
+    assert!(crate::capture::try_read_pixels(&gpu, &tex, tex.size(), || true).is_err());
 }

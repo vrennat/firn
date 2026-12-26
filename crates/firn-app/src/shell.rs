@@ -149,6 +149,8 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         let logbook =
             crate::logbook::Logbook::open_windowed(&file_storage, &window, &cfg, &session, refresh);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::logbook::attach_wgpu(&gpu.device);
         window.request_redraw();
         Ok(Self {
             window,
@@ -219,9 +221,12 @@ impl Game {
         self.haptics.sink_mut().stop();
         self.session.flush_settings(&*self.storage);
         #[cfg(not(target_arch = "wasm32"))]
-        self.runs.flush();
-        #[cfg(not(target_arch = "wasm32"))]
-        self.logbook.shutdown();
+        {
+            self.runs.flush();
+            self.ui
+                .finish_feedback(&mut self.logbook, &mut self.session);
+            self.logbook.shutdown();
+        }
     }
 
     fn resize(&mut self) {
@@ -850,6 +855,14 @@ impl App {
 }
 
 impl ApplicationHandler for App {
+    // macOS Quit can end the loop without sending CloseRequested.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(game) = self.game.borrow_mut().as_mut() {
+            game.shutdown();
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.started {
             return;
@@ -1450,7 +1463,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     )?;
 
     // 5. Ski: link smooth carving turns downhill on real Sim so tracks, spray and trail build up.
-    let mut log = crate::logbook::note::Scenario::new(&out, &session, size, &gpu, &mut renderer);
+    let mut log =
+        crate::capture::feedback::Scenario::new(&out, &session, size, &gpu, &mut renderer);
     for f in 0..95 {
         let start = std::time::Instant::now();
         let phase = f as f64 / 35.0;

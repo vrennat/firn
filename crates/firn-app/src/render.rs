@@ -38,8 +38,6 @@ impl Gpu {
             })
             .await
             .map_err(|e| format!("WebGPU device request failed: {e}"))?;
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::logbook::attach_wgpu(&device);
         Ok(Self {
             adapter,
             device,

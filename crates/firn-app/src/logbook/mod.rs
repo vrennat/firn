@@ -3,7 +3,7 @@ mod format;
 mod hitch;
 #[cfg(target_os = "macos")]
 mod macos;
-pub mod note;
+mod note;
 #[cfg(test)]
 mod tests;
 mod writer;
@@ -26,14 +26,14 @@ use std::{
 use writer::{Msg, Sink};
 
 static TILES: AtomicU32 = AtomicU32::new(0);
-static SHADER: AtomicBool = AtomicBool::new(false);
+static SHADERS: AtomicU32 = AtomicU32::new(0);
 static RESIZED: AtomicBool = AtomicBool::new(false);
 
 pub fn note_snow_tile() {
     TILES.fetch_add(1, Relaxed);
 }
 pub fn note_shader_made() {
-    SHADER.store(true, Relaxed);
+    SHADERS.fetch_add(1, Relaxed);
 }
 pub fn note_texture_resized() {
     RESIZED.store(true, Relaxed);
@@ -45,12 +45,19 @@ pub fn error(source: &str) {
 }
 
 pub fn attach_wgpu(device: &wgpu::Device) {
-    device.on_uncaptured_error(Arc::new(|e| {
-        error(match e {
+    let seen = std::sync::Mutex::new(std::collections::HashSet::new());
+    device.on_uncaptured_error(Arc::new(move |e| {
+        let source = match &e {
             wgpu::Error::OutOfMemory { .. } => "wgpu_oom",
             wgpu::Error::Validation { .. } => "wgpu_validation",
             wgpu::Error::Internal { .. } => "wgpu_internal",
-        })
+        };
+        let text = e.to_string();
+        if seen.lock().unwrap().insert(text.clone()) {
+            log::error!("{text}");
+            let detail = format::private_text(&text);
+            writer::event(format!("error source={source} text={detail:?}"), false);
+        }
     }));
     device.set_device_lost_callback(|_, _| error("wgpu_device_lost"));
 }
@@ -68,9 +75,14 @@ pub fn install_panic_hook() {
                 .filter(|f| f.starts_with("firn_"))
                 .take(16)
                 .collect::<Vec<_>>();
-            let at = info
-                .location()
-                .map(|l| format!("{}:{}", l.file().rsplit('/').next().unwrap_or(""), l.line()));
+            let at = info.location().map(|l| {
+                let path = l.file().replace('\\', "/");
+                let file = path.rsplit_once("/src/").map_or_else(
+                    || path.rsplit('/').next().unwrap_or(""),
+                    |(_, source)| source,
+                );
+                format!("{file}:{}", l.line())
+            });
             writer::event(format!("panic at={at:?} stack={frames:?}"), true);
             prev(info);
         }));
@@ -83,7 +95,7 @@ pub struct Logbook {
     #[cfg(target_os = "macos")]
     poll: Option<macos::Poll>,
     pub note: Option<Box<note::Note>>,
-    saved: Option<std::sync::mpsc::Receiver<bool>>,
+    saved: std::collections::VecDeque<(Box<note::Note>, std::sync::mpsc::Receiver<bool>)>,
     changes: Changes,
     start: u64,
     ground: u64,
@@ -121,10 +133,11 @@ impl Logbook {
         Self::open(storage.root().to_owned(), session, header)
     }
 
-    fn open(root: PathBuf, game: &GameSession, header: String) -> Self {
+    pub(crate) fn open(root: PathBuf, game: &GameSession, header: String) -> Self {
         install_panic_hook();
         #[cfg(target_os = "macos")]
         let header = header + &macos::host();
+        let header = format!("{header} startup_shaders={}", SHADERS.swap(0, Relaxed));
         let (sink, writer) = Sink::start(root, header);
         let mut book = Self {
             #[cfg(target_os = "macos")]
@@ -132,7 +145,7 @@ impl Logbook {
             sink,
             writer: Some(writer),
             note: None,
-            saved: None,
+            saved: Default::default(),
             changes: Changes::default(),
             start: 0,
             ground: 0,
@@ -253,7 +266,9 @@ impl Logbook {
     }
 
     pub fn after_frame(&mut self, game: &GameSession, pad: bool, renderer: &Renderer, sim: f32) {
-        let present = self.clock.elapsed().as_secs_f32() * 1e3;
+        let present = self
+            .acquired
+            .map_or(0., |_| self.clock.elapsed().as_secs_f32() * 1e3);
         let stages = if matches!(game.screen, Screen::Loading { .. } | Screen::Places) {
             [0.; 4]
         } else {
@@ -284,7 +299,6 @@ impl Logbook {
         next.tick = game.last_snapshot.tick;
         next.ticks = next.tick.saturating_sub(self.previous.tick);
         next.tiles = TILES.swap(0, Relaxed);
-        next.shader = SHADER.swap(false, Relaxed);
         next.resized = RESIZED.swap(false, Relaxed);
         if let Some(p) = game.pacing
             && p.frame > 0.
@@ -328,7 +342,14 @@ impl Logbook {
         if let Some(worker) = self.writer.take() {
             #[cfg(target_os = "macos")]
             self.poll.take();
-            let _ = self.sink.tx.send(Msg::End(self.sink.ms()));
+            // A failed append may still be waiting for the next input pass.
+            while let Some((note, rx)) = self.saved.pop_front() {
+                if rx.recv_timeout(std::time::Duration::from_secs(2)) == Ok(false) {
+                    self.sink.send(Msg::Save(note, None));
+                }
+            }
+            self.save_note(true);
+            self.sink.send(Msg::End(self.sink.ms()));
             let _ = worker.join();
         }
     }

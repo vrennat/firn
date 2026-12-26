@@ -17,7 +17,6 @@ pub struct Frame {
     pub present: f32,
     pub passes: Option<(&'static [&'static str], [f32; 20])>,
     pub tiles: u32,
-    pub shader: bool,
     pub resized: bool,
 }
 
@@ -50,7 +49,7 @@ struct Burst {
 
 #[derive(Default)]
 pub struct Tracker {
-    ring: VecDeque<Frame>,
+    learned: usize,
     recent: VecDeque<(u64, f32, bool)>,
     usual: f32,
     burst: Burst,
@@ -94,13 +93,21 @@ impl Tracker {
         }
     }
 
+    pub fn start_run(&mut self, run: &str, out: &mut String) {
+        self.close(run, out);
+        self.flush(out);
+        self.learned = 0;
+        self.usual = 0.;
+        self.last = None;
+    }
+
     pub fn record(&mut self, f: Frame, run: &str, out: &mut String) {
         let gap = f.ms.saturating_sub(self.end) > f.real.ceil() as u64 + 100;
         if gap {
             self.close(run, out);
         }
         let previous = self.end;
-        let slow = self.ring.len() >= 8 && f.real >= 1.25 * self.usual;
+        let slow = self.learned >= 8 && f.real >= 1.25 * self.usual;
         if f.ms.saturating_sub(1) / 200 != previous.saturating_sub(1) / 200
             || slow != (self.burst.count > 0 && self.burst.calm == 0)
         {
@@ -112,7 +119,8 @@ impl Tracker {
         self.sum += f.real;
         self.max = self.max.max(f.real);
         if !slow && self.burst.count == 0 {
-            let weight = 1. / (self.ring.len() + 1).min(64) as f32;
+            self.learned = (self.learned + 1).min(64);
+            let weight = 1. / self.learned as f32;
             self.usual += (f.real.clamp(1., 100.) - self.usual) * weight;
         }
         while self
@@ -122,7 +130,6 @@ impl Tracker {
         {
             self.recent.pop_front();
         }
-        self.recent.push_back((f.ms, f.real, slow));
         let b = &mut self.burst;
         if slow {
             if b.count == 0 {
@@ -138,7 +145,7 @@ impl Tracker {
             b.sum += f.real;
             if f.real > b.peak.real {
                 b.peak = f;
-                b.before = [2, 1].map(|i| self.ring[self.ring.len() - i].real);
+                b.before = [2, 1].map(|i| self.recent.iter().rev().nth(i - 1).map_or(0., |x| x.1));
             }
             for (sum, part) in b.totals.iter_mut().zip(f.parts()) {
                 *sum += part;
@@ -149,10 +156,14 @@ impl Tracker {
                 self.close(run, out);
             }
         }
-        if self.ring.len() == 240 {
-            self.ring.pop_front();
+        self.recent.push_back((f.ms, f.real, slow));
+        // A change of pace can last for the rest of the run. Give a transient
+        // slowdown (including the volume overlay) time to end before relearning.
+        if self.burst.count > 1 && self.burst.end.saturating_sub(self.burst.start) >= 3000 {
+            let level = self.burst.sum / self.burst.count as f32;
+            self.close(run, out);
+            self.usual = level;
         }
-        self.ring.push_back(f);
     }
 
     pub fn close(&mut self, run: &str, out: &mut String) {
@@ -163,7 +174,9 @@ impl Tracker {
         if b.count == 0 || (!stretch && p.real <= self.usual * 1.8) {
             return;
         }
-        if self.reports >= 200 || self.last.is_some_and(|t| self.end.saturating_sub(t) < 1000) {
+        if self.reports >= 200
+            || (!stretch && self.last.is_some_and(|t| self.end.saturating_sub(t) < 1000))
+        {
             self.omitted += 1;
             return;
         }
@@ -197,11 +210,7 @@ impl Tracker {
             " run={run} tick={} peak_at={} frame_ms={:.2} prev_ms={a:.2},{c:.2} ticks={} sim_ms={:.2} skier_ms={skier:.2} upload_ms={upload:.2} encode_ms={encode:.2} submit_ms={submit:.2}",
             p.tick, p.ms, p.real, p.ticks, p.sim
         );
-        let _ = write!(
-            out,
-            " events=tiles:{},shader:{},resize:{}",
-            p.tiles, p.shader, p.resized
-        );
+        let _ = write!(out, " events=tiles:{},resize:{}", p.tiles, p.resized);
         if let Some((names, passes)) = p.passes {
             out.push_str(" passes=");
             for (name, ms) in names.iter().zip(passes) {

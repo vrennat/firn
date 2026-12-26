@@ -7,18 +7,21 @@ use super::{
 use crate::{
     controls::{Controls, InputDevice, MenuActions},
     game::{GameSession, Screen},
-    render::{Gpu, Renderer},
+    render::Gpu,
     ui::theme::{UiTheme, paint_slant_rect},
 };
 use egui::{Align2, Color32, FontId, Key, Rect, Stroke, pos2, vec2};
 
+#[derive(Clone)]
 pub struct Note {
     pub ms: u64,
     unix: u64,
     pub tick: Option<u64>,
+    pub context: std::sync::Arc<std::sync::OnceLock<(String, String)>>,
     facts: String,
     text: String,
     first: bool,
+    opening_f: bool,
     pub picture: Option<(Gpu, wgpu::Texture)>,
 }
 
@@ -34,9 +37,12 @@ impl Note {
         };
         let tick = self.tick.map_or_else(|| "none".into(), |t| t.to_string());
         let run = self.tick.map_or("none", |_| run);
-        let text = private_text(self.text.trim());
+        // Debug formatting escapes the joiner inside a single emoji.
+        let text = private_text(self.text.trim())
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
         format!(
-            "{} note unix_ms={} session={session} session_ms={} picture={file} run={run} tick={tick} {} before_10s={before} text={text:?}\n",
+            "{} note unix_ms={} session={session} session_ms={} picture={file} run={run} tick={tick} {} before_10s={before} text=\"{text}\"\n",
             self.ms, self.unix, self.ms, self.facts
         )
     }
@@ -87,14 +93,18 @@ impl Logbook {
             (w as f32 * scale) as u32,
             (h as f32 * scale) as u32
         );
-        self.sink.send(Msg::Mark(ms));
+        let context = std::sync::Arc::default();
+        self.sink
+            .send(Msg::Mark(ms, std::sync::Arc::clone(&context)));
         self.note = Some(Box::new(Note {
             ms,
             unix: self.sink.unix + ms,
             tick,
+            context,
             facts,
             text: String::new(),
             first: true,
+            opening_f: false,
             picture: None,
         }));
         game.note_open = true;
@@ -108,25 +118,33 @@ impl Logbook {
         size: [u32; 2],
     ) -> MenuActions {
         // Only acknowledge notes that have reached notes.log, even if a picture takes longer.
-        if let Some(rx) = &self.saved {
+        if self.note.is_none()
+            && let Some((_, rx)) = self.saved.front()
+        {
             use std::sync::mpsc::TryRecvError;
-            let status = match rx.try_recv() {
-                Ok(true) => Some("Noted"),
-                Ok(false) | Err(TryRecvError::Disconnected) => Some("Note unavailable"),
-                Err(TryRecvError::Empty) => None,
-            };
-            if let Some(text) = status {
+            let status = rx.try_recv();
+            if status != Err(TryRecvError::Empty) {
+                let (mut note, _) = self.saved.pop_front().unwrap();
+                let text = if status == Ok(true) {
+                    "Noted"
+                } else {
+                    note.first = true;
+                    self.note = Some(note);
+                    game.note_open = true;
+                    "Save failed. Enter to retry"
+                };
                 game.status_banner = Some((text.into(), 1.2));
-                self.saved = None;
             }
         }
-        if self.note.is_some() {
+        if let Some(note) = &mut self.note {
+            note.opening_f &= controls.feedback_held();
             let keys = std::mem::take(actions);
             if controls.last_device() == InputDevice::Gamepad {
                 return keys;
             }
         } else if actions.feedback {
             self.begin_note(game, size);
+            self.note.as_mut().unwrap().opening_f = controls.feedback_held();
             *actions = MenuActions::default();
         }
         MenuActions::default()
@@ -181,7 +199,11 @@ impl Logbook {
         let mut cancel = pad.back;
         ctx.input_mut(|i| {
             i.events.retain(|ev| match ev {
-                egui::Event::Text(_) if first => false,
+                egui::Event::Text(text)
+                    if first || (note.opening_f && text.eq_ignore_ascii_case("f")) =>
+                {
+                    false
+                }
                 egui::Event::Key {
                     key: Key::Enter,
                     pressed: true,
@@ -206,15 +228,48 @@ impl Logbook {
         let box_w = (500.0 * scale)
             .min(screen.width() - 48.0 * scale)
             .max(260.0);
-        let box_h = 116.0 * scale;
-        let card = Rect::from_center_size(
-            pos2(
-                screen.center().x,
-                (screen.center().y - 24.0 * scale).max(box_h * 0.6),
-            ),
-            vec2(box_w, box_h),
+        let pad_x = 18.0 * scale;
+        let inner_w = box_w - pad_x * 2.0;
+        let edit_id = egui::Id::unique("feedback_note_input");
+        let height = |h: f32| (h + 50.0 * scale).max(116.0 * scale);
+        let previous = ctx
+            .read_response(edit_id)
+            .filter(|_| !first)
+            .map_or(0., |r| r.rect.height());
+        let max_edit = (screen.height() - 120. * scale).max(66. * scale);
+        let mut card = Rect::from_center_size(
+            screen.center() - vec2(0., 24. * scale),
+            vec2(box_w, height(previous.min(max_edit))),
         );
-
+        let area = egui::Area::new(egui::Id::unique("feedback_note_area"))
+            .order(egui::Order::Tooltip)
+            .fade_in(false)
+            .fixed_pos(screen.min);
+        ctx.memory_mut(|m| {
+            m.set_modal_layer(area.layer());
+            m.request_focus(edit_id);
+        });
+        area.show(ctx, |ui| {
+            ui.allocate_rect(screen, egui::Sense::click_and_drag());
+            let inner =
+                Rect::from_min_size(card.min + vec2(pad_x, 14. * scale), vec2(inner_w, max_edit));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                ui.set_width(inner_w);
+                let edit = egui::TextEdit::multiline(&mut note.text)
+                    .id(edit_id)
+                    .desired_width(inner_w)
+                    .char_limit(500)
+                    .desired_rows(3)
+                    .font(FontId::proportional(15.0 * scale))
+                    .text_color(theme.text_primary())
+                    .background_color(Color32::from_rgba_unmultiplied(6, 12, 26, 248));
+                let response = egui::ScrollArea::vertical()
+                    .max_height(max_edit)
+                    .show(ui, |ui| ui.add(edit));
+                // Fit a paste on this pass. The next pass centres the larger card.
+                card.max.y = card.top() + height(response.inner.rect.height().min(max_edit));
+            });
+        });
         let scrim = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
             egui::Id::unique("feedback_note_bg"),
@@ -227,29 +282,6 @@ impl Logbook {
             theme.panel_solid(),
             Stroke::new(1.8 * scale, theme.accent()),
         );
-
-        let pad_x = 18.0 * scale;
-        let inner_w = box_w - pad_x * 2.0;
-        let edit_id = egui::Id::unique("feedback_note_input");
-        ctx.memory_mut(|m| m.request_focus(edit_id));
-
-        egui::Area::new(egui::Id::unique("feedback_note_area"))
-            .order(egui::Order::Tooltip)
-            .fade_in(false)
-            .fixed_pos(pos2(card.left() + pad_x, card.top() + 14.0 * scale))
-            .show(ctx, |ui| {
-                ui.set_min_width(inner_w);
-                ui.set_max_width(inner_w);
-                let edit = egui::TextEdit::multiline(&mut note.text)
-                    .id(edit_id)
-                    .desired_width(inner_w)
-                    .char_limit(500)
-                    .desired_rows(3)
-                    .font(FontId::proportional(15.0 * scale))
-                    .text_color(theme.text_primary())
-                    .background_color(Color32::from_rgba_unmultiplied(6, 12, 26, 248));
-                ui.add(edit);
-            });
 
         if note.text.contains(['\r', '\n']) {
             note.text = note.text.replace("\r\n", " ").replace(['\r', '\n'], " ");
@@ -271,164 +303,24 @@ impl Logbook {
         }
         ctx.memory_mut(|m| m.surrender_focus(edit_id));
         game.note_open = false;
-        let note = self.note.take().unwrap();
-        if !cancel {
-            let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            self.saved = Some(rx);
-            self.sink.send(Msg::Save(note, tx));
+        if cancel {
+            self.note = None;
+        } else {
+            self.save_note(false);
         }
         true
     }
-}
 
-use std::{path::Path, time::Instant};
-
-pub struct Scenario {
-    book: Logbook,
-    runs: crate::runlog::RunLog,
-    previous: Instant,
-}
-
-impl Scenario {
-    pub fn new(
-        out: &Path,
-        game: &GameSession,
-        [w, h]: [u32; 2],
-        gpu: &Gpu,
-        renderer: &mut Renderer,
-    ) -> Self {
-        let root = out.join("logbook");
-        let header = format!("offscreen=true window={w}x{h} refresh_hz=120");
-        renderer.timer = crate::timing::Timer::new(&gpu.device);
-        Self {
-            book: Logbook::open(root.clone(), game, header),
-            runs: crate::runlog::RunLog::new(root.join("runs")),
-            previous: Instant::now(),
-        }
-    }
-    pub fn frame(
-        &mut self,
-        start: Instant,
-        gpu: &Gpu,
-        target: &wgpu::TextureView,
-        size: [u32; 2],
-        game: &mut GameSession,
-        renderer: &mut Renderer,
-    ) {
-        let sim = start.elapsed().as_secs_f32() * 1e3;
-        let view = game.view();
-        renderer.draw(gpu, target, size, &mut game.ride, &game.last_snapshot, view);
-        let cpu = start.elapsed().as_secs_f64();
-        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-        let frame = self.previous.elapsed().as_secs_f64();
-        self.previous = Instant::now();
-        let gpu_ms = renderer
-            .timer
-            .as_ref()
-            .and_then(|t| t.span_ms())
-            .unwrap_or_default();
-        game.pacing = Some(crate::pace::Report {
-            goal: crate::pace::Goal {
-                refresh: 1. / 120.,
-                sync: false,
-                limit: crate::settings::FrameRate::Unlimited,
-            },
-            frame,
-            work: [cpu, f64::from(gpu_ms) * 1e-3],
-            waited: 0.,
-            room: 1. / 120.,
-            size: renderer.cfg.scale,
-        });
-        game.fps = frame.recip() as f32;
-        self.runs.frame(game, |bone| renderer.part(bone));
-        self.book.record(
-            game,
-            false,
-            super::Frame {
-                sim,
-                stages: renderer.stage_ms,
-                passes: renderer
-                    .timer
-                    .as_ref()
-                    .and_then(|t| t.sample())
-                    .map(|p| (crate::timing::NAMES.as_slice(), p)),
-                ..Default::default()
-            },
-        );
-    }
-    pub fn feedback(
-        mut self,
-        out: &Path,
-        gpu: &Gpu,
-        target: &wgpu::TextureView,
-        texture: &wgpu::Texture,
-        size: [u32; 2],
-        scale: f32,
-        game: &mut GameSession,
-        renderer: &mut Renderer,
-        ui: &mut crate::ui::UiOverlay,
-    ) -> Result<(), String> {
-        self.runs.flush();
-        self.book.begin_note(game, size);
-        let theme = ui.theme;
-        for (i, event) in [
-            egui::Event::Text("f".into()),
-            egui::Event::Text("Snow lip felt catchy — élan".into()),
-            egui::Event::Key {
-                key: Key::Enter,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: Default::default(),
-            },
-        ]
-        .into_iter()
-        .enumerate()
+    pub(super) fn save_note(&mut self, closing: bool) {
+        if let Some(note) = self.note.take()
+            && (!closing || !note.text.trim().is_empty())
         {
-            if i == 0 {
-                // Preserve the clean texture on the queue before drawing the box.
-                let clean = crate::render::texture(
-                    &gpu.device,
-                    "moment",
-                    size[0],
-                    size[1],
-                    1,
-                    texture.format(),
-                    1,
-                    wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
-                );
-                let mut enc = gpu.device.create_command_encoder(&Default::default());
-                enc.copy_texture_to_texture(
-                    texture.as_image_copy(),
-                    clean.as_image_copy(),
-                    texture.size(),
-                );
-                gpu.queue.submit([enc.finish()]);
-                self.book.note.as_mut().unwrap().picture = Some((gpu.clone(), clean));
-            }
-            let view = game.view();
-            renderer.draw(gpu, target, size, &mut game.ride, &game.last_snapshot, view);
-            ui.draw_headless_with(
-                gpu,
-                target,
-                size,
-                scale,
-                game,
-                InputDevice::KeyboardMouse,
-                vec![event],
-                |ctx, g| {
-                    self.book.show(ctx, &theme, g, MenuActions::default(), None);
-                },
-            );
-            if i == 1 {
-                let rgba = crate::capture::read_pixels(gpu, texture, texture.size());
-                crate::capture::save(&out.join("05a-feedback-box.png"), texture.size(), &rgba)?;
-            }
+            let ack = (!closing).then(|| {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                self.saved.push_back((note.clone(), rx));
+                tx
+            });
+            self.sink.send(Msg::Save(note, ack));
         }
-        self.book.shutdown();
-        if game.note_open {
-            return Err("Enter did not close feedback".into());
-        }
-        Ok(())
     }
 }

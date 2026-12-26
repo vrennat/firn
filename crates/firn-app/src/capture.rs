@@ -1,6 +1,7 @@
 mod cloth;
 mod course;
 mod falls;
+pub mod feedback;
 mod jolts;
 mod lines;
 mod logged;
@@ -515,14 +516,36 @@ fn capture_expedition(
 
 pub(crate) fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut png = png::Encoder::new(std::io::BufWriter::new(file), extent.width, extent.height);
+    encode_png(file, extent, pixels, png::Compression::default())
+}
+
+pub(crate) fn encode_png(
+    file: std::fs::File,
+    extent: Extent3d,
+    pixels: &[u8],
+    compression: png::Compression,
+) -> Result<(), String> {
+    let mut output = std::io::BufWriter::new(file);
+    let mut png = png::Encoder::new(&mut output, extent.width, extent.height);
+    png.set_compression(compression);
     png.set_color(png::ColorType::Rgba);
     let mut writer = png.write_header().map_err(|e| e.to_string())?;
     writer.write_image_data(pixels).map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())
+    writer.finish().map_err(|e| e.to_string())?;
+    std::io::Write::flush(&mut output).map_err(|e| e.to_string())
 }
 
 pub(crate) fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {
+    try_read_pixels(gpu, texture, extent, || true).expect("offscreen readback")
+}
+
+pub(crate) fn try_read_pixels(
+    gpu: &Gpu,
+    texture: &Texture,
+    extent: Extent3d,
+    blocking: impl Fn() -> bool,
+) -> Result<Vec<u8>, String> {
+    use std::{sync::mpsc, time::Duration};
     let Extent3d { width, height, .. } = extent;
     let stride = (width * 4).next_multiple_of(256);
     let buffer = gpu.device.create_buffer(&BufferDescriptor {
@@ -545,17 +568,35 @@ pub(crate) fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec
         extent,
     );
     gpu.queue.submit([enc.finish()]);
-    buffer.map_async(MapMode::Read, .., |r| r.unwrap());
-    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
-    let data = buffer.get_mapped_range(..).unwrap();
+    let (tx, rx) = mpsc::sync_channel(1);
+    buffer.map_async(MapMode::Read, .., move |r| {
+        let _ = tx.send(r);
+    });
+    // Submissions service the callback during play. A blocking device poll
+    // shares a lock with present, so only use it offscreen or at shutdown.
+    loop {
+        if blocking() {
+            gpu.device
+                .poll(PollType::wait_indefinitely())
+                .map_err(|e| e.to_string())?;
+        }
+        match rx.recv_timeout(Duration::from_millis(25)) {
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(e) => return Err(e.to_string()),
+            Ok(result) => {
+                result.map_err(|e| e.to_string())?;
+                break;
+            }
+        }
+    }
+    let data = buffer.get_mapped_range(..).map_err(|e| e.to_string())?;
     let mut pixels = Vec::with_capacity((width * height * 4) as usize);
     for row in data.chunks_exact(stride as usize) {
         pixels.extend_from_slice(&row[..width as usize * 4]);
     }
     drop(data);
     buffer.unmap();
-    drop(buffer);
-    pixels
+    Ok(pixels)
 }
 
 #[cfg(test)]
