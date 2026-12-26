@@ -14,7 +14,7 @@ use crate::{
 };
 use firn_sim::{
     snapshot::{RagdollBone, SkierMode, Snapshot},
-    snow::{Spray, Thrown},
+    snow::{FINGERS, Sluff, Spray, Thrown},
     terrain::Terrain,
 };
 use glam::{DVec3, Vec3, Vec4};
@@ -58,6 +58,8 @@ fn loose(snow: firn_sim::snow::SurfaceDesc, exposure: f32) -> (f32, f32) {
 }
 
 pub struct Particles {
+    tumble: RenderPipeline,
+    sliding: bool,
     drift: RenderPipeline,
     sources: Buffer,
     streams: u32,
@@ -190,7 +192,7 @@ impl Particles {
         };
         let sources = buffer(
             d,
-            (1 + 2 * SOURCES) * size_of::<Vec4>(),
+            (1 + 2 * SOURCES + FINGERS * 2) * size_of::<Vec4>(),
             BufferUsages::STORAGE,
         );
         let resources = layout(
@@ -274,6 +276,8 @@ impl Particles {
             looks: Default::default(),
             sources,
             streams: 0,
+            sliding: false,
+            tumble: make("tumble", "tumble_paint", &soft_lit, soft.clone(), None, 1),
             drift: make("drift", "drift_paint", &soft_lit, soft.clone(), None, 1),
             puff: make("puff", "puff_paint", &soft_lit, soft, None, 1),
             shadow: make(
@@ -432,6 +436,26 @@ impl Particles {
         );
     }
 
+    /// The moving heads share the soft snow pass. The tiles underneath them
+    /// already carry the cut and the fallen debris, including in a replay.
+    pub fn sluff(&mut self, q: &Queue, eye: DVec3, slide: &Sluff) {
+        self.sliding = slide.mass() > 0.;
+        if !self.sliding {
+            return;
+        }
+        let data = slide.fingers.map(|f| {
+            [
+                (f.position - eye).as_vec3().extend(f.mass as f32),
+                f.velocity.as_vec3().extend(0.),
+            ]
+        });
+        q.write_buffer(
+            &self.sources,
+            ((1 + 2 * SOURCES) * size_of::<Vec4>()) as u64,
+            bytemuck::cast_slice(&data),
+        );
+    }
+
     /// Places every piece for this frame and lights the spray of `subject`. Run
     /// before the shadow maps.
     pub fn place(
@@ -558,6 +582,10 @@ impl Particles {
         if self.streams > 0 {
             pass.set_pipeline(&self.drift);
             pass.draw_indexed(0..6, 0, 0..self.streams * 4);
+        }
+        if self.sliding {
+            pass.set_pipeline(&self.tumble);
+            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 48);
         }
         pass.set_pipeline(&self.puff);
         pass.draw_indexed_indirect(&self.indirect, 0);

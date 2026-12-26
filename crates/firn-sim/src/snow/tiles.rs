@@ -169,6 +169,8 @@ pub fn locate(x: f64, z: f64, cell: f64) -> (TileKey, usize) {
 /// Every change skiers have made to the snow.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SnowTiles {
+    #[serde(default)]
+    pub sluff: super::Sluff,
     tiles: BTreeMap<TileKey, Box<Tile>>,
     shelf: BTreeMap<TileKey, Shelved>,
     dirty: Vec<TileKey>,
@@ -191,6 +193,7 @@ impl Default for SnowTiles {
 impl SnowTiles {
     pub fn new(capacity: usize) -> Self {
         Self {
+            sluff: Default::default(),
             tiles: BTreeMap::new(),
             shelf: BTreeMap::new(),
             dirty: Vec::new(),
@@ -209,6 +212,7 @@ impl SnowTiles {
             .chain(self.shelf.keys())
             .copied()
             .collect();
+        self.sluff = Default::default();
         self.tiles.clear();
         self.shelf.clear();
         self.evicted_mass = 0.0;

@@ -495,11 +495,14 @@ impl Sim {
                 self.skier.begin_pivot(input.steer());
             }
             self.push_off(input, pressed(Buttons::POLE_PUSH, old));
+            self.tiles.sluff.drag(&mut self.skier);
             self.ski(terrain, input);
         }
         let wind = self.wind();
         self.spray.step(terrain, &mut self.tiles, wind, TICK);
         self.publish(terrain);
+        self.tiles
+            .advance_sluff(terrain, &self.snapshot, &mut self.marks);
     }
 
     /// Lets the fallen skier rise when they can, and ski on from there.

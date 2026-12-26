@@ -659,6 +659,7 @@ impl Renderer {
         let (hill, live_tiles, spray) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
+        self.particles.sluff(&g.queue, view.eye, &tiles.sluff);
         // Interactive tree branch powder dump, snow deposit, and lens snow flakes.
         let mut branch_shed: Vec<(f64, firn_sim::snow::Thrown)> = Vec::new();
         for ev in &s.events {

@@ -353,6 +353,9 @@ impl Grooves {
         bands: &mut Bands,
         timer: Option<&crate::timing::Timer>,
     ) -> [Vec4; 1 + LINES.len()] {
+        // The fan is raised snow in the cells, never a second cut.
+        let mut marks = marks;
+        marks.retain(|m| m.ski < firn_sim::snow::SLUFF || (m.depth[0] > 0. && m.length > 0.));
         bands.add(&marks);
         self.waiting.extend(bands.fresh());
         let mut data = Vec::with_capacity(marks.len());

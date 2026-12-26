@@ -310,6 +310,81 @@ pub(super) fn run(
     super::daylight(&mut renderer);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let wanted = name.trim_start_matches("spray-");
+    if wanted == "sluff" {
+        let scene = scene(
+            "sluff",
+            Place::Mountain(
+                BLUEBIRD,
+                super::trails::env("X", 332.),
+                super::trails::env("Z", 632.),
+            ),
+            8.,
+            Plan::Stop,
+            Moment::Start,
+            (0., 0.),
+        );
+        let mut ride = start(&scene, &mut renderer)?;
+        let mut pilot = Pilot::new(scene.plan, 42);
+        let target = texture.create_view(&Default::default());
+        let start = ride.snapshot().com;
+        let n = ride.hill.surface(start.x, start.z).normal();
+        let along = (-DVec3::Y).reject_from(n).normalize();
+        let at = start + along * super::trails::env("ALONG", 16.);
+        let eye = at
+            + n * 7.5
+            + along * 4.
+            + DVec3::Y.cross(along).normalize() * super::trails::env("SIDE", 6.);
+        let view = View {
+            eye,
+            direction: (at - eye).normalize(),
+            fov: 53.,
+            ..Default::default()
+        };
+        for frame in 1..=360 {
+            let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
+            if frame % 6 != 0 {
+                continue;
+            }
+            renderer.draw(
+                gpu,
+                &target,
+                [texture.width(), texture.height()],
+                &mut ride,
+                &s,
+                view,
+            );
+            if frame % 30 == 0 {
+                let n = ride.hill.surface(s.com.x, s.com.z).normal();
+                let slide = &ride.sim().unwrap().tiles.sluff;
+                eprintln!(
+                    "moving {:.2} kg, head distances {:.1?}",
+                    slide.mass(),
+                    slide.fingers.map(|f| if f.mass > 0. {
+                        f.position.distance(start)
+                    } else {
+                        0.
+                    })
+                );
+                eprintln!(
+                    "{} {:.1}° {:?} {:?} load {:.1?} slip {:.1?} edge {:.1?} travel {:.1} m",
+                    s.time,
+                    n.y.acos().to_degrees(),
+                    s.mode,
+                    s.skis[0].surface,
+                    s.skis.map(|k| k.load),
+                    s.skis.map(|k| k.slip_speed),
+                    s.skis.map(|k| k.edge_angle),
+                    s.com.distance(start)
+                );
+                save(
+                    &out.join(format!("sluff-{:02}.png", frame / 30)),
+                    texture.size(),
+                    &read_pixels(gpu, texture, texture.size()),
+                )?;
+            }
+        }
+        return Ok(());
+    }
     if wanted == "ridge" {
         let scene = scene(
             "ridge",
