@@ -466,10 +466,10 @@ impl Renderer {
     /// Forgets the last skier, so that the next starts with cloth at rest.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_skier(&mut self) {
-        let air = self.animator.air;
+        let (air, worn) = (self.animator.air, self.animator.worn);
         self.animator = crate::character::Animator::new(&Default::default());
         self.animator.wear(&self.look);
-        self.animator.air = air;
+        (self.animator.air, self.animator.worn) = (air, worn);
         self.pose_time = None;
     }
 
@@ -551,6 +551,12 @@ impl Renderer {
         self.animator.air = air;
     }
 
+    /// Whether poses that are not drawn are for a camera on the skier.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn worn(&mut self, worn: bool) {
+        self.animator.worn = f64::from(worn);
+    }
+
     /// Where a part of the drawn skier is in the world.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn part(&self, bone: crate::character::skeleton::Bone) -> glam::DVec3 {
@@ -620,6 +626,7 @@ impl Renderer {
         let live = override_marks.is_none();
         let mut marks = override_marks.unwrap_or_else(|| ride.marks());
         self.animator.air = ride.air();
+        self.animator.worn = view.shot.worn;
         self.animate(s, &*ride.hill);
         let (mut dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
         if live {

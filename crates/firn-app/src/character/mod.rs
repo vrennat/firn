@@ -11,6 +11,7 @@ pub mod draw;
 mod fall;
 mod flight;
 mod hair;
+mod hands;
 pub mod ik;
 mod joints;
 pub mod look;

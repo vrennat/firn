@@ -79,6 +79,9 @@ pub struct Animator {
     look: Look,
     /// The wind of the run.
     pub air: Air,
+    /// How far the view is from a camera on the skier, 0 to 1. The hands are then
+    /// carried where it sees them.
+    pub worn: f64,
     skis: SkiPreset,
     initialized: bool,
     prev_tick: u64,
@@ -157,6 +160,7 @@ impl Animator {
             skeleton,
             look: Look::default(),
             air: Air::default(),
+            worn: 0.,
             skis: SkiPreset::AllMountain,
             initialized: false,
             prev_tick: 0,
@@ -1259,6 +1263,7 @@ impl Animator {
             // Edge, counterbalance and recovery all ask for a raised
             // glove. Spend one shared shoulder reach on those requests.
             local_target.y = local_target.y.min(-0.10);
+            local_target += DVec3::new(-sign * 0.03, 0.15, 0.09) * self.worn;
             local_target = flight.hand(&self.tuning.flight, side_idx, local_target, tip, t);
             local_target = slide::hand(&snapshot.grind, &self.tuning, sign, local_target, t);
 
@@ -1608,6 +1613,13 @@ impl Animator {
             let pole_fwd = (hand_tf.q * DVec3::Z).normalize_or(spine3_tf.q * DVec3::Z);
             let pole_q = limb_frame(pole_dir, pole_fwd);
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q);
+            // Where the wrist gives up the fingers follow the pole, the grip rolls in them.
+            let turn = DQuat::from_rotation_arc(hand_tf.q * DVec3::NEG_Z, pole_dir)
+                .to_scaled_axis()
+                .clamp_length_max(FINGER_RANGE);
+            let fist = [Bone::FistL, Bone::FistR][side_idx];
+            world[fist.idx()] =
+                RigidTransform::new(grip_p, DQuat::from_scaled_axis(turn) * hand_tf.q);
         }
         self.flight.reaches(shortfall, dt);
     }
@@ -1713,6 +1725,8 @@ pub const THICK: f64 = 0.35;
 const WRIST_REST: f64 = -0.62;
 /// How far a wrist turns from rest to keep hold of a pole, rad.
 const WRIST_RANGE: f64 = 0.95;
+/// How far the fingers turn on from there, rad.
+const FINGER_RANGE: f64 = 0.70;
 /// How fast it follows, s.
 const WRIST_SECS: f64 = 0.05;
 
