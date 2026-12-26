@@ -33,18 +33,25 @@ fn rippled(w: vec2f, d: vec2f) -> f32 {
     return (w.y + d.y) * flap(w.x + d.x) - w.y * flap(w.x);
 }
 
+// One ring at `u` columns around, without a kink where columns meet.
+fn ringAt(r: u32, u: f32) -> vec3f {
+    let near = floor(u + .5);
+    let f = u - near;
+    let c = u32(near + 32.);
+    let s = r * 16u;
+    return skier.cloth.skirt[s + (c + 15u) % 16u].xyz * (.5 * (.5 - f) * (.5 - f))
+        + skier.cloth.skirt[s + c % 16u].xyz * (.75 - f * f)
+        + skier.cloth.skirt[s + (c + 1u) % 16u].xyz * (.5 * (.5 + f) * (.5 + f));
+}
+
 fn skirtAt(u: f32, v: f32) -> vec3f {
-    let c = u32(floor(u) + 32.) % 16u;
-    let d = (c + 1u) % 16u;
-    let across = fract(u);
     let y = clamp(v, 0., 3.);
     let r = u32(min(floor(y), 2.));
-    let low = mix(skier.cloth.skirt[r * 16u + c].xyz, skier.cloth.skirt[r * 16u + d].xyz, across);
+    let low = ringAt(r, u);
     if r == 0u {
         return low * y;
     }
-    let s = (r - 1u) * 16u;
-    return mix(mix(skier.cloth.skirt[s + c].xyz, skier.cloth.skirt[s + d].xyz, across), low, y - f32(r));
+    return mix(ringAt(r - 1u, u), low, y - f32(r));
 }
 
 // `bind` is a place on the standing skier, `m` its way out there, `real` the turn
@@ -101,7 +108,7 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, at: vec2f, slot: u32, j: 
             * mix(1., smoothstep(.165, .11, abs(bind.x) / size), smoothstep(1.24, 1.34, y))
             * bare * mix(1., smoothstep(.03, .10, abs(bind.x)), front);
     }
-    if speed < .25 || free <= 0. {
+    if speed < .25 {
         return out;
     }
     let kind = skier.cloth.ripple[u32(legs)];
@@ -116,6 +123,7 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, at: vec2f, slot: u32, j: 
     let place = vec2f(bind.x + bind.z, bind.y);
     let along = dot(off, back) - .6 * bind.y + .05 * noise(place * vec2f(6., 5.) + 7.);
     let patchy = .55 + .9 * noise(place * vec2f(9., 6.) + 3.);
+    // The phase is right where nothing moves as well: a triangle at the edge mixes both.
     out.wave = vec2f(along * kind.y - kind.z, kind.x * strength * patchy * (.12 + .88 * lee));
     out.by += away * (out.wave.y * flap(out.wave.x) + kind.w * strength * (lee - .22));
     return out;
