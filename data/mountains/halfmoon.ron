@@ -199,9 +199,5 @@
             (at: At(200, 210), height: 40, radius: 42, birds: 8),
             (at: At(430, 290), height: 36, radius: 34, birds: 6),
         ],
-        plumes: [
-            (what: Spindrift, at: At(155, 42), size: 1.5),
-            (what: Spindrift, at: At(430, 56), size: 1.4),
-        ],
     ),
 )

@@ -177,8 +177,5 @@
         flocks: [
             (at: At(384, 300), height: 44, radius: 56, birds: 9),
         ],
-        plumes: [
-            (what: Spindrift, at: At(384, 48), size: 1.5),
-        ],
     ),
 )

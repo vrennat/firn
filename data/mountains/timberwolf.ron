@@ -123,9 +123,5 @@
             (at: By(1, 780, 20), height: 48, radius: 42, birds: 7),
             (at: By(2, 1280, -20), height: 42, radius: 38, birds: 6),
         ],
-        plumes: [
-            (what: Smoke, at: By(0, 40, 44), height: 5),
-            (what: Smoke, at: By(2, 1120, -40), height: 5),
-        ],
     ),
 )

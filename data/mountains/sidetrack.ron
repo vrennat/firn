@@ -169,9 +169,5 @@
             (at: At(113, 268), height: 29, radius: 27, birds: 7),
             (at: At(412, 375), height: 36, radius: 48, birds: 11),
         ],
-        plumes: [
-            (what: Steam, at: At(189, 531), size: 1.5),
-            (what: Spindrift, at: At(420, 149), size: 1.9),
-        ],
     ),
 )

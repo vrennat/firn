@@ -152,14 +152,6 @@
             Rib(By(3,480,-38),95,9,3.8,12),
             Creek(1,1480,1920,-34,7,3.0),
         ],
-        plumes: [
-            (what:Smoke,at:By(1,640,56),height:9),
-            (what:Smoke,at:By(2,1408,-44),height:5),
-            (what:Spindrift,at:By(1,14,40),size:1.6),
-            (what:Spindrift,at:By(1,80,-44),size:1.5),
-            (what:Spindrift,at:By(4,10,34),size:1.2),
-            (what:Spindrift,at:By(3,20,36),size:1.4),
-        ],
         flocks: [
             (at:By(1,420,30),height:60,radius:50,birds:6),
             (at:By(4,360,0),height:52,radius:44,birds:7),

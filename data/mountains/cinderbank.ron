@@ -109,6 +109,5 @@
             (what:Pole,line:2,from:687,to:980,every:32,sides:[23,-23]),
             (what:SlatFence,line:3,from:250,to:865,every:42,sides:[27]),
         ],
-        plumes: [(what:Spindrift,at:By(0,65,48),size:1.4)],
     ),
 )

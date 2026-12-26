@@ -208,10 +208,10 @@ impl Scenery {
         self.flock.clear();
         self.lamps.clear();
         let Some(world) = ride.hill.world() else {
-            self.wisps.place(d, &[]);
+            self.wisps.place(d, None);
             return;
         };
-        self.wisps.place(d, world.plumes());
+        self.wisps.place(d, Some(world));
         let mut all = vec![];
         world.things(0., 0., 1e4, &mut |t| all.push(*t));
         self.show(&all);

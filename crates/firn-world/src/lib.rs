@@ -264,7 +264,7 @@ impl World {
     pub fn flocks(&self) -> &[(scenery::Flock, DVec3)] {
         &self.props.flocks
     }
-    /// Smoke, steam and blown snow, with the snow below where they rise.
+    /// Chimney mouths and steam vents, with their locations.
     pub fn plumes(&self) -> &[(scenery::Plume, DVec3)] {
         &self.props.plumes
     }

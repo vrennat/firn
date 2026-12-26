@@ -506,8 +506,6 @@ pub enum Haze {
     Smoke,
     /// White and thick, from warm water or a vent.
     Steam,
-    /// Snow that the wind tears off a crest.
-    Spindrift,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
