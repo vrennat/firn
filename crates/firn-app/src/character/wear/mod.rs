@@ -294,7 +294,16 @@ pub(super) fn skirt<const COLUMNS: usize, const ROWS: usize>(
         let y = cloth::mix(TOP, hem, r as f32 / (ROWS - 1) as f32);
         let slice = coat.at(fig.up(y));
         std::array::from_fn(|c| {
-            let a = c as f32 / COLUMNS as f32 * std::f32::consts::TAU;
+            // The shader goes by the direction, which on a flat body is another
+            // angle than that of the slice.
+            let to = c as f32 / COLUMNS as f32 * std::f32::consts::TAU;
+            let way = glam::Vec2::from_angle(to);
+            let mut a = to;
+            for _ in 0..24 {
+                let p = slice.at(a);
+                let now = glam::Vec2::new(p.z + 0.03 * fig.scale, p.x);
+                a += 0.5 * now.angle_to(way);
+            }
             let p = slice.at(a);
             Held {
                 p,

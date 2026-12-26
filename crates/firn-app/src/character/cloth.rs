@@ -155,10 +155,25 @@ pub(super) struct Cloth {
     flow: [Vec3; PARTS],
 }
 
+impl Body {
+    /// The same body from an origin that lies `by` further on.
+    fn seen_from(mut self, by: Vec3) -> Self {
+        let rings = self.rings.iter_mut().flatten();
+        let trunk = [&mut self.hips, &mut self.neck, &mut self.head];
+        let more = (self.scarf.iter_mut())
+            .chain(&mut self.hood)
+            .chain(&mut self.pack)
+            .chain(&mut self.parts);
+        rings.chain(trunk).chain(more).for_each(|p| *p -= by);
+        self
+    }
+}
+
 /// The moment before.
 #[derive(Clone, Copy, Debug)]
 struct Last {
     time: f64,
+    com: DVec3,
     velocity: DVec3,
     wind: Vec3,
     body: Body,
@@ -283,12 +298,26 @@ impl Cloth {
         let wind = air.at(s.com, s.time).as_vec3();
         let now = Last {
             time: s.time,
+            com: s.com,
             velocity: s.velocity,
             wind,
             body,
         };
         let restarted = s.events.contains(&SimEvent::Restart);
-        let before = self.last.filter(|last| {
+        let mut before = self.last;
+        if let Some(last) = &mut before {
+            // When a fallen skier is up again, the centre of mass is from then on that of
+            // the skiing body, up to 9 cm from the one before. The body itself has not
+            // moved, and neither do its clothes.
+            let went = (s.velocity + last.velocity) * (0.5 * (s.time - last.time));
+            let slip = (s.com - last.com - went).as_vec3();
+            if slip.length() < 0.6 {
+                last.body = last.body.seen_from(slip);
+                let points = self.ring.at.iter_mut().chain(&mut self.scarf.at);
+                points.chain(&mut self.hood.at).for_each(|p| *p -= slip);
+            }
+        }
+        let before = before.filter(|last| {
             !restarted && (0. ..CUT).contains(&(s.time - last.time))
                 // The body itself is somewhere else, as when a run starts at a pin.
                 && (last.body.neck - body.neck).length() < 0.6
@@ -445,8 +474,10 @@ impl Cloth {
                 let (r, c) = (i / COLUMNS, i % COLUMNS);
                 let out = b.body.out[r][c];
                 let at = &mut self.ring.at[i];
-                *at += out * (-PRESS - (*at - held(r + 1, c)).dot(out)).max(0.);
-                at.y = at.y.max(floors.ring[c]);
+                let home = held(r + 1, c);
+                *at += out * (-PRESS - (*at - home).dot(out)).max(0.);
+                // Nor through the snow, but a body that has sunk in takes it along.
+                at.y = at.y.max(floors.ring[c].min(home.y));
                 self.ring.speed[i] += (self.ring.at[i] - old[i]) / H;
                 self.ring.speed[i] = self.ring.speed[i].clamp_length_max(25.);
             }
@@ -533,7 +564,9 @@ impl Cloth {
                 let k = ((*at - hips).dot(axis) / axis.length_squared()).clamp(0., 1.);
                 *at = beyond(*at, hips + axis * k, 0.205);
                 *at = beyond(*at, head, 0.165);
-                *at = beyond(*at, b.body.parts[Bone::UpperArmL.idx()], 0.10);
+                for arm in [Bone::UpperArmL, Bone::UpperArmR] {
+                    *at = beyond(*at, b.body.parts[arm.idx()], 0.10);
+                }
                 if self.pack {
                     let [low, high] = b.body.pack;
                     let axis = high - low;
@@ -716,12 +749,12 @@ mod tests {
         }
 
         fn step(&mut self, dt: f64) -> Blown {
-            self.s.time += dt;
-            self.s.com += self.s.velocity * dt;
-            self.turned(DQuat::IDENTITY)
+            self.turned(dt, DQuat::IDENTITY)
         }
 
-        fn turned(&mut self, q: DQuat) -> Blown {
+        fn turned(&mut self, dt: f64, q: DQuat) -> Blown {
+            self.s.time += dt;
+            self.s.com += self.s.velocity * dt;
             let foot = self.s.com.with_y(self.s.com.y - 1.1);
             let mut world = self
                 .skel
@@ -862,6 +895,51 @@ mod tests {
         assert!(farthest(&again, &doll.step(1. / 60.)) < 0.03);
     }
 
+    /// The body stays, only the point from which it is measured is another.
+    #[test]
+    fn another_centre_of_mass_moves_no_cloth() {
+        let mut doll = Doll::new("Shell");
+        doll.s.velocity = DVec3::Z * 3.;
+        let before = doll.run(1., 1. / 60.);
+        let mut other = doll;
+        other.s.time += 1. / 60.;
+        other.s.com += other.s.velocity / 60. - DVec3::Y * 0.09;
+        let foot = other.s.com - DVec3::Y * 1.01;
+        let mut world = (other.skel.bind).map(|b| RigidTransform::new(foot + b.p, b.q));
+        let floor = |_: f64, _: f64| -99.;
+        let after = (other.cloth).step(&other.skel, &mut world, &other.s, &other.air, &floor);
+        let far = farthest(&before, &after);
+        assert!(far < 0.004, "{far}");
+    }
+
+    /// Lying in deep snow, the surface is above the jacket. That must not press it
+    /// into the back.
+    #[test]
+    fn snow_over_a_sunken_body_leaves_its_clothes_in_place() {
+        let mut doll = Doll::new("Shell");
+        doll.s.mode = SkierMode::Crashed;
+        let lying = |doll: &mut Doll| {
+            doll.s.time += 1. / 60.;
+            let q = DQuat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
+            let com = doll.s.com;
+            let world = doll.skel.bind;
+            let mut world = world.map(|b| RigidTransform::new(com + q * b.p, q * b.q));
+            // The back is lowest and lies 30 cm down.
+            let floor = |_: f64, _: f64| com.y + 0.1;
+            (doll.cloth).step(&doll.skel, &mut world, &doll.s, &doll.air, &floor)
+        };
+        for _ in 0..60 {
+            let b = lying(&mut doll);
+            for (r, ring) in b.skirt.iter().enumerate() {
+                for (c, v) in ring.iter().enumerate() {
+                    let out = doll.cloth.skirt.as_ref().unwrap()[r + 1][c].out;
+                    let v = v.truncate();
+                    assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_motion_is_the_same_at_any_frame_rate() {
         let at = |dt: f64| {
@@ -870,8 +948,7 @@ mod tests {
             let mut last = doll.run(0.5, dt);
             // Once around, in 1 s.
             for i in 1..=(1. / dt).round() as usize {
-                doll.s.time += dt;
-                last = doll.turned(DQuat::from_rotation_y(i as f64 * dt * f64::from(TAU)));
+                last = doll.turned(dt, DQuat::from_rotation_y(i as f64 * dt * f64::from(TAU)));
             }
             last
         };
@@ -889,12 +966,11 @@ mod tests {
         doll.s.velocity = DVec3::new(4., -3., 14.);
         for i in 0..600 {
             let t = f64::from(i) / 60.;
-            doll.s.time += 1. / 60.;
             if i % 37 == 0 {
                 doll.s.velocity = DVec3::new(6. * t.sin(), -4. + 9. * (3. * t).cos(), 9.);
             }
             let q = DQuat::from_rotation_x(7. * t) * DQuat::from_rotation_z(4. * t.sin());
-            let b = doll.turned(q);
+            let b = doll.turned(1. / 60., q);
             for (r, ring) in b.skirt.iter().enumerate() {
                 for (c, v) in ring.iter().enumerate() {
                     let out = doll.cloth.skirt.as_ref().unwrap()[r + 1][c].out;
