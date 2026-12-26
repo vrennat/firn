@@ -275,11 +275,7 @@ impl TuningPanel {
     }
 
     /// Loads a `RecordedRun` from `self.record_path`.
-    pub fn load_recording_from_file(
-        &mut self,
-        ride: &Ride,
-        mountain: Option<(u64, crate::game::WeatherKey)>,
-    ) -> Option<RecordedRun> {
+    pub fn load_recording_from_file(&mut self) -> Option<RecordedRun> {
         match std::fs::read_to_string(&self.record_path) {
             Ok(text) => match ron::from_str::<RecordedRun>(&text) {
                 Ok(rec) => {
@@ -287,22 +283,6 @@ impl TuningPanel {
                     Some(rec)
                 }
                 Err(e) => {
-                    // Old files stored only sim input. They require the original
-                    // terrain and live tuning to be selected by the player.
-                    if let Ok(recording) = ron::from_str::<firn_sim::sim::Recording>(&text) {
-                        let sim = ride.sim()?;
-                        self.status = "Legacy recording uses current terrain and tuning".into();
-                        return Some(RecordedRun {
-                            place: ride.place().into(),
-                            pin: None,
-                            recording,
-                            skier: sim.skier.tune.clone(),
-                            snow: sim.snow.clone(),
-                            mountain,
-                            strips: Vec::new(),
-                            length: 0,
-                        });
-                    }
                     self.status = format!("Parse error: {e}");
                     None
                 }
@@ -580,20 +560,15 @@ mod tests {
 
     #[test]
     fn editable_files_round_trip() {
-        let v = as_value(&settings::Settings::default()).unwrap();
-        v.into_rust::<settings::Settings>().unwrap();
-        as_value(&camera::Settings::default())
-            .unwrap()
-            .into_rust::<camera::Settings>()
-            .unwrap();
-        as_value(&SkierTuning::default())
-            .unwrap()
-            .into_rust::<SkierTuning>()
-            .unwrap();
-        as_value(&SnowTuning::default())
-            .unwrap()
-            .into_rust::<SnowTuning>()
-            .unwrap();
+        fn check<T: serde::Serialize + serde::de::DeserializeOwned>(item: &T) {
+            let before = as_value(item).unwrap();
+            let decoded: T = before.clone().into_rust().unwrap();
+            assert_eq!(as_value(&decoded).unwrap(), before);
+        }
+        check(&settings::Settings::default());
+        check(&camera::Settings::default());
+        check(&SkierTuning::default());
+        check(&SnowTuning::default());
     }
 
     #[test]
@@ -632,25 +607,5 @@ mod tests {
             .expect("slot B must exist");
         assert_eq!(sp2, (String::new(), spawn));
         assert!((skier.most_edge - 1.25).abs() < 1e-9);
-    }
-
-    #[test]
-    fn legacy_inputs_load_with_current_tuning() {
-        let ride = Ride::real_test_hill(
-            firn_sim::test_hill::Lane::Groomed,
-            Default::default(),
-            Default::default(),
-            Default::default(),
-        );
-        let mut rec = firn_sim::sim::Recording::new(ride.spawn(), Default::default());
-        rec.push(Default::default());
-        let mut panel = TuningPanel {
-            record_path: format!("legacy-test-{}.ron", std::process::id()),
-            ..Default::default()
-        };
-        std::fs::write(&panel.record_path, ron::to_string(&rec).unwrap()).unwrap();
-        let loaded = panel.load_recording_from_file(&ride, None);
-        std::fs::remove_file(&panel.record_path).unwrap();
-        assert_eq!(loaded.unwrap().recording, rec);
     }
 }

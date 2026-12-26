@@ -78,19 +78,11 @@ pub enum HighlightKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Highlight {
     pub time: f64,
-    pub segment_id: u32,
     pub kind: HighlightKind,
     /// Excitement score (higher is more dramatic).
     pub score: f64,
     /// Preferred camera side (`Left`/`Right`) if the moment has a strong outside-of-turn bias.
     pub preferred_side: CameraSide,
-    pub position: DVec3,
-    pub speed: f64,
-    pub edge_angle: f64,
-    pub sinkage: f64,
-    pub spray_rate: f64,
-    /// Minimum distance to any nearby tree/rock surface, m (`f64::INFINITY` if none nearby).
-    pub obstacle_clearance: f64,
 }
 
 /// Smooth S-curve slow-motion ramp centered around a peak moment.
@@ -155,16 +147,12 @@ pub struct PlannedShot {
     pub index: usize,
     pub start_time: f64,
     pub end_time: f64,
-    pub segment_id: u32,
     pub kind: ShotKind,
     /// Established side of the travel axis at shot entry.
     pub entry_side: CameraSide,
     /// Established side of the travel axis at shot exit (only orbits may cross).
     pub exit_side: CameraSide,
-    pub highlight: Option<HighlightKind>,
     pub params: ShotParams,
-    /// Minimum measured ground clearance across sampled verification points, m.
-    pub verified_ground_clearance_m: f64,
     /// True if all sampled verification points had unobstructed line of sight to the skier.
     pub verified_los: bool,
 }
@@ -185,15 +173,10 @@ pub struct ShotPlan {
 impl ShotPlan {
     /// Returns the shot index active at `replay_time`.
     pub fn shot_index_at(&self, replay_time: f64) -> usize {
-        if self.shots.is_empty() {
-            return 0;
-        }
-        for (i, shot) in self.shots.iter().enumerate() {
-            if replay_time < shot.end_time || i + 1 == self.shots.len() {
-                return i;
-            }
-        }
-        self.shots.len() - 1
+        self.shots
+            .iter()
+            .position(|shot| replay_time < shot.end_time)
+            .unwrap_or_else(|| self.shots.len().saturating_sub(1))
     }
 
     pub fn speed_at(&self, replay_time: f64) -> f64 {
@@ -252,16 +235,14 @@ impl Director {
         let mut current_side = highlights
             .first()
             .map(|h| h.preferred_side)
-            .filter(|&s| s != CameraSide::Center)
             .unwrap_or(CameraSide::Left);
 
-        for (idx, (t0, t1, seg_id, maybe_hl)) in windows.into_iter().enumerate() {
+        for (idx, (t0, t1, maybe_hl)) in windows.into_iter().enumerate() {
             let contains_slow_mo = slow_mo.is_some_and(|r| r.peak_time >= t0 && r.peak_time <= t1);
             let shot = self.choose_shot(
                 idx,
                 t0,
                 t1,
-                seg_id,
                 maybe_hl,
                 contains_slow_mo,
                 current_side,
@@ -290,7 +271,7 @@ impl Director {
         let step = 0.08;
         let mut raw = Vec::new();
 
-        // Pre-bin thrown spray mass in 0.25 s windows to detect heavy plumes.
+        // Scan thrown spray mass in ±0.15 s windows around each sample to detect heavy plumes.
         let mut t = start;
         while t <= end + 1e-6 {
             let Some(frame) = clip.sample_snapshot(t) else {
@@ -388,26 +369,15 @@ impl Director {
 
             raw.push(Highlight {
                 time: t,
-                segment_id: frame.segment_id,
                 kind,
                 score,
                 preferred_side: pref_side,
-                position: pos,
-                speed,
-                edge_angle: max_edge,
-                sinkage: avg_sink,
-                spray_rate: total_spray,
-                obstacle_clearance: min_obs_clear,
             });
             t += step;
         }
 
         // Boost discrete simulation events (landings, takeoffs, crashes, obstacle hits).
         for ev in &clip.events {
-            let Some(frame) = clip.sample_snapshot(ev.record_time) else {
-                continue;
-            };
-            let pos = snapshot_anchor(&frame.snapshot);
             let (kind, score) = match ev.event {
                 SimEvent::Landing { speed } => {
                     (HighlightKind::AirAndLanding, 4.8 + (speed / 4.0).min(4.0))
@@ -425,19 +395,9 @@ impl Director {
             };
             raw.push(Highlight {
                 time: ev.record_time,
-                segment_id: ev.segment_id,
                 kind,
                 score,
                 preferred_side: CameraSide::Left,
-                position: pos,
-                speed: frame.snapshot.velocity.length(),
-                edge_angle: frame.snapshot.skis[0]
-                    .edge_angle
-                    .abs()
-                    .max(frame.snapshot.skis[1].edge_angle.abs()),
-                sinkage: 0.5 * (frame.snapshot.skis[0].sinkage + frame.snapshot.skis[1].sinkage),
-                spray_rate: frame.snapshot.skis[0].spray_rate + frame.snapshot.skis[1].spray_rate,
-                obstacle_clearance: f64::INFINITY,
             });
         }
 
@@ -449,7 +409,6 @@ impl Director {
                 selected.push(cand);
             }
         }
-        selected.sort_by(|a, b| b.score.total_cmp(&a.score));
         selected
     }
 
@@ -460,12 +419,11 @@ impl Director {
         start: f64,
         end: f64,
         min_dur: f64,
-    ) -> Vec<(f64, f64, u32, Option<Highlight>)> {
+    ) -> Vec<(f64, f64, Option<Highlight>)> {
         let total = end - start;
-        let first_seg = clip.snapshots.first().map_or(0, |s| s.segment_id);
         if total <= min_dur * 1.95 {
             let hl = highlights.first().copied();
-            return vec![(start, end, first_seg, hl)];
+            return vec![(start, end, hl)];
         }
 
         // Build cut points starting from segment boundaries, then subdividing long spans
@@ -534,16 +492,12 @@ impl Director {
             .windows(2)
             .map(|w| {
                 let (t0, t1) = (w[0], w[1]);
-                let mid = 0.5 * (t0 + t1);
-                let seg = clip
-                    .sample_snapshot(mid)
-                    .map_or(first_seg, |f| f.segment_id);
                 let hl = highlights
                     .iter()
                     .filter(|h| h.time >= t0 + 0.15 && h.time <= t1 - 0.15)
                     .max_by(|a, b| a.score.total_cmp(&b.score))
                     .copied();
-                (t0, t1, seg, hl)
+                (t0, t1, hl)
             })
             .collect()
     }
@@ -585,7 +539,6 @@ impl Director {
         index: usize,
         t0: f64,
         t1: f64,
-        segment_id: u32,
         highlight: Option<Highlight>,
         contains_slow_mo: bool,
         current_side: CameraSide,
@@ -667,8 +620,13 @@ impl Director {
         let last_kind = used_kinds.last().copied();
         let mut best_clean: Option<(f64, PlannedShot)> = None;
         let mut best_fallback: Option<(f64, PlannedShot)> = None;
+        let mut seen_kinds: Vec<ShotKind> = Vec::with_capacity(preferred_kinds.len());
 
         for (kind_rank, &kind) in preferred_kinds.iter().enumerate() {
+            if seen_kinds.contains(&kind) {
+                continue;
+            }
+            seen_kinds.push(kind);
             let times_used = used_kinds.iter().filter(|&&k| k == kind).count() as f64;
             let repeat_penalty = if last_kind == Some(kind) { 8.0 } else { 0.0 };
             let variety_bonus = if times_used == 0.0 {
@@ -697,20 +655,10 @@ impl Director {
                 5.0 - kind_rank as f64 * 0.75 + variety_bonus + breather_bonus + slow_mo_bonus
                     - repeat_penalty;
 
-            let candidates = self.build_candidates(
-                index,
-                kind,
-                t0,
-                t1,
-                segment_id,
-                highlight,
-                current_side,
-                clip,
-                terrain,
-            );
+            let candidates =
+                self.build_candidates(index, kind, t0, t1, highlight, current_side, clip, terrain);
             for mut shot in candidates {
                 let eval = self.verify_shot(&shot, clip, terrain);
-                shot.verified_ground_clearance_m = eval.min_ground_clearance;
                 shot.verified_los = eval.los_clear;
                 if eval.terrain_clear && eval.obstacle_clear && eval.los_clear {
                     let score = eval.score + kind_bonus;
@@ -731,13 +679,9 @@ impl Director {
             .map(|(_, s)| s)
             .unwrap_or_else(|| {
                 // Guaranteed safe fallback: elevated helicopter follow strictly above terrain.
-                let mid = 0.5 * (t0 + t1);
-                let anchor = clip
-                    .sample_snapshot(mid)
-                    .map_or(DVec3::ZERO, |f| snapshot_anchor(&f.snapshot));
                 let params = ShotParams {
-                    anchor_time: mid,
-                    anchor_pos: anchor,
+                    anchor_time: t0,
+                    anchor_pos: DVec3::ZERO,
                     lateral_m: 14.0,
                     ahead_m: 6.0,
                     height_m: 14.0,
@@ -748,19 +692,18 @@ impl Director {
                     track_slide_ms: 0.0,
                     ski_index: 0,
                 };
-                PlannedShot {
+                let mut shot = PlannedShot {
                     index,
                     start_time: t0,
                     end_time: t1,
-                    segment_id,
                     kind: ShotKind::HelicopterOrbit,
                     entry_side: current_side,
                     exit_side: current_side,
-                    highlight: highlight.map(|h| h.kind),
                     params,
-                    verified_ground_clearance_m: 10.0,
-                    verified_los: true,
-                }
+                    verified_los: false,
+                };
+                shot.verified_los = self.verify_shot(&shot, clip, terrain).los_clear;
+                shot
             })
     }
 
@@ -770,7 +713,6 @@ impl Director {
         kind: ShotKind,
         t0: f64,
         t1: f64,
-        segment_id: u32,
         highlight: Option<Highlight>,
         current_side: CameraSide,
         clip: &ReplayClip,
@@ -787,25 +729,21 @@ impl Director {
         let travel = horizontal_travel(anchor_snap);
         let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
         let side_sign = current_side.sign();
-        let hl_kind = highlight.map(|h| h.kind);
         let mut out = Vec::new();
         let mut push = |entry_side, exit_side, params| {
             out.push(PlannedShot {
                 index,
                 start_time: t0,
                 end_time: t1,
-                segment_id,
                 kind,
                 entry_side,
                 exit_side,
-                highlight: hl_kind,
                 params,
-                verified_ground_clearance_m: 0.0,
                 verified_los: false,
             });
         };
-        let make = |anchor_pos, lateral_m, ahead_m, height_m, fov_deg: f64, track_slide_ms| {
-            ShotParams {
+        let make =
+            |anchor_pos, lateral_m, ahead_m, height_m, fov_deg: f64, track_slide_ms| ShotParams {
                 anchor_time,
                 anchor_pos,
                 lateral_m,
@@ -817,8 +755,7 @@ impl Director {
                 orbit_sweep_rad: 0.0,
                 track_slide_ms,
                 ski_index: 0,
-            }
-        };
+            };
         let planted = |lat: f64, ahead: f64, h_off: f64| {
             let mut p = anchor_pos + left * (side_sign * lat) + travel * ahead;
             p.y = terrain.height(p.x, p.z) + h_off;
@@ -861,7 +798,14 @@ impl Director {
                     push(
                         current_side,
                         current_side,
-                        make(planted(lat, ahead, h_off), lat, ahead, h_off, fov_deg, slide),
+                        make(
+                            planted(lat, ahead, h_off),
+                            lat,
+                            ahead,
+                            h_off,
+                            fov_deg,
+                            slide,
+                        ),
                     );
                 }
             }
@@ -937,24 +881,21 @@ impl Director {
         let dur = shot.duration();
         let samples = ((dur / 0.14).ceil() as usize).clamp(7, 28);
         let min_clear_req = self.clearance_for(shot.kind);
-        let mut min_ground_clearance = f64::INFINITY;
         let mut terrain_clear = true;
         let mut obstacle_clear = true;
         let mut los_clear = true;
         let mut framing_score = 0.0;
-        let mut count = 0usize;
 
         for k in 0..=samples {
             let u = k as f64 / samples as f64;
             let t = lerp(shot.start_time, shot.end_time, u);
-            let Some(frame) = clip.sample_snapshot(t) else {
-                continue;
-            };
+            let frame = clip
+                .sample_snapshot(t)
+                .expect("verify_shot requires a nonempty clip");
             let snap = &frame.snapshot;
             let cam = self.evaluate_ideal_camera(shot, t, snap, terrain);
             let ground_y = terrain.height(cam.position.x, cam.position.z);
             let clearance = cam.position.y - ground_y;
-            min_ground_clearance = min_ground_clearance.min(clearance);
             if clearance < min_clear_req - 1e-4 {
                 terrain_clear = false;
             }
@@ -998,7 +939,7 @@ impl Director {
                             ShotKind::LowTracksidePan | ShotKind::LandingFromBelow => 0.34,
                             ShotKind::LongLensFollow => 0.28,
                             ShotKind::HelicopterOrbit => 0.24,
-                            ShotKind::Helmet => 0.20,
+                            ShotKind::Helmet => unreachable!(),
                         };
                         let size_fit =
                             1.0 - ((screen_h - ideal_h).abs() / ideal_h.max(0.15)).min(1.0);
@@ -1027,25 +968,13 @@ impl Director {
                     los_clear = false;
                 }
             }
-
-            count += 1;
         }
 
-        let avg_score = if count > 0 {
-            framing_score / count as f64
-        } else {
-            -10.0
-        };
         ShotEval {
             terrain_clear,
             obstacle_clear,
             los_clear,
-            min_ground_clearance: if min_ground_clearance.is_finite() {
-                min_ground_clearance
-            } else {
-                0.0
-            },
-            score: avg_score,
+            score: framing_score / (samples + 1) as f64,
         }
     }
 
@@ -1193,7 +1122,6 @@ struct ShotEval {
     terrain_clear: bool,
     obstacle_clear: bool,
     los_clear: bool,
-    min_ground_clearance: f64,
     score: f64,
 }
 

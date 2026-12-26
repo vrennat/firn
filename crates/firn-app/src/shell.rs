@@ -708,9 +708,7 @@ impl Game {
             self.tuning.save_recording_to_file(&rec);
         }
         if actions.load_and_play
-            && let Some(rec) = self
-                .tuning
-                .load_recording_from_file(&self.session.ride, self.session.recorded_mountain())
+            && let Some(rec) = self.tuning.load_recording_from_file()
             && let Err(err) = self.session.start_playback(rec)
         {
             self.tuning.status = err.into();

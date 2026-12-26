@@ -9,7 +9,8 @@ use glam::{DQuat, DVec3};
 use super::buffer::ReplayBuffer;
 use super::config::ReplayConfig;
 use super::director::{
-    CameraSide, Director, HighlightKind, has_clear_los, point_clear_of_obstacles,
+    CameraSide, Director, HighlightKind, ShotKind, has_clear_los, horizontal_travel,
+    point_clear_of_obstacles, skier_chest_world,
 };
 use super::player::{
     ReplayPlayer, enter_free_orbit, exit_free_orbit, next_shot, orbit_camera, prev_shot, scrub,
@@ -191,6 +192,41 @@ fn director_enforces_shot_rules_on_test_hill() {
             "shot {} ({:?}) failed LOS verification",
             shot.index, shot.kind
         );
+        // Verify sampled eye-to-chest sightline and actual travel-side geometry
+        // (preserving intentional Center and HelicopterOrbit exceptions).
+        let sample_t = match shot.kind {
+            ShotKind::LowTracksidePan | ShotKind::SprayInLens | ShotKind::LandingFromBelow => {
+                shot.params.anchor_time
+            }
+            _ => 0.5 * (shot.start_time + shot.end_time),
+        };
+        let snap = clip.sample_snapshot(sample_t).unwrap().snapshot;
+        let cam = director.evaluate_ideal_camera(shot, sample_t, &snap, &hill);
+        if shot.kind != ShotKind::Helmet {
+            assert!(
+                has_clear_los(
+                    cam.position,
+                    skier_chest_world(&snap),
+                    cfg.director.los_terrain_margin_m,
+                    cfg.director.los_step_m,
+                    &hill,
+                ),
+                "shot {} ({:?}) lacks actual LOS at t={sample_t:.2}",
+                shot.index,
+                shot.kind
+            );
+        }
+        if shot.entry_side != CameraSide::Center && shot.kind != ShotKind::HelicopterOrbit {
+            let left = DVec3::Y.cross(horizontal_travel(&snap));
+            let lateral = (cam.position - snap.pelvis.p).dot(left);
+            assert!(
+                lateral * shot.entry_side.sign() > 0.0,
+                "shot {} ({:?}) expected {:?} side, got lateral={lateral:.2}",
+                shot.index,
+                shot.kind,
+                shot.entry_side
+            );
+        }
     }
 
     // 2. 180-degree rule: no hard cut across travel axis.
@@ -630,4 +666,37 @@ fn record_marks_span_spreads_timestamps_and_stays_under_cap() {
             .all(|w| w[1].record_time > w[0].record_time)
     );
     assert_eq!(buf.memory_usage(), mem_before);
+}
+
+#[test]
+fn blocking_terrain_fallback_reports_actual_los() {
+    let base = TestHill::default();
+    let cfg = ReplayConfig::default();
+    let clip = record_demo_run(&base, Lane::Groomed, 3.0, &cfg).freeze_clip();
+    let mid = clip
+        .sample_snapshot(0.5 * (clip.start_time() + clip.end_time()))
+        .unwrap()
+        .snapshot;
+    // Giant enclosing rock invalidates every candidate's obstacle clearance so
+    // choose_shot falls back to HelicopterOrbit with a genuinely blocked sightline.
+    let blocked = ForestHill {
+        base,
+        obstacles: vec![Obstacle {
+            kind: ObstacleKind::Rock,
+            position: mid.pelvis.p,
+            radius: 400.0,
+            height: 400.0,
+            variant: 0,
+        }],
+    };
+    let director = Director::new(cfg.director.clone());
+    let plan = director.plan(&clip, &blocked);
+    assert!(!plan.shots.is_empty());
+    for shot in &plan.shots {
+        assert_eq!(shot.kind, ShotKind::HelicopterOrbit);
+        assert!(
+            !shot.verified_los,
+            "fallback shot must report actual blocked LOS instead of hardcoding true"
+        );
+    }
 }
