@@ -1,6 +1,6 @@
-//! Automated playtest bench across all 25 places in Firn:
+//! Automated playtest bench across all places in Firn:
 //! `cargo run --release -p firn-world --example playtest`
-//! Optional `PLACE=pinball,bigtop` filters to specific place ids.
+//! Optional `PLACE=supernova,timberyard` filters to specific place ids.
 //!
 //! For every place this verifies:
 //! - World builds cleanly and declared `heights` match built elevation bounds
