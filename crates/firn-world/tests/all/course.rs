@@ -230,7 +230,7 @@ fn gates_stand_on_the_piste_with_nothing_in_the_way() {
 
 #[test]
 fn mistakes_in_a_course_are_named() {
-    let text = include_str!("../../../data/mountains/clatter.ron");
+    let text = include_str!("../../../../data/mountains/clatter.ron");
     let error = |from: &str, to: &str| {
         assert!(text.contains(from), "{from}");
         let text = text.replacen(from, to, 1);
@@ -245,7 +245,7 @@ fn mistakes_in_a_course_are_named() {
 /// Best times are kept for the gates they were skied through.
 #[test]
 fn a_moved_gate_changes_the_key() {
-    let text = include_str!("../../../data/mountains/clatter.ron");
+    let text = include_str!("../../../../data/mountains/clatter.ron");
     let key = |text: &str| Mountain::parse("race", text, &[]).unwrap().courses[0].key;
     let same = text.replace("tagline: \"Slalom.", "tagline: \"Still.");
     assert_eq!(key(text), key(&same));

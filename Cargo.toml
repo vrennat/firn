@@ -39,6 +39,8 @@ opt-level = 3
 
 # The simulation tests run millions of ticks, so tests are optimised too.
 [profile.test]
+# Keep the hot loops fast without linking the whole game again for each harness.
+lto = "off"
 opt-level = 3
 debug = "line-tables-only"
 

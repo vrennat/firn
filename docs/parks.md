@@ -42,7 +42,7 @@ distance, the fall height and the load of the landing, how far that is from the
 best place to land, and falls. `SKI=powder` or `SKI=carver` changes the skis,
 `WEATHER=0` to `3` the weather. The capture takes three pictures of every part from
 the skier's camera: 35 m before it, at the lip and at the landing.
-`crates/firn-world/tests/park.rs` runs the same robots with limits.
+`crates/firn-world/tests/all/park.rs` runs the same robots with limits.
 
 ## `build`
 

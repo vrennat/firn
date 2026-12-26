@@ -119,4 +119,4 @@ VIEW=chase cargo run --release -p firn-app -- --capture course-1 --mountain clat
 
 The capture plays the whole game with a robot at the stick and takes pictures of the
 start, the gates, a hit pole, the finish and the restart. `SKIP=11,2` lets it miss
-two gates. `crates/firn-world/tests/course.rs` holds the courses to what is said here.
+two gates. `crates/firn-world/tests/all/course.rs` holds the courses to what is said here.

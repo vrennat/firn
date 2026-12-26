@@ -1,26 +1,14 @@
 //! Spins and flips: only for who asks for them, and theirs to land.
 //! `cargo run --release -p firn-world --example tricks` prints a table for all jumps.
 
+use super::park_world as world;
 use firn_sim::skier::{Grab, Landed, Trick};
 use firn_sim::snapshot::SimEvent;
-use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
-use firn_sim::weather::presets;
 use firn_world::park::Track;
 use firn_world::park::line::Sort;
 use firn_world::park::stunt::{Stunt, Told, attempt};
 use firn_world::park::trial::share;
-use firn_world::{World, mountain};
-use std::sync::OnceLock;
-
-fn world() -> &'static World {
-    static WORLD: OnceLock<World> = OnceLock::new();
-    WORLD.get_or_init(|| {
-        let mut world = World::build(mountain("park").expect("a park")).unwrap();
-        world.apply_conditions(&presets()[0], &SnowTuning::default());
-        world
-    })
-}
 
 fn jumps() -> Vec<(&'static Track, usize)> {
     let tracks = world().park().expect("lanes").tracks();

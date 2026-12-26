@@ -1,25 +1,14 @@
 //! The jump test bench with limits: robots ride every part of the park.
 //! `cargo run --release -p firn-world --example park` prints the same in full.
 
+use super::park_world as world;
 use firn_sim::ski::SkiPreset;
-use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
-use firn_sim::weather::presets;
 use firn_world::park::line::{Feature, Sort};
 use firn_world::park::paint::CELL;
 use firn_world::park::trial::{Entry, attempt, lap, share};
 use firn_world::park::{Park, Track};
-use firn_world::{World, mountain, mountains};
-use std::sync::OnceLock;
-
-fn world() -> &'static World {
-    static WORLD: OnceLock<World> = OnceLock::new();
-    WORLD.get_or_init(|| {
-        let mut world = World::build(mountain("park").expect("a park")).unwrap();
-        world.apply_conditions(&presets()[0], &SnowTuning::default());
-        world
-    })
-}
+use firn_world::{World, mountains};
 
 fn park() -> &'static Park {
     world().park().expect("lanes")
