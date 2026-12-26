@@ -514,6 +514,13 @@ impl Game {
             self.renderer.wear(&self.session.settings.look);
             self.renderer.model = self.session.model();
             self.renderer.stand(&self.session.race.poles.all);
+            self.renderer.route_flags(
+                self.session
+                    .expedition
+                    .as_ref()
+                    .filter(|e| e.phase == crate::game::expedition::Phase::Riding)
+                    .map_or(&[], |e| &e.flags[..]),
+            );
             let replay_tiles = self.session.replay_tiles.as_mut();
             self.renderer.draw_with_snow(
                 &self.gpu,

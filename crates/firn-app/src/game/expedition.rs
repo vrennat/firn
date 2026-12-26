@@ -1,10 +1,26 @@
 //! One summit-to-valley trip. A seed chooses terrain and forks. The current
 //! line determines the next fork, so a retry never rerolls the choices.
 use super::*;
-use firn_sim::{math::Pcg32, sim::Spawn, ski::SkiShape};
+use firn_sim::{
+    math::Pcg32,
+    sim::{Spawn, TICK},
+    ski::SkiShape,
+};
 
 pub const LEGS: usize = 6;
-const BANDS: [f64; LEGS + 1] = [0., 700., 1020., 1340., 1660., 2010., 2830.];
+// Traverse to a different line at each stop. The elevation ranges overlap
+// so there's room for a proper descent between stops on Firn's 3.2 km map.
+const SECTIONS: [(f64, f64); LEGS] = [
+    (0., 1180.),
+    (700., 1580.),
+    (980., 1900.),
+    (1190., 2190.),
+    (1430., 2530.),
+    (1610., 2830.),
+];
+const GATES: [f64; 4] = [0.20, 0.45, 0.72, 0.90];
+pub const REQUIRED: usize = 3;
+const HALF_WIDTH: f64 = 18.;
 const LINES: [&str; 6] = [
     "BELLWETHER",
     "NEEDLE GATE",
@@ -22,6 +38,14 @@ pub enum Phase {
     Recover,
     Won,
     Lost,
+}
+
+/// A decided leg continues in the live camera before the next stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Fall,
+    Missed,
+    Clear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +67,12 @@ pub struct Expedition {
     pub top_speed: f64,
     pub vertical: f64,
     pub crashes: u8,
+    pub outcome: Option<Outcome>,
+    pub passed: usize,
+    pub flags: [[DVec3; 2]; GATES.len()],
+    gates: [DVec3; GATES.len()],
+    next: usize,
+    runout: f64,
     line: usize,
     start: DVec3,
     branch: u64,
@@ -72,6 +102,12 @@ impl Expedition {
             top_speed: 0.,
             vertical: 0.,
             crashes: 0,
+            outcome: None,
+            passed: 0,
+            flags: [[DVec3::ZERO; 2]; GATES.len()],
+            gates: [DVec3::ZERO; GATES.len()],
+            next: 0,
+            runout: 0.,
             line: 0,
             start: DVec3::ZERO,
             branch: 1,
@@ -83,7 +119,7 @@ impl Expedition {
     }
 
     pub fn remaining(&self, z: f64) -> f64 {
-        (BANDS[(self.cleared + 1).min(LEGS)] - z).max(0.)
+        (SECTIONS[self.cleared.min(LEGS - 1)].1 - z).max(0.)
     }
 
     pub fn fraction(&self, z: f64) -> f32 {
@@ -92,7 +128,14 @@ impl Expedition {
 
     fn fork(&self) -> Vec<usize> {
         let mut rng = Pcg32::new(self.seed.into(), self.branch);
-        let pick = |rng: &mut Pcg32, list: &[usize]| list[rng.next_u32() as usize % list.len()];
+        let pick = |rng: &mut Pcg32, list: &[usize]| {
+            let mut choices = list
+                .iter()
+                .copied()
+                .filter(|&line| self.cleared == 0 || line != self.line);
+            let index = rng.next_u32() as usize % choices.clone().count();
+            choices.nth(index).unwrap()
+        };
         if self.cleared + 1 == LEGS {
             // The long runout has no groomed bypass.
             return vec![pick(&mut rng, &[0, 1, 3, 4])];
@@ -102,7 +145,9 @@ impl Expedition {
         } else {
             &[0, 3, 5]
         };
-        let technical = if self.cleared == 0 {
+        // Kestrel's upper spine is almost a straight chute. Offer it
+        // from the third descent on, where the gates span its first bend.
+        let technical = if self.cleared < 2 {
             &[1, 4][..]
         } else {
             &[1, 2, 4][..]
@@ -124,13 +169,12 @@ impl Expedition {
         offered
     }
 
-    // Each segment begins on a marked line. The finish spans the entire
-    // mountain so missing a narrow gate never forces a climb back uphill.
+    // Use the same metre samples for the drop heading and the route markers.
     fn spawn(&self, world: &World, line: usize) -> Spawn {
         let mut route = world
             .mountain()
             .route(line)
-            .skip_while(|&(_, z)| z < BANDS[self.cleared]);
+            .skip_while(|&(_, z)| z < SECTIONS[self.cleared].0);
         let (x, z) = route.next().expect("Firn line crosses each band");
         let (next_x, next_z) = route.nth(24).unwrap_or((x, z + 1.));
         Spawn {
@@ -139,6 +183,36 @@ impl Expedition {
             heading: DVec3::new(next_x - x, 0., next_z - z).normalize_or(DVec3::Z),
             speed: 2.5,
         }
+    }
+
+    fn begin(&mut self, mountain: &Mountain, start: DVec3, height: impl Fn(f64, f64) -> f64) {
+        self.start = start;
+        self.outcome = None;
+        self.runout = 0.;
+        self.next = 0;
+        self.passed = 0;
+        let distance = self.remaining(start.z);
+        let mut path = mountain.route(self.line);
+        self.gates = GATES.map(|fraction| {
+            let target = start.z + fraction * distance;
+            let (x, z) = path
+                .find(|&(_, z)| z >= target)
+                .expect("line extends past finish");
+            DVec3::new(x, height(x, z), z)
+        });
+        self.flags = self.gates.map(|gate| {
+            [gate.x - HALF_WIDTH, gate.x + HALF_WIDTH]
+                .map(|x| DVec3::new(x, height(x, gate.z), gate.z))
+        });
+        self.set(Phase::Riding);
+    }
+
+    pub fn next_gate(&self) -> Option<DVec3> {
+        self.gates.get(self.next).copied()
+    }
+
+    pub fn gate_number(&self) -> usize {
+        self.next + 1
     }
 
     fn set(&mut self, phase: Phase) {
@@ -158,7 +232,29 @@ impl Expedition {
         if self.phase != Phase::Riding {
             return;
         }
-        self.seconds += firn_sim::sim::TICK;
+        if let Some(outcome) = self.outcome {
+            self.runout += TICK;
+            // Show the tumble and slide, including the last fall of a trip.
+            // A long slide on a steep face must still lead to a retry.
+            let ready = match outcome {
+                Outcome::Fall => {
+                    self.runout >= 4.
+                        || (self.runout >= 1.6 && (snap.velocity.length() < 1.5 || snap.rise > 0.))
+                }
+                Outcome::Missed => self.runout >= 1.5,
+                Outcome::Clear if self.cleared + 1 == LEGS => self.runout >= 2.25,
+                Outcome::Clear => self.runout >= 1.5,
+            };
+            if ready {
+                if outcome == Outcome::Clear {
+                    self.advance();
+                } else {
+                    self.retry();
+                }
+            }
+            return;
+        }
+        self.seconds += TICK;
         if snap.mode == SkierMode::Crashed
             || snap
                 .events
@@ -166,10 +262,24 @@ impl Expedition {
                 .any(|e| matches!(e, SimEvent::Crash { .. }))
         {
             self.crashes += 1;
-            self.retry();
+            self.outcome = Some(Outcome::Fall);
             return;
         }
         self.top_speed = self.top_speed.max(snap.velocity.length());
+        // Check the first southbound crossing only. A jump through the
+        // opening counts, but the finish still requires weight on a ski.
+        while let Some(gate) = self.next_gate() {
+            if snap.com.z < gate.z {
+                break;
+            }
+            self.next += 1;
+            if (snap.com.x - gate.x).abs() <= HALF_WIDTH {
+                self.passed += 1;
+            } else if self.passed + GATES.len() - self.next < REQUIRED {
+                self.outcome = Some(Outcome::Missed);
+                return;
+            }
+        }
         if self.remaining(snap.com.z) > 0.
             || snap.mode != SkierMode::Skiing
             || !snap.skis.iter().any(|s| s.load > 20.)
@@ -177,6 +287,10 @@ impl Expedition {
             return;
         }
         self.vertical += (self.start.y - snap.com.y).max(0.);
+        self.outcome = Some(Outcome::Clear);
+    }
+
+    fn advance(&mut self) {
         self.cleared += 1;
         self.branch = self.branch * 7 + self.line as u64 + 1;
         self.set(match self.cleared {
@@ -363,8 +477,10 @@ impl GameSession {
             self.skier_tune.clone(),
             self.snow_tune.clone(),
         );
-        e.start = self.ride.snapshot().com;
-        e.set(Phase::Riding);
+        let world = self.ride.hill.world().unwrap();
+        e.begin(world.mountain(), self.ride.snapshot().com, |x, z| {
+            world.height(x, z)
+        });
         self.trick_note = None;
         self.play_ui(UiSound::Drop);
         self.finish_enter_skiing();
@@ -410,14 +526,16 @@ mod tests {
         for seed in 0..64 {
             let mut e = Expedition::new(seed, settings.ski);
             first.insert(e.fork());
-            for (i, &end) in BANDS.iter().skip(1).enumerate() {
+            for (i, &(start, end)) in SECTIONS.iter().enumerate() {
                 e.cleared = i;
                 assert_eq!(e.fork().len(), if i + 1 == LEGS { 1 } else { 2 });
                 for line in e.fork() {
-                    let mut path = m.route(line).skip_while(|&(_, z)| z < BANDS[i]);
-                    assert!(path.next().unwrap().1 < end - 300.);
+                    assert!(i == 0 || e.line != line);
+                    let mut path = m.route(line).skip_while(|&(_, z)| z < start);
+                    assert!(path.next().unwrap().1 < end - 800.);
                     assert!(path.last().unwrap().1 > end);
                 }
+                e.line = e.fork()[0];
                 let offers = e.gear(&settings);
                 assert_eq!(offers.last(), Some(&settings.ski));
                 assert!(!offers.contains(&SkiPreset::Float));
@@ -432,21 +550,88 @@ mod tests {
         let game = GameSession::new_sync(Default::default(), false).unwrap();
         let mut snap = game.last_snapshot.clone();
         let mut e = Expedition::new(1, game.settings.ski);
-        e.set(Phase::Riding);
-        snap.com.z = BANDS[1];
+        let m = mountain(1);
+        e.begin(&m, DVec3::new(409., 0., 296.), |_, _| 0.);
+        for gate in e.gates {
+            snap.com = gate;
+            e.observe(&snap);
+        }
+        snap.com.z = SECTIONS[0].1;
         snap.mode = SkierMode::Airborne;
         e.observe(&snap);
-        assert_eq!(e.phase, Phase::Riding);
+        assert_eq!(e.outcome, None);
         snap.mode = SkierMode::Skiing;
         snap.skis[0].load = 100.;
         e.observe(&snap);
+        assert_eq!((e.phase, e.outcome), (Phase::Riding, Some(Outcome::Clear)));
+        let seconds = e.seconds;
+        for _ in 0..1600 {
+            e.observe(&snap);
+        }
+        assert_eq!(e.seconds, seconds);
         assert_eq!(e.phase, Phase::Fork);
-        e.set(Phase::Riding);
-        snap.com.z = BANDS[2];
+        e.begin(&m, DVec3::new(415., 0., 700.), |_, _| 0.);
+        for gate in e.gates {
+            snap.com = gate;
+            e.observe(&snap);
+        }
+        snap.com.z = SECTIONS[1].1;
         snap.mode = SkierMode::Crashed;
-        e.observe(&snap);
+        snap.velocity = DVec3::Z * 12.;
+        for _ in 0..2000 {
+            e.observe(&snap);
+        }
+        assert_eq!(
+            (e.phase, e.outcome, e.crashes),
+            (Phase::Riding, Some(Outcome::Fall), 1)
+        );
+        snap.velocity = DVec3::ZERO;
         e.observe(&snap);
         assert_eq!((e.phase, e.cleared, e.crashes), (Phase::Recover, 1, 1));
+    }
+
+    #[test]
+    fn a_missed_gate_can_be_saved_but_straight_lining_kestrel_cannot() {
+        let game = GameSession::new_sync(Default::default(), false).unwrap();
+        let mut snap = game.last_snapshot.clone();
+        snap.mode = SkierMode::Skiing;
+        snap.skis[0].load = 100.;
+        let mut e = Expedition::new(0xDDF35331, game.settings.ski);
+        e.cleared = 2;
+        e.line = 2;
+        let m = mountain(e.seed);
+        let mut path = m.route(e.line).skip_while(|&(_, z)| z < SECTIONS[2].0);
+        let (x, z) = path.next().unwrap();
+        let (ahead, south) = path.nth(24).unwrap();
+        let start = DVec3::new(x, 0., z);
+        e.begin(&m, start, |_, _| 0.);
+        for gate in e.gates {
+            snap.com = DVec3::new(
+                start.x + (ahead - x) * (gate.z - start.z) / (south - z),
+                0.,
+                gate.z,
+            );
+            e.observe(&snap);
+        }
+        assert_eq!(e.outcome, Some(Outcome::Missed));
+        assert_eq!(e.crashes, 0);
+        for _ in 0..1600 {
+            e.observe(&snap);
+        }
+        assert_eq!(e.phase, Phase::Recover);
+        e.begin(&m, start, |_, _| 0.);
+        for (i, gate) in e.gates.into_iter().enumerate() {
+            snap.com = gate;
+            if i == 0 {
+                snap.com.x += HALF_WIDTH + 1.;
+            }
+            e.observe(&snap);
+            e.observe(&snap);
+            assert_eq!(e.passed, i);
+        }
+        snap.com.z = SECTIONS[2].1;
+        e.observe(&snap);
+        assert_eq!(e.outcome, Some(Outcome::Clear));
     }
 
     #[test]
@@ -535,7 +720,7 @@ mod tests {
             assert_eq!(game.ride.spawn(), spawn);
             assert_eq!(game.expedition.as_ref().unwrap().recoveries, left);
             game.ride.sim_mut().unwrap().falls.hip_height = 20.;
-            for _ in 0..50 {
+            for _ in 0..260 {
                 game.step_frame(0.02, InputFrame::default(), DVec2::ZERO, Default::default());
                 if game.screen == Screen::Expedition {
                     break;

@@ -475,6 +475,11 @@ impl Renderer {
         }
     }
 
+    pub fn route_flags(&mut self, flags: &[[glam::DVec3; 2]]) {
+        self.objects.route.clear();
+        self.objects.route.extend_from_slice(flags);
+    }
+
     /// Dresses the player's skier.
     pub fn wear(&mut self, look: &crate::character::Look) {
         if self.look != *look {

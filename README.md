@@ -204,16 +204,20 @@ wall and right up the next.
 ## Expedition
 
 Choose **Expedition** from the solo title screen. Pick one of two lines before
-each of the first five descents. Each choice sets the next starting point and
-influences the next fork. Ski south until the distance counter reaches zero
-and land on your skis. The finish spans the mountain. The sixth descent is a
-single 820 m run through the trees.
+each of the first five descents. The six legs run from roughly 800 m to
+1,220 m south. You switch lines between legs, so their elevation ranges
+can overlap. Each choice influences the next fork.
+
+Follow the diamond to each pair of blue flags. Pass between at least three
+of the four pairs, then reach the finish on your skis. Jumps through gates
+count. You can miss one gate and keep going. A second miss ends the attempt.
+The camera stays with the skier through a fall or a glide past the finish.
 
 Start with your selected skier, skis and weather. After descents two and four,
-keep your skis or take another unlocked pair at the hut. A crash or a manual
-**Retry Line** from pause costs one of three recoveries to try the same line
-again. A crash with none left ends the trip. Pins and free restarts stay in
-Free Ride.
+keep your skis or take another unlocked pair at the hut. You have three
+recoveries. Retrying after a crash or two missed gates costs one, as does
+choosing **Retry Line** from pause. If you fail with none left, the trip ends.
+Pins and free restarts stay in Free Ride.
 
 Choose **New Expedition** on the results screen for a new seed. Native builds
 regenerate terrain on Mount Firn’s ridge layout. The browser varies the route

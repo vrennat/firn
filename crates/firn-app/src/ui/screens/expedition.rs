@@ -1,6 +1,6 @@
 //! Expedition stops share the shell's type, focus and input conventions.
 use super::*;
-use crate::game::expedition::{Expedition, LEGS, Phase};
+use crate::game::expedition::{Expedition, LEGS, Outcome, Phase, REQUIRED};
 
 pub(super) fn draw(
     ctx: &egui::Context,
@@ -103,13 +103,16 @@ pub(super) fn draw(
     let done = matches!(e.phase, Phase::Won | Phase::Lost);
     let description = match e.phase {
         Phase::Hut => "Take one pair for the next descents, or keep your skis.",
+        Phase::Recover if e.outcome == Some(Outcome::Missed) => {
+            "Missed two gates. Pass at least three pairs of blue flags."
+        }
         Phase::Recover => "A crash ends the attempt. Retry the same route and skis.",
         Phase::Won => "All six descents complete. You made it to the valley.",
-        Phase::Lost => "Out of recoveries. Your next expedition starts at the summit.",
-        _ if e.cleared + 1 == LEGS => {
-            "One long descent through the trees. Reach the valley upright."
+        Phase::Lost if e.outcome == Some(Outcome::Missed) => {
+            "Missed two gates with no recoveries left."
         }
-        _ => "Follow the fall line south. Finish on your skis to advance.",
+        Phase::Lost => "Out of recoveries. Your next expedition starts at the summit.",
+        _ => "Pass through 3 of 4 blue gates. Finish on your skis.",
     };
     text(
         x,
@@ -180,7 +183,42 @@ pub(super) fn hud(
     e: &Expedition,
     scale: f32,
 ) {
-    let pos = bg.clip_rect().left_top() + vec2(24., 24.) * scale;
+    let screen = bg.clip_rect();
+    if e.outcome.is_none()
+        && let Some(gate) = e.next_gate()
+    {
+        let aspect = screen.width() / screen.height().max(1.);
+        let distance = session.last_snapshot.com.distance(gate);
+        // Above the next crest the diamond gives a bearing. Up close
+        // leave the gap between the two real flags unobstructed.
+        if distance > 16.
+            && let Some((u, v)) = session.last_view.project_uv(gate + DVec3::Y * 4., aspect)
+        {
+            let point = screen.min
+                + vec2(
+                    screen.width() * u.clamp(0.10, 0.90),
+                    screen.height() * v.clamp(0.22, 0.75),
+                );
+            let gate = e.gate_number();
+            let label = if u < 0. {
+                format!("< GATE {gate}")
+            } else if u > 1. {
+                format!("GATE {gate} >")
+            } else {
+                format!("GATE {gate}")
+            };
+            paint_world_beacon(
+                bg.ctx(),
+                theme,
+                point,
+                &label,
+                &session.settings.units.distance_text(distance),
+                theme.accent(),
+                scale,
+            );
+        }
+    }
+    let pos = screen.left_top() + vec2(24., 24.) * scale;
     let card = Rect::from_min_size(pos, vec2(302., 72.) * scale);
     paint_slant_rect(
         bg,
@@ -191,21 +229,25 @@ pub(super) fn hud(
     );
     let z = session.last_snapshot.com.z;
     let remaining = session.settings.units.distance_text(e.remaining(z));
+    let status = match e.outcome {
+        Some(Outcome::Fall) => "FALL".into(),
+        Some(Outcome::Missed) => "MISSED TWO GATES".into(),
+        Some(Outcome::Clear) if e.cleared + 1 == LEGS => "VALLEY REACHED".into(),
+        Some(Outcome::Clear) => "DESCENT CLEARED".into(),
+        None => format!(
+            "{remaining} left   •   {}/{} gates   •   {} retries",
+            e.passed.min(REQUIRED),
+            REQUIRED,
+            e.recoveries,
+        ),
+    };
     for (y, label, c) in [
         (
             18.,
             format!("{} / {}    {}", e.cleared + 1, LEGS, e.line_name()),
             theme.text_primary(),
         ),
-        (
-            41.,
-            format!(
-                "{remaining} south   •   {} retries   •   {}",
-                e.recoveries,
-                e.ski.name()
-            ),
-            theme.accent_warm(),
-        ),
+        (41., status, theme.accent_warm()),
     ] {
         bg.text(
             pos + vec2(16., y) * scale,

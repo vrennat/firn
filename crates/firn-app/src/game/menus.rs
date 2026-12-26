@@ -168,7 +168,7 @@ impl GameSession {
                     Danger,
                 ),
             ];
-            if e.recoveries > 0 {
+            if e.recoveries > 0 && e.outcome.is_none() {
                 items.insert(
                     1,
                     MenuItem::new(

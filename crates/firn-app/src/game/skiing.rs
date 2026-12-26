@@ -82,7 +82,11 @@ impl GameSession {
             self.pause();
             return;
         }
-        if actions.look_back {
+        let ending = self
+            .expedition
+            .as_ref()
+            .is_some_and(|e| e.outcome.is_some());
+        if actions.look_back && !ending {
             self.enter_look_back();
             return;
         }
@@ -93,7 +97,8 @@ impl GameSession {
         }
 
         // After a crash has settled, Y/North launches instant Replay!
-        if self.last_snapshot.mode == SkierMode::Crashed
+        if !ending
+            && self.last_snapshot.mode == SkierMode::Crashed
             && self.crash_timer > 0.6
             && actions.action_y
         {
@@ -114,6 +119,9 @@ impl GameSession {
 
         if self.expedition.is_some() {
             sim_input.buttons.0 &= !(Buttons::RESTART.0 | Buttons::SET_PIN.0);
+            if ending {
+                sim_input.buttons.0 &= !Buttons::POLE_PUSH.0;
+            }
         }
         let old_pin = self.ride.pin();
         let playback = self.ride.is_playing_back();

@@ -32,25 +32,36 @@ impl Mesh {
         p.draw_indexed(0..self.count, 0, range);
     }
 }
-/// One of the flexible markers at the edge of a lip.
+/// Flexible markers on jump lips and Expedition routes.
 #[derive(Clone, Copy, Debug)]
 struct Flag {
     foot: DVec3,
     /// Level direction the cloth points in.
     out: glam::Vec2,
-    cliff: bool,
+    kind: FlagKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum FlagKind {
+    Kicker,
+    Cliff,
+    Gate,
 }
 
 /// Shapes and detail levels of trees and rocks. The flags come after them.
 const PROPS: usize = 24;
-/// Linear RGB of the flags at a kicker and at a drop.
-const CLOTH: [[f32; 3]; 2] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24]];
+/// Linear RGB in FlagKind order.
+const CLOTH: [[f32; 3]; 3] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24], [0.005, 0.34, 1.]];
 
 fn flag(m: &Marker) -> Flag {
     Flag {
         foot: DVec3::new(m.x, 0., m.z),
         out: glam::DVec2::from(m.out).as_vec2(),
-        cliff: m.cliff,
+        kind: if m.cliff {
+            FlagKind::Cliff
+        } else {
+            FlagKind::Kicker
+        },
     }
 }
 
@@ -67,6 +78,7 @@ pub struct Objects {
     fringe_cell: Option<glam::IVec2>,
     /// The flags and the number of the hill they stand on.
     flags: (u64, Vec<Flag>),
+    pub(crate) route: Vec<[DVec3; 2]>,
     pub rails: crate::rails::Rails,
     pub gates: crate::gates::Gates,
     pub scenery: crate::scenery::Scenery,
@@ -184,6 +196,7 @@ impl Objects {
             fringe: Vec::new(),
             fringe_cell: None,
             flags: (0, Vec::new()),
+            route: Vec::new(),
             rails: Default::default(),
             gates: Default::default(),
             scenery: crate::scenery::Scenery::new(d, scene, light),
@@ -340,13 +353,25 @@ impl Objects {
         g.queue
             .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));
         self.scenery.update(g, eye, &planes, rider, wind, time);
-        for flag in &self.flags.1 {
+        let route = self.route.iter().flat_map(|&[a, b]| {
+            [(a, glam::Vec2::X), (b, glam::Vec2::NEG_X)].map(|(foot, out)| Flag {
+                foot,
+                out,
+                kind: FlagKind::Gate,
+            })
+        });
+        for flag in self.flags.1.iter().copied().chain(route) {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
                 let phase = (flag.foot.x * 0.73 + flag.foot.z * 1.19) as f32;
-                self.batches_scratch[PROPS + usize::from(flag.cliff)].push([
-                    p.extend(1.),
+                let scale = if matches!(flag.kind, FlagKind::Gate) {
+                    1.8
+                } else {
+                    1.
+                };
+                self.batches_scratch[PROPS + flag.kind as usize].push([
+                    p.extend(scale),
                     Vec4::new(flag.out.x, flag.out.y, 0., fade),
                     Vec4::new(springy(2.3), 0.35, -0.35, phase),
                 ]);

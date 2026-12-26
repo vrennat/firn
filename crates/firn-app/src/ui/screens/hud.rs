@@ -315,6 +315,13 @@ pub(super) fn draw_skiing(
 
     // 6. Crash banner with instant Replay & Restart buttons. Not for a slip that
     // is over in a second, and gone as soon as the skier gets up.
+    if session
+        .expedition
+        .as_ref()
+        .is_some_and(|e| e.outcome.is_some())
+    {
+        return cmd;
+    }
     let down = session.last_snapshot.mode == SkierMode::Crashed;
     let long = session.crash_timer > 1.3 && session.last_snapshot.rise == 0.0;
     if !session.scout_from_overview && down && long {
