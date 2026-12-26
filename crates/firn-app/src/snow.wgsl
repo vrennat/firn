@@ -10,6 +10,12 @@
 // The tracks as lines of a few centimetres, from 2.5 cm texels near the viewer
 // to 40 cm far away. See grooves.rs.
 @group(0) @binding(9) var lines: texture_2d_array<f32>;
+// Follows the long thin ground under a pixel, for the sheets of relief.rs.
+@group(0) @binding(10) var along: sampler;
+const DRIFT=1;
+const CARVED=2;
+const HOLLOW=3;
+const GRAIN=4;
 
 // Sides of these maps, m, and how far from the middle they are good.
 const CELLS=153.6;
@@ -340,16 +346,99 @@ fn wallShade(p: vec2f, height: f32) -> f32 {
     return 1. - smoothstep(.0, .06, over);
 }
 
-// Height above the mean and its two derivatives per cell. Take all
-// four corners together so a crest and its sunward face stay aligned.
-fn frostRelief(q: vec2f) -> vec3f {
-    let corners = textureGather(0, grains, bilinear, (floor(q) + 1.) / 512.);
-    let f = fract(q);
-    let blend = f*f*(3.-2.*f);
-    let slope = 6.*f*(1.-f);
-    let rows = mix(corners.wx, corners.zy, blend.x);
-    let dx = mix(corners.z-corners.w, corners.y-corners.x, blend.y);
-    return vec3f(mix(rows.x, rows.y, blend.y)-.5, slope*vec2f(dx, rows.y-rows.x));
+// What wind, sun and frost shaped before anyone skied it.
+struct Fresh {
+    // Rise per metre along the surface, as a vector in the world.
+    tilt: vec3f,
+    // Height of the drifts and of the grains, about 0.
+    high: f32,
+    fine: f32,
+    // Which patches the wind scoured or glazed, about 0.
+    patches: f32,
+}
+
+// A place on the ground across and along the wind, m. It winds a little, or the
+// sheets would repeat in straight rows.
+fn windward(p: vec2f, wind: vec2f) -> vec2f {
+    let q = vec2f(p.x * wind.y - p.y * wind.x, dot(p, wind));
+    return q + vec2f(2.7 * sin(q.y * .061 + 1.3 * sin(q.x * .023)), 2.1 * sin(q.x * .083 + 1.7 * sin(q.y * .019)));
+}
+
+// Rise per metre across and along, height and patches of one sheet, `side` m wide.
+// Read a little softer than the pixels are, or the finest lines crawl at speed.
+fn sheet(layer: i32, side: f32, at: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+    let k = 1.4 / side;
+    return 2. * (textureSampleGrad(grains, along, at / side, layer, dx * k, dy * k) - 128. / 255.);
+}
+
+// Each sheet has one job: drifts of tens of metres and of a few, what the wind
+// carved a hand to a stride wide, hollows the sun left, and grains. The kinds of
+// snow differ in how much they have of each. On steep ground the sheets hang on
+// the face and not over it, so nothing stretches.
+fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: vec3f) -> Fresh {
+    let blow = normalize(frame.look.yz + vec2f(.034, .094));
+    let powder = a.x;
+    let wind = a.z;
+    let crust = b.x;
+    let wet = b.y;
+    let smoothed = 1. - .85 * a.y;
+    let across = vec2f(blow.y, -blow.x);
+    let q = windward(w.xz, blow);
+    let qx = vec2f(dot(dx.xz, across), dot(dx.xz, blow));
+    let qy = vec2f(dot(dy.xz, across), dot(dy.xz, blow));
+    // The wind packs the slopes that face it and drops its load behind them.
+    let scoured = saturate(.5 - 1.3 * dot(n.xz, blow));
+    let wide = sheet(DRIFT, 167., q, qx, qy);
+    let bare = saturate(scoured + .9 * wide.w);
+    var out = Fresh(vec3f(0.), .45 * wide.z, 0., wide.w);
+    var broad = (across * wide.x + blow * wide.y) * (.15 + .10 * wind) * smoothed;
+    let amount = vec4f(
+        (.25 * powder + .22 * wind + .14 * crust + .16 * wet) * (1.2 - .7 * bare),
+        (.09 * powder + .72 * wind + .36 * crust) * (.16 + 1.05 * smoothstep(.12, .85, bare)),
+        .50 * wet + .10 * crust,
+        .15 + .05 * powder + .22 * crust + .42 * wet + .06 * wind - .10 * a.w,
+    ) * vec4f(vec3f(smoothed), 1. - .65 * a.y);
+    var face = pow(abs(n), vec3f(6.));
+    face = max(face / (face.x + face.y + face.z) - .06, vec3f(0.));
+    face /= face.x + face.y + face.z;
+    var rise = vec3f(0.);
+    for (var i = 0; i < 3; i++) {
+        let k = face[i];
+        if k <= 0. {continue;}
+        var at = q;
+        var ax = qx;
+        var ay = qy;
+        if i == 0 {at = w.zy; ax = dx.zy; ay = dy.zy;}
+        if i == 2 {at = w.xy; ax = dx.xy; ay = dy.xy;}
+        var sum = vec2f(0.);
+        if thin < 5. {
+            let s = sheet(DRIFT, 19., at, ax, ay);
+            sum += s.xy * amount.x;
+            out.high += k * s.z * .7;
+        }
+        if thin < 1. && amount.y > .01 {
+            let s = sheet(CARVED, 10.3, at, ax, ay);
+            sum += s.xy * amount.y;
+            out.high += k * s.z * amount.y;
+            out.patches += k * s.w * .5;
+        }
+        if thin < .4 && amount.z > .01 {
+            let s = sheet(HOLLOW, 5.1, at, ax, ay);
+            sum += s.xy * amount.z;
+            out.high += k * s.z * amount.z;
+        }
+        if thin < .1 {
+            let s = sheet(GRAIN, 1.13, at, ax, ay);
+            sum += s.xy * amount.w;
+            out.fine += k * s.z;
+        }
+        if i == 0 {rise += k * vec3f(0., sum.y, sum.x);}
+        if i == 1 {rise += k * vec3f(across.x * sum.x + blow.x * sum.y, 0., across.y * sum.x + blow.y * sum.y);}
+        if i == 2 {rise += k * vec3f(sum.xy, 0.);}
+    }
+    rise += vec3f(broad.x, 0., broad.y);
+    out.tilt = rise - n * dot(n, rise);
+    return out;
 }
 
 @fragment fn snow(t: Tile) -> @location(0) vec4f {return surfaceColor(t);}
@@ -380,25 +469,19 @@ fn surfaceColor(t:Tile)->vec4f{
     // turns into isolated flecks. The archive still records long tracks.
     let svf=terrainSky(t.p);
     let far=smoothstep(70.,175.,dist);
+    let fresh=untouched(w,normalize(t.normal),t.a,t.b,pixelFoot.thin,dpdx(t.p),dpdy(t.p));
     var landscape=vec3f(0.);
     if far>0. {
-        var n=normalize(t.normal);
-        let midRelief=(1.-smoothstep(150.,480.,dist))*(1.-step(.5,t.a.y))*select(1.,0.,built);
-        var macroDrift=vec4f(.5);
-        if midRelief>0. {
-            macroDrift=field(p*.14);
-            let swell=(macroDrift.xy-.5)*(.13*t.a.z+.055*t.a.x+.05*t.b.x)*midRelief;
-            n=normalize(n+vec3f(swell.x,0.,swell.y));
-        }
+        let n=normalize(normalize(t.normal)-fresh.tilt);
         let lit=terrainLight(t.p)*pastWalls;
         let bounce=frame.ambient.rgb*svf*(.10+1.05*skyOn(n));
         let key=frame.direct.rgb*lit*sunOn(dot(n,sun));
         let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.24,.16,.08);
-        var snow=(bounce+key)*snowTint;
-        if midRelief>0. && lit>.01 {
+        var snow=(bounce+key)*snowTint*(1.+.10*fresh.high);
+        if dist<480. && lit>.01 {
             let midGloss=t.a.w*.75+t.b.x*.45;
-            let horizonGuard=smoothstep(-.03,.18,dot(n,sun));
-            snow+=lit*horizonGuard*midRelief*glare(saturate(dot(n,normalize(v+sun))),midGloss,macroDrift.z);
+            let horizonGuard=smoothstep(-.03,.18,dot(n,sun))*(1.-smoothstep(150.,480.,dist));
+            snow+=lit*horizonGuard*glare(saturate(dot(n,normalize(v+sun))),midGloss,.5+.5*fresh.patches);
         }
         if dist<155. {
             snow+=snowTint*warmLamps(t.p,n,t.a.w*.6+t.b.x*.35);
@@ -513,72 +596,36 @@ fn surfaceColor(t:Tile)->vec4f{
     let crust = t.b.x;
     let wet = t.b.y;
     let hoar = t.b.z;
-    let big=field(p*.57);
-    let small=field(p*1.41+17.);
     let broken=(1.-blend*.85)*smoothstep(.045,.14,packed+dug.loose*1.4)*(1.-blur);
     // Bare rock shows where the hill is a cliff, from about 55 degrees (`BARE` in
     // `maps.rs`). The wall of a trench is snow, and so is a groomed one.
-    let rock=select(max(t.b.w,(1.-broken)*(1.-cord)*(1.-smoothstep(.40,.57,hill.y+.08*(small.y-.5)))),0.,built);
+    let rock=select(max(t.b.w,(1.-broken)*(1.-cord)*(1.-smoothstep(.40,.57,hill.y+.08*fresh.patches))),0.,built);
     let rubble=broken*(1.-smoothstep(4.,14.,dist));
     var crumb=vec3f(0.);
     if rubble>.001 {crumb=crumbs(w)*rubble;}
-    let drift=big.r+.45*small.r;
-    let grain=field(p*vec2f(68.-wind*36.,76.+24.*wind)+drift).xy-.5;
     let fine = 1. - smoothstep(.005, .025, footprint);
     // Loose snow lies on the ribs where a body slid. A ski throws up less.
     let ribs = sin(lines) * cord * ribFilter * (1. - max(track, smoothstep(.002, .006, cut.z)));
-    // Wind scour aligns with the live mountain wind direction (falling back gently when calm).
-    let wDir = normalize(frame.look.yz + vec2f(.34, .94) * .28);
-    let wPerp = vec2f(-wDir.y, wDir.x);
-    let fetch = vec2f(dot(p, wPerp), dot(p, wDir));
-    let scour=field(fetch*vec2f(.83,4.7)+big.gb*1.6);
-    let ripple=sin(fetch.y*18.+drift*7.+scour.z*2.)*(.38+.62*small.z);
-    let flute=pow(scour.x,3.)-.22;
-    let relief=(1.-smoothstep(.026,.12,footprint))*(1.-cord);
-    let dune=relief*wDir*((.19*wind+.031*powder)*ripple+(.27*wind+.067*powder+.065*crust)*flute);
-    // Keep the larger shapes when individual grains and ribs are subpixel.
-    // Passes run along the groomer, drifts across the wind. Both stay in
-    // world space and disappear where a ski has broken the surface.
-    let intact = (1.-rock)*(1.-track)*(1.-broken)*(1.-smoothstep(.12,.65,footprint));
-    let along = select(p.x,p.y,abs(frame.groom.x) >= abs(frame.groom.y));
-    let lanePhase = across * .22 + .023 * sin(along * .09);
+    // Passes run along the groomer. They stay in world space and disappear
+    // where a ski has broken the surface.
+    let intact = (1.-rock)*(1.-track)*(1.-broken);
+    let length_wise = select(p.x,p.y,abs(frame.groom.x) >= abs(frame.groom.y));
+    let lanePhase = across * .22 + .023 * sin(length_wise * .09);
     let joinLine = 1.-smoothstep(.006,.037,abs(fract(lanePhase+.5)-.5));
-    let brush = field(vec2f(across*3.2, along*.26));
-    let stripes = (brush.x-.5)*(1.-smoothstep(.05,.23,footprint));
-    let bank = field(fetch*vec2f(.16,.49)+big.gb*.21);
-    let plates = smoothstep(.38,.62,small.z+.28*(big.g-.5))-.5;
-    // Decimetre wind pillows break into centimetre crust. Filter
-    // each scale independently as the pixel covers more of the slope.
-    let fresh = intact * (1.-wet) * saturate(powder+wind+.72*crust+.13*cord);
-    let mid = 1.-smoothstep(.047, .19, footprint);
-    let near = 1.-smoothstep(.013, .052, footprint);
-    let rim = frostRelief(fetch*vec2f(2.3,4.8)+small.gb*.96+bank.xy*.6);
-    let speck = frostRelief(p*vec2f(17.1,21.8)+scour.xy+small.zw*.87);
-    let gust = (.52+.96*small.w) * mid;
-    let scatter = (.75+.52*scour.w+.3*rim.x)*near;
-    let ridgeSlope = wPerp*(rim.y*.052) + wDir*(rim.z*(.085+.046*wind));
-    let driftSlope = -(ridgeSlope*gust+speck.yz*(.086*scatter))*fresh;
-    let snowTone = (rim.x*.135*gust + speck.x*.186*scatter + grain.x*.225*fine)*fresh;
-    let shape = (bank.xy-.5)*powder*.081 + wDir*(bank.z-.5)*wind*.23
-        + frame.groom.xy*cord*stripes*.075 + (small.xy-.5)*crust*.14;
-    let bump = driftSlope + shape*intact + dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
-    + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
-    let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
-    let n = normalize(ground + crumb*.30 - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
-    // Raking low-sun micro-horizon self-shadowing in corduroy troughs and wind-scoured flutes.
+    let bump = frame.groom.xy * (.093 * ribs) * fine;
+    // Thrown snow is grainier than what fell.
+    let left = max(intact, .2) + .8 * smoothstep(.001,.01,cut.z);
+    let n = normalize(ground + crumb*.30 - vec3f(slope.x, 0., slope.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8) - fresh.tilt * left);
+    // Raking low-sun micro-horizon self-shadowing in corduroy troughs.
     let sunAcrossCord = dot(sun.xz, frame.groom.xy);
     let cordShadow = 1. - cord * ribFilter * (1. - track) * .42
         * saturate((abs(sunAcrossCord) * .42 - sun.y) * 2.3)
         * smoothstep(.22, -.78, sin(lines + .68 * sign(sunAcrossCord)));
-    let sunAcrossFlute = dot(sun.xz, wDir);
-    let fluteShadow = 1. - relief * (.42 * wind + .20 * crust) * .34
-        * saturate((abs(sunAcrossFlute) * .38 - sun.y) * 2.1)
-        * smoothstep(.04, -.22, flute);
-    shade *= cordShadow * fluteShadow;
+    shade *= cordShadow;
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
     let lit = softSunlight(t.p, n, deep) * shade;
     let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .30, deep) * cavity);
-    let sky = frame.ambient.rgb * svf * (skyOn(n) + .10*(drift-.7)) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*daylight();
+    let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*daylight();
     let light = frame.direct.rgb * glow;
     // Scraping soft snow exposes cooler, higher-gloss firm/icy subsurface base inside heavily carved lanes.
     let scrapedSub = smoothstep(.018, .085, packed) * (1. - smoothstep(.005, .026, dug.loose)) * (1. - rock) * (1. - blur);
@@ -586,9 +633,9 @@ fn surfaceColor(t:Tile)->vec4f{
         - scrapedSub * vec3f(.12, .06, .01);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
     // The walls of a trench hide the sky that its floor would mirror; back-slopes hide sun glare.
-    let gloss = saturate(ice + (.36+.65*scour.z) * crust + track * (.58 - .45 * deep) + .12 * cord + scrapedSub * .28);
+    let gloss = saturate(ice + (.62+.5*fresh.patches) * crust + track * (.58 - .45 * deep) + .12 * cord + scrapedSub * .28);
     let horizonGuard = smoothstep(-.04, .16, dot(ground, sun));
-    let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5*scour.x+.32*small.r+.18*(grain.x+.5)) * horizonGuard;
+    let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5+.5*fresh.patches+.18*fresh.fine) * horizonGuard;
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
     let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
     let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
@@ -602,10 +649,8 @@ fn surfaceColor(t:Tile)->vec4f{
     }
     let absorb = vec3f(.31, .21, .125);
     // Contrast at the scale of a turn survives even in open shade.
-    let grooming = cord*(.145*stripes - .095*joinLine + .035*sin(6.2831853*lanePhase));
-    let reliefTone = (bank.y-.5)*(.071*powder+.14*wind) + .18*crust*plates;
-    let toned = (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder))
-        * (1. + intact*(grooming + reliefTone) + snowTone);
+    let grooming = cord*(.035*sin(6.2831853*lanePhase) - .095*joinLine);
+    let toned = 1. + .035 * ribs + intact * (grooming + .10 * fresh.high + .06 * fresh.fine);
     var color = tint * (sky + light) * toned * (1. - cavity * mix(vec3f(.34), absorb, deep));
     let facing = dot(hill.xz, sun.xz);
     color *= 1. + (1.-rock)*lit*clamp(.24*facing,-.12,.10);
@@ -615,7 +660,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let envRef = envReflect(reflect(-v, n), clamp(.44 - gloss * .36, .06, .46)) * svf;
     color += mix(vec3f(.68, .85, .98) * daylight(), envRef, .78) * fresnel * (.08 + gloss * .42 + ice * .22) + lit * shine;
     // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
-    let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., flute) * (.45 * wind + .25 * powder) * relief);
+    let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., fresh.high) * (.25 * wind + .10 * powder) * intact);
     let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
         * pow(saturate(dot(v, -sun)), 2.5)
         * ((.055 + .14 * powder) * lit + .22 * crest * (1. - blur) * (.22 + .78 * lit) * smoothstep(-.38, .35, dot(n, sun)));

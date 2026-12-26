@@ -32,12 +32,13 @@ struct Frame {
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(6) var bilinear: sampler;
-@group(0) @binding(7) var grains: texture_2d<f32>;
+// Random numbers in the first layer, and the sheets of relief.rs behind it.
+@group(0) @binding(7) var grains: texture_2d_array<f32>;
 
 // Four uncorrelated C1-smooth value fields in one hardware-filtered texture tap.
 fn field(p: vec2f) -> vec4f {
     let f = fract(p);
-    return textureSampleLevel(grains, bilinear, (floor(p) + .5 + f * f * (3. - 2. * f)) / 512., 0.);
+    return textureSampleLevel(grains, bilinear, (floor(p) + .5 + f * f * (3. - 2. * f)) / 512., 0, 0.);
 }
 
 // How many times the mean wind `frame.look.yz` blows at a point, from the camera in

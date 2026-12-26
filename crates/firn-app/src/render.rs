@@ -364,9 +364,10 @@ impl Renderer {
                 flat,
                 flat,
                 BindingType::Sampler(SamplerBindingType::Filtering),
-                flat,
+                map(TextureViewDimension::D2Array),
                 flat,
                 map(TextureViewDimension::D2Array),
+                BindingType::Sampler(SamplerBindingType::Filtering),
             ],
         );
         let forward = stages(d, &[&scene, &light.layout]);
@@ -417,7 +418,7 @@ impl Renderer {
             Some(Face::Back),
         );
         let frames = std::array::from_fn(|_| buffer(d, size_of::<Frame>(), BufferUsages::UNIFORM));
-        let clip = Clip::new(d, &g.queue);
+        let clip = Clip::new(g);
         let trails = crate::trails::Trails::new(d);
         let grooves = crate::grooves::Grooves::new(d);
         let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &trails, &grooves));
