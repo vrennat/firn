@@ -11,7 +11,7 @@
 //! | --- | --- |
 //! | `LEAST` | Jolts from this on are printed, cm. 8 if left out |
 //! | `FROM`, `TO` | Seconds of the run to look at |
-//! | `SUPPORT` | Also write world positions and signed heights over terrain in metres, and per-frame crash limit errors in degrees |
+//! | `SUPPORT` | Also write world positions and signed heights over terrain in metres, and per-frame crash limit errors in degrees, elbow bends, trunk orientation, impacts and roll rate |
 //! | `NOW` | Set: with the gains of this build in place of those of the day |
 use crate::{
     character::{AnimView, Animator, Bone},
@@ -19,7 +19,7 @@ use crate::{
 };
 use firn_sim::{
     sim::TICK,
-    snapshot::{SkierMode, Snapshot},
+    snapshot::{SimEvent, SkierMode, Snapshot},
 };
 use glam::{DQuat, DVec3};
 use std::{fmt::Write, path::Path};
@@ -120,7 +120,7 @@ pub(super) fn run(out: &Path) -> Result<(), String> {
                     let _ = write!(csv, ",{point}_{axis}");
                 }
             }
-            csv.push('\n');
+            csv.push_str(",elbow_l,elbow_r,chest_x,chest_y,chest_z,chest_w,impacts,roll_rad_s\n");
             csv
         });
         let mut counts = [[0_u32; 2]; 3];
@@ -206,7 +206,34 @@ pub(super) fn run(out: &Path) -> Result<(), String> {
                     let gap = p.y - ride.hill.height(p.x, p.z);
                     let _ = write!(csv, ",{:.6},{:.6},{:.6},{gap:.5}", p.x, p.y, p.z);
                 }
-                csv.push('\n');
+                let bend = |arm, fore, hand| {
+                    (point(fore) - point(arm))
+                        .angle_between(point(hand) - point(fore))
+                        .to_degrees()
+                };
+                let left = bend(Bone::UpperArmL, Bone::ForearmL, Bone::HandL);
+                let right = bend(Bone::UpperArmR, Bone::ForearmR, Bone::HandR);
+                let [x, y, z, w] = skel
+                    .world_bone_rotation(Bone::Spine3, &pose.bones)
+                    .to_array();
+                let hits = s
+                    .events
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e,
+                            SimEvent::BodyImpact { .. } | SimEvent::ObstacleHit { .. }
+                        )
+                    })
+                    .count();
+                let spin = ride
+                    .sim()
+                    .and_then(|sim| sim.fall())
+                    .map_or(0., |rag| rag.roll_rate());
+                let _ = writeln!(
+                    csv,
+                    ",{left:.3},{right:.3},{x:.6},{y:.6},{z:.6},{w:.6},{hits},{spin:.5}"
+                );
             }
             let last = drawn.len() - 3;
             let cm = |v: f64| v * 100.;
