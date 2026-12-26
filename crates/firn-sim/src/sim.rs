@@ -31,6 +31,8 @@ pub struct Setup {
     pub wind: DVec3,
     /// How hard it gusts, 0 to 1. See [`Air::gusts`].
     pub gusts: f64,
+    /// Falling snow during the run, from the weather preset.
+    pub snowfall: f64,
     /// Seeds the crash motors. Nothing else is random.
     pub seed: u64,
 }
@@ -42,9 +44,17 @@ impl Setup {
         Self {
             ski,
             wind: mean,
+            snowfall: weather.falling_snow,
             gusts,
             seed,
         }
+    }
+
+    /// Loss of relief per second. The wind moves loose grains into the
+    /// hollows, and fresh snow buries even a sheltered track.
+    pub fn weather_rate(&self) -> f64 {
+        let blowing = smoothstep(2.0, 15.0, self.wind.length());
+        0.009 * blowing + 0.012 * clamp(self.snowfall, 0., 1.)
     }
 
     /// The wind of this run, at any place and time.
@@ -434,6 +444,10 @@ impl Sim {
         self.snapshot.events.clear();
         self.snapshot.tick += 1;
         self.snapshot.time = self.snapshot.tick as f64 * TICK;
+        if self.snapshot.tick.is_multiple_of(16) {
+            self.tiles
+                .weather_by(self.setup.weather_rate() * 16. * TICK);
+        }
         let pressed = |b: Buttons, old: Buttons| input.buttons.has(b) && !old.has(b);
         let old = core::mem::replace(&mut self.last_buttons, input.buttons);
 
@@ -946,6 +960,7 @@ fn slice(
     });
     let r = &ski.report;
     SkiMark {
+        weather: 0.,
         position: middle,
         along: pose.forward(),
         across,

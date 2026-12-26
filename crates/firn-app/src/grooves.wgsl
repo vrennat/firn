@@ -9,6 +9,7 @@ struct Slice {
     @location(5) @interpolate(flat) kind: f32,
     // 0 on snow that a ski presses, 1 on ice that it only scratches.
     @location(6) @interpolate(flat) ice: f32,
+    @location(7) @interpolate(flat) left: f32,
 }
 
 @vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
@@ -16,8 +17,8 @@ struct Slice {
     let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
     let local = uv * (abs(path.zw) * .5 + across.z + .33);
     let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
-    return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, relative.z,
-        relative.w);
+    return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, floor(relative.z),
+        relative.w, 1. - 4. * fract(relative.z));
 }
 
 // What a pole tip leaves: a narrow groove with round ends and a low lip.
@@ -103,6 +104,18 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
 // Maximum blending unions overlapping slices. Separate positive and
 // negative lobes keep a later cut from inheriting a bright raised rim.
 @fragment fn imprint(s: Slice) -> @location(0) vec4f {
+    let d = freshPrint(s);
+    // Depth is stored as a square root. The dark part of the polish
+    // channel starts at .79, so fade its contrast above that threshold.
+    let line = .79 + (d.z - .79) * s.left;
+    // In powder the whole channel shows, not just the very top. Keep
+    // a filling trench from turning into a dark polished scratch.
+    let powder = smoothstep(.006, .020, d.x*d.x*.38);
+    let polish = select(d.z*s.left, mix(line, d.z*s.left, powder), d.z>.79);
+    return vec4f(d.x*sqrt(s.left), d.y*s.left, polish, d.w*sqrt(s.left));
+}
+
+fn freshPrint(s: Slice) -> vec4f {
     if any(abs(s.window) >= vec2f(s.across.w * .5)) {
         discard;
     }
@@ -208,5 +221,5 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
     }
     let cover = min(clamp((half + .5 * texel - abs(x - middle)) / texel, 0., 1.), 2. * half / texel);
     let end = 1. - smoothstep(.25, 1., y / texel);
-    return vec4f(strength * cover * end, 0., 0., 0.);
+    return vec4f(strength * cover * end * s.left, 0., 0., 0.);
 }

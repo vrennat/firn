@@ -611,8 +611,13 @@ impl Renderer {
         let live = override_marks.is_none();
         let mut marks = override_marks.unwrap_or_else(|| ride.marks());
         self.animate(s, &*ride.hill);
-        let (dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
+        let (mut dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
         if live {
+            if let Some(sim) = ride.sim() {
+                for m in &mut dragged {
+                    m.weather = sim.tiles.weather() as f32;
+                }
+            }
             ride.keep_marks(&dragged);
             marks.extend(dragged);
         }
@@ -756,6 +761,7 @@ impl Renderer {
         let relief = self.trails.update(&g.queue, hill, tiles, view.eye.xz());
         // Tracks show most in front of the viewer, where the skier is.
         let ahead = view.eye.xz() + view.direction.xz() * 6.;
+        self.grooves.weather(tiles.weather() as f32);
         let bands = self.trails.bands();
         let timer = self.timer.as_ref();
         let [grooves, lines @ ..] = (self.grooves).stamp(g, &mut enc, ahead, marks, bands, timer);

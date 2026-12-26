@@ -30,6 +30,7 @@ struct Map {
     instances: Buffer,
     origin: Option<IVec2>,
     zeros: Vec<u8>,
+    weather: f32,
 }
 
 /// A rectangle of the world, X and Z.
@@ -81,6 +82,7 @@ impl Map {
             instances: buffer(d, 65536, BufferUsages::VERTEX),
             origin: None,
             zeros: vec![],
+            weather: 0.,
         }
     }
     fn side(&self) -> f32 {
@@ -170,6 +172,10 @@ impl Map {
             LIMB => 2.,
             _ => 0.,
         };
+        let left = (band.weather - self.weather).min(0.).exp();
+        if left < 0.006 {
+            return;
+        }
         let side = self.side();
         let mid = DVec2::new(band.at[0].into(), band.at[1].into());
         let rel = (mid - self.centre()).as_vec2();
@@ -199,7 +205,7 @@ impl Map {
                     Vec4::new(uv.x + x, uv.y + y, axis.x, axis.y),
                     Vec4::new(normal.x, normal.y, width, side),
                     Vec4::new(band.depth[0], band.depth[1], band.skid, band.pressure),
-                    Vec4::new(rel.x, rel.y, kind, ice(band.hardness)),
+                    Vec4::new(rel.x, rel.y, kind + (1. - left) * 0.25, ice(band.hardness)),
                 ]);
             }
         }
@@ -298,6 +304,20 @@ impl Grooves {
             others: vec![],
         }
     }
+    /// A maximum-blended map can't lighten an old mark in place. Refresh
+    /// one scale at a time, and only after a visible change in relief.
+    pub fn weather(&mut self, now: f32) {
+        for map in std::iter::once(&mut self.profile).chain(&mut self.lines) {
+            if map.origin.is_none() {
+                map.weather = now;
+            } else if (now - map.weather).abs() >= 0.05 {
+                map.weather = now;
+                map.origin = None;
+                break;
+            }
+        }
+    }
+
     /// Forces the next `stamp()` to print every map afresh from the bands.
     pub fn reset(&mut self) {
         self.profile.origin = None;
@@ -370,7 +390,8 @@ impl Grooves {
                 self.profile.lay(&band, &mut data);
             }
         }
-        for band in std::mem::take(&mut self.others) {
+        for mut band in std::mem::take(&mut self.others) {
+            band.weather = self.profile.weather;
             self.profile.lay(&band, &mut data);
             self.waiting.push(band);
             bands.keep_other(band);
@@ -443,6 +464,41 @@ mod tests {
         bytemuck::cast_slice(&out.get_mapped_range(..).unwrap()).to_vec()
     }
 
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn an_old_fall_mark_loses_relief_even_without_camera_motion() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&g.device);
+        let mut bands = Bands::default();
+        let mark = SkiMark {
+            ski: BODY,
+            position: DVec3::new(1.6, 0., 1.6),
+            along: DVec3::Z,
+            across: DVec3::X,
+            half_width: 0.18,
+            length: 0.45,
+            depth: [0.006; 2],
+            ..Default::default()
+        };
+        let mut depth = |weather, marks| {
+            let mut e = g.device.create_command_encoder(&Default::default());
+            map.weather(weather);
+            map.stamp(&g, &mut e, DVec2::ZERO, marks, &mut bands, None);
+            g.queue.submit([e.finish()]);
+            square(&g, &map)
+                .iter()
+                .map(|t| f32::from(t[0]).powi(2))
+                .sum::<f32>()
+        };
+        let fresh = depth(0., vec![mark]);
+        let old = depth(1.55, vec![]);
+        assert!(
+            fresh > 0. && (0.19..0.24).contains(&(old / fresh)),
+            "{old} / {fresh}"
+        );
+        assert_eq!(fresh, depth(0., vec![]));
+    }
+
     /// Playtest: "a weird visual glitch in the snow on a slow stop". A thin bar
     /// for every place the ski had been.
     #[test]
@@ -455,6 +511,7 @@ mod tests {
             // Across the slope, sliding down along Z from 0.6 to 2.6 m. The
             // ski chatters, so its slices come and go and differ in depth.
             let mark = |s: f64, z: f64, length: f64, depth: f64| SkiMark {
+                weather: 0.,
                 position: DVec3::new(1.6 + s, 0., z),
                 along: DVec3::X,
                 across: DVec3::NEG_Z,
@@ -527,6 +584,7 @@ mod tests {
                 // A little off the grid, so that the line crosses its texels.
                 let along = DVec3::new(0.05, 0., 1.).normalize();
                 let marks = (0..110).map(|i| SkiMark {
+                    weather: 0.,
                     position: DVec3::new(1.5, 0., 0.2) + along * f64::from(i) * 0.026,
                     along,
                     across: DVec3::Y.cross(along),
@@ -644,6 +702,7 @@ mod tests {
                 let z = 0.2 + f64::from(i) * 0.026;
                 let side = 0.063 * 0.2 * (1.6 - z);
                 SkiMark {
+                    weather: 0.,
                     position: DVec3::new(1.6, 0., z),
                     along: DVec3::Z,
                     across: DVec3::X,

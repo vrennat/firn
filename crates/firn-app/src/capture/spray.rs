@@ -310,6 +310,65 @@ pub(super) fn run(
     super::daylight(&mut renderer);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let wanted = name.trim_start_matches("spray-");
+    if wanted == "aging" {
+        let scene = scene(
+            "aging",
+            Place::Mountain(STORM, 2000., 1200.),
+            11.,
+            TURNS,
+            Moment::Start,
+            (0., 0.),
+        );
+        let mut ride = start(&scene, &mut renderer)?;
+        let mut pilot = Pilot::new(scene.plan, 42);
+        let target = texture.create_view(&Default::default());
+        let mut camera = Camera::default();
+        let mut view = View::default();
+        for _ in 0..165 {
+            let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
+            view = camera.update(&s, &*ride.hill, DT, Default::default(), Default::default());
+        }
+        // Leave the camera over the track while the skier moves away.
+        for _ in 0..65 {
+            ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
+        }
+        // Hold the gust, lighting and skier fixed to isolate the changed snow.
+        let s = ride.snapshot().clone();
+        for seconds in [0, 90] {
+            let sim = ride.sim_mut().unwrap();
+            let rate = sim.setup.weather_rate();
+            for _ in 0..seconds * 1000 / 16 {
+                sim.tiles.weather_by(rate * 0.016);
+            }
+            let deepest = sim
+                .tiles
+                .tiles()
+                .flat_map(|(_, t)| t.cells.iter())
+                .map(|c| c.packed)
+                .fold(0f32, f32::max);
+            eprintln!("{seconds} s, peak cut {deepest:.4} m, rate {rate:.5}/s");
+            renderer.camera_cut();
+            for _ in 0..12 {
+                renderer.draw(
+                    gpu,
+                    &target,
+                    [texture.width(), texture.height()],
+                    &mut ride,
+                    &s,
+                    view,
+                );
+                gpu.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|e| e.to_string())?;
+            }
+            save(
+                &out.join(format!("track-{seconds}.png")),
+                texture.size(),
+                &read_pixels(gpu, texture, texture.size()),
+            )?;
+        }
+        return Ok(());
+    }
     if wanted == "sluff" {
         let scene = scene(
             "sluff",

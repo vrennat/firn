@@ -675,6 +675,7 @@ impl GameSession {
         }
         if let Some(sim) = self.ride.sim_mut() {
             (sim.setup.wind, sim.setup.gusts) = (air.mean, air.gusts);
+            sim.setup.snowfall = preset.falling_snow;
         }
     }
 
