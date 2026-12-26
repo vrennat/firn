@@ -1584,6 +1584,43 @@ fn spin_off_a_lip(setup: Setup, landing: f64, held: f64) -> Spun {
     spun
 }
 
+/// On the keyboard the key that is `go` on the snow throws a frontflip in the air. In 11
+/// logged flights the player had it down again 0.25 to 0.5 s before the snow and fell in 10.
+#[test]
+fn a_push_just_before_the_snow_is_no_flip() {
+    let hill = Jump::new(SnowPreset::FirmGroomed, -5.0, 4.0, 30.0);
+    let spawn = Spawn {
+        z: -20.0,
+        ..start(DVec3::Z, 16.0)
+    };
+    for before in [0.2, 0.35, 0.5, 0.7] {
+        for way in [1.0, -1.0] {
+            let mut sim = Sim::new(&hill, spawn, Setup::default());
+            let (mut air, mut landed) = (0.0, 0.0);
+            while landed < 1.0 {
+                let left = sim.skier.control.flight.left;
+                let push = air > 0.3 && landed == 0.0 && left < before;
+                let ahead = if push { way } else { 0.0 };
+                let input = InputFrame::from_axes(0.0, ahead, 0.0, 0.0, Buttons::default());
+                sim.step(&hill, &input);
+                assert!(
+                    sim.fall().is_none(),
+                    "pushed {way} at {before} s: fell {landed:.2} s after the touch"
+                );
+                let s = sim.snapshot();
+                assert!(!s.trick.on, "pushed {way} at {before} s: a flip");
+                let loaded = sim.skier.skis.iter().any(|ski| ski.report.load > 0.0);
+                if landed > 0.0 || air > 0.3 && loaded {
+                    landed += TICK;
+                } else if s.com.z > 0.0 && !loaded {
+                    air += TICK;
+                }
+                assert!(air < 6.0, "never came down");
+            }
+        }
+    }
+}
+
 /// Off a lip onto a steep slope a skier in a spin tips to it as one who only flies does.
 /// They used to come down with the hips far behind the boots, where legs push nothing.
 #[test]

@@ -63,6 +63,10 @@ pub struct TrickTuning {
     pub late: [f64; 3],
     /// Time to the snow below which nothing starts, s.
     pub ahead: f64,
+    /// The same for a spin and a flip that no pop announced, s. In less than that nobody
+    /// comes round. Who pushes the stick so late, or the key that is `go` on the snow, is
+    /// getting ready to land.
+    pub needs: [f64; 2],
     /// Nobody throws a flip in a whole flight shorter than this, s.
     pub hop: f64,
     /// The throw that starts a turn goes on this long after the lip, s. From then on
@@ -160,6 +164,7 @@ impl Default for TrickTuning {
             stays: 0.17,
             late: [22.0, 9.5, 0.06],
             ahead: 0.25,
+            needs: [0.45, 0.8],
             hop: 0.5,
             throw: 0.35,
             // Leave room to open up on long backflips. Shorter jumps
@@ -835,7 +840,8 @@ impl Tricks {
                     && long >= lip.trick_air
                     && clear
             });
-            let room = air.left > t.ahead && (i == 0 || long > t.hop);
+            let least = if meant && early { t.ahead } else { t.needs[i] };
+            let room = air.left > least && (i == 0 || long > t.hop);
             if free && start && room && !(self.on && self.asked[i]) {
                 if !self.on {
                     self.begin(s, &air);
