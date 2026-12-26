@@ -1159,6 +1159,11 @@ impl Animator {
             part.thick += 0.036 * room * flight.aloft;
         }
 
+        let cuffs = [shaft[4], shaft[5]].map(|part| Thick {
+            thick: part.thick + 0.05 * room,
+            ..part
+        });
+
         let mut shortfall = [None; 2];
         for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
             let (b_clav, b_upper, b_fore, b_hand, b_pole) = if side_idx == 0 {
@@ -1302,10 +1307,15 @@ impl Animator {
             );
             let hand_target_world = spine3_tf.point(self.hand_springs[side_idx].pos);
             let outwards = spine3_tf.q * DVec3::X * sign;
-            let hand_target_world = hand_target_world.lerp(
-                clear::hand(hand_target_world, &body, outwards),
-                flight.aloft,
-            );
+            // A pole handle projects beyond the glove. If the shin
+            // is tucked beside it, move the grip too. Rotating the
+            // shaft alone cannot clear an intersection at its pivot.
+            let hand_target_world = if flight.aloft > 0.001 {
+                let clear = clear::hand(hand_target_world, &body, outwards);
+                hand_target_world.lerp(clear::hand(clear, &cuffs, outwards), flight.aloft)
+            } else {
+                hand_target_world
+            };
             // A hard stop rotates the shoulders across the skis. Place
             // the loaded hand outside the shin before setting its pole
             // down, so the shaft can still reach the snow beside the boot.
@@ -1548,11 +1558,10 @@ impl Animator {
             } else if snapshot.mode == SkierMode::Crashed && fall > 0. {
                 let grip = grip_p.lerp(hand_tf.point(grip_offset), fall);
                 let floor = |x, z| (view.ground)(x, z) - sink.min(0.022);
-                let way = strap.swing(grip, length, spine3_tf.p, &floor, dt);
                 // The basket already has momentum at impact. Let the strap
                 // take it straight away instead of continuing to steer it
                 // toward a plant until the shoulders have rolled over.
-                let target = way;
+                let target = strap.swing(grip, length, spine3_tf.p, &floor, dt);
                 let dir = self.pole_axes[side_idx]
                     .map_or(target, |last| super::plant::sweep(last, target, 10. * dt));
                 (grip, dir)
