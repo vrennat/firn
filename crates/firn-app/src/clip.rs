@@ -23,6 +23,8 @@ const LEVELS: usize = 10;
 const COARSE: usize = 5;
 /// Seconds of a frame for finer rings, and for places the view may cut to later.
 const HOLD: [f64; 2] = [0.002, 0.001];
+/// A view that goes on by more than this in each of two frames, m, flies. No skier does.
+const FLIGHT: f64 = 3.;
 /// A ring made for one place does for another too if it has this much of what is needed
 /// there. The frame that cuts there works out the rest.
 const SHARED: f64 = 0.94;
@@ -36,6 +38,9 @@ pub struct Clip {
     rings: [usize; LEVELS],
     first: usize,
     centre: [Option<IVec2>; LEVELS],
+    /// What the rings were last around, and whether the view went far to get there.
+    middle: Option<DVec2>,
+    far: bool,
     datum: [f64; LEVELS],
     /// Rings that wait for a cut.
     ready: Arc<Vec<Sheet>>,
@@ -71,8 +76,7 @@ impl Rect {
         let texels = (both.hi - both.lo).max(IVec2::ZERO).element_product();
         f64::from(texels) / f64::from(N * N)
     }
-    /// Whether strips are enough to come from one to the other. A view that moves on
-    /// faster has all of a ring made anew, and the fine ones once it gets slower.
+    /// Whether strips are enough to come from one to the other.
     fn close(self, b: Self) -> bool {
         self.common(b) >= 0.7
     }
@@ -289,8 +293,8 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
     };
     let size = rect.hi - rect.lo;
     let range = from..size.y as usize;
-    // Threads take longer to start than a narrow strip takes.
-    if size.element_product() < 1200 {
+    // Threads take longer to start than a narrow strip takes. Smoothed ground is slower.
+    if size.element_product() < if l >= 5 { 300 } else { 1200 } {
         range.map(row).collect()
     } else if late == f64::INFINITY {
         each(range, row)
@@ -350,6 +354,8 @@ impl Clip {
             more: vec![],
             begun: None,
             centre: [None; LEVELS],
+            middle: None,
+            far: false,
             datum: [0.; LEVELS],
             base: make(
                 "elevation and gradients",
@@ -364,6 +370,7 @@ impl Clip {
     /// Draws every ring afresh on the next `update()`.
     pub fn reset(&mut self) {
         self.centre = [None; LEVELS];
+        self.middle = None;
         self.ready = Default::default();
         self.more.clear();
         self.begun = None;
@@ -478,6 +485,10 @@ impl Clip {
     ) -> [Vec4; LEVELS] {
         let start = now();
         let centre = middle(view, skier);
+        // Nobody sees the fine rings of a flight, and they would be new in every frame.
+        let last = self.middle.replace(centre);
+        let far = last.is_some_and(|last| last.distance(centre) > FLIGHT);
+        let flies = std::mem::replace(&mut self.far, far) && far && self.live;
         let mut levels = [Vec4::ZERO; LEVELS];
         // From the widest inward. A ring is only seen inside the next.
         self.first = LEVELS - 1;
@@ -486,7 +497,7 @@ impl Clip {
             let rect = around(l, centre);
             let old = self.centre[l].map(|c| Rect::square(c - N / 2, N));
             let mut have = old.filter(|old| match self.live {
-                true => rect.close(*old),
+                true => rect.close(*old) && (l >= COARSE || !flies),
                 false => rect.intersect(*old).valid(),
             });
             let there = have.map_or(0., |have| rect.common(have));
@@ -497,7 +508,7 @@ impl Clip {
                     Some(_) => None,
                     None if have.is_some() => None,
                     None if !self.live || l >= COARSE => self.make(hill, l, rect, f64::INFINITY),
-                    None if whole => self.make(hill, l, rect, start + HOLD[0]),
+                    None if whole && !flies => self.make(hill, l, rect, start + HOLD[0]),
                     None => None,
                 };
                 let sheet = made.as_ref();
