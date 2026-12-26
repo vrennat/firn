@@ -300,6 +300,36 @@ pub(super) fn puff(style: u8) -> f32 {
         .map_or(0., |q| q.1)
 }
 
+/// Half thickness of a sleeve, `t` as in [`Figure::arm_girth`]. A glove goes over it.
+pub(super) fn sleeve_girth(fig: &Figure, style: u8, gloved: bool, t: f32) -> f32 {
+    let cut = CUTS[usize::from(style).min(CUTS.len() - 1)];
+    let puff = if cut.vest { 0. } else { puff(style) * 0.85 };
+    (fig.arm_girth(t.max(0.)) + (sleeve_room(cut, t) + puff) * fig.scale) * drawn_in(gloved, t)
+}
+
+/// What is left of a sleeve that ends under the cuff of a glove.
+fn drawn_in(gloved: bool, t: f32) -> f32 {
+    if gloved {
+        1. - 0.24 * step(1.40, 1.64, t)
+    } else {
+        1.
+    }
+}
+
+/// Room of a sleeve on the 1.80 m skier.
+fn sleeve_room(cut: &Cut, t: f32) -> f32 {
+    curve(
+        &[
+            (-0.2, cut.sleeve[0] + 0.006),
+            (0.35, cut.sleeve[0]),
+            (1., cut.sleeve[1]),
+            (1.5, cut.sleeve[2]),
+            (1.90, cut.sleeve[3]),
+        ],
+        t,
+    )
+}
+
 fn sew(m: &mut Maker<'_>, cut: &Cut) {
     let choice = m.choice(Part::Jacket);
     let mut cloth = Material::of(choice, cut.weave);
@@ -544,7 +574,8 @@ fn sleeve(
     ring.extend((bottom + 1..=top).rev().map(|r| trunk.at(r, left)));
     ring.rotate_left((right - left) / 2);
     let hole = ring.iter().map(|&i| s.nodes[i].p).sum::<Vec3>() / ring.len() as f32;
-    let end = 1.955;
+    let gloved = super::gloves::over(m.choice(Part::Gloves).style);
+    let end = if gloved { 1.80 } else { 1.955 };
     let gap = match cut.quilt {
         Some((high, _)) if m.small() && !cut.vest => high / 4.,
         _ => 0.60 / m.n(24) as f32,
@@ -572,18 +603,6 @@ fn sleeve(
         let along = Vec3::new(sign * lean.cos(), -lean.sin(), 0.);
         (along, Vec3::new(sign * lean.sin(), lean.cos(), 0.))
     };
-    let room = |t: f32| {
-        curve(
-            &[
-                (-0.2, cut.sleeve[0] + 0.006),
-                (0.35, cut.sleeve[0]),
-                (1., cut.sleeve[1]),
-                (1.5, cut.sleeve[2]),
-                (1.90, cut.sleeve[3]),
-            ],
-            t,
-        ) * size
-    };
     let at = |k: usize, angle: f32| {
         let t = ts[k];
         let (_, up) = turned(t);
@@ -592,18 +611,20 @@ fn sleeve(
         } else {
             fig.along_arm(side, t)
         };
-        let r = fig.arm_girth(t.max(0.)) + room(t);
+        let r = fig.arm_girth(t.max(0.)) + sleeve_room(cut, t) * size;
         let band = if cut.band > 0. {
             step(1.86, 1.92, t) * 0.008
         } else {
             0.
         };
-        let r = r + quilt(t).0 * size - band;
+        let tight = drawn_in(gloved, t);
+        let r = (r + quilt(t).0 * size - band) * tight;
         // Cloth gathers under the forearm and stacks slightly above the cuff;
         // inner elbow carries compression pleats where the arm bends.
         let sag = (0.014 * step(0.95, 1.50, t) * step(1.96, 1.68, t)
             + 0.005 * step(1.55, 1.82, t) * (t * 28.).sin())
-            * size;
+            * size
+            * ((tight - 0.76) / 0.24).powi(2);
         let elbow_pleat = if cut.quilt.is_none() || cut.vest {
             0.0045 * step(0.26, 0., (t - 1.02).abs()) * angle.sin().max(0.) * (t * 38.).cos() * size
         } else {
