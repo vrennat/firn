@@ -3,6 +3,7 @@
 
 use super::Skeleton;
 use super::look::{Body, Look, PARTS};
+use super::people::{self, Dress};
 use super::wear::{self, Detail, Table};
 use crate::light::{Light, layout, stages, uniform};
 use crate::mesh::{MAX_BONES, SkinMesh, SkinPose, SkinVertex};
@@ -78,15 +79,17 @@ struct Shape {
     styles: [u8; PARTS],
     skis: SkiPreset,
     on_plinth: bool,
+    people: Option<Dress>,
 }
 
 impl Shape {
-    fn of(skier: &Shown) -> Self {
+    fn of(skier: &Shown, people: Option<Dress>) -> Self {
         Self {
             body: skier.look.body,
             styles: skier.look.parts.map(|p| p.style),
             skis: skier.skis,
             on_plinth: skier.on_plinth,
+            people,
         }
     }
 }
@@ -114,6 +117,9 @@ pub struct Skiers {
     places: Vec<Place>,
     /// How many of the places are in use this frame.
     count: usize,
+    /// Draws the skiers of [`people`] in place of those of [`wear`]. `PEOPLE=1`
+    /// in the environment turns them on for a run or a capture.
+    pub people: Option<Dress>,
 }
 
 /// A skier fits in a ball of this size around the hips, m.
@@ -163,6 +169,7 @@ impl Skiers {
             pipes,
             places: vec![],
             count: 0,
+            people: std::env::var_os("PEOPLE").map(|_| Dress::default()),
         }
     }
 
@@ -212,7 +219,7 @@ impl Skiers {
             let level = SIMPLER.iter().filter(|&&d| far > d).count();
             place.detail = Detail::ALL[level];
             let now = i == 0 || spare > 0;
-            if place.dress(&g.device, skier, now) {
+            if place.dress(&g.device, skier, self.people, now) {
                 spare = 0;
             }
             let cling = skier.pose.snow_cling;
@@ -300,8 +307,8 @@ impl Place {
     /// Makes only what is missing: a mesh for a new shape, a table for new
     /// colours. Without `now` a missing mesh stays missing and the old clothes
     /// stay on. Tells whether a mesh was made.
-    fn dress(&mut self, d: &Device, skier: &Shown, now: bool) -> bool {
-        let shape = Shape::of(skier);
+    fn dress(&mut self, d: &Device, skier: &Shown, people: Option<Dress>, now: bool) -> bool {
+        let shape = Shape::of(skier, people);
         let same = self.made.is_some_and(|(s, _)| s == shape);
         let fits = same && self.meshes[self.detail as usize].is_some();
         let coloured = self.made.is_some_and(|(_, l)| l == skier.look);
@@ -311,13 +318,16 @@ impl Place {
         let (look, plinth) = (&skier.look, skier.on_plinth);
         let ski = SkiShape::preset(skier.skis);
         let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-        if fits {
+        if fits && people.is_none() {
             self.table = wear::table(look, &skeleton, &ski, plinth);
         } else {
             if !same {
                 self.meshes = Default::default();
             }
-            let (made, table) = wear::build(look, &skeleton, &ski, self.detail, plinth);
+            let (made, table) = match people {
+                Some(dress) => people::build(look, &skeleton, &ski, self.detail, dress),
+                None => wear::build(look, &skeleton, &ski, self.detail, plinth),
+            };
             self.meshes[self.detail as usize] = Some(Mesh::new(d, &made));
             self.table = table;
         }

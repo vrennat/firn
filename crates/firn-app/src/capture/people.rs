@@ -1,0 +1,418 @@
+//! The new skiers, always from the same places, in the same light and at the
+//! same size: `firn-app --capture people --out DIR`.
+//!
+//! Pictures 1 to 10 stand still: front, three quarters, side, back, the chase
+//! camera at 4 m, head and shoulders, a bare face, a ponytail from behind,
+//! hands, boots. 11 to 15 are a tuck, a deep carve, a hard stop, a grab and the
+//! middle of getting up. 16 has a man and a woman of two builds each, 17 twelve
+//! sides, 18 the four levels of detail. An `s` behind a number is the same in
+//! the shade. `ONLY=1,6,12` draws a few of them, `HIGH=1000` sets the height,
+//! and `sheet.png` has all of them.
+use super::{Gpu, Renderer, Ride, read_pixels, save, skier::Scene};
+use crate::camera::View;
+use crate::character::look::{Body, Dye, Look, Part};
+use crate::character::people::Dress;
+use firn_sim::{
+    sim::Setup,
+    skier::{Grab, SkierTuning},
+    snapshot::Snapshot,
+    weather::presets,
+};
+use firn_world::park::stunt::{Robot, Stunt};
+use glam::{DQuat, DVec3};
+use std::path::Path;
+use wgpu::*;
+
+const DT: f64 = 1. / 60.;
+
+struct Shot {
+    number: &'static str,
+    name: &'static str,
+    pose: &'static str,
+    view: &'static str,
+    who: Who,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Who {
+    Man,
+    Bare,
+    Woman,
+}
+
+const fn shot(
+    number: &'static str,
+    name: &'static str,
+    pose: &'static str,
+    view: &'static str,
+    who: Who,
+) -> Shot {
+    Shot {
+        number,
+        name,
+        pose,
+        view,
+        who,
+    }
+}
+
+const SHOTS: [Shot; 19] = [
+    shot("1", "front", "glide", "front", Who::Man),
+    shot("2", "quarter", "glide", "quarter", Who::Man),
+    shot("3", "side", "glide", "side", Who::Man),
+    shot("4", "back", "glide", "back", Who::Man),
+    shot("5", "chase", "glide", "behind", Who::Man),
+    shot("6", "head", "glide", "head", Who::Man),
+    shot("7", "face", "glide", "face", Who::Bare),
+    shot("8", "ponytail", "glide", "tail", Who::Woman),
+    shot("9", "hands", "glide", "grip", Who::Man),
+    shot("10", "boots", "glide", "cuffs", Who::Man),
+    shot("11", "tuck", "tuck", "quarter", Who::Man),
+    shot("12", "carve", "carve", "front", Who::Man),
+    shot("13", "stop", "stop", "quarter", Who::Man),
+    shot("14", "grab", "grab", "quarter", Who::Man),
+    shot("15", "rise", "rise", "quarter", Who::Man),
+    shot("1s", "front-shade", "glide", "front", Who::Man),
+    shot("5s", "chase-shade", "glide", "behind", Who::Man),
+    shot("7s", "face-shade", "glide", "face", Who::Bare),
+    shot("8f", "face-woman", "glide", "face", Who::Woman),
+];
+
+/// Low sun from the front and the left, and none at all.
+const SUN: [f32; 3] = [0.62, 0.36, 0.70];
+const SHADE: [f32; 3] = [0.1, 0.17, -0.98];
+
+pub(super) fn man() -> Look {
+    Look {
+        body: Body {
+            height: 8,
+            build: 7,
+            shape: 10,
+        },
+        ..Look::default()
+    }
+}
+
+pub(super) fn woman() -> Look {
+    let mut look = Look {
+        body: Body {
+            height: 5,
+            build: 6,
+            shape: 2,
+        },
+        ..Look::default()
+    };
+    // Lagoon with a bone hat, chestnut hair.
+    look.part_mut(Part::Jacket).dyes = [Dye(33), Dye(32), Dye(36)];
+    look.part_mut(Part::Trousers).dyes = [Dye(4), Dye(5), Dye(6)];
+    look.part_mut(Part::Hair).dyes = [Dye(59), Dye(60), Dye(0)];
+    look
+}
+
+fn skier(who: Who) -> (Look, Dress) {
+    match who {
+        Who::Man => (man(), Dress::default()),
+        Who::Bare => (
+            man(),
+            Dress {
+                bare: true,
+                ponytail: false,
+            },
+        ),
+        Who::Woman => (
+            woman(),
+            Dress {
+                bare: true,
+                ponytail: true,
+            },
+        ),
+    }
+}
+
+/// The middle of a grab over a jump of the park.
+fn grab(renderer: &mut Renderer) -> Result<(Ride, Snapshot), String> {
+    let place = crate::find_mountain("park")?;
+    let snow = Default::default();
+    let world = crate::game::loader::load_or_build(place, &presets()[0], &snow)?;
+    let tracks = world.park().ok_or("no park")?.tracks().to_vec();
+    let start = tracks[0].start();
+    let mut ride =
+        Ride::real_mountain(world, start, Setup::default(), SkierTuning::default(), snow);
+    let track = tracks.get(5).ok_or("no such lane")?.clone();
+    let stunt = Stunt {
+        spin: 0.,
+        flip: 0.,
+        holds: true,
+        until: 0.,
+        grab: Some((Grab::Mute, 99.)),
+        told: None,
+        pace: 1.,
+        pop: true,
+        push: 0.,
+    };
+    let mut robot = Robot::new(&track, 3, stunt);
+    let spawn = robot.spawn(&track, 3);
+    ride.restart(Some(spawn));
+    renderer.new_skier();
+    let mut flown = 0;
+    let mut s = ride.snapshot().clone();
+    for _ in 0..60 * 12 {
+        s = ride.advance_driven(DT, |r| robot.drive(r.snapshot()), |_| {});
+        renderer.animate(&s, &*ride.hill);
+        flown += usize::from(s.mode == firn_sim::snapshot::SkierMode::Airborne && s.time > 1.);
+        if flown > 48 {
+            break;
+        }
+    }
+    Ok((ride, s))
+}
+
+struct Studio<'a> {
+    gpu: &'a Gpu,
+    texture: Texture,
+}
+
+impl<'a> Studio<'a> {
+    fn new(gpu: &'a Gpu, [width, height]: [u32; 2]) -> Self {
+        let texture = gpu.device.create_texture(&TextureDescriptor {
+            label: None,
+            size: Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            mip_level_count: 1,
+            sample_count: 1,
+            view_formats: &[],
+        });
+        Self { gpu, texture }
+    }
+
+    fn take(&self, renderer: &mut Renderer, ride: &mut Ride, s: &Snapshot, view: View) -> Vec<u8> {
+        let extent = self.texture.size();
+        let target = self.texture.create_view(&Default::default());
+        // The later pictures have settled light and shadows, and everybody
+        // beside the first has had time to dress.
+        for _ in 0..2 + renderer.others.len() {
+            renderer.camera_cut();
+            let size = [extent.width, extent.height];
+            renderer.draw(self.gpu, &target, size, ride, s, view);
+        }
+        read_pixels(self.gpu, &self.texture, extent)
+    }
+}
+
+/// Pictures side by side, the last row filled up with grey.
+struct Wall {
+    size: [usize; 2],
+    pixels: Vec<u8>,
+}
+
+impl Wall {
+    fn new(size: [usize; 2]) -> Self {
+        Self {
+            size,
+            pixels: vec![90; size[0] * size[1] * 4],
+        }
+    }
+
+    fn hang(&mut self, at: [usize; 2], size: [usize; 2], pixels: &[u8]) {
+        for y in 0..size[1].min(self.size[1].saturating_sub(at[1])) {
+            let to = ((at[1] + y) * self.size[0] + at[0]) * 4;
+            let from = y * size[0] * 4;
+            self.pixels[to..to + size[0] * 4].copy_from_slice(&pixels[from..from + size[0] * 4]);
+        }
+    }
+
+    /// Writes a number in the corner, three pixels for each dot.
+    fn label(&mut self, at: [usize; 2], text: &str) {
+        const GLYPHS: [(char, [u8; 5]); 12] = [
+            ('0', [7, 5, 5, 5, 7]),
+            ('1', [2, 6, 2, 2, 7]),
+            ('2', [7, 1, 7, 4, 7]),
+            ('3', [7, 1, 7, 1, 7]),
+            ('4', [5, 5, 7, 1, 1]),
+            ('5', [7, 4, 7, 1, 7]),
+            ('6', [7, 4, 7, 5, 7]),
+            ('7', [7, 1, 2, 2, 2]),
+            ('8', [7, 5, 7, 5, 7]),
+            ('9', [7, 5, 7, 1, 7]),
+            ('s', [3, 4, 2, 1, 6]),
+            ('f', [3, 4, 6, 4, 4]),
+        ];
+        const DOT: usize = 6;
+        for (k, c) in text.chars().enumerate() {
+            let Some((_, rows)) = GLYPHS.iter().find(|g| g.0 == c) else {
+                continue;
+            };
+            for y in 0..5 * DOT {
+                for x in 0..3 * DOT {
+                    let on = rows[y / DOT] >> (2 - x / DOT) & 1 > 0;
+                    let i = ((at[1] + y + 12) * self.size[0] + at[0] + 12 + x + k * 4 * DOT) * 4;
+                    if on {
+                        self.pixels[i..i + 3].copy_from_slice(&[20, 24, 32]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn save(&self, path: &Path) -> Result<(), String> {
+        let extent = Extent3d {
+            width: self.size[0] as u32,
+            height: self.size[1] as u32,
+            depth_or_array_layers: 1,
+        };
+        save(path, extent, &self.pixels)
+    }
+}
+
+fn number(name: &str, usual: usize) -> usize {
+    let set = std::env::var(name).ok();
+    set.and_then(|v| v.parse().ok()).unwrap_or(usual)
+}
+
+pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let only = std::env::var("ONLY").ok();
+    let wanted = |n: &str| only.as_ref().is_none_or(|o| o.split(',').any(|k| k == n));
+    super::daylight(&mut renderer);
+    let high = number("HIGH", 1000);
+    let cell = [high * 4 / 5, high];
+    let studio = Studio::new(gpu, cell.map(|n| n as u32));
+    const ACROSS: usize = 5;
+    let mut taken: Vec<(&str, Vec<u8>)> = vec![];
+    let mut last: Option<(&str, Who, Ride, Snapshot)> = None;
+    for shot in SHOTS.iter().filter(|s| wanted(s.number)) {
+        let (look, dress) = skier(shot.who);
+        renderer.wear(&look);
+        renderer.skiers.people = Some(dress);
+        let same = last.take().filter(|l| l.0 == shot.pose && l.1 == shot.who);
+        let (mut ride, s) = match same {
+            Some((_, _, ride, s)) => (ride, s),
+            None if shot.pose == "grab" => grab(&mut renderer)?,
+            None => {
+                let scene = Scene::new(shot.pose, &mut renderer)?;
+                (scene.ride, scene.snapshot)
+            }
+        };
+        let shade = shot.number.ends_with('s');
+        // The sun stands ahead of the skier and to the left, whichever way the
+        // skier has turned.
+        let front = (s.pelvis.q * DVec3::Z).with_y(0.).normalize_or(DVec3::Z);
+        let turn = DQuat::from_rotation_y(front.x.atan2(front.z));
+        let sun = turn * DVec3::from_array(SUN.map(f64::from));
+        renderer.cfg.sun = if shade {
+            SHADE
+        } else {
+            sun.as_vec3().to_array()
+        };
+        let view = Scene::looking(&s, &*ride.hill, shot.view)?;
+        let pixels = studio.take(&mut renderer, &mut ride, &s, view);
+        let mut one = Wall::new(cell);
+        one.hang([0, 0], cell, &pixels);
+        one.save(&out.join(format!("{:0>2}-{}.png", shot.number, shot.name)))?;
+        taken.push((shot.number, pixels));
+        last = Some((shot.pose, shot.who, ride, s));
+    }
+    let mut wide: Vec<(&str, [usize; 2], Vec<u8>)> = vec![];
+    if wanted("16") || wanted("17") || wanted("18") {
+        renderer.skiers.people = Some(Dress::default());
+        renderer.wear(&man());
+        let scene = Scene::new("stand", &mut renderer)?;
+        let (mut ride, s) = (scene.ride, scene.snapshot);
+        renderer.cfg.sun = SUN;
+        let own = renderer.own();
+        let view = Scene::looking(&s, &*ride.hill, "front")?;
+        let away = DVec3::Y * -900.;
+        let rows = [
+            ("16", "builds", 4),
+            ("17", "turntable", 12),
+            ("18", "detail", 4),
+        ];
+        for (number, name, count) in rows {
+            if !wanted(number) {
+                continue;
+            }
+            let studio = Studio::new(gpu, [cell[0] as u32 * 5, cell[1] as u32]);
+            let gap = if count == 12 { 1.9 } else { 1.55 };
+            let row = count.min(6);
+            renderer.others = (0..count)
+                .map(|i| {
+                    let mut other = own.clone();
+                    if number == "16" {
+                        other.look = if i < 2 { man() } else { woman() };
+                        other.look.body.build = [3, 13, 3, 12][i];
+                        other.look.body.height = [9, 8, 5, 6][i];
+                    }
+                    let right = view.direction.cross(DVec3::Y).normalize();
+                    let ahead = view.direction.with_y(0.).normalize();
+                    let (line, seat) = (i / row, i % row);
+                    let at = right * ((seat as f64 - (row as f64 - 1.) * 0.5) * gap)
+                        + ahead * (0.5 + 3.4 * line as f64);
+                    let (x, z) = (own.pose.origin.x + at.x, own.pose.origin.z + at.z);
+                    let climb = ride.hill.height(x, z)
+                        - ride.hill.height(own.pose.origin.x, own.pose.origin.z);
+                    let turn = if number == "17" {
+                        std::f64::consts::TAU * i as f64 / 12.
+                    } else if number == "16" {
+                        -0.35
+                    } else {
+                        0.
+                    };
+                    turned(&mut other.pose, turn);
+                    other.pose.origin += at + DVec3::Y * climb;
+                    other
+                })
+                .collect();
+            // The player's own stands out of the picture.
+            let mut far = own.clone();
+            far.pose.origin += away;
+            let mut view = view;
+            view.eye += view.direction.with_y(0.) * -2.2 + DVec3::Y * 0.45;
+            view.fov = if count == 12 { 34. } else { 27. };
+            view.direction = (view.direction - DVec3::Y * 0.06).normalize();
+            let extent = studio.texture.size();
+            let target = studio.texture.create_view(&Default::default());
+            for _ in 0..3 + count {
+                renderer.model = Some(far.clone());
+                renderer.camera_cut();
+                let size = [extent.width, extent.height];
+                renderer.draw(gpu, &target, size, &mut ride, &s, view);
+            }
+            let pixels = read_pixels(gpu, &studio.texture, extent);
+            let size = [cell[0] * 5, cell[1]];
+            let mut one = Wall::new(size);
+            one.hang([0, 0], size, &pixels);
+            one.save(&out.join(format!("{number}-{name}.png")))?;
+            wide.push((number, size, pixels));
+        }
+        renderer.others.clear();
+    }
+    let rows = taken.len().div_ceil(ACROSS) + wide.len();
+    let mut sheet = Wall::new([cell[0] * ACROSS, cell[1] * rows]);
+    for (i, (number, pixels)) in taken.iter().enumerate() {
+        let at = [i % ACROSS * cell[0], i / ACROSS * cell[1]];
+        sheet.hang(at, cell, pixels);
+        sheet.label(at, number);
+    }
+    for (i, (number, size, pixels)) in wide.iter().enumerate() {
+        let at = [0, (taken.len().div_ceil(ACROSS) + i) * cell[1]];
+        sheet.hang(at, *size, pixels);
+        sheet.label(at, number);
+    }
+    sheet.save(&out.join("sheet.png"))?;
+    println!("{}", out.join("sheet.png").display());
+    Ok(())
+}
+
+/// Turns a posed skier about the line through the hips.
+fn turned(pose: &mut crate::mesh::SkinPose, by: f64) {
+    let spin = glam::Mat4::from_rotation_y(by as f32);
+    for bone in &mut pose.bones {
+        *bone = spin * *bone;
+    }
+}

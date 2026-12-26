@@ -38,6 +38,9 @@ const LEATHER = 5u;
 const SKIN = 6u;
 const HAIR = 7u;
 const MIRROR = 8u;
+// Skin with features as distances, and eyeballs.
+const VISAGE = 9u;
+const EYE = 10u;
 
 // Centroid keeps every value inside its triangle. Outside, on a thin edge, one
 // wild gloss is enough for a pixel that blooms into a white ball.
@@ -215,6 +218,63 @@ fn complexion(m: Material, uv: vec2f, lids: bool, width: f32) -> vec3f {
         c *= 1. - .17 * inside(under, aa + 3.);
     }
     return c;
+}
+
+// The skin of a face. `uv` is metres across from the middle and up from a height
+// under the chin, so that lips and brows are drawn finer than the triangles.
+// `edge`: how much of a woman, what faces forward, metres from the lashes, and
+// how much blood the cold has brought up.
+fn hill(x: f32) -> f32 {
+    return pow(max(1. - x * x, 0.), 2.);
+}
+
+fn visage(m: Material, uv: vec2f, edge: vec4f, w: f32, away: f32) -> vec3f {
+    let fine = 1. - smoothstep(1.5, 5., away);
+    let woman = saturate(edge.x * 5.);
+    let front = smoothstep(.02, .10, edge.y);
+    let x = abs(uv.x);
+    let fleck = grain(vec3f(uv * 420., 4.7));
+    let mottle = grain(vec3f(uv * 95., 1.3));
+    var c = m.main * vec3f(.97, .95, .94);
+    let blood = saturate(edge.w * (.70 + .55 * mottle));
+    c = mix(c, m.second * vec3f(1.02, 1.05, 1.05), .55 * blood);
+    c *= 1. + fine * (.10 * (fleck - .5) + .08 * (mottle - .5));
+    // Shaved, but not this morning.
+    let beard = (1. - woman) * front * smoothstep(.092, .078, uv.y + .25 * (x - .02)) * smoothstep(-.005, .012, uv.y);
+    c = mix(c, c * vec3f(.80, .80, .84), beard * .55);
+    // Muted lips without a drawn outline, darkest where they meet.
+    let line = uv.y - (.0643 + .0010 * hill(x / .008) - .0006 * (x / .02) * (x / .02));
+    let bow = .0068 - .0016 * hill(x / .0035) - .0050 * (x / .0240) * (x / .0240);
+    let under = .0084 - .0080 * (x / .0215) * (x / .0215);
+    let lip = front * smoothstep(-.0014, .0018, min(bow - line, line + under));
+    c = mix(c, m.main * mix(vec3f(.72, .47, .43), vec3f(.68, .38, .36), woman), .68 * lip);
+    c *= 1. - .55 * front * hill(line / (.0011 + w)) * smoothstep(.0245, .0200, x);
+    // Brows are hairs over skin, thinner to the outside.
+    let along = (x - .0125) / .0385;
+    let arch = .1402 + .0066 * sin(min(max(along, 0.) * 2.2, 1.55)) - .0045 * smoothstep(.62, 1., along) + .0014 * woman;
+    let thick = mix(.0047, .0034, woman) * mix(1., .42, saturate(along)) * smoothstep(-.06, .08, along);
+    let strand = noise(vec2f(x * 900. + uv.y * 700., uv.y * 420. - x * 260.));
+    let brow = front * smoothstep(1.02, .88, along) * smoothstep(-.0010, .0020, thick - abs(uv.y - arch) + .0018 * (strand - .5) * fine);
+    let hair = mix(m.trim, m.main * .30, .25);
+    c = mix(c, hair, .80 * brow * mix(1., .60 + .6 * strand, fine));
+    // Lashes thicken the edge of the upper lid.
+    let lash = 1. - smoothstep(.0002, .0017 + w, abs(edge.z));
+    return mix(c, hair * .35, .88 * lash);
+}
+
+// An eyeball, `at` in metres from its axis. Both look at the same point.
+fn eyeball(m: Material, at: vec2f, side: f32, w: f32) -> vec3f {
+    let clock = frame.eye.w;
+    let glance = sin(clock * .61) + .57 * sin(clock * .97);
+    let gaze = vec2f(.0012 * (smoothstep(.6, .8, glance) - smoothstep(.6, .8, -glance)) - side * .0004, -.0002);
+    let q = at - gaze;
+    let r = length(q);
+    let rays = noise(vec2f(atan2(q.y, q.x) * 9., r * 700.));
+    var iris = m.second * (.65 + .75 * rays) * (1. + .5 * smoothstep(.002, -.004, q.y));
+    iris = mix(iris, m.trim, smoothstep(.0044, .0058, r) * .85);
+    iris = mix(iris, m.trim, inside(.0022 - r, w));
+    let white = mix(m.main, m.main * vec3f(.88, .60, .55), smoothstep(.007, .0115, abs(at.x)));
+    return mix(white, iris, smoothstep(.0004 + w, -.0004 - w, r - .0057));
 }
 
 // Drawings on a ski: distance into the second and the third colour. `at.x` goes
@@ -428,7 +488,7 @@ struct Shade {
     let open = saturate(t.state.x);
 
     // Folds, puckers and stitches, from differences on the surface.
-    let cloudy = weave != SKIN && weave != HAIR && weave != MIRROR && (m.folds > 0. || weave != 0u);
+    let cloudy = weave != SKIN && weave != HAIR && weave < MIRROR && (m.folds > 0. || weave != 0u);
     let detail = cloudy && away < 26.;
     let ax = dpdx(t.cloth);
     let ay = dpdy(t.cloth);
@@ -461,6 +521,10 @@ struct Shade {
             dye = mix(dye, complexion(m, t.cloth, t.edge.y > 0., w), face);
         }
         dye *= .86;
+    } else if weave == VISAGE {
+        dye = visage(m, t.cloth, t.edge, w, away);
+    } else if weave == EYE {
+        dye = eyeball(m, t.cloth, sign(t.bind.x), w);
     } else {
         dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)));
     }
@@ -569,10 +633,10 @@ struct Shade {
     }
 
     // Pile and folds let a little sun around the edge.
-    let wrap = select(select(.10, .28, m.sheen > .4), .34, weave == SKIN);
+    let wrap = select(select(.10, .28, m.sheen > .4), .34, weave == SKIN || weave == VISAGE);
     let key = frame.direct.rgb * 1.2 * saturate((ndl + wrap) / (1. + wrap)) * lit * mix(1., hollow, .5);
     var c = dye * (fill + key + lampLight);
-    if weave == SKIN {
+    if weave == SKIN || weave == VISAGE {
         // Blood under the skin warms the edge of the shadow.
         c += dye * vec3f(.34, .07, .03) * frame.direct.rgb * lit * saturate(.45 - abs(ndl - .05));
     }
