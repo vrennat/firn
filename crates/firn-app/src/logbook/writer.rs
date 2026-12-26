@@ -247,8 +247,12 @@ fn write_session(
             Msg::Line(s) => out.push_str(&s),
             Msg::Run(ms, tail) => {
                 tracker.start_run(&run, &mut out);
+                // The queue can contain several starts by the time we get here.
+                // Match on the start clock, allowing for rounding each time to ms.
+                let latest = format!("run-{}.csv", unix + ms + 1);
                 run = names(&root.join("runs"), "run-", ".csv")
-                    .pop()
+                    .into_iter()
+                    .rfind(|file| file <= &latest)
                     .unwrap_or_else(|| "none".into());
                 let _ = writeln!(out, "{ms} run file={run} {tail}");
             }
