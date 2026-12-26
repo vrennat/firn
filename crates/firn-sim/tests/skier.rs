@@ -1533,6 +1533,65 @@ fn ledge(snow: SnowPreset, speed: f64, drop: f64, landing: f64, steer: f64) -> [
     [f64::from(u8::from(sim.fall().is_some())), low, kept]
 }
 
+/// What came of a spin off a lip onto a steep slope, with the stick over from just before
+/// the lip for `held` seconds.
+struct Spun {
+    fell: bool,
+    /// Turned to the right, degrees.
+    turned: f64,
+    /// How far the hips came down behind the boots, along the slope, m.
+    behind: f64,
+}
+
+fn spin_off_a_lip(setup: Setup, held: f64) -> Spun {
+    let hill = Jump::new(SnowPreset::ColdPowder, -5.0, 6.0, 35.0);
+    let spawn = Spawn {
+        z: -20.0,
+        ..start(DVec3::Z, 16.0)
+    };
+    let mut sim = Sim::new(&hill, spawn, setup);
+    let (mut air, mut landed) = (0.0, 0.0);
+    let mut spun = Spun {
+        fell: false,
+        turned: 0.0,
+        behind: 0.0,
+    };
+    while landed < 1.5 && sim.fall().is_none() {
+        let past = sim.snapshot().com.z > -1.5;
+        let on = if past && air < held { 1.0 } else { 0.0 };
+        sim.step(&hill, &stick(on, 0.0, 0.0));
+        let s = sim.snapshot();
+        let loaded = sim.skier.skis.iter().any(|ski| ski.report.load > 0.0);
+        if landed > 0.0 || air > 0.3 && loaded {
+            landed += TICK;
+        } else if past && !loaded {
+            air += TICK;
+            if air > 0.1 {
+                let n = hill.surface(s.com.x, s.com.z).normal();
+                let down = s.velocity.reject_from(n).normalize();
+                let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+                spun.turned = s.trick.turned[0].to_degrees();
+                spun.behind = (feet - s.pelvis.p).dot(down);
+            }
+        }
+        assert!(air < 6.0, "never came down");
+    }
+    spun.fell = sim.fall().is_some();
+    spun
+}
+
+/// Off a lip onto a steep slope a skier in a spin tips to it as one who only flies does.
+/// They used to come down with the hips far behind the boots, where legs push nothing.
+#[test]
+fn a_spin_comes_down_square_to_a_steep_slope() {
+    for held in [0.4, 0.8, 1.0, 2.0] {
+        let Spun { turned, behind, .. } = spin_off_a_lip(Setup::default(), held);
+        println!("held {held} s: turned {turned:.0}, hips {behind:.2} m behind the boots");
+        assert!(turned > 150.0, "held {held} s: only {turned:.0} degrees");
+        assert!(behind < 0.45, "held {held} s: hips {behind:.2} m behind");
+    }
+}
+
 /// Drops of 2 to 20 m onto flat to steep, on firm snow and in powder. A higher drop onto
 /// the same slope never goes better. What decides is how hard they hit the slope: 5 m onto
 /// firm flat ground is too much, deep snow takes some of that, and 10 m needs a slope.
