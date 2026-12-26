@@ -370,9 +370,10 @@ impl Renderer {
                 flat,
                 flat,
                 BindingType::Sampler(SamplerBindingType::Filtering),
-                flat,
+                map(TextureViewDimension::D2Array),
                 flat,
                 map(TextureViewDimension::D2Array),
+                BindingType::Sampler(SamplerBindingType::Filtering),
             ],
         );
         let forward = stages(d, &[&scene, &light.layout]);
@@ -423,7 +424,7 @@ impl Renderer {
             Some(Face::Back),
         );
         let frames = std::array::from_fn(|_| buffer(d, size_of::<Frame>(), BufferUsages::UNIFORM));
-        let clip = Clip::new(d, &g.queue);
+        let clip = Clip::new(g);
         let trails = crate::trails::Trails::new(d);
         let grooves = crate::grooves::Grooves::new(d);
         let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &trails, &grooves));
@@ -473,8 +474,10 @@ impl Renderer {
     /// Forgets the last skier, so that the next starts with cloth at rest.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_skier(&mut self) {
+        let air = self.animator.air;
         self.animator = crate::character::Animator::new(&Default::default());
-        self.animator.fit(self.look.body);
+        self.animator.wear(&self.look);
+        self.animator.air = air;
         self.pose_time = None;
     }
 
@@ -494,7 +497,7 @@ impl Renderer {
     pub fn wear(&mut self, look: &crate::character::Look) {
         if self.look != *look {
             self.look = look.sanitized();
-            self.animator.fit(self.look.body);
+            self.animator.wear(&self.look);
         }
     }
 
@@ -548,6 +551,12 @@ impl Renderer {
             let q = bones.world_bone_rotation(pole, &self.pose.bones);
             grip - q * glam::DVec3::Y * bones.pole_len
         })
+    }
+
+    /// The wind for poses that are not drawn. Drawing takes that of the ride.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn wind(&mut self, air: firn_sim::air::Air) {
+        self.animator.air = air;
     }
 
     /// Where a part of the drawn skier is in the world.
@@ -620,9 +629,15 @@ impl Renderer {
         // A replay brings the marks of its run with it.
         let live = override_marks.is_none();
         let mut marks = override_marks.unwrap_or_else(|| ride.marks());
+        self.animator.air = ride.air();
         self.animate(s, &*ride.hill);
-        let (dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
+        let (mut dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
         if live {
+            if let Some(sim) = ride.sim() {
+                for m in &mut dragged {
+                    m.weather = sim.tiles.weather() as f32;
+                }
+            }
             ride.keep_marks(&dragged);
             marks.extend(dragged);
         }
@@ -661,6 +676,9 @@ impl Renderer {
         let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
         let air = ride.air();
         let wind = air.at(s.com, s.time);
+        self.particles.drift(
+            &g.queue, &ride.hill, view.eye, air.mean, s.pelvis.p, &self.cfg,
+        );
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
@@ -668,6 +686,7 @@ impl Renderer {
         let (hill, live_tiles, spray) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
+        self.particles.sluff(&g.queue, view.eye, &tiles.sluff);
         // Interactive tree branch powder dump, snow deposit, and lens snow flakes.
         let mut branch_shed: Vec<(f64, firn_sim::snow::Thrown)> = Vec::new();
         for ev in &s.events {
@@ -735,6 +754,7 @@ impl Renderer {
             g,
             view.eye,
             view.direction,
+            sun,
             seen,
             hill,
             self.pose.origin,
@@ -744,10 +764,11 @@ impl Renderer {
             wind,
             s.time,
         );
+        self.ranges.look(view.eye, seen);
         let own = self.model.take().unwrap_or_else(|| self.own());
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
-        self.skiers.place(g, view.eye, seen, s.time, wind, shown);
+        self.skiers.place(g, view.eye, seen, shown);
         self.pipes.update(&g.device, hill, ground, sun, view);
         let frame_units = self.history.map_or(1.0, |(_, _, last)| {
             ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32
@@ -755,7 +776,7 @@ impl Renderer {
         self.trails.step_frames = frame_units;
         self.grooves.step_frames = frame_units;
         let start = crate::shell::now();
-        let levels = self.clip.update(&g.queue, hill, view, self.cfg.medium);
+        let levels = (self.clip).update(&g.queue, hill, view, s.com, self.cfg.medium);
         let wiped = (self.trails).show(&g.queue, tiles, replaying);
         if wiped {
             self.grooves.reset();
@@ -764,11 +785,16 @@ impl Renderer {
         let relief = self.trails.update(&g.queue, hill, tiles, view.eye.xz());
         // Tracks show most in front of the viewer, where the skier is.
         let ahead = view.eye.xz() + view.direction.xz() * 6.;
+        self.grooves.weather(tiles.weather() as f32);
         let bands = self.trails.bands();
         let timer = self.timer.as_ref();
         let [grooves, lines @ ..] = (self.grooves).stamp(g, &mut enc, ahead, marks, bands, timer);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
-        let lights = Light::matrices(sun, view.eye.as_vec3(), near_shadow);
+        let mut lights = Light::matrices(sun, view.eye.as_vec3(), near_shadow);
+        if self.cfg.low {
+            // Beyond the second map only the baked shadows of the mountain are left.
+            lights[2] = Mat4::ZERO;
+        }
         // Never integrate a pause, teleport or skipped stretch of a replay into
         // one shutter. Identity also disables temporal corduroy filtering.
         let previous = self
@@ -883,7 +909,7 @@ impl Renderer {
             s.time,
             sun,
             &self.cfg,
-            wind,
+            air,
             crate::particles::Subject::of(s),
             hill,
             self.timer.as_ref(),
@@ -896,6 +922,9 @@ impl Renderer {
                 depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
                 ..Default::default()
             });
+            if i == 2 && self.cfg.low {
+                continue;
+            }
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
             self.clip.draw_range(&mut pass, shadow_rings[i]);
@@ -906,7 +935,7 @@ impl Renderer {
             self.skiers
                 .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
             self.objects
-                .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
+                .draw(&mut pass, 0, Some(i), &self.groups[i + 1], &self.light);
             if i == 0 {
                 self.particles.cast(&mut pass, &self.groups[1]);
             }
@@ -924,7 +953,7 @@ impl Renderer {
             self.ranges.draw_depth(&mut pass);
             self.skiers.draw(&mut pass, 1, &self.groups[0], &self.light);
             self.objects
-                .draw(&mut pass, 1, &self.groups[0], &self.light);
+                .draw(&mut pass, 1, None, &self.groups[0], &self.light);
         }
         self.effects.run(
             &g.device,
@@ -933,6 +962,7 @@ impl Renderer {
             &self.groups[0],
             &self.light,
             self.timer.as_ref(),
+            !self.cfg.low,
         );
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -973,7 +1003,7 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             self.skiers.draw(&mut pass, 2, &self.groups[0], &self.light);
             self.objects
-                .draw(&mut pass, 2, &self.groups[0], &self.light);
+                .draw(&mut pass, 2, None, &self.groups[0], &self.light);
             self.particles
                 .draw_grains(&mut pass, &self.groups[0], &self.light);
         }

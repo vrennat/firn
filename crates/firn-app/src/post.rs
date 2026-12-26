@@ -425,6 +425,7 @@ impl Effects {
         scene: &BindGroup,
         light: &crate::light::Light,
         timer: Option<&crate::timing::Timer>,
+        wanted: bool,
     ) {
         if self.cached_id != t.id {
             self.cached_z = Some(bind(
@@ -437,9 +438,13 @@ impl Effects {
         let z = self.cached_z.as_ref().unwrap();
         let mut p = enc.begin_render_pass(&RenderPassDescriptor {
             timestamp_writes: timer.and_then(|t| t.writes(5)),
-            color_attachments: &[attachment(&t.effects, None, LoadOp::Clear(Color::BLACK))],
+            // No shade and no shafts.
+            color_attachments: &[attachment(&t.effects, None, LoadOp::Clear(Color::RED))],
             ..Default::default()
         });
+        if !wanted {
+            return;
+        }
         p.set_pipeline(&self.pipe);
         p.set_bind_group(0, scene, &[]);
         p.set_bind_group(1, &light.group, &[]);

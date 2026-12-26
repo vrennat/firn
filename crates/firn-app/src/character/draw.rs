@@ -2,6 +2,7 @@
 //! of its own. The list may change every frame.
 
 use super::Skeleton;
+use super::cloth::Blown;
 use super::look::{Body, Look, PARTS};
 use super::wear::{self, Detail, Table};
 use crate::light::{Light, layout, stages, uniform};
@@ -29,13 +30,14 @@ pub struct Shown {
 struct Skier {
     /// Place of the rig before the camera, and snow on the clothes.
     origin: Vec4,
-    /// Opacity, airspeed, snow from a fall, wearer of the camera.
+    /// Opacity, spare, snow from a fall, wearer of the camera.
     state: Vec4,
     /// Visibility of the body and of the two skis during retrieval.
     visibility: Vec4,
     /// Unit dual quaternions `[real, dual]` for each bone (`x, y, z, w`).
     bones: [[Vec4; 2]; MAX_BONES],
     table: Table,
+    cloth: Blown,
 }
 
 pub fn dual_quat(m: Mat4) -> [Vec4; 2] {
@@ -103,8 +105,6 @@ struct Place {
     /// In the camera's view, and near enough for a shadow on the snow.
     seen: bool,
     casts: bool,
-    last_motion: Option<(DVec3, f64)>,
-    airspeed: f32,
 }
 
 pub struct Skiers {
@@ -132,7 +132,11 @@ impl Skiers {
         let dummy = layout(d, &[]);
         let module = shader(
             d,
-            concat!(include_str!("../light.wgsl"), include_str!("../skier.wgsl")),
+            concat!(
+                include_str!("../light.wgsl"),
+                include_str!("../cloth.wgsl"),
+                include_str!("../skier.wgsl")
+            ),
         );
         let body = VertexBufferLayout {
             array_stride: size_of::<SkinVertex>() as u64,
@@ -173,8 +177,6 @@ impl Skiers {
         g: &Gpu,
         eye: DVec3,
         vp: Mat4,
-        time: f64,
-        wind: DVec3,
         shown: impl IntoIterator<Item = &'a Shown>,
     ) {
         // Left, right, bottom and top of the view.
@@ -216,20 +218,6 @@ impl Skiers {
                 spare = 0;
             }
             let cling = skier.pose.snow_cling;
-            if skier.on_plinth {
-                place.airspeed = wind.length() as f32;
-            } else if let Some((prev_p, prev_t)) = place.last_motion {
-                let dt = time - prev_t;
-                if (1e-4..0.25).contains(&dt) {
-                    let vel = (skier.pose.origin - prev_p) / dt - wind;
-                    let raw = vel.length().min(60.) as f32;
-                    place.airspeed += (raw - place.airspeed) * (1. - (-dt as f32 * 10.).exp());
-                }
-            } else {
-                place.airspeed = wind.length() as f32;
-            }
-            place.last_motion = Some((skier.pose.origin, time));
-
             let mut data = Skier {
                 origin: at.extend(cling),
                 visibility: {
@@ -238,12 +226,13 @@ impl Skiers {
                 },
                 state: Vec4::new(
                     skier.fade.min(1.),
-                    place.airspeed,
+                    0.,
                     skier.pose.packed_snow,
                     f32::from(index == 0 && !skier.on_plinth),
                 ),
                 bones: [[Vec4::W, Vec4::ZERO]; MAX_BONES],
                 table: place.table,
+                cloth: skier.pose.cloth,
             };
             for (to, &m) in data.bones.iter_mut().zip(&skier.pose.bones) {
                 *to = dual_quat(m);
@@ -292,8 +281,6 @@ impl Place {
             detail: Detail::Near,
             seen: false,
             casts: false,
-            last_motion: None,
-            airspeed: 0.,
         }
     }
 

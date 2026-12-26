@@ -48,6 +48,8 @@ pub struct SkinPose {
     pub snow_cling: f32,
     /// How much of it reached the whole body in a fall, also 0 to 1.
     pub packed_snow: f32,
+    /// The wind in the clothes.
+    pub cloth: crate::character::cloth::Blown,
 }
 
 /// Explicit PBR material class for rigid props and scenery.

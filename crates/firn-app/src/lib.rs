@@ -570,6 +570,7 @@ mod post;
 mod progression;
 mod rails;
 mod range;
+mod relief;
 #[cfg(not(target_arch = "wasm32"))]
 mod runlog;
 mod scenery;

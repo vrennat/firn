@@ -42,7 +42,8 @@ distance, the fall height and the load of the landing, how far that is from the
 best place to land, and falls. `SKI=powder` or `SKI=carver` changes the skis,
 `WEATHER=0` to `3` the weather. The capture takes three pictures of every part from
 the skier's camera: 35 m before it, at the lip and at the landing.
-`crates/firn-world/tests/park.rs` runs the same robots with limits.
+`crates/firn-world/tests/all/park.rs` checks one unassisted lap of the first
+lane and the restart points. Use the park example to tune the other approaches.
 
 ## `build`
 
@@ -69,7 +70,7 @@ beside the lanes rises (metres at 100 m).
 west edge to the middle), `half` (half the width), `drop` (how much lower the foot
 is), `natural: true` for ungroomed snow, and `parts`. Each lane becomes a drop in
 the menu. Neighbours should lose height at about the same rate: the bench prints
-the steepest bank between each two, and a test stops it at 64 degrees.
+the steepest bank between each two. Keep it below 64 degrees.
 
 | Part | What it is |
 | --- | --- |

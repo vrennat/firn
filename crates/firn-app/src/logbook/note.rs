@@ -527,3 +527,47 @@ pub fn handle_note_input(
     }
     None
 }
+
+pub fn verify_note_in_scenario(
+    out: &std::path::Path,
+    gpu: &Gpu,
+    target: &wgpu::TextureView,
+    texture: &wgpu::Texture,
+    size: [u32; 2],
+    scale: f32,
+    session: &mut GameSession,
+    renderer: &mut crate::render::Renderer,
+    ui: &mut crate::ui::UiOverlay,
+) -> Result<(), String> {
+    let root = out.join("logbook");
+    let mut book = Logbook::open_in(root.clone(), session, size, None, 0., scale.into(), false, wgpu::PresentMode::Immediate, "offscreen");
+    let mut runs = crate::runlog::RunLog::new(root.join("runs"));
+    runs.frame(session, |bone| renderer.part(bone));
+    runs.flush();
+    book.begin_note(session, size, 0.);
+    session.note_open = true;
+    book.note.schedule_readback_from(gpu, texture, size, texture.format());
+    let theme = ui.theme;
+    for (i,event) in [
+        egui::Event::Text("f".into()),
+        egui::Event::Text("Snow lip felt catchy — élan".into()),
+        egui::Event::Key {key: Key::Enter, physical_key: None, pressed: true, repeat:false, modifiers:Default::default()},
+    ].into_iter().enumerate() {
+        let snap = session.last_snapshot.clone();
+        let view = session.view();
+        renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
+        ui.draw_headless_with(gpu,target,size,scale,session,InputDevice::KeyboardMouse,vec![event],|ctx,s| {
+            book.show_note_overlay(ctx,&theme,Some(gpu),s,None,None);
+        });
+        if i == 1 {
+            let rgba = crate::shell::read_pixels(gpu, texture, texture.size());
+            let [width,height] = size;
+            if !super::writer::write_png(&out.join("05a-feedback-box.png"), &CapturedPicture{width,height,rgba}) {
+                return Err("writing feedback picture failed".into());
+            }
+        }
+    }
+    book.shutdown();
+    if session.note_open { return Err("feedback stayed open".into()); }
+    Ok(())
+}

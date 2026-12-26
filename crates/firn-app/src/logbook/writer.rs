@@ -261,7 +261,7 @@ pub fn writer_loop(
     }
 }
 
-fn write_png(path: &Path, pic: &CapturedPicture) -> bool {
+pub(super) fn write_png(path: &Path, pic: &CapturedPicture) -> bool {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }

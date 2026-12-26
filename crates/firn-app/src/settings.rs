@@ -37,6 +37,9 @@ pub struct Settings {
     pub wind: f32,
     pub plume: f32,
     pub medium: bool,
+    /// Lighter still than `medium`, which it includes.
+    #[serde(default)]
+    pub low: bool,
     pub particles: f32,
     pub dynamic: bool,
     pub scale: f32,
@@ -118,17 +121,19 @@ impl Reload {
     }
 }
 
-/// Graphics quality tier (SPEC 12.8).
+/// How much work goes into a picture of the same size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GraphicsTier {
     #[default]
     High,
     Medium,
+    Low,
 }
 
 impl GraphicsTier {
-    pub fn is_medium(self) -> bool {
-        matches!(self, Self::Medium)
+    pub fn apply(self, c: &mut Settings) {
+        c.low = self == Self::Low;
+        c.medium = self != Self::High;
     }
 }
 
@@ -194,16 +199,46 @@ pub enum UiSize {
     Large,
 }
 
-/// Native frame pacing mode.
+/// The most frames a second.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrameRate {
-    /// Draws as fast as the machine can without waiting for display refresh.
+    /// One for every refresh of the screen, 120 a second on a MacBook Pro.
     #[default]
-    Unlimited,
-    /// Matches the display's full refresh rate (e.g. 120 Hz on ProMotion).
     Display,
-    /// Paces evenly at 60 Hz for battery life or heavy background load.
+    /// 60, to spare the battery and keep the fans quiet.
     Sixty,
+    /// As many as the machine can. Only without VSync, which waits for the screen.
+    Unlimited,
+}
+
+/// Size of the picture before it is enlarged to the window. Menus are always sharp.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Resolution {
+    /// As large as the frame rate allows, see `pace.rs`.
+    #[default]
+    Automatic,
+    Full,
+    Percent85,
+    Percent75,
+    Percent67,
+}
+
+impl Resolution {
+    /// The share of the width and height, if the player chose one.
+    pub fn share(self) -> Option<f32> {
+        match self {
+            Self::Automatic => None,
+            Self::Full => Some(1.0),
+            Self::Percent85 => Some(0.85),
+            Self::Percent75 => Some(0.75),
+            Self::Percent67 => Some(0.67),
+        }
+    }
+
+    pub fn apply(self, c: &mut Settings) {
+        c.dynamic = self.share().is_none();
+        c.scale = self.share().unwrap_or(c.scale);
+    }
 }
 
 impl UiSize {
@@ -436,9 +471,14 @@ pub struct UserSettings {
     pub lens_curve: f32,
     pub ui_size: UiSize,
     pub show_fps: bool,
-    /// Native window options. The browser owns both.
+    /// Native window options. The browser owns them.
     pub fullscreen: bool,
+    /// Whether pictures wait for the screen. Not said in files from before the option:
+    /// there Unlimited meant without, and the others with.
+    #[serde(default)]
+    pub vsync: Option<bool>,
     pub frame_rate: FrameRate,
+    pub resolution: Resolution,
     /// The mountain or park chosen last, or [`TEST_HILL`].
     #[serde(default)]
     pub place: String,
@@ -493,7 +533,9 @@ impl Default for UserSettings {
             ui_size: UiSize::Normal,
             show_fps: false,
             fullscreen: false,
-            frame_rate: FrameRate::Unlimited,
+            vsync: None,
+            frame_rate: FrameRate::Display,
+            resolution: Resolution::Automatic,
             place: mountains()[0].id.clone(),
             drop_index: 3,
             drops: BTreeMap::new(),
@@ -579,6 +621,7 @@ impl UserSettings {
         self.look_sensitivity = finite(self.look_sensitivity, 1.0, 0.25, 2.0);
         self.stick_deadzone = finite(self.stick_deadzone, 0.10, 0.02, 0.40);
         self.volumes = self.volumes.sanitized();
+        (self.vsync).get_or_insert(self.frame_rate != FrameRate::Unlimited);
         self.settle_place();
         self.weather_index = self.weather_index.min(firn_sim::weather::presets().len());
         let range = |v: f64, default: f64, min: f64, max: f64| {
@@ -983,51 +1026,39 @@ mod tests {
     }
 
     #[test]
-    fn nested_duplicate_does_not_discard_schema_protection() {
-        let s = UserSettings::from_ron_recover(
-            "(schema_version: 19, volumes: (wind: 0.1, wind: 0.5, snow: bad), fov: 75.0)",
-        );
-        assert_eq!(s.schema_version, 19);
-        assert_eq!(s.fov, 75.);
-        assert_eq!(s.volumes.wind, 0.5);
-        assert!(s.save(&MemoryStorage::default()).is_err());
+    fn a_file_from_before_vsync_keeps_what_it_meant() {
+        let load = |text: &str| UserSettings::from_ron_recover(text);
+        let old = load("(tier: High, fullscreen: true, frame_rate: Unlimited)");
+        assert_eq!(old.vsync, Some(false));
+        assert_eq!(old.frame_rate, FrameRate::Unlimited);
+        assert_eq!(old.resolution, Resolution::Automatic);
+        assert_eq!(load("(frame_rate: Display)").vsync, Some(true));
+        assert_eq!(load("()").vsync, Some(true));
+        // With the option, the player has the last word.
+        let new = load("(vsync: Some(true), frame_rate: Unlimited)");
+        assert_eq!(new.vsync, Some(true));
+        assert_eq!(load(&new.to_ron().unwrap()), new);
     }
 
     #[test]
     fn truncated_settings_keep_complete_fields_and_version() {
-        let s = UserSettings::from_ron_recover("(schema_version: 19, fov: 78.0, rumble: ");
-        assert_eq!(s.schema_version, 19);
-        assert_eq!(s.fov, 78.0);
+        for (text, fov) in [
+            (
+                "(schema_version: 19, volumes: (wind: 0.1, wind: 0.5, snow: bad), fov: 75.0)",
+                75.,
+            ),
+            ("(schema_version: 19, fov: 78.0, rumble: ", 78.),
+        ] {
+            let s = UserSettings::from_ron_recover(text);
+            assert_eq!((s.schema_version, s.fov), (19, fov), "{text}");
+            assert!(s.save(&MemoryStorage::default()).is_err(), "{text}");
+            if text.contains("wind") {
+                assert_eq!(s.volumes.wind, 0.5);
+            }
+        }
         let s =
             UserSettings::from_ron_recover("(fov: 70.0, hud: invalid, rumble: 0.25, fov: 79.0)");
-        assert_eq!(s.rumble, 0.25);
-        assert_eq!(s.fov, 79.0);
-    }
-
-    #[test]
-    fn settings_round_trip_through_memory_storage() {
-        let store = MemoryStorage::default();
-        let s = UserSettings {
-            camera: CameraPreset::Ski,
-            fov: 68.0,
-            tier: GraphicsTier::Medium,
-            volumes: Volumes {
-                master: 0.55,
-                wind: 0.40,
-                ..Default::default()
-            },
-            rumble: 0.35,
-            hud: HudMode::Off,
-            reduced_motion: true,
-            invert_look_y: true,
-            ski: SkiPreset::Powder,
-            time_of_day: TimeOfDay::Alpenglow,
-            ..Default::default()
-        };
-
-        s.save(&store).unwrap();
-        let loaded = UserSettings::load(&store);
-        assert_eq!(loaded, s);
+        assert_eq!((s.rumble, s.fov), (0.25, 79.));
     }
 
     #[test]
@@ -1054,6 +1085,19 @@ mod tests {
         // Corrupt fields fall back cleanly to defaults.
         assert_eq!(recovered.fov, def.fov);
         assert_eq!(recovered.volumes.wind, def.volumes.wind);
+
+        let recovered = UserSettings::from_ron_recover("{{{not valid ron at all!!!");
+        assert_eq!(recovered, UserSettings::default());
+
+        let settings = UserSettings::from_ron_recover(
+            "(custom_weather:(wind_ms: 12.0, sun: NaN), rumble: 0.4)",
+        );
+        assert_eq!(settings.custom_weather.wind_ms, 12.0);
+        assert_eq!(settings.custom_weather.sun, CustomWeather::default().sun);
+        assert_eq!(settings.rumble, 0.4);
+        let mut bad = UserSettings::default();
+        bad.custom_weather.wind_ms = f64::NAN;
+        assert!(bad.sanitized().custom_weather.wind_ms.is_finite());
     }
 
     #[test]
@@ -1068,8 +1112,11 @@ mod tests {
         let old = UserSettings::from_ron_recover(DEFAULT_SETTINGS_RON);
         assert_eq!(old.look, Look::default());
         settings.look = Look::random(9);
-        let text = settings.to_ron().unwrap();
-        assert_eq!(UserSettings::from_ron_recover(&text), settings);
+        let store = MemoryStorage::default();
+        settings.ski = SkiPreset::Powder;
+        settings.save(&store).unwrap();
+        assert_eq!(UserSettings::load(&store), settings);
+        let text = store.load(SETTINGS_KEY).unwrap();
         // A hand that slipped, or a part that a later version has renamed.
         let start = text.find(" look:").unwrap() + 1;
         for broken in [
@@ -1082,12 +1129,6 @@ mod tests {
             assert_eq!(read.fov, 63., "{broken}");
             assert_eq!(read.look, read.look.sanitized(), "{broken}");
         }
-    }
-
-    #[test]
-    fn completely_corrupt_file_falls_back_to_defaults() {
-        let recovered = UserSettings::from_ron_recover("{{{not valid ron at all!!!");
-        assert_eq!(recovered, UserSettings::default());
     }
 
     #[test]
@@ -1158,18 +1199,5 @@ mod tests {
         std::fs::remove_dir(store.dir).unwrap();
         assert_eq!(saved.as_deref(), Some("ours"));
         assert_eq!(original.as_deref(), Some("in progress"));
-    }
-
-    #[test]
-    fn partial_custom_weather_keeps_valid_fields_and_replaces_nan() {
-        let settings = UserSettings::from_ron_recover(
-            "(custom_weather:(wind_ms: 12.0, sun: NaN), rumble: 0.4)",
-        );
-        assert_eq!(settings.custom_weather.wind_ms, 12.0);
-        assert_eq!(settings.custom_weather.sun, CustomWeather::default().sun);
-        assert_eq!(settings.rumble, 0.4);
-        let mut bad = UserSettings::default();
-        bad.custom_weather.wind_ms = f64::NAN;
-        assert!(bad.sanitized().custom_weather.wind_ms.is_finite());
     }
 }

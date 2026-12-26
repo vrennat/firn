@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
-use crate::math::{floor, fmax};
+use crate::math::{exp, floor, fmax};
 
 /// Cell size, m.
 pub const CELL: f64 = 0.05;
@@ -43,6 +43,14 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// Relief and the harder surface underneath fade together. The mass
+    /// ledger measures transport, not the contrast of a track with its bed.
+    fn settle(&mut self, left: f32) {
+        self.packed *= left;
+        self.loose *= left;
+        self.scraped *= left;
+    }
+
     /// Change in height of the visible surface, m. Negative in a track.
     #[inline]
     pub fn height_change(&self) -> f32 {
@@ -57,6 +65,23 @@ pub struct Tile {
     /// Goes up on every change.
     pub revision: u32,
     last_used: u64,
+    weather: f64,
+}
+
+impl Tile {
+    fn settle(&mut self, weather: f64) -> bool {
+        let age = weather - self.weather;
+        if age < 0.04 {
+            return false;
+        }
+        let left = exp(-age) as f32;
+        for c in &mut self.cells {
+            c.settle(left);
+        }
+        self.weather = weather;
+        self.revision += 1;
+        true
+    }
 }
 
 /// A tile nobody has touched for a while. The same cells at a twentieth of the
@@ -69,6 +94,7 @@ struct Shelved {
     before: Vec<u16>,
     cells: Vec<Small>,
     last_used: u64,
+    weather: f64,
 }
 
 /// Depths in steps of 0.02 mm, polish in steps of 1/127 next to the crust bit.
@@ -112,6 +138,7 @@ impl Shelved {
             before: Vec::with_capacity(TILE_CELLS),
             cells: Vec::new(),
             last_used: tile.last_used,
+            weather: tile.weather,
         };
         for row in tile.cells.as_chunks::<TILE_CELLS>().0 {
             out.before.push(out.cells.len() as u16);
@@ -169,6 +196,11 @@ pub fn locate(x: f64, z: f64, cell: f64) -> (TileKey, usize) {
 /// Every change skiers have made to the snow.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SnowTiles {
+    #[serde(default)]
+    pub sluff: super::Sluff,
+    /// Integrated wind and snowfall, in e-folds of track relief.
+    weather: f64,
+    cursor: Option<TileKey>,
     tiles: BTreeMap<TileKey, Box<Tile>>,
     shelf: BTreeMap<TileKey, Shelved>,
     dirty: Vec<TileKey>,
@@ -191,6 +223,9 @@ impl Default for SnowTiles {
 impl SnowTiles {
     pub fn new(capacity: usize) -> Self {
         Self {
+            sluff: Default::default(),
+            weather: 0.,
+            cursor: None,
             tiles: BTreeMap::new(),
             shelf: BTreeMap::new(),
             dirty: Vec::new(),
@@ -198,6 +233,45 @@ impl SnowTiles {
             capacity,
             evicted_mass: 0.0,
             cleared: true,
+        }
+    }
+
+    pub fn weather(&self) -> f64 {
+        self.weather
+    }
+
+    /// Visit one open tile per 16 ticks. Collect a few percent of weather
+    /// before touching all 4096 cells. Old tiles on the shelf settle on read.
+    pub fn weather_by(&mut self, amount: f64) {
+        use core::ops::Bound::{Excluded, Unbounded};
+        if amount <= 0. {
+            return;
+        }
+        self.weather += amount;
+        let next = self
+            .cursor
+            .and_then(|k| self.tiles.range((Excluded(k), Unbounded)).next());
+        let Some((&key, _)) = next.or_else(|| self.tiles.first_key_value()) else {
+            return;
+        };
+        self.cursor = Some(key);
+        if let Some(tile) = self.tiles.get_mut(&key)
+            && tile.settle(self.weather)
+        {
+            self.dirty.push(key);
+        }
+    }
+
+    /// A replay can skip a whole stretch at once.
+    pub fn weather_to(&mut self, weather: f64) {
+        if weather <= self.weather {
+            return;
+        }
+        self.weather = weather;
+        for (key, tile) in &mut self.tiles {
+            if tile.settle(weather) {
+                self.dirty.push(*key);
+            }
         }
     }
 
@@ -209,6 +283,8 @@ impl SnowTiles {
             .chain(self.shelf.keys())
             .copied()
             .collect();
+        self.sluff = Default::default();
+        self.cursor = None;
         self.tiles.clear();
         self.shelf.clear();
         self.evicted_mass = 0.0;
@@ -242,10 +318,11 @@ impl SnowTiles {
         let (key, i) = locate(x, z, CELL);
         match self.tiles.get(&key) {
             Some(tile) => tile.cells[i],
-            None => self
-                .shelf
-                .get(&key)
-                .map_or_else(Cell::default, |t| t.cell(i)),
+            None => self.shelf.get(&key).map_or_else(Cell::default, |t| {
+                let mut c = t.cell(i);
+                c.settle(exp(t.weather - self.weather) as f32);
+                c
+            }),
         }
     }
 
@@ -257,6 +334,10 @@ impl SnowTiles {
         } else if let Some(tile) = self.shelf.get(&key) {
             out.fill(Cell::default());
             tile.unpack(out);
+            let left = exp(tile.weather - self.weather) as f32;
+            for c in out {
+                c.settle(left);
+            }
         } else {
             return false;
         }
@@ -290,6 +371,9 @@ impl SnowTiles {
                 self.tiles.get_mut(&key).expect("just inserted")
             }
         };
+        if tile.settle(self.weather) {
+            self.dirty.push(key);
+        }
         let old = tile.cells[i];
         let cell = &mut tile.cells[i];
         change(cell);
@@ -326,6 +410,10 @@ impl SnowTiles {
         cells.resize(TILE_CELLS * TILE_CELLS, Cell::default());
         if let Some(old) = self.shelf.remove(&key) {
             old.unpack(&mut cells);
+            let left = exp(old.weather - self.weather) as f32;
+            for c in &mut cells {
+                c.settle(left);
+            }
         }
         self.tiles.insert(
             key,
@@ -333,6 +421,7 @@ impl SnowTiles {
                 cells,
                 revision: 0,
                 last_used: self.clock,
+                weather: self.weather,
             }),
         );
     }
@@ -409,6 +498,49 @@ mod tests {
         let (key, i) = locate(-0.01, -0.01, CELL);
         assert_eq!(key, TileKey { x: -1, z: -1 });
         assert_eq!(i, TILE_CELLS * TILE_CELLS - 1);
+    }
+
+    #[test]
+    fn storm_fills_a_cut_and_its_lip_even_on_the_shelf() {
+        for (preset, range) in [(0, 0.97..1.01), (2, 0.19..0.24)] {
+            let setup = crate::sim::Setup::in_weather(
+                Default::default(),
+                &crate::weather::presets()[preset],
+            );
+            let mut tiles = SnowTiles::new(1);
+            for x in [0., 5.] {
+                tiles.edit(x, 0., |c| {
+                    c.packed = 0.12;
+                    c.loose = 0.03;
+                    c.scraped = 0.7;
+                    c.mass = 0.1;
+                });
+            }
+            let mass = tiles.net_mass();
+            for _ in 0..5625 {
+                tiles.weather_by(0.016 * setup.weather_rate());
+            }
+            for x in [5., 0.] {
+                let c = tiles.cell(x, 0.);
+                assert!(range.contains(&(c.height_change() / -0.09)), "{c:?}");
+                assert!(range.contains(&(c.loose / 0.03)));
+                assert!(range.contains(&(c.scraped / 0.7)));
+            }
+            tiles.edit(0., 0., |c| c.loose += 0.04);
+            assert!(range.contains(&((tiles.cell(0., 0.).loose - 0.04) / 0.03)));
+            assert!((tiles.net_mass() - mass).abs() < 0.00001);
+        }
+    }
+
+    #[test]
+    fn replay_seek_does_not_age_a_fresh_crossing_twice() {
+        let mut tiles = SnowTiles::default();
+        tiles.edit(0., 0., |c| c.packed = 0.1);
+        tiles.weather_by(1.);
+        tiles.edit(0., 0., |c| c.packed += 0.1);
+        tiles.weather_to(1.5);
+        let expected = 0.1 * (exp(-1.5) + exp(-0.5));
+        assert!((f64::from(tiles.cell(0., 0.).packed) - expected).abs() < 1e-6);
     }
 
     #[test]

@@ -2,22 +2,14 @@
 //! says. Each rail gets every third robot of the bench. For the table of all of
 //! them, `cargo run --release -p firn-world --example rails`.
 
+use super::park_world;
 use firn_sim::grind::Exit;
 use firn_sim::terrain::Terrain;
-use firn_world::World;
 use firn_world::rails::trial::{Entry, Told, Trick, attempt};
-use std::sync::LazyLock;
-
-static PARK: LazyLock<World> = LazyLock::new(|| {
-    let park = firn_world::mountain("park").expect("the park");
-    let mut world = World::build(park).expect("builds");
-    world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
-    world
-});
 
 /// Every `nth` robot at every rail, one list for each rail.
 fn run(entries: &[Entry], nth: usize) -> Vec<Vec<Told>> {
-    let rails = PARK.rails().len();
+    let rails = park_world().rails().len();
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let mut all: Vec<_> = std::thread::scope(|scope| {
         let jobs: Vec<_> = (0..threads)
@@ -25,7 +17,7 @@ fn run(entries: &[Entry], nth: usize) -> Vec<Vec<Told>> {
                 scope.spawn(move || {
                     let go = |i| {
                         let mine = entries.iter().skip(i % nth).step_by(nth);
-                        mine.map(move |e| attempt(&PARK, i, e, |_, _| ()))
+                        mine.map(move |e| attempt(park_world(), i, e, |_, _| ()))
                     };
                     (k..rails)
                         .step_by(threads)
@@ -47,7 +39,7 @@ fn share(told: &[Told], of: impl Fn(&Told) -> bool) -> f64 {
 #[test]
 fn a_normal_approach_gets_onto_every_rail_nine_times_in_ten() {
     let mut all = Vec::new();
-    for (rail, told) in PARK.rails().iter().zip(run(&Entry::normal(), 3)) {
+    for (rail, told) in park_world().rails().iter().zip(run(&Entry::normal(), 3)) {
         let far = |t: &Told| t.on.unwrap_or(-99.0) + t.slid > 0.9 * rail.length();
         let well = share(&told, |t| t.fell.is_none() && far(t));
         assert!(well >= 0.8, "{}: {well} of {told:?}", rail.plan.name);
@@ -59,7 +51,7 @@ fn a_normal_approach_gets_onto_every_rail_nine_times_in_ten() {
 
 #[test]
 fn forty_centimetres_or_ten_degrees_off_still_work_most_of_the_time() {
-    for (rail, told) in PARK.rails().iter().zip(run(&Entry::rough(), 3)) {
+    for (rail, told) in park_world().rails().iter().zip(run(&Entry::rough(), 3)) {
         let name = &rail.plan.name;
         let on = share(&told, |t| t.on.is_some());
         let stood = share(&told, |t| t.fell.is_none());
@@ -86,7 +78,7 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
             trick,
             ..Entry::default()
         }];
-        for (rail, told) in PARK.rails().iter().zip(run(&tries, 1)) {
+        for (rail, told) in park_world().rails().iter().zip(run(&tries, 1)) {
             for t in told {
                 let name = &rail.plan.name;
                 fell.push(t.fell.is_some());
@@ -110,7 +102,8 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
 }
 
 fn rainbow() -> usize {
-    PARK.rails()
+    park_world()
+        .rails()
         .iter()
         .position(|r| r.plan.name == "Rainbow rail")
         .unwrap()
@@ -126,7 +119,7 @@ fn losing_the_rainbow_rail_does_not_wind_the_skier_up() {
     };
     let mut fold = 1.0_f64;
     let mut spin = 0.0_f64;
-    let result = attempt(&PARK, rainbow(), &entry, |sim, _| {
+    let result = attempt(park_world(), rainbow(), &entry, |sim, _| {
         let s = &sim.skier;
         fold = fold.min(s.pelvis.pose.up().dot(s.upper.pose.up()));
         spin = spin.max(s.upper.spin.length());
@@ -146,7 +139,7 @@ fn a_falling_leg_cannot_pass_through_the_support_below_the_tube() {
     use firn_sim::snapshot::RagdollBone;
     use glam::DVec3;
 
-    let rail = &PARK.rails()[rainbow()];
+    let rail = &park_world().rails()[rainbow()];
     let (along, foot) = rail.posts[3];
     let top = rail.at(along);
     let spawn = Spawn {
@@ -155,7 +148,7 @@ fn a_falling_leg_cannot_pass_through_the_support_below_the_tube() {
         heading: top.left,
         speed: 8.,
     };
-    let mut sim = Sim::new(&*PARK, spawn, Setup::default());
+    let mut sim = Sim::new(park_world(), spawn, Setup::default());
     let s = &sim.skier;
     sim.topple(&CrashStart {
         upper: s.upper,
@@ -166,7 +159,7 @@ fn a_falling_leg_cannot_pass_through_the_support_below_the_tube() {
     });
     let mut closest = f64::INFINITY;
     for _ in 0..150 {
-        sim.step(&*PARK, &Default::default());
+        sim.step(park_world(), &Default::default());
         for bone in [RagdollBone::ThighR, RagdollBone::ShankR] {
             let p = sim.snapshot().ragdoll[bone as usize].p;
             if (foot.y..top.p.y).contains(&p.y) {
@@ -182,14 +175,14 @@ fn a_falling_leg_cannot_pass_through_the_support_below_the_tube() {
 
 #[test]
 fn rails_stand_clear_of_the_snow_and_of_each_other() {
-    let rails = PARK.rails();
+    let rails = park_world().rails();
     assert!(rails.len() >= 18, "only {} rails", rails.len());
     for rail in rails {
         let name = &rail.plan.name;
         let mut s = 0.0;
         while s <= rail.length() {
             let p = rail.at(s).p;
-            let high = p.y - PARK.surface(p.x, p.z).height;
+            let high = p.y - park_world().surface(p.x, p.z).height;
             assert!((0.1..2.3).contains(&high), "{name}: {high} m up at {s}");
             s += 0.25;
         }

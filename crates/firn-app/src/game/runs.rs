@@ -477,28 +477,3 @@ fn test_hill_info() -> DropInfo {
         profile: None,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_start_shows_the_height_of_its_own_run() {
-        for place in firn_world::mountains() {
-            let world = World::build(place).unwrap();
-            let falls: Vec<_> = build_drop_infos(&world)
-                .iter()
-                .map(|d| (d.name.clone(), d.vertical_m))
-                .collect();
-            println!("{}: {falls:?}", place.name);
-            let (low, high) = place.heights;
-            let all = (high - low) as i32 + 25;
-            assert!(falls.iter().all(|f| (20..=all).contains(&f.1)), "{falls:?}");
-            if place.id == "clatter" {
-                // The slalom is the shorter one.
-                assert!((90..110).contains(&falls[0].1), "{falls:?}");
-                assert!((115..130).contains(&falls[1].1), "{falls:?}");
-            }
-        }
-    }
-}

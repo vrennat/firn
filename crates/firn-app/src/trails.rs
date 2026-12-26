@@ -84,12 +84,21 @@ type Area = [IVec2; 2];
 const ALL: Area = [IVec2::ZERO, IVec2::splat(TILE_CELLS as i32 - 1)];
 
 /// The smallest area with every cell in it that `is` holds for.
-fn area(is: impl Fn(usize) -> bool) -> Option<Area> {
+fn area(mut is: impl FnMut(usize) -> bool) -> Option<Area> {
     let cell = |i: usize| IVec2::new((i % TILE_CELLS) as i32, (i / TILE_CELLS) as i32);
     (0..TILE_CELLS * TILE_CELLS)
         .filter(|i| is(*i))
         .map(|i| [cell(i); 2])
         .reduce(both)
+}
+
+/// Compare a dirty tile in place. Its hash lookup belongs outside the
+/// loop over 4,096 cells. Mass changes alone need no texture update.
+fn changes(previous: &mut [[f32; 2]], cells: &[Cell]) -> Option<Area> {
+    area(|i| {
+        let now = [cells[i].packed, cells[i].loose];
+        std::mem::replace(&mut previous[i], now) != now
+    })
 }
 
 fn both(a: Area, b: Area) -> Area {
@@ -394,31 +403,39 @@ impl Trails {
     ) -> Vec4 {
         let new = self.near.scroll(viewer);
         let mut mid = self.mid.scroll(viewer);
-        let mut cells = vec![Cell::default(); TILE_CELLS * TILE_CELLS];
-        // Only what changed is smoothed again: a few steps of two skis, not
-        // whole tiles.
+        // Borrow open tiles. Only archived tracks need unpacking.
+        let mut unpacked = Vec::new();
         let mut near: HashMap<IVec2, Area> = HashMap::new();
-        for key in tiles.drain_dirty() {
-            let known = tiles.copy(key, &mut cells);
-            let key = IVec2::new(key.x, key.z);
-            let now: Vec<_> = cells.iter().map(|c| [c.packed, c.loose]).collect();
-            let averages = &mut self.session().averages;
-            let old = averages.get(&key).map(|a| a.extent);
-            let changed = if known {
-                let at = (key.as_dvec2() + 0.5) * TILE;
-                let averages = Averages::of(&cells, ice(hill.appearance(at.x, at.y).hardness));
-                let all = old.map_or(averages.extent, |old| both(old, averages.extent));
-                self.session().averages.insert(key, averages);
-                match self.seen.insert(key, now) {
-                    Some(was) => area(|i| self.seen[&key][i] != was[i]),
-                    None => Some(all),
-                }
+        for dirty in tiles.drain_dirty() {
+            let cells = if let Some(tile) = tiles.tile(dirty) {
+                Some(tile.cells.as_slice())
             } else {
-                averages.remove(&key);
-                self.seen.remove(&key);
-                Some(ALL)
+                unpacked.resize(TILE_CELLS * TILE_CELLS, Cell::default());
+                tiles
+                    .copy(dirty, &mut unpacked)
+                    .then_some(unpacked.as_slice())
             };
-            let Some(changed) = changed else { continue };
+            let key = IVec2::new(dirty.x, dirty.z);
+            let changed = if let Some(cells) = cells {
+                let previous = self.seen.entry(key).or_default();
+                let changed = if previous.is_empty() {
+                    previous.extend(cells.iter().map(|c| [c.packed, c.loose]));
+                    None
+                } else if let Some(bounds) = changes(previous, cells) {
+                    Some(bounds)
+                } else {
+                    continue;
+                };
+                let at = (key.as_dvec2() + 0.5) * TILE;
+                let averages = Averages::of(cells, ice(hill.appearance(at.x, at.y).hardness));
+                let extent = averages.extent;
+                let old = self.session().averages.insert(key, averages);
+                changed.unwrap_or_else(|| old.map_or(extent, |a| both(a.extent, extent)))
+            } else {
+                self.session().averages.remove(&key);
+                self.seen.remove(&key);
+                ALL
+            };
             self.waiting.push(key);
             if self.mid.has(key) && !mid.contains(&key) {
                 mid.push(key);
@@ -734,6 +751,22 @@ mod tests {
     use super::*;
 
     const PADDED: usize = TILE_CELLS + 2 * REACH;
+
+    #[test]
+    fn dirty_tiles_only_redraw_where_relief_changed() {
+        let mut last = vec![[0.; 2]; TILE_CELLS * TILE_CELLS];
+        let mut cells = vec![Cell::default(); last.len()];
+        cells[1].mass = 2.;
+        cells[3].packed = 0.04;
+        cells[TILE_CELLS + 7].loose = 0.03;
+        assert_eq!(
+            changes(&mut last, &cells),
+            Some([IVec2::new(3, 0), IVec2::new(7, 1)])
+        );
+        assert_eq!(changes(&mut last, &cells), None);
+        cells[3].packed = 0.;
+        assert_eq!(changes(&mut last, &cells), Some([IVec2::new(3, 0); 2]));
+    }
 
     #[test]
     fn a_cut_on_ice_stays_faint_from_afar() {

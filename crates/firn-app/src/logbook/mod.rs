@@ -22,9 +22,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::controls::{Controls, MenuActions};
 use crate::game::{GameSession, Screen};
-use crate::pace::Pace;
+
 use crate::render::{Gpu, Renderer};
-use crate::settings::{FileStorage, FrameRate};
+use crate::settings::FileStorage;
 use crate::ui::prompts::PadStyle;
 use crate::ui::theme::UiTheme;
 use format::{Watched, format_utc_ms, push_kv, screen_name, scrub_privacy};
@@ -221,15 +221,6 @@ fn build_watched_entries(
     ]
 }
 
-fn pace_quarter_ms(frame_rate: FrameRate, pace: &Pace, refresh_s: f64) -> i32 {
-    let room_s = match frame_rate {
-        FrameRate::Unlimited => 0.0,
-        FrameRate::Sixty => (1.0 / 60.0_f64).max(refresh_s),
-        FrameRate::Display => pace.room(refresh_s),
-    };
-    (room_s * 4000.0).round() as i32
-}
-
 /// Main-thread state tracker for one game session. Zero per-frame allocations on steady frames.
 pub struct Logbook {
     session_file: String,
@@ -321,7 +312,7 @@ impl Logbook {
         let _ = fs::write(&running_path, format!("{session_file}\n"));
 
         let init_room_s = if refresh_hz > 0.0 { 1.0 / refresh_hz } else { 1.0 / 120.0 };
-        let init_qms = pace_quarter_ms(session.settings.frame_rate, &Pace::default(), init_room_s);
+        let init_qms = (init_room_s * 4000.).round() as i32;
         let watched = Watched::new(build_watched_entries(session, window_px, present_mode, init_qms, false));
         let prev_key = watched_key(session, window_px, present_mode, init_qms, false);
 
@@ -579,10 +570,8 @@ impl Logbook {
         present_mode: wgpu::PresentMode,
         session: &GameSession,
         controls: &Controls,
-        pace: &Pace,
         renderer: &Renderer,
-        refresh_s: f64,
-        work_s: [f64; 2],
+
     ) {
         let t_end = Instant::now();
         self.prev_surface_issue = None;
@@ -618,7 +607,7 @@ impl Logbook {
         }
 
         let pad = controls.gamepad_connected() || session.controller_name().is_some();
-        let qms = pace_quarter_ms(session.settings.frame_rate, pace, refresh_s);
+        let qms = session.pacing.map_or(0, |p| (p.room * 4000.).round() as i32);
         let key = watched_key(session, win_px, present_mode, qms, pad);
         if key != self.prev_key {
             self.prev_key = key;
@@ -665,7 +654,7 @@ impl Logbook {
             };
             let pre_draw = span(prev_end, self.stamps.enter);
             let pre_tex = span(self.stamps.enter, self.stamps.before_drawable);
-            let (event_loop_ms, pace_sleep_ms) = if session.settings.frame_rate == FrameRate::Unlimited {
+            let (event_loop_ms, pace_sleep_ms) = if session.settings.frame_rate == crate::settings::FrameRate::Unlimited {
                 (pre_draw + pre_tex, 0.0)
             } else {
                 (pre_draw, pre_tex)
@@ -698,7 +687,7 @@ impl Logbook {
                 submit_ms,
                 other_cpu_ms,
                 present_ms: span(self.stamps.before_present, t_end),
-                gpu_ms: (work_s[1] * 1e3) as f32,
+                gpu_ms: session.pacing.map_or(0., |p| (p.work[1] * 1e3) as f32),
                 has_passes: passes.is_some(),
                 passes_ms: passes.unwrap_or([0.0; 20]),
                 scale_milli,
