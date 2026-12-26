@@ -97,10 +97,7 @@ mod imp {
         // and `kCFAllocatorDefault` is the standard CoreFoundation allocator.
         let prop: Option<CFRetained<CFType>> =
             unsafe { IORegistryEntryCreateCFProperty(service, Some(&key), kCFAllocatorDefault, 0) };
-        // SAFETY: `service` was returned by `IOServiceGetMatchingService` and must be released.
-        unsafe {
-            let _ = objc2_io_kit::IOObjectRelease(service);
-        }
+        let _ = objc2_io_kit::IOObjectRelease(service);
         let prop = prop?;
         let num = prop.downcast::<CFNumber>().ok()?;
         let mut cores: i32 = 0;

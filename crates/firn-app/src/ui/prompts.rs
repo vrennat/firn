@@ -75,6 +75,7 @@ pub enum PromptGlyph {
     Scrub,
     SlowMo,
     FreeOrbit,
+    Feedback,
     Turn,
     Switch,
     Spin,
@@ -120,6 +121,7 @@ impl PromptGlyph {
                     Badge::RoundLetter("Y", Color32::from_rgb(255, 194, 52))
                 }
                 Self::Pause => Badge::Pill("START", NEUTRAL),
+                Self::Feedback => Badge::Pill("VIEW", NEUTRAL),
                 Self::Tabs => Badge::Pill("LB / RB", NEUTRAL),
                 Self::Camera => Badge::Pill("RB", NEUTRAL),
                 Self::Zoom => Badge::Pill("LT / RT", NEUTRAL),
@@ -148,6 +150,7 @@ impl PromptGlyph {
                     Color32::from_rgb(66, 224, 174),
                 ),
                 Self::Pause => Badge::Pill("OPTIONS", NEUTRAL),
+                Self::Feedback => Badge::Pill("CREATE", NEUTRAL),
                 Self::Tabs => Badge::Pill("L1 / R1", NEUTRAL),
                 Self::Camera => Badge::Pill("R1", NEUTRAL),
                 Self::Zoom => Badge::Pill("L2 / R2", NEUTRAL),
@@ -171,7 +174,8 @@ impl PromptGlyph {
                 Self::Zoom => Badge::Pill("SPACE / SHIFT", NEUTRAL),
                 Self::Scrub => Badge::Pill("LEFT / RIGHT", NEUTRAL),
                 Self::SlowMo => Badge::Pill("T", Color32::from_rgb(76, 168, 255)),
-                Self::FreeOrbit => Badge::Pill("F", Color32::from_rgb(255, 194, 52)),
+                Self::FreeOrbit => Badge::Pill("O", Color32::from_rgb(255, 194, 52)),
+                Self::Feedback => Badge::Pill("F", NEUTRAL),
                 Self::Go => Badge::Pill("W", NEUTRAL),
                 Self::Slow => Badge::Pill("S / SHIFT", NEUTRAL),
                 Self::Switch => Badge::Pill("V", NEUTRAL),

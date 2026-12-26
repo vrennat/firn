@@ -403,19 +403,34 @@ impl Game {
             sim_input = InputFrame::default();
             actions = MenuActions::default();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let note_pad_actions = crate::logbook::handle_note_input(
+            &mut self.logbook,
+            &mut self.session,
+            &mut self.input,
+            &mut actions,
+            [self.cfg.width, self.cfg.height],
+            self.refresh,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let note_frozen = self.logbook.is_note_open();
+        #[cfg(target_arch = "wasm32")]
+        let note_frozen = false;
 
         #[cfg(not(target_arch = "wasm32"))]
-        if actions.tuning_toggle {
+        if !note_frozen && actions.tuning_toggle {
             self.toggle_panel();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if actions.ab_swap && !matches!(self.session.screen, Screen::Loading { .. }) {
+        if !note_frozen && actions.ab_swap && !matches!(self.session.screen, Screen::Loading { .. }) {
             self.perform_ab_swap();
         }
 
         #[cfg(target_arch = "wasm32")]
         let sim_t0 = now();
-        self.session.step_frame(dt, sim_input, look, actions);
+        if !note_frozen {
+            self.session.step_frame(dt, sim_input, look, actions);
+        }
         #[cfg(target_arch = "wasm32")]
         let sim_ms = (now() - sim_t0) * 1000.0;
         #[cfg(not(target_arch = "wasm32"))]
@@ -430,7 +445,7 @@ impl Game {
         }
 
         // Sync haptics: strictly silent outside active skiing or when unfocused.
-        let haptics_active = self.focused && self.session.wants_active_haptics();
+        let haptics_active = self.focused && !note_frozen && self.session.wants_active_haptics();
         #[cfg(target_arch = "wasm32")]
         self.haptics.sink_mut().select(self.input.web_pad.as_ref());
         self.haptics.set_strength(self.session.settings.rumble);
@@ -467,7 +482,7 @@ impl Game {
         // Sync audio: volumes, pause state, UI cues, and live skiing ambience.
         let ui_sounds = self.session.drain_ui_sounds();
         let knocks = self.session.race.take_knocks();
-        let audio_paused = !self.focused || self.session.wants_paused_audio();
+        let audio_paused = !self.focused || note_frozen || self.session.wants_paused_audio();
         if let Some(engine) = &mut self.audio {
             engine.set_volumes(self.session.settings.volumes.to_mix(audio_paused));
             for snd in ui_sounds {
@@ -489,7 +504,19 @@ impl Game {
             }
         }
 
-        let target = frame.texture.create_view(&Default::default());
+        let surface_target = frame.texture.create_view(&Default::default());
+        #[cfg(not(target_arch = "wasm32"))]
+        let capturing_moment = self.logbook.needs_note_capture();
+        #[cfg(not(target_arch = "wasm32"))]
+        let target = if capturing_moment {
+            self.logbook
+                .prepare_note_capture_target(&self.gpu, [self.cfg.width, self.cfg.height], self.cfg.format)
+                .clone()
+        } else {
+            surface_target.clone()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let target = surface_target;
         #[cfg(target_arch = "wasm32")]
         let draw_t0 = now();
         if matches!(self.session.screen, Screen::Loading { .. } | Screen::Places) {
@@ -563,6 +590,8 @@ impl Game {
         // Draw console UI + optional native tuning panel in one unified egui pass.
         #[cfg(not(target_arch = "wasm32"))]
         let mut panel_actions = crate::panel::PanelActions::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut note_closed = false;
         let device = self.input.last_device();
         let ui_cmd = {
             #[cfg(not(target_arch = "wasm32"))]
@@ -571,16 +600,21 @@ impl Game {
             let tuning = &mut self.tuning;
             #[cfg(not(target_arch = "wasm32"))]
             let renderer = &mut self.renderer;
+            #[cfg(not(target_arch = "wasm32"))]
+            let logbook = &mut self.logbook;
             let session = &mut self.session;
+            #[cfg(not(target_arch = "wasm32"))]
+            let ui_theme = self.ui.theme;
             self.ui.draw_windowed(
                 &self.gpu,
                 &self.window,
                 &target,
                 session,
                 device,
+                note_frozen,
                 |ctx, session| {
                     #[cfg(not(target_arch = "wasm32"))]
-                    if tuning_open && !matches!(session.screen, Screen::Loading { .. }) {
+                    if tuning_open && !note_frozen && !matches!(session.screen, Screen::Loading { .. }) {
                         let snap = session.last_snapshot.clone();
                         let view = session.last_view;
                         panel_actions = tuning.show(
@@ -595,13 +629,55 @@ impl Game {
                             view,
                         );
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if !capturing_moment && logbook.is_note_open() {
+                        note_closed =
+                            logbook.show_note_overlay(ctx, &ui_theme, session, note_pad_actions, None);
+                    }
                     #[cfg(target_arch = "wasm32")]
                     let _ = (ctx, session);
                 },
             )
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if capturing_moment {
+            // Copy clean game+HUD picture (without the box) offscreen, then present it + box onto the surface.
+            self.logbook.finish_note_capture_async(&self.gpu);
+            if let Some(cap_view) = self.logbook.note_capture_view().cloned() {
+                let tex_id = self.ui.register_texture(&self.gpu, &cap_view);
+                let ui_theme = self.ui.theme;
+                let logbook = &mut self.logbook;
+                let _ = self.ui.draw_windowed(
+                    &self.gpu,
+                    &self.window,
+                    &surface_target,
+                    &mut self.session,
+                    device,
+                    true,
+                    |ctx, session| {
+                        note_closed = logbook.show_note_overlay(
+                            ctx,
+                            &ui_theme,
+                            session,
+                            note_pad_actions,
+                            Some(tex_id),
+                        );
+                    },
+                );
+                self.ui.free_texture(tex_id);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.poll_note_readback(&self.gpu);
+        #[cfg(not(target_arch = "wasm32"))]
+        if note_closed {
+            self.input.disarm_after_modal();
+            self.session.ride.clear_pending_buttons();
+        }
         self.session.render_cfg = self.renderer.cfg;
-        self.session.apply_command(ui_cmd);
+        if !note_frozen {
+            self.session.apply_command(ui_cmd);
+        }
         // Pointer actions arrive after the frame's audio and haptic update.
         // Silence the device here even if loading delays the next redraw.
         if haptics_active && !self.session.wants_active_haptics() {
@@ -870,7 +946,11 @@ impl ApplicationHandler for App {
             g.input.note_keyboard_or_mouse();
         }
 
-        let consumed = g.ui.on_window_event(&g.window, &event);
+        #[cfg(not(target_arch = "wasm32"))]
+        let modal_open = g.logbook.is_note_open();
+        #[cfg(target_arch = "wasm32")]
+        let modal_open = false;
+        let consumed = g.ui.on_window_event(&g.window, &event, modal_open);
         #[cfg(not(target_arch = "wasm32"))]
         g.logbook.window_event(&g.window, &event, g.fullscreen);
 
@@ -924,18 +1004,17 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     #[cfg(not(target_arch = "wasm32"))]
-                    let block_keys = g.tuning_open && g.ui.wants_keyboard_input();
+                    let block_keys = g.logbook.is_note_open() || g.ui.wants_keyboard_input();
                     #[cfg(target_arch = "wasm32")]
                     let block_keys = false;
                     if event.state.is_pressed() {
-                        if g.focused && !event.repeat && (!consumed || !g.ui.wants_keyboard_input())
-                        {
+                        if g.focused && !event.repeat && !block_keys && !consumed {
                             g.input.key_event(key, true);
                         }
                     } else {
                         g.input.key_event(key, false);
                     }
-                    // Audio volume quick keys work globally.
+                    // Audio volume quick keys work globally except inside text inputs.
                     if event.state.is_pressed()
                         && !event.repeat
                         && matches!(key, KeyCode::Minus | KeyCode::Equal)
@@ -945,7 +1024,7 @@ impl ApplicationHandler for App {
                         g.session.nudge_master_volume(delta);
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    if event.state.is_pressed() && !event.repeat && key == KeyCode::F11 {
+                    if event.state.is_pressed() && !event.repeat && key == KeyCode::F11 && !block_keys {
                         g.session.settings.fullscreen ^= true;
                         g.session.settings_dirty = true;
                     }
@@ -1045,6 +1124,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
 
     let mut out = std::path::PathBuf::from("evidence/11");
     let mut overview_only = false;
+    let mut feedback_large = false;
     let mut size = [1280u32, 720u32];
     let mut pixels_per_point = 1.0f32;
     let mut i = 0;
@@ -1052,6 +1132,10 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--overview" => {
                 overview_only = true;
+                i += 1;
+            }
+            "--feedback-large" => {
+                feedback_large = true;
                 i += 1;
             }
             "--out" if i + 1 < args.len() => {
@@ -1405,6 +1489,24 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         &mut ui,
         InputDevice::Gamepad,
     )?;
+    if feedback_large {
+        session.settings.ui_size = crate::settings::UiSize::Large;
+    }
+    crate::logbook::verify_note_in_scenario(
+        &out,
+        &gpu,
+        &target,
+        &texture,
+        size,
+        pixels_per_point,
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        read_pixels,
+    )?;
+    if feedback_large {
+        return Ok(());
+    }
 
     // 6. Crash: take the skier's balance and steadying hand away and pull hard on the stick.
     if let Some(sim) = session.ride.sim_mut() {

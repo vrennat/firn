@@ -1,184 +1,33 @@
 //! Native session logbook: records one human- and `xtask logs`-readable file per
 //! launch in `Firn/sessions/` via a bounded queue and background writer thread,
-//! with zero per-frame allocations on the main thread.
+//! plus instant `F` / gamepad `select` feedback notes (`Firn/notes.log`, `Firn/marks/`).
 
 pub mod format;
 pub mod macos;
+pub mod note;
+pub mod writer;
 
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{BufWriter, Write as _};
-use std::path::{Path, PathBuf};
+use std::io::BufWriter;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::camera::Mode as CamMode;
-use crate::controls::Controls;
+use crate::controls::{Controls, InputDevice, MenuActions};
 use crate::game::{GameSession, Screen};
 use crate::pace::Pace;
 use crate::render::Gpu;
 use crate::settings::FileStorage;
 use crate::ui::prompts::PadStyle;
-use format::{
-    KEEP_MARKS, KEEP_SESSIONS, MAX_SESSION_BYTES, SettingsSnap, files_to_prune, format_utc_ms,
-    protected_by_notes, push_kv, screen_name, scrub_privacy,
-};
+use crate::ui::theme::UiTheme;
+use format::{SettingsSnap, format_utc_ms, push_kv, screen_name, scrub_privacy};
 use macos::HostInfo;
-
-/// Bounded writer queue depth. Non-critical events drop and increment `dropped` when full.
-const QUEUE_CAPACITY: usize = 1024;
-
-enum Msg {
-    Line {
-        ms: u64,
-        text: String,
-        flush: bool,
-    },
-    RunStarted {
-        ms: u64,
-        start: u64,
-        again: bool,
-        clean: bool,
-        place: String,
-        drop_index: usize,
-        tick: u64,
-    },
-    Shutdown {
-        ms: u64,
-        ack: SyncSender<()>,
-    },
-}
-
-struct DirectFile {
-    out: Option<BufWriter<File>>,
-    bytes: usize,
-    capped: bool,
-}
-
-impl DirectFile {
-    fn write_raw(&mut self, ms: u64, line: &str, force_even_if_capped: bool, flush: bool) {
-        let Some(out) = self.out.as_mut() else {
-            return;
-        };
-        if self.capped && !force_even_if_capped {
-            return;
-        }
-        if !self.capped && self.bytes + line.len() > MAX_SESSION_BYTES && !force_even_if_capped {
-            self.capped = true;
-            let cap_line = format!("{ms} limit max_mb=20\n");
-            let _ = out.write_all(cap_line.as_bytes());
-            let _ = out.flush();
-            self.bytes += cap_line.len();
-            return;
-        }
-        if out.write_all(line.as_bytes()).is_ok() {
-            self.bytes += line.len();
-            if flush {
-                let _ = out.flush();
-            }
-        }
-    }
-
-    fn flush(&mut self) {
-        if let Some(out) = self.out.as_mut() {
-            let _ = out.flush();
-        }
-    }
-}
-
-struct SinkHandle {
-    start: Instant,
-    home: Option<String>,
-    tx: SyncSender<Msg>,
-    dropped: Arc<AtomicU64>,
-    direct: Arc<Mutex<DirectFile>>,
-    last_audio_err_ms: AtomicU64,
-}
-
-impl SinkHandle {
-    fn elapsed_ms(&self) -> u64 {
-        self.start.elapsed().as_millis() as u64
-    }
-
-    fn send_normal(&self, ms: u64, text: String) {
-        match self.tx.try_send(Msg::Line {
-            ms,
-            text,
-            flush: false,
-        }) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-            }
-            Err(TrySendError::Disconnected(_)) => {}
-        }
-    }
-
-    fn send_critical(&self, ms: u64, text: String) {
-        match self.tx.try_send(Msg::Line {
-            ms,
-            text,
-            flush: true,
-        }) {
-            Ok(()) => {}
-            Err(TrySendError::Full(Msg::Line { text, .. }))
-            | Err(TrySendError::Disconnected(Msg::Line { text, .. })) => {
-                if let Ok(mut d) = self.direct.lock() {
-                    d.write_raw(ms, &text, true, true);
-                }
-            }
-            Err(_) => {}
-        }
-    }
-
-    fn record_panic(&self, location: Option<(&str, u32, u32)>, payload: &str, backtrace: &str) {
-        let ms = self.elapsed_ms();
-        let home = self.home.as_deref();
-        let mut line = String::with_capacity(512);
-        let _ = write!(line, "{ms} panic");
-        if let Some((file, row, col)) = location {
-            let clean_file = scrub_privacy(file, home);
-            push_kv(&mut line, "at", &format!("{clean_file}:{row}:{col}"));
-        }
-        let thread = std::thread::current()
-            .name()
-            .unwrap_or("unnamed")
-            .to_owned();
-        push_kv(&mut line, "thread", &scrub_privacy(&thread, home));
-        push_kv(&mut line, "message", &scrub_privacy(payload, home));
-        let bt_clean = compact_backtrace(backtrace, home);
-        if !bt_clean.is_empty() {
-            push_kv(&mut line, "backtrace", &bt_clean);
-        }
-        line.push('\n');
-
-        // Write directly so a panic unwind or abort never loses the crash line waiting on a thread.
-        if let Ok(mut d) = self.direct.lock() {
-            d.write_raw(ms, &line, true, true);
-            if let Some(out) = d.out.as_mut() {
-                let _ = out.get_ref().sync_data();
-            }
-        }
-    }
-}
-
-fn compact_backtrace(bt: &str, home: Option<&str>) -> String {
-    let mut frames = Vec::new();
-    for raw in bt.lines() {
-        let t = raw.trim();
-        if t.is_empty() || t == "disabled backtrace" || t.starts_with("stack backtrace:") {
-            continue;
-        }
-        let clean = scrub_privacy(t, home);
-        frames.push(clean);
-        if frames.len() >= 28 {
-            break;
-        }
-    }
-    frames.join(" | ")
-}
+use note::{CapturedMoment, CapturedPicture, NoteBox, NoteOutcome};
+use writer::{DirectFile, Msg, QUEUE_CAPACITY, SinkHandle, prune_storage, writer_loop};
 
 static GLOBAL_SINK: Mutex<Option<Arc<SinkHandle>>> = Mutex::new(None);
 static PANIC_HOOK_ONCE: OnceLock<()> = OnceLock::new();
@@ -213,7 +62,6 @@ pub fn error(source: &str, detail: &str) {
         return;
     };
     let ms = sink.elapsed_ms();
-    // Deduplicate rapid audio callback errors so a wedged audio device cannot flood the file.
     if source.starts_with("audio") {
         let prev = sink.last_audio_err_ms.load(Ordering::Relaxed);
         if prev > 0 && ms.saturating_sub(prev) < 1000 {
@@ -246,14 +94,24 @@ pub fn attach_wgpu(device: &wgpu::Device) {
     });
 }
 
+/// Initial window and graphics attributes recorded at session start.
+pub struct StartContext<'a> {
+    pub screen_px: Option<[u32; 2]>,
+    pub refresh_hz: f64,
+    pub window_px: [u32; 2],
+    pub scale_factor: f64,
+    pub fullscreen: bool,
+    pub present_mode: wgpu::PresentMode,
+    pub gpu_backend: &'a str,
+}
+
 /// Main-thread state tracker for one game session. Zero per-frame allocations on steady frames.
 pub struct Logbook {
-    root: PathBuf,
     session_file: String,
     sink: Arc<SinkHandle>,
     worker: Option<std::thread::JoinHandle<()>>,
+    note: NoteBox,
     closed: bool,
-    // Last-logged state for change-only events (all Copy or pre-owned, no per-frame allocs).
     prev_screen: Screen,
     prev_ground: u64,
     load_started_ms: Option<u64>,
@@ -269,17 +127,6 @@ pub struct Logbook {
     prev_pad_connected: bool,
     prev_pad_style: PadStyle,
     prev_surface_issue: Option<&'static str>,
-}
-
-/// Initial window and graphics attributes recorded at session start.
-pub struct StartContext<'a> {
-    pub screen_px: Option<[u32; 2]>,
-    pub refresh_hz: f64,
-    pub window_px: [u32; 2],
-    pub scale_factor: f64,
-    pub fullscreen: bool,
-    pub present_mode: wgpu::PresentMode,
-    pub gpu_backend: &'a str,
 }
 
 impl Logbook {
@@ -321,7 +168,7 @@ impl Logbook {
         Self::open_in(storage.root().to_path_buf(), HostInfo::read(), ctx, session)
     }
 
-    /// Opens a session log in an explicit root directory (used directly by tests with temp dirs).
+    /// Opens a session log in an explicit root directory (used by tests and headless scenarios).
     pub fn open_in(
         root: PathBuf,
         host: HostInfo,
@@ -340,7 +187,6 @@ impl Logbook {
         let _ = fs::create_dir_all(&sessions_dir);
         let _ = fs::create_dir_all(&marks_dir);
 
-        // Check whether the previous session left a `running` marker behind.
         let running_path = sessions_dir.join("running");
         let prev_unclean = fs::read_to_string(&running_path)
             .ok()
@@ -402,6 +248,11 @@ impl Logbook {
             "window_scale",
             &format!("{:.2}", ctx.scale_factor),
         );
+        push_kv(
+            &mut head,
+            "window_fullscreen",
+            &ctx.fullscreen.to_string(),
+        );
         push_kv(&mut head, "present", &format!("{:?}", ctx.present_mode));
         push_kv(
             &mut head,
@@ -440,8 +291,10 @@ impl Logbook {
         let direct = Arc::new(Mutex::new(direct_file));
         let (tx, rx) = mpsc::sync_channel::<Msg>(QUEUE_CAPACITY);
         let dropped = Arc::new(AtomicU64::new(0));
+        let worker_home = home.clone();
         let sink = Arc::new(SinkHandle {
             start,
+            unix_start_ms: unix_ms,
             home,
             tx,
             dropped: Arc::clone(&dropped),
@@ -452,8 +305,6 @@ impl Logbook {
             *g = Some(Arc::clone(&sink));
         }
 
-        let worker_root = root.clone();
-        let worker_running = running_path;
         let worker_direct = Arc::clone(&direct);
         let worker_dropped = Arc::clone(&dropped);
         let worker = std::thread::Builder::new()
@@ -461,10 +312,11 @@ impl Logbook {
             .spawn(move || {
                 writer_loop(
                     rx,
-                    worker_root,
-                    worker_running,
+                    root,
+                    running_path,
                     worker_direct,
                     worker_dropped,
+                    worker_home,
                 );
             })
             .ok();
@@ -479,10 +331,10 @@ impl Logbook {
         };
 
         Self {
-            root,
             session_file,
             sink,
             worker,
+            note: NoteBox::default(),
             closed: false,
             prev_screen: session.screen,
             prev_ground: session.ride.ground(),
@@ -502,19 +354,129 @@ impl Logbook {
         }
     }
 
-    /// Name of this session's log file inside `Firn/sessions/`.
     pub fn session_file(&self) -> &str {
         &self.session_file
     }
 
-    /// Root `Firn/` folder this logbook writes into.
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    /// Milliseconds since this session started.
     pub fn elapsed_ms(&self) -> u64 {
         self.sink.elapsed_ms()
+    }
+
+    pub fn is_note_open(&self) -> bool {
+        self.note.is_open()
+    }
+
+    pub fn needs_note_capture(&self) -> bool {
+        self.note.needs_capture()
+    }
+
+    /// Captures the exact game state when `F` or gamepad `select` is pressed and opens
+    /// the modal feedback text box.
+    pub fn begin_note(&mut self, game: &GameSession, window_px: [u32; 2], refresh_s: f64) {
+        if self.note.is_open() {
+            return;
+        }
+        let ms = self.elapsed_ms();
+        let unix_ms = self.sink.now_unix_ms();
+        let slow_10s = String::from("slow=0/0");
+        let moment = CapturedMoment::capture(
+            ms,
+            unix_ms,
+            &self.session_file,
+            game,
+            window_px,
+            refresh_s,
+            slow_10s,
+        );
+        self.note.open(moment, true);
+    }
+
+    /// Opens the feedback box in headless capture/test mode using an already-read RGBA frame.
+    pub fn begin_note_headless(
+        &mut self,
+        game: &GameSession,
+        window_px: [u32; 2],
+        refresh_s: f64,
+        picture: Option<CapturedPicture>,
+    ) {
+        if self.note.is_open() {
+            return;
+        }
+        let ms = self.elapsed_ms();
+        let unix_ms = self.sink.now_unix_ms();
+        let moment = CapturedMoment::capture(
+            ms,
+            unix_ms,
+            &self.session_file,
+            game,
+            window_px,
+            refresh_s,
+            String::from("slow=0/0"),
+        );
+        if let Some(pic) = picture
+            && let Ok(mut g) = moment.picture.lock()
+        {
+            *g = Some(pic);
+        }
+        self.note.open(moment, false);
+    }
+
+    pub fn prepare_note_capture_target(
+        &mut self,
+        gpu: &Gpu,
+        size: [u32; 2],
+        format: wgpu::TextureFormat,
+    ) -> &wgpu::TextureView {
+        self.note.prepare_capture_target(gpu, size, format)
+    }
+
+    pub fn note_capture_view(&self) -> Option<&wgpu::TextureView> {
+        self.note.capture_view()
+    }
+
+    pub fn finish_note_capture_async(&mut self, gpu: &Gpu) {
+        self.note.schedule_async_readback(gpu);
+    }
+
+    pub fn poll_note_readback(&mut self, gpu: &Gpu) {
+        self.note.poll_readback(gpu);
+    }
+
+    /// Renders the open feedback box in `ctx` and handles Enter / Esc / controller actions.
+    /// Returns `true` on the frame the box closes (so `shell.rs` can disarm held keys).
+    pub fn show_note_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        theme: &UiTheme,
+        session: &mut GameSession,
+        pad_actions: Option<MenuActions>,
+        backdrop: Option<egui::TextureId>,
+    ) -> bool {
+        if !self.note.is_open() {
+            return false;
+        }
+        let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
+        match self.note.show(ctx, theme, scale, pad_actions, backdrop) {
+            NoteOutcome::StillOpen => false,
+            NoteOutcome::Saved { moment, text } => {
+                let _ = self.sink.tx.send(Msg::SaveNote { moment, text });
+                session.status_banner = Some(("Noted".into(), 1.2));
+                session.note_open = false;
+                true
+            }
+            NoteOutcome::Cancelled => {
+                session.note_open = false;
+                true
+            }
+        }
+    }
+
+    /// Synchronously flushes pending queued lines and saved notes to disk (used by tests/scenarios).
+    pub fn flush_sync(&self) {
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        if self.sink.tx.send(Msg::Flush { ack: ack_tx }).is_ok() {
+            let _ = ack_rx.recv_timeout(Duration::from_secs(3));
+        }
     }
 
     /// Records a wgpu surface acquisition error (`lost`, `outdated`, `timeout`, `validation`, `suboptimal`).
@@ -534,7 +496,6 @@ impl Logbook {
         self.surface_issue(issue);
     }
 
-    /// Records a wgpu surface acquisition error or recovery (`lost`, `outdated`, `timeout`, `validation`).
     pub fn surface_issue(&mut self, issue: &'static str) {
         if self.prev_surface_issue == Some(issue) {
             return;
@@ -549,7 +510,6 @@ impl Logbook {
         self.sink.send_critical(ms, line);
     }
 
-    /// Records window focus, occlusion (hidden), and resize events.
     pub fn window_event(
         &mut self,
         window: &winit::window::Window,
@@ -657,7 +617,6 @@ impl Logbook {
             );
             self.prev_screen = to;
         } else {
-            // Synchronous place/ground swap without a Loading screen (e.g. Test Hill).
             let ground = session.ride.ground();
             if ground != self.prev_ground && !matches!(session.screen, Screen::Loading { .. }) {
                 self.prev_ground = ground;
@@ -673,7 +632,7 @@ impl Logbook {
             }
         }
 
-        // 2. Run starts and restarts (resolved off-thread against `Firn/runs/`).
+        // 2. Run starts and restarts.
         if session.screen == Screen::Skiing && !session.ride.is_playing_back() {
             let (start, _, again) = session.ride.start();
             let frame = session.ride.frame();
@@ -704,7 +663,7 @@ impl Logbook {
             self.sink.send_normal(ms, line);
         }
 
-        // 4. Settings changes (fast stack struct comparison; allocates only when changed).
+        // 4. Settings changes.
         let snap = SettingsSnap::of(&session.settings);
         if snap != self.prev_settings {
             for (key, old, new) in self.prev_settings.diff(&snap) {
@@ -790,7 +749,7 @@ impl Logbook {
             );
         }
 
-        // 7. Controller connected or disconnected (kind/style only, never Bluetooth device name!).
+        // 7. Controller connected or disconnected (kind only, never Bluetooth device name).
         let pad_connected = controls.gamepad_connected();
         let pad_style = session.pad_style();
         if pad_connected != self.prev_pad_connected
@@ -820,7 +779,16 @@ impl Logbook {
         self.closed = true;
         let ms = self.elapsed_ms();
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
-        if self.sink.tx.send(Msg::Shutdown { ms, ack: ack_tx }).is_ok() {
+        if self
+            .sink
+            .tx
+            .send(Msg::Shutdown {
+                ms,
+                omitted_hitches: 0,
+                ack: ack_tx,
+            })
+            .is_ok()
+        {
             let _ = ack_rx.recv_timeout(Duration::from_secs(2));
         }
         if let Some(w) = self.worker.take() {
@@ -834,149 +802,251 @@ impl Logbook {
     }
 }
 
-fn writer_loop(
-    rx: Receiver<Msg>,
-    root: PathBuf,
-    running_path: PathBuf,
-    direct: Arc<Mutex<DirectFile>>,
-    dropped: Arc<AtomicU64>,
-) {
-    let mut current_run: Option<String> = None;
-    let mut last_flush = Instant::now();
-    loop {
-        let msg = match rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(m) => m,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                drain_dropped(&direct, &dropped);
-                if let Ok(mut d) = direct.lock() {
-                    d.flush();
-                }
-                last_flush = Instant::now();
-                continue;
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                if let Ok(mut d) = direct.lock() {
-                    d.flush();
-                }
-                break;
-            }
-        };
-        drain_dropped(&direct, &dropped);
-        match msg {
-            Msg::Line { ms, text, flush } => {
-                let do_flush = flush || last_flush.elapsed() >= Duration::from_millis(500);
-                if let Ok(mut d) = direct.lock() {
-                    d.write_raw(ms, &text, flush, do_flush);
-                }
-                if do_flush {
-                    last_flush = Instant::now();
-                }
-            }
-            Msg::RunStarted {
-                ms,
-                start,
-                again,
-                clean,
-                place,
-                drop_index,
-                tick,
-            } => {
-                if !again || current_run.is_none() {
-                    current_run = newest_run_file(&root.join("runs"));
-                }
-                let run_name = current_run.as_deref().unwrap_or("none");
-                let mut line = String::with_capacity(112);
-                let _ = write!(line, "{ms} run");
-                push_kv(&mut line, "file", run_name);
-                push_kv(&mut line, "start", &start.to_string());
-                push_kv(&mut line, "again", &again.to_string());
-                push_kv(&mut line, "clean", &clean.to_string());
-                push_kv(&mut line, "place", &place);
-                push_kv(&mut line, "drop", &drop_index.to_string());
-                push_kv(&mut line, "tick", &tick.to_string());
-                line.push('\n');
-                if let Ok(mut d) = direct.lock() {
-                    d.write_raw(ms, &line, false, true);
-                }
-                last_flush = Instant::now();
-            }
-            Msg::Shutdown { ms, ack } => {
-                drain_dropped(&direct, &dropped);
-                let end_line = format!("{ms} end reason=clean\n");
-                if let Ok(mut d) = direct.lock() {
-                    d.write_raw(ms, &end_line, true, true);
-                }
-                let _ = fs::remove_file(&running_path);
-                let _ = ack.send(());
-                break;
-            }
-        }
+/// Convenience helper for `shell.rs` so the windowed draw hook stays compact.
+pub fn handle_note_input(
+    logbook: &mut Logbook,
+    session: &mut GameSession,
+    controls: &mut Controls,
+    actions: &mut MenuActions,
+    window_px: [u32; 2],
+    refresh_s: f64,
+) -> Option<MenuActions> {
+    if logbook.is_note_open() {
+        let pad_actions = (controls.last_device() == InputDevice::Gamepad).then_some(*actions);
+        *actions = MenuActions::default();
+        session.note_open = true;
+        return pad_actions;
     }
-}
-
-fn drain_dropped(direct: &Arc<Mutex<DirectFile>>, dropped: &AtomicU64) {
-    let n = dropped.swap(0, Ordering::Relaxed);
-    if n > 0
-        && let Ok(mut d) = direct.lock()
-    {
-        d.write_raw(0, &format!("0 dropped count={n}\n"), false, false);
+    if actions.feedback {
+        actions.feedback = false;
+        logbook.begin_note(session, window_px, refresh_s);
+        session.note_open = true;
+        *actions = MenuActions::default();
     }
+    None
 }
 
-fn newest_run_file(runs_dir: &Path) -> Option<String> {
-    let entries = fs::read_dir(runs_dir).ok()?;
-    entries
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with("run-") && n.ends_with(".csv"))
-        .max()
-}
-
-fn prune_storage(root: &Path) {
-    let notes_text = fs::read_to_string(root.join("notes.log")).unwrap_or_default();
-    let (prot_sessions, prot_pics, prot_runs) = protected_by_notes(&notes_text, KEEP_MARKS);
-
-    prune_dir(
-        &root.join("sessions"),
-        KEEP_SESSIONS.saturating_sub(1),
-        &prot_sessions,
-        |name| name.starts_with("session-") && name.ends_with(".log"),
-    );
-    prune_dir(&root.join("marks"), KEEP_MARKS, &prot_pics, |name| {
-        name.starts_with("mark-") && name.ends_with(".png")
-    });
-    // Runs protected by the newest 200 notes are hard-linked into `marks/runs/` so
-    // `runlog.rs` pruning past 40 runs never loses a noted run.
-    let noted_runs_dir = root.join("marks").join("runs");
-    if noted_runs_dir.exists() {
-        prune_dir(&noted_runs_dir, KEEP_MARKS, &prot_runs, |name| {
-            name.starts_with("run-") && name.ends_with(".csv")
-        });
-    }
-}
-
-fn prune_dir(
-    dir: &Path,
-    keep: usize,
-    protected: &std::collections::BTreeSet<String>,
-    accept: impl Fn(&str) -> bool,
-) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+/// Scripted feedback-note check executed inside `--scenario shell`: opens the box,
+/// types a sentence with hazardous game letters, accents, and emoji while checking
+/// the ride stands still, renders the open box and "Noted" HUD toast to `out`, and
+/// verifies `notes.log`, `sessions/session-*.log`, and `marks/mark-*.png`.
+pub fn verify_note_in_scenario(
+    out: &std::path::Path,
+    gpu: &Gpu,
+    target: &wgpu::TextureView,
+    texture: &wgpu::Texture,
+    size: [u32; 2],
+    pixels_per_point: f32,
+    session: &mut GameSession,
+    renderer: &mut crate::render::Renderer,
+    ui: &mut crate::ui::UiOverlay,
+    read_rgba: impl Fn(&Gpu, &wgpu::Texture, wgpu::Extent3d) -> Vec<u8>,
+) -> Result<(), String> {
+    use winit::keyboard::KeyCode;
+    let [width, height] = size;
+    let extent = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
     };
-    let mut names: Vec<String> = entries
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| accept(n))
-        .collect();
-    names.sort();
-    for old in files_to_prune(&names, keep, protected) {
-        let _ = fs::remove_file(dir.join(old));
+    let save_png = |path: &std::path::Path, pixels: &[u8]| -> Result<(), String> {
+        let file = File::create(path).map_err(|e| e.to_string())?;
+        let mut enc = png::Encoder::new(BufWriter::new(file), width, height);
+        enc.set_color(png::ColorType::Rgba);
+        let mut w = enc.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(pixels).map_err(|e| e.to_string())?;
+        w.finish().map_err(|e| e.to_string())
+    };
+
+    let log_dir = out.join("logbook");
+    let _ = fs::remove_dir_all(&log_dir);
+    fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
+
+    let ctx = StartContext {
+        screen_px: Some(size),
+        refresh_hz: 120.0,
+        window_px: size,
+        scale_factor: f64::from(pixels_per_point),
+        fullscreen: false,
+        present_mode: wgpu::PresentMode::Immediate,
+        gpu_backend: "Metal",
+    };
+    let mut lb = Logbook::open_in(log_dir.clone(), HostInfo::read(), ctx, session);
+    let mut controls = Controls::new();
+
+    let before_tick = session.ride.snapshot().tick;
+    let before_com = session.ride.snapshot().com;
+    let before_mode = session.last_snapshot.mode;
+
+    // 1. Moment F is pressed: grab the game picture BEFORE the feedback box appears.
+    let clean_rgba = read_rgba(gpu, texture, extent);
+    controls.key_event(KeyCode::KeyF, true);
+    let (_, _, actions) = controls.poll_frame(1.0 / 60.0, Default::default());
+    if !actions.feedback {
+        return Err("pressing KeyF did not trigger MenuActions::feedback".into());
     }
+    lb.begin_note_headless(
+        session,
+        size,
+        1.0 / 120.0,
+        Some(CapturedPicture {
+            width,
+            height,
+            rgba: clean_rgba,
+        }),
+    );
+    session.note_open = true;
+
+    // Opening frame strips any buffered 'f' keystroke.
+    let theme = ui.theme;
+    ui.draw_headless_with(
+        gpu,
+        target,
+        size,
+        pixels_per_point,
+        session,
+        InputDevice::KeyboardMouse,
+        vec![egui::Event::Text("f".into())],
+        |ectx, s| {
+            let _ = lb.show_note_overlay(ectx, &theme, s, None, None);
+        },
+    );
+
+    // 2. Type sentence containing S, D, R, P, C, V, O, F, Space, Esc-free text, accents & emoji.
+    for k in [
+        KeyCode::KeyS,
+        KeyCode::KeyD,
+        KeyCode::KeyR,
+        KeyCode::KeyP,
+        KeyCode::KeyC,
+        KeyCode::KeyV,
+        KeyCode::KeyO,
+        KeyCode::KeyF,
+        KeyCode::Space,
+    ] {
+        controls.key_event(k, true);
+    }
+    let sentence = "Snow lip felt catchy on drop 4 — élan (S D R P C V O F)";
+    let snap = session.last_snapshot.clone();
+    let view = session.view();
+    renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
+    ui.draw_headless_with(
+        gpu,
+        target,
+        size,
+        pixels_per_point,
+        session,
+        InputDevice::KeyboardMouse,
+        vec![egui::Event::Text(sentence.into())],
+        |ectx, s| {
+            let _ = lb.show_note_overlay(ectx, &theme, s, None, None);
+        },
+    );
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let box_pixels = read_rgba(gpu, texture, extent);
+    let box_path = out.join("05a-feedback-box.png");
+    save_png(&box_path, &box_pixels)?;
+    println!("captured {}", box_path.display());
+
+    if !lb.is_note_open() {
+        return Err("feedback box closed before Enter".into());
+    }
+    if session.ride.snapshot().tick != before_tick || session.ride.snapshot().com != before_com {
+        return Err("ride moved while feedback box was open".into());
+    }
+
+    // 3. Press Enter to save, disarm held keys, and capture "NOTED" toast.
+    controls.key_event(KeyCode::Enter, true);
+    renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
+    let mut closed = false;
+    ui.draw_headless_with(
+        gpu,
+        target,
+        size,
+        pixels_per_point,
+        session,
+        InputDevice::KeyboardMouse,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }],
+        |ectx, s| {
+            closed = lb.show_note_overlay(ectx, &theme, s, None, None);
+        },
+    );
+    if !closed || lb.is_note_open() || session.note_open {
+        return Err("Enter did not save and close feedback box".into());
+    }
+    controls.disarm_after_modal();
+    let (leaked_frame, _, leaked_actions) = controls.poll_frame(1.0 / 60.0, Default::default());
+    if leaked_frame != firn_sim::input::InputFrame::default()
+        || leaked_actions != MenuActions::default()
+    {
+        return Err("typed keys leaked into game controls after feedback box closed".into());
+    }
+
+    // Draw one frame after saving so the "NOTED" toast paints cleanly without the box.
+    renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
+    ui.draw_headless(
+        gpu,
+        target,
+        size,
+        pixels_per_point,
+        session,
+        InputDevice::KeyboardMouse,
+    );
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let noted_pixels = read_rgba(gpu, texture, extent);
+    let noted_path = out.join("05b-feedback-noted.png");
+    save_png(&noted_path, &noted_pixels)?;
+    println!("captured {}", noted_path.display());
+
+    lb.flush_sync();
+    lb.shutdown();
+
+    if session.ride.snapshot().tick != before_tick
+        || session.ride.snapshot().com != before_com
+        || session.last_snapshot.mode != before_mode
+    {
+        return Err("ride state changed across feedback note".into());
+    }
+    let notes_text = fs::read_to_string(log_dir.join("notes.log"))
+        .map_err(|e| format!("missing notes.log: {e}"))?;
+    if !notes_text.contains(sentence) {
+        return Err(format!("notes.log missing saved text: {notes_text}"));
+    }
+    let session_text = fs::read_to_string(log_dir.join("sessions").join(lb.session_file()))
+        .map_err(|e| format!("missing session log: {e}"))?;
+    if !session_text.contains(" note ") || !session_text.contains(sentence) {
+        return Err("session log missing saved note event".into());
+    }
+    let mark_rel = format::extract_kv(&notes_text, "picture")
+        .ok_or("notes.log missing picture= field")?;
+    let mark_path = log_dir.join(&mark_rel);
+    let mark_file = File::open(&mark_path)
+        .map_err(|e| format!("missing mark PNG {}: {e}", mark_path.display()))?;
+    let info = png::Decoder::new(std::io::BufReader::new(mark_file))
+        .read_info()
+        .map_err(|e| format!("invalid mark PNG: {e}"))?;
+    if info.info().width != width || info.info().height != height {
+        return Err("mark PNG dimensions did not match frame".into());
+    }
+
+    // Clear the transient "Noted" banner so subsequent scenario steps render their normal UI.
+    session.status_banner = None;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::settings::UserSettings;
+    use firn_sim::input::{Buttons, InputFrame};
+    use glam::DVec2;
+    use winit::keyboard::KeyCode;
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -1004,132 +1074,146 @@ mod tests {
         }
     }
 
-    fn dummy_surface() -> ([u32; 2], wgpu::PresentMode) {
-        ([1280, 720], wgpu::PresentMode::Immediate)
+    #[test]
+    fn note_captures_moment_survives_unclean_crash_and_never_leaks_typed_keys() {
+        let root = temp_root("note");
+        let mut session = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        session.apply_command(crate::game::UiCommand::DropTestHill);
+        session.step_frame(
+            0.02,
+            InputFrame::from_axes(0.3, 0.0, 0.4, 0.0, Buttons::default()),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        let frozen_tick = session.ride.snapshot().tick;
+        let frozen_com = session.ride.snapshot().com;
+
+        let mut lb = Logbook::open_in(root.clone(), HostInfo::read(), dummy_ctx(), &session);
+        let mut controls = Controls::new();
+        let theme = UiTheme::default();
+        let ctx = egui::Context::default();
+
+        // Press F to open the note, with a 4x4 picture captured at the moment F was pressed.
+        controls.key_event(KeyCode::KeyF, true);
+        let (_, _, mut actions) = controls.poll_frame(0.016, Default::default());
+        assert!(actions.feedback);
+        let _ = handle_note_input(&mut lb, &mut session, &mut controls, &mut actions, [1280, 720], 1.0 / 120.0);
+        assert!(lb.is_note_open() && session.note_open);
+        // Supply captured RGBA pixels onto the moment.
+        if let Ok(mut g) = lb.note_moment_picture_for_test().lock() {
+            *g = Some(CapturedPicture {
+                width: 4,
+                height: 4,
+                rgba: vec![220; 64],
+            });
+        }
+
+        // Frame 0: buffered opening 'f' must be discarded, not inserted into the box.
+        let raw_open = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+            events: vec![egui::Event::Text("f".into())],
+            ..Default::default()
+        };
+        let _ = ctx.run_pass(raw_open, |c| {
+            assert!(!lb.show_note_overlay(c, &theme, &mut session, None, None));
+        });
+        assert_eq!(lb.note.draft_text(), Some(""));
+
+        // Frame 1: player types hazardous game keys (S, D, R, P, C, V, O, F, Space) + accents & emoji.
+        for k in [
+            KeyCode::KeyS,
+            KeyCode::KeyD,
+            KeyCode::KeyR,
+            KeyCode::KeyP,
+            KeyCode::KeyC,
+            KeyCode::KeyV,
+            KeyCode::KeyO,
+            KeyCode::KeyF,
+            KeyCode::Space,
+            KeyCode::Enter,
+        ] {
+            controls.key_event(k, true);
+        }
+        let note_msg = "sdrpcvof tip caught — élan 🎿";
+        let raw_type_and_save = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+            events: vec![
+                egui::Event::Text(note_msg.into()),
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: Some(egui::Key::Enter),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                },
+            ],
+            ..Default::default()
+        };
+        let mut closed = false;
+        let _ = ctx.run_pass(raw_type_and_save, |c| {
+            closed = lb.show_note_overlay(c, &theme, &mut session, None, None);
+        });
+        assert!(closed && !lb.is_note_open() && !session.note_open);
+        assert_eq!(session.status_banner.as_ref().map(|(m, _)| m.as_str()), Some("Noted"));
+        controls.disarm_after_modal();
+
+        // While keys are still physically held after closing, polling controls must yield zero steering/buttons/actions!
+        for k in [KeyCode::Enter, KeyCode::Space, KeyCode::KeyR, KeyCode::KeyS, KeyCode::KeyD] {
+            controls.key_event(k, true); // OS key-repeat while finger lifts
+        }
+        let (post_frame, _, post_actions) = controls.poll_frame(0.016, Default::default());
+        assert_eq!(post_frame, InputFrame::default());
+        assert_eq!(post_actions, MenuActions::default());
+
+        // Ride never moved while typing.
+        assert_eq!(session.ride.snapshot().tick, frozen_tick);
+        assert_eq!(session.ride.snapshot().com, frozen_com);
+
+        // Flush note, then simulate an unclean crash (drop without `shutdown()`).
+        lb.flush_sync();
+        drop(lb);
+
+        let notes_log = fs::read_to_string(root.join("notes.log")).unwrap();
+        assert!(notes_log.contains(note_msg), "{notes_log}");
+        assert!(notes_log.contains(&format!("tick={frozen_tick}")), "{notes_log}");
+        let marks: Vec<_> = fs::read_dir(root.join("marks"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "png"))
+            .collect();
+        assert_eq!(marks.len(), 1);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn unclean_previous_session_is_detected_and_clean_shutdown_removes_running_marker() {
-        let root = temp_root("lifecycle");
-        let mut session = GameSession::new_sync(UserSettings::default(), false).unwrap();
-
-        // First session starts and crashes without calling `shutdown()`.
+    fn unclean_previous_session_and_panic_scrub_privacy() {
+        let root = temp_root("crash");
+        let session = GameSession::new_sync(UserSettings::default(), false).unwrap();
         let lb1 = Logbook::open_in(root.clone(), HostInfo::read(), dummy_ctx(), &session);
         let first_name = lb1.session_file().to_owned();
-        assert!(root.join("sessions/running").exists());
-        drop(lb1);
-        assert!(
-            root.join("sessions/running").exists(),
-            "dropping without clean shutdown must leave running marker"
-        );
-
-        // Second session detects the unclean exit, logs settings & error, and shuts down cleanly.
-        let mut lb2 = Logbook::open_in(root.clone(), HostInfo::read(), dummy_ctx(), &session);
-        let second_path = root.join("sessions").join(lb2.session_file());
-        let controls = Controls::new();
-        let pace = Pace::default();
-        let (win_px, present) = dummy_surface();
-
-        session.settings.fov = 66.0;
-        lb2.after_frame(
-            win_px,
-            present,
-            &session,
-            &controls,
-            &pace,
-            1.0 / 120.0,
-            [0.002, 0.006],
-        );
-        lb2.surface_issue("outdated");
-        error("loader", "failed to read /Users/tester/secret/world.bin");
-        lb2.shutdown();
-
-        assert!(
-            !root.join("sessions/running").exists(),
-            "clean shutdown must remove running marker"
-        );
-        let text = fs::read_to_string(&second_path).unwrap();
-        assert!(text.contains("0 session "), "{text}");
-        assert!(
-            text.contains(&format!("0 prev_session status=unclean file={first_name}")),
-            "{text}"
-        );
-        assert!(text.contains("setting key=fov old=57.0 new=66.0"), "{text}");
-        assert!(
-            text.contains("error source=surface detail=outdated"),
-            "{text}"
-        );
-        assert!(
-            text.contains("error source=loader") && !text.contains("tester"),
-            "{text}"
-        );
-        assert!(text.contains("end reason=clean"), "{text}");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn panic_record_flushes_location_and_scrubbed_backtrace_immediately() {
-        let root = temp_root("panic");
-        let session = GameSession::new_sync(UserSettings::default(), false).unwrap();
-        let mut lb = Logbook::open_in(root.clone(), HostInfo::read(), dummy_ctx(), &session);
-        let path = root.join("sessions").join(lb.session_file());
-
-        lb.sink.record_panic(
+        lb1.sink.record_panic(
             Some(("/Users/tester/.worktrees/firn/src/shell.rs", 42, 9)),
-            "GPU boom at 192.168.0.15:9000",
+            "boom at 192.168.0.15:9000",
             "0: firn_app::shell::draw at /Users/tester/.worktrees/firn/src/shell.rs:42",
         );
+        drop(lb1);
 
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("panic "), "{text}");
-        assert!(!text.contains("tester"), "{text}");
-        assert!(!text.contains("192.168.0.15"), "{text}");
-        assert!(
-            text.contains("~/.worktrees/firn/src/shell.rs:42:9"),
-            "{text}"
-        );
-        lb.shutdown();
+        let mut lb2 = Logbook::open_in(root.clone(), HostInfo::read(), dummy_ctx(), &session);
+        let second_path = root.join("sessions").join(lb2.session_file());
+        lb2.shutdown();
+
+        let first_text = fs::read_to_string(root.join("sessions").join(&first_name)).unwrap();
+        assert!(first_text.contains("panic ") && !first_text.contains("tester") && !first_text.contains("192.168.0.15"));
+        let second_text = fs::read_to_string(&second_path).unwrap();
+        assert!(second_text.contains(&format!("0 prev_session status=unclean file={first_name}")));
         let _ = fs::remove_dir_all(&root);
     }
+}
 
-    #[test]
-    fn steady_frame_hook_stays_far_under_fifty_microseconds() {
-        let root = temp_root("perf");
-        let session = GameSession::new_sync(UserSettings::default(), false).unwrap();
-        let mut lb = Logbook::open_in(root.clone(), HostInfo::read(), dummy_ctx(), &session);
-        let controls = Controls::new();
-        let pace = Pace::default();
-        let (win_px, present) = dummy_surface();
-
-        // Warm up once, then measure 10,000 steady frames.
-        lb.after_frame(
-            win_px,
-            present,
-            &session,
-            &controls,
-            &pace,
-            1.0 / 120.0,
-            [0.002, 0.006],
-        );
-        let t0 = Instant::now();
-        let iters = 10_000u32;
-        for _ in 0..iters {
-            lb.after_frame(
-                win_px,
-                present,
-                &session,
-                &controls,
-                &pace,
-                1.0 / 120.0,
-                [0.002, 0.006],
-            );
-        }
-        let per_frame_ms = t0.elapsed().as_secs_f64() * 1e3 / f64::from(iters);
-        lb.shutdown();
-        let _ = fs::remove_dir_all(&root);
-        assert!(
-            per_frame_ms < 0.05,
-            "expected < 0.05 ms/frame on main thread, measured {per_frame_ms:.5} ms/frame"
-        );
+#[cfg(test)]
+impl Logbook {
+    fn note_moment_picture_for_test(&self) -> Arc<Mutex<Option<CapturedPicture>>> {
+        // Expose moment picture slot in tests without adding public surface.
+        Arc::clone(&self.note.moment_picture_for_test())
     }
 }

@@ -2,11 +2,10 @@
 //! pruning rules for the session logbook. Contains no OS or hardware calls.
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 
 use crate::game::{PostLoadTarget, ReturnTo, Screen};
 use crate::settings::{
-    CameraPreset, FrameRate, GraphicsTier, HudMode, Tracks, UiSize, Units, UserSettings,
+    CameraPreset, FrameRate, GraphicsTier, HudMode, UiSize, Units, UserSettings,
 };
 use firn_sim::{ski::SkiPreset, skier::SkierSize};
 
@@ -186,17 +185,6 @@ pub fn push_kv(line: &mut String, key: &str, value: &str) {
     }
 }
 
-/// Formats one complete log line `<ms> <kind> <kvs...>\n`.
-pub fn format_line(ms: u64, kind: &str, kvs: &[(&str, &str)]) -> String {
-    let mut line = String::with_capacity(96);
-    let _ = write!(line, "{ms} {kind}");
-    for &(k, v) in kvs {
-        push_kv(&mut line, k, v);
-    }
-    line.push('\n');
-    line
-}
-
 pub fn screen_name(screen: Screen) -> &'static str {
     match screen {
         Screen::Loading {
@@ -247,14 +235,11 @@ pub struct SettingsSnap {
     pub motion_blur_pct: i32,
     pub camera_shake_pct: i32,
     pub lens_curve_pct: i32,
-    pub lens_snow_pct: i32,
     pub rumble_pct: i32,
     pub invert_look_x: bool,
     pub invert_look_y: bool,
     pub look_sens_pct: i32,
     pub deadzone_pct: i32,
-    pub pause_on_focus_loss: bool,
-    pub tracks: Tracks,
     pub ski: SkiPreset,
     pub skier_size: SkierSize,
     pub weather_index: usize,
@@ -284,14 +269,11 @@ impl SettingsSnap {
             motion_blur_pct: pct(s.motion_blur),
             camera_shake_pct: pct(s.camera_shake),
             lens_curve_pct: pct(s.lens_curve),
-            lens_snow_pct: pct(s.lens_snow),
             rumble_pct: pct(s.rumble),
             invert_look_x: s.invert_look_x,
             invert_look_y: s.invert_look_y,
             look_sens_pct: pct(s.look_sensitivity),
             deadzone_pct: pct(s.stick_deadzone),
-            pause_on_focus_loss: s.pause_on_focus_loss,
-            tracks: s.tracks,
             ski: s.ski,
             skier_size: s.skier_size,
             weather_index: s.weather_index,
@@ -320,7 +302,6 @@ impl SettingsSnap {
         push_kv(out, "motion_blur", &pct(self.motion_blur_pct));
         push_kv(out, "camera_shake", &pct(self.camera_shake_pct));
         push_kv(out, "lens_curve", &pct(self.lens_curve_pct));
-        push_kv(out, "lens_snow", &pct(self.lens_snow_pct));
         push_kv(out, "reduced_motion", &self.reduced_motion.to_string());
         push_kv(out, "hud", &format!("{:?}", self.hud));
         push_kv(out, "ui_size", &format!("{:?}", self.ui_size));
@@ -329,7 +310,6 @@ impl SettingsSnap {
         push_kv(out, "deadzone", &pct(self.deadzone_pct));
         push_kv(out, "invert_x", &self.invert_look_x.to_string());
         push_kv(out, "invert_y", &self.invert_look_y.to_string());
-        push_kv(out, "tracks", &format!("{:?}", self.tracks));
         push_kv(out, "ski", &format!("{:?}", self.ski));
         push_kv(out, "skier_size", &format!("{:?}", self.skier_size));
         push_kv(out, "time_of_day", &format!("{:?}", self.time_of_day));
@@ -385,14 +365,11 @@ impl SettingsSnap {
         check_pct!(motion_blur_pct, "motion_blur");
         check_pct!(camera_shake_pct, "camera_shake");
         check_pct!(lens_curve_pct, "lens_curve");
-        check_pct!(lens_snow_pct, "lens_snow");
         check_pct!(rumble_pct, "rumble");
         check_dbg!(invert_look_x, "invert_look_x");
         check_dbg!(invert_look_y, "invert_look_y");
         check_pct!(look_sens_pct, "look_sensitivity");
         check_pct!(deadzone_pct, "stick_deadzone");
-        check_dbg!(pause_on_focus_loss, "pause_on_focus_loss");
-        check_dbg!(tracks, "tracks");
         check_dbg!(ski, "ski");
         check_dbg!(skier_size, "skier_size");
         check_dbg!(weather_index, "weather_index");
