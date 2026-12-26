@@ -25,7 +25,6 @@ pub enum Slot {
     Zip,
     Trousers,
     Gloves,
-    Palm,
     BootShell,
     BootCuff,
     Buckle,
@@ -44,7 +43,7 @@ pub enum Slot {
     Plinth,
 }
 
-pub const SLOTS: usize = 31;
+pub const SLOTS: usize = 30;
 
 /// How the surface looks up close.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,23 +55,19 @@ pub enum Weave {
     /// Woven shell cloth.
     Shell,
     /// Thin shiny cloth over down.
+    #[expect(dead_code, reason = "waits for the cut of the puffer")]
     Nylon,
     /// Ribs along the piece.
     Knit,
     /// Soft pile.
     Fleece,
     Leather,
+    /// A face is drawn on it from the edges of its corners.
     Skin,
+    /// Strands along the second cloth coordinate.
     Hair,
     /// Mirrored glass.
     Mirror,
-    /// Skin of the skiers of `people`: a face drawn from the cloth coordinates,
-    /// with cold blood in place of creases.
-    Visage,
-    /// Their eyeballs.
-    Eye,
-    /// Their hair, in strands along the second cloth coordinate.
-    Locks,
 }
 
 /// One entry of the table as the graphics card reads it.
@@ -106,12 +101,9 @@ impl Material {
             Weave::Knit => (0.02, 0.0035, 0.24, 0.),
             Weave::Fleece => (0.012, 0.005, 0.30, 0.0016),
             Weave::Leather => (0.16, 0.0045, 0.06, 0.0015),
-            Weave::Skin => (0.05, 0., 0.03, 0.),
+            Weave::Skin => (0.16, 0., 0.025, 0.),
             Weave::Hair => (0.18, 0., 0.14, 0.),
             Weave::Mirror => (1., 0., 0., 0.),
-            Weave::Visage => (0.20, 0., 0.03, 0.),
-            Weave::Eye => (0.92, 0., 0., 0.),
-            Weave::Locks => (0.30, 0., 0.25, 0.),
         };
         Self {
             main,
@@ -130,20 +122,16 @@ impl Material {
 
     /// Fits the pattern to a piece that reaches from `low` to `high`: smaller
     /// on smaller things.
-    pub fn fit(&mut self, low: f32, high: f32) {
+    pub fn fit(mut self, low: f32, high: f32) -> Self {
         let size = ((high - low) / 0.62).clamp(0.45, 1.);
         self.span = [low, high, size, self.span[3]];
+        self
     }
 
     /// The same for a piece that lies flat: a fade runs along it, from `back`
     /// to `front`. The sign of the size tells the shader.
     pub fn fit_flat(&mut self, back: f32, front: f32) {
         self.span = [back, front, -0.65, self.span[3]];
-    }
-
-    #[cfg(test)]
-    pub(super) fn uses_topsheet(&self) -> bool {
-        self.span[2] < 0.
     }
 
     /// The three colours of a choice, laid out in its pattern.
@@ -170,6 +158,11 @@ impl Material {
     pub fn drawn(self, design: u8) -> Self {
         self.piping(f32::from(design))
     }
+    /// How much a beard darkens skin, 0 to 1, in the third colour.
+    pub fn stubble(mut self, much: f32) -> Self {
+        self.pattern = much;
+        self
+    }
     pub fn gloss(mut self, gloss: f32) -> Self {
         self.gloss = gloss;
         self
@@ -181,9 +174,6 @@ impl Material {
     pub fn folds(mut self, depth: f32) -> Self {
         self.folds = depth;
         self
-    }
-    pub fn main(&self) -> [f32; 3] {
-        self.main
     }
 }
 

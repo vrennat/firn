@@ -244,20 +244,21 @@ impl Skin {
 
     /// Open edges put end to end, each loop once.
     pub fn loops(&self) -> Vec<Vec<u32>> {
-        let mut edges = std::collections::HashMap::new();
+        let mut edges = std::collections::BTreeSet::new();
         for t in &self.tris {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                if edges.remove(&(b, a)).is_none() {
-                    edges.insert((a, b), ());
+                if !edges.remove(&(b, a)) {
+                    edges.insert((a, b));
                 }
             }
         }
-        let mut next: std::collections::BTreeMap<u32, u32> = edges.into_keys().collect();
         let mut out = vec![];
-        while let Some((&first, _)) = next.iter().next() {
+        while let Some(&(first, _)) = edges.first() {
             let mut ring = vec![];
             let mut i = first;
-            while let Some(j) = next.remove(&i) {
+            // Where two loops touch, more than one edge goes on.
+            while let Some(&(_, j)) = edges.range((i, 0)..=(i, u32::MAX)).next() {
+                edges.remove(&(i, j));
                 ring.push(i);
                 i = j;
             }
@@ -300,15 +301,17 @@ impl Skin {
         self.pack();
     }
 
-    /// Forgets corners that no triangle uses.
-    fn pack(&mut self) {
+    /// Forgets corners that no triangle uses. Gives the old places of the rest.
+    fn pack(&mut self) -> Vec<u32> {
         let mut to = vec![NONE; self.p.len()];
+        let mut left = vec![];
         let (mut p, mut n) = (vec![], vec![]);
         for t in &mut self.tris {
             for i in t {
                 let old = *i as usize;
                 if to[old] == NONE {
                     to[old] = p.len() as u32;
+                    left.push(*i);
                     p.push(self.p[old]);
                     n.push(self.n[old]);
                 }
@@ -316,13 +319,15 @@ impl Skin {
             }
         }
         (self.p, self.n) = (p, n);
+        left
     }
 
     /// Takes corners away until about `target` triangles are left, those on
-    /// flat ground first. `keep(p)` over 1 holds on to a place for longer.
-    pub fn thin(&mut self, target: usize, keep: impl Fn(Vec3) -> f32) {
+    /// flat ground first. `keep(p)` over 1 holds on to a place for longer. Gives
+    /// the old places of the corners that are left.
+    pub fn thin(&mut self, target: usize, keep: impl Fn(Vec3) -> f32) -> Vec<u32> {
         if self.tris.len() <= target {
-            return;
+            return self.pack();
         }
         let mut open = vec![false; self.p.len()];
         for ring in self.loops() {
@@ -461,7 +466,7 @@ impl Skin {
             }
             limit *= 2.2;
         }
-        self.pack();
+        self.pack()
     }
 }
 

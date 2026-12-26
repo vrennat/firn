@@ -1,16 +1,14 @@
 //! Draws skiers: any number of them, each with a rig, a look, skis and a fade
 //! of its own. The list may change every frame.
 
-use super::Skeleton;
 use super::cloth::Blown;
 use super::look::{Body, Look, PARTS};
-use super::people::{self, Dress};
-use super::wear::{self, Detail, Table};
+use super::people::{self, Closet, Detail, Table};
 use crate::light::{Light, layout, stages, uniform};
 use crate::mesh::{MAX_BONES, SkinMesh, SkinPose, SkinVertex};
 use crate::post::HDR;
 use crate::render::{Gpu, bind, buffer, pipeline_culled, shader};
-use firn_sim::ski::{SkiPreset, SkiShape};
+use firn_sim::ski::SkiPreset;
 use glam::{DVec3, Mat4, Quat, Vec4};
 use wgpu::{util::DeviceExt, *};
 
@@ -81,17 +79,15 @@ struct Shape {
     styles: [u8; PARTS],
     skis: SkiPreset,
     on_plinth: bool,
-    people: Option<Dress>,
 }
 
 impl Shape {
-    fn of(skier: &Shown, people: Option<Dress>) -> Self {
+    fn of(skier: &Shown) -> Self {
         Self {
             body: skier.look.body,
-            styles: skier.look.parts.map(|p| p.style),
+            styles: skier.look.sanitized().drawn().parts.map(|p| p.style),
             skis: skier.skis,
             on_plinth: skier.on_plinth,
-            people,
         }
     }
 }
@@ -117,9 +113,7 @@ pub struct Skiers {
     places: Vec<Place>,
     /// How many of the places are in use this frame.
     count: usize,
-    /// Draws the skiers of [`people`] in place of those of [`wear`]. `PEOPLE=1`
-    /// in the environment turns them on for a run or a capture.
-    pub people: Option<Dress>,
+    closet: Closet,
     /// For a picture of all levels: whoever comes after the player's own is a
     /// level simpler than the one before.
     pub parade: bool,
@@ -176,7 +170,7 @@ impl Skiers {
             pipes,
             places: vec![],
             count: 0,
-            people: std::env::var_os("PEOPLE").map(|_| Dress::default()),
+            closet: Closet::default(),
             parade: false,
         }
     }
@@ -229,7 +223,7 @@ impl Skiers {
             };
             place.detail = Detail::ALL[level];
             let now = i == 0 || spare > 0;
-            if place.dress(&g.device, skier, self.people, now) {
+            if place.dress(&g.device, skier, &mut self.closet, now) {
                 spare = 0;
             }
             let cling = skier.pose.snow_cling;
@@ -302,30 +296,23 @@ impl Place {
     /// Makes only what is missing: a mesh for a new shape, a table for new
     /// colours. Without `now` a missing mesh stays missing and the old clothes
     /// stay on. Tells whether a mesh was made.
-    fn dress(&mut self, d: &Device, skier: &Shown, people: Option<Dress>, now: bool) -> bool {
-        let shape = Shape::of(skier, people);
+    fn dress(&mut self, d: &Device, skier: &Shown, closet: &mut Closet, now: bool) -> bool {
+        let shape = Shape::of(skier);
         let same = self.made.is_some_and(|(s, _)| s == shape);
         let fits = same && self.meshes[self.detail as usize].is_some();
         let coloured = self.made.is_some_and(|(_, l)| l == skier.look);
         if fits && coloured || !fits && !now {
             return false;
         }
-        let (look, plinth) = (&skier.look, skier.on_plinth);
-        let ski = SkiShape::preset(skier.skis);
-        let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-        if fits && people.is_none() {
-            self.table = wear::table(look, &skeleton, &ski, plinth);
-        } else {
+        let look = &skier.look;
+        if !fits {
             if !same {
                 self.meshes = Default::default();
             }
-            let (made, table) = match people {
-                Some(dress) => people::build(look, &skeleton, &ski, self.detail, dress),
-                None => wear::build(look, &skeleton, &ski, self.detail, plinth),
-            };
+            let made = people::build(look, skier.skis, self.detail, skier.on_plinth, closet);
             self.meshes[self.detail as usize] = Some(Mesh::new(d, &made));
-            self.table = table;
         }
+        self.table = people::table(look, skier.skis);
         self.made = Some((shape, *look));
         !fits
     }

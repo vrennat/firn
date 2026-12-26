@@ -55,16 +55,18 @@ fn skirtAt(u: f32, v: f32) -> vec3f {
 }
 
 // `bind` is a place on the standing skier, `m` its way out there, `real` the turn
-// that the bones give it, `n` the way out now, `at` metres around and along the piece.
-fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, at: vec2f, slot: u32, j: vec4u, wt: vec4f) -> Moved {
+// that the bones give it, `n` the way out now. Only the place counts, never the cloth's own
+// coordinates: those jump at seams, which would tear open.
+fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: vec4f) -> Moved {
     var out = Moved(vec3f(0.), n, vec2f(0.));
     let size = skier.cloth.span.z;
-    let legs = slot == 13u;
-    if size == 0. || !(legs || slot == 9u || slot == 11u || slot == 12u) {
+    let y = .14 + (bind.y - .14) / size;
+    // Zips and linings of trousers too.
+    let legs = slot == 13u || y < .8;
+    if size == 0. || !(slot == 13u || slot == 9u || slot == 11u || slot == 12u) {
         return out;
     }
     let arm = j.x >= 6u && j.x <= 13u && j.x != 10u && j.x != 6u;
-    let y = .14 + (bind.y - .14) / size;
     let hips = skier.bones[0][0];
     let top = skier.cloth.span.x;
     let hem = skier.cloth.span.y;
@@ -96,15 +98,16 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, at: vec2f, slot: u32, j: 
         let under = min(hem, .90);
         free = smoothstep(under + .02, under - .12, y) * smoothstep(.19, .34, y);
     } else if arm {
-        let t = (1.5 - at.y) / .3;
-        free = smoothstep(.15, .6, t) * smoothstep(1.56, 1.2, t);
         let limb = vec3f(.717 * sign(bind.x), -.697, 0.);
         off = bind - vec3f(.215 * size * sign(bind.x), .14 + 1.36 * size, -.015 * size);
-        off -= limb * dot(limb, off);
+        let down = dot(limb, off);
+        let t = down / (.3 * size);
+        free = smoothstep(.15, .6, t) * smoothstep(1.56, 1.2, t);
+        off -= limb * down;
     } else {
         let front = step(0., bind.z);
         let bare = 1. - skier.cloth.span.w * mix(1., smoothstep(1.16, 1.28, y), front);
-        free = smoothstep(1.50, 1.36, y) * smoothstep(0., .09, abs(y - 1.15)) * smoothstep(hem, hem + .05, y)
+        free = smoothstep(1.50, 1.36, y) * smoothstep(0., .09, abs(y - 1.085)) * smoothstep(hem, hem + .05, y)
             * mix(1., smoothstep(.165, .11, abs(bind.x) / size), smoothstep(1.24, 1.34, y))
             * bare * mix(1., smoothstep(.03, .10, abs(bind.x)), front);
     }

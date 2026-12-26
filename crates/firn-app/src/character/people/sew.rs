@@ -1,11 +1,12 @@
 //! Pieces of a skier: corners with all that the shader wants to know, made
-//! from the net of a field, or by hand for straps, rims, cords and blocks.
+//! from the net of a field or a cage, or by hand for straps, rims, cords, locks
+//! of hair and blocks.
 
-use super::body::Hold;
+use super::body::{Form, Hold};
 use super::field::mix;
+use super::material::Slot;
 use super::net::{Skin, settle, slope};
 use crate::character::skeleton::Bone;
-use crate::character::wear::material::Slot;
 use crate::mesh::{EDGE_RANGE, SkinMesh, SkinVertex};
 use glam::{Quat, Vec2, Vec3};
 
@@ -46,6 +47,18 @@ impl Corner {
             hold,
         }
     }
+
+    /// Adds the numbers of another corner, for a mean of several.
+    pub fn add(&mut self, other: &Self, by: f32) {
+        self.p += other.p * by;
+        self.cloth += other.cloth * by;
+        self.second += other.second * by;
+        self.trim += other.trim * by;
+        self.seam += other.seam * by;
+        self.loose += other.loose * by;
+        self.open += other.open * by;
+        self.snow += other.snow * by;
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -67,9 +80,58 @@ impl Piece {
             .extend(other.tris.iter().map(|t| t.map(|i| i + base)));
     }
 
-    pub fn moved(mut self, f: impl Fn(Vec3) -> Vec3) -> Self {
-        self.corners.iter_mut().for_each(|c| c.p = f(c.p));
+    /// From the 1.80 m skier to the size of this one.
+    pub fn sized(mut self, form: &Form) -> Self {
+        self.corners.iter_mut().for_each(|c| c.p = form.sized(c.p));
         self
+    }
+
+    /// The same for what sits on the head.
+    pub fn sized_head(mut self, form: &Form) -> Self {
+        (self.corners.iter_mut()).for_each(|c| c.p = form.sized_head(c.p));
+        self
+    }
+
+    /// Takes away what a cover hides, 4 cm from its edge, and presses the rest of it
+    /// 3.5 mm under the cover. `cover(p)` is how far outside of it a place is, `bare(p)`
+    /// how far beyond its edge, below 0 where it covers.
+    pub fn under(&mut self, cover: &impl Fn(Vec3) -> f32, bare: &impl Fn(Vec3) -> f32) {
+        let past: Vec<f32> = self.corners.iter().map(|c| bare(c.p)).collect();
+        (self.tris).retain(|t| t.iter().any(|&i| past[i as usize] > -0.040));
+        for (c, past) in self.corners.iter_mut().zip(past) {
+            if past < 0.004 {
+                let (d, n, _) = slope(cover, c.p, 0.002);
+                c.p -= n * (d + 0.0035).max(0.) * mix(1., 0., (past / 0.004).max(0.));
+            }
+        }
+    }
+
+    /// Doubles corners where the first cloth coordinate, which runs round the
+    /// piece, comes back to its beginning after `round` metres.
+    pub fn wrap(&mut self, round: f32) {
+        for t in 0..self.tris.len() {
+            let u = self.tris[t].map(|i| self.corners[i as usize].cloth.x);
+            let high = u[0].max(u[1]).max(u[2]);
+            for k in 0..3 {
+                if high - u[k] > round * 0.5 {
+                    let mut c = self.corners[self.tris[t][k] as usize];
+                    c.cloth.x += round;
+                    self.tris[t][k] = self.push(c);
+                }
+            }
+        }
+    }
+
+    /// As [`Skin::thin`], for a piece that was not made from a field.
+    pub fn thin(&mut self, target: usize, keep: impl Fn(Vec3) -> f32) {
+        let mut skin = Skin {
+            p: self.corners.iter().map(|c| c.p).collect(),
+            n: self.corners.iter().map(|c| c.n).collect(),
+            tris: std::mem::take(&mut self.tris),
+        };
+        let left = skin.thin(target, keep);
+        self.corners = left.iter().map(|&i| self.corners[i as usize]).collect();
+        self.tris = skin.tris;
     }
 
     /// Cloth from a net. `chart(p)` names the panel a corner lies on, `round`
@@ -224,6 +286,13 @@ impl Piece {
                 settled[i].1 = (old[i].1 + (a.1 + b.1) * 0.5).normalize();
             }
         }
+        // Nor does it roll over where a collar or a hood begins.
+        for _ in 0..if half(0.5) > 0.014 { 24 } else { 0 } {
+            let old = settled.clone();
+            for i in 1..n - 1 {
+                settled[i].1 = (old[i].1 * 2. + old[i - 1].1 + old[i + 1].1).normalize();
+            }
+        }
         for (p, up) in &mut settled {
             *p += *up * (-f(*p)).max(0.);
         }
@@ -253,7 +322,7 @@ impl Piece {
                 let climb = if wide < 0.014 || p.y < 1.40 {
                     -0.02
                 } else {
-                    -0.008
+                    -0.004
                 };
                 let (q, m) = (flat - up * f(flat).clamp(climb, 0.02), up);
                 let low = end || k == 0 || k == 3;
@@ -387,9 +456,40 @@ impl Piece {
         }
     }
 
-    /// Writes the piece into the mesh of the skier.
-    pub fn write(&self, mesh: &mut SkinMesh) {
-        let base = mesh.vertices.len() as u32;
+    /// A flat lock of hair along `(point, way out, half its width)`, `thick`
+    /// against its width. Its edges go into the hair below.
+    pub fn lock(
+        &mut self,
+        line: &[(Vec3, Vec3, f32)],
+        thick: f32,
+        corner: impl Fn(Vec3, Vec3, Vec2) -> Corner,
+    ) {
+        let base = self.corners.len() as u32;
+        let n = line.len();
+        let mut run = 0.;
+        for (i, &(p, up, half)) in line.iter().enumerate() {
+            let ahead = line[(i + 1).min(n - 1)].0 - line[i.saturating_sub(1)].0;
+            let side = up.cross(ahead).normalize_or(Vec3::X);
+            run += if i > 0 { p.distance(line[i - 1].0) } else { 0. };
+            for (x, high) in [(-1., -thick), (-0.6, thick), (0.6, thick), (1., -thick)] {
+                self.corners.push(corner(
+                    p + side * x * half + up * high * half,
+                    (up + side * x * 0.9).normalize(),
+                    Vec2::new(x * half, run),
+                ));
+            }
+        }
+        for i in 0..n as u32 - 1 {
+            for k in 0..3 {
+                let (a, b) = (base + i * 4 + k, base + i * 4 + 4 + k);
+                self.tris.extend([[a, a + 1, b + 1], [a, b + 1, b]]);
+            }
+        }
+    }
+
+    /// The piece as the graphics card reads it.
+    pub fn written(&self) -> SkinMesh {
+        let mut mesh = SkinMesh::default();
         let unit = |v: f32| (v.clamp(-1., 1.) * 32767.).round() as i16;
         for c in &self.corners {
             let (joints, weights) = c.hold.packed();
@@ -427,10 +527,11 @@ impl Piece {
             let [a, b, c] = t.map(|i| &self.corners[i as usize]);
             // Pieces made by hand need not think of the way round.
             let front = (b.p - a.p).cross(c.p - a.p).dot(a.n + b.n + c.n) >= 0.;
-            let [i, j, k] = t.map(|i| i + base);
+            let [i, j, k] = *t;
             mesh.indices
                 .extend(if front { [i, j, k] } else { [i, k, j] });
         }
+        mesh
     }
 }
 

@@ -497,14 +497,13 @@ mod tests {
     use super::*;
     use crate::{
         character::{
-            Skeleton,
             draw::dual_quat,
-            wear::{self, Detail},
+            people::{self, Closet, Detail},
         },
         mesh::SkinMesh,
         net::wire::{Knocks, Message},
     };
-    use firn_sim::{math::Pcg32, ski::SkiShape, test_hill::TestHill};
+    use firn_sim::{math::Pcg32, test_hill::TestHill};
 
     fn moment(stretch: u16, time: u32) -> Moment {
         Moment {
@@ -616,9 +615,13 @@ mod tests {
     }
 
     fn mesh(look: &Look, detail: Detail) -> SkinMesh {
-        let ski = SkiShape::preset(SkiPreset::Carver);
-        let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-        wear::build(look, &skeleton, &ski, detail, false).0
+        people::build(
+            look,
+            SkiPreset::Carver,
+            detail,
+            false,
+            &mut Closet::default(),
+        )
     }
 
     /// Every corner of a mesh, moved as in skier.wgsl.
@@ -722,9 +725,8 @@ mod tests {
             if n % 500 != 250 {
                 return;
             }
-            let ski = SkiShape::preset(animator.skis());
-            let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-            let (mesh, _) = wear::build(&look, &skeleton, &ski, Detail::Middle, false);
+            let skis = animator.skis();
+            let mesh = people::build(&look, skis, Detail::Middle, false, &mut Closet::default());
             let parts: Vec<_> = animator.parts(&pose).map(|(_, part)| part).collect();
             for (v, at) in mesh.vertices.iter().zip(skinned(&mesh, &pose)) {
                 let near = parts.iter().map(|part| gap([at; 2], *part));

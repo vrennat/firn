@@ -500,7 +500,8 @@ impl GameSession {
             if let (Row::Style, Tab::Part(part)) = (row, tab) {
                 for step in 0..last {
                     let i = (to + step * by.signum()).rem_euclid(last);
-                    if self.settings.progress.style(part, i as u8) {
+                    let own = usize::from(part.styles()[i as usize].like) == i as usize;
+                    if own && self.settings.progress.style(part, i as u8) {
                         return Dress::Set(row, i as usize);
                     }
                 }

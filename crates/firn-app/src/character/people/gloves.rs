@@ -4,12 +4,39 @@
 
 use super::body::{Form, Hold, SIDES};
 use super::field::{blend, bump, carve, limb, mix, step};
+use super::material::{Material, Slot, Weave};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece};
+use super::{Detail, Kind, Style, Wearer};
+use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
-use crate::character::wear::Detail;
-use crate::character::wear::material::Slot;
 use glam::{Vec2, Vec3};
+
+const GAUNTLET: u8 = 0;
+
+pub const KIND: Kind = Kind {
+    styles: &[
+        Style {
+            name: "Gauntlet",
+            like: GAUNTLET,
+        },
+        Style {
+            name: "Short",
+            like: GAUNTLET,
+        },
+        Style {
+            name: "Mitten",
+            like: GAUNTLET,
+        },
+    ],
+    pieces: &[(&[Part::Gloves], make)],
+    paint,
+};
+
+fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
+    let leather = Material::of(look.part(Part::Gloves), Weave::Leather);
+    vec![(Slot::Gloves, leather.folds(0.002).gloss(0.2).piping(-1.))]
+}
 
 /// Where the shaft passes.
 const SHAFT: Vec2 = Vec2::new(0., -0.075);
@@ -76,8 +103,9 @@ fn glove(q: Vec3) -> f32 {
     d + 0.0016 * bump((q.y - 0.034) / 0.010)
 }
 
-pub fn make(form: &Form, detail: Detail) -> Piece {
-    let (gap, target) = match detail {
+fn make(w: &Wearer) -> Piece {
+    let form = w.form;
+    let (gap, target) = match w.detail {
         Detail::Close => (0.0066, 1150),
         Detail::Near => (0.0085, 640),
         Detail::Middle => (0.013, 420),
@@ -127,5 +155,5 @@ pub fn make(form: &Form, detail: Detail) -> Piece {
             },
         ));
     }
-    out
+    out.sized(form)
 }

@@ -153,7 +153,7 @@ impl Animator {
         let default_leg_d = (skeleton.thigh_len + skeleton.shank_len) * tuning.cruise_leg_ratio;
         Self {
             tuning: tuning.clone(),
-            cloth: Cloth::new(&Look::default(), &skeleton),
+            cloth: Cloth::new(&Look::default().drawn()),
             skeleton,
             look: Look::default(),
             air: Air::default(),
@@ -226,7 +226,7 @@ impl Animator {
         self.fit(look.body);
         let styles = |look: &Look| look.parts.map(|part| part.style);
         if styles(&self.look) != styles(look) {
-            self.cloth = Cloth::new(look, &self.skeleton);
+            self.cloth = Cloth::new(&look.sanitized().drawn());
         }
         self.look = *look;
     }
@@ -242,7 +242,7 @@ impl Animator {
             self.look.body = body;
             self.hair = Hair::default();
             self.fit_skeleton();
-            self.cloth = Cloth::new(&self.look, &self.skeleton);
+            self.cloth = Cloth::new(&self.look.sanitized().drawn());
         }
     }
 

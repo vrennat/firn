@@ -3,13 +3,50 @@
 
 use super::body::{Form, Hold, SIDES};
 use super::field::{Tube, blend, block, bump, carve, curve, egg, limb, step};
+use super::material::{Material, RUBBER, STEEL, Slot, Weave, shade};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece};
+use super::{Detail, Kind, Style, Wearer};
+use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
-use crate::character::wear::Detail;
-use crate::character::wear::material::Slot;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
+
+const OVERLAP: u8 = 0;
+
+pub const KIND: Kind = Kind {
+    styles: &[
+        Style {
+            name: "Overlap",
+            like: OVERLAP,
+        },
+        Style {
+            name: "Three-piece",
+            like: OVERLAP,
+        },
+        Style {
+            name: "Touring",
+            like: OVERLAP,
+        },
+    ],
+    pieces: &[(&[Part::Boots], make)],
+    paint,
+};
+
+fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
+    let [shell, cuff, buckle] = look.part(Part::Boots).dyes.map(|d| d.linear());
+    let plastic = |colours| Material::new(colours, Weave::Smooth).gloss(0.45);
+    vec![
+        (Slot::BootShell, plastic([shell, RUBBER, cuff])),
+        (Slot::BootCuff, plastic([cuff, RUBBER, shell])),
+        (
+            Slot::Buckle,
+            plastic([buckle, shade(STEEL, 0.6), RUBBER])
+                .gloss(0.6)
+                .metal(0.55),
+        ),
+    ]
+}
 
 /// The lower shell in its own frame: x outward, y over the snow, z from the
 /// ankle to the toe.
@@ -70,8 +107,9 @@ fn shell(q: Vec3) -> f32 {
     blend(d.max(0.052 - q.y), sole, 0.004)
 }
 
-pub fn make(form: &Form, detail: Detail) -> Piece {
-    let (gap, target) = match detail {
+fn make(w: &Wearer) -> Piece {
+    let form = w.form;
+    let (gap, target) = match w.detail {
         Detail::Close => (0.0098, 860),
         Detail::Near => (0.012, 520),
         Detail::Middle => (0.018, 330),
@@ -123,7 +161,7 @@ pub fn make(form: &Form, detail: Detail) -> Piece {
         );
         out.add(lower);
         // The cuff, open at the top, with the liner in it.
-        let (rows, cols) = match detail {
+        let (rows, cols) = match w.detail {
             Detail::Close => (9, 28),
             Detail::Near => (7, 20),
             Detail::Middle => (5, 12),
@@ -159,15 +197,15 @@ pub fn make(form: &Form, detail: Detail) -> Piece {
                 sleeve.push(c);
             }
         }
-        let w = cols as u32 + 1;
+        let across = cols as u32 + 1;
         for r in 0..rows as u32 + 1 {
-            for k in 0..w - 1 {
-                let (a, b) = (r * w + k, (r + 1) * w + k);
+            for k in 0..across - 1 {
+                let (a, b) = (r * across + k, (r + 1) * across + k);
                 sleeve.tris.extend([[a, a + 1, b + 1], [a, b + 1, b]]);
             }
         }
         out.add(sleeve);
-        if !matches!(detail, Detail::Close | Detail::Near) {
+        if !w.detail.small() {
             continue;
         }
         // Buckles: a ladder on the outside, a lever that folds over the front.

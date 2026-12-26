@@ -4,17 +4,49 @@
 
 use super::body::{Form, SIDES};
 use super::field::{Fold, Tube, between, blend, bump, curve, hash, mix, step};
+use super::material::{Material, Slot, Weave};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece, path};
-use crate::character::wear::Detail;
-use crate::character::wear::material::Slot;
+use super::{Detail, Kind, Style, Wearer};
+use crate::character::look::{Look, Part};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
+
+const SHELL: u8 = 0;
+
+pub const KIND: Kind = Kind {
+    styles: &[
+        Style {
+            name: "Shell",
+            like: SHELL,
+        },
+        Style {
+            name: "Baggy",
+            like: SHELL,
+        },
+        Style {
+            name: "Slim",
+            like: SHELL,
+        },
+        Style {
+            name: "Bib",
+            like: SHELL,
+        },
+    ],
+    pieces: &[(&[Part::Trousers], |w| Trousers::new(w.form).make(w))],
+    paint,
+};
+
+fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
+    let shell = Material::of(look.part(Part::Trousers), Weave::Shell);
+    let shell = shell.folds(0.0042).gloss(0.09).piping(0.002);
+    vec![(Slot::Trousers, shell.fit(form.up(0.145), form.up(0.985)))]
+}
 
 const TOP: f32 = 1.12;
 const LOW: f32 = 0.79;
 
-pub struct Trousers {
+struct Trousers {
     seat: Tube,
     leg: [Tube; 2],
 }
@@ -24,14 +56,14 @@ fn odd(seed: u32, k: u32) -> f32 {
 }
 
 impl Trousers {
-    pub fn new(form: &Form) -> Self {
+    fn new(form: &Form) -> Self {
         Self {
             seat: seat(form),
             leg: [0, 1].map(|side| leg(form, side)),
         }
     }
 
-    pub fn away(&self, p: Vec3) -> f32 {
+    fn away(&self, p: Vec3) -> f32 {
         let near = usize::from(p.x < 0.);
         let mut d = self.leg[near].away(p);
         if p.y > 0.72 {
@@ -50,8 +82,9 @@ impl Trousers {
         (p.y - 0.985).max(cuff - p.y)
     }
 
-    pub fn make(&self, form: &Form, detail: Detail) -> Piece {
-        let (gap, target) = match detail {
+    fn make(&self, w: &Wearer) -> Piece {
+        let form = w.form;
+        let (gap, target) = match w.detail {
             Detail::Close => (0.0165, 4350),
             Detail::Near => (0.0185, 3000),
             Detail::Middle => (0.028, 2000),
@@ -82,7 +115,7 @@ impl Trousers {
             (c.seam, c.loose) = (0.2, 0.1);
             c
         });
-        if matches!(detail, Detail::Close | Detail::Near) {
+        if w.detail.small() {
             for (side, s) in SIDES.into_iter().enumerate() {
                 // A pocket on the outside of the thigh, under a flap.
                 let at = |deg: f32, y: f32| {
@@ -124,7 +157,7 @@ impl Trousers {
                 );
             }
         }
-        out
+        out.sized(form)
     }
 
     fn corner(&self, form: &Form, p: Vec3, n: Vec3, chart: usize) -> Corner {

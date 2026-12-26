@@ -497,15 +497,21 @@ impl Page<'_> {
             part.patterns().iter().map(|p| p.label()).collect()
         };
         let chosen = row.value(self.room.tab, self.look);
+        let drawn = |i: usize| match row {
+            Row::Style => part.styles()[i].like.into(),
+            _ => i,
+        };
         let mut picked = None;
         let line_w = self.width - 10.0 * scale;
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(line_w);
             for (i, name) in names.into_iter().enumerate() {
-                if row == Row::Style && !self.progress.style(part, i as u8) {
+                // Styles that look the same are offered once.
+                let open = row != Row::Style || self.progress.style(part, i as u8);
+                if !open || drawn(i) != i {
                     continue;
                 }
-                let on = i == chosen;
+                let on = i == drawn(chosen);
                 let color = if on {
                     theme.text_dark()
                 } else {

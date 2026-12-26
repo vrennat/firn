@@ -1,5 +1,5 @@
-//! The new skiers, always from the same places, in the same light and at the
-//! same size: `firn-app --capture people --out DIR`.
+//! The skiers, always from the same places, in the same light and at the same
+//! size: `firn-app --capture people --out DIR`.
 //!
 //! Pictures 1 to 10 stand still: front, three quarters, side, back, the chase
 //! camera at 4 m, head and shoulders, a bare face, a ponytail from behind,
@@ -7,12 +7,17 @@
 //! middle of getting up. 16 has a man and a woman of two builds each, 17 twelve
 //! sides, 18 the four levels of detail. An `s` behind a number is the same in
 //! the shade. `ONLY=1,6,12` draws a few of them, `HIGH=1000` sets the height,
-//! and `sheet.png` has all of them. `TIMES=1` measures instead what a frame costs
-//! with the skier of the wardrobe and with the new one, in turn.
-use super::{Gpu, Renderer, Ride, read_pixels, save, skier::Scene};
+//! and `sheet.png` has all of them. `LOOKS=4,F1...` draws other skiers instead, by
+//! the names that `--capture skier` knows: each from the chase camera, from the
+//! front and head and shoulders. `TIMES=1` measures what a covered and a bare head
+//! cost: triangles, the time to make them and that of a frame.
+use super::{
+    Gpu, Renderer, Ride, read_pixels, save,
+    skier::{self, Scene},
+};
 use crate::camera::View;
 use crate::character::look::{Body, Dye, Look, Part};
-use crate::character::people::Dress;
+use crate::character::people::{self, Closet, Detail};
 use firn_sim::{
     sim::Setup,
     skier::{Grab, SkierTuning},
@@ -107,26 +112,23 @@ pub(super) fn woman() -> Look {
     look.part_mut(Part::Jacket).dyes = [Dye(33), Dye(32), Dye(36)];
     look.part_mut(Part::Trousers).dyes = [Dye(4), Dye(5), Dye(6)];
     look.part_mut(Part::Hair).dyes = [Dye(59), Dye(60), Dye(0)];
+    look.part_mut(Part::Hair).style = 4;
+    bare(look)
+}
+
+/// The same skier without helmet, goggles and buff.
+fn bare(mut look: Look) -> Look {
+    for (part, none) in [(Part::Headwear, 6), (Part::Eyewear, 4), (Part::Face, 0)] {
+        look.part_mut(part).style = none;
+    }
     look
 }
 
-fn skier(who: Who) -> (Look, Dress) {
+fn skier(who: Who) -> Look {
     match who {
-        Who::Man => (man(), Dress::default()),
-        Who::Bare => (
-            man(),
-            Dress {
-                bare: true,
-                ponytail: false,
-            },
-        ),
-        Who::Woman => (
-            woman(),
-            Dress {
-                bare: true,
-                ponytail: true,
-            },
-        ),
+        Who::Man => man(),
+        Who::Bare => bare(man()),
+        Who::Woman => woman(),
     }
 }
 
@@ -287,13 +289,14 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
     let high = number("HIGH", 1000);
     let cell = [high * 4 / 5, high];
     let studio = Studio::new(gpu, cell.map(|n| n as u32));
+    if let Ok(names) = std::env::var("LOOKS") {
+        return looks(&studio, renderer, &names, cell, out);
+    }
     const ACROSS: usize = 5;
     let mut taken: Vec<(&str, Vec<u8>)> = vec![];
     let mut last: Option<(&str, Who, Ride, Snapshot)> = None;
     for shot in SHOTS.iter().filter(|s| wanted(s.number)) {
-        let (look, dress) = skier(shot.who);
-        renderer.wear(&look);
-        renderer.skiers.people = Some(dress);
+        renderer.wear(&skier(shot.who));
         let same = last.take().filter(|l| l.0 == shot.pose && l.1 == shot.who);
         let (mut ride, s) = match same {
             Some((_, _, ride, s)) => (ride, s),
@@ -324,7 +327,6 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
     }
     let mut wide: Vec<(&str, [usize; 2], Vec<u8>)> = vec![];
     if wanted("16") || wanted("17") || wanted("18") {
-        renderer.skiers.people = Some(Dress::default());
         renderer.wear(&man());
         let scene = Scene::new("stand", &mut renderer)?;
         let (mut ride, s) = (scene.ride, scene.snapshot);
@@ -422,8 +424,67 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
     Ok(())
 }
 
-/// Median and 95th percentile of the graphics card's time, old and new in turns.
+/// One row of pictures for every look in a list of names.
+fn looks(
+    studio: &Studio,
+    mut renderer: Renderer,
+    names: &str,
+    cell: [usize; 2],
+    out: &Path,
+) -> Result<(), String> {
+    const VIEWS: [&str; 3] = ["behind", "front", "head"];
+    for (i, name) in names.split(',').enumerate() {
+        for look in skier::look(name.trim())? {
+            renderer.wear(&look);
+            let scene = Scene::new("glide", &mut renderer)?;
+            let (mut ride, s) = (scene.ride, scene.snapshot);
+            renderer.cfg.sun = SUN;
+            let mut row = Wall::new([cell[0] * VIEWS.len(), cell[1]]);
+            for (k, view) in VIEWS.into_iter().enumerate() {
+                let view = Scene::looking(&s, &*ride.hill, view)?;
+                let pixels = studio.take(&mut renderer, &mut ride, &s, view);
+                row.hang([k * cell[0], 0], cell, &pixels);
+            }
+            row.save(&out.join(format!("look-{:0>2}.png", i + 1)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Triangles, the time to make them, and median and 95th percentile of the
+/// graphics card's time, with a covered and with a bare head.
 fn times(gpu: &Gpu, mut renderer: Renderer) -> Result<(), String> {
+    let mut no_pack = bare(man());
+    no_pack.part_mut(Part::Pack).style = 0;
+    let who = [
+        ("covered", man()),
+        ("bare", bare(man())),
+        ("no pack", no_pack),
+    ];
+    let middle = |times: &mut Vec<f32>, share: usize| {
+        times.sort_by(f32::total_cmp);
+        times.get(times.len() * share / 100).copied().unwrap_or(0.)
+    };
+    for (name, look) in &who {
+        for detail in Detail::ALL {
+            let mut count = 0;
+            let mut made = |closet: &mut Closet| {
+                let start = std::time::Instant::now();
+                let mesh = people::build(look, Default::default(), detail, false, closet);
+                count = mesh.indices.len() / 3;
+                start.elapsed().as_secs_f32() * 1000.
+            };
+            let mut new: Vec<f32> = (0..15).map(|_| made(&mut Closet::default())).collect();
+            let mut closet = Closet::default();
+            let mut again: Vec<f32> = (0..15).map(|_| made(&mut closet)).skip(1).collect();
+            println!(
+                "{name}, {detail:?}: {count} triangles, made in {:.1} ms (median of 15), \
+                 from the closet in {:.2} ms",
+                middle(&mut new, 50),
+                middle(&mut again, 50)
+            );
+        }
+    }
     let studio = Studio::new(gpu, [1600, 1000]);
     let target = studio.texture.create_view(&Default::default());
     renderer.wear(&man());
@@ -438,8 +499,8 @@ fn times(gpu: &Gpu, mut renderer: Renderer) -> Result<(), String> {
         let view = Scene::looking(&snapshot, &*ride.hill, name)?;
         let mut all: [Vec<f32>; 2] = Default::default();
         for turn in 0..16 {
-            let new = turn % 2;
-            renderer.skiers.people = (new == 1).then(Dress::default);
+            renderer.wear(&who[turn % 2].1);
+            renderer.animate(&snapshot, &*ride.hill);
             // Clothes are made and buffers have settled before it counts.
             for frame in 0..50 {
                 renderer.timer = crate::timing::Timer::new(&gpu.device);
@@ -448,17 +509,15 @@ fn times(gpu: &Gpu, mut renderer: Renderer) -> Result<(), String> {
                 let mut timer = renderer.timer.take().ok_or("no clock")?;
                 timer.resolve_ready(gpu);
                 wait()?;
-                all[new].extend(timer.span_ms().filter(|_| frame >= 10));
+                all[turn % 2].extend(timer.span_ms().filter(|_| frame >= 10));
             }
         }
-        for (who, times) in ["wardrobe", "people"].iter().zip(&mut all) {
-            times.sort_by(f32::total_cmp);
-            let at = |share: usize| times.get(times.len() * share / 100).copied();
+        for ((who, _), times) in who.iter().zip(&mut all) {
             println!(
                 "{name}, {who}: {} frames, median {:.3} ms, 95 % {:.3} ms",
                 times.len(),
-                at(50).unwrap_or(0.),
-                at(95).unwrap_or(0.)
+                middle(times, 50),
+                middle(times, 95)
             );
         }
     }

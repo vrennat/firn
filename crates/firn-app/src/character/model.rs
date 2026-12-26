@@ -1,7 +1,7 @@
 //! The skier of the wardrobe: stands at ease on a block of snow and turns.
 
 use super::draw::Shown;
-use super::wear::plinth;
+use super::people::plinth;
 use super::{AnimView, Animator, Look};
 use firn_sim::{
     input::InputFrame,
@@ -101,7 +101,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::character::{Bone, Skeleton, look::presets};
+    use crate::character::{Bone, look::presets, skeleton::Skeleton};
     use firn_sim::ski::SkiShape;
 
     #[test]

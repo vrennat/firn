@@ -1,14 +1,103 @@
 //! Skis with their bindings, and poles, in the shape that the simulation uses.
 
-use super::body::{Hold, SIDES};
+use super::body::{Form, Hold, SIDES};
 use super::field::{mix, step};
+use super::material::{Material, RUBBER, STEEL, Slot, Weave, shade};
 use super::sew::{Corner, Piece};
-use crate::character::skeleton::{Bone, Skeleton};
-use crate::character::wear::Detail;
-use crate::character::wear::material::Slot;
-use firn_sim::ski::SkiShape;
+use super::{Detail, Kind, Style, Wearer};
+use crate::character::look::{Look, Part};
+use crate::character::skeleton::Bone;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
+
+/// All skis have the shape of the simulation. The styles are drawings on them,
+/// numbered as in `skier.wgsl`.
+pub const SKIS: Kind = Kind {
+    styles: &[
+        Style {
+            name: "Bands",
+            like: 0,
+        },
+        Style {
+            name: "Chevrons",
+            like: 1,
+        },
+        Style {
+            name: "Split",
+            like: 2,
+        },
+        Style {
+            name: "Lines",
+            like: 3,
+        },
+        Style {
+            name: "Tips",
+            like: 4,
+        },
+    ],
+    pieces: &[(&[Part::Skis], skis)],
+    paint: paint_skis,
+};
+
+const FREERIDE: u8 = 0;
+
+pub const POLES: Kind = Kind {
+    styles: &[
+        Style {
+            name: "Freeride",
+            like: FREERIDE,
+        },
+        Style {
+            name: "Race",
+            like: FREERIDE,
+        },
+        Style {
+            name: "Touring",
+            like: FREERIDE,
+        },
+    ],
+    pieces: &[(&[Part::Poles], poles)],
+    paint: paint_poles,
+};
+
+fn paint_skis(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
+    let choice = look.part(Part::Skis);
+    let [main, second, trim] = choice.dyes.map(|d| d.linear());
+    let plastic = |colours| Material::new(colours, Weave::Smooth);
+    vec![
+        (
+            Slot::SkiTop,
+            Material::of(choice, Weave::Smooth)
+                .gloss(0.42)
+                .drawn(choice.style),
+        ),
+        (Slot::SkiSide, plastic([trim, RUBBER, trim]).gloss(0.3)),
+        (Slot::SkiBase, plastic([RUBBER, second, main]).gloss(0.4)),
+        (
+            Slot::Binding,
+            plastic([RUBBER, shade(second, 0.7), trim]).gloss(0.35),
+        ),
+        (
+            Slot::Steel,
+            Material::plain(STEEL, Weave::Smooth).gloss(0.8).metal(1.),
+        ),
+    ]
+}
+
+fn paint_poles(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
+    let [shaft, grip, basket] = look.part(Part::Poles).dyes.map(|d| d.linear());
+    let plastic = |colours| Material::new(colours, Weave::Smooth);
+    vec![
+        (
+            Slot::PoleShaft,
+            plastic([shaft, shade(shaft, 0.3), STEEL])
+                .gloss(0.6)
+                .metal(0.3),
+        ),
+        (Slot::PoleGrip, plastic([grip, RUBBER, RUBBER]).gloss(0.12)),
+        (Slot::Basket, plastic([basket; 3]).gloss(0.3)),
+    ]
+}
 
 /// A strip along the ski: points across it as `(share of the half width, share
 /// of the height)`, the way it faces and its stuff.
@@ -41,8 +130,9 @@ const STRIPS: [Strip; 6] = [
     (&[(0.95, 0.), (-0.95, 0.)], Vec3::NEG_Y, Slot::SkiBase),
 ];
 
-pub fn skis(skeleton: &Skeleton, ski: &SkiShape, detail: Detail) -> Piece {
-    let rows = match detail {
+fn skis(w: &Wearer) -> Piece {
+    let (skeleton, ski) = (w.skeleton, w.ski);
+    let rows = match w.detail {
         Detail::Close => 40,
         Detail::Near => 30,
         Detail::Middle => 20,
@@ -93,13 +183,14 @@ pub fn skis(skeleton: &Skeleton, ski: &SkiShape, detail: Detail) -> Piece {
                 }
             }
         }
-        binding(skeleton, ski, side, detail, &mut out);
+        binding(w, side, &mut out);
     }
     out
 }
 
 /// Toe piece, heel piece and plate stay on the ski when it comes off.
-fn binding(skeleton: &Skeleton, ski: &SkiShape, side: usize, detail: Detail, out: &mut Piece) {
+fn binding(w: &Wearer, side: usize, out: &mut Piece) {
+    let (skeleton, ski) = (w.skeleton, w.ski);
     let bone = Bone::ski_bone(side, 3);
     let middle = skeleton.bind[bone.idx()].p.x as f32;
     let ankle = skeleton.bind[Bone::BootL.idx()].p.z as f32;
@@ -123,7 +214,7 @@ fn binding(skeleton: &Skeleton, ski: &SkiShape, side: usize, detail: Detail, out
     brick(0., 0.0270, 0.045, [waist * 0.80, 0.0100, 0.195], 0., 0);
     brick(0., 0.0500, 0.236, [0.027, 0.0200, 0.030], 0.14, 1);
     brick(0., 0.0520, -0.156, [0.027, 0.0260, 0.030], -0.12, 1);
-    if !matches!(detail, Detail::Close | Detail::Near) {
+    if !w.detail.small() {
         return;
     }
     brick(0., 0.0700, 0.226, [0.016, 0.0060, 0.024], 0.24, 2);
@@ -142,10 +233,11 @@ fn binding(skeleton: &Skeleton, ski: &SkiShape, side: usize, detail: Detail, out
     }
 }
 
-pub fn poles(skeleton: &Skeleton, small: f32, detail: Detail) -> Piece {
+fn poles(w: &Wearer) -> Piece {
+    let (skeleton, small) = (w.skeleton, w.form.small);
     let mut out = Piece::default();
-    let near = matches!(detail, Detail::Close | Detail::Near);
-    let cols = match detail {
+    let near = w.detail.small();
+    let cols = match w.detail {
         Detail::Close => 9,
         Detail::Near => 7,
         _ => 4,
@@ -202,7 +294,7 @@ pub fn poles(skeleton: &Skeleton, small: f32, detail: Detail) -> Piece {
             c.second = p.y - at.y - 0.050;
             c
         });
-        if detail == Detail::Far {
+        if w.detail == Detail::Far {
             continue;
         }
         // The basket: a hub and a dish with arms.

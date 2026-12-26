@@ -3,7 +3,7 @@
 //! any of this.
 //!
 //! A new helmet or jacket is a new entry in the style list of its part (see
-//! `character::wear`). Lists only ever grow at the end, because a [`code`] and
+//! `character::people`). Lists only ever grow at the end, because a [`code`] and
 //! other players' machines name styles and colours by their place in them.
 
 mod code;
@@ -118,8 +118,8 @@ impl Part {
     }
 
     /// The styles, in code order.
-    pub fn styles(self) -> &'static [super::wear::Style] {
-        super::wear::styles(self)
+    pub fn styles(self) -> &'static [super::people::Style] {
+        super::people::styles(self)
     }
 }
 
@@ -263,6 +263,15 @@ impl Look {
                     *dye = Dye(0);
                 }
             }
+        }
+        self
+    }
+
+    /// The same look with every style replaced by the one that it is drawn as.
+    pub fn drawn(mut self) -> Self {
+        for part in Part::ALL {
+            let choice = self.part_mut(part);
+            choice.style = part.styles()[usize::from(choice.style)].like;
         }
         self
     }

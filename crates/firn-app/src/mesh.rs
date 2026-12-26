@@ -36,6 +36,14 @@ pub struct SkinMesh {
     pub indices: Vec<u32>,
 }
 
+impl SkinMesh {
+    pub fn add(&mut self, other: &Self) {
+        let base = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(&other.vertices);
+        self.indices.extend(other.indices.iter().map(|i| i + base));
+    }
+}
+
 /// Bone matrices for one frame. World position = `origin + (m * bind_position)`.
 /// The origin is f64 so nothing jitters kilometres from the world centre.
 #[derive(Clone, Debug, Default, PartialEq)]

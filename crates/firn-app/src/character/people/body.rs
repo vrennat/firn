@@ -65,6 +65,12 @@ impl Hold {
         Self::strongest(part(self, 1. - t).chain(part(other, t)))
     }
 
+    /// The bones, by their place in the skeleton, and their shares.
+    pub fn shares(&self) -> impl Iterator<Item = (usize, f32)> {
+        let all = self.bone.into_iter().zip(self.share);
+        all.filter(|s| s.1 > 0.).map(|(b, s)| (usize::from(b), s))
+    }
+
     /// Bones and shares out of 255, which sum to exactly 255.
     pub fn packed(&self) -> ([u8; 4], [u8; 4]) {
         let mut share = self.share.map(|s| (s * 255.).round() as i32);
@@ -302,10 +308,16 @@ impl Form {
         q
     }
 
-    /// The same for what sits on the head, which varies less than height.
+    /// A height on the 1.80 m skier as a height on this one.
+    pub fn up(&self, y: f32) -> f32 {
+        self.sized(Vec3::Y * y).y
+    }
+
+    /// The same for what sits on the head, which varies less than height. A
+    /// woman's is a little smaller than that of a man of her height.
     pub fn sized_head(&self, p: Vec3) -> Vec3 {
         const NAPE: Vec3 = Vec3::new(0., 1.60, -0.005);
-        self.sized(NAPE) + (p - NAPE) * self.small
+        self.sized(NAPE) + (p - NAPE) * (self.small * (1. - 0.035 * self.woman))
     }
 
     /// From the frame of a hand: outward, along the arm, forward.

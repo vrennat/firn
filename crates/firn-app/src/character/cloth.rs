@@ -10,8 +10,8 @@
 //! elsewhere takes the clothes along at rest, and only a change of speed swings them.
 
 use super::look::{Look, Part};
+use super::people::{self, Held};
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, Skeleton};
-use super::wear::{self, Held};
 use bytemuck::{Pod, Zeroable};
 use firn_sim::air::Air;
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
@@ -165,10 +165,10 @@ struct Last {
 }
 
 impl Cloth {
-    pub fn new(look: &Look, skeleton: &Skeleton) -> Self {
+    pub fn new(look: &Look) -> Self {
         let name = |part: Part| part.styles()[usize::from(look.part(part).style)].name;
         let of = |all: &BTreeMap<String, Fabric>, part| all.get(name(part)).copied();
-        let skirt = wear::skirt(look, skeleton);
+        let skirt = people::skirt(look);
         Self {
             fabrics: [
                 of(&FABRICS.jackets, Part::Jacket).unwrap_or_default(),
@@ -705,7 +705,7 @@ mod tests {
             }
             let skel = Skeleton::default();
             Self {
-                cloth: Cloth::new(&look, &skel),
+                cloth: Cloth::new(&look),
                 skel,
                 s: Snapshot {
                     com: DVec3::new(900., 1.1, -40.),

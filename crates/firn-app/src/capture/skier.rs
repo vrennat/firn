@@ -306,7 +306,7 @@ pub(super) fn list(name: &str, all: &[&str]) -> Vec<String> {
     }
 }
 
-/// A place in the list of presets, the name of a part for all its styles,
+/// A place in the list of presets, the name of a part for all styles with a cut,
 /// `random` with a seed, `bodies`, `patterns`, or a text code.
 pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
     if let Some(seed) = name.strip_prefix("random") {
@@ -361,7 +361,8 @@ pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
             look.part_mut(part).style = style as u8;
             look
         };
-        return Ok((0..part.styles().len()).map(with).collect());
+        let own = |i: &usize| usize::from(part.styles()[*i].like) == *i;
+        return Ok((0..part.styles().len()).filter(own).map(with).collect());
     }
     let preset = name.parse().ok().and_then(|i: usize| presets().get(i));
     match preset {

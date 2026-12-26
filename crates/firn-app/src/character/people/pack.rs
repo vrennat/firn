@@ -2,15 +2,62 @@
 //! they press on, a belt and a chest strap.
 
 use super::body::{Form, Hold, SIDES};
-use super::coat::{BELT, Coat};
+use super::coat::BELT;
 use super::field::{blend, block, bump, noise, step};
+use super::material::{Material, Slot, Weave, shade};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece, path};
+use super::{Detail, Kind, Style, Wearer};
+use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
-use crate::character::wear::Detail;
-use crate::character::wear::material::Slot;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
+
+const NONE: u8 = 0;
+const FREERIDE: u8 = 1;
+
+pub const KIND: Kind = Kind {
+    styles: &[
+        Style {
+            name: "None",
+            like: NONE,
+        },
+        Style {
+            name: "Freeride",
+            like: FREERIDE,
+        },
+        Style {
+            name: "Airbag",
+            like: FREERIDE,
+        },
+        Style {
+            name: "Tour",
+            like: FREERIDE,
+        },
+    ],
+    // All that the jacket needs, on which it lies.
+    pieces: &[(super::coat::NEEDS, make)],
+    paint,
+};
+
+pub fn worn(w: &Wearer) -> bool {
+    w.style(Part::Pack) != NONE
+}
+
+fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
+    let choice = look.part(Part::Pack);
+    let web = shade(choice.dyes[1].linear(), 0.8);
+    vec![
+        (
+            Slot::Pack,
+            Material::of(choice, Weave::Shell).folds(0.0016).gloss(0.08),
+        ),
+        (
+            Slot::PackTrim,
+            Material::plain(web, Weave::Shell).folds(0.).gloss(0.15),
+        ),
+    ]
+}
 
 const MIDDLE: Vec3 = Vec3::new(0., 1.262, -0.222);
 
@@ -49,8 +96,12 @@ fn carried(form: &Form, p: Vec3) -> Hold {
     back.mix(Hold::one(Bone::Pack), 0.25)
 }
 
-pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
-    let (gap, target) = match detail {
+fn make(w: &Wearer) -> Piece {
+    if !worn(w) {
+        return Piece::default();
+    }
+    let (form, coat) = (w.form, w.coat());
+    let (gap, target) = match w.detail {
         Detail::Close => (0.0150, 900),
         Detail::Near => (0.019, 560),
         Detail::Middle => (0.028, 360),
@@ -95,7 +146,7 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
         },
     );
     let away = |p: Vec3| coat.away(p);
-    let near = matches!(detail, Detail::Close | Detail::Near);
+    let near = w.detail.small();
     let lying = |p: Vec3, n: Vec3, slot: Slot| {
         let hold = if p.y < 1.13 {
             form.skirt_hold(p)
@@ -114,7 +165,7 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
             &away,
             &line,
             |t| 0.0215 + 0.0065 * bump((t - 0.55) / 0.5),
-            if near { 0.0105 } else { 0.020 },
+            if near { 0.0140 } else { 0.022 },
             false,
             |p, n, at| {
                 let mut c = lying(p, n, Slot::Pack);
@@ -215,8 +266,8 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
         out.band(
             &away,
             &web,
-            |_| 0.0080,
-            0.0050,
+            |_| 0.0090,
+            0.0090,
             false,
             |p, n, _| lying(p, n, Slot::PackTrim),
         );
@@ -244,5 +295,5 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
             c
         });
     }
-    out
+    out.sized(form)
 }
