@@ -5,7 +5,7 @@ use super::flight::{Flying, Glider, Landing, STEP, impact};
 use super::parts::{Garden, Hits, Jump, Lane, Part, Pipe, Rollers, Spot, Sweep, Turns};
 use crate::rails::Placed;
 use firn_sim::math::{
-    G, PI, asin, atan, clamp, cos, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt, tan,
+    G, PI, asin, atan, clamp, cos, fabs, fmax, fmin, lerp, pow, sin, smoothstep, sqrt, tan,
 };
 use serde::Deserialize;
 
@@ -392,7 +392,7 @@ impl Walk<'_> {
             from: z(lip) + 0.4 * knuckle,
             to: z(end) + 24.0,
             ease: [fmax(0.6 * knuckle, 3.0), 30.0],
-            form: form(slope.to_radians().tan()),
+            form: form(tan(slope.to_radians())),
         };
         if jump.hip != 0.0 {
             self.line.across.push(share(jump.hip, Form::Hip));
@@ -579,7 +579,7 @@ impl Walk<'_> {
             // Quintic ease: zero slope and zero curvature at both ends.
             let slope = (delta / length) * 30.0 * t * t * dt * dt;
             let d2 = (delta / (length * length)) * 60.0 * t * dt * (1.0 - 2.0 * t);
-            let curve = fabs(d2) / (1.0 + slope * slope).powf(1.5);
+            let curve = fabs(d2) / pow(1.0 + slope * slope, 1.5);
             self.swerve(self.angle, fabs(slope), curve);
         }
         for i in 0..steps {

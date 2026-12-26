@@ -4,14 +4,21 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub use libm::{
-    acos, asin, atan, atan2, cbrt, ceil, cos, exp, fabs, floor, fmax, fmin, log as ln, pow, sin,
-    sqrt, tan, tanh,
+    acos, asin, atan, atan2, cbrt, ceil, cos, exp, fabs, floor, fmax, fmin, hypot, log as ln, pow,
+    sin, sqrt, tan, tanh,
 };
 
 pub const PI: f64 = core::f64::consts::PI;
 pub const TAU: f64 = core::f64::consts::TAU;
 /// Standard gravity, m/s².
 pub const G: f64 = 9.81;
+
+/// `hypot` for the small numbers of the ground. The one in `libm` rounds the sum to 32 bits
+/// before the root, and is off in the last digit more often than those of the systems.
+pub fn hypotf(x: f32, y: f32) -> f32 {
+    let (x, y) = (f64::from(x), f64::from(y));
+    sqrt(x * x + y * y) as f32
+}
 
 /// How far along each of two segments they come closest.
 pub fn closest(a: [DVec3; 2], b: [DVec3; 2]) -> (f64, f64) {

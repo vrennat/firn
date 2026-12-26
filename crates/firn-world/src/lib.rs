@@ -1,6 +1,8 @@
 //! The mountains and parks of Firn. Positions are metres from the NW corner,
 //! heights ASL.
 #![forbid(unsafe_code)]
+// See `clippy.toml`.
+#![deny(clippy::disallowed_methods)]
 pub use firn_sim;
 pub mod course;
 mod generate;

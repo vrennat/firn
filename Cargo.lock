@@ -682,7 +682,6 @@ version = "0.1.0"
 dependencies = [
  "firn-sim",
  "glam",
- "libm",
  "ron",
  "serde",
  "tiff",

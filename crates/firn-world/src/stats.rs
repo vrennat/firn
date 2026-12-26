@@ -1,5 +1,6 @@
 //! Compare like resolutions (2 m) with equal weight per DEM crop.
 use crate::Relief;
+use firn_sim::math::{atan, hypot};
 use serde::{Deserialize, Serialize};
 #[derive(Default, Copy, Clone, Debug, Serialize, Deserialize)]
 pub struct Stats {
@@ -64,8 +65,8 @@ pub(crate) fn measure(h: &[f32], n: usize) -> Stats {
             let k = j * n + i;
             let delta = |d| (h[k + d] - h[k - d]) as f64 * 0.25;
             let chord = |d| ((h[k + d] - h[k]) + (h[k - d] - h[k])) as f64 * 0.5;
-            let grade = delta(1).hypot(delta(n));
-            let deg = grade.atan().to_degrees();
+            let grade = hypot(delta(1), delta(n));
+            let deg = atan(grade).to_degrees();
             s.slope[[15., 25., 35., 45., 55.].partition_point(|&a| deg >= a)] += 1.;
             if deg >= 55. {
                 s.cliff_fraction += 1.
