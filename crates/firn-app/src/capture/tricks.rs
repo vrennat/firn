@@ -4,6 +4,7 @@
 //! | Variable | Meaning |
 //! | --- | --- |
 //! | `TRICK` | Lane, part, turns to the right and forward, and when the stick is let go after the lip, s, or never. `/2` or `/2,1.1` behind it: grab 1 to 4, and when that is let go. More with `;` between |
+//! | `TAP` | One tap in all of them: when after the lip and how long, s, and how far to the right and forward |
 //! | `VIEW` | `chase`, the view of the game, or `beside` |
 //! | `EVERY` | Seconds from one picture to the next |
 //! | `HUD` | Set: one more picture of each, with its name and how it was landed |
@@ -55,6 +56,8 @@ pub(super) fn run(
         }
         None => None,
     };
+    let tap = set("TAP").unwrap_or_default();
+    let tap: Vec<f64> = tap.split(',').filter_map(|v| v.parse().ok()).collect();
     let tricks = set("TRICK").ok_or("set TRICK=lane,part,spin,flip")?;
     for text in tricks.split(';') {
         let read =
@@ -77,6 +80,10 @@ pub(super) fn run(
             until: until.copied().unwrap_or_default(),
             grab,
             told: None,
+            tap: match tap[..] {
+                [at, long, right, ahead] => Some(([right, ahead], [at, long])),
+                _ => None,
+            },
             pace: 1.,
             pop: true,
             push: 0.,

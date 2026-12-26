@@ -10,7 +10,10 @@
 //! at once. `TUNE='(tricks:(spread:1.4))'` tries other gains without a new build.
 //! `DETAIL=1` prints how each came down and `TRACE=1,0,0.85,0.5` one flight step by step:
 //! the stick to the right and forward, how far it goes over, and when it is let go.
-//! `LOG=file` skis approaches with recorded input instead.
+//! `LOG=file` skis approaches with recorded input instead, and `KEYS=1` is a player with
+//! a keyboard, see [`keys`].
+
+mod keys;
 
 use std::sync::Arc;
 
@@ -98,37 +101,55 @@ fn hit(place: &Mountain, line: usize, at: usize, speed: f64) -> Spawn {
     }
 }
 
-fn sites() -> Vec<Site> {
-    let find = |id: &str| mountain(id).expect("a place").clone();
-    let (nova, cinder) = (find("supernova"), find("cinderbank"));
-    let (park, firn) = (find("park"), find("firn"));
-    let free = |x: f64, z: f64, heading: DVec3, speed: f64| Spawn {
-        x,
-        z,
-        heading,
-        speed,
-    };
+/// The jumps that go by these names, of those `SITE` asks for.
+fn sites(names: &[&'static str]) -> Vec<Site> {
     let only = std::env::var("SITE").unwrap_or_default();
+    let mut worlds: Vec<(&str, Arc<World>)> = Vec::new();
     let mut sites = Vec::new();
-    let mut add = |name: &'static str, world: &Arc<World>, spawn: Spawn| {
+    for &name in names {
         if !name.to_lowercase().contains(&only.to_lowercase()) {
-            return;
+            continue;
         }
+        let id = match name {
+            "Big Bang" => "supernova",
+            "Flywheel, second hit" | "Flywheel, step down" => "cinderbank",
+            "Firn, natural lip" => "firn",
+            "The Abyss" => "skyline",
+            "The Cannonball" => "bigtop",
+            _ => "park",
+        };
+        let place = mountain(id).expect("a place");
+        if !worlds.iter().any(|(k, _)| *k == id) {
+            worlds.push((id, world(place, usize::from(id == "cinderbank"))));
+        }
+        let world = worlds.iter().find(|(k, _)| *k == id).unwrap().1.clone();
+        let spawn = match name {
+            "Flywheel, second hit" => hit(place, 1, 704, 19.0),
+            "Flywheel, step down" => hit(place, 1, 988, 19.0),
+            // Where the player took off on 25 December.
+            "Firn, natural lip" => Spawn {
+                x: 1229.0,
+                z: 1615.8,
+                heading: DVec3::new(-0.030, 0.0, 1.0),
+                speed: 25.7,
+            },
+            _ => part(&world, name),
+        };
         let setup = Setup::default();
         let mut site = Site {
             name,
-            world: world.clone(),
+            world,
             setup,
             size: 87.0,
             spawn,
             lip: 0.0,
             air: 0.0,
         };
-        let mut sim = start(world, spawn, setup, site.size);
+        let mut sim = start(&site.world, spawn, setup, site.size);
         let mut up = None;
         for tick in 0..12_000 {
             let input = Try::glide(1.0).press(f64::from(tick) * TICK, 1.0e9);
-            sim.step(&**world, &input);
+            sim.step(&*site.world, &input);
             let now = f64::from(tick) * TICK;
             let flying = sim.skier.skis.iter().all(|k| k.report.load <= 0.0);
             match up {
@@ -143,26 +164,7 @@ fn sites() -> Vec<Site> {
         }
         println!("{name}: lip at {:.2} s, {:.2} s of air", site.lip, site.air);
         sites.push(site);
-    };
-    let (nova_w, cinder_w) = (world(&nova, 0), world(&cinder, 1));
-    let (park_w, firn_w) = (world(&park, 0), world(&firn, 0));
-    add("Big Bang", &nova_w, part(&nova_w, "Big Bang"));
-    add(
-        "Flywheel, second hit",
-        &cinder_w,
-        hit(&cinder, 1, 704, 19.0),
-    );
-    add("Flywheel, step down", &cinder_w, hit(&cinder, 1, 988, 19.0));
-    add("Large table", &park_w, part(&park_w, "Large table"));
-    add("Medium table", &park_w, part(&park_w, "Medium table"));
-    add("Small table", &park_w, part(&park_w, "Small table"));
-    // Where the player took off on 25 December.
-    let way = DVec3::new(-0.030, 0.0, 1.0);
-    add(
-        "Firn, natural lip",
-        &firn_w,
-        free(1229.0, 1615.8, way, 25.7),
-    );
+    }
     sites
 }
 
@@ -335,7 +337,18 @@ fn main() {
     if let Ok(file) = std::env::var("LOG") {
         return logged(&file);
     }
-    let sites = sites();
+    if let Ok(kind) = std::env::var("KEYS") {
+        return keys::run(&kind);
+    }
+    let sites = sites(&[
+        "Big Bang",
+        "Flywheel, second hit",
+        "Flywheel, step down",
+        "Large table",
+        "Medium table",
+        "Small table",
+        "Firn, natural lip",
+    ]);
     let only = std::env::var("ONLY").ok();
     if let Ok(text) = std::env::var("TRACE") {
         return trace(&sites[0], &text);
@@ -509,7 +522,7 @@ fn logged(file: &str) {
         ));
     }
     println!(
-        "flight              place       | then                     | now: lip    speed air  | stick: from lip, held s, most | let go: left s, angle, rate | end: angle, rate, into m/s | result"
+        "flight              place       | then                     | now: lip    speed air  | stick: from lip, held s, most | let go: left s, angle, rate | end: angle, rate, into m/s | wobble | result"
     );
     let rows = share(&jobs, |(name, place, speed, then, site, inputs)| {
         // Real flight, not a hop over a roll before it.
@@ -518,6 +531,8 @@ fn logged(file: &str) {
         let (mut held, mut most) = (0.0, 0.0_f64);
         let mut open: Option<(f64, f64, f64)> = None;
         let (mut presses, mut pressed) = (0, false);
+        // How far they went over sideways or round on a way nobody pressed.
+        let (mut asked, mut wobble) = ([false; 2], [0.0_f64; 2]);
         let mut air = 0.0;
         let mut landed: Option<([f64; 2], [f64; 2])> = None;
         let mut popped = -9.0;
@@ -553,6 +568,10 @@ fn logged(file: &str) {
             if s.trick.on && landed.is_none() {
                 let axis = usize::from(s.trick.turned[1].abs() > s.trick.turned[0].abs());
                 let stick = [i.steer(), i.stance()];
+                for k in 0..2 {
+                    asked[k] |= stick[k].abs() > 0.35;
+                    wobble[k] = wobble[k].max(s.trick.turned[k].abs());
+                }
                 let axis = push.map_or(axis, |p| p.1);
                 if stick[axis].abs() > 0.35 {
                     push.get_or_insert((now - lip.unwrap_or(now), axis));
@@ -574,7 +593,7 @@ fn logged(file: &str) {
         let axis = push.map_or(0, |p| p.1);
         let lip_now = lip.unwrap_or(0.0);
         format!(
-            "{name:19} {place:11} | {then:18} {speed:4.1} {:4.2} | {lip_now:4.2} {fast:4.1} {air:4.2} {} | {} {:+5.2} {held:4.2} {most:4.2} x{presses} | {} | {:5.0} {:5.0} {:4.1} | {}",
+            "{name:19} {place:11} | {then:18} {speed:4.1} {:4.2} | {lip_now:4.2} {fast:4.1} {air:4.2} {} | {} {:+5.2} {held:4.2} {most:4.2} x{presses} | {} | {:5.0} {:5.0} {:4.1} | {:3} | {}",
             site.air,
             if pop { "pop" } else { "   " },
             ["spin", "flip"][axis],
@@ -587,6 +606,10 @@ fn logged(file: &str) {
             d(told.turned[axis]),
             d(told.rate[axis]),
             told.into,
+            (0..2)
+                .filter(|k| !asked[*k])
+                .map(|k| d(wobble[k]))
+                .fold(0.0, f64::max) as i32,
             match told.trick {
                 Some((trick, how)) => format!(
                     "{} {how:?}{}",
