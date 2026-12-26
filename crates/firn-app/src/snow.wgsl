@@ -140,12 +140,14 @@ fn partSnow(p:vec3f, spacing:f32)->f32 {
         let s=(dot(d,axis.xy)-axis.z)*axis.w;
         let beyond=abs(s-clamp(s,0.,32.))/axis.w;
         let across=dot(d,vec2f(axis.y,-axis.x));
-        if beyond>spacing+.12 || abs(across)>.21+spacing {continue;}
+        if beyond>1.3*spacing+.08 || abs(across)>.23+1.3*spacing {continue;}
         let j=clamp(i32(s),0,31);
         let row=mix(frame.skiContacts[i][2+j],frame.skiContacts[i][3+j],saturate(s-f32(j)));
         let off=across-row.x;
         let rim=max(beyond,abs(off)-row.z);
-        let amount=1.-smoothstep(.73*spacing,spacing+.078,rim);
+        // Every corner of a triangle that reaches over the ski has to go down
+        // with it, or the snow between them still cuts across.
+        let amount=1.-smoothstep(1.3*spacing,1.3*spacing+.078,rim);
         let surface=base.y+row.y+row.w*clamp(off,-row.z,row.z)-.005;
         y=min(y,p.y-amount*clamp(p.y-surface,0.,base.w));
     }

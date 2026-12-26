@@ -5,7 +5,7 @@ use crate::{
     render::{bind, texture},
 };
 use firn_sim::{snow::CELL, terrain::Terrain};
-use glam::{DVec2, IVec2, Vec3Swizzles, Vec4};
+use glam::{DVec2, DVec3, IVec2, Vec3Swizzles, Vec4};
 use std::ops::Range;
 use wgpu::{util::DeviceExt, *};
 
@@ -286,10 +286,15 @@ impl Clip {
         q: &Queue,
         hill: &dyn Terrain,
         view: View,
+        skier: DVec3,
         medium: bool,
     ) -> [Vec4; LEVELS] {
         self.first = usize::from(medium);
-        let centre = (view.eye + view.direction * 2.8).xz();
+        // The finest ring reaches 3 m. From behind it has to lie round the skis,
+        // or snow drawn twice as coarse cuts across them. Seen from further off
+        // it only leans that way, so that it never jumps.
+        let ahead = view.eye + view.direction * 2.8;
+        let centre = (ahead + (skier - ahead).clamp_length_max(6.)).xz();
         let mut levels = [Vec4::ZERO; LEVELS];
         for l in 0..LEVELS {
             let spacing = CELL * (1 << l) as f64;

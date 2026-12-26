@@ -744,7 +744,7 @@ impl Renderer {
         self.trails.step_frames = frame_units;
         self.grooves.step_frames = frame_units;
         let start = crate::shell::now();
-        let levels = self.clip.update(&g.queue, hill, view, self.cfg.medium);
+        let levels = (self.clip).update(&g.queue, hill, view, s.com, self.cfg.medium);
         let wiped = (self.trails).show(&g.queue, tiles, replaying);
         if wiped {
             self.grooves.reset();
