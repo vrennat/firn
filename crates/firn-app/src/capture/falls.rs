@@ -1,7 +1,7 @@
 //! Falls, one by one and always the same, to look at.
 //!
 //! `RUNS=a.csv,b.csv firn-app --capture falls --out DIR` skis logged runs again and
-//! writes down how each fall in them began, one file for each.
+//! writes down how each fall in them began, one file for each. Set NOW to use today’s gains, as for `jolts`.
 //!
 //! `FALL=DIR/a.ron,DIR/b.ron firn-app --capture fall --out DIR` lets the skier fall
 //! again from there and puts the pictures of a fall on one sheet:
@@ -99,21 +99,15 @@ pub(super) fn collect(out: &Path) -> Result<(), String> {
     for file in set("RUNS").ok_or("set RUNS")?.split(',') {
         let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
         let run = Run::parse(&text)?;
+        let skier = super::gains(&run);
         let h = &run.header;
-        let first = run.legs.first().ok_or("the run is empty")?.0.spawn;
-        let mut ride = match h.mountain()? {
-            Some((place, key)) => {
-                let world = load_or_build(&place, &key.preset(), &h.snow)?;
-                Ride::real_mountain(world, first, h.setup, h.skier.clone(), h.snow.clone())
-            }
-            None => Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone()),
-        };
+        let mut ride = run.ride(&skier)?;
         let name = Path::new(file).file_stem().unwrap_or_default();
         let name = name.to_string_lossy();
         let name = &name[name.len().saturating_sub(7)..];
         let mut lead: VecDeque<Snapshot> = VecDeque::new();
         for (start, inputs) in &run.legs {
-            ride.reset_sim(start.spawn, h.setup, h.skier.clone(), h.snow.clone());
+            ride.reset_sim(start.spawn, h.setup, skier.clone(), h.snow.clone());
             lead.clear();
             for input in inputs {
                 ride.advance(TICK, *input);
@@ -126,7 +120,7 @@ pub(super) fn collect(out: &Path) -> Result<(), String> {
                         place: h.place.clone(),
                         weather: h.mountain()?.map(|(_, key)| key.clone()),
                         setup: h.setup,
-                        skier: h.skier.clone(),
+                        skier: skier.clone(),
                         snow: h.snow.clone(),
                         time,
                         start: sim.toppled().ok_or("no fall")?,
