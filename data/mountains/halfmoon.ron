@@ -82,7 +82,8 @@
             deck: 6,
             ends: (9, 9),
         ),
-        // Upper-east transfer arena: a flowing curved hip leading into a 66-degree quarterpipe.
+        // Upper-east transfer arena: a flowing curved hip leading into a quarterpipe, whose bend
+        // is wide enough for the 17 to 20 m/s at which one gets there.
         (
             name: "Canyon Hip",
             at: (340, 86, 1834.43),
@@ -95,11 +96,11 @@
         ),
         (
             name: "Deck Quarter",
-            at: (340, 184, 1803.50),
+            at: (340, 150, 1814.25),
             bearing: 180,
             pitch: 17.5,
             form: Quarter(width: 24, floor: 16),
-            wall: (height: 4.8, radius: 6.0, steep: 66, ease: 1.4, lip: 0.3),
+            wall: (height: 5.5, radius: 10, steep: 55, ease: 1.4, lip: 0.3),
             deck: 8,
             ends: (12, 12),
         ),
@@ -155,7 +156,7 @@
             name: "Quarter Deck",
             note: "Launch the canyon hip into a 5 m quarterpipe, or drop left to the plaza rails",
             at: (340, 56),
-            line: [(340, 86), (340, 184), (340, 218)],
+            line: [(340, 86), (340, 150), (340, 218)],
             run: Some((width: 12, bank: 0, even: 12, groomed: true, clear: Some(28))),
         ),
     ],

@@ -52,7 +52,7 @@
                 ],
             ),
             (
-                name: "Ski Cross", tagline: "Progressive whoops, sweeping super-berms, hips and a table finale", level: Blue, x: 704, half: 20, drop: 122,
+                name: "Ski Cross", tagline: "Progressive whoops, sweeping super-berms, hips and a long gap", level: Blue, x: 704, half: 20, drop: 122,
                 parts: [
                     Slope(14, 34),
                     Rollers((name: "Gate whoops", count: 4, pitch: 8.5, beat: 1.2, lift: 0.72, build: 0.45)),
@@ -66,10 +66,9 @@
                     Slope(9.5, 20),
                     Jump((name: "Cross gap", lip: 10, air: 1.1, soft: 0.6, width: 5, hollow: 1.1)),
                     Sweep((name: "Finish sweep", pitch: 8.5, to: 0.0, length: 52, bank: 32, wide: Some(9.0))),
-                    Slope(8.0, 14),
-                    Turns((name: "Finish berms", count: 2, pitch: 6.5, bank: 20, sweep: 36, wide: Some(11.0), mirror: true)),
-                    Slope(5.0, 26),
-                    Slope(-5, 44),
+                    Slope(4, 16),
+                    // Two more berms at this speed would end 400 m past the edge of the map.
+                    Slope(-12, 90),
                 ],
             ),
         ],

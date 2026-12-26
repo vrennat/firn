@@ -93,9 +93,10 @@
                     Slope(11.5, 20),
                     Jump((name: "Whiplash spine", lip: 10.5, air: 1.35, soft: 0.75, width: 5.5, spine: 22)),
                     Sweep((name: "Whiplash center", pitch: 10.0, to: 0.0, length: 46, bank: 32, wide: Some(8.5))),
-                    Slope(4, 34),
-                    Slope(-3, 20),
-                    Wall((name: "Loop wall", width: 8, bend: 10, steep: 62, reach: 0.62)),
+                    // A climb that takes the speed off, or the wall throws one onto its deck.
+                    Slope(1, 44),
+                    Slope(-8, 44),
+                    Wall((name: "Loop wall", width: 8, bend: 10, steep: 66, reach: 0.72)),
                 ],
             ),
         ],
