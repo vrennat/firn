@@ -1541,6 +1541,8 @@ struct Spun {
     turned: f64,
     /// How far the hips came down behind the boots, along the slope, m.
     behind: f64,
+    /// Where they came down across the hill, m.
+    aside: f64,
 }
 
 fn spin_off_a_lip(setup: Setup, held: f64) -> Spun {
@@ -1555,6 +1557,7 @@ fn spin_off_a_lip(setup: Setup, held: f64) -> Spun {
         fell: false,
         turned: 0.0,
         behind: 0.0,
+        aside: 0.0,
     };
     while landed < 1.5 && sim.fall().is_none() {
         let past = sim.snapshot().com.z > -1.5;
@@ -1572,6 +1575,7 @@ fn spin_off_a_lip(setup: Setup, held: f64) -> Spun {
                 let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
                 spun.turned = s.trick.turned[0].to_degrees();
                 spun.behind = (feet - s.pelvis.p).dot(down);
+                spun.aside = s.com.x;
             }
         }
         assert!(air < 6.0, "never came down");
@@ -1590,6 +1594,45 @@ fn a_spin_comes_down_square_to_a_steep_slope() {
         assert!(turned > 150.0, "held {held} s: only {turned:.0} degrees");
         assert!(behind < 0.45, "held {held} s: hips {behind:.2} m behind");
     }
+}
+
+/// The storm day blows from every side here. It is felt in the air, and still leaves a
+/// spin that works by itself alone.
+#[test]
+fn a_storm_moves_a_spin_but_does_not_throw_it() {
+    let mut presets = firn_sim::weather::presets().into_iter();
+    let storm = presets.find(|w| w.name == "Storm day").expect("a storm");
+    let storm = Setup::in_weather(SkiPreset::default(), &storm);
+    let speed = storm.wind.length();
+    assert!(
+        speed > 8.0 && storm.gusts > 0.4,
+        "{speed:.1} m/s is no storm"
+    );
+    let calm = spin_off_a_lip(Setup::default(), 2.0);
+    assert!(!calm.fell, "fell without any wind");
+    let mut felt = 0.0f64;
+    for way in [DVec3::X, DVec3::NEG_X, DVec3::Z, DVec3::NEG_Z] {
+        for seed in 0..3 {
+            let setup = Setup {
+                wind: way * speed,
+                seed,
+                ..storm
+            };
+            let Spun {
+                fell,
+                turned,
+                aside,
+                ..
+            } = spin_off_a_lip(setup, 2.0);
+            let moved = aside - calm.aside;
+            println!(
+                "wind {way}, seed {seed}: turned {turned:.0}, {moved:+.2} m aside, fell: {fell}"
+            );
+            felt = felt.max(moved.abs());
+            assert!(!fell, "wind {way}, seed {seed}: thrown by the wind");
+        }
+    }
+    assert!(felt > 0.1, "a storm moves them {felt:.2} m");
 }
 
 /// Drops of 2 to 20 m onto flat to steep, on firm snow and in powder. A higher drop onto
