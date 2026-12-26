@@ -130,11 +130,21 @@ fn freshPrint(s: Slice) -> vec4f {
             // The fan is raised in the cells. Draw the smaller crumbs
             // on top, only in proportion to the snow deposited here.
             let heap = min(1., -s.contact.x * 280.);
-            let bits = smoothstep(.32, .88, lumps(s.pos.xy, 5.));
-            return vec4f(0., heap * w * (.18 + .74 * bits), 0., w);
+            let chips = lumps(s.pos.xy, 3.);
+            let clods = smoothstep(.26, .78, lumps(s.pos.xy, 10.) + .32*(chips-.5));
+            let rough = heap*w*clods;
+            // Shallow hollows between the heaps pick up skylight.
+            return vec4f(0., rough, .79+.12*heap*w*(1.-clods), w);
         }
-        let wash = w*w*(.7+.3*lumps(s.pos.xy, 7.));
-        return vec4f(sqrt(min(.005,s.contact.x)/.38)*wash, 0., .79+.043*wash, wash);
+        // Cut in the middle, with a soft broken lip where the wave
+        // leaves crumbs on either shoulder. The sun lights the facing lip.
+        let grain = lumps(s.pos.xy, 7.);
+        let wash = w*w*(.7+.3*grain);
+        let side = abs(dot(s.local,s.across.xy))/width;
+        let lip = smoothstep(.35,.72,side)*(1.-smoothstep(.73,1.,r));
+        let loose = lip*(.12+.41*grain)*smoothstep(.003,.022,s.contact.x);
+        return vec4f(sqrt(min(.006,s.contact.x)/.38)*wash, loose,
+            .79+.07*wash, max(wash,lip));
     }
     if s.kind > 1.5 {
         return smear(s);
