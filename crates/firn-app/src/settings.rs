@@ -1208,6 +1208,20 @@ mod tests {
     }
 
     #[test]
+    fn removed_place_and_pins_are_ignored_cleanly() {
+        let pin = "(x: 1500.0, z: 900.0, heading: (0.0, 0.0, 1.0), speed: 0.0)";
+        let saved = format!(
+            "(schema_version: 1, place: \"sunbowl\", drop_index: 3, \
+             drops: {{\"timberwolf\": 2, \"firn\": 4}}, \
+             pins: {{\"bigtop\": {pin}, \"firn\": {pin}}})"
+        );
+        let s = UserSettings::from_ron_recover(&saved);
+        assert_eq!((s.place.as_str(), s.drop_index), ("firn", 0));
+        assert!(s.mountain().is_some());
+        assert_eq!(s.pins["firn"].x, 1500.0);
+    }
+
+    #[test]
     fn future_settings_are_not_overwritten_by_this_build() {
         let storage = MemoryStorage::default();
         let future = "(schema_version: 55, fov: 63.0, future_mode: true)";

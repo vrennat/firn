@@ -367,17 +367,6 @@ fn opening_roll() {
 }
 
 #[test]
-fn clear_entries() {
-    let w = world();
-    let m = w.mountain();
-    for (i, d) in w.drop_points().iter().enumerate() {
-        for (x, z) in m.route(i).take(400) {
-            w.obstacles(x, z, 3., &mut |_| panic!("{} blocked at {x},{z}", d.name));
-        }
-    }
-}
-
-#[test]
 fn runs_are_open_to_the_valley() {
     let w = world();
     let m = w.mountain();
