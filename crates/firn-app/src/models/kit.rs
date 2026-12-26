@@ -134,12 +134,15 @@ fn subdivided_sphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
 pub struct Kit {
     pub mesh: PropMesh,
     pub rng: Pcg32,
+    /// Seen from afar: blobs with a quarter of the triangles.
+    pub coarse: bool,
 }
 impl Kit {
     pub fn new(seed: u64) -> Self {
         Self {
             mesh: PropMesh::default(),
             rng: Pcg32::new(seed, 457),
+            coarse: false,
         }
     }
     pub fn range(&mut self, a: f32, b: f32) -> f32 {
@@ -392,7 +395,7 @@ impl Kit {
     /// Smooth organic snow pillow or foliage cushion (subdivided sphere with soft lumpy
     /// contour and smooth vertex normals — no sharp low-poly origami facets).
     pub fn blob(&mut self, mid: Vec3, size: Vec3, top: Colour, low: Colour) {
-        let (unit_verts, tris) = subdivided_sphere(1);
+        let (unit_verts, tris) = subdivided_sphere(usize::from(!self.coarse));
         let p1 = self.range(0.0, std::f32::consts::TAU);
         let p2 = self.range(0.0, std::f32::consts::TAU);
         let mut pts = Vec::with_capacity(unit_verts.len());
