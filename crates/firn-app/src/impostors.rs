@@ -61,7 +61,10 @@ pub fn oct_blend(dir: Vec3) -> ([(usize, usize); 3], [f32; 3]) {
     let fx = gx - ix as f32;
     let fy = gy - iy as f32;
     if fx + fy <= 1.0 {
-        ([(ix, iy), (ix + 1, iy), (ix, iy + 1)], [1.0 - fx - fy, fx, fy])
+        (
+            [(ix, iy), (ix + 1, iy), (ix, iy + 1)],
+            [1.0 - fx - fy, fx, fy],
+        )
     } else {
         (
             [(ix + 1, iy + 1), (ix + 1, iy), (ix, iy + 1)],
@@ -237,7 +240,8 @@ fn bake_view(
                 let (rgb, snow, ao) = if is_foliage {
                     let u = vs[0].uv[0] * w0 + vs[1].uv[0] * q.x + vs[2].uv[0] * q.y;
                     let v = vs[0].uv[1] * w0 + vs[1].uv[1] * q.x + vs[2].uv[1] * q.y;
-                    let (fa_rgb, alpha, fd_snow) = sample_foliage_cpu(foliage_masks, fol_layer, u, v);
+                    let (fa_rgb, alpha, fd_snow) =
+                        sample_foliage_cpu(foliage_masks, fol_layer, u, v);
                     if alpha < 0.38 {
                         continue;
                     }
@@ -256,7 +260,11 @@ fn bake_view(
                     // Store bare pine under-color in albedo and normal-weighted snow cover in detail.w
                     // so per-tree shedding reveals pine and side views match LOD 0 brightness.
                     let snow = (0.78 + 0.22 * n.y.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                    ([0.012, 0.074, 0.056], snow, (vert_ao * 0.92).clamp(0.45, 1.0))
+                    (
+                        [0.012, 0.074, 0.056],
+                        snow,
+                        (vert_ao * 0.92).clamp(0.45, 1.0),
+                    )
                 } else if is_bark {
                     let rgb = [vc[0] * 0.88, vc[1] * 0.81, vc[2] * 0.76];
                     let snow = (vc[3].max(0.0) * (0.42 + n.y + 0.20)).clamp(0.0, 1.0);
@@ -499,7 +507,10 @@ mod tests {
                         hit_self = true;
                     }
                 }
-                assert!(hit_self, "cell ({ix},{iy}) did not map back to itself: {cells:?} {weights:?}");
+                assert!(
+                    hit_self,
+                    "cell ({ix},{iy}) did not map back to itself: {cells:?} {weights:?}"
+                );
                 let (albedo, detail) = bake_view(&mesh, dir, &masks);
                 let opaque = albedo.iter().filter(|p| p[3] >= 128).count();
                 let snowy = albedo
@@ -512,9 +523,18 @@ mod tests {
                     .zip(detail.iter())
                     .filter(|(a, d)| a[3] >= 128 && d[3] < 80)
                     .count();
-                assert!(opaque > 400, "shape {shape} cell ({ix},{iy}) too sparse: {opaque}");
-                assert!(snowy > 80, "shape {shape} cell ({ix},{iy}) missing snow: {snowy}");
-                assert!(green > 80, "shape {shape} cell ({ix},{iy}) missing needles: {green}");
+                assert!(
+                    opaque > 400,
+                    "shape {shape} cell ({ix},{iy}) too sparse: {opaque}"
+                );
+                assert!(
+                    snowy > 80,
+                    "shape {shape} cell ({ix},{iy}) missing snow: {snowy}"
+                );
+                assert!(
+                    green > 80,
+                    "shape {shape} cell ({ix},{iy}) missing needles: {green}"
+                );
             }
         }
     }

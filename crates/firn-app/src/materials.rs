@@ -110,11 +110,7 @@ pub fn sample_foliage_cpu(
         let b = f32::from(s01[i]) + (f32::from(s11[i]) - f32::from(s01[i])) * tx;
         (a + (b - a) * ty) / 255.0
     };
-    (
-        [bilerp(0), bilerp(1), bilerp(2)],
-        bilerp(3),
-        bilerp(4),
-    )
+    ([bilerp(0), bilerp(1), bilerp(2)], bilerp(3), bilerp(4))
 }
 
 /// Bakes only the lightweight CPU foliage masks (used by unit tests without a GPU).

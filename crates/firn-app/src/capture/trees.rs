@@ -84,8 +84,12 @@ fn tree_bbox(view: View, tree: &Obstacle, width: u32, height: u32) -> Box2 {
         }
     }
     let pad = 8.0;
-    let x0 = (min_x - pad).floor().clamp(0.0, width.saturating_sub(1) as f32) as u32;
-    let y0 = (min_y - pad).floor().clamp(0.0, height.saturating_sub(1) as f32) as u32;
+    let x0 = (min_x - pad)
+        .floor()
+        .clamp(0.0, width.saturating_sub(1) as f32) as u32;
+    let y0 = (min_y - pad)
+        .floor()
+        .clamp(0.0, height.saturating_sub(1) as f32) as u32;
     let x1 = (max_x + pad).ceil().clamp(x0 as f32 + 1.0, width as f32) as u32;
     let y1 = (max_y + pad).ceil().clamp(y0 as f32 + 1.0, height as f32) as u32;
     Box2 { x0, y0, x1, y1 }
@@ -219,7 +223,8 @@ pub(super) fn run(
                 let az_deg = span_deg * i as f64 / steps.max(1) as f64;
                 let az = az_deg.to_radians();
                 let horiz = dist * elev.cos();
-                let eye = center + DVec3::new(horiz * az.sin(), dist * elev.sin(), -horiz * az.cos());
+                let eye =
+                    center + DVec3::new(horiz * az.sin(), dist * elev.sin(), -horiz * az.cos());
                 let dir = (center - eye).normalize();
                 views.push((
                     dist,
@@ -541,7 +546,17 @@ pub(super) fn run(
     eprintln!("  Top 15 jumps by err_diff_rms:");
     eprintln!(
         "  {:>5} {:>6} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>7} {:>6} {:>6}",
-        "frame", "dist", "azim", "elev", "px", "err_df", "excess", "s_norm", "s_ref", "lumaB", "covR"
+        "frame",
+        "dist",
+        "azim",
+        "elev",
+        "px",
+        "err_df",
+        "excess",
+        "s_norm",
+        "s_ref",
+        "lumaB",
+        "covR"
     );
     for r in ranked.iter().take(15) {
         eprintln!(
