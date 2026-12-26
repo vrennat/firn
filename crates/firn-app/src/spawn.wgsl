@@ -6,6 +6,7 @@
 struct Config {
     eye: vec4f,
     counts: vec4f,
+    // x: size of the falling flakes, 1 in a storm; z: how much of the spray hangs in the air.
     wind: vec4f,
     windDir: vec4f,
     // The skier's hip and head, from the eye. w: 1 if there is a skier to see, and how far around
@@ -424,7 +425,8 @@ fn thrown(i: u32, copies: u32) {
     // Two depth layers: near sharp flakes (12 m) and mid soft flakes (30 m).
     let swirl = vec2f(cos(time * 0.7 + r.y * 20.), sin(time * 0.6 + r.x * 17.)) * 0.65;
     let share = vec2f(.7 + .4 * sin(r.x + 1.), .7 + .4 * cos(r.z + 1.));
-    let fall = -1.65 - r.y * 0.9;
+    // Large ones sink slowly.
+    let fall = (-1.65 - r.y * 0.9) * (1.3 - .3 * cfg.wind.x);
     // How far it came, not how fast it goes times the time: every gust would move
     // all of the snow by the whole run.
     let gone = vec3f(cfg.windDir.zw * share + swirl, fall * time).xzy;
@@ -432,7 +434,7 @@ fn thrown(i: u32, copies: u32) {
     let nearLayer = (i & 1u) == 0u;
     let box = select(30., 12., nearLayer);
     let p = (fract(r + (gone - cfg.eye.xyz) / box) - .5) * box;
-    let radius = select(.010 + .010 * r.y, .005 + .006 * r.y, nearLayer);
+    let radius = select(.010 + .010 * r.y, .005 + .006 * r.y, nearLayer) * cfg.wind.x;
     emit(Flake(vec4f(p, radius), vec4f(select(.66, .86, nearLayer), SNOWFALL, r.x, 0.), vec4f(flow, 0.)));
 }
 

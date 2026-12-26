@@ -852,8 +852,9 @@ fn still_air(settings: &UserSettings) -> bool {
 
 fn build_setup(settings: &UserSettings, preset: &WeatherPreset) -> Setup {
     let mut setup = Setup::in_weather(settings.ski, preset);
-    // Every drop has its own squalls, and has the same ones again on the next try.
-    setup.seed += settings.drop_index as u64;
+    // Every drop of every mountain has its own squalls, and the same again on the next try.
+    let place: u64 = settings.place.bytes().map(u64::from).sum();
+    setup.seed += 16 * place + settings.drop_index as u64;
     if still_air(settings) {
         setup.wind = DVec3::ZERO;
         setup.sky.change = 0.0;

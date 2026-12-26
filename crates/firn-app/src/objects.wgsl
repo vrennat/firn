@@ -71,7 +71,7 @@ fn slopeOf(packed: f32) -> vec2f {
     let blows = gust(origin.xz);
     // Pennant cloth flutter on bamboo lip/cliff markers (`0 < atlas.y < 0.6`).
     if atlas.y > 0. && atlas.y < .6 && pos.x > .05 {
-        let rate = 7.5 + frame.air.y * .65;
+        let rate = 7.5 + windSpeed * .65;
         let wave = sin(frame.eye.w * rate - pos.x * 8.2 + atlas.w)
             + .45 * sin(frame.eye.w * (rate * 1.63) - pos.x * 14.5 + atlas.w * 1.7);
         localPos.z += wave * pos.x * (.022 + .0045 * min(windSpeed * blows, 24.));
@@ -96,14 +96,14 @@ fn slopeOf(packed: f32) -> vec2f {
     } else {
         var xz = rot * localPos.xz;
         let bend = .75 + .14 * min(windSpeed * blows, 24.);
-        let osc = sin(frame.eye.w * (1.52 + .06 * min(frame.air.y, 15.)) + atlas.w + pos.y)
+        let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
             + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
         let h2 = max(0., pos.y) * max(0., pos.y);
         let flex = vertMeta.y;
         // A branch has the length it has. Wind and skiers turn it about the trunk, most of
         // that near the root, so that no part of it is pulled away from the rest.
         let lever = length(xz);
-        var yaw = sin(frame.eye.w * (4.1 + .15 * min(frame.air.y, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
+        var yaw = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
             * .0052 * bend * flex * max(atlas.y, 0.) / max(lever, .12);
         var over = vec3f(0.);
         let small = 1. - smoothstep(SMALL.x, SMALL.y, origin.w);

@@ -34,6 +34,9 @@ pub struct Now {
     pub sea: f64,
 }
 
+/// The falling snow is at most this much thicker in a gust.
+#[cfg(test)]
+const CURTAIN: f64 = 1.4;
 /// Light lost in that sea, per metre.
 pub const SEA: f64 = 0.0105;
 
@@ -77,8 +80,9 @@ impl Outlook {
 
 impl Now {
     /// How fast light is lost on its way through the falling snow and the cloud, per
-    /// metre. In the worst squall a skier at 30 m/s still sees more than half the
-    /// contrast of what comes in two seconds.
+    /// metre. `curtain` in `light.wgsl` makes up to [`CURTAIN`] times that of it where a
+    /// gust is. In the worst squall a skier at 30 m/s still sees half the contrast of
+    /// what comes in two seconds.
     pub fn thickness(&self) -> f64 {
         0.0002 * self.murk + (0.0012 + 0.0064 * self.snow) * self.snow
     }
@@ -116,7 +120,7 @@ mod tests {
                 }
                 for now in &all {
                     let sea = if now.sea > 0.0 { SEA } else { 0.0 };
-                    let left = exp(-(now.thickness() + sea) * 60.0);
+                    let left = exp(-(CURTAIN * now.thickness() + sea) * 60.0);
                     assert!(left > 0.5, "{}: {left} of the contrast", preset.name);
                 }
             }

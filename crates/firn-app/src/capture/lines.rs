@@ -4,7 +4,7 @@
 //! that many frames at each place. `STEP=metres` moves the places closer,
 //! `ONLY=metres` takes one of them, `SPEED=m/s` sets the pace, `LIGHT=0..4` the
 //! time of day, `WEATHER=0..` the conditions and `WHEN=s` a moment of them, at which
-//! the weather then stands still.
+//! the sky then stands still over the mean wind.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{game::loader::load_or_build, settings::TimeOfDay};
 use firn_sim::{
@@ -61,7 +61,6 @@ pub(super) fn run(
             cloud,
             sea,
         } = setup.weather(when);
-        setup.wind = setup.air().steady(when);
         setup.sky = Outlook {
             murk,
             snow,

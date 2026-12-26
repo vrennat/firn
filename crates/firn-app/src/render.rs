@@ -3,7 +3,7 @@ mod contact;
 use crate::{camera::View, character::Bone, ride::Ride};
 use firn_sim::{
     air::WAVES,
-    math::Pcg32,
+    math::{Pcg32, smoothstep},
     snapshot::Snapshot,
     snow::{Parcel, Thrown},
     terrain::ObstacleKind,
@@ -352,6 +352,9 @@ fn brushed(s: &Snapshot, world: Option<&firn_world::World>) -> Vec<(glam::DVec3,
     hits.map(|(p, amp)| (foot(p), amp)).collect()
 }
 
+/// So much murk hides the sun that nothing has a shadow. The end of `veiled` in light.wgsl.
+const SHADOWLESS: f32 = 0.7;
+
 /// Snow that comes off a branch: `mass` kg at a place, on its way with `velocity`.
 fn shed(time: f64, at: DVec3, velocity: DVec3, mass: f64, wide: f64) -> (f64, Thrown) {
     let edge = [at - DVec3::X * wide, at + DVec3::X * wide];
@@ -376,7 +379,7 @@ fn shed(time: f64, at: DVec3, velocity: DVec3, mass: f64, wide: f64) -> (f64, Th
 fn shaken(ride: &Ride, s: &Snapshot, since: f64, out: &mut Vec<(f64, Thrown)>) {
     const OFTEN: f64 = 0.25;
     let step = (s.time / OFTEN).floor();
-    if step == (since / OFTEN).floor() || ride.air().steady(s.time).length() < 4. {
+    if step == (since / OFTEN).floor() || ride.air().mean.length() * ride.air().swell(s.time) < 4. {
         return;
     }
     let air = ride.air();
@@ -657,7 +660,7 @@ impl Renderer {
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
         let air = ride.air();
-        let steady = air.steady(s.time);
+        let swell = air.swell(s.time);
         // The wardrobe has clear daylight, whatever the weather outside.
         let weather = match self.model {
             Some(_) => Now::default(),
@@ -672,7 +675,7 @@ impl Renderer {
         self.cfg.snowfall = weather.snow as f32;
         self.cfg.spindrift = match self.model {
             Some(_) => 0.,
-            None => ((steady.length() as f32 - 4.) / 10.).clamp(0., 1.),
+            None => (((air.mean.length() * swell) as f32 - 4.) / 10.).clamp(0., 1.),
         };
         // Another hill, or new snow on this one: nothing drawn so far is right.
         let moved = std::mem::replace(&mut self.ground, ride.ground()) != ride.ground();
@@ -723,6 +726,8 @@ impl Renderer {
         let wide = crate::camera::lens::cover(lens).recip();
         let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
         let wind = ride.wind(s.com, s.time);
+        // Flakes cling together in still air, and wind breaks them up.
+        self.particles.flake = 2.1 - 1.1 * smoothstep(2., 7., air.mean.length()) as f32;
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
@@ -871,8 +876,8 @@ impl Renderer {
             lens,
             look: Vec4::new(
                 offset as f32,
-                steady.x as f32,
-                steady.z as f32,
+                air.mean.x as f32,
+                air.mean.z as f32,
                 self.light.trees,
             ),
             lamps: self.objects.scenery.nearest_lamps(view.eye, storm, night),
@@ -880,7 +885,7 @@ impl Renderer {
             beam,
             shot: Vec4::ZERO,
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
-            air: Vec4::new(air.gusts as f32, air.mean.length() as f32, 0., 0.),
+            air: Vec4::new(air.gusts as f32, swell as f32, 0., 0.),
             weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),
             sea: sea.map_or(Vec4::ZERO, |top| Vec4::new(top as f32, SEA as f32, 0., 0.)),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
@@ -947,7 +952,7 @@ impl Renderer {
         );
         let shadow_slots = [0u32, 1, 18];
         let shadow_rings = [3usize, 5, 6];
-        for i in 0..3 {
+        for i in (0..3).filter(|_| storm < SHADOWLESS) {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(shadow_slots[i])),
                 depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),

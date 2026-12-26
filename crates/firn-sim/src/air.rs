@@ -76,15 +76,15 @@ impl Air {
         })
     }
 
-    /// The wind between a gust and a lull, m/s. Over a minute or so it picks up and
-    /// dies down.
-    pub fn steady(&self, time: f64) -> DVec3 {
-        self.mean * swell(self.change, self.seed, time)
+    /// How many times the mean wind blows, gusts aside. Over a minute or so it picks up
+    /// and dies down.
+    pub fn swell(&self, time: f64) -> f64 {
+        swell(self.change, self.seed, time)
     }
 
     /// The wind at a place and time, m/s.
     pub fn at(&self, p: DVec3, time: f64) -> DVec3 {
-        let steady = self.steady(time);
+        let steady = self.mean * self.swell(time);
         if self.gusts == 0.0 {
             return steady;
         }

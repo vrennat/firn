@@ -39,6 +39,8 @@ const VEIL: f64 = 7.;
 pub struct Particles {
     /// How far the wind has carried the falling snow, m, to the east and south.
     pub blown: DVec2,
+    /// How large its flakes are, 1 in a storm.
+    pub flake: f32,
     pub looks: SprayLooks,
     seeds: Buffer,
     indirect: Buffer,
@@ -243,6 +245,7 @@ impl Particles {
         };
         Self {
             blown: Default::default(),
+            flake: 1.,
             looks: Default::default(),
             puff: make("puff", "puff_paint", &soft_lit, soft, None, 1),
             shadow: make(
@@ -367,7 +370,7 @@ impl Particles {
                 flakes as f32,
                 count as f32,
             ),
-            Vec4::new(0., 0., c.plume, 0.),
+            Vec4::new(self.flake, 0., c.plume, 0.),
             Vec4::new(wind.x, wind.z, self.blown.x as f32, self.blown.y as f32),
             from_eye(subject.hip).extend(1.),
             from_eye(subject.head).extend(subject.clear as f32),
