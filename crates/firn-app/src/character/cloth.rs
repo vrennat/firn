@@ -39,8 +39,8 @@ const SETTLE: usize = 90;
 /// all that is sewn to it, kg/m².
 const PUSH: f32 = 0.5 / 1.6;
 const GRAVITY: f32 = 9.81;
-/// How far the wind presses the skirt in, m. Trousers lie under it.
-const PRESS: f32 = 0.009;
+/// How far the wind presses the skirt in, m. Trousers lie close under it.
+const PRESS: f32 = 0.002;
 
 /// How one kind of cloth moves. What the numbers mean is in `data/cloth.ron`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
@@ -76,7 +76,8 @@ pub struct Blown {
     /// where they have got to, rad, and how far the cloth fills with air, m.
     ripple: [Vec4; 2],
     /// Top and lower edge of the skirt on the 1.80 m skier, size of the body
-    /// against that one, and whether a pack lies on the jacket.
+    /// against that one, and whether a pack lies on the jacket. A size of 0 leaves
+    /// all cloth as the bones hold it.
     span: Vec4,
 }
 
@@ -141,6 +142,8 @@ pub(super) struct Cloth {
     span: [f32; 2],
     has_scarf: bool,
     pack: bool,
+    /// So far off that nobody sees the skirt swing or a sleeve ripple.
+    far: bool,
     last: Option<Last>,
     ring: Swing<POINTS>,
     scarf: Swing<SCARF>,
@@ -175,6 +178,7 @@ impl Cloth {
             skirt: skirt.map(|s| Box::new(s.0)),
             has_scarf: name(Part::Scarf) == "Long",
             pack: name(Part::Pack) != "None",
+            far: false,
             last: None,
             ring: Swing::still([Vec3::ZERO; POINTS]),
             scarf: Swing::still([Vec3::ZERO; SCARF]),
@@ -188,6 +192,15 @@ impl Cloth {
     /// The wind over the head, m/s, for the hair.
     pub fn over_head(&self) -> DVec3 {
         self.flow[Bone::Head.idx()].as_dvec3()
+    }
+
+    /// Leaves out what is not seen from afar. Coming near, the cloth hangs in the
+    /// wind at once.
+    pub fn stay_far(&mut self, far: bool) {
+        if self.far && !far {
+            self.last = None;
+        }
+        self.far = far;
     }
 
     fn body(&self, skel: &Skeleton, world: &[RigidTransform; BONE_COUNT], com: DVec3) -> Body {
@@ -359,7 +372,7 @@ impl Cloth {
         let [hips, neck] = [mix(a.body.hips, b.body.hips), mix(a.body.neck, b.body.neck)];
         let up = (neck - hips).normalize_or(Vec3::Y);
 
-        if self.skirt.is_some() && self.fabrics[0].loose > 0. {
+        if self.skirt.is_some() && !self.far && self.fabrics[0].loose > 0. {
             let fabric = self.fabrics[0];
             // Air that comes from below fills the jacket.
             let rising = way.dot(up);
@@ -396,14 +409,9 @@ impl Cloth {
                     force -= off * (back * taut);
                     force -= (v - carried) * (2. * 0.24 * fabric.stiff * taut.sqrt());
                     let v = v + force * H;
-                    let mut at = self.ring.at[i] + v * H;
-                    // Never through what is under it, nor farther than it is wide.
-                    let off = (at - home).clamp_length_max(loose * 1.5);
-                    let deep = off.dot(out);
-                    at = home + off + out * (-PRESS * share - deep).max(0.);
-                    at.y = at.y.max(floors.ring[c]);
+                    let off = self.ring.at[i] + v * H - home;
                     self.ring.speed[i] = v;
-                    self.ring.at[i] = at;
+                    self.ring.at[i] = home + off.clamp_length_max(loose * 1.5);
                 }
             }
             // Cloth folds but does not stretch: down from the belt, and around.
@@ -433,6 +441,12 @@ impl Cloth {
                 }
             }
             for i in 0..POINTS {
+                // Never through what is under it.
+                let (r, c) = (i / COLUMNS, i % COLUMNS);
+                let out = b.body.out[r][c];
+                let at = &mut self.ring.at[i];
+                *at += out * (-PRESS - (*at - held(r + 1, c)).dot(out)).max(0.);
+                at.y = at.y.max(floors.ring[c]);
                 self.ring.speed[i] += (self.ring.at[i] - old[i]) / H;
                 self.ring.speed[i] = self.ring.speed[i].clamp_length_max(25.);
             }
@@ -584,6 +598,9 @@ impl Cloth {
     }
 
     fn blown(&self, hips: Quat, size: f32, t: f32) -> Blown {
+        if self.far {
+            return Blown::default();
+        }
         let own = hips.conjugate();
         let mut skirt = [[Vec4::ZERO; COLUMNS]; ROWS];
         if self.skirt.is_some() {
@@ -599,7 +616,7 @@ impl Cloth {
                 let f = self.fabrics[i];
                 // Beats run over the cloth at about 1.5 m/s.
                 let close = TAU * f.flutter / 1.5;
-                let depth = f.loose * 0.20 / f.weight.sqrt();
+                let depth = f.loose * 0.32 / f.weight.sqrt();
                 Vec4::new(depth, close, self.phase[i] as f32, f.loose * 0.40)
             }),
             span: Vec4::new(top, hem, size, f32::from(u8::from(self.pack))),
@@ -801,6 +818,20 @@ mod tests {
     }
 
     #[test]
+    fn from_afar_the_jacket_stays_as_the_bones_hold_it() {
+        let mut doll = Doll::new("Shell");
+        doll.s.velocity = DVec3::Z * 15.;
+        let near = doll.run(1., 1. / 60.);
+        doll.cloth.stay_far(true);
+        assert_eq!(doll.run(1., 1. / 60.), Blown::default());
+        // Near again it has the wind in it from the first picture on.
+        doll.cloth.stay_far(false);
+        let first = doll.step(1. / 60.);
+        assert!(farthest(&near, &first) < 0.03);
+        assert!(farthest(&first, &doll.step(1. / 60.)) < 0.02);
+    }
+
+    #[test]
     fn a_drop_lifts_the_hem_and_the_landing_slams_it_down() {
         let mut doll = Doll::new("Shell");
         let up = |b: &Blown| hem(b).iter().map(|v| v.y).sum::<f32>() / COLUMNS as f32;
@@ -869,13 +900,34 @@ mod tests {
                     let out = doll.cloth.skirt.as_ref().unwrap()[r + 1][c].out;
                     let v = v.truncate();
                     assert!(v.is_finite() && v.length() < 0.15, "{v}");
-                    assert!(v.dot(out) > -0.035, "{} in at {r} {c}", v.dot(out));
+                    assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));
                 }
             }
             for i in 1..SCARF {
                 let link = doll.cloth.scarf.at[i] - doll.cloth.scarf.at[i - 1];
                 assert!((0.05..0.25).contains(&link.length()), "{link}");
             }
+        }
+    }
+
+    /// `cargo test --release what_the_clothes_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a clock"]
+    fn what_the_clothes_cost() {
+        for fps in [60., 120.] {
+            let mut doll = Doll::new("Shell");
+            doll.s.velocity = DVec3::Z * 18.;
+            doll.run(1., 1. / fps);
+            let mut spent: Vec<f64> = (0..4000)
+                .map(|_| {
+                    let began = std::time::Instant::now();
+                    std::hint::black_box(doll.step(1. / fps));
+                    began.elapsed().as_secs_f64() * 1e6
+                })
+                .collect();
+            spent.sort_by(f64::total_cmp);
+            let [half, most] = [0.5, 0.99].map(|k| spent[(4000. * k) as usize]);
+            println!("{fps} fps: {half:.1} us a frame, 99 % under {most:.1}");
         }
     }
 }

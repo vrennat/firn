@@ -229,6 +229,11 @@ impl Animator {
         self.look = *look;
     }
 
+    /// Leaves out what of the clothes is not seen from afar.
+    pub fn stay_far(&mut self, far: bool) {
+        self.cloth.stay_far(far);
+    }
+
     /// Gives the skier another body.
     pub fn fit(&mut self, body: Body) {
         if self.look.body != body {

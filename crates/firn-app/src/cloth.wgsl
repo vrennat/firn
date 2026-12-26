@@ -22,9 +22,10 @@ struct Moved {
     wave: vec2f
 }
 
-// A ripple in cloth, from -1 to 1: broad hollows with sharper ridges between them.
+// A ripple in cloth: broad hollows with sharper ridges between them. It rises to 1
+// and sinks to -.2, as there is a body under it.
 fn flap(t: f32) -> f32 {
-    return .72 * sin(t + .55 * sin(t + .9)) + .28 * sin(1.7 * t + 2.1);
+    return .4 + .43 * sin(t + .55 * sin(t + .9)) + .17 * sin(1.7 * t + 2.1);
 }
 
 // How much higher the ripple is a step `d` on from phase and depth `w`, m.
@@ -78,16 +79,18 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, at: vec2f, slot: u32, j: 
     }
     wind = turned(hips, wind);
     let speed = dot(wind, wind);
-    // Nothing moves at cuffs, belt, collar, armholes and zip, nor under a pack.
+    // Nothing moves at cuffs, belt, collar, armholes and zip, nor under a pack, a
+    // glove or the jacket.
     var free = 0.;
     // From the middle of the limb.
     var off = vec3f(bind.x, 0., bind.z + .02 * size);
     if legs {
         off.x -= .125 * size * sign(bind.x);
-        free = smoothstep(.93, .80, y) * smoothstep(.19, .34, y);
+        let under = min(hem, .90);
+        free = smoothstep(under + .02, under - .12, y) * smoothstep(.19, .34, y);
     } else if arm {
         let t = (1.5 - at.y) / .3;
-        free = smoothstep(.15, .6, t) * smoothstep(1.86, 1.5, t);
+        free = smoothstep(.15, .6, t) * smoothstep(1.56, 1.2, t);
         let limb = vec3f(.717 * sign(bind.x), -.697, 0.);
         off = bind - vec3f(.215 * size * sign(bind.x), .14 + 1.36 * size, -.015 * size);
         off -= limb * dot(limb, off);
@@ -104,13 +107,16 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, at: vec2f, slot: u32, j: 
     let kind = skier.cloth.ripple[u32(legs)];
     let way = wind * inverseSqrt(speed);
     let strength = speed / (speed + 210.) * free;
+    // Straight away from the limb, so that a pocket goes with the cloth under it.
+    let away = turned(real, normalize(off + vec3f(0., 0., 1e-4)));
     // Held against the body where it faces the wind, loose at the sides and behind.
-    let lee = smoothstep(.65, -.25, -dot(out.n, way));
+    let lee = smoothstep(.65, -.25, -dot(away, way));
     // From the edge that meets the wind to the other, and down along the limb.
     let back = turned(vec4f(-real.xyz, real.w), way);
-    let along = dot(off, back) - .6 * at.y + .05 * noise(at * vec2f(6., 5.) + 7.);
-    let patchy = .55 + .9 * noise(at * vec2f(9., 6.) + 3.);
+    let place = vec2f(bind.x + bind.z, bind.y);
+    let along = dot(off, back) - .6 * bind.y + .05 * noise(place * vec2f(6., 5.) + 7.);
+    let patchy = .55 + .9 * noise(place * vec2f(9., 6.) + 3.);
     out.wave = vec2f(along * kind.y - kind.z, kind.x * strength * patchy * (.12 + .88 * lee));
-    out.by += out.n * (out.wave.y * flap(out.wave.x) + kind.w * strength * (lee - .22));
+    out.by += away * (out.wave.y * flap(out.wave.x) + kind.w * strength * (lee - .22));
     return out;
 }

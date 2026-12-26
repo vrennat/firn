@@ -251,7 +251,7 @@ impl Net {
         );
         self.seen = live || still;
         if self.seen {
-            self.partner.wind(game.ride.air());
+            self.partner.wind(game.ride.air(), game.last_view.eye);
             self.partner.step(now, &*game.ride.hill);
         } else {
             self.partner.clear();
