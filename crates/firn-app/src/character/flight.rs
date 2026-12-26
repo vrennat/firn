@@ -229,6 +229,8 @@ pub struct FlightTuning {
     /// Small for a spin, and rolled up for a flip.
     pub spin: Stance,
     pub flip: Stance,
+    /// Let go of in the middle of either: long legs and wide arms that slow it down.
+    pub wide: Stance,
     pub turning: Turning,
     pub grabs: Grabs,
     pub shifty: Shifty,
@@ -293,6 +295,9 @@ pub struct Flight {
     ball: f64,
     /// And how small they make themselves for it.
     tuck: f64,
+    /// They were small in this flight, and how far they have opened out of it.
+    curled: bool,
+    wide: f64,
     /// Where the eyes go before they find the landing, and how much they do.
     search: (DVec3, f64),
     /// The legs hang free: how much they may leave their place.
@@ -497,6 +502,11 @@ impl Flight {
         ease(&mut self.whirl, spin.abs().min(1.), 0.07);
         ease(&mut self.ball, flip.abs().min(1.), 0.09);
         ease(&mut self.tuck, (trick.tuck * 1.3).min(1.), 0.05);
+        // A tap turns them less than that.
+        let turns = trick.turned.iter().any(|turned| turned.abs() > 0.6);
+        self.curled = off && trick.on && (self.curled || turns && trick.tuck > 0.3);
+        let wide = f64::from(self.curled) * smoothstep(0.25, 0., trick.tuck);
+        ease(&mut self.wide, wide, 0.07);
         self.search = self.eyes(c, s);
 
         // --- The stance ---
@@ -506,10 +516,12 @@ impl Flight {
         let stance = rise
             .to(&tucked, together)
             .to(&c.float, open)
-            // With the stick let go they open out of it, long and with the arms wide.
             .to(&c.float, self.whirl.max(self.ball))
-            .to(&c.spin, self.whirl * self.tuck)
+            // A spin folds the body up less than a flip does, and the arms go in all the way.
+            .to(&c.spin, self.whirl * (2.4 * self.tuck).min(1.))
             .to(&c.flip, self.ball * self.tuck)
+            // However slow it gets, the body shows what slows it.
+            .to(&c.wide, self.wide)
             .to(&held.stance, hold)
             .to(&c.down, self.reach * lerp(0.6, 1., size));
 
@@ -603,7 +615,7 @@ impl Flight {
             let [x, y, z] = stance.hands;
             let small = a.hands * loose;
             // Opened out, one arm is high and ahead and the other low and behind.
-            let apart = sign * self.side * open * (1. - self.reach);
+            let apart = sign * self.side * open.max(self.wide) * (1. - self.reach);
             // Skis to the right leave the left hand behind and high.
             let left_behind = (-sign * turn).max(0.);
             let to = DVec3::new(
