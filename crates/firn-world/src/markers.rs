@@ -1,7 +1,7 @@
 //! Where the edges of lips are, so that they can be marked for a skier.
 use crate::{Jump, Lip, Mountain, World};
 
-/// One of a pair that marks a lip. Nothing for a skier to hit.
+/// One of a pair of flexible markers at a lip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Marker {
     pub x: f64,

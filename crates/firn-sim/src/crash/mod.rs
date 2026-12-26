@@ -432,6 +432,19 @@ impl Ragdoll {
         tiles: &mut crate::snow::SnowTiles,
         spray: &mut crate::snow::Spray,
         dt: f64,
+        event: impl FnMut(SimEvent),
+    ) {
+        self.step_at(terrain, tiles, spray, dt, self.elapsed + dt, event);
+    }
+
+    /// In a run, moving obstacles follow the run clock even after a fall.
+    pub(crate) fn step_at(
+        &mut self,
+        terrain: &dyn crate::terrain::Terrain,
+        tiles: &mut crate::snow::SnowTiles,
+        spray: &mut crate::snow::Spray,
+        dt: f64,
+        time: f64,
         mut event: impl FnMut(SimEvent),
     ) {
         if !dt.is_finite() || dt <= 0. {
@@ -454,7 +467,7 @@ impl Ragdoll {
         }
         let steps = crate::math::ceil(dt / 0.002) as usize;
         let h = dt / steps as f64;
-        for _ in 0..steps {
+        for step in 0..steps {
             if self.finished() {
                 break;
             }
@@ -484,7 +497,8 @@ impl Ragdoll {
             }
             let joint = self.solve(h);
             contacts.damp(self, terrain, &old, h);
-            let hit = self.obstacles(terrain, &old, &mut event, h);
+            let now = time - (steps - 1 - step) as f64 * h;
+            let hit = self.obstacles(terrain, &old, &mut event, h, now);
             contacts.commit(self, terrain, tiles, spray, h);
             self.limit_energy(&old, self.work - work);
             for i in 0..2 {

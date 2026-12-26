@@ -268,11 +268,11 @@ pub fn cross(k: &mut Kit) {
 /// Finger posts that point every which way.
 pub fn sign(k: &mut Kit) {
     k.bar(v(0., -0.6, 0.), v(0., 2.7, 0.), 0.075, 0.065, 6, PLANK);
-    for (y, a, w, paint) in [
-        (2.45, 0.35, 1.2, YELLOW),
-        (2.08, -0.5, 1.05, YELLOW),
-        (1.7, 2.9, 0.9, RED),
-    ] {
+    for ((y, a, w), paint) in firn_world::scenery::SIGN_BOARDS
+        .into_iter()
+        .zip([YELLOW, YELLOW, RED])
+    {
+        let (y, a, w) = (y as f32, a as f32, w as f32);
         let d = v(f32::cos(a), 0., f32::sin(a));
         let up = v(0., 0.14, 0.);
         let (from, to) = (v(0., y, 0.) - d * 0.12, v(0., y, 0.) + d * w);

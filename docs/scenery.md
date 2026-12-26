@@ -95,11 +95,28 @@ place where a lift hangs low.
 
 ## What is solid
 
-`Model::solids` lists upright posts and balls that fill a thing roughly as it is
-drawn. A skier hits these. `Straw`, `Bush`, `Sapling` and `Pole` bend, and `Lumps` crumble. Everything
-else is out of reach. Whole trees are drawn with the forest: whatever a skier can hit
-has to come out of `Terrain::forest` as well, or it is an invisible wall
-(`every_tree_that_can_be_hit_is_drawn`).
+Each model needs a shape the skier can touch. The simulation checks the body
+and both skis from tip to tail.
+
+- `Model::solids` lists posts and balls for trunks, rocks and buildings. A slow
+  approach pushes the skier back. Faster hits cause a fall. The loose stones
+  at the foot of a fin share their positions with the mesh.
+- `Terrain::contacts` reports capsules for smaller props, course fixtures and
+  lifts. Fence boards, guy wires and other spans are solid between their
+  supports. A fallen log has solid roots and yielding twigs. `Straw`, `Bush`,
+  `Sapling` and `Dwarf` branches brush the skier and slow them down. A `Dwarf`
+  at least 2 m tall also has a solid trunk. Trail poles and lip flags give a
+  knock. Each piece of `Lumps` can trigger a crust crack.
+- The course nets, start and finish structures, cables, chairs and cabins
+  use the same geometry or placement for drawing and collisions. Gate poles
+  have their own spring response in `course::poles`.
+
+`every_scenery_model_has_a_collider` checks every model in isolation.
+`the_small_parts_of_the_mesh_have_contacts` checks the centres of individual
+stones, clumps of snow and branches against the shapes on the mountain.
+`hit_spans_and_spires_but_leave_space_above_and_below` skis into exposed parts
+and through the gaps around them.
+`every_tree_that_can_be_hit_is_drawn` checks that the forest draws its solids.
 
 ## Looking at it
 

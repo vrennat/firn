@@ -63,7 +63,7 @@ pub fn crag(k: &mut Kit, black: bool, lod: usize) {
     }
 }
 /// A split fin, with broken shoulders and scree at its foot.
-pub fn fin(k: &mut Kit) {
+pub fn fin(k: &mut Kit, shape: usize) {
     let dip = k.range(0.16, 0.34) * if k.range(0., 1.) < 0.5 { -1. } else { 1. };
     for (x, z, width, height) in [
         (-0.58, 0.03, 0.26, 0.21),
@@ -83,14 +83,11 @@ pub fn fin(k: &mut Kit) {
         let split = k.range(0.45, 0.83);
         k.rooted_rock(mid, half, turn, 1, split, &stone, SNOW, false);
     }
-    for i in 0..8 {
-        let half = v(k.range(0.12, 0.27), k.range(0.08, 0.22), 0.14);
+    for (at, half) in firn_world::scenery::scree(shape) {
         let turn = pose(k.range(-0.65, 0.65), dip * 0.6, k.range(-0.26, 0.26));
-        let x = k.range(-0.63, 0.6);
-        let z = k.range(0.11, 0.25) * if i % 2 == 0 { 1. } else { -1. };
         k.rooted_rock(
-            v(x, half.y * 0.72, z),
-            half,
+            at.as_vec3(),
+            half.as_vec3(),
             turn,
             1,
             0.28,
@@ -232,15 +229,13 @@ pub fn serac(k: &mut Kit) {
     );
 }
 /// Broken crust: a few slabs and crumbs in a loose row, the tallest 1 high.
-pub fn lumps(k: &mut Kit) {
+pub fn lumps(k: &mut Kit, shape: usize) {
     // Bluer than snow on a roof, as the snow around them is in the shade.
     let shade = |g: f32| mix([0.3, 0.52, 0.8, 0.1], [0.5, 0.72, 0.94, 0.15], g);
     let top = [0.62, 0.82, 1., 0.2];
-    for i in 0..7 {
-        let big = if i < 2 { 1. } else { k.range(0.25, 0.65) };
-        let at = v(k.range(-4.5, 4.5), 0.12 * big, k.range(-1.6, 1.6));
-        let half = v(k.range(0.7, 1.3), 0.5, k.range(0.5, 0.9)) * big;
-        let turn = pose(k.range(-1.5, 1.5), k.range(-0.35, 0.35), k.range(-0.3, 0.3));
+    for (at, half, yaw) in firn_world::scenery::lumps(shape) {
+        let (at, half) = (at.as_vec3(), half.as_vec3());
+        let turn = pose(yaw as f32, k.range(-0.35, 0.35), k.range(-0.3, 0.3));
         k.chunk(at, half, turn, 3, 0.15, &shade, top);
     }
 }

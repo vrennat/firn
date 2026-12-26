@@ -9,6 +9,7 @@
 
 pub mod clock;
 pub(crate) mod dye;
+pub mod fixtures;
 pub mod player;
 pub mod poles;
 pub mod racer;

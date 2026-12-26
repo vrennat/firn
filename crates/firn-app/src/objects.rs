@@ -31,7 +31,7 @@ impl Mesh {
         p.draw_indexed(0..self.count, 0, range);
     }
 }
-/// One of the pair that marks a lip. Nothing for a skier to hit.
+/// One of the flexible markers at the edge of a lip.
 #[derive(Clone, Copy, Debug)]
 struct Flag {
     foot: DVec3,
@@ -220,6 +220,7 @@ impl Objects {
             return;
         }
         self.fringe_cell = None;
+        self.brushed.clear();
         let world = ride.hill.world();
         self.flags = (
             ride.ground(),
@@ -269,7 +270,6 @@ impl Objects {
         direction: DVec3,
         vp: Mat4,
         hill: &dyn Terrain,
-        extras: &[firn_sim::terrain::Obstacle],
         rider: DVec3,
         skier_hip: DVec3,
         skier_head: DVec3,
@@ -379,8 +379,6 @@ impl Objects {
             crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
         }
         self.fringe.iter().for_each(|o| add(o, 1.));
-        extras.iter().for_each(|o| add(o, 1.));
-        let mut sapling_hits: Vec<(DVec3, glam::Vec2, f32)> = Vec::new();
         self.scenery.saplings(eye, &mut |t, seen| {
             let sapling = firn_sim::terrain::Obstacle {
                 kind: ObstacleKind::Tree,
@@ -389,23 +387,8 @@ impl Objects {
                 height: t.size,
                 variant: t.variant,
             };
-            if skier_speed > 0.8 {
-                let dx = (t.position.x - skier_hip.x) as f32;
-                let dz = (t.position.z - skier_hip.z) as f32;
-                let reach = (t.size as f32 * 0.35 + 0.65).clamp(0.7, 2.5);
-                if dx * dx + dz * dz < reach * reach {
-                    sapling_hits.push((
-                        t.position,
-                        glam::Vec2::new(dx, dz).normalize_or(glam::Vec2::X),
-                        (skier_speed / 12.0).clamp(0.25, 1.0),
-                    ));
-                }
-            }
             add(&sapling, seen);
         });
-        for (pos, push, amp) in sapling_hits {
-            self.record_brush(pos, push, amp, 2.5, time);
-        }
         // Pack skier capsule and spring-damped brushed trees into GPU uniform.
         let mut brush_u = BrushUniform {
             hip: (skier_hip - eye).as_vec3().extend(0.78),
@@ -432,7 +415,7 @@ impl Objects {
                 self.batches_scratch[PROPS + usize::from(flag.cliff)].push([
                     p.extend(1.),
                     Vec4::new(flag.out.x, flag.out.y, 0., fade),
-                    Vec4::new(-1., 0.35, -0.35, phase),
+                    Vec4::new(-2., 0.35, -0.35, phase),
                 ]);
             }
         }

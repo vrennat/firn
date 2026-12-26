@@ -443,7 +443,8 @@ pub fn birch(k: &mut Kit, lod: usize) {
 
 /// A fallen trunk, seven metres long at size 1, with its roots in the air.
 pub fn log(k: &mut Kit) {
-    let (a, b) = (v(-3.4, 0.25, 0.), v(3.4, 0.22, 0.));
+    let log = firn_world::scenery::fallen_log();
+    let [a, b] = log.trunk.map(|p| p.as_vec3());
     k.smooth_bar(a, b, 0.34, 0.2, 9, BARK, PropMat::Bark, [0.0, 0.0]);
     let drift = [v(-3.2, 0.42, 0.), v(3.2, 0.32, 0.)];
     k.smooth_bar(
@@ -456,20 +457,29 @@ pub fn log(k: &mut Kit) {
         PropMat::Snow,
         [0.0, 0.0],
     );
-    for i in 0..7 {
-        let t = i as f32 * TAU / 7.;
-        let out = v(
-            -3.5 - k.range(0.1, 0.5),
-            0.25 + t.sin() * 0.9,
-            t.cos() * 0.9,
+    for out in log.roots {
+        k.smooth_bar(
+            a,
+            out.as_vec3(),
+            0.13,
+            0.02,
+            5,
+            TWIG,
+            PropMat::Bark,
+            [0.0, 0.1],
         );
-        k.smooth_bar(a, out, 0.13, 0.02, 5, TWIG, PropMat::Bark, [0.0, 0.1]);
     }
-    for i in 0..6 {
-        let from = a.lerp(b, 0.35 + 0.1 * i as f32);
-        let side = if i % 2 == 0 { 1. } else { -1. };
-        let tip = from + v(0.3, k.range(0.5, 1.1), side * k.range(0.3, 0.9));
-        k.smooth_bar(from, tip, 0.05, 0.01, 4, SILVER, PropMat::Bark, [0.0, 0.25]);
+    for [from, tip] in log.limbs {
+        k.smooth_bar(
+            from.as_vec3(),
+            tip.as_vec3(),
+            0.05,
+            0.01,
+            4,
+            SILVER,
+            PropMat::Bark,
+            [0.0, 0.25],
+        );
     }
 }
 

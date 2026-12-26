@@ -45,7 +45,34 @@ fn blocking(w: &World) -> Vec<String> {
     let m = w.mountain();
     let mut found = vec![];
     let lines = lines(m);
-    for o in all_solids(w) {
+    let mut solids = all_solids(w);
+    // Project solid spans onto the clearance strip as well as their posts.
+    // Include low-hanging ends and the centres of long spans.
+    for t in &w.props.things {
+        t.contacts(|c| {
+            if c.kind != firn_sim::terrain::ContactKind::Barrier {
+                return;
+            }
+            let [a, b] = c.axis;
+            let steps = level(a).distance(level(b)).ceil().max(1.) as usize;
+            for i in 0..=steps {
+                let p = a.lerp(b, i as f64 / steps as f64);
+                // As for the ropes, six metres of headroom over a run is clear.
+                let room = p.y - c.radius - w.height(p.x, p.z);
+                if room > 6. {
+                    continue;
+                }
+                solids.push(Obstacle {
+                    kind: ObstacleKind::Rock,
+                    position: p,
+                    radius: c.radius,
+                    height: 0.,
+                    variant: Obstacle::PART,
+                });
+            }
+        });
+    }
+    for o in solids {
         let at = level(o.position);
         for (name, line) in &lines {
             if !line.iter().step_by(16).any(|p| p.distance(at) < 40.) {
@@ -82,6 +109,38 @@ fn nothing_solid_stands_on_a_line_or_at_a_jump() {
         let found = blocking(&built(m));
         assert!(found.is_empty(), "{}: {found:#?}", m.id);
     }
+}
+
+#[test]
+fn a_scattered_log_clears_the_last_metres_of_a_run() {
+    // This Expedition seed used to put a root 9.2 m from the end of Chalk
+    // Flute, three metres past the last sample on the scenery grid.
+    let mut m = mountains()[0].as_ref().clone();
+    m.seed = u64::from(u32::MAX);
+    let (x, z) = m.route(4).last().unwrap();
+    let w = built(&Arc::new(m));
+    w.props.solids(x, z, CLEAR, &mut |o| {
+        panic!("solid at the finish: {o:?}");
+    });
+    w.contacts(x, z, CLEAR, 0., &mut |c| {
+        assert_ne!(c.kind, firn_sim::terrain::ContactKind::Barrier, "{c:?}");
+    });
+}
+
+#[test]
+fn skis_clear_the_pines_on_the_way_to_the_sun_deck_box() {
+    use crate::rails::trial::{Entry, attempt};
+    let mut w = World::build(mountain("sunbowl").unwrap()).unwrap();
+    w.apply_conditions(&firn_sim::weather::presets()[0], &SnowTuning::default());
+    let index = w
+        .rails()
+        .iter()
+        .position(|r| r.plan.name == "Sun deck box")
+        .unwrap();
+    // The old line put the tails inside a pine 14 m before the box.
+    let ride = attempt(&w, index, &Entry::default(), |_, _| {});
+    assert!(ride.fell.is_none(), "{ride:?}");
+    assert!(ride.slid > 0.9 * w.rails()[index].length(), "{ride:?}");
 }
 
 #[test]
@@ -469,4 +528,338 @@ fn ski_across_the_refuge_deck_between_the_house_and_tables() {
         }
     }
     assert!((sim.snapshot().com - start).dot(heading) > 6.);
+}
+
+#[test]
+fn skiing_through_small_props_has_a_response() {
+    use firn_sim::{
+        input::InputFrame,
+        sim::{Setup, Sim, Spawn},
+        snapshot::SimEvent,
+    };
+    let mut missed = vec![];
+    for (model, size) in [
+        (Model::Bush, 0.6),
+        (Model::Straw, 0.3),
+        (Model::Sapling, 0.5),
+        (Model::Dwarf, 1.2),
+        (Model::Pole, 1.0),
+        (Model::Lumps, 0.12),
+        (Model::Crag, 0.8),
+    ] {
+        let w = furnished(&format!(
+            "places: [(what: {model:?}, at: At(490, 324), size: {size})]"
+        ));
+        let spawn = Spawn {
+            x: 496.,
+            z: 324.,
+            heading: DVec3::NEG_X,
+            speed: 10.,
+        };
+        let mut sim = Sim::new(&w, spawn, Setup::default());
+        let mut brushed = false;
+        for _ in 0..600 {
+            sim.step(&w, &InputFrame::default());
+            brushed |= sim.snapshot().events.iter().any(|e| match model {
+                Model::Pole => matches!(e, SimEvent::ObstacleHit { rock: false, .. }),
+                Model::Lumps => matches!(e, SimEvent::CrustBreak { .. }),
+                _ => matches!(e, SimEvent::BranchBrush { intensity, .. } if *intensity > 0.),
+            });
+            if sim.fall().is_some() || sim.snapshot().com.x < 487. {
+                break;
+            }
+        }
+        assert_eq!(sim.fall().is_some(), model == Model::Crag, "{model:?}");
+        if !brushed && sim.fall().is_none() {
+            missed.push(model);
+        }
+    }
+    assert!(missed.is_empty(), "passed through {missed:?}");
+}
+
+#[test]
+fn every_scenery_model_has_a_collider() {
+    // The drop has no markers, courses or lift here. An isolated prop can't
+    // accidentally borrow a neighbouring tree's collider.
+    let present = |w: &World| {
+        let mut found = false;
+        w.props.solids(490., 324., 12., &mut |_| found = true);
+        w.contacts(490., 324., 12., 0., &mut |_| found = true);
+        found
+    };
+    assert!(!present(&furnished("places: []")));
+    for model in Model::ALL {
+        let w = furnished(&format!("places: [(what: {model:?}, at: At(490, 324))]"));
+        assert!(present(&w), "no response for {model:?}");
+    }
+}
+
+#[test]
+fn marker_poles_and_moving_lift_seats_have_contacts() {
+    use firn_sim::terrain::ContactKind;
+    let w = world();
+    let mut count = 0;
+    for m in w.markers() {
+        let mut pole = false;
+        w.contacts(m.x, m.z, 0., 0., &mut |c| {
+            pole |= c.kind == ContactKind::Marker
+                && c.axis[0].y == w.height(m.x, m.z)
+                && c.axis[1].y - c.axis[0].y > 2.;
+        });
+        assert!(pole, "{m:?}");
+        count += 1;
+    }
+    assert!(count > 0);
+    for rope in w.ropes() {
+        for time in [0., 17.3] {
+            let t = rope.carriers(time).nth(3).unwrap();
+            let mut body = false;
+            w.contacts(t.position.x, t.position.z, 0.1, time, &mut |c| {
+                if c.kind == ContactKind::Barrier && c.radius > 0.2 {
+                    body |= c.axis[0].y < t.position.y - 2. && c.axis[0].y > t.position.y - 4.;
+                }
+            });
+            assert!(body, "missing {:?} at {time} s", t.model);
+        }
+    }
+}
+
+#[test]
+fn small_contacts_follow_the_model_after_snow_changes() {
+    let mut w = furnished(
+        "places: [
+        (what: Bush, at: At(320, 228)),
+        (what: Lumps, at: At(352, 224), size: 0.34),
+        (what: Dwarf, at: At(384, 224), size: 1.8),
+        (what: Straw, at: At(416, 224)),
+        (what: Sapling, at: At(448, 224)),
+        (what: Pole, at: At(480, 224)),
+    ]",
+    );
+    let check = |w: &World| {
+        for t in &w.props.things {
+            let mut expected = vec![];
+            t.contacts(|c| expected.push(c));
+            let parts = match t.model {
+                Model::Lumps => 7,
+                Model::Dwarf => 2,
+                _ => 1,
+            };
+            assert_eq!(expected.len(), parts);
+            for c in expected {
+                for p in c.axis {
+                    let mut found = 0;
+                    w.contacts(p.x, p.z, 0., 0., &mut |got| found += usize::from(got == c));
+                    assert_eq!(found, 1, "missing or stale {c:?}");
+                }
+            }
+        }
+    };
+    check(&w);
+    w.apply_conditions(&firn_sim::weather::presets()[1], &SnowTuning::default());
+    check(&w);
+}
+
+#[test]
+fn a_skier_can_miss_or_clear_a_shrub() {
+    use firn_sim::{sim::Sim, snapshot::SimEvent};
+    let w = furnished("places: [(what: Bush, at: At(490, 324), size: 0.8)]");
+    for (offset, lift) in [(2., 0.), (0., 2.)] {
+        let spawn = Spawn {
+            x: 492.,
+            z: 324. + offset,
+            heading: DVec3::NEG_X,
+            speed: 16.,
+        };
+        let mut sim = Sim::new(&w, spawn, Default::default());
+        let s = &mut sim.skier;
+        for body in [&mut s.upper, &mut s.pelvis].into_iter().chain(&mut s.feet) {
+            body.pose.p.y += lift;
+        }
+        for _ in 0..270 {
+            sim.step(&w, &Default::default());
+            assert!(sim.fall().is_none());
+            assert!(
+                !sim.snapshot()
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, SimEvent::BranchBrush { .. }))
+            );
+        }
+        assert!(sim.snapshot().com.x < 489.);
+    }
+}
+
+/// Check the live spatial queries for every placed prop on the snowy map.
+/// An unrelated collider in the same cell does not count.
+pub(super) fn check_contacts(w: &World) {
+    for expected in w.props.solids.iter().chain(w.trees()).chain(w.rocks()) {
+        let p = expected.position;
+        let mut found = 0;
+        w.obstacles(p.x, p.z, 0., &mut |o| {
+            found += usize::from(std::ptr::eq(o, expected));
+        });
+        assert_eq!(found, 1, "{}: {expected:?}", w.mountain().id);
+    }
+    let mut shapes = 0;
+    for t in &w.props.things {
+        let mut covered = false;
+        t.contacts(|expected| {
+            for p in expected.axis {
+                let mut found = false;
+                w.contacts(p.x, p.z, 0., 0., &mut |c| found |= c == expected);
+                assert!(found, "{}: {t:?} lost {expected:?}", w.mountain().id);
+            }
+            shapes += 1;
+            covered = true;
+        });
+        let soft = t.model == Model::Dwarf && t.size < 2.;
+        if !covered || (!soft && !t.model.solids().is_empty()) {
+            covered = false;
+            let p = match t.model.solids().first() {
+                Some(Solid::Ball(x, _, z, _) | Solid::Post(x, z, _, _)) => {
+                    t.point(DVec3::new(*x, 0., *z))
+                }
+                None => t.position,
+            };
+            w.props.solids(p.x, p.z, 0., &mut |o| {
+                covered |= level(p).distance(level(o.position)) < 1e-6;
+            });
+        }
+        assert!(covered, "{}: {t:?} has no collider", w.mountain().id);
+    }
+    println!(
+        "{}: {} props, {shapes} contact capsules",
+        w.mountain().id,
+        w.props.things.len()
+    );
+}
+
+#[test]
+fn hit_spans_and_spires_but_leave_space_above_and_below() {
+    use firn_sim::{sim::Sim, snapshot::SimEvent};
+    // The Cinderbank fence is 1.5 times normal size. Aim between its
+    // posts, beyond the lamp stems and above the bases of the spires.
+    for (model, size, across, lift) in [
+        (Model::SlatFence, 1.5, 0.35, 0.),
+        (Model::SnowBridge, 1., 1.5, 0.),
+        (Model::Sign, 1., -0.78, 0.45),
+        (Model::Lantern, 1., 0.66, 0.9),
+        (Model::PaperLantern, 1., 0.55, 0.45),
+        (Model::Needle, 24., 0., 17.),
+        (Model::Chalk, 24., 0., 17.),
+        (Model::Fin, 8., 0., 6.2),
+        (Model::Serac, 8., 0., 6.5),
+        (Model::Serac, 8., -0.06, 7.6),
+        (Model::Log, 1.5, 0.4, 0.74),
+        (Model::Log, 1.5, -3.78, 0.),
+        (Model::Hut, 1., -4.7, 5.6),
+        (Model::Chalet, 1., 4.95, 3.1),
+        (Model::Church, 1., -7., 22.4),
+        (Model::Mast, 1., 2.2, 0.),
+        (Model::Bell, 1., 0., 2.3),
+        (Model::Cross, 1., 0.8, 2.8),
+        (Model::Footbridge, 1., 0., 2.4),
+        (Model::FallenChair, 1., 1.4, 0.),
+        (Model::Station, 1., 0., 3.8),
+        (Model::Pylon, 1., 1.85, 9.),
+        (Model::GondolaTower, 1., 2.8, 17.),
+        (Model::Floodlight, 1., 1., 8.7),
+    ] {
+        // Approach the balcony along the front of the house. The other
+        // runs cross the model from front to back.
+        let (turn, axis, approach) = match model {
+            Model::Chalet => (0, DVec3::Z, 7.),
+            Model::Church | Model::Hut | Model::Serac => (90, DVec3::X, 6.),
+            _ => (90, DVec3::X, 3.),
+        };
+        let w = furnished(&format!(
+            "places: [(what: {model:?}, at: At(490, 324), size: {size}, turn: {turn})]"
+        ));
+        let t = &w.props.things[0];
+        let p = t.point(axis * across);
+        let outcome = |height, start| {
+            let spawn = Spawn {
+                x: p.x + start,
+                z: p.z,
+                heading: DVec3::NEG_X,
+                speed: 18.,
+            };
+            let mut sim = Sim::new(&w, spawn, Default::default());
+            let s = &mut sim.skier;
+            for body in [&mut s.upper, &mut s.pelvis].into_iter().chain(&mut s.feet) {
+                body.pose.p.y += height;
+            }
+            let mut knocked = false;
+            for _ in 0..900 {
+                sim.step(&w, &Default::default());
+                knocked |= sim
+                    .snapshot()
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, SimEvent::ObstacleHit { rock: false, .. }));
+                if sim.fall().is_some() || sim.snapshot().com.x < p.x - approach {
+                    return (sim.fall().is_some(), knocked);
+                }
+            }
+            panic!("stopped near {model:?}");
+        };
+        let (fell, knocked) = outcome(lift, approach);
+        if model == Model::Hut {
+            assert!(knocked && !fell, "the flag should give way");
+        } else {
+            assert!(fell, "passed through {model:?} at {lift} m");
+        }
+        let (clear, start) = match model {
+            // This slope leaves just 1.3 m under the uphill corner of
+            // the balcony. Ski out from the middle, where there's room.
+            Model::Chalet => {
+                assert!(outcome(0., approach).0);
+                (0., 1.)
+            }
+            Model::Station | Model::Pylon | Model::GondolaTower | Model::Floodlight => {
+                (0., approach)
+            }
+            Model::Needle | Model::Chalk | Model::Fin | Model::Serac => (size * 1.2, approach),
+            _ => (lift + 4., approach),
+        };
+        assert_eq!(
+            outcome(clear, start),
+            (false, false),
+            "hit empty space near {model:?}"
+        );
+    }
+}
+
+#[test]
+fn getting_up_avoids_the_arm_of_a_fallen_chair() {
+    use firn_sim::{
+        crash::{CrashStart, Ragdoll},
+        sim::Sim,
+    };
+    let w = furnished("places: [(what: FallenChair, at: At(490, 324), turn: 90)]");
+    let p = w.props.things[0].point(DVec3::new(1.85, 0.42, 0.));
+    let sim = Sim::new(
+        &w,
+        Spawn {
+            x: p.x,
+            z: p.z,
+            heading: DVec3::NEG_X,
+            speed: 0.,
+        },
+        Default::default(),
+    );
+    let s = sim.skier;
+    let fall = Ragdoll::from_skier(&CrashStart {
+        upper: s.upper,
+        pelvis: s.pelvis,
+        feet: s.feet,
+        attached: [true; 2],
+        seed: 0,
+    });
+    let spawn = fall.place(&w, 0.).unwrap();
+    assert!(
+        (spawn.x - p.x).abs() > 0.4 || (spawn.z - p.z).abs() > 1.,
+        "standing inside the arm: {spawn:?} at {p:?}"
+    );
 }

@@ -92,7 +92,10 @@ fn slopeOf(packed: f32) -> vec2f {
         let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
             + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
         let h2 = max(0., pos.y) * max(0., pos.y);
-        let flex = vertMeta.y;
+        // Unweighted marker poles flex most at their tips. Grass and bent firs
+        // have authored weights even when they are laid along the slope.
+        let spring = atlas.x == -2.;
+        let flex = select(vertMeta.y, max(vertMeta.y, saturate(pos.y * .52)), spring);
         // Outer branch tips with flex_weight > 0 get extra high-frequency wind flutter.
         let tipFlutter = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
             * .0032 * gust * flex * max(atlas.y, 0.);
@@ -100,7 +103,7 @@ fn slopeOf(packed: f32) -> vec2f {
         let windLean = windVec * (.00055 * h2 * max(atlas.y, 0.));
         p = origin.xyz + vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y) * origin.w;
         // Interactive skier-to-branch capsule arc-bending & damped spring-back whip.
-        if flex > .001 && atlas.y > 0. {
+        if flex > .001 && (atlas.y > 0. || spring) {
             // 1. Live torso-to-head capsule push with arc-preserving droop.
             let seg = brush.head.xyz - brush.hip.xyz;
             let segLen2 = max(dot(seg, seg), 1e-4);
@@ -109,7 +112,7 @@ fn slopeOf(packed: f32) -> vec2f {
             let delta = p - closest;
             let distC = length(delta);
             let capR = brush.hip.w;
-            if distC < capR && capR > .01 {
+            if distC < capR && capR > .01 && !spring {
                 let k = 1. - distC / capR;
                 let push = k * k * (3. - 2. * k);
                 let outDir = normalize(vec3f(delta.x, delta.y * .25, delta.z) + vec3f(1e-4, 0., 0.));
@@ -126,7 +129,7 @@ fn slopeOf(packed: f32) -> vec2f {
                 let dTree = length(origin.xz - sPos.xz);
                 if dTree < .85 {
                     let sInfo = brush.slots[bi * 2u + 1u];
-                    let whip = sInfo.z * flex * min(origin.w * .18, .95);
+                    let whip = sInfo.z * flex * min(origin.w * select(.18, .58, spring), .95);
                     p.x += sInfo.x * whip;
                     p.z += sInfo.y * whip;
                     p.y += abs(whip) * .12 * sin(frame.eye.w * 14. + f32(bi));

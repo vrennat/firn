@@ -422,3 +422,69 @@ fn buried_crust_breaks_under_shallow_powder() {
         "buried crust under 6 cm powder should still break"
     );
 }
+
+#[test]
+fn a_low_rock_catches_the_ski_before_the_boot() {
+    let slope = hill();
+    let mut sim = Sim::new(&slope, start(), Setup::default());
+    for _ in 0..300 {
+        sim.step(&slope, &InputFrame::default());
+    }
+    let ski = &sim.skier.skis[0];
+    let s = ski.shape.rise_from_tip;
+    let at = sim.skier.feet[0]
+        .pose
+        .point(DVec3::new(0., ski.deflection(s).0, s));
+    let rock = Obstacle {
+        kind: ObstacleKind::Rock,
+        position: at,
+        radius: 0.12,
+        height: 0.,
+        variant: 0,
+    };
+    let wood = Wood {
+        slope,
+        trees: vec![rock],
+    };
+    sim.step(&wood, &InputFrame::default());
+    assert!(
+        sim.fall().is_some(),
+        "the front of the ski passed through the rock"
+    );
+}
+
+#[test]
+fn a_slow_rock_contact_pushes_back_without_a_fall() {
+    let slope = Plane::preset(0., SnowPreset::FirmGroomed);
+    let spawn = Spawn {
+        speed: 1.,
+        ..start()
+    };
+    let mut sim = Sim::new(&slope, spawn, Setup::default());
+    let tip = sim.skier.skis[0].shape.tip();
+    let foot = sim.skier.feet[0].pose;
+    let rock = Obstacle {
+        kind: ObstacleKind::Rock,
+        position: foot.point(DVec3::new(0., 0.1, tip + 0.18)),
+        radius: 0.2,
+        height: 0.,
+        variant: 0,
+    };
+    let wood = Wood {
+        slope,
+        trees: vec![rock],
+    };
+    sim.step(&wood, &InputFrame::default());
+    assert!(sim.fall().is_none());
+    assert!(
+        sim.snapshot().velocity.z < 0.,
+        "{:?}",
+        sim.snapshot().velocity
+    );
+    assert!(
+        sim.snapshot()
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::ObstacleHit { rock: true, .. }))
+    );
+}

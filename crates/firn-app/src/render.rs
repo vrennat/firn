@@ -642,13 +642,22 @@ impl Renderer {
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
-        let (hill, live_tiles, spray, extras) = ride.snow();
+        let (hill, live_tiles, spray) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
         // Interactive tree branch powder dump, snow deposit, and lens snow flakes.
         let mut branch_hits: Vec<(glam::DVec3, f32)> = Vec::new();
         let mut branch_shed: Vec<(f64, firn_sim::snow::Thrown)> = Vec::new();
         for ev in &s.events {
+            // Flexible poles use the same spring as plants, without a snow shower.
+            if let firn_sim::snapshot::SimEvent::ObstacleHit {
+                position,
+                speed,
+                rock: false,
+            } = *ev
+            {
+                branch_hits.push((position, (speed as f32 / 4.).clamp(0.3, 1.)));
+            }
             if let firn_sim::snapshot::SimEvent::BranchBrush {
                 position,
                 intensity,
@@ -657,7 +666,13 @@ impl Renderer {
             {
                 let amp = intensity as f32;
                 branch_hits.push((position, amp));
-                self.branch_glass = (self.branch_glass + amp * 0.42).min(0.85);
+                // A knee-high plant can flick some snow up at the skis, but
+                // only a faceful of branches leaves snow on the lens.
+                let high = position.y >= s.pelvis.p.y;
+                if high {
+                    self.branch_glass = (self.branch_glass + amp * 0.42).min(0.85);
+                }
+                let intensity = if high { intensity } else { intensity * 0.2 };
                 let clumps = (3 + (amp * 4.0) as usize).min(7);
                 for c in 0..clumps {
                     let a = c as f64 * 2.39996 + s.time * 7.0;
@@ -690,7 +705,7 @@ impl Renderer {
                         },
                     ));
                 }
-                if !replaying {
+                if high && !replaying {
                     tiles.deposit(position.x, position.z, 0.8 * intensity, 0.35, 160.0);
                 }
             }
@@ -711,7 +726,6 @@ impl Renderer {
             view.direction,
             seen,
             hill,
-            extras,
             self.pose.origin,
             skier_hip,
             skier_head,

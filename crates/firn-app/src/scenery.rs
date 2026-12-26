@@ -3,7 +3,7 @@
 //! pipelines and the instance layout of `objects.rs`.
 use crate::{light::Light, models, objects::Mesh, render::*, ride::Ride, wisps::Wisps};
 use firn_sim::{math::Pcg32, terrain::Terrain};
-use firn_world::scenery::{LiftKind, Model, RAMP, Rope, Thing};
+use firn_world::scenery::{Model, Rope, Thing};
 use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
 use std::{f64::consts::TAU, ops::Range};
 use wgpu::*;
@@ -14,11 +14,6 @@ pub type Instance = [Vec4; 3];
 const CELL: f64 = 128.;
 /// Beyond this nothing casts a shadow, m.
 const SHADOW: f32 = 245.;
-/// Metres between the chairs of an old lift and the cabins of a new one.
-const SPACING: [f64; 2] = [22., 74.];
-/// Of the cabins, m/s.
-const PACE: f64 = 5.5;
-
 struct Kind {
     /// Meshes of each shape, from fine to coarse.
     shapes: Vec<Vec<usize>>,
@@ -395,7 +390,7 @@ impl Scenery {
                 }
                 let shape = &kind.shapes[t.variant as usize % kind.shapes.len()];
                 let turn = [t.front.y as f32, -t.front.x as f32];
-                let laid = if lies {
+                let mut laid = if lies {
                     Vec4::new(-1., 0., 0., slope(t.tilt))
                 } else if plant(t.model) {
                     let phase = (t.variant % 628) as f32 * 0.01;
@@ -403,6 +398,11 @@ impl Scenery {
                 } else {
                     Vec4::new(-1., 0., -t.root as f32, 0.)
                 };
+                // A negative atlas index selects a mesh. -2 also allows the
+                // slope-aligned branches and marker poles to spring back.
+                if matches!(t.model, Model::Dwarf | Model::Straw | Model::Pole) {
+                    laid.x = -2.;
+                }
                 let edges = models::edges(t.model)
                     .iter()
                     .copied()
@@ -460,40 +460,16 @@ impl Scenery {
     /// Chairs and cabins on their ropes.
     fn hang(&mut self, eye: DVec3, hidden: &dyn Fn(Vec3, f32) -> bool, time: f64) {
         for Cable { rope, .. } in &self.cables {
-            let (model, spacing, pace) = match rope.kind {
-                LiftKind::Disused => (Model::Chair, SPACING[0], 0.),
-                LiftKind::Gondola => (Model::Cabin, SPACING[1], PACE),
-            };
-            let kind = &self.kinds[model as usize];
-            let long = rope.length();
-            let along = rope.along();
-            let count = (long / spacing) as usize;
-            let far = reach(model, 4.);
-            for k in 0..2 * count {
-                let up = k % 2 == 0;
-                let number = k / 2;
-                // Some of the old chairs have come down.
-                if model == Model::Chair && (k * 7 + number * 3) % 11 < 4 {
-                    continue;
-                }
-                let at = (number as f64 * spacing + 9. + pace * time).rem_euclid(long);
-                let at = if up { at } else { long - at };
-                // The old lift stopped with nothing hanging low at its ends.
-                if model == Model::Chair && (at < RAMP || at > long - RAMP) {
-                    continue;
-                }
-                let front = if up { along } else { -along };
-                // Both ropes carry their load on the right of its way.
-                let side = DVec2::new(-front.y, front.x) * rope.gauge();
-                let p = rope.point(at) + DVec3::new(side.x, 0., side.y);
-                let p = (p - eye).as_vec3();
+            for t in rope.carriers(time) {
+                let kind = &self.kinds[t.model as usize];
+                let far = reach(t.model, 4.);
+                let p = (t.position - eye).as_vec3();
                 let dist = p.length();
                 if dist > far || dist > SHADOW && hidden(p, 5.) {
                     continue;
                 }
                 let fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
-                let swing = 0.05 * (time * 0.7 + k as f64).sin();
-                let turn = (front + DVec2::new(-front.y, front.x) * swing).normalize();
+                let turn = t.front;
                 self.lists[kind.shapes[0][0]][usize::from(dist > SHADOW)].push([
                     p.extend(1.),
                     Vec4::new(turn.y as f32, -turn.x as f32, 0., fade),

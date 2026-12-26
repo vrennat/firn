@@ -4,7 +4,7 @@ use super::muscles::{Stance, Whole};
 use super::*;
 use crate::math::{PI, acos, clamp, cos, fmax, fmin, look_rotation, sin, smoothstep};
 use crate::sim::Spawn;
-use crate::terrain::{ObstacleKind, Terrain};
+use crate::terrain::{ContactKind, ObstacleKind, Terrain};
 
 /// Seconds, m/s, metres and radians.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -171,6 +171,10 @@ impl Ragdoll {
     /// A free place to stand near the body, for a skier who will have `speed`.
     /// None if something is in the way of that glide.
     pub fn place(&self, terrain: &dyn Terrain, speed: f64) -> Option<Spawn> {
+        self.place_at(terrain, speed, self.elapsed)
+    }
+
+    pub(crate) fn place_at(&self, terrain: &dyn Terrain, speed: f64, time: f64) -> Option<Spawn> {
         let t = &self.tune.rise;
         let w = self.whole();
         let ground = terrain.surface(w.com.x, w.com.z);
@@ -212,6 +216,25 @@ impl Ragdoll {
                 free = fmin(free, (to - way * along).length() - r - room);
             };
             terrain.obstacles(at.x, at.z, 8., &mut seen);
+            // Keep the boots and torso clear of spans, including the space
+            // between fence posts. A high cable needn't block the way out.
+            let mut path = None;
+            terrain.contacts(at.x, at.z, 4. + room, time, &mut |c| {
+                if c.kind != ContactKind::Barrier {
+                    return;
+                }
+                let path = path.get_or_insert_with(|| {
+                    [at, at + way * 4.].map(|p| p.with_y(terrain.height(p.x, p.z)))
+                });
+                for height in [0.22, 0.88, 1.54] {
+                    let line = path.map(|p| p + DVec3::Y * height);
+                    let (s, t) = crate::math::closest(line, c.axis);
+                    let gap = line[0]
+                        .lerp(line[1], s)
+                        .distance(c.axis[0].lerp(c.axis[1], t));
+                    free = fmin(free, gap - c.radius - room);
+                }
+            });
             for rail in terrain.rails() {
                 let (near, r) = rail.near(at.with_y(terrain.height(at.x, at.z)));
                 free = fmin(free, flat(near - at).length() - r - room);

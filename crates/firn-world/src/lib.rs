@@ -52,7 +52,7 @@ use firn_sim::{
     grind::Rail,
     sim::Spawn,
     snow::{ContactProfile, SurfaceDesc},
-    terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain},
+    terrain::{Bounds, Contact, Obstacle, ObstacleKind, SurfacePoint, Terrain},
     transition::Shapes,
 };
 use glam::DVec3;
@@ -146,7 +146,7 @@ impl World {
         self.rails = rails::Rails::default();
         self.rails = rails::Rails::build(self);
         let mut props = std::mem::take(&mut self.props);
-        props.settle(&|x, z| self.height(x, z));
+        props.settle(self);
         self.props = props;
         self.update_drops()
     }
@@ -341,6 +341,9 @@ impl Terrain for World {
     fn obstacles(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
         self.placement.visit(x, z, r, visit);
         self.props.solids(x, z, r, visit)
+    }
+    fn contacts(&self, x: f64, z: f64, r: f64, time: f64, visit: &mut dyn FnMut(Contact)) {
+        self.props.contacts(x, z, r, time, visit)
     }
     fn forest(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
         self.placement.visit(x, z, r, visit);

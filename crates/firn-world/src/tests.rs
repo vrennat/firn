@@ -662,6 +662,7 @@ fn every_place_is_sound() {
     for m in mountains() {
         let mut w = World::build(m).unwrap();
         w.apply_conditions(&winter(), &SnowTuning::default());
+        scenery::check_contacts(&w);
         let (low, high) = range(&w);
         let (from, to) = m.heights;
         assert!(

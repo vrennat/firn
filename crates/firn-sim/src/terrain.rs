@@ -59,6 +59,23 @@ impl Obstacle {
     }
 }
 
+/// Response to a piece of scenery outside the static solid obstacle map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactKind {
+    Foliage,
+    Crust,
+    Marker,
+    Barrier,
+}
+
+/// Capsule between two world points. Equal endpoints make a sphere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contact {
+    pub axis: [DVec3; 2],
+    pub radius: f64,
+    pub kind: ContactKind,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Bounds {
     pub min_x: f64,
@@ -93,6 +110,18 @@ pub trait Terrain {
 
     /// Calls `visit` for each obstacle whose footprint is within `radius`.
     fn obstacles(&self, x: f64, z: f64, radius: f64, visit: &mut dyn FnMut(&Obstacle));
+
+    /// Yielding props, course fixtures and moving scenery at simulation time.
+    /// Kept separate so foliage never blocks a restart or a camera.
+    fn contacts(
+        &self,
+        _x: f64,
+        _z: f64,
+        _radius: f64,
+        _time: f64,
+        _visit: &mut dyn FnMut(Contact),
+    ) {
+    }
 
     /// Rails, boxes and logs to slide on, always in the same order.
     fn rails(&self) -> &[Rail] {

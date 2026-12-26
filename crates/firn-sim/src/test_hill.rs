@@ -146,6 +146,7 @@ pub struct TestHill {
     heights: Vec<f64>,
     profiles: Vec<ContactProfile>,
     trees: Vec<Obstacle>,
+    west: Vec<Obstacle>,
 }
 
 impl Default for TestHill {
@@ -186,6 +187,7 @@ impl TestHill {
             heights,
             profiles,
             trees: Vec::new(),
+            west: Vec::new(),
         };
         // A few trees and rocks outside the lanes, for drawing and crash tests.
         for i in 0..36 {
@@ -206,6 +208,32 @@ impl TestHill {
                 variant: i as u32,
             });
         }
+        // The western treeline reaches into the playable strip near the boundary.
+        let mut rng = crate::math::Pcg32::new(397, 73);
+        for _ in 0..1840 {
+            let z = rng.range(0., 560.);
+            let x = rng.range(-158., -21.) + 7. * sin(z * 0.11);
+            if cos(x * 0.06) + sin(z * 0.12) < -0.47 {
+                continue;
+            }
+            let rock = rng.unit() < 0.09;
+            let height = rng.range(4., 16.);
+            let variant = rng.next_u32();
+            let radius = rng.range(0.9, 2.5);
+            hill.west.push(Obstacle {
+                kind: if rock {
+                    ObstacleKind::Rock
+                } else {
+                    ObstacleKind::Tree
+                },
+                position: DVec3::new(x, hill.height(x, z), z),
+                height,
+                variant,
+                radius: if rock { radius } else { height * 0.024 },
+            });
+        }
+        hill.west
+            .sort_by(|a, b| a.position.x.total_cmp(&b.position.x));
         hill
     }
 
@@ -335,7 +363,13 @@ impl Terrain for TestHill {
     }
 
     fn obstacles(&self, x: f64, z: f64, radius: f64, visit: &mut dyn FnMut(&Obstacle)) {
-        for o in &self.trees {
+        let start = self
+            .west
+            .partition_point(|o| o.position.x < x - radius - 2.5);
+        let west = self.west[start..]
+            .iter()
+            .take_while(|o| o.position.x <= x + radius + 2.5);
+        for o in self.trees.iter().chain(west) {
             let (dx, dz) = (o.position.x - x, o.position.z - z);
             let r = radius + o.radius;
             if dx * dx + dz * dz <= r * r {
@@ -379,5 +413,26 @@ mod tests {
         let hard = |lane: Lane| hill.appearance(lane.centre(), 100.0).hardness;
         assert!(hard(Lane::Ice) > hard(Lane::Groomed));
         assert!(hard(Lane::Groomed) > hard(Lane::Powder));
+    }
+
+    #[test]
+    fn the_western_treeline_is_solid_inside_the_map() {
+        let hill = TestHill::default();
+        let mut trees = 0;
+        let mut rocks = 0;
+        for expected in &hill.west {
+            let p = expected.position;
+            if !hill.bounds().contains(p.x, p.z) {
+                continue;
+            }
+            let mut found = false;
+            hill.obstacles(p.x, p.z, 0., &mut |o| found |= o == expected);
+            assert!(found, "{expected:?}");
+            match expected.kind {
+                ObstacleKind::Tree => trees += 1,
+                ObstacleKind::Rock => rocks += 1,
+            }
+        }
+        assert!(trees > 0 && rocks > 0, "{trees} trees and {rocks} rocks");
     }
 }

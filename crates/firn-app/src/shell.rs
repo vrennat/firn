@@ -1120,7 +1120,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         if clear_spray || !spray.is_empty() {
             renderer.emit_spray(&gpu, &*session.ride.hill, clear_spray, &spray);
         }
-        let (hill, _, spray, _) = session.ride.snow();
+        let (hill, _, spray) = session.ride.snow();
         renderer
             .particles
             .emit(&gpu.queue, hill, spray, session.last_snapshot.time);

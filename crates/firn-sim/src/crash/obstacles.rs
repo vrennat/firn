@@ -45,6 +45,7 @@ impl Ragdoll {
         old: &[Body; N],
         event: &mut impl FnMut(SimEvent),
         h: f64,
+        time: f64,
     ) -> [DVec3; 2] {
         let mut torque = [DVec3::ZERO; 2];
         let mut hardest: f64 = 0.;
@@ -90,6 +91,21 @@ impl Ragdoll {
                 }
             };
             terrain.obstacles(prev.p.x, prev.p.z, reach, &mut |o| meet(o, None));
+            terrain.contacts(prev.p.x, prev.p.z, reach, time, &mut |c| {
+                if c.kind != crate::terrain::ContactKind::Barrier {
+                    return;
+                }
+                // As for rails, sweep against the nearest part of the span.
+                let (_, t) = crate::math::closest(start, c.axis);
+                let ball = Obstacle {
+                    kind: ObstacleKind::Rock,
+                    position: c.axis[0].lerp(c.axis[1], t),
+                    radius: c.radius,
+                    height: 0.,
+                    variant: Obstacle::PART,
+                };
+                meet(&ball, None);
+            });
             for rail in terrain.rails() {
                 let (middle, far) = rail.ball();
                 if prev.p.distance(middle) < far + reach {

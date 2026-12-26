@@ -188,7 +188,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     } {
         s = ride.advance(1. / 60., Default::default());
         renderer.animate(&s, &*ride.hill);
-        let (hill, _, spray, _) = ride.snow();
+        let (hill, _, spray) = ride.snow();
         renderer.particles.emit(&gpu.queue, hill, spray, s.time);
         view = camera.update(
             &s,

@@ -88,7 +88,7 @@
             (what:RimeHut,at:By(1,32,-58),turn:102),
             // Look for the paired uprights and the black shoulder on the left.
             (what:Lava,at:By(1,245,55),size:13),
-            (what:Fin,at:By(1,303,48),size:15,turn:20),
+            (what:Fin,at:By(1,303,51),size:15,turn:20),
             (what:Fin,at:By(1,692,49),size:14,turn:15),
             (what:Fin,at:By(1,976,48),size:14,turn:10),
             (what:Pole,at:By(1,306,27),size:2.3),

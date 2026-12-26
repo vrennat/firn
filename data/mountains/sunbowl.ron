@@ -60,7 +60,7 @@
         (path: [(740, 1520), (1000, 1720), (1240, 1900)], run: (width: 22, bank: 1.5, even: 30, clear: Some(30), pitch: Some((5, 26)))),
     ],
     rails: [
-        (at: (2088, 1780), turn: -6, rail: (name: "Sun deck box", style: Box, width: 0.85, height: 0.35, legs: [(long: 12)])),
+        (at: (2092, 1780), turn: -6, rail: (name: "Sun deck box", style: Box, width: 0.85, height: 0.35, legs: [(long: 12)])),
         (at: (2078, 1920), turn: -8, rail: (name: "Valley rainbow", style: Tube, width: 0.16, height: 0.42, legs: [(long: 13, up: 9, to: Some(-10))])),
     ],
     jumps: [

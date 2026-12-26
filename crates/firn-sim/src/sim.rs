@@ -1,5 +1,7 @@
 //! The whole simulation behind one small interface: input in, snapshot out.
 
+mod contact;
+
 use alloc::vec::Vec;
 
 use glam::DVec3;
@@ -168,8 +170,8 @@ pub struct Sim {
     turning_right: Option<bool>,
     /// Time left before another fracture starts a new crack on each ski.
     cracking: [f64; 2],
-    /// Cooldown between tree branch brush impulses, s.
-    branch_cd: f64,
+    /// Cooldown between contact sounds and haptic pulses, s.
+    contact_cd: f64,
     trail: [MarkState; 2],
 }
 
@@ -211,7 +213,7 @@ impl Sim {
             last_buttons: Buttons::default(),
             turning_right: None,
             cracking: [0.0; 2],
-            branch_cd: 0.0,
+            contact_cd: 0.0,
             trail: [MarkState::default(); 2],
         };
         sim.stand(terrain, spawn);
@@ -397,7 +399,7 @@ impl Sim {
         self.push_again = false;
         self.turning_right = None;
         self.cracking = [0.0; 2];
-        self.branch_cd = 0.0;
+        self.contact_cd = 0.0;
         self.trail = [MarkState::default(); 2];
     }
 
@@ -448,9 +450,16 @@ impl Sim {
                 fall.ask();
             }
             let events = &mut self.snapshot.events;
-            fall.step(terrain, &mut self.tiles, &mut self.spray, TICK, |e| {
-                events.push(e);
-            });
+            fall.step_at(
+                terrain,
+                &mut self.tiles,
+                &mut self.spray,
+                TICK,
+                self.snapshot.time,
+                |e| {
+                    events.push(e);
+                },
+            );
             for mark in fall.marks() {
                 self.marks.push(mark);
             }
@@ -479,7 +488,7 @@ impl Sim {
             self.stand(terrain, spawn);
             self.snapshot.events.push(SimEvent::BackUp);
         } else if let Some(speed) = fall.ready(self.falls.get_up)
-            && let Some(spawn) = fall.place(terrain, speed)
+            && let Some(spawn) = fall.place_at(terrain, speed, self.snapshot.time)
         {
             let mut s = self.skier.clone();
             s.place(terrain, spawn.x, spawn.z, spawn.heading, spawn.speed);
@@ -663,69 +672,8 @@ impl Sim {
             || above(head) + 0.5 * sunk < self.falls.head_height
             || s.control.sense.lean.abs() > 1.35
             || s.grind.blow > s.grind.tune.trip;
-        let parts = [
-            s.pelvis.pose.p,
-            s.upper.pose.p,
-            head,
-            s.feet[0].pose.p,
-            s.feet[1].pose.p,
-        ];
-        let girth = self.falls.girth;
-        let fast = v.length() > self.falls.bump;
-        self.branch_cd = fmax(self.branch_cd - TICK, 0.0);
-        let mut branch_drag = 0.0;
-        let mut branch_twist = 0.0;
-        let mut brush_event: Option<(DVec3, f64, f64)> = None;
-        let at = s.pelvis.pose.p;
-        let left_axis = s.pelvis.pose.left();
-        let spd = v.length();
-        terrain.obstacles(at.x, at.z, 4.5, &mut |o| {
-            let hit = fast
-                && parts.iter().any(|p| match o.kind {
-                    crate::terrain::ObstacleKind::Tree => {
-                        let d = DVec3::new(p.x - o.position.x, 0.0, p.z - o.position.z);
-                        d.length() < o.radius + girth && p.y < o.position.y + o.height
-                    }
-                    crate::terrain::ObstacleKind::Rock => {
-                        p.distance(o.position) < o.radius + girth * 0.5
-                    }
-                });
-            fell |= hit;
-            // Interactive tree branches: brushing the outer bough envelope gives soft
-            // foliage drag, subtle shoulder torque, and a snow-shedding brush event.
-            if !hit && o.kind == crate::terrain::ObstacleKind::Tree && o.is_whole() && spd > 0.8 {
-                let y = (s.upper.pose.p.y - o.position.y).max(0.0);
-                let share = y / fmax(o.height, 0.1);
-                if share > 0.04 && share < 0.98 {
-                    let shape = o.variant as usize % 3;
-                    let t = clamp((share - 0.13) / 0.845, 0.0, 1.0);
-                    let exp = [1.18, 0.89, 1.67][shape];
-                    let whorl = 1.0 - 0.87 * libm::pow(t, exp);
-                    let branch_r = o.height * [0.117, 0.145, 0.093][shape] * whorl * 1.28;
-                    let dx = at.x - o.position.x;
-                    let dz = at.z - o.position.z;
-                    let d = libm::hypot(dx, dz);
-                    let outer = branch_r + 0.42;
-                    if d > o.radius + girth && d < outer {
-                        let span = fmax(outer - (o.radius + girth), 0.25);
-                        let pen = clamp((outer - d) / span, 0.0, 1.0);
-                        let intensity = clamp(pen * clamp(spd / 14.0, 0.18, 1.0), 0.1, 1.0);
-                        branch_drag = fmax(branch_drag, pen * fmin(spd / 12.0, 1.5));
-                        let rel = o.position - at;
-                        // +side = right shoulder (-left_axis), -side = left shoulder.
-                        let side = clamp(-rel.dot(left_axis) / fmax(d, 0.25), -1.0, 1.0);
-                        branch_twist += side * pen * fmin(spd / 12.0, 1.2);
-                        if brush_event.is_none_or(|b| intensity > b.1) {
-                            brush_event = Some((
-                                DVec3::new(o.position.x, o.position.y + y, o.position.z),
-                                intensity,
-                                side,
-                            ));
-                        }
-                    }
-                }
-            }
-        });
+        let contact = contact::collide(terrain, s, &self.falls, self.snapshot.time);
+        fell |= contact.fall;
         if fell {
             if let Some(trick) = s.tricks.cut(&s.tune.tricks) {
                 let landed = Landed::Bail;
@@ -734,23 +682,7 @@ impl Sim {
             self.fall = Some(self.tumble(attached));
             return;
         }
-        if branch_drag > 0.0 {
-            let damp = 1.0 - fmin(0.32 * branch_drag * TICK, 0.015);
-            self.skier.upper.velocity *= damp;
-            self.skier.pelvis.velocity *= damp;
-            // Subtle yaw nudge away from the brushed shoulder without destabilizing carving.
-            self.skier.upper.spin += DVec3::Y * (branch_twist * 1.6 * TICK);
-        }
-        if let Some((position, intensity, side)) = brush_event
-            && self.branch_cd <= 0.0
-        {
-            self.snapshot.events.push(SimEvent::BranchBrush {
-                position,
-                intensity,
-                side,
-            });
-            self.branch_cd = 0.085;
-        }
+        contact.apply(&mut self.skier, &mut self.contact_cd, events);
         if self.snapshot.tick.is_multiple_of(700)
             && touching
             && self.skier.control.sense.lean.abs() < 0.6

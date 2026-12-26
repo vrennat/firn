@@ -592,12 +592,12 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
         Stump => plants::stump(k),
         Crag => stone::crag(k, false, lod),
         Lava => stone::crag(k, true, lod),
-        Fin => stone::fin(k),
+        Fin => stone::fin(k, shape),
         Needle => stone::needle(k, false),
         Chalk => stone::needle(k, true),
         Icefall => stone::icefall(k),
         Serac => stone::serac(k),
-        Lumps => stone::lumps(k),
+        Lumps => stone::lumps(k, shape),
         Hut => built::hut(k, false),
         RimeHut => built::hut(k, true),
         Refuge => built::refuge(k),
@@ -630,14 +630,11 @@ pub fn cable(rope: &firn_world::scenery::Rope, start: glam::DVec3) -> PropMesh {
     let mut m = PropMesh::default();
     let along = rope.along();
     let side = glam::DVec3::new(-along.y, 0., along.x);
-    let long = rope.length();
-    let steps = (long / 11.).ceil() as usize;
     const N: u32 = 4;
     for s in [-1., 1.] {
         let first = m.vertices.len() as u32;
-        for k in 0..=steps {
-            let at = |k: f64| rope.point((k / steps as f64 * long).clamp(0., long));
-            let p = at(k as f64) + side * s * rope.gauge() - start;
+        for point in rope.cable(s) {
+            let p = point - start;
             for i in 0..N {
                 let a = f64::from(i) * std::f64::consts::TAU / f64::from(N);
                 let normal = side * a.cos() + glam::DVec3::Y * a.sin();
@@ -653,7 +650,8 @@ pub fn cable(rope: &firn_world::scenery::Rope, start: glam::DVec3) -> PropMesh {
                 ));
             }
         }
-        for k in 0..steps as u32 {
+        let steps = (m.vertices.len() as u32 - first) / N - 1;
+        for k in 0..steps {
             for i in 0..N {
                 let (a, b) = (first + k * N + i, first + k * N + (i + 1) % N);
                 m.indices.extend([a, b, a + N, a + N, b, b + N]);
@@ -718,11 +716,8 @@ mod tests {
         assert!(edges.values().all(|&count| count == 2));
     }
 
-    /// Undersides of the parts that reach the ground, in units of the model: their
-    /// faces that look down. Icicles, boughs and eaves may well
-    /// hang over the snow, so only the lowest of them count, but of rock all that
-    /// belong to a slanting underside.
-    fn soles(mesh: &PropMesh, rock: bool) -> Vec<[Vec3; 3]> {
+    /// A connected component and the vertices of each triangle in it.
+    fn parts(mesh: &PropMesh) -> Vec<(usize, [PropVertex; 3])> {
         fn root(part: &mut [usize], mut i: usize) -> usize {
             while part[i] != i {
                 part[i] = part[part[i]];
@@ -751,14 +746,27 @@ mod tests {
                 part[a] = b;
             }
         }
+        faces
+            .into_iter()
+            .zip(corners)
+            .map(|(face, c)| (root(&mut part, c[0]), face))
+            .collect()
+    }
+
+    /// Undersides of the parts that reach the ground, in units of the model: their
+    /// faces that look down. Icicles, boughs and eaves may well
+    /// hang over the snow, so only the lowest of them count, but of rock all that
+    /// belong to a slanting underside.
+    fn soles(mesh: &PropMesh, rock: bool) -> Vec<[Vec3; 3]> {
+        let faces = parts(mesh);
         let mut low = HashMap::new();
-        for (f, c) in faces.iter().zip(&corners) {
-            let low = low.entry(root(&mut part, c[0])).or_insert(f32::MAX);
+        for (piece, f) in &faces {
+            let low = low.entry(*piece).or_insert(f32::MAX);
             *low = f.iter().fold(*low, |low, v| low.min(v.position[1]));
         }
         let mut soles = vec![];
-        for (f, c) in faces.iter().zip(&corners) {
-            let low = low[&root(&mut part, c[0])];
+        for (piece, f) in faces {
+            let low = low[&piece];
             let face = f.map(|v| Vec3::from(v.position));
             let most = low + if rock { 0.35 } else { 0.03 };
             if low < 0.05 && f[0].normal[1] < -0.5 && face.iter().any(|p| p.y < most) {
@@ -766,6 +774,80 @@ mod tests {
             }
         }
         soles
+    }
+
+    /// Test the centres of the separate stones, snow chunks and branches as
+    /// drawn. A single volume round the middle of the model would miss these.
+    #[test]
+    fn the_small_parts_of_the_mesh_have_contacts() {
+        use Model::*;
+        use firn_sim::terrain::ContactKind;
+        let mut seen = std::collections::HashSet::new();
+        let models = [
+            Crag, Fin, Lava, Lumps, Dwarf, Bush, Straw, Pole, Needle, Chalk, Serac,
+        ];
+        for id in ["firn", "cinderbank"] {
+            let mut w = firn_world::World::build(firn_world::mountain(id).unwrap()).unwrap();
+            w.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+            w.things(0., 0., 1e4, &mut |t| {
+                if !models.contains(&t.model) {
+                    return;
+                }
+                let shape = t.variant as usize % shapes(t.model);
+                if !seen.insert((t.model, shape)) {
+                    return;
+                }
+                let mesh = scenery(t.model, shape, 0);
+                let mut bounds = HashMap::new();
+                for (piece, face) in parts(&mesh) {
+                    let (low, high) = bounds.entry(piece).or_insert((Vec3::MAX, Vec3::MIN));
+                    for v in face {
+                        let p = Vec3::from(v.position);
+                        *low = low.min(p);
+                        *high = high.max(p);
+                    }
+                }
+                let kind = match t.model {
+                    Lumps => Some(ContactKind::Crust),
+                    Pole => Some(ContactKind::Marker),
+                    Dwarf | Bush | Straw => Some(ContactKind::Foliage),
+                    _ => None,
+                };
+                let mut checked = 0;
+                for (low, high) in bounds.into_values() {
+                    if high.y < 0. {
+                        continue;
+                    }
+                    // Leave the buried roots out of the bounding box.
+                    let mid = low.with_y(low.y.max(0.)).midpoint(high);
+                    let p = t.point(mid.as_dvec3());
+                    let mut hit = false;
+                    if let Some(kind) = kind {
+                        w.contacts(p.x, p.z, 0., 0., &mut |c| {
+                            let [a, b] = c.axis;
+                            let d = b - a;
+                            let u = ((p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0., 1.);
+                            hit |= c.kind == kind && p.distance(a + d * u) <= c.radius;
+                        });
+                    } else {
+                        w.obstacles(p.x, p.z, 0., &mut |o| {
+                            hit |= o.kind == ObstacleKind::Rock
+                                && !o.is_whole()
+                                && p.distance(o.position) <= o.radius;
+                        });
+                    }
+                    assert!(hit, "{:?} {shape} misses {mid:?}", t.model);
+                    checked += 1;
+                }
+                assert!(checked > 0);
+                println!("{:?} {shape}: {checked} pieces", t.model);
+            });
+        }
+        for model in models {
+            for shape in 0..shapes(model) {
+                assert!(seen.contains(&(model, shape)), "untested {model:?} {shape}");
+            }
+        }
     }
 
     /// A thing is put down by the snow under its middle. On a steep slope its far

@@ -1,6 +1,9 @@
 //! What stands on a mountain besides the forest and the loose rocks: groves,
 //! crags, huts, lifts, birds. A place lists it under `scenery`, by rule or one
 //! by one. `docs/scenery.md` explains how.
+mod contact;
+pub use contact::{FallenLog, SIGN_BOARDS, fallen_log, lumps, scree};
+
 use crate::{
     Mountain, World,
     generate::{BUILT, GROOM, Run, noise},
@@ -8,7 +11,7 @@ use crate::{
 };
 use firn_sim::{
     math::{Pcg32, cos, lerp, sin, smoothstep},
-    terrain::{Obstacle, ObstacleKind, Terrain},
+    terrain::{Contact, Obstacle, ObstacleKind, Terrain},
 };
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -124,7 +127,7 @@ impl Model {
             Floodlight,
         ]
     };
-    /// Empty for what a skier brushes through or cannot reach.
+    /// Static solids. The forest, yielding props and lift carriers have their own shapes.
     pub fn solids(self) -> &'static [Solid] {
         use Solid::{Ball, Post};
         match self {
@@ -152,6 +155,9 @@ impl Model {
                 Ball(0.42, 0.22, 0., 0.46),
                 Ball(0., 0.3, 0., 0.56),
                 Ball(0., 0.6, 0., 0.38),
+                // Two loose stones in front of the main blocks.
+                Ball(0.18, 0.17, 0.4, 0.22),
+                Ball(-0.3, 0.12, 0.42, 0.16),
             ],
             Self::Fin => &[
                 Ball(-0.62, 0.1, 0., 0.2),
@@ -159,14 +165,20 @@ impl Model {
                 Ball(0., 0.14, 0., 0.24),
                 Ball(0.31, 0.14, 0., 0.23),
                 Ball(0.62, 0.1, 0., 0.2),
+                Ball(0.54, 0.28, -0.09, 0.15),
                 Ball(-0.3, 0.45, 0., 0.2),
                 Ball(0., 0.5, 0., 0.2),
                 Ball(0.3, 0.45, 0., 0.2),
+                Ball(0., 0.75, 0., 0.18),
+                Ball(0., 0.9, 0., 0.12),
             ],
             Self::Needle | Self::Chalk => &[
                 Ball(0., 0., 0., 0.21),
                 Ball(0., 0.2, 0., 0.18),
                 Ball(0., 0.4, 0., 0.15),
+                Ball(0., 0.6, 0., 0.13),
+                Ball(0., 0.78, 0., 0.105),
+                Ball(0., 0.93, 0., 0.08),
             ],
             Self::Icefall => &[
                 // The frozen columns bow out in front of the rock, up to
@@ -189,7 +201,11 @@ impl Model {
                 Ball(0.2, 0.1, -0.48, 0.4),
                 Ball(0.72, 0.05, -0.44, 0.32),
             ],
-            Self::Serac => &[Ball(-0.2, 0.3, 0., 0.46), Ball(0.25, 0.3, 0., 0.42)],
+            Self::Serac => &[
+                Ball(-0.2, 0.3, 0., 0.46),
+                Ball(0.25, 0.3, 0., 0.42),
+                Ball(-0.06, 0.71, 0., 0.255),
+            ],
             Self::Hut | Self::RimeHut => &[
                 Post(-2.4, -1.1, 1.55, 4.5),
                 Post(0., -1.1, 1.55, 5.),
@@ -234,10 +250,13 @@ impl Model {
                 Ball(-1.45, 0., 0., 0.85),
                 Ball(1.45, 0., 0., 0.85),
             ],
-            Self::Mast => &[Post(0., 0., 0.95, 30.)],
+            // Lattice tower and the equipment shed next to it.
+            Self::Mast => &[Post(0., 0., 0.95, 30.), Post(2.2, -1.8, 1.12, 2.45)],
             Self::Cairn => &[Ball(0., 0.2, 0., 0.7), Ball(0., 0.9, 0., 0.45)],
             Self::Cross => &[Post(0., 0., 0.14, 4.6), Ball(0., 0., 0., 0.7)],
-            Self::Sign | Self::Lantern | Self::PaperLantern => &[Post(0., 0., 0.09, 3.)],
+            Self::Sign => &[Post(0., 0., 0.075, 2.8)],
+            Self::Lantern => &[Post(0., 0., 0.085, 2.9)],
+            Self::PaperLantern => &[Post(0., 0., 0.05, 1.9)],
             Self::SnowBridge => &[
                 Post(-1.7, 0., 0.3, 3.),
                 Post(-0.85, 0., 0.3, 3.),
@@ -357,6 +376,10 @@ impl Model {
     }
     /// Farthest any solid part reaches from the middle, in units of the model.
     fn reach(self) -> f64 {
+        if self == Self::Log {
+            // The roots reach up to 4 m along the trunk and 0.9 m across it.
+            return 4.2;
+        }
         let far = |s: &Solid| match *s {
             Solid::Post(x, z, r, _) | Solid::Ball(x, _, z, r) => x.hypot(z) + r,
         };
@@ -919,6 +942,8 @@ pub(crate) struct Props {
     side: usize,
     bins: Vec<Vec<u32>>,
     solid_bins: Vec<Vec<u32>>,
+    contact_bins: Vec<Vec<Contact>>,
+    reach: f64,
     /// Those of the solids that are whole trees, drawn with the forest.
     tree_bins: Vec<Vec<u32>>,
     widest: f64,
@@ -935,6 +960,7 @@ impl Props {
         let mut p = Self {
             side,
             bins: vec![vec![]; side * side],
+            contact_bins: vec![vec![]; side * side],
             solid_bins: vec![vec![]; side * side],
             tree_bins: vec![vec![]; side * side],
             ..Self::default()
@@ -978,8 +1004,21 @@ impl Props {
         for lift in &scenery.lifts {
             p.string(lift, &lines, &mut put, height);
         }
+        // The four-metre grid can miss the last three metres of a run.
+        // Keep its actual end clear, including where the piste curves.
+        let finishes: Vec<_> = (0..mountain.drops.len())
+            .filter_map(|i| mountain.route(i).last())
+            .chain(mountain.ways.iter().filter_map(|w| w.path.last().copied()))
+            .map(DVec2::from)
+            .collect();
         for (i, rule) in scenery.scatter.iter().enumerate() {
-            p.strew(rule, seed ^ (0x51 * (i as u64 + 1)), world, &lines);
+            p.strew(
+                rule,
+                seed ^ (0x51 * (i as u64 + 1)),
+                world,
+                &lines,
+                &finishes,
+            );
         }
         for f in &scenery.flocks {
             let (at, _) = f.at.find(mountain);
@@ -995,7 +1034,7 @@ impl Props {
         for (k, t) in p.things.iter().enumerate() {
             p.bins[bin(side, t.position)].push(k as u32);
         }
-        p.stand(height);
+        p.stand(world);
         p
     }
     /// Towers, stations and ropes of a lift.
@@ -1066,7 +1105,14 @@ impl Props {
             self.rooms.push((a.lerp(b, k as f64 / steps as f64), 6.5));
         }
     }
-    fn strew(&mut self, rule: &Scatter, seed: u64, world: &World, lines: &Lines) {
+    fn strew(
+        &mut self,
+        rule: &Scatter,
+        seed: u64,
+        world: &World,
+        lines: &Lines,
+        finishes: &[DVec2],
+    ) {
         let size = world.size();
         let starts: Vec<_> = world.mountain().drops.iter().map(|d| d.at).collect();
         let total: f64 = rule.what.iter().map(|w| w.1).sum();
@@ -1127,13 +1173,20 @@ impl Props {
             let solid = model == Model::Fir || !model.solids().is_empty();
             let start = starts.iter().map(|s| (x - s.0).hypot(z - s.1));
             let start = start.fold(f64::MAX, f64::min);
+            let at = DVec2::new(x, z);
             if solid {
                 // Who has just dropped in still looks for a line: around the starts
                 // there is more room, and only some of what stands further down.
                 let opening = smoothstep(340., 200., start);
                 let room = lerp(OPEN, WIDE, opening) + model.reach() * scale;
                 let left = lerp(1., SPARSE, opening);
-                if off < room || lines.clear(x, z) || f64::from(variant % 1000) >= 1000. * left {
+                if off < room
+                    || lines.clear(x, z)
+                    || f64::from(variant % 1000) >= 1000. * left
+                    || finishes
+                        .iter()
+                        .any(|end| at.distance_squared(*end) < room * room)
+                {
                     continue;
                 }
             }
@@ -1153,7 +1206,6 @@ impl Props {
             {
                 continue;
             }
-            let at = DVec2::new(x, z);
             let cell = bin(self.side, DVec3::new(x, 0., z));
             if near[cell]
                 .iter()
@@ -1185,7 +1237,8 @@ impl Props {
         None
     }
     /// Puts everything on the snow and works out what can be hit there.
-    fn stand(&mut self, height: &dyn Fn(f64, f64) -> f64) {
+    fn stand(&mut self, world: &World) {
+        let height = &|x, z| world.height(x, z);
         self.solids.clear();
         self.decks.clear();
         for (index, t) in self.things.iter_mut().enumerate() {
@@ -1226,7 +1279,12 @@ impl Props {
             if t.brushed() {
                 continue;
             }
-            for solid in t.model.solids() {
+            let loose = (t.model == Model::Fin).then(|| scree(t.variant as usize % 3));
+            let stones = loose
+                .into_iter()
+                .flatten()
+                .map(|(p, half)| Solid::Ball(p.x, p.y, p.z, half.y.max(half.z)));
+            for solid in t.model.solids().iter().copied().chain(stones) {
                 let part = |kind, x, y, z, radius: f64, height: f64| Obstacle {
                     kind,
                     position: t.point(DVec3::new(x, y, z)),
@@ -1235,7 +1293,7 @@ impl Props {
                     variant: Obstacle::PART,
                 };
                 // Whatever ends over the snow goes on down to it.
-                match *solid {
+                match solid {
                     Solid::Post(x, z, r, h) => {
                         let mut post = part(ObstacleKind::Tree, x, 0., z, r, h);
                         let foot = post.position;
@@ -1270,10 +1328,12 @@ impl Props {
                 self.tree_bins[cell].push(k as u32);
             }
         }
+        self.place_contacts(world);
         self.kindle();
     }
     /// Lifts everything onto new snow.
-    pub fn settle(&mut self, height: &dyn Fn(f64, f64) -> f64) {
+    pub fn settle(&mut self, world: &World) {
+        let height = |x, z| world.height(x, z);
         for rope in &mut self.ropes {
             for (post, top) in rope.posts.iter_mut().zip(&rope.tops) {
                 post.y = height(post.x, post.z) + top;
@@ -1283,7 +1343,7 @@ impl Props {
         for foot in feet.chain(self.plumes.iter_mut().map(|p| &mut p.1)) {
             foot.y = height(foot.x, foot.z);
         }
-        self.stand(height);
+        self.stand(world);
     }
     /// Smoke over every house with a fire. It stands on its chimney, not on the snow.
     fn kindle(&mut self) {
