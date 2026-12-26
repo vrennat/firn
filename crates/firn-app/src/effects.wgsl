@@ -10,6 +10,18 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
     return (clip.xy / clip.w * vec2f(.5, -.5) + .5) * size;
 }
 
+// Whether the sun reaches a point in the air. One look into the finest shadow map that
+// holds it is enough: a shaft is the mean of many, and its edges are soft anyway.
+fn sunAt(p: vec3f) -> f32 {
+    for (var i = 0; i < 3; i++) {
+        let q = frame.lights[i] * vec4f(p, 1.);
+        if max(abs(q.x), abs(q.y)) < .98 && q.z > 0. && q.z < 1. {
+            return textureSampleCompareLevel(shadows, comparison, q.xy * vec2f(.5, -.5) + .5, i, q.z + .0009);
+        }
+    }
+    return 1.;
+}
+
 // Half-res depth neighbourhood. Opposite samples cancel a planar slope.
 @fragment fn effects(s: Screen) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(zbuf));
@@ -52,8 +64,10 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
         let fogRay = look * min(d, 240.);
         for (var i = 0; i < steps; i++) {
             let point = fogRay * ((f32(i) + jitter) / f32(steps));
-            shafts += sunlight(point, vec3f(0, 1, 0));
+            shafts += sunAt(point) * (1. - terrainMap(point).x);
         }
+        // Clouds are far larger than the piece of air looked at.
+        shafts *= cloudShade(fogRay * .5);
     }
     let intensity = 1. - (1. - smoothstep(8., 36., d)) * (frame.effects.x * occlusion + frame.effects.y * sunny * contact) / f32(steps);
     return vec4f(intensity, shafts / f32(steps) * strength, 0., 1.);
