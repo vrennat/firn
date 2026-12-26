@@ -46,7 +46,7 @@ pub const KIND: Kind = Kind {
         (&[Part::Headwear, Part::Eyewear, Part::Face], skin),
         (&[Part::Eyewear], eyes),
         (&[Part::Headwear], ears),
-        (&[Part::Face], shirt),
+        (&[Part::Face, Part::Jacket, Part::Pack], shirt),
         (&[Part::Eyewear, Part::Face], cover::make),
     ],
     paint,
@@ -393,8 +393,7 @@ fn skin(w: &Wearer) -> Piece {
         colour(c, form.woman);
         let p = (c.p - at(Vec3::ZERO)) * 1000.;
         // The neck goes with the collars round it.
-        let neck = step(-42., -76., p.y) * step(90., 20., p.z);
-        c.hold = HEAD.mix(form.trunk_hold(c.p), neck);
+        c.hold = HEAD.mix(form.trunk_hold(c.p), step(-42., -76., p.y));
     }
     let whole = out.tris.len();
     // Every hair covers the back and the top of the head.
@@ -534,9 +533,6 @@ fn ears(w: &Wearer) -> Piece {
 /// neck and the jacket, so that nobody looks down inside.
 fn shirt(w: &Wearer) -> Piece {
     let mut out = Piece::default();
-    if !free(w) {
-        return out;
-    }
     let cols = match w.detail {
         Detail::Close => 28,
         Detail::Near => 20,
@@ -551,16 +547,24 @@ fn shirt(w: &Wearer) -> Piece {
         (1.5755, 0.0040, 0.9, 0.2),
         (1.5725, 0.0062, 0.8, 1.),
         (1.556, 0.0080, 0.6, 1.),
-        (1.532, 0.0200, 0.4, 1.),
-        (1.500, 0.0520, 0.15, 1.),
+        (1.532, 0.0320, 0.4, 1.),
+        (1.500, 0.0900, 0.15, 1.),
     ];
     let form = w.form;
-    for (y, room, open, way) in ROWS {
+    // A buff covers all but the foot of it.
+    let rows = if free(w) { &ROWS[..] } else { &ROWS[4..] };
+    for &(y, room, open, way) in rows {
         for k in 0..=cols {
             let (s, c) = (k as f32 / cols as f32 * std::f32::consts::TAU).sin_cos();
             // It dips in front.
             let up = y - 0.010 * c.max(0.) * step(1.53, 1.56, y);
-            let p = Vec3::new(s * (0.0525 + room), up, -0.0115 + c * (0.0575 + room));
+            let at = |room: f32| Vec3::new(s * (0.0525 + room), up, -0.0115 + c * (0.0575 + room));
+            // The foot of it reaches out to the jacket and stays under it.
+            let mut room = room;
+            while room > 0.009 && w.coat().away(at(room)) > -0.010 {
+                room -= 0.003;
+            }
+            let p = at(room);
             let n = Vec3::new(s * way, 0.6, c * way).normalize();
             let mut corner = Corner::new(p, n, Slot::Lining, HEAD);
             corner.hold = form.trunk_hold(p);
@@ -572,7 +576,7 @@ fn shirt(w: &Wearer) -> Piece {
         }
     }
     let across = cols as u32 + 1;
-    for r in 0..ROWS.len() as u32 - 1 {
+    for r in 0..rows.len() as u32 - 1 {
         for k in 0..across - 1 {
             let (a, b) = (r * across + k, (r + 1) * across + k);
             out.tris.extend([[a, b, b + 1], [a, b + 1, a + 1]]);

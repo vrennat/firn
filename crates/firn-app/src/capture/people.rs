@@ -433,8 +433,10 @@ fn looks(
     out: &Path,
 ) -> Result<(), String> {
     const VIEWS: [&str; 3] = ["behind", "front", "head"];
-    for (i, name) in names.split(',').enumerate() {
+    let mut count = 0;
+    for name in names.split(',') {
         for look in skier::look(name.trim())? {
+            count += 1;
             renderer.wear(&look);
             let scene = Scene::new("glide", &mut renderer)?;
             let (mut ride, s) = (scene.ride, scene.snapshot);
@@ -445,7 +447,7 @@ fn looks(
                 let pixels = studio.take(&mut renderer, &mut ride, &s, view);
                 row.hang([k * cell[0], 0], cell, &pixels);
             }
-            row.save(&out.join(format!("look-{:0>2}.png", i + 1)))?;
+            row.save(&out.join(format!("look-{count:0>2}.png")))?;
         }
     }
     Ok(())

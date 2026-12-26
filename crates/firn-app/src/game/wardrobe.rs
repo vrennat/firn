@@ -153,7 +153,8 @@ impl Row {
             (Self::Build, _) => look.body.build.into(),
             (Self::Shape, _) => look.body.shape.into(),
             (Self::Skin, _) => look.skin.into(),
-            (Self::Style, Tab::Part(part)) => look.part(part).style.into(),
+            // Styles that are drawn alike are one here.
+            (Self::Style, Tab::Part(part)) => look.drawn().part(part).style.into(),
             (Self::Pattern, Tab::Part(part)) => {
                 let pattern = look.part(part).pattern;
                 let mut all = part.patterns().iter();
@@ -172,6 +173,8 @@ impl Row {
             (Self::Build, _) => look.body.build = small,
             (Self::Shape, _) => look.body.shape = small,
             (Self::Skin, _) => look.skin = small,
+            // Whoever picks what is drawn already keeps the style that was saved.
+            (Self::Style, Tab::Part(_)) if self.value(tab, look) == value => {}
             (Self::Style, Tab::Part(part)) => look.part_mut(part).style = small,
             (Self::Pattern, Tab::Part(part)) => {
                 let patterns: &[Pattern] = part.patterns();
@@ -733,7 +736,7 @@ mod tests {
         );
         session.dress(Dress::Next);
         assert_eq!(session.settings.look, fourth);
-        session.dress(Dress::Tab(Tab::Part(Part::Jacket)));
+        session.dress(Dress::Tab(Tab::Part(Part::Face)));
         press(&mut session, |a| a.right = true);
         let edit = session.settings.look;
         assert_ne!(edit, fourth);
@@ -774,7 +777,16 @@ mod tests {
             for (i, row) in tab.rows().into_iter().enumerate() {
                 assert_eq!(room(&session).row, i, "{tab:?}");
                 let before = session.settings.look;
-                if row.count(tab) > 1 {
+                let own = |part: Part| {
+                    let styles = part.styles().iter().enumerate();
+                    styles.filter(|(i, s)| usize::from(s.like) == *i).count()
+                };
+                // A part with one cut so far has nothing to choose from.
+                let choices = match (row, tab) {
+                    (Row::Style, Tab::Part(part)) => own(part),
+                    _ => row.count(tab),
+                };
+                if choices > 1 {
                     // A slider that is full stays where it is.
                     let full = row.value(tab, &before) + 1 == row.count(tab);
                     press(&mut session, |a| {

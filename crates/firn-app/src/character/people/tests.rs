@@ -104,9 +104,10 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
         let mut before = 45_000;
         // A face and hair take more than helmet, goggles and buff.
         let drawn = look.drawn();
-        let covered = drawn.part(Part::Face).style == 2 && drawn.part(Part::Headwear).style == 0;
+        let covered = [(Part::Headwear, 0), (Part::Eyewear, 0), (Part::Face, 2)];
+        let covered = covered.iter().all(|&(p, s)| drawn.part(p).style == s);
         let most = if covered {
-            [32_000, 23_000, 12_800, 5_200]
+            [32_000, 23_000, 12_800, 5_400]
         } else {
             [38_000, 28_000, 14_000, 6_600]
         };
@@ -246,20 +247,20 @@ fn there_is_no_gap_round_the_neck() {
                 Slot::Jacket,
                 Slot::Hood,
             ];
-            // From the edge of the collar down to the other side.
+            let middle = form.sized(Vec3::new(0., 1.588, -0.012));
+            // Beside the neck, down and away from it.
             for k in 0..24 {
                 let (s, c) = (k as f32 / 24. * std::f32::consts::TAU).sin_cos();
                 let out = Vec3::new(s, 0., c);
-                for steep in [20_f32, 45., 65.] {
+                let neck = farthest(&hits(&mesh, &[Slot::Skin, Slot::Face], middle, out));
+                for steep in [45_f32, 65., 85.] {
                     let (down, along) = steep.to_radians().sin_cos();
-                    let way = -out * along - Vec3::Y * down;
-                    for room in [0.0, 0.01] {
-                        let p = form.sized(Vec3::new(0., 1.60, -0.012)) + out * (0.085 - room);
-                        let mut seen = hits(&mesh, &all, p, way);
-                        seen.sort_by(|a, b| a.0.total_cmp(&b.0));
-                        if !seen.first().is_some_and(|h| h.0 < 0.2 && h.1) {
-                            bad.push(format!("{name} {body:?} at {k}, {steep}: {seen:?}"));
-                        }
+                    let way = out * along - Vec3::Y * down;
+                    let mut seen = hits(&mesh, &all, middle + out * (neck + 0.001), way);
+                    // Backs are not drawn.
+                    seen.retain(|h| h.1 && h.0 < 0.2);
+                    if seen.is_empty() {
+                        bad.push(format!("{name} {body:?} at {k}, {steep}"));
                     }
                 }
             }

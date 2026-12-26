@@ -275,7 +275,10 @@ impl Piece {
         let mut settled: Vec<(Vec3, Vec3)> = path.iter().map(|&p| settle(f, p, 0.08)).collect();
         // A band is stiffer than the cloth: it spans the small hollows, and
         // padding also the large ones.
-        for _ in 0..if half(0.5) > 0.014 { 6 } else { 2 } {
+        let broad = half(0.5) > 0.014;
+        // A round reaches further on a path with fewer points.
+        let rounds = |n: f32| (n * (0.030 / path[0].distance(path[1])).powi(2).min(1.)).ceil();
+        for _ in 0..if broad { rounds(6.) as usize } else { 2 } {
             let old = settled.clone();
             for i in 0..n {
                 if !closed && (i == 0 || i == n - 1) {
@@ -287,7 +290,7 @@ impl Piece {
             }
         }
         // Nor does it roll over where a collar or a hood begins.
-        for _ in 0..if half(0.5) > 0.014 { 24 } else { 0 } {
+        for _ in 0..if broad { rounds(24.) as usize } else { 0 } {
             let old = settled.clone();
             for i in 1..n - 1 {
                 settled[i].1 = (old[i].1 * 2. + old[i - 1].1 + old[i + 1].1).normalize();

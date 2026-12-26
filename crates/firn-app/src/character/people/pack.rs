@@ -159,7 +159,7 @@ fn make(w: &Wearer) -> Piece {
         c
     };
     for (side, s) in SIDES.into_iter().enumerate() {
-        let every = if near { 1 } else { 3 };
+        let every = if near { 1 } else { 2 };
         let line: Vec<Vec3> = coat.straps[side].iter().copied().step_by(every).collect();
         out.band(
             &away,
