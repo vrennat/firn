@@ -270,9 +270,7 @@ fn fly(known: &Known, wish: Wish, knows: Knows, seed: u64, trace: bool) -> Went 
         let now = tick as f64 * TICK - site.lip;
         let s = sim.snapshot();
         let left = sim.skier.control.flight.left;
-        let mut stick = if down.is_some() {
-            [0.0; 2]
-        } else if now < -0.4 {
+        let mut stick = if down.is_some() || now < -0.4 {
             [0.0; 2]
         } else {
             hands.move_to(now, s, left, known.slope, now < 0.1)
