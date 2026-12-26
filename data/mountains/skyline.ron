@@ -35,6 +35,7 @@
                     Slope(15, 52),
                     Jump((name: "Roof drop", lip: 2, air: 1.6, soft: 0.9, width: 6)),
                     Slope(11, 44),
+                    Slope(-5, 230),
                 ],
             ),
             (
@@ -49,6 +50,7 @@
                     Slope(13, 66),
                     Jump((name: "The Abyss", lip: 11, air: 1.9, soft: 1.05, width: 6.5, hollow: 3.8)),
                     Slope(11, 48),
+                    Slope(-11, 170),
                 ],
             ),
             (
@@ -78,6 +80,7 @@
                     Jump((name: "Sky spine", lip: 10.5, air: 1.5, soft: 0.9, width: 6, spine: 22)),
                     Sweep((name: "Sky center", pitch: 13.0, to: 0.0, length: 50, bank: 32, wide: Some(8.5))),
                     Slope(12, 34),
+                    Slope(-5, 170),
                 ],
             ),
         ],
@@ -90,6 +93,7 @@
         scatter: [
             (what: [(Needle, 2), (Fin, 2), (Crag, 3)], per_hectare: 9, size: (4, 14), slope: (16, 60), groups: (70, 0.36), off_line: (44, 180)),
             (what: [(Fir, 2), (OldPine, 1)], per_hectare: 90, size: (6, 14), height: (1620, 1790), slope: (0, 34), groups: (44, 0.5), off_line: (42, 160)),
+            (what: [(Crag, 2), (Dwarf, 3), (Bush, 1)], per_hectare: 80, size: (0.7, 2.2), groups: (18, 0.4), off_line: (22, 80)),
         ],
         places: [
             (what: RimeHut, at: At(274, 26), turn: 180),
@@ -106,6 +110,7 @@
         rows: [
             (what: Lantern, line: 0, from: 32, to: 760, every: 54, sides: [24, -24]),
             (what: Lantern, line: 1, from: 32, to: 780, every: 54, sides: [24, -24]),
+            (what: Lantern, line: 2, from: 32, to: 740, every: 54, sides: [25, -25]),
             (what: Lantern, line: 3, from: 32, to: 740, every: 54, sides: [25, -25]),
         ],
         flocks: [

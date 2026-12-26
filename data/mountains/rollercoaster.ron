@@ -35,6 +35,7 @@
                     Jump((name: "Surf lip", lip: 9, air: 0.95, soft: 0.55, width: 5.5)),
                     Rollers((name: "Aftershock", count: 4, pitch: 8.0, beat: 1.2, lift: 0.78, build: 0.5)),
                     Slope(8, 28),
+                    Slope(-2.5, 120),
                 ],
             ),
             (
@@ -66,6 +67,7 @@
                     Rollers((name: "Finish pump", count: 4, pitch: 8.5, beat: 1.15, lift: 0.85, build: 0.55)),
                     Sweep((name: "Center return", pitch: 8.5, to: 0.0, length: 48, bank: 30, wide: Some(9.0))),
                     Slope(8, 24),
+                    Slope(-4, 120),
                 ],
             ),
             (
