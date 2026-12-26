@@ -93,7 +93,6 @@
             (what: [(Crag, 3), (Fin, 2)], per_hectare: 9, size: (3, 10), height: (2100, 2980), slope: (22, 60), groups: (90, 0.44), off_line: (40, 320)),
         ],
         places: [
-            (what: Cross, at: By(0, 36, -50), size: 1.5),
             (what: RimeHut, at: By(2, 36, 52), turn: 95),
             (what: Needle, at: By(1, 200, 45), size: 28),
             (what: Needle, at: By(1, 210, -45), size: 30),
