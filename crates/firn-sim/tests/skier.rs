@@ -1545,8 +1545,8 @@ struct Spun {
     aside: f64,
 }
 
-fn spin_off_a_lip(setup: Setup, held: f64) -> Spun {
-    let hill = Jump::new(SnowPreset::ColdPowder, -5.0, 6.0, 35.0);
+fn spin_off_a_lip(setup: Setup, landing: f64, held: f64) -> Spun {
+    let hill = Jump::new(SnowPreset::ColdPowder, -5.0, 6.0, landing);
     let spawn = Spawn {
         z: -20.0,
         ..start(DVec3::Z, 16.0)
@@ -1589,10 +1589,21 @@ fn spin_off_a_lip(setup: Setup, held: f64) -> Spun {
 #[test]
 fn a_spin_comes_down_square_to_a_steep_slope() {
     for held in [0.4, 0.8, 1.0, 2.0] {
-        let Spun { turned, behind, .. } = spin_off_a_lip(Setup::default(), held);
+        let Spun {
+            fell,
+            turned,
+            behind,
+            ..
+        } = spin_off_a_lip(Setup::default(), 48.0, held);
         println!("held {held} s: turned {turned:.0}, hips {behind:.2} m behind the boots");
         assert!(turned > 150.0, "held {held} s: only {turned:.0} degrees");
-        assert!(behind < 0.45, "held {held} s: hips {behind:.2} m behind");
+        assert!(behind < 0.4, "held {held} s: hips {behind:.2} m behind");
+        // The other two are let go of between a half and a full turn.
+        let round = held < 0.5 || held > 1.5;
+        assert!(
+            !fell || !round,
+            "held {held} s: fell after {turned:.0} degrees"
+        );
     }
 }
 
@@ -1608,7 +1619,7 @@ fn a_storm_moves_a_spin_but_does_not_throw_it() {
         speed > 8.0 && storm.gusts > 0.4,
         "{speed:.1} m/s is no storm"
     );
-    let calm = spin_off_a_lip(Setup::default(), 2.0);
+    let calm = spin_off_a_lip(Setup::default(), 35.0, 2.0);
     assert!(!calm.fell, "fell without any wind");
     let mut felt = 0.0f64;
     for way in [DVec3::X, DVec3::NEG_X, DVec3::Z, DVec3::NEG_Z] {
@@ -1623,7 +1634,7 @@ fn a_storm_moves_a_spin_but_does_not_throw_it() {
                 turned,
                 aside,
                 ..
-            } = spin_off_a_lip(setup, 2.0);
+            } = spin_off_a_lip(setup, 35.0, 2.0);
             let moved = aside - calm.aside;
             println!(
                 "wind {way}, seed {seed}: turned {turned:.0}, {moved:+.2} m aside, fell: {fell}"
