@@ -136,8 +136,7 @@ fn stage9_mass_conservation() {
         latitude: 46.0,
         day_of_year: 140,
         run_hour: 16.0,
-        falling_snow: 0.0,
-        murk: 0.0,
+        sky: Default::default(),
     };
     let (_col, mass, heat) = build_column_with_heat(&melt_preset, &site_n30());
     assert!(
@@ -236,8 +235,7 @@ fn stage9_settlement_over_two_days() {
         latitude: 46.0,
         day_of_year: 30,
         run_hour: 10.0,
-        falling_snow: 0.0,
-        murk: 0.0,
+        sky: Default::default(),
     };
 
     let mut mean_densities = Vec::new();
@@ -315,8 +313,7 @@ fn stage9_aspect_sun_crust_vs_cold_shade() {
         latitude: 46.0,
         day_of_year: 85,
         run_hour: 7.0,
-        falling_snow: 0.0,
-        murk: 0.0,
+        sky: Default::default(),
     };
 
     let south = SiteParams {
@@ -417,8 +414,7 @@ fn stage9_hoar_on_sheltered_open_slopes_only() {
         latitude: 46.0,
         day_of_year: 25,
         run_hour: 6.0,
-        falling_snow: 0.0,
-        murk: 0.0,
+        sky: Default::default(),
     };
 
     let sheltered_open = site_n30();
@@ -504,8 +500,7 @@ fn stage9_rain_then_frost_leaves_ice_or_crust() {
         latitude: 46.0,
         day_of_year: 45,
         run_hour: 9.0,
-        falling_snow: 0.0,
-        murk: 0.0,
+        sky: Default::default(),
     };
 
     let (col, mass) = build_column(&preset, &site_n30());
@@ -546,8 +541,7 @@ fn faceting_under_steep_temperature_gradient() {
         latitude: 46.0,
         day_of_year: 15,
         run_hour: 9.0,
-        falling_snow: 0.0,
-        murk: 0.0,
+        sky: Default::default(),
     };
     let (col, mass, heat) = build_column_with_heat(&preset, &site_n30());
     assert!(mass.relative_error() < 1.0e-9);
@@ -955,8 +949,7 @@ fn thin_crust_and_hoar_survive_layer_merging() {
         latitude: 46.0,
         day_of_year: 30,
         run_hour: 10.0,
-        falling_snow: 0.0,
-        murk: 0.0,
+        sky: Default::default(),
     };
 
     let (col, mass, heat) = build_column_with_heat(&preset, &site_n30());

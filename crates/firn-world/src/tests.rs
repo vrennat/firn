@@ -266,8 +266,7 @@ fn winter() -> WeatherPreset {
         latitude: 46.,
         day_of_year: 32,
         run_hour: 12.,
-        falling_snow: 0.,
-        murk: 0.,
+        sky: Default::default(),
     }
 }
 

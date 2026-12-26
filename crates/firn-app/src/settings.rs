@@ -31,8 +31,12 @@ pub struct Settings {
     pub saturation: f32,
     pub contrast: f32,
     pub vignette: f32,
+    /// The weather of the frame drawn last, 0 to 1. The renderer asks the run for it.
+    #[serde(skip)]
     pub snowfall: f32,
+    #[serde(skip)]
     pub storm: f32,
+    #[serde(skip)]
     pub spindrift: f32,
     pub wind: f32,
     pub plume: f32,

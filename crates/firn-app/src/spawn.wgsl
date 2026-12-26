@@ -421,14 +421,19 @@ fn thrown(i: u32, copies: u32) {
         emit(Flake(vec4f(p, .0028 + .0026 * r.x), vec4f(.8, WIND, r.x, r.z), vec4f(wind * speed, .35)));
         return;
     }
-    // Two depth layers: near sharp flakes (16 m) and mid soft flakes (36 m).
-    let swirl = vec2f(cos(time * 0.7 + r.y * 20.), sin(time * 0.6 + r.x * 17.)) * 0.45;
-    let flow = vec3f(wind.x * (.7 + .4 * sin(r.x + 1.)) + swirl.x, -1.65 - r.y * 0.9, wind.z * (.7 + .4 * cos(r.z + 1.)) + swirl.y);
+    // Two depth layers: near sharp flakes (12 m) and mid soft flakes (30 m).
+    let swirl = vec2f(cos(time * 0.7 + r.y * 20.), sin(time * 0.6 + r.x * 17.)) * 0.65;
+    let share = vec2f(.7 + .4 * sin(r.x + 1.), .7 + .4 * cos(r.z + 1.));
+    let fall = -1.65 - r.y * 0.9;
+    // How far it came, not how fast it goes times the time: every gust would move
+    // all of the snow by the whole run.
+    let gone = vec3f(cfg.windDir.zw * share + swirl, fall * time).xzy;
+    let flow = vec3f(wind.x * share.x, fall, wind.z * share.y) - cfg.ride.xyz;
     let nearLayer = (i & 1u) == 0u;
-    let box = select(36., 16., nearLayer);
-    let p = (fract(r + (flow * time - cfg.eye.xyz) / box) - .5) * box;
-    let radius = select(.006 + .006 * r.y, .004 + .0045 * r.y, nearLayer);
-    emit(Flake(vec4f(p, radius), vec4f(select(.52, .74, nearLayer), SNOWFALL, r.x, 0.), vec4f(flow, 0.)));
+    let box = select(30., 12., nearLayer);
+    let p = (fract(r + (gone - cfg.eye.xyz) / box) - .5) * box;
+    let radius = select(.010 + .010 * r.y, .005 + .006 * r.y, nearLayer);
+    emit(Flake(vec4f(p, radius), vec4f(select(.66, .86, nearLayer), SNOWFALL, r.x, 0.), vec4f(flow, 0.)));
 }
 
 // The puffs are drawn far to near. Thin slices of the depth, thinner near the

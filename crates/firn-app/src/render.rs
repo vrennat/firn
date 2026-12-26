@@ -1,7 +1,7 @@
 mod contact;
 
 use crate::{camera::View, character::Bone, ride::Ride};
-use firn_sim::{air::WAVES, snapshot::Snapshot};
+use firn_sim::{air::WAVES, snapshot::Snapshot, weather::Now};
 use wgpu::*;
 
 pub struct Gpu {
@@ -47,7 +47,7 @@ impl Gpu {
     }
 }
 use crate::clip::Clip;
-use glam::{Mat4, Vec3Swizzles, Vec4};
+use glam::{DVec3, Mat4, Vec3Swizzles, Vec4};
 pub fn texture(
     d: &Device,
     label: &str,
@@ -268,6 +268,7 @@ struct Frame {
     shot: Vec4,
     gusts: [Vec4; WAVES],
     air: Vec4,
+    weather: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -599,6 +600,19 @@ impl Renderer {
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
+        let air = ride.air();
+        let steady = air.steady(s.time);
+        // The wardrobe has clear daylight, whatever the weather outside.
+        let weather = match self.model {
+            Some(_) => Now::default(),
+            None => ride.weather(s.time),
+        };
+        self.cfg.storm = weather.murk as f32;
+        self.cfg.snowfall = weather.snow as f32;
+        self.cfg.spindrift = match self.model {
+            Some(_) => 0.,
+            None => ((steady.length() as f32 - 4.) / 10.).clamp(0., 1.),
+        };
         // Another hill, or new snow on this one: nothing drawn so far is right.
         let moved = std::mem::replace(&mut self.ground, ride.ground()) != ride.ground();
         if moved {
@@ -647,7 +661,6 @@ impl Renderer {
         // The bent picture shows more than the straight one it is made from.
         let wide = crate::camera::lens::cover(lens).recip();
         let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
-        let air = ride.air();
         let wind = air.at(s.com, s.time);
         let ground = ride.ground();
         // Their tracks are not part of a replay.
@@ -767,6 +780,7 @@ impl Renderer {
             });
         let step = self.history.map(|(_, _, time)| (s.time - time) as f32);
         if let Some(dt) = step.filter(|dt| (0.0..0.5).contains(dt)) {
+            self.particles.blown += wind.xz() * f64::from(dt);
             self.branch_glass *= (-dt * 1.15).exp();
             if self.branch_glass < 0.005 {
                 self.branch_glass = 0.0;
@@ -779,23 +793,33 @@ impl Renderer {
         let sky = self.sky_lut.1;
         let skylight = sky[21].truncate();
         let storm = self.cfg.storm.clamp(0., 1.);
+        // Thin cloud lets the sun through pale. Behind thick cloud nothing has a shadow.
+        let sunny = (1. - storm).powf(1.7);
         let night = self.cfg.night;
         let mut ambient = glam::Vec3::from(self.cfg.ambient);
         let (head, beam, cloud) = if night {
             let (head, beam) = headlamp(s, view.eye, hill);
-            (head, beam, glam::Vec3::new(0.039, 0.068, 0.135))
+            (head, beam, glam::Vec3::new(0.017, 0.029, 0.052))
         } else {
             ambient *= 0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25);
             (Vec4::ZERO, Vec4::ZERO, glam::Vec3::new(0.39, 0.49, 0.7))
         };
+        // From outside, as in the choice of a drop, one looks at a squall and not
+        // through it.
+        let outside = view.eye.distance(s.com).max(150.) / 150.;
+        let haze = (weather.thickness() / outside) as f32;
+        // The clouds sail on the stronger wind far above. It never changes, or the
+        // whole sky would jump by the time that has passed.
+        let aloft = air.mean.normalize_or(DVec3::new(0.9, 0., -0.44)) * 11. + air.mean * 0.8;
+        let drift = (aloft * s.time).as_vec3();
         let mut frame = Frame {
             sky,
             ski_contacts: contact::channels(s, view.eye, &self.animator, &self.pose),
             lens,
             look: Vec4::new(
                 offset as f32,
-                air.mean.x as f32,
-                air.mean.z as f32,
+                steady.x as f32,
+                steady.z as f32,
                 self.light.trees,
             ),
             lamps: self.objects.scenery.nearest_lamps(view.eye, storm, night),
@@ -804,6 +828,7 @@ impl Renderer {
             shot: Vec4::ZERO,
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
             air: Vec4::new(air.gusts as f32, 0., 0., 0.),
+            weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,
@@ -823,14 +848,12 @@ impl Renderer {
                 if night { 0. } else { self.cfg.shafts },
                 f32::from(self.cfg.medium),
             ),
-            direct: (glam::Vec3::from(self.cfg.direct) * (1. - storm * 0.93)).extend(if night {
+            direct: (glam::Vec3::from(self.cfg.direct) * sunny).extend(if night {
                 0.
             } else {
-                self.cfg.sparkle * (1. - storm)
+                self.cfg.sparkle * sunny
             }),
-            ambient: ambient
-                .lerp(cloud, storm)
-                .extend(self.cfg.fog * (1. + storm * 6.)),
+            ambient: ambient.lerp(cloud, storm).extend(self.cfg.fog),
         };
         self.light.update_env(
             &g.queue,

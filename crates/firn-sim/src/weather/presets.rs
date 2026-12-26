@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::math::{PI, Pcg32, TAU, clamp, cos, fmax, sin};
 use crate::snow::{Grain, Layer};
 
-use super::{BasePack, HourWeather, WeatherPreset};
+use super::{BasePack, HourWeather, Outlook, WeatherPreset};
 
 /// Sliders for the custom weather preset (SPEC section 14).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -150,8 +150,13 @@ pub fn custom(cfg: CustomWeather) -> WeatherPreset {
         latitude: 46.0,
         day_of_year,
         run_hour,
-        falling_snow,
-        murk,
+        sky: Outlook {
+            murk,
+            snow: falling_snow,
+            // Clouds break up as the sun wins, and the last of a storm comes in squalls.
+            cloud: 0.6 * (1.0 - murk),
+            change: if falling_snow > 0.0 { 0.9 } else { 0.6 },
+        },
     }
 }
 
@@ -298,8 +303,12 @@ fn bluebird_powder() -> WeatherPreset {
         latitude: 46.0,
         day_of_year: 38,
         run_hour,
-        falling_snow: 0.0,
-        murk: 0.04,
+        sky: Outlook {
+            murk: 0.04,
+            snow: 0.0,
+            cloud: 0.15,
+            change: 0.6,
+        },
     }
 }
 
@@ -343,8 +352,12 @@ fn spring_corn() -> WeatherPreset {
         latitude: 46.0,
         day_of_year: 81,
         run_hour,
-        falling_snow: 0.0,
-        murk: 0.05,
+        sky: Outlook {
+            murk: 0.05,
+            snow: 0.0,
+            cloud: 0.35,
+            change: 0.7,
+        },
     }
 }
 
@@ -393,8 +406,12 @@ fn storm_day() -> WeatherPreset {
         latitude: 46.0,
         day_of_year: 22,
         run_hour,
-        falling_snow: 0.85,
-        murk: 0.82,
+        sky: Outlook {
+            murk: 0.7,
+            snow: 0.55,
+            cloud: 0.55,
+            change: 0.9,
+        },
     }
 }
 
@@ -449,7 +466,11 @@ fn boilerplate() -> WeatherPreset {
         latitude: 46.0,
         day_of_year: 40,
         run_hour,
-        falling_snow: 0.0,
-        murk: 0.10,
+        sky: Outlook {
+            murk: 0.1,
+            snow: 0.0,
+            cloud: 0.35,
+            change: 0.5,
+        },
     }
 }

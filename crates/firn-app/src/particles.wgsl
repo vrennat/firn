@@ -382,7 +382,7 @@ struct Speck {
         dir = vec2f(cos(turn), sin(turn));
     }
     // A short exposure draws each grain out along its path.
-    var trail = select(min(speed * .0035, .045), min(speed * .0014, .4 * r), kind == 5.) * f32(!clod);
+    var trail = select(min(speed * .0035, .045), min(speed * .0021, .05), kind == 5.) * f32(!clod);
     if kind == WIND {
         trail = min(speed * .005, .09);
     }

@@ -17,7 +17,7 @@ use crate::skier::{Landed, Scene, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
 use crate::snow::{Marks, Parcel, SkiMark, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
-use crate::weather::WeatherPreset;
+use crate::weather::{Now, Outlook, WeatherPreset};
 
 /// Seconds per tick.
 pub const TICK: f64 = 1.0e-3;
@@ -31,19 +31,22 @@ pub struct Setup {
     pub wind: DVec3,
     /// How hard it gusts, 0 to 1. See [`Air::gusts`].
     pub gusts: f64,
-    /// Seeds the crash motors. Nothing else is random.
+    /// Seeds the crash motors, the gusts and the squalls. Nothing else is random.
     pub seed: u64,
+    /// What the weather does during the run.
+    pub sky: Outlook,
 }
 
 impl Setup {
     /// A run in this weather.
     pub fn in_weather(ski: SkiPreset, weather: &WeatherPreset) -> Self {
-        let Air { mean, gusts, seed } = Air::of(weather);
+        let air = Air::of(weather);
         Self {
             ski,
-            wind: mean,
-            gusts,
-            seed,
+            wind: air.mean,
+            gusts: air.gusts,
+            seed: air.seed,
+            sky: weather.sky,
         }
     }
 
@@ -52,8 +55,14 @@ impl Setup {
         Air {
             mean: self.wind,
             gusts: self.gusts,
+            change: self.sky.change,
             seed: self.seed,
         }
+    }
+
+    /// The weather of this run at a time.
+    pub fn weather(&self, time: f64) -> Now {
+        self.sky.at(self.seed, time)
     }
 }
 

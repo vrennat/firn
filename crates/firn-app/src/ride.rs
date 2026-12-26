@@ -12,6 +12,7 @@ use firn_sim::{
     snow::{SkiMark, SnowTiles, SnowTuning, Spray},
     terrain::Terrain,
     test_hill::{Lane, TestHill},
+    weather::Now,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use firn_world::Mountain;
@@ -571,6 +572,15 @@ impl Ride {
             Driver::Sim(s) => s.setup.air(),
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(_) => Air::default(),
+        }
+    }
+
+    /// The weather of this run at a time, which in a replay is that of the replay.
+    pub fn weather(&self, time: f64) -> Now {
+        match &self.sim {
+            Driver::Sim(s) => s.setup.weather(time),
+            #[cfg(not(target_arch = "wasm32"))]
+            Driver::Demo(_) => Now::default(),
         }
     }
 

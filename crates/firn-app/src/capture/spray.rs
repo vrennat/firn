@@ -241,9 +241,6 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
         speed: speed.unwrap_or(scene.speed),
         ..Spawn::default()
     };
-    renderer.cfg.storm = 0.;
-    renderer.cfg.snowfall = 0.;
-    renderer.cfg.spindrift = 0.;
     match scene.place {
         Place::Mountain(weather, ..) | Place::Piste(weather, _) => {
             let place = &firn_world::mountains()[0];
@@ -267,12 +264,6 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
             if let Some(speed) = gale {
                 setup.wind = setup.wind.normalize_or(DVec3::X) * speed;
             }
-            // As the game does for the weather it plays.
-            let wind = setup.wind.length() as f32;
-            renderer.cfg.storm = preset.murk as f32;
-            renderer.cfg.snowfall = preset.falling_snow as f32;
-            renderer.cfg.wind = wind.max(0.8);
-            renderer.cfg.spindrift = ((wind - 4.) / 10.).clamp(0., 1.);
             Ok(Ride::real_mountain(world, spawn, setup, tune, snow))
         }
         Place::Hill(lane, z) => {

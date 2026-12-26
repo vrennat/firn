@@ -2,6 +2,7 @@
 
 pub mod energy;
 pub mod layers;
+pub mod outlook;
 pub mod presets;
 pub mod wind;
 
@@ -21,6 +22,7 @@ use layers::{
 };
 use wind::{apply_wind_transport, effective_exposure, effective_wind};
 
+pub use outlook::{Now, Outlook};
 pub use presets::{CustomWeather, custom, presets};
 
 /// One hour of weather at `WeatherPreset::reference_elevation`.
@@ -64,10 +66,8 @@ pub struct WeatherPreset {
     pub day_of_year: u32,
     /// Local solar hour at the end of the history, 0 to 24. Sets the sun.
     pub run_hour: f64,
-    /// Falling snow during the run, 0 to 1. Drawing only.
-    pub falling_snow: f64,
-    /// Fog and cloud during the run, 0 to 1. Drawing only.
-    pub murk: f64,
+    /// What it does during the run.
+    pub sky: Outlook,
 }
 
 /// Where the water went, kg/m². `start + snowfall + rain + wind + vapour = end + runoff`.
