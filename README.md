@@ -42,7 +42,7 @@ Each package is built on its own system, with one command, and lands in `dist` w
 - **Linux:** `bash packaging/linux/build.sh` makes a tar.gz. Unpack it and start `firn/bin/firn`, or
   follow the `README` in it to put Firn into the menu of the desktop. Building needs the
   development files of ALSA and udev (`libasound2-dev libudev-dev pkg-config` on Ubuntu). The
-  program runs on systems with the same glibc as the one it was built on, or a later one.
+  script says which glibc the program needs: 2.35 when built on Ubuntu 24.04.
 
 Both need a graphics card with a driver for Vulkan. Debug symbols stay beside the package.
 The simulation gives the same numbers to the last bit on macOS, Windows and Linux.

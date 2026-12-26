@@ -57,5 +57,5 @@ if ($seen -ne $build) { throw "Firn.exe says it is '$seen', not '$build'" }
 
 Compress-Archive -Force dist\Firn.exe "dist\$name.zip"
 $sum = (Get-FileHash -Algorithm SHA256 "dist\$name.zip").Hash.ToLower()
-Set-Content -Encoding Ascii -NoNewline "dist\$name.zip.sha256" "$sum  $name.zip`n"
+Set-Content -Path "dist\$name.zip.sha256" -Value "$sum  $name.zip`n" -Encoding Ascii -NoNewline
 Write-Output "Firn $build" "$PWD\dist\$name.zip"

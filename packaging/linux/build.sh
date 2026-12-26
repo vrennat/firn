@@ -36,6 +36,7 @@ Firn $version ($(date +%Y.%m.%d), $FIRN_COMMIT)
 
 Start it with bin/firn. For an entry in the menu of the desktop, unpack it into
 ~/.local instead: tar -xzf $name.tar.gz -C ~/.local --strip-components=1 firn/bin firn/share
+The menu shows it after the next login.
 
 It needs ${glibc/_/ } or later, a driver for Vulkan, and X11 or a Wayland desktop with XWayland.
 END
