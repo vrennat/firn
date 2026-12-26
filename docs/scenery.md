@@ -85,7 +85,7 @@ little below 0: only what is below 0 is drawn down to lower snow.
   ground dug into the slope.
 - Nothing hangs over a slope. What stands goes on down to the lowest snow under its
   foot, also where a skier hits it. What lies (`Log`, `Lumps`, `Dwarf`, `FallenChair`)
-  is tilted with the slope. The test `nothing_hangs_over_its_slope` measures it.
+  is tilted with the slope.
 - Drifts and ribs keep their edges under new snow. They fade out on pistes and in
   the opening of a drop, and leave a quarter of their height in the middle of a run.
 
@@ -113,7 +113,8 @@ and both skis from tip to tail.
 
 `every_scenery_model_has_a_collider` checks every model in isolation.
 `the_small_parts_of_the_mesh_have_contacts` checks the centres of individual
-stones, clumps of snow and branches against the shapes on the mountain.
+stones, clumps of snow and branches against the shapes on the mountain. It also
+checks how closely their feet meet the snow on Mount Firn and Cinderbank.
 `hit_spans_and_spires_but_leave_space_above_and_below` skis into exposed parts
 and through the gaps around them.
 `every_place_is_sound` checks that the forest draws its solids.
