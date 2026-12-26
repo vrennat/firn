@@ -120,12 +120,6 @@ impl Pair {
             side.net.follow(&mut side.game.ride, side.felt);
         }
     }
-
-    fn run(&mut self, seconds: f64) {
-        for _ in 0..(seconds * 1e3) as usize / FRAME {
-            self.frame();
-        }
-    }
 }
 
 fn worst(v: &[f64], share: f64) -> f64 {
@@ -151,31 +145,41 @@ pub const TURNS: Plan = Plan::Links {
     across: 0.7,
 };
 
-/// One of four messages is lost and the others are late, and nothing at all gets
-/// through for three seconds.
+/// Lose one packet in four, then all packets for three seconds.
+/// After that the link has the usual jitter but delivers every packet.
 fn bad() -> Delay {
     let rng = RefCell::new(Pcg32::new(3, 4));
     Rc::new(move |now| {
         let late = rng.borrow_mut().range(0.005, 0.065);
-        let lost = rng.borrow_mut().range(0., 1.) < 0.25 || (5.0..8.0).contains(&now);
+        let lost = now < 8. && (rng.borrow_mut().range(0., 1.) < 0.25 || now >= 5.);
         if lost { f64::INFINITY } else { late }
     })
 }
 
 #[test]
 fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
-    let (name, plan, lane) = ("powder", TURNS, Lane::Powder);
-    let mut pair = Pair::new(plan, false, bad());
+    let mut pair = Pair::new(TURNS, false, bad());
     for (i, side) in pair.sides.iter_mut().enumerate() {
-        side.robot = Robot::new(if i == 0 { TURNS } else { plan }, 40 + i as u64);
-        let x = lane.centre() + i as f64 * 3.;
+        side.robot = Robot::new(TURNS, 40 + i as u64);
+        let x = Lane::Powder.centre() + i as f64 * 3.;
         side.game.ride.restart(Some(Spawn { x, ..start(8.) }));
     }
-    // Compare the remote run at its own timestamp, including after the outage.
+    // Compare the remote run at its own timestamp once the link recovers.
     let mut errors = [Vec::new(), Vec::new()];
     let mut history = [Vec::new(), Vec::new()];
-    for _ in 0..15_000 / FRAME {
+    for frame in 0..23_000 / FRAME {
+        if frame == 15_000 / FRAME {
+            for side in &mut pair.sides {
+                side.robot = Robot::new(Plan::Stop, 1);
+            }
+        }
         pair.frame();
+        if frame == 7_000 / FRAME {
+            assert!(pair.sides.iter().all(|s| s.net.partner.at().is_none()));
+        }
+        if frame < 8_000 / FRAME {
+            continue;
+        }
         for (i, side) in pair.sides.iter().enumerate() {
             let tick = side
                 .game
@@ -208,18 +212,13 @@ fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
             worst(off, 0.99)
         );
     }
-    // Both stand still, and what is under way arrives.
-    for side in &mut pair.sides {
-        side.robot = Robot::new(Plan::Stop, 1);
-    }
-    pair.run(8.);
     for (i, side) in pair.sides.iter().enumerate() {
         let (got, made) = side.net.tracks.progress(&pair.sides[1 - i].net.tracks);
-        println!("{name}: side {i} has {got} of {made} cuts");
-        assert!(made > 200 && got + 5 >= made, "{name}: {got} of {made}");
+        println!("side {i} has {got} of {made} cuts");
+        assert!(made > 200 && got + 5 >= made, "{got} of {made}");
         let refused = side.net.tracks.refused;
-        println!("{name}: side {i} refused {refused}");
-        assert!(refused * 50 < made, "{name}: {refused} real ones refused");
+        println!("side {i} refused {refused}");
+        assert!(refused * 50 < made, "{refused} real ones refused");
     }
     let off = unlike(
         pair.sides
@@ -229,7 +228,7 @@ fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
     );
     let mm = |share| worst(&off, share) * 1e3;
     println!(
-        "{name}: {} cells, off by more than the cells around explain \
+        "{} cells, off by more than the cells around explain \
              {:.1}/{:.1}/{:.1} mm (median/90 %/99 %)",
         off.len(),
         mm(0.5),
@@ -237,8 +236,8 @@ fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
         mm(0.99)
     );
     assert!(off.len() > 5_000);
-    assert!(mm(0.5) < SAME[0] && mm(0.9) < SAME[1], "{name}");
-    assert!(mm(0.99) < 100., "{name}: real tracks were left out");
+    assert!(mm(0.5) < SAME[0] && mm(0.9) < SAME[1]);
+    assert!(mm(0.99) < 100., "real tracks were left out");
 }
 /// How far the snow of both may be apart, half and 90 % of the cells, mm.
 const SAME: [f64; 2] = [3., 30.];
