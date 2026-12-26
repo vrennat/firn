@@ -237,8 +237,8 @@ impl Net {
         self.tracks.look(&game.ride, jumped);
         self.listen(game, now);
         self.speak(game, now);
-        let live = game.screen == Screen::Skiing && !game.scout_from_overview && !game.note_open;
-        let still = game.note_open
+        // Feedback freezes a ski run in place without changing which screens show a friend.
+        self.seen = (game.screen == Screen::Skiing && !game.scout_from_overview)
             || matches!(
                 game.screen,
                 Screen::Pause
@@ -250,7 +250,6 @@ impl Net {
                         return_to: ReturnTo::Pause
                     }
             );
-        self.seen = live || still;
         if self.seen {
             self.partner.wind(game.ride.air(), game.last_view.eye);
             self.partner.step(now, &*game.ride.hill);
@@ -465,6 +464,7 @@ impl Net {
         let Some(peer) = &self.peer else {
             return match self.trouble {
                 Some(trouble) => trouble.into(),
+                None if game.note_open => "Waiting for a friend".into(),
                 None => self.alone.clone(),
             };
         };

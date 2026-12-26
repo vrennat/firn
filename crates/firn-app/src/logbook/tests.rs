@@ -261,6 +261,14 @@ fn privacy() {
         Some("Alice’s Pad"),
         crate::ui::prompts::PadStyle::PlayStation,
     );
+    let delay: crate::net::pretend::Delay = std::rc::Rc::new(|_| 0.);
+    let [link, _] = crate::net::pretend::pair(&Default::default(), &delay);
+    let mut net = crate::net::Net::new(Box::new(link), "Waiting for a friend at 192.0.2.1".into());
+    assert!(net.frame(&game, 0.).line.contains("192.0.2.1"));
+    assert_eq!(game.controller_name(), Some("Alice’s Pad"));
+    book.begin_note(&mut game, [1280, 720]);
+    assert_eq!(net.frame(&game, 0.016).line, "Waiting for a friend");
+    assert_eq!(game.controller_name(), Some("Controller"));
     book.watch(&game, true);
     book.shutdown();
     let file = fs::read_dir(root.join("sessions"))
