@@ -275,6 +275,9 @@ impl Skier {
         }
         let mut grind = core::mem::take(&mut self.grind);
         let input = &grind.prepare(self, input, scene.terrain, dt);
+        if let Some(back) = grind.back {
+            self.tricks.face(back);
+        }
         let mut control = core::mem::take(&mut self.control);
         let drive = control.drive(self, input, scene.terrain, dt);
         self.control = control;

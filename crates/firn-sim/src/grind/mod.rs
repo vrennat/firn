@@ -5,15 +5,15 @@
 //! ([`stance`]). A hidden magnet lines the skier up in the last metres. It only
 //! ever pulls sideways, never along the way the skier is going.
 //!
-//! Stick on a rail: a tap turns the skis across it on that side, a tap the other
-//! way brings them back. Holding it leaves the rail on that side. Extending the
-//! legs pops off. The right stick takes over rotation continuously through contact.
+//! The left stick turns the skis on a rail as it does in the air ([`turning`]). The
+//! right one leaves it: a crouch flicked up pops off, sideways steps off.
 
 mod contact;
 mod rail;
 mod stance;
 mod structure;
 mod tuning;
+mod turning;
 
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ use crate::input::InputFrame;
 use crate::math::{G, atan2, clamp, cos, exp, fabs, fmax, fmin, sin, sqrt};
 use crate::skier::{Drive, Hand, Pop, Skier};
 use crate::terrain::Terrain;
+use turning::Turning;
 
 /// How long after the last touch a crouch let go is still a pop, s.
 const LATE: f64 = 0.08;
@@ -68,8 +69,8 @@ pub struct GrindSnap {
     /// How far the skier has taken up the stance for a rail, 0 to 1. It starts
     /// in the air before one.
     pub stance: f64,
-    /// Skis off the entry stance, rad, + to the left. Zero is straight
-    /// along the rail, including when the tails lead.
+    /// Tips off the way along the rail, rad, + to the left. Half a turn is straight
+    /// along it with the tails ahead.
     pub yaw: f64,
     /// Body off to the left of the rail, as a share of what can still be saved.
     pub sway: f64,
@@ -97,7 +98,8 @@ struct Hop {
     /// Sideways speed to end with, + left, m/s.
     side: f64,
     exit: Exit,
-    /// To swing the skis round, and the feet are already on their way up for it.
+    /// Only to take the skis past straight on a narrow rail, and the feet are already
+    /// on their way up for it.
     swap: bool,
     tucked: bool,
 }
@@ -115,17 +117,13 @@ pub struct Grind {
     stands: f64,
     /// How far the stance for a rail has replaced skiing, 0 to 1.
     pub weight: f64,
-    /// A rail straightens the skier back into the stance they brought to it.
-    switch: bool,
-    /// Rotation away from that stance, + to the left, rad and rad/s.
-    yaw: f64,
-    yaw_rate: f64,
-    /// An intentional twist or an incoming spin owns yaw until the landing.
-    pub(crate) twisting: bool,
-    /// Side the skis are turned to: -1 left, 0 straight, 1 right, as the stick.
-    pub across: f64,
-    /// The stick has been let go since it last did something.
-    armed: bool,
+    /// Which way the skis lie, and what the left stick wants of them.
+    turning: Turning,
+    /// Popped on the way to this rail, so that the stick already means a spin.
+    popped: bool,
+    /// Faces the other way from here on, for one tick.
+    pub(crate) back: Option<bool>,
+    /// Seconds the right stick has been held to a side.
     held: f64,
     extended: bool,
     /// Seconds for which the skier still wants the pop they asked for.
@@ -136,13 +134,9 @@ pub struct Grind {
     slot: f64,
     /// Half the distance between the feet, m.
     half: f64,
-    /// Side a held stick leans to, + left.
-    leaning: f64,
     hop: Option<Hop>,
-    /// About to jump the skis round to the other side of a narrow rail.
-    swap: bool,
-    /// Turn the skis still have to make, rad.
-    spin: f64,
+    /// How light the skis are to swing past straight on a narrow rail, 0 to 1.
+    light: f64,
     exit: Exit,
     /// Seconds in this mode, and without touching the rail.
     time: f64,
@@ -236,6 +230,7 @@ impl Grind {
         dt: f64,
     ) -> InputFrame {
         self.moment = None;
+        self.back = None;
         self.blow = 0.0;
         self.pull = DVec3::ZERO;
         let rails = terrain.rails();
@@ -281,7 +276,7 @@ impl Grind {
             self.bump(s, rails);
         }
         let wanted = match self.mode {
-            Mode::Away if self.twisting || s.tricks.snap().on => 0.0,
+            Mode::Away if self.turning.carries || s.tricks.snap().on => 0.0,
             Mode::On | Mode::Away => 1.0,
             Mode::Aim if self.due < 0.7 => 1.0,
             _ => 0.0,
@@ -289,11 +284,7 @@ impl Grind {
         // Neither leg can brace on the rail after losing it.
         let wanted = if self.lost() { 0.0 } else { wanted };
         if self.weight == 0.0 && wanted > 0.0 {
-            // Take the skis over as they are.
-            self.switch = s.tricks.in_switch();
-            let ski = self.orient(s.feet[0].pose.forward() + s.feet[1].pose.forward());
-            self.yaw = atan2(ski.dot(self.frame.left), ski.dot(self.frame.along));
-            self.yaw_rate = 0.0;
+            self.take_over(s, rails[self.rail].narrow());
         }
         let [gain, lose] = self.tune.blend;
         let step = if wanted > self.weight {
@@ -307,8 +298,7 @@ impl Grind {
         if self.mode == Mode::Free && self.weight == 0.0 {
             return *input;
         }
-        self.turn_skis(s, rails, input.side(), dt);
-        self.leaning = -input.steer().signum();
+        self.turn_skis(&rails[self.rail], dt);
         self.half = match self.mode {
             Mode::On | Mode::Aim => self.half_stance(&rails[self.rail]),
             // Feet a little apart for the landing.
@@ -356,12 +346,10 @@ impl Grind {
                 .filter_map(|(i, r)| Some((i, self.miss(s, r, input)?)))
                 .min_by(|a, b| a.1.0.total_cmp(&b.1.0));
             let Some((i, _)) = found else { return };
-            self.twisting = false;
             self.rail = i;
             self.spot = [0.0; 2];
-            self.across = 0.0;
-            self.held = 0.0;
-            self.armed = fabs(input.steer()) < self.tune.press[1];
+            self.turning.ready();
+            self.popped = false;
             self.enter(Mode::Aim);
         }
         let rail = &rails[self.rail];
@@ -381,7 +369,7 @@ impl Grind {
         // Stand ready for the place where the skis come down.
         self.frame = rail.at(fmax(seen.s + self.speed * fmin(touch, 0.5), 0.0));
         self.slot = self.slot_for(rail, seen.side);
-        self.choose(rail, input, seen.side, dt);
+        self.come_on(s, rail.narrow(), -input.steer(), seen.side, dt);
         self.lean = 0.0;
         if self.touching() && seen.s > -0.1 {
             self.land(s, rail, &seen);
@@ -424,7 +412,6 @@ impl Grind {
 
     fn enter(&mut self, mode: Mode) {
         self.mode = mode;
-        self.swap = false;
         self.time = 0.0;
         self.loose = 0.0;
         self.stood = 0.0;
@@ -436,9 +423,8 @@ impl Grind {
     fn land(&mut self, s: &Skier, rail: &Rail, seen: &Seen) {
         self.enter(Mode::On);
         self.exit = Exit::End;
-        // Steering on the approach can set a stance, but never steps off
-        // the instant the skis touch.
         self.held = 0.0;
+        self.turning.touch();
         self.frame = seen.frame;
         self.slot = self.slot_for(rail, seen.side);
         let speed = fmax(-s.velocity().dot(seen.frame.up), 0.0);
@@ -532,99 +518,101 @@ impl Grind {
         fmin(lift, self.tune.tuck)
     }
 
-    /// Reads which way the skis should lie.
-    fn choose(&mut self, rail: &Rail, input: &InputFrame, side: f64, dt: f64) {
-        let stick = input.steer();
-        let [press, release] = self.tune.press;
-        if fabs(stick) < release {
-            self.armed = true;
-            self.held = 0.0;
-        } else if fabs(stick) > press {
-            self.held += dt;
-            // In the air before a rail a held stick already counts.
-            let ahead = self.mode == Mode::Aim && self.due < 0.35;
-            if self.armed || ahead && self.across == 0.0 {
-                let sign = stick.signum();
-                let was = self.across;
-                self.across = if self.mode == Mode::Aim || rail.narrow() {
-                    sign
-                } else {
-                    clamp(self.across + sign, -1.0, 1.0)
-                };
-                // The way round leads over skis that point along the rail, where
-                // a narrow one has room for neither: a small jump takes them past.
-                // A second tap can cancel a queued change before the first
-                // hop. Only launch if the skis really are on the other side.
-                let landing = self.time < self.tune.settle && self.loose > 0.025;
-                self.swap = !self.twisting
-                    && self.mode == Mode::On
-                    && rail.narrow()
-                    && was == -sign
-                    && self.yaw * sign > 0.0
-                    && !landing;
-                self.armed = false;
-                self.held = 0.0;
-            }
+    /// Takes over the skis, and a spin that is under way.
+    fn take_over(&mut self, s: &Skier, narrow: bool) {
+        let ski = s.feet[0].pose.forward() + s.feet[1].pose.forward();
+        let yaw = atan2(ski.dot(self.frame.left), ski.dot(self.frame.along));
+        let rate = 0.5 * (s.feet[0].spin + s.feet[1].spin).dot(self.frame.up);
+        let spins = s.tricks.snap().on;
+        self.popped |= spins;
+        let rate = if spins { rate } else { 0.0 };
+        let switch = s.tricks.direction() < 0.0;
+        self.turning.take(yaw, rate, switch, &self.tune, narrow);
+    }
+
+    /// Reads the stick on the way to a rail.
+    fn come_on(&mut self, s: &Skier, narrow: bool, stick: f64, side: f64, dt: f64) {
+        self.popped |= s.control.pop.begun();
+        let t = &self.tune;
+        if self.weight > 0.0 && self.popped && s.control.sense.contact.iter().sum::<f64>() < 0.5 {
+            // Whoever pops with the stick over means more than to steer.
+            self.turning.early = false;
+            self.turning.read(t, stick, narrow, dt);
+        } else if self.due < 0.35 {
+            self.turning.approach(t, stick);
         }
-        // Two skis do not fit side by side on a tube, so they go across it. A
-        // skier who drifts one way turns the back to it.
-        if self.mode == Mode::Aim && rail.narrow() && self.across == 0.0 && self.due < 0.35 {
-            self.across = if side > 0.0 { 1.0 } else { -1.0 };
+        if narrow && self.due < 0.35 {
+            // A skier who drifts one way turns the back to it.
+            self.turning.lie_across(if side > 0.0 { -1.0 } else { 1.0 });
         }
     }
 
-    /// A pop, a step down on the side the stick is held to, or a swap of the skis.
-    /// Tells the side of the stick, + left.
-    fn jump(&mut self, input: &InputFrame, patience: f64, clearance: f64) -> f64 {
+    /// The side the right stick is clearly over to, + left. Up or down with a little of
+    /// it is no side.
+    fn aside(&self, input: &InputFrame) -> f64 {
+        let [least, slant] = self.tune.aside;
+        let side = input.side();
+        if fabs(side) > fmax(least, slant * fabs(input.body())) {
+            -side.signum()
+        } else {
+            0.0
+        }
+    }
+
+    /// A pop, a step off to a side, or a small hop that takes the skis past straight.
+    fn jump(&mut self, input: &InputFrame, rail: &Rail, dt: f64) {
         let t = self.tune;
-        let stick = input.steer();
-        let aside = if fabs(stick) > t.press[0] {
-            -stick.signum()
+        let aside = self.aside(input);
+        let bend = self.frame.bend.dot(self.frame.left) * self.speed * self.speed;
+        let off = |by: f64| aside * (by + fmax(aside * bend, 0.0) * t.inside);
+        // A thumb that rolls up over a side has not chosen that one yet.
+        if let Some(hop) = &mut self.hop
+            && hop.exit == Exit::Pop
+            && (t.pick..t.pick + dt).contains(&hop.time)
+        {
+            // Past the edge of a wide box by the time they come down.
+            let across = rail.half() + 0.25 - aside * self.slot;
+            hop.side = off(fmax(t.pop[2], across / 0.45));
+        }
+        self.held = if aside != 0.0 && fabs(input.body()) < 0.5 * fabs(input.side()) {
+            self.held + dt
         } else {
             0.0
         };
-        // Keys for a pop to the side seldom go down in the same moment, so a swap
-        // that the stick has just begun still becomes one.
+        // The hop of a turn that has just begun still becomes a pop.
         let begun = self.hop.is_some_and(|h| h.swap && h.time < t.pop[1]);
         let ready = self.hop.is_none() && self.loose == 0.0 && self.time > 0.05;
         if !(ready || begun && self.asked > 0.0) {
-            return aside;
+            return;
         }
-        let bend = self.frame.bend.dot(self.frame.left) * self.speed * self.speed;
-        let off = |side: f64, by: f64| side * (by + fmax(side * bend, 0.0) * t.inside);
         let hop = if self.asked > 0.0 {
             Hop {
                 up: t.pop[0] * self.charge,
-                side: off(aside, t.pop[2]),
                 exit: Exit::Pop,
                 ..Hop::default()
             }
-        } else if self.held > patience || fabs(self.speed) < 0.6 && self.time > 0.3 {
+        } else if self.held > t.leave || fabs(self.speed) < 0.6 && self.time > 0.3 {
             // Leave room for the trailing boot to clear a wide box as
             // the skis straighten. A step from a tube needs no extra reach.
+            let clearance = clamp((rail.plan.width - 0.6) / 0.4, 0.0, 1.0);
+            let out = t.step_off[1] + 0.5 * clearance;
             Hop {
                 up: t.step_off[0] + 0.4 * clearance,
-                side: off(
-                    if aside == 0.0 { 1.0 } else { aside },
-                    t.step_off[1] + 0.5 * clearance,
-                ),
+                side: if aside == 0.0 { out } else { off(out) },
                 exit: Exit::Side,
                 ..Hop::default()
             }
-        } else if self.swap && self.stood > t.settle {
+        } else if rail.narrow() && self.stood > t.settle && self.turning.passes() {
             Hop {
-                up: t.swap,
-                exit: Exit::Pop,
+                up: t.skip,
                 swap: true,
                 ..Hop::default()
             }
         } else {
-            return aside;
+            return;
         };
         self.asked = 0.0;
-        self.swap = false;
         self.hop = Some(hop);
-        aside
     }
 
     /// On a rail.
@@ -633,7 +621,8 @@ impl Grind {
         self.s = seen.s;
         self.frame = seen.frame;
         self.speed = seen.velocity.dot(seen.frame.along);
-        self.choose(rail, input, seen.side, dt);
+        self.turning
+            .read(&self.tune, -input.steer(), rail.narrow(), dt);
         self.stood = if self.touching() {
             self.stood + dt
         } else {
@@ -652,21 +641,12 @@ impl Grind {
         };
 
         let t = self.tune;
-        // A tap changes stance. Leave at least a thumb's beat for one,
-        // even when the whole rail will go by in less than half a second.
-        let slide = self.time + (rail.length() - self.s) / fmax(self.speed, 1.0);
-        let patience = fmin(t.patience, fmin(s.tune.rail_hold, fmax(0.19, slide * 0.55)));
-        let clearance = clamp((rail.plan.width - 0.6) / 0.4, 0.0, 1.0);
-        let aside = self.jump(input, patience, clearance);
-        // Drift across a wide top under a held stick.
-        let edge = fmax(rail.half() - 0.12, 0.0);
-        if self.held > 0.25 && !rail.narrow() {
-            self.slot = clamp(self.slot + aside * t.stroll * dt, -edge, edge);
-        }
+        self.jump(input, rail, dt);
         if let Some(hop) = &mut self.hop {
             hop.time += dt;
             let rising = s.velocity().dot(seen.frame.up);
-            hop.tucked |= hop.swap && rising > 0.6 * hop.up;
+            // Legs that are long already cannot push, but they can pull the feet up.
+            hop.tucked |= hop.swap && (rising > 0.6 * hop.up || hop.time > t.tucks);
             if hop.time > 2.0 * t.pop[1] && self.loose == 0.0 {
                 // It did not get off the rail. Let go of the skis again.
                 self.hop = None;
@@ -681,10 +661,16 @@ impl Grind {
                 self.pull = square * clamp((hop.side - now) / 0.05, -most, most);
             }
         } else if self.loose > 0.02 {
-            // Hold a small bounce over the rail.
+            // Hold a small bounce over the rail. A light ski that turns also has to come
+            // along where the rail bends, while a pop flies straight on.
             let aside = s.velocity().dot(seen.frame.left);
+            let bend = if self.hop.is_some_and(|h| !h.swap) {
+                0.0
+            } else {
+                seen.frame.bend.dot(seen.frame.left) * self.speed * self.speed
+            };
             let pull = 60.0 * (self.slot - seen.side) - 14.0 * aside;
-            self.pull = seen.frame.left * clamp(pull, -t.pull[1], t.pull[1]);
+            self.pull = seen.frame.left * (bend + clamp(pull, -t.pull[1], t.pull[1]));
         }
 
         let body = (s.upper.com() * s.upper.mass + s.pelvis.com() * s.pelvis.mass)
@@ -712,7 +698,7 @@ impl Grind {
             self.exit = exit;
             self.moment = Some(Moment::Off(exit));
             self.rest = 0.6;
-            self.across = 0.0;
+            self.back = Some(self.turning.leave(exit != Exit::Lost));
             self.enter(Mode::Away);
         } else if gone && self.hop.is_some_and(|h| h.side == 0.0 && h.time > t.pop[1]) {
             // The push is over. Keep the exit until the skis actually
@@ -761,7 +747,7 @@ impl Grind {
         let up = old.up.lerp(n, 0.02).normalize();
         let along = old.along.lerp(along, 0.02).reject_from(up).normalize();
         let left = up.cross(along);
-        self.yaw -= atan2(along.dot(old.left), along.dot(old.along));
+        self.turning.yaw -= atan2(along.dot(old.left), along.dot(old.along));
         self.frame = Frame {
             p: feet,
             along,
@@ -770,6 +756,7 @@ impl Grind {
             bend: DVec3::ZERO,
         };
         self.speed = v.dot(along);
+        self.turn = DVec3::ZERO;
         self.lean = 0.0;
         self.slot = 0.0;
         self.pull = DVec3::ZERO;
@@ -784,76 +771,22 @@ impl Grind {
         }
     }
 
-    /// Moves the wanted direction of the skis toward where they should lie.
-    fn turn_skis(&mut self, s: &Skier, rails: &[Rail], stick: f64, dt: f64) {
-        let entering = self.mode == Mode::Aim && self.due < 0.35;
-        let trick = s.tricks.snap();
-        let incoming = entering && trick.on && fabs(trick.rate[0]) > 1.0;
-        if !self.twisting
-            && (incoming || (entering || self.mode == Mode::On) && fabs(stick) > self.tune.press[1])
-        {
-            // Start at the measured ski direction and angular velocity, including
-            // a spin already thrown on the lip.
-            let ski = self.orient(s.feet[0].pose.forward() + s.feet[1].pose.forward());
-            self.yaw = atan2(ski.dot(self.frame.left), ski.dot(self.frame.along));
-            self.yaw_rate = 0.5 * (s.feet[0].spin + s.feet[1].spin).dot(self.frame.up);
-            self.twisting = true;
-            self.swap = false;
-        }
-        if self.twisting {
-            // Torque accelerates the turn. Loaded bases resist pivoting. In
-            // flight only carry the spin as the trick controller takes over.
-            let most = self.tune.swing[2];
-            let [acceleration, resistance] = self.tune.twist;
-            let weight = (s.upper.mass + s.pelvis.mass + s.feet[0].mass + s.feet[1].mass) * G;
-            let pressure = clamp((self.load[0] + self.load[1]) / weight, 0., 2.);
-            let drive = -stick.signum() * fmax(fabs(stick) - 0.15, 0.) / 0.85;
-            let drag = resistance * pressure * (1. + self.scrub);
-            let torque = if matches!(self.mode, Mode::On | Mode::Aim) {
-                drive * acceleration - drag * self.yaw_rate
-            } else {
-                0.
-            };
-            self.yaw_rate = clamp(self.yaw_rate + torque * dt, -most, most);
-            self.yaw += self.yaw_rate * dt;
-            self.spin = if self.mode == Mode::On && rails[self.rail].narrow() {
-                fabs(cos(self.yaw)) * fmin(fabs(self.yaw_rate) / 4., 1.)
-            } else {
-                0.
-            };
-            return;
-        }
+    /// Turns the skis, and straightens them before the end or a step to the side.
+    fn turn_skis(&mut self, rail: &Rail, dt: f64) {
         let t = &self.tune;
-        let mut to = -self.across * t.across.to_radians();
-        match self.mode {
-            Mode::On => {
-                let left = rails[self.rail].length() - self.s;
-                if left < t.unwind * fmax(self.speed, 1.0)
-                    || self.hop.is_some_and(|h| h.side != 0.0)
-                {
-                    to = 0.0;
-                }
-                // Skis turn once they are off the rail.
-                let push = self.hop.is_some_and(|h| h.swap && !h.tucked);
-                if self.swap {
-                    // Finish setting the supporting edge instead of freezing
-                    // halfway into a stance while waiting for enough pressure.
-                    to = -to;
-                } else if push {
-                    to = self.yaw;
-                }
+        if self.mode == Mode::On {
+            let left = rail.length() - self.s;
+            if left < t.unwind * fmax(self.speed, 1.0) || self.hop.is_some_and(|h| h.side != 0.0) {
+                self.turning.unwind();
             }
-            // The tails are still over the lip.
-            Mode::Aim if self.s < -0.35 => to = 0.0,
-            Mode::Aim => {}
-            Mode::Free | Mode::Away => to = 0.0,
         }
-        let [close, hard, most] = t.swing;
-        let go = to - self.yaw;
-        self.spin = go;
-        let rate = fmin(fmin(close * fabs(go), sqrt(1.6 * hard * fabs(go))), most) * go.signum();
-        self.yaw_rate += clamp(rate - self.yaw_rate, -hard * dt, hard * dt);
-        self.yaw += self.yaw_rate * dt;
+        let over_lip = self.mode == Mode::Aim && self.s < -0.35 && !self.popped;
+        self.turning.step(t, over_lip, dt);
+        self.light = if self.mode == Mode::On && rail.narrow() {
+            self.turning.light()
+        } else {
+            0.0
+        };
     }
 
     /// Replaces what the skier does by the stance for a rail, as far as they
@@ -877,19 +810,16 @@ impl Grind {
         hand
     }
 
-    /// Travel and the rail's left stay fixed. The skier's own axes reverse.
-    fn orient(&self, axis: DVec3) -> DVec3 {
-        if self.switch { -axis } else { axis }
-    }
-
     /// Direction of the skis, and across them to the skier's left.
     fn ski_axes(&self) -> [DVec3; 2] {
-        let (c, d) = (cos(self.yaw), sin(self.yaw));
+        let (c, d) = (cos(self.turning.yaw), sin(self.turning.yaw));
         let f = &self.frame;
-        [
-            self.orient(f.along * c + f.left * d),
-            self.orient(f.left * c - f.along * d),
-        ]
+        [f.along * c + f.left * d, f.left * c - f.along * d]
+    }
+
+    /// A turn goes on from the rail into the air.
+    pub(crate) fn carries(&self) -> bool {
+        self.mode == Mode::Away && self.turning.carries
     }
 
     pub fn snap(&self, terrain: &dyn Terrain) -> GrindSnap {
@@ -899,7 +829,7 @@ impl Grind {
         let Some(rail) = terrain.rails().get(self.rail) else {
             return GrindSnap::default();
         };
-        let ski = self.orient(self.ski_axes()[0]);
+        let ski = self.ski_axes()[0];
         GrindSnap {
             on: self.touching(),
             matter: rail.matter(),

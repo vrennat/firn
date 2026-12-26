@@ -29,6 +29,8 @@ pub struct GrindTuning {
     /// Half the distance between the feet: straight on a wide top, straight on
     /// a narrow one, and sideways, m.
     pub stance: [f64; 3],
+    /// The last of them while the skis spin.
+    pub close: f64,
     /// Share of the weight a foot with nothing under it may still take.
     pub lame: f64,
     /// The legs in the air over a rail: like `up`.
@@ -48,10 +50,10 @@ pub struct GrindTuning {
     /// m, and how far the leading edge is lifted, rad.
     pub lead: f64,
     pub tilt: f64,
-    /// How far round the skis go for sideways, degrees.
-    pub across: f64,
-    /// Share of that turn taken by hips and chest.
+    /// Share of a turn across the rail taken by hips and chest, and how soon they are
+    /// there, 1/s.
     pub follow: [f64; 2],
+    pub opens: f64,
     /// Forward bend of hips and chest, rad.
     pub bend: [f64; 2],
     /// Share of that bend given up per rad of leaning back over the heels, where
@@ -63,8 +65,8 @@ pub struct GrindTuning {
     /// Turning the skis: how fast it closes, 1/s, how hard it starts and stops,
     /// rad/s², and at most, rad/s.
     pub swing: [f64; 3],
-    /// Full-stick angular acceleration (rad/s²) and damping at body weight (/s).
-    pub twist: [f64; 2],
+    /// Share of that for a stick that is only just over.
+    pub gentle: f64,
     /// Stiffness and damping per kilogram: up, across and along the rail.
     pub up: [f64; 2],
     pub side: [f64; 2],
@@ -74,26 +76,32 @@ pub struct GrindTuning {
     /// Turning skis, hips and chest to where they belong: 1/s², 1/s.
     pub ski: [f64; 2],
     pub body: [f64; 2],
-    /// Most torque the hidden hand adds to the skis, and to hips and chest, N·m.
-    pub hand: [f64; 2],
+    /// Most torque the hidden hand adds to the skis, to hips and chest to keep them
+    /// upright, and to turn those with the skis, N·m.
+    pub hand: [f64; 3],
 
     /// Stick that counts as pressed, and as let go.
     pub press: [f64; 2],
-    /// Holding the stick this long leaves the rail on that side, s.
-    pub patience: f64,
-    /// How fast a held stick moves the skis across a wide top, m/s.
-    pub stroll: f64,
-    /// Lean of the body toward a held stick, m.
-    pub sway: f64,
+    /// Longest tap of the left stick, s. One that is over since before the rail has to
+    /// be so far over on it, and for so long, s, to turn the skis on.
+    pub hold: [f64; 3],
+    /// Right stick that counts as over to a side: at least so far, and this much of
+    /// what it is up or down. Seconds of it to step off, and after the start of a pop
+    /// when that picks its side.
+    pub aside: [f64; 2],
+    pub leave: f64,
+    pub pick: f64,
     /// Upward speed of the body at the end of a pop, m/s, how long the push
     /// may last, s, and the speed it gives to the side, m/s.
     pub pop: [f64; 3],
     /// The same for stepping off the side.
     pub step_off: [f64; 2],
-    /// Upward speed for turning the other way on a narrow rail, m/s.
-    pub swap: f64,
-    /// Seconds with weight on the rail before that, so that the legs are bent, and how high the feet are lifted while the
-    /// skis turn in the air, m.
+    /// Upward speed for swinging past straight on a narrow rail, m/s.
+    pub skip: f64,
+    /// Longest push of the legs for that, s.
+    pub tucks: f64,
+    /// Seconds with weight on the rail before that, so that the legs are bent, and how
+    /// high the feet are lifted for it, m.
     pub settle: f64,
     pub lifted: f64,
     /// A rail that bends toward that side comes after the skier. Seconds of it
@@ -126,6 +134,7 @@ impl Default for GrindTuning {
             steer: 0.06,
             above: 1.6,
             stance: [0.16, 0.08, 0.23],
+            close: 0.16,
             lame: 0.2,
             reaching: [320.0, 34.0],
             shin: 0.08,
@@ -135,29 +144,31 @@ impl Default for GrindTuning {
             tuck: 0.25,
             lead: 0.0,
             tilt: 0.05,
-            across: 84.0,
             follow: [0.6, 0.35],
+            opens: 9.0,
             bend: [0.35, 0.75],
             erect: 1.7,
             height: [0.86, 0.98, 1.10],
-            swing: [14.0, 90.0, 9.0],
-            twist: [40.5, 3.5],
+            swing: [14.0, 90.0, 8.0],
+            gentle: 0.5,
             up: [130.0, 22.0],
             side: [60.0, 15.0],
             fore: [70.0, 15.0],
             most_up: 3.6,
             ski: [620.0, 48.0],
             body: [190.0, 26.0],
-            hand: [260.0, 300.0],
+            hand: [260.0, 300.0, 600.0],
             press: [0.35, 0.2],
-            patience: 0.9,
-            stroll: 0.35,
-            sway: 0.10,
+            hold: [0.2, 0.6, 0.3],
+            aside: [0.5, 0.75],
+            leave: 0.22,
+            pick: 0.05,
             pop: [3.0, 0.25, 1.5],
             step_off: [1.6, 1.3],
-            swap: 2.1,
-            settle: 0.12,
-            lifted: 0.08,
+            skip: 1.6,
+            tucks: 0.09,
+            settle: 0.05,
+            lifted: 0.12,
             inside: 0.35,
             memory: 0.2,
             late: [0.08, 2.2],

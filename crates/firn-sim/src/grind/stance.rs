@@ -7,7 +7,7 @@
 use glam::{DQuat, DVec3};
 
 use super::{Grind, Mode, Rail};
-use crate::math::{G, PI, clamp, cos, fabs, fmax, fmin, lerp, look_rotation, sin, smoothstep};
+use crate::math::{G, clamp, cos, fabs, fmax, fmin, lerp, look_rotation, sin, smoothstep};
 use crate::ski::Body;
 use crate::skier::{Drive, Hand, Skier};
 
@@ -45,43 +45,29 @@ fn turn(body: &Body, to: DQuat, spin: DVec3, [firm, damp]: [f64; 2]) -> DVec3 {
     q * (body.inertia * (miss * firm + spin * damp))
 }
 
-/// How far hips and chest stay behind skis that are twisted by `yaw`, rad, and how that
-/// grows with it. They look down the rail up to a quarter turn. In a longer turn they
-/// catch up over the next half and then go round with the skis. Were they to lead them
-/// for a while and wait again in every turn, the shoulders would have to stop and start
-/// harder than a waist can, and end up facing backward.
-fn behind(yaw: f64) -> [f64; 2] {
-    let (far, side) = (fabs(yaw), yaw.signum());
-    if far < 0.5 * PI {
-        return [sin(yaw), cos(yaw)];
-    }
-    let rest = fmin(0.5 * (far - 0.5 * PI), 0.5 * PI);
-    [side * cos(rest) * cos(rest), -0.5 * sin(2.0 * rest)]
-}
+/// Most the shoulders are turned against the skis, before `follow` takes its share, rad.
+const OPEN: f64 = 1.47;
 
 impl Grind {
     /// Half the distance the feet should be apart.
     pub(super) fn half_stance(&self, rail: &Rail) -> f64 {
         let [wide, narrow, across] = self.tune.stance;
+        // A skier who spins pulls the feet in.
+        let spins = smoothstep(2.0, 6.0, fabs(self.turning.rate));
+        let across = lerp(across, self.tune.close, spins);
         let straight = if rail.narrow() { narrow } else { wide };
-        let side = fabs(sin(self.yaw));
-        if self.twisting && rail.narrow() {
-            // Keep the boots close as the bases pivot through parallel.
-            return lerp(narrow, wide, side * side);
-        }
+        let side = fabs(sin(self.turning.yaw));
+        // On a narrow one the boots stay close until they are well past straight.
+        let side = if rail.narrow() { side * side } else { side };
         lerp(straight, across, side)
     }
 
     /// Where hips and chest should face, with the forward bend of the trunk.
     fn body_pose(&self, share: f64, bend: f64) -> DQuat {
         let f = &self.frame;
-        let yaw = if self.twisting {
-            self.yaw - (1.0 - share) * behind(self.yaw)[0]
-        } else {
-            self.yaw * share
-        };
+        let yaw = self.turning.yaw - (1.0 - share) * OPEN * self.turning.lag[0];
         let (c, d) = (cos(yaw), sin(yaw));
-        look_rotation(self.orient(f.along * c + f.left * d), f.up) * DQuat::from_rotation_x(bend)
+        look_rotation(f.along * c + f.left * d, f.up) * DQuat::from_rotation_x(bend)
     }
 
     /// What the muscles should do to stand on the rail, or to get ready for it.
@@ -115,19 +101,15 @@ impl Grind {
         }
         let up = clamp(up, 0.0, t.most_up * G);
 
-        // Across: over the skis, leaning into a bend and toward a held stick.
-        let lean = if self.held > 0.25 {
-            t.sway * self.leaning
-        } else {
-            0.0
-        };
+        // Across: over the skis, leaning into a bend.
         let aside = (body - f.p).dot(f.left);
         let soon = self.turn.dot(f.left) * self.speed * self.speed;
-        let to = self.slot + lean + fmax(h, 0.5) * soon / gn;
+        let inward = fmax(h, 0.5) * soon / gn;
+        let to = self.slot + inward;
         let side = path.dot(f.left) + t.side[0] * (to - aside) - t.side[1] * body_v.dot(f.left);
 
         // Along: over the middle of both feet.
-        let fore = t.fore[0] * (t.lead * fabs(sin(self.yaw)) - d.dot(f.along))
+        let fore = t.fore[0] * (t.lead * fabs(sin(self.turning.yaw)) - d.dot(f.along))
             - t.fore[1] * dv.dot(f.along);
         let stood = (f.up * up + f.left * side + f.along * fore) * mass;
 
@@ -139,13 +121,14 @@ impl Grind {
             let lifted = if tucked {
                 t.lifted
             } else {
-                t.lifted * smoothstep(0.3, 1.0, fabs(self.spin))
+                t.lifted * smoothstep(0.3, 1.0, self.light)
             };
             clamp(h + self.high - lifted, low - lifted, tall)
         } else {
             ready - self.lift
         };
-        let to = f.up * reach - d;
+        // They keep the lean for a bend, or it is gone when the skis touch again.
+        let to = f.up * reach + f.left * inward - d;
         let hung = (f.up * (t.reaching[0] * to.dot(f.up) - t.reaching[1] * rising)
             + f.left * (t.side[0] * to.dot(f.left) - t.side[1] * dv.dot(f.left))
             + f.along * (t.fore[0] * to.dot(f.along) - t.fore[1] * dv.dot(f.along)))
@@ -171,23 +154,17 @@ impl Grind {
 
         // The feet keep their distance and stay level with each other.
         let apart = ankle[0] - ankle[1] - ski_left * (2.0 * half);
-        let turning = (ahead * -self.yaw_rate) * (2.0 * half);
+        let turning = (ahead * -self.turning.rate) * (2.0 * half);
         let drift = ankle_v[0] - ankle_v[1] - turning;
         let spread = (apart * 900.0 + drift * 50.0) * (0.25 * feet_mass);
 
         // Skis flat on the rail, the edge that leads a little up.
-        let tilt = f.up - f.along * (t.tilt * fabs(sin(self.yaw)));
+        let tilt = f.up - f.along * (t.tilt * fabs(sin(self.turning.yaw)));
         let ski = look_rotation(ahead, tilt);
-        let spin = f.along.cross(f.bend) * self.speed + f.up * self.yaw_rate;
+        let spin = f.along.cross(f.bend) * self.speed + f.up * self.turning.rate;
         let torque = [0, 1].map(|i| turn(&s.feet[i], ski, spin, t.ski));
 
-        let follow = |share: f64| {
-            if self.twisting {
-                spin - f.up * ((1.0 - share) * behind(self.yaw)[1] * self.yaw_rate)
-            } else {
-                spin * share
-            }
-        };
+        let follow = |share: f64| spin - f.up * ((1.0 - share) * OPEN * self.turning.lag[1]);
         let mut out = Drive {
             force: [force * shares[0] + spread, force * shares[1] - spread],
             torque,
@@ -214,13 +191,19 @@ impl Grind {
     pub(super) fn steady(&self, s: &Skier, drive: &Drive, given: [DVec3; 2], skiing: Hand) -> Hand {
         let t = &self.tune;
         let w = self.weight;
-        let [skis, body] = t.hand;
+        let [skis, upright, round] = t.hand;
         let up = self.frame.up;
         // Twisting both skis at once is more than legs can do on their own.
         let wish = self.ski_twist(s);
+        // Legs that start a turn push hips and chest the other way, about as hard as the
+        // waist can take. The shoulders still go round with the skis.
+        let help = |wish: DVec3| {
+            let about = wish.dot(up);
+            up * clamp(about, -round, round) + (wish - up * about).clamp_length_max(upright)
+        };
         let mine = Hand {
-            pelvis: (drive.pelvis - given[0]).clamp_length_max(body),
-            upper: (drive.plan.upper - given[1]).clamp_length_max(body),
+            pelvis: help(drive.pelvis - given[0]),
+            upper: help(drive.plan.upper - given[1]),
             skis: up * clamp(wish, -skis, skis),
             ..Hand::default()
         };
@@ -247,7 +230,7 @@ impl Grind {
                 turn(
                     &s.feet[i],
                     look_rotation(ahead, up),
-                    up * self.yaw_rate,
+                    up * self.turning.rate,
                     self.tune.ski,
                 )
             })

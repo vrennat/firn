@@ -69,11 +69,8 @@ fn holding_to_either_side_clears_the_widest_box_and_lands_once() {
         let mut landings = 0;
         for tick in 1..=10000 {
             let on = sim.skier.grind.mode == Mode::On;
-            let steer = if on { side } else { 0. };
-            sim.step(
-                &*YARD,
-                &InputFrame::from_axes(steer, 0., 0., 0., Buttons::default()),
-            );
+            let aside = if on { side } else { 0. };
+            sim.step(&*YARD, &InputFrame::default().with_body(0., aside));
             let s = sim.snapshot();
             for &event in &s.events {
                 match event {

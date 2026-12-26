@@ -263,7 +263,7 @@ fn high(hill: &Garden, ride: &Ride) -> f64 {
 }
 
 #[test]
-fn a_pop_leaves_upward_and_a_held_stick_steps_off_that_side() {
+fn a_pop_leaves_upward_and_the_right_stick_steps_off_its_side() {
     let hill = one(plan(Style::Box, 0.6, 14.0));
     let glide = ride(&hill, start(0.0, 9.0), |_, _| keys(0.0, 0.0));
     let pop = ride(&hill, start(0.0, 9.0), |s, _| keys(0.0, flick(s > 11.5)));
@@ -285,7 +285,9 @@ fn a_pop_leaves_upward_and_a_held_stick_steps_off_that_side() {
     }
 
     for side in [-1.0, 1.0] {
-        let step = ride(&hill, start(0.0, 7.0), |_, _| keys(side, 0.0));
+        let step = ride(&hill, start(0.0, 7.0), |_, _| {
+            keys(0.0, 0.0).with_body(0.0, side)
+        });
         assert_eq!(step.exit, Some(Exit::Side), "{side}");
         // Left is +x here, and the stick is negative to the left.
         let x = step.snaps.last().unwrap().com.x;
@@ -385,39 +387,85 @@ fn a_touch_from_the_side_stops_the_skier_and_a_hard_hit_hurts() {
     }
 }
 
+/// How far the skis turned on the rail, degrees, + to the left.
+fn turned(ride: &Ride) -> f64 {
+    let ways: Vec<_> = ride.on().map(|s| s.skis[0].pose.forward()).collect();
+    let by = |w: &[DVec3]| w[0].cross(w[1]).y.atan2(w[0].dot(w[1]));
+    ways.windows(2).map(by).sum::<f64>().to_degrees()
+}
+
 #[test]
-fn twist_keeps_turning_on_contact_in_either_direction() {
-    for (style, width) in [(Style::Box, 0.8), (Style::Tube, 0.1)] {
-        let hill = one(plan(style, width, 22.0));
-        for sign in [-1.0, 1.0] {
-            let run = ride(&hill, start(0., 9.), |_, t| {
-                keys(0., 0.).with_body(0., if t < 1.25 { sign } else { 0. })
-            });
-            let mut angle = 0.;
-            let mut last = DVec3::Z;
-            for snap in run.on() {
-                let f = snap.skis[0].pose.forward();
-                angle -= sign * last.cross(f).y.atan2(last.dot(f));
-                last = f;
-            }
-            assert!(angle > 6., "turned {angle} radians");
-            assert_eq!(
-                run.exit,
-                Some(Exit::End),
-                "{style:?} {sign} {angle} {:?}",
-                run.on().last().unwrap().grind
+fn a_held_stick_turns_all_the_way_round_and_runs_out_into_a_stance() {
+    // Left is a negative stick. The stick is over from 0.05 s on the rail for so long,
+    // and the skis end so far round. They come onto the tube across it.
+    let (boxed, tube) = ((Style::Box, 0.8), (Style::Tube, 0.1));
+    for ((style, width), held, least, most) in [
+        (boxed, 0.1, 80.0, 100.0),
+        (boxed, 0.3, 170.0, 190.0),
+        (boxed, 1.4, 710.0, 730.0),
+        (tube, 0.1, 170.0, 190.0),
+        (tube, 0.6, 345.0, 375.0),
+    ] {
+        let hill = one(plan(style, width, 26.0));
+        let go = |side: f64| {
+            ride(&hill, start(0.0, 9.0), |s, t| {
+                let over = (0.05..0.05 + held).contains(&(t - 0.4)) && s < 24.0;
+                keys(if over { side } else { 0.0 }, 0.0)
+            })
+        };
+        let runs = [-1.0, 1.0].map(go);
+        for (run, side) in runs.iter().zip([-1.0, 1.0]) {
+            let to_last = |s: &&Snapshot| s.grind.end.z - s.com.z > 2.5;
+            let settled = Ride {
+                snaps: run.snaps.iter().filter(to_last).cloned().collect(),
+                exit: run.exit,
+            };
+            let first = if style == Style::Tube { 400 } else { 0 };
+            let snaps = settled.on().skip(first).cloned().collect();
+            let angle = -side * turned(&Ride { snaps, exit: None });
+            assert!(
+                run.stood() && run.exit == Some(Exit::End) && (least..most).contains(&angle),
+                "{style:?} {held} s to {side}: {angle:.0} degrees, {:?}",
+                run.exit
             );
-            assert!(run.stood());
         }
     }
 }
 
 #[test]
-fn twist_through_the_lip_and_carry_spin_off_the_end() {
+fn steering_onto_a_rail_turns_nobody_round() {
+    let hill = one(plan(Style::Box, 0.8, 14.0));
+    // Over from so long before the skis are down until so long after it, s.
+    for (stick, before, after) in [(0.4, 0.5, 0.1), (1.0, 0.3, 0.28), (0.55, 0.3, 9.0)] {
+        for side in [-1.0, 1.0] {
+            let mut sim = Sim::new(&hill, start(0.0, 9.0), Setup::default());
+            let (mut on, mut snaps) = (0.0, Vec::new());
+            for _ in 0..3500 {
+                let g = &sim.skier.grind;
+                let soon = -g.s / 9.0 < before && g.mode == Mode::Aim;
+                on += if g.mode == Mode::On { TICK } else { 0.0 };
+                let over = soon || on > 0.0 && on < after;
+                sim.step(&hill, &keys(if over { side * stick } else { 0.0 }, 0.0));
+                snaps.push(sim.snapshot().clone());
+            }
+            let ride = Ride { snaps, exit: None };
+            let [right, left] = ride.across();
+            assert!(
+                ride.stood() && ride.on().count() > 500 && left - right < 105.0,
+                "{stick} from {before} to {after} s: {right:.0} to {left:.0}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_spin_goes_through_the_lip_and_off_the_end() {
     let hill = one(plan(Style::Box, 0.8, 12.));
     for sign in [-1., 1.] {
         let mut sim = Sim::new(&hill, start(0., 9.), Setup::default());
         let mut first = None;
+        let mut turned = 0.0;
+        let mut was = DVec3::Z;
         let mut last = None;
         let mut carried = 0.0_f64;
         let mut landed = false;
@@ -425,18 +473,17 @@ fn twist_through_the_lip_and_carry_spin_off_the_end() {
             let g = &sim.skier.grind;
             let active = (g.mode == Mode::Aim && g.weight > 0.) || g.mode == Mode::On;
             let jump = flick(g.s > -2. && g.mode != Mode::Free);
-            sim.step(
-                &hill,
-                &keys(0., 0.).with_body(jump, if active { sign } else { 0. }),
-            );
+            sim.step(&hill, &keys(if active { sign } else { 0. }, jump));
             let snap = sim.snapshot();
             let f = snap.skis[0].pose.forward();
+            turned -= sign * was.cross(f).y.atan2(was.dot(f));
+            was = f;
             // The shoulders come round with the skis, or the landing tears them apart.
             let q = snap.pelvis.q.conjugate() * snap.upper.q;
             let wrung = 2. * q.y.abs().atan2(q.w.abs());
             assert!(wrung < 80_f64.to_radians(), "wrung {wrung:.2} rad");
             if snap.grind.on {
-                first.get_or_insert(-sign * f.x.atan2(f.z));
+                first.get_or_insert(turned);
                 last = Some(f);
             }
             if sim.skier.grind.mode == Mode::Away && snap.trick.on {
@@ -448,7 +495,7 @@ fn twist_through_the_lip_and_carry_spin_off_the_end() {
             }
             assert_ne!(snap.mode, SkierMode::Crashed);
         }
-        assert!(first.unwrap() > 0.1);
+        assert!(first.unwrap() > 1.5, "{first:?}");
         assert!(carried > 0.45);
         assert!(landed);
     }
@@ -466,31 +513,4 @@ fn loading_the_legs_longer_gives_more_air_off_a_box() {
     };
     let (tap, full) = (peak(11.6), peak(7.));
     assert!(full > tap + 0.08, "{tap} vs {full}");
-}
-
-#[test]
-fn countersteering_checks_the_spin_without_snapping_to_an_axis() {
-    let hill = one(plan(Style::Box, 0.8, 16.));
-    let run = ride(&hill, start(0., 9.), |_, t| {
-        let twist = if t < 0.35 {
-            0.7
-        } else if t < 0.7 {
-            -0.7
-        } else {
-            0.
-        };
-        keys(0., 0.).with_body(0., twist)
-    });
-    let mut furthest = 0.0_f64;
-    let mut last = 0.;
-    for s in run.on() {
-        let front = s.skis[0].pose.forward();
-        last = front.x.atan2(front.z);
-        furthest = furthest.min(last);
-    }
-    assert!(
-        furthest < -1. && last > furthest + 0.8,
-        "{furthest}, {last}"
-    );
-    assert!(run.stood());
 }

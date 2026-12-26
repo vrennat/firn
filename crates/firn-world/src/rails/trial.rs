@@ -205,13 +205,14 @@ pub fn keys(entry: &Entry, grind: &Grind, length: f64, on: f64, t: f64) -> Input
     let along = grind.s;
     let there = grind.mode == Mode::On;
     let mut buttons = Buttons::default();
-    if entry.switch && t < 0.1 {
+    if entry.switch && (0.1..0.2).contains(&t) {
         buttons = Buttons::SWITCH;
     }
     let tap = |k: u8| (0..k).any(|k| (0.05..0.15).contains(&(on - 0.32 * f64::from(k))));
     // Down for the way before it, or a moment for those who come down past it, and up.
     let flick = if along > half && on > 0.1 { 1.0 } else { -1.0 };
     let side = entry.side;
+    let mut aside = 0.0;
     let (steer, extend) = match entry.trick {
         Trick::PopIn(_) if grind.mode == Mode::Aim && along > -7.0 => {
             let up = along > -2.0;
@@ -226,10 +227,16 @@ pub fn keys(entry: &Entry, grind: &Grind, length: f64, on: f64, t: f64) -> Input
         Trick::Taps(_) | Trick::There => (0.0, 0.0),
         Trick::Hold(long) => (if on < long { side } else { 0.0 }, 0.0),
         Trick::Pop => (0.0, flick),
-        Trick::PopAside => (if along > half - 0.4 { side } else { 0.0 }, flick),
-        Trick::StepOff => (side, 0.0),
+        Trick::PopAside => {
+            aside = if along > half - 0.4 { side } else { 0.0 };
+            (0.0, flick)
+        }
+        Trick::StepOff => {
+            aside = side;
+            (0.0, 0.0)
+        }
     };
-    InputFrame::from_axes(steer, 0.0, 0.0, 0.0, buttons).with_body(extend, 0.0)
+    InputFrame::from_axes(steer, 0.0, 0.0, 0.0, buttons).with_body(extend, aside)
 }
 
 /// Where a robot starts.

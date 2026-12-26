@@ -1,0 +1,219 @@
+//! Which way the skis lie on a rail, and the stick that turns them.
+//!
+//! A stance is straight along the rail or across it, with either end of the skis ahead.
+//! On a narrow top two skis fit only across it. A tap goes on to the next stance. A
+//! stick held longer turns the skis at an even rate until it is let go, and then they
+//! run out into the first stance they can still stop in.
+
+use super::GrindTuning;
+use crate::math::{PI, TAU, clamp, cos, fabs, fmax, fmin, lerp, sin, sqrt};
+
+/// From one stance to the next, rad.
+const QUARTER: f64 = 0.5 * PI;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Turning {
+    /// Tips off the way along the rail, + to the left, rad and rad/s. It counts on
+    /// past a whole turn.
+    pub yaw: f64,
+    pub rate: f64,
+    /// The stance they turn to, and the last one straight along the rail, rad.
+    goal: f64,
+    from: f64,
+    /// Side the stick is over to, + left, how far, 0 to 1, and for how long, s.
+    push: f64,
+    far: f64,
+    held: f64,
+    /// It was over before the skis touched the rail, and may only have steered.
+    pub early: bool,
+    /// The stick has been held and turns the skis, and what it did still goes on.
+    running: bool,
+    spun: bool,
+    /// A turn went on over the end into the air.
+    pub carries: bool,
+    /// How far the body stays behind the skis to look along the rail, as a share of
+    /// all it can, and how that changes, 1/s.
+    pub lag: [f64; 2],
+}
+
+/// The first stance to `side` that is at least so far round, rad.
+fn stance(narrow: bool, least: f64, side: f64) -> f64 {
+    let k = least / QUARTER;
+    let k = if narrow {
+        2.0 * libm::ceil(0.5 * (k - 1.0)) + 1.0
+    } else {
+        libm::ceil(k)
+    };
+    side * k * QUARTER
+}
+
+impl Turning {
+    /// Takes the skis over as they are, turning at `rate`.
+    pub fn take(&mut self, yaw: f64, rate: f64, switch: bool, t: &GrindTuning, narrow: bool) {
+        *self = Self {
+            yaw,
+            rate,
+            ..Self::default()
+        };
+        self.goal = PI * libm::round(yaw / PI);
+        self.from = self.goal;
+        if fabs(rate) > 1.0 {
+            // A spin that comes in goes on into a stance.
+            self.from = if switch { PI } else { 0.0 };
+            self.spun = true;
+            self.run_out(t, narrow, rate.signum());
+        }
+    }
+
+    /// Stands straight for a new rail.
+    pub fn ready(&mut self) {
+        self.goal = self.straight();
+        self.from = self.goal;
+        (self.push, self.running, self.spun, self.carries) = (0.0, false, false, false);
+    }
+
+    /// A stick held on the way to a rail lays the skis across it, and that is all.
+    pub fn approach(&mut self, t: &GrindTuning, stick: f64) {
+        let [press, release] = t.press;
+        if fabs(stick) < release || stick * self.push < 0.0 {
+            self.push = 0.0;
+        }
+        if self.push == 0.0 && fabs(stick) > press {
+            (self.push, self.early) = (stick.signum(), true);
+            self.goal = self.from + self.push * QUARTER;
+        }
+    }
+
+    /// Two skis do not fit side by side on a tube, so they go across it.
+    pub fn lie_across(&mut self, side: f64) {
+        if self.goal == self.from {
+            self.goal += side * QUARTER;
+        }
+    }
+
+    /// The skis are down on the rail.
+    pub fn touch(&mut self) {
+        if self.early {
+            self.held = 0.0;
+        }
+    }
+
+    /// Reads the stick, + left.
+    pub fn read(&mut self, t: &GrindTuning, stick: f64, narrow: bool, dt: f64) {
+        let [press, release] = t.press;
+        let far = fabs(stick);
+        if self.push != 0.0 && (far < release || stick * self.push < 0.0) {
+            if self.running {
+                self.run_out(t, narrow, self.push);
+            }
+            (self.push, self.running) = (0.0, false);
+        }
+        if self.push == 0.0 && far > press {
+            self.push = stick.signum();
+            (self.held, self.early) = (0.0, false);
+            self.goal = stance(narrow, self.goal * self.push + 0.1, self.push);
+        }
+        if self.push != 0.0 {
+            let [tap, clear, meant] = t.hold;
+            self.far = clamp((far - press) / (0.95 - press), 0.0, 1.0);
+            self.held = if self.early && far < clear {
+                0.0
+            } else {
+                self.held + dt
+            };
+            self.running |= self.held > if self.early { meant } else { tap };
+            self.spun |= self.running;
+        } else if fabs(self.goal - self.yaw) < 0.1 && fabs(self.rate) < 0.5 {
+            self.spun = false;
+            if fabs(sin(self.goal)) < 0.5 {
+                self.from = self.goal;
+            }
+        }
+    }
+
+    /// On into the first stance to `side` that they can stop in, never back.
+    fn run_out(&mut self, t: &GrindTuning, narrow: bool, side: f64) {
+        let stop = 0.5 * self.rate * self.rate / t.swing[1];
+        let least = fmax(self.yaw * side + stop - 0.05, self.goal * side - 0.05);
+        self.goal = stance(narrow, least, side);
+    }
+
+    /// Straight along the rail, the nearer way round. From across that is the way they
+    /// last stood.
+    fn straight(&self) -> f64 {
+        let near = PI * libm::round(self.goal / PI);
+        if fabs(self.goal - near) < 0.5 * QUARTER {
+            near
+        } else {
+            self.from + TAU * libm::round((self.goal - self.from) / TAU)
+        }
+    }
+
+    /// The end is near, or a step to the side: straight, unless the stick still turns
+    /// them. A turn that runs out does so onward.
+    pub fn unwind(&mut self) {
+        if self.push != 0.0 {
+            return;
+        }
+        self.goal = if self.spun && fabs(self.rate) > 2.0 {
+            let side = self.rate.signum();
+            side * PI * libm::ceil(self.goal * side / PI - 0.05)
+        } else {
+            self.straight()
+        };
+    }
+
+    /// Off the rail. `whole` is a skier who still stands. Tells whether they face
+    /// backward from here.
+    pub fn leave(&mut self, whole: bool) -> bool {
+        let turns = self.push != 0.0 || self.spun && fabs(self.goal - self.yaw) > 0.2;
+        self.carries = whole && turns && fabs(self.rate) > 1.0;
+        (self.push, self.running) = (0.0, false);
+        self.goal = self.straight();
+        // A turn in the air counts from the way they last stood.
+        cos(if self.carries { self.from } else { self.goal }) < 0.0
+    }
+
+    /// Moves the skis on, `straight` as long as the tails are over the lip.
+    pub fn step(&mut self, t: &GrindTuning, straight: bool, dt: f64) {
+        if !self.carries {
+            let [close, hard, most] = t.swing;
+            let to = if straight { self.straight() } else { self.goal };
+            let go = to - self.yaw;
+            let want = if self.running {
+                self.push * most * lerp(t.gentle, 1.0, self.far)
+            } else {
+                let stop = sqrt(1.6 * hard * fabs(go));
+                fmin(fmin(close * fabs(go), stop), most) * go.signum()
+            };
+            self.rate += clamp(want - self.rate, -hard * dt, hard * dt);
+        }
+        self.yaw += self.rate * dt;
+        // Skis across leave the shoulders open to the end of the rail. In a long turn
+        // those go round with the skis, or they would have to wait and catch up twice
+        // in each.
+        let to = if self.running || self.carries {
+            0.0
+        } else {
+            sin(self.goal)
+        };
+        let w = t.opens;
+        let [lag, rate] = self.lag;
+        let rate = rate + (w * w * (to - lag) - 2.0 * w * rate) * dt;
+        self.lag = [lag + rate * dt, rate];
+    }
+
+    /// About to swing past straight, where a narrow rail has room for neither ski.
+    pub fn passes(&self) -> bool {
+        let go = self.goal - self.yaw;
+        let side = if self.running { self.push } else { go.signum() };
+        let round = self.yaw * side / PI;
+        let ahead = PI * (libm::ceil(round) - round);
+        (self.running || fabs(go) > ahead + 0.3) && (0.3..1.7).contains(&ahead)
+    }
+
+    /// How light the skis are for that, 0 to 1.
+    pub fn light(&self) -> f64 {
+        fabs(cos(self.yaw)) * fmin(fabs(self.rate) / 4.0, 1.0)
+    }
+}

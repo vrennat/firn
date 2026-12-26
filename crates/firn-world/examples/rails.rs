@@ -4,7 +4,9 @@
 //! `TURNS=1` for a line on every way to turn on every rail, forward and in switch, to
 //! both sides, `TRACE=3 AIM=5 ASIDE=0.2 PACE=1 TRICK=1 SIDE=-1 SWITCH=1` for one try,
 //! tick by tick. `PLACE=sidetrack` picks another place than the park.
+use firn_sim::glam::DVec3;
 use firn_sim::ski::SkiPreset;
+use firn_sim::snapshot::SkierMode;
 use firn_sim::terrain::Terrain;
 use firn_world::World;
 use firn_world::rails::trial::{Entry, Told, Trick, attempt, pace};
@@ -32,11 +34,25 @@ fn trace(garden: &World, index: usize) {
     let rail = &garden.rails()[index];
     println!("{} {entry:?}", rail.plan.name);
     println!(
-        "   ms mode     s   side  high   yaw  lean  speed |  load     | w    | leg         | snow load   | body up, left, ahead"
+        "   ms mode     s   side  high   yaw  hips chest  lean  speed |  load     | w    | leg         | snow load   | body up, left, ahead"
     );
     let told = attempt(garden, index, &entry, |sim, _| {
         let s = sim.snapshot();
         let g = &sim.skier.grind;
+        if s.mode == SkierMode::Crashed {
+            // What the simulation judges a fall by, to see which of them it was.
+            let k = &sim.skier;
+            let twist = k.pelvis.pose.q.conjugate() * k.upper.pose.q;
+            println!(
+                "fell: {:?}, waist {:.0}, chest off hips {:.0}, lean {:.2}, knock {:.1}, torque on the skis {:.0?}",
+                s.events,
+                2.0 * twist.y.atan2(twist.w).to_degrees(),
+                (k.pelvis.pose.up().angle_between(k.upper.pose.up())).to_degrees(),
+                k.control.sense.lean,
+                g.blow,
+                k.skis.each_ref().map(|i| i.report.torque),
+            );
+        }
         if s.tick % every != 0 && g.moment.is_none() {
             return;
         }
@@ -44,16 +60,18 @@ fn trace(garden: &World, index: usize) {
         let along = rail.nearest(feet, None);
         let f = rail.at(along);
         let off = feet - f.p;
-        let ski = sim.skier.feet[0].pose.forward();
+        let way = |d: DVec3| d.dot(f.left).atan2(d.dot(f.along)).to_degrees();
         let body = s.com - feet;
         println!(
-            "{:5} {:5} {:6.2} {:6.2} {:5.2} {:5.0} {:5.2} {:6.2} | {:4.0} {:4.0} | {:.2} | {:.2} {:.2} | {:4.0} {:4.0} | {:.2} {:5.2} {:5.2} {:?}",
+            "{:5} {:5} {:6.2} {:6.2} {:5.2} {:5.0} {:5.0} {:5.0} {:5.2} {:6.2} | {:4.0} {:4.0} | {:.2} | {:.2} {:.2} | {:4.0} {:4.0} | {:.2} {:5.2} {:5.2} {:?}",
             s.tick,
             format!("{:?}", g.mode),
             along,
             off.dot(f.left),
             off.dot(f.up),
-            ski.dot(f.left).atan2(ski.dot(f.along)).to_degrees(),
+            way(sim.skier.feet[0].pose.forward()),
+            way(sim.skier.pelvis.pose.forward()),
+            way(sim.skier.upper.pose.forward()),
             s.grind.sway,
             s.velocity.length(),
             g.load[0],

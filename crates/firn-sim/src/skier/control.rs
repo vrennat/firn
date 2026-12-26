@@ -121,7 +121,7 @@ pub struct Controller {
     #[serde(default)]
     shift: f64,
     #[serde(default)]
-    pub(super) pop: Pop,
+    pub(crate) pop: Pop,
     /// 0 while the poles push, back to 1 soon after.
     #[serde(default)]
     glide: f64,

@@ -598,6 +598,11 @@ impl Tricks {
         self.switch && !self.on && self.pivot.is_none()
     }
 
+    /// A rail has turned the skier round, or back.
+    pub(super) fn face(&mut self, back: bool) {
+        self.switch = back;
+    }
+
     pub(crate) fn landing(&self) -> bool {
         self.down.is_some()
     }
@@ -608,7 +613,7 @@ impl Tricks {
     }
 
     /// The sign from the skier's right to the right of the path.
-    pub(super) fn direction(&self) -> f64 {
+    pub(crate) fn direction(&self) -> f64 {
         if self.switch { -1.0 } else { 1.0 }
     }
 
@@ -715,15 +720,7 @@ impl Tricks {
             self.fresh[i] &= air.is_some();
             self.mute[i] = fmax(self.mute[i] - dt, 0.0);
         }
-        // The same thumb steers the skis on a rail. Do not reinterpret
-        // a held twist as a grab when the bases leave it.
-        let sticks = if s.grind.mode != Mode::Free
-            && (s.grind.twisting || fabs(input.side()) > s.grind.tune.press[1])
-        {
-            [0.; 2]
-        } else {
-            [input.side(), input.body()]
-        };
+        let sticks = [input.side(), input.body()];
         // Over a curved wall there are grabs as well.
         let lip = &s.tune.ride;
         let flight = s.ride.flight();
@@ -758,7 +755,7 @@ impl Tricks {
             [0.0; 2]
         };
         // By a rail the stick says what to do there.
-        let exiting = s.grind.mode == Mode::Away && s.grind.twisting;
+        let exiting = s.grind.carries();
         let free = matches!(s.grind.mode, Mode::Free | Mode::Away);
         let Some(air) = air else {
             self.meant = false;
