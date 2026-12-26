@@ -197,11 +197,7 @@ pub(super) fn run(
     let rows = shots.len().div_ceil(across);
     let mut sheet = vec![0; w * across * h * rows * 4];
     for (i, shot) in shots.iter().enumerate() {
-        let (x, y) = (i % across * w, i / across * h);
-        for (j, row) in shot.chunks_exact(w * 4).enumerate() {
-            let at = ((y + j) * w * across + x) * 4;
-            sheet[at..at + w * 4].copy_from_slice(row);
-        }
+        super::skier::place_cell(&mut sheet, across, [w, h], i, shot);
     }
     let extent = wgpu::Extent3d {
         width: (w * across) as u32,

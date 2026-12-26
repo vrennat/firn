@@ -8,8 +8,8 @@ struct Config {
     counts: vec4f,
     wind: vec4f,
     windDir: vec4f,
-    // The skier's hip and head, from the eye. w: 1 if there is a skier to see, and how far around
-    // that line the snow in front of him is thin, m.
+    // The skier's hip and head from the eye. head.w is the radius in
+    // metres around this line where the snow in front thins out.
     hip: vec4f,
     head: vec4f,
     // Unit vectors: to the sun, and the way the camera looks.
@@ -144,7 +144,7 @@ fn open(p: vec3f) -> f32 {
     let middle = (cfg.hip.xyz + cfg.head.xyz) * .5;
     let reach = length(middle);
     let near = dot(p, middle) / max(reach, .01);
-    if cfg.hip.w < .5 || near <= .05 || near > reach + .1 {
+    if near <= .05 || near > reach + .1 {
         return 1.;
     }
     let q = p * reach / near;
