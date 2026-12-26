@@ -852,7 +852,7 @@ impl Animator {
             let loose = if snapshot.skis[side_idx].attached {
                 0.
             } else {
-                fall
+                fall * (1. - firn_sim::crash::Ragdoll::seating(snapshot.rise))
             };
             let hip = (pelvis_q.conjugate() * sol.upper_q)
                 .slerp(relative(RagdollBone::Pelvis, thigh), loose);
@@ -1472,20 +1472,31 @@ impl Animator {
             let (grip_p, pole_dir) = if snapshot.rise > 0. {
                 let last = self.pole_axes[side_idx].unwrap_or(pole_dir);
                 let release = smoothstep(0.70, 0.96, snapshot.rise);
-                let regrip = smoothstep(0.22, 0.76, snapshot.rise);
+                let regrip = smoothstep(0.46, 0.82, snapshot.rise);
                 let away = (grip_p - spine3_tf.p).lerp(trail_world_dir, regrip);
                 // Transfer weight to the boots and pick the basket up a
                 // few centimetres while swinging it round to the new stance.
-                let unload = smoothstep(0.22, 0.48, snapshot.rise);
-                let skim = 0.078 * unload - sink.min(0.022);
+                let unload = smoothstep(0.49, 0.72, snapshot.rise);
+                let skim = 0.052 * unload - sink.min(0.022);
                 let floor = |x, z| (view.ground)(x, z) + skim * (1. - release) - sink * release;
-                let dir =
-                    super::plant::brace(grip_p, last, away, length, &floor, snapshot.rise, dt);
+                let load = smoothstep(0.09, 0.29, snapshot.rise) * (1. - unload);
+                let (pin, slide) = strap.brace(grip_p, length, &floor, load);
+                let aim = away.normalize_or(last).lerp(pin, load);
+                let dir = super::plant::brace(
+                    grip_p,
+                    last,
+                    aim,
+                    length + slide,
+                    &floor,
+                    snapshot.rise,
+                    dt,
+                );
                 let dir = dir.lerp(pole_dir, release).normalize_or(dir);
                 // Two pole arcs can both touch the surface but take a
                 // shortcut through the snow as the skier lets go.
-                let dir = super::plant::clear_snow(grip_p, dir, DVec3::Y, length, &floor);
+                let dir = super::plant::clear_snow(grip_p, dir, DVec3::Y, length + slide, &floor);
                 let dir = super::plant::sweep(last, dir, 14. * dt);
+                let grip_p = grip_p + dir * slide;
                 strap.hold(grip_p, dir, length, snapshot.velocity);
                 (grip_p, dir)
             } else if snapshot.mode == SkierMode::Crashed && fall > 0. {
