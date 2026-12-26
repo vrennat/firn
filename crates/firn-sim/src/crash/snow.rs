@@ -1,7 +1,7 @@
 //! Rounded limb contacts and two rails per ski. Read the previous track
 //! throughout a substep, and only then write the swept prints.
 use super::*;
-use crate::math::{ceil, lerp};
+use crate::math::{ceil, lerp, smoothstep};
 use crate::snow::{CELL, Parcel, SnowTiles, Spray, SurfaceKind, Thrown};
 use crate::terrain::Terrain;
 
@@ -35,6 +35,9 @@ pub(super) struct Contacts {
     prints: [Print; 32],
     skis: [Print; 20],
     counts: [usize; 2],
+    // Strongest loaded contact under the trunk or a thigh. A hand,
+    // pole or trailing ski on its own cannot lift the entire skier.
+    support: Option<(f64, usize)>,
     pub peak: f64,
     pub point: DVec3,
     pub torque: [DVec3; 2],
@@ -242,6 +245,14 @@ impl Contacts {
         if ski {
             self.skis[k] = print;
         } else {
+            if (i <= 2 || matches!(i, 10 | 12))
+                && print.firm
+                && closing > t.impact_speed
+                && j > 0.
+                && self.support.is_none_or(|(best, _)| j > best)
+            {
+                self.support = Some((j, k));
+            }
             self.prints[k] = print;
         }
         self.counts[index] += 1;
@@ -282,7 +293,14 @@ impl Contacts {
                 1.
             };
             let loss = (p.loss(&t.slides, before.length()) + late) * rag.grip * hold;
-            slide = p.brake(slide, before, loss * h);
+            slide = p.brake(slide, before, loss * h, rag.elapsed < rag.separating_until);
+            if let Some((_, index)) = self.support {
+                let hit = &self.prints[index];
+                if let Some((velocity, duration)) = hit.rebound(slide, before, t.impact_speed) {
+                    slide = velocity;
+                    rag.separating_until = rag.elapsed + duration;
+                }
+            }
             // The snow holds on below the middle of the body: over it goes.
             let high = (w.com.y - terrain.height(w.com.x, w.com.z)) * p.n.y;
             let trip = -p.n * (high.clamp(0., 1.) * t.trip);
@@ -335,6 +353,7 @@ impl Contacts {
                         b.velocity,
                         old[i].velocity,
                         (6. + 0.045 * b.velocity.length_squared()) * h,
+                        false,
                     );
                     b.spin /= 1. + 3. * h;
                 }
@@ -462,10 +481,43 @@ impl Print {
 
     // Limit bounce and ensure a minimum deceleration along the snow.
     // Keep any stronger braking already supplied by the contact solve.
-    fn brake(&self, v: DVec3, old: DVec3, loss: f64) -> DVec3 {
+    /// Resolve one normal impulse for the connected mass. Use the slower
+    /// of the body and the contact point, so neither sliding fast along a
+    /// slope nor swinging a single leg can launch the whole skier.
+    fn rebound(&self, v: DVec3, old: DVec3, threshold: f64) -> Option<(DVec3, f64)> {
+        let into = (-old.dot(self.n)).min(self.closing);
+        if into <= threshold {
+            return None;
+        }
+        let firmness = smoothstep(250., 500., self.rho);
+        let restitution = lerp(0.11, 0.205, firmness) + 0.04 * self.ice;
+        let out = (restitution * (into - threshold)).min(2.65);
+        let normal = v.dot(self.n);
+        // Ease in above a glancing hit. The extra impulse has a friction
+        // cost too, limited to the speed still available across the snow.
+        let away = lerp(
+            normal,
+            out.max(normal),
+            smoothstep(threshold, threshold + 1.75, into),
+        );
+        let tangent = v - self.n * normal;
+        let friction = self.mu * (away - normal);
+        let slide = tangent.clamp_length_max((tangent.length() - friction).max(0.));
+        let duration = (out / (G * self.n.y.max(0.4))).min(0.35);
+        Some((slide + self.n * away, duration))
+    }
+
+    fn brake(&self, v: DVec3, old: DVec3, loss: f64, separating: bool) -> DVec3 {
         let along = |v: DVec3| v - self.n * v.dot(self.n);
         let limit = (along(old).length() - loss).max(0.);
-        along(v).clamp_length_max(limit) + self.n * v.dot(self.n).min(0.25)
+        // Keep the separating speed from an impact while other pads
+        // brush the surface. Still cap any kick from constraint drift.
+        let away = v.dot(self.n).min(if separating {
+            old.dot(self.n).max(0.25)
+        } else {
+            0.25
+        });
+        along(v).clamp_length_max(limit) + self.n * away
     }
 
     fn mark(

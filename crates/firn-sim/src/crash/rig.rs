@@ -136,6 +136,7 @@ impl Ragdoll {
             elapsed: 0.,
             quiet: 0.,
             last_contact: None,
+            separating_until: 0.,
             speed: s.pelvis.velocity.length(),
             grip: 0.,
             worst: 0.,

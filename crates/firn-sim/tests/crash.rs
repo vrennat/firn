@@ -1033,3 +1033,39 @@ fn getting_up_loads_the_snow_under_the_hands_and_then_the_skis() {
         }
     }
 }
+
+#[test]
+fn hard_snow_returns_a_skip_but_powder_absorbs_the_same_impact() {
+    let skip = |snow| {
+        let hill = Plane::preset(0., snow);
+        let mut input = start(
+            DVec3::Y * 0.64,
+            DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2),
+            DVec3::Z * 18. - DVec3::Y * 10.,
+            DVec3::ZERO,
+        );
+        input.attached = [false; 2];
+        let mut r = Ragdoll::from_skier(&input);
+        let mut tiles = SnowTiles::new(96);
+        let mut spray = Spray::default();
+        let mut snap = Snapshot::default();
+        let mut bottom = f64::MAX;
+        let mut rise = 0_f64;
+        let mut peak = 0_f64;
+        for _ in 0..500 {
+            r.step(&hill, &mut tiles, &mut spray, TICK, |_| {});
+            r.write_snapshot(&mut snap);
+            bottom = bottom.min(snap.com.y);
+            rise = rise.max(snap.com.y - bottom);
+            peak = peak.max(snap.velocity.y);
+        }
+        (rise, peak)
+    };
+    for snow in [SnowPreset::FirmGroomed, SnowPreset::Ice] {
+        let (rise, peak) = skip(snow);
+        assert!((0.07..0.35).contains(&rise), "{snow:?} rose {rise} m");
+        assert!((0.75..2.3).contains(&peak), "{snow:?} left at {peak} m/s");
+    }
+    let (rise, peak) = skip(SnowPreset::ColdPowder);
+    assert!(rise < 0.05 && peak < 0.5, "powder {rise} m, {peak} m/s");
+}

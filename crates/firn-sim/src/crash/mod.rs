@@ -295,6 +295,8 @@ pub struct Ragdoll {
     elapsed: f64,
     quiet: f64,
     last_contact: Option<f64>,
+    /// End of the upward part of a rebound, s since the fall began.
+    separating_until: f64,
     /// Speed of the whole body, m/s, before the last step.
     speed: f64,
     /// How firmly the body lies on the snow, 0 to 1.
@@ -410,6 +412,7 @@ impl Ragdoll {
         self.elapsed = 0.;
         self.quiet = 0.;
         self.last_contact = None;
+        self.separating_until = 0.;
         self.rise = None;
         self.asked = false;
         self.rested = 0.;
