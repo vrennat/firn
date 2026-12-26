@@ -116,8 +116,8 @@ impl Shape {
         ];
         let finger = |(z, wide, thick, turn, back, high): (f32, f32, f32, f32, f32, f32)| {
             let line = [
-                (-66., 0.0440, 0.0118),
-                (-37., 0.0385, 0.0136),
+                (-66., 0.0385, 0.0173),
+                (-37., 0.0345, 0.0178),
                 (4., 0.0280, 0.0121),
                 (48., 0.0322, 0.0131),
                 (90., 0.0268, 0.0118),
@@ -658,7 +658,7 @@ impl Hands<'_> {
                 let mut s = hand.settle(hand.ring(y, a + 0.6 * bend * step(-0.02, -0.055, y)));
                 let p = s.p;
                 // The fingers cover the last of it.
-                s.p -= s.n * 0.0022 * step(-0.038, -0.050, y);
+                s.p -= s.n * 0.0036 * step(-0.037, -0.049, y);
                 s.cloth = Vec2::new(a * 0.042, y);
                 s.crease = 0.14;
                 // Leather from the thumb round the palm, a padded panel on the back.
@@ -746,37 +746,6 @@ impl Hands<'_> {
         self.add(mesh, &net.shade(true), On::Hand, |_, _| Some(Slot::Gloves));
     }
 
-    /// A band along places and ways out, `wide` and `thick`, narrower at its ends.
-    fn band(
-        &self,
-        path: &[(Vec3, Vec3)],
-        wide: f32,
-        thick: f32,
-        spot: impl Fn(Spot) -> Spot,
-    ) -> Net {
-        let mut net = Net {
-            spots: vec![],
-            cols: 4,
-        };
-        let mut along = 0.;
-        for (i, &(p, out)) in path.iter().enumerate() {
-            let last = path[i.saturating_sub(1)].0;
-            let ahead = path[(i + 1).min(path.len() - 1)].0 - last;
-            let side = ahead.cross(out).normalize_or(Vec3::Z);
-            along += p.distance(last);
-            let end = i == 0 || i + 1 == path.len();
-            let wide = if end { wide * 0.6 } else { wide };
-            for (across, high) in [(-1., -0.6), (-0.97, 1.), (0.97, 1.), (1., -0.6)] {
-                let q = p + side * across * wide * 0.5 + out * high * thick;
-                let mut s = Spot::new(q, (out + side * across * 0.35).normalize());
-                s.cloth = Vec2::new(across * wide * 0.5, along);
-                s.seam = (1. - across.abs()) * wide * 0.5 + 0.0012;
-                net.spots.push(spot(s));
-            }
-        }
-        net
-    }
-
     /// Grips in the hands, with straps round the wrists.
     pub fn grips(&self, mesh: &mut SkinMesh, strap: bool) {
         let cols = self.n(16);
@@ -812,11 +781,14 @@ impl Hands<'_> {
             s.open = 0.25 + 0.75 * (hand.at(s.p + s.n * 0.012) / 0.012).clamp(0., 1.);
         }
         self.add(mesh, &net, On::Pole, |_, _| Some(Slot::PoleGrip));
-        if !strap || !self.small() {
-            return;
+        if strap && self.small() {
+            self.strap(mesh, &hand);
         }
-        // The strap: out of the head of the grip, over the back of the hand, round under
-        // the wrist and up the palm.
+    }
+
+    /// A strap out of the head of the grip, over the back of the hand, round under the
+    /// wrist and up the palm.
+    fn strap(&self, mesh: &mut SkinMesh, hand: &Shape) {
         let path = [
             Vec3::new(0.000, -0.0640, 0.0805),
             Vec3::new(0.004, -0.0510, 0.0785),
@@ -834,30 +806,110 @@ impl Hands<'_> {
             Vec3::new(-0.014, -0.0640, 0.0340),
         ];
         let n = if self.detail == Detail::Close { 3 } else { 1 };
-        let path: Vec<_> = smooth(path.map(|p| (p, 0.)), n)
-            .into_iter()
-            .enumerate()
-            .map(|(i, (raw, _))| {
-                let mut p = raw;
+        let path = smooth(path.map(|p| (p, 0.)), n);
+        // Fewer places follow the hand less closely.
+        let spare = [0.0022, 0.0010][usize::from(self.detail == Detail::Close)];
+        let mut net = Net {
+            spots: vec![],
+            cols: 4,
+        };
+        let mut along = 0.;
+        for (i, &(p, _)) in path.iter().enumerate() {
+            let last = path[i.saturating_sub(1)].0;
+            let ahead = path[(i + 1).min(path.len() - 1)].0 - last;
+            along += p.distance(last);
+            // Both ends belong to the grip, the rest lies on the hand.
+            let way = i as f32 / n as f32;
+            let lies = step(0.6, 1.8, way) * step(12.8, 11.6, way);
+            let out = Vec3::new(0.1, 0.5, 1.).lerp(hand.slope(p, 0.0060), step(0.5, 2., way));
+            let side = ahead.cross(out).normalize_or(Vec3::Z);
+            let wide = mix(0.012, 0.019, lies);
+            for (across, high) in [
+                (-1., -0.0008),
+                (-0.97, 0.0013),
+                (0.97, 0.0013),
+                (1., -0.0008),
+            ] {
+                let from = p + side * across * wide * 0.5;
+                let mut on = from;
                 for _ in 0..4 {
-                    p -= hand.slope(p, 0.0015) * (hand.at(p) - 0.0024);
+                    // Over the wrist there is the cuff.
+                    let gap = spare + 0.0027 * step(-0.004, 0.003, on.y);
+                    on -= hand.slope(on, 0.0040) * (hand.at(on) - gap);
                 }
-                // Both ends belong to the grip.
-                let loose = i as f32 / n as f32;
-                p = raw.lerp(p, step(0.6, 1.6, loose) * step(12.8, 11.6, loose));
-                (
-                    p,
-                    Vec3::new(0.1, 0.5, 1.).lerp(hand.slope(p, 0.0060), step(0.5, 2., loose)),
-                )
-            })
-            .collect();
-        let net = self.band(&path, 0.019, 0.0013, |mut s| {
-            let f = step(-0.030, -0.060, s.p.y);
-            s.second = 0.1;
-            s.hold = [0.35 * (1. - f), 0.65 * (1. - f), f];
-            s.snow = 0.5;
-            s
-        });
+                let q = from.lerp(on, lies) + out * high;
+                let mut s = Spot::new(q, (out + side * across * 0.35).normalize());
+                s.cloth = Vec2::new(across * wide * 0.5, along);
+                s.seam = (1. - across.abs()) * wide * 0.5 + 0.0012;
+                s.second = 0.1;
+                let f = step(-0.030, -0.060, p.y);
+                s.hold = [0.35 * (1. - f), 0.65 * (1. - f), f];
+                s.snow = 0.5;
+                net.spots.push(s);
+            }
+        }
         self.add(mesh, &net, On::Hand, |_, _| Some(Slot::PoleGrip));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_hand_is_of_human_size_and_leaves_room_for_the_grip() {
+        let skeleton = Skeleton::new(0.9);
+        let bind = skeleton.bind[Bone::HandL.idx()];
+        let (wrist, turn) = (bind.p.as_vec3(), dquat_to_quat(bind.q).inverse());
+        for detail in Detail::ALL {
+            for (mitten, over) in [(false, true), (false, false), (true, true)] {
+                let hands = Hands {
+                    skeleton: &skeleton,
+                    size: 1.,
+                    detail,
+                };
+                let cut = Cut {
+                    cuff: 0.09,
+                    over,
+                    mitten,
+                    guard: true,
+                };
+                let mut mesh = SkinMesh::default();
+                hands.gloves(&mut mesh, &cut, |_| 0.05);
+                let left = mesh.vertices.iter().map(|v| {
+                    let p = turn * (Vec3::from_array(v.position) - wrist);
+                    (
+                        p,
+                        turn * Vec3::from_slice(&v.normal.map(|n| f32::from(n) / 32767.)),
+                    )
+                });
+                let points: Vec<_> = left.collect();
+                let fist = points.iter().filter(|(p, _)| p.x > -0.07 && p.y < -0.04);
+                let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+                for &(p, _) in fist {
+                    (low, high) = (low.min(p), high.max(p));
+                    // Nothing pokes into the grip.
+                    let r = (p.truncate() - SHAFT).length();
+                    assert!(r > GRIP - 0.004, "{detail:?}: {p} is {r} from the shaft");
+                }
+                let size = high - low;
+                assert!((0.085..0.125).contains(&size.z), "{detail:?}: {size}");
+                assert!((0.06..0.11).contains(&size.x), "{detail:?}: {size}");
+                // Faces look the way their normals do.
+                let wrong = (mesh.indices.chunks_exact(3))
+                    .filter(|f| f.iter().all(|&i| points[i as usize].0.x > -0.07))
+                    .filter(|f| {
+                        let [a, b, c] = [f[0], f[1], f[2]].map(|i| points[i as usize]);
+                        (b.0 - a.0).cross(c.0 - a.0).dot(a.1 + b.1 + c.1) < 0.
+                    })
+                    .count();
+                assert!(
+                    wrong * 50 < mesh.indices.len() / 3,
+                    "{detail:?}: {wrong} turned"
+                );
+                let sums = |v: &SkinVertex| v.weights.iter().map(|&w| u32::from(w)).sum::<u32>();
+                assert!(mesh.vertices.iter().all(|v| sums(v) == 255));
+            }
+        }
     }
 }

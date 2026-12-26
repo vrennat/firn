@@ -1274,7 +1274,10 @@ impl Animator {
 
             // Tuck overrides toward compact aerodynamic hands below the chin / in front of chest.
             if tuck > 0.01 {
-                let tuck_target = DVec3::new(sign * 0.14, 0.06, 0.34);
+                // Under his own eyes they would be out of the picture, before the face
+                // they are in it.
+                let tuck_target = DVec3::new(sign * 0.14, 0.06, 0.34)
+                    .lerp(DVec3::new(sign * 0.13, 0.52, 0.30), self.worn);
                 local_target = local_target.lerp(tuck_target, tuck);
             }
 

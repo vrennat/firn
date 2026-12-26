@@ -310,7 +310,7 @@ pub(super) fn sleeve_girth(fig: &Figure, style: u8, gloved: bool, t: f32) -> f32
 /// What is left of a sleeve that ends under the cuff of a glove.
 fn drawn_in(gloved: bool, t: f32) -> f32 {
     if gloved {
-        1. - 0.24 * step(1.48, 1.78, t)
+        1. - 0.24 * step(1.40, 1.64, t)
     } else {
         1.
     }
