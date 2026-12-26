@@ -38,6 +38,12 @@ impl Hold {
         all.strongest()
     }
 
+    /// The bones, by their place in the skeleton, and their shares.
+    pub fn shares(&self) -> impl Iterator<Item = (usize, f32)> {
+        let all = self.bone.into_iter().zip(self.share);
+        all.filter(|s| s.1 > 0.).map(|(b, s)| (usize::from(b), s))
+    }
+
     /// Bones and shares out of 255, which sum to exactly 255.
     pub(super) fn packed(&self) -> ([u8; 4], [u8; 4]) {
         let mut share = self.share.map(|s| (s * 255.).round() as i32);

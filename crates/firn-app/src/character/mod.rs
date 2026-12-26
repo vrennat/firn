@@ -6,6 +6,7 @@
 
 pub mod animate;
 mod clear;
+pub(crate) mod cloth;
 pub mod draw;
 mod fall;
 mod flight;
@@ -56,15 +57,6 @@ pub struct CharacterTuning {
     pub pole_carry: f64,
     pub pole_swing_omega: f64,
     pub pole_swing_zeta: f64,
-    pub scarf_omega: f64,
-    pub scarf_zeta: f64,
-    pub hood_omega: f64,
-    pub hood_zeta: f64,
-    pub hem_omega: f64,
-    pub hem_zeta: f64,
-    /// The hem of the jacket in the wind of a flight: how much that lifts it,
-    /// how much it shakes, and how much farther it may open, rad.
-    pub hem_wind: [f64; 3],
     pub ragdoll_blend_secs: f64,
     /// Seconds to blend from the last pose on the way up into live steering.
     pub rise_blend_secs: f64,
