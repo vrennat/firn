@@ -32,6 +32,7 @@ pub(super) struct Scene {
     pub ride: Ride,
     pub snapshot: Snapshot,
     chase: View,
+    camera: Camera,
 }
 
 impl Scene {
@@ -67,15 +68,12 @@ impl Scene {
             heading: DVec3::Z,
         }));
         let mut pilot = Pilot::new(plan, 43);
-        let mut camera = Camera::default();
-        let mut snapshot = ride.snapshot().clone();
-        let mut chase = camera.update(
-            &snapshot,
-            &*ride.hill,
-            0.,
-            Default::default(),
-            Default::default(),
-        );
+        let Self {
+            mut ride,
+            mut snapshot,
+            mut chase,
+            mut camera,
+        } = Self::of(ride);
         renderer.new_skier();
         let mut fell = None;
         for frame in 0..(seconds / DT) as usize {
@@ -137,7 +135,30 @@ impl Scene {
             ride,
             snapshot,
             chase,
+            camera,
         })
+    }
+
+    /// The first moment of a ride.
+    pub fn of(ride: Ride) -> Self {
+        let mut camera = Camera::default();
+        let snapshot = ride.snapshot().clone();
+        let still = Default::default();
+        let chase = camera.update(&snapshot, &*ride.hill, 0., still, Default::default());
+        Self {
+            ride,
+            snapshot,
+            chase,
+            camera,
+        }
+    }
+
+    /// Goes on to the next moment, and the camera with it.
+    pub fn follow(&mut self, snapshot: Snapshot, dt: f64) {
+        let still = Default::default();
+        let hill = &*self.ride.hill;
+        self.chase = (self.camera).update(&snapshot, hill, dt, still, Default::default());
+        self.snapshot = snapshot;
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {
@@ -243,7 +264,7 @@ fn setup() -> Result<Setup, String> {
 }
 
 /// A comma-separated list from the environment.
-fn list(name: &str, all: &[&str]) -> Vec<String> {
+pub(super) fn list(name: &str, all: &[&str]) -> Vec<String> {
     match std::env::var(name) {
         Ok(v) => v.split(',').map(|s| s.trim().to_owned()).collect(),
         Err(_) => all.iter().map(|s| (*s).to_owned()).collect(),
@@ -252,7 +273,7 @@ fn list(name: &str, all: &[&str]) -> Vec<String> {
 
 /// A place in the list of presets, the name of a part for all its styles,
 /// `random` with a seed, `bodies`, `patterns`, or a text code.
-fn look(name: &str) -> Result<Vec<Look>, String> {
+pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
     if let Some(seed) = name.strip_prefix("random") {
         return Ok(vec![Look::random(seed.parse().unwrap_or(0))]);
     }
