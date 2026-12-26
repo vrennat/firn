@@ -277,6 +277,8 @@ impl Game {
 
     fn draw(&mut self, el: &ActiveEventLoop) {
         #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.begin_frame();
+        #[cfg(not(target_arch = "wasm32"))]
         let unlimited = self.focused && self.session.settings.frame_rate == FrameRate::Unlimited;
         #[cfg(target_arch = "wasm32")]
         let unlimited = false;
@@ -300,6 +302,8 @@ impl Game {
                 }
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.before_drawable();
         let surface_tex = self.surface.get_current_texture();
         #[cfg(not(target_arch = "wasm32"))]
         self.logbook.note_surface(&surface_tex);
@@ -426,13 +430,13 @@ impl Game {
             self.perform_ab_swap();
         }
 
-        #[cfg(target_arch = "wasm32")]
         let sim_t0 = now();
         if !note_frozen {
             self.session.step_frame(dt, sim_input, look, actions);
         }
-        #[cfg(target_arch = "wasm32")]
         let sim_ms = (now() - sim_t0) * 1000.0;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.note_sim_ms(sim_ms as f32);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(net) = &mut self.net {
             self.session.company = Some(net.frame(&self.session, time));
@@ -728,6 +732,8 @@ impl Game {
                 audio_active,
             );
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.before_present();
         self.window.pre_present_notify();
         self.gpu.queue.present(frame);
         #[cfg(not(target_arch = "wasm32"))]
@@ -739,6 +745,7 @@ impl Game {
                 &self.session,
                 &self.input,
                 &self.pace,
+                &self.renderer,
                 self.refresh,
                 self.work,
             );

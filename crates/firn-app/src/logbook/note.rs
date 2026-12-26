@@ -5,13 +5,17 @@
 //! focused text box where `Enter` saves and `Esc` cancels.
 
 use std::fmt::Write as _;
+use std::fs::{self, File};
+use std::io::BufWriter;
 use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, FontId, Key, Rect, Stroke, pos2, vec2};
 use firn_sim::snapshot::SkierMode;
 
-use super::format::{format_utc_ms, push_kv, screen_name};
-use crate::controls::MenuActions;
+use super::format::{self, format_utc_ms, push_kv, screen_name};
+use super::macos::HostInfo;
+use super::{Logbook, StartContext};
+use crate::controls::{Controls, InputDevice, MenuActions};
 use crate::game::{GameSession, Screen};
 use crate::render::Gpu;
 use crate::ui::theme::{UiTheme, paint_slant_rect};
@@ -576,4 +580,242 @@ impl NoteBox {
 
         NoteOutcome::StillOpen
     }
+}
+
+/// Convenience helper for `shell.rs` so the windowed draw hook stays compact.
+pub fn handle_note_input(
+    logbook: &mut Logbook,
+    session: &mut GameSession,
+    controls: &mut Controls,
+    actions: &mut MenuActions,
+    window_px: [u32; 2],
+    refresh_s: f64,
+) -> Option<MenuActions> {
+    if logbook.is_note_open() {
+        let pad_actions = (controls.last_device() == InputDevice::Gamepad).then_some(*actions);
+        *actions = MenuActions::default();
+        session.note_open = true;
+        return pad_actions;
+    }
+    if actions.feedback {
+        actions.feedback = false;
+        logbook.begin_note(session, window_px, refresh_s);
+        session.note_open = true;
+        *actions = MenuActions::default();
+    }
+    None
+}
+
+/// Scripted feedback-note check executed inside `--scenario shell`: opens the box,
+/// types a sentence with hazardous game letters, accents, and emoji while checking
+/// the ride stands still, renders the open box and "Noted" HUD toast to `out`, and
+/// verifies `notes.log`, `sessions/session-*.log`, and `marks/mark-*.png`.
+pub fn verify_note_in_scenario(
+    out: &std::path::Path,
+    gpu: &Gpu,
+    target: &wgpu::TextureView,
+    texture: &wgpu::Texture,
+    size: [u32; 2],
+    pixels_per_point: f32,
+    session: &mut GameSession,
+    renderer: &mut crate::render::Renderer,
+    ui: &mut crate::ui::UiOverlay,
+    read_rgba: impl Fn(&Gpu, &wgpu::Texture, wgpu::Extent3d) -> Vec<u8>,
+) -> Result<(), String> {
+    use winit::keyboard::KeyCode;
+    let [width, height] = size;
+    let extent = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let save_png = |path: &std::path::Path, pixels: &[u8]| -> Result<(), String> {
+        let file = File::create(path).map_err(|e| e.to_string())?;
+        let mut enc = png::Encoder::new(BufWriter::new(file), width, height);
+        enc.set_color(png::ColorType::Rgba);
+        let mut w = enc.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(pixels).map_err(|e| e.to_string())?;
+        w.finish().map_err(|e| e.to_string())
+    };
+
+    let log_dir = out.join("logbook");
+    let _ = fs::remove_dir_all(&log_dir);
+    fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
+
+    let ctx = StartContext {
+        screen_px: Some(size),
+        refresh_hz: 120.0,
+        window_px: size,
+        scale_factor: f64::from(pixels_per_point),
+        fullscreen: false,
+        present_mode: wgpu::PresentMode::Immediate,
+        gpu_backend: "Metal",
+    };
+    let mut lb = Logbook::open_in(log_dir.clone(), HostInfo::read(), ctx, session);
+    let mut controls = Controls::new();
+
+    let before_tick = session.ride.snapshot().tick;
+    let before_com = session.ride.snapshot().com;
+    let before_mode = session.last_snapshot.mode;
+
+    // 1. Moment F is pressed: grab the game picture BEFORE the feedback box appears.
+    let clean_rgba = read_rgba(gpu, texture, extent);
+    controls.key_event(KeyCode::KeyF, true);
+    let (_, _, actions) = controls.poll_frame(1.0 / 60.0, Default::default());
+    if !actions.feedback {
+        return Err("pressing KeyF did not trigger MenuActions::feedback".into());
+    }
+    lb.begin_note_headless(
+        session,
+        size,
+        1.0 / 120.0,
+        Some(CapturedPicture {
+            width,
+            height,
+            rgba: clean_rgba,
+        }),
+    );
+    session.note_open = true;
+
+    // Opening frame strips any buffered 'f' keystroke.
+    let theme = ui.theme;
+    ui.draw_headless_with(
+        gpu,
+        target,
+        size,
+        pixels_per_point,
+        session,
+        InputDevice::KeyboardMouse,
+        vec![egui::Event::Text("f".into())],
+        |ectx, s| {
+            let _ = lb.show_note_overlay(ectx, &theme, s, None, None);
+        },
+    );
+
+    // 2. Type sentence containing S, D, R, P, C, V, O, F, Space, Esc-free text, accents & emoji.
+    for k in [
+        KeyCode::KeyS,
+        KeyCode::KeyD,
+        KeyCode::KeyR,
+        KeyCode::KeyP,
+        KeyCode::KeyC,
+        KeyCode::KeyV,
+        KeyCode::KeyO,
+        KeyCode::KeyF,
+        KeyCode::Space,
+    ] {
+        controls.key_event(k, true);
+    }
+    let sentence = "Snow lip felt catchy on drop 4 — élan (S D R P C V O F)";
+    let snap = session.last_snapshot.clone();
+    let view = session.view();
+    renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
+    ui.draw_headless_with(
+        gpu,
+        target,
+        size,
+        pixels_per_point,
+        session,
+        InputDevice::KeyboardMouse,
+        vec![egui::Event::Text(sentence.into())],
+        |ectx, s| {
+            let _ = lb.show_note_overlay(ectx, &theme, s, None, None);
+        },
+    );
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let box_pixels = read_rgba(gpu, texture, extent);
+    let box_path = out.join("05a-feedback-box.png");
+    save_png(&box_path, &box_pixels)?;
+    println!("captured {}", box_path.display());
+
+    if !lb.is_note_open() {
+        return Err("feedback box closed before Enter".into());
+    }
+    if session.ride.snapshot().tick != before_tick || session.ride.snapshot().com != before_com {
+        return Err("ride moved while feedback box was open".into());
+    }
+
+    // 3. Press Enter to save, disarm held keys, and capture "NOTED" toast.
+    controls.key_event(KeyCode::Enter, true);
+    renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
+    let mut closed = false;
+    ui.draw_headless_with(
+        gpu,
+        target,
+        size,
+        pixels_per_point,
+        session,
+        InputDevice::KeyboardMouse,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }],
+        |ectx, s| {
+            closed = lb.show_note_overlay(ectx, &theme, s, None, None);
+        },
+    );
+    if !closed || lb.is_note_open() || session.note_open {
+        return Err("Enter did not save and close feedback box".into());
+    }
+    controls.disarm_after_modal();
+    let (leaked_frame, _, leaked_actions) = controls.poll_frame(1.0 / 60.0, Default::default());
+    if leaked_frame != firn_sim::input::InputFrame::default()
+        || leaked_actions != MenuActions::default()
+    {
+        return Err("typed keys leaked into game controls after feedback box closed".into());
+    }
+
+    // Draw one frame after saving so the "NOTED" toast paints cleanly without the box.
+    renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
+    ui.draw_headless(
+        gpu,
+        target,
+        size,
+        pixels_per_point,
+        session,
+        InputDevice::KeyboardMouse,
+    );
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let noted_pixels = read_rgba(gpu, texture, extent);
+    let noted_path = out.join("05b-feedback-noted.png");
+    save_png(&noted_path, &noted_pixels)?;
+    println!("captured {}", noted_path.display());
+
+    lb.flush_sync();
+    lb.shutdown();
+
+    if session.ride.snapshot().tick != before_tick
+        || session.ride.snapshot().com != before_com
+        || session.last_snapshot.mode != before_mode
+    {
+        return Err("ride state changed across feedback note".into());
+    }
+    let notes_text = fs::read_to_string(log_dir.join("notes.log"))
+        .map_err(|e| format!("missing notes.log: {e}"))?;
+    if !notes_text.contains(sentence) {
+        return Err(format!("notes.log missing saved text: {notes_text}"));
+    }
+    let session_text = fs::read_to_string(log_dir.join("sessions").join(lb.session_file()))
+        .map_err(|e| format!("missing session log: {e}"))?;
+    if !session_text.contains(" note ") || !session_text.contains(sentence) {
+        return Err("session log missing saved note event".into());
+    }
+    let mark_rel = format::extract_kv(&notes_text, "picture")
+        .ok_or("notes.log missing picture= field")?;
+    let mark_path = log_dir.join(&mark_rel);
+    let mark_file = File::open(&mark_path)
+        .map_err(|e| format!("missing mark PNG {}: {e}", mark_path.display()))?;
+    let info = png::Decoder::new(std::io::BufReader::new(mark_file))
+        .read_info()
+        .map_err(|e| format!("invalid mark PNG: {e}"))?;
+    if info.info().width != width || info.info().height != height {
+        return Err("mark PNG dimensions did not match frame".into());
+    }
+
+    // Clear the transient "Noted" banner so subsequent scenario steps render their normal UI.
+    session.status_banner = None;
+    Ok(())
 }

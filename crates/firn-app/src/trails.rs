@@ -232,6 +232,8 @@ impl Window {
 }
 
 fn put(q: &Queue, t: &Texture, mip: u32, at: IVec2, size: [u32; 2], bytes: u32, data: &[u8]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::logbook::note_snow_tile();
     let origin = Origin3d {
         x: at.x as u32,
         y: at.y as u32,
