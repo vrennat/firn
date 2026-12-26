@@ -173,7 +173,13 @@ impl Map {
             RUNNEL => 3.,
             _ => 0.,
         };
-        let left = (band.weather - self.weather).min(0.).exp();
+        // Only old bands being reprinted can have lost relief since
+        // the last refresh. A fresh slice always has its full depth.
+        let left = if band.weather < self.weather {
+            (band.weather - self.weather).exp()
+        } else {
+            1.
+        };
         if left < 0.006 {
             return;
         }
