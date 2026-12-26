@@ -1263,9 +1263,11 @@ impl Animator {
             // Edge, counterbalance and recovery all ask for a raised
             // glove. Spend one shared shoulder reach on those requests.
             local_target.y = local_target.y.min(-0.10);
-            local_target += DVec3::new(-sign * 0.03, 0.15, 0.09) * self.worn;
             local_target = flight.hand(&self.tuning.flight, side_idx, local_target, tip, t);
             local_target = slide::hand(&snapshot.grind, &self.tuning, sign, local_target, t);
+            // In the air they are nearer to the eyes already.
+            local_target +=
+                DVec3::new(-sign * 0.01, 0.22, 0.12) * (self.worn * (1. - 0.4 * flight.aloft));
 
             // Big-landing shake-off flick in hands/wrists.
             if hand_shakeoff.abs() > 1e-5 {
@@ -1277,7 +1279,7 @@ impl Animator {
                 // Under his own eyes they would be out of the picture, before the face
                 // they are in it.
                 let tuck_target = DVec3::new(sign * 0.14, 0.06, 0.34)
-                    .lerp(DVec3::new(sign * 0.13, 0.52, 0.30), self.worn);
+                    .lerp(DVec3::new(sign * 0.12, 0.33, 0.48), self.worn);
                 local_target = local_target.lerp(tuck_target, tuck);
             }
 

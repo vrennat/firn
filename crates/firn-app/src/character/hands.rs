@@ -391,6 +391,17 @@ fn around(col: usize, cols: usize) -> f32 {
     a - 0.5 * a.sin()
 }
 
+/// How far a place turns with the fingers and not with the wrist.
+fn fist(p: Vec3) -> f32 {
+    step(-0.030, -0.078, p.y)
+}
+
+/// What of a place between forearm and fingers turns with either and with the hand.
+fn hold(p: Vec3) -> [f32; 3] {
+    let (arm, f) = (step(-0.014, 0.034, p.y), fist(p));
+    [arm, (1. - arm) * (1. - f), f]
+}
+
 /// How many rows of a tube close its end.
 fn tip_rows(rows: usize) -> usize {
     (rows / 5).max(2)
@@ -501,7 +512,7 @@ impl Hands<'_> {
                         faces.swap(1, 2);
                         faces.swap(4, 5);
                     }
-                    for face in faces.chunks_exact(3) {
+                    for face in faces.as_chunks::<3>().0 {
                         // Closed ends have faces without an area.
                         let p = [0, 1, 2].map(|k| mesh.vertices[face[k] as usize].position);
                         if p[0] != p[1] && p[1] != p[2] && p[2] != p[0] {
@@ -573,7 +584,6 @@ impl Hands<'_> {
         // From far off nobody can count the fingers.
         let mitten = cut.mitten || self.detail == Detail::Far;
         let hand = Shape::new(mitten);
-        let fist = |p: Vec3| step(-0.030, -0.078, p.y);
         // Fingers: cloth on the back, leather between them, inside and over the tips.
         let cols = self.n(12).next_multiple_of(4);
         // The last column of the cloth on each side of the middle.
@@ -665,14 +675,13 @@ impl Hands<'_> {
                 // Both run below zero on the far side of their seam.
                 let side = (TAU * 0.125 - a).min(a + TAU * 0.25) * 0.042;
                 let panel = Vec2::new(p.z - 0.010, (p.y + 0.020) * 1.25).length() - 0.0265;
-                let faded = panel + 0.02 * step(-0.034, -0.042, p.y);
-                s.seam = if mitten { side } else { side.min(faded) };
+                let seam = if mitten { side } else { side.min(panel) };
+                // They end before the fingers begin.
+                s.seam = seam + 0.03 * step(-0.030, -0.042, p.y);
                 if cut.guard && side > 0. {
                     s.second = -panel;
                 }
-                let f = fist(p);
-                let arm = step(-0.014, 0.034, y);
-                s.hold = [arm, (1. - arm) * (1. - f), f];
+                s.hold = hold(p);
                 net.spots.push(s);
             }
         }
@@ -842,8 +851,9 @@ impl Hands<'_> {
                 s.cloth = Vec2::new(across * wide * 0.5, along);
                 s.seam = (1. - across.abs()) * wide * 0.5 + 0.0012;
                 s.second = 0.1;
-                let f = step(-0.030, -0.060, p.y);
-                s.hold = [0.35 * (1. - f), 0.65 * (1. - f), f];
+                // It turns with the glove under it, and its ends with the grip.
+                let [arm, wrist, f] = hold(p);
+                s.hold = [arm * lies, wrist * lies, mix(1., f, lies)];
                 s.snow = 0.5;
                 net.spots.push(s);
             }
@@ -896,7 +906,7 @@ mod tests {
                 assert!((0.085..0.125).contains(&size.z), "{detail:?}: {size}");
                 assert!((0.06..0.11).contains(&size.x), "{detail:?}: {size}");
                 // Faces look the way their normals do.
-                let wrong = (mesh.indices.chunks_exact(3))
+                let wrong = (mesh.indices.as_chunks::<3>().0.iter())
                     .filter(|f| f.iter().all(|&i| points[i as usize].0.x > -0.07))
                     .filter(|f| {
                         let [a, b, c] = [f[0], f[1], f[2]].map(|i| points[i as usize]);
