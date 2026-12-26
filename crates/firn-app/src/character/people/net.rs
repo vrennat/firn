@@ -126,7 +126,10 @@ impl Skin {
                         let most = (axes[0][i + 1] - axes[0][i])
                             .max(axes[1][j + 1] - axes[1][j])
                             .max(axes[2][k + 1] - axes[2][k]);
-                        let (p, normal) = settle(f, p, most * 0.6);
+                        // One step here. What thinning leaves takes the rest.
+                        let (d, normal, steep) = slope(f, p, (most * 0.13).clamp(0.0007, 0.0025));
+                        let most = most * 0.6;
+                        let p = p - normal * (d / steep.max(0.35)).clamp(-most, most);
                         cell[at(i, j, k)] = out.p.len() as u32;
                         out.p.push(p);
                         out.n.push(normal);
@@ -172,6 +175,22 @@ impl Skin {
             }
         }
         out
+    }
+
+    /// Puts the corners that are left exactly on the surface. Those of an open
+    /// edge stay on their line.
+    pub fn rest(&mut self, f: &impl Fn(Vec3) -> f32) {
+        let mut open = vec![false; self.p.len()];
+        for i in self.loops().into_iter().flatten() {
+            open[i as usize] = true;
+        }
+        for (i, (p, n)) in self.p.iter_mut().zip(&mut self.n).enumerate() {
+            let (q, m) = settle(f, *p, 0.005);
+            *n = m;
+            if !open[i] {
+                *p = q;
+            }
+        }
     }
 
     /// Triangles round every corner, as starts into one list.

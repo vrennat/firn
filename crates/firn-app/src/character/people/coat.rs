@@ -3,14 +3,14 @@
 //! folds start where something holds or bends the cloth.
 
 use super::body::{Form, Hold, SIDES};
-use super::field::{Fold, Tube, between, blend, bump, hash, limb, mix, noise, step};
+use super::field::{Fold, Tube, blend, bump, hash, limb, mix, noise, step};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece, path};
 use crate::character::skeleton::Bone;
 use crate::character::wear::Detail;
 use crate::character::wear::material::Slot;
 use glam::{Vec2, Vec3};
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{PI, TAU};
 
 /// Heights of the top and the bottom of the trunk's table, and of the belt.
 const TOP: f32 = 1.50;
@@ -144,9 +144,10 @@ impl Coat {
             if self.worn_pack && p.z < -0.11 && (1.12..1.46).contains(&p.y) && p.x.abs() < 0.12 {
                 0.1
             } else {
-                1.
+                1. + 0.8 * step(1.36, 1.42, p.y)
             }
         });
+        skin.rest(&away);
         let corner = |p: Vec3, n: Vec3, chart: usize| self.corner(form, p, n, chart);
         let round = [
             self.trunk.girth * TAU,
@@ -220,14 +221,12 @@ impl Coat {
             0 => {
                 let s = self.trunk.spot(p);
                 c.cloth = Vec2::new(s.angle * self.trunk.girth, p.y);
-                let yoke = yoke(p);
-                let panel = (between(s.angle.abs(), FRAC_PI_2).abs())
-                    .min(between(s.angle, -FRAC_PI_2).abs());
-                c.seam = (p.y - yoke)
-                    .abs()
-                    .min(armhole.abs())
-                    .min(if p.y < yoke { panel * 0.2 } else { 0.2 })
-                    .min((p.y - hem(p) - 0.022).abs());
+                // A seam changes its sign where it runs, and nowhere else.
+                c.seam = if p.y > 1.15 {
+                    yoke(p) - p.y
+                } else {
+                    p.y - hem(p) - 0.022
+                };
                 c.loose = 0.35 + 0.65 * step(1.02, 0.90, p.y);
             }
             3 => {
@@ -235,16 +234,13 @@ impl Coat {
                 c.cloth = Vec2::new(s.angle * self.collar.girth, p.y);
                 c.loose = 0.15;
                 c.second = 0.2;
-                c.seam = (p.y - 1.552).abs();
+                c.seam = p.y - 1.552;
             }
             _ => {
                 let s = self.sleeve[side].spot(p);
                 c.cloth = Vec2::new(s.angle * self.sleeve[side].girth, s.along);
                 let cuff = self.sleeve[side].length - 0.052;
-                c.seam = armhole
-                    .abs()
-                    .min((s.along - cuff).abs())
-                    .min(between(s.angle, -FRAC_PI_2).abs() * 0.06);
+                c.seam = armhole.min(cuff - s.along);
                 c.loose = 0.55;
             }
         }
@@ -275,7 +271,7 @@ impl Coat {
             |p, n, at| {
                 let mut c = on(p, n, Slot::Jacket);
                 c.cloth = Vec2::new(at.x + 0.9, at.y);
-                c.seam = (at.x + 0.011).abs();
+                c.seam = at.x + 0.010;
                 c.second = -0.2;
                 c
             },
@@ -299,7 +295,7 @@ impl Coat {
                 |p, n, at| {
                     let mut c = on(p, n, Slot::Jacket);
                     c.cloth = Vec2::new(at.x + 0.7, at.y);
-                    c.seam = (at.x.abs() - 0.009).abs();
+                    c.seam = at.x + 0.008;
                     c
                 },
             );
@@ -359,6 +355,7 @@ impl Coat {
         let hidden = |p: Vec3| -self.away(p) - 0.012;
         skin.cut(&field, &hidden);
         skin.thin(target, |_| 1.);
+        skin.rest(&field);
         Piece::from_skin(
             &skin,
             |_| 0,
@@ -374,7 +371,7 @@ impl Coat {
                 c.open = form.open(p, n) * mix(0.3, 1., own);
                 let around = p.x.atan2(-p.z - 0.02);
                 c.cloth = Vec2::new(around * 0.12, p.y * 1.2 + p.z);
-                c.seam = (p.x.abs() - 0.045).abs();
+                c.seam = p.x.abs() - 0.045;
                 c.loose = 0.5;
                 c.snow = 0.95;
                 c

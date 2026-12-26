@@ -64,6 +64,7 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
     let hidden = |p: Vec3| p.z + 0.146;
     skin.cut(&sack, &hidden);
     skin.thin(target, |_| 1.);
+    skin.rest(&sack);
     let mut out = Piece::from_skin(
         &skin,
         |_| 0,
@@ -81,11 +82,7 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
                 0.02,
             );
             let back = q.z < -0.055;
-            c.seam = (q.y - 0.112).abs().min(if back {
-                pocket.abs()
-            } else {
-                (q.z + 0.045).abs()
-            });
+            c.seam = if q.y > 0.07 { q.y - 0.112 } else { -pocket };
             c.second = if back && q.y < 0.10 {
                 -pocket - 0.004
             } else {
@@ -122,7 +119,6 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
             |p, n, at| {
                 let mut c = lying(p, n, Slot::Pack);
                 c.cloth = at;
-                c.seam = (at.x.abs() - 0.0175).abs();
                 c.second = -0.2;
                 c.loose = 0.05;
                 c

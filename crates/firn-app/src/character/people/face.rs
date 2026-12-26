@@ -96,86 +96,14 @@ impl Face {
             egg(q, v(0., 1.6640, 0.0600), v(0.0310, 0.0300, 0.0330)),
             0.022,
         );
-        // The brow stands over the eyes.
-        let ridge = limb(
-            q,
-            v(0.0100, 1.7385, 0.0805),
-            v(0.0440, 1.7415, 0.0620),
-            0.0105,
-            0.0095,
-        );
-        d = blend(d, ridge + mix(0., 0.0022, w), 0.014);
-        // Sockets, deepest beside the nose.
-        let socket = egg(q, v(0.0315, 1.7215, 0.0990), v(0.0200, 0.0130, 0.0200));
-        d = carve(d, socket, 0.012);
-        let inner = egg(q, v(0.0165, 1.7235, 0.0960), v(0.0065, 0.0100, 0.0120));
-        d = carve(d, inner, 0.010);
-        // Lids round the ball.
-        let lid = (q - EYE).length() - (BALL + 0.0014);
-        d = blend(d, lid, 0.0050);
-        // The crease over the upper lid, and the fold below the lower.
-        let e = Vec2::new(q.x - EYE.x, q.y - EYE.y);
-        let near = bump(e.x / 0.019) * step(0.06, 0.07, q.z);
-        d += 0.0016 * near * bump((e.y - upper(e.x) - 0.0038) / 0.0022);
-        d += 0.0007 * near * bump((e.y - lower(e.x) + 0.0052) / 0.0030);
-        // Nose: bridge, tip, wings, nostrils.
-        let small = mix(1., 0.88, w);
-        let tip = v(0., 1.6950, mix(0.1065, 0.1035, w));
-        let bridge = limb(
-            q,
-            v(0., 1.7290, 0.0840),
-            tip - v(0., 0., 0.002),
-            0.0078 * small,
-            0.0092 * small,
-        );
-        d = blend(d, bridge, 0.0125);
-        d = blend(d, (q - tip).length() - 0.0098 * small, 0.0060);
-        d = blend(
-            d,
-            egg(
-                q,
-                v(0.0112 * small, 1.6905, 0.0945),
-                v(0.0068, 0.0068, 0.0100) * small,
-            ),
-            0.0055,
-        );
-        d = carve(
-            d,
-            egg(
-                q,
-                v(0.0058 * small, 1.6838, 0.1000),
-                v(0.0030, 0.0034, 0.0058),
-            ),
-            0.0025,
-        );
-        // Channel over the lip, lips, and the line between them.
-        d += 0.0010 * bump(q.x / 0.0045) * bump((q.y - 1.6775) / 0.007) * step(0.08, 0.09, q.z);
-        let full = mix(1., 1.22, w);
-        let low = limb(
-            q,
-            v(0.0165, 1.6622, 0.0845),
-            v(0., 1.6592, 0.0915),
-            0.0040,
-            0.0058 * full,
-        );
-        let high = limb(
-            q,
-            v(0.0190, 1.6655, 0.0840),
-            v(0.0030, 1.6690, 0.0930),
-            0.0030,
-            0.0046 * full,
-        );
-        d = blend(d, low, 0.0055);
-        d = blend(d, high, 0.0050);
-        let line = q.y - mouth(q.x);
-        let part = step(0.0265, 0.0200, q.x) * step(0.074, 0.082, q.z);
-        d += 0.0026 * part * bump(line / 0.0022);
-        d += 0.0016 * bump((q.x - 0.0275) / 0.0050) * bump(line / 0.0050) * step(0.06, 0.07, q.z);
-        d += 0.0016 * bump(q.x / 0.016) * bump((q.y - 1.6475) / 0.0055) * step(0.07, 0.08, q.z);
-        // Fold from the nose to the corner of the mouth.
-        let fold = q.x - curve(&[(1.660, 0.0320), (1.676, 0.0260), (1.692, 0.0175)], q.y);
-        d += 0.0009 * bump(fold / 0.0042) * bump((q.y - 1.678) / 0.017) * step(0.06, 0.075, q.z);
-        // Neck, its two cords, and the muscle to the shoulders.
+        // Nothing of the features reaches behind the temples.
+        if q.z > 0.034 && (1.635..1.768).contains(&q.y) {
+            d = self.features(d, q);
+        }
+        // Neck and its two cords.
+        if q.y > 1.70 {
+            return self.ear(d, q);
+        }
         let thick = mix(0.0545, 0.0465, w) * (1. + 0.10 * self.heavy);
         let neck = limb(
             q,
@@ -209,8 +137,13 @@ impl Face {
                 0.012,
             );
         }
-        // Ear: a plate with a rim and a hollow.
-        if q.x > 0.05 {
+        self.ear(d, q)
+    }
+
+    /// A plate with a rim.
+    fn ear(&self, mut d: f32, q: Vec3) -> f32 {
+        let v = Vec3::new;
+        if q.x > 0.05 && q.z.abs() < 0.05 && q.y > 1.66 {
             let r = (q - v(0.0735, 1.7070, -0.0130)) * 1.08;
             let r = v(
                 r.x - 0.35 * (-r.z).max(-0.004),
@@ -222,12 +155,84 @@ impl Face {
             let ring = (Vec2::new(r.y / 0.0275, r.z / 0.0150).length() - 1.) * 0.017;
             let rim = Vec2::new(ring, r.x - 0.0025).length() - 0.0030;
             d = blend(d, blend(plate, rim, 0.003), 0.004);
-            d = carve(
-                d,
-                egg(r, v(0.0062, -0.0040, 0.0035), v(0.0036, 0.0100, 0.0070)),
-                0.003,
-            );
         }
+        d
+    }
+
+    /// Brow, eyes, nose and mouth, added to the bone and flesh below them.
+    fn features(&self, mut d: f32, q: Vec3) -> f32 {
+        let w = self.w;
+        let v = Vec3::new;
+        // The brow stands over the eyes.
+        let ridge = limb(
+            q,
+            v(0.0100, 1.7385, 0.0805),
+            v(0.0440, 1.7415, 0.0620),
+            0.0105,
+            0.0095,
+        );
+        d = blend(d, ridge + mix(0., 0.0022, w), 0.014);
+        // Sockets, deepest beside the nose.
+        let socket = egg(q, v(0.0315, 1.7215, 0.0990), v(0.0200, 0.0130, 0.0200));
+        d = carve(d, socket, 0.012);
+        let inner = egg(q, v(0.0165, 1.7235, 0.0960), v(0.0065, 0.0100, 0.0120));
+        d = carve(d, inner, 0.010);
+        // Lids round the ball.
+        let lid = (q - EYE).length() - (BALL + 0.0014);
+        d = blend(d, lid, 0.0050);
+        // The crease over the upper lid, and the fold below the lower.
+        let e = Vec2::new(q.x - EYE.x, q.y - EYE.y);
+        let near = bump(e.x / 0.019) * step(0.06, 0.07, q.z);
+        d += 0.0016 * near * bump((e.y - upper(e.x) - 0.0038) / 0.0022);
+        d += 0.0007 * near * bump((e.y - lower(e.x) + 0.0052) / 0.0030);
+        // Nose: bridge, tip, wings. The shader darkens the nostrils.
+        let small = mix(1., 0.88, w);
+        let tip = v(0., 1.6950, mix(0.1065, 0.1035, w));
+        let bridge = limb(
+            q,
+            v(0., 1.7290, 0.0840),
+            tip - v(0., 0., 0.002),
+            0.0078 * small,
+            0.0092 * small,
+        );
+        d = blend(d, bridge, 0.0125);
+        d = blend(d, (q - tip).length() - 0.0098 * small, 0.0060);
+        d = blend(
+            d,
+            egg(
+                q,
+                v(0.0112 * small, 1.6905, 0.0945),
+                v(0.0068, 0.0068, 0.0100) * small,
+            ),
+            0.0055,
+        );
+        // Channel over the lip, lips, and the line between them.
+        d += 0.0010 * bump(q.x / 0.0045) * bump((q.y - 1.6775) / 0.007) * step(0.08, 0.09, q.z);
+        let full = mix(1., 1.22, w);
+        let low = limb(
+            q,
+            v(0.0165, 1.6622, 0.0845),
+            v(0., 1.6592, 0.0915),
+            0.0040,
+            0.0058 * full,
+        );
+        let high = limb(
+            q,
+            v(0.0190, 1.6655, 0.0840),
+            v(0.0030, 1.6690, 0.0930),
+            0.0030,
+            0.0046 * full,
+        );
+        d = blend(d, low, 0.0055);
+        d = blend(d, high, 0.0050);
+        let line = q.y - mouth(q.x);
+        let part = step(0.0265, 0.0200, q.x) * step(0.074, 0.082, q.z);
+        d += 0.0026 * part * bump(line / 0.0022);
+        d += 0.0016 * bump((q.x - 0.0275) / 0.0050) * bump(line / 0.0050) * step(0.06, 0.07, q.z);
+        d += 0.0016 * bump(q.x / 0.016) * bump((q.y - 1.6475) / 0.0055) * step(0.07, 0.08, q.z);
+        // Fold from the nose to the corner of the mouth.
+        let fold = q.x - curve(&[(1.660, 0.0320), (1.676, 0.0260), (1.692, 0.0175)], q.y);
+        d += 0.0009 * bump(fold / 0.0042) * bump((q.y - 1.678) / 0.017) * step(0.06, 0.075, q.z);
         d
     }
 }
@@ -270,7 +275,11 @@ pub fn head(form: &Form, detail: Detail) -> Piece {
     };
     let away = |p: Vec3| face.away(p);
     let x = lines(-0.095, 0.095, |x| {
-        gap * mix(0.0031, 0.0068, step(0.044, 0.062, x.abs()))
+        gap * mix(
+            0.0031,
+            if x.abs() > 0.064 { 0.0040 } else { 0.0064 },
+            step(0.044, 0.060, x.abs()),
+        )
     });
     let y = lines(1.495, 1.845, |y| {
         gap * mix(
@@ -280,7 +289,11 @@ pub fn head(form: &Form, detail: Detail) -> Piece {
         )
     });
     let z = lines(-0.105, 0.120, |z| {
-        gap * mix(0.0075, 0.0038, step(0.035, 0.062, z))
+        gap * mix(
+            if z > -0.036 { 0.0056 } else { 0.0078 },
+            0.0038,
+            step(0.035, 0.062, z),
+        )
     });
     let mut skin = Skin::net([&x, &y, &z], &away);
     // Hair covers the top; the coat the root of the neck.
@@ -301,6 +314,7 @@ pub fn head(form: &Form, detail: Detail) -> Piece {
                 + 5. * bump(p.x / 0.032) * bump((p.y - 1.675) / 0.030)
                 + bump((p.y - 1.744) / 0.012))
     });
+    skin.rest(&away);
     let skin_at = |p: Vec3, n: Vec3| {
         let turn = step(1.575, 1.640, p.y);
         let mut c = Corner::new(p, n, Slot::Skin, form.trunk_hold(p).mix(HEAD, turn));
@@ -443,6 +457,16 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
                 .normalize()
         }
     };
+    // Across the strands and along them, m.
+    let strands = |p: Vec3| {
+        if tied {
+            let q = p - tie;
+            Vec2::new(p.x.atan2(p.y - 1.745) * 0.075, q.length())
+        } else {
+            let q = p - WHORL;
+            Vec2::new(q.x.atan2(q.z) * 0.075, q.length())
+        }
+    };
     let field = |p: Vec3| {
         let groove = if tied {
             // Drawn back in strands.
@@ -478,6 +502,7 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
     let mut cap = Skin::net([&x, &y, &z], &field);
     cap.cut(&field, &|p| -hairline(p) - 0.002);
     cap.thin(target, |_| 1.);
+    cap.rest(&field);
     let look = |p: Vec3, n: Vec3, at: Vec2, hold: Hold| {
         let mut c = Corner::new(p, n, Slot::Hair, hold);
         c.cloth = at;
@@ -488,11 +513,9 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
     let mut out = Piece::from_skin(
         &cap,
         |_| 0,
-        &[10.],
+        &[TAU * 0.075],
         |p, n, _| {
-            let way = comb(p);
-            let across = way.cross(n).normalize_or(Vec3::X);
-            let mut c = look(p, n, Vec2::new(p.dot(across), p.dot(way)), HEAD);
+            let mut c = look(p, n, strands(p), HEAD);
             c.open = 0.62 + 0.30 * n.y.max(0.) + 0.1 * step(0.0, 0.03, hairline(p));
             c
         },
@@ -525,24 +548,30 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
             let long = if tied {
                 0.062
             } else {
-                mix(0.016, 0.052, step(0., 0.060, inside))
+                mix(0.020, 0.066, step(0., 0.060, inside))
             } * (0.75 + 0.5 * hash(k + 50));
             let wide = if tied {
                 0.0052
             } else {
-                mix(0.0036, 0.0085, step(0., 0.05, inside))
+                mix(0.0030, 0.0062, step(0., 0.05, inside))
             };
             let way = comb(root)
                 + (Vec3::new(hash(k + 90), hash(k + 170), hash(k + 260)) - 0.5)
-                    * if tied { 0.10 } else { 0.42 };
+                    * if tied { 0.10 } else { 0.22 };
             let way = (way - n * way.dot(n)).normalize_or(Vec3::NEG_Y);
-            let rise = if tied { 0.0004 } else { 0.0022 };
+            let rise = if tied { 0.0004 } else { 0.0016 };
             let line: Vec<(Vec3, Vec3, f32)> = (0..5)
                 .map(|i| {
                     let s = i as f32 / 4.;
                     let (q, m) = settle(&field, root + way * long * s, 0.02);
-                    let r = wide * [0.5, 0.95, 1., 0.72, 0.08][i];
-                    (q + m * (rise * (s * 2.4).sin() + 0.0022 * s * s), m, r)
+                    let r = wide * [0.8, 1., 0.95, 0.70, 0.08][i];
+                    // The root is hidden in the hair above it.
+                    let sunk = if i == 0 { 0.004 } else { 0. };
+                    (
+                        q + m * (rise * (s * 2.4).sin() + 0.0014 * s * s - sunk),
+                        m,
+                        r,
+                    )
                 })
                 .collect();
             // Hair that is tied back does not fall into the face.
@@ -664,6 +693,7 @@ fn tail(form: &Form, detail: Detail, tie: Vec3, out: &mut Piece) {
     let z = lines(-0.245, -0.085, |_| gap);
     let mut skin = Skin::net([&x, &y, &z], &field);
     skin.thin(target, |_| 1.);
+    skin.rest(&field);
     out.add(Piece::from_skin(
         &skin,
         |_| 0,

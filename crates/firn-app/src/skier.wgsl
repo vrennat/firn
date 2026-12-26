@@ -38,9 +38,10 @@ const LEATHER = 5u;
 const SKIN = 6u;
 const HAIR = 7u;
 const MIRROR = 8u;
-// Skin with features as distances, and eyeballs.
+// Skin with a drawn face, eyeballs, and hair in locks.
 const VISAGE = 9u;
 const EYE = 10u;
+const LOCKS = 11u;
 
 // Centroid keeps every value inside its triangle. Outside, on a thin edge, one
 // wild gloss is enough for a pixel that blooms into a white ball.
@@ -246,9 +247,14 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, w: f32, away: f32) -> vec3f {
     let line = uv.y - (.0643 + .0010 * hill(x / .008) - .0006 * (x / .02) * (x / .02));
     let bow = .0068 - .0016 * hill(x / .0035) - .0050 * (x / .0240) * (x / .0240);
     let under = .0084 - .0080 * (x / .0215) * (x / .0215);
-    let lip = front * smoothstep(-.0014, .0018, min(bow - line, line + under));
+    let lip = front * smoothstep(-.0016, .0020, min(bow - line, line + under));
     c = mix(c, m.main * mix(vec3f(.72, .47, .43), vec3f(.68, .38, .36), woman), .68 * lip);
     c *= 1. - .55 * front * hill(line / (.0011 + w)) * smoothstep(.0245, .0200, x);
+    // Dark nostrils, and shade in the crease beside the nose.
+    let hole = length((vec2f(x, uv.y) - vec2f(.0062, .0842)) / vec2f(.0046, .0030));
+    c *= 1. - .80 * front * smoothstep(1.25, .55, hole);
+    let wing = length((vec2f(x, uv.y) - vec2f(.0182, .0905)) / vec2f(.0030, .0085));
+    c *= 1. - .28 * front * smoothstep(1.4, .4, wing);
     // Brows are hairs over skin, thinner to the outside.
     let along = (x - .0125) / .0385;
     let arch = .1402 + .0066 * sin(min(max(along, 0.) * 2.2, 1.55)) - .0045 * smoothstep(.62, 1., along) + .0014 * woman;
@@ -256,7 +262,7 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, w: f32, away: f32) -> vec3f {
     let strand = noise(vec2f(x * 900. + uv.y * 700., uv.y * 420. - x * 260.));
     let brow = front * smoothstep(1.02, .88, along) * smoothstep(-.0010, .0020, thick - abs(uv.y - arch) + .0018 * (strand - .5) * fine);
     let hair = mix(m.trim, m.main * .30, .25);
-    c = mix(c, hair, .80 * brow * mix(1., .60 + .6 * strand, fine));
+    c = mix(c, hair, .74 * brow * mix(1., .78 + .3 * strand, fine));
     // Lashes thicken the edge of the upper lid.
     let lash = 1. - smoothstep(.0002, .0017 + w, abs(edge.z));
     return mix(c, hair * .35, .88 * lash);
@@ -402,6 +408,10 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
         let b = 1. - abs(2. * noise(q * vec2f(1.8, 2.1) + 11. - warp * 1.6) - 1.);
         h += m.folds * (saturate(edge.w) * .7 + squeeze * 1.2) * (a * a * .7 + .4 * b);
     }
+    if weave == LOCKS {
+        // Clumps, and the strands in them.
+        h += .0021 * noise(vec2f(at.x * 170., at.y * 12.)) + .0008 * noise(vec2f(at.x * 460. + 7., at.y * 19.));
+    }
     let seam = abs(edge.z);
     if weave == NYLON || weave == SHELL {
         // Stitching pulls the cloth in and puckers it.
@@ -488,7 +498,7 @@ struct Shade {
     let open = saturate(t.state.x);
 
     // Folds, puckers and stitches, from differences on the surface.
-    let cloudy = weave != SKIN && weave != HAIR && weave < MIRROR && (m.folds > 0. || weave != 0u);
+    let cloudy = weave != SKIN && weave != HAIR && weave < MIRROR && (m.folds > 0. || weave != 0u) || weave == LOCKS;
     let detail = cloudy && away < 26.;
     let ax = dpdx(t.cloth);
     let ay = dpdy(t.cloth);
@@ -539,6 +549,15 @@ struct Shade {
             let stitch = inside(.0007 - abs(seam - .0042), line.z) * step(.35, run) * saturate(1.4 - w * 700.);
             dye = mix(dye, dye * .45 + .22, stitch);
         }
+    }
+    if weave == LOCKS {
+        // Dark between the clumps, bleached at the ends of some.
+        let clump = noise(vec2f(t.cloth.x * 170., t.cloth.y * 12.));
+        let strand = noise(vec2f(t.cloth.x * 1100., t.cloth.y * 24.));
+        let near = saturate(1.5 - w * 400.);
+        dye = mix(dye, m.second, .55 * smoothstep(.45, .95, clump));
+        dye *= mix(1., .52 + .75 * smoothstep(.1, .75, clump), saturate(1.5 - w * 120.));
+        dye *= .80 + .40 * mix(.5, strand, near);
     }
     if weave == HAIR {
         let strand = noise(vec2f(t.cloth.x * 900., t.cloth.y * 26.));
@@ -646,7 +665,7 @@ struct Shade {
     let tint = mix(vec3f(.045), dye, metal);
     let fresnel = tint + (1. - tint) * pow(1. - saturate(dot(half, v)), 5.);
     var spark = pow(ndh, tight) * (tight + 2.) * .125 * saturate(ndl) * lit;
-    if weave == HAIR {
+    if weave == HAIR || weave == LOCKS {
         // Hair shines in a band across the strands.
         let along = normalize(cross(cross(vec3f(0., 1., 0.), n) + vec3f(1e-3), n));
         let s = sqrt(max(0., 1. - pow(dot(along, half), 2.)));

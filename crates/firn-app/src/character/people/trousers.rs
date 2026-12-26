@@ -68,6 +68,7 @@ impl Trousers {
         skin.cut(&away, &beyond);
         // The coat covers the seat.
         skin.thin(target, |p| if p.y > 0.92 { 0.12 } else { 1. });
+        skin.rest(&away);
         let round = [self.leg[0].girth * TAU, self.leg[1].girth * TAU];
         let corner = |p: Vec3, n: Vec3, chart: usize| self.corner(form, p, n, chart);
         let mut out = Piece::from_skin(&skin, |p| usize::from(p.x < 0.), &round, corner);
@@ -97,7 +98,7 @@ impl Trousers {
                     |p, n, q| {
                         let mut c = self.corner(form, p, n, side);
                         c.cloth = Vec2::new(q.x + 0.5 * s, q.y);
-                        c.seam = (q.x.abs() - 0.020).abs();
+                        c.seam = q.x + 0.018;
                         c.loose = 0.1;
                         c
                     },
@@ -137,16 +138,13 @@ impl Trousers {
             c.open *= mix(1., 0.45, step(0.87, 0.93, p.y));
         }
         c.snow = 0.8;
-        let outer = between(s.angle, FRAC_PI_2).abs();
         let inner = between(s.angle, -FRAC_PI_2).abs();
-        let below = step(0.86, 0.80, p.y);
-        c.seam = (outer.min(inner) * 0.09 + 0.2 * (1. - below)).min((p.y - 0.192).abs());
         // The knee and the inside of the ankle are of a tougher cloth.
         let knee = Vec2::new(between(s.angle, 0.05) * 0.085, p.y - 0.575);
         let patch = 0.075 - (Vec2::new(knee.x, knee.y * 0.62)).length();
         let scuff = (0.055 - inner * 0.09).min(0.315 - p.y);
         c.second = patch.max(scuff);
-        c.seam = c.seam.min(c.second.abs());
+        c.seam = if p.y > 0.38 { c.second } else { 0.192 - p.y };
         c.loose = 0.5 + 0.3 * step(0.40, 0.25, p.y);
         c
     }

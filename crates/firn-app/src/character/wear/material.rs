@@ -66,11 +66,13 @@ pub enum Weave {
     Hair,
     /// Mirrored glass.
     Mirror,
-    /// Skin of the skiers of `people`: lips, brows and lashes come as distances
-    /// in the edges, and cold blood in place of creases.
+    /// Skin of the skiers of `people`: a face drawn from the cloth coordinates,
+    /// with cold blood in place of creases.
     Visage,
     /// Their eyeballs.
     Eye,
+    /// Their hair, in strands along the second cloth coordinate.
+    Locks,
 }
 
 /// One entry of the table as the graphics card reads it.
@@ -109,6 +111,7 @@ impl Material {
             Weave::Mirror => (1., 0., 0., 0.),
             Weave::Visage => (0.20, 0., 0.03, 0.),
             Weave::Eye => (0.92, 0., 0., 0.),
+            Weave::Locks => (0.30, 0., 0.25, 0.),
         };
         Self {
             main,

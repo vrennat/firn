@@ -72,12 +72,13 @@ pub fn helmet(detail: Detail) -> Piece {
     let below = |p: Vec3| brim(p) - p.y;
     skin.cut(&helmet_away, &below);
     skin.thin(target, |_| 1.);
+    skin.rest(&helmet_away);
     let look = |p: Vec3, n: Vec3| {
         let mut c = on_head(p, n, Slot::Head);
         c.trim = 0.0060 - (p.y - brim(p)).abs();
         c.open = 0.75 + 0.25 * n.y;
         let q = p - Vec3::new(0., 1.750, -0.012);
-        c.seam = (q.y - 0.020 + 0.12 * q.z).abs();
+        c.seam = q.y - 0.020 + 0.12 * q.z;
         c
     };
     let mut out = Piece::from_skin(&skin, |_| 0, &[10.], |p, n, _| look(p, n));
@@ -116,6 +117,7 @@ pub fn helmet(detail: Detail) -> Piece {
     let mut soft = Skin::net([&x, &y, &z], &pad);
     soft.cut(&pad, &|p| p.y - brim(p) - 0.012);
     soft.thin(target / 5, |_| 1.);
+    soft.rest(&pad);
     out.add(Piece::from_skin(
         &soft,
         |_| 0,
@@ -124,7 +126,7 @@ pub fn helmet(detail: Detail) -> Piece {
             let mut c = on_head(p, n, Slot::HeadTrim);
             c.cloth = Vec2::new(p.z, p.y);
             c.open = 0.55 + 0.45 * step(brim(p), brim(p) - 0.03, p.y);
-            c.seam = (p.y - 1.640).abs();
+            c.seam = p.y - 1.640;
             c.loose = 0.3;
             c
         },
@@ -376,6 +378,7 @@ pub fn warmer(form: &Form, detail: Detail) -> Piece {
     };
     skin.cut(&warmer_away, &past);
     skin.thin(target, |_| 1.);
+    skin.rest(&warmer_away);
     Piece::from_skin(
         &skin,
         |_| 0,
@@ -388,7 +391,6 @@ pub fn warmer(form: &Form, detail: Detail) -> Piece {
             let h = 0.018;
             c.open = (0.35 + 0.65 * (warmer_away(p + n * h) / h).clamp(0., 1.))
                 * mix(0.35, 1., step(1.60, 1.65, p.y));
-            c.seam = (p.y - 1.7).abs().max(0.02);
             c.loose = 0.35;
             c.snow = 0.5;
             c

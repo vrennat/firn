@@ -94,6 +94,7 @@ pub fn make(form: &Form, detail: Detail) -> Piece {
     let mut skin = Skin::net([&x, &y, &z], &field);
     skin.cut(&field, &|q| q.y - 0.052);
     skin.thin(target, |_| 1.);
+    skin.rest(&field);
     let mut out = Piece::default();
     for (side, s) in SIDES.into_iter().enumerate() {
         let hand = Hold::one([Bone::HandL, Bone::HandR][side]);
@@ -118,7 +119,7 @@ pub fn make(form: &Form, detail: Detail) -> Piece {
                 let inner = -0.004 - q.x + 0.12 * (q.y + 0.03).max(0.);
                 let pad = 0.0075 - Vec2::new(q.y + 0.050, q.x - 0.045).length();
                 c.second = inner.max(pad.min(0.055 - q.z).min(q.z + 0.012));
-                c.seam = c.second.abs().min((q.y - 0.034).abs() + 0.001);
+                c.seam = c.second;
                 c.trim = 0.0045 - (q.y - 0.034).abs();
                 c.loose = 0.25;
                 c.snow = 0.7;

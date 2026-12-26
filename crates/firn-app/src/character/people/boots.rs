@@ -83,6 +83,7 @@ pub fn make(form: &Form, detail: Detail) -> Piece {
     let mut skin = Skin::net([&x, &y, &z], &shell);
     skin.cut(&shell, &|q| q.y - 0.222);
     skin.thin(target, |_| 1.);
+    skin.rest(&shell);
     let cuff = cuff();
     let mut out = Piece::default();
     for (side, s) in SIDES.into_iter().enumerate() {
@@ -115,7 +116,7 @@ pub fn make(form: &Form, detail: Detail) -> Piece {
                 c.hold = Hold::one(foot);
                 // Black sole.
                 c.second = (0.060 - q.y).max(-0.2);
-                let lap = (q.x - 0.012 + 0.10 * (q.z - 0.05)).abs();
+                let lap = q.x - 0.012 + 0.10 * (q.z - 0.05);
                 c.seam = if q.y > 0.095 { lap } else { 0.2 };
                 c
             },

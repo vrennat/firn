@@ -120,12 +120,12 @@ fn table(look: &Look, ski: &SkiShape, mesh: &SkinMesh) -> Table {
     );
     paint(
         Slot::Hair,
-        Material::new([hair[0], hair[1], hair[0]], Weave::Hair),
+        Material::new([hair[0], hair[1], hair[0]], Weave::Locks),
     );
 
     // White of the eye, iris, pupil.
     let eye = [
-        [0.62, 0.58, 0.55],
+        [0.50, 0.46, 0.44],
         [0.105, 0.085, 0.055],
         [0.006, 0.006, 0.007],
     ];
@@ -158,7 +158,7 @@ fn table(look: &Look, ski: &SkiShape, mesh: &SkinMesh) -> Table {
     );
 
     let jacket = look.part(Part::Jacket);
-    let shell = |c| Material::of(c, Weave::Shell).folds(0.0028).gloss(0.09);
+    let shell = |c| Material::of(c, Weave::Shell).folds(0.0042).gloss(0.09);
     paint(Slot::Jacket, shell(jacket).piping(0.002));
     paint(Slot::Hood, shell(jacket).piping(0.002));
     let [_, _, accent] = dyes(Part::Jacket);
