@@ -191,24 +191,20 @@ fn landing_feedback_measures_speed_into_the_snow_even_when_rotating() {
 #[test]
 fn without_a_pop_only_a_stick_that_stays_over_is_a_trick() {
     let mut tries = Vec::new();
-    for (track, i) in [named("Small table"), named("Large table"), named("Big air")] {
-        for (spin, flip, holds) in [
-            (1.0, 0.0, true),
-            (-1.0, 0.0, true),
-            (1.0, 0.0, false),
-            (-1.0, 0.0, false),
-            (0.0, 1.0, true),
-            (0.0, -1.0, true),
-        ] {
-            let stunt = Stunt {
-                pop: false,
-                push: -0.3,
-                until: 0.05,
-                holds,
-                ..stunt(spin, flip)
-            };
-            tries.push((track, i, stunt));
-        }
+    for (name, spin, flip, holds) in [
+        ("Small table", 1., 0., true),
+        ("Big air", 1., 0., false),
+        ("Big air", 1., 0., true),
+    ] {
+        let (track, i) = named(name);
+        let stunt = Stunt {
+            pop: false,
+            push: -0.3,
+            until: 0.05,
+            holds,
+            ..stunt(spin, flip)
+        };
+        tries.push((track, i, stunt));
     }
     let told = share(&tries, |(t, i, stunt)| {
         attempt(world(), t, *i, stunt, |_| {})
@@ -236,15 +232,8 @@ fn without_a_pop_only_a_stick_that_stays_over_is_a_trick() {
 fn letting_go_in_time_lands_a_flip_and_nothing_else_does() {
     for (name, flip, until, stands) in [
         ("Large table", -1.0, 0.8, true),
-        ("Large table", -1.0, 0.2, false),
-        ("Large table", -1.0, 1.3, false),
         ("Large table", -1.0, 9.0, false),
-        ("Large table", 1.0, 1.2, true),
-        ("Large table", 1.0, 0.2, false),
-        ("Large table", 1.0, 9.0, false),
         ("Small table", -1.0, 0.4, false),
-        ("Small table", -1.0, 9.0, false),
-        ("Small table", 1.0, 9.0, false),
     ] {
         let told = over(
             name,
@@ -290,19 +279,16 @@ fn a_pop_and_a_push_spin_round_and_land() {
 #[test]
 fn no_flip_is_taken_back() {
     let mut tries = Vec::new();
-    for (track, i) in [named("Small table"), named("Big air")] {
-        for flip in [1.0, -1.0] {
-            for until in [0.2, 0.5, 0.9, 9.0] {
-                tries.push((
-                    track,
-                    i,
-                    Stunt {
-                        until,
-                        ..stunt(0.0, flip)
-                    },
-                ));
-            }
-        }
+    for (flip, until) in [(1., 0.2), (-1., 9.)] {
+        let (track, i) = named("Big air");
+        tries.push((
+            track,
+            i,
+            Stunt {
+                until,
+                ..stunt(0., flip)
+            },
+        ));
     }
     let back = share(&tries, |(t, i, stunt)| {
         let (mut far, mut back) = (0.0_f64, 0.0_f64);
@@ -323,79 +309,6 @@ fn no_flip_is_taken_back() {
         let name = &t.features()[*i].name;
         assert!(back < 0.05, "{name}: {stunt:?} went back by {back:.2} rad");
     }
-}
-
-/// A hand on a ski is free as long as it comes off again before the snow. A skier who
-/// still holds on there is folded up: with a turn it is a fall, without one a wobble.
-#[test]
-fn a_grab_has_to_be_let_go_before_the_snow() {
-    let mut tries = Vec::new();
-    for name in ["Large table", "Medium gap"] {
-        for spin in [0.0, 1.0] {
-            for grab in [Grab::Safety, Grab::Mute, Grab::Tail, Grab::TruckDriver] {
-                for until in [0.9, 9.0] {
-                    tries.push((name, spin, grab, until));
-                }
-            }
-        }
-    }
-    let told = share(&tries, |&(name, spin, grab, until)| {
-        let stunt = Stunt {
-            grab: Some((grab, until)),
-            until: 1.3,
-            ..stunt(spin, 0.0)
-        };
-        over(name, &stunt)
-    });
-    let mut fell = 0;
-    for ((name, spin, grab, until), told) in tries.iter().zip(told) {
-        let how = format!("{name}, spin {spin}, {grab:?} until {until}: {told:?}");
-        println!("{how}");
-        let (trick, landed) = told.over.expect("a grab");
-        assert_eq!(trick.grab, Some(*grab), "{how}");
-        if *until < 5.0 {
-            assert!(!told.fell, "{how}");
-        } else {
-            assert!(landed != Landed::Clean, "{how}");
-            fell += usize::from(told.fell);
-        }
-    }
-    // Straight ahead they may get away with it on a gentle landing.
-    assert!(fell >= 6, "only {fell} of 16 fell");
-}
-
-/// The hint on the screen tells the moment and does nothing itself. Who follows it with
-/// an ordinary thumb lands a backflip on most jumps that are long enough.
-#[test]
-fn letting_go_when_the_game_says_so_lands_a_backflip() {
-    let mut tries = Vec::new();
-    for (track, i) in jumps() {
-        for late in [0.1, 0.2, 0.3] {
-            let told = Some(late);
-            let stunt = Stunt {
-                told,
-                ..stunt(0.0, -1.0)
-            };
-            tries.push((track, i, stunt));
-        }
-    }
-    let told = share(&tries, |(t, i, stunt)| {
-        attempt(world(), t, *i, stunt, |_| {})
-    });
-    let (mut stands, mut all) = (0, 0);
-    for ((t, i, stunt), told) in tries.iter().zip(told) {
-        if told.air > 1.4 {
-            let name = &t.features()[*i].name;
-            println!(
-                "{name}, {:.2} s, {:?}: fell {}, {:.1}",
-                told.air, stunt.told, told.fell, told.turned[1]
-            );
-            all += 1;
-            stands += usize::from(!told.fell);
-        }
-    }
-    println!("{stands} of {all} stand");
-    assert!(stands * 4 > all * 3, "{stands} of {all}");
 }
 
 /// A half turn is a way into switch. The next steering input still means

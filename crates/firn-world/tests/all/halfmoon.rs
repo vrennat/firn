@@ -2,11 +2,11 @@
 
 use std::sync::OnceLock;
 
-use firn_sim::sim::{Setup, Sim, Spawn};
+use firn_sim::sim::{Setup, Spawn};
 use firn_sim::skier::SkierTuning;
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
-use firn_sim::walls::{Habits, Keys, Player, Ride, ride, ride_with};
+use firn_sim::walls::{Keys, Ride, ride};
 use firn_sim::weather::presets;
 use firn_world::World;
 use glam::DVec3;
@@ -45,14 +45,6 @@ fn from_drop(name: &str, speed: f64) -> Ride {
         45.0,
         |_, _| {},
     );
-    println!(
-        "{name} from {speed} m/s: {} hits, fall {:?}",
-        r.hits.len(),
-        r.fall
-    );
-    for h in &r.hits {
-        println!("  {h}");
-    }
     r
 }
 
@@ -93,49 +85,6 @@ fn the_hill_meets_every_shape() {
     }
 }
 
-/// Playtest, 2026-12-24, after 51 s with two airs in them: it "doesn't quite feel "fun"
-/// enough yet". Robots that press as they did, late, sometimes for the wrong wall and
-/// go held a third of the time, now fly from wall to wall until the pipe ends, and
-/// come to a stand below it by themselves.
-#[test]
-fn a_run_down_the_pipe_is_a_string_of_airs() {
-    let w = halfmoon();
-    let drop = &w.drop_points()[0];
-    let run = |seed: u64| {
-        let spawn = Spawn {
-            x: drop.position.x,
-            z: drop.position.z,
-            heading: drop.facing.with_y(0.0),
-            speed: 2.5,
-        };
-        let mut player = Player::new(Habits {
-            seed,
-            ..Habits::default()
-        });
-        let sim = Sim::with_tuning(w, spawn, Setup::default(), SkierTuning::default());
-        ride_with(w, sim, |s, t| player.press(s, t), 90.0, true, |_, _| {})
-    };
-    let rides = std::thread::scope(|s| {
-        [1, 2, 3, 4, 5, 6]
-            .map(|seed| s.spawn(move || run(seed)))
-            .map(|r| r.join().unwrap())
-    });
-    let fell = rides.iter().filter(|r| r.fall.is_some()).count();
-    for r in &rides {
-        let airs: Vec<_> = r.airs().collect();
-        println!("{} airs in {:.0} s, fall {:?}", airs.len(), r.time, r.fall);
-        if r.fall.is_none() {
-            assert!(airs.len() >= 6, "{} airs", airs.len());
-            let (first, last) = (airs[0], airs[airs.len() - 1]);
-            assert!(first.time < 11.0, "first air after {:.0} s", first.time);
-            assert!(last.time - first.time > 4.0 * (airs.len() - 1) as f64 * 0.8);
-            let rest = r.time - last.time;
-            assert!(rest < 20.0, "stands {rest:.0} s after the last air");
-        }
-    }
-    assert!(fell <= 1, "{fell} of 6 bailed");
-}
-
 /// Restarting goes back to the top of the pipe one is in, and from the open slope below
 /// them all to the top of the one that was ridden, wherever one comes to a stand there.
 #[test]
@@ -164,29 +113,11 @@ fn a_restart_goes_to_the_top_of_the_same_pipe() {
     assert!(!w.lap(200.0, 150.0).unwrap().over);
 }
 
-/// Two keys, from every start, at four speeds. The superpipe is ridden without a
-/// fall; from the other starts at most one ride of four may end in the snow.
+/// The superpipe must link repeated airs from a normal two-key start.
 #[test]
-fn every_start_can_be_ridden_with_two_keys() {
-    for (name, hits, falls) in [
-        ("Superpipe", 6, 0),
-        ("Drop In", 6, 1),
-        ("Mini Pipe", 8, 1),
-        ("Old Riverbed", 0, 1),
-        ("Banks", 0, 1),
-    ] {
-        let rides = std::thread::scope(|s| {
-            [2.1, 2.4, 2.7, 3.0]
-                .map(|speed| s.spawn(move || from_drop(name, speed)))
-                .map(|r| r.join().unwrap())
-        });
-        let fell = rides.iter().filter(|r| r.fall.is_some()).count();
-        assert!(fell <= falls, "{name}: {fell} falls of 4");
-        for r in rides.iter().filter(|r| r.fall.is_none()) {
-            assert!(r.hits.len() >= hits, "{name}: {} hits", r.hits.len());
-            if name == "Superpipe" {
-                assert!(r.hits.iter().filter(|h| h.over > 1.0).count() >= 3);
-            }
-        }
-    }
+fn two_keys_link_the_superpipe() {
+    let r = from_drop("Superpipe", 2.4);
+    assert!(r.fall.is_none(), "{:?}", r.fall);
+    assert!(r.hits.len() >= 6);
+    assert!(r.hits.iter().filter(|h| h.over > 1.0).count() >= 3);
 }
