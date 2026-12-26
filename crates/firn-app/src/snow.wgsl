@@ -200,7 +200,12 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
         let spacing=origin.z*(1.+morph);
         p.y=mix(partSnow(p,spacing),p.y,smoothstep(.20,.40,spacing));
     }
-    return Tile(onScreen(p), p, normalize(vec3f(-data.y, 1, -data.z)), textureLoad(material, uv, l * 2, 0), textureLoad(material, uv, l * 2 + 1, 0), data.wyz);
+    // The kind of snow goes over to the next ring as the shape does. Samples just outside
+    // the slivers at the seam would otherwise make up snow that is nowhere, dot by dot.
+    let far = parent & vec2i(127);
+    let a = mix(textureLoad(material, uv, l * 2, 0), textureLoad(material, far, coarse * 2, 0), morph);
+    let b = mix(textureLoad(material, uv, l * 2 + 1, 0), textureLoad(material, far, coarse * 2 + 1, 0), morph);
+    return Tile(onScreen(p), p, normalize(vec3f(-data.y, 1, -data.z)), a, b, data.wyz);
 }
 
 // Seam-free microfacet glint on one 2D projection plane.
@@ -442,7 +447,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let pixelFoot=foot(p);
     // Tracks are kept on maps seen from above, which cannot show them on a steep
     // built wall.
-    let built=t.b.w<0.;
+    let built=t.b.w<-.5;
     let mapped=select(1.,smoothstep(.5,.8,t.normal.y),built);
     let drawn=line(p,pixelFoot)*mapped;
     // Project last frame's pixel travel onto the local rib phase. The
