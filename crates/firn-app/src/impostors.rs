@@ -139,19 +139,10 @@ fn dilate(albedo: &mut [[u8; 4]], detail: &mut [[u8; 4]], w: usize, h: usize) {
                         }
                     }
                 }
-                if count > 0 {
-                    albedo[idx] = [
-                        (a_sum[0] / count) as u8,
-                        (a_sum[1] / count) as u8,
-                        (a_sum[2] / count) as u8,
-                        0,
-                    ];
-                    detail[idx] = [
-                        (d_sum[0] / count) as u8,
-                        (d_sum[1] / count) as u8,
-                        (d_sum[2] / count) as u8,
-                        (d_sum[3] / count) as u8,
-                    ];
+                if let Some(c) = std::num::NonZeroU32::new(count) {
+                    let avg = |v: u32| (v / c) as u8;
+                    albedo[idx] = [avg(a_sum[0]), avg(a_sum[1]), avg(a_sum[2]), 0];
+                    detail[idx] = [avg(d_sum[0]), avg(d_sum[1]), avg(d_sum[2]), avg(d_sum[3])];
                     valid[idx] = true;
                 }
             }
