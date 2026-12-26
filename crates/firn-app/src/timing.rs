@@ -41,6 +41,7 @@ const LAST: usize = 17;
 type Clocks = [[u64; 2 * N]; 2];
 /// Seconds of drawing without a word from the clock before it counts as silent and is
 /// started again, and the longest time until the next try.
+#[cfg(not(target_arch = "wasm32"))]
 const SILENT: [f64; 2] = [0.5, 16.];
 
 pub struct Timer {
@@ -54,10 +55,13 @@ pub struct Timer {
     /// The passes of either frame, once the chip is done with it.
     done: [Arc<AtomicU32>; 2],
     told: Arc<Mutex<Told>>,
+    // A browser goes by late frames alone, whatever its clock says.
+    #[cfg(not(target_arch = "wasm32"))]
     silence: Silence,
 }
 
 /// How long the clock has said nothing.
+#[cfg(not(target_arch = "wasm32"))]
 struct Silence {
     /// When the last frame was handed over, s.
     last: f64,
@@ -66,6 +70,7 @@ struct Silence {
     next: f64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Silence {
     fn new(now: f64) -> Self {
         Self {
@@ -105,6 +110,7 @@ struct Told {
     /// Nobody has asked for it yet.
     fresh: bool,
     /// It said something since the last frame.
+    #[cfg(not(target_arch = "wasm32"))]
     spoke: bool,
     passes: Option<[f32; N]>,
     /// Passes that came back without a clock the last time.
@@ -180,6 +186,7 @@ impl Timer {
             frame: 0,
             done: Default::default(),
             told: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             silence: Silence::new(crate::shell::now()),
         })
     }
@@ -221,10 +228,12 @@ impl Timer {
             self.frame += 1;
         }
         let _ = g.device.poll(PollType::Poll);
-        let spoke = std::mem::take(&mut self.told.lock().unwrap().spoke);
         #[cfg(not(target_arch = "wasm32"))]
-        if self.silence.frame(crate::shell::now(), spoke) {
-            self.start_again(g);
+        {
+            let spoke = std::mem::take(&mut self.told.lock().unwrap().spoke);
+            if self.silence.frame(crate::shell::now(), spoke) {
+                self.start_again(g);
+            }
         }
         if self.frame == READING {
             if !self.told.lock().unwrap().reading {
@@ -279,7 +288,11 @@ impl Timer {
                 told.dumb = 0;
                 if let Some((frame, passes)) = work(&clocks[0], active, usual) {
                     told.frame = Some(frame as f32 * ms);
-                    (told.fresh, told.spoke) = (true, true);
+                    told.fresh = true;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        told.spoke = true;
+                    }
                     let last = told.passes;
                     told.passes = Some(std::array::from_fn(|i| {
                         let last = last.map(|last| last[i]);
@@ -429,7 +442,7 @@ mod tests {
         };
         let mut timer = Timer::new(&g.device).unwrap();
         // Frames until it tells something new, each with these passes.
-        let mut play = |timer: &mut Timer, passes: &[u32]| {
+        let play = |timer: &mut Timer, passes: &[u32]| {
             for n in 0..400 {
                 let mut enc = g.device.create_command_encoder(&Default::default());
                 for &slot in passes {
