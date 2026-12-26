@@ -1,2 +1,6 @@
 [alias]
 xtask = "run --quiet --release --package xtask --"
+
+# A new Windows does not have the library of Visual C++, so the programs bring it along.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
