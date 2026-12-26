@@ -230,26 +230,6 @@ impl Form {
         self.trunk_hold(p).mix(own, step(1.13, 1.05, p.y))
     }
 
-    /// Lets the springs of the hem have a share of the lowest hand of cloth.
-    pub fn hem_hold(&self, p: Vec3) -> Hold {
-        let share = 0.30 * step(1.02, 0.87, p.y);
-        let side = (p.x / 0.2).clamp(-1., 1.);
-        let front = ((p.z + 0.03) / 0.15).clamp(-1., 1.);
-        let (s, f) = (side * side, front * front);
-        let sum = (s + f).max(1e-3);
-        let springs = Hold::of(&[
-            (
-                [Bone::HemRight, Bone::HemLeft][usize::from(side > 0.)],
-                s / sum,
-            ),
-            (
-                [Bone::HemBack, Bone::HemFront][usize::from(front > 0.)],
-                f / sum,
-            ),
-        ]);
-        self.skirt_hold(p).mix(springs, share)
-    }
-
     /// Bones that move an arm and its sleeve. The armpit stays with the ribs.
     pub fn arm_hold(&self, p: Vec3, side: usize) -> Hold {
         let bones = [
@@ -299,7 +279,7 @@ impl Form {
         // Cloth sags between two lifted thighs.
         let lap = 0.55 * step(0.085, 0.01, p.x.abs()) * step(0.70, 0.80, p.y) * front;
         let own = Hold::of(&pull).mix(Hold::one(Bone::Pelvis), lap);
-        own.mix(self.hem_hold(p), step(0.79, 0.895, p.y))
+        own.mix(self.skirt_hold(p), step(0.79, 0.895, p.y))
     }
 
     /// Share of the shin in what moves the cuff of a boot and the cloth over

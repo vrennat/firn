@@ -215,7 +215,7 @@ impl Coat {
         let hold = if p.x.abs() > 0.10 && p.y > 1.10 || p.x.abs() > 0.30 {
             form.arm_hold(p, side)
         } else if low || p.y < 1.13 {
-            form.hem_hold(p)
+            form.skirt_hold(p)
         } else {
             form.trunk_hold(p)
         };
@@ -375,8 +375,7 @@ impl Coat {
             |p, n, _| {
                 let base = form.trunk_hold(p);
                 let swing = step(-0.09, -0.19, p.z) * 0.8;
-                let low = step(1.52, 1.44, p.y);
-                let hood = Hold::of(&[(Bone::Hood0, 1. - low), (Bone::Hood1, low)]);
+                let hood = Hold::one(Bone::Hood);
                 let mut c = Corner::new(p, n, Slot::Hood, base.mix(hood, swing));
                 let h = 0.03;
                 let own = (field(p + n * h).min(self.away(p + n * h) + 0.01) / h).clamp(0., 1.);

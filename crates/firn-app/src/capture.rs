@@ -1,3 +1,4 @@
+mod cloth;
 mod course;
 mod falls;
 mod jolts;
@@ -134,6 +135,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name == "people" {
         return people::run(out, &gpu, renderer);
+    }
+    if name == "cloth" {
+        return cloth::run(out, &gpu, &texture, renderer);
     }
     if name == "skier" {
         return skier::run(out, &gpu, &texture, renderer);

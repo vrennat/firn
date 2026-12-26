@@ -465,8 +465,10 @@ impl Renderer {
     /// Forgets the last skier, so that the next starts with cloth at rest.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_skier(&mut self) {
+        let air = self.animator.air;
         self.animator = crate::character::Animator::new(&Default::default());
-        self.animator.fit(self.look.body);
+        self.animator.wear(&self.look);
+        self.animator.air = air;
         self.pose_time = None;
     }
 
@@ -486,7 +488,7 @@ impl Renderer {
     pub fn wear(&mut self, look: &crate::character::Look) {
         if self.look != *look {
             self.look = look.sanitized();
-            self.animator.fit(self.look.body);
+            self.animator.wear(&self.look);
         }
     }
 
@@ -540,6 +542,12 @@ impl Renderer {
             let q = bones.world_bone_rotation(pole, &self.pose.bones);
             grip - q * glam::DVec3::Y * bones.pole_len
         })
+    }
+
+    /// The wind for poses that are not drawn. Drawing takes that of the ride.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn wind(&mut self, air: firn_sim::air::Air) {
+        self.animator.air = air;
     }
 
     /// Where a part of the drawn skier is in the world.
@@ -610,6 +618,7 @@ impl Renderer {
         // A replay brings the marks of its run with it.
         let live = override_marks.is_none();
         let mut marks = override_marks.unwrap_or_else(|| ride.marks());
+        self.animator.air = ride.air();
         self.animate(s, &*ride.hill);
         let (mut dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
         if live {
@@ -744,7 +753,7 @@ impl Renderer {
         let own = self.model.take().unwrap_or_else(|| self.own());
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
-        self.skiers.place(g, view.eye, seen, s.time, wind, shown);
+        self.skiers.place(g, view.eye, seen, shown);
         self.pipes.update(&g.device, hill, ground, sun, view);
         let frame_units = self.history.map_or(1.0, |(_, _, last)| {
             ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32

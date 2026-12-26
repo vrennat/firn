@@ -98,7 +98,7 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
     let near = matches!(detail, Detail::Close | Detail::Near);
     let lying = |p: Vec3, n: Vec3, slot: Slot| {
         let hold = if p.y < 1.13 {
-            form.hem_hold(p)
+            form.skirt_hold(p)
         } else {
             form.trunk_hold(p)
         };
