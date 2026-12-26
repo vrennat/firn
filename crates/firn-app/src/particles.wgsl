@@ -507,10 +507,10 @@ fn driftHeight(p: vec2f) -> f32 {
     return vec4f(t.tint.rgb,1.)*min(.68,alpha);
 }
 
-// Three fingers, each with a rolling nose, a tail of fines and skipping
-// chips. Their centres and loads come from snow/sluff.rs, even on a seek.
+// A finger has a rolling mound at its nose. The finest loose grains
+// take longer to settle and fall behind the clods.
 @vertex fn tumble(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
-    let at = arrayLength(&sources)-6u+2u*(id/48u);
+    let at = arrayLength(&sources)-6u+2u*(id/96u);
     let head = sources[at];
     if head.w <= 0. {return Drift(hidden(),vec2f(0.),vec2f(0.),vec4f(0.));}
     let v = sources[at+1u].xyz;
@@ -518,32 +518,44 @@ fn driftHeight(p: vec2f) -> f32 {
     let across = vec2f(-along.y,along.x);
     let k = f32(id);
     let seed = fract(k*vec3f(.618034,.41421,.7398) + .31);
-    let chiplet = id%48u > 26u;
-    let roll = frame.eye.w*(5.+seed.z*6.) + k*3.7;
-    let size = clamp(sqrt(head.w*.38),.72,1.18);
-    let back = seed.y*seed.y*1.45;
-    let off = along * (.18-back+.09*cos(roll)) + across*((seed.x-.5)*.61+.07*sin(roll));
+    let powder = id%96u < 21u;
+    let roll = frame.eye.w*(5.+seed.z*5.) + k*3.7;
+    let size = clamp(sqrt(head.w*.36),.73,1.22);
+    let lag = fract(seed.y + frame.eye.w*.93);
+    let back = select(seed.y*seed.y*.82, lag*min(2.4,.45*length(v)), powder);
+    let width = select(.74+.19*sin(head.x+head.z),.97, powder);
+    let off = along * (.22-back+.085*cos(roll)) + across*((seed.x-.5)*width+.06*sin(roll));
     let xz = head.xz + off*size;
-    let r = select(.18+.18*seed.z,.028+.059*seed.z,chiplet)*size;
-    let h = .045 + (.13+.12*seed.y)*abs(sin(roll)) + .1*r;
-    let p = vec3f(xz.x, driftHeight(xz)+h*size, xz.y);
+    let r = select(.044+.098*seed.z*seed.z, .23+.28*lag, powder)*size;
+    let mound = 1.-smoothstep(.02,.50,length(off));
+    let h = .028+.095*mound + (.06+.064*seed.x)*abs(sin(roll));
+    let p = vec3f(xz.x,driftHeight(xz)+h*size,xz.y);
     let q = QUAD[i];
-    let corner = p+r*(q.x*normalize(frame.inverse[0].xyz)+q.y*normalize(frame.inverse[1].xyz));
+    let turn = select(roll,seed.x*6.,powder);
+    let tangent = vec2f(cos(turn),sin(turn));
+    let local = tangent*q.x+vec2f(-tangent.y,tangent.x)*q.y*(.59+.38*seed.x);
+    let corner = p+r*(local.x*normalize(frame.inverse[0].xyz)+local.y*normalize(frame.inverse[1].xyz));
     let lit = openSun(p);
-    let color = snowLight(vec3f(0.,1.,0.),lit,0.,.64,.65)+through(p,lit);
-    let opacity = smoothstep(0.,.65,head.w)*smoothstep(.7,2.,length(p))*(1.-.42*back);
-    return Drift(onScreen(corner),q,seed.xy*13.+q*.34+vec2f(.03,.05)*roll,
-        vec4f(air(p,color),opacity*select(1.,-1.,chiplet)));
+    let bed = normalize(vec3f(-grid.lean.x,1.,-grid.lean.y));
+    let color = snowLight(bed,lit,0.,select(.16,.87,powder),.72)+through(p,lit)*.35;
+    let opacity = smoothstep(0.,.42,head.w)*smoothstep(.7,1.8,length(p));
+    let veil = .46*smoothstep(0.,.13,lag)*(1.-smoothstep(.25,1.,lag));
+    return Drift(onScreen(corner),q,seed.xy*13.+q*select(.14,.48,powder),
+        vec4f(air(p,color),opacity*select(-.94,veil,powder)));
 }
 
 @fragment fn tumble_paint(t:Drift) -> @location(0) vec4f {
     let tex = textureSample(crumbs,wrap,t.tile);
-    let inside = 1.-dot(t.uv,t.uv)+.36*(tex.w-.5);
     let d = .06/max(t.pos.z,.00001);
     let scene = .06/max(textureLoad(zbuf,vec2i(t.pos.xy),0),.00001);
-    let piece = t.tint.a<0.;
-    let shape = select(.82*saturate(inside)*(.46+tex.y),smoothstep(.1,.32,inside),piece);
-    let alpha = abs(t.tint.a)*shape*smoothstep(0.,.065,scene-d);
-    let light = 1.12+.56*t.uv.y+.47*(tex.w-.5);
+    let inside = saturate(1.-dot(t.uv,t.uv));
+    var shape = inside*inside*(.18+1.35*tex.x);
+    var light = 1.13;
+    if t.tint.a < 0. {
+        let facet = chip(t.uv,fract(t.tile.x-.14*t.uv.x));
+        shape = smoothstep(-.17,.21,facet.x+.37*(tex.x-.5));
+        light = .99+.09*facet.y+.17*(tex.x-.5)+.11*(tex.y-.5);
+    }
+    let alpha = abs(t.tint.a)*shape*smoothstep(0.,.055,scene-d);
     return vec4f(t.tint.rgb*light,1.)*alpha;
 }

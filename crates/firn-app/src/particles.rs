@@ -614,7 +614,7 @@ impl Particles {
         }
         if self.sliding {
             pass.set_pipeline(&self.tumble);
-            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 48);
+            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 96);
         }
         pass.set_pipeline(&self.puff);
         pass.draw_indexed_indirect(&self.indirect, 0);

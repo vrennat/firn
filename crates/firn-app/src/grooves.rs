@@ -3,7 +3,7 @@
 //! lines further out. World coordinates wrap modulo the side of a map. Only
 //! newly exposed texels are cleared, and the old tracks there printed again.
 use crate::{
-    bands::{Band, Bands, LIMB, POLE, SLICES, aside, ice, limb, single, wipes},
+    bands::{Band, Bands, LIMB, POLE, RUNNEL, SLICES, aside, ice, limb, single, wipes},
     poles::FIRST as POLES,
     render::*,
 };
@@ -170,6 +170,7 @@ impl Map {
         let kind = match band.pressure {
             POLE => 1.,
             LIMB => 2.,
+            RUNNEL => 3.,
             _ => 0.,
         };
         let left = (band.weather - self.weather).min(0.).exp();
@@ -373,9 +374,9 @@ impl Grooves {
         bands: &mut Bands,
         timer: Option<&crate::timing::Timer>,
     ) -> [Vec4; 1 + LINES.len()] {
-        // The fan is raised snow in the cells, never a second cut.
+        // A pass over previously cut snow can move a head without leaving a mark.
         let mut marks = marks;
-        marks.retain(|m| m.ski < firn_sim::snow::SLUFF || (m.depth[0] > 0. && m.length > 0.));
+        marks.retain(|m| m.ski < firn_sim::snow::SLUFF || m.length > 0.);
         bands.add(&marks);
         self.waiting.extend(bands.fresh());
         let mut data = Vec::with_capacity(marks.len());

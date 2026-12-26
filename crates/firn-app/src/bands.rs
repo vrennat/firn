@@ -51,6 +51,8 @@ pub const POLE: f32 = -1.;
 
 /// The pressure of a band that a part of a fallen body left.
 pub const LIMB: f32 = -2.;
+/// A shallow trough swept by loose snow.
+pub const RUNNEL: f32 = -3.;
 
 /// Whether this is a tenth of a ski that slides sideways, and not the bit of
 /// track that a tail leaves. The solver makes those 8 cm long at most, and the
@@ -400,7 +402,11 @@ pub fn limb(m: &SkiMark) -> Band {
         half_width: m.half_width,
         depth: m.depth,
         skid: smoothstep(0.2, 2., m.slip.into()) as f32,
-        pressure: LIMB,
+        pressure: if m.ski >= firn_sim::snow::SLUFF {
+            RUNNEL
+        } else {
+            LIMB
+        },
         hardness: m.hardness,
         weather: m.weather,
     }

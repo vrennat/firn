@@ -385,6 +385,16 @@ pub(super) fn run(
         let mut ride = start(&scene, &mut renderer)?;
         let mut pilot = Pilot::new(scene.plan, 42);
         let target = texture.create_view(&Default::default());
+        let mut camera = Camera::default();
+        crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
+        let chase = std::env::var("CHASE").is_ok();
+        // The skier faces across the hill at the end of the stop. Use
+        // the normal chase stick to watch the release run past.
+        let look = glam::DVec2::new(
+            super::trails::env("LOOK", 0.),
+            super::trails::env("PITCH", 0.),
+        );
+        let bare = std::env::var("BARE").is_ok();
         let start = ride.snapshot().com;
         let n = ride.hill.surface(start.x, start.z).normal();
         let along = (-DVec3::Y).reject_from(n).normalize();
@@ -399,8 +409,20 @@ pub(super) fn run(
             fov: 53.,
             ..Default::default()
         };
+        if shade {
+            renderer.cfg.sun = [-along.x as f32, 0.13, -along.z as f32];
+        }
         for frame in 1..=360 {
             let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
+            let view = if chase {
+                let turn = ((s.time - 1.4) / 1.2).clamp(0., 1.);
+                camera.update(&s, &*ride.hill, DT, Default::default(), look * turn)
+            } else {
+                view
+            };
+            if bare {
+                ride.snow().2.drain_new();
+            }
             if frame % 6 != 0 {
                 continue;
             }

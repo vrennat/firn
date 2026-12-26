@@ -5,7 +5,7 @@ struct Slice {
     @location(2) across: vec4f,
     @location(3) contact: vec4f,
     @location(4) window: vec2f,
-    // 0 for a ski, 1 for a pole, 2 for a part of a fallen body.
+    // 0 for a ski, 1 for a pole, 2 for a limb, 3 for a runnel.
     @location(5) @interpolate(flat) kind: f32,
     // 0 on snow that a ski presses, 1 on ice that it only scratches.
     @location(6) @interpolate(flat) ice: f32,
@@ -120,6 +120,22 @@ fn freshPrint(s: Slice) -> vec4f {
         discard;
     }
     let width = s.across.z;
+    if s.kind > 2.5 {
+        // Flowing powder presses no polished edge. Match the rounded
+        // footprint used to lift the loose skin from the contact cells.
+        let r = length(s.local) / width;
+        if r >= 1. {discard;}
+        let w = saturate(1. - r*r);
+        if s.contact.x < 0. {
+            // The fan is raised in the cells. Draw the smaller crumbs
+            // on top, only in proportion to the snow deposited here.
+            let heap = min(1., -s.contact.x * 280.);
+            let bits = smoothstep(.32, .88, lumps(s.pos.xy, 5.));
+            return vec4f(0., heap * w * (.18 + .74 * bits), 0., w);
+        }
+        let wash = w*w*(.7+.3*lumps(s.pos.xy, 7.));
+        return vec4f(sqrt(min(.005,s.contact.x)/.38)*wash, 0., .79+.043*wash, wash);
+    }
     if s.kind > 1.5 {
         return smear(s);
     }
@@ -219,6 +235,7 @@ fn freshPrint(s: Slice) -> vec4f {
         // In soft snow the cells show the trough from far away as well.
         strength = mix(.24, .11, s.ice) * mix(.5, 1., skid) * (1. - soft);
     }
+    if s.kind > 2.5 {strength = .035;}
     let cover = min(clamp((half + .5 * texel - abs(x - middle)) / texel, 0., 1.), 2. * half / texel);
     let end = 1. - smoothstep(.25, 1., y / texel);
     return vec4f(strength * cover * end * s.left, 0., 0., 0.);

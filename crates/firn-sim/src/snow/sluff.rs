@@ -67,6 +67,34 @@ impl Sluff {
         self.fingers.iter().map(|f| f.mass).sum()
     }
 
+    /// Overlapping noses run together. Keep their loads separate so
+    /// each part can still leave its share when the slope eases.
+    fn join(&mut self) {
+        // Only the closest pair share a stream. Attraction to two
+        // neighbours would lock the entire sheet into one point.
+        let mut closest = 0.41;
+        let mut pair = None;
+        for i in 1..FINGERS {
+            let b = self.fingers[i];
+            for (j, a) in self.fingers[..i].iter().enumerate() {
+                let d = b.position.distance(a.position);
+                if a.mass > 0. && b.mass > 0. && a.spilled + b.spilled == 0 && d < closest {
+                    closest = d;
+                    pair = Some((j, i));
+                }
+            }
+        }
+        if let Some((j, i)) = pair {
+            let (earlier, later) = self.fingers.split_at_mut(i);
+            let (a, b) = (&mut earlier[j], &mut later[0]);
+            let share = a.mass / (a.mass + b.mass);
+            let pull = (b.velocity - a.velocity + (b.position - a.position) * 3.)
+                * (0.24 * (1. - closest / 0.41));
+            a.velocity += pull * (1. - share);
+            b.velocity -= pull * share;
+        }
+    }
+
     /// A limited pull towards the speed of the snow, on loaded feet only.
     /// A fast skier feels drag, a stationary one a nudge down the fall line.
     pub(crate) fn drag(&self, skier: &mut Skier) {
@@ -106,15 +134,20 @@ impl SnowTiles {
             let side = DVec3::Y.cross(along).normalize();
             for i in 0..FINGERS {
                 let spread = i as f64 - 1.;
-                let p = at + spread * side * 0.48;
+                let p = at + spread * side * 0.58;
                 let snow = hill.appearance(p.x, p.z);
                 if !loose(snow) {
                     continue;
                 }
                 let mut f = Finger {
                     position: p.with_y(hill.height(p.x, p.z)),
-                    velocity: along * (1.6 + 0.42 * spread + fmin(2., s.velocity.length() * 0.18))
-                        + side * (spread * 0.29 + clamp(s.velocity.dot(side) * 0.15, -1., 1.)),
+                    velocity: along * (1.6 + 0.46 * spread + fmin(2., s.velocity.length() * 0.18))
+                        + side
+                            * ((match i {
+                                0 => -1.05,
+                                1 => 0.38,
+                                _ => 0.14,
+                            }) + clamp(s.velocity.dot(side) * 0.15, -1., 1.)),
                     ..Default::default()
                 };
                 f.cut(self, marks, i, snow, 0.39, 0.042);
@@ -124,6 +157,7 @@ impl SnowTiles {
             if s.tick < self.sluff.next {
                 return;
             }
+            self.sluff.join();
             for i in 0..FINGERS {
                 let mut f = self.sluff.fingers[i];
                 if f.mass > 0. {
@@ -159,13 +193,7 @@ impl SnowTiles {
                 * PI
                 * f64::from(m.half_width)
                 * f64::from(m.half_width);
-            self.deposit(
-                m.position.x,
-                m.position.z,
-                mass,
-                m.half_width.into(),
-                DEBRIS,
-            );
+            self.fan(m, mass);
             f.mass = if m.slip == 0. {
                 0.
             } else {
@@ -173,6 +201,21 @@ impl SnowTiles {
             };
         }
         self.sluff.fingers[i] = f;
+    }
+
+    /// Most of a spill spreads out, but some snow stays in small heaps.
+    /// The offsets use only the footprint, including in a replay.
+    fn fan(&mut self, m: &SkiMark, mass: f64) {
+        let r = f64::from(m.half_width);
+        let p = m.position;
+        self.deposit(p.x, p.z, mass * 0.64, r, DEBRIS);
+        let phase = r * 71. + f64::from(m.ski);
+        for j in [-1., 0., 1.] {
+            let q = p
+                + m.across * r * (0.83 * j + 0.23 * sin(phase))
+                + m.along * r * (0.57 * sin(phase + j * 2.));
+            self.deposit(q.x, q.z, mass * 0.12, r * 0.34, DEBRIS);
+        }
     }
 
     /// Only take the unbroken skin. Overlapping footprints cannot keep
@@ -189,7 +232,7 @@ impl SnowTiles {
                 if w <= 0. {
                     continue;
                 }
-                let depth = mark.depth[0] * w as f32;
+                let depth = mark.depth[0] * (w * w) as f32;
                 self.edit(mark.position.x + x, mark.position.z + z, |c| {
                     if c.packed >= depth || c.loose > 0.002 {
                         return;
@@ -259,7 +302,11 @@ impl Finger {
         let bed = |q: DVec3| tiles.height_change(q.x, q.z);
         let tilt = (bed(p - side * 0.22) - bed(p + side * 0.22)) / 0.44;
         let roll = sin(self.age * (3.3 + i as f64 * 0.5) + 2.3 * i as f64);
-        v += side * (G * clamp(tilt, -0.45, 0.45) + roll * 1.45) * DT;
+        v += side
+            * (G * clamp(tilt, -0.45, 0.45)
+                + roll * 1.85
+                + sin(self.age * 1.95 + p.z * 0.34 + i as f64) * 1.16)
+            * DT;
         let friction = G * (0.49 + 0.045 * roll) * n.y + 0.077 * speed * speed;
         v *= fmax(0., 1. - DT * friction / fmax(0.01, v.length()));
         hill.obstacles(p.x, p.z, 1.1, &mut |o| {
@@ -297,13 +344,14 @@ impl Finger {
                     self.velocity = DVec3::ZERO;
                 }
                 let depth = -mass / (PI * radius * radius * DEBRIS);
-                marks.push(self.footprint(i, radius, depth, DEBRIS));
-                tiles.deposit(to.x, to.z, mass, radius, DEBRIS);
+                let mark = self.footprint(i, radius, depth, DEBRIS);
+                tiles.fan(&mark, mass);
+                marks.push(mark);
             }
         } else if self.since_cut >= 0.12 {
             self.since_cut = 0.;
-            let radius = 0.245 + 0.072 * sin(self.age * 6. + i as f64) + 0.048 * roll;
-            let depth = (0.014 + 0.005 * roll) / (1. + self.mass * 0.15);
+            let radius = 0.385 + 0.095 * sin(self.age * 5. + i as f64) + 0.076 * roll;
+            let depth = (0.012 + 0.004 * roll) / (1. + self.mass * 0.15);
             self.cut(tiles, marks, i, snow, radius, depth);
         }
     }
@@ -393,6 +441,21 @@ mod tests {
         );
         assert!((0.01..0.16).contains(&fan));
         assert!(tiles.sluff.fingers.iter().all(|f| f.position.z > 8.));
+    }
+
+    #[test]
+    fn overlapping_noses_share_momentum_without_losing_the_load() {
+        let mut slide = Sluff::default();
+        for (i, f) in slide.fingers.iter_mut().enumerate() {
+            f.position = DVec3::X * i as f64 * 0.4;
+            f.velocity = DVec3::Z * (3. + i as f64);
+            f.mass = i as f64;
+        }
+        let momentum = |s: &Sluff| s.fingers.iter().map(|f| f.mass * f.velocity).sum::<DVec3>();
+        let before = momentum(&slide);
+        slide.join();
+        assert!(momentum(&slide).distance(before) < 1e-10);
+        assert!(slide.fingers[1].velocity.x > 0. && slide.fingers[2].velocity.x < 0.);
     }
 
     #[test]
