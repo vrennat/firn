@@ -38,6 +38,7 @@ const BINS: u64 = 256 * 4;
 const VEIL: f64 = 7.;
 
 const SOURCES: usize = 23 * 23;
+const LOADS: usize = 96;
 /// Two triangles per cell of the moving surface in `front`.
 const FRONT: u32 = 6 * 16 * 12;
 
@@ -61,6 +62,9 @@ fn loose(snow: firn_sim::snow::SurfaceDesc, exposure: f32) -> (f32, f32) {
 }
 
 pub struct Particles {
+    falling: RenderPipeline,
+    shaken: RenderPipeline,
+    loads: u32,
     rollers: RenderPipeline,
     front: RenderPipeline,
     front_shadow: RenderPipeline,
@@ -203,7 +207,7 @@ impl Particles {
         };
         let sources = buffer(
             d,
-            (1 + 3 * SOURCES + FINGERS * 2) * size_of::<Vec4>(),
+            (1 + 3 * (SOURCES + LOADS) + FINGERS * 2) * size_of::<Vec4>(),
             BufferUsages::STORAGE,
         );
         let resources = layout(
@@ -291,6 +295,9 @@ impl Particles {
             streams: 0,
             rocks: Vec::new(),
             sliding: false,
+            falling: make("falling", "falling_paint", &soft_lit, soft.clone(), None, 1),
+            shaken: make("shaken", "tumble_paint", &soft_lit, soft.clone(), None, 1),
+            loads: 0,
             rollers: make(
                 "roller",
                 "grain_paint",
@@ -495,6 +502,48 @@ impl Particles {
         );
     }
 
+    /// Just the loads still in the air, immediately before the sluff
+    /// fingers. The GPU splits them into lumps and windblown fines.
+    pub fn falling(
+        &mut self,
+        q: &Queue,
+        eye: DVec3,
+        events: &[crate::branches::Release],
+        time: f64,
+    ) {
+        self.loads = 0;
+        let mut data = Vec::new();
+        for e in events.iter().rev() {
+            let age = time - e.time;
+            if age > 4. {
+                break;
+            }
+            if age > e.flight + 0.67 || e.place.distance_squared(eye) > 65. * 65. {
+                continue;
+            }
+            let seed = (e.place.x * 15. + e.place.z * 31.).rem_euclid(177.);
+            data.push([
+                (e.at(age.min(e.flight)) - eye)
+                    .as_vec3()
+                    .extend(e.mass as f32),
+                e.wind.as_vec3().extend(age as f32),
+                Vec4::new(e.flight as f32, e.height as f32, seed as f32, 0.),
+            ]);
+            if data.len() == LOADS {
+                break;
+            }
+        }
+        if !data.is_empty() {
+            self.loads = data.len() as u32;
+            let offset = 1 + 3 * (SOURCES + LOADS - data.len());
+            q.write_buffer(
+                &self.sources,
+                (offset * size_of::<Vec4>()) as u64,
+                bytemuck::cast_slice(&data),
+            );
+        }
+    }
+
     /// The solid front, its shadow and the trailing powder read the same
     /// heads. The tiles hold the cut and the fallen debris, even on replay.
     pub fn sluff(&mut self, q: &Queue, eye: DVec3, slide: &Sluff) {
@@ -510,7 +559,7 @@ impl Particles {
         });
         q.write_buffer(
             &self.sources,
-            ((1 + 3 * SOURCES) * size_of::<Vec4>()) as u64,
+            ((1 + 3 * (SOURCES + LOADS)) * size_of::<Vec4>()) as u64,
             bytemuck::cast_slice(&data),
         );
     }
@@ -663,6 +712,12 @@ impl Particles {
         if self.streams > 0 {
             pass.set_pipeline(&self.drift);
             pass.draw_indexed(0..6, 0, 0..self.streams * 12);
+        }
+        if self.loads > 0 {
+            pass.set_pipeline(&self.falling);
+            pass.draw_indexed(0..6, 0, 0..self.loads * 24);
+            pass.set_pipeline(&self.shaken);
+            pass.draw_indexed(0..6, 0, 0..self.loads * 12);
         }
         if self.sliding {
             pass.set_pipeline(&self.tumble);

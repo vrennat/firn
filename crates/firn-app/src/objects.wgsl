@@ -13,7 +13,7 @@ struct Bent {
     at: vec4f,
     // From the trunk to the skier; angle of the branches there, rad; way round, 1 or -1.
     turn: vec4f,
-    // Where to a small plant bends, how far, rad, and how bare of snow it is.
+    // Where a small plant bends and how far, rad.
     lean: vec4f,
 }
 @group(2) @binding(8) var<uniform> brushed: array<Bent, 32>;
@@ -80,7 +80,7 @@ fn slopeOf(packed: f32) -> vec2f {
     var p: vec3f;
     var normalOut: vec3f;
     var uv: vec2f;
-    var shedAmt = 0.;
+    var bareAmount = max(atlas.z, 0.);
 
     if isImpostor {
         // 8x8 hemispherical octahedral impostor billboard facing camera from tree center.
@@ -96,14 +96,53 @@ fn slopeOf(packed: f32) -> vec2f {
     } else {
         var xz = rot * localPos.xz;
         let bend = .75 + .14 * min(windSpeed * blows, 24.);
-        let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
-            + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
+        let phase = select(atlas.w, axis.x * 3.1 + axis.y * 5.4, atlas.y == 1.);
+        let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + phase + pos.y)
+            + .35 * sin(frame.eye.w * 3.1 + phase * 1.9 + pos.y * 2.1);
         let h2 = max(0., pos.y) * max(0., pos.y);
-        let flex = vertMeta.y;
+        var flex = vertMeta.y;
+        var normal = n;
+        if flex > 1. {
+            let hinge = u32(flex);
+            flex = f32(hinge & 31u) / 31.;
+            // The full load already hangs low in the mesh.
+            if atlas.z > 0. {
+                let radial = normalize(vec2f(f32(hinge >> 18u), f32((hinge >> 12u) & 63u)) - 31.5);
+                let root = f32((hinge >> 5u) & 127u) / 127.;
+                let dir = rot * radial;
+                if atlas.z >= 2. {
+                    // Six nibbles per word, from the bottom up. A bare tip
+                    // can overshoot its resting angle as it springs back.
+                    let band = u32(root > .34) + u32(root > .61);
+                    let part = band * 4u + u32(dir.x < 0.) + 2u*u32(dir.y < 0.);
+                    let bits = select(bitcast<u32>(atlas.z), u32(atlas.w), part >= 6u);
+                    bareAmount = .1 * f32((bits >> (4u*(part%6u))) & 15u);
+                }
+                // The snow cap filled the width between sprays of needles.
+                // Leave the narrower woody rib when it falls, keeping the
+                // length along the bough and the spread of the needles.
+                if u32(vertMeta.z) != MAT_FOLIAGE {
+                    xz -= (xz - dir*dot(xz,dir)) * (.76*saturate(bareAmount));
+                }
+                let angle = bareAmount*.15;
+                let c = cos(angle);
+                let s = sin(angle);
+                let v = vec2f(dot(xz, dir), localPos.y - root);
+                xz += dir * ((c-1.)*v.x - s*v.y);
+                localPos.y = root + s*v.x + c*v.y;
+                let side = dot(n.xz, radial);
+                let flat = n.xz + radial*((c-1.)*side - s*n.y);
+                normal = vec3f(flat.x,s*side+c*n.y,flat.y);
+            }
+        } else if atlas.z >= 2. && color.w == 1. {
+            // The cap on the leader shares the top four sectors.
+            let top = vec4u(u32(atlas.w)) >> vec4u(8,12,16,20);
+            bareAmount = dot(min(vec4f(top & vec4u(15)), vec4f(10.)), vec4f(.025));
+        }
         // A branch has the length it has. Wind and skiers turn it about the trunk, most of
         // that near the root, so that no part of it is pulled away from the rest.
         let lever = length(xz);
-        var yaw = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
+        var yaw = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + phase * 2.3 + pos.x * 7. + pos.z * 5.)
             * .0052 * bend * flex * max(atlas.y, 0.) / max(lever, .12);
         var over = vec3f(0.);
         let small = 1. - smoothstep(SMALL.x, SMALL.y, origin.w);
@@ -121,13 +160,12 @@ fn slopeOf(packed: f32) -> vec2f {
                 let level = 1. - smoothstep(.8, 1.8, abs(origin.y + localPos.y * origin.w - b.at.y));
                 yaw += b.turn.z * here * level * smoothstep(0., .35, flex) * (1. - small);
                 over = vec3f(b.lean.xy, b.lean.z * small);
-                shedAmt = max(shedAmt, b.lean.w * smoothstep(.15, .65, flex));
             }
         }
         let turned = mat2x2f(cos(yaw), sin(yaw), -sin(yaw), cos(yaw));
         xz = turned * xz;
-        let flat = turned * (rot * n.xz);
-        normalOut = vec3f(flat.x, n.y, flat.y);
+        let flat = turned * (rot * normal.xz);
+        normalOut = vec3f(flat.x, normal.y, flat.y);
         let sway = osc * .0045 * bend * h2 * atlas.y;
         let windLean = windVec * (blows * blows * .0013 * h2 * max(atlas.y, 0.));
         var stands = vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y);
@@ -150,7 +188,7 @@ fn slopeOf(packed: f32) -> vec2f {
         if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
         uv = vec2f(localPos.y * origin.w, origin.w);
     }
-    let bare = saturate(max(max(atlas.z, 0.), shedAmt)) * step(.85, color.w);
+    let bare = saturate(bareAmount) * step(.85, color.w);
     let tint = mix(color.rgb, vec3f(.012, .074, .056), bare);
     // From 2 up it is not snow that lies on it but how much it shines.
     let metal = color.w >= 2.;
@@ -161,7 +199,7 @@ fn slopeOf(packed: f32) -> vec2f {
         p,
         normalOut,
         tint,
-        vec4f(shine, saturate(max(max(atlas.z, 0.), shedAmt)), snow, max(-color.w, 0.)),
+        vec4f(shine, saturate(bareAmount), snow, max(-color.w, 0.)),
         axis.zw,
         uv,
         vec3f(axis.xy, atlas.x),

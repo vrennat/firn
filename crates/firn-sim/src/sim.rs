@@ -35,18 +35,30 @@ pub struct Setup {
     pub seed: u64,
     /// What the weather does during the run.
     pub sky: Outlook,
+    /// Share of the branches left bare by the weather before the run.
+    pub branch_loss: f32,
 }
 
 impl Setup {
     /// A run in this weather.
     pub fn in_weather(ski: SkiPreset, weather: &WeatherPreset) -> Self {
         let air = Air::of(weather);
+        // Snow on needles is lost to thaw and shaken off by wind. Count the
+        // last two days of actual precipitation (mm water equivalent).
+        let mut load = 0.;
+        for h in weather.hours.iter().rev().take(48).rev() {
+            let thaw = smoothstep(-3., 1., h.air);
+            let wind = smoothstep(4., 17., h.wind);
+            load = clamp(load + h.precip * (1. - thaw) / 12., 0., 1.)
+                * (1. - 0.30 * thaw - 0.20 * wind);
+        }
         Self {
             ski,
             wind: air.mean,
             gusts: air.gusts,
             seed: air.seed,
             sky: weather.sky,
+            branch_loss: (1. - load) as f32,
         }
     }
 
@@ -178,6 +190,9 @@ struct MarkState {
 
 #[derive(Clone, Debug)]
 pub struct Sim {
+    /// The trunk struck this tick. Even a fall which skips the brush
+    /// response can shake off the load of snow.
+    pub struck_tree: Option<crate::terrain::Obstacle>,
     pub tiles: SnowTiles,
     pub spray: Spray,
     pub marks: Marks,
@@ -230,6 +245,7 @@ impl Sim {
     ) -> Self {
         let solver = SolverTuning::default();
         let mut sim = Self {
+            struck_tree: None,
             tiles: SnowTiles::default(),
             spray: Spray::default(),
             marks: Marks::default(),
@@ -448,6 +464,7 @@ impl Sim {
     /// Advances one millisecond.
     pub fn step(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
         self.snapshot.events.clear();
+        self.struck_tree = None;
         self.snapshot.tick += 1;
         self.snapshot.time = self.snapshot.tick as f64 * TICK;
         if self.snapshot.tick.is_multiple_of(16) {
@@ -755,6 +772,7 @@ impl Sim {
             || s.control.sense.lean.abs() > 1.35
             || s.grind.blow > s.grind.tune.trip;
         let contact = contact::collide(terrain, s, &self.falls, self.snapshot.time);
+        self.struck_tree = contact.trunk;
         fell |= contact.fall;
         if fell {
             if let Some(trick) = s.tricks.cut(&s.tune.tricks) {

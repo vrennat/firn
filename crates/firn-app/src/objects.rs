@@ -246,6 +246,7 @@ impl Objects {
         skier_hip: DVec3,
         skier_vel: DVec3,
         branch_hits: &[(DVec3, f32)],
+        canopy: &crate::branches::Canopy,
         air: &Air,
         time: f64,
     ) {
@@ -319,15 +320,11 @@ impl Objects {
                     } else {
                         (yaw, -1.)
                     };
+                    let [lower, upper] = canopy.crown(o, time, layer >= 0.);
                     batches[shape * 4 + k].push([
                         p.extend(scale),
                         Vec4::new(a.cos(), a.sin(), low, high),
-                        Vec4::new(
-                            layer,
-                            f32::from(tree),
-                            f32::from(tree && o.variant.is_multiple_of(13)),
-                            if tree { yaw } else { 0. },
-                        ),
+                        Vec4::new(layer, f32::from(tree), lower, upper),
                     ]);
                 }
                 low = high;

@@ -3,10 +3,8 @@ mod contact;
 use crate::{camera::View, character::Bone, ride::Ride};
 use firn_sim::{
     air::WAVES,
-    math::{Pcg32, smoothstep},
+    math::smoothstep,
     snapshot::Snapshot,
-    snow::{Parcel, Thrown},
-    terrain::ObstacleKind,
     weather::{Now, outlook::SEA},
 };
 use wgpu::*;
@@ -327,8 +325,6 @@ pub struct Renderer {
     pub fill_ms: f64,
     sky_lut: (f32, [Vec4; 32]),
     dof: [f32; 2],
-    /// Decaying snow-on-lens boost from brushing snow-laden pine boughs at speed.
-    branch_glass: f32,
 }
 /// Plants and poles that the skier touched since the last frame: where each stands, and
 /// how hard. Leaning ones are touched far from their foot.
@@ -354,54 +350,6 @@ fn brushed(s: &Snapshot, world: Option<&firn_world::World>) -> Vec<(glam::DVec3,
 
 /// So much murk hides the sun that nothing has a shadow. The end of `veiled` in light.wgsl.
 const SHADOWLESS: f32 = 0.7;
-
-/// Snow that comes off a branch: `mass` kg at a place, on its way with `velocity`.
-fn shed(time: f64, at: DVec3, velocity: DVec3, mass: f64, wide: f64) -> (f64, Thrown) {
-    let edge = [at - DVec3::X * wide, at + DVec3::X * wide];
-    let parcel = Parcel {
-        position: at,
-        velocity,
-        mass,
-        density: 110.,
-        age: 0.,
-    };
-    let thrown = Thrown {
-        parcel,
-        edge,
-        previous_edge: edge,
-        span: 0.04,
-    };
-    (time, thrown)
-}
-
-/// The front of a gust shakes powder out of the trees it goes through. Asked of each
-/// tree four times a second, whatever the frame rate.
-fn shaken(ride: &Ride, s: &Snapshot, since: f64, out: &mut Vec<(f64, Thrown)>) {
-    const OFTEN: f64 = 0.25;
-    let step = (s.time / OFTEN).floor();
-    if step == (since / OFTEN).floor() || ride.air().mean.length() * ride.air().swell(s.time) < 4. {
-        return;
-    }
-    let air = ride.air();
-    let mut left = 4;
-    ride.hill.forest(s.com.x, s.com.z, 55., &mut |o| {
-        if o.kind != ObstacleKind::Tree || left == 0 {
-            return;
-        }
-        let wind = air.at(o.position, s.time);
-        let rising = wind.length() - air.at(o.position, s.time - OFTEN).length();
-        let chance = 0.03 * (wind.length() - 11.) * rising.max(0.);
-        let mut rng = Pcg32::new(o.position.x.to_bits() ^ step.to_bits(), 0x5348);
-        if rng.unit() < chance {
-            left -= 1;
-            let up = DVec3::Y * o.height * rng.range(0.35, 0.8);
-            let out_there = wind.normalize_or_zero() * 0.12 * o.height;
-            let velocity = wind * 0.55 - DVec3::Y * 0.6;
-            let at = o.position + up + out_there;
-            out.push(shed(s.time, at, velocity, 0.9, 0.1 * o.height));
-        }
-    });
-}
 
 impl Renderer {
     pub fn new(g: &Gpu, format: TextureFormat) -> Self {
@@ -519,7 +467,6 @@ impl Renderer {
             fill_ms: 0.,
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
             dof: [0., 0.],
-            branch_glass: 0.,
         }
     }
     /// Forgets the last skier, so that the next starts with cloth at rest.
@@ -745,74 +692,32 @@ impl Renderer {
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
         let branch_hits = brushed(s, ride.hill.world());
-        let mut branch_shed: Vec<(f64, Thrown)> = Vec::new();
-        if let Some((_, _, last)) = self.history {
-            shaken(ride, s, last, &mut branch_shed);
-        }
-        let (hill, live_tiles, spray) = ride.snow();
-        let replaying = override_tiles.is_some();
-        let tiles = override_tiles.unwrap_or(live_tiles);
-        self.particles.sluff(&g.queue, view.eye, &tiles.sluff);
-        // Interactive tree branch powder dump, snow deposit, and lens snow flakes.
-        for ev in &s.events {
-            if let firn_sim::snapshot::SimEvent::BranchBrush {
-                position,
-                intensity,
-                ..
-            } = *ev
-            {
-                let amp = intensity as f32;
-                // A knee-high plant can flick some snow up at the skis, but
-                // only a faceful of branches leaves snow on the lens.
-                let high = position.y >= s.pelvis.p.y;
-                if high {
-                    self.branch_glass = (self.branch_glass + amp * 0.42).min(0.85);
-                }
-                let intensity = if high { intensity } else { intensity * 0.2 };
-                let clumps = (3 + (amp * 4.0) as usize).min(7);
-                for c in 0..clumps {
-                    let a = c as f64 * 2.39996 + s.time * 7.0;
-                    let spread = glam::DVec3::new(
-                        a.cos() * 0.45,
-                        0.25 + (c % 3) as f64 * 0.28,
-                        a.sin() * 0.45,
-                    );
-                    let pos = position + spread;
-                    let vel = s.velocity * 0.32
-                        + glam::DVec3::new(
-                            a.cos() * 1.4,
-                            -0.4 + (c % 2) as f64 * 0.6,
-                            a.sin() * 1.4,
-                        );
-                    branch_shed.push(shed(s.time, pos, vel, 0.45 * intensity, 0.22));
-                }
-                if high && !replaying {
-                    tiles.deposit(position.x, position.z, 0.8 * intensity, 0.35, 160.0);
-                }
-            }
-        }
-        self.particles.emit(&g.queue, hill, spray, s.time);
-        self.particles
-            .emit_timed(&g.queue, hill, sprayed.into_iter());
-        if !branch_shed.is_empty() {
-            self.particles
-                .emit_timed(&g.queue, hill, branch_shed.into_iter());
-        }
-        self.particles.land(&g.queue, hill, s);
-        let skier_hip = s.pelvis.p;
+        let glass = ride.canopy.glass(s.time);
+        let loads = ride.canopy.through(s.time);
+        self.particles.falling(&g.queue, view.eye, loads, s.time);
+        self.trails.fallen(loads, s.time, moved);
         self.objects.update(
             g,
             view.eye,
             view.direction,
             seen,
-            hill,
+            &*ride.hill,
             self.pose.origin,
-            skier_hip,
+            s.pelvis.p,
             s.velocity,
             &branch_hits,
+            &ride.canopy,
             &air,
             s.time,
         );
+        let (hill, live_tiles, spray) = ride.snow();
+        let replaying = override_tiles.is_some();
+        let tiles = override_tiles.unwrap_or(live_tiles);
+        self.particles.sluff(&g.queue, view.eye, &tiles.sluff);
+        self.particles.emit(&g.queue, hill, spray, s.time);
+        self.particles
+            .emit_timed(&g.queue, hill, sprayed.into_iter());
+        self.particles.land(&g.queue, hill, s);
         let own = self.model.take().unwrap_or_else(|| self.own());
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
@@ -850,10 +755,6 @@ impl Renderer {
         let step = self.history.map(|(_, _, time)| (s.time - time) as f32);
         if let Some(dt) = step.filter(|dt| (0.0..0.5).contains(dt)) {
             self.particles.blown += wind.xz() * f64::from(dt);
-            self.branch_glass *= (-dt * 1.15).exp();
-            if self.branch_glass < 0.005 {
-                self.branch_glass = 0.0;
-            }
         }
         self.history = Some((vp, view.eye, s.time));
         if self.sky_lut.0 != sun.y {
@@ -1077,7 +978,7 @@ impl Renderer {
                 lens,
                 shutter,
                 stops: view.shot.stops as f32,
-                glass: (view.shot.glass as f32).max(self.branch_glass),
+                glass: (view.shot.glass as f32).max(glass),
                 optics: view.shot.optics as f32,
                 white: {
                     // Under cloud a little of the cold stays.
@@ -1103,37 +1004,6 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_gust_shakes_some_snow_out_of_a_wood_and_a_breeze_none() {
-        use firn_sim::{sim::Setup, terrain::Terrain as _};
-        let shaken_in_a_minute = |wind: f64| {
-            let world = firn_world::World::build(firn_world::mountain("firn").unwrap()).unwrap();
-            let mut wood = DVec3::ZERO;
-            world.forest(1300., 2100., 400., &mut |o| wood = o.position);
-            let spawn = crate::ride::drop_spawn(&world, 0).unwrap();
-            let setup = Setup {
-                wind: DVec3::new(0.6, 0., 0.8) * wind,
-                gusts: 0.6,
-                ..Default::default()
-            };
-            let (skier, snow) = Default::default();
-            let ride = Ride::real_mountain(world, spawn, setup, skier, snow);
-            let mut s = ride.snapshot().clone();
-            s.com = wood;
-            let mut out = vec![];
-            for frame in 1..60 * 60 {
-                let since = s.time;
-                s.time = f64::from(frame) / 60.;
-                shaken(&ride, &s, since, &mut out);
-            }
-            out.len()
-        };
-        assert_eq!(shaken_in_a_minute(3.), 0);
-        let falls = shaken_in_a_minute(13.);
-        println!("{falls} falls of snow in a minute");
-        assert!((60..500).contains(&falls), "{falls}");
-    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

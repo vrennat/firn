@@ -419,6 +419,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                     let r = r * rng.range(0.74, 1.13) as f32;
                     let w = r * rng.range(0.21, 0.35) as f32;
                     let bare = rng.unit() < [0.18, 0.31, 0.12][shape];
+                    let first = m.vertices.len();
                     let card_layer = if bare {
                         2.0
                     } else if shape == 1 {
@@ -536,6 +537,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                             0.18,
                         );
                     }
+                    crate::branches::hinge(&mut m.vertices[first..], dir, y + 0.24 * r);
                 }
                 ring(
                     &mut m,

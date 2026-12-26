@@ -7,7 +7,10 @@ use glam::{DVec2, DVec3, Vec3Swizzles, Vec4};
 
 use crate::character::springs::DampedSpring1;
 
-/// So many move at once, or are bare of snow for a while.
+mod snow;
+pub(crate) use snow::{Canopy, Release};
+
+/// So many plants can be swaying from contact at once.
 const MOST: usize = 32;
 /// Two reports from closer together than this are about the same plant, m.
 const SAME: f64 = 0.75;
@@ -22,8 +25,6 @@ const LEAN: f64 = 1.1;
 /// How fast a branch is out of the way, 1/s, and how it swings back: 1/s and damping.
 const PUSHED: f64 = 28.;
 const SWINGS: [f64; 2] = [11.5, 0.28];
-/// Snow falls off within the first, s, and is back between the other two.
-const BARE: [f64; 3] = [0.16, 8., 14.];
 /// The middle of a skier is below the hips by this, m.
 const MIDDLE: f64 = 0.1;
 
@@ -36,7 +37,7 @@ pub struct Bent {
     /// Direction from the trunk to the skier, angle of the branches there about the
     /// trunk, rad, and the way round that the skier goes: 1 or -1.
     turn: Vec4,
-    /// Direction in which a small plant bends, and how far, rad. How bare it is.
+    /// Direction in which a small plant bends, and how far, rad.
     lean: Vec4,
 }
 
@@ -46,8 +47,7 @@ pub type Uniform = [Bent; MOST];
 struct Brushed {
     foot: DVec3,
     amp: f64,
-    /// First and last report, s.
-    since: f64,
+    /// Last report, s.
     last: f64,
     toward: DVec2,
     way: DVec2,
@@ -87,7 +87,6 @@ impl Branches {
         self.list.push(Brushed {
             foot,
             amp,
-            since: time,
             last: time,
             toward: DVec2::X,
             way: DVec2::X,
@@ -100,8 +99,7 @@ impl Branches {
     /// Moves them all on to `time`, for a skier with the hips at `hip`.
     pub fn step(&mut self, hip: DVec3, velocity: DVec3, time: f64) {
         // Back to the start, or to an earlier moment of a replay.
-        self.list
-            .retain(|b| time >= b.last && time - b.last < BARE[2]);
+        self.list.retain(|b| time >= b.last && time - b.last < 2.);
         let dt = (time - self.time).clamp(0., 0.1);
         self.time = time;
         for b in &mut self.list {
@@ -128,22 +126,26 @@ impl Branches {
     pub fn uniform(&self, eye: DVec3) -> Uniform {
         let mut all = Uniform::default();
         for (to, b) in all.iter_mut().zip(&self.list) {
-            let [soon, from, until] = BARE;
-            let gone = ((self.time - b.since) / soon).clamp(0., 1.);
-            let back = ((self.time - b.last - from) / (until - from)).clamp(0., 1.);
             let [toward, way] = [b.toward, b.way].map(|v| v.as_vec2());
             *to = Bent {
                 at: (b.foot - eye).as_vec3().extend(1.),
                 turn: Vec4::new(toward.x, toward.y, b.turn.pos as f32, b.round as f32),
-                lean: Vec4::new(
-                    way.x,
-                    way.y,
-                    b.lean.pos as f32,
-                    (gone * (1. - back) * b.amp) as f32,
-                ),
+                lean: Vec4::new(way.x, way.y, b.lean.pos as f32, 0.),
             };
         }
         all
+    }
+}
+
+/// Pack the root and direction once per bough so the cards, the needles
+/// and the pad of snow turn together, even on a sector boundary. Share the
+/// flex channel (24 exact integer bits) with the existing wind response.
+pub(crate) fn hinge(vertices: &mut [crate::mesh::PropVertex], dir: glam::Vec3, y: f32) {
+    let axis = |x: f32| ((x + 1.) * 31.5).round() as u32;
+    let pivot =
+        (axis(dir.x) << 18) | (axis(dir.z) << 12) | (((y * 127.).round() as u32).min(127) << 5);
+    for v in vertices {
+        v.meta[1] = (pivot | (31. * v.meta[1]).round() as u32) as f32;
     }
 }
 
