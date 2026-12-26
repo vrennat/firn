@@ -22,6 +22,12 @@ impl Gpu {
     ) -> Result<Self, String> {
         let adapter = instance
             .request_adapter(&RequestAdapterOptions {
+                // A PC can have a slow graphics chip beside the fast card.
+                power_preference: if cfg!(any(target_os = "macos", target_arch = "wasm32")) {
+                    PowerPreference::None
+                } else {
+                    PowerPreference::HighPerformance
+                },
                 compatible_surface: surface,
                 ..Default::default()
             })
