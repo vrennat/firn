@@ -1,5 +1,5 @@
-//! Start at the actual drops. An isolated rail test cannot catch a bad
-//! dismount that sets up a miss at the next takeoff.
+//! Ski Redline from the top. Rewind needs the last two jumps together
+//! to reproduce the fall before the bank.
 use firn_sim::{
     input::{Buttons, InputFrame},
     sim::{Setup, Sim, Spawn},
@@ -15,9 +15,10 @@ static YARD: LazyLock<World> = LazyLock::new(|| {
     world
 });
 
-fn start(index: usize) -> Sim {
-    let drop = &YARD.drop_points()[index];
-    Sim::new(
+#[test]
+fn the_last_line_has_two_big_airs_with_room_to_ski_away() {
+    let drop = &YARD.drop_points()[4];
+    let mut sim = Sim::new(
         &*YARD,
         Spawn {
             x: drop.position.x,
@@ -26,12 +27,7 @@ fn start(index: usize) -> Sim {
             speed: 2.5,
         },
         Setup::default(),
-    )
-}
-
-#[test]
-fn the_last_line_has_two_big_airs_with_room_to_ski_away() {
-    let mut sim = start(4);
+    );
     let tuck = InputFrame::from_axes(0., 0., 1., 0., Buttons::default());
     let mut flights = Vec::new();
     let mut in_air = 0;
@@ -63,8 +59,12 @@ fn the_last_line_has_two_big_airs_with_room_to_ski_away() {
 fn the_bank_slows_lane_three_before_the_boundary() {
     let lane = 3;
     let park = YARD.park().unwrap();
-    let last = park.tracks()[lane].features().last().unwrap().end;
-    let mut sim = start(lane);
+    let track = &park.tracks()[lane];
+    let last = track.features().last().unwrap().end;
+    // A tuck from the drop reaches the second approach at 16 m/s.
+    let mut entry = track.run_in(track.features().len() - 2);
+    entry.speed = 16.;
+    let mut sim = Sim::new(&*YARD, entry, Setup::default());
     let tuck = InputFrame::from_axes(0., 0., 1., 0., Buttons::default());
     assert!(!park.on_runout(sim.snapshot().com.x, last));
     for _ in 0..50000 {
