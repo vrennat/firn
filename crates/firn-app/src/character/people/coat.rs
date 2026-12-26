@@ -156,17 +156,27 @@ impl Coat {
             self.collar.girth * TAU,
         ];
         let mut out = Piece::from_skin(&skin, |p| self.chart(form, p), &round, corner);
-        out.rim(&skin, &beyond, [0.007, 0.045], |p, n, lining| {
-            let mut c = self.corner(form, p, n, self.chart(form, p));
-            if lining {
-                c.slot = Slot::Lining;
-                c.open = 0.4;
-                (c.second, c.trim) = (-0.2, -0.2);
-            }
-            c.seam = 0.2;
-            c.loose = 0.1;
-            c
-        });
+        // One looks deep into the collar of a skier without a neck warmer.
+        for (neck, deep) in [(true, 0.090), (false, 0.045)] {
+            let edge = |p: Vec3| {
+                if (p.y > 1.5) == neck {
+                    beyond(p)
+                } else {
+                    -0.02
+                }
+            };
+            out.rim(&skin, &edge, [0.007, deep], |p, n, lining| {
+                let mut c = self.corner(form, p, n, self.chart(form, p));
+                if lining {
+                    c.slot = Slot::Lining;
+                    c.open = 0.4;
+                    (c.second, c.trim) = (-0.2, -0.2);
+                }
+                c.seam = 0.2;
+                c.loose = 0.1;
+                c
+            });
+        }
         if matches!(detail, Detail::Close | Detail::Near) {
             self.fittings(form, &mut out);
         }
@@ -453,7 +463,7 @@ fn trunk(form: &Form, worn_pack: bool) -> Tube {
         own.side = own
             .side
             .max(mix(0., 0.218 + 0.03 * form.girth.max(0.), hips));
-        own.front = own.front.max(mix(0., 0.132, hips));
+        own.front = own.front.max(mix(0., 0.138, hips));
         own.back = own.back.max(mix(0., 0.164, hips));
         // Elastic in the hem.
         let gather = 0.008 * bump((y - 0.885) / 0.035);
@@ -483,10 +493,10 @@ fn trunk(form: &Form, worn_pack: bool) -> Tube {
     for s in SIDES {
         // From the armpit across the chest and down to the belt.
         for (k, (deg, y, w, h)) in [
-            (20., 1.30, 0.034, 0.0185),
-            (26., 1.20, 0.038, 0.0220),
-            (48., 1.135, 0.036, 0.0210),
-            (78., 1.13, 0.034, 0.0185),
+            (20., 1.30, 0.031, 0.0225),
+            (26., 1.20, 0.034, 0.0265),
+            (48., 1.135, 0.033, 0.0250),
+            (78., 1.13, 0.031, 0.0225),
         ]
         .into_iter()
         .enumerate()
@@ -507,8 +517,8 @@ fn trunk(form: &Form, worn_pack: bool) -> Tube {
                 at(s * (104. + 5. * j), 1.38 - 0.03 * k as f32),
                 at(s * (138. + 8. * j), 1.26 - 0.055 * k as f32),
                 -s * 0.014,
-                (0.017, 0.032),
-                (0.013, 0.019),
+                (0.017, 0.030),
+                (0.014, 0.024),
             ));
         }
     }

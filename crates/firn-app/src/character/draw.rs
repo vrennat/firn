@@ -120,6 +120,9 @@ pub struct Skiers {
     /// Draws the skiers of [`people`] in place of those of [`wear`]. `PEOPLE=1`
     /// in the environment turns them on for a run or a capture.
     pub people: Option<Dress>,
+    /// For a picture of all levels: whoever comes after the player's own is a
+    /// level simpler than the one before.
+    pub parade: bool,
 }
 
 /// A skier fits in a ball of this size around the hips, m.
@@ -170,6 +173,7 @@ impl Skiers {
             places: vec![],
             count: 0,
             people: std::env::var_os("PEOPLE").map(|_| Dress::default()),
+            parade: false,
         }
     }
 
@@ -216,7 +220,11 @@ impl Skiers {
                 continue;
             }
             let far = at.length() / zoom.max(0.1);
-            let level = SIMPLER.iter().filter(|&&d| far > d).count();
+            let level = if self.parade {
+                index.saturating_sub(1).min(3)
+            } else {
+                SIMPLER.iter().filter(|&&d| far > d).count()
+            };
             place.detail = Detail::ALL[level];
             let now = i == 0 || spare > 0;
             if place.dress(&g.device, skier, self.people, now) {

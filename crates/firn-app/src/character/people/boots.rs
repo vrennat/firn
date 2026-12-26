@@ -179,14 +179,30 @@ pub fn make(form: &Form, detail: Detail) -> Piece {
         for (y, z, lean, on_shell) in BUCKLES {
             let field = |q: Vec3| if on_shell { shell(q) } else { cuff.away(q) };
             let mut part = Piece::default();
+            // A band of plastic from the lever to its catch.
+            let strap: Vec<Vec3> = (0..7)
+                .map(|i| {
+                    let x = 0.034 - 0.011 * i as f32;
+                    Vec3::new(x, y - 0.45 * x.abs() * lean.abs(), z - 0.9 * x.abs())
+                })
+                .collect();
+            part.band(
+                &field,
+                &strap,
+                |_| 0.0068,
+                0.0032,
+                false,
+                |q, n, _| {
+                    let mut c = hard(q, n, Slot::Buckle);
+                    if on_shell {
+                        c.hold = Hold::one(foot);
+                    }
+                    c.trim = 0.2;
+                    c
+                },
+            );
             for (dx, half, lift, slot) in [
                 (0.026, Vec3::new(0.021, 0.0095, 0.0035), 0.004, Slot::Buckle),
-                (
-                    0.000,
-                    Vec3::new(0.016, 0.0060, 0.0030),
-                    0.0065,
-                    Slot::Buckle,
-                ),
                 (
                     -0.026,
                     Vec3::new(0.017, 0.0080, 0.0028),

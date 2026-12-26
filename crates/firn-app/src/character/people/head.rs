@@ -20,10 +20,10 @@ fn on_head(p: Vec3, n: Vec3, slot: Slot) -> Corner {
 
 /// Centres of the vents on the left half: across, along, half length.
 const VENTS: [(f32, f32, f32); 4] = [
-    (0.026, 0.062, 0.020),
-    (0.030, -0.004, 0.024),
-    (0.030, -0.075, 0.022),
-    (0.066, 0.020, 0.024),
+    (0.022, 0.066, 0.025),
+    (0.027, 0.000, 0.030),
+    (0.024, -0.075, 0.027),
+    (0.060, 0.026, 0.031),
 ];
 
 pub fn helmet_away(p: Vec3) -> f32 {
@@ -141,7 +141,7 @@ pub fn helmet(detail: Detail) -> Piece {
                         Vec3::new(s * (x + 0.10 * t * long), 1.86, z + t * long)
                     })
                     .collect();
-                let half = |t: f32| 0.0064 * (1. - (2. * t - 1.).powi(4) * 0.55);
+                let half = |t: f32| 0.0062 * (1. - (2. * t - 1.).powi(2) * 0.85).sqrt();
                 out.band(&helmet_away, &slot, half, 0.0006, false, |p, n, _| {
                     let mut c = on_head(p, n, Slot::Head);
                     (c.second, c.open, c.snow) = (0.2, 0.35, 0.1);

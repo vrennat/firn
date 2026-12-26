@@ -260,7 +260,7 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, w: f32, away: f32) -> vec3f {
     let arch = .1402 + .0066 * sin(min(max(along, 0.) * 2.2, 1.55)) - .0045 * smoothstep(.62, 1., along) + .0014 * woman;
     let thick = mix(.0047, .0034, woman) * mix(1., .42, saturate(along)) * smoothstep(-.06, .08, along);
     let strand = noise(vec2f(x * 900. + uv.y * 700., uv.y * 420. - x * 260.));
-    let brow = front * smoothstep(1.02, .88, along) * smoothstep(-.0010, .0020, thick - abs(uv.y - arch) + .0018 * (strand - .5) * fine);
+    let brow = front * smoothstep(1.02, .88, along) * smoothstep(-.08, .02, along) * smoothstep(-.0010, .0020, thick - abs(uv.y - arch) + .0018 * (strand - .5) * fine);
     let hair = mix(m.trim, m.main * .30, .25);
     c = mix(c, hair, .74 * brow * mix(1., .78 + .3 * strand, fine));
     // Lashes thicken the edge of the upper lid.
@@ -541,13 +541,15 @@ struct Shade {
     var gloss = saturate(m.gloss);
     let seam = abs(t.edge.z);
     if m.seam > 0. {
-        // A dark join with a row of stitches beside it.
+        // A dark join with a row of stitches beside it. The new people tell the
+        // sides apart, and have the row on one of them.
         let join = inside(m.seam * .5 - seam, line.z) * saturate(1.6 - w * 260.);
         dye *= 1. - .62 * join;
         if weave == SHELL || weave == NYLON || weave == LEATHER {
             let run = abs(fract((t.cloth.x + t.cloth.y) / .0085) - .5) * 2.;
-            let stitch = inside(.0007 - abs(seam - .0042), line.z) * step(.35, run) * saturate(1.4 - w * 700.);
-            dye = mix(dye, dye * .45 + .22, stitch);
+            let row = step(0., t.edge.z);
+            let stitch = row * inside(.0006 - abs(seam - .0042), line.z) * step(.35, run) * saturate(1.4 - w * 700.);
+            dye = mix(dye, dye * .62 + .12, stitch);
         }
     }
     if weave == LOCKS {

@@ -370,7 +370,7 @@ impl Skin {
                         + k[9];
                     let long = p.distance_squared(q);
                     let turned = 1. - self.n[v as usize].dot(self.n[u as usize]);
-                    let cost = (bent.abs() + long * (0.0025 + 0.02 * turned)) * weight[v as usize];
+                    let cost = (bent.abs() + long * (0.0025 + 0.04 * turned)) * weight[v as usize];
                     if cost < best.0 {
                         best = (cost, u);
                     }
@@ -404,7 +404,11 @@ impl Skin {
                         .max((new[2] - new[1]).length_squared())
                         .max((new[0] - new[2]).length_squared());
                     let area = b.length();
-                    a.dot(b) > 0.5 * a.length() * area && area > 0.16 * edge
+                    // It still faces the way the surface does at its corners.
+                    let faces = tri
+                        .iter()
+                        .all(|&i| b.dot(self.n[if i == v { u } else { i } as usize]) > 0.2 * area);
+                    a.dot(b) > 0.5 * a.length() * area && area > 0.18 * edge && faces
                 });
                 if !fine {
                     continue;

@@ -220,7 +220,7 @@ impl Form {
     pub fn skirt_hold(&self, p: Vec3) -> Hold {
         let front = step(-0.11, 0.06, p.z + 0.03);
         let down = step(1.06, 0.88, p.y);
-        let thigh = down * mix(0.20, 0.72, front);
+        let thigh = down * mix(0.20, 0.80, front);
         let left = step(-0.075, 0.075, p.x);
         let own = Hold::of(&[
             (Bone::Pelvis, 1. - thigh),
@@ -299,7 +299,7 @@ impl Form {
         // Cloth sags between two lifted thighs.
         let lap = 0.55 * step(0.085, 0.01, p.x.abs()) * step(0.70, 0.80, p.y) * front;
         let own = Hold::of(&pull).mix(Hold::one(Bone::Pelvis), lap);
-        own.mix(self.skirt_hold(p), step(0.86, 0.95, p.y))
+        own.mix(self.hem_hold(p), step(0.79, 0.895, p.y))
     }
 
     /// Share of the shin in what moves the cuff of a boot and the cloth over

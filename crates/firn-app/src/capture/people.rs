@@ -7,7 +7,8 @@
 //! middle of getting up. 16 has a man and a woman of two builds each, 17 twelve
 //! sides, 18 the four levels of detail. An `s` behind a number is the same in
 //! the shade. `ONLY=1,6,12` draws a few of them, `HIGH=1000` sets the height,
-//! and `sheet.png` has all of them.
+//! and `sheet.png` has all of them. `TIMES=1` measures instead what a frame costs
+//! with the skier of the wardrobe and with the new one, in turn.
 use super::{Gpu, Renderer, Ride, read_pixels, save, skier::Scene};
 use crate::camera::View;
 use crate::character::look::{Body, Dye, Look, Part};
@@ -280,6 +281,9 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
     let only = std::env::var("ONLY").ok();
     let wanted = |n: &str| only.as_ref().is_none_or(|o| o.split(',').any(|k| k == n));
     super::daylight(&mut renderer);
+    if std::env::var_os("TIMES").is_some() {
+        return times(gpu, renderer);
+    }
     let high = number("HIGH", 1000);
     let cell = [high * 4 / 5, high];
     let studio = Studio::new(gpu, cell.map(|n| n as u32));
@@ -369,6 +373,7 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
                 })
                 .collect();
             // The player's own stands out of the picture.
+            renderer.skiers.parade = number == "18";
             let mut far = own.clone();
             far.pose.origin += away;
             let mut view = view;
@@ -391,6 +396,7 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
             wide.push((number, size, pixels));
         }
         renderer.others.clear();
+        renderer.skiers.parade = false;
     }
     let rows = taken.len().div_ceil(ACROSS) + wide.len();
     let mut sheet = Wall::new([cell[0] * ACROSS, cell[1] * rows]);
@@ -406,6 +412,49 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
     }
     sheet.save(&out.join("sheet.png"))?;
     println!("{}", out.join("sheet.png").display());
+    Ok(())
+}
+
+/// Median and 95th percentile of the graphics card's time, old and new in turns.
+fn times(gpu: &Gpu, mut renderer: Renderer) -> Result<(), String> {
+    let studio = Studio::new(gpu, [1600, 1000]);
+    let target = studio.texture.create_view(&Default::default());
+    renderer.wear(&man());
+    let Scene {
+        mut ride, snapshot, ..
+    } = Scene::new("glide", &mut renderer)?;
+    let wait = || {
+        let done = gpu.device.poll(PollType::wait_indefinitely());
+        done.map(drop).map_err(|e| e.to_string())
+    };
+    for name in ["behind", "quarter", "head"] {
+        let view = Scene::looking(&snapshot, &*ride.hill, name)?;
+        let mut all: [Vec<f32>; 2] = Default::default();
+        for turn in 0..16 {
+            let new = turn % 2;
+            renderer.skiers.people = (new == 1).then(Dress::default);
+            // Clothes are made and buffers have settled before it counts.
+            for frame in 0..50 {
+                renderer.timer = crate::timing::Timer::new(&gpu.device);
+                renderer.draw(gpu, &target, [1600, 1000], &mut ride, &snapshot, view);
+                wait()?;
+                let mut timer = renderer.timer.take().ok_or("no clock")?;
+                timer.resolve_ready(gpu);
+                wait()?;
+                all[new].extend(timer.span_ms().filter(|_| frame >= 10));
+            }
+        }
+        for (who, times) in ["wardrobe", "people"].iter().zip(&mut all) {
+            times.sort_by(f32::total_cmp);
+            let at = |share: usize| times.get(times.len() * share / 100).copied();
+            println!(
+                "{name}, {who}: {} frames, median {:.3} ms, 95 % {:.3} ms",
+                times.len(),
+                at(50).unwrap_or(0.),
+                at(95).unwrap_or(0.)
+            );
+        }
+    }
     Ok(())
 }
 
