@@ -400,7 +400,7 @@ pub(super) fn run(
         let along = (-DVec3::Y).reject_from(n).normalize();
         let at = start + along * super::trails::env("ALONG", 16.);
         let eye = at
-            + n * 7.5
+            + n * super::trails::env("HEIGHT", 7.5)
             + along * 4.
             + DVec3::Y.cross(along).normalize() * super::trails::env("SIDE", 6.);
         let view = View {

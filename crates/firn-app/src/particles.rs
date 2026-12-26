@@ -39,7 +39,7 @@ const VEIL: f64 = 7.;
 
 const SOURCES: usize = 23 * 23;
 /// Two triangles per cell of the moving surface in `front`.
-const FRONT: u32 = 6 * 24 * 18;
+const FRONT: u32 = 6 * 16 * 12;
 
 /// Threshold in m/s and the share of fines the wind can lift. The blended
 /// surface has no layer bond, so use its hardness as a proxy (weather/wind.rs).
@@ -61,6 +61,7 @@ fn loose(snow: firn_sim::snow::SurfaceDesc, exposure: f32) -> (f32, f32) {
 }
 
 pub struct Particles {
+    rollers: RenderPipeline,
     front: RenderPipeline,
     front_shadow: RenderPipeline,
     tumble: RenderPipeline,
@@ -284,6 +285,14 @@ impl Particles {
             streams: 0,
             rocks: Vec::new(),
             sliding: false,
+            rollers: make(
+                "roller",
+                "grain_paint",
+                &lit,
+                HDR.into(),
+                Some((CompareFunction::GreaterEqual, true)),
+                4,
+            ),
             front: make(
                 "front",
                 "front_paint",
@@ -296,7 +305,7 @@ impl Particles {
                 d,
                 &module,
                 Some(&unlit),
-                "front",
+                "front_shadow",
                 None,
                 &[],
                 Some((CompareFunction::GreaterEqual, true)),
@@ -607,6 +616,8 @@ impl Particles {
         pass.set_pipeline(&self.grain);
         pass.draw_indexed_indirect(&self.indirect, 20);
         if self.sliding {
+            pass.set_pipeline(&self.rollers);
+            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 72);
             pass.set_pipeline(&self.front);
             pass.draw(0..FRONT, 0..FINGERS as u32);
         }

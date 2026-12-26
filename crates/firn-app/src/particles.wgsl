@@ -421,15 +421,15 @@ fn driftHeight(p: vec2f) -> f32 {
     let far = max(abs(p.x), abs(p.y));
     var l = 0;
     while l < 9 && far > 54. * frame.levels[l].z {l++;}
-    return slopeHeight(p,l);
+    return slopeSample(p,l).x;
 }
 
-fn slopeHeight(p: vec2f, l: i32) -> f32 {
+fn slopeSample(p: vec2f, l: i32) -> vec3f {
     let level = frame.levels[l];
     let texel = (frame.eye.xz + p - .025) / level.z;
     let cell = round(texel);
     let base = textureLoad(terrain, vec2i(cell) & vec2i(127), l, 0);
-    return base.x + level.w + dot(base.yz, (texel-cell)*level.z);
+    return vec3f(base.x + level.w + dot(base.yz, (texel-cell)*level.z),base.yz);
 }
 
 // Three broken ribbons start at different times. Each has four links so
@@ -517,7 +517,7 @@ fn slopeHeight(p: vec2f, l: i32) -> f32 {
 // Clip rings are centred ahead of the eye. A front passing behind it
 // must change rings before any vertex samples the opposite, wrapped edge.
 // Otherwise even an offscreen triangle can throw a long shadow.
-fn slideBed(p: vec2f) -> f32 {
+fn slideBed(p: vec2f) -> vec3f {
     let world = frame.eye.xz + p;
     var l = 0;
     while l < 9 {
@@ -526,75 +526,123 @@ fn slideBed(p: vec2f) -> f32 {
         if all(abs(local) < vec2f(54.)) {break;}
         l++;
     }
-    return slopeHeight(p,l) + dug(world,l);
+    let sample = slopeSample(p,l);
+    return vec3f(sample.x + dug(world,l),sample.yz);
 }
 
-// A short, broken wave of snow. Use the very same surface in the
-// near shadow map and in the four-sample opaque pass.
+// A small swell under the clods. Both the height and its gradient
+// vanish at the margins. The clods ride the same moving surface.
+fn swell(uv: vec2f, phase: f32, t: f32) -> f32 {
+    let x = uv.x;
+    let y = uv.y + .10 * sin(5.*x + phase + t*2.);
+    let wave = 7.*y - 6.*t + phase;
+    let roll = .85 + .23*sin(wave + 2.*sin(6.*x)) + .16*sin(14.*x + wave*.7);
+    let r = vec2f(x, y);
+    let fall = 1. - smoothstep(.02, .93, dot(r,r));
+    return roll * fall * fall;
+}
+
 struct Front {
     @builtin(position) pos: vec4f,
     @location(0) p: vec3f,
-    @location(1) roll: vec2f,
+    @location(1) slope: vec2f,
     @location(2) height: f32,
-    @location(3) normal: vec3f,
-}
-
-fn rollHeight(uv:vec2f, phase:f32, t:f32) -> f32 {
-    let x = uv.x;
-    let y = uv.y + .22*x*x + .12*sin(6.*x+phase+t*3.) + .056*sin(13.*x-t*4.);
-    let wave = y*9. - 7.*t + phase + 1.75*sin(5.*x+phase);
-    let crust = .12*sin(wave) + .098*sin(x*14.+wave*.6) + .046*sin(3.*wave+x*21.);
-    let side = 1.-smoothstep(.28, .95, abs(x)+.06*sin(wave+phase));
-    let curl = smoothstep(-.87,.19,y)*(1.-smoothstep(.32,.85,y));
-    return side*curl*(1.+crust);
 }
 
 @vertex fn front(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Front {
-    let at = arrayLength(&sources) - 6u + id*2u;
-    let head = sources[at];
-    if head.w <= 0. {return Front(hidden(), vec3f(0.), vec2f(0.), 0., vec3f(0.));}
-    let v = sources[at+1u].xyz;
-    let along = normalize(v.xz + vec2f(.0001, 0.));
-    let across = vec2f(-along.y, along.x);
-    // 24 by 18 quads. Roll curls of loose snow up the back and
-    // over the steep downhill edge. The margins sink into the bed.
-    let cell = vec2u((i/6u)%24u, i/144u);
-    let corner = array<vec2u,6>(vec2u(0,0),vec2u(1,0),vec2u(1,1),
-        vec2u(0,0),vec2u(1,1),vec2u(0,1))[i%6u];
-    let uv = vec2f(cell+corner)/vec2f(12., 9.) - 1.;
-    let phase = f32(id)*2.39;
-    let t = frame.eye.w;
-    let size = min(1., sqrt(head.w*.115));
-    let span = vec2f(.50+.28*size, .47+.22*size);
-    let rise = (.228+.116*size)*smoothstep(0.,1.1,head.w);
-    let h = rise * rollHeight(uv,phase,t);
-    let xz = head.xz + across*(span.x*uv.x) + along*(span.y*uv.y-.09);
-    // Smooth the faces over a palm's width but keep the small breaks in
-    // the silhouette. The velocity follows the tangent of the bed.
-    let dx = vec2f(.092,0.);
-    let slope = vec2f(rollHeight(uv+dx,phase,t)-rollHeight(uv-dx,phase,t),
-        rollHeight(uv+dx.yx,phase,t)-rollHeight(uv-dx.yx,phase,t))*rise/(span*.184);
-    let lean = across*slope.x + along*(slope.y+v.y/max(.1,length(v.xz)));
-    let normal = normalize(vec3f(-lean.x,1.,-lean.y));
-    let bed = slideBed(xz);
-    let p = vec3f(xz.x,bed+h-.044,xz.y);
-    return Front(onScreen(p),p,uv-vec2f(0.,t*.76)+phase,h,normal);
+    return waveVertex(i,id,false);
 }
 
-@fragment fn front_paint(f: Front) -> @location(0) vec4f {
-    let normal = normalize(cross(dpdy(f.p), dpdx(f.p)));
-    let n = normalize(mix(select(normal, -normal, normal.y < 0.),f.normal,.72));
-    let grain = textureSample(crumbs, wrap, f.roll*.72);
-    let lit = softSunlight(f.p, n, .65);
-    let sky = frame.ambient.rgb*skyOn(n) +
-        vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*daylight();
-    let white = vec3f(dot(frame.direct.rgb, vec3f(.3,.5,.2)));
-    let key = mix(frame.direct.rgb,white,.42) * sunOn(dot(n,frame.sun.xyz)) * lit;
-    let foot = smoothstep(.10,.34,f.height);
-    let snow = vec3f(.89,.972,1.) * (sky+key+warmLamps(f.p,n,.07));
-    // The base gets more bounce on an overcast or shaded slope.
-    let tone = mix(mix(.65,.46,lit),1.07,foot)*(.89+.16*grain.x+.1*grain.y);
-    return vec4f(air(f.p,snow*tone), 0.);
+@vertex fn front_shadow(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> @builtin(position) vec4f {
+    return waveVertex(i,id,true).pos;
+}
+
+fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
+    let at = arrayLength(&sources) - 6u + id*2u;
+    let head = sources[at];
+    if head.w <= 0. {return Front(hidden(),vec3f(0.),vec2f(0.),0.);}
+    let along = normalize(sources[at+1u].xz + vec2f(.0001,0.));
+    let across = vec2f(-along.y, along.x);
+    let cell = vec2u((i/6u)%16u, i/96u);
+    let corner = array<vec2u,6>(vec2u(0,0),vec2u(1,0),vec2u(1,1),
+        vec2u(0,0),vec2u(1,1),vec2u(0,1))[i%6u];
+    let uv = vec2f(cell+corner)/vec2f(8.,6.) - 1.;
+    let size = min(1.,sqrt(head.w*.12));
+    let offset = uv * vec2f(.89,.79) * (.68+.32*size);
+    let h = .19*size*swell(uv,f32(id)*2.39,frame.eye.w);
+    let xz = head.xz + across*offset.x + along*(offset.y-.09);
+    let bed = slideBed(xz);
+    let rise = select(h, .6*h-.065, shadow);
+    let p = vec3f(xz.x,bed.x+rise,xz.y);
+    return Front(onScreen(p),p,bed.yz,h);
+}
+
+@fragment fn front_paint(f: Front) -> Paint {
+    let face = normalize(cross(dpdy(f.p),dpdx(f.p)));
+    let ground = normalize(vec3f(-f.slope.x,1.,-f.slope.y));
+    let weight = smoothstep(.005,.14,f.height);
+    let n = normalize(mix(ground,select(face,-face,face.y<0.),weight*.65));
+    // Let the actual bed show through the thinning edge. The same
+    // powder albedo, diffuse sun and bounced skylight as snow.wgsl.
+    let samples = covered(weight,hash(floor(f.pos.xy)));
+    if samples == 0u {discard;}
+    let lit = softSunlight(f.p,n,.5);
+    let sky = frame.ambient.rgb*skyOn(n)
+        + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*daylight();
+    let key = frame.direct.rgb * sunOn(dot(n,frame.sun.xyz)) * lit;
+    let snow = vec3f(.89,.972,1.)*(sky+key+warmLamps(f.p,n,.07));
+    return Paint(vec4f(air(f.p,snow*(1.-.12*weight)),0.),samples);
+}
+
+// Turn over loose chips as the sliding snow runs beneath them. Keep
+// only the large ones in the distance. Reuse the spray clod painter.
+@vertex fn roller(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Speck {
+    let finger = id / 72u;
+    let at = arrayLength(&sources) - 6u + 2u*finger;
+    let head = sources[at];
+    let seed = fract((f32(id)+.5)*vec3f(.7548777,.5698403,.4142136));
+    let thin = max(.55*frame.effects.w, smoothstep(10.,25.,length(head.xyz)));
+    if head.w <= 0. || seed.x < .74*thin {
+        return Speck(hidden(),vec2f(0.),vec3f(0.),vec3f(0.));
+    }
+    let velocity = sources[at+1u].xz;
+    let along = normalize(velocity + vec2f(.0001,0.));
+    let across = vec2f(-along.y,along.x);
+    let cycle = seed.y + frame.eye.w*(1.2+seed.z*1.5);
+    let age = fract(cycle);
+    let random = fract(seed*vec3f(43.3,19.7,71.5) + floor(cycle)*vec3f(.39,.61,.77));
+    let size = min(1.,sqrt(head.w*.12));
+    let radius = (.015+.052*seed.x*seed.x)*(.7+.3*size);
+    let side = (random.y-.5)*1.41 + (random.z-.5)*age*.26;
+    // A few clods shed speed and settle. The derivative of the lag
+    // reaches the speed of the front, leaving these at rest in the cut.
+    let shed = random.x < .27;
+    let seconds = 1./(1.2+seed.z*1.5);
+    let slowing = max(0.,age-.25);
+    let drift = min(slowing,.50);
+    let lag = select(.33*age,length(velocity)*seconds*(drift*drift+slowing-drift),shed);
+    let off = vec2f(side,.42-.61*random.z) * (.68+.32*size) - vec2f(0.,lag);
+    let xz = head.xz + across*off.x + along*(off.y-.09);
+    let bed = slideBed(xz);
+    let uv = off / (vec2f(.89,.79)*(.68+.32*size));
+    let h = .19*size*swell(uv,f32(finger)*2.39,frame.eye.w);
+    // One ballistic hop and a shorter rebound before settling.
+    let flight = .18+.18*random.x;
+    let time = age*seconds;
+    let hop = select(time,time-flight,time>flight);
+    let duration = select(flight,flight*.48,time>flight);
+    let bounce = 4.905*hop*max(0.,duration-hop);
+    let p = vec3f(xz.x,bed.x+h+radius*.42+bounce*size,xz.y);
+    let turn = seed.y*6.28 + (random.x-.5)*14.*age*(2.-age);
+    let axis = vec2f(cos(turn),sin(turn));
+    let q = QUAD[i];
+    let local = axis*q.x + vec2f(-axis.y,axis.x)*q.y*(.66+.34*random.y);
+    let corner = p+radius*(local.x*normalize(frame.inverse[0].xyz)+local.y*normalize(frame.inverse[1].xyz));
+    let face = normalize(vec3f(-bed.y,1.,-bed.z) + vec3f(axis.x,.1,axis.y)*.9);
+    let lit = openSun(p);
+    let color = snowLight(face,lit,0.,.03,.09) * (.72+.33*random.z);
+    let cover = smoothstep(0.,.09,age)*(1.-smoothstep(.78,1.,age))*smoothstep(0.,1.,head.w);
+    return Speck(onScreen(corner),q,air(p,color),vec3f(cover,random.x,1.));
 }
 
 // Fines loft behind the rolling front, lose height and settle in its wake.
@@ -608,12 +656,12 @@ fn rollHeight(uv:vec2f, phase:f32, t:f32) -> f32 {
     let seed = fract(f32(id)*vec3f(.618034,.41421,.7398)+.31);
     let age = fract(seed.y+frame.eye.w*(1.32+.2*seed.z));
     let size = .55 + .45*min(1.,sqrt(.12*head.w));
-    let back = (.56+age*min(2.75,.61*length(v.xz)))*size;
-    let offset = across*((seed.x-.5)*size*(.85+.60*age))-along*back;
+    let back = (-.12+age*age*min(3.65,.81*length(v.xz)))*size;
+    let offset = across*((seed.x-.5)*size*(1.13+.46*age))-along*back;
     let xz = head.xz+offset;
     let r = (.22+.29*age+.16*seed.z)*size;
     let h = (.12+.20*sin(3.14*age)+.12*seed.x-.10*age)*size;
-    let p = vec3f(xz.x,slideBed(xz)+h,xz.y);
+    let p = vec3f(xz.x,slideBed(xz).x+h,xz.y);
     let q = QUAD[i];
     let turn = seed.x*6.+age;
     let tangent = vec2f(cos(turn),sin(turn));
@@ -623,8 +671,8 @@ fn rollHeight(uv:vec2f, phase:f32, t:f32) -> f32 {
     let bed = normalize(vec3f(-grid.lean.x,1.,-grid.lean.y));
     let color = snowLight(bed,lit,0.,.92,.8)+through(p,lit)*.45;
     let opacity = smoothstep(0.,1.8,head.w)*smoothstep(1.,2.5,length(p));
-    let veil = .25*smoothstep(0.,.18,age)*(1.-smoothstep(.22,1.,age));
-    return Drift(onScreen(corner),q,seed.xy*13.+q*.42,vec4f(air(p,color*1.14),opacity*veil));
+    let veil = .20*smoothstep(0.,.10,age)*(1.-smoothstep(.22,1.,age));
+    return Drift(onScreen(corner),q,seed.xy*13.+q*.42,vec4f(air(p,color*1.13),opacity*veil));
 }
 
 @fragment fn tumble_paint(t:Drift) -> @location(0) vec4f {
