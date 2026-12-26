@@ -17,11 +17,12 @@
 //! 6. Predictive pole plants (before `SimEvent::EdgeChange`) pinned to snow,
 //!    plus natural trailing pole swing.
 //! 7. Breathing & contact-force micro-shake layers.
-//! 8. Frame-rate-independent spring chains for scarf, hood, and jacket hem.
+//! 8. Clothes and hair in the wind (`cloth.rs`, `hair.rs`).
 //! 9. Flexing skis (attached or detached) + 0.15 s ragdoll blend + snow cling.
 
 use core::f64::consts::PI;
 
+use firn_sim::air::Air;
 use firn_sim::math::{Pose, look_rotation, smoothstep};
 use firn_sim::ski::{SkiPreset, SkiShape};
 use firn_sim::snapshot::{
@@ -35,12 +36,13 @@ use crate::mesh::SkinPose;
 
 use super::CharacterTuning;
 use super::clear::{self, Thick};
+use super::cloth::Cloth;
 use super::fall::Strap;
 use super::flight::Flight;
 use super::hair::Hair;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
-use super::look::Body;
+use super::look::{Body, Look};
 use super::plant::{Hold, Plant};
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, limb_frame};
 use super::slide;
@@ -74,7 +76,9 @@ pub struct AnimDiagnostics {
 pub struct Animator {
     tuning: CharacterTuning,
     skeleton: Skeleton,
-    body: Body,
+    look: Look,
+    /// The wind of the run.
+    pub air: Air,
     skis: SkiPreset,
     initialized: bool,
     prev_tick: u64,
@@ -121,9 +125,7 @@ pub struct Animator {
     pole_springs: [DampedSpring3; 2],
     pole_plants: [Plant; 2],
     pole_axes: [Option<DVec3>; 2],
-    scarf_springs: [DampedSpring3; 4],
-    hood_springs: [DampedSpring3; 2],
-    hem_springs: [DampedSpring3; 4],
+    cloth: Cloth,
     hair: Hair,
     flight: Flight,
     /// How each hand is turned against its forearm.
@@ -150,8 +152,10 @@ impl Animator {
         let default_leg_d = (skeleton.thigh_len + skeleton.shank_len) * tuning.cruise_leg_ratio;
         Self {
             tuning: tuning.clone(),
+            cloth: Cloth::new(&Look::default(), &skeleton),
             skeleton,
-            body: Body::default(),
+            look: Look::default(),
+            air: Air::default(),
             skis: SkiPreset::AllMountain,
             initialized: false,
             prev_tick: 0,
@@ -191,14 +195,6 @@ impl Animator {
             ],
             pole_plants: [Plant::default(); 2],
             pole_axes: [None; 2],
-            scarf_springs: [DampedSpring3::new(DVec3::new(0.15, -0.65, -0.74).normalize()); 4],
-            hood_springs: [DampedSpring3::new(DVec3::new(0.0, -0.62, -0.78).normalize()); 2],
-            hem_springs: [
-                DampedSpring3::new(DVec3::new(0.0, -0.95, 0.30).normalize()),
-                DampedSpring3::new(DVec3::new(0.0, -0.95, -0.30).normalize()),
-                DampedSpring3::new(DVec3::new(0.30, -0.95, 0.0).normalize()),
-                DampedSpring3::new(DVec3::new(-0.30, -0.95, 0.0).normalize()),
-            ],
             hair: Hair::default(),
             flight: Flight::default(),
             wrists: [DQuat::from_rotation_x(WRIST_REST); 2],
@@ -223,18 +219,29 @@ impl Animator {
         self.skis
     }
 
-    /// Gives the skier another body. Movement goes on where it was.
+    /// Dresses the skier. Movement goes on where it was.
+    pub fn wear(&mut self, look: &Look) {
+        self.fit(look.body);
+        let styles = |look: &Look| look.parts.map(|part| part.style);
+        if styles(&self.look) != styles(look) {
+            self.cloth = Cloth::new(look, &self.skeleton);
+        }
+        self.look = *look;
+    }
+
+    /// Gives the skier another body.
     pub fn fit(&mut self, body: Body) {
-        if self.body != body {
-            self.body = body;
+        if self.look.body != body {
+            self.look.body = body;
             self.hair = Hair::default();
             self.fit_skeleton();
+            self.cloth = Cloth::new(&self.look, &self.skeleton);
         }
     }
 
     fn fit_skeleton(&mut self) {
         let ski = SkiShape::preset(self.skis);
-        self.skeleton = Skeleton::fitted([ski.tail(), ski.tip()], self.body);
+        self.skeleton = Skeleton::fitted([ski.tail(), ski.tip()], self.look.body);
     }
 
     /// A snapshot names no preset, but every preset has a length of its own.
@@ -388,6 +395,10 @@ impl Animator {
         // 2. Build procedural skiing skeleton poses.
         let mut world = [RigidTransform::IDENTITY; BONE_COUNT];
         self.solve_skiing_pose(snapshot, view, dt, raw_boot_d, raw_boot_y, &mut world);
+        let skel = &self.skeleton;
+        let cloth = (self.cloth).step(skel, &mut world, snapshot, &self.air, view.ground);
+        let wind = self.cloth.over_head();
+        (self.hair).solve(skel, &mut world, wind, -self.filtered_accel, dt);
 
         // 3. Always drive skis from snapshot.skis (supports flexing & detached skis).
         self.solve_skis(snapshot, &mut world, dt);
@@ -417,6 +428,7 @@ impl Animator {
                 .map(|ski| if ski.attached { 0. } else { fetching as f32 }),
             packed_snow: self.packed_snow as f32,
             snow_cling: self.snow_cling as f32,
+            cloth,
         }
     }
 
@@ -1508,9 +1520,6 @@ impl Animator {
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q);
         }
         self.flight.reaches(shortfall, dt);
-
-        // --- 5. SPRING BONES: SCARF, HOOD, JACKET HEM ---
-        self.solve_spring_chains(snapshot, dt, world);
     }
 
     fn update_pole_plant_triggers(&mut self, snapshot: &Snapshot, dt: f64, speed: f64, tuck: f64) {
@@ -1550,147 +1559,6 @@ impl Animator {
         if let Some(side) = trigger_side {
             self.pole_plants[side] = Plant::Reach(0.);
             self.plant_cooldown = 0.55;
-        }
-    }
-
-    fn solve_spring_chains(
-        &mut self,
-        snapshot: &Snapshot,
-        dt: f64,
-        world: &mut [RigidTransform; BONE_COUNT],
-    ) {
-        let skel = &self.skeleton;
-        let t = snapshot.time;
-        let speed = snapshot.velocity.length();
-        let wind_world = -snapshot.velocity;
-        let inertia_world = -self.filtered_accel;
-
-        // --- Scarf chain (Scarf0..Scarf3) ---
-        let scarf_bones = [Bone::Scarf0, Bone::Scarf1, Bone::Scarf2, Bone::Scarf3];
-        let mut parent_b = Bone::Spine3;
-        for (i, &bone) in scarf_bones.iter().enumerate() {
-            let parent_tf = world[parent_b.idx()];
-            let anchor_p = parent_tf.point(skel.local_offset(parent_b, bone));
-
-            let sag = -0.35 - 0.18 * i as f64;
-            let rest_local = DVec3::new(0.18 - 0.02 * i as f64, sag, -0.78).normalize();
-            let wind_local = parent_tf.q.conjugate() * wind_world;
-            let accel_local = parent_tf.q.conjugate() * inertia_world;
-            let grav_local = parent_tf.q.conjugate() * DVec3::NEG_Y;
-
-            let flutter_amp = (speed / (speed + 6.0)) * (0.14 + 0.10 * i as f64);
-            let wave = (t * (8.5 + speed * 0.45) - i as f64 * 1.25).sin();
-            let lift = (speed / (speed + 12.0)) * 0.12 * i as f64;
-            let flutter = DVec3::new(
-                wave * flutter_amp,
-                wave.abs() * flutter_amp * 0.35 + lift,
-                0.0,
-            );
-
-            let desired_dir = (rest_local * 0.78
-                + grav_local * (0.62 - 0.10 * (speed / (speed + 10.0)))
-                + wind_local * (0.055 * (1.0 + 0.30 * i as f64))
-                + accel_local * 0.025
-                + flutter)
-                .normalize_or_zero();
-            let clamped_dir = clamp_dir_cone(desired_dir, rest_local, skel.limits.scarf_max_angle);
-
-            substep_spring(
-                &mut self.scarf_springs[i],
-                clamped_dir,
-                self.tuning.scarf_omega,
-                self.tuning.scarf_zeta,
-                dt,
-            );
-            let cur_dir = clamp_dir_cone(
-                self.scarf_springs[i].pos.normalize_or_zero(),
-                rest_local,
-                skel.limits.scarf_max_angle,
-            );
-            let rot_delta = DQuat::from_rotation_arc(rest_local, cur_dir);
-            world[bone.idx()] = RigidTransform::new(anchor_p, parent_tf.q * rot_delta);
-            parent_b = bone;
-        }
-
-        self.hair.solve(skel, world, wind_world, inertia_world, dt);
-
-        // --- Hood chain (Hood0..Hood1) ---
-        let hood_bones = [Bone::Hood0, Bone::Hood1];
-        let mut hood_parent = Bone::Spine3;
-        for (i, &bone) in hood_bones.iter().enumerate() {
-            let parent_tf = world[hood_parent.idx()];
-            let anchor_p = parent_tf.point(skel.local_offset(hood_parent, bone));
-
-            let rest_local = DVec3::new(0.0, -0.60, -0.80).normalize();
-            let wind_local = parent_tf.q.conjugate() * wind_world;
-            let accel_local = parent_tf.q.conjugate() * inertia_world;
-            let grav_local = parent_tf.q.conjugate() * DVec3::NEG_Y;
-
-            let desired =
-                (rest_local * 1.1 + grav_local * 0.35 + wind_local * 0.025 + accel_local * 0.018)
-                    .normalize_or_zero();
-            let clamped = clamp_dir_cone(desired, rest_local, skel.limits.hood_max_angle);
-
-            substep_spring(
-                &mut self.hood_springs[i],
-                clamped,
-                self.tuning.hood_omega,
-                self.tuning.hood_zeta,
-                dt,
-            );
-            let cur = clamp_dir_cone(
-                self.hood_springs[i].pos.normalize_or_zero(),
-                rest_local,
-                skel.limits.hood_max_angle,
-            );
-            let rot_delta = DQuat::from_rotation_arc(rest_local, cur);
-            world[bone.idx()] = RigidTransform::new(anchor_p, parent_tf.q * rot_delta);
-            hood_parent = bone;
-        }
-
-        // --- Jacket Hem (HemFront, HemBack, HemLeft, HemRight) ---
-        let hem_specs: [(Bone, DVec3); 4] = [
-            (Bone::HemFront, DVec3::new(0.0, -0.95, 0.30).normalize()),
-            (Bone::HemBack, DVec3::new(0.0, -0.95, -0.30).normalize()),
-            (Bone::HemLeft, DVec3::new(0.30, -0.95, 0.0).normalize()),
-            (Bone::HemRight, DVec3::new(-0.30, -0.95, 0.0).normalize()),
-        ];
-        let hem_base_tf = blend_rigid(world[Bone::Pelvis.idx()], world[Bone::Spine1.idx()], 0.30);
-        let wind_s1 = hem_base_tf.q.conjugate() * wind_world;
-        let accel_s1 = hem_base_tf.q.conjugate() * inertia_world;
-        let grav_s1 = hem_base_tf.q.conjugate() * DVec3::NEG_Y;
-
-        // In the air the wind gets under the jacket, lifts it and shakes it.
-        let blown = self.flight.wind() * smoothstep(8., 30., speed);
-        let [lift, shake, open] = self.tuning.hem_wind;
-        let hem_most = skel.limits.hem_max_angle.min(0.20 + open * blown);
-        for (i, &(bone, rest_local)) in hem_specs.iter().enumerate() {
-            let anchor_p = hem_base_tf.point(skel.local_offset(Bone::Pelvis, bone));
-            let beat = (t * (15. + 0.5 * speed) + 1.7 * i as f64).sin()
-                + 0.6 * (t * (23. + 0.7 * speed) - 2.3 * i as f64).sin();
-            let flap = rest_local.with_y(0.) * (beat * shake * blown);
-            let desired = (rest_local * 1.5
-                + grav_s1 * 0.20
-                + wind_s1 * (0.010 + lift * blown)
-                + accel_s1 * 0.008
-                + flap)
-                .normalize_or_zero();
-            let clamped = clamp_dir_cone(desired, rest_local, hem_most);
-
-            substep_spring(
-                &mut self.hem_springs[i],
-                clamped,
-                self.tuning.hem_omega,
-                self.tuning.hem_zeta,
-                dt,
-            );
-            let cur = clamp_dir_cone(
-                self.hem_springs[i].pos.normalize_or_zero(),
-                rest_local,
-                hem_most,
-            );
-            let rot_delta = DQuat::from_rotation_arc(rest_local, cur);
-            world[bone.idx()] = RigidTransform::new(anchor_p, hem_base_tf.q * rot_delta);
         }
     }
 
@@ -1806,27 +1674,6 @@ fn blend_rigid(a: RigidTransform, b: RigidTransform, t: f64) -> RigidTransform {
     let qa = a.q;
     let qb = if qa.dot(b.q) < 0.0 { -b.q } else { b.q };
     RigidTransform::new(a.p.lerp(b.p, t), qa.slerp(qb, t))
-}
-
-fn clamp_dir_cone(dir: DVec3, rest: DVec3, max_angle: f64) -> DVec3 {
-    let r = rest.normalize_or_zero();
-    if r.length_squared() < 1e-9 {
-        return DVec3::NEG_Y;
-    }
-    let d = dir.normalize_or_zero();
-    if d.length_squared() < 1e-9 {
-        return r;
-    }
-    let cos_a = d.dot(r).clamp(-1.0, 1.0);
-    let angle = cos_a.acos();
-    if angle <= max_angle {
-        return d;
-    }
-    let axis = r.cross(d);
-    if axis.length_squared() < 1e-12 {
-        return r;
-    }
-    DQuat::from_axis_angle(axis.normalize(), max_angle) * r
 }
 
 fn quat_to_yxz_pitch_yaw_roll(q: DQuat) -> (f64, f64, f64) {

@@ -861,9 +861,4 @@ impl Flight {
         let (search, share) = self.search;
         Some(head + to.lerp(search * to.length(), share))
     }
-
-    /// How much the wind of the flight gets under the clothes, 0 to 1.
-    pub fn wind(&self) -> f64 {
-        self.aloft * smoothstep(0.15, 0.9, self.time)
-    }
 }

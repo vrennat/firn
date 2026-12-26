@@ -105,7 +105,12 @@ impl Default for Partner {
 impl Partner {
     pub fn wear(&mut self, look: Look) {
         self.look = look;
-        self.animator.fit(look.body);
+        self.animator.wear(&look);
+    }
+
+    /// The wind of the run, which moves their clothes as well.
+    pub fn wind(&mut self, air: firn_sim::air::Air) {
+        self.animator.air = air;
     }
 
     /// Whether the pose goes on from the last one. Others are left out.

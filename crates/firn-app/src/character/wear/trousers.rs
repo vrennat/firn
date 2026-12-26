@@ -113,10 +113,14 @@ pub(super) const STYLES: &[Style] = &[
 /// Height of the crotch on the 1.80 m skier.
 const CROTCH: f32 = 0.905;
 
+/// Whether a style reaches up over the chest.
+pub(super) fn bib(style: u8) -> bool {
+    CUTS[usize::from(style).min(CUTS.len() - 1)].bib
+}
+
 /// Whether the trousers reach up over the jacket.
 pub(super) fn bib_over(m: &Maker<'_>) -> bool {
-    CUTS[usize::from(m.choice(Part::Trousers).style)].bib
-        && m.choice(Part::Jacket).style == jacket::UNDER_BIB
+    bib(m.choice(Part::Trousers).style) && m.choice(Part::Jacket).style == jacket::UNDER_BIB
 }
 
 fn sew(m: &mut Maker<'_>, cut: &Cut) {

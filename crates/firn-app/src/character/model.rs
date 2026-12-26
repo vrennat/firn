@@ -43,8 +43,15 @@ impl Model {
         }
         let mut standing = sim.snapshot().clone();
         standing.events.clear();
+        let mut animator = Animator::new(&Default::default());
+        // A breeze from ahead and a little from the side.
+        animator.air = firn_sim::air::Air {
+            mean: DVec3::new(-2.2, 0., -3.4),
+            gusts: 0.7,
+            seed: 5,
+        };
         Self {
-            animator: Animator::new(&Default::default()),
+            animator,
             standing,
             skis,
         }
@@ -53,7 +60,7 @@ impl Model {
     /// The skier `dt` seconds on, in the middle of a block of snow at `at` and
     /// turned by `turn` radians from +Z toward +X.
     pub fn show(&mut self, look: &Look, dt: f64, at: DVec3, turn: f64) -> Shown {
-        self.animator.fit(look.body);
+        self.animator.wear(look);
         self.standing.time += dt;
         let ground = |_: f64, _: f64| 0.;
         let view = AnimView {
