@@ -394,8 +394,9 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
         .50 * wet + .10 * crust,
         .15 + .05 * powder + .22 * crust + .42 * wet + .06 * wind - .10 * a.w,
     ) * vec4f(vec3f(smoothed), 1. - .65 * a.y) * seen;
+    // Up to about 40 degrees the view from above alone will do: it stretches by a third.
     var face = pow(abs(n), vec3f(6.));
-    face = max(face / (face.x + face.y + face.z) - .06, vec3f(0.));
+    face = max(face / (face.x + face.y + face.z) - .28, vec3f(0.));
     face /= face.x + face.y + face.z;
     var rise = vec3f(0.);
     for (var i = 0; i < 3; i++) {
@@ -463,7 +464,9 @@ fn surfaceColor(t:Tile)->vec4f{
     let ribFilter=1. - smoothstep(.65, 3.12, fwidth(lines) + shutter);
     // Filter out the metre-scale material classification before it
     // turns into isolated flecks. The archive still records long tracks.
-    let svf=terrainSky(t.p);
+    let land=terrainMap4(t.p);
+    let svf=skyPast(land);
+    let open=sunPast(t.p,land);
     let far=smoothstep(70.,175.,dist);
     let dx=dpdx(t.p);
     let dy=dpdy(t.p);
@@ -471,7 +474,7 @@ fn surfaceColor(t:Tile)->vec4f{
     var landscape=vec3f(0.);
     if far>0. {
         let n=normalize(normalize(t.normal)-fresh.tilt);
-        let lit=terrainLight(t.p)*pastWalls;
+        let lit=open*pastWalls;
         let bounce=frame.ambient.rgb*svf*(.10+1.05*skyOn(n));
         let key=frame.direct.rgb*lit*sunOn(dot(n,sun));
         let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.24,.16,.08);
@@ -621,7 +624,7 @@ fn surfaceColor(t:Tile)->vec4f{
         * smoothstep(.22, -.78, sin(lines + .68 * sign(sunAcrossCord)));
     shade *= cordShadow;
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
-    let lit = softSunlight(t.p, n, deep) * shade;
+    let lit = sunThrough(t.p, n, deep, open) * shade;
     let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .16, deep) * cavity);
     let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
     let light = frame.direct.rgb * glow;

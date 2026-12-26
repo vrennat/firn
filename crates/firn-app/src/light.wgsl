@@ -316,18 +316,19 @@ fn terrainMap4(p:vec3f)->vec4f{
 fn terrainMap(p:vec3f)->vec3f{
     return terrainMap4(p).xyz;
 }
-fn terrainSky(p:vec3f)->f32{
-    return mix(.48,1.03,terrainMap4(p).w);
-}
+fn terrainSky(p:vec3f)->f32{return skyPast(terrainMap4(p));}
 // Sun that a curved wall gets past the walls around it. The wide shadow map is
 // too coarse for their long straight edges, and they are not in it. Everything
 // else leaves this at 1.
 var<private> pastWalls: f32 = 1.;
 fn terrainLight(p:vec3f)->f32{
-    let veil=veiled();
-    if veil==1. {return 1.;}
-    return mix((1.-terrainMap(p).x)*cloudShade(p),1.,veil);
+    if veiled()==1. {return 1.;}
+    return sunPast(p,terrainMap4(p));
 }
+// How much of the sky and of the sun gets past the mountain, and the sun past the
+// clouds, for those who have the `terrainMap4` of a point.
+fn skyPast(land:vec4f)->f32{return mix(.48,1.03,land.w);}
+fn sunPast(p:vec3f,land:vec4f)->f32{return mix((1.-land.x)*cloudShade(p),1.,veiled());}
 // 1 where no tree grows on the mountain, so none do around it either.
 fn bareLand()->f32{return select(0.,step(.99,frame.look.w),frame.baked.z>0. && frame.look.w>=0.);}
 // How much higher trees grow here than on the first mountain, m.
@@ -371,7 +372,7 @@ fn crag(w: vec3f, n: vec3f, dx: vec3f, dy: vec3f) -> Crag {
     let uy = dot(dy, dip);
     let thin = min(length(dx), length(dy));
     // Which way each plane faces keeps the scale in metres round a couloir.
-    let k = smoothstep(.33, .67, n.z * n.z / max(n.x * n.x + n.z * n.z, .0001));
+    let k = smoothstep(.42, .58, n.z * n.z / max(n.x * n.x + n.z * n.z, .0001));
     let seen = shown(thin, vec4f(90., 16., 2.6, .4));
     var bold = 1.;
     var rise = vec3f(0.);
@@ -428,7 +429,7 @@ fn held(c: Crag, n: vec3f, blown: f32) -> f32 {
 
 // The land beyond the reach of the snow under foot.
 fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f,rock:f32,blown:f32,dx:vec3f,dy:vec3f)->vec3f{
-    if rock<=0. || n.y>.93 {return snow;}
+    if rock<=0. || n.y>.89 {return snow;}
     let c=crag(w,n,dx,dy);
     let facing=saturate(dot(c.n,frame.sun.xyz));
     let bounce=frame.ambient.rgb*(.94+.65*c.n.y);
@@ -436,7 +437,7 @@ fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f,rock:f32,blown:f32,dx:vec3f,dy:
     // Snow on a rough face takes the light of the rock below it.
     let soft=1.+rock*(.55*lit*(facing-saturate(dot(n,frame.sun.xyz)))+.10*c.high);
     let face=mix(snow*soft,stone(c)*(bounce+key),bared(c,n,rock,blown));
-    return mix(face,snow,smoothstep(.86,.93,n.y));
+    return mix(face,snow,smoothstep(.81,.89,n.y));
 }
 
 fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
@@ -535,10 +536,11 @@ const POISSON8 = array<vec2f, 8>(
 fn sunlight(p: vec3f, n: vec3f) -> f32 {return softSunlight(p,n,0.);}
 // Light seeps through the lip of a powder trench. `soft` blurs its edge by
 // about the 5 cm the walls themselves are good for.
-fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {
+fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {return sunThrough(p,n,soft,terrainLight(p));}
+// The same where `baked` of the sun gets past the mountain and the clouds.
+fn sunThrough(p: vec3f, n: vec3f, soft: f32, baked: f32) -> f32 {
     let veil=veiled();
     if veil==1. {return 1.;}
-    let baked=terrainLight(p);
     // In the shade of the mountain no nearer shadow can show.
     if baked<=0. {return 0.;}
     let ndl=saturate(dot(n,frame.sun.xyz));
@@ -581,10 +583,17 @@ fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {
         var tap=0.;
         let medium=frame.effects.w>.5;
         if !medium && (near || mid) {
-            for(var k=0;k<8;k++){
+            for(var k=0;k<8;k+=2){
                 tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k]*r,i,z);
             }
-            tap*=.125;
+            // Most points lie all in the sun or all in the shade, and four show that.
+            if tap>0. && tap<4. {
+                for(var k=1;k<8;k+=2){
+                    tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k]*r,i,z);
+                }
+                tap*=.5;
+            }
+            tap*=.25;
         } else if near || !medium {
             for(var k=0;k<4;k++){
                 tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k*2]*r,i,z);
