@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::math::{Pcg32, TAU, clamp, fmax, sin};
+use crate::math::{Pcg32, TAU, clamp, sin};
 
 /// The weather of a run: what it is like on the whole, and how far it strays from that.
 /// All from 0 to 1.
@@ -18,6 +18,9 @@ pub struct Outlook {
     pub snow: f64,
     /// Share of the sky behind the broken clouds above the peaks, which throw shadows.
     pub cloud: f64,
+    /// How far up the mountain a sea of cloud reaches that fills the valley, with the sun
+    /// above it. 0 is none.
+    pub sea: f64,
     /// 0 stays as it is. At 1 the snow all but stops in a lull and doubles in a squall.
     pub change: f64,
 }
@@ -28,7 +31,11 @@ pub struct Now {
     pub murk: f64,
     pub snow: f64,
     pub cloud: f64,
+    pub sea: f64,
 }
+
+/// Light lost in that sea, per metre.
+pub const SEA: f64 = 0.0105;
 
 /// Seconds from one squall to the next, and of a slower and a faster wave on top that
 /// keep them from coming like clockwork. The first makes sure that a run of two
@@ -53,7 +60,7 @@ pub(crate) fn swell(change: f64, seed: u64, time: f64) -> f64 {
     if change == 0.0 {
         return 1.0;
     }
-    1.0 + 0.55 * change * squall(seed, time + HERALD)
+    1.0 + 0.4 * change * squall(seed, time + HERALD)
 }
 
 impl Outlook {
@@ -63,6 +70,7 @@ impl Outlook {
             murk: clamp(self.murk * (1.0 + 0.55 * s), 0.0, 1.0),
             snow: clamp(self.snow * (1.0 + s), 0.0, 1.0),
             cloud: clamp(self.cloud * (1.0 + 0.6 * s), 0.0, 1.0),
+            sea: clamp(self.sea * (1.0 + 0.3 * s), 0.0, 1.0),
         }
     }
 }
@@ -72,8 +80,7 @@ impl Now {
     /// metre. In the worst squall a skier at 30 m/s still sees more than half the
     /// contrast of what comes in two seconds.
     pub fn thickness(&self) -> f64 {
-        let murk = fmax(self.murk - 0.1, 0.0);
-        0.0024 * murk + 0.0062 * self.snow * self.snow
+        0.0002 * self.murk + (0.0012 + 0.0064 * self.snow) * self.snow
     }
 }
 
@@ -108,7 +115,8 @@ mod tests {
                     assert!(step < 0.1, "{}: {step} in a second", preset.name);
                 }
                 for now in &all {
-                    let left = exp(-now.thickness() * 60.0);
+                    let sea = if now.sea > 0.0 { SEA } else { 0.0 };
+                    let left = exp(-(now.thickness() + sea) * 60.0);
                     assert!(left > 0.5, "{}: {left} of the contrast", preset.name);
                 }
             }
@@ -121,6 +129,7 @@ mod tests {
             murk: 0.4,
             snow: 0.3,
             cloud: 0.2,
+            sea: 0.0,
             change: 0.0,
         };
         let first = still.at(5, 0.0);

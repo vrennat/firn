@@ -1,7 +1,11 @@
 //! Render configuration (`Settings`), hot-reload helper, and persistent user
 //! preferences (`UserSettings`) behind the [`Storage`] trait (SPEC 5.1, 14).
 
-use firn_sim::{sim::Spawn, ski::SkiPreset, weather::CustomWeather};
+use firn_sim::{
+    sim::Spawn,
+    ski::SkiPreset,
+    weather::{CustomWeather, PRESETS},
+};
 use firn_world::{Mountain, mountains};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, sync::Arc};
@@ -638,7 +642,7 @@ impl UserSettings {
         self.stick_deadzone = finite(self.stick_deadzone, 0.10, 0.02, 0.40);
         self.volumes = self.volumes.sanitized();
         self.settle_place();
-        self.weather_index = self.weather_index.min(4);
+        self.weather_index = self.weather_index.min(PRESETS);
         let range = |v: f64, default: f64, min: f64, max: f64| {
             if v.is_finite() {
                 v.clamp(min, max)
@@ -1169,7 +1173,7 @@ mod tests {
         assert_eq!(clean.volumes.master, 0.0);
         let last = mountains()[0].drops.len() - 1;
         assert_eq!(clean.drop_index, last);
-        assert_eq!(clean.weather_index, 4);
+        assert_eq!(clean.weather_index, PRESETS);
     }
 
     /// From before there was a choice of mountains. `mountain_pin` starts with

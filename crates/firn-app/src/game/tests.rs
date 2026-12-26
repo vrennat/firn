@@ -847,14 +847,14 @@ fn conditions_navigation_can_edit_all_custom_fields_then_leave() {
     let mut game = on_the_test_hill();
     game.apply_command(UiCommand::GoOverview);
     game.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
-    game.apply_command(UiCommand::SelectWeather(4));
+    game.apply_command(UiCommand::SelectWeather(firn_sim::weather::PRESETS));
     let down = MenuActions {
         down: true,
         ..Default::default()
     };
     for _ in 0..7 {
         game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
-        assert_eq!(game.settings.weather_index, 4);
+        assert_eq!(game.settings.weather_index, firn_sim::weather::PRESETS);
         let before = game.settings.custom_weather;
         for right in [true, false, true] {
             game.step_frame(

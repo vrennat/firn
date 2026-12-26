@@ -55,12 +55,18 @@ pub(super) fn run(
     let mut setup = Setup::in_weather(SkiPreset::Powder, preset);
     if std::env::var("WHEN").is_ok() {
         let when = number("WHEN", 0.);
-        let Now { murk, snow, cloud } = setup.weather(when);
+        let Now {
+            murk,
+            snow,
+            cloud,
+            sea,
+        } = setup.weather(when);
         setup.wind = setup.air().steady(when);
         setup.sky = Outlook {
             murk,
             snow,
             cloud,
+            sea,
             change: 0.,
         };
     }

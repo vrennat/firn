@@ -9,8 +9,8 @@ use firn_sim::snow::{
 };
 use firn_sim::terrain::SiteParams;
 use firn_sim::weather::{
-    BasePack, CustomWeather, HourWeather, WeatherPreset, build_column, build_column_with_heat,
-    custom, groom, presets,
+    BasePack, CustomWeather, HourWeather, PRESETS, WeatherPreset, build_column,
+    build_column_with_heat, custom, groom, presets,
 };
 
 fn deg(d: f64) -> f64 {
@@ -586,11 +586,11 @@ fn elevation_lapse_rate_and_orographic_snowfall() {
 #[test]
 fn presets_meet_all_snowpack_and_contact_targets() {
     let all = presets();
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), PRESETS);
     let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(
-        names,
-        vec!["Bluebird powder", "Spring corn", "Storm day", "Boilerplate"]
+        names[..4],
+        ["Bluebird powder", "Spring corn", "Storm day", "Boilerplate"]
     );
 
     let tuning = SnowTuning::default();

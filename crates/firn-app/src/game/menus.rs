@@ -220,16 +220,17 @@ impl GameSession {
 
     fn step_conditions(&mut self, actions: MenuActions) {
         if actions.up || actions.down {
+            use firn_sim::weather::PRESETS;
             let current = self.settings.weather_index + self.custom_focus;
             let row = if actions.down {
-                (current + 1) % 12
+                (current + 1) % (PRESETS + 8)
             } else if current == 0 {
-                4
+                PRESETS
             } else {
                 current - 1
             };
-            self.settings.weather_index = row.min(4);
-            self.custom_focus = row.saturating_sub(4);
+            self.settings.weather_index = row.min(PRESETS);
+            self.custom_focus = row.saturating_sub(PRESETS);
         } else if self.custom_focus > 0 && (actions.left || actions.right) {
             let weather = &mut self.settings.custom_weather;
             if self.custom_focus == 1 {

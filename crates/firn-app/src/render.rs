@@ -7,7 +7,7 @@ use firn_sim::{
     snapshot::Snapshot,
     snow::{Parcel, Thrown},
     terrain::ObstacleKind,
-    weather::Now,
+    weather::{Now, outlook::SEA},
 };
 use wgpu::*;
 
@@ -276,6 +276,7 @@ struct Frame {
     gusts: [Vec4; WAVES],
     air: Vec4,
     weather: Vec4,
+    sea: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -379,14 +380,14 @@ fn shaken(ride: &Ride, s: &Snapshot, since: f64, out: &mut Vec<(f64, Thrown)>) {
         return;
     }
     let air = ride.air();
-    let mut left = 10;
+    let mut left = 4;
     ride.hill.forest(s.com.x, s.com.z, 55., &mut |o| {
         if o.kind != ObstacleKind::Tree || left == 0 {
             return;
         }
         let wind = air.at(o.position, s.time);
         let rising = wind.length() - air.at(o.position, s.time - OFTEN).length();
-        let chance = 0.10 * (wind.length() - 8.) * rising.max(0.);
+        let chance = 0.03 * (wind.length() - 11.) * rising.max(0.);
         let mut rng = Pcg32::new(o.position.x.to_bits() ^ step.to_bits(), 0x5348);
         if rng.unit() < chance {
             left -= 1;
@@ -662,7 +663,12 @@ impl Renderer {
             Some(_) => Now::default(),
             None => ride.weather(s.time),
         };
-        self.cfg.storm = weather.murk as f32;
+        // The cloud in the valley hides the sun from who is in it.
+        let sea = ride.hill.world().map(|w| w.mountain().heights);
+        let sea = sea.filter(|_| weather.sea > 0.);
+        let sea = sea.map(|(low, high)| low + weather.sea * (high - low));
+        let under = sea.map_or(0., |top| ((top + 45. - view.eye.y) / 90.).clamp(0., 1.));
+        self.cfg.storm = weather.murk.max(0.92 * under * under * (3. - 2. * under)) as f32;
         self.cfg.snowfall = weather.snow as f32;
         self.cfg.spindrift = match self.model {
             Some(_) => 0.,
@@ -837,7 +843,7 @@ impl Renderer {
         let skylight = sky[21].truncate();
         let storm = self.cfg.storm.clamp(0., 1.);
         // Thin cloud lets the sun through pale. Behind thick cloud nothing has a shadow.
-        let sunny = (1. - storm).powf(1.7);
+        let sunny = (1. - storm).powf(2.4);
         let night = self.cfg.night;
         let mut ambient = glam::Vec3::from(self.cfg.ambient);
         let (head, beam, cloud) = if night {
@@ -872,6 +878,7 @@ impl Renderer {
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
             air: Vec4::new(air.gusts as f32, air.mean.length() as f32, 0., 0.),
             weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),
+            sea: sea.map_or(Vec4::ZERO, |top| Vec4::new(top as f32, SEA as f32, 0., 0.)),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,
@@ -1076,6 +1083,37 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gust_shakes_some_snow_out_of_a_wood_and_a_breeze_none() {
+        use firn_sim::{sim::Setup, terrain::Terrain as _};
+        let shaken_in_a_minute = |wind: f64| {
+            let world = firn_world::World::build(firn_world::mountain("firn").unwrap()).unwrap();
+            let mut wood = DVec3::ZERO;
+            world.forest(1300., 2100., 400., &mut |o| wood = o.position);
+            let spawn = crate::ride::drop_spawn(&world, 0).unwrap();
+            let setup = Setup {
+                wind: DVec3::new(0.6, 0., 0.8) * wind,
+                gusts: 0.6,
+                ..Default::default()
+            };
+            let (skier, snow) = Default::default();
+            let ride = Ride::real_mountain(world, spawn, setup, skier, snow);
+            let mut s = ride.snapshot().clone();
+            s.com = wood;
+            let mut out = vec![];
+            for frame in 1..60 * 60 {
+                let since = s.time;
+                s.time = f64::from(frame) / 60.;
+                shaken(&ride, &s, since, &mut out);
+            }
+            out.len()
+        };
+        assert_eq!(shaken_in_a_minute(3.), 0);
+        let falls = shaken_in_a_minute(13.);
+        println!("{falls} falls of snow in a minute");
+        assert!((60..500).contains(&falls), "{falls}");
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

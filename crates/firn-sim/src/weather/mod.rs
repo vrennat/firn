@@ -23,7 +23,7 @@ use layers::{
 use wind::{apply_wind_transport, effective_exposure, effective_wind};
 
 pub use outlook::{Now, Outlook};
-pub use presets::{CustomWeather, custom, presets};
+pub use presets::{CustomWeather, PRESETS, custom, presets};
 
 /// One hour of weather at `WeatherPreset::reference_elevation`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
