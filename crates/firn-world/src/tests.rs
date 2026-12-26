@@ -213,17 +213,11 @@ fn check_graded(w: &World, drop: usize) {
 #[test]
 fn every_place_is_sound() {
     scenery::check_clearance_probe();
-    // Large slopes come first in the menu. Spread them over the workers.
-    const WORKERS: usize = 5;
-    std::thread::scope(|scope| {
-        for first in 0..WORKERS {
-            scope.spawn(move || {
-                for m in mountains().iter().skip(first).step_by(WORKERS) {
-                    check_mountain(m);
-                }
-            });
-        }
-    });
+    // Let the bigger worlds start first so the last worker does not get them all.
+    let mut places = mountains().to_vec();
+    places.sort_by_key(|m| std::cmp::Reverse(m.size));
+    let done = park::trial::share(&places, check_mountain);
+    assert_eq!(done.len(), places.len());
 }
 
 fn check_mountain(m: &Arc<Mountain>) {
@@ -231,7 +225,7 @@ fn check_mountain(m: &Arc<Mountain>) {
     let w = if Arc::ptr_eq(m, &mountains()[0]) {
         world()
     } else {
-        built = scenery::built(m);
+        built = World::build(m).unwrap();
         &built
     };
     scenery::check_scenery(w);

@@ -111,7 +111,7 @@ and both skis from tip to tail.
   use the same geometry or placement for drawing and collisions. Gate poles
   have their own spring response in `course::poles`.
 
-`every_place_is_sound` samples solids and small props in the winter maps.
+`every_place_is_sound` samples solids and small props across all maps.
 It checks that the skier can hit them where the map puts them.
 `the_small_parts_of_the_mesh_have_contacts` checks the centres of individual
 stones, clumps of snow and branches against the shapes on the mountain. It also

@@ -275,7 +275,7 @@ fn refuge_deck_supports_the_skiers_path() {
     assert!((sim.snapshot().com - start).dot(heading) > 6.);
 }
 
-/// Sample the live spatial queries for solids and smaller props in winter.
+/// Sample the live spatial queries for solids and smaller props on each map.
 /// An unrelated collider in the same cell does not count.
 pub(super) fn check_contacts(w: &World) {
     for expected in w
