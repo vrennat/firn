@@ -262,7 +262,7 @@ fn menu_list_with_side(
         if let Some((ref target, side_label, ref side_cmd)) = side
             && item.command == *target
         {
-            let side_w = 88.0 * scale;
+            let side_w = 108.0 * scale;
             let main_w = (size.x - side_w - 6.0 * scale).max(120.0 * scale);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();

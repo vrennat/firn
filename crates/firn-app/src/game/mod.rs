@@ -249,6 +249,8 @@ pub enum UiCommand {
     /// Goes to the place in focus and picks a specific drop on it.
     ChoosePlaceDrop(usize),
     GoOverview,
+    /// Straight onto the Test Hill, for captures and tests.
+    #[cfg(not(target_arch = "wasm32"))]
     DropTestHill,
     OpenSettings,
     OpenControls,
@@ -257,8 +259,6 @@ pub enum UiCommand {
     Back,
     /// Opens a confirmation dialog.
     Ask(Confirm),
-    /// Closes the open dialog, carrying out its action if `true`.
-    Answer(bool),
     /// Picks one button in the open confirmation dialog by index.
     ChooseConfirm(usize),
     Quit,

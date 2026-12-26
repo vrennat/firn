@@ -92,8 +92,8 @@ pub enum PromptGlyph {
 impl PromptGlyph {
     fn badge(self, device: InputDevice, style: PadStyle) -> Badge {
         const NEUTRAL: Color32 = Color32::from_rgb(164, 196, 230);
-        if device == InputDevice::Gamepad {
-            if let Some(shared) = match self {
+        if device == InputDevice::Gamepad
+            && let Some(shared) = match self {
                 Self::Navigate => Some("D-PAD"),
                 Self::ReplayView => Some("D-PAD UP"),
                 Self::Orbit => Some("RS"),
@@ -106,9 +106,9 @@ impl PromptGlyph {
                 Self::Shift => Some("RS LEFT / RIGHT"),
                 Self::Stand => Some("RS UP"),
                 _ => None,
-            } {
-                return Badge::Pill(shared, NEUTRAL);
             }
+        {
+            return Badge::Pill(shared, NEUTRAL);
         }
         match (device, style) {
             (InputDevice::Gamepad, PadStyle::Xbox) => match self {

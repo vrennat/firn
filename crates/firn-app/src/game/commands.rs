@@ -80,6 +80,7 @@ impl GameSession {
                 self.play_ui(UiSound::Select);
                 self.enter_place(PostLoadTarget::Overview);
             }
+            #[cfg(not(target_arch = "wasm32"))]
             UiCommand::DropTestHill => {
                 self.settings.choose_place(TEST_HILL);
                 self.settings_dirty = true;
@@ -110,17 +111,6 @@ impl GameSession {
                 self.play_ui(UiSound::Select);
                 self.confirm = Some(confirm);
                 self.confirm_choice = confirm.cancel_index();
-            }
-            UiCommand::Answer(yes) => {
-                if let Some(confirm) = self.confirm {
-                    let choices = confirm.choices();
-                    let idx = if yes {
-                        choices.len() - 1
-                    } else {
-                        confirm.cancel_index()
-                    };
-                    self.apply_command(UiCommand::ChooseConfirm(idx));
-                }
             }
             UiCommand::ChooseConfirm(idx) => {
                 if let Some(confirm) = self.confirm.take() {

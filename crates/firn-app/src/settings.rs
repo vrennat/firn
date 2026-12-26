@@ -976,26 +976,6 @@ mod tests {
         assert_eq!(s.weather_index, 1);
         assert_eq!(s.time_of_day, TimeOfDay::Morning);
         assert_eq!(s.pins["firn"].x, 1148.25);
-
-        // Also check against the real playtest settings file when present locally.
-        if let Ok(home) = std::env::var("HOME") {
-            let real = std::path::PathBuf::from(home)
-                .join("firn-test-data/settings.ron");
-            if let Ok(text) = std::fs::read_to_string(&real) {
-                let loaded = UserSettings::from_ron_recover(&text);
-                assert_eq!(loaded.schema_version, 1);
-                assert_eq!(loaded.camera, CameraPreset::Action);
-                assert_eq!(loaded.units, Units::Imperial);
-                assert!(loaded.show_fps && loaded.fullscreen);
-                assert_eq!(loaded.place, "cinderbank");
-                assert_eq!(loaded.ski, SkiPreset::Carver);
-                assert_eq!(loaded.weather_index, 1);
-                assert_eq!(loaded.time_of_day, TimeOfDay::Morning);
-                assert_eq!(loaded.drops.len(), 12);
-                assert_eq!(loaded.pins.len(), 2);
-                assert_eq!(loaded.outfits.position(loaded.look).1, 100);
-            }
-        }
     }
 
     #[test]

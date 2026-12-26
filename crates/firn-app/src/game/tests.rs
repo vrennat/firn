@@ -551,7 +551,8 @@ fn dialog_defaults_to_cancel_and_takes_all_input() {
 fn quitting_to_title_starts_a_fresh_attract_run() {
     let mut game = paused_run();
     game.apply_command(UiCommand::Ask(Confirm::QuitToTitle));
-    game.apply_command(UiCommand::Answer(true));
+    let yes = Confirm::QuitToTitle.choices().len() - 1;
+    game.apply_command(UiCommand::ChooseConfirm(yes));
     assert_eq!((game.screen, game.confirm), (Screen::Title, None));
     let spawn = game.ride.spawn();
     let start = game.last_snapshot.com;

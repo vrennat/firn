@@ -1266,21 +1266,17 @@ mod tests {
         }
     }
 
+    /// Steadiness and framing of every camera over logged runs.
+    /// `LOGS=a.csv:b.csv cargo test --release -p firn-app camera_audit -- --ignored --nocapture`
     #[test]
+    #[ignore = "reads the run logs named in LOGS"]
     fn camera_audit_metrics() {
         use firn_sim::sim::TICK;
-        use std::path::Path;
-        let home = std::env::var("HOME").unwrap_or_default();
+        let logs = std::env::var("LOGS").expect("LOGS names run logs, parted by colons");
         let dt = 1. / 60.;
         let ticks = (dt / TICK).round() as usize;
-        for name in ["run-53dac.csv", "run-96ebc.csv"] {
-            let run_path =
-                format!("{home}/firn-test-data/runs/{name}");
-            if !Path::new(&run_path).exists() {
-                continue;
-            }
-            let run =
-                crate::runlog::Run::parse(&std::fs::read_to_string(&run_path).unwrap()).unwrap();
+        for name in logs.split(':') {
+            let run = crate::runlog::Run::parse(&std::fs::read_to_string(name).unwrap()).unwrap();
             let tape = run.tape();
             let max_ticks = tape.inputs.len().min(45_000);
             let gains = firn_sim::skier::SkierTuning {
