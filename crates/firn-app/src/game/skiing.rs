@@ -367,7 +367,13 @@ impl GameSession {
     /// The view to draw, with the player's share of the motion blur.
     pub fn view(&self) -> View {
         let mut view = self.last_view;
-        view.shot.shutter *= self.settings.blur();
+        // The drop selector can pan hundreds of metres between two lines.
+        // Keep the relief sharp even on the first frame after an active run.
+        if self.screen == Screen::Overview {
+            view.shot.shutter = 0.;
+        } else {
+            view.shot.shutter *= self.settings.blur();
+        }
         view
     }
 

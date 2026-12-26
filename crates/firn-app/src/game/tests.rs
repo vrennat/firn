@@ -83,6 +83,7 @@ fn a_place_is_picked_and_only_then_changes_anything() {
     press(&mut game, up);
     press(&mut game, confirm);
     assert_eq!(game.screen, Screen::Overview);
+    assert_eq!(game.view().shot.shutter, 0.);
     assert_eq!(game.settings.place, TEST_HILL);
     assert!(game.settings_dirty);
     assert_eq!(game.drop_infos.len(), 1);
