@@ -1,5 +1,5 @@
 //! Where the drawn skier jerks in logged runs, without a picture:
-//! `RUNS=a.csv,b.csv firn --capture jolts --out DIR` skis them again at 60 frames
+//! `RUNS=a.csv,b.csv firn --capture jolts --out DIR` skis them again at 62.5 frames
 //! a second and writes `DIR/<run>.csv`, one row per frame.
 //!
 //! A jolt is how far a joint leaves the path it was on from one frame to the next,
@@ -11,6 +11,7 @@
 //! | --- | --- |
 //! | `LEAST` | Jolts from this on are printed, cm. 8 if left out |
 //! | `FROM`, `TO` | Seconds of the run to look at |
+//! | `SUPPORT` | Also write world positions and signed heights over terrain in metres, and per-frame crash limit errors in degrees |
 //! | `NOW` | Set: with the gains of this build in place of those of the day |
 use crate::{
     character::{AnimView, Animator, Bone},
@@ -23,7 +24,7 @@ use firn_sim::{
 use glam::{DQuat, DVec3};
 use std::{fmt::Write, path::Path};
 
-/// Ticks in a drawn frame at 60 frames a second.
+/// Ticks per sample. At 1 kHz this is 62.5 pictures a second.
 const TICKS: usize = 16;
 /// Joints that are looked at.
 const JOINTS: [(&str, Bone); 14] = [
@@ -107,6 +108,21 @@ pub(super) fn run(out: &Path) -> Result<(), String> {
         table.push('\n');
         let mut drawn: Vec<[DVec3; JOINTS.len()]> = Vec::new();
         let mut body: Vec<[DVec3; 6]> = Vec::new();
+        let mut support = set("SUPPORT").map(|_| {
+            let mut csv = String::from(
+                "frame,time,mode,rise,speed,attached_l,attached_r,edge,excess,inside,buried",
+            );
+            for point in [
+                "hip", "head", "glove_l", "glove_r", "pole_l", "pole_r", "base_l", "base_r",
+                "tip_l", "tip_r", "palm_l", "palm_r", "sim_hip", "sole_l", "sole_r",
+            ] {
+                for axis in ["x", "y", "z", "gap"] {
+                    let _ = write!(csv, ",{point}_{axis}");
+                }
+            }
+            csv.push('\n');
+            csv
+        });
         let mut counts = [[0_u32; 2]; 3];
         let name = Path::new(file).file_stem().unwrap_or_default();
         let name = name.to_string_lossy();
@@ -140,6 +156,57 @@ pub(super) fn run(out: &Path) -> Result<(), String> {
             body.push(simulated(&s));
             if s.time < from || drawn.len() < 3 {
                 continue;
+            }
+            if let Some(csv) = &mut support {
+                let mut seen = firn_sim::crash::trial::Seen::default();
+                if s.mode == SkierMode::Crashed {
+                    seen.note(&s, &*ride.hill, &ride.sim().ok_or("no simulation")?.tiles);
+                }
+                let _ = write!(
+                    csv,
+                    "{},{:.3},{:?},{:.4},{:.3},{},{},{:.3},{:.2},{:.4},{:.4}",
+                    tick.div_ceil(TICKS),
+                    s.time,
+                    s.mode,
+                    s.rise,
+                    s.velocity.length(),
+                    u8::from(s.skis[0].attached),
+                    u8::from(s.skis[1].attached),
+                    s.control.edge_target,
+                    seen.bent,
+                    seen.inside,
+                    seen.buried
+                );
+                let skel = animator.skeleton();
+                let tip = |b: Bone| {
+                    at[b.idx()]
+                        - skel.world_bone_rotation(b, &pose.bones) * DVec3::Y * skel.pole_len
+                };
+                let point = |b: Bone| at[b.idx()];
+                let sole = |b| {
+                    point(b) - skel.world_bone_rotation(b, &pose.bones) * firn_sim::skier::ANKLE
+                };
+                for p in [
+                    hips,
+                    point(Bone::Head),
+                    point(Bone::PoleL),
+                    point(Bone::PoleR),
+                    tip(Bone::PoleL),
+                    tip(Bone::PoleR),
+                    point(Bone::SkiL3),
+                    point(Bone::SkiR3),
+                    point(Bone::SkiL6),
+                    point(Bone::SkiR6),
+                    s.ragdoll[6].p,
+                    s.ragdoll[9].p,
+                    s.pelvis.p,
+                    sole(Bone::BootL),
+                    sole(Bone::BootR),
+                ] {
+                    let gap = p.y - ride.hill.height(p.x, p.z);
+                    let _ = write!(csv, ",{:.6},{:.6},{:.6},{gap:.5}", p.x, p.y, p.z);
+                }
+                csv.push('\n');
             }
             let last = drawn.len() - 3;
             let cm = |v: f64| v * 100.;
@@ -189,6 +256,10 @@ pub(super) fn run(out: &Path) -> Result<(), String> {
         println!(
             "  frames from {least} cm on, made by the animation + in the simulation: on snow {snow}, in the air {air}, down {down}"
         );
+        if let Some(csv) = support {
+            std::fs::write(out.join(format!("{name}-support.csv")), csv)
+                .map_err(|e| e.to_string())?;
+        }
         std::fs::write(out.join(format!("{name}.csv")), table).map_err(|e| e.to_string())?;
     }
     Ok(())
