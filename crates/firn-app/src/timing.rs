@@ -12,7 +12,6 @@ use std::sync::{
 };
 use wgpu::*;
 const N: usize = 20;
-#[cfg(not(target_arch = "wasm32"))]
 pub const NAMES: [&str; N] = [
     "near shadow",
     "mid shadow",
@@ -90,9 +89,6 @@ impl Silence {
         }
         due
     }
-    fn long(&self) -> bool {
-        self.past >= SILENT[0]
-    }
 }
 
 /// In place of a number of recorded frames, while a readback is on its way.
@@ -154,7 +150,6 @@ fn work(clocks: &Clocks, active: [u32; 2], usual: Option<u64>) -> Option<(u64, [
 }
 
 impl Timer {
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(d: &Device) -> Option<Self> {
         if !d.features().contains(Features::TIMESTAMP_QUERY) {
             return None;
@@ -222,7 +217,6 @@ impl Timer {
         }
         let _ = g.device.poll(PollType::Poll);
         let spoke = std::mem::take(&mut self.told.lock().unwrap().spoke);
-        #[cfg(not(target_arch = "wasm32"))]
         if self.silence.frame(crate::shell::now(), spoke) {
             self.start_again(g);
         }
@@ -237,7 +231,6 @@ impl Timer {
     }
     /// Whatever keeps the clock from telling, a new one does not have it. What the old one
     /// still says goes nowhere.
-    #[cfg(not(target_arch = "wasm32"))]
     fn start_again(&mut self, g: &Gpu) {
         if self.silence.next <= 2. * SILENT[0] {
             let told = self.told.lock().unwrap();
@@ -248,6 +241,7 @@ impl Timer {
                 self.frame,
                 told.reading
             );
+            #[cfg(not(target_arch = "wasm32"))]
             crate::logbook::error("gpu_clock_silent");
         }
         let silence = std::mem::replace(&mut self.silence, Silence::new(0.));
@@ -310,7 +304,7 @@ impl Timer {
     /// Whether it has said nothing for so long that its last word counts for nothing.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn silent(&self) -> bool {
-        self.silence.long()
+        self.silence.past >= SILENT[0]
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn span_ms(&self) -> Option<f32> {
@@ -388,20 +382,19 @@ mod tests {
         let (mut now, mut tries) = (0., vec![]);
         // The window is hidden for a minute.
         now += 60.;
-        assert!(!silence.frame(now, false) && !silence.long());
+        assert!(!silence.frame(now, false) && silence.past < 0.5);
         for _ in 0..120 * 40 {
             now += 1. / 120.;
             if silence.frame(now, false) {
                 tries.push(silence.past);
             }
-            assert_eq!(silence.long(), silence.past >= 0.5);
         }
         assert!(
             (tries[0] - 0.5).abs() < 0.02 && tries.len() < 9,
             "{tries:?}"
         );
         silence.frame(now, true);
-        assert!(!silence.long());
+        assert_eq!(silence.past, 0.);
     }
 
     /// Every way it was ever thought to stop.
@@ -429,7 +422,7 @@ mod tests {
         };
         let mut timer = Timer::new(&g.device).unwrap();
         // Frames until it tells something new, each with these passes.
-        let mut play = |timer: &mut Timer, passes: &[u32]| {
+        let play = |timer: &mut Timer, passes: &[u32]| {
             for n in 0..400 {
                 let mut enc = g.device.create_command_encoder(&Default::default());
                 for &slot in passes {
