@@ -100,6 +100,21 @@ blocks of ice where the sea broke.
 Worth finding: the curtains of ice beside the headwall, the refuge in the hidden bowl,
 the bell on the summit.
 
+### Splitstone
+
+- **Ground.** A high crown that falls away in two steps, a side valley and a long
+  way down through forest.
+- **Why it is different.** Its longest line tells a story: open summit, ice, a second
+  drop, forest, and houses at the end. The ice is the choice of the day. It lies
+  across the shelf between the two rolls, as high as houses, and leaves three ways
+  through that all meet above the second roll.
+
+| Drop | What it is |
+| --- | --- |
+| Crownfall | 3.4 km: off the summit, through the ice towers, over the second roll and down to the village. The street is wide enough to ride through, and to stop in below the church |
+| Larch Hook | Easy first turns, then a sharp fall through two stands of timber |
+| Split Rail | The high bank, or the cut through the middle of the bend |
+| The Vice | A steep slot whose wall opens into the valley |
 ### Timberyard
 
 - **Ground.** Made up: an even logging hill above a mill yard, with four lines side by
