@@ -189,6 +189,22 @@ impl Scene {
     }
 }
 
+/// Copy a single RGBA picture without changing the rest of the sheet.
+/// Rails write straight into a fixed grid as each frame arrives.
+pub(super) fn place_cell(
+    sheet: &mut [u8],
+    columns: usize,
+    [w, h]: [usize; 2],
+    i: usize,
+    cell: &[u8],
+) {
+    let (left, top) = (i % columns * w, i / columns * h);
+    for (y, row) in cell.chunks_exact(w * 4).enumerate() {
+        let at = ((top + y) * w * columns + left) * 4;
+        sheet[at..at + w * 4].copy_from_slice(row);
+    }
+}
+
 /// Pictures of one size put together in rows.
 pub(super) struct Sheet {
     cell: [usize; 2],
@@ -215,11 +231,7 @@ impl Sheet {
         let rows = self.cells.len().div_ceil(columns);
         let mut all = vec![255; w * columns * h * rows * 4];
         for (i, cell) in self.cells.iter().enumerate() {
-            let (left, top) = (i % columns * w, i / columns * h);
-            for (y, row) in cell.chunks_exact(w * 4).enumerate() {
-                let at = ((top + y) * w * columns + left) * 4;
-                all[at..at + w * 4].copy_from_slice(row);
-            }
+            place_cell(&mut all, columns, self.cell, i, cell);
         }
         let extent = wgpu::Extent3d {
             width: (w * columns) as u32,
@@ -399,6 +411,19 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_cell_leaves_the_other_pictures_and_padding_alone() {
+        let picture = [1; 8].into_iter().chain([2; 8]).collect::<Vec<_>>();
+        for pad in [0, 255] {
+            let mut grid = [pad; 96];
+            place_cell(&mut grid, 3, [2, 2], 4, &picture);
+            let mut expected = [pad; 96];
+            expected[56..64].fill(1);
+            expected[80..88].fill(2);
+            assert_eq!(grid, expected);
+        }
+    }
 
     const SIZE: [u32; 2] = [800, 800];
     /// Pixels from one sample of a patch to the next, and samples each way.

@@ -39,6 +39,9 @@ pub struct SkiMark {
     /// 0 for the left ski and 1 for the right one. From [`BODY`] on, a part of
     /// a fallen skier: the limbs in the order of `RagdollBone`, then the skis.
     pub ski: u8,
+    /// Accumulated weather when this mark was printed. Replays keep it.
+    #[serde(default)]
+    pub weather: f32,
 }
 
 /// [`SkiMark::ski`] of the first part of a body. The numbers between it and the

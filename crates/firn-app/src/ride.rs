@@ -536,7 +536,13 @@ impl Ride {
     /// Drains ski marks for the renderer while keeping a copy for the replay buffer.
     pub fn marks(&mut self) -> Vec<SkiMark> {
         let drained = match &mut self.sim {
-            Driver::Sim(s) => s.marks.drain(),
+            Driver::Sim(s) => {
+                let mut marks = s.marks.drain();
+                for m in &mut marks {
+                    m.weather = s.tiles.weather() as f32;
+                }
+                marks
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(d) => d.marks.drain(),
         };

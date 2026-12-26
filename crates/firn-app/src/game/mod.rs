@@ -662,7 +662,7 @@ impl GameSession {
         }
         let wind_mag = air.mean.length() as f32;
         self.render_cfg.wind = wind_mag.max(0.8);
-        self.render_cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
+        self.render_cfg.spindrift = 1.;
         self.light_wardrobe();
 
         self.camera.user_fov = Some(f64::from(self.settings.fov));
@@ -687,6 +687,7 @@ impl GameSession {
         }
         if let Some(sim) = self.ride.sim_mut() {
             (sim.setup.wind, sim.setup.gusts) = (air.mean, air.gusts);
+            sim.setup.snowfall = preset.falling_snow;
         }
     }
 

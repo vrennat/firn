@@ -272,7 +272,7 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
             renderer.cfg.storm = preset.murk as f32;
             renderer.cfg.snowfall = preset.falling_snow as f32;
             renderer.cfg.wind = wind.max(0.8);
-            renderer.cfg.spindrift = ((wind - 4.) / 10.).clamp(0., 1.);
+            renderer.cfg.spindrift = super::trails::env("DRIFT", 1.) as f32;
             Ok(Ride::real_mountain(world, spawn, setup, tune, snow))
         }
         Place::Hill(lane, z) => {
@@ -310,6 +310,215 @@ pub(super) fn run(
     super::daylight(&mut renderer);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let wanted = name.trim_start_matches("spray-");
+    if wanted == "aging" {
+        let scene = scene(
+            "aging",
+            Place::Mountain(STORM, 2000., 1200.),
+            11.,
+            TURNS,
+            Moment::Start,
+            (0., 0.),
+        );
+        let mut ride = start(&scene, &mut renderer)?;
+        let mut pilot = Pilot::new(scene.plan, 42);
+        let target = texture.create_view(&Default::default());
+        let mut camera = Camera::default();
+        let mut view = View::default();
+        for _ in 0..165 {
+            let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
+            view = camera.update(&s, &*ride.hill, DT, Default::default(), Default::default());
+        }
+        // Leave the camera over the track while the skier moves away.
+        for _ in 0..65 {
+            ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
+        }
+        // Hold the gust, lighting and skier fixed to isolate the changed snow.
+        let s = ride.snapshot().clone();
+        for seconds in [0, 90] {
+            let sim = ride.sim_mut().unwrap();
+            let rate = sim.setup.weather_rate();
+            for _ in 0..seconds * 1000 / 16 {
+                sim.tiles.weather_by(rate * 0.016);
+            }
+            let deepest = sim
+                .tiles
+                .tiles()
+                .flat_map(|(_, t)| t.cells.iter())
+                .map(|c| c.packed)
+                .fold(0f32, f32::max);
+            eprintln!("{seconds} s, peak cut {deepest:.4} m, rate {rate:.5}/s");
+            renderer.camera_cut();
+            for _ in 0..12 {
+                renderer.draw(
+                    gpu,
+                    &target,
+                    [texture.width(), texture.height()],
+                    &mut ride,
+                    &s,
+                    view,
+                );
+                gpu.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|e| e.to_string())?;
+            }
+            save(
+                &out.join(format!("track-{seconds}.png")),
+                texture.size(),
+                &read_pixels(gpu, texture, texture.size()),
+            )?;
+        }
+        return Ok(());
+    }
+    if wanted == "sluff" {
+        let scene = scene(
+            "sluff",
+            Place::Mountain(
+                BLUEBIRD,
+                super::trails::env("X", 332.),
+                super::trails::env("Z", 632.),
+            ),
+            8.,
+            Plan::Stop,
+            Moment::Start,
+            (0., 0.),
+        );
+        let mut ride = start(&scene, &mut renderer)?;
+        let mut pilot = Pilot::new(scene.plan, 42);
+        let target = texture.create_view(&Default::default());
+        let mut camera = Camera::default();
+        crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
+        let chase = std::env::var("CHASE").is_ok();
+        // The skier faces across the hill at the end of the stop. Use
+        // the normal chase stick to watch the release run past.
+        let look = glam::DVec2::new(
+            super::trails::env("LOOK", 0.),
+            super::trails::env("PITCH", 0.),
+        );
+        let bare = std::env::var("BARE").is_ok();
+        let start = ride.snapshot().com;
+        let n = ride.hill.surface(start.x, start.z).normal();
+        let along = (-DVec3::Y).reject_from(n).normalize();
+        let at = start + along * super::trails::env("ALONG", 16.);
+        let eye = at
+            + n * super::trails::env("HEIGHT", 7.5)
+            + along * 4.
+            + DVec3::Y.cross(along).normalize() * super::trails::env("SIDE", 6.);
+        let view = View {
+            eye,
+            direction: (at - eye).normalize(),
+            fov: 53.,
+            ..Default::default()
+        };
+        if shade {
+            renderer.cfg.sun = [-along.x as f32, 0.13, -along.z as f32];
+        }
+        for frame in 1..=360 {
+            let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
+            let view = if chase {
+                let turn = ((s.time - 1.4) / 1.2).clamp(0., 1.);
+                camera.update(&s, &*ride.hill, DT, Default::default(), look * turn)
+            } else {
+                view
+            };
+            if bare {
+                ride.snow().2.drain_new();
+            }
+            if frame % 6 != 0 {
+                continue;
+            }
+            renderer.draw(
+                gpu,
+                &target,
+                [texture.width(), texture.height()],
+                &mut ride,
+                &s,
+                view,
+            );
+            if frame % 30 == 0 {
+                let n = ride.hill.surface(s.com.x, s.com.z).normal();
+                let slide = &ride.sim().unwrap().tiles.sluff;
+                eprintln!(
+                    "moving {:.2} kg, head distances {:.1?}",
+                    slide.mass(),
+                    slide.fingers.map(|f| if f.mass > 0. {
+                        f.position.distance(start)
+                    } else {
+                        0.
+                    })
+                );
+                eprintln!(
+                    "{} {:.1}° {:?} {:?} load {:.1?} slip {:.1?} edge {:.1?} travel {:.1} m",
+                    s.time,
+                    n.y.acos().to_degrees(),
+                    s.mode,
+                    s.skis[0].surface,
+                    s.skis.map(|k| k.load),
+                    s.skis.map(|k| k.slip_speed),
+                    s.skis.map(|k| k.edge_angle),
+                    s.com.distance(start)
+                );
+                save(
+                    &out.join(format!("sluff-{:02}.png", frame / 30)),
+                    texture.size(),
+                    &read_pixels(gpu, texture, texture.size()),
+                )?;
+            }
+        }
+        return Ok(());
+    }
+    if wanted == "ridge" {
+        let scene = scene(
+            "ridge",
+            Place::Mountain(
+                if std::env::var("CLEAR").is_ok() {
+                    BLUEBIRD
+                } else {
+                    STORM
+                },
+                2100.,
+                648.,
+            ),
+            0.,
+            Plan::Glide,
+            Moment::Start,
+            (0., 0.),
+        );
+        let mut ride = start(&scene, &mut renderer)?;
+        let mut skier = ride.snapshot().clone();
+        let along = ride.air().mean.normalize_or(DVec3::X);
+        let side = DVec3::Y.cross(along);
+        let at = skier.com + along * 2. - DVec3::Y * 0.25;
+        let mut eye = at - side * 7. + along * 0.6;
+        eye.y = (at.y - 0.8).max(ride.hill.height(eye.x, eye.z) + 0.8);
+        let view = View {
+            eye,
+            direction: (at - eye).normalize(),
+            fov: 46.,
+            ..Default::default()
+        };
+        let target = texture.create_view(&Default::default());
+        for (i, t) in [0.5, 0.7, 0.9, 1.1, 3., 6.].into_iter().enumerate() {
+            skier.time = t;
+            eprintln!(
+                "t {t:.2} wind {:.2} m/s",
+                ride.air().at(skier.com, t).length()
+            );
+            renderer.draw(
+                gpu,
+                &target,
+                [texture.width(), texture.height()],
+                &mut ride,
+                &skier,
+                view,
+            );
+            save(
+                &out.join(format!("ridge-{i}.png")),
+                texture.size(),
+                &read_pixels(gpu, texture, texture.size()),
+            )?;
+        }
+        return Ok(());
+    }
     let mut found = false;
     for scene in SCENES {
         if wanted != "all" && wanted != scene.name {
@@ -317,6 +526,9 @@ pub(super) fn run(
         }
         found = true;
         for side in [false, true] {
+            if side && std::env::var("CHASE").is_ok() {
+                continue;
+            }
             let eye = if side { "side" } else { "chase" };
             let dark = if shade { "-shade" } else { "" };
             let label = format!("{}-{eye}{dark}", scene.name);
@@ -357,6 +569,7 @@ fn strip(
     let mut origin = (scene.from == Moment::Start).then_some(0.);
     let mut front = DVec3::Z;
     let (mut flew, mut shot) = (0, 0);
+    let interval = super::trails::env("INTERVAL", scene.step);
     for frame in 1..1200 {
         let t = f64::from(frame) * DT;
         let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
@@ -400,7 +613,7 @@ fn strip(
                 (crate::shell::now() - start) * 1e3
             );
         }
-        if t + 1e-9 < origin + scene.at + scene.step * shot as f64 {
+        if t + 1e-9 < origin + scene.at + interval * shot as f64 {
             continue;
         }
         let k = &s.skis;

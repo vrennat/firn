@@ -96,6 +96,7 @@ impl Poles {
                 let cut = lerp(0.003, depth.clamp(0.003, BASKET), soft);
                 wide = lerp(0.004, 0.027, cut / BASKET);
                 marks.push(SkiMark {
+                    weather: 0.,
                     position: before.at + step * (ends[0] + ends[1]) * 0.5,
                     along,
                     across,

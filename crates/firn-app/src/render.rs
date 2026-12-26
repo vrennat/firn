@@ -611,8 +611,13 @@ impl Renderer {
         let live = override_marks.is_none();
         let mut marks = override_marks.unwrap_or_else(|| ride.marks());
         self.animate(s, &*ride.hill);
-        let (dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
+        let (mut dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
         if live {
+            if let Some(sim) = ride.sim() {
+                for m in &mut dragged {
+                    m.weather = sim.tiles.weather() as f32;
+                }
+            }
             ride.keep_marks(&dragged);
             marks.extend(dragged);
         }
@@ -649,6 +654,9 @@ impl Renderer {
         let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
         let air = ride.air();
         let wind = air.at(s.com, s.time);
+        self.particles.drift(
+            &g.queue, &ride.hill, view.eye, air.mean, s.pelvis.p, &self.cfg,
+        );
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
@@ -656,6 +664,7 @@ impl Renderer {
         let (hill, live_tiles, spray) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
+        self.particles.sluff(&g.queue, view.eye, &tiles.sluff);
         // Interactive tree branch powder dump, snow deposit, and lens snow flakes.
         let mut branch_shed: Vec<(f64, firn_sim::snow::Thrown)> = Vec::new();
         for ev in &s.events {
@@ -752,6 +761,7 @@ impl Renderer {
         let relief = self.trails.update(&g.queue, hill, tiles, view.eye.xz());
         // Tracks show most in front of the viewer, where the skier is.
         let ahead = view.eye.xz() + view.direction.xz() * 6.;
+        self.grooves.weather(tiles.weather() as f32);
         let bands = self.trails.bands();
         let timer = self.timer.as_ref();
         let [grooves, lines @ ..] = (self.grooves).stamp(g, &mut enc, ahead, marks, bands, timer);
@@ -867,7 +877,7 @@ impl Renderer {
             s.time,
             sun,
             &self.cfg,
-            wind,
+            air,
             crate::particles::Subject::of(s),
             hill,
             self.timer.as_ref(),
