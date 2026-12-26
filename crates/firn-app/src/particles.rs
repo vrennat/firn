@@ -38,6 +38,8 @@ const BINS: u64 = 256 * 4;
 const VEIL: f64 = 7.;
 
 const SOURCES: usize = 23 * 23;
+/// Two triangles per cell of the moving surface in `front`.
+const FRONT: u32 = 6 * 24 * 18;
 
 /// Threshold in m/s and the share of fines the wind can lift. The blended
 /// surface has no layer bond, so use its hardness as a proxy (weather/wind.rs).
@@ -59,6 +61,8 @@ fn loose(snow: firn_sim::snow::SurfaceDesc, exposure: f32) -> (f32, f32) {
 }
 
 pub struct Particles {
+    front: RenderPipeline,
+    front_shadow: RenderPipeline,
     tumble: RenderPipeline,
     sliding: bool,
     drift: RenderPipeline,
@@ -280,6 +284,24 @@ impl Particles {
             streams: 0,
             rocks: Vec::new(),
             sliding: false,
+            front: make(
+                "front",
+                "front_paint",
+                &lit,
+                HDR.into(),
+                Some((CompareFunction::GreaterEqual, true)),
+                4,
+            ),
+            front_shadow: pipeline(
+                d,
+                &module,
+                Some(&unlit),
+                "front",
+                None,
+                &[],
+                Some((CompareFunction::GreaterEqual, true)),
+                1,
+            ),
             tumble: make("tumble", "tumble_paint", &soft_lit, soft.clone(), None, 1),
             drift: make("drift", "drift_paint", &soft_lit, soft.clone(), None, 1),
             puff: make("puff", "puff_paint", &soft_lit, soft, None, 1),
@@ -458,8 +480,8 @@ impl Particles {
         );
     }
 
-    /// The moving heads share the soft snow pass. The tiles underneath them
-    /// already carry the cut and the fallen debris, including in a replay.
+    /// The solid front, its shadow and the trailing powder read the same
+    /// heads. The tiles hold the cut and the fallen debris, even on replay.
     pub fn sluff(&mut self, q: &Queue, eye: DVec3, slide: &Sluff) {
         self.sliding = slide.mass() > 0.;
         if !self.sliding {
@@ -570,6 +592,10 @@ impl Particles {
         pass.set_bind_group(2, &self.drawn, &[]);
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
         pass.draw_indexed_indirect(&self.indirect, 0);
+        if self.sliding {
+            pass.set_pipeline(&self.front_shadow);
+            pass.draw(0..FRONT, 0..FINGERS as u32);
+        }
     }
 
     /// Solid grains and clods in the 4× MSAA forward pass.
@@ -580,6 +606,10 @@ impl Particles {
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
         pass.set_pipeline(&self.grain);
         pass.draw_indexed_indirect(&self.indirect, 20);
+        if self.sliding {
+            pass.set_pipeline(&self.front);
+            pass.draw(0..FRONT, 0..FINGERS as u32);
+        }
     }
 
     /// Soft spray puffs in a 1× post-resolve pass with 4-sample MSAA soft-particle depth fading.
@@ -614,7 +644,7 @@ impl Particles {
         }
         if self.sliding {
             pass.set_pipeline(&self.tumble);
-            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 96);
+            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 32);
         }
         pass.set_pipeline(&self.puff);
         pass.draw_indexed_indirect(&self.indirect, 0);
