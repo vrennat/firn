@@ -48,10 +48,15 @@ fn waves(u: f32, v: f32, nx: i32, ny: i32, seed: i32) -> f32 {
     1.5 * (top + (low - top) * b)
 }
 
-/// Octaves of `waves`, each twice as fine and `gain` times as high.
+/// Octaves of `waves`, each twice as fine and `gain` times as high. Waves are 0 at
+/// the corners of their lattice, so each octave starts somewhere else, or the corners
+/// of all of them would meet and show as a grid.
 fn rough(u: f32, v: f32, [nx, ny]: [i32; 2], octaves: i32, gain: f32, seed: i32) -> f32 {
     (0..octaves)
-        .map(|o| gain.powi(o) * waves(u, v, nx << o, ny << o, seed + o))
+        .map(|o| {
+            let (u, v) = (u + corner(o, 0, seed), v + corner(o, 1, seed));
+            gain.powi(o) * waves(u, v, nx << o, ny << o, seed + o)
+        })
         .sum()
 }
 
