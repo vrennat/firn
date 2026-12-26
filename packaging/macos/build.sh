@@ -9,12 +9,15 @@ if [[ $(uname -s) != Darwin ]]; then
 fi
 
 target=${CARGO_TARGET_DIR:-target}
-cargo build --locked --release -p firn-app --bin firn-app --target-dir "$target"
+name="Firn Freestyle"
+# This test build runs alongside Firn. Keep its saves separate even
+# when the owner renames the bundle or runs its executable directly.
+FIRN_MAC_PROFILE="$name" cargo build --locked --release -p firn-app --bin firn-app --target-dir "$target"
 binary="$target/release/firn-app"
 arch=$(lipo -archs "$binary")
 dest=dist/Freestyle
 mkdir -p "$dest"
-name="Firn Freestyle.app"
+name="$name.app"
 bundle="$dest/$name"
 archive="Firn-Freestyle-Mac-$arch.zip"
 

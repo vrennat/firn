@@ -876,9 +876,10 @@ impl FileStorage {
     /// requiring extra dependencies.
     pub fn platform_default() -> Self {
         let base = if cfg!(target_os = "macos") {
+            let profile = option_env!("FIRN_MAC_PROFILE").unwrap_or("Firn");
             std::env::var_os("HOME")
                 .map(std::path::PathBuf::from)
-                .map(|h| h.join("Library").join("Application Support").join("Firn"))
+                .map(|h| h.join("Library").join("Application Support").join(profile))
         } else if cfg!(target_os = "windows") {
             std::env::var_os("APPDATA")
                 .map(std::path::PathBuf::from)

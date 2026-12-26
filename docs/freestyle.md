@@ -44,7 +44,7 @@ approach on narrow steel. Use **Rewind** for the three wide takeoffs.
 | Run | What to check |
 | --- | --- |
 | Cinderbank · Flashover | Hard turn in boilerplate, then lose an edge at speed. A low carve can recover. A seated full split must bail |
-| Cinderbank · Flywheel | Hold the fall line through the three lips. Try an early grab, then release before the landing |
+| Cinderbank · Flywheel | Line up with the three hits 16 m to skier's left of centre. Try an early grab, then release before landing |
 | Splitstone · Split Rail | Scout the fork. Ride the bank, then take the bypass and rejoin |
 | Splitstone · The Vice | Check the steep fall line, cliff texture and speed cues in Helmet and Chest |
 | Switchyard · Freight | Try a transfer and a late exit under lamps, then repeat by day |
@@ -54,7 +54,24 @@ Repeat a pole push on the Test Hill at low speed. Switch between Helmet,
 Chest and Chase, and try Reduced Motion. In the wardrobe, spin the skier
 and check the hood, pack straps, boot cuffs and bindings. Hold each grab
 through takeoff and watch for boots separating, knee crossings and ski tips
-cutting through the forearms.
+cutting through the forearms. On Big Air, roll the right stick from down
+to left mid-flight. Watch the near leg make room for the hand as it moves
+from Safety to Mute. Check the ski tips while easing off a hard brake.
+
+## After a fall
+
+Try a sliding fall in Bluebird powder. Wait for the skier to stop and
+use **Get Up**. Watch the baskets as the skier braces, draws the knees
+underneath and transfers weight onto the boots. If a ski came off, it
+returns automatically during the rise. Loose snow brushes off first.
+Packed snow stays in the folds of the jacket and on the lower legs as
+you ski away.
+
+Look back at the slide. The body should leave a broad depression with
+rounded sides, the pole tips a much finer scratch. Listen for the
+clothing shifting as the skier gets up. Compare a pole push and a hard
+stop here with the same moves on Boilerplate. The steel edges should be
+easier to hear on the hard surface.
 
 ## Elevation data
 
@@ -91,8 +108,10 @@ bash packaging/macos/build.sh
 ```
 
 The local bundle is ad-hoc signed for the Mac that builds it. The build
-script leaves Applications untouched. The app shares Firn's profile.
-For isolated checks, run from a fresh home directory, for example
+script leaves Applications untouched. This bundle keeps its settings,
+outfit history and runs in `~/Library/Application Support/Firn Freestyle`.
+It starts with fresh defaults. Regular builds still use `Firn`.
+To check the bundle with an empty profile, run
 
 ```sh
 app="$PWD/dist/Freestyle/Firn Freestyle.app/Contents/MacOS/Firn"
