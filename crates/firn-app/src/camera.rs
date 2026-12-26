@@ -353,6 +353,12 @@ impl Camera {
         self.lookback_ready = false;
     }
 
+    /// Has the next overview begin at its drop. The last one was of another mountain, and
+    /// from there it would be a flight.
+    pub fn leave_overview(&mut self) {
+        self.overview_ready = false;
+    }
+
     /// Smoothly frames the 3D mountain overview around the selected drop point,
     /// showing both the summit launch and the skiable face below.
     pub fn overview_view(

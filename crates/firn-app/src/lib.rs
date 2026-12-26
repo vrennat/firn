@@ -15,6 +15,7 @@ mod capture;
 mod controls;
 mod game;
 mod gates;
+mod groundwork;
 mod render;
 mod ride;
 mod shell;
