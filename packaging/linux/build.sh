@@ -13,6 +13,9 @@ target=${CARGO_TARGET_DIR:-target}
 FIRN_COMMIT=${FIRN_COMMIT:-$(git rev-parse --short HEAD)}
 export FIRN_COMMIT
 version=$(sed -n '/CFBundleShortVersionString/{n;s/[^0-9.]//g;p;}' packaging/macos/Info.plist)
+# The program does not tell in whose folders it was built.
+folders=("--remap-path-prefix=$PWD=firn" "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo")
+export CARGO_ENCODED_RUSTFLAGS="${folders[0]}"$'\x1f'"${folders[1]}"
 cargo build --locked --release -p firn-app --bin firn-app --target-dir "$target"
 name=Firn-Linux-$(uname -m)
 bundle=dist/firn

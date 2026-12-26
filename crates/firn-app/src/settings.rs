@@ -113,7 +113,8 @@ impl Reload {
     pub fn update<T: DeserializeOwned>(&mut self, _path: &str, _value: &mut T) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if !at_the_workbench() {
+            // Only a packaged game for Windows or Linux knows its commit.
+            if option_env!("FIRN_COMMIT").is_some() || !at_the_workbench() {
                 return;
             }
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

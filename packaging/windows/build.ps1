@@ -13,12 +13,12 @@ $version = [regex]::Match($plist, 'CFBundleShortVersionString</key>\s*<string>([
 if (-not $env:FIRN_COMMIT -or -not $version) { throw 'No commit or no version' }
 $build = "$version ($(Get-Date -Format yyyy.MM.dd), $env:FIRN_COMMIT)"
 $name = 'Firn-Windows-x86_64'
-New-Item -Force -ItemType Directory dist | Out-Null
+New-Item -Force -ItemType Directory dist, $target | Out-Null
 
 # What Windows shows of a program: its picture, and which build it is.
 $numbers = ($version -replace '\.', ',') + ',0'
 $icon = "$PWD\packaging\windows\Firn.ico" -replace '\\', '\\'
-Set-Content -Encoding Ascii "$target\Firn.rc" @"
+Set-Content -Encoding Unicode "$target\Firn.rc" @"
 1 ICON "$icon"
 1 VERSIONINFO
 FILEVERSION $numbers
@@ -46,8 +46,11 @@ if (-not $rc) { throw 'rc.exe is missing: it comes with the Windows SDK' }
 & $rc /nologo /fo "$target\Firn.res" "$target\Firn.rc"
 if ($LASTEXITCODE) { throw 'rc.exe failed' }
 
+# The program does not tell in whose folders it was built.
+$cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
+$folders = "'--remap-path-prefix=$PWD=firn', '--remap-path-prefix=$cargo=cargo'"
 # No terminal opens behind the game. `cargo build` still makes a program for terminals.
-cargo rustc --locked --release -p firn-app --bin firn-app --target-dir $target -- `
+cargo --config "target.x86_64-pc-windows-msvc.rustflags=[$folders]" rustc --locked --release -p firn-app --bin firn-app --target-dir $target -- `
     -C "link-arg=$target\Firn.res" -C link-arg=/SUBSYSTEM:WINDOWS -C link-arg=/ENTRY:mainCRTStartup `
     -C "link-arg=/PDB:$PWD\dist\$name.pdb"
 if ($LASTEXITCODE) { throw 'The build failed' }
