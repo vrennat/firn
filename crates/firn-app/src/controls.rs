@@ -779,6 +779,8 @@ mod tests {
             ..Default::default()
         };
         c.select_pad(&[(2, held)]);
+        c.key_event(KeyP, true);
+        c.key_event(KeyP, false);
         c.clear_on_focus_loss();
         assert!(c.keys.is_empty());
         assert!(!c.select_pad(&[(2, held)]).west);
@@ -789,7 +791,14 @@ mod tests {
         };
         c.select_pad(&[(2, drifting)]);
         assert!(c.select_pad(&[(2, held)]).west);
-        assert_eq!(c.sample().0, InputFrame::default());
+        // Discard the previous tap, then deliver a new tap between redraws once.
+        let poll = |c: &mut Controls| c.poll_frame(0.01, InputOptions::default());
+        assert_eq!(poll(&mut c).0, InputFrame::default());
+        c.key_event(KeyP, true);
+        c.key_event(KeyP, false);
+        let sample = poll(&mut c);
+        assert!(sample.0.buttons.has(Buttons::SET_PIN) && sample.2.action_y);
+        assert_eq!(poll(&mut c).0, InputFrame::default());
     }
 
     #[test]

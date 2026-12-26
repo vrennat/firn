@@ -78,3 +78,31 @@ impl Slide {
         }
     }
 }
+
+#[test]
+fn only_loaded_ticks_count_toward_one_continuous_slide() {
+    use firn_sim::grind::Matter;
+    let mut snap = Snapshot::default();
+    let mut note = None;
+    let matter = Matter::Steel;
+    snap.grind.speed = 12.;
+    let on = SimEvent::RailOn { matter, speed: 12. };
+    for event in [on, on] {
+        snap.events = vec![event];
+        snap.grind.on = true;
+        Slide::tick(&mut note, &snap);
+        snap.events.clear();
+        snap.grind.on = false;
+        Slide::tick(&mut note, &snap);
+    }
+    snap.events.push(SimEvent::RailOff {
+        matter,
+        exit: Exit::Pop,
+    });
+    Slide::tick(&mut note, &snap);
+    assert_eq!(note.unwrap().metres, 24. * TICK);
+    assert_eq!(note.unwrap().exit.unwrap().0, Exit::Pop);
+    snap.events = vec![SimEvent::Restart];
+    Slide::tick(&mut note, &snap);
+    assert!(note.is_none());
+}
