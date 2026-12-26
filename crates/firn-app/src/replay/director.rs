@@ -789,272 +789,139 @@ impl Director {
         let side_sign = current_side.sign();
         let hl_kind = highlight.map(|h| h.kind);
         let mut out = Vec::new();
+        let mut push = |entry_side, exit_side, params| {
+            out.push(PlannedShot {
+                index,
+                start_time: t0,
+                end_time: t1,
+                segment_id,
+                kind,
+                entry_side,
+                exit_side,
+                highlight: hl_kind,
+                params,
+                verified_ground_clearance_m: 0.0,
+                verified_los: false,
+            });
+        };
+        let make = |anchor_pos, lateral_m, ahead_m, height_m, fov_deg: f64, track_slide_ms| {
+            ShotParams {
+                anchor_time,
+                anchor_pos,
+                lateral_m,
+                ahead_m,
+                height_m,
+                fov_y_rad: fov_deg.to_radians(),
+                aperture: kind.aperture(),
+                orbit_start_rad: 0.0,
+                orbit_sweep_rad: 0.0,
+                track_slide_ms,
+                ski_index: 0,
+            }
+        };
+        let planted = |lat: f64, ahead: f64, h_off: f64| {
+            let mut p = anchor_pos + left * (side_sign * lat) + travel * ahead;
+            p.y = terrain.height(p.x, p.z) + h_off;
+            p
+        };
 
         match kind {
-            ShotKind::LowTracksidePan => {
-                // Planted low beside the fall line ahead of the apex so the skier rips past the lens.
-                for &(lat, ahead, h_off, fov_deg) in &[
-                    (4.2_f64, 2.2_f64, 0.65_f64, 42.0_f64),
-                    (5.6, 3.0, 0.85, 40.0),
-                    (3.4, 1.4, 0.55, 46.0),
-                    (7.0, 3.8, 1.25, 38.0),
-                    (5.0, -1.0, 1.05, 42.0),
-                ] {
-                    let mut p = anchor_pos + left * (side_sign * lat) + travel * ahead;
-                    p.y = terrain.height(p.x, p.z) + h_off;
-                    out.push(PlannedShot {
-                        index,
-                        start_time: t0,
-                        end_time: t1,
-                        segment_id,
-                        kind,
-                        entry_side: current_side,
-                        exit_side: current_side,
-                        highlight: hl_kind,
-                        params: ShotParams {
-                            anchor_time,
-                            anchor_pos: p,
-                            lateral_m: lat,
-                            ahead_m: ahead,
-                            height_m: h_off,
-                            fov_y_rad: fov_deg.to_radians(),
-                            aperture: kind.aperture(),
-                            orbit_start_rad: 0.0,
-                            orbit_sweep_rad: 0.0,
-                            track_slide_ms: 2.8,
-                            ski_index: 0,
-                        },
-                        verified_ground_clearance_m: 0.0,
-                        verified_los: false,
-                    });
-                }
-            }
-            ShotKind::SprayInLens => {
-                // Low angle positioned right on the spray side to catch plumes flying past the lens.
-                for &(lat, ahead, h_off, fov_deg) in &[
-                    (3.1_f64, 1.6_f64, 0.52_f64, 48.0_f64),
-                    (3.9, 2.4, 0.62, 46.0),
-                    (2.8, 0.9, 0.48, 52.0),
-                    (4.8, 2.8, 0.80, 44.0),
-                ] {
-                    let mut p = anchor_pos + left * (side_sign * lat) + travel * ahead;
-                    p.y = terrain.height(p.x, p.z) + h_off;
-                    out.push(PlannedShot {
-                        index,
-                        start_time: t0,
-                        end_time: t1,
-                        segment_id,
-                        kind,
-                        entry_side: current_side,
-                        exit_side: current_side,
-                        highlight: hl_kind,
-                        params: ShotParams {
-                            anchor_time,
-                            anchor_pos: p,
-                            lateral_m: lat,
-                            ahead_m: ahead,
-                            height_m: h_off,
-                            fov_y_rad: fov_deg.to_radians(),
-                            aperture: kind.aperture(),
-                            orbit_start_rad: 0.0,
-                            orbit_sweep_rad: 0.0,
-                            track_slide_ms: 2.2,
-                            ski_index: 0,
-                        },
-                        verified_ground_clearance_m: 0.0,
-                        verified_los: false,
-                    });
-                }
-            }
-            ShotKind::LandingFromBelow => {
-                // Low downhill vantage looking up at the takeoff/landing arc against the sky.
-                for &(lat, ahead, h_off, fov_deg) in &[
-                    (3.8_f64, 7.5_f64, 0.65_f64, 45.0_f64),
-                    (5.2, 9.5, 0.85, 42.0),
-                    (3.2, 5.5, 0.55, 48.0),
-                    (6.5, 11.0, 1.35, 38.0),
-                ] {
-                    let mut p = anchor_pos + left * (side_sign * lat) + travel * ahead;
-                    p.y = terrain.height(p.x, p.z) + h_off;
-                    out.push(PlannedShot {
-                        index,
-                        start_time: t0,
-                        end_time: t1,
-                        segment_id,
-                        kind,
-                        entry_side: current_side,
-                        exit_side: current_side,
-                        highlight: hl_kind,
-                        params: ShotParams {
-                            anchor_time,
-                            anchor_pos: p,
-                            lateral_m: lat,
-                            ahead_m: ahead,
-                            height_m: h_off,
-                            fov_y_rad: fov_deg.to_radians(),
-                            aperture: kind.aperture(),
-                            orbit_start_rad: 0.0,
-                            orbit_sweep_rad: 0.0,
-                            track_slide_ms: 0.3,
-                            ski_index: 0,
-                        },
-                        verified_ground_clearance_m: 0.0,
-                        verified_los: false,
-                    });
+            ShotKind::LowTracksidePan | ShotKind::SprayInLens | ShotKind::LandingFromBelow => {
+                let (specs, slide): (&[(f64, f64, f64, f64)], f64) = match kind {
+                    ShotKind::LowTracksidePan => (
+                        &[
+                            (4.2, 2.2, 0.65, 42.0),
+                            (5.6, 3.0, 0.85, 40.0),
+                            (3.4, 1.4, 0.55, 46.0),
+                            (7.0, 3.8, 1.25, 38.0),
+                            (5.0, -1.0, 1.05, 42.0),
+                        ],
+                        2.8,
+                    ),
+                    ShotKind::SprayInLens => (
+                        &[
+                            (3.1, 1.6, 0.52, 48.0),
+                            (3.9, 2.4, 0.62, 46.0),
+                            (2.8, 0.9, 0.48, 52.0),
+                            (4.8, 2.8, 0.80, 44.0),
+                        ],
+                        2.2,
+                    ),
+                    _ => (
+                        &[
+                            (3.8, 7.5, 0.65, 45.0),
+                            (5.2, 9.5, 0.85, 42.0),
+                            (3.2, 5.5, 0.55, 48.0),
+                            (6.5, 11.0, 1.35, 38.0),
+                        ],
+                        0.3,
+                    ),
+                };
+                for &(lat, ahead, h_off, fov_deg) in specs {
+                    push(
+                        current_side,
+                        current_side,
+                        make(planted(lat, ahead, h_off), lat, ahead, h_off, fov_deg, slide),
+                    );
                 }
             }
             ShotKind::LongLensFollow => {
-                // Telephoto tracking shot moving with the skier from downhill-and-aside.
                 for &(lat, ahead, h_off, fov_deg) in &[
-                    (11.5_f64, 11.0_f64, 2.2_f64, 24.0_f64),
+                    (11.5, 11.0, 2.2, 24.0),
                     (14.5, 14.0, 3.0, 21.0),
                     (9.0, 8.5, 2.6, 26.0),
                     (12.5, -10.5, 3.8, 25.0),
                     (16.0, 10.0, 5.0, 22.0),
                 ] {
-                    out.push(PlannedShot {
-                        index,
-                        start_time: t0,
-                        end_time: t1,
-                        segment_id,
-                        kind,
-                        entry_side: current_side,
-                        exit_side: current_side,
-                        highlight: hl_kind,
-                        params: ShotParams {
-                            anchor_time,
-                            anchor_pos,
-                            lateral_m: lat,
-                            ahead_m: ahead,
-                            height_m: h_off,
-                            fov_y_rad: fov_deg.to_radians(),
-                            aperture: kind.aperture(),
-                            orbit_start_rad: 0.0,
-                            orbit_sweep_rad: 0.0,
-                            track_slide_ms: 0.0,
-                            ski_index: 0,
-                        },
-                        verified_ground_clearance_m: 0.0,
-                        verified_los: false,
-                    });
+                    push(
+                        current_side,
+                        current_side,
+                        make(anchor_pos, lat, ahead, h_off, fov_deg, 0.0),
+                    );
                 }
             }
             ShotKind::HelicopterOrbit => {
-                // Sweeping elevated aerial orbit; stays on current_side or crosses cleanly if sweeping past 0.
                 let s = side_sign;
-                // Sweeping low-altitude aerial orbit: keeps mountain horizon + S-tracks in frame
-                // while retaining high-canopy fallbacks for dense tree glades.
                 for &(radius, h_off, start_az, sweep_az, fov_deg) in &[
-                    (11.0_f64, 4.2_f64, s * 0.70, -s * 0.55, 36.0_f64),
+                    (11.0, 4.2, s * 0.70, -s * 0.55, 36.0),
                     (12.5, 5.0, s * 0.90, -s * 0.65, 34.0),
                     (10.5, 3.8, s * 0.60, s * 0.45, 38.0),
                     (14.5, 6.8, s * 1.05, -s * 0.55, 32.0),
-                    // High canopy-clearing aerial angle for dense tree glades.
                     (10.5, 20.0, s * 0.70, -s * 0.35, 36.0),
                     (8.5, 24.0, s * 0.50, -s * 0.25, 38.0),
                 ] {
-                    let end_az = start_az + sweep_az;
-                    let exit_side = if sin(end_az) >= 0.0 {
+                    let exit_side = if sin(start_az + sweep_az) >= 0.0 {
                         CameraSide::Left
                     } else {
                         CameraSide::Right
                     };
-                    out.push(PlannedShot {
-                        index,
-                        start_time: t0,
-                        end_time: t1,
-                        segment_id,
-                        kind,
-                        entry_side: current_side,
-                        exit_side,
-                        highlight: hl_kind,
-                        params: ShotParams {
-                            anchor_time,
-                            anchor_pos,
-                            lateral_m: radius,
-                            ahead_m: 0.0,
-                            height_m: h_off,
-                            fov_y_rad: fov_deg.to_radians(),
-                            aperture: kind.aperture(),
-                            orbit_start_rad: start_az,
-                            orbit_sweep_rad: sweep_az,
-                            track_slide_ms: 0.0,
-                            ski_index: 0,
-                        },
-                        verified_ground_clearance_m: 0.0,
-                        verified_los: false,
-                    });
+                    let mut p = make(anchor_pos, radius, 0.0, h_off, fov_deg, 0.0);
+                    p.orbit_start_rad = start_az;
+                    p.orbit_sweep_rad = sweep_az;
+                    push(current_side, exit_side, p);
                 }
             }
             ShotKind::SkiTip => {
-                // Mounted off the front-side of the outside ski looking back at ski tip + leaning skier.
                 if anchor_snap.mode == SkierMode::Skiing {
-                    let preferred_ski = if current_side == CameraSide::Left {
-                        0
-                    } else {
-                        1
-                    };
+                    let pref = usize::from(current_side != CameraSide::Left);
                     for &(ski_idx, ahead, lat, h_off, fov_deg) in &[
-                        (preferred_ski, 2.25_f64, 0.88_f64, 0.56_f64, 68.0_f64),
-                        (preferred_ski, 2.55, 1.05, 0.68, 64.0),
-                        (1 - preferred_ski, 2.25, 0.88, 0.56, 68.0),
+                        (pref, 2.25, 0.88, 0.56, 68.0),
+                        (pref, 2.55, 1.05, 0.68, 64.0),
+                        (1 - pref, 2.25, 0.88, 0.56, 68.0),
                     ] {
-                        out.push(PlannedShot {
-                            index,
-                            start_time: t0,
-                            end_time: t1,
-                            segment_id,
-                            kind,
-                            entry_side: CameraSide::Center,
-                            exit_side: CameraSide::Center,
-                            highlight: hl_kind,
-                            params: ShotParams {
-                                anchor_time,
-                                anchor_pos,
-                                lateral_m: lat,
-                                ahead_m: ahead,
-                                height_m: h_off,
-                                fov_y_rad: fov_deg.to_radians(),
-                                aperture: kind.aperture(),
-                                orbit_start_rad: 0.0,
-                                orbit_sweep_rad: 0.0,
-                                track_slide_ms: 0.0,
-                                ski_index: ski_idx,
-                            },
-                            verified_ground_clearance_m: 0.0,
-                            verified_los: false,
-                        });
+                        let mut p = make(anchor_pos, lat, ahead, h_off, fov_deg, 0.0);
+                        p.ski_index = ski_idx;
+                        push(CameraSide::Center, CameraSide::Center, p);
                     }
                 }
             }
             ShotKind::Helmet => {
-                // First-person POV mounted above the skier's goggles, looking down the fall line.
                 if anchor_snap.mode != SkierMode::Crashed {
-                    out.push(PlannedShot {
-                        index,
-                        start_time: t0,
-                        end_time: t1,
-                        segment_id,
-                        kind,
-                        entry_side: CameraSide::Center,
-                        exit_side: CameraSide::Center,
-                        highlight: hl_kind,
-                        params: ShotParams {
-                            anchor_time,
-                            anchor_pos,
-                            lateral_m: 0.0,
-                            ahead_m: 0.22,
-                            height_m: 0.44,
-                            fov_y_rad: 72.0f64.to_radians(),
-                            aperture: kind.aperture(),
-                            orbit_start_rad: 0.0,
-                            orbit_sweep_rad: 0.0,
-                            track_slide_ms: 0.0,
-                            ski_index: 0,
-                        },
-                        verified_ground_clearance_m: 0.0,
-                        verified_los: false,
-                    });
+                    push(
+                        CameraSide::Center,
+                        CameraSide::Center,
+                        make(anchor_pos, 0.0, 0.22, 0.44, 72.0, 0.0),
+                    );
                 }
             }
         }

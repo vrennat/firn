@@ -473,9 +473,9 @@ fn settings_edit_by_pad_and_apply_a_picked_camera() {
 
     // An unrelated option keeps the camera chosen while skiing.
     game.camera
-        .set_mode(CamMode::from_preset(CameraPreset::Close));
+        .set_mode(CamMode::from_preset(CameraPreset::Ski));
     press(&mut game, |a| a.right = true);
-    assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::Close));
+    assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::Ski));
     game.settings.camera = CameraPreset::First;
     game.apply_command(UiCommand::OptionChanged(OptionId::Camera));
     assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::First));

@@ -220,9 +220,9 @@ impl UiSize {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CameraPreset {
     #[default]
+    #[serde(alias = "Close")]
     Action,
     Chase,
-    Close,
     /// On the helmet. Keeps the name it was first saved under.
     First,
     Chest,
@@ -232,10 +232,9 @@ pub enum CameraPreset {
 
 impl CameraPreset {
     /// In the order of the camera button. The two views to ski by come first.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Action,
         Self::Chase,
-        Self::Close,
         Self::First,
         Self::Chest,
         Self::Ski,
@@ -243,8 +242,8 @@ impl CameraPreset {
     ];
 
     /// [`Self::label`] of [`Self::ALL`].
-    pub const LABELS: [&'static str; 7] = {
-        let mut labels = [""; 7];
+    pub const LABELS: [&'static str; 6] = {
+        let mut labels = [""; 6];
         let mut i = 0;
         while i < labels.len() {
             labels[i] = Self::ALL[i].label();
@@ -257,7 +256,6 @@ impl CameraPreset {
         match self {
             Self::Action => "Action cam",
             Self::Chase => "Chase",
-            Self::Close => "Close",
             Self::First => "Helmet",
             Self::Chest => "Chest",
             Self::Ski => "Ski height",
@@ -1063,7 +1061,7 @@ mod tests {
     fn settings_round_trip_through_memory_storage() {
         let store = MemoryStorage::default();
         let s = UserSettings {
-            camera: CameraPreset::Close,
+            camera: CameraPreset::Ski,
             fov: 68.0,
             tier: GraphicsTier::Medium,
             volumes: Volumes {

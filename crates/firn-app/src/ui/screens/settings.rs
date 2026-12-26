@@ -196,72 +196,24 @@ fn choice(
 ) -> Option<usize> {
     let slant = 4.0 * scale;
     if labels.len() > 3 {
-        let step_w = 28.0 * scale;
-        let box_w = 156.0 * scale;
-        let gap = 4.0 * scale;
-        let h = 28.0 * scale;
-        let next_rect = Rect::from_center_size(pos2(right.x - step_w * 0.5, right.y), vec2(step_w, h));
-        let val_rect = Rect::from_center_size(
-            pos2(next_rect.left() - gap - box_w * 0.5, right.y),
-            vec2(box_w, h),
-        );
-        let prev_rect = Rect::from_center_size(
-            pos2(val_rect.left() - gap - step_w * 0.5, right.y),
-            vec2(step_w, h),
-        );
-        let prev_resp = ui.interact(prev_rect, ui.scope_id().with((id, "prev")), egui::Sense::click());
-        let next_resp = ui.interact(next_rect, ui.scope_id().with((id, "next")), egui::Sense::click());
-        for (rect, resp, glyph) in [
-            (prev_rect, &prev_resp, "‹"),
-            (next_rect, &next_resp, "›"),
-        ] {
-            let fill = if resp.hovered() {
-                theme.accent()
-            } else {
-                theme.well()
-            };
-            let ink = if resp.hovered() {
-                theme.text_dark()
-            } else {
-                theme.text_primary()
-            };
-            paint_slant_rect(
-                ui.painter(),
-                rect,
-                slant,
-                fill,
-                Stroke::new(1.0, theme.outline()),
-            );
-            ui.painter().text(
-                rect.center() + vec2(slant * 0.35, -0.5 * scale),
-                Align2::CENTER_CENTER,
-                glyph,
-                FontId::proportional(16.0 * scale),
-                ink,
-            );
+        let (step_w, box_w, gap, h) = (28.0 * scale, 156.0 * scale, 4.0 * scale, 28.0 * scale);
+        let next_r = Rect::from_center_size(pos2(right.x - step_w * 0.5, right.y), vec2(step_w, h));
+        let val_r = Rect::from_center_size(pos2(next_r.left() - gap - box_w * 0.5, right.y), vec2(box_w, h));
+        let prev_r = Rect::from_center_size(pos2(val_r.left() - gap - step_w * 0.5, right.y), vec2(step_w, h));
+        let mut clicked = None;
+        for (rect, tag, glyph, delta) in [(prev_r, "prev", "‹", labels.len() - 1), (next_r, "next", "›", 1)] {
+            let resp = ui.interact(rect, ui.scope_id().with((id, tag)), egui::Sense::click());
+            let (fill, ink) = if resp.hovered() { (theme.accent(), theme.text_dark()) } else { (theme.well(), theme.text_primary()) };
+            paint_slant_rect(ui.painter(), rect, slant, fill, Stroke::new(1.0, theme.outline()));
+            ui.painter().text(rect.center() + vec2(slant * 0.35, -0.5 * scale), Align2::CENTER_CENTER, glyph, FontId::proportional(16.0 * scale), ink);
+            if resp.clicked() {
+                clicked = Some((selected + delta) % labels.len());
+            }
         }
-        paint_slant_rect(
-            ui.painter(),
-            val_rect,
-            slant,
-            theme.panel_hi(),
-            Stroke::new(1.2, theme.accent()),
-        );
+        paint_slant_rect(ui.painter(), val_r, slant, theme.panel_hi(), Stroke::new(1.2, theme.accent()));
         let label = labels.get(selected).copied().unwrap_or("");
-        ui.painter().text(
-            val_rect.center() + vec2(slant * 0.4, 0.0),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(13.5 * scale),
-            theme.text_primary(),
-        );
-        if prev_resp.clicked() {
-            return Some((selected + labels.len() - 1) % labels.len());
-        }
-        if next_resp.clicked() {
-            return Some((selected + 1) % labels.len());
-        }
-        return None;
+        ui.painter().text(val_r.center() + vec2(slant * 0.4, 0.0), Align2::CENTER_CENTER, label, FontId::proportional(13.5 * scale), theme.text_primary());
+        return clicked;
     }
     let mut picked = None;
     let mut x = right.x;
