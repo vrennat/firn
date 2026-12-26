@@ -377,7 +377,8 @@ impl Park {
         }
     }
 
-    /// The marked edge of every lip, a pair at a time.
+    /// The marked edge of every lip and where the good landing begins below it, a
+    /// pair at a time.
     pub(crate) fn markers(&self) -> Vec<Marker> {
         let mut all = Vec::new();
         for track in &self.tracks {
@@ -388,13 +389,18 @@ impl Park {
                     Sort::Jump(_) | Sort::Wall { .. } | Sort::Hit { .. } => f.half + 0.4,
                     _ => track.plan.half - 0.5,
                 };
-                for out in [-1.0, 1.0] {
-                    all.push(Marker {
-                        x: track.middle(f.at) + f.side + out * half,
-                        z: f.at,
+                let mut pair = |z: f64, side: f64, half: f64| {
+                    all.extend([-1.0, 1.0].map(|out| Marker {
+                        x: track.middle(z) + side + out * half,
+                        z,
                         out: (out, 0.0),
                         cliff,
-                    });
+                    }));
+                };
+                pair(f.at, f.side, half);
+                // From the lip the ground there is out of sight behind the knuckle.
+                if let Sort::Jump(jump) = &f.sort {
+                    pair(f.at + jump.distance, 0.0, track.plan.half - 0.5);
                 }
             }
         }

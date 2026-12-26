@@ -105,8 +105,10 @@ A step up is a high `lip` with little `air`, a step down a low `lip` with a lot.
 ## Marks and restart
 
 Every lip has a flag on each side, a band of blue dye across the lip and lines up
-both sides, a line along the top of the landing and a block on each side of the best
-place to land. They come from the plan, so they move with the jumps. The dye keeps
+both sides, a line along the top of the landing, a block on each side of the place
+where a glide comes down, and lines from there to the end of the landing. A second pair
+of flags stands beside the blocks, as from the lip the snow there is out of sight. They
+come from the plan, so they move with the jumps. The dye keeps
 the lip readable in a storm, when the snow around it has no shadows.
 
 Holding restart takes a skier back to the run-in of the part they just tried, at the
