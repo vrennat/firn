@@ -90,7 +90,7 @@ pub struct Logbook {
     #[cfg(target_os = "macos")]
     poll: Option<macos::Poll>,
     pub note: Option<Box<note::Note>>,
-    saved: Option<std::sync::mpsc::Receiver<bool>>,
+    saved: std::collections::VecDeque<(Box<note::Note>, std::sync::mpsc::Receiver<bool>)>,
     changes: Changes,
     start: u64,
     ground: u64,
@@ -139,7 +139,7 @@ impl Logbook {
             sink,
             writer: Some(writer),
             note: None,
-            saved: None,
+            saved: Default::default(),
             changes: Changes::default(),
             start: 0,
             ground: 0,
@@ -335,7 +335,7 @@ impl Logbook {
         if let Some(worker) = self.writer.take() {
             #[cfg(target_os = "macos")]
             self.poll.take();
-            let _ = self.sink.tx.send(Msg::End(self.sink.ms()));
+            self.sink.send(Msg::End(self.sink.ms()));
             let _ = worker.join();
         }
     }

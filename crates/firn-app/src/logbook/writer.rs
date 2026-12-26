@@ -3,6 +3,7 @@ use super::{
     hitch::{Frame, Tracker},
     note::Note,
 };
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
@@ -15,14 +16,15 @@ pub enum Msg {
     Line(String),
     Run(u64, String),
     Frame(Frame),
-    Mark(u64),
+    Mark(u64, Arc<std::sync::OnceLock<(String, String)>>),
     Save(Box<Note>, mpsc::SyncSender<bool>),
     Flush(mpsc::SyncSender<()>),
     End(u64),
 }
 
 pub struct Sink {
-    pub tx: mpsc::SyncSender<Msg>,
+    wake: mpsc::SyncSender<()>,
+    queue: Arc<Mutex<VecDeque<Msg>>>,
     dropped: Arc<AtomicU64>,
     start: Instant,
     pub unix: u64,
@@ -32,35 +34,56 @@ static CURRENT: Mutex<Weak<Sink>> = Mutex::new(Weak::new());
 
 impl Sink {
     pub fn start(root: PathBuf, header: String) -> (Arc<Self>, std::thread::JoinHandle<()>) {
-        let (tx, rx) = mpsc::sync_channel(1024);
+        let (wake, rx) = mpsc::sync_channel(1);
+        let queue = Arc::new(Mutex::new(VecDeque::with_capacity(1024)));
         let unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
         let dropped = Arc::new(AtomicU64::new(0));
         let sink = Arc::new(Self {
-            tx,
+            wake,
+            queue: queue.clone(),
             dropped: dropped.clone(),
             start: Instant::now(),
             unix,
         });
         *CURRENT.lock().unwrap() = Arc::downgrade(&sink);
-        let worker = std::thread::spawn(move || write_session(root, unix, header, rx, dropped));
+        let worker = std::thread::spawn(move || {
+            let messages = std::iter::from_fn(|| {
+                loop {
+                    if let Some(msg) = queue.lock().unwrap().pop_front() {
+                        return Some(msg);
+                    }
+                    rx.recv().ok()?;
+                }
+            });
+            write_session(root, unix, header, messages, dropped);
+        });
         (sink, worker)
     }
     pub fn ms(&self) -> u64 {
         self.start.elapsed().as_millis() as u64
     }
     pub fn send(&self, msg: Msg) {
-        if self.tx.try_send(msg).is_err() {
+        // Keep mark, run and save in order even at capacity. Only frames can
+        // crowd out other frames. The writer never holds this lock during I/O.
+        let mut queue = self.queue.lock().unwrap();
+        if queue.len() >= 1024 && matches!(msg, Msg::Frame(_)) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let wake = queue.is_empty();
+        queue.push_back(msg);
+        drop(queue);
+        if wake {
+            let _ = self.wake.try_send(());
         }
     }
     pub fn flush(&self) {
         let (tx, rx) = mpsc::sync_channel(1);
-        if self.tx.try_send(Msg::Flush(tx)).is_ok() {
-            let _ = rx.recv_timeout(Duration::from_secs(2));
-        }
+        self.send(Msg::Flush(tx));
+        let _ = rx.recv_timeout(Duration::from_secs(2));
     }
 }
 
@@ -115,7 +138,7 @@ fn write_session(
     root: PathBuf,
     unix: u64,
     header: String,
-    rx: mpsc::Receiver<Msg>,
+    messages: impl Iterator<Item = Msg>,
     dropped: Arc<AtomicU64>,
 ) {
     let dir = root.join("sessions");
@@ -136,8 +159,7 @@ fn write_session(
     let mut left = 20_000_000usize;
     let mut tracker = Tracker::default();
     let mut run = String::from("none");
-    let mut before = String::new();
-    while let Ok(msg) = rx.recv() {
+    for msg in messages {
         let lost = dropped.swap(0, Ordering::Relaxed);
         if lost > 0 {
             let _ = writeln!(out, "0 dropped count={lost}");
@@ -153,12 +175,14 @@ fn write_session(
                 let _ = writeln!(out, "{ms} run file={run} {tail}");
             }
             Msg::Frame(f) => tracker.record(f, &run, &mut out),
-            Msg::Mark(ms) => {
+            Msg::Mark(ms, context) => {
                 tracker.flush(&mut out);
-                before = tracker.before(ms);
+                let _ = context.set((run.clone(), tracker.before(ms)));
             }
             Msg::Save(note, ack) => {
-                let line = note.line(&session, &run, &before);
+                // A retry may follow another mark or a new run.
+                let (run, before) = note.context.get().expect("mark precedes save");
+                let line = note.line(&session, run, before);
                 let saved = OpenOptions::new()
                     .create(true)
                     .append(true)
@@ -168,25 +192,30 @@ fn write_session(
                         f.sync_data()
                     });
                 let _ = ack.send(saved.is_ok());
-                out.push_str(&line);
-                if note.tick.is_some() && run != "none" {
-                    let _ = fs::hard_link(
-                        root.join("runs").join(&run),
-                        root.join("marks/runs").join(&run),
-                    );
-                }
-                if let Some((gpu, tex)) = &note.picture {
-                    let mut rgba = crate::capture::read_pixels(gpu, tex, tex.size());
-                    if tex.format().remove_srgb_suffix() == wgpu::TextureFormat::Bgra8Unorm {
-                        for px in rgba.as_chunks_mut::<4>().0 {
-                            px.swap(0, 2);
+                if saved.is_err() {
+                    let _ = writeln!(out, "{} error source=notes", note.ms);
+                } else {
+                    out.push_str(&line);
+                    if note.tick.is_some() && run != "none" {
+                        let _ = fs::hard_link(
+                            root.join("runs").join(run),
+                            root.join("marks/runs").join(run),
+                        );
+                    }
+                    if let Some((gpu, tex)) = &note.picture {
+                        let mut rgba = crate::capture::read_pixels(gpu, tex, tex.size());
+                        if tex.format().remove_srgb_suffix() == wgpu::TextureFormat::Bgra8Unorm {
+                            for px in rgba.as_chunks_mut::<4>().0 {
+                                px.swap(0, 2);
+                            }
+                        }
+                        if crate::capture::save(&root.join(note.path()), tex.size(), &rgba).is_err()
+                        {
+                            let _ = writeln!(out, "{} error source=picture", note.ms);
                         }
                     }
-                    if crate::capture::save(&root.join(note.path()), tex.size(), &rgba).is_err() {
-                        let _ = writeln!(out, "{} error source=picture", note.ms);
-                    }
+                    prune(&root);
                 }
-                prune(&root);
             }
             Msg::Flush(ack) => {
                 let _ = ack.send(());
@@ -219,4 +248,25 @@ fn write_session(
             break;
         }
     }
+}
+
+#[test]
+fn errors_survive_frame_backlog() {
+    let (wake, _rx) = mpsc::sync_channel(1);
+    let sink = Sink {
+        wake,
+        queue: Arc::default(),
+        dropped: Arc::default(),
+        start: Instant::now(),
+        unix: 0,
+    };
+    for _ in 0..1100 {
+        sink.send(Msg::Frame(Frame::default()));
+    }
+    sink.send(Msg::Line("0 error source=test".into()));
+    assert_eq!(sink.dropped.load(Ordering::Relaxed), 76);
+    assert!(matches!(
+        sink.queue.lock().unwrap().back(),
+        Some(Msg::Line(_))
+    ));
 }

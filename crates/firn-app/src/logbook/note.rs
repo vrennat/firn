@@ -12,10 +12,12 @@ use crate::{
 };
 use egui::{Align2, Color32, FontId, Key, Rect, Stroke, pos2, vec2};
 
+#[derive(Clone)]
 pub struct Note {
     pub ms: u64,
     unix: u64,
     pub tick: Option<u64>,
+    pub context: std::sync::Arc<std::sync::OnceLock<(String, String)>>,
     facts: String,
     text: String,
     first: bool,
@@ -87,11 +89,14 @@ impl Logbook {
             (w as f32 * scale) as u32,
             (h as f32 * scale) as u32
         );
-        self.sink.send(Msg::Mark(ms));
+        let context = std::sync::Arc::default();
+        self.sink
+            .send(Msg::Mark(ms, std::sync::Arc::clone(&context)));
         self.note = Some(Box::new(Note {
             ms,
             unix: self.sink.unix + ms,
             tick,
+            context,
             facts,
             text: String::new(),
             first: true,
@@ -108,16 +113,22 @@ impl Logbook {
         size: [u32; 2],
     ) -> MenuActions {
         // Only acknowledge notes that have reached notes.log, even if a picture takes longer.
-        if let Some(rx) = &self.saved {
+        if self.note.is_none()
+            && let Some((_, rx)) = self.saved.front()
+        {
             use std::sync::mpsc::TryRecvError;
-            let status = match rx.try_recv() {
-                Ok(true) => Some("Noted"),
-                Ok(false) | Err(TryRecvError::Disconnected) => Some("Note unavailable"),
-                Err(TryRecvError::Empty) => None,
-            };
-            if let Some(text) = status {
+            let status = rx.try_recv();
+            if status != Err(TryRecvError::Empty) {
+                let (mut note, _) = self.saved.pop_front().unwrap();
+                let text = if status == Ok(true) {
+                    "Noted"
+                } else {
+                    note.first = true;
+                    self.note = Some(note);
+                    game.note_open = true;
+                    "Save failed. Enter to retry"
+                };
                 game.status_banner = Some((text.into(), 1.2));
-                self.saved = None;
             }
         }
         if self.note.is_some() {
@@ -274,7 +285,7 @@ impl Logbook {
         let note = self.note.take().unwrap();
         if !cancel {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            self.saved = Some(rx);
+            self.saved.push_back((note.clone(), rx));
             self.sink.send(Msg::Save(note, tx));
         }
         true

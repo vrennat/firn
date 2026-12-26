@@ -163,7 +163,32 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     );
     assert!(root.join("sessions/running").exists());
     let mut next = Logbook::open(root.clone(), &game, String::new());
+    // Force a failed append, then retry with the original text intact.
+    let notes = root.join("notes.log");
+    fs::rename(&notes, root.join("saved.log")).unwrap();
+    fs::create_dir(&notes).unwrap();
+    next.begin_note(&mut game, size);
+    draw(&mut next, &mut game, vec![], Default::default());
+    let save = || {
+        vec![
+            egui::Event::Paste("retry me".into()),
+            press(egui::Key::Enter),
+        ]
+    };
+    draw(&mut next, &mut game, save(), Default::default());
+    next.sink.flush();
+    next.input(&mut game, &controls, &mut MenuActions::default(), size);
+    assert!(game.note_open);
+    fs::remove_dir(&notes).unwrap();
+    draw(&mut next, &mut game, vec![], Default::default());
+    draw(
+        &mut next,
+        &mut game,
+        vec![press(egui::Key::Enter)],
+        Default::default(),
+    );
     next.shutdown();
+    assert!(fs::read_to_string(notes).unwrap().contains("retry me"));
     assert!(!root.join("sessions/running").exists());
     assert!(fs::read_dir(root.join("sessions")).unwrap().any(|f| {
         fs::read_to_string(f.unwrap().path())
