@@ -67,6 +67,32 @@ pub fn knees(world: &mut [RigidTransform; BONE_COUNT], limits: JointLimits) {
     }
 }
 
+/// The last few centimetres of a flexing shovel can still overlap after
+/// the simulated running edges have separated. Open a closing pair about
+/// the ankles, only where both shovels are at the same height.
+pub fn shovels(feet: &mut [RigidTransform; 2], up: DVec3, length: f64, width: f64) {
+    let [a, b] = *feet;
+    let [l, r] = feet.map(|foot| foot.q * DVec3::Z);
+    let Some(side) = up.cross(l + r).try_normalize() else {
+        return;
+    };
+    let close = (r - l).dot(side);
+    if close <= 0. || l.dot(r) < 0.5 {
+        return;
+    }
+    let tip = DVec3::Z * length - firn_sim::skier::ANKLE;
+    let gap = a.point(tip) - b.point(tip);
+    let depth = gap.dot(up).abs();
+    let room = width * (1. - firn_sim::math::smoothstep(0.025, 0.09, depth));
+    let missing = room - gap.dot(side);
+    if missing > 0. && depth < 0.09 {
+        let angle = (missing / (2. * length)).min(0.045).min(close * 0.5);
+        let open = DQuat::from_axis_angle(up, angle);
+        feet[0].q = open * a.q;
+        feet[1].q = open.conjugate() * b.q;
+    }
+}
+
 /// A part of the body as a line with a thickness, m.
 #[derive(Clone, Copy, Debug)]
 pub struct Thick {
@@ -126,6 +152,21 @@ pub fn pole(grip: DVec3, way: DVec3, length: f64, parts: &[Thick], side: DVec3) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shovels_open_without_moving_the_ankles_or_disturbing_a_raised_ski() {
+        let mut feet = [1., -1.].map(|sign| {
+            RigidTransform::new(DVec3::X * sign * 0.34, DQuat::from_rotation_y(-sign * 0.3))
+        });
+        let before = feet;
+        shovels(&mut feet, DVec3::Y, 0.97, 0.13);
+        assert_eq!(feet.map(|f| f.p), before.map(|f| f.p));
+        assert!(feet[0].q.angle_between(feet[1].q) < 0.6);
+        let mut high = before;
+        high[0].p.y += 0.2;
+        shovels(&mut high, DVec3::Y, 0.97, 0.13);
+        assert_eq!(high[0].q, before[0].q);
+    }
 
     #[test]
     fn things_go_round_a_leg_and_others_stay() {

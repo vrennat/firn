@@ -135,6 +135,7 @@ pub struct Animator {
     /// Seconds in which the stance of a skier comes back after a fall.
     settle: f64,
     ski_offset: RigidTransform,
+    binding: [Option<DQuat>; 2],
     at_pin: bool,
     last_ragdoll: [Pose; RAGDOLL_BODIES],
     snow_cling: f64,
@@ -207,6 +208,7 @@ impl Animator {
             ragdoll_blend: 0.0,
             settle: tuning.ragdoll_blend_secs,
             ski_offset: RigidTransform::IDENTITY,
+            binding: [None; 2],
             at_pin: false,
             last_ragdoll: [Pose::IDENTITY; RAGDOLL_BODIES],
             snow_cling: 0.0,
@@ -315,6 +317,7 @@ impl Animator {
             self.prev_mode = snapshot.mode;
             self.pole_plants = [Plant::default(); 2];
             self.pole_axes = [None; 2];
+            self.binding = [None; 2];
             self.plant_cooldown = 0.0;
             self.cruise_base_leg_d = raw_boot_d;
             self.prev_boot_mean_y = raw_boot_y;
@@ -741,6 +744,24 @@ impl Animator {
             RigidTransform::new(snapshot.boots[1].p, snapshot.boots[1].q),
         ];
 
+        // A tail-first landing can roll the skis onto the opposite edges
+        // while the crash solver is fitting the ankles. Limit that turn
+        // at the binding target, before aiming either knee. The whole
+        // attached ski follows the cuff, with no change to its pivot.
+        for (i, boot) in boot_poses.iter_mut().enumerate() {
+            if snapshot.skis[i].attached
+                && flight.aloft > 0.1
+                && snapshot.mode != SkierMode::Airborne
+                && let Some(last) = self.binding[i]
+            {
+                let angle = last.angle_between(boot.q);
+                let turn = 15. * dt;
+                if angle > turn {
+                    boot.q = last.slerp(boot.q, turn / angle);
+                }
+            }
+        }
+
         // Minimum pelvis drop with C2 soft extension so knees never pop and boots
         // lock exactly to snapshot.boots.
         let drop_offset = pelvis_soft_drop(
@@ -875,6 +896,21 @@ impl Animator {
             let flex = (pitch - pitch.clamp(-limit, limit)) * flight.hanging();
             let boot_q = boot_tf.q * DQuat::from_rotation_x(flex);
             world[b_boot.idx()] = RigidTransform::new(ankle, boot_q.slerp(lower, loose));
+            self.binding[side_idx] = snapshot.skis[side_idx].attached.then_some(boot_tf.q);
+        }
+        if snapshot.mode == SkierMode::Skiing && snapshot.skis.iter().all(|s| s.attached) {
+            let shape = SkiShape::preset(self.skis);
+            let bones = [Bone::BootL, Bone::BootR];
+            let mut feet = bones.map(|b| world[b.idx()]);
+            clear::shovels(
+                &mut feet,
+                snow_up,
+                shape.tip(),
+                2. * shape.half_width(shape.wide_tip),
+            );
+            for (bone, foot) in bones.into_iter().zip(feet) {
+                world[bone.idx()] = foot;
+            }
         }
         clear::knees(world, lim);
 
@@ -1115,6 +1151,12 @@ impl Animator {
         ];
         for trunk in &mut shaft[..2] {
             trunk.thick = 0.234 * room;
+        }
+
+        // In a spin the tucked legs sweep across the shaft faster than
+        // the wrist can follow. Leave a little lead at the knee and cuff.
+        for part in &mut shaft[2..] {
+            part.thick += 0.036 * room * flight.aloft;
         }
 
         let mut shortfall = [None; 2];
@@ -1507,9 +1549,12 @@ impl Animator {
                 let grip = grip_p.lerp(hand_tf.point(grip_offset), fall);
                 let floor = |x, z| (view.ground)(x, z) - sink.min(0.022);
                 let way = strap.swing(grip, length, spine3_tf.p, &floor, dt);
-                let target = pole_dir.lerp(way, fall).normalize_or(pole_dir);
+                // The basket already has momentum at impact. Let the strap
+                // take it straight away instead of continuing to steer it
+                // toward a plant until the shoulders have rolled over.
+                let target = way;
                 let dir = self.pole_axes[side_idx]
-                    .map_or(target, |last| super::plant::sweep(last, target, 15. * dt));
+                    .map_or(target, |last| super::plant::sweep(last, target, 10. * dt));
                 (grip, dir)
             } else {
                 strap.hold(grip_p, pole_dir, length, snapshot.velocity);
