@@ -236,4 +236,19 @@ fn offscreen_errors_are_fatal() {
             });
     }));
     assert!(invalid.is_err());
+    // Only the live game installs this handler. Even a lost device must
+    // return a readback error without killing the thread saving notes.
+    attach_wgpu(&gpu.device);
+    let tex = crate::render::texture(
+        &gpu.device,
+        "lost",
+        2,
+        2,
+        1,
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+        wgpu::TextureUsages::COPY_SRC,
+    );
+    gpu.device.destroy();
+    assert!(crate::capture::try_read_pixels(&gpu, &tex, tex.size(), || true).is_err());
 }
