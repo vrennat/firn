@@ -1,6 +1,7 @@
 //! The park example runs the full approach and speed sweep.
 use super::park_world as world;
 use firn_sim::ski::SkiPreset;
+use firn_sim::terrain::Terrain;
 
 use firn_world::park::line::{Feature, Sort};
 use firn_world::park::trial::lap;

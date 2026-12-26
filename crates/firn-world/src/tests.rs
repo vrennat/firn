@@ -11,13 +11,21 @@ fn world() -> &'static World {
     static WORLD: OnceLock<World> = OnceLock::new();
     WORLD.get_or_init(|| {
         let mut w = World::build(&mountains()[0]).unwrap();
-        w.apply_conditions(&winter(), &SnowTuning::default());
+        w.apply_with_workers(&winter(), &SnowTuning::default(), 1);
         w
     })
 }
+
 #[test]
 fn continuous_gradient_and_snow() {
     let w = world();
+    // A pit traps a slow skier even if both sides of a seam agree.
+    let n = w.posts();
+    for k in (n + 1..n * (n - 1)).step_by(97) {
+        if !k.is_multiple_of(n) && k % n != n - 1 {
+            assert_ne!(generate::downstream(w.ground(), n, k).0, k, "pit at {k}");
+        }
+    }
     let mut rng = Pcg32::new(4, 41);
     let mut p = ContactProfile::default();
     let e = 1e-5;
@@ -49,6 +57,7 @@ fn continuous_gradient_and_snow() {
         assert!((p.depth - p.surface.depth as f64).abs() < 1e-5);
     }
 }
+
 #[test]
 fn deterministic_static_cache() {
     let w = scenery::built(&park());
@@ -204,11 +213,12 @@ fn check_graded(w: &World, drop: usize) {
 #[test]
 fn every_place_is_sound() {
     scenery::check_clearance_probe();
-    // Limit concurrent terrain builds. Reuse the first mountain from the other checks.
+    // Large slopes come first in the menu. Spread them over the workers.
+    const WORKERS: usize = 5;
     std::thread::scope(|scope| {
-        for slice in mountains().chunks(mountains().len().div_ceil(3)) {
+        for first in 0..WORKERS {
             scope.spawn(move || {
-                for m in slice {
+                for m in mountains().iter().skip(first).step_by(WORKERS) {
                     check_mountain(m);
                 }
             });

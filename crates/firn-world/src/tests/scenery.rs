@@ -18,12 +18,14 @@ fn lines(m: &Mountain) -> Vec<(String, Vec<DVec2>)> {
     });
     drops.chain(ways).collect()
 }
-/// A place in winter. The first mountain is built only once.
+
+/// A place in winter.
 pub(super) fn built(m: &Arc<Mountain>) -> World {
     let mut w = World::build(m).unwrap();
-    w.apply_with_workers(&winter(), &SnowTuning::default(), 2);
+    w.apply_with_workers(&winter(), &SnowTuning::default(), 1);
     w
 }
+
 /// The park on a plain slope with this scenery.
 fn furnished(scenery: &str) -> World {
     let text = PARK.trim_end().strip_suffix(')').unwrap();
@@ -273,7 +275,7 @@ fn refuge_deck_supports_the_skiers_path() {
     assert!((sim.snapshot().com - start).dot(heading) > 6.);
 }
 
-/// Check the live spatial queries for every placed prop on the snowy map.
+/// Sample the live spatial queries for solids and smaller props in winter.
 /// An unrelated collider in the same cell does not count.
 pub(super) fn check_contacts(w: &World) {
     for expected in w

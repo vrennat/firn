@@ -36,7 +36,7 @@ fn from_drop(name: &str, speed: f64) -> Ride {
         first: 1.0,
         ..Keys::default()
     };
-    let r = ride(
+    ride(
         w,
         spawn,
         Setup::default(),
@@ -44,8 +44,7 @@ fn from_drop(name: &str, speed: f64) -> Ride {
         keys,
         45.0,
         |_, _| {},
-    );
-    r
+    )
 }
 
 /// Nobody trips over the edge between the hill and a shape.
