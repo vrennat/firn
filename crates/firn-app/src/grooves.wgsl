@@ -25,13 +25,13 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
     let size = dot(axis, axis);
     let u = select(0., dot(p, axis) / size, size > 1e-6);
     let r = length(p - axis * clamp(u, -.5, .5));
-    let bowl = 1. - smoothstep(width * .3, width + .016, r);
+    let soft = smoothstep(.006, .03, depth);
+    let bowl = 1. - smoothstep(width * .3, width + .016 + .022 * soft, r);
     // No lip across the ends, where the next slice goes on.
     let beside = 1. - smoothstep(.5, .5 + .012 / max(.012, sqrt(size)), abs(u));
     let lip = (1. - smoothstep(0., .022, abs(r - width - .022))) * beside;
-    let soft = smoothstep(.006, .03, depth);
     let mask = 1. - smoothstep(width + .04, width + .08, r);
-    return vec4f(sqrt(depth / .38 * bowl), lip * min(.4, depth * 5.), bowl * mix(.45, .6, soft), mask);
+    return vec4f(sqrt(depth / .38 * bowl), lip * min(.08, depth * 4.), bowl * mix(.45, .28, soft), mask);
 }
 
 fn scatter(cell: vec2u) -> f32 {
@@ -161,7 +161,7 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
     let base_polish = (.79 * step(.001, bed) + .067 * bed) * blend;
     let faint = 1. - ice * mix(.125, .045, max(skid, flat_base));
     let imprint=max(mix(polished,channel*blend,soft) * (1. - .21 * flat_base), base_polish) * faint;
-    let lip = mix(.068 * polish * (1.-skid*.8) * (1. - flat_base) * (1. - .6 * ice), min(1.,deep * 7.),soft);
+    let lip = mix(.068 * polish * (1.-skid*.8) * (1. - flat_base) * (1. - .6 * ice), min(.13,deep),soft);
     // Cover the entire derivative footprint of the mechanical cut.
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.
     let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;

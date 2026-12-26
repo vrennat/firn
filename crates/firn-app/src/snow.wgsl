@@ -21,8 +21,11 @@ fn detail(p: vec2f) -> vec4f {
     let depth = d.x * d.x * .38;
     let rim = d.y * .027 * (1. - smoothstep(.0, .01, depth));
     let line = .76 * smoothstep(.79, .97, d.z);
-    let polish = mix(line, d.z, smoothstep(.006,.020,depth));
-    return vec4f(rim - depth, polish, rim, depth);
+    // Keep the full contact depth for the ribbon on the trench floor.
+    // The cells already carry the cut. Its small-scale relief must never
+    // drop a ski or a pole's entire depth in a single imprint texel.
+    let polish = mix(line, d.z, smoothstep(.006,.020,depth)) * (1. - .80*smoothstep(.015,.07,depth));
+    return vec4f(rim - min(depth,.006), polish, rim, depth);
 }
 
 // Smooth grazing-angle taps so 12.5 mm carved edges do not shimmer when a pixel
@@ -442,6 +445,7 @@ fn surfaceColor(t:Tile)->vec4f{
         let fine=detail_filtered(p,footprint);
         print=mix(print,fine,printed);
         ribbon=mix(ribbon,smoothstep(.02,.09,fine.w),printed);
+        print.w=min(print.w,.012);
         let bed=printed*floor;
         let dx=vec2f(max(frame.grooves.w,footprint*.22),0);
         let dz=dx.yx;
@@ -537,12 +541,12 @@ fn surfaceColor(t:Tile)->vec4f{
             max(crystals(w, ground, v, sun, pixel, 2.9, crystal, radius),
                 crystals(w, ground, v, sun, pixel, .8, crystal, radius)));
     }
-    let absorb = vec3f(.42, .19, .03);
+    let absorb = vec3f(.31, .21, .125);
     let reliefTint = 1. + snowPatch + .127 * (drift - .7) + .058 * grain.x * fine
         + .053 * ribs - .085 * seam + relief*flute*(.13*wind+.093*powder);
     var color = tint * (sky + light) * reliefTint * (1. - cavity * mix(vec3f(.34), absorb, deep));
-    // Multi-scattered glacier-cyan fill trapped in shaded powder trenches and hollows.
-    color += vec3f(.10, .32, .54) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
+    // Cool skylight scattered back from the walls of a powder trench.
+    color += vec3f(.10, .19, .28) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
     color += vec3f(.38, .77, 1.) * fresnel * (.1 + gloss * .6)*daylight() + lit * shine;
     // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
     let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., flute) * (.45 * wind + .25 * powder) * relief);

@@ -646,8 +646,8 @@ fn blur<const N: usize, const W: usize>(
 
 /// A ski either presses a cell or misses it, so a trench that crosses the grid
 /// at an angle has walls like a saw, and the saw is what shows from afar. Snow
-/// that soft slumps. Average along the trench, never across it, so that its
-/// walls get smooth and stay steep. Shallow marks stay as they are.
+/// that soft slumps. Average along normal tracks to keep the skis distinct.
+/// Wide, deep skids also shed their steep shoulders.
 ///
 /// Takes rows of `wide` cells and leaves out [`REACH`] of them on every side.
 fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
@@ -659,6 +659,21 @@ fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
         return inner().map(|at| raw[at]).collect();
     }
     let mean = blur(raw, wide, [1., 4., 6., 4., 1.].map(|w| w / 16.));
+    // A sideways skid can compress forty centimetres of powder right up
+    // to the edge. Round the banks across the cut as well as along it.
+    // Measure the extent on the mean so a pair of thin ski tracks stays
+    // separate. Carry the footprint past the lip to avoid a second step.
+    let banks = raw.iter().any(|c| c[0] > 0.21).then(|| {
+        let cover: Vec<_> = mean
+            .iter()
+            .map(|c| [c[0], c[1], ((c[0] - 0.21) / 0.10).clamp(0., 1.)])
+            .collect();
+        blur(
+            &cover,
+            wide,
+            [1., 3., 7., 12., 16., 19., 20., 19., 16., 12., 7., 3., 1.].map(|w| w / 136.),
+        )
+    });
     // Thrown snow comes down in clods, a row of them beside every turn.
     let calm = blur(raw, wide, [1., 6., 15., 20., 15., 6., 1.].map(|w| w / 64.));
     // Where the snow falls away most, whichever way, over five cells.
@@ -674,9 +689,17 @@ fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
         |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     inner()
         .map(|at| {
+            let roll = |cell: [f32; 2]| {
+                if let Some(banks) = &banks {
+                    let [depth, loose, cover] = banks[at];
+                    mix(cell, [depth, loose], 1. - (1. - cover).powi(8))
+                } else {
+                    cell
+                }
+            };
             let soft = ((calm[at][0].max(calm[at][1]) - 0.006) / 0.014).clamp(0., 1.);
             if soft == 0. {
-                return raw[at];
+                return roll(raw[at]);
             }
             let [xx, xz, zz] = fall[at];
             let turned = ((xx - zz) * (xx - zz) + 4. * xz * xz).sqrt();
@@ -699,7 +722,7 @@ fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
             }
             let dug = (mean[at][0] / 0.02).min(1.);
             sum[1] = calm[at][1] + (sum[1] - calm[at][1]) * dug;
-            mix(raw[at], sum, soft)
+            roll(mix(raw[at], sum, soft))
         })
         .collect()
 }
@@ -890,5 +913,25 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn powder_banks_roll_off_at_the_sides_of_a_deep_skid() {
+        // Both skis sliding sideways across nearly 40 cm of fresh snow.
+        // A single five-centimetre cell must not read as a vertical wall.
+        let mut raw = vec![[0., 0.]; PADDED * PADDED];
+        for row in raw.as_chunks_mut::<PADDED>().0 {
+            row[PADDED / 2 - 11..PADDED / 2 + 11].fill([0.40, 0.]);
+        }
+        let cells = soften(&raw, PADDED);
+        let mid = TILE_CELLS / 2;
+        let row = &cells[mid * TILE_CELLS..(mid + 1) * TILE_CELLS];
+        assert!(row[mid][0] > 0.37);
+        assert!(row[0][0] == 0.);
+        let step = row
+            .windows(2)
+            .map(|w| (w[0][0] - w[1][0]).abs())
+            .fold(0_f32, f32::max);
+        assert!(step < 0.066, "powder wall rose {step} m in one cell");
+        assert!(row[..mid].windows(2).all(|w| w[0][0] <= w[1][0] + 1e-6));
     }
 }

@@ -804,7 +804,13 @@ mod tests {
         mark.slip = 0.;
         let powder = stamp(DVec3::ZERO, vec![mark]);
         assert!(powder[33][0] > powder[30][0] && powder[30][0] > 100);
-        assert!(powder[40..].iter().any(|p| p[1] > 200));
+        // The displaced bank is already in the physical snow surface. The
+        // fine map should add a few millimetres at the edge, not a second bank.
+        let rim_mm = powder[40..]
+            .iter()
+            .map(|p| f32::from(p[1]) * (27. / 255.))
+            .fold(0_f32, f32::max);
+        assert!((2.75..=3.6).contains(&rim_mm), "powder lip {rim_mm} mm");
         assert!(powder[32][0] > powder[37][0] && powder[37][0] > powder[40][0]);
     }
 
