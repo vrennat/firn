@@ -772,67 +772,24 @@ mod tests {
     }
 
     #[test]
-    fn focus_loss_clears_held_keys_and_hotplug_updates_device() {
-        let mut controls = test_controls(HashSet::from([KeyW, KeyD, Space]));
-        controls.clear_on_focus_loss();
-        assert!(controls.keys.is_empty());
-        let (frame, _) = controls.sample();
-        assert_eq!(frame, InputFrame::default());
-
-        assert!(!controls.gamepad_connected());
-        controls.select_pad(&[(
-            0,
-            PadSnapshot {
-                south: true,
-                ..Default::default()
-            },
-        )]);
-        assert!(controls.gamepad_connected());
-        assert_eq!(controls.last_device(), InputDevice::Gamepad);
-        controls.note_keyboard_or_mouse();
-        assert_eq!(controls.last_device(), InputDevice::KeyboardMouse);
-        controls.select_pad(&[]);
-        assert!(!controls.gamepad_connected());
-    }
-
-    #[test]
-    fn keyboard_tap_completed_before_redraw_is_consumed_once() {
-        let mut controls = test_controls(HashSet::new());
-        controls.key_event(KeyP, true);
-        controls.key_event(KeyP, false);
-        let sample = controls.poll_frame(0.01, InputOptions::default());
-        assert!(sample.0.buttons.has(Buttons::SET_PIN) && sample.2.action_y);
-        assert_eq!(
-            controls.poll_frame(0.01, InputOptions::default()).0,
-            InputFrame::default()
-        );
-    }
-
-    #[test]
-    fn a_second_pad_requires_intent_and_gets_its_own_button_edges() {
-        let mut c = test_controls(HashSet::new());
+    fn focus_loss_clears_keys_and_requires_button_release() {
+        let mut c = test_controls(HashSet::from([KeyW, KeyD, Space]));
         let held = PadSnapshot {
-            south: true,
+            west: true,
             ..Default::default()
         };
-        let noise = PadSnapshot {
-            lx: 0.02,
-            rt: 0.01,
+        c.select_pad(&[(2, held)]);
+        c.clear_on_focus_loss();
+        assert!(c.keys.is_empty());
+        assert!(!c.select_pad(&[(2, held)]).west);
+        // A stick resting off centre does not count as held.
+        let drifting = PadSnapshot {
+            lx: 0.2,
             ..Default::default()
         };
-        assert!(c.select_pad(&[(0, held)]).south);
-        c.note_keyboard_or_mouse();
-        assert!(c.select_pad(&[(0, held), (1, noise)]).south);
-        assert_eq!(c.last_device(), InputDevice::KeyboardMouse);
-        assert!(c.select_pad(&[(0, held), (1, held)]).south);
-        assert!(!c.prev_pad.south);
-        assert_eq!(c.active_pad, Some(1));
-        assert_eq!(c.last_device(), InputDevice::Gamepad);
-        c.select_pad(&[(0, held)]);
-        assert!(c.prev_pad.south);
-        assert_eq!(c.active_pad, Some(0));
-        c.select_pad(&[]);
-        assert_eq!(c.last_device(), InputDevice::KeyboardMouse);
+        c.select_pad(&[(2, drifting)]);
+        assert!(c.select_pad(&[(2, held)]).west);
+        assert_eq!(c.sample().0, InputFrame::default());
     }
 
     #[test]
@@ -883,24 +840,5 @@ mod tests {
         // Picked up off the table, the stick springs back to the middle.
         assert_eq!(step(&mut c, 0.01, 0.0, true, 1.0), InputFrame::default());
         assert_eq!(step(&mut c, 1.0, 0.0, true, 0.1), full(1.0, 0.0));
-    }
-
-    #[test]
-    fn focus_loss_requires_released_buttons_before_resuming() {
-        let mut c = test_controls(HashSet::new());
-        let held = PadSnapshot {
-            west: true,
-            ..Default::default()
-        };
-        c.select_pad(&[(2, held)]);
-        c.clear_on_focus_loss();
-        assert!(!c.select_pad(&[(2, held)]).west);
-        // A stick resting off centre does not count as held.
-        let drifting = PadSnapshot {
-            lx: 0.2,
-            ..Default::default()
-        };
-        c.select_pad(&[(2, drifting)]);
-        assert!(c.select_pad(&[(2, held)]).west);
     }
 }

@@ -999,32 +999,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_round_trip_through_memory_storage() {
-        let store = MemoryStorage::default();
-        let s = UserSettings {
-            camera: CameraPreset::Ski,
-            fov: 68.0,
-            tier: GraphicsTier::Medium,
-            volumes: Volumes {
-                master: 0.55,
-                wind: 0.40,
-                ..Default::default()
-            },
-            rumble: 0.35,
-            hud: HudMode::Off,
-            reduced_motion: true,
-            invert_look_y: true,
-            ski: SkiPreset::Powder,
-            time_of_day: TimeOfDay::Alpenglow,
-            ..Default::default()
-        };
-
-        s.save(&store).unwrap();
-        let loaded = UserSettings::load(&store);
-        assert_eq!(loaded, s);
-    }
-
-    #[test]
     fn partial_corruption_keeps_all_other_valid_fields() {
         // `fov` has a bad type, `unknown_legacy_key` is old, `volumes.wind` is corrupt,
         // `assist` has gone, while `rumble`, `invert_look_y`, and `volumes.master` are valid.
@@ -1075,8 +1049,11 @@ mod tests {
         let old = UserSettings::from_ron_recover(DEFAULT_SETTINGS_RON);
         assert_eq!(old.look, Look::default());
         settings.look = Look::random(9);
-        let text = settings.to_ron().unwrap();
-        assert_eq!(UserSettings::from_ron_recover(&text), settings);
+        let store = MemoryStorage::default();
+        settings.ski = SkiPreset::Powder;
+        settings.save(&store).unwrap();
+        assert_eq!(UserSettings::load(&store), settings);
+        let text = store.load(SETTINGS_KEY).unwrap();
         // A hand that slipped, or a part that a later version has renamed.
         let start = text.find(" look:").unwrap() + 1;
         for broken in [

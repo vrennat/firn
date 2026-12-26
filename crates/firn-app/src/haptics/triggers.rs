@@ -171,10 +171,7 @@ mod tests {
         assert_ne!(feel(&s)[1], idle);
         s.control.stroke = 1.5;
         assert_eq!(feel(&s)[1], idle);
-    }
 
-    #[test]
-    fn both_are_loose_in_the_air_in_a_fall_and_when_turned_off() {
         for mode in [SkierMode::Airborne, SkierMode::Crashed] {
             let s = Snapshot {
                 mode,

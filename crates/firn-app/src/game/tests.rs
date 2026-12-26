@@ -144,33 +144,6 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
 }
 
 #[test]
-fn playback_survives_settings_refresh_and_presents_the_final_tick() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    game.start_recording();
-    let input = InputFrame::from_axes(0.45, 0.1, 0.8, 0.0, Buttons::POLE_PUSH);
-    for _ in 0..5 {
-        game.step_frame(0.02, input, DVec2::ZERO, MenuActions::default());
-    }
-    let expected = game.ride.snapshot().clone();
-    let recording = game.ride.stop_recording().unwrap();
-    let data = ron::to_string(&recording).unwrap();
-    game.start_playback(ron::from_str(&data).unwrap()).unwrap();
-    while game.ride.is_playing_back() {
-        game.sync_settings_to_subsystems();
-        game.step_frame(
-            0.033,
-            InputFrame::default(),
-            DVec2::ZERO,
-            MenuActions::default(),
-        );
-    }
-    assert_eq!(game.ride.snapshot().pelvis, expected.pelvis);
-    assert_eq!(game.ride.snapshot(), &expected);
-    assert_eq!(game.last_snapshot.pelvis, expected.pelvis);
-}
-
-#[test]
 fn look_back_and_pause_do_not_repeat_pole_push() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);

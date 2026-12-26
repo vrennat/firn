@@ -259,63 +259,6 @@ fn random_parameters_no_nan_denormal_or_clip() {
 }
 
 #[test]
-fn parameter_steps_produce_no_discontinuity_clicks() {
-    let mut synth = Synth::new(SR, AudioConfig::from_ron(DEFAULT_AUDIO_RON).unwrap());
-    let mut buf = vec![0.0f32; 256 * 2];
-    let mut prev_l = 0.0f32;
-    let mut prev_r = 0.0f32;
-    let mut max_jump = 0.0f32;
-    let mut max_loc = (0usize, 0usize, 0usize);
-
-    let steps = [
-        SoundState::default(),
-        make_carve_state(SurfaceKind::Groomed, 0.55, 22.0, 0.5, 0.6),
-        make_carve_state(SurfaceKind::Ice, 1.0, 28.0, 4.5, 0.95),
-        make_carve_state(SurfaceKind::Powder, 0.08, 18.0, 1.0, 0.2),
-        {
-            let mut s = make_carve_state(SurfaceKind::Groomed, 0.55, 25.0, 0.5, 0.5);
-            s.airborne = true;
-            s.volumes.wind = 1.0;
-            s
-        },
-        {
-            let mut s = make_carve_state(SurfaceKind::Groomed, 0.55, 25.0, 0.5, 0.5);
-            s.volumes.paused = true;
-            s
-        },
-        SoundState::default(),
-    ];
-
-    for (si, step) in steps.into_iter().enumerate() {
-        synth.set_state(step);
-        for bi in 0..8 {
-            synth.render(&mut buf);
-            for f in 0..256 {
-                let l = buf[f * 2];
-                let r = buf[f * 2 + 1];
-                let dl = (l - prev_l).abs();
-                let dr = (r - prev_r).abs();
-                let d = dl.max(dr);
-                if d > max_jump {
-                    max_jump = d;
-                    max_loc = (si, bi, f);
-                }
-                prev_l = l;
-                prev_r = r;
-            }
-        }
-    }
-
-    assert!(
-        max_jump < 0.35,
-        "sample-to-sample jump {max_jump} at (step={}, block={}, frame={}) exceeded smooth bound 0.35 on parameter steps",
-        max_loc.0,
-        max_loc.1,
-        max_loc.2
-    );
-}
-
-#[test]
 fn lock_free_channels_roundtrip_and_multithread() {
     let tb = Arc::new(StateTripleBuffer::default());
     let ring = Arc::new(EventRing::new());

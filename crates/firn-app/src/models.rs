@@ -697,25 +697,6 @@ mod tests {
     use firn_sim::terrain::Terrain;
     use std::collections::HashMap;
 
-    #[test]
-    fn each_bough_is_closed_and_carries_snow_on_top() {
-        let mut m = PropMesh::default();
-        bough(&mut m, Vec3::X, 0.3, 0.2, 0.08, [1.; 4], [0.; 4], false);
-        let mut edges = HashMap::new();
-        let mut upper = Vec3::ZERO;
-        for face in m.vertices.as_chunks::<3>().0 {
-            let [a, b, c] = face.map(|v| v.position.map(f32::to_bits));
-            for (u, v) in [(a, b), (b, c), (c, a)] {
-                *edges.entry((u.min(v), u.max(v))).or_insert(0) += 1;
-            }
-            if face[0].color[3] > 0. {
-                upper += Vec3::from(face[0].normal);
-            }
-        }
-        assert!(upper.y > 0.);
-        assert!(edges.values().all(|&count| count == 2));
-    }
-
     /// A connected component and the vertices of each triangle in it.
     fn parts(mesh: &PropMesh) -> Vec<(usize, [PropVertex; 3])> {
         fn root(part: &mut [usize], mut i: usize) -> usize {

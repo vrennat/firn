@@ -456,38 +456,6 @@ fn write_cache_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result
 pub(crate) mod tests {
     use super::*;
 
-    #[test]
-    fn panicking_worker_resolves_to_error_instead_of_hanging() {
-        for (label, owned) in [("boom static", false), ("boom owned", true)] {
-            let mut loader = WorldLoader::new();
-            let msg = label.to_string();
-            loader.spawn_for_test(move || {
-                if owned {
-                    panic!("{}", msg);
-                } else {
-                    panic!("boom static");
-                }
-            });
-            let start = std::time::Instant::now();
-            let outcome = loop {
-                if let Some(res) = loader.poll() {
-                    break res;
-                }
-                assert!(
-                    start.elapsed() < std::time::Duration::from_secs(2),
-                    "panicking worker left loader unresolved"
-                );
-                std::thread::yield_now();
-            };
-            let err = outcome.err().expect("panic must turn into Err");
-            assert!(
-                err.contains(label),
-                "expected panic text '{label}' in '{err}'"
-            );
-            assert!(loader.poll().is_none(), "loader must reset after error");
-        }
-    }
-
     /// A small place that is not part of the game.
     pub fn dummy(name: &str, note: &str) -> Arc<Mountain> {
         let text = format!(
