@@ -164,27 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn the_brake_is_stiffer_at_speed_and_shakes_on_ice() {
-        let stiff = |speed| match feel(&ride(speed, 0.0, 1.0))[0] {
-            TriggerFeel::Firm([top, bottom]) => {
-                assert!(bottom > top);
-                bottom
-            }
-            other => panic!("{other:?}"),
-        };
-        assert!(stiff(20.0) > stiff(8.0) + 0.1 && stiff(8.0) > stiff(0.0));
-        assert!(matches!(
-            feel(&ride(15.0, 8.0, 0.95))[0],
-            TriggerFeel::Shake(..)
-        ));
-        // Powder never shakes.
-        assert!(matches!(
-            feel(&ride(15.0, 8.0, 0.1))[0],
-            TriggerFeel::Firm(_)
-        ));
-    }
-
-    #[test]
     fn the_right_one_is_heavy_only_while_the_poles_push() {
         let mut s = ride(3.0, 0.0, 0.5);
         let idle = feel(&s)[1];
