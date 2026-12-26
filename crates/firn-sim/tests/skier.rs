@@ -1493,6 +1493,13 @@ fn an_unsteady_thumb_keeps_the_wedge() {
 /// Skis off a ledge at 11 m/s, `drop` metres above the slope below. Returns whether
 /// the skier fell and how low the hips came over the snow, m.
 fn straight_drop(snow: SnowPreset, drop: f64, landing: f64, steer: f64) -> (bool, f64) {
+    let [fell, low, _] = ledge(snow, 11.0, drop, landing, steer);
+    (fell > 0.0, low)
+}
+
+/// The same at any speed: whether they fell (1 or 0), how low the hips came, m, and the
+/// speed they had left 1.5 s later, or when they fell, over that at the touch.
+fn ledge(snow: SnowPreset, speed: f64, drop: f64, landing: f64, steer: f64) -> [f64; 3] {
     let hill = Jump::shaped(snow, |z| match z {
         z if z < 0.0 => tan(8.0),
         z if z < drop / 2.5 => 2.5,
@@ -1500,14 +1507,14 @@ fn straight_drop(snow: SnowPreset, drop: f64, landing: f64, steer: f64) -> (bool
     });
     let spawn = Spawn {
         z: -8.0,
-        ..start(DVec3::Z, 11.0)
+        ..start(DVec3::Z, speed)
     };
     let setup = Setup {
         ski: SkiPreset::Powder,
         ..Setup::default()
     };
     let mut sim = Sim::new(&hill, spawn, setup);
-    let (mut air, mut landed, mut low) = (0.0, 0.0, f64::MAX);
+    let (mut air, mut landed, mut low, mut touch) = (0.0, 0.0, f64::MAX, 1.0);
     while landed < 1.5 && sim.fall().is_none() {
         let past = sim.snapshot().com.z > 0.0;
         let steer = steering(steer, air, landed > 0.0);
@@ -1518,10 +1525,51 @@ fn straight_drop(snow: SnowPreset, drop: f64, landing: f64, steer: f64) -> (bool
             low = low.min(sim.skier.control.sense.offset.z);
         } else if past && !loaded {
             air += TICK;
+            touch = sim.snapshot().velocity.length();
         }
         assert!(air < 12.0, "never came down");
     }
-    (sim.fall().is_some(), low)
+    let kept = sim.snapshot().velocity.length() / touch;
+    [f64::from(u8::from(sim.fall().is_some())), low, kept]
+}
+
+/// Drops of 2 to 20 m onto flat to steep, on firm snow and in powder. A higher drop onto
+/// the same slope never goes better. What decides is how hard they hit the slope: 5 m onto
+/// firm flat ground is too much, deep snow takes some of that, and 10 m needs a slope.
+#[test]
+fn a_harder_landing_never_goes_better() {
+    const DROPS: [f64; 7] = [2.0, 4.0, 5.0, 7.0, 10.0, 13.0, 20.0];
+    for speed in [6.0, 11.0] {
+        for landing in [0.0, 15.0, 30.0, 45.0] {
+            let [firm, deep] = [SnowPreset::Hardpack, SnowPreset::ColdPowder].map(|snow| {
+                let row = DROPS.map(|drop| ledge(snow, speed, drop, landing, 0.0));
+                let text: String = row
+                    .iter()
+                    .map(|&[fell, low, kept]| match fell > 0.0 {
+                        true => "    fell    ".into(),
+                        false => format!(" {low:.2}m {:3.0}% ", 100.0 * kept),
+                    })
+                    .collect();
+                println!("{speed:2.0} m/s onto {landing:2.0}: {text} {snow:?}");
+                let stood = row.iter().take_while(|r| r[0] == 0.0).count();
+                let later = row[stood..].iter().all(|r| r[0] > 0.0);
+                assert!(
+                    later,
+                    "{snow:?}, {speed} m/s onto {landing}: a higher drop stands"
+                );
+                stood
+            });
+            if landing == 0.0 {
+                let first = [DROPS[firm], DROPS[deep]];
+                assert!(
+                    first[0] == 5.0 && first[1] >= 7.0,
+                    "first falls at {first:?} m"
+                );
+            } else if landing >= 30.0 {
+                assert!(firm >= 5 && deep >= 5, "10 m onto {landing} is too much");
+            }
+        }
+    }
 }
 
 /// Playtest, 2026-12-24: "seems like there's too much assist on landing (couldn't bail
