@@ -68,12 +68,13 @@ fn slopeOf(packed: f32) -> vec2f {
     var localPos = pos;
     let windVec = frame.look.yz;
     let windSpeed = length(windVec);
+    let blows = gust(origin.xz);
     // Pennant cloth flutter on bamboo lip/cliff markers (`0 < atlas.y < 0.6`).
     if atlas.y > 0. && atlas.y < .6 && pos.x > .05 {
         let rate = 7.5 + windSpeed * .65;
         let wave = sin(frame.eye.w * rate - pos.x * 8.2 + atlas.w)
             + .45 * sin(frame.eye.w * (rate * 1.63) - pos.x * 14.5 + atlas.w * 1.7);
-        localPos.z += wave * pos.x * (.022 + .0045 * min(windSpeed, 18.));
+        localPos.z += wave * pos.x * (.022 + .0045 * min(windSpeed * blows, 24.));
     }
     let isImpostor = atlas.x >= 0.;
     var p: vec3f;
@@ -94,7 +95,6 @@ fn slopeOf(packed: f32) -> vec2f {
         uv = vertUv;
     } else {
         var xz = rot * localPos.xz;
-        let blows = gust(origin.xz);
         let bend = .75 + .14 * min(windSpeed * blows, 24.);
         let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
             + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
@@ -104,7 +104,7 @@ fn slopeOf(packed: f32) -> vec2f {
         // that near the root, so that no part of it is pulled away from the rest.
         let lever = length(xz);
         var yaw = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
-            * .0032 * bend * flex * max(atlas.y, 0.) / max(lever, .12);
+            * .0052 * bend * flex * max(atlas.y, 0.) / max(lever, .12);
         var over = vec3f(0.);
         let small = 1. - smoothstep(SMALL.x, SMALL.y, origin.w);
         // Poles are as high as a skier, and plants on a slope lie along it: see `springy` in objects.rs.
@@ -129,7 +129,7 @@ fn slopeOf(packed: f32) -> vec2f {
         let flat = turned * (rot * n.xz);
         normalOut = vec3f(flat.x, n.y, flat.y);
         let sway = osc * .0045 * bend * h2 * atlas.y;
-        let windLean = windVec * (blows * blows * .00055 * h2 * max(atlas.y, 0.));
+        let windLean = windVec * (blows * blows * .0013 * h2 * max(atlas.y, 0.));
         var stands = vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y);
         // A small plant goes over like a fishing rod: along an arc as long as it is high.
         let arc = over.z * whippy * max(localPos.y, 0.);

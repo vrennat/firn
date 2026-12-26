@@ -79,6 +79,10 @@ fn clearOfSlope(p: vec3f) -> f32 {
 // Sun past trees, rocks, slopes and clouds. Uses mid (64 m) and far (240 m) cascades
 // so spray plumes stay shadowed cleanly without self-shadowing in cascade 0.
 fn openSun(p: vec3f) -> f32 {
+    let veil = veiled();
+    if veil == 1. {
+        return 1.;
+    }
     let open = clearOfSlope(p) * terrainLight(p);
     let step = 1.2 / vec2f(textureDimensions(shadows));
     for (var c = 1; c < 3; c++) {
@@ -93,9 +97,9 @@ fn openSun(p: vec3f) -> f32 {
             let at = uv + step * vec2f(f32(k & 1) - .5, f32(k>>1) - .5) * 1.6;
             light += .25 * textureSampleCompareLevel(shadows, comparison, at, c, q.z + bias);
         }
-        return open * light;
+        return mix(open * light, 1., veil);
     }
-    return open;
+    return mix(open, 1., veil);
 }
 
 fn hidden() -> vec4f {
@@ -249,7 +253,7 @@ fn snowLight(n: vec3f, lit: f32, wet: f32, thin: f32, least: f32) -> vec3f {
     // In the shade the snow already gets the blue light of the sky. Only
     // brighten sunlit grains and the translucent edges of a plume.
     let sky = frame.ambient.rgb * skyOn(m) * (1. + .13 * lit + .25 * thin)
-        + vec3f(.072, .071, .063) * (1. - lit) * (.58 + .42 * m.y) * daylight();
+        + vec3f(.072, .071, .063) * (1. - lit) * (.58 + .42 * m.y) * sunshine();
     // On its way through, warm light turns white.
     let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .45);
     let key = white * lit * mix(least, 1., smoothstep(-.4, .8, dot(n, frame.sun.xyz)));
@@ -370,7 +374,7 @@ struct Speck {
         dir = vec2f(cos(turn), sin(turn));
     }
     // A short exposure draws each grain out along its path.
-    let trail = select(min(speed * .0035, .045), min(speed * .0014, .4 * r), kind == SNOWFALL) * f32(!clod);
+    let trail = select(min(speed * .0035, .045), min(speed * .0021, .05), kind == SNOWFALL) * f32(!clod);
     let q = QUAD[i];
     let corner = p + (dir.x * right + dir.y * up) * q.x * (r + trail) + (dir.x * up - dir.y * right) * q.y * r;
     // The body of the spray shades the grains in and behind it.
@@ -598,7 +602,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     if samples == 0u {discard;}
     let lit = softSunlight(f.p,n,.5);
     let sky = frame.ambient.rgb*skyOn(n)
-        + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*daylight();
+        + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
     let key = frame.direct.rgb * sunOn(dot(n,frame.sun.xyz)) * lit;
     let snow = vec3f(.89,.972,1.)*(sky+key+warmLamps(f.p,n,.07));
     return Paint(vec4f(air(f.p,snow*(1.-.11*weight)),0.),samples);

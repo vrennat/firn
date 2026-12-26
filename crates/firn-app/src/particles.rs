@@ -18,7 +18,7 @@ use firn_sim::{
     snow::{FINGERS, Sluff, Spray, Thrown},
     terrain::Terrain,
 };
-use glam::{DVec3, Vec3, Vec4};
+use glam::{DVec2, DVec3, Vec3, Vec4};
 use wgpu::*;
 
 /// Throws kept, and pieces drawn for each.
@@ -70,6 +70,10 @@ pub struct Particles {
     sources: Buffer,
     streams: u32,
     rocks: Vec<(DVec3, f64)>,
+    /// How far the wind has carried the falling snow, m, to the east and south.
+    pub blown: DVec2,
+    /// How large its flakes are, 1 in a storm.
+    pub flake: f32,
     pub looks: SprayLooks,
     seeds: Buffer,
     indirect: Buffer,
@@ -280,6 +284,8 @@ impl Particles {
             ..HDR.into()
         };
         Self {
+            blown: Default::default(),
+            flake: 1.,
             looks: Default::default(),
             sources,
             streams: 0,
@@ -527,7 +533,7 @@ impl Particles {
         let share = c.particles.clamp(0.2, 1.) * if c.medium { 0.4 } else { 1. };
         let copies = ((COPIES as f32 * share).round() as usize).max(4);
         let weather = WEATHER as f32 * share;
-        let flakes = (weather * (c.snowfall + c.storm * 0.72).clamp(0., 1.)) as usize;
+        let flakes = (weather * c.snowfall.clamp(0., 1.)) as usize;
         let count = self.count * copies + flakes;
         let wind = air.mean.as_vec3();
         let waves = air
@@ -542,8 +548,13 @@ impl Particles {
                 flakes as f32,
                 count as f32,
             ),
-            Vec4::new(0., 0., c.plume, 0.),
-            Vec4::new(wind.x, wind.z, air.gusts as f32, c.wind),
+            Vec4::new(
+                self.flake,
+                air.gusts as f32,
+                c.plume,
+                air.swell(time) as f32,
+            ),
+            Vec4::new(wind.x, wind.z, self.blown.x as f32, self.blown.y as f32),
             from_eye(subject.hip).extend(1.),
             from_eye(subject.head).extend(subject.clear as f32),
             sun.extend(0.),
@@ -971,6 +982,7 @@ mod tests {
             .map(|seed| Air {
                 mean: DVec3::X * 15.,
                 gusts: 0.7,
+                change: 0.,
                 seed,
             })
             .find(|a| a.at(at, 0.).distance(a.at(at, age)) > 5.)

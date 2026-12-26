@@ -146,6 +146,8 @@ pub struct Listener {
     pub tuck: f32,
     /// Proximity to passing scenery on the left and right, 0 to 1 per ear.
     pub passing: [f32; 2],
+    /// Wind in the trees on the left and right, 0 to 1 per ear.
+    pub rustle: [f32; 2],
     /// The sliding contact is passing over a support beneath the rail.
     pub support: bool,
 }
@@ -157,6 +159,7 @@ impl Listener {
             worn: unit(self.worn),
             tuck: unit(self.tuck),
             passing: self.passing.map(unit),
+            rustle: self.rustle.map(unit),
             support: self.support,
         }
     }

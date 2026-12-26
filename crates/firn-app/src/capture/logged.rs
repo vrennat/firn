@@ -6,7 +6,7 @@
 //! | `AT` | One or more moments, s, with commas between them |
 //! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase`. Or `beside:5,0,0.4`: to the right of the way he travels, ahead and up, looking at him |
 //! | `SUN` | `dawn`, `morning`, `midday`, `lowsun`, `alpenglow` or `night` |
-//! | `MURK` | How thick the weather is, 0 to 1. The skier's run stays the same |
+//! | `WEATHER` | The sky of another weather, by its number. The skier's run stays the same |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
 //! | `NOW` | Set: with the gains of this build in place of those of the day |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
@@ -121,14 +121,15 @@ pub(super) fn run(
     if let Some(name) = set("SUN") {
         daylight(&mut renderer, &name)?;
     }
-    if let Some(murk) = set("MURK") {
-        renderer.cfg.storm = murk.parse().map_err(|_| "MURK is a number")?;
-        renderer.cfg.snowfall = renderer.cfg.storm;
-    }
     let strip = set("STRIP").map_or(Ok(1), |n| n.parse::<usize>());
     let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
     let times = set("TIMES");
-    let run = Run::parse(&text)?;
+    let mut run = Run::parse(&text)?;
+    if let Some(number) = set("WEATHER") {
+        let number = number.parse::<usize>().ok();
+        let weather = number.and_then(|n| firn_sim::weather::presets().into_iter().nth(n));
+        run.header.setup.sky = weather.ok_or("no such weather")?.sky;
+    }
     let mut ride = run.ride(&super::gains(&run))?;
     let tape = run.tape();
     let target = texture.create_view(&Default::default());

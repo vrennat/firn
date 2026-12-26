@@ -1090,6 +1090,29 @@ fn trees_air_and_slide_are_independent() {
 }
 
 #[test]
+fn a_gust_in_the_trees_is_heard_on_its_side() {
+    let mut m = Synth::new(SR, AudioConfig::default());
+    let mut buf = vec![0.; 96000];
+    let mut s = SoundState::default();
+    let mut ears = |rustle| {
+        s.listener.rustle = rustle;
+        m.set_state(s);
+        m.render(&mut buf);
+        let ear = |i: usize| {
+            buf[24000 + i..]
+                .iter()
+                .step_by(2)
+                .map(|x| x * x)
+                .sum::<f32>()
+        };
+        [ear(0), ear(1)]
+    };
+    assert_eq!(ears([0.; 2]), [0.; 2]);
+    let [left, right] = ears([1., 0.]);
+    assert!(left > 2. * right, "{left} {right}");
+}
+
+#[test]
 fn edge_follows_the_loaded_ski() {
     for i in 0..2 {
         let mut m = Synth::new(SR, AudioConfig::default());
@@ -1216,6 +1239,7 @@ fn listener_survives_transport_with_invalid_controls_clamped() {
             worn: 0.73,
             tuck: 0.54,
             passing: [0.25, 0.6],
+            rustle: [0.1, 0.9],
             support: true,
         },
         ..Default::default()

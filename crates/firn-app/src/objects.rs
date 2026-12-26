@@ -1,6 +1,9 @@
 use crate::branches::Branches;
 use crate::{light::*, mesh::*, models, post::HDR, render::*};
-use firn_sim::terrain::{ObstacleKind, Terrain};
+use firn_sim::{
+    air::Air,
+    terrain::{ObstacleKind, Terrain},
+};
 use firn_world::Marker;
 use glam::{DVec3, Mat4, Vec3Swizzles, Vec4};
 use std::ops::Range;
@@ -243,7 +246,7 @@ impl Objects {
         skier_hip: DVec3,
         skier_vel: DVec3,
         branch_hits: &[(DVec3, f32)],
-        wind: DVec3,
+        air: &Air,
         time: f64,
     ) {
         for &(foot, intensity) in branch_hits {
@@ -352,7 +355,7 @@ impl Objects {
         let bent = self.branches.uniform(eye);
         g.queue
             .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));
-        self.scenery.update(g, eye, &planes, rider, wind, time);
+        self.scenery.update(g, eye, &planes, rider, air, time);
         let route = self.route.iter().flat_map(|&[a, b]| {
             [(a, glam::Vec2::X), (b, glam::Vec2::NEG_X)].map(|(foot, out)| Flag {
                 foot,

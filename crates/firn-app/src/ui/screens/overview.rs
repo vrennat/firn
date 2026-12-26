@@ -1,4 +1,5 @@
 use super::*;
+use firn_sim::weather::PRESETS;
 mod gear;
 mod summary;
 
@@ -313,7 +314,7 @@ pub(super) fn draw_overview(
                             }
                         }
                         OverviewTab::Conditions => {
-                            let btn_h = if session.settings.weather_index == 4 {
+                            let btn_h = if session.settings.weather_index == PRESETS {
                                 40.0 * scale
                             } else {
                                 48.0 * scale
@@ -338,7 +339,7 @@ pub(super) fn draw_overview(
                                 }
                                 ui.add_space(4.0 * scale);
                             }
-                            let custom_selected = session.settings.weather_index == 4;
+                            let custom_selected = session.settings.weather_index == PRESETS;
                             let custom = slant_menu_button(
                                 ui,
                                 theme,
@@ -354,7 +355,7 @@ pub(super) fn draw_overview(
                                 custom.scroll_to_me(None);
                             }
                             if custom.clicked() {
-                                cmd = UiCommand::SelectWeather(4);
+                                cmd = UiCommand::SelectWeather(PRESETS);
                             }
 
                             if custom_selected {

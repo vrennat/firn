@@ -9,9 +9,9 @@ use crate::{
     ride::Ride,
     wisps::Wisps,
 };
-use firn_sim::{math::Pcg32, terrain::Terrain};
+use firn_sim::{air::Air, math::Pcg32, terrain::Terrain};
 use firn_world::scenery::{Model, Rope, Thing};
-use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
+use glam::{DVec2, DVec3, Vec3, Vec4};
 use std::{f64::consts::TAU, ops::Range};
 use wgpu::*;
 
@@ -345,18 +345,17 @@ impl Scenery {
         }
     }
     /// Sorts out what is seen. `planes` bound the view, `skier` is where the
-    /// skier stands, `wind` blows the smoke and `time` moves the lifts and the birds.
+    /// skier stands, `air` blows the smoke and `time` moves the lifts and the birds.
     pub fn update(
         &mut self,
         g: &Gpu,
         eye: DVec3,
         planes: &[Vec4; 5],
         skier: DVec3,
-        wind: DVec3,
+        air: &Air,
         time: f64,
     ) {
-        let wind = Vec2::new(wind.x as f32, wind.z as f32);
-        self.wisps.update(&g.queue, eye, wind);
+        self.wisps.update(&g.queue, eye, air, time);
         for [near, far] in &mut self.lists {
             near.clear();
             far.clear();

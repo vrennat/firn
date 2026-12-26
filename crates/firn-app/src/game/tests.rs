@@ -847,14 +847,14 @@ fn conditions_navigation_can_edit_all_custom_fields_then_leave() {
     let mut game = on_the_test_hill();
     game.apply_command(UiCommand::GoOverview);
     game.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
-    game.apply_command(UiCommand::SelectWeather(4));
+    game.apply_command(UiCommand::SelectWeather(firn_sim::weather::PRESETS));
     let down = MenuActions {
         down: true,
         ..Default::default()
     };
     for _ in 0..7 {
         game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
-        assert_eq!(game.settings.weather_index, 4);
+        assert_eq!(game.settings.weather_index, firn_sim::weather::PRESETS);
         let before = game.settings.custom_weather;
         for right in [true, false, true] {
             game.step_frame(
@@ -1449,6 +1449,25 @@ fn the_air_is_still_on_a_race_hill_and_nowhere_else() {
     };
     assert_eq!(most("clatter"), 0.0);
     assert!(most("firn") > 5.0 && most("park") > 5.0);
+}
+
+#[test]
+fn every_drop_has_its_own_squalls_and_keeps_them() {
+    let presets = firn_sim::weather::presets();
+    let storm = presets.iter().find(|p| p.name == "Storm day").unwrap();
+    let snow = |place: &str, drop| {
+        let mut settings = UserSettings::default();
+        settings.choose_place(place);
+        settings.drop_index = drop;
+        let setup = build_setup(&settings, storm);
+        [0.0, 20.0, 40.0].map(|t| setup.weather(t).snow)
+    };
+    let one = snow("firn", 0);
+    assert_eq!(one, snow("firn", 0));
+    for other in [snow("firn", 1), snow("cinderbank", 0), snow("park", 0)] {
+        let off = one.iter().zip(other).map(|(a, b)| (a - b).abs());
+        assert!(off.fold(0.0, f64::max) > 0.05, "{one:?} {other:?}");
+    }
 }
 
 #[test]

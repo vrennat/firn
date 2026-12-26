@@ -1,7 +1,14 @@
 mod contact;
 
 use crate::{camera::View, character::Bone, ride::Ride};
-use firn_sim::{air::WAVES, snapshot::Snapshot};
+use firn_sim::{
+    air::WAVES,
+    math::{Pcg32, smoothstep},
+    snapshot::Snapshot,
+    snow::{Parcel, Thrown},
+    terrain::ObstacleKind,
+    weather::{Now, outlook::SEA},
+};
 use wgpu::*;
 
 pub struct Gpu {
@@ -47,7 +54,7 @@ impl Gpu {
     }
 }
 use crate::clip::Clip;
-use glam::{Mat4, Vec3Swizzles, Vec4};
+use glam::{DVec3, Mat4, Vec3Swizzles, Vec4};
 pub fn texture(
     d: &Device,
     label: &str,
@@ -268,6 +275,8 @@ struct Frame {
     shot: Vec4,
     gusts: [Vec4; WAVES],
     air: Vec4,
+    weather: Vec4,
+    sea: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -341,6 +350,57 @@ fn brushed(s: &Snapshot, world: Option<&firn_world::World>) -> Vec<(glam::DVec3,
     });
     let foot = |p| world.and_then(|w| w.foot(p)).unwrap_or(p);
     hits.map(|(p, amp)| (foot(p), amp)).collect()
+}
+
+/// So much murk hides the sun that nothing has a shadow. The end of `veiled` in light.wgsl.
+const SHADOWLESS: f32 = 0.7;
+
+/// Snow that comes off a branch: `mass` kg at a place, on its way with `velocity`.
+fn shed(time: f64, at: DVec3, velocity: DVec3, mass: f64, wide: f64) -> (f64, Thrown) {
+    let edge = [at - DVec3::X * wide, at + DVec3::X * wide];
+    let parcel = Parcel {
+        position: at,
+        velocity,
+        mass,
+        density: 110.,
+        age: 0.,
+    };
+    let thrown = Thrown {
+        parcel,
+        edge,
+        previous_edge: edge,
+        span: 0.04,
+    };
+    (time, thrown)
+}
+
+/// The front of a gust shakes powder out of the trees it goes through. Asked of each
+/// tree four times a second, whatever the frame rate.
+fn shaken(ride: &Ride, s: &Snapshot, since: f64, out: &mut Vec<(f64, Thrown)>) {
+    const OFTEN: f64 = 0.25;
+    let step = (s.time / OFTEN).floor();
+    if step == (since / OFTEN).floor() || ride.air().mean.length() * ride.air().swell(s.time) < 4. {
+        return;
+    }
+    let air = ride.air();
+    let mut left = 4;
+    ride.hill.forest(s.com.x, s.com.z, 55., &mut |o| {
+        if o.kind != ObstacleKind::Tree || left == 0 {
+            return;
+        }
+        let wind = air.at(o.position, s.time);
+        let rising = wind.length() - air.at(o.position, s.time - OFTEN).length();
+        let chance = 0.03 * (wind.length() - 11.) * rising.max(0.);
+        let mut rng = Pcg32::new(o.position.x.to_bits() ^ step.to_bits(), 0x5348);
+        if rng.unit() < chance {
+            left -= 1;
+            let up = DVec3::Y * o.height * rng.range(0.35, 0.8);
+            let out_there = wind.normalize_or_zero() * 0.12 * o.height;
+            let velocity = wind * 0.55 - DVec3::Y * 0.6;
+            let at = o.position + up + out_there;
+            out.push(shed(s.time, at, velocity, 0.9, 0.1 * o.height));
+        }
+    });
 }
 
 impl Renderer {
@@ -599,6 +659,20 @@ impl Renderer {
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
+        let air = ride.air();
+        let swell = air.swell(s.time);
+        // The wardrobe has clear daylight, whatever the weather outside.
+        let weather = match self.model {
+            Some(_) => Now::default(),
+            None => ride.weather(s.time),
+        };
+        // The cloud in the valley hides the sun from who is in it.
+        let sea = ride.hill.world().map(|w| w.mountain().heights);
+        let sea = sea.filter(|_| weather.sea > 0.);
+        let sea = sea.map(|(low, high)| low + weather.sea * (high - low));
+        let under = sea.map_or(0., |top| ((top + 45. - view.eye.y) / 90.).clamp(0., 1.));
+        self.cfg.storm = weather.murk.max(0.92 * under * under * (3. - 2. * under)) as f32;
+        self.cfg.snowfall = weather.snow as f32;
         // Another hill, or new snow on this one: nothing drawn so far is right.
         let moved = std::mem::replace(&mut self.ground, ride.ground()) != ride.ground();
         if moved {
@@ -652,21 +726,34 @@ impl Renderer {
         // The bent picture shows more than the straight one it is made from.
         let wide = crate::camera::lens::cover(lens).recip();
         let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
-        let air = ride.air();
-        let wind = air.at(s.com, s.time);
+        let wind = ride.wind(s.com, s.time);
+        // Flakes cling together in still air, and wind breaks them up.
+        self.particles.flake = 2.1 - 1.1 * smoothstep(2., 7., air.mean.length()) as f32;
         self.particles.drift(
-            &g.queue, &ride.hill, view.eye, air.mean, s.pelvis.p, &self.cfg,
+            &g.queue,
+            &ride.hill,
+            view.eye,
+            if self.model.is_some() {
+                DVec3::ZERO
+            } else {
+                air.mean
+            },
+            s.pelvis.p,
+            &self.cfg,
         );
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
         let branch_hits = brushed(s, ride.hill.world());
+        let mut branch_shed: Vec<(f64, Thrown)> = Vec::new();
+        if let Some((_, _, last)) = self.history {
+            shaken(ride, s, last, &mut branch_shed);
+        }
         let (hill, live_tiles, spray) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
         self.particles.sluff(&g.queue, view.eye, &tiles.sluff);
         // Interactive tree branch powder dump, snow deposit, and lens snow flakes.
-        let mut branch_shed: Vec<(f64, firn_sim::snow::Thrown)> = Vec::new();
         for ev in &s.events {
             if let firn_sim::snapshot::SimEvent::BranchBrush {
                 position,
@@ -697,22 +784,7 @@ impl Renderer {
                             -0.4 + (c % 2) as f64 * 0.6,
                             a.sin() * 1.4,
                         );
-                    let edge = [pos - glam::DVec3::X * 0.22, pos + glam::DVec3::X * 0.22];
-                    branch_shed.push((
-                        s.time,
-                        firn_sim::snow::Thrown {
-                            parcel: firn_sim::snow::Parcel {
-                                position: pos,
-                                velocity: vel,
-                                mass: 0.45 * intensity,
-                                density: 110.0,
-                                age: 0.0,
-                            },
-                            edge,
-                            previous_edge: edge,
-                            span: 0.04,
-                        },
-                    ));
+                    branch_shed.push(shed(s.time, pos, vel, 0.45 * intensity, 0.22));
                 }
                 if high && !replaying {
                     tiles.deposit(position.x, position.z, 0.8 * intensity, 0.35, 160.0);
@@ -738,7 +810,7 @@ impl Renderer {
             skier_hip,
             s.velocity,
             &branch_hits,
-            wind,
+            &air,
             s.time,
         );
         let own = self.model.take().unwrap_or_else(|| self.own());
@@ -777,6 +849,7 @@ impl Renderer {
             });
         let step = self.history.map(|(_, _, time)| (s.time - time) as f32);
         if let Some(dt) = step.filter(|dt| (0.0..0.5).contains(dt)) {
+            self.particles.blown += wind.xz() * f64::from(dt);
             self.branch_glass *= (-dt * 1.15).exp();
             if self.branch_glass < 0.005 {
                 self.branch_glass = 0.0;
@@ -789,15 +862,29 @@ impl Renderer {
         let sky = self.sky_lut.1;
         let skylight = sky[21].truncate();
         let storm = self.cfg.storm.clamp(0., 1.);
+        // Thin cloud lets the sun through pale. Behind thick cloud nothing has a shadow.
+        let sunny = (1. - storm).powf(2.4);
+        // A low sun is orange only while nothing hangs in front of it.
+        let bright = glam::Vec3::from(self.cfg.direct);
+        let pale = glam::Vec3::splat(bright.dot(glam::Vec3::new(0.3, 0.5, 0.2)));
+        let direct = bright.lerp(pale, (1.4 * storm).min(0.85)) * sunny;
         let night = self.cfg.night;
         let mut ambient = glam::Vec3::from(self.cfg.ambient);
         let (head, beam, cloud) = if night {
             let (head, beam) = headlamp(s, view.eye, hill);
-            (head, beam, glam::Vec3::new(0.039, 0.068, 0.135))
+            (head, beam, glam::Vec3::new(0.017, 0.029, 0.052))
         } else {
             ambient *= 0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25);
             (Vec4::ZERO, Vec4::ZERO, glam::Vec3::new(0.39, 0.49, 0.7))
         };
+        // From outside, as in the choice of a drop, one looks at a squall and not
+        // through it.
+        let outside = view.eye.distance(s.com).max(150.) / 150.;
+        let haze = (weather.thickness() / outside) as f32;
+        // The clouds sail on the stronger wind far above. It never changes, or the
+        // whole sky would jump by the time that has passed.
+        let aloft = air.mean.normalize_or(DVec3::new(0.9, 0., -0.44)) * 11. + air.mean * 0.8;
+        let drift = (aloft * s.time).as_vec3();
         let mut frame = Frame {
             sky,
             ski_contacts: contact::channels(s, view.eye, &self.animator, &self.pose),
@@ -813,7 +900,9 @@ impl Renderer {
             beam,
             shot: Vec4::ZERO,
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
-            air: Vec4::new(air.gusts as f32, 0., 0., 0.),
+            air: Vec4::new(air.gusts as f32, swell as f32, 0., 0.),
+            weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),
+            sea: sea.map_or(Vec4::ZERO, |top| Vec4::new(top as f32, SEA as f32, 0., 0.)),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,
@@ -833,14 +922,8 @@ impl Renderer {
                 if night { 0. } else { self.cfg.shafts },
                 f32::from(self.cfg.medium),
             ),
-            direct: (glam::Vec3::from(self.cfg.direct) * (1. - storm * 0.93)).extend(if night {
-                0.
-            } else {
-                self.cfg.sparkle * (1. - storm)
-            }),
-            ambient: ambient
-                .lerp(cloud, storm)
-                .extend(self.cfg.fog * (1. + storm * 6.)),
+            direct: direct.extend(if night { 0. } else { self.cfg.sparkle * sunny }),
+            ambient: ambient.lerp(cloud, storm).extend(self.cfg.fog),
         };
         self.light.update_env(
             &g.queue,
@@ -884,7 +967,7 @@ impl Renderer {
         );
         let shadow_slots = [0u32, 1, 18];
         let shadow_rings = [3usize, 5, 6];
-        for i in 0..3 {
+        for i in (0..3).filter(|_| storm < SHADOWLESS) {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(shadow_slots[i])),
                 depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
@@ -1020,6 +1103,37 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gust_shakes_some_snow_out_of_a_wood_and_a_breeze_none() {
+        use firn_sim::{sim::Setup, terrain::Terrain as _};
+        let shaken_in_a_minute = |wind: f64| {
+            let world = firn_world::World::build(firn_world::mountain("firn").unwrap()).unwrap();
+            let mut wood = DVec3::ZERO;
+            world.forest(1300., 2100., 400., &mut |o| wood = o.position);
+            let spawn = crate::ride::drop_spawn(&world, 0).unwrap();
+            let setup = Setup {
+                wind: DVec3::new(0.6, 0., 0.8) * wind,
+                gusts: 0.6,
+                ..Default::default()
+            };
+            let (skier, snow) = Default::default();
+            let ride = Ride::real_mountain(world, spawn, setup, skier, snow);
+            let mut s = ride.snapshot().clone();
+            s.com = wood;
+            let mut out = vec![];
+            for frame in 1..60 * 60 {
+                let since = s.time;
+                s.time = f64::from(frame) / 60.;
+                shaken(&ride, &s, since, &mut out);
+            }
+            out.len()
+        };
+        assert_eq!(shaken_in_a_minute(3.), 0);
+        let falls = shaken_in_a_minute(13.);
+        println!("{falls} falls of snow in a minute");
+        assert!((60..500).contains(&falls), "{falls}");
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

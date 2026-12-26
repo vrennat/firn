@@ -18,7 +18,8 @@ struct Frame {
     viewport: vec4f,
     skiContacts: array<array<vec4f,35>,2>,
     lens: vec4f,
-    // x: piste offset (m); yz: wind (m/s); w: tree line code.
+    // x: piste offset (m); yz: mean wind of the run (m/s), which never changes, as the
+    // drifts on the snow lie along it; w: tree line code.
     look: vec4f,
     // Point lights in camera space. Negative power for overhead floods, zero terminates.
     lamps: array<vec4f, 16>,
@@ -27,7 +28,13 @@ struct Frame {
     shot: vec4f, // x: how much of the wearer the lens hides
     // Travelling gusts: along x and z (rad/m from the eye), phase, share. See `air.rs`.
     gusts: array<vec4f, 4>,
-    air: vec4f, // x: how hard it gusts, 0 to 1
+    // x: how hard it gusts, 0 to 1. y: how many times the mean wind blows in the present
+    // squall or lull, gusts aside. `gust` has both.
+    air: vec4f,
+    // x: share of the sky behind broken cloud, y: light lost to snow and cloud in the
+    // air (1/m), zw: how far the clouds have sailed (m). See `Outlook` in firn-sim.
+    weather: vec4f,
+    sea: vec4f, // x: top of the cloud in the valley (m), y: light lost in it (1/m), or 0
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -49,7 +56,7 @@ fn gust(p: vec2f) -> f32 {
         let w = frame.gusts[i];
         sum += w.w * sin(dot(w.xy, p) + w.z);
     }
-    return 1. + frame.air.x * (sum + .5 * sum * sum);
+    return frame.air.y * (1. + frame.air.x * (sum + .5 * sum * sum));
 }
 
 // Where a point, from the camera in world axes, lands on the picture. Everything
@@ -77,6 +84,12 @@ fn noise(p: vec2f) -> f32 {
 
 // Fixed daylight bounce and sky reflections scale down in moonlight.
 fn daylight() -> f32 {return select(1.,.105,frame.head.w>0.);}
+// The same for colours that come from the sun: 1 on a clear day, and 0 behind thick cloud.
+fn sunshine() -> f32 {return 1.08 * dot(frame.direct.rgb, vec3f(.3, .5, .2));}
+// How far cloud has taken the shadows. Without the sun there are none: the light that
+// snow throws into them would leave them paler than the ground beside. At 1 the
+// shadow maps are not even drawn, see `SHADOWLESS` in render.rs.
+fn veiled() -> f32 {return smoothstep(.3, .7, frame.sun.w);}
 
 // How much of the sun a slope takes, by the cosine between them. A curve
 // that is full from 53 degrees on would leave a sunny slope without bumps.
@@ -89,7 +102,7 @@ fn sunOn(facing: f32) -> f32 {
 // from above, so that bumps also show in shade and under cloud.
 fn skyOn(n: vec3f) -> f32 {
     let bounce = dot(n, normalize(vec3f(-frame.sun.x, .85, -frame.sun.z)));
-    return .33 + .28 * n.y + .72 * bounce;
+    return .27 + .24 * n.y + .84 * bounce;
 }
 // The sun mirrored in the snow. `facing` is the cosine between the slope and
 // the direction half way from the eye to the sun, `patches` a noise from 0 to 1.
@@ -107,9 +120,7 @@ fn glare(facing: f32, gloss: f32, patches: f32) -> vec3f {
     return frame.direct.rgb * (skirt + core) * (.24 + 1.62 * smoothstep(.33, .72, patches));
 }
 
-fn cloudDrift() -> vec2f {
-    return frame.eye.w * (vec2f(4.5, -2.2) + frame.look.yz * 1.15);
-}
+fn cloudDrift() -> vec2f {return frame.weather.zw;}
 
 fn cloudField(xz: vec2f) -> f32 {
     // Long banks broken into smaller billows. Use exactly this projection
@@ -119,6 +130,8 @@ fn cloudField(xz: vec2f) -> f32 {
     let b = field(q * .00185 + a.yz * 1.75 + 9.);
     return a.x + .43 * b.x + .16 * field(q * .0052 + b.wy + 3.).z;
 }
+// Where on `cloudField` the clouds of this weather begin.
+fn cloudEdge() -> f32 {return 1.62 - 1.35 * sqrt(frame.weather.x);}
 
 fn overcastHorizon(dir: vec3f) -> vec3f {
     let mu = saturate(dot(dir, frame.sun.xyz));
@@ -127,11 +140,15 @@ fn overcastHorizon(dir: vec3f) -> vec3f {
     return base + veil;
 }
 
+// The storm deck without its billows. Whatever is lost in the murk takes this colour, so
+// that a mountain fades into the sky behind it.
+fn overcastDeck(v: vec3f) -> vec3f {
+    return mix(overcastHorizon(v), vec3f(.235, .325, .515), pow(saturate(v.y), .58));
+}
+
 fn overcastSky(v: vec3f, mu: f32) -> vec3f {
     let up = saturate(v.y);
-    let horizon = overcastHorizon(v);
-    let zenith = vec3f(.235, .325, .515);
-    var deck = mix(horizon, zenith, pow(up, .58));
+    var deck = overcastDeck(v);
     let ceiling = frame.eye.xz + v.xz / max(.09, up + .05) * 950. - cloudDrift() * 1.45;
     let roll = field(ceiling * .0013);
     let detail = field(ceiling * .0037 + roll.yz * 1.4);
@@ -142,12 +159,46 @@ fn overcastSky(v: vec3f, mu: f32) -> vec3f {
     return deck + silver * fade;
 }
 
+// Snow falls in curtains, thickest where a gust is. How much light it takes, 1/m.
+fn curtain(p: vec3f) -> f32 {
+    if frame.weather.y < 2e-5 {return 0.;}
+    return frame.weather.y * (.45 + .55 * min(gust(p.xz), 1.7));
+}
+// How much of the cloud in the valley lies between its top and a height above that, in m
+// of full cloud. It thins out over the last `BRIM` m, so that it laps at a slope.
+const BRIM = 8.;
+fn seaTo(above: f32) -> f32 {
+    return min(above, 0.) + BRIM * (1. - exp(-max(above, 0.) / BRIM));
+}
+// The cloud that fills the valley, between the eye and `p`: `c` as it is seen through it.
+fn overSea(p: vec3f, c: vec3f) -> vec3f {
+    let lowest = min(frame.eye.y, frame.eye.y + p.y);
+    if frame.sea.y == 0. || lowest > frame.sea.x + 250. {return c;}
+    // Its waves are where one looks into it, or they would lie on the land below.
+    let down = saturate((frame.eye.y - frame.sea.x) / max(-p.y, 1.));
+    let w = p.xz * select(1., down, down > 0.) + frame.eye.xz;
+    let swell = field(w * .0019 - cloudDrift() * .0005);
+    let roll = field(w * .0076 + swell.yz * .7 - cloudDrift() * .0021);
+    // Far off it is level, as a real one is at the foot of the mountains around it.
+    let near = 1. - .85 * smoothstep(500., 2200., length(w - frame.eye.xz));
+    let top = frame.sea.x + near * (105. * (swell.x - .5) + 42. * (roll.x - .5));
+    // The share of the way that goes through it.
+    let rise = max(abs(p.y), 1.);
+    let share = (seaTo(lowest + rise - top) - seaTo(lowest - top)) / rise;
+    let above = smoothstep(-30., 60., frame.eye.y - frame.sea.x);
+    // The sun reaches the crests, and what comes back out of the cloud is white.
+    let lit = .50 + near * (.34 * smoothstep(.2, .8, swell.x) + .26 * roll.x - .30);
+    let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .6);
+    let sunny = frame.ambient.rgb + white * lit;
+    let grey = select(overcastDeck(normalize(p)), vec3f(.011, .019, .036), frame.head.w > 0.);
+    return mix(c, mix(grey, sunny, above), 1. - exp(-share * length(p) * frame.sea.y));
+}
 // Under cloud the air between joins the directional snow-blink horizon of the storm deck.
 fn murkDir(mist: vec3f, dir: vec3f) -> vec3f {
     if frame.head.w > 0. {
-        return mix(mist * vec3f(.042,.06,.088), vec3f(.036,.066,.123), frame.sun.w);
+        return mix(mist * vec3f(.042,.06,.088), vec3f(.011,.019,.036), frame.sun.w);
     }
-    return mix(mist, overcastHorizon(dir), frame.sun.w);
+    return mix(mist, overcastDeck(dir), smoothstep(0., .7, frame.sun.w));
 }
 
 // A wide neutral spill and a longer central throw. Match the light to the
@@ -160,7 +211,7 @@ fn headLight(p:vec3f,n:vec3f)->vec3f{
     let inv=inverseSqrt(max(d2,.01));
     let forward=along*inv;
     let wrap=saturate(.30-.73*dot(n,delta*inv));
-    let spot=.53*smoothstep(.51,.95,forward)+.94*smoothstep(.916,.994,forward);
+    let spot=.40*smoothstep(.10,.92,forward)+.30*smoothstep(.72,.98,forward)+.72*smoothstep(.925,.999,forward);
     let gain=frame.beam.w*spot*wrap*(1.-smoothstep(28.,60.,d2*inv))/(1.+.0018*d2);
     return vec3f(1.,.961,.868)*gain;
 }
@@ -248,7 +299,11 @@ fn terrainSky(p:vec3f)->f32{
 // too coarse for their long straight edges, and they are not in it. Everything
 // else leaves this at 1.
 var<private> pastWalls: f32 = 1.;
-fn terrainLight(p:vec3f)->f32{return (1.-terrainMap(p).x)*cloudShade(p);}
+fn terrainLight(p:vec3f)->f32{
+    let veil=veiled();
+    if veil==1. {return 1.;}
+    return mix((1.-terrainMap(p).x)*cloudShade(p),1.,veil);
+}
 // 1 where no tree grows on the mountain, so none do around it either.
 fn bareLand()->f32{return select(0.,step(.99,frame.look.w),frame.baked.z>0. && frame.look.w>=0.);}
 // How much higher trees grow here than on the first mountain, m.
@@ -263,8 +318,8 @@ fn cloudShade(p:vec3f)->f32{
     let w=p+frame.eye.xyz;
     let lift=max(0.,frame.baked.x+3600.-w.y);
     let hit=w.xz+frame.sun.xz/max(.22,frame.sun.y)*lift-cloudDrift();
-    let f=cloudField(hit);
-    return 1.-.44*(1.-frame.sun.w)*smoothstep(.92,1.28,f);
+    let edge=cloudEdge();
+    return 1.-.8*(1.-frame.sun.w)*smoothstep(edge-.02,edge+.24,cloudField(hit));
 }
 
 // Blend the two vertical projections of a cliff. Choosing the plane by its
@@ -401,7 +456,7 @@ fn farAirWith(p:vec3f,c:vec3f,macroField:f32)->vec3f{
     let thick=(.23+valley*.41)*smoothstep(0.,4000.,d)+valley*.39*smoothstep(2000.,12000.,d);
     // Clean winter air: less of a grey veil over the valley, and darker, bluer
     // air between the ridges, so that each stands out from the next.
-    let optical=(.000062*d+thick*.44)*frame.ambient.w/.00043;
+    let optical=(.000062*d+thick*.44)*frame.ambient.w/.00043+d*curtain(p);
     var deep=mist*mix(vec3f(1.),vec3f(.62,.76,.93),1.-scatter);
     // Cold valley cloud-inversion ribbon pooling below the lower forests in fair weather.
     if frame.baked.z>0. && altitude<1760. && d>420. {
@@ -410,7 +465,7 @@ fn farAirWith(p:vec3f,c:vec3f,macroField:f32)->vec3f{
         let topLit=frame.ambient.rgb*1.12+frame.direct.rgb*(.26+.22*scatter);
         deep=mix(deep,topLit,pool*.52);
     }
-    return mix(c,murkDir(deep,dir),1.-exp(-optical));
+    return overSea(p,mix(c,murkDir(deep,dir),1.-exp(-optical)));
 }
 
 // 8-tap Vogel disk for smooth, shimmer-free contact-hardening PCSS shadows.
@@ -431,6 +486,8 @@ fn sunlight(p: vec3f, n: vec3f) -> f32 {return softSunlight(p,n,0.);}
 // Light seeps through the lip of a powder trench. `soft` blurs its edge by
 // about the 5 cm the walls themselves are good for.
 fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {
+    let veil=veiled();
+    if veil==1. {return 1.;}
     let baked=terrainLight(p);
     let ndl=saturate(dot(n,frame.sun.xyz));
     let slopeScale=.45+.85*(1.-ndl*ndl);
@@ -489,7 +546,7 @@ fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {
         remaining-=weight;
         if remaining<=0. {break;}
     }
-    return (illumination+remaining*pastWalls)*baked;
+    return mix(illumination+remaining*pastWalls,1.,veil)*baked;
 }
 
 fn air(p: vec3f, col: vec3f) -> vec3f {
@@ -497,8 +554,8 @@ fn air(p: vec3f, col: vec3f) -> vec3f {
     let dir = p / max(d, 1e-4);
     let forward = saturate(dot(dir, frame.sun.xyz));
     let mist = vec3f(.39, .635, 1.) + vec3f(.94, .58, .26) * pow(forward, 9.);
-    let optical = d * frame.ambient.w * exp(clamp(-p.y * .002, -1., .6));
-    return mix(col, murkDir(mist, dir), 1. - exp(-optical));
+    let optical = d * (frame.ambient.w * exp(clamp(-p.y * .002, -1., .6)) + curtain(p));
+    return overSea(p, mix(col, murkDir(mist, dir), 1. - exp(-optical)));
 }
 
 struct Screen {
@@ -527,7 +584,7 @@ fn starlight(v:vec3f,mu:f32,veil:f32,cover:f32,rim:f32)->vec3f{
     light += vec3f(.68,.82,1.)*(moon*3.8+.24*pow(mu,1352.)+.068*pow(mu,36.));
     let cloud = vec3f(.026,.047,.089)*(.28+rim+.92*pow(mu,12.));
     light = mix(light,cloud,.94*cover+.05*veil);
-    let overcast = vec3f(.018,.035,.077)*(.60+.4*haze+.25*rim);
+    let overcast = vec3f(.010,.018,.036)*(.60+.4*haze+.25*rim);
     return mix(light,overcast,frame.sun.w);
 }
 
@@ -558,11 +615,12 @@ fn starlight(v:vec3f,mu:f32,veil:f32,cover:f32,rim:f32)->vec3f{
     let cap = cloudField(capHit + 84.*(billow.xy-.5)) + .1*(field(capHit*.0083).z-.5);
     let base = cloudField(cloudHit) + .088 * (billow.z - .5);
     let f = max(base, cap-.105);
-    let cover = smoothstep(.935, 1.19, f) * smoothstep(.075, .31, v.y);
+    let edge = cloudEdge();
+    let cover = smoothstep(edge, edge + .26, f) * smoothstep(.075, .31, v.y);
     let shade = cloudField(cloudHit + 290. * frame.sun.xz);
     let rim = saturate(.4 + 1.45*(f-shade) + .26*(billow.x-.5) + .34*smoothstep(.0,.21,cap-base));
     if frame.head.w>0. {return vec4f(starlight(v,mu,veil,cover,rim),1.);}
-    let thickCloud = smoothstep(.97,1.34,f);
+    let thickCloud = smoothstep(edge+.04,edge+.41,f);
     let silver = frame.direct.rgb * .35 * pow(mu, 6.) * (1. - .74 * thickCloud);
     let cloudCol = vec3f(.34,.45,.63) + frame.direct.rgb*(.18+.65*rim-.16*thickCloud) + silver;
     c = mix(c, cloudCol, .91 * cover);
@@ -571,6 +629,9 @@ fn starlight(v:vec3f,mu:f32,veil:f32,cover:f32,rim:f32)->vec3f{
     let haloWarm = exp(-pow((mu - .9325) / .013, 2.));
     let halo = (.05 + .15 * frame.sun.w * (1. - .6 * frame.sun.w)) * smoothstep(.04, .22, frame.sun.y);
     c += (vec3f(.70, .85, 1.08) * haloRing + vec3f(.32, .17, .04) * haloWarm) * halo;
-    c += vec3f(.43,.66,.83)*.43*pow(mu,7.) + vec3f(1., .86, .58) * (.35 * pow(mu, 23.) + .74 * pow(mu, 96.) + 13. * smoothstep(.99956, .99973, mu));
+    // A cloud that takes the sun off the snow also hides it, and in murk it is a pale
+    // coin first and then gone.
+    let disc = 13. * smoothstep(.99956, .99973, mu) * (1. - .93 * cover) * (1. - frame.sun.w) * (1. - frame.sun.w);
+    c += vec3f(.43,.66,.83)*.43*pow(mu,7.) + vec3f(1., .86, .58) * ((.35 * pow(mu, 23.) + .74 * pow(mu, 96.)) * (1. - .6 * cover) + disc);
     return vec4f(mix(c, overcastSky(v, mu), frame.sun.w), 1);
 }

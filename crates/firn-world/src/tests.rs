@@ -266,8 +266,7 @@ fn winter() -> WeatherPreset {
         latitude: 46.,
         day_of_year: 32,
         run_hour: 12.,
-        falling_snow: 0.,
-        murk: 0.,
+        sky: Default::default(),
     }
 }
 
@@ -284,6 +283,42 @@ fn scheduling_preserves_snow() {
         assert_eq!(p.y.to_bits(), q.y.to_bits());
         assert_eq!(p.amplitude.to_bits(), q.amplitude.to_bits())
     }
+}
+
+/// Ridges speed the wind up, lee slopes and trees shelter from it, and nowhere does it
+/// change so fast over the ground that a skier would feel a step.
+#[test]
+fn the_land_shapes_the_wind() {
+    let w = world();
+    let from = 5.;
+    let size = w.mountain().size as f64;
+    let at = |i: usize| size * (0.1 + 0.8 * (i as f64 * 0.754_877_666_2).fract());
+    let mut seen = [[0., 0.]; 3];
+    for i in 0..20_000 {
+        let (x, z) = (at(i), at(i * 7 + 3));
+        let open = w.openness(x, z, from);
+        assert!((0.15..=1.36).contains(&open), "{open} at {x} {z}");
+        let step = (w.openness(x + 0.5, z, from) - open).abs();
+        assert!(step < 0.12, "{step} within half a metre at {x} {z}");
+        let land = w.land(x, z);
+        let bearing = (from * 8. / std::f64::consts::TAU).round() as usize % 8;
+        let sort = match (land.exposure[bearing], land.tree_density) {
+            (_, trees) if trees > 0.5 => 0,
+            (..-60, trees) if trees < 0.05 => 1,
+            (60.., trees) if trees < 0.05 => 2,
+            _ => continue,
+        };
+        seen[sort][0] += open;
+        seen[sort][1] += 1.;
+    }
+    let [wood, lee, ridge] = seen.map(|[sum, n]| {
+        assert!(n > 20., "only {n} places");
+        sum / n
+    });
+    assert!(
+        wood < 0.75 && lee < 0.8 && ridge > 1.15,
+        "{wood} {lee} {ridge}"
+    );
 }
 
 #[test]
