@@ -1588,7 +1588,7 @@ fn spin_off_a_lip(setup: Setup, landing: f64, held: f64) -> Spun {
 /// They used to come down with the hips far behind the boots, where legs push nothing.
 #[test]
 fn a_spin_comes_down_square_to_a_steep_slope() {
-    for held in [0.4, 0.8, 1.0, 2.0] {
+    for held in [0.4, 0.8, 1.0, 1.7] {
         let Spun {
             fell,
             turned,
@@ -1619,7 +1619,9 @@ fn a_storm_moves_a_spin_but_does_not_throw_it() {
         speed > 8.0 && storm.gusts > 0.4,
         "{speed:.1} m/s is no storm"
     );
-    let calm = spin_off_a_lip(Setup::default(), 35.0, 2.0);
+    // Let go in time for one round.
+    let held = 1.4;
+    let calm = spin_off_a_lip(Setup::default(), 35.0, held);
     assert!(!calm.fell, "fell without any wind");
     let mut felt = 0.0f64;
     for way in [DVec3::X, DVec3::NEG_X, DVec3::Z, DVec3::NEG_Z] {
@@ -1634,7 +1636,7 @@ fn a_storm_moves_a_spin_but_does_not_throw_it() {
                 turned,
                 aside,
                 ..
-            } = spin_off_a_lip(setup, 35.0, 2.0);
+            } = spin_off_a_lip(setup, 35.0, held);
             let moved = aside - calm.aside;
             println!(
                 "wind {way}, seed {seed}: turned {turned:.0}, {moved:+.2} m aside, fell: {fell}"
