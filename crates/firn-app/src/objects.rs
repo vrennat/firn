@@ -110,6 +110,7 @@ impl Objects {
             address_mode_v: AddressMode::ClampToEdge,
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
             ..Default::default()
         });
         let brush_buf = buffer(
@@ -322,49 +323,51 @@ impl Objects {
                 let k = k.min(3);
                 if fade > 0. {
                     let yaw = (o.variant % 8192) as f32 * 2.4;
-                    let (a, layer) = if k == 3 {
-                        let to_cam = (-p).normalize_or(glam::Vec3::Y);
-                        let (sy, cy) = yaw.sin_cos();
-                        let local_dir = glam::Vec3::new(
-                            cy * to_cam.x + sy * to_cam.z,
-                            to_cam.y.max(0.0),
-                            -sy * to_cam.x + cy * to_cam.z,
-                        );
-                        (yaw, crate::impostors::oct_layer(shape, local_dir))
-                    } else {
-                        (yaw, -1.)
-                    };
+                    let layer = if k == 3 { shape as f32 } else { -1. };
                     let [lower, upper] = canopy.crown(o, time, layer >= 0.);
                     batches[shape * 4 + k].push([
                         p.extend(scale),
-                        Vec4::new(a.cos(), a.sin(), 0., fade),
+                        Vec4::new(yaw.cos(), yaw.sin(), 0., fade),
                         Vec4::new(layer, f32::from(tree), lower, upper),
                     ]);
                 }
                 return;
             }
+            // Scale tree LOD distances by tree height (14 m reference) and widen transition
+            // bands to ~0.5–1.5 s at 30 m/s so large trees stay crisp and small trees/saplings
+            // switch sooner without popping.
+            let bands: [(f32, f32); 4] = if tree {
+                [
+                    (18., 36.),
+                    (42., 72.),
+                    (85., 135.),
+                    (1150., 1250.),
+                ]
+            } else {
+                [
+                    (22. * 0.92, 22. * 1.08),
+                    (49. * 0.92, 49. * 1.08),
+                    (95. * 0.92, 95. * 1.08),
+                    (1150., 1250.),
+                ]
+            };
+            let eff_dist = if tree {
+                dist * (14. / scale.clamp(4., 22.))
+            } else {
+                dist
+            };
             let mut low = 0.;
-            for (k, edge) in [22., 49., 95., 1200.].into_iter().enumerate() {
-                let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
+            for (k, (start, end)) in bands.into_iter().enumerate() {
+                let high = fade * ((end - eff_dist) / (end - start)).clamp(0., 1.);
                 if high > low {
                     let yaw = (o.variant % 8192) as f32 * 2.4;
-                    let (a, layer) = if k == 3 && tree {
-                        let to_cam = (-p).normalize_or(glam::Vec3::Y);
-                        let (sy, cy) = yaw.sin_cos();
-                        // Rotate camera direction into tree-local frame by -yaw (transpose of rot) for 8x8 octahedral lookup.
-                        let local_dir = glam::Vec3::new(
-                            cy * to_cam.x + sy * to_cam.z,
-                            to_cam.y.max(0.0),
-                            -sy * to_cam.x + cy * to_cam.z,
-                        );
-                        (yaw, crate::impostors::oct_layer(shape, local_dir))
-                    } else {
-                        (yaw, -1.)
-                    };
+                    // For impostors, `atlas.x` passes the tree shape (0..2); the vertex shader
+                    // blends the 3 nearest octahedral views and faces the sun in shadow passes.
+                    let layer = if k == 3 && tree { shape as f32 } else { -1. };
                     let [lower, upper] = canopy.crown(o, time, layer >= 0.);
                     batches[shape * 4 + k].push([
                         p.extend(scale),
-                        Vec4::new(a.cos(), a.sin(), low, high),
+                        Vec4::new(yaw.cos(), yaw.sin(), low, high),
                         Vec4::new(layer, f32::from(tree), lower, upper),
                     ]);
                 }

@@ -19,8 +19,8 @@ pub struct Materials {
     pub foliage_detail: TextureView,
     pub repeat: Sampler,
     pub clamp: Sampler,
-    /// CPU copy of foliage card `[alpha, snow_mask]` per layer (256x256) for exact impostor baking.
-    pub foliage_cpu: Vec<Vec<[u8; 2]>>,
+    /// CPU copy of foliage card `[r, g, b, alpha, snow_mask]` per layer (256x256) for exact impostor baking.
+    pub foliage_cpu: Vec<Vec<[u8; 5]>>,
 }
 
 impl Materials {
@@ -37,10 +37,10 @@ impl Materials {
         let mut foliage_cpu = Vec::with_capacity(FOLIAGE_LAYERS as usize);
         for layer in 0..FOLIAGE_LAYERS {
             let (a, d) = bake_foliage(layer);
-            let mask: Vec<[u8; 2]> = a
+            let mask: Vec<[u8; 5]> = a
                 .iter()
                 .zip(d.iter())
-                .map(|(al, dt)| [al[3], dt[2]])
+                .map(|(al, dt)| [al[0], al[1], al[2], al[3], dt[2]])
                 .collect();
             foliage_cpu.push(mask);
             fol_a.push(a);
@@ -85,24 +85,47 @@ impl Materials {
     }
 }
 
-/// CPU-side foliage alpha/snow sampler for software impostor baking.
-pub fn sample_foliage_cpu(masks: &[Vec<[u8; 2]>], layer: usize, u: f32, v: f32) -> (f32, f32) {
+/// CPU-side bilinear foliage `(rgb, alpha, snow)` sampler for software impostor baking.
+pub fn sample_foliage_cpu(
+    masks: &[Vec<[u8; 5]>],
+    layer: usize,
+    u: f32,
+    v: f32,
+) -> ([f32; 3], f32, f32) {
     let buf = &masks[layer.min(masks.len() - 1)];
-    let x = ((u.clamp(0.0, 1.0) * (SIZE - 1) as f32).round() as usize).min(SIZE - 1);
-    let y = ((v.clamp(0.0, 1.0) * (SIZE - 1) as f32).round() as usize).min(SIZE - 1);
-    let [a, s] = buf[y * SIZE + x];
-    (f32::from(a) / 255.0, f32::from(s) / 255.0)
+    let fx = u.clamp(0.0, 1.0) * (SIZE - 1) as f32;
+    let fy = v.clamp(0.0, 1.0) * (SIZE - 1) as f32;
+    let x0 = (fx.floor() as usize).min(SIZE - 1);
+    let y0 = (fy.floor() as usize).min(SIZE - 1);
+    let x1 = (x0 + 1).min(SIZE - 1);
+    let y1 = (y0 + 1).min(SIZE - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let s00 = buf[y0 * SIZE + x0];
+    let s10 = buf[y0 * SIZE + x1];
+    let s01 = buf[y1 * SIZE + x0];
+    let s11 = buf[y1 * SIZE + x1];
+    let bilerp = |i: usize| {
+        let a = f32::from(s00[i]) + (f32::from(s10[i]) - f32::from(s00[i])) * tx;
+        let b = f32::from(s01[i]) + (f32::from(s11[i]) - f32::from(s01[i])) * tx;
+        (a + (b - a) * ty) / 255.0
+    };
+    (
+        [bilerp(0), bilerp(1), bilerp(2)],
+        bilerp(3),
+        bilerp(4),
+    )
 }
 
 /// Bakes only the lightweight CPU foliage masks (used by unit tests without a GPU).
 #[cfg(test)]
-pub fn foliage_cpu_masks() -> Vec<Vec<[u8; 2]>> {
+pub fn foliage_cpu_masks() -> Vec<Vec<[u8; 5]>> {
     (0..FOLIAGE_LAYERS)
         .map(|layer| {
             let (a, d) = bake_foliage(layer);
             a.iter()
                 .zip(d.iter())
-                .map(|(al, dt)| [al[3], dt[2]])
+                .map(|(al, dt)| [al[0], al[1], al[2], al[3], dt[2]])
                 .collect()
         })
         .collect()

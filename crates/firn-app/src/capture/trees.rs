@@ -522,6 +522,11 @@ pub(super) fn run(
         .skip(1)
         .map(|r| r.luma_jump)
         .fold(0.0, f64::max);
+    let max_cov_j = records
+        .iter()
+        .skip(1)
+        .map(|r| r.cov_jump)
+        .fold(0.0, f64::max);
     eprintln!(
         "=== TREES {mode} (shape={shape}, h={tree_height:.1}m, n={}, {}x{}) ===",
         records.len(),
@@ -529,7 +534,7 @@ pub(super) fn run(
         height
     );
     eprintln!(
-        "  mean_err_mae={mean_mae:.2}  mean_err_rms={mean_rms:.2}  mean_err_diff_rms={mean_ed:.2}  max_err_diff_rms={max_ed:.2}  max_excess_step_rms={max_ex:.2}  max_luma_jump={max_luma_j:.2}"
+        "  mean_err_mae={mean_mae:.2}  mean_err_rms={mean_rms:.2}  mean_err_diff_rms={mean_ed:.2}  max_err_diff_rms={max_ed:.2}  max_excess_step_rms={max_ex:.2}  max_luma_jump={max_luma_j:.2}  max_cov_jump={max_cov_j:.3}"
     );
     let mut ranked: Vec<&FrameMetrics> = records.iter().skip(1).collect();
     ranked.sort_by(|a, b| b.err_diff_rms.total_cmp(&a.err_diff_rms));
