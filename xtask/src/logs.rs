@@ -189,10 +189,13 @@ fn detail(out: &mut String, e: Event, events: &[Event], offscreen: bool) {
         }
     }
     let mut recent = BTreeMap::new();
-    for c in events
-        .iter()
-        .filter(|c| c.ms <= start && start - c.ms <= 3000 && c.ms > 0)
-    {
+    let mut delayed = false;
+    for c in events.iter().filter(|c| {
+        c.ms > 0
+            && c.ms >= start.saturating_sub(3000)
+            && (c.ms <= start || (c.kind == "volume" && c.ms - start <= 500))
+    }) {
+        delayed |= c.ms > start;
         match c.kind {
             "change" | "volume" => {
                 recent.insert(field(c.line, "key"), field(c.line, "value"));
@@ -210,7 +213,11 @@ fn detail(out: &mut String, e: Event, events: &[Event], offscreen: bool) {
         }
     }
     if !recent.is_empty() {
-        out.push_str(" / preceding 3s");
+        out.push_str(if delayed {
+            " / preceding 3s + volume poll"
+        } else {
+            " / preceding 3s"
+        });
         for (k, v) in recent {
             let _ = write!(out, " {k}={v}");
         }

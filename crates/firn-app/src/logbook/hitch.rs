@@ -175,7 +175,9 @@ impl Tracker {
         if b.count == 0 || (!stretch && p.real <= self.usual * 1.8) {
             return;
         }
-        if self.reports >= 200 || self.last.is_some_and(|t| self.end.saturating_sub(t) < 1000) {
+        if self.reports >= 200
+            || (!stretch && self.last.is_some_and(|t| self.end.saturating_sub(t) < 1000))
+        {
             self.omitted += 1;
             return;
         }

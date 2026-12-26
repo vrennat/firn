@@ -135,4 +135,6 @@ fn volume_after_loading_and_a_change_of_pace() {
         assert!(out.contains(expected), "{out}");
     }
     assert_eq!(out.matches("during (1.46s) 19.79 ms").count(), 2);
+    assert_eq!(out.matches("volume poll level=0.56").count(), 2);
+    assert_eq!(out.matches("slow stretch 0.81 s at 18.50 ms").count(), 2);
 }
