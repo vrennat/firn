@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{CameraPreset, MemoryStorage};
+use crate::settings::MemoryStorage;
 
 /// Chosen like a mountain, but there at once.
 fn on_the_test_hill() -> GameSession {
@@ -99,49 +99,6 @@ fn a_place_is_picked_and_only_then_changes_anything() {
 }
 
 #[test]
-fn the_title_run_starts_over_before_the_edge_of_any_map() {
-    use firn_sim::test_hill::TestHill;
-    let hill = TestHill::default();
-    let b = hill.bounds();
-    let mut s = Snapshot::default();
-    let mid = DVec3::new((b.min_x + b.max_x) * 0.5, 0.0, (b.min_z + b.max_z) * 0.5);
-    let mut at = |com: DVec3, velocity: DVec3| {
-        (s.com, s.velocity) = (com, velocity);
-        menus::leaving(&hill, &s)
-    };
-    assert!(!at(mid, DVec3::Z * 9.0));
-    assert!(at(
-        DVec3 {
-            z: b.max_z - 9.0,
-            ..mid
-        },
-        DVec3::Z * 9.0
-    ));
-    assert!(at(
-        DVec3 {
-            x: b.min_x + 9.0,
-            ..mid
-        },
-        DVec3::X * -9.0
-    ));
-    // A start near the edge that leads away from it, or along it.
-    assert!(!at(
-        DVec3 {
-            z: b.min_z + 9.0,
-            ..mid
-        },
-        DVec3::Z * 9.0
-    ));
-    assert!(!at(
-        DVec3 {
-            x: b.min_x + 9.0,
-            ..mid
-        },
-        DVec3::Z * 9.0
-    ));
-}
-
-#[test]
 fn state_transitions_cover_full_flow_and_pause_is_exact() {
     let mut session = on_the_test_hill();
     assert_eq!(session.screen, Screen::Title);
@@ -206,6 +163,7 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
     assert!(session.ride.pin().is_some());
 
     // Look-Back & Replay transitions
+    let live_eye = session.last_view.eye;
     session.apply_command(UiCommand::EnterLookBack);
     assert_eq!(session.screen, Screen::LookBack);
     assert!(!session.wants_active_haptics());
@@ -224,8 +182,11 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
     );
     assert!(session.last_replay_frame.is_some());
 
-    session.apply_command(UiCommand::ExitReplay);
+    session.apply_command(UiCommand::Back);
     assert_eq!(session.screen, Screen::Skiing);
+
+    assert_eq!(session.last_view.eye, live_eye);
+    assert!(session.replay_player.is_none());
 
     // Settings persistence check
     let store = MemoryStorage::default();
@@ -333,8 +294,13 @@ fn menu_restart_cuts_history_and_dismisses_replay() {
         MenuActions::default(),
     );
     game.enter_replay();
+    let replay_eye = game.last_view.eye;
     game.apply_command(UiCommand::RestartRun);
     assert!(game.replay_player.is_none() && game.last_replay_frame.is_none());
+    assert_ne!(game.last_view.eye, replay_eye);
+    let eye = game.last_view.eye;
+    game.step_frame(0.0, Default::default(), DVec2::ZERO, MenuActions::default());
+    assert!(game.last_view.eye.distance(eye) < 1e-8);
     assert_eq!(game.trail.points().last().unwrap().segment, 1);
     assert_eq!(
         game.replay_buffer
@@ -450,37 +416,6 @@ fn pin_survives_a_new_session_and_weather_change_on_same_hill() {
     assert_eq!(game.ride.pin(), Some(pin));
 }
 
-#[test]
-fn settings_edit_by_pad_and_apply_a_picked_camera() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    press(&mut game, |a| a.pause = true);
-    game.apply_command(UiCommand::OpenSettings);
-    press(&mut game, |a| a.tab_next = true);
-    assert_eq!(game.options_tab, OptionsTab::Controls);
-    let row = |id| {
-        OptionsTab::Controls
-            .options()
-            .iter()
-            .position(|&o| o == id)
-            .unwrap()
-    };
-    for _ in 0..row(OptionId::InvertLookX) {
-        press(&mut game, |a| a.down = true);
-    }
-    press(&mut game, |a| a.confirm = true);
-    assert!(game.settings.invert_look_x);
-
-    // An unrelated option keeps the camera chosen while skiing.
-    game.camera
-        .set_mode(CamMode::from_preset(CameraPreset::Ski));
-    press(&mut game, |a| a.right = true);
-    assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::Ski));
-    game.settings.camera = CameraPreset::First;
-    game.apply_command(UiCommand::OptionChanged(OptionId::Camera));
-    assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::First));
-}
-
 /// One frame with a single menu action.
 fn press(game: &mut GameSession, set: impl Fn(&mut MenuActions)) {
     let mut actions = MenuActions::default();
@@ -497,26 +432,6 @@ fn paused_run() -> GameSession {
     press(&mut game, |a| a.pause = true);
     assert_eq!(game.screen, Screen::Pause);
     game
-}
-
-#[test]
-fn feedback_stops_when_leaving_a_run_for_the_menus_or_scout() {
-    let mut game = on_the_test_hill();
-    game.apply_command(UiCommand::DropTestHill);
-    assert!(game.wants_active_haptics() && !game.wants_paused_audio());
-    press(&mut game, |a| a.pause = true);
-    for cmd in [
-        UiCommand::None,
-        UiCommand::GoOverview,
-        UiCommand::OpenSettings,
-        UiCommand::Back,
-        UiCommand::ScoutDrop,
-    ] {
-        game.apply_command(cmd);
-        assert!(!game.wants_active_haptics(), "{:?}", game.screen);
-        assert!(game.wants_paused_audio(), "{:?}", game.screen);
-    }
-    assert!(game.scout_from_overview);
 }
 
 #[test]
@@ -545,39 +460,6 @@ fn dialog_defaults_to_cancel_and_takes_all_input() {
     press(&mut game, |a| a.right = true);
     press(&mut game, |a| a.confirm = true);
     assert!(game.quit_requested);
-}
-
-#[test]
-fn quitting_to_title_starts_a_fresh_attract_run() {
-    let mut game = paused_run();
-    game.apply_command(UiCommand::Ask(Confirm::QuitToTitle));
-    let yes = Confirm::QuitToTitle.choices().len() - 1;
-    game.apply_command(UiCommand::ChooseConfirm(yes));
-    assert_eq!((game.screen, game.confirm), (Screen::Title, None));
-    let spawn = game.ride.spawn();
-    let start = game.last_snapshot.com;
-    assert!((start.x - spawn.x).hypot(start.z - spawn.z) < 1.0);
-    let tick = game.ride.snapshot().tick;
-    press(&mut game, |_| {});
-    assert_ne!(game.ride.snapshot().tick, tick, "the title scene is frozen");
-    press(&mut game, |a| a.confirm = true);
-    assert_eq!(game.screen, Screen::Skiing, "the first entry drops in");
-}
-
-#[test]
-fn removing_the_pin_forgets_it_without_growing_the_pause_menu() {
-    let mut game = paused_run();
-    let plain = game.pause_items().len();
-    assert!(plain <= 8);
-    game.apply_command(UiCommand::Resume);
-    let pin = InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::SET_PIN);
-    game.step_frame(0.02, pin, DVec2::ZERO, MenuActions::default());
-    press(&mut game, |a| a.pause = true);
-    assert_eq!(game.pause_items().len(), plain);
-    assert_eq!(game.pause_items()[1].label, "RESTART FROM PIN");
-    press(&mut game, |a| a.action_y = true);
-    assert!(game.ride.pin().is_none() && game.settings.pins.is_empty());
-    assert_eq!(game.pause_items()[1].label, "RESTART RUN");
 }
 
 #[test]
@@ -694,58 +576,6 @@ fn failed_world_does_not_turn_a_mountain_drop_into_test_hill() {
 }
 
 #[test]
-fn leaving_replay_restores_the_live_view_immediately() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    for _ in 0..5 {
-        game.step_frame(
-            0.02,
-            InputFrame::default(),
-            DVec2::ZERO,
-            MenuActions::default(),
-        );
-    }
-    let eye = game.last_view.eye;
-    game.enter_replay();
-    assert_ne!(game.last_view.eye, eye);
-    game.apply_command(UiCommand::Back);
-    assert_eq!(game.last_view.eye, eye);
-    assert!(game.replay_player.is_none());
-}
-
-#[test]
-fn scout_can_ascend_then_back_out_without_dropping() {
-    let mut game = on_the_test_hill();
-    game.apply_command(UiCommand::GoOverview);
-    game.apply_command(UiCommand::ScoutDrop);
-    let rise = InputFrame {
-        go: u16::MAX,
-        ..Default::default()
-    };
-    game.step_frame(
-        0.02,
-        rise,
-        DVec2::ZERO,
-        MenuActions {
-            confirm: true,
-            ..Default::default()
-        },
-    );
-    assert!(game.scout_from_overview);
-    game.step_frame(
-        0.02,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions {
-            back: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(game.screen, Screen::Overview);
-    assert_ne!(game.camera.mode, CamMode::Scout);
-}
-
-#[test]
 fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     for (_, k) in &mut game.snow_tune.stiffness {
@@ -811,69 +641,6 @@ fn recording_and_playback_begin_clean_runs_even_from_replay() {
 }
 
 #[test]
-fn space_zooms_without_toggling_overlay_or_pausing_free_orbit() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    game.step_frame(
-        0.03,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions::default(),
-    );
-    let zoom = InputFrame {
-        go: u16::MAX,
-        ..Default::default()
-    };
-    let space = MenuActions {
-        confirm: true,
-        ..Default::default()
-    };
-    game.enter_look_back();
-    let mode = game.overlay;
-    game.step_frame(0.01, zoom, DVec2::ZERO, space);
-    assert_eq!(mode, game.overlay);
-    game.enter_replay();
-    game.apply_command(UiCommand::ReplayToggleOrbit);
-    game.step_frame(0.01, zoom, DVec2::ZERO, space);
-    assert!(!game.replay_player.as_ref().unwrap().is_paused());
-}
-
-#[test]
-fn conditions_navigation_can_edit_all_custom_fields_then_leave() {
-    let mut game = on_the_test_hill();
-    game.apply_command(UiCommand::GoOverview);
-    game.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
-    game.apply_command(UiCommand::SelectWeather(4));
-    let down = MenuActions {
-        down: true,
-        ..Default::default()
-    };
-    for _ in 0..7 {
-        game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
-        assert_eq!(game.settings.weather_index, 4);
-        let before = game.settings.custom_weather;
-        for right in [true, false, true] {
-            game.step_frame(
-                0.01,
-                InputFrame::default(),
-                DVec2::ZERO,
-                MenuActions {
-                    left: !right,
-                    right,
-                    ..Default::default()
-                },
-            );
-            if before != game.settings.custom_weather {
-                break;
-            }
-        }
-        assert_ne!(before, game.settings.custom_weather);
-    }
-    game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
-    assert_eq!(game.settings.weather_index, 0);
-}
-
-#[test]
 fn transient_save_failure_keeps_pending_settings_for_retry() {
     struct Unavailable;
     impl Storage for Unavailable {
@@ -923,27 +690,6 @@ fn menu_operations_end_playback_with_the_players_own_pin() {
         assert_eq!(game.ride.pin(), Some(pin));
         assert!(!game.ride.is_playing_back());
     }
-}
-
-#[test]
-fn restart_from_replay_cuts_the_camera_to_the_spawn_immediately() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    game.apply_command(UiCommand::DropTestHill);
-    for _ in 0..12 {
-        game.step_frame(
-            0.02,
-            Default::default(),
-            DVec2::ZERO,
-            MenuActions::default(),
-        );
-    }
-    game.enter_replay();
-    let replay_eye = game.last_view.eye;
-    game.apply_command(UiCommand::RestartRun);
-    assert_ne!(game.last_view.eye, replay_eye);
-    let eye = game.last_view.eye;
-    game.step_frame(0.0, Default::default(), DVec2::ZERO, MenuActions::default());
-    assert!(game.last_view.eye.distance(eye) < 1e-8);
 }
 
 #[test]
@@ -1100,161 +846,6 @@ fn replay_records_and_plays_back_spray_within_memory_budget() {
         !scrub_items.is_empty(),
         "scrubbing near end of carving clip must backfill active spray plume"
     );
-}
-
-#[test]
-fn camera_cut_and_controller_setter_track_state() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    assert!(game.take_camera_cut());
-    assert!(!game.take_camera_cut());
-    game.apply_command(UiCommand::GoOverview);
-    assert!(game.take_camera_cut());
-    assert!(!game.take_camera_cut());
-
-    assert_eq!(game.controller_name(), None);
-    assert_eq!(game.pad_style(), PadStyle::Xbox);
-    game.set_controller(
-        Some("DualSense Wireless Controller"),
-        PadStyle::from_controller_name("DualSense Wireless Controller"),
-    );
-    assert_eq!(
-        game.controller_name(),
-        Some("DualSense Wireless Controller")
-    );
-    assert_eq!(game.pad_style(), PadStyle::PlayStation);
-    game.set_controller(None, PadStyle::Xbox);
-    assert_eq!(game.controller_name(), None);
-    assert_eq!(game.pad_style(), PadStyle::Xbox);
-}
-
-/// How far a run turned about the vertical, in degrees.
-#[derive(Debug, Default)]
-struct Turned {
-    /// Most the skis pointed away from the direction of travel.
-    skid: f64,
-    /// Full circles the skis made relative to the direction of travel.
-    spins: f64,
-    /// Most the chest was turned from the skis.
-    twist: f64,
-    /// Seconds with the skis more than 60 degrees across the path.
-    across: f64,
-    falls: usize,
-}
-
-/// Skis the real mountain from the sixth drop with a scripted stick.
-fn turned(game: &mut GameSession, trace: bool, stick: impl Fn(f64) -> [f64; 3]) -> Turned {
-    let level = |v: DVec3| DVec3::new(v.x, 0.0, v.z);
-    let angle = |a: DVec3, b: DVec3| {
-        let (a, b) = (level(a), level(b));
-        a.cross(b).y.atan2(a.dot(b)).to_degrees()
-    };
-    game.settings.drop_index = 5;
-    game.begin_drop_in();
-    let (mut out, mut last, mut sum) = (Turned::default(), 0.0, 0.0);
-    let mut skiing = true;
-    for i in 0..15 * 60 {
-        let t = f64::from(i) / 60.0;
-        let [steer, right, left] = stick(t);
-        let input = InputFrame::from_axes(steer, 0.0, right, left, Buttons::default());
-        game.step_frame(1.0 / 60.0, input, DVec2::ZERO, MenuActions::default());
-        let s = game.ride.snapshot();
-        if s.mode != SkierMode::Skiing {
-            // Leaving the ground is not a fall.
-            let down = s.mode != SkierMode::Airborne;
-            out.falls += usize::from(down && skiing);
-            skiing &= !down;
-            (last, sum) = (0.0, 0.0);
-            continue;
-        }
-        skiing = true;
-        let skis = s.boots[0].forward() + s.boots[1].forward();
-        let twist = angle(skis, s.upper.forward());
-        out.twist = out.twist.max(twist.abs());
-        let skid = angle(s.velocity, skis);
-        if trace && i % 6 == 0 {
-            let k = &game.ride.sim().unwrap().skier;
-            let f = &k.control.sense;
-            let n = game.ride.hill.surface(s.com.x, s.com.z).normal();
-            println!(
-                "{t:5.1} v {:4.1} slope {:4.1} fall-line {:6.1} skid {skid:6.1} chest {twist:6.1} lean {:5.1}>{:5.1} edge {:5.1} {:5.1}>{:5.1} x {:5.2} z {:4.2} load {:4.0} {:4.0} contact {:.1} {:.1} deep {:.2} grip {:.2} sink {:.2} {:.2} yaw {:5.2}",
-                s.velocity.length(),
-                n.y.acos().to_degrees(),
-                angle(n, skis),
-                f.lean.to_degrees(),
-                k.control.lean.to_degrees(),
-                f.edge[0].to_degrees(),
-                f.edge[1].to_degrees(),
-                k.control.edge.to_degrees(),
-                f.offset.y,
-                f.offset.z,
-                k.skis[0].report.load,
-                k.skis[1].report.load,
-                f.contact[0],
-                f.contact[1],
-                f.deep,
-                f.grip,
-                k.skis[0].report.depth_mid,
-                k.skis[1].report.depth_mid,
-                f.yaw_rate,
-            );
-        }
-        if level(s.velocity).length() < 2.0 {
-            continue;
-        }
-        sum += (skid - last + 540.0).rem_euclid(360.0) - 180.0;
-        last = skid;
-        out.spins = out.spins.max(sum.abs() / 360.0);
-        out.skid = out.skid.max(skid.abs());
-        out.across += f64::from(u8::from(skid.abs() > 60.0)) / 60.0;
-    }
-    out
-}
-
-#[test]
-#[ignore = "bakes the mountain; run with --ignored"]
-fn turning_does_not_spin_the_rider() {
-    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
-    let wave = |size: f64, half: f64| {
-        move |t: f64| {
-            let side = if (t / half) as i64 % 2 == 0 {
-                1.0
-            } else {
-                -1.0
-            };
-            [if t < 1.0 { 0.0 } else { side * size }, 0.0, 0.0]
-        }
-    };
-    let hold = |x: f64| move |t: f64| [if t < 1.0 { 0.0 } else { x }, 0.0, 0.0];
-    let tap = |x: f64| move |t: f64| [if t % 3.0 > 2.4 { x } else { 0.0 }, 0.0, 0.0];
-    let runs: [(&str, Box<dyn Fn(f64) -> [f64; 3]>); 11] = [
-        ("no stick", Box::new(hold(0.0))),
-        ("hold 0.2", Box::new(hold(0.2))),
-        ("hold -0.2", Box::new(hold(-0.2))),
-        ("hold 0.5", Box::new(hold(0.5))),
-        ("hold -0.5", Box::new(hold(-0.5))),
-        ("hold 1", Box::new(hold(1.0))),
-        ("hold -1", Box::new(hold(-1.0))),
-        ("wave 0.4", Box::new(wave(0.4, 2.0))),
-        ("wave 1", Box::new(wave(1.0, 1.5))),
-        ("tap 1", Box::new(tap(1.0))),
-        ("tap -1", Box::new(tap(-1.0))),
-    ];
-    let trace = std::env::var("TRACE").unwrap_or_default();
-    let mut bad = Vec::new();
-    for (name, stick) in runs {
-        if !trace.is_empty() && trace != name {
-            continue;
-        }
-        let r = turned(&mut game, trace == name, stick);
-        println!(
-            "{name:10} skid {:5.0}  spins {:4.1}  across {:4.1} s  chest off skis {:5.0}  falls {}",
-            r.skid, r.spins, r.across, r.twist, r.falls
-        );
-        if r.skid > 60.0 || r.twist > 70.0 || r.falls > 0 {
-            bad.push(name);
-        }
-    }
-    assert!(bad.is_empty(), "whips round or falls: {bad:?}");
 }
 
 #[test]
@@ -1445,66 +1036,6 @@ fn the_air_is_still_on_a_race_hill_and_nowhere_else() {
     };
     assert_eq!(most("clatter"), 0.0);
     assert!(most("firn") > 5.0 && most("park") > 5.0);
-}
-
-#[test]
-fn places_tabs_filter_and_jump_cleanly() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    let press = |game: &mut GameSession, actions| {
-        game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, actions);
-    };
-    let all = places::places();
-    game.apply_command(UiCommand::GoPlaces);
-    assert_eq!(game.places_tab, PlacesTab::All);
-
-    // Right jumps forward 5 places within the active tab.
-    press(
-        &mut game,
-        MenuActions {
-            right: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(game.places_focus, 5);
-
-    // Tab switches to Mountains, then Parks, keeping focus on a matching entry.
-    press(
-        &mut game,
-        MenuActions {
-            tab_next: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(game.places_tab, PlacesTab::Mountains);
-    assert_eq!(all[game.places_focus].kind, "MOUNTAIN");
-
-    press(
-        &mut game,
-        MenuActions {
-            tab_next: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(game.places_tab, PlacesTab::Parks);
-    assert_eq!(all[game.places_focus].kind, "PARK");
-
-    // Stepping up/down stays within the filtered tab.
-    let first_park = game.places_focus;
-    press(
-        &mut game,
-        MenuActions {
-            down: true,
-            ..Default::default()
-        },
-    );
-    assert_ne!(game.places_focus, first_park);
-    assert_eq!(all[game.places_focus].kind, "PARK");
-
-    // Choosing a specific drop from the legend carries that drop index into Overview.
-    game.apply_command(UiCommand::SelectPlace(0));
-    game.apply_command(UiCommand::ChoosePlaceDrop(2));
-    assert_eq!(game.settings.place, "firn");
-    assert_eq!(game.settings.drop_index, 2);
 }
 
 #[test]

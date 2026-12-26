@@ -34,21 +34,14 @@ fn record_demo_run(hill: &TestHill, lane: Lane, seconds: f64, cfg: &ReplayConfig
 
 #[test]
 fn buffer_respects_hard_memory_cap_and_rolling_window() {
-    let small_cap = 2 * 1024 * 1024; // 2 MiB tight cap
-    let cfg = ReplayConfig {
-        duration_s: 20.0,
-        sample_hz: 120,
-        hard_memory_cap_bytes: small_cap,
-        ..ReplayConfig::default()
-    };
-    let buf = ReplayBuffer::new(&cfg);
-    let mem = buf.memory_usage();
-    assert!(
-        mem.total_bytes <= small_cap,
-        "allocated {} bytes > cap {} bytes",
-        mem.total_bytes,
-        small_cap
-    );
+    for bytes in [0, 4096, 12288, 32768, 2 * 1024 * 1024] {
+        let mut buf = ReplayBuffer::new(&ReplayConfig {
+            hard_memory_cap_bytes: bytes,
+            ..Default::default()
+        });
+        buf.record(&Snapshot::default(), &[], &[]);
+        assert!(buf.memory_usage().total_bytes <= bytes);
+    }
 
     // Default config must also stay under its 24 MiB cap while holding full 20 s at 120 Hz.
     let def_cfg = ReplayConfig::default();
@@ -557,18 +550,6 @@ fn short_loop_preserves_time_and_delivers_each_event_once() {
     let second = p.step(0.02, &hill).unwrap();
     assert!((second.replay_time - 0.005).abs() < 1e-9);
     assert!(second.cut);
-}
-
-#[test]
-fn tiny_budget_does_not_exceed_or_inflate_configured_cap() {
-    for bytes in [0, 4096, 12288, 32768] {
-        let mut buf = ReplayBuffer::new(&ReplayConfig {
-            hard_memory_cap_bytes: bytes,
-            ..Default::default()
-        });
-        buf.record(&Snapshot::default(), &[], &[]);
-        assert!(buf.memory_usage().total_bytes <= bytes);
-    }
 }
 
 #[test]

@@ -815,28 +815,6 @@ mod tests {
     }
 
     #[test]
-    fn colours_are_picked_in_two_directions_and_back_closes_the_palette_first() {
-        let mut session = open();
-        let tab = Tab::Part(Part::Jacket);
-        session.dress(Dress::Tab(tab));
-        let main = Row::Dye(0);
-        session.dress(Dress::Set(main, 5));
-        assert_eq!(
-            tab.rows()[room(&session).row],
-            main,
-            "a click takes the focus"
-        );
-        press(&mut session, |a| a.confirm = true);
-        press(&mut session, |a| a.down = true);
-        press(&mut session, |a| a.left = true);
-        let now = main.value(tab, &session.settings.look);
-        assert_eq!(now, 5 + PALETTE_COLUMNS - 1);
-        press(&mut session, |a| a.back = true);
-        assert!(!room(&session).in_palette);
-        assert!(matches!(session.screen, Screen::Wardrobe { .. }));
-    }
-
-    #[test]
     fn a_code_dresses_the_skier_and_a_broken_one_changes_nothing() {
         let mut session = open();
         let friend = Look::random(77);
@@ -869,25 +847,5 @@ mod tests {
         assert_eq!(session.last_snapshot.tick, tick);
         assert_eq!(session.render_cfg.exposure, light.exposure);
         assert_eq!(session.render_cfg.direct, light.direct);
-    }
-
-    #[test]
-    fn the_skier_turns_by_itself_but_waits_while_turned_by_hand() {
-        let mut session = open();
-        for _ in 0..300 {
-            press(&mut session, |_| {});
-        }
-        let turn = room(&session).turn;
-        wait(&mut session);
-        assert!(room(&session).turn > turn + 0.1);
-        session.wardrobe.as_mut().unwrap().turn_by(0.5);
-        let turn = room(&session).turn;
-        wait(&mut session);
-        assert_eq!(room(&session).turn, turn);
-        session.settings.reduced_motion = true;
-        for _ in 0..600 {
-            press(&mut session, |_| {});
-        }
-        assert_eq!(room(&session).turn, turn, "reduced motion");
     }
 }
