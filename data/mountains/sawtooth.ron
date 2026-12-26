@@ -64,6 +64,7 @@
     jumps: [
         (line: 0, at: 520, side: 15, width: 7, height: 4.4, ramp: 27, lip: Drop),
         (line: 0, at: 1020, side: -15, width: 7, height: 2.3, ramp: 18, lip: Boot),
+        (line: 0, at: 1400, side: 15, width: 7, height: 2.0, ramp: 17, lip: Boot),
         (line: 0, at: 1560, side: 15, width: 7, height: 2.1, ramp: 17, lip: Hip),
         (line: 0, at: 2100, side: -15, width: 8, height: 4.0, ramp: 26, lip: Drop),
         (line: 1, at: 540, side: -12, width: 6, height: 4.2, ramp: 26, lip: Drop),
@@ -104,6 +105,9 @@
             (what: Fin, at: By(0, 110, -74), turn: 82, size: 17),
             (what: Needle, at: By(0, 155, 76), size: 24),
             (what: Fin, at: By(0, 220, -72), turn: 96, size: 15),
+            // Mid-slope jagged spire landmark across from North Fang's natural booter.
+            (what: Needle, at: By(0, 1412, -26), size: 20),
+            (what: Fin, at: By(0, 1432, -34), turn: 84, size: 16),
             (what: RimeHut, at: By(2, 36, 52), turn: 95),
             (what: Needle, at: By(1, 200, 45), size: 28),
             (what: Needle, at: By(1, 210, -45), size: 30),
@@ -141,6 +145,7 @@
         plumes: [
             (what: Spindrift, at: By(0, 20, 48), size: 1.8),
             (what: Spindrift, at: By(0, 155, 76), size: 1.5),
+            (what: Spindrift, at: By(0, 1412, -26), size: 1.5),
             (what: Spindrift, at: By(2, 20, -48), size: 1.9),
             (what: Spindrift, at: By(1, 30, 46), size: 1.6),
         ],

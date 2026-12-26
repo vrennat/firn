@@ -215,6 +215,7 @@ fn every_start_can_be_ridden_with_two_keys() {
         ("Mini Pipe", 8, 1),
         ("Old Riverbed", 0, 1),
         ("Banks", 0, 1),
+        ("Quarter Deck", 0, 1),
     ] {
         let rides = std::thread::scope(|s| {
             [2.1, 2.4, 2.7, 3.0]

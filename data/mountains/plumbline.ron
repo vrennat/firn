@@ -102,6 +102,10 @@
             (what: Needle, at: By(0, 628, -46), size: 30),
             (what: Needle, at: By(0, 1080, 44), size: 26),
             (what: Needle, at: By(0, 1090, -44), size: 28),
+            // Lower-glacier serac & icefall portal below the granite slot.
+            (what: Serac, at: By(0, 2060, -24), turn: 30, size: 8.5),
+            (what: Icefall, at: By(0, 2085, 30), turn: 85, size: 15),
+            (what: Serac, at: By(0, 2105, -28), turn: 120, size: 7.5),
             // Dogleg & Hourglass rock gates.
             (what: Fin, at: By(1, 320, 56), turn: 85, size: 22),
             (what: Needle, at: By(1, 760, -46), size: 28),
@@ -117,6 +121,9 @@
         ],
         rows: [
             (what: Pole, line: 3, from: 60, to: 2450, every: 48, sides: [26, -26]),
+        ],
+        shapes: [
+            Rib(By(0, 2065, 22), 90, 9, 3.6, -10),
         ],
         flocks: [
             (at: By(0, 840, 0), height: 64, radius: 42, birds: 8),

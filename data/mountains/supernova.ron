@@ -40,9 +40,9 @@
                     Jump((name: "Ignition hip", lip: 10, air: 1.15, soft: 0.65, width: 5.5, hip: 18)),
                     Slope(11, 26),
                     Jump((name: "Ignition spine", lip: 10.5, air: 1.25, soft: 0.7, width: 5.5, spine: 20)),
-                    Slope(2.5, 42),
-                    Slope(-6, 36),
-                    Wall((name: "Ignition quarter", width: 8, bend: 10, steep: 58, reach: 0.55)),
+                    Slope(1.0, 44),
+                    Slope(-8, 44),
+                    Wall((name: "Ignition quarter", width: 8, bend: 10, steep: 66, reach: 0.72)),
                 ],
             ),
             (
