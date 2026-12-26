@@ -909,6 +909,11 @@ impl FileStorage {
         }
     }
 
+    /// Root folder (`~/Library/Application Support/Firn` on macOS).
+    pub fn root(&self) -> &std::path::Path {
+        &self.dir
+    }
+
     /// Where runs are written down.
     pub fn runs(&self) -> std::path::PathBuf {
         self.dir.join("runs")

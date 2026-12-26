@@ -50,6 +50,8 @@ struct Game {
     #[cfg(not(target_arch = "wasm32"))]
     runs: crate::runlog::RunLog,
     #[cfg(not(target_arch = "wasm32"))]
+    logbook: crate::logbook::Logbook,
+    #[cfg(not(target_arch = "wasm32"))]
     net: Option<crate::net::Net>,
     audio: Option<AudioEngine>,
     haptics: HapticsController<crate::haptics::PlatformSink>,
@@ -145,6 +147,17 @@ impl Game {
             .and_then(|m| m.refresh_rate_millihertz())
             .filter(|hz| *hz > 0)
             .map_or(1.0 / 120.0, |hz| 1e3 / f64::from(hz));
+        #[cfg(not(target_arch = "wasm32"))]
+        let file_storage = crate::settings::FileStorage::platform_default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let logbook = crate::logbook::Logbook::open_windowed(
+            &file_storage,
+            &window,
+            &cfg,
+            &gpu,
+            &session,
+            refresh,
+        );
         window.request_redraw();
         Ok(Self {
             window,
@@ -156,9 +169,9 @@ impl Game {
             session,
             storage,
             #[cfg(not(target_arch = "wasm32"))]
-            runs: crate::runlog::RunLog::new(
-                crate::settings::FileStorage::platform_default().runs(),
-            ),
+            runs: crate::runlog::RunLog::new(file_storage.runs()),
+            #[cfg(not(target_arch = "wasm32"))]
+            logbook,
             #[cfg(not(target_arch = "wasm32"))]
             net: None,
             audio: None,
@@ -218,6 +231,8 @@ impl Game {
         self.session.flush_settings(&*self.storage);
         #[cfg(not(target_arch = "wasm32"))]
         self.runs.flush();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.shutdown();
     }
 
     fn resize(&mut self) {
@@ -285,7 +300,10 @@ impl Game {
                 }
             }
         }
-        let frame = match self.surface.get_current_texture() {
+        let surface_tex = self.surface.get_current_texture();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.note_surface(&surface_tex);
+        let frame = match surface_tex {
             Frame::Success(f) | Frame::Suboptimal(f) => f,
             Frame::Lost | Frame::Outdated => {
                 self.resize();
@@ -640,6 +658,15 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.work[0] = now() - time;
+            self.logbook.after_frame(
+                [self.cfg.width, self.cfg.height],
+                self.cfg.present_mode,
+                &self.session,
+                &self.input,
+                &self.pace,
+                self.refresh,
+                self.work,
+            );
         }
 
         if self.session.quit_requested {
@@ -847,6 +874,8 @@ impl ApplicationHandler for App {
         }
 
         let consumed = g.ui.on_window_event(&g.window, &event);
+        #[cfg(not(target_arch = "wasm32"))]
+        g.logbook.window_event(&g.window, &event, g.fullscreen);
 
         match event {
             WindowEvent::RedrawRequested => {
@@ -974,6 +1003,8 @@ fn report(frames: &[f64]) {
 }
 
 pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::logbook::install_panic_hook();
     // Before there is a window, so that what goes wrong can be read.
     #[cfg(not(target_arch = "wasm32"))]
     let net = choice.way.as_ref().map(crate::net::Net::open).transpose()?;
