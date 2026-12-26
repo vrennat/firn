@@ -1,7 +1,7 @@
 //! Live skiing, look-back and cinematic playback.
 
 use super::*;
-use crate::settings::FLIPS_LEARNT;
+use crate::settings::TRICKS_LEARNT;
 
 /// How long the name of a trick stays, s.
 const TRICK_SECS: f32 = 1.8;
@@ -190,9 +190,17 @@ impl GameSession {
         for e in &snap.events {
             if let SimEvent::Trick { trick, landed } = *e {
                 self.trick_note = Some((trick, landed, TRICK_SECS));
-                let learns = self.settings.flips_landed < FLIPS_LEARNT;
-                if learns && trick.flips != 0 && landed != Landed::Bail {
-                    self.settings.flips_landed += 1;
+                let known = if trick.flips != 0 {
+                    Some(&mut self.settings.flips_landed)
+                } else if trick.spins.abs() > 1 {
+                    Some(&mut self.settings.spins_landed)
+                } else {
+                    None
+                };
+                if let Some(known) = known.filter(|n| **n < TRICKS_LEARNT)
+                    && landed != Landed::Bail
+                {
+                    *known += 1;
                     self.settings_dirty = true;
                 }
                 if landed == Landed::Clean {
@@ -222,12 +230,21 @@ impl GameSession {
         );
     }
 
-    /// In a flip or a grab with the stick still held, for as long as the player is new
-    /// to it.
-    pub fn says_let_go(&self) -> bool {
+    /// In a turn or a grab with the stick still held, and now is the time to let go.
+    pub fn lets_go_now(&self) -> bool {
         let trick = &self.last_snapshot.trick;
-        let new = self.settings.button_hints && self.settings.flips_landed < FLIPS_LEARNT;
-        new && trick.tuck > 0.3 && trick.due
+        self.settings.button_hints && trick.tuck > 0.3 && trick.due
+    }
+
+    /// The same, for as long as the player is new to it.
+    pub fn says_let_go(&self) -> bool {
+        let [_, over] = self.last_snapshot.trick.turned;
+        let landed = if over.abs() > 0.65 {
+            self.settings.flips_landed
+        } else {
+            self.settings.spins_landed
+        };
+        self.lets_go_now() && landed < TRICKS_LEARNT
     }
 
     /// On the way out at the end of a line that is skied over and over.
