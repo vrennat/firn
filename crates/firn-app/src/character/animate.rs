@@ -912,7 +912,11 @@ impl Animator {
         );
         let delta = (skiing.q.conjugate() * snapshot.upper.q)
             .slerp(relative(RagdollBone::Pelvis, RagdollBone::Chest), fall);
-        let spine = Spine::new(delta, posture * (1. - fall), lim).after(self.spine, dt);
+        let spine = Spine::new(delta, posture * (1. - fall), lim).after(
+            self.spine,
+            dt,
+            snapshot.mode != SkierMode::Crashed && fall == 0.,
+        );
         self.spine = Some(spine);
         let spine_lag_dy = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.35).clamp(-0.022, 0.022);
         let mut parent = Bone::Pelvis;
