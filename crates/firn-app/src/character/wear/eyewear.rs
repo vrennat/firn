@@ -77,7 +77,7 @@ fn paint(m: &mut Maker<'_>) {
     );
     m.paint(
         Slot::Frame,
-        Material::new([frame, RUBBER, frame], Weave::Smooth).gloss(0.45),
+        Material::new([frame, RUBBER, frame], Weave::Smooth).gloss(0.24),
     );
     m.paint(
         Slot::Strap,

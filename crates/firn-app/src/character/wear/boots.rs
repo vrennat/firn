@@ -77,16 +77,16 @@ fn make(m: &mut Maker<'_>, cut: &Cut) {
     let [shell, cuff, buckle] = m.choice(Part::Boots).dyes.map(|d| d.linear());
     m.paint(
         Slot::BootShell,
-        Material::new([shell, RUBBER, cuff], Weave::Smooth).gloss(0.6),
+        Material::new([shell, RUBBER, cuff], Weave::Smooth).gloss(0.42),
     );
     m.paint(
         Slot::BootCuff,
-        Material::new([cuff, RUBBER, shell], Weave::Smooth).gloss(0.6),
+        Material::new([cuff, RUBBER, shell], Weave::Smooth).gloss(0.42),
     );
     m.paint(
         Slot::Buckle,
         Material::new([buckle, shade(STEEL, 0.6), RUBBER], Weave::Smooth)
-            .gloss(0.7)
+            .gloss(0.58)
             .metal(0.6),
     );
     let mut s = Surface::default();

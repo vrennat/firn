@@ -332,8 +332,9 @@ fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line:
 }
 
 // Height of the small folds and of the weave, m. Macro textile structure
-// (wool wales, sherpa fleece tufts, baffle seams) stays readable past 3 m.
-fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f32, macro_w: f32, gust_amp: f32) -> f32 {
+// (wool wales, sherpa fleece tufts, baffle seams and ripstop crinkles) stays
+// readable past 3 m. Wind flutter belongs to the `cloth` pass, not here.
+fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f32, macro_w: f32) -> f32 {
     var h = 0.;
     if m.folds > 0. {
         let q = vec2f(at.x * 8.5 + at.y * 2.5, at.y * 20. + at.x * 6.);
@@ -348,14 +349,11 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
         let near = exp(-seam * select(120., 62., weave == NYLON));
         let pucker = noise(vec2f(at.x * 88., at.y * 88.));
         h += near * (select(.0008, .0016, weave == NYLON) * pucker - select(.0014, .0024, weave == NYLON));
-        // High-speed airflow sets loose shell panels into travelling micro-ripples,
-        // modulated in amplitude by the shared mountain wind gust (never time * rate).
-        if weave == SHELL {
-            let flutter = saturate((skier.state.y - 4.5) / 22.) * (.26 + .74 * saturate(edge.w)) * clamp(gust_amp, .25, 2.1);
-            if flutter > 0. {
-                let phase = frame.eye.w * 21. - at.y * 26. + noise(at * 13.) * 4.5;
-                h += .0016 * flutter * sin(phase);
-            }
+        if weave == NYLON {
+            // Small ripstop wrinkles across down baffles break up shoulder highlights.
+            let wq = vec2f(at.x * 24., at.y * 52.) + noise(at * 8.5) * 1.7;
+            let crinkle = 1. - abs(2. * noise(wq) - 1.);
+            h += .0020 * (.38 + .62 * saturate(edge.w)) * (crinkle - .5) * macro_w;
         }
     }
     if macro_w > 0. {
@@ -445,13 +443,12 @@ struct Shade {
     let ex = dpdx(t.edge);
     let ey = dpdy(t.edge);
     var hollow = 1.;
-    let gust_amp = gust(t.p.xz);
     if detail {
         let fine = saturate(1.6 - w * 420.);
         let macro_w = saturate(1.95 - w * 220.);
-        let h = relief(m, weave, t.cloth, t.edge, t.state.z, fine, macro_w, gust_amp);
-        let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w, gust_amp) - h;
-        let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w, gust_amp) - h;
+        let h = relief(m, weave, t.cloth, t.edge, t.state.z, fine, macro_w);
+        let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w) - h;
+        let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w) - h;
         let r1 = cross(dy, flat_n);
         let r2 = cross(flat_n, dx);
         let det = dot(dx, r1);
@@ -593,20 +590,23 @@ struct Shade {
         // Blood under the skin warms the edge of the shadow.
         c += dye * vec3f(.30, .06, .025) * frame.direct.rgb * lit * saturate(.45 - abs(ndl - .05));
     }
-    // Metal hides its own colour in what it mirrors, with anisotropic brush highlight.
+    // Roughness-attenuated Fresnel prevents bright white grazing hotspots on
+    // cloth and matte gear in low sun; nylon ripstop gets a broad, weak satin
+    // highlight broken up by baffles and micro-wrinkles, never cubemap glare.
     let metal = m.metal;
-    let tight = exp2(2. + 9. * gloss);
-    let tint = mix(vec3f(.045), dye, metal);
-    let fresnel = tint + (1. - tint) * pow(1. - saturate(dot(half, v)), 5.);
-    var spark = pow(ndh, tight) * (tight + 2.) * .125 * saturate(ndl) * lit;
+    let tight = exp2(2. + 8.5 * gloss);
+    let tint = mix(vec3f(.038), dye, metal);
+    let max_f = mix(tint + (1. - tint) * gloss * gloss * .38, vec3f(1.), metal);
+    let fresnel = tint + (max_f - tint) * pow(1. - saturate(dot(half, v)), 5.);
+    let norm = mix(.052, .105, gloss);
+    var spark = pow(ndh, tight) * (tight + 2.) * norm * saturate(ndl) * lit * mix(.65, 1., hollow);
     if weave == NYLON {
-        // Insulated ripstop down catches a broad satin sheen band across each baffle.
-        spark += pow(ndh, 14.) * .38 * saturate(ndl + .15) * lit;
+        spark = (pow(ndh, 5.5) * .62 + pow(ndh, 18.) * .18) * saturate(ndl) * lit * mix(.50, 1., hollow);
     }
     if metal > .25 {
         let along = normalize(cross(cross(vec3f(0., 1., 0.), n) + vec3f(1e-3), n));
         let aniso = sqrt(max(0., 1. - pow(dot(along, half), 2.)));
-        let brushed = (.75 * pow(aniso, mix(16., 46., gloss)) + .25 * pow(ndh, tight * .5)) * (6. + 18. * gloss) * .12 * saturate(ndl + .1) * lit;
+        let brushed = (.72 * pow(aniso, mix(14., 42., gloss)) + .28 * pow(ndh, tight * .5)) * (5. + 15. * gloss) * .11 * saturate(ndl + .1) * lit;
         spark = mix(spark, brushed, metal);
     }
     if weave == HAIR {
@@ -616,19 +616,20 @@ struct Shade {
         spark = (.34 * pow(s, 32.) + .16 * pow(s, 8.)) * saturate(ndl + .25) * lit * m.gloss * 1.3;
         c += frame.direct.rgb * spark * mix(vec3f(.32), dye * 1.15, .40);
     } else {
-        c += min(frame.direct.rgb * fresnel * spark, vec3f(6.));
-        let smooth_ = smoothstep(.24, .78, gloss);
+        c += min(frame.direct.rgb * fresnel * spark, vec3f(5.));
+        let hard_surface = weave == 0u || metal > .25;
+        let smooth_ = select(0., smoothstep(.36, .86, gloss) * mix(.42, 1., metal), hard_surface);
         if smooth_ > 0. {
             let r = reflect(-v, n);
-            let edge = tint + (1. - tint) * pow(1. - ndv, 5.) * .8;
-            let rough = mix(1. - gloss, max(.18, .65 * (1. - gloss)), metal);
-            c = c * (1. - metal * .85) + (around(r, rough) + lampLight * .45) * edge * smooth_ * shut;
+            let edge = tint + (max_f - tint) * pow(1. - ndv, 5.) * .75;
+            let rough = mix(1. - gloss, max(.20, .68 * (1. - gloss)), metal);
+            c = c * (1. - metal * .85) + (around(r, rough) + lampLight * .40) * edge * smooth_ * shut;
         }
     }
-    // Light caught in the pile of wool and fleece at grazing angles, readable at 3 m.
-    let fuzz_exp = select(3., 2.1, weave == KNIT || weave == FLEECE);
+    // Restrained grazing pile sheen on wool and fleece without glowing rims.
+    let fuzz_exp = select(3.2, 2.4, weave == KNIT || weave == FLEECE);
     let fuzz = m.sheen * pow(1. - ndv, fuzz_exp);
-    c += mix(dye, vec3f(.62, .76, .98), .38) * fuzz * (fill + .38 * frame.direct.rgb * lit * saturate(ndl + .5) + .3 * lampLight);
+    c += mix(dye, vec3f(.58, .72, .94), .32) * fuzz * (fill + .30 * frame.direct.rgb * lit * saturate(ndl + .4) + .25 * lampLight);
     c = mix(c, clinging(snowN, v, t.bind, lit, open * svf, thick) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
     return Shade(vec4f(air(t.p, c), 0.), veil(t));
 }
