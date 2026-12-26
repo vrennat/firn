@@ -377,7 +377,11 @@ struct Paint {
         let tn = (fd.xy * 2. - 1.) * .55;
         n = normalize(n + tanX * tn.x + tanY * tn.y);
         pigment = fa.rgb * mix(vec3f(1.), t.color * 10., .18);
-        cardSnow = fd.z * (1. - t.surface.y) * smoothstep(-.15, .55, n.y);
+        // The last mesh drops the solid snow cap. Carry its cover on
+        // the inner part of the needle spray up to the impostor fade.
+        let inner = 1. - smoothstep(.46,.93,fUv.y);
+        let cap = select(0.,.82*inner*smoothstep(43.,55.,dist),layer < 2 && t.uv.y > 2.5);
+        cardSnow = max(cap,fd.z * smoothstep(-.15, .55, n.y)) * (1. - t.surface.y);
         foliageTrans = fd.w * (1. - cardSnow * .7);
         rough = mix(.78, .55, cardSnow);
         metallic = 0.;
