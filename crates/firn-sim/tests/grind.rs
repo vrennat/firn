@@ -431,6 +431,10 @@ fn twist_through_the_lip_and_carry_spin_off_the_end() {
             );
             let snap = sim.snapshot();
             let f = snap.skis[0].pose.forward();
+            // The shoulders come round with the skis, or the landing tears them apart.
+            let q = snap.pelvis.q.conjugate() * snap.upper.q;
+            let wrung = 2. * q.y.abs().atan2(q.w.abs());
+            assert!(wrung < 80_f64.to_radians(), "wrung {wrung:.2} rad");
             if snap.grind.on {
                 first.get_or_insert(-sign * f.x.atan2(f.z));
                 last = Some(f);
