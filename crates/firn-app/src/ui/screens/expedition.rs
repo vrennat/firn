@@ -101,6 +101,10 @@ pub(super) fn draw(
     let x = 276.;
     let units = session.settings.units;
     let done = matches!(e.phase, Phase::Won | Phase::Lost);
+    let gate_line = format!(
+        "Pass 3 of 4 red gates, {} wide. Finish on your skis.",
+        units.height_text(e.gate_half_width() * 2.)
+    );
     let description = match e.phase {
         Phase::Hut => "Take one pair for the next descents, or keep your skis.",
         Phase::Recover if e.outcome == Some(Outcome::Missed) => {
@@ -112,7 +116,7 @@ pub(super) fn draw(
             "Missed two gates with no recoveries left."
         }
         Phase::Lost => "Out of recoveries. Your next expedition starts at the summit.",
-        _ => "Pass through 3 of 4 blue gates. Finish on your skis.",
+        _ => gate_line.as_str(),
     };
     text(
         x,

@@ -39,18 +39,23 @@ fn over(name: &str, stunt: &Stunt) -> Told {
     attempt(world(), track, i, stunt, |_| {})
 }
 
+fn over_min_chest_dot(name: &str, stunt: &Stunt) -> (Told, f64) {
+    let (track, index) = named(name);
+    let mut least = 1.0_f64;
+    let told = attempt(world(), track, index, stunt, |s| {
+        least = least.min(s.pelvis.up().dot(s.upper.up()));
+    });
+    (told, least)
+}
+
 #[test]
 fn a_caught_landing_falls_before_the_chest_folds_back_through_the_hips() {
-    let (track, index) = named("Big air");
     let trick = Stunt {
         until: 1.58,
         pace: 1.15,
         ..stunt(-1., 1.)
     };
-    let mut least = 1.0_f64;
-    let told = attempt(world(), track, index, &trick, |s| {
-        least = least.min(s.pelvis.up().dot(s.upper.up()));
-    });
+    let (told, least) = over_min_chest_dot("Big air", &trick);
     assert!(told.fell && told.air > 2.);
     assert!(
         least > 0.55,
@@ -143,15 +148,11 @@ fn a_missed_frontflip_falls_before_the_boot_cuffs_fold_through_both_shins() {
 
 #[test]
 fn landing_a_backflip_absorbs_the_impact_without_folding_in_half() {
-    let (track, index) = named("Big wind lip");
     let trick = Stunt {
         told: Some(0.2),
         ..stunt(0., -1.)
     };
-    let mut least = 1.0_f64;
-    let told = attempt(world(), track, index, &trick, |s| {
-        least = least.min(s.pelvis.up().dot(s.upper.up()));
-    });
+    let (told, least) = over_min_chest_dot("Big wind lip", &trick);
     assert!(!told.fell && told.over.is_some(), "{told:?}");
     assert!(
         least > 0.34,

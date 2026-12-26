@@ -89,8 +89,10 @@
             (kind: Gondola, from: (2980, 2920), to: (2980, 320), towers: 16, height: 22),
         ],
         scatter: [
-            (what: [(Crag, 3), (Fin, 2)], per_hectare: 8, size: (3, 10), height: (1850, 3040), slope: (22, 62), groups: (90, 0.45), off_line: (36, 360)),
-            (what: [(Serac, 1)], per_hectare: 6, size: (1.5, 5.0), height: (1630, 1820), slope: (0, 28), groups: (70, 0.3), off_line: (34, 300)),
+            (what: [(Crag, 3), (Fin, 2)], per_hectare: 14, size: (2.5, 10), height: (1820, 3040), slope: (16, 62), groups: (72, 0.45), off_line: (16, 360)),
+            (what: [(Crag, 1)], per_hectare: 20, size: (0.7, 2.2), height: (1640, 3020), slope: (0, 46), groups: (34, 0.35), off_line: (14, 140)),
+            (what: [(Serac, 1)], per_hectare: 12, size: (1.5, 5.0), height: (1630, 1860), slope: (0, 28), groups: (65, 0.35), off_line: (16, 300)),
+            (what: [(Lumps, 1)], per_hectare: 200, size: (0.12, 0.34), height: (1640, 3020), slope: (0, 46), groups: (18, 0.35), off_line: (2.5, 44)),
         ],
         places: [
             // Twin granite towers framing Plumb Line.
@@ -114,7 +116,10 @@
             (what: Hut, at: At(1915, 3040), turn: 170),
         ],
         rows: [
-            (what: Pole, line: 3, from: 60, to: 2450, every: 55, sides: [32, -32]),
+            (what: Pole, line: 3, from: 60, to: 2450, every: 48, sides: [26, -26]),
+        ],
+        shapes: [
+            Rib(By(0, 2065, 22), 90, 9, 3.6, -10),
         ],
         flocks: [
             (at: By(0, 840, 0), height: 64, radius: 42, birds: 8),

@@ -156,19 +156,27 @@ fn a_scattered_log_clears_the_last_metres_of_a_run() {
 }
 
 #[test]
-fn skis_clear_the_pines_on_the_way_to_the_sun_deck_box() {
+fn skis_clear_obstacles_on_the_way_to_mountain_rails() {
     use crate::rails::trial::{Entry, attempt};
-    let mut w = World::build(mountain("sunbowl").unwrap()).unwrap();
-    w.apply_conditions(&firn_sim::weather::presets()[0], &SnowTuning::default());
-    let index = w
-        .rails()
-        .iter()
-        .position(|r| r.plan.name == "Sun deck box")
-        .unwrap();
-    // The old line put the tails inside a pine 14 m before the box.
-    let ride = attempt(&w, index, &Entry::default(), |_, _| {});
-    assert!(ride.fell.is_none(), "{ride:?}");
-    assert!(ride.slid > 0.9 * w.rails()[index].length(), "{ride:?}");
+    for (place_id, rail_name) in [
+        ("firn", "Bellwether log"),
+        ("firn", "Apron table"),
+        ("paperwood", "Birch log"),
+    ] {
+        let mut w = World::build(mountain(place_id).unwrap()).unwrap();
+        w.apply_conditions(&firn_sim::weather::presets()[0], &SnowTuning::default());
+        let index = w
+            .rails()
+            .iter()
+            .position(|r| r.plan.name == rail_name)
+            .unwrap();
+        let ride = attempt(&w, index, &Entry::default(), |_, _| {});
+        assert!(ride.fell.is_none(), "{place_id}/{rail_name}: {ride:?}");
+        assert!(
+            ride.slid > 0.9 * w.rails()[index].length(),
+            "{place_id}/{rail_name}: {ride:?}"
+        );
+    }
 }
 
 #[test]

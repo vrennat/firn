@@ -269,6 +269,10 @@ fn check_mountain(m: &Arc<Mountain>) {
         let at = d.position;
         let blocked = |_: &Obstacle| panic!("{}: {} is blocked", m.id, d.name);
         w.obstacles(at.x, at.z, 20., &mut { blocked });
+        // Nor does a tree or a rock stand on the line itself.
+        for (x, z) in m.route(i) {
+            w.obstacles(x, z, 3., &mut |o| panic!("{}: {o:?} on {}", m.id, d.name));
+        }
         let (x, z) = m.route(i).last().unwrap();
         let fall = at.y - w.height(x, z);
         assert!(fall > 20., "{}: {} falls {fall} m", m.id, d.name);

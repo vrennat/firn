@@ -49,12 +49,20 @@ enum FlagKind {
     Kicker,
     Cliff,
     Gate,
+    LaterGate,
 }
 
 /// Shapes and detail levels of trees and rocks. The flags come after them.
 const PROPS: usize = 24;
-/// Linear RGB in FlagKind order.
-const CLOTH: [[f32; 3]; 3] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24], [0.005, 0.34, 1.]];
+/// The meshes in the order of [`FlagKind`].
+fn flags() -> [PropMesh; 4] {
+    [
+        models::flag([1., 0.13, 0.005]),
+        models::flag([0.8, 0.005, 0.24]),
+        models::gate(true),
+        models::gate(false),
+    ]
+}
 
 fn flag(m: &Marker) -> Flag {
     Flag {
@@ -81,7 +89,8 @@ pub struct Objects {
     fringe_cell: Option<glam::IVec2>,
     /// The flags and the number of the hill they stand on.
     flags: (u64, Vec<Flag>),
-    pub(crate) route: Vec<[DVec3; 2]>,
+    /// The feet of the gates of an Expedition leg, and how many are behind the skier.
+    pub(crate) route: (Vec<[DVec3; 2]>, usize),
     pub rails: crate::rails::Rails,
     pub gates: crate::gates::Gates,
     pub scenery: crate::scenery::Scenery,
@@ -92,7 +101,7 @@ pub struct Objects {
     props: Vec<Mesh>,
     instances: Buffer,
     batches: Vec<Batch>,
-    batches_scratch: [Copies; PROPS + CLOTH.len()],
+    batches_scratch: [Copies; PROPS + 4],
     data_scratch: Vec<Instance>,
     pipes: [RenderPipeline; 3],
 }
@@ -230,13 +239,13 @@ impl Objects {
                 let mesh = models::prop(i / 4, i % 4);
                 Self::upload_prop(d, &mesh)
             })
-            .chain(CLOTH.map(|cloth| Self::upload_prop(d, &models::flag(cloth))))
+            .chain(flags().map(|mesh| Self::upload_prop(d, &mesh)))
             .collect();
         Self {
             fringe: Vec::new(),
             fringe_cell: None,
             flags: (0, Vec::new()),
-            route: Vec::new(),
+            route: Default::default(),
             rails: Default::default(),
             gates: Default::default(),
             scenery: crate::scenery::Scenery::new(d, scene, light),
@@ -382,22 +391,24 @@ impl Objects {
         g.queue
             .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));
         self.scenery.update(g, eye, &planes, sun, rider, air, time);
-        let route = self.route.iter().flat_map(|&[a, b]| {
-            [(a, glam::Vec2::X), (b, glam::Vec2::NEG_X)].map(|(foot, out)| Flag {
-                foot,
-                out,
-                kind: FlagKind::Gate,
-            })
+        let (gates, passed) = &self.route;
+        let route = gates.iter().enumerate().flat_map(|(i, &[a, b])| {
+            // The gate just passed keeps its look while the camera goes by.
+            let kind = if i <= *passed {
+                FlagKind::Gate
+            } else {
+                FlagKind::LaterGate
+            };
+            [(a, glam::Vec2::X), (b, glam::Vec2::NEG_X)].map(|(foot, out)| Flag { foot, out, kind })
         });
         for flag in self.flags.1.iter().copied().chain(route) {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
                 let phase = (flag.foot.x * 0.73 + flag.foot.z * 1.19) as f32;
-                let scale = if matches!(flag.kind, FlagKind::Gate) {
-                    1.8
-                } else {
-                    1.
+                let scale = match flag.kind {
+                    FlagKind::Kicker | FlagKind::Cliff => 1.,
+                    FlagKind::Gate | FlagKind::LaterGate => 3.,
                 };
                 self.batches_scratch[PROPS + flag.kind as usize][0].push([
                     p.extend(scale),

@@ -102,6 +102,14 @@
             (what:Hut,at:By(0,1180,-32),turn:-90),
             (what:Sign,at:By(1,30,48)),
             (what:Bell,at:By(1,620,-50),turn:-60),
+            // Mid-glade birch gate and warm woods hut on Blank Page.
+            (what:Birch,at:By(1,1020,-39),size:13),
+            (what:Birch,at:By(1,1034,-44),turn:80,size:11),
+            (what:Hut,at:By(1,1042,-49),turn:115),
+            (what:Birch,at:By(1,1026,39),turn:140,size:12),
+            (what:Birch,at:By(1,1042,44),turn:40,size:11),
+            (what:PaperLantern,at:By(1,1018,-38)),
+            (what:PaperLantern,at:By(1,1022,38)),
             (what:Sign,at:By(2,24,30)),
             // The ways in to Dog-Ear and Deckle Edge: two old pines, and a hall of birches.
             (what:OldPine,at:By(3,46,34),size:12),

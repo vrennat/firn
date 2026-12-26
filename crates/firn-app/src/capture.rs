@@ -146,6 +146,15 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "skier" {
         return skier::run(out, &gpu, &texture, renderer);
     }
+    if let Some(leg) = name.strip_prefix("expedition-") {
+        let leg: usize = leg
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&i| i < crate::game::expedition::LEGS)
+            .ok_or("expected expedition-1..expedition-6")?;
+        return capture_expedition(leg, out, &gpu, &texture, renderer);
+    }
     // A lip as a skier sees it from 35 m up the line, numbered down the list.
     let lip = match name.strip_prefix("jump-") {
         Some(number) => {
@@ -429,6 +438,79 @@ fn daylight(renderer: &mut Renderer) {
     if std::env::var("SHADE").is_ok() {
         cfg.sun = [0.1, 0.17, -0.98];
     }
+}
+
+/// The approach to the second gate of a leg as one sees it in play, steered by a robot, at
+/// 100, 60 and 25 m or `AWAY=80,40`. `SEED=` picks another trip, and `WEATHER="Storm day"`
+/// another weather than that of the leg.
+fn capture_expedition(
+    leg: usize,
+    out: &std::path::Path,
+    gpu: &Gpu,
+    texture: &Texture,
+    mut renderer: Renderer,
+) -> Result<(), String> {
+    use crate::game::expedition::{Expedition, leg_weather, mountain};
+    use firn_sim::pilot::{Pilot, Plan};
+    use firn_sim::{sim::Setup, ski::SkiPreset, weather::presets};
+    let var = |name| std::env::var(name).ok();
+    let seed = var("SEED").and_then(|s| s.parse().ok());
+    let seed = seed.unwrap_or(3_723_703_601);
+    let away = var("AWAY").unwrap_or("100,60,25".into());
+    let away: Vec<f64> = away.split(',').filter_map(|m| m.parse().ok()).collect();
+    let weather = match var("WEATHER") {
+        Some(name) => {
+            let found = presets().into_iter().find(|p| p.name == name);
+            found.ok_or("no such weather")?
+        }
+        None => leg_weather(leg),
+    };
+    let mut world = firn_world::World::build(&mountain(seed))?;
+    let snow = Default::default();
+    world.apply_conditions(&weather, &snow);
+    let (trip, spawn) = Expedition::preview(seed, leg, &world);
+    let gate = trip.next_gate().unwrap();
+    daylight(&mut renderer);
+    renderer.route_flags(&trip.flags, trip.next);
+    let setup = Setup::in_weather(SkiPreset::AllMountain, &weather);
+    let mut ride = Ride::real_mountain(world, spawn, setup, Default::default(), snow);
+    let mut camera = Camera::default();
+    crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
+    renderer.camera_cut();
+    let target = texture.create_view(&Default::default());
+    let extent = texture.size();
+    let mut pilot = Pilot::new(Plan::Glide, 2);
+    let mut left = away.into_iter().peekable();
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    // Every frame is drawn, so that the snow in the air is there.
+    for _ in 0..60 * 40 {
+        pilot.plan = Plan::Reach {
+            x: gate.x,
+            z: gate.z + 5.,
+            speed: 13.5,
+        };
+        let input = pilot.drive(ride.sim().unwrap(), &*ride.hill);
+        let s = ride.advance(1. / 60., input);
+        renderer.animate(&s, &*ride.hill);
+        let (hill, _, spray) = ride.snow();
+        renderer.particles.emit(&gpu.queue, hill, spray, s.time);
+        let still = Default::default();
+        let view = camera.update(&s, &*ride.hill, 1. / 60., still, Default::default());
+        let size = [extent.width, extent.height];
+        renderer.draw(gpu, &target, size, &mut ride, &s, view);
+        gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+        let Some(&next) = left.peek() else {
+            return Ok(());
+        };
+        if gate.z - s.com.z <= next {
+            left.next();
+            let pixels = read_pixels(gpu, texture, extent);
+            let path = out.join(format!("expedition-{}-{next}m.png", leg + 1));
+            save(&path, extent, &pixels)?;
+            eprintln!("{} in {}", path.display(), weather.name);
+        }
+    }
+    Err("the robot never got there".into())
 }
 
 pub(crate) fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {
