@@ -18,16 +18,16 @@ use crate::{
 use glam::{Mat2, Vec2, Vec3, Vec3Swizzles};
 use wgpu::*;
 
-pub const WIDTH: usize = 128;
-pub const HEIGHT: usize = 256;
-const MIPS: u32 = 6; // 256x256 packed (128x256 albedo + 128x256 detail) -> 8x8 (4x8 each)
+pub const WIDTH: usize = 64;
+pub const HEIGHT: usize = 128;
+const MIPS: u32 = 5; // 128x128 packed (64x128 albedo + 64x128 detail) -> 8x8 (4x8 each)
 const SSAA: usize = 2;
 pub const OCT: usize = 8;
 pub const VIEWS: usize = OCT * OCT;
 /// Tree-local vertical center and tight bounding half-extents of the conifer billboard.
-pub const CENTER_Y: f32 = 0.48;
+pub const CENTER_Y: f32 = 0.46;
 pub const HALF_W: f32 = 0.34;
-pub const HALF_H: f32 = 0.56;
+pub const HALF_H: f32 = 0.58;
 
 /// Maps an 8x8 octahedral grid vertex `(ix, iy)` in `0..OCT` to a unit direction
 /// in the upper hemisphere (`y >= 0`). Placing samples at grid corners (`ix / (OCT - 1)`)
@@ -221,10 +221,10 @@ fn bake_view(
                     continue;
                 }
                 let w0 = 1.0 - q.x - q.y;
-                // Clip underground trunk roots so the tilted billboard never pokes
-                // extra brown trunk in front of the snow slope.
+                // Keep enough root to ground trees on steep downhill slopes while clipping
+                // the deepest buried flare so the tilted billboard stays anchored.
                 let wy = vs[0].position[1] * w0 + vs[1].position[1] * q.x + vs[2].position[1] * q.y;
-                if wy < -0.015 {
+                if wy < -0.09 {
                     continue;
                 }
                 let z = a.z * w0 + b.z * q.x + c.z * q.y;
@@ -253,9 +253,10 @@ fn bake_view(
                     let snow = fd_snow * smoothstep(-0.15, 0.55, n.y);
                     (rgb, snow, vert_ao.clamp(0.45, 1.0))
                 } else if is_snow {
-                    // Store bare pine under-color in albedo and full snow cover in detail.w so
-                    // per-tree snow shedding (`bareAmount`) reveals pine just like LOD 0.
-                    ([0.012, 0.074, 0.056], 0.98, (vert_ao * 0.92).clamp(0.45, 1.0))
+                    // Store bare pine under-color in albedo and normal-weighted snow cover in detail.w
+                    // so per-tree shedding reveals pine and side views match LOD 0 brightness.
+                    let snow = (0.78 + 0.22 * n.y.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                    ([0.012, 0.074, 0.056], snow, (vert_ao * 0.92).clamp(0.45, 1.0))
                 } else if is_bark {
                     let rgb = [vc[0] * 0.88, vc[1] * 0.81, vc[2] * 0.76];
                     let snow = (vc[3].max(0.0) * (0.42 + n.y + 0.20)).clamp(0.0, 1.0);
@@ -471,7 +472,7 @@ mod tests {
             // Verify every above-ground vertex fits cleanly inside the tight impostor bounds.
             let center = Vec3::new(0.0, CENTER_Y, 0.0);
             for v in &mesh.vertices {
-                if v.position[1] < -0.02 {
+                if v.position[1] < -0.09 {
                     continue;
                 }
                 let q = Vec3::from(v.position) - center;

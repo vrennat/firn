@@ -333,32 +333,8 @@ impl Objects {
                 }
                 return;
             }
-            // Scale tree LOD distances by tree height (14 m reference) and widen transition
-            // bands to ~0.5–1.5 s at 30 m/s so large trees stay crisp and small trees/saplings
-            // switch sooner without popping.
-            let bands: [(f32, f32); 4] = if tree {
-                [
-                    (18., 36.),
-                    (42., 72.),
-                    (85., 135.),
-                    (1150., 1250.),
-                ]
-            } else {
-                [
-                    (22. * 0.92, 22. * 1.08),
-                    (49. * 0.92, 49. * 1.08),
-                    (95. * 0.92, 95. * 1.08),
-                    (1150., 1250.),
-                ]
-            };
-            let eff_dist = if tree {
-                dist * (14. / scale.clamp(4., 22.))
-            } else {
-                dist
-            };
-            let mut low = 0.;
-            for (k, (start, end)) in bands.into_iter().enumerate() {
-                let high = fade * ((end - eff_dist) / (end - start)).clamp(0., 1.);
+            let spans = prop_lod_spans(tree, dist, scale, fade);
+            for (k, (low, high)) in spans.into_iter().enumerate() {
                 if high > low {
                     let yaw = (o.variant % 8192) as f32 * 2.4;
                     // For impostors, `atlas.x` passes the tree shape (0..2); the vertex shader
@@ -371,7 +347,6 @@ impl Objects {
                         Vec4::new(layer, f32::from(tree), lower, upper),
                     ]);
                 }
-                low = high;
             }
         };
         #[cfg(not(target_arch = "wasm32"))]
@@ -493,6 +468,34 @@ impl Objects {
     }
 }
 
+/// Disjoint MSAA coverage spans `[low, high]` for each of the four LODs.
+/// Tree transitions scale with tree height (14 m reference, capped at 16 m) and span
+/// 10–28 m (~0.35–0.9 s at 30 m/s) so large crowns stay crisp and small saplings switch early.
+fn prop_lod_spans(tree: bool, dist: f32, scale: f32, fade: f32) -> [(f32, f32); 4] {
+    let bands: [(f32, f32); 4] = if tree {
+        [(15., 25.), (36., 54.), (68., 96.), (1150., 1250.)]
+    } else {
+        [
+            (22. * 0.92, 22. * 1.08),
+            (49. * 0.92, 49. * 1.08),
+            (95. * 0.92, 95. * 1.08),
+            (1150., 1250.),
+        ]
+    };
+    let eff_dist = if tree {
+        dist * (14. / scale.clamp(4., 16.))
+    } else {
+        dist
+    };
+    let mut low = 0.;
+    bands.map(|(start, end)| {
+        let high = fade * ((end - eff_dist) / (end - start)).clamp(0., 1.);
+        let span = (low, high);
+        low = high;
+        span
+    })
+}
+
 /// How much is seen of a plant at `p`: nothing if it stands within `room` of the
 /// line from the camera to the rider, `arm`, and all of it `soft` metres farther
 /// off. What stands beside or in front of the rider hides nobody, and they have to
@@ -539,5 +542,29 @@ mod tests {
                     > 0.99
             );
         }
+    }
+
+    #[test]
+    fn tree_lod_bands_scale_with_height_and_tile_without_gaps() {
+        for height in [2.5f32, 8.0, 14.0, 20.0] {
+            for d in (2..=840).step_by(3) {
+                let spans = prop_lod_spans(true, d as f32, height, 1.0);
+                let active: Vec<_> = spans.into_iter().filter(|(lo, hi)| hi > lo).collect();
+                assert!(
+                    (1..=2).contains(&active.len()),
+                    "h={height} d={d}: {active:?}"
+                );
+                assert_eq!(active[0].0, 0.0);
+                assert!((active.last().unwrap().1 - 1.0).abs() < 1e-6);
+                for w in active.windows(2) {
+                    assert!((w[0].1 - w[1].0).abs() < 1e-6);
+                }
+            }
+        }
+        // A 4 m sapling is already an impostor where a 14 m spruce is still on LOD 1.
+        let sapling = prop_lod_spans(true, 35.0, 4.0, 1.0);
+        let mature = prop_lod_spans(true, 35.0, 14.0, 1.0);
+        assert!(sapling[3].1 - sapling[3].0 > 0.99);
+        assert!(mature[1].1 - mature[1].0 > 0.99);
     }
 }

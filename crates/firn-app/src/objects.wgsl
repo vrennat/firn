@@ -20,9 +20,9 @@ struct Bent {
 // Up to the first size, m, a plant bends over as a whole. From the second on only
 // its branches move.
 const SMALL = vec2f(2.5, 4.5);
-const IMP_CENTER_Y = .48;
+const IMP_CENTER_Y = .46;
 const IMP_HALF_W = .34;
-const IMP_HALF_H = .56;
+const IMP_HALF_H = .58;
 
 const MAT_PLAIN = 0u;
 const MAT_BARK = 1u;
@@ -39,38 +39,30 @@ const MAT_WINDOW = 10u;
 struct Object {
     @invariant @builtin(position) pos: vec4f,
     @location(0) p: vec3f,
+    // For impostors (`bill.z >= 0`), unused mesh channels carry 3-view lookup data with zero
+    // extra interpolator cost: `n = (v0, v1, v2)`, `uv = (u, impLod)`,
+    // `fade = (low, high, w0, w1)` (flat), `bill = (cos, sin, shape, packed_l0_l1_l2)` (flat).
     @location(1) n: vec3f,
     @location(2) color: vec3f,
     @location(3) @interpolate(perspective, centroid) surface: vec4f,
-    @location(4) fade: vec2f,
+    @location(4) @interpolate(flat) fade: vec4f,
     @location(5) uv: vec2f,
-    @location(6) @interpolate(flat) bill: vec3f,
+    @location(6) @interpolate(flat) bill: vec4f,
     @location(7) pbrUv: vec2f,
     // x: baked vertex AO (0..1), y: extra (roughness override or foliage card layer),
     // z: prop material id, w: foot height for contact collars
     @location(8) props: vec4f,
-    // Octahedral impostor 3-view projected UVs (view 0 in xy, view 1 in zw; view 2 in `uv`),
-    // layer indices, and barycentric blend weights.
-    @location(9) impUv01: vec4f,
-    @location(10) @interpolate(flat) impLayers: vec3i,
-    @location(11) @interpolate(flat) impWeights: vec3f,
 }
 
-fn octDir(cell: vec2u) -> vec3f {
+// Cosine of elevation angle for an 8x8 octahedral grid vertex (matches `impostors::oct_dir`).
+fn octCosElev(cell: vec2u) -> f32 {
     let a = (f32(cell.x) / 7.) * 2. - 1.;
     let b = (f32(cell.y) / 7.) * 2. - 1.;
     let px = .5 * (a + b);
     let pz = .5 * (a - b);
     let py = max(1. - abs(px) - abs(pz), 0.);
-    return normalize(vec3f(px, py, pz));
-}
-
-fn impProjUv(q: vec3f, cell: vec2u) -> vec2f {
-    let d = octDir(cell);
-    let ur = select(vec3f(0., 1., 0.), vec3f(0., 0., 1.), d.y > .995);
-    let rk = normalize(cross(ur, d));
-    let uk = normalize(cross(d, rk));
-    return vec2f(dot(q, rk) / (2. * IMP_HALF_W) + .5, dot(q, uk) / (2. * IMP_HALF_H) + .5);
+    let h2 = px * px + pz * pz;
+    return sqrt(h2 / max(h2 + py * py, 1e-6));
 }
 
 // Rise per metre east and south, packed into one number. 0 is level.
@@ -105,9 +97,9 @@ fn slopeOf(packed: f32) -> vec2f {
     var p: vec3f;
     var normalOut: vec3f;
     var uv: vec2f;
-    var impUv01 = vec4f(0.);
-    var impLayers = vec3i(0);
-    var impWeights = vec3f(0.);
+    var outProps = vec4f(0.);
+    var impW01 = vec2f(0.);
+    var impPacked = 0.;
     var bareAmount = max(atlas.z, 0.);
 
     if isImpostor {
@@ -125,17 +117,13 @@ fn slopeOf(packed: f32) -> vec2f {
         let rightW = normalize(cross(upRef, viewDir));
         let upW = normalize(cross(viewDir, rightW));
         p = center + (rightW * (pos.x * IMP_HALF_W) + upW * (pos.y * IMP_HALF_H)) * origin.w;
-        normalOut = viewDir;
 
-        // Rotate view direction and quad offset into tree-local coordinates (transpose of `rot`).
+        // Rotate view direction into tree-local coordinates (transpose of `rot`).
         let localDir = normalize(vec3f(
             axis.x * viewDir.x + axis.y * viewDir.z,
             max(viewDir.y, 0.),
             -axis.y * viewDir.x + axis.x * viewDir.z,
         ));
-        let localRight = vec3f(axis.x * rightW.x + axis.y * rightW.z, rightW.y, -axis.y * rightW.x + axis.x * rightW.z);
-        let localUp = vec3f(axis.x * upW.x + axis.y * upW.z, upW.y, -axis.y * upW.x + axis.x * upW.z);
-        let q = localRight * (pos.x * IMP_HALF_W) + localUp * (pos.y * IMP_HALF_H);
 
         let l1 = max(abs(localDir.x) + localDir.y + abs(localDir.z), 1e-5);
         let px = localDir.x / l1;
@@ -166,18 +154,37 @@ fn slopeOf(packed: f32) -> vec2f {
             }
             w = vec3f(1., 0., 0.);
         }
-        let shapeBase = i32(round(atlas.x)) * 64;
-        impLayers = vec3i(
-            shapeBase + i32(c0.y * 8u + c0.x),
-            shapeBase + i32(c1.y * 8u + c1.x),
-            shapeBase + i32(c2.y * 8u + c2.x),
+        let shapeBase = u32(round(atlas.x)) * 64u;
+        let l0 = shapeBase + c0.y * 8u + c0.x;
+        let l1u = shapeBase + c1.y * 8u + c1.x;
+        let l2u = shapeBase + c2.y * 8u + c2.x;
+        // Pack three 8-bit layer indices (0..191) into exact 24-bit integer f32 (flat).
+        impPacked = f32(l0 + l1u * 256u + l2u * 65536u);
+        impW01 = w.xy;
+        // Align vertical height across elevation rings by cos(elev_k) / cos(elev_cam) while
+        // locking u = vertUv.x so the vertical trunk and spire tip never split across views.
+        var v0 = vertUv.y;
+        var v1 = vertUv.y;
+        var v2 = vertUv.y;
+        if !isShadow {
+            let invCos = 1. / max(upW.y, .35);
+            let vy = vertUv.y - .5;
+            v0 = .5 + vy * clamp(octCosElev(c0) * invCos, .72, 1.38);
+            v1 = .5 + vy * clamp(octCosElev(c1) * invCos, .72, 1.38);
+            v2 = .5 + vy * clamp(octCosElev(c2) * invCos, .72, 1.38);
+        }
+        // Analytic isotropic mip level from billboard screen height (128 px atlas height).
+        let fy = length(vec3f(frame.vp[0].y, frame.vp[1].y, frame.vp[2].y));
+        let worldH = 2. * IMP_HALF_H * origin.w;
+        let pxH = select(
+            .5 * frame.viewport.y * fy * worldH / max(length(center), 1.),
+            768. * fy * worldH,
+            isShadow,
         );
-        impWeights = w;
-        let uv0 = impProjUv(q, c0);
-        let uv1 = select(impProjUv(q, c1), uv0, isShadow);
-        let uv2 = select(impProjUv(q, c2), uv0, isShadow);
-        impUv01 = vec4f(uv0, uv1);
-        uv = uv2;
+        let impLod = clamp(log2(128. / max(pxH, 1.)), 0., 4.);
+        uv = vec2f(vertUv.x, impLod);
+        normalOut = vec3f(v0, v1, v2);
+        outProps = vec4f(1., 0., 0., 0.);
     } else {
         var xz = rot * localPos.xz;
         let bend = .75 + .14 * min(windSpeed * blows, 24.);
@@ -272,6 +279,7 @@ fn slopeOf(packed: f32) -> vec2f {
         // A cable is never thinner than a pixel.
         if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
         uv = vec2f(localPos.y * origin.w, origin.w);
+        outProps = vec4f(vertMeta.x, vertMeta.w, vertMeta.z, localPos.y * origin.w);
     }
     let bare = saturate(bareAmount) * step(.85, color.w);
     let tint = mix(color.rgb, vec3f(.012, .074, .056), bare);
@@ -285,33 +293,30 @@ fn slopeOf(packed: f32) -> vec2f {
         normalOut,
         tint,
         vec4f(shine, saturate(bareAmount), snow, max(-color.w, 0.)),
-        axis.zw,
+        vec4f(axis.zw, impW01),
         uv,
-        vec3f(axis.xy, atlas.x),
+        vec4f(axis.xy, atlas.x, impPacked),
         vertUv,
-        vec4f(vertMeta.x, vertMeta.w, vertMeta.z, localPos.y * origin.w),
-        impUv01,
-        impLayers,
-        impWeights,
+        outProps,
     );
 }
 
-fn impAlbedoUv(uv: vec2f) -> vec2f {
-    return vec2f(clamp(uv.x, .01, .99) * .5, clamp(uv.y, 0., 1.));
-}
-
-fn impostorAlpha(t: Object, dx: vec2f, dy: vec2f) -> f32 {
-    let gdx = vec2f(dx.x * .5, dx.y);
-    let gdy = vec2f(dy.x * .5, dy.y);
+fn impostorAlpha(t: Object) -> f32 {
+    let w0 = t.fade.z;
+    let w1 = t.fade.w;
+    let w2 = max(1. - w0 - w1, 0.);
+    let lp = u32(t.bill.w);
+    let ua = clamp(t.uv.x, .01, .99) * .5;
+    let lod = t.uv.y;
     var a = 0.;
-    if t.impWeights.x > .005 {
-        a += t.impWeights.x * textureSampleGrad(trees, treeSampler, impAlbedoUv(t.impUv01.xy), t.impLayers.x, gdx, gdy).w;
+    if w0 > .01 {
+        a += w0 * textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.n.x, 0., 1.)), i32(lp & 255u), lod).w;
     }
-    if t.impWeights.y > .005 {
-        a += t.impWeights.y * textureSampleGrad(trees, treeSampler, impAlbedoUv(t.impUv01.zw), t.impLayers.y, gdx, gdy).w;
+    if w1 > .01 {
+        a += w1 * textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.n.y, 0., 1.)), i32((lp >> 8u) & 255u), lod).w;
     }
-    if t.impWeights.z > .005 {
-        a += t.impWeights.z * textureSampleGrad(trees, treeSampler, impAlbedoUv(t.uv), t.impLayers.z, gdx, gdy).w;
+    if w2 > .01 {
+        a += w2 * textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.n.z, 0., 1.)), i32(lp >> 16u), lod).w;
     }
     return a;
 }
@@ -329,28 +334,42 @@ fn coverage(t: Object) -> u32 {
     return prefix[hi] ^ prefix[lo];
 }
 
-// Whether a needle or twig is here, using the coverage-preserving foliage mipmaps.
-// `mask` and `painted` use the exact same gradient sample so depth and colour match to the pixel.
-fn foliageSample(uv: vec2f, layer: i32, dx: vec2f, dy: vec2f) -> vec4f {
-    return textureSampleGrad(foliageAlbedo, foliageSampler, clamp(uv, vec2f(0.), vec2f(1.)), layer, dx, dy);
+// Analytic isotropic mip level for coverage-preserving foliage alpha tests.
+// Uses distance and plant height (`t.uv.y`) so `@fragment fn mask` has ZERO `dpdx`/`dpdy`
+// derivatives (avoiding 2x2 helper-quad explosion in prepass and shadow passes) while
+// matching `mask` and `painted` to the exact pixel.
+fn foliageLod(p: vec3f, height: f32) -> f32 {
+    let fy = length(vec3f(frame.vp[0].y, frame.vp[1].y, frame.vp[2].y));
+    let cardPx = .12 * max(height, 1.) * (.5 * frame.viewport.y * fy) / max(length(p), 1.);
+    return clamp(log2(256. / max(cardPx, 1.)), 0., 5.);
+}
+
+fn foliageSample(uv: vec2f, layer: i32, lod: f32) -> vec4f {
+    return textureSampleLevel(foliageAlbedo, treeSampler, clamp(uv, vec2f(0.), vec2f(1.)), layer, lod);
 }
 
 @fragment fn mask(t: Object) -> @builtin(sample_mask) u32 {
-    let uvDx = dpdx(t.pbrUv);
-    let uvDy = dpdy(t.pbrUv);
-    let impDx = dpdx(t.impUv01.xy);
-    let impDy = dpdy(t.impUv01.xy);
-    if t.bill.z >= 0. {
-        if impostorAlpha(t, impDx, impDy) < .38 {
-            discard;
-        }
-    } else {
-        let matId = u32(t.props.z + .5);
-        if matId == MAT_FOLIAGE {
-            let layer = i32(clamp(round(t.props.y), 0., 3.));
-            if foliageSample(t.pbrUv, layer, uvDx, uvDy).w < .38 {
+    if frame.vp[3][3] > .5 {
+        if t.bill.z >= 0. {
+            let ua = clamp(t.uv.x, .01, .99) * .5;
+            let l0 = i32(u32(t.bill.w) & 255u);
+            if textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.n.x, 0., 1.)), l0, t.uv.y).w < .38 {
                 discard;
             }
+        } else if u32(t.props.z + .5) == MAT_FOLIAGE {
+            let layer = i32(clamp(round(t.props.y), 0., 3.));
+            if foliageSample(t.pbrUv, layer, 0.).w < .38 {
+                discard;
+            }
+        }
+    } else if t.bill.z >= 0. {
+        if impostorAlpha(t) < .38 {
+            discard;
+        }
+    } else if u32(t.props.z + .5) == MAT_FOLIAGE {
+        let layer = i32(clamp(round(t.props.y), 0., 3.));
+        if foliageSample(t.pbrUv, layer, foliageLod(t.p, t.uv.y)).w < .38 {
+            discard;
         }
     }
     return coverage(t);
@@ -420,8 +439,6 @@ struct Paint {
     // Precompute derivatives in uniform control flow for anisotropic/mipmapped sampling inside branches.
     let uvDx = dpdx(t.pbrUv);
     let uvDy = dpdy(t.pbrUv);
-    let impDx = dpdx(t.impUv01.xy);
-    let impDy = dpdy(t.impUv01.xy);
     let wDx = dpdx(w);
     let wDy = dpdy(w);
 
@@ -457,34 +474,41 @@ struct Paint {
     let tanY = cross(n, tanX);
 
     if t.bill.z >= 0. {
-        let gdx = vec2f(impDx.x * .5, impDx.y);
-        let gdy = vec2f(impDy.x * .5, impDy.y);
+        let w0 = t.fade.z;
+        let w1 = t.fade.w;
+        let w2 = max(1. - w0 - w1, 0.);
+        let lp = u32(t.bill.w);
+        let ua = clamp(t.uv.x, .01, .99) * .5;
+        let lod = t.uv.y;
         var aSum = 0.;
         var rgbSum = vec3f(0.);
         var detSum = vec4f(0.);
-        if t.impWeights.x > .005 {
-            let u0 = impAlbedoUv(t.impUv01.xy);
-            let a0 = textureSampleGrad(trees, treeSampler, u0, t.impLayers.x, gdx, gdy);
-            let d0 = textureSampleGrad(trees, treeSampler, u0 + vec2f(.5, 0.), t.impLayers.x, gdx, gdy);
-            let cw = t.impWeights.x * a0.w;
+        if w0 > .01 {
+            let u0 = vec2f(ua, clamp(t.n.x, 0., 1.));
+            let l0 = i32(lp & 255u);
+            let a0 = textureSampleLevel(trees, treeSampler, u0, l0, lod);
+            let d0 = textureSampleLevel(trees, treeSampler, u0 + vec2f(.5, 0.), l0, lod);
+            let cw = w0 * a0.w;
             aSum += cw;
             rgbSum += a0.rgb * cw;
             detSum += d0 * cw;
         }
-        if t.impWeights.y > .005 {
-            let u1 = impAlbedoUv(t.impUv01.zw);
-            let a1 = textureSampleGrad(trees, treeSampler, u1, t.impLayers.y, gdx, gdy);
-            let d1 = textureSampleGrad(trees, treeSampler, u1 + vec2f(.5, 0.), t.impLayers.y, gdx, gdy);
-            let cw = t.impWeights.y * a1.w;
+        if w1 > .01 {
+            let u1 = vec2f(ua, clamp(t.n.y, 0., 1.));
+            let l1 = i32((lp >> 8u) & 255u);
+            let a1 = textureSampleLevel(trees, treeSampler, u1, l1, lod);
+            let d1 = textureSampleLevel(trees, treeSampler, u1 + vec2f(.5, 0.), l1, lod);
+            let cw = w1 * a1.w;
             aSum += cw;
             rgbSum += a1.rgb * cw;
             detSum += d1 * cw;
         }
-        if t.impWeights.z > .005 {
-            let u2 = impAlbedoUv(t.uv);
-            let a2 = textureSampleGrad(trees, treeSampler, u2, t.impLayers.z, gdx, gdy);
-            let d2 = textureSampleGrad(trees, treeSampler, u2 + vec2f(.5, 0.), t.impLayers.z, gdx, gdy);
-            let cw = t.impWeights.z * a2.w;
+        if w2 > .01 {
+            let u2 = vec2f(ua, clamp(t.n.z, 0., 1.));
+            let l2 = i32(lp >> 16u);
+            let a2 = textureSampleLevel(trees, treeSampler, u2, l2, lod);
+            let d2 = textureSampleLevel(trees, treeSampler, u2 + vec2f(.5, 0.), l2, lod);
+            let cw = w2 * a2.w;
             aSum += cw;
             rgbSum += a2.rgb * cw;
             detSum += d2 * cw;
@@ -507,11 +531,12 @@ struct Paint {
     } else if matId == MAT_FOLIAGE {
         let layer = i32(clamp(round(t.props.y), 0., 3.));
         let fUv = clamp(t.pbrUv, vec2f(0.), vec2f(1.));
-        let fa = foliageSample(t.pbrUv, layer, uvDx, uvDy);
+        let fLod = foliageLod(t.p, t.uv.y);
+        let fa = foliageSample(t.pbrUv, layer, fLod);
         if fa.w < .38 {
             discard;
         }
-        let fd = textureSampleGrad(foliageDetail, foliageSampler, fUv, layer, uvDx, uvDy);
+        let fd = textureSampleLevel(foliageDetail, treeSampler, fUv, layer, fLod);
         // Two-sided normal flips toward the viewer so thin cards light naturally from both sides.
         if dot(n, v) < 0. {
             n = -n;
