@@ -989,10 +989,12 @@ impl Tricks {
         let mut tuck: f64 = 0.0;
         let mut arms = CHEST;
         let mut help = [0.0; 2];
-        // The long axis goes over with a flip, and a spin about it with that.
-        let along = -self.up.cross(self.spin) * self.rate[0];
+        // The axis they tip over sideways about goes round with a flip. Whoever spins
+        // meanwhile would tip over by that alone.
+        let goes = axes[1].cross(axes[2]) * self.rate[1];
+        let along = [0.0, 0.0, -self.spin.dot(goes)];
         let miss =
-            |to: f64, now: f64, i: usize| (to - now) * firm + (along - whole.free()).dot(axes[i]);
+            |to: f64, now: f64, i: usize| (to - now) * firm + along[i] - whole.free().dot(axes[i]);
         for i in 0..2 {
             let (angle, rate) = (self.angle[i], self.rate[i]);
             if !self.asked[i] {

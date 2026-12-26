@@ -51,24 +51,53 @@ fn over(name: &str, stunt: &Stunt) -> Told {
     attempt(world(), track, i, stunt, |_| {})
 }
 
+/// A flip carries the axis they tip over sideways about along with it. Whoever spins
+/// meanwhile used to tip over by that alone, and fell here whenever they let go.
+#[test]
+fn a_spin_in_a_flip_does_not_tip_itself_over() {
+    let told = share(&[1.4, 1.6, 1.8, 2.0], |&until| {
+        let trick = Stunt {
+            until,
+            pace: 1.15,
+            ..stunt(-1., 1.)
+        };
+        (until, over("Big air", &trick))
+    });
+    for (until, told) in told {
+        assert!(!told.fell, "let go at {until} s: {told:?}");
+        let (trick, _) = told.over.expect("a trick");
+        assert_eq!((trick.spins, trick.flips), (-3, 1), "let go at {until} s");
+    }
+}
+
 #[test]
 fn a_caught_landing_falls_before_the_chest_folds_back_through_the_hips() {
     let (track, index) = named("Big air");
-    let trick = Stunt {
-        until: 1.58,
-        pace: 1.15,
-        ..stunt(-1., 1.)
-    };
-    let mut least = 1.0_f64;
-    let told = attempt(world(), track, index, &trick, |s| {
-        least = least.min(s.pelvis.up().dot(s.upper.up()));
+    let tries = [2.2, 2.35, 2.5, 2.65, 2.8, 2.95, 3.1];
+    let told = share(&tries, |&until| {
+        let trick = Stunt {
+            until,
+            pace: 1.15,
+            ..stunt(-1., 1.)
+        };
+        let mut least = 1.0_f64;
+        let told = attempt(world(), track, index, &trick, |s| {
+            least = least.min(s.pelvis.up().dot(s.upper.up()));
+        });
+        (told, least)
     });
-    assert!(told.fell && told.air > 2.);
-    assert!(
-        least > 0.55,
-        "chest folded {:.0} degrees",
-        least.acos().to_degrees()
-    );
+    let mut fell = 0;
+    for (until, (told, least)) in tries.iter().zip(told) {
+        let folded = least.acos().to_degrees();
+        println!("until {until}: chest folded {folded:.0} degrees, {told:?}");
+        assert!(told.air > 2., "until {until}: {told:?}");
+        assert!(
+            least > 0.55,
+            "until {until}: chest folded {folded:.0} degrees"
+        );
+        fell += usize::from(told.fell);
+    }
+    assert!(fell >= 2, "only {fell} were caught");
 }
 
 #[test]
@@ -362,7 +391,8 @@ fn tricks_have_the_names_skiers_use() {
 }
 
 /// A hand on a ski is free as long as it comes off again before the snow. A skier who
-/// still holds on there is folded up: with a turn it is a fall, without one a wobble.
+/// still holds on there is folded up. That is never clean, and with a turn off the
+/// harder of the two landings mostly a fall.
 #[test]
 fn a_grab_has_to_be_let_go_before_the_snow() {
     let mut tries = Vec::new();
@@ -396,8 +426,8 @@ fn a_grab_has_to_be_let_go_before_the_snow() {
             fell += usize::from(told.fell);
         }
     }
-    // Straight ahead they may get away with it on a gentle landing.
-    assert!(fell >= 6, "only {fell} of 16 fell");
+    // Straight ahead, or on the gentle landing, they may get away with it.
+    assert!(fell >= 3, "only {fell} of 16 fell");
 }
 
 /// The hint on the screen tells the moment and does nothing itself. Who follows it with
