@@ -54,6 +54,8 @@ fn sheet(layer: i32, side: f32, at: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
     let k = 1.4 / side;
     return 2. * (textureSampleGrad(grains, along, at / side, layer, dx * k, dy * k) - 128. / 255.);
 }
+// A sheet thins out before pixels outgrow its shapes, so that it never ends at a line.
+fn shown(thin: f32, gone: vec4f) -> vec4f {return 1. - smoothstep(.4 * gone, gone, vec4f(thin));}
 
 // How many times the mean wind `frame.look.yz` blows at a point, from the camera in
 // world axes. The same gusts push the skier: see `Air::at` in firn-sim. Multiply
@@ -288,6 +290,8 @@ struct Crag {
     // How far it sticks out, and the colour of the bed, about 0.
     high: f32,
     tone: f32,
+    // How much of its shape changes from one pixel to the next.
+    busy: f32,
 }
 
 // The same sheet at four sizes, from whole walls to what a hand can hold. Beds dip
@@ -298,30 +302,37 @@ fn crag(w: vec3f, n: vec3f, dx: vec3f, dy: vec3f) -> Crag {
     const STEEP = array<f32, 4>(1.7, 1.9, 1.4, 1.2);
     const TONES = array<f32, 4>(.55, .75, .55, .35);
     let dip = vec3f(.13, 1., -.09);
-    let fold = 34. * sin(w.x * .0031 + 1.4 * sin(w.z * .0017)) + 21. * sin(w.z * .0043 + w.x * .0011);
+    let fold = 34. * sin(w.x * .0031 + 1.4 * sin(w.z * .0017)) + 21. * sin(w.z * .0043 + w.x * .0011)
+        + 390. * sin(w.z * .00047 + 1.1 * sin(w.x * .00053));
     let up = dot(w, dip) + fold;
     let ux = dot(dx, dip);
     let uy = dot(dy, dip);
     let thin = min(length(dx), length(dy));
     // Which way each plane faces keeps the scale in metres round a couloir.
     let k = smoothstep(.33, .67, n.z * n.z / max(n.x * n.x + n.z * n.z, .0001));
+    let seen = shown(thin, vec4f(90., 16., 2.6, .4));
+    var bold = 1.;
     var rise = vec3f(0.);
-    var out = Crag(n, 0., 0.);
+    var out = Crag(n, 0., 0., 0.);
     for (var i = 0; i < 4; i++) {
-        if thin > SIDES[i] * .06 {continue;}
+        let much = seen[i] * bold;
+        if much <= 0. {continue;}
         var s = vec4f(0.);
         if k > 0. {
             let c = sheet(CRAG, SIDES[i], vec2f(w.x, up), vec2f(dx.x, ux), vec2f(dy.x, uy));
-            rise += k * STEEP[i] * vec3f(c.x, c.y, 0.);
+            rise += much * k * STEEP[i] * vec3f(c.x, c.y, 0.);
             s += k * c;
         }
         if k < 1. {
             let c = sheet(CRAG, SIDES[i], vec2f(w.z + 311., up), vec2f(dx.z, ux), vec2f(dy.z, uy));
-            rise += (1. - k) * STEEP[i] * vec3f(0., c.y, c.x);
+            rise += much * (1. - k) * STEEP[i] * vec3f(0., c.y, c.x);
             s += (1. - k) * c;
         }
-        out.high += .6 * s.z;
-        out.tone += TONES[i] * s.w;
+        out.high += much * .6 * s.z;
+        out.busy += much * STEEP[i] * min(1., 50. * thin / SIDES[i]);
+        out.tone += seen[i] * TONES[i] * s.w;
+        // Rock is rough where a whole wall stands out, and smoother between.
+        if i == 0 {bold = clamp(1. + 1.4 * seen.x * s.z, .3, 1.7);}
     }
     out.n = normalize(n - rise + n * dot(n, rise));
     return out;
@@ -333,24 +344,36 @@ fn stone(c: Crag) -> vec3f {
     return mix(vec3f(.040, .052, .070), vec3f(.265, .212, .170), warm) * clamp(.86 + .55 * c.high, .30, 1.35);
 }
 
+// How much rock a hill can show where it is this steep, 0 to 1: a few ledges from about
+// 45 degrees, and most of it from 55, where the skis meet rock (`BARE` in `maps.rs`). Near
+// and far have to agree, or crags would melt away as a skier comes up to them.
+fn steep(up: f32) -> f32 {return 1. - smoothstep(.50, .77, up);}
+
+// What rock is left in view of a face that can show `rock` of it.
+fn bared(c: Crag, n: vec3f, rock: f32, blown: f32) -> f32 {
+    return smoothstep(.30, .62, rock + .25 * c.high) * (1. - held(c, n, blown));
+}
+
 // How much snow holds on a face, 0 to 1: all of it where it is flat enough, and
 // further up only on the ledges and in the gullies. `n` is the face without its rock,
 // and `blown` how much less stays where the wind has a whole range to itself.
 fn held(c: Crag, n: vec3f, blown: f32) -> f32 {
     let lies = .58 * n.y + .42 * c.n.y - .10 * c.high - blown;
-    return smoothstep(.575, .665, lies);
+    // Beds only a few pixels high would jump between snow and rock at every step.
+    let edge = .045 + .05 * c.busy;
+    return smoothstep(.62 - edge, .62 + edge, lies);
 }
 
 // The land beyond the reach of the snow under foot.
-fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f,blown:f32,dx:vec3f,dy:vec3f)->vec3f{
-    if n.y>.93 {return snow;}
+fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f,rock:f32,blown:f32,dx:vec3f,dy:vec3f)->vec3f{
+    if rock<=0. || n.y>.93 {return snow;}
     let c=crag(w,n,dx,dy);
     let facing=saturate(dot(c.n,frame.sun.xyz));
     let bounce=frame.ambient.rgb*(.94+.65*c.n.y);
     let key=frame.direct.rgb*lit*(.10+1.02*facing);
     // Snow on a rough face takes the light of the rock below it.
-    let soft=1.+.55*lit*(facing-saturate(dot(n,frame.sun.xyz)))+.10*c.high;
-    let face=mix(stone(c)*(bounce+key),snow*soft,held(c,n,blown));
+    let soft=1.+rock*(.55*lit*(facing-saturate(dot(n,frame.sun.xyz)))+.10*c.high);
+    let face=mix(snow*soft,stone(c)*(bounce+key),bared(c,n,rock,blown));
     return mix(face,snow,smoothstep(.86,.93,n.y));
 }
 

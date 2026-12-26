@@ -387,12 +387,13 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
     let bare = saturate(scoured + .9 * wide.w);
     var out = Fresh(vec3f(0.), .45 * wide.z, 0., wide.w);
     var broad = (across * wide.x + blow * wide.y) * (.15 + .10 * wind) * smoothed;
+    let seen = shown(thin, vec4f(1.5, .6, .3, .04));
     let amount = vec4f(
-        (.25 * powder + .22 * wind + .14 * crust + .16 * wet) * (1.2 - .7 * bare),
+        (.21 * powder + .22 * wind + .14 * crust + .16 * wet) * (1.2 - .7 * bare),
         max(0., (.09 * powder + .74 * wind + .38 * crust) * (.16 + 1.05 * smoothstep(.12, .85, bare)) - .04),
         .50 * wet + .10 * crust,
         .15 + .05 * powder + .22 * crust + .42 * wet + .06 * wind - .10 * a.w,
-    ) * vec4f(vec3f(smoothed), 1. - .65 * a.y);
+    ) * vec4f(vec3f(smoothed), 1. - .65 * a.y) * seen;
     var face = pow(abs(n), vec3f(6.));
     face = max(face / (face.x + face.y + face.z) - .06, vec3f(0.));
     face /= face.x + face.y + face.z;
@@ -406,26 +407,26 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
         if i == 0 {at = w.zy; ax = dx.zy; ay = dy.zy;}
         if i == 2 {at = w.xy; ax = dx.xy; ay = dy.xy;}
         var sum = vec2f(0.);
-        if thin < 1.5 {
+        if seen.x > 0. {
             let s = sheet(DRIFT, 19., at, ax, ay);
             sum += s.xy * amount.x;
-            out.high += k * s.z * .7;
+            out.high += k * s.z * .7 * seen.x;
         }
-        if thin < .6 && amount.y > 0. {
+        if amount.y > 0. {
             let s = sheet(CARVED, 10.3, at, ax, ay);
             sum += s.xy * amount.y;
             out.high += k * s.z * amount.y;
-            out.patches += k * s.w * .5;
+            out.patches += k * s.w * min(.5, 5. * amount.y);
         }
-        if thin < .3 && amount.z > .02 {
+        if amount.z > .01 {
             let s = sheet(HOLLOW, 5.1, at, ax, ay);
             sum += s.xy * amount.z;
             out.high += k * s.z * amount.z;
         }
-        if thin < .04 {
+        if seen.w > 0. {
             let s = sheet(GRAIN, 1.13, at, ax, ay);
             sum += s.xy * amount.w;
-            out.fine += k * s.z;
+            out.fine += k * s.z * seen.w;
         }
         if i == 0 {rise += k * vec3f(0., sum.y, sum.x);}
         if i == 1 {rise += k * vec3f(across.x * sum.x + blow.x * sum.y, 0., across.y * sum.x + blow.y * sum.y);}
@@ -484,8 +485,8 @@ fn surfaceColor(t:Tile)->vec4f{
             snow+=snowTint*warmLamps(t.p,n,t.a.w*.6+t.b.x*.35);
         }
         // A built wall is snow however steep it is.
-        landscape=snow;
-        if !built {landscape=mix(alpineFace(w,n,lit,snow,0.,dx,dy),snow,t.a.y);}
+        let rock=select(max(t.b.w,steep(normalize(t.normal).y)*(1.-t.a.y)),0.,built);
+        landscape=alpineFace(w,n,lit,snow,rock,0.,dx,dy);
         landscape*=stainTint(stain(p,pixelFoot,drawn),dist)*dyed(p,footprint);
         if far>=1. {
             var haze=rangeAir(t.p,landscape,n);
@@ -596,7 +597,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let broken=(1.-blend*.85)*smoothstep(.045,.14,packed+dug.loose*1.4)*(1.-blur);
     // Bare rock shows where the hill is a cliff, from about 55 degrees (`BARE` in
     // `maps.rs`). The wall of a trench is snow, and so is a groomed one.
-    let rock=select(max(t.b.w,(1.-broken)*(1.-cord)*(1.-smoothstep(.40,.57,hill.y+.08*fresh.patches))),0.,built);
+    let rock=select(max(t.b.w,(1.-broken)*(1.-cord)*steep(hill.y+.04*fresh.patches)),0.,built);
     let rubble=broken*(1.-smoothstep(4.,14.,dist));
     var crumb=vec3f(0.);
     if rubble>.001 {crumb=crumbs(w)*rubble;}
@@ -675,7 +676,7 @@ fn surfaceColor(t:Tile)->vec4f{
         let c=crag(w,ground,dx,dy);
         let facing=saturate(dot(c.n,sun));
         let bare=stone(c)*(sky*1.5+frame.direct.rgb*lit*(.10+1.02*facing)+localLight);
-        color=mix(color,bare,smoothstep(.30,.62,rock+.25*c.high)*(1.-held(c,ground,0.)));
+        color=mix(color,bare,bared(c,ground,rock,0.));
     }
     let haze=air(t.p,mix(color,landscape,far));
     return vec4f(haze, 1);
