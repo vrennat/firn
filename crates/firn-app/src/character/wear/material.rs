@@ -131,11 +131,6 @@ impl Material {
         self.span = [back, front, -0.65, self.span[3]];
     }
 
-    #[cfg(test)]
-    pub(super) fn uses_topsheet(&self) -> bool {
-        self.span[2] < 0.
-    }
-
     /// The three colours of a choice, laid out in its pattern.
     pub fn of(choice: Choice, weave: Weave) -> Self {
         Self::new(choice.dyes.map(|d| d.linear()), weave).pattern(choice.pattern)

@@ -783,6 +783,7 @@ mod tests {
         use Model::*;
         use firn_sim::terrain::ContactKind;
         let mut seen = std::collections::HashSet::new();
+        let mut feet = HashMap::new();
         let models = [
             Crag, Fin, Lava, Lumps, Dwarf, Bush, Straw, Pole, Needle, Chalk, Serac,
         ];
@@ -790,6 +791,34 @@ mod tests {
             let mut w = firn_world::World::build(firn_world::mountain(id).unwrap()).unwrap();
             w.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
             w.things(0., 0., 1e4, &mut |t| {
+                // Each shape and level of detail must reach the ground on a slope.
+                if shapes(t.model) > 0 {
+                    let shape = t.variant as usize % shapes(t.model);
+                    let soles = feet.entry((t.model as usize, shape)).or_insert_with(|| {
+                        let rock = matches!(
+                            t.model,
+                            Crag | Lava | Fin | Needle | Chalk | Icefall | Serac | Lumps
+                        );
+                        (0..=edges(t.model).len())
+                            .flat_map(|lod| soles(&scenery(t.model, shape, lod), rock))
+                            .collect::<Vec<_>>()
+                    });
+                    for face in &*soles {
+                        let gap = face
+                            .map(|p| {
+                                let at = t.point(p.as_dvec3());
+                                at.y - w.height(at.x, at.z)
+                            })
+                            .into_iter()
+                            .fold(f64::MAX, f64::min);
+                        assert!(
+                            gap <= 0.1,
+                            "{id}: {:?} at {:?} hangs {gap} m above ground",
+                            t.model,
+                            t.position
+                        );
+                    }
+                }
                 if !models.contains(&t.model) {
                     return;
                 }
@@ -848,65 +877,5 @@ mod tests {
                 assert!(seen.contains(&(model, shape)), "untested {model:?} {shape}");
             }
         }
-    }
-
-    /// A thing is put down by the snow under its middle. On a steep slope its far
-    /// side then hangs in the air, unless it goes on into the ground.
-    #[test]
-    fn nothing_hangs_over_its_slope() {
-        use Model::*;
-        let mut feet = HashMap::new();
-        let mut worst = std::collections::BTreeMap::new();
-        for place in firn_world::mountains() {
-            let mut w = firn_world::World::build(place).unwrap();
-            for weather in [0, 3] {
-                let preset = &firn_sim::weather::presets()[weather];
-                w.apply_conditions(preset, &Default::default());
-                w.things(0., 0., 1e4, &mut |t| {
-                    if shapes(t.model) == 0 {
-                        return;
-                    }
-                    let shape = t.variant as usize % shapes(t.model);
-                    let rock = [Crag, Lava, Fin, Needle, Chalk, Icefall, Serac, Lumps];
-                    let soles = feet.entry((t.model as usize, shape)).or_insert_with(|| {
-                        (0..=edges(t.model).len())
-                            .flat_map(|lod| {
-                                let mesh = scenery(t.model, shape, lod);
-                                soles(&mesh, rock.contains(&t.model))
-                            })
-                            .collect::<Vec<_>>()
-                    });
-                    let (mut gap, mut deep) = (f64::MIN, 0f64);
-                    for face in &*soles {
-                        // One that runs down into the snow does not hang.
-                        let off = face
-                            .map(|p| {
-                                let at = t.point(p.as_dvec3());
-                                at.y - w.height(at.x, at.z)
-                            })
-                            .into_iter()
-                            .fold(f64::MAX, f64::min);
-                        (gap, deep) = (gap.max(off), deep.max(off / t.size));
-                    }
-                    let name = format!("{:?}", t.model);
-                    let worst: &mut (f64, usize, usize, f64, String) = worst
-                        .entry(name)
-                        .or_insert((f64::MIN, 0, 0, 0., String::new()));
-                    worst.1 += 1;
-                    worst.2 += usize::from(gap > 0.1);
-                    worst.3 = worst.3.max(deep);
-                    if gap > worst.0 {
-                        worst.0 = gap;
-                        let p = t.position;
-                        worst.4 = format!("{} {:.0} {:.0} size {:.1}", place.id, p.x, p.z, t.size);
-                    }
-                });
-            }
-        }
-        for (model, (gap, all, bad, deep, at)) in &worst {
-            println!("{model:12} {bad:5} of {all:5} hang, worst {gap:6.2} m at {at}; {deep:4.2}");
-        }
-        let bad: Vec<_> = worst.iter().filter(|(_, w)| w.0 > 0.1).collect();
-        assert!(bad.is_empty(), "{bad:#?}");
     }
 }

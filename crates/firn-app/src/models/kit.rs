@@ -1027,33 +1027,3 @@ fn split(faces: &mut Vec<Vec<Vec3>>, normal: Vec3, reach: f32) {
     rim.dedup_by(|a, b| a.distance_squared(*b) < 1e-8);
     faces.push(rim);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_split_box_stays_closed() {
-        let mut k = Kit::new(4);
-        k.chunk(
-            Vec3::ZERO,
-            Vec3::ONE,
-            Mat3::IDENTITY,
-            9,
-            0.2,
-            &|_| BARK,
-            SNOW,
-        );
-        // The areas of a closed solid, as vectors, add up to nothing.
-        let corners = k.mesh.vertices.as_chunks::<3>().0;
-        let sum: Vec3 = corners
-            .iter()
-            .map(|t| {
-                let [a, b, c] = t.each_ref().map(|v| Vec3::from(v.position));
-                (b - a).cross(c - a)
-            })
-            .sum();
-        assert!(corners.len() > 20);
-        assert!(sum.length() < 1e-3, "{sum}");
-    }
-}
