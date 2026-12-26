@@ -149,10 +149,10 @@ const ANORAK: Cut = Cut {
 
 const VEST: Cut = Cut {
     hem: 0.970,
-    room: [0.050, 0.058, 0.054, 0.034],
-    sleeve: [0.026, 0.026, 0.024, 0.018],
-    collar: 1.640,
-    collar_room: 0.040,
+    room: [0.041, 0.042, 0.042, 0.024],
+    sleeve: [0.017, 0.018, 0.016, 0.014],
+    collar: 1.608,
+    collar_room: 0.021,
     hood: false,
     quilt: Some((0.094, 0.009)),
     band: 0.028,
@@ -161,7 +161,7 @@ const VEST: Cut = Cut {
     front: Front::Zip,
     pockets: &[],
     piping: 0.,
-    panels: |s| (s.p.y - 1.385, 0.2),
+    panels: |_| (-0.2, 0.2),
 };
 
 const RACER: Cut = Cut {
@@ -322,9 +322,9 @@ fn sew(m: &mut Maker<'_>, cut: &Cut) {
         Material::new([choice.dyes[2].linear(), RUBBER, RUBBER], Weave::Smooth).gloss(0.4),
     );
     let mut body = Surface::default();
-    trunk(m, cut, &mut body);
+    let grid = trunk(m, cut, &mut body);
     m.add(&body);
-    front(m, cut);
+    front(m, cut, &body, grid);
     if hooded(m) {
         hood(m, cut);
     }
@@ -336,7 +336,7 @@ fn standard(fig: &Figure, p: Vec3) -> Vec3 {
 }
 
 /// Body, collar and sleeves in one piece.
-fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
+fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) -> Grid {
     let fig = &m.fig;
     let size = fig.scale;
     let cols = m.n(36) / 4 * 4;
@@ -417,7 +417,9 @@ fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
     let ring: Vec<_> = grid.row(0).collect();
     s.lip(&ring, Vec3::Y, 0.10 * size, 0.004, Slot::Lining);
     let ring: Vec<_> = grid.row(rows - 1).collect();
-    s.lip(&ring, Vec3::NEG_Y, 0.05 * size, 0.005, Slot::Lining);
+    // The layer under the jacket closes the gap between collar and neck.
+    let lining = s.lip(&ring, Vec3::NEG_Y, 0.05 * size, 0.005, Slot::Lining);
+    s.cap(&lining[..cols], Vec3::Y, -0.018 * size);
     let rings = [0, 1].map(|side| {
         let middle = if side == 0 { quarter } else { 3 * quarter };
         sleeve(
@@ -447,13 +449,14 @@ fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
     if cut.vest {
         rings.iter().for_each(|ring| armhole(m, s, ring));
     }
+    grid
 }
 
 /// How far down the sleeve the colours of the body reach, in upper arms.
 const SHOULDER: f32 = 0.26;
 
 fn panels(cut: &Cut, spot: &Spot) -> (f32, f32) {
-    if spot.collar {
+    if spot.collar && !cut.vest {
         // Collars wear the second colour.
         return (0.2, 0.2);
     }
@@ -595,12 +598,12 @@ fn armhole(m: &Maker<'_>, s: &mut Surface, ring: &[usize]) {
         s.pull(i, p);
     }
     let path: Vec<_> = (0..=n)
-        .map(|k| (line[k % n], 0.011 * m.fig.scale))
+        .map(|k| (line[k % n], 0.005 * m.fig.scale))
         .collect();
     let holds: Vec<_> = (0..=n).map(|k| s.nodes[ring[k % n]].hold).collect();
     s.cord(&path, Vec3::X, 1., m.n(8), |r, _| {
         Node::new(Vec3::ZERO, Slot::Jacket, holds[r])
-            .panels(0.2, 0.2)
+            .panels(-0.2, 0.2)
             .snow(0.5)
     });
 }
@@ -626,44 +629,43 @@ fn folds(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
 }
 
 /// Zip, flap and pockets.
-fn front(m: &mut Maker<'_>, cut: &Cut) {
+fn front(m: &mut Maker<'_>, cut: &Cut, body: &Surface, grid: Grid) {
     let mut s = Surface::default();
     let size = m.fig.scale;
-    let bottom = match cut.front {
-        Front::Zip => cut.hem + 0.004,
-        Front::Pouch => 1.395,
-    };
-    let top = cut.collar - 0.030;
-    let quilted = cut.quilt.map_or(0., |q| q.1);
-    let n = m.n(15).max(5);
-    let path: Vec<_> = (0..n)
-        .map(|i| {
-            let y = m.fig.up(mix(bottom, top, i as f32 / (n - 1) as f32));
-            let slice = m.coat.at(y);
-            (
-                slice.at(0.) + Vec3::Z * (0.001 + quilted * 0.75) * size,
-                Vec3::Z,
-            )
-        })
+    // Stitch each tooth to the actual jacket after quilting and smoothing.
+    // It must have the same joint weights too, especially under the chin.
+    let tape: Vec<_> = (0..grid.rows)
+        .map(|r| body.nodes[grid.at(r, 0)])
+        .filter(|node| cut.front == Front::Zip || node.p.y >= m.fig.up(1.395))
         .collect();
-    let holds: Vec<_> = path.iter().map(|p| m.fig.trunk_hold(p.0)).collect();
-    let flap = |r: usize| Node::new(Vec3::ZERO, Slot::Jacket, holds[r]).crease(0.2);
-    s.strap(&path, |_| 0.040 * size, 0.004, flap);
-    let over: Vec<_> = path.iter().map(|p| (p.0 + Vec3::Z * 0.004, p.1)).collect();
+    let n = tape.len();
+    let path: Vec<_> = tape.iter().map(|node| (node.p, Vec3::Z)).collect();
+    s.strap(
+        &path,
+        |_| 0.034 * size,
+        0.003,
+        |r| {
+            Node::new(Vec3::ZERO, Slot::Jacket, tape[r].hold)
+                .panels(tape[r].second, tape[r].trim)
+                .crease(0.12)
+        },
+    );
+    let over: Vec<_> = path.iter().map(|p| (p.0 + Vec3::Z * 0.003, p.1)).collect();
     s.strap(
         &over,
-        |_| 0.011 * size,
-        0.0035,
-        |r| Node::new(Vec3::ZERO, Slot::Zip, holds[r]).snow(0.1),
+        |_| 0.010 * size,
+        0.0025,
+        |r| Node::new(Vec3::ZERO, Slot::Zip, tape[r].hold).snow(0.1),
     );
     if m.small() {
         // The puller.
         let (p, _) = over[n - 1];
-        let hold = holds[n - 1];
+        let hold = tape[n - 1].hold;
+        let along = (over[n - 2].0 - p).normalize_or(Vec3::NEG_Y);
         let pull = [
-            (p + Vec3::new(0., 0.0, 0.006), 0.0045),
-            (p + Vec3::new(0.002, -0.022, 0.010), 0.004),
-            (p + Vec3::new(0.003, -0.044, 0.010), 0.0055),
+            (p + Vec3::new(0., 0., 0.004), 0.004),
+            (p + along * 0.013 + Vec3::new(0.001, 0., 0.008), 0.003),
+            (p + along * 0.029 + Vec3::new(0.002, 0., 0.008), 0.005),
         ];
         s.cord(&pull, Vec3::X, 0.7, 6, |_, _| {
             Node::new(Vec3::ZERO, Slot::Zip, hold)
@@ -769,7 +771,7 @@ fn hood(m: &mut Maker<'_>, cut: &Cut) {
     let size = m.fig.scale;
     let (rows, cols) = (m.n(17), m.n(14));
     let neck = m.coat.at(m.fig.up(NECKLINE + 0.004));
-    let puff = if cut.quilt.is_some() { 1.25 } else { 1. };
+    let puff = if cut.quilt.is_some() { 1.12 } else { 1. };
     // A rucksack folds the lower half back up against the collar.
     let packed = m.choice(Part::Pack).style != 0;
     // Swept around the neck from one collarbone over the back to the other.
@@ -779,10 +781,10 @@ fn hood(m: &mut Maker<'_>, cut: &Cut) {
         let back = turn.cos().max(0.);
         let full = step(1.95, 1.1, turn.abs());
         let out = neck.out(PI - turn);
-        let middle = neck.at(PI - turn) + out * (0.012 + 0.022 * back) * size;
+        let middle = neck.at(PI - turn) + (out * (0.008 + 0.021 * back) - Vec3::Y * 0.011) * size;
         // Full behind, where the bag of the hood sags down the back.
         let thick = (0.010 + 0.020 * full + 0.018 * back) * puff * size;
-        let high = (0.012 + 0.024 * full + 0.034 * back.powi(2)) * puff * size;
+        let high = (0.010 + 0.020 * full + 0.026 * back.powi(2)) * puff * size;
         let fold = if packed {
             back * step(0.45, -0.85, a.cos())
         } else {

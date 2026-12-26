@@ -41,6 +41,7 @@ pub(super) const STYLES: &[Style] = &[
 ];
 
 /// Places in the list that other parts ask about.
+pub(super) const CAP: u8 = 4;
 pub(super) const HOOD: u8 = 5;
 const NONE: u8 = 6;
 
@@ -48,11 +49,12 @@ const HELMET: Dome = Dome {
     centre: Vec3::new(0., 0.072, -0.004),
     half: [0.105, 0.146, 0.122, 0.125],
 };
+const CUFF: f32 = 0.005;
 const KNIT: Dome = Dome {
-    centre: Vec3::new(0., 0.076, -0.004),
-    half: [0.089, 0.133, 0.106, 0.114],
+    centre: Vec3::new(0., 0.076, -0.002),
+    half: [0.084, 0.132, 0.104, 0.110],
 };
-const CAP: Dome = Dome {
+const CAP_DOME: Dome = Dome {
     centre: Vec3::new(0., 0.078, -0.002),
     half: [0.087, 0.122, 0.106, 0.111],
 };
@@ -62,8 +64,14 @@ pub(super) fn outside(m: &Maker<'_>) -> Dome {
     let style = m.choice(Part::Headwear).style;
     match style {
         0 | 1 => HELMET,
-        2 | 3 => KNIT,
-        4 => CAP,
+        2 | 3 => {
+            let [side, height, front, back] = KNIT.half;
+            Dome {
+                half: [side + CUFF, height, front + CUFF, back + CUFF],
+                ..KNIT
+            }
+        }
+        CAP => CAP_DOME,
         _ => Dome {
             centre: Vec3::new(0., 0.078, 0.),
             half: [0.081, 0.115, 0.096, 0.107],
@@ -271,6 +279,11 @@ fn brim(
     }
 }
 
+pub(super) fn knit_edge(lon: f32) -> f32 {
+    let a = fold(lon).abs();
+    mix(0.112, 0.039, step(0.75, 1.55, a)) - 0.009 * step(1.7, 2.6, a)
+}
+
 fn beanie(m: &mut Maker<'_>, bobble: bool) {
     let choice = m.choice(Part::Headwear);
     m.paint(Slot::Head, Material::of(choice, Weave::Knit));
@@ -282,18 +295,17 @@ fn beanie(m: &mut Maker<'_>, bobble: bool) {
     let h = Head::new(m);
     let mut s = Surface::default();
     let dome = KNIT;
-    let edge = |lon: f32| {
-        let a = fold(lon).abs();
-        mix(0.112, 0.052, step(0.75, 1.5, a)) - 0.022 * step(1.7, 2.6, a)
-    };
     let (rows, cols) = (m.n(18), m.n(36));
-    let grid = dome.sew(&h, &mut s, [rows, cols], edge, |lon, up, p| {
+    let grid = dome.sew(&h, &mut s, [rows, cols], knit_edge, |lon, up, p| {
         let cuff = step(0.36, 0.33, up);
         let out = (p - dome.centre).normalize();
         // Slack cloth leans back at the top.
         let slack = if bobble { 0.010 } else { 0.020 } * step(0.45, 1., up);
         let lumps = 0.006 * step(0.4, 0.7, up) * (noise(Vec2::new(lon * 1.8 + 3., up * 6.)) - 0.5);
-        let p = p + out * (cuff * 0.0065 + lumps) + Vec3::new(0., 0.35, -0.9) * slack;
+        // Keep the snug band at the ears, but give the crown enough
+        // room for the hair where the folded brim ends.
+        let crown = 0.0055 * step(0.12, 0.36, up) * step(0.95, 0.7, up);
+        let p = p + out * (cuff * CUFF + lumps + crown) + Vec3::new(0., 0.35, -0.9) * slack;
         Node::new(p, Slot::Head, h.hold())
             .cloth(fold(lon).abs() * 0.09, up * 0.2)
             .panels((0.345 - up) * 0.2, -0.2)
@@ -302,7 +314,7 @@ fn beanie(m: &mut Maker<'_>, bobble: bool) {
             .snow(0.5 + 0.5 * up)
     });
     let rim: Vec<_> = grid.row(0).collect();
-    s.lip(&rim, Vec3::Y, 0.02, 0.008, Slot::Head);
+    s.lip(&rim, Vec3::Y, 0.018 * h.size, 0.010 * h.size, Slot::Head);
     if bobble {
         let n = [m.n(12), m.n(16)];
         s.lump(
@@ -340,7 +352,7 @@ fn cap(m: &mut Maker<'_>) {
     m.paint(Slot::HeadTrim, Material::plain(trim, Weave::Shell));
     let h = Head::new(m);
     let mut s = Surface::default();
-    let dome = CAP;
+    let dome = CAP_DOME;
     let edge = |lon: f32| mix(0.104, 0.088, step(1.2, 2.6, fold(lon).abs()));
     let (rows, cols) = (m.n(13), m.n(36));
     let grid = dome.sew(&h, &mut s, [rows, cols], edge, |lon, up, p| {

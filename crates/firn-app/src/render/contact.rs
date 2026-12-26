@@ -3,7 +3,7 @@
 //! than a ski, and its last few cells may not have seen the tip yet.
 
 use crate::{
-    character::{draw::dual_quat, Animator, Bone, SKI_BONES},
+    character::{Animator, Bone, SKI_BONES, draw::dual_quat},
     mesh::SkinPose,
 };
 use firn_sim::{

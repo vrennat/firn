@@ -348,8 +348,15 @@ impl Surface {
     }
 
     /// Turns an open edge in on itself: a crisp lip, then cloth that goes back
-    /// inside by `depth` along `inward`, narrowed toward the middle of the ring.
-    pub fn lip(&mut self, ring: &[usize], inward: Vec3, depth: f32, thick: f32, slot: Slot) {
+    /// inside by `depth` along `inward`. Returns the edge inside the garment.
+    pub fn lip(
+        &mut self,
+        ring: &[usize],
+        inward: Vec3,
+        depth: f32,
+        thick: f32,
+        slot: Slot,
+    ) -> Vec<usize> {
         let middle = ring.iter().map(|&i| self.nodes[i].p).sum::<Vec3>() / ring.len() as f32;
         let mut rows = [(); 3].map(|()| Vec::with_capacity(ring.len()));
         for (k, &(along, narrow, open)) in
@@ -390,6 +397,8 @@ impl Surface {
                 self.face(from, |p| middle + inward * depth * 0.5 - p);
             }
         }
+        let [_, _, inner] = rows;
+        inner
     }
 
     /// A rounded lump: 0.3 is nearly a box, 1 an ellipsoid.

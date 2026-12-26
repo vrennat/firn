@@ -1139,6 +1139,11 @@ impl Animator {
                 -0.289 + 0.11 * sign * balance,
                 0.374 + lead,
             );
+            // At rest, bring the hands back over the pole tips and soften
+            // the elbows. Release into the downhill stance as we push off.
+            let rest = (1. - smoothstep(0.3, 3.2, speed)) * (1. - flight.aloft);
+            local_target +=
+                DVec3::new(-sign * 0.065, 0.055 + sign * 0.015, -0.076 + sign * 0.022) * rest;
 
             // Natural inertia lag over bumps and landing absorption follow-through.
             local_target.y += arm_bump_lag_y;
@@ -1197,7 +1202,9 @@ impl Animator {
                     spine3_tf.q.conjugate()
                         * (across * (sign * out) + snow_up * high + forward * ahead)
                 };
-                let reach = stroke_point(0.30, -0.06, 0.49);
+                // Leave room for a planted shaft to angle back as the
+                // skier loads it, even with a high chest at rest.
+                let reach = stroke_point(0.30, -0.13, 0.49);
                 let finish = stroke_point(0.34, -0.48, -0.36);
                 local_target = if stroke <= 1. {
                     let u = smoothstep(0.10, 0.96, stroke);
@@ -1603,6 +1610,8 @@ impl Animator {
         }
 
         // --- Hair that hangs from the back of the head ---
+        let chest = world[Bone::Spine3.idx()];
+        let back = chest.q * DVec3::NEG_Z;
         let mut parent_b = Bone::Head;
         for (i, bone) in [Bone::Hair0, Bone::Hair1, Bone::Hair2]
             .into_iter()
@@ -1624,7 +1633,26 @@ impl Animator {
             substep_spring(spring, wanted, 10., 0.5, dt);
             let now = clamp_dir_cone(spring.pos, HAIR_REST, 1.2);
             let turn = DQuat::from_rotation_arc(HAIR_REST, now);
-            world[bone.idx()] = RigidTransform::new(anchor_p, parent_tf.q * turn);
+            // A turned head moves the nape forward. Keep the end of each
+            // link behind the shoulders in the chest frame, letting the
+            // loose ends brush the back. Correct only the inward swing.
+            let mut q = parent_tf.q * turn;
+            let offset = match bone {
+                Bone::Hair0 => skel.local_offset(bone, Bone::Hair1),
+                Bone::Hair1 => skel.local_offset(bone, Bone::Hair2),
+                _ => DVec3::NEG_Y * 0.085 * skel.scale,
+            };
+            let reach = offset.length();
+            let axis = q * (offset / reach);
+            let room = [0.135, 0.159, 0.154][i] * skel.scale * (1. + 0.09 * skel.girth);
+            let limit = ((room - (anchor_p - chest.p).dot(back)) / reach).clamp(-0.4, 0.94);
+            let depth = axis.dot(back);
+            if depth < limit {
+                let tangent = (axis - back * depth).normalize_or(chest.q * DVec3::NEG_Y);
+                let clear = tangent * (1. - limit * limit).sqrt() + back * limit;
+                q = DQuat::from_rotation_arc(axis, clear) * q;
+            }
+            world[bone.idx()] = RigidTransform::new(anchor_p, q);
             parent_b = bone;
         }
 

@@ -129,67 +129,90 @@ fn complexion(m: Material, uv: vec2f, lids: bool, width: f32) -> vec3f {
     let y = p.y;
     let aa = max(width * 1000., .48);
     let fine = 1. - smoothstep(2., 9., aa);
-    let cheek = 1. - smoothstep(.08, 1., length((p - vec2f(43., 36.)) / vec2f(28., 24.)));
-    let nose = 1. - smoothstep(.15, 1., length((p - vec2f(0., 26.)) / vec2f(19., 17.)));
-    var c = mix(m.main, m.second, .34 * cheek + .23 * nose);
+    let side = sign(uv.x);
+    let cheek = 1. - smoothstep(.08, 1., length((p - vec2f(43., 40.)) / vec2f(28., 23.)));
+    let nose = 1. - smoothstep(.15, 1., length((p - vec2f(0., 26.)) / vec2f(20., 17.)));
+    let temple = smoothstep(46., 67., x) * (1. - smoothstep(0., 43., abs(y - 72.)));
+    var c = mix(m.main, m.second, .64 * cheek + .50 * nose);
+    c *= 1. - .16 * temple - .07 * smoothstep(0., 24., -y);
+    // A little variation in the cold flush, anchored on the face.
+    let fleck = grain(vec3f(uv * 475., 4.7));
+    c *= 1. + (.055 + .14 * cheek) * fine * (fleck - .5);
 
-    // Under the nose, the nostril turns outwards into the wing.
-    let wing = (p - vec2f(9., 20.)) / vec2f(6., 2.7);
-    let shade = 1. - smoothstep(0., 1., length((p - vec2f(0., 17.)) / vec2f(16., 6.)));
-    c *= 1. - .29 * shade;
-    let nostril = length(vec2f(wing.x, wing.y - .45 * wing.x));
-    c *= 1. - fine * .66 * (1. - smoothstep(.1, 1., nostril));
+    let speckles = smoothstep(.77, .935, fleck) * (cheek + .25 * nose);
+    c *= 1. - .30 * speckles * fine;
 
-    // Slightly lifted corners and a soft highlight under the lip.
-    let u = min(x / 24., 1.);
-    let smile = -6. + 5.0 * u * u - .8 * smoothstep(0., 6., x) * (1. - u);
-    let lip = y - smile;
+    // Planes along the bridge, wing and underside of the nose.
+    let wing = (p - vec2f(9.4, 20.4)) / vec2f(6.2, 2.9);
+    let shade = 1. - smoothstep(0., 1., length((p - vec2f(0., 17.)) / vec2f(19., 7.)));
+    let bridge = length((p - vec2f(14., 46.)) / vec2f(9., 24.));
+    c *= 1. - .34 * shade - .13 * (1. - smoothstep(0., 1., bridge));
+    let nostril = length(vec2f(wing.x, wing.y - .38 * wing.x + .48 * wing.x * wing.x));
+    c *= 1. - fine * .82 * (1. - smoothstep(.1, 1., nostril));
+    let groove = length(vec2f(x * .24, (y - 9.) * .105));
+    c *= 1. - .11 * (1. - smoothstep(.1, 1., groove));
+
+    // The relaxed mouth follows the sculpted lips. A curved upper rim
+    // catches less light than the lower lip, with a short shadow beneath.
+    let u = min(x / 25., 1.);
     let full = 1. - u * u;
-    let shape = min(24. - x, min(4.7 * full + lip, (3. + 1.3 * sin(u * 6.)) * full - lip));
-    let blush = m.second * mix(.60, .96, smoothstep(-1., 1., -lip));
-    c = mix(c, blush, inside(shape, aa + 1.6));
-    let crease = min(24.5 - x, 1.05 + .35 * full - abs(lip));
-    c = mix(c, m.second * .16, inside(crease, aa + .55));
-    let dimple = 1. - smoothstep(0., 4., length(p - vec2f(23., -1.5)));
-    c *= 1. - .35 * dimple - .10 * (1. - smoothstep(0., 6., abs(y + 15.))) * full;
+    let bow = smoothstep(0., 6., x) * (1. - smoothstep(6., 18., x));
+    let lip = y + 7. - 1.2 * u * u - .7 * side * u - .62 * bow;
+    let shape = min(25. - x, min(5.8 * full + lip, (4. + 1.55 * bow) * full - lip));
+    let tint = m.second * vec3f(.84, .66, .84);
+    let blush = tint * mix(.74, 1.16, smoothstep(-.5, 1.5, -lip));
+    c = mix(c, blush, .82 * inside(shape, aa + 2.3));
+    let crease = min(24.5 - x, .50 + .41 * full - abs(lip));
+    c = mix(c, tint * .18, inside(crease, aa + .92));
+    let corners = 1. - smoothstep(0., 4.5, length(vec2f(x - 24.2, lip + .4)));
+    let chin = 1. - smoothstep(0., 1., length(vec2f(x / 18., (lip + 9.) / 5.)));
+    c *= 1. - .28 * corners - .19 * chin;
 
     if lids && y > 33. && y < 115. {
         let dx = x - 31.;
-        let socket = 1. - smoothstep(.2, 1., length(vec2f(dx / 25., (y - 69.) / 23.)));
-        c *= 1. - .25 * socket;
-        // The brow rises and tapers towards the temple.
-        let brow = (x - 32.) / 21.;
-        let arch = 87. + 3.8 * brow - 5.2 * brow * brow;
-        let thick = 3.6 - 1.55 * brow * brow - .86 * brow;
-        let hair = min(m.trim * .56, m.main * .32);
-        let edge = min(20.5 - abs(x - 32.), thick - abs(y - arch));
-        c = mix(c, hair, inside(edge, aa + 1.1));
+        let socket = 1. - smoothstep(.2, 1., length(vec2f(dx / 26., (y - 69.) / 22.)));
+        c *= vec3f(1.) - vec3f(.29, .36, .32) * socket;
+        // Rounded at the nose and tapering to a fine tail.
+        let brow = (x - 33.) / 22.;
+        let arch = 82.8 - .72 * brow - 3.4 * brow * brow + 1.4 * smoothstep(-.65, .3, brow) + .81 * side;
+        let thick = (3.5 - 1.1 * brow * brow) * (1. - smoothstep(.12, 1.1, brow));
+        let hair = min(m.trim * .47, m.main * .26);
+        let edge = min(22. - abs(x - 33.), thick - abs(y - arch)) + .9 * (fleck - .5);
+        c = mix(c, hair, inside(edge, aa + 2.4) * (.80 + .18 * fine * fleck));
 
-        // Both lids meet on a blink. The upper lid casts a shadow over
-        // the iris. The small reflection sits on the same side of both eyes.
-        let blink = 1. - smoothstep(.009, .075, abs(fract(frame.eye.w / 4.15 + .19) - .5) * 4.15);
-        let arc = saturate(1. - dx * dx / 222.);
-        let outer = y - 65. - dx * .082;
-        let upper = arc * (5.9 - 7. * blink) - outer;
-        let lower = outer + arc * (4.25 - 3.2 * blink);
-        let sides = 15. - abs(dx);
+        // The upper lid covers part of the iris even with the eye open.
+        // Both lids meet just below its centre when blinking.
+        let blink = 1. - smoothstep(.007, .088, abs(fract(frame.eye.w / 4.15 + .19) - .5) * 4.15);
+        let arc = saturate(1. - dx * dx / 201.);
+        let outer = y - 65. - dx * .065;
+        let upper = arc * (4.15 - dx * .059 - (5.15 - dx * .059) * blink) - outer;
+        let lower = outer + arc * (3.45 + dx * .042 - (2.45 + dx * .042) * blink);
+        let sides = 14.18 - abs(dx);
         let eye = skier.table[1u];
-        let iris = vec2f(dx + .55, y - 65.7);
+        // Both eyes settle on the same point between quick glances.
+        let clock = frame.eye.w;
+        let glance = sin(clock * 1.82) + .57 * sin(clock * 2.51);
+        let gaze = smoothstep(.53, .72, glance) - smoothstep(.68, .87, -glance);
+        let iris = vec2f(dx + .45 - side * 1.52 * gaze, y - 65.55 + .41 * abs(gaze));
         let r = length(iris);
-        let ring = smoothstep(4.35, 6.0, r);
+        let ring = smoothstep(4.35, 5.9, r);
         var colour = mix(eye.second, eye.trim, ring);
         colour *= 1. - .45 * smoothstep(-3., 4., iris.y);
-        colour = mix(colour, eye.trim, inside(3.25 - r, aa));
-        colour = mix(eye.main, colour, inside(6.25 - r, aa));
-        colour *= .52 + .48 * smoothstep(0., 5., upper);
-        let light = length(iris - vec2f(sign(uv.x) * 2.1, 2.45));
-        colour += vec3f(.92, .96, 1.) * fine * inside(1.18 - light, aa);
+        colour = mix(colour, eye.trim, inside(2.85 - r, aa));
+        let white = mix(eye.main * .72, m.second * .5, .63 * smoothstep(7., 15., abs(dx)));
+        colour = mix(white, colour, inside(5.85 - r, aa));
+        colour *= .42 + .58 * smoothstep(.2, 5., upper);
+        let light = length(iris - vec2f(side * 2.1, 1.55));
+        colour += vec3f(.66, .77, .87) * fine * inside(1.01 - light, aa);
         c = mix(c, colour, inside(min(sides, min(upper, lower)), aa));
-        let lash = min(sides + 1., 1.1 + .026 * dx - abs(upper + .43));
-        c = mix(c, hair * .42, inside(lash, aa + .45));
-        let fold = min(sides, .74 - abs(upper + 5.4));
-        c *= 1. - .24 * inside(fold, aa + 1.6) * fine;
-        c *= 1. - .26 * inside(min(sides, .9 - abs(lower)), aa + .7);
+        let lash = min(sides + 1., .96 + .026 * dx - abs(upper + .35));
+        c = mix(c, hair * .45, inside(lash, aa + .6));
+        let fold = min(sides, .71 - abs(upper + 2.3 + 2.4 * arc));
+        c *= 1. - .27 * inside(fold, aa + 1.9) * fine;
+        let rim = min(sides, .87 - abs(lower + .3));
+        c = mix(c, m.second * .54, inside(rim, aa + 1.4) * .58);
+        let under = min(sides, 2.6 - abs(lower + 3.7 + 2.1 * arc));
+        c *= 1. - .17 * inside(under, aa + 3.);
     }
     return c;
 }
@@ -432,9 +455,12 @@ struct Shade {
 
     var dye = m.main;
     if weave == SKIN {
-        if t.edge.x > 0. && away < 26. {
-            dye = complexion(m, t.cloth, t.edge.y > 0., w);
+        // Feather the face into the temples and the sides of the jaw.
+        let face = smoothstep(-.034, .036, t.edge.x) * (1. - smoothstep(20., 26., away));
+        if face > 0. {
+            dye = mix(dye, complexion(m, t.cloth, t.edge.y > 0., w), face);
         }
+        dye *= .86;
     } else {
         dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)));
     }

@@ -1,8 +1,8 @@
 //! Skis with their bindings, in the shape that the simulation rides.
 
-use super::cloth::{mix, Hold, Node, Surface};
+use super::cloth::{Hold, Node, Surface, mix};
 use super::figure::SIDES;
-use super::material::{Material, Slot, Weave, RUBBER, STEEL};
+use super::material::{Material, RUBBER, STEEL, Slot, Weave};
 use super::{Maker, Style};
 use crate::character::look::Part;
 use crate::character::skeleton::Bone;

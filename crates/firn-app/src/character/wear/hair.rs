@@ -22,33 +22,42 @@ pub(super) const STYLES: &[Style] = &[
     },
     Style {
         name: "Bob",
-        make: bob,
+        make: |m| uncovered(m, bob),
     },
     Style {
         name: "Long",
-        make: long,
+        make: |m| uncovered(m, long),
     },
     Style {
         name: "Ponytail",
-        make: ponytail,
+        make: |m| uncovered(m, ponytail),
     },
     Style {
         name: "Braids",
-        make: braids,
+        make: |m| uncovered(m, braids),
     },
     Style {
         name: "Curls",
-        make: curls,
+        make: |m| uncovered(m, curls),
     },
     Style {
         name: "Locs",
-        make: locs,
+        make: |m| uncovered(m, locs),
     },
     Style {
         name: "None",
         make: super::nothing,
     },
 ];
+
+/// Long hair tucks into a raised hood. Leave just the hairline visible.
+fn uncovered(m: &mut Maker<'_>, style: fn(&mut Maker<'_>)) {
+    if m.choice(Part::Headwear).style == headwear::HOOD {
+        crop(m, 0.004, 0.);
+    } else {
+        style(m);
+    }
+}
 
 fn paint(m: &mut Maker<'_>, gloss: f32) {
     let choice = m.choice(Part::Hair);
@@ -77,10 +86,11 @@ fn cap(m: &Maker<'_>, s: &mut Surface, thick: f32, wild: f32, low: f32, under: b
                 (0., 0.128),
                 (0.7, 0.124),
                 (1.15, 0.090),
-                (1.38, 0.050),
+                (1.38, 0.057),
                 (1.62, 0.072),
-                (2.0, low),
-                (PI, low - 0.012),
+                (1.94, low + 0.013),
+                (2.45, low + 0.003),
+                (PI, low - 0.008),
             ],
             fold(lon).abs(),
         )
@@ -122,7 +132,11 @@ fn crop(m: &mut Maker<'_>, thick: f32, wild: f32) {
 
 /// How far hair has to stay from the head to clear the hood.
 fn clearance(m: &Maker<'_>) -> f32 {
-    if jacket::hooded(m) { 0.062 } else { 0. }
+    if jacket::hooded(m) {
+        0.054 + jacket::puff(m.choice(Part::Jacket).style)
+    } else {
+        0.
+    }
 }
 
 /// Bones of hair that hangs down the back, `t` 0 at the head, 1 at the ends.
@@ -187,81 +201,167 @@ fn long(m: &mut Maker<'_>) {
     cap(m, &mut s, 0.013, 0.2, 0.015, true);
     let h = Head::new(m);
     let clear = clearance(m);
-    let (rows, cols) = (m.n(19), m.n(26));
+    let packed = m.choice(Part::Pack).style != 0;
+    let (rows, cols) = (m.n(23), m.n(36));
     for inside in [false, true] {
         let facing = if inside { Vec3::Z } else { Vec3::NEG_Z };
         s.sheet(rows, cols, facing, |r, c| {
             let v = r as f32 / (rows - 1) as f32;
             let u = c as f32 / (cols - 1) as f32 * 2. - 1.;
-            let lon = PI + u * mix(1.85, 0.95, step(0., 0.7, v));
-            let y = mix(0.110, -0.235 + 0.035 * u * u, v);
+            let wave = (u * 18. + v * 4.).sin();
+            let lon = PI + u * mix(1.76, 1.12, step(0., 0.7, v)) + wave * 0.055 * v;
+            let end = if packed { -0.091 } else { -0.226 };
+            let y = mix(
+                0.110,
+                end + 0.033 * u * u + 0.014 * wave + 0.008 * (u * 44.).cos(),
+                v,
+            );
             let (si, co) = lon.sin_cos();
             // Around the skull first, then out over the collar.
             let over = step(0.03, -0.09, y) * (clear + 0.030) + 0.012 * step(-0.1, -0.2, y);
-            let strands = 0.004 * (lon * 9. + (v * 7.).sin()).sin() * step(0.1, 0.5, v);
+            let strands = 0.007 * (lon * 9. + (v * 7.).sin()).sin() * step(0.1, 0.5, v);
             let full = 0.010 * (PI * v).sin() - 0.007 * step(0.12, 0., v) + strands
                 - if inside { 0.010 } else { 0. };
             let p = Vec3::new(
-                si * (0.088 + full + over * 0.25),
+                si * (0.088 + full + over * 0.25) * (1. - 0.18 * step(0.78, 1., v)),
                 y,
                 co * (0.104 + full) - over * co.abs().max(0.35),
             );
-            Node::new(h.to(p), Slot::Hair, hang(step(0.18, 1., v)))
-                .cloth(lon * 0.09, y)
-                .panels((v - 0.68) * 0.2, -0.003 - strands)
-                .snow(0.6)
-                .open(if inside { 0.3 } else { 1. })
+            Node::new(
+                h.to(p),
+                Slot::Hair,
+                hang(step(0.18, 1., v) * if packed { 0.48 } else { 1. }),
+            )
+            .cloth(lon * 0.09, y)
+            .panels((v - 0.68) * 0.2, -0.003 - strands)
+            .snow(0.6)
+            .open(if inside { 0.3 } else { 1. })
         });
     }
     m.add(&s);
 }
 
 fn ponytail(m: &mut Maker<'_>) {
-    paint(m, 0.45);
+    paint(m, 0.30);
     let mut s = Surface::default();
-    cap(m, &mut s, 0.007, 0.05, 0.022, false);
+    cap(m, &mut s, 0.007, 0.06, 0.014, false);
     let h = Head::new(m);
-    let clear = clearance(m);
-    // Low enough to come out under a hat.
     let from = if headwear::covers_hair(m) {
-        0.020
+        0.024
     } else {
-        0.085
+        0.080
     };
-    let rows = m.n(16);
-    let path: Vec<_> = (0..rows)
-        .map(|i| {
-            let t = i as f32 / (rows - 1) as f32;
-            let y = from - 0.255 * t.powf(1.25);
-            let z = -0.108 - (0.045 + clear) * step(0., 0.4, t) - 0.012 * step(0.5, 1., t);
-            let r = curve(
-                &[
-                    (0., 0.012),
-                    (0.15, 0.021),
-                    (0.5, 0.024),
-                    (0.8, 0.017),
-                    (1., 0.004),
-                ],
-                t,
-            );
-            (h.to(Vec3::new(0., y, z)), r * h.size)
-        })
-        .collect();
-    s.cord(&path, Vec3::X, 1.25, m.n(14), |r, a| {
-        let t = r as f32 / (rows - 1) as f32;
-        Node::new(Vec3::ZERO, Slot::Hair, hang(t))
-            .cloth(a * 0.03, t * 0.3)
-            .panels((t - 0.7) * 0.2, -0.002 - 0.004 * (a * 6.).sin())
-            .snow(0.6)
+    // Gather at the nape, just under the hat. The band follows the angle the
+    // hair leaves the head at, before gravity pulls the loose ends down.
+    let root = Vec3::new(0., from, -0.108);
+    let gathered = [
+        (h.to(root + Vec3::new(0., 0.012, 0.045)), 0.028 * h.size),
+        (h.to(root + Vec3::new(0., 0.004, 0.019)), 0.020 * h.size),
+        (h.to(root), 0.013 * h.size),
+    ];
+    s.cord(&gathered, Vec3::X, 1.14, m.n(12), |r, a| {
+        Node::new(Vec3::ZERO, Slot::Hair, h.hold())
+            .cloth(a * 0.022, r as f32 * 0.022)
+            .panels(-0.2, -0.2)
     });
-    tie(
-        &h,
-        &mut s,
-        Vec3::new(0., from - 0.004, -0.112),
-        0.018,
-        h.hold(),
+    s.lump(
+        h.to(root),
+        Quat::from_rotation_x(1.36),
+        Vec3::new(0.018, 0.006, 0.016) * h.size,
+        0.76,
+        [m.n(6), m.n(14)],
+        |_| {
+            Node::new(Vec3::ZERO, Slot::Hair, h.hold())
+                .panels(-0.2, 0.2)
+                .snow(0.1)
+        },
     );
+    let packed = m.choice(Part::Pack).style != 0;
+    loose_hair(m, &mut s, &h, root, packed);
+    // A few loose strands under the hat in front of the ears.
+    if m.small() {
+        for side in SIDES {
+            let path = [
+                (0.066, 0.094, 0.036, 0.009),
+                (0.074, 0.072, 0.025, 0.008),
+                (0.075, 0.056, 0.020, 0.006),
+                (0.075, 0.042, 0.024, 0.004),
+                (0.072, 0.026, 0.030, 0.0024),
+                (0.067, 0.014 + side * 0.006, 0.028, 0.0006),
+            ]
+            .map(|(x, y, z, r)| (h.to(Vec3::new(side * x, y, z)), r * h.size));
+            s.cord(&path, Vec3::Z, 1.3, m.n(7), |r, a| {
+                Node::new(Vec3::ZERO, Slot::Hair, h.hold())
+                    .cloth(a * 0.008, r as f32 * 0.017)
+                    .panels(-0.2, -0.2)
+            });
+        }
+    }
     m.add(&s);
+}
+
+fn loose_hair(m: &Maker<'_>, s: &mut Surface, h: &Head, root: Vec3, packed: bool) {
+    let clear = clearance(m);
+    // Keep the locks together at the elastic, fan out over the collar and
+    // break up the silhouette with a staggered taper and a little curl.
+    let locks = [
+        (0., 0., 0.248, 0.016),
+        (-0.016, 0.003, 0.216, 0.011),
+        (0.014, -0.001, 0.234, 0.012),
+        (-0.006, -0.011, 0.191, 0.008),
+        (0.008, -0.011, 0.223, 0.007),
+    ];
+    let count = if m.small() { locks.len() } else { 1 };
+    let rows = m.n(16);
+    for (i, &(side, depth, length, radius)) in locks[..count].iter().enumerate() {
+        let phase = i as f32 * 2.4;
+        let path: Vec<_> = (0..rows)
+            .map(|r| {
+                let t = r as f32 / (rows - 1) as f32;
+                let fan = step(0., 0.38, t);
+                let curl = t * t * (t * 7. + phase).sin();
+                let x = (side + 0.005 * (5. * t).sin()) * fan + 0.011 * curl;
+                let (y, z) = if packed {
+                    // Double the tail through the band to sit above a pack.
+                    let angle = t * 1.75 * PI;
+                    let k = length / 0.248;
+                    (
+                        (0.036 * (angle.cos() - 1.) - 0.007 * t) * k,
+                        -0.028 * (1. - (1. - t).powi(8)) - 0.022 * k * angle.sin() + depth * fan,
+                    )
+                } else {
+                    (
+                        -length * t.powf(1.45),
+                        -0.034 * (1. - (1. - t).powi(6)) - 0.015 * t + depth * fan
+                            - clear * step(0., 0.52, t)
+                            - 0.008 * curl,
+                    )
+                };
+                let scale = mix(0.53, 1., fan) * (1. - 0.95 * step(0.52, 1., t));
+                (h.to(root + Vec3::new(x, y, z)), radius * scale * h.size)
+            })
+            .collect();
+        s.cord(
+            &path,
+            Vec3::X,
+            if m.small() { 1.12 } else { 1.52 },
+            m.n(9),
+            |r, a| {
+                let t = r as f32 / (rows - 1) as f32;
+                Node::new(
+                    Vec3::ZERO,
+                    Slot::Hair,
+                    hang(if packed { t * 0.25 } else { t }),
+                )
+                .cloth(a * radius, t * length)
+                .panels(
+                    (t - 0.88) * 0.028 + 0.003 * phase.sin(),
+                    -0.005 - 0.004 * (a * 3.).sin(),
+                )
+                .snow(0.38)
+            },
+        );
+    }
 }
 
 fn tie(h: &Head, s: &mut Surface, at: Vec3, radius: f32, hold: Hold) {
@@ -347,7 +447,45 @@ fn curls(m: &mut Maker<'_>) {
     let h = Head::new(m);
     let hat = headwear::covers_hair(m);
     cap(m, &mut s, 0.026, 0.2, 0.020, false);
-    // Many small balls: a crown of them, or only what a hat lets out.
+    if hat {
+        // Compressed roots under the band, then stagger the locks on the
+        // temples and at the nape. Each follows a loose corkscrew.
+        let count = m.n(35);
+        let rows = m.n(11);
+        let cap = m.choice(Part::Headwear).style == headwear::CAP;
+        for i in 0..count {
+            let lon = PI + (i as f32 / (count - 1) as f32 * 2. - 1.) * 1.79;
+            let (si, co) = lon.sin_cos();
+            let phase = i as f32 * 2.4;
+            let start = if cap { 0.101 } else { 0.049 };
+            let end = 0.004 + 0.016 * phase.sin() + 0.014 * co.abs();
+            let path: Vec<_> = (0..rows)
+                .map(|r| {
+                    let t = r as f32 / (rows - 1) as f32;
+                    let (a, b) = (phase + t * 8.5).sin_cos();
+                    let rise = step(0., 0.55, t);
+                    let puff = mix(-0.012, 0.009 + a * 0.006, rise);
+                    let p = Vec3::new(
+                        si * (0.078 + puff) + co * b * 0.009,
+                        mix(start, end, t),
+                        co * (0.103 + puff) - si * b * 0.009,
+                    );
+                    (
+                        h.to(p),
+                        (0.009 + 0.001 * a) * (1. - 0.76 * step(0.69, 1., t)) * h.size,
+                    )
+                })
+                .collect();
+            s.cord(&path, Vec3::new(co, 0., -si), 1.25, m.n(6), |r, a| {
+                Node::new(Vec3::ZERO, Slot::Hair, h.hold())
+                    .cloth(a * 0.01, r as f32 * 0.009)
+                    .panels(0.004 * phase.sin() - 0.003, -0.2)
+                    .snow(0.55)
+            });
+        }
+        m.add(&s);
+        return;
+    }
     let count = match m.detail {
         Detail::Close | Detail::Near => 96,
         Detail::Middle => 40,
@@ -361,19 +499,11 @@ fn curls(m: &mut Maker<'_>) {
         let t = (i as f32 + 0.5) / count as f32;
         let lon = i as f32 * 2.399_963;
         let wide = noise(Vec2::new(i as f32 * 1.7, 3.));
-        let (p, r) = if hat {
-            // Under the edge of the hat, from temple to temple.
-            let lon = PI + (t * 2. - 1.) * 1.95;
-            let y = mix(0.028, -0.024, (i % 3) as f32 / 2.) - 0.01 * wide;
-            let p = Vec3::new(lon.sin() * 0.092, y, lon.cos() * 0.104);
-            (p, mix(0.015, 0.021, wide))
-        } else {
-            let lat = mix(-0.55, 1.45, t.powf(0.8));
-            if lat < 0.50 && fold(lon).abs() < 1.15 {
-                continue;
-            }
-            (dome.at(lon, lat), mix(0.021, 0.030, wide))
-        };
+        let lat = mix(-0.55, 1.45, t.powf(0.8));
+        if lat < 0.50 && fold(lon).abs() < 1.15 {
+            continue;
+        }
+        let (p, r) = (dome.at(lon, lat), mix(0.021, 0.030, wide));
         let size = r * h.size * if m.small() { 1. } else { 1.4 };
         let turn = Quat::from_rotation_y(lon);
         s.lump(h.to(p), turn, Vec3::splat(size), 1., [5, 8], |u| {
@@ -398,7 +528,12 @@ fn locs(m: &mut Maker<'_>) {
     for i in 0..count {
         let u = i as f32 / (count - 1) as f32 * 2. - 1.;
         let lon = PI + u * 1.72;
-        let long = mix(0.26, 0.33, noise(Vec2::new(i as f32 * 2.3, 1.)));
+        let length = if m.choice(Part::Pack).style != 0 {
+            0.195
+        } else {
+            0.29
+        };
+        let long = length + 0.036 * (noise(Vec2::new(i as f32 * 2.3, 1.)) * 2. - 1.);
         let (si, co) = lon.sin_cos();
         let path: Vec<_> = (0..rows)
             .map(|k| {

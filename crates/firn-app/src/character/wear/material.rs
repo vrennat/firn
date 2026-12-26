@@ -99,7 +99,7 @@ impl Material {
             Weave::Knit => (0.04, 0.003, 0.28, 0.),
             Weave::Fleece => (0.02, 0.004, 0.32, 0.0016),
             Weave::Leather => (0.3, 0.004, 0.08, 0.0014),
-            Weave::Skin => (0.22, 0., 0.15, 0.),
+            Weave::Skin => (0.15, 0., 0.025, 0.),
             Weave::Hair => (0.35, 0., 0.3, 0.),
             Weave::Mirror => (1., 0., 0., 0.),
         };
@@ -129,6 +129,11 @@ impl Material {
     /// to `front`. The sign of the size tells the shader.
     pub fn fit_flat(&mut self, back: f32, front: f32) {
         self.span = [back, front, -0.65, self.span[3]];
+    }
+
+    #[cfg(test)]
+    pub(super) fn uses_topsheet(&self) -> bool {
+        self.span[2] < 0.
     }
 
     /// The three colours of a choice, laid out in its pattern.

@@ -26,10 +26,11 @@ impl Head {
         #[rustfmt::skip]
         let rows = [
             // y       z       side   front  back   square
-            (-0.056, 0.012, 0.028, 0.060, 0.050, 1.0),
-            (-0.044, 0.006, 0.043, 0.078, 0.058, 0.95),
-            (-0.020, 0.000, 0.057, 0.088, 0.070, 0.92),
-            ( 0.015, 0.000, 0.066, 0.089, 0.084, 0.92),
+            (-0.053, 0.013, 0.026, 0.056, 0.050, 1.0),
+            (-0.044, 0.006, 0.040, 0.074, 0.058, 0.96),
+            (-0.024, 0.000, 0.055, 0.084, 0.070, 0.94),
+            (-0.006, 0.000, 0.062, 0.088, 0.079, 0.94),
+            ( 0.015, 0.000, 0.065, 0.087, 0.084, 0.98),
             ( 0.050, 0.000, 0.072, 0.086, 0.094, 0.92),
             ( 0.085, 0.000, 0.076, 0.091, 0.100, 0.94),
             ( 0.120, 0.000, 0.076, 0.089, 0.100, 0.97),
@@ -52,7 +53,7 @@ impl Head {
                         side: side
                             * (1.
                                 + 0.08 * girth * step(0.075, -0.025, y)
-                                + 0.07 * frame * step(0.01, -0.05, y)),
+                                + 0.10 * frame * step(0.025, -0.04, y)),
                         front,
                         back,
                         square: square - 0.075 * frame * step(0.04, -0.02, y),
@@ -91,30 +92,37 @@ impl Head {
             let nose = curve(
                 &[
                     (0.005, 0.),
-                    (0.016, 0.004),
-                    (0.024, 0.021),
+                    (0.016, 0.006),
+                    (0.022, 0.018),
+                    (0.028, 0.021),
                     (0.034, 0.019),
                     (0.062, 0.006),
                     (0.080, 0.),
                 ],
                 y,
             );
-            let wide = 0.009 + 0.004 * step(0.05, 0.022, y);
+            let wide = 0.010 + 0.003 * step(0.05, 0.022, y);
             p.z += nose * bump(0., wide);
             let pair = |at: f32, width| bump(at, width) + bump(-at, width);
             let band = |at: f32, width| step(width, 0., (y - at).abs());
-            p.z += 0.006 * band(0.023, 0.010) * pair(0.012, 0.006);
+            p.z += 0.008 * band(0.024, 0.011) * pair(0.013, 0.006);
+            p.z -= 0.0018 * band(0.018, 0.012) * pair(0.020, 0.005);
+            p.z += 0.0017 * band(0.010, 0.013) * pair(0.005, 0.003);
             // Cheekbones support the lower lid. Round the lid back into
             // the socket so there is no gap at the corner in profile.
-            p.z += 0.005 * band(0.037, 0.03) * pair(0.042, 0.019);
-            p.z -= 0.007 * band(0.066, 0.022) * pair(0.031, 0.019);
-            p.z += 0.005 * band(0.065, 0.013) * pair(0.031, 0.014);
-            p.z += 0.004 * band(0.086, 0.016) * pair(0.028, 0.025);
-            let mouth = -0.006 + 0.005 * (x / 0.024).powi(2).min(1.);
-            p.z +=
-                0.004 * (band(mouth - 0.004, 0.006) + band(mouth + 0.003, 0.006)) * bump(0., 0.020);
-            p.z -= 0.0015 * band(mouth, 0.006) * pair(0.024, 0.006);
-            p.z += 0.005 * band(-0.036, 0.017) * bump(0., 0.021);
+            p.z += 0.007 * band(0.041, 0.034) * pair(0.043, 0.023);
+            p.z -= 0.009 * band(0.066, 0.023) * pair(0.031, 0.022);
+            p.z += 0.006 * band(0.064, 0.014) * pair(0.031, 0.015);
+            p.z += 0.005 * band(0.084, 0.016) * pair(0.026, 0.024);
+            // Resting lips and chin. Keep the corners in register with
+            // complexion() in skier.wgsl, which works in millimetres.
+            let u = (x / 0.025).clamp(-1., 1.);
+            let mouth = -0.007 + 0.0012 * u * u + 0.0007 * u;
+            p.z += 0.003 * band(mouth, 0.019) * bump(0., 0.025);
+            p.z += 0.004 * band(mouth + 0.003, 0.007) * pair(0.007, 0.010);
+            p.z += 0.004 * band(mouth - 0.004, 0.007) * bump(0., 0.016);
+            p.z -= 0.002 * band(mouth, 0.009) * pair(0.025, 0.006);
+            p.z += 0.006 * band(-0.035, 0.016) * bump(0., 0.023);
         }
         p
     }
@@ -125,7 +133,7 @@ pub(super) fn head(m: &mut Maker<'_>, eyes: bool) {
     let h = Head::new(m);
     let mut s = Surface::default();
     let (rows, cols) = if m.small() {
-        (m.n(36), m.n(44))
+        (m.n(41), m.n(50))
     } else {
         (m.n(26), m.n(36))
     };

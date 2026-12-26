@@ -143,8 +143,9 @@ fn goggles(m: &mut Maker<'_>, g: &Goggles, up: bool) {
     lens.cap(&inner, tilt * Vec3::Z, 0.0002);
     s.join(&lens);
     // The strap goes around whatever is on the head, or under the hood.
-    let hidden = m.choice(Part::Headwear).style == headwear::HOOD && !up;
-    let n = m.n(27);
+    let head = m.choice(Part::Headwear).style;
+    let hidden = head == headwear::HOOD && !up;
+    let n = m.n(35).max(17);
     let start = if up { 0.80 } else { 0.86 };
     let path: Vec<_> = (0..n)
         .map(|i| {
@@ -154,14 +155,20 @@ fn goggles(m: &mut Maker<'_>, g: &Goggles, up: bool) {
             let near = step(start + 0.55, start, away);
             let back = step(1.2, 2.8, away);
             let lat = if up {
-                mix(0.62 * away.cos().max(0.), -0.10, back)
+                let raised = mix(0.62 * away.cos().max(0.), -0.10, back);
+                // Keep the strap up on the folded brim at the temple.
+                if matches!(head, 2 | 3) {
+                    raised.max(dome.level(headwear::knit_edge(lon) + 0.022))
+                } else {
+                    raised
+                }
             } else {
                 dome.level(mix(g.middle.y, g.middle.y - 0.012, back))
             };
             let (at, out) = (dome.at(lon, lat), dome.out(lon, lat));
             let side = if t < 0. { FRAC_PI_2 } else { -FRAC_PI_2 };
             let hinge = outline(side, 1., g.rim * 0.6, g.deep * 0.5);
-            let p = (at + out * 0.0035).lerp(hinge, near * near);
+            let p = (at + out * 0.0015).lerp(hinge, near * near);
             (h.to(p), out)
         })
         .collect();

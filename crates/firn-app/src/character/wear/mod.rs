@@ -214,8 +214,8 @@ impl Maker<'_> {
             *high = high.max(v.position[1]);
         }
         let [tail, tip] = [self.ski.tail() as f32, self.ski.tip() as f32];
-        for (material, (low, high)) in self.table.iter_mut().zip(spans) {
-            if high < 0.1 {
+        for (slot, (material, (low, high))) in self.table.iter_mut().zip(spans).enumerate() {
+            if slot == Slot::SkiTop as usize {
                 material.fit_flat(tail, tip);
             } else if low < high {
                 material.fit(low, high);

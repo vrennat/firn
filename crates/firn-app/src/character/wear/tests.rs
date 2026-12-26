@@ -693,3 +693,126 @@ fn the_harness_stays_on_top_of_the_jacket_and_bib() {
         }
     }
 }
+
+fn lodge() -> Look {
+    presets()
+        .iter()
+        .find(|p| p.name == "Lodge Classic")
+        .unwrap()
+        .look
+}
+
+/// Cast from behind the shoulders toward the posed jacket. Measuring in
+/// the chest frame also catches a turned head pulling the nape forward.
+fn tail_clearance(mesh: &SkinMesh, pose: &SkinPose) -> Option<f32> {
+    let rig = Rig::new(pose);
+    let mut worn = mesh.clone();
+    for v in &mut worn.vertices {
+        let p = Vec3::from_array(v.position);
+        v.position = rig.moved(v.joints, v.weights, p, Vec3::Y).0.to_array();
+    }
+    let back = pose.bones[Bone::Spine3.idx()].transform_vector3(Vec3::NEG_Z);
+    let mut jacket = Cloth::new(&worn, &[Slot::Jacket, Slot::Hood], 0.44);
+    // Cloth::over normally casts from the inside out.
+    for (tri, _) in &mut jacket.faces {
+        tri.swap(0, 2);
+    }
+    worn.vertices
+        .iter()
+        .filter(|v| {
+            v.slot[0] == Slot::Hair as u8
+                && v.joints
+                    .iter()
+                    .any(|&b| b == Bone::Hair1 as u8 || b == Bone::Hair2 as u8)
+        })
+        .filter_map(|v| {
+            let p = Vec3::from_array(v.position);
+            let (distance, _, _) = jacket.over(p + back * 0.28, -back)?;
+            Some(distance - 0.28)
+        })
+        .min_by(f32::total_cmp)
+}
+
+#[test]
+fn lodge_tail_clears_the_back_of_the_jacket() {
+    use crate::character::model::Model;
+    let look = lodge();
+    let mut model = Model::new(SkiPreset::AllMountain);
+    let mut poses = Vec::new();
+    for frame in 0..=96 {
+        let shown = model.show(&look, 1. / 60., DVec3::ZERO, 0.);
+        if frame % 16 == 0 {
+            poses.push(shown.pose);
+        }
+    }
+    let show = poses.len();
+    let motion = extreme(look.body);
+    poses.extend(motion.skiing);
+    poses.extend(motion.flying.into_iter().take(5));
+    let ski = SkiShape::preset(SkiPreset::AllMountain);
+    let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
+    for detail in [Detail::Close, Detail::Near] {
+        let (mesh, _) = build(&look, &skeleton, &ski, detail, false);
+        let mut over_back = 0;
+        for (i, pose) in poses.iter().enumerate() {
+            if let Some(gap) = tail_clearance(&mesh, pose) {
+                over_back += 1;
+                assert!(gap > 0., "{detail:?} pose {i} tail to jacket {gap}");
+            } else {
+                // At speed it can swing out to the side of the body.
+                assert!(i >= show, "missed the back in the wardrobe");
+            }
+        }
+        assert!(over_back > poses.len() / 2);
+    }
+}
+
+#[test]
+fn lodge_strap_sits_outside_the_knit_cuff() {
+    for detail in [Detail::Close, Detail::Near] {
+        let (mesh, _) = made(&lodge(), detail);
+        let hat = Cloth::new(&mesh, &[Slot::Head], 0.08);
+        let strap: Vec<_> = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.slot[0] == Slot::Strap as u8)
+            .collect();
+        let mut least = f32::INFINITY;
+        let mut hits = 0;
+        // The first of the three strips is the outer face. Its span
+        // between vertices can cut the brim even when the ends clear.
+        for segment in strap[..strap.len() / 3].windows(4).step_by(2) {
+            let pt = segment
+                .iter()
+                .map(|v| Vec3::from_array(v.position))
+                .sum::<Vec3>()
+                * 0.25;
+            if pt.z > -0.015 {
+                continue;
+            }
+            let out = Vec3::new(pt.x, 0., pt.z).normalize();
+            if let Some((hit, _, _)) = hat.over(pt - out * 0.04, out) {
+                least = least.min(0.04 - hit);
+                hits += 1;
+            }
+        }
+        assert!(hits >= 6 && least > 0., "goggle strap under beanie {least}");
+    }
+}
+
+#[test]
+fn only_the_ski_tops_receive_the_topsheet_graphic() {
+    let look = lodge();
+    for preset in SkiPreset::ALL {
+        let ski = SkiShape::preset(preset);
+        let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
+        let (_, table) = build(&look, &skeleton, &ski, Detail::Close, true);
+        for (slot, material) in table.iter().enumerate() {
+            assert_eq!(
+                material.uses_topsheet(),
+                slot == Slot::SkiTop as usize,
+                "{preset:?} slot {slot}"
+            );
+        }
+    }
+}

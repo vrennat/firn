@@ -499,38 +499,48 @@ fn poles_ride_clear_of_the_snow_until_one_is_dragged() {
 /// with both tips in the snow.
 #[test]
 fn a_push_drives_both_hands_past_the_hips() {
-    let mut s = on_snow(0.);
-    s.velocity = DVec3::Z * 2.;
-    let mut anim = Animator::new(&CharacterTuning::default());
-    for _ in 0..60 {
-        anim.update(&s, &flat());
-    }
-    let mut seen = vec![];
-    for i in 1..=30 {
-        s.control.stroke = f64::from(i) / 30.;
-        let pose = anim.update(&s, &flat());
-        let skel = anim.skeleton();
-        let at = |bone| skel.world_bone_position(bone, pose.origin, &pose.bones);
-        let hips = at(Bone::Pelvis).z;
-        let hands = [Bone::HandL, Bone::HandR].map(|hand| at(hand).z - hips);
-        let tips = [Bone::PoleL, Bone::PoleR].map(|pole| {
-            (at(pole) - skel.world_bone_rotation(pole, &pose.bones) * DVec3::Y * skel.pole_len).y
-        });
-        seen.push((hands, tips));
-    }
-    let (first, last) = (seen[4], seen[29]);
-    println!(
-        "hands from {:.2?} to {:.2?} m ahead of the hips",
-        first.0, last.0
-    );
-    for side in 0..2 {
-        assert!(first.0[side] > 0.25 && last.0[side] < 0.0);
-        for (_, tips) in &seen[5..] {
-            assert!(
-                tips[side].abs() < 0.03,
-                "tip {:.3} m off the snow",
-                tips[side]
-            );
+    for hz in [30, 60, 120] {
+        let frame = AnimView {
+            dt: 1. / f64::from(hz),
+            ..flat()
+        };
+        for speed in [0., 2., 6.] {
+            let mut s = on_snow(0.);
+            s.velocity = DVec3::Z * speed;
+            let mut anim = Animator::new(&CharacterTuning::default());
+            for _ in 0..hz {
+                anim.update(&s, &frame);
+            }
+            for i in 1..=hz / 2 {
+                s.control.stroke = 2. * f64::from(i) / f64::from(hz);
+                let pose = anim.update(&s, &frame);
+                let skel = anim.skeleton();
+                let at = |bone| skel.world_bone_position(bone, pose.origin, &pose.bones);
+                for (hand, pole) in [(Bone::HandL, Bone::PoleL), (Bone::HandR, Bone::PoleR)] {
+                    let ahead = at(hand).z - at(Bone::Pelvis).z;
+                    if i == (hz + 6) / 12 {
+                        assert!(
+                            ahead > 0.25,
+                            "{hand:?} reach {ahead} m at {speed} m/s, {hz} Hz"
+                        );
+                    }
+                    if i == hz / 2 {
+                        assert!(
+                            ahead < 0.,
+                            "{hand:?} finish {ahead} m at {speed} m/s, {hz} Hz"
+                        );
+                    }
+                    // The first 100 ms are the swing down into contact.
+                    if i * 10 >= hz {
+                        let axis = skel.world_bone_rotation(pole, &pose.bones) * DVec3::Y;
+                        let tip = at(pole) - axis * skel.pole_len;
+                        assert!(
+                            tip.y.abs() < 0.006,
+                            "{pole:?} tip {tip:?} at {speed} m/s, {hz} Hz frame {i}"
+                        );
+                    }
+                }
+            }
         }
     }
 }
