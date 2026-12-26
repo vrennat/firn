@@ -14,7 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub enum Msg {
     Line(String),
-    Run(u64, String),
+    /// The time in the session, the time of day, and what was started.
+    Run(u64, u64, String),
     Frame(Frame),
     Mark(u64, Arc<std::sync::OnceLock<(String, String)>>),
     Save(Box<Note>, Option<mpsc::SyncSender<bool>>),
@@ -32,14 +33,16 @@ pub struct Sink {
 
 static CURRENT: Mutex<Weak<Sink>> = Mutex::new(Weak::new());
 
+pub fn unix_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.unwrap_or_default().as_millis() as u64
+}
+
 impl Sink {
     pub fn start(root: PathBuf, header: String) -> (Arc<Self>, std::thread::JoinHandle<()>) {
         let (wake, rx) = mpsc::sync_channel(1);
         let queue = Arc::new(Mutex::new(VecDeque::with_capacity(1024)));
-        let unix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let unix = unix_ms();
         let dropped = Arc::new(AtomicU64::new(0));
         let sink = Arc::new(Self {
             wake,
@@ -245,11 +248,12 @@ fn write_session(
         let mut clean = false;
         match msg {
             Msg::Line(s) => out.push_str(&s),
-            Msg::Run(ms, tail) => {
+            Msg::Run(ms, day, tail) => {
                 tracker.start_run(&run, &mut out);
                 // The queue can contain several starts by the time we get here.
-                // Match on the start clock, allowing for rounding each time to ms.
-                let latest = format!("run-{}.csv", unix + ms + 1);
+                // Files are named by the time of day. The clock of the session cannot
+                // stand in for it, as it stops while a laptop sleeps.
+                let latest = format!("run-{day}.csv");
                 run = names(&root.join("runs"), "run-", ".csv")
                     .into_iter()
                     .rfind(|file| file <= &latest)
@@ -347,6 +351,38 @@ fn errors_survive_frame_backlog() {
         sink.queue.lock().unwrap().back(),
         Some(Msg::Line(_))
     ));
+}
+
+#[test]
+fn a_run_after_the_laptop_slept_is_found() {
+    let root = std::env::temp_dir().join(format!("firn-slept-{}", std::process::id()));
+    fs::create_dir_all(root.join("runs")).unwrap();
+    let slept = 8 * 3_600_000;
+    for day in [1_000_000, 1_060_000 + slept, 1_090_000 + slept] {
+        fs::write(root.join(format!("runs/run-{day}.csv")), "").unwrap();
+    }
+    // The third had started by the time the second was looked for.
+    let starts = [(0, 1_000_000), (60_000, 1_060_000 + slept)];
+    write_session(
+        root.clone(),
+        1_000_000,
+        String::new(),
+        starts
+            .map(|(ms, day)| Msg::Run(ms, day, String::new()))
+            .into_iter(),
+        Arc::default(),
+    );
+    let log = fs::read_dir(root.join("sessions")).unwrap().flatten();
+    let log = log
+        .map(|f| fs::read_to_string(f.path()).unwrap())
+        .collect::<String>();
+    for (ms, day) in starts {
+        assert!(
+            log.contains(&format!("{ms} run file=run-{day}.csv")),
+            "{log}"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

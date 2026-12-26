@@ -229,12 +229,11 @@ fn detail(out: &mut String, e: Event, events: &[Event], offscreen: bool) {
 }
 
 fn volume(out: &mut String, e: Event, events: &[Event]) {
-    // The poll can arrive just after the first late frame.
-    let stretch = events.iter().find(|s| {
-        s.kind == "slow_stretch"
-            && s.start().abs_diff(e.ms) <= 500
-            && s.ms >= e.ms.saturating_sub(200)
-    });
+    // The poll can arrive just after the first late frame, and one press after another
+    // makes one long stretch.
+    let stretch = events
+        .iter()
+        .find(|s| s.kind == "slow_stretch" && s.start() <= e.ms + 500 && s.ms + 200 >= e.ms);
     let (start, end) = stretch.map_or((e.ms.saturating_sub(200), e.ms.saturating_add(200)), |s| {
         (s.start(), s.ms)
     });

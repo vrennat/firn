@@ -99,6 +99,7 @@ impl Tracker {
         self.learned = 0;
         self.usual = 0.;
         self.last = None;
+        self.reports = 0;
     }
 
     pub fn record(&mut self, f: Frame, run: &str, out: &mut String) {
