@@ -404,7 +404,7 @@ fn clinging(n: vec3f, v: vec3f, s: vec3f, lit: f32, open: f32, thick: f32) -> ve
     let ndl = dot(n, sun);
     let direct = frame.direct.rgb * sunOn(ndl) * lit;
     let ibl = envDiffuse(n) * .68;
-    let sky = mix(frame.ambient.rgb * max(skyOn(n), .12) + vec3f(.16, .20, .25) * (.82 - .32 * n.y) * daylight(), ibl, .48);
+    let sky = mix(frame.ambient.rgb * skyOn(n) + vec3f(.16, .20, .25) * (.82 - .32 * n.y) * daylight(), ibl, .48);
     // Soft backlit icy-cyan subsurface glow through thin powder edges on shoulders & knees.
     let sss = vec3f(.48, .82, 1.0) * pow(saturate(dot(v, -sun)), 2.5) * (.08 + .16 * lit) * (1. - .45 * thick) * daylight();
     // Crisp micro-crystal snow glint in direct sunlight.

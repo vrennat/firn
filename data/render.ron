@@ -1,7 +1,7 @@
 (
  sun: (-0.88, 0.22, 0.32),
  direct: (1.09, 0.93, 0.67),
- ambient: (0.115, 0.172, 0.30),
+ ambient: (0.093, 0.173, 0.372),
  sparkle: 12.0, fog: 0.00043,
  threshold: 1.38, bloom: 0.115, streak: 0.07, radius: 1.05,
  exposure: 1.29, saturation: 1.04, contrast: 1.05, vignette: 0.23,

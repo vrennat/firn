@@ -119,7 +119,11 @@ fn sunOn(facing: f32) -> f32 {
 // from above, so that bumps also show in shade and under cloud.
 fn skyOn(n: vec3f) -> f32 {
     let bounce = dot(n, normalize(vec3f(-frame.sun.x, .85, -frame.sun.z)));
-    return .27 + .24 * n.y + .84 * bounce;
+    let share = .27 + .24 * n.y + .84 * bounce;
+    // A wall that faces the sun still sees half the sky and the snow at its foot. Without
+    // an end the sum falls below nothing there, and shade on it turns olive.
+    let k = saturate(.5 + (share - .34) / .7);
+    return mix(.34, share, k) + .35 * k * (1. - k);
 }
 // The sun mirrored in the snow. `facing` is the cosine between the slope and
 // the direction half way from the eye to the sun, `patches` a noise from 0 to 1.
