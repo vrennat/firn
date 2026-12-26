@@ -6,7 +6,7 @@ use crate::park::Plan;
 use crate::rails::Placed;
 use crate::sample::{Sample, sample};
 use crate::scenery::Scenery;
-use firn_sim::math::lerp;
+use firn_sim::math::{hypot, lerp};
 use firn_sim::transition::{self, Shapes};
 use serde::Deserialize;
 use std::sync::{Arc, LazyLock};
@@ -496,7 +496,7 @@ impl Mountain {
     pub fn grain(&self, x: f64, z: f64) -> (f64, f64) {
         if let Ground::Ridge(r) = &self.ground {
             let (dx, dz) = (r.piste_x(z + 1.) - r.piste_x(z - 1.), 2.);
-            let length = dx.hypot(dz);
+            let length = hypot(dx, dz);
             return (dx / length, dz / length);
         }
         let mut best = (f64::MAX, (0., 1.));
@@ -506,10 +506,10 @@ impl Mountain {
         let lines = drops.map(|d| &d.line).chain(ways.map(|w| &w.path));
         for (a, b) in first.chain(lines.flat_map(|l| l.windows(2).map(|p| (p[0], p[1])))) {
             let (dx, dz) = (b.0 - a.0, b.1 - a.1);
-            let length = dx.hypot(dz);
+            let length = hypot(dx, dz);
             let t = ((x - a.0) * dx + (z - a.1) * dz) / (length * length);
             let t = t.clamp(0., 1.);
-            let off = (a.0 + t * dx - x).hypot(a.1 + t * dz - z);
+            let off = hypot(a.0 + t * dx - x, a.1 + t * dz - z);
             if off < best.0 {
                 best = (off, (dx / length, dz / length));
             }
@@ -534,7 +534,7 @@ impl Mountain {
         let part: Vec<_> = self.route(jump.line).skip(from).take(41).collect();
         let (a, b) = (part[0], part[part.len() - 1]);
         let (x, z) = part[jump.at - from];
-        let length = (b.0 - a.0).hypot(b.1 - a.1);
+        let length = hypot(b.0 - a.0, b.1 - a.1);
         let (dx, dz) = ((b.0 - a.0) / length, (b.1 - a.1) / length);
         ((x + dz * jump.side, z - dx * jump.side), (dx, dz))
     }
@@ -556,7 +556,7 @@ pub(crate) fn metres(at: (f64, f64), line: &[(f64, f64)]) -> impl Iterator<Item 
     line.iter().flat_map(move |&(x, z)| {
         let (a, b) = prev;
         prev = (x, z);
-        let steps = (x - a).hypot(z - b).ceil() as usize;
+        let steps = hypot(x - a, z - b).ceil() as usize;
         (1..=steps).map(move |k| {
             let t = k as f64 / steps as f64;
             (lerp(a, x, t), lerp(b, z, t))

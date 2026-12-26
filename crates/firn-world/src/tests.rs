@@ -1,6 +1,6 @@
 use super::*;
 use firn_sim::{
-    math::Pcg32,
+    math::{Pcg32, atan},
     snow::{SnowPreset, SnowTuning},
     weather::{BasePack, WeatherPreset},
 };
@@ -235,7 +235,7 @@ fn check_graded(w: &World, drop: usize) {
             let at = o.position;
             wrong.insert(format!("something stands at {:.0}, {:.0}", at.x, at.z));
         });
-        let fall = ((y[k] - y[k + 20]) / 20.).atan().to_degrees();
+        let fall = atan((y[k] - y[k + 20]) / 20.).to_degrees();
         if fall > high + 8. || fall < low - 9. {
             wrong.insert(format!("it falls {fall:.0} degrees at {k} m"));
         }

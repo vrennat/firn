@@ -13,7 +13,6 @@ fit = ["dep:tiff"]
 [dependencies]
 firn-sim.workspace = true
 glam.workspace = true
-libm.workspace = true
 serde.workspace = true
 ron.workspace = true
 tiff = { workspace = true, optional = true }

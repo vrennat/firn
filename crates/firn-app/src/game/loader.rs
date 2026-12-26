@@ -366,6 +366,21 @@ fn cache_dir() -> std::path::PathBuf {
     {
         return std::path::PathBuf::from(home).join("Library/Caches/local.firn.ski");
     }
+    // A desktop starts a program wherever it likes too. Only a packaged one knows its commit.
+    #[cfg(not(target_os = "macos"))]
+    if option_env!("FIRN_COMMIT").is_some() {
+        let set = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+        let user = |name| set(name).map(std::path::PathBuf::from);
+        let dir = if cfg!(windows) {
+            user("LOCALAPPDATA").map(|dir| dir.join("Firn/cache"))
+        } else {
+            (user("XDG_CACHE_HOME").or_else(|| Some(user("HOME")?.join(".cache"))))
+                .map(|dir| dir.join("firn"))
+        };
+        if let Some(dir) = dir {
+            return dir;
+        }
+    }
     "cache".into()
 }
 

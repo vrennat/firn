@@ -1,9 +1,9 @@
 //! The system clipboard, for the text codes of skiers. Only what the player
 //! asks for with a button or key goes in or out.
 
-/// The most that is ever read, bytes. A code has 57.
-#[cfg(target_os = "macos")]
-const MOST: u64 = 4096;
+/// The most that is ever read, letters. A code has 57.
+#[cfg(not(target_arch = "wasm32"))]
+const MOST: usize = 4096;
 
 /// Puts `text` on the clipboard. False if there is none.
 #[cfg(target_os = "macos")]
@@ -34,7 +34,7 @@ pub fn paste() -> Option<String> {
     let mut text = vec![];
     if let Some(pipe) = tool.stdout.take() {
         // With the pipe closed again, the tool ends however much is left.
-        pipe.take(MOST).read_to_end(&mut text).ok()?;
+        pipe.take(MOST as u64).read_to_end(&mut text).ok()?;
     }
     tool.wait().ok()?;
     let text = String::from_utf8_lossy(&text).trim().to_owned();
@@ -59,12 +59,27 @@ fn ask(question: &str, text: &str) -> Option<String> {
         .ok()?
 }
 
+/// On Linux a text is only there while the program it came from answers for it, so this
+/// stays open.
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-pub fn copy(_text: &str) -> bool {
-    false
+fn with<T>(what: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Option<T> {
+    use std::sync::{Mutex, PoisonError};
+    static OPEN: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if open.is_none() {
+        *open = arboard::Clipboard::new().ok();
+    }
+    what(open.as_mut()?).ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+pub fn copy(text: &str) -> bool {
+    with(|c| c.set_text(text)).is_some()
 }
 
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 pub fn paste() -> Option<String> {
-    None
+    let text: String = (with(|c| c.get_text())?.chars()).take(MOST).collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }

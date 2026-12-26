@@ -93,7 +93,7 @@ impl Game {
         let instance = wgpu::Instance::default();
         let surface = instance
             .create_surface(window.clone())
-            .map_err(|e| format!("failed to create WebGPU surface: {e}"))?;
+            .map_err(|e| crate::render::no_card(format!("failed to create WebGPU surface: {e}")))?;
         let gpu = Gpu::try_new(&instance, Some(&surface)).await?;
         let max_dim = gpu.device.limits().max_texture_dimension_2d.max(1);
         let size = window.inner_size();
@@ -149,8 +149,14 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         let file_storage = crate::settings::FileStorage::platform_default();
         #[cfg(not(target_arch = "wasm32"))]
-        let logbook =
-            crate::logbook::Logbook::open_windowed(&file_storage, &window, &cfg, &session, refresh);
+        let logbook = crate::logbook::Logbook::open_windowed(
+            &file_storage,
+            &window,
+            &gpu.adapter,
+            &cfg,
+            &session,
+            refresh,
+        );
         window.request_redraw();
         Ok(Self {
             window,
@@ -231,7 +237,18 @@ impl Game {
         }
     }
 
+    /// Whether there is nothing to draw on. A window that Windows has minimised has no size.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn gone(&self) -> bool {
+        let size = self.window.inner_size();
+        size.width == 0 || size.height == 0
+    }
+
     fn resize(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.gone() {
+            return;
+        }
         let max_dim = self.gpu.device.limits().max_texture_dimension_2d.max(1);
         let size = self.window.inner_size();
         self.cfg.width = size.width.clamp(1, max_dim);
@@ -296,6 +313,12 @@ impl Game {
         if !unlimited {
             self.window.request_redraw();
         }
+        // Out of sight nothing waits for the screen: do not run in circles.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.gone() {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let asked = now();
         #[cfg(not(target_arch = "wasm32"))]
@@ -320,7 +343,7 @@ impl Game {
                 self.resize();
                 return;
             }
-            // Out of sight nothing waits for the screen: do not run in circles.
+            // The same, as a Mac says it.
             #[cfg(not(target_arch = "wasm32"))]
             Frame::Occluded => {
                 std::thread::sleep(std::time::Duration::from_millis(16));
@@ -396,8 +419,11 @@ impl Game {
 
         let dt = self.clock.step(dt);
 
+        // The other systems tell when it changes, see `window_event`.
         #[cfg(target_os = "macos")]
-        self.input.release_lost_shift();
+        if !crate::controls::macos::shift_held() {
+            self.input.release_lost_shift();
+        }
         let had_pad =
             self.input.last_device() == InputDevice::Gamepad && self.input.gamepad_connected();
         let (mut sim_input, mut look, mut actions) = self.input.poll_frame(
@@ -475,15 +501,13 @@ impl Game {
         // Feed controller status and prompt glyph style into the session.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let name = self.haptics.sink().device_name();
-            #[cfg(target_os = "macos")]
-            let name = self
-                .input
-                .mac_pad_name()
-                .or(name)
+            let name = (self.input.pad_name())
+                .or_else(|| self.haptics.sink().device_name().map(str::to_owned))
                 .filter(|_| self.input.gamepad_connected());
-            let style = name.map_or(PadStyle::Xbox, PadStyle::from_controller_name);
-            self.session.set_controller(name, style);
+            let style = name
+                .as_deref()
+                .map_or(PadStyle::Xbox, PadStyle::from_controller_name);
+            self.session.set_controller(name.as_deref(), style);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -829,6 +853,9 @@ struct App {
     started: bool,
     #[cfg(not(target_arch = "wasm32"))]
     net: Option<crate::net::Net>,
+    /// Why there is no game to play.
+    #[cfg(not(target_arch = "wasm32"))]
+    trouble: Option<String>,
 }
 
 impl App {
@@ -876,6 +903,19 @@ impl ApplicationHandler for App {
         let attrs = Window::default_attributes().with_title("Firn");
         #[cfg(not(target_arch = "wasm32"))]
         let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+        // The program itself has the picture, if `packaging/windows` built it.
+        #[cfg(windows)]
+        let attrs = {
+            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+            let icon = || winit::window::Icon::from_resource(1, None).ok();
+            (attrs.with_window_icon(icon())).with_taskbar_icon(icon())
+        };
+        // By this name a desktop finds `firn.desktop`, and the picture in it.
+        #[cfg(target_os = "linux")]
+        let attrs = {
+            use winit::platform::x11::WindowAttributesExtX11;
+            attrs.with_name("firn", "firn")
+        };
         #[cfg(target_arch = "wasm32")]
         let attrs = {
             use wasm_bindgen::JsCast;
@@ -892,13 +932,26 @@ impl ApplicationHandler for App {
                 .with_canvas(canvas)
                 .with_prevent_default(false)
         };
-        let window = Arc::new(el.create_window(attrs).unwrap());
+        #[cfg(target_arch = "wasm32")]
+        let window = el.create_window(attrs).unwrap();
+        #[cfg(not(target_arch = "wasm32"))]
+        let window = match el.create_window(attrs) {
+            Ok(window) => window,
+            Err(why) => {
+                self.trouble = Some(format!("It could not open a window.\n\n{why}"));
+                el.exit();
+                return;
+            }
+        };
+        let window = Arc::new(window);
         let slot = self.game.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let smoke = self.smoke.is_some();
         #[cfg(not(target_arch = "wasm32"))]
         let net = self.net.take();
         let choice = self.choice.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let trouble = &mut self.trouble;
         let init = async move {
             match Game::new(window, choice).await {
                 Ok(game) => {
@@ -920,7 +973,10 @@ impl ApplicationHandler for App {
                     #[cfg(target_arch = "wasm32")]
                     crate::web_runtime::report_error(&err);
                     #[cfg(not(target_arch = "wasm32"))]
-                    panic!("{err}");
+                    {
+                        *trouble = Some(err);
+                        el.exit();
+                    }
                 }
             }
         };
@@ -936,6 +992,11 @@ impl ApplicationHandler for App {
                 g.shutdown();
             }
             el.exit();
+            return;
+        }
+        // On Linux a key that is down when the window gets the focus comes as pressed anew.
+        if matches!(&event, WindowEvent::KeyboardInput { event, is_synthetic: true, .. } if event.state.is_pressed())
+        {
             return;
         }
         let mut guard = self.game.borrow_mut();
@@ -1007,6 +1068,10 @@ impl ApplicationHandler for App {
                         engine.set_paused(true);
                     }
                 }
+            }
+            #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+            WindowEvent::ModifiersChanged(held) if !held.state().shift_key() => {
+                g.input.release_lost_shift();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
@@ -1087,12 +1152,16 @@ fn report(frames: &[f64]) {
 }
 
 pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::logbook::install_panic_hook();
     // Before there is a window, so that what goes wrong can be read.
     #[cfg(not(target_arch = "wasm32"))]
     let net = choice.way.as_ref().map(crate::net::Net::open).transpose()?;
-    let el = EventLoop::new().map_err(|e| e.to_string())?;
+    let el = EventLoop::new().map_err(|e| {
+        if cfg!(target_os = "linux") {
+            format!("It found no desktop. It needs X11, or Wayland with XWayland.\n\n{e}")
+        } else {
+            e.to_string()
+        }
+    })?;
     let app = App {
         #[cfg(not(target_arch = "wasm32"))]
         net,
@@ -1102,11 +1171,14 @@ pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
         #[cfg(not(target_arch = "wasm32"))]
         frames: Default::default(),
         started: false,
+        #[cfg(not(target_arch = "wasm32"))]
+        trouble: None,
     };
     #[cfg(not(target_arch = "wasm32"))]
     {
         let mut app = app;
-        el.run_app(&mut app).map_err(|e| e.to_string())
+        el.run_app(&mut app).map_err(|e| e.to_string())?;
+        app.trouble.map_or(Ok(()), Err)
     }
     #[cfg(target_arch = "wasm32")]
     {

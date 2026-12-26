@@ -9,7 +9,9 @@
 //! small angle feels like stepping off a kerb of one height, however fast they
 //! were going.
 
-use firn_sim::math::{G, asin, atan2, cos, exp, fmax, fmin, lerp, sin, smoothstep, sqrt, tan};
+use firn_sim::math::{
+    G, asin, atan2, cos, exp, fmax, fmin, hypot, lerp, sin, smoothstep, sqrt, tan,
+};
 use firn_sim::ski::{SkiPreset, SkiShape, SolverTuning};
 use firn_sim::skier::{Skier, SkierTuning};
 
@@ -129,7 +131,7 @@ impl Flying {
         }
     }
     pub fn speed(&self) -> f64 {
-        self.velocity[0].hypot(self.velocity[1])
+        hypot(self.velocity[0], self.velocity[1])
     }
     /// Radians above level.
     pub fn angle(&self) -> f64 {

@@ -18,7 +18,7 @@ use crate::Marker;
 use crate::generate::{BUILT, CLEAR, GROOM, TRAIL, noise};
 use crate::rails::Placed;
 use crate::sample::cubic;
-use firn_sim::math::{fabs, fmax, lerp, smoothstep};
+use firn_sim::math::{atan, fabs, fmax, lerp, smoothstep};
 use firn_sim::sim::Spawn;
 use firn_sim::snow::{ContactProfile, SnowPreset, SnowTuning};
 use firn_sim::terrain::SurfacePoint;
@@ -263,7 +263,7 @@ impl Park {
             let steps = ((to - from) / WIDE) as usize;
             let slope = |i: usize, z: f64| {
                 let point = self.surface(from + i as f64 * WIDE, z);
-                (point.dhdx.abs().atan().to_degrees(), z)
+                (atan(point.dhdx.abs()).to_degrees(), z)
             };
             (0..self.long / 8)
                 .flat_map(|j| (0..=steps).map(move |i| slope(i, j as f64 * 8.0 * STEP)))

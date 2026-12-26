@@ -24,13 +24,21 @@ egui-wgpu = { version = "0.38.1", default-features = false, features = ["winit"]
 egui-winit = { version = "0.38.1", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "metal"] }
 pollster = "1.0.3"
 png.workspace = true
 gilrs = "0.11.2"
 cpal = "0.18.2"
 
+[target.'cfg(not(any(target_os = "macos", target_arch = "wasm32")))'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "vulkan"] }
+# Text only. macOS has a small program for this.
+arboard = { version = "3.7.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "metal"] }
 libc = "0.2.192"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSEvent", "NSResponder"] }

@@ -188,7 +188,10 @@ impl Net {
         Ok(match way {
             Way::Host => {
                 let (link, at) = tcp::Tcp::host(tcp::PORT)?;
-                println!("Hosting. On the other Mac: firn-app --join {}", at.ip());
+                println!(
+                    "Hosting. Start the game on the other computer with --join {}",
+                    at.ip()
+                );
                 Self::new(
                     Box::new(link),
                     format!("Waiting for a friend at {}", at.ip()),
