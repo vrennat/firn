@@ -9,6 +9,7 @@ mod clear;
 pub mod draw;
 mod fall;
 mod flight;
+mod hair;
 pub mod ik;
 mod joints;
 pub mod look;

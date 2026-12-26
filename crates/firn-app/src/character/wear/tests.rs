@@ -749,6 +749,22 @@ fn lodge_tail_clears_the_back_of_the_jacket() {
     let motion = extreme(look.body);
     poses.extend(motion.skiing);
     poses.extend(motion.flying.into_iter().take(5));
+    let mut anim = Animator::new(&CharacterTuning::default());
+    anim.fit(look.body);
+    let mut s = crate::character::pose_tests::on_snow(0.);
+    s.velocity = DVec3::Z * -13.4;
+    let flat = AnimView {
+        ground: &|_, _| 0.,
+        dt: 1. / 60.,
+        look_ahead: None,
+    };
+    for i in 0..=60 {
+        s.time = i as f64 * flat.dt;
+        let pose = anim.update(&s, &flat);
+        if i % 15 == 0 {
+            poses.push(pose);
+        }
+    }
     let ski = SkiShape::preset(SkiPreset::AllMountain);
     let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
     for detail in [Detail::Close, Detail::Near] {

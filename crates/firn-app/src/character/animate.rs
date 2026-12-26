@@ -37,6 +37,7 @@ use super::CharacterTuning;
 use super::clear::{self, Thick};
 use super::fall::Strap;
 use super::flight::Flight;
+use super::hair::Hair;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
 use super::look::Body;
@@ -123,7 +124,7 @@ pub struct Animator {
     scarf_springs: [DampedSpring3; 4],
     hood_springs: [DampedSpring3; 2],
     hem_springs: [DampedSpring3; 4],
-    hair_springs: [DampedSpring3; 3],
+    hair: Hair,
     flight: Flight,
     /// How each hand is turned against its forearm.
     wrists: [DQuat; 2],
@@ -198,7 +199,7 @@ impl Animator {
                 DampedSpring3::new(DVec3::new(0.30, -0.95, 0.0).normalize()),
                 DampedSpring3::new(DVec3::new(-0.30, -0.95, 0.0).normalize()),
             ],
-            hair_springs: [DampedSpring3::new(HAIR_REST); 3],
+            hair: Hair::default(),
             flight: Flight::default(),
             wrists: [DQuat::from_rotation_x(WRIST_REST); 2],
             held: [DQuat::from_rotation_x(WRIST_REST) * DVec3::NEG_Z; 2],
@@ -226,6 +227,7 @@ impl Animator {
     pub fn fit(&mut self, body: Body) {
         if self.body != body {
             self.body = body;
+            self.hair = Hair::default();
             self.fit_skeleton();
         }
     }
@@ -325,6 +327,7 @@ impl Animator {
             self.shakeoff_active = false;
             self.shakeoff_delay = 0.0;
             self.flight = Flight::default();
+            self.hair = Hair::default();
             self.shoulder = 0.;
             self.shoulder_turn = 0.;
             self.head_local_q = DQuat::IDENTITY;
@@ -1609,52 +1612,7 @@ impl Animator {
             parent_b = bone;
         }
 
-        // --- Hair that hangs from the back of the head ---
-        let chest = world[Bone::Spine3.idx()];
-        let back = chest.q * DVec3::NEG_Z;
-        let mut parent_b = Bone::Head;
-        for (i, bone) in [Bone::Hair0, Bone::Hair1, Bone::Hair2]
-            .into_iter()
-            .enumerate()
-        {
-            let parent_tf = world[parent_b.idx()];
-            let anchor_p = parent_tf.point(skel.local_offset(parent_b, bone));
-            let local = |v: DVec3| parent_tf.q.conjugate() * v;
-            let flutter = (t * (7. + speed * 0.4) - i as f64 * 1.3).sin();
-            let wanted = HAIR_REST * 0.55
-                + local(DVec3::NEG_Y) * 0.65
-                + local(wind_world) * 0.030 * (1. + 0.3 * i as f64)
-                + local(inertia_world) * 0.022
-                + DVec3::X * flutter * 0.10 * speed / (speed + 8.);
-            // Not through the head or the back.
-            let wanted = DVec3::new(wanted.x, wanted.y, wanted.z.min(-0.12));
-            let wanted = clamp_dir_cone(wanted, HAIR_REST, 1.15);
-            let spring = &mut self.hair_springs[i];
-            substep_spring(spring, wanted, 10., 0.5, dt);
-            let now = clamp_dir_cone(spring.pos, HAIR_REST, 1.2);
-            let turn = DQuat::from_rotation_arc(HAIR_REST, now);
-            // A turned head moves the nape forward. Keep the end of each
-            // link behind the shoulders in the chest frame, letting the
-            // loose ends brush the back. Correct only the inward swing.
-            let mut q = parent_tf.q * turn;
-            let offset = match bone {
-                Bone::Hair0 => skel.local_offset(bone, Bone::Hair1),
-                Bone::Hair1 => skel.local_offset(bone, Bone::Hair2),
-                _ => DVec3::NEG_Y * 0.085 * skel.scale,
-            };
-            let reach = offset.length();
-            let axis = q * (offset / reach);
-            let room = [0.135, 0.159, 0.154][i] * skel.scale * (1. + 0.09 * skel.girth);
-            let limit = ((room - (anchor_p - chest.p).dot(back)) / reach).clamp(-0.4, 0.94);
-            let depth = axis.dot(back);
-            if depth < limit {
-                let tangent = (axis - back * depth).normalize_or(chest.q * DVec3::NEG_Y);
-                let clear = tangent * (1. - limit * limit).sqrt() + back * limit;
-                q = DQuat::from_rotation_arc(axis, clear) * q;
-            }
-            world[bone.idx()] = RigidTransform::new(anchor_p, q);
-            parent_b = bone;
-        }
+        self.hair.solve(skel, world, wind_world, inertia_world, dt);
 
         // --- Hood chain (Hood0..Hood1) ---
         let hood_bones = [Bone::Hood0, Bone::Hood1];
@@ -1793,8 +1751,6 @@ const LANDING_DIP: f64 = 40.0;
 const SKI_BEND_SECS: f64 = 0.03;
 /// See [`Animator::parts`], m.
 pub const THICK: f64 = 0.35;
-/// How hair hangs from an upright head: down and a little back.
-const HAIR_REST: DVec3 = DVec3::new(0., -0.9689, -0.2474);
 /// Bend of a relaxed wrist, rad.
 const WRIST_REST: f64 = -0.62;
 /// How far a wrist turns from rest to keep hold of a pole, rad.

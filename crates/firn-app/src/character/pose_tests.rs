@@ -546,6 +546,35 @@ fn a_push_drives_both_hands_past_the_hips() {
 }
 
 #[test]
+fn ponytail_drapes_in_switch_and_streams_in_a_tuck() {
+    let mut s = on_snow(0.);
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut tip = DVec3::ZERO;
+    for frame in 0..180 {
+        s.time = f64::from(frame) / 60.;
+        s.velocity = DVec3::Z * if frame < 90 { -13.4 } else { 24. };
+        s.control.tuck = if frame < 90 { 0. } else { 1. };
+        let pose = anim.update(&s, &flat());
+        let skel = anim.skeleton();
+        let at = |bone| skel.world_bone_position(bone, pose.origin, &pose.bones);
+        let end = at(Bone::Hair2)
+            - skel.world_bone_rotation(Bone::Hair2, &pose.bones) * DVec3::Y * 0.085 * skel.scale;
+        let prev = tip;
+        tip = (end - at(Bone::Hair0)) / skel.scale;
+        if (60..90).contains(&frame) {
+            assert!(tip.y < -0.18, "switch frame {frame}: {tip}");
+        }
+        if frame >= 90 {
+            assert!(
+                tip.distance(prev) < 0.045,
+                "snap at {frame}: {prev} -> {tip}"
+            );
+        }
+    }
+    assert!(tip.z < -0.16, "tuck: {tip}");
+}
+
+#[test]
 fn a_small_drift_each_way_in_switch_keeps_the_same_shoulder() {
     let mut s = on_snow(0.);
     let mut anim = Animator::new(&CharacterTuning::default());
