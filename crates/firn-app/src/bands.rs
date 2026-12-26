@@ -20,7 +20,7 @@ const WIPE: f64 = 0.12;
 pub const SLICES: u32 = 10;
 /// Edge of a square of the map that lists its own bands, m.
 const SQUARE: f64 = 6.4;
-/// Bands kept before the oldest squares are forgotten, about 80 MB.
+/// Bands kept before the oldest squares are forgotten, about 88 MB.
 const MOST: usize = 2_000_000;
 /// The same for lines of another player, of whom nobody knows what they send: in one
 /// square, which is about twenty times across it, and in all, about 10 MB.
@@ -43,6 +43,7 @@ pub struct Band {
     pub pressure: f32,
     /// How hard the snow is, 0 to 1 for ice.
     pub hardness: f32,
+    pub weather: f32,
 }
 
 /// The pressure of a band that a pole left.
@@ -50,6 +51,8 @@ pub const POLE: f32 = -1.;
 
 /// The pressure of a band that a part of a fallen body left.
 pub const LIMB: f32 = -2.;
+/// A shallow trough swept by loose snow.
+pub const RUNNEL: f32 = -3.;
 
 /// Whether this is a tenth of a ski that slides sideways, and not the bit of
 /// track that a tail leaves. The solver makes those 8 cm long at most, and the
@@ -108,6 +111,7 @@ impl Band {
                 .max(smoothstep(0.17, 0.6, aside)) as f32,
             pressure: if m.ski >= POLES { POLE } else { m.pressure },
             hardness: m.hardness,
+            weather: m.weather,
         }
     }
 }
@@ -398,8 +402,13 @@ pub fn limb(m: &SkiMark) -> Band {
         half_width: m.half_width,
         depth: m.depth,
         skid: smoothstep(0.2, 2., m.slip.into()) as f32,
-        pressure: LIMB,
+        pressure: if m.ski >= firn_sim::snow::SLUFF {
+            RUNNEL
+        } else {
+            LIMB
+        },
         hardness: m.hardness,
+        weather: m.weather,
     }
 }
 
@@ -416,6 +425,7 @@ mod tests {
 
     fn slice(at: DVec2, along: DVec2, length: f64) -> SkiMark {
         SkiMark {
+            weather: 0.,
             position: DVec3::new(at.x, 0., at.y),
             along: DVec3::new(along.x, 0., along.y),
             across: DVec3::new(along.y, 0., -along.x),

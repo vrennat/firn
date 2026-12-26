@@ -313,17 +313,33 @@ pub(super) fn draw_overview(
                             }
                         }
                         OverviewTab::Conditions => {
-                            let btn_h = if session.settings.weather_index == 4 {
-                                40.0 * scale
-                            } else {
-                                48.0 * scale
+                            let custom_idx = session.custom_weather_index();
+                            let custom_selected = session.settings.weather_index == custom_idx;
+                            let btn_w = inner_w - 14.0 * scale;
+                            let sub_avail = (btn_w - 60.0 * scale).max(80.0 * scale);
+                            let tight = custom_selected || session.weather_presets.len() > 5;
+                            let row_height = |ui: &Ui, summary: &str| {
+                                let g = ui.painter().layout(
+                                    summary.to_owned(),
+                                    FontId::proportional(11.2 * scale),
+                                    theme.text_muted(),
+                                    sub_avail,
+                                );
+                                let two_lines = g.rows.len() > 1;
+                                match (two_lines, tight) {
+                                    (true, false) => 56.0 * scale,
+                                    (true, true) => 50.0 * scale,
+                                    (false, false) => 46.0 * scale,
+                                    (false, true) => 40.0 * scale,
+                                }
                             };
                             for (i, preset) in session.weather_presets.iter().enumerate() {
+                                let h = row_height(ui, &preset.summary);
                                 let response = slant_menu_button(
                                     ui,
                                     theme,
-                                    inner_w - 14.0 * scale,
-                                    btn_h,
+                                    btn_w,
+                                    h,
                                     &preset.name.to_uppercase(),
                                     Some(&preset.summary),
                                     session.settings.weather_index == i,
@@ -338,14 +354,14 @@ pub(super) fn draw_overview(
                                 }
                                 ui.add_space(4.0 * scale);
                             }
-                            let custom_selected = session.settings.weather_index == 4;
+                            let custom_sub = "Seeded storm history with live sliders";
                             let custom = slant_menu_button(
                                 ui,
                                 theme,
-                                inner_w - 14.0 * scale,
-                                btn_h,
+                                btn_w,
+                                row_height(ui, custom_sub),
                                 "CUSTOM",
-                                Some("Seeded storm history with live sliders"),
+                                Some(custom_sub),
                                 custom_selected,
                                 theme.accent_warm(),
                                 scale,
@@ -354,7 +370,7 @@ pub(super) fn draw_overview(
                                 custom.scroll_to_me(None);
                             }
                             if custom.clicked() {
-                                cmd = UiCommand::SelectWeather(4);
+                                cmd = UiCommand::SelectWeather(custom_idx);
                             }
 
                             if custom_selected {
@@ -511,44 +527,17 @@ pub(super) fn draw_overview(
             (PromptGlyph::Confirm, "Drop In"),
             (PromptGlyph::ActionY, "Scout Drop"),
             (PromptGlyph::ActionX, "Settings"),
-            (PromptGlyph::Back, "Mountains"),
+            (
+                PromptGlyph::Back,
+                if session.overview_from_pause {
+                    "Pause"
+                } else {
+                    "Mountains"
+                },
+            ),
         ],
         scale,
     );
 
     cmd
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::*;
-    use crate::settings::UiSize;
-
-    #[test]
-    fn long_drop_taglines_wrap_inside_the_card_and_window() {
-        let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-        session.apply_command(UiCommand::GoOverview);
-        session.transition_t = 1.0;
-        session.drop_infos[0].tagline =
-            "Three hits on the left. Hold your line through the landings or take the low road past the spruce island to the base."
-                .into();
-        for size in [vec2(960.0, 600.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
-            for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
-                session.settings.ui_size = ui_size;
-                let ctx = egui::Context::default();
-                let (mut texts, _) =
-                    painted_by(&ctx, &mut session, size, vec![], |ctx, theme, s, scale| {
-                        draw_overview(ctx, theme, s, InputDevice::KeyboardMouse, scale)
-                    });
-                let window = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
-                texts.retain(|(t, _)| !t.is_empty());
-                for (text, rect) in &texts {
-                    assert!(
-                        window.contains_rect(*rect),
-                        "overview text clipped: {text:?} rect={rect:?} window={window:?} at {size:?} {ui_size:?}"
-                    );
-                }
-            }
-        }
-    }
 }

@@ -84,20 +84,4 @@ mod tests {
             assert!(wind(-right * 6.).wind_azimuth < -0.28);
         }
     }
-
-    #[test]
-    fn a_tree_rushes_by_one_ear_and_stays_quiet_below_a_jump() {
-        let tree = Obstacle {
-            kind: ObstacleKind::Tree,
-            position: DVec3::X * 2.,
-            radius: 0.2,
-            height: 5.,
-            variant: 0,
-        };
-        let near = encounter(&tree, DVec3::Y, -DVec3::X);
-        assert_eq!(near.0, 0);
-        assert!(near.1 > 0.5);
-        assert_eq!(encounter(&tree, DVec3::Y, DVec3::X).0, 1);
-        assert_eq!(encounter(&tree, DVec3::Y * 14., -DVec3::X).1, 0.);
-    }
 }

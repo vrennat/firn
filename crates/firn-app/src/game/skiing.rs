@@ -86,10 +86,6 @@ impl GameSession {
             .expedition
             .as_ref()
             .is_some_and(|e| e.outcome.is_some());
-        if actions.look_back && !ending {
-            self.enter_look_back();
-            return;
-        }
         if actions.camera_cycle {
             self.camera.cycle_ski_mode();
             self.play_ui(UiSound::Move);
@@ -249,7 +245,7 @@ impl GameSession {
         actions: MenuActions,
         camera_confirm: bool,
     ) {
-        if actions.back || actions.look_back {
+        if actions.back {
             self.apply_command(UiCommand::Back);
             return;
         }
@@ -409,6 +405,16 @@ impl GameSession {
         };
         let seg = sampled.segment_id;
         let now_t = frame.replay_time;
+        // Use the recorded weather up to the last mark, even if the
+        // player changed presets earlier in this run.
+        let rate = self.ride.sim().map_or(0., |sim| sim.setup.weather_rate());
+        let end = clip.marks.partition_point(|m| m.record_time <= now_t);
+        let weather = clip.marks[..end]
+            .last()
+            .filter(|m| m.segment_id == seg)
+            .map_or(0., |m| {
+                f64::from(m.mark.weather) + rate * (now_t - m.record_time)
+            });
         let jumped = match self.replay_marks_cursor {
             None => true,
             Some((prev_seg, prev_t)) => {
@@ -419,8 +425,10 @@ impl GameSession {
             let mut tiles = firn_sim::snow::SnowTiles::new(1500);
             self.pending_marks = clip.marks_up_to(now_t, seg);
             for mark in &self.pending_marks {
+                tiles.weather_by(f64::from(mark.weather) - tiles.weather());
                 stamp_mark_into_tiles(&mut tiles, mark);
             }
+            tiles.weather_to(weather);
             self.replay_tiles = Some(tiles);
             self.replay_marks_cursor = Some((seg, now_t));
             return;
@@ -433,10 +441,9 @@ impl GameSession {
             return;
         }
         let added = clip.marks_in(prev_t, now_t, seg);
-        if added.is_empty() {
-            return;
-        }
+
         if let Some(tiles) = &mut self.replay_tiles {
+            tiles.weather_by(weather - tiles.weather());
             for mark in &added {
                 stamp_mark_into_tiles(tiles, mark);
             }
@@ -489,6 +496,9 @@ impl GameSession {
 /// a replay never shows tracks that are still to come.
 fn stamp_mark_into_tiles(tiles: &mut firn_sim::snow::SnowTiles, mark: &firn_sim::snow::SkiMark) {
     let max_depth = mark.depth[0].max(mark.depth[1]);
+    if mark.ski >= firn_sim::snow::SLUFF {
+        return tiles.replay_sluff(mark);
+    }
     if mark.ski >= firn_sim::snow::BODY {
         return firn_sim::crash::press(tiles, mark);
     }

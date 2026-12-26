@@ -249,6 +249,8 @@ pub enum UiCommand {
     /// Goes to the place in focus and picks a specific drop on it.
     ChoosePlaceDrop(usize),
     GoOverview,
+    /// Straight onto the Test Hill, for captures and tests.
+    #[cfg(not(target_arch = "wasm32"))]
     DropTestHill,
     OpenSettings,
     OpenControls,
@@ -257,8 +259,8 @@ pub enum UiCommand {
     Back,
     /// Opens a confirmation dialog.
     Ask(Confirm),
-    /// Closes the open dialog, carrying out its action if `true`.
-    Answer(bool),
+    /// Picks one button in the open confirmation dialog by index.
+    ChooseConfirm(usize),
     Quit,
     QuitToTitle,
     DropIn,
@@ -341,8 +343,12 @@ pub struct GameSession {
     pub options_focus: usize,
     /// Open confirmation dialog. It takes all input until answered.
     pub confirm: Option<Confirm>,
-    /// Whether the dialog's "yes" button has the focus.
-    pub confirm_yes: bool,
+    /// Focused button index in the open confirmation dialog.
+    pub confirm_choice: usize,
+    /// True when `Screen::Controls` was opened from `Screen::Settings`.
+    pub(crate) controls_from_settings: bool,
+    /// True when `Screen::Overview` was opened via Pause's `CHANGE DROP`.
+    pub(crate) overview_from_pause: bool,
     pub stats: RunStats,
     /// Clock and poles of the race courses here, if there are any.
     pub race: race::RaceDay,
@@ -350,6 +356,8 @@ pub struct GameSession {
     pub wardrobe: Option<Box<wardrobe::Wardrobe>>,
     /// Smoothed frames per second, measured by the window loop.
     pub fps: f32,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub pacing: Option<crate::pace::Report>,
     /// What to say about the other player. None without `--host` or `--join`.
     pub company: Option<crate::net::Company>,
     // Internals
@@ -448,11 +456,15 @@ impl GameSession {
             options_tab: OptionsTab::default(),
             options_focus: 0,
             confirm: None,
-            confirm_yes: false,
+            confirm_choice: 0,
+            controls_from_settings: false,
+            overview_from_pause: false,
             race: race::RaceDay::default(),
             stats: RunStats::default(),
             wardrobe: None,
             fps: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            pacing: None,
             company: None,
             custom_focus: 0,
             scroll_to_focus: false,
@@ -648,7 +660,8 @@ impl GameSession {
     pub fn sync_settings_to_subsystems(&mut self) {
         let preset = self.active_weather();
         self.settings.time_of_day.apply(&mut self.render_cfg);
-        self.render_cfg.medium = self.settings.tier.is_medium();
+        self.settings.tier.apply(&mut self.render_cfg);
+        self.settings.resolution.apply(&mut self.render_cfg);
         self.render_cfg.storm = preset.murk as f32;
         self.render_cfg.snowfall = preset.falling_snow as f32;
         let mut air = Air::of(&preset);
@@ -657,14 +670,18 @@ impl GameSession {
         }
         let wind_mag = air.mean.length() as f32;
         self.render_cfg.wind = wind_mag.max(0.8);
-        self.render_cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
+        self.render_cfg.spindrift = 1.;
         self.light_wardrobe();
 
         self.camera.user_fov = Some(f64::from(self.settings.fov));
         self.camera.reduced_motion = self.settings.reduced_motion;
         self.camera.shake = f64::from(self.settings.camera_shake);
         self.camera.curve = f64::from(self.settings.lens_curve);
-        self.render_cfg.glass = self.settings.lens_snow;
+        self.render_cfg.glass = if self.settings.reduced_motion {
+            0.0
+        } else {
+            1.0
+        };
         if let Some(player) = &mut self.replay_player {
             player.set_reduced_motion(self.settings.reduced_motion);
         }
@@ -678,6 +695,7 @@ impl GameSession {
         }
         if let Some(sim) = self.ride.sim_mut() {
             (sim.setup.wind, sim.setup.gusts) = (air.mean, air.gusts);
+            sim.setup.snowfall = preset.falling_snow;
         }
     }
 
@@ -733,9 +751,7 @@ impl GameSession {
 
     /// The window lost focus.
     pub fn focus_lost(&mut self) {
-        if self.settings.pause_on_focus_loss {
-            self.pause();
-        }
+        self.pause();
     }
 
     /// The controller being used to ski disappeared.

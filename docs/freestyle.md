@@ -105,20 +105,19 @@ Rebuild its overview with `cargo xtask world sidetrack`.
 ## Local verification
 
 ```sh
-cargo test --locked --workspace
+cargo test --locked --workspace --tests --no-fail-fast
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked --target wasm32-unknown-unknown -p firn-sim -p firn-app --lib -- -D warnings
 bash packaging/macos/build.sh
 ```
 
 The local bundle is ad-hoc signed for the Mac that builds it. The build
-script leaves Applications untouched. This bundle keeps its settings,
-outfit history and runs in `~/Library/Application Support/Firn Freestyle`.
-It starts with fresh defaults. Regular builds still use `Firn`.
+script leaves Applications untouched. Settings, outfit history and runs are in
+`~/Library/Application Support/Firn`.
 To check the bundle with an empty profile, run
 
 ```sh
-app="$PWD/dist/Freestyle/Firn Freestyle.app/Contents/MacOS/Firn"
+app="$PWD/dist/Firn.app/Contents/MacOS/Firn"
 qa=$(mktemp -d)
 HOME="$qa" "$app" --mountain sidetrack --drop 2 --smoke 8
 HOME="$qa" "$app" --scenario shell --out "$qa/shell" --size 1280x720

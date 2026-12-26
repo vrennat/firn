@@ -11,6 +11,7 @@ fn level(a: f32) -> Vec3 {
 /// A gnarled wind-swept alpine krummholz pine, leaning leeward with dense 3D
 /// multi-angled needle clusters and soft organic snow pillows.
 pub fn dwarf(k: &mut Kit, lod: usize) {
+    k.coarse = lod > 0;
     // Gnarled curving multi-segment trunk leaning gently leeward (+X).
     let spine = [
         (v(0.0, -0.25, 0.0), 0.058),
@@ -63,6 +64,17 @@ pub fn dwarf(k: &mut Kit, lod: usize) {
             PropMat::Bark,
             [0.1, 0.45],
         );
+        if lod == 2 {
+            // One clump for the whole limb.
+            let mid = elbow.lerp(tip, 0.55);
+            k.blob(mid, v(len * 0.4, len * 0.11, len * 0.36), SNOW, PINE);
+            for turn in [-0.8, 0.8] {
+                let out = level(a + turn);
+                let (root, tip) = (mid - out * len * 0.2, mid + out * len * 0.62);
+                k.foliage_card(root, tip, len * 0.26, turn * 0.7, PINE, 0.0, [0.35, 1.0]);
+            }
+            continue;
+        }
         k.smooth_bar(
             elbow,
             tip,
@@ -243,6 +255,9 @@ pub fn snag(k: &mut Kit, lod: usize) {
 
 /// An old stone pine that stands alone: thick, crooked, with a broad, open crown.
 pub fn old_pine(k: &mut Kit, lod: usize) {
+    k.coarse = lod > 0;
+    // Round enough for the size it is seen at.
+    let sides = [8, 6, 4, 3][lod];
     let mut at = v(0., -0.12, 0.);
     let mut r = 0.075;
     for (i, step) in [
@@ -254,13 +269,28 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
     .enumerate()
     {
         let next = at + step;
-        k.smooth_bar(at, next, r, r * 0.76, 8, BARK, PropMat::Bark, [0.0, 0.0]);
+        k.smooth_bar(
+            at,
+            next,
+            r,
+            r * 0.76,
+            sides,
+            BARK,
+            PropMat::Bark,
+            [0.0, 0.0],
+        );
         if i > 0 {
             for j in 0..4 {
                 let a = j as f32 * TAU / 4. + i as f32 * 0.9 + k.range(-0.3, 0.3);
                 let long = k.range(0.2, 0.36) * (1.2 - 0.25 * i as f32);
                 let from = at.lerp(next, k.range(0.1, 0.9));
                 let tip = from + level(a) * long + Vec3::Y * long * k.range(0.05, 0.4);
+                if lod >= 2 {
+                    if lod == 2 || j % 2 == 0 {
+                        clump(k, from.lerp(tip, 0.8), long * 0.62, lod);
+                    }
+                    continue;
+                }
                 k.smooth_bar(
                     from,
                     tip,
@@ -278,6 +308,10 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
         }
         at = next;
         r *= 0.76;
+    }
+    if lod >= 2 {
+        clump(k, at + v(0., 0.13, 0.), 0.24, lod);
+        return;
     }
     k.smooth_bar(
         at,
@@ -308,6 +342,18 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
         [0.0, 0.2],
     );
 }
+/// What is left of a whole bough from afar.
+fn clump(k: &mut Kit, at: Vec3, s: f32, lod: usize) {
+    k.blob(at, v(s * 0.86, s * 0.42, s * 0.78), SNOW, PINE);
+    if lod == 2 {
+        for i in 0..3 {
+            let a = i as f32 * TAU / 3. + s * 40.;
+            let tip = at + level(a) * (s * 1.2) - Vec3::Y * s * 0.12;
+            k.foliage_card(at, tip, s * 0.6, 0.7, PINE, 1.0, [0.3, 1.0]);
+        }
+    }
+}
+
 /// Needles in a clump with soft snow cushion and multi-angled 3D pine spray clusters.
 fn tuft(k: &mut Kit, at: Vec3, s: f32, lod: usize) {
     k.blob(at, v(s * 0.78, s * 0.36, s * 0.70), PINE, PINE);

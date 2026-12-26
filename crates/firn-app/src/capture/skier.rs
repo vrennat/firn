@@ -32,6 +32,7 @@ pub(super) struct Scene {
     pub ride: Ride,
     pub snapshot: Snapshot,
     chase: View,
+    camera: Camera,
 }
 
 impl Scene {
@@ -67,15 +68,12 @@ impl Scene {
             heading: DVec3::Z,
         }));
         let mut pilot = Pilot::new(plan, 43);
-        let mut camera = Camera::default();
-        let mut snapshot = ride.snapshot().clone();
-        let mut chase = camera.update(
-            &snapshot,
-            &*ride.hill,
-            0.,
-            Default::default(),
-            Default::default(),
-        );
+        let Self {
+            mut ride,
+            mut snapshot,
+            mut chase,
+            mut camera,
+        } = Self::of(ride);
         renderer.new_skier();
         let mut fell = None;
         for frame in 0..(seconds / DT) as usize {
@@ -137,7 +135,30 @@ impl Scene {
             ride,
             snapshot,
             chase,
+            camera,
         })
+    }
+
+    /// The first moment of a ride.
+    pub fn of(ride: Ride) -> Self {
+        let mut camera = Camera::default();
+        let snapshot = ride.snapshot().clone();
+        let still = Default::default();
+        let chase = camera.update(&snapshot, &*ride.hill, 0., still, Default::default());
+        Self {
+            ride,
+            snapshot,
+            chase,
+            camera,
+        }
+    }
+
+    /// Goes on to the next moment, and the camera with it.
+    pub fn follow(&mut self, snapshot: Snapshot, dt: f64) {
+        let still = Default::default();
+        let hill = &*self.ride.hill;
+        self.chase = (self.camera).update(&snapshot, hill, dt, still, Default::default());
+        self.snapshot = snapshot;
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {
@@ -189,6 +210,22 @@ impl Scene {
     }
 }
 
+/// Copy a single RGBA picture without changing the rest of the sheet.
+/// Rails write straight into a fixed grid as each frame arrives.
+pub(super) fn place_cell(
+    sheet: &mut [u8],
+    columns: usize,
+    [w, h]: [usize; 2],
+    i: usize,
+    cell: &[u8],
+) {
+    let (left, top) = (i % columns * w, i / columns * h);
+    for (y, row) in cell.chunks_exact(w * 4).enumerate() {
+        let at = ((top + y) * w * columns + left) * 4;
+        sheet[at..at + w * 4].copy_from_slice(row);
+    }
+}
+
 /// Pictures of one size put together in rows.
 pub(super) struct Sheet {
     cell: [usize; 2],
@@ -215,11 +252,7 @@ impl Sheet {
         let rows = self.cells.len().div_ceil(columns);
         let mut all = vec![255; w * columns * h * rows * 4];
         for (i, cell) in self.cells.iter().enumerate() {
-            let (left, top) = (i % columns * w, i / columns * h);
-            for (y, row) in cell.chunks_exact(w * 4).enumerate() {
-                let at = ((top + y) * w * columns + left) * 4;
-                all[at..at + w * 4].copy_from_slice(row);
-            }
+            place_cell(&mut all, columns, self.cell, i, cell);
         }
         let extent = wgpu::Extent3d {
             width: (w * columns) as u32,
@@ -243,7 +276,7 @@ fn setup() -> Result<Setup, String> {
 }
 
 /// A comma-separated list from the environment.
-fn list(name: &str, all: &[&str]) -> Vec<String> {
+pub(super) fn list(name: &str, all: &[&str]) -> Vec<String> {
     match std::env::var(name) {
         Ok(v) => v.split(',').map(|s| s.trim().to_owned()).collect(),
         Err(_) => all.iter().map(|s| (*s).to_owned()).collect(),
@@ -252,7 +285,7 @@ fn list(name: &str, all: &[&str]) -> Vec<String> {
 
 /// A place in the list of presets, the name of a part for all its styles,
 /// `random` with a seed, `bodies`, `patterns`, or a text code.
-fn look(name: &str) -> Result<Vec<Look>, String> {
+pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
     if let Some(seed) = name.strip_prefix("random") {
         return Ok(vec![Look::random(seed.parse().unwrap_or(0))]);
     }
@@ -350,6 +383,9 @@ pub(super) fn run(
     mut renderer: Renderer,
 ) -> Result<(), String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    if std::env::var_os("SHADE").is_some() || std::env::var_os("TIME").is_some() {
+        super::daylight(&mut renderer);
+    }
     let views = list("VIEWS", &VIEWS);
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
@@ -396,6 +432,19 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_cell_leaves_the_other_pictures_and_padding_alone() {
+        let picture = [1; 8].into_iter().chain([2; 8]).collect::<Vec<_>>();
+        for pad in [0, 255] {
+            let mut grid = [pad; 96];
+            place_cell(&mut grid, 3, [2, 2], 4, &picture);
+            let mut expected = [pad; 96];
+            expected[56..64].fill(1);
+            expected[80..88].fill(2);
+            assert_eq!(grid, expected);
+        }
+    }
 
     const SIZE: [u32; 2] = [800, 800];
     /// Pixels from one sample of a patch to the next, and samples each way.

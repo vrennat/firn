@@ -77,7 +77,7 @@ fn paint(m: &mut Maker<'_>) {
     );
     m.paint(
         Slot::Frame,
-        Material::new([frame, RUBBER, frame], Weave::Smooth).gloss(0.45),
+        Material::new([frame, RUBBER, frame], Weave::Smooth).gloss(0.24),
     );
     m.paint(
         Slot::Strap,
@@ -168,7 +168,7 @@ fn goggles(m: &mut Maker<'_>, g: &Goggles, up: bool) {
             let (at, out) = (dome.at(lon, lat), dome.out(lon, lat));
             let side = if t < 0. { FRAC_PI_2 } else { -FRAC_PI_2 };
             let hinge = outline(side, 1., g.rim * 0.6, g.deep * 0.5);
-            let p = (at + out * 0.0015).lerp(hinge, near * near);
+            let p = (at + out * 0.0038).lerp(hinge, near * near);
             (h.to(p), out)
         })
         .collect();

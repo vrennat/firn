@@ -332,6 +332,11 @@ impl Ragdoll {
     pub fn time(&self) -> f64 {
         self.elapsed
     }
+    /// Angular speed of the linked body about its centre of mass, rad/s.
+    pub fn roll_rate(&self) -> f64 {
+        self.whole().spin.length()
+    }
+
     pub fn motor_work(&self) -> f64 {
         self.work
     }

@@ -286,12 +286,7 @@ fn springs_are_stable_and_framerate_independent_from_240hz_to_15hz() {
             Bone::Scarf1,
             Bone::Scarf2,
             Bone::Scarf3,
-            Bone::Hood0,
-            Bone::Hood1,
-            Bone::HemFront,
-            Bone::HemBack,
-            Bone::HemLeft,
-            Bone::HemRight,
+            Bone::Hood,
         ];
         spring_bones
             .iter()

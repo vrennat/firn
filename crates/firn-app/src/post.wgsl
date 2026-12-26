@@ -194,31 +194,83 @@ fn stops() -> f32 {
     return clamp((cfg.meter.y - level) * cfg.meter.x, -cfg.meter.z, cfg.meter.z);
 }
 
-// A smaller picture made larger. Sharper than a plain blend of four pixels, and
-// limited to their range so that dark skis on bright snow get no outline.
-fn enlarge(uv: vec2f, size: vec2f) -> vec3f {
-    let at = uv * size;
-    let base = floor(at - .5) + .5;
-    let f = at - base;
-    let w0 = f * (-.5 + f * (1. - .5 * f));
-    let w1 = 1. + f * f * (-2.5 + 1.5 * f);
-    let w2 = f * (.5 + f * (2. - 1.5 * f));
-    let w3 = f * f * (-.5 + .5 * f);
-    let w12 = w1 + w2;
-    let p0 = (base - 1.) / size;
-    let p3 = (base + 2.) / size;
-    let p12 = (base + w2 / w12) / size;
-    let middle = sampleColor(p12);
-    let c = middle * w12.x * w12.y + sampleColor(vec2f(p12.x, p0.y)) * w12.x * w0.y + sampleColor(vec2f(p0.x, p12.y)) * w0.x * w12.y +
-        sampleColor(vec2f(p3.x, p12.y)) * w3.x * w12.y + sampleColor(vec2f(p12.x, p3.y)) * w12.x * w3.y;
-    let all = w12.x * w12.y + w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y;
-    let i = vec2i(base);
+// Which way the picture gets brighter around pixel `c`, with `l`, `r`, `u` and `d` next
+// to it. The third number is how much of a clean edge this is: 1 where the light
+// changes on one side only, 0 on a line one pixel wide.
+fn slant(u: f32, l: f32, c: f32, r: f32, d: f32) -> vec3f {
+    let by = vec2f(r - l, d - u);
+    let most = max(max(abs(vec2f(r, d) - c), abs(c - vec2f(l, u))), vec2f(1e-5));
+    let clean = saturate(abs(by) / most);
+    return vec3f(by, dot(clean, clean));
+}
+
+// Bright snow counts for less, or a single glint would rule all pixels around it.
+fn calmed(at: vec2i, hi: vec2i) -> vec4f {
+    let c = textureLoad(source, clamp(at, vec2i(0), hi), 0).rgb;
+    let calm = c / (1. + max(max(c.r, c.g), c.b));
+    return vec4f(calm, calm.g + .5 * (calm.r + calm.b));
+}
+
+// Adds a pixel at `off` from the place asked for, by a bell with a slight dip around it
+// that is long along the edge and narrow across it.
+fn along(sum: ptr<function, vec4f>, c: vec4f, off: vec2f, dir: vec2f, long: vec2f, dip: f32) {
+    let v = vec2f(dot(off, dir), dot(off, vec2f(-dir.y, dir.x))) * long;
+    let d2 = min(dot(v, v), 1. / dip);
+    let bell = .4 * d2 - 1.;
+    let window = dip * d2 - 1.;
+    *sum += vec4f(c.rgb, 1.) * (1.5625 * bell * bell - .5625) * window * window;
+}
+
+// A smaller picture made larger, after EASU of AMD's FSR 1: from the twelve pixels
+// around a place it finds the direction of an edge and blends along it, not across.
+// Skis, poles and ridges keep a smooth outline where a plain filter shows steps.
+// `amount` draws the result away from a soft blend of the same place. Both keep to the
+// range of the four nearest pixels, so that nothing gets a halo.
+fn enlarge(uv: vec2f, size: vec2f, amount: f32) -> vec3f {
+    let place = uv * size - .5;
+    let p = fract(place);
+    let at = vec2i(floor(place));
     let hi = vec2i(size) - 1;
-    let a = textureLoad(source, clamp(i, vec2i(0), hi), 0).rgb;
-    let b = textureLoad(source, clamp(i + vec2i(1, 0), vec2i(0), hi), 0).rgb;
-    let d = textureLoad(source, clamp(i + vec2i(0, 1), vec2i(0), hi), 0).rgb;
-    let e = textureLoad(source, clamp(i + 1, vec2i(0), hi), 0).rgb;
-    return clamp(c / all, min(min(a, b), min(d, e)), max(max(a, b), max(d, e)));
+    let b = calmed(at + vec2i(0, -1), hi);
+    let c = calmed(at + vec2i(1, -1), hi);
+    let e = calmed(at + vec2i(-1, 0), hi);
+    let f = calmed(at, hi);
+    let g = calmed(at + vec2i(1, 0), hi);
+    let h = calmed(at + vec2i(2, 0), hi);
+    let i = calmed(at + vec2i(-1, 1), hi);
+    let j = calmed(at + vec2i(0, 1), hi);
+    let k = calmed(at + vec2i(1, 1), hi);
+    let l = calmed(at + vec2i(2, 1), hi);
+    let n = calmed(at + vec2i(0, 2), hi);
+    let o = calmed(at + vec2i(1, 2), hi);
+    let near = vec4f((1. - p.x) * (1. - p.y), p.x * (1. - p.y), (1. - p.x) * p.y, p.x * p.y);
+    let edge = slant(b.w, e.w, f.w, g.w, j.w) * near.x + slant(c.w, f.w, g.w, h.w, k.w) * near.y +
+        slant(f.w, i.w, j.w, k.w, n.w) * near.z + slant(g.w, j.w, k.w, l.w, o.w) * near.w;
+    let slope = dot(edge.xy, edge.xy);
+    let dir = select(edge.xy * inverseSqrt(max(slope, 1e-9)), vec2f(1., 0.), slope < 3e-5);
+    let clean = edge.z * edge.z * .25;
+    let stretch = 1. / max(abs(dir.x), abs(dir.y));
+    let long = vec2f(1. + (stretch - 1.) * clean, 1. - .5 * clean);
+    let dip = .5 - .29 * clean;
+    var sum = vec4f(0.);
+    along(&sum, b, vec2f(0., -1.) - p, dir, long, dip);
+    along(&sum, c, vec2f(1., -1.) - p, dir, long, dip);
+    along(&sum, e, vec2f(-1., 0.) - p, dir, long, dip);
+    along(&sum, f, -p, dir, long, dip);
+    along(&sum, g, vec2f(1., 0.) - p, dir, long, dip);
+    along(&sum, h, vec2f(2., 0.) - p, dir, long, dip);
+    along(&sum, i, vec2f(-1., 1.) - p, dir, long, dip);
+    along(&sum, j, vec2f(0., 1.) - p, dir, long, dip);
+    along(&sum, k, vec2f(1., 1.) - p, dir, long, dip);
+    along(&sum, l, vec2f(2., 1.) - p, dir, long, dip);
+    along(&sum, n, vec2f(0., 2.) - p, dir, long, dip);
+    along(&sum, o, vec2f(1., 2.) - p, dir, long, dip);
+    let soft = f.rgb * near.x + g.rgb * near.y + j.rgb * near.z + k.rgb * near.w;
+    let sharp = sum.rgb / sum.w;
+    let lo = min(min(f.rgb, g.rgb), min(j.rgb, k.rgb));
+    let up = max(max(f.rgb, g.rgb), max(j.rgb, k.rgb));
+    let calm = clamp(sharp + (sharp - soft) * amount, lo, up);
+    return calm / max(1. - max(max(calm.r, calm.g), calm.b), .01);
 }
 
 // Draws a pixel away from its four neighbours, never past the brightest or
@@ -278,10 +330,13 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     let span = length(travel);
     var c = center.rgb;
     let larger = cfg.more.z > 1.02;
-    if larger {
-        c = enlarge(q.uv, size);
-    }
     let smear = smoothstep(.75, 1.5, span);
+    // Ground that races past is blurred below. It has no edges worth the work.
+    let fast = smoothstep(3., 5., span) * step(.99, center.a);
+    if larger && fast < 1. {
+        let amount = 2. * cfg.picture.y * (1. - smear * max(center.a, 0.));
+        c = mix(enlarge(q.uv, size, amount), c, fast);
+    }
     if cfg.dof.y > 0.001 {
         let focus = cfg.dof.x;
         let lin_d = 0.06 / max(z, 1e-5);
@@ -312,7 +367,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
                 c += (tap.rgb - center.rgb) * (.20 * smear * step(.99, tap.a));
             }
         }
-    } else if cfg.picture.y > 0. {
+    } else if cfg.picture.y > 0. && !larger {
         c = sharpen(c, texel, vec2i(size) - 1, cfg.picture.y * (1. - smear * max(center.a, 0.)));
     }
     if broken(c) {

@@ -791,6 +791,11 @@ impl Flight {
         DVec3::new(fold, turn, lean)
     }
 
+    /// Both arms are free to prepare for contact after a grab.
+    pub fn approach(&self) -> f64 {
+        self.reach * self.aloft * (1. - self.grab.pos.clamp(0., 1.))
+    }
+
     /// Where a hand goes, seen from the chest, the left one for `side` 0.
     /// `usual` is where it would be on the snow.
     pub fn hand(&self, c: &FlightTuning, side: usize, usual: DVec3, fallen: f64, t: f64) -> DVec3 {
@@ -860,10 +865,5 @@ impl Flight {
         let to = turn * (far.lerp(near, self.spot) - head);
         let (search, share) = self.search;
         Some(head + to.lerp(search * to.length(), share))
-    }
-
-    /// How much the wind of the flight gets under the clothes, 0 to 1.
-    pub fn wind(&self) -> f64 {
-        self.aloft * smoothstep(0.15, 0.9, self.time)
     }
 }

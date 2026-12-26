@@ -15,7 +15,7 @@ do not change it later.
 
    ```sh
    cargo xtask world <id>                            # maps and views in evidence/<id>
-   cargo test --release -p firn-world --lib          # names any mistake in the file
+   cargo test --locked -p firn-world --lib          # names any mistake in the file
    PLACE=<id> cargo run --release -p firn-world --example descents # and jumps, lines
    cargo run --release -p firn-app -- --capture drop-1 --mountain <id> --out DIR
    cargo run --release -p firn-app -- --capture over-south --mountain <id> --out DIR # all of it

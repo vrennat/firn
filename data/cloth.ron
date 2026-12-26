@@ -1,0 +1,25 @@
+// How the clothes of the wardrobe move in the wind, by the names of their styles.
+// See crates/firn-app/src/character/cloth.rs.
+//
+// loose    How far the wind can lift the cloth off the body, m.
+// weight   Heavy cloth moves late and little. A bare shell is 1.
+// stiff    How fast cloth goes back to its cut, 1/s.
+// flutter  Beats a second in a strong wind. Fast beats are also short ones.
+(
+    jackets: {
+        "Shell": (loose: 0.040, weight: 1.0, stiff: 14.0, flutter: 8.0),
+        "Puffer": (loose: 0.018, weight: 2.2, stiff: 20.0, flutter: 4.5),
+        "Anorak": (loose: 0.048, weight: 1.1, stiff: 11.5, flutter: 6.0),
+        "Vest": (loose: 0.014, weight: 2.4, stiff: 22.0, flutter: 4.0),
+        "Racer": (loose: 0.006, weight: 1.6, stiff: 26.0, flutter: 9.0),
+        "Fleece": (loose: 0.032, weight: 2.0, stiff: 12.0, flutter: 3.6),
+    },
+    trousers: {
+        "Shell": (loose: 0.042, weight: 1.0, stiff: 11.0, flutter: 7.0),
+        "Baggy": (loose: 0.070, weight: 1.4, stiff: 8.0, flutter: 4.4),
+        "Slim": (loose: 0.010, weight: 1.3, stiff: 20.0, flutter: 8.5),
+        "Bib": (loose: 0.052, weight: 1.3, stiff: 10.0, flutter: 5.4),
+    },
+    hood: (loose: 0.6, weight: 1.6, stiff: 10.0, flutter: 5.0),
+    scarf: (loose: 1.0, weight: 1.0, stiff: 2.5, flutter: 5.0),
+)

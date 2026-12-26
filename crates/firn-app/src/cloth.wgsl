@@ -1,0 +1,130 @@
+// Clothes in the wind. What hangs loose swings in `character/cloth.rs` and arrives
+// here as an offset for places around the skirt of the jacket. What is sewn tight
+// ripples right here, in the wind over each part of the body.
+
+struct Cloth {
+    // Wind over each part of the body, m/s, in the frame of the hips.
+    wind: array<vec4f, 20>,
+    // How far the skirt hangs from where the body holds it: 16 places around,
+    // from the front to the left, in 3 rings down to the hem.
+    skirt: array<vec4f, 48>,
+    // Of jacket and trousers: depth of the ripples, m, how close they are, rad/m,
+    // where they have got to, rad, and how far the cloth fills with air, m.
+    ripple: array<vec4f, 2>,
+    // Top and lower edge of the skirt, size of the body, pack on the jacket.
+    span: vec4f
+}
+
+struct Moved {
+    by: vec3f,
+    n: vec3f,
+    // Phase and depth of the ripples here.
+    wave: vec2f
+}
+
+// A ripple in cloth: broad hollows with sharper ridges between them. It rises to 1
+// and sinks to -.2, as there is a body under it.
+fn flap(t: f32) -> f32 {
+    return .4 + .43 * sin(t + .55 * sin(t + .9)) + .17 * sin(1.7 * t + 2.1);
+}
+
+// How much higher the ripple is a step `d` on from phase and depth `w`, m.
+fn rippled(w: vec2f, d: vec2f) -> f32 {
+    return (w.y + d.y) * flap(w.x + d.x) - w.y * flap(w.x);
+}
+
+// One ring at `u` columns around, without a kink where columns meet.
+fn ringAt(r: u32, u: f32) -> vec3f {
+    let near = floor(u + .5);
+    let f = u - near;
+    let c = u32(near + 32.);
+    let s = r * 16u;
+    return skier.cloth.skirt[s + (c + 15u) % 16u].xyz * (.5 * (.5 - f) * (.5 - f))
+        + skier.cloth.skirt[s + c % 16u].xyz * (.75 - f * f)
+        + skier.cloth.skirt[s + (c + 1u) % 16u].xyz * (.5 * (.5 + f) * (.5 + f));
+}
+
+fn skirtAt(u: f32, v: f32) -> vec3f {
+    let y = clamp(v, 0., 3.);
+    let r = u32(min(floor(y), 2.));
+    let low = ringAt(r, u);
+    if r == 0u {
+        return low * y;
+    }
+    return mix(ringAt(r - 1u, u), low, y - f32(r));
+}
+
+// `bind` is a place on the standing skier, `m` its way out there, `real` the turn
+// that the bones give it, `n` the way out now, `at` metres around and along the piece.
+fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, at: vec2f, slot: u32, j: vec4u, wt: vec4f) -> Moved {
+    var out = Moved(vec3f(0.), n, vec2f(0.));
+    let size = skier.cloth.span.z;
+    let legs = slot == 13u;
+    if size == 0. || !(legs || slot == 9u || slot == 11u || slot == 12u) {
+        return out;
+    }
+    let arm = j.x >= 6u && j.x <= 13u && j.x != 10u && j.x != 6u;
+    let y = .14 + (bind.y - .14) / size;
+    let hips = skier.bones[0][0];
+    let top = skier.cloth.span.x;
+    let hem = skier.cloth.span.y;
+    if !legs && !arm && y < top && hem < 1. {
+        let u = atan2(bind.x, bind.z + .03 * size) * 2.546479;
+        let v = (top - y) / (top - hem) * 3.;
+        out.by = turned(hips, skirtAt(u, v));
+        // Metres from place to place, around and down.
+        let around = (skirtAt(u + .5, v) - skirtAt(u - .5, v)) / (.085 * size);
+        let down = (skirtAt(u, v + .5) - skirtAt(u, v - .5)) / ((top - hem) * size / 3.);
+        let a = u / 2.546479;
+        let tilt = vec3f(cos(a), 0., -sin(a)) * dot(m, around) - vec3f(0., 1., 0.) * dot(m, down);
+        out.n = normalize(turned(real, normalize(m - tilt)));
+    }
+
+    var wind = vec3f(0.);
+    for (var i = 0; i < 4; i++) {
+        wind += skier.cloth.wind[select(3u, j[i], j[i] < 20u)].xyz * wt[i];
+    }
+    wind = turned(hips, wind);
+    let speed = dot(wind, wind);
+    // Nothing moves at cuffs, belt, collar, armholes and zip, nor under a pack, a
+    // glove or the jacket.
+    var free = 0.;
+    // From the middle of the limb.
+    var off = vec3f(bind.x, 0., bind.z + .02 * size);
+    if legs {
+        off.x -= .125 * size * sign(bind.x);
+        let under = min(hem, .90);
+        free = smoothstep(under + .02, under - .12, y) * smoothstep(.19, .34, y);
+    } else if arm {
+        let t = (1.5 - at.y) / .3;
+        free = smoothstep(.15, .6, t) * smoothstep(1.56, 1.2, t);
+        let limb = vec3f(.717 * sign(bind.x), -.697, 0.);
+        off = bind - vec3f(.215 * size * sign(bind.x), .14 + 1.36 * size, -.015 * size);
+        off -= limb * dot(limb, off);
+    } else {
+        let front = step(0., bind.z);
+        let bare = 1. - skier.cloth.span.w * mix(1., smoothstep(1.16, 1.28, y), front);
+        free = smoothstep(1.50, 1.36, y) * smoothstep(0., .09, abs(y - 1.15)) * smoothstep(hem, hem + .05, y)
+            * mix(1., smoothstep(.165, .11, abs(bind.x) / size), smoothstep(1.24, 1.34, y))
+            * bare * mix(1., smoothstep(.03, .10, abs(bind.x)), front);
+    }
+    if speed < .25 {
+        return out;
+    }
+    let kind = skier.cloth.ripple[u32(legs)];
+    let way = wind * inverseSqrt(speed);
+    let strength = speed / (speed + 210.) * free;
+    // Straight away from the limb, so that a pocket goes with the cloth under it.
+    let away = turned(real, normalize(off + vec3f(0., 0., 1e-4)));
+    // Held against the body where it faces the wind, loose at the sides and behind.
+    let lee = smoothstep(.65, -.25, -dot(away, way));
+    // From the edge that meets the wind to the other, and down along the limb.
+    let back = turned(vec4f(-real.xyz, real.w), way);
+    let place = vec2f(bind.x + bind.z, bind.y);
+    let along = dot(off, back) - .6 * bind.y + .05 * noise(place * vec2f(6., 5.) + 7.);
+    let patchy = .55 + .9 * noise(place * vec2f(9., 6.) + 3.);
+    // The phase is right where nothing moves as well: a triangle at the edge mixes both.
+    out.wave = vec2f(along * kind.y - kind.z, kind.x * strength * patchy * (.12 + .88 * lee));
+    out.by += away * (out.wave.y * flap(out.wave.x) + kind.w * strength * (lee - .22));
+    return out;
+}

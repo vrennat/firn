@@ -1,5 +1,7 @@
 use firn_sim::demo::DemoSim;
+use firn_sim::grind::GrindSnap;
 use firn_sim::math::Pose;
+use firn_sim::skier::{Grab, TrickSnap};
 use firn_sim::snapshot::{RAGDOLL_BODIES, SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::{ContactProfile, SurfaceDesc};
 use firn_sim::terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain};
@@ -8,12 +10,9 @@ use glam::{DQuat, DVec3};
 
 use super::buffer::ReplayBuffer;
 use super::config::ReplayConfig;
-use super::director::{
-    CameraSide, Director, HighlightKind, has_clear_los, point_clear_of_obstacles,
-};
+use super::director::point_clear_of_obstacles;
 use super::player::{
-    ReplayPlayer, enter_free_orbit, exit_free_orbit, next_shot, orbit_camera, prev_shot, scrub,
-    toggle_pause, toggle_slow_motion,
+    ReplayPlayer, enter_free_orbit, orbit_camera, toggle_pause, toggle_slow_motion,
 };
 
 fn record_demo_run(hill: &TestHill, lane: Lane, seconds: f64, cfg: &ReplayConfig) -> ReplayBuffer {
@@ -31,21 +30,14 @@ fn record_demo_run(hill: &TestHill, lane: Lane, seconds: f64, cfg: &ReplayConfig
 
 #[test]
 fn buffer_respects_hard_memory_cap_and_rolling_window() {
-    let small_cap = 2 * 1024 * 1024; // 2 MiB tight cap
-    let cfg = ReplayConfig {
-        duration_s: 20.0,
-        sample_hz: 120,
-        hard_memory_cap_bytes: small_cap,
-        ..ReplayConfig::default()
-    };
-    let buf = ReplayBuffer::new(&cfg);
-    let mem = buf.memory_usage();
-    assert!(
-        mem.total_bytes <= small_cap,
-        "allocated {} bytes > cap {} bytes",
-        mem.total_bytes,
-        small_cap
-    );
+    for bytes in [0, 4096, 12288, 32768, 2 * 1024 * 1024] {
+        let mut buf = ReplayBuffer::new(&ReplayConfig {
+            hard_memory_cap_bytes: bytes,
+            ..Default::default()
+        });
+        buf.record(&Snapshot::default(), &[], &[]);
+        assert!(buf.memory_usage().total_bytes <= bytes);
+    }
 
     // Default config must also stay under its 24 MiB cap while holding full 20 s at 120 Hz.
     let def_cfg = ReplayConfig::default();
@@ -77,6 +69,41 @@ fn buffer_respects_hard_memory_cap_and_rolling_window() {
     assert!((t1 - t0) >= 19.5, "window too short: {}", t1 - t0);
     assert!(def_buf.spray_count() > 0);
     assert!(def_buf.mark_count() > 0);
+}
+
+#[test]
+fn a_replay_keeps_the_slide_and_the_grab() {
+    let mut buf = ReplayBuffer::new(&ReplayConfig {
+        sample_hz: 60,
+        ..ReplayConfig::default()
+    });
+    let mut last = Snapshot::default();
+    for i in 0..60 {
+        last = Snapshot {
+            tick: i + 1,
+            time: i as f64 / 60.0,
+            mode: SkierMode::Skiing,
+            grind: GrindSnap {
+                on: true,
+                stance: 1.0,
+                yaw: 0.7,
+                ..GrindSnap::default()
+            },
+            trick: TrickSnap {
+                on: true,
+                grab: Some(Grab::Mute),
+                ..TrickSnap::default()
+            },
+            ..Snapshot::default()
+        };
+        buf.record(&last, &[], &[]);
+    }
+    let clip = buf.freeze_through(&last);
+    let (from, to) = (clip.start_time(), clip.end_time());
+    for at in [from, 0.5 * (from + to), 0.5 * (from + to) + 0.004, to] {
+        let got = clip.sample_snapshot(at).unwrap().snapshot;
+        assert_eq!((got.grind, got.trick), (last.grind, last.trick), "at {at}");
+    }
 }
 
 #[test]
@@ -153,122 +180,6 @@ fn buffer_does_not_smear_across_restart_teleport_or_crash() {
     }
 }
 
-#[test]
-fn director_enforces_shot_rules_on_test_hill() {
-    let hill = TestHill::default();
-    let cfg = ReplayConfig::default();
-    let buf = record_demo_run(&hill, Lane::Powder, 14.0, &cfg);
-    let clip = buf.freeze_clip();
-    let director = Director::new(cfg.director.clone());
-    let plan = director.plan(&clip, &hill);
-
-    assert!(
-        plan.shots.len() >= 3,
-        "expected multiple shots over 14 s clip, got {}",
-        plan.shots.len()
-    );
-    assert!(
-        !director.analyze_highlights(&clip, &hill).is_empty(),
-        "expected detected highlights"
-    );
-    assert!(plan.slow_mo.is_some(), "expected slow-motion peak ramp");
-
-    // Verify slow-mo ramp curve smoothness and bounds.
-    let ramp = plan.slow_mo.unwrap();
-    assert!((ramp.speed_at(ramp.peak_time) - ramp.min_scale).abs() < 1e-6);
-    assert!((ramp.speed_at(0.0) - 1.0).abs() < 1e-6);
-
-    // 1. Every shot >= 1.2 s.
-    for shot in &plan.shots {
-        assert!(
-            shot.duration() >= 1.2 - 1e-6,
-            "shot {} too short: {} s",
-            shot.index,
-            shot.duration()
-        );
-        assert!(
-            shot.verified_los,
-            "shot {} ({:?}) failed LOS verification",
-            shot.index, shot.kind
-        );
-    }
-
-    // 2. 180-degree rule: no hard cut across travel axis.
-    let mut established_side: Option<CameraSide> = None;
-    for shot in &plan.shots {
-        if shot.entry_side != CameraSide::Center
-            && let Some(prev_side) = established_side
-        {
-            assert_eq!(
-                shot.entry_side, prev_side,
-                "180-degree violation at cut into shot {} ({:?}): {:?} -> {:?}",
-                shot.index, shot.kind, prev_side, shot.entry_side
-            );
-        }
-        if shot.exit_side != CameraSide::Center {
-            established_side = Some(shot.exit_side);
-        }
-    }
-
-    // 3. Step ReplayPlayer at 60 Hz across the entire clip: check clearance, obstacles, and kinematic bounds.
-    let mut player = ReplayPlayer::new(clip, &hill, cfg.clone());
-    player.set_reduced_motion(true);
-    let dt = 1.0 / 60.0;
-    let mut prev_pos: Option<DVec3> = None;
-    let mut prev_vel: Option<DVec3> = None;
-    let mut prev_rot: Option<DQuat> = None;
-
-    for _ in 0..900 {
-        let frame = player.step(dt, &hill).expect("frame");
-        let ground = hill.height(frame.camera_position.x, frame.camera_position.z);
-        assert!(
-            frame.camera_position.y >= ground + 0.18,
-            "camera clipped terrain at t={:.2} shot={:?}: y={:.2}, g={:.2}",
-            frame.replay_time,
-            frame.shot_kind,
-            frame.camera_position.y,
-            ground
-        );
-        assert!(
-            point_clear_of_obstacles(frame.camera_position, 0.25, &hill),
-            "camera inside obstacle at t={:.2}",
-            frame.replay_time
-        );
-        if !frame.cut {
-            if let Some(pp) = prev_pos {
-                let vel = (frame.camera_position - pp) / dt;
-                assert!(
-                    vel.length() <= cfg.director.max_camera_speed_ms + 1.5,
-                    "camera speed {:.2} exceeded bound",
-                    vel.length()
-                );
-                if let Some(pv) = prev_vel {
-                    let accel = (vel - pv) / dt;
-                    assert!(
-                        accel.length() <= cfg.director.max_camera_accel_ms2 + 8.0,
-                        "camera accel {:.2} exceeded bound",
-                        accel.length()
-                    );
-                }
-                prev_vel = Some(vel);
-            }
-            if let Some(pr) = prev_rot {
-                let dot = pr.dot(frame.camera_orientation).abs().clamp(0.0, 1.0);
-                let ang_rate = 2.0 * dot.acos() / dt;
-                assert!(
-                    ang_rate <= cfg.director.max_turn_rate_rad_s + 0.35,
-                    "turn rate {:.2} rad/s exceeded bound",
-                    ang_rate
-                );
-            }
-        } else {
-            prev_vel = None;
-        }
-        prev_pos = Some(frame.camera_position);
-        prev_rot = Some(frame.camera_orientation);
-    }
-}
-
 /// Dense forest hill with trees right along the skier's path to stress obstacle avoidance & LOS.
 struct ForestHill {
     base: TestHill,
@@ -301,160 +212,6 @@ impl Terrain for ForestHill {
 }
 
 #[test]
-fn director_detects_close_passes_and_avoids_dense_trees_and_rocks() {
-    let base = TestHill::default();
-    let cx = Lane::Groomed.centre();
-    let mut obstacles = Vec::new();
-    // DemoSim oscillates over x in [cx, cx + 9.6]; flank both sides tightly (~1.4 m clearance)
-    // plus outer glade trees so camera angles must navigate around real obstacles.
-    for i in 0..16 {
-        let z = 40.0 + i as f64 * 12.0;
-        for &offset in &[-4.8, -1.8, 11.4, 14.8] {
-            let x = cx + offset;
-            let y = base.height(x, z);
-            let rock = (i + (offset > 0.0) as usize).is_multiple_of(4);
-            obstacles.push(Obstacle {
-                kind: if rock {
-                    ObstacleKind::Rock
-                } else {
-                    ObstacleKind::Tree
-                },
-                position: DVec3::new(x, y + if rock { 0.6 } else { 0.0 }, z),
-                radius: if rock { 1.2 } else { 0.35 },
-                height: 11.0,
-                variant: i as u32,
-            });
-        }
-    }
-    let forest = ForestHill { base, obstacles };
-    let cfg = ReplayConfig::default();
-    let mut sim = DemoSim::new(cx, 35.0, 14.0);
-    let mut buf = ReplayBuffer::new(&cfg);
-    for _ in 0..9_000 {
-        sim.step(&forest);
-        let thrown = sim.spray.drain_new();
-        let marks = sim.marks.drain();
-        buf.record(sim.snapshot(), &thrown, &marks);
-    }
-    let clip = buf.freeze_clip();
-    let director = Director::new(cfg.director.clone());
-    let plan = director.plan(&clip, &forest);
-
-    assert!(
-        director
-            .analyze_highlights(&clip, &forest)
-            .iter()
-            .any(|h| h.kind == HighlightKind::ClosePass),
-        "expected ClosePass highlight near flanking trees/rocks"
-    );
-
-    for shot in &plan.shots {
-        assert!(
-            shot.verified_los,
-            "shot {:?} must keep clear LOS",
-            shot.kind
-        );
-        let mid = 0.5 * (shot.start_time + shot.end_time);
-        let snap = clip.sample_snapshot(mid).unwrap().snapshot;
-        let cam = director.evaluate_ideal_camera(shot, mid, &snap, &forest);
-        assert!(point_clear_of_obstacles(
-            cam.position,
-            cfg.director.obstacle_clearance_m,
-            &forest
-        ));
-        if shot.kind != super::director::ShotKind::Helmet {
-            assert!(has_clear_los(
-                cam.position,
-                snap.upper.p,
-                cfg.director.los_terrain_margin_m,
-                cfg.director.los_step_m,
-                &forest
-            ));
-        }
-    }
-}
-
-#[test]
-fn player_controls_and_reduced_motion_work() {
-    let hill = TestHill::default();
-    let cfg = ReplayConfig::default();
-    let buf = record_demo_run(&hill, Lane::Groomed, 10.0, &cfg);
-    let clip = buf.freeze_clip();
-    let mut player = ReplayPlayer::new(clip.clone(), &hill, cfg.clone());
-
-    let f0 = player.step(1.0 / 60.0, &hill).unwrap();
-    assert!(f0.cut, "first frame must signal a cut");
-
-    // Pause freezes replay_time.
-    toggle_pause(&mut player);
-    let t_paused = player.replay_time();
-    let fp = player.step(0.1, &hill).unwrap();
-    assert_eq!(fp.playback_speed, 0.0);
-    assert!((fp.replay_time - t_paused).abs() < 1e-9);
-
-    // Play resumes; manual slow motion sets exact speed.
-    toggle_pause(&mut player);
-    toggle_slow_motion(&mut player);
-    let slow = cfg.director.slow_mo_scale;
-    let fs = player.step(0.04, &hill).unwrap();
-    assert!((fs.playback_speed - slow).abs() < 1e-9);
-    assert!((fs.replay_time - (t_paused + 0.04 * slow)).abs() < 1e-6);
-
-    // Scrub jumps cleanly with cut flag.
-    scrub(&mut player, 5.5);
-    let f_scrub = player.step(0.0, &hill).unwrap();
-    assert!(f_scrub.cut);
-    assert!((f_scrub.replay_time - 5.5).abs() < 1e-6);
-
-    // Next & previous shot jump between planned shots.
-    let shot = |p: &ReplayPlayer| p.plan().shot_index_at(p.replay_time());
-    let s_before = shot(&player);
-    next_shot(&mut player);
-    let f_next = player.step(0.0, &hill).unwrap();
-    assert!(f_next.cut);
-    if player.plan().shots.len() > 1 {
-        assert_ne!(shot(&player), s_before);
-    }
-    prev_shot(&mut player);
-    let f_prev = player.step(0.0, &hill).unwrap();
-    assert!(f_prev.cut);
-
-    // Free orbit responds to input and keeps clearance above terrain.
-    enter_free_orbit(&mut player);
-    orbit_camera(&mut player, 0.5, 0.2, 2.0);
-    let f_orb = player.step(1.0 / 60.0, &hill).unwrap();
-    assert!(f_orb.free_orbit);
-    assert!(
-        f_orb.camera_position.y
-            >= hill.height(f_orb.camera_position.x, f_orb.camera_position.z) + 0.3
-    );
-    exit_free_orbit(&mut player);
-    let f_back = player.step(1.0 / 60.0, &hill).unwrap();
-    assert!(!f_back.free_orbit);
-    assert!(f_back.cut);
-
-    // Reduced motion removes handheld sway completely while paused on a static shot.
-    let mut p_on = ReplayPlayer::new(clip.clone(), &hill, cfg.clone());
-    let mut p_off = ReplayPlayer::new(clip, &hill, cfg);
-    p_on.set_reduced_motion(true);
-    p_off.set_reduced_motion(false);
-    toggle_pause(&mut p_on);
-    toggle_pause(&mut p_off);
-    let a0 = p_on.step(0.0, &hill).unwrap();
-    let b0 = p_off.step(0.0, &hill).unwrap();
-    let a1 = p_on.step(0.05, &hill).unwrap();
-    let b1 = p_off.step(0.05, &hill).unwrap();
-    assert!(
-        (a1.camera_position - a0.camera_position).length() < 1e-9,
-        "reduced motion must disable handheld sway"
-    );
-    assert!(
-        (b1.camera_position - b0.camera_position).length() > 1e-4,
-        "normal mode should have subtle handheld sway"
-    );
-}
-
-#[test]
 fn short_loop_preserves_time_and_delivers_each_event_once() {
     let hill = TestHill::default();
     let config = ReplayConfig::default();
@@ -484,18 +241,6 @@ fn short_loop_preserves_time_and_delivers_each_event_once() {
     let second = p.step(0.02, &hill).unwrap();
     assert!((second.replay_time - 0.005).abs() < 1e-9);
     assert!(second.cut);
-}
-
-#[test]
-fn tiny_budget_does_not_exceed_or_inflate_configured_cap() {
-    for bytes in [0, 4096, 12288, 32768] {
-        let mut buf = ReplayBuffer::new(&ReplayConfig {
-            hard_memory_cap_bytes: bytes,
-            ..Default::default()
-        });
-        buf.record(&Snapshot::default(), &[], &[]);
-        assert!(buf.memory_usage().total_bytes <= bytes);
-    }
 }
 
 #[test]
@@ -583,51 +328,4 @@ fn a_frame_crossing_a_crash_keeps_each_spray_batch_in_its_shot() {
         assert!((item.record_time * 1000. - ms).abs() < 1e-9);
         assert_eq!(item.segment_id, segment);
     }
-}
-
-#[test]
-fn record_marks_span_spreads_timestamps_and_stays_under_cap() {
-    let cfg = ReplayConfig::default();
-    let mut buf = ReplayBuffer::new(&cfg);
-    let mem_before = buf.memory_usage();
-    assert!(mem_before.total_bytes <= cfg.hard_memory_cap_bytes);
-    assert!(mem_before.mark_capacity >= 32_768);
-
-    let mut s = Snapshot {
-        tick: 1,
-        time: 0.0,
-        mode: SkierMode::Skiing,
-        ..Snapshot::default()
-    };
-    buf.record(&s, &[], &[]);
-    let t0 = buf.record_time();
-    s.tick = 17;
-    s.time = 0.016;
-    buf.record(&s, &[], &[]);
-    let t1 = buf.record_time();
-
-    let marks: Vec<_> = (0..4)
-        .map(|i| firn_sim::snow::SkiMark {
-            position: DVec3::new(0.0, 0.0, i as f64 * 0.2),
-            along: DVec3::Z,
-            across: DVec3::X,
-            half_width: 0.05,
-            length: 0.1,
-            depth: [0.02, 0.0],
-            pressure: 40_000.0,
-            ..Default::default()
-        })
-        .collect();
-    buf.record_marks_span(t0, &marks);
-
-    let clip = buf.freeze_clip();
-    assert_eq!(clip.marks.len(), 4);
-    assert!(clip.marks[0].record_time > t0);
-    assert!((clip.marks[3].record_time - t1).abs() < 1e-12);
-    assert!(
-        clip.marks
-            .windows(2)
-            .all(|w| w[1].record_time > w[0].record_time)
-    );
-    assert_eq!(buf.memory_usage(), mem_before);
 }

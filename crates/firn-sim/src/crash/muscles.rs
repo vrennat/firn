@@ -217,7 +217,9 @@ impl Ragdoll {
         };
         on_belly.arms[b] = [1.9, 0.6, 0.2, 1.0];
         on_belly.legs[b] = [0.25, 0.22, 0.1, 0.45, 0.26];
-        // Guards the head and pulls the knees in.
+        // Guard the head with the high arm. On the way over, let the low
+        // forearm open to break the next contact and the trailing leg run
+        // long until the hip catches up with it.
         let mut rolling = Stance {
             spine: [0.55, 0., 0.],
             neck: [0.55, 0., 0.],
@@ -226,6 +228,20 @@ impl Ragdoll {
         };
         rolling.arms[b] = [0.8, 1.15, 0.1, 1.0];
         rolling.legs[a] = [0.75, 0.30, 0.05, 0.80, 0.26];
+        for (i, side) in low.into_iter().enumerate() {
+            let reaching =
+                0.8 * smoothstep(2., 8., speed) * smoothstep(0.2, 0.85, self.mind.tumble);
+            let catch = reaching * side * (1. - head);
+            let arm = &mut rolling.arms[i];
+            arm[1] = lerp(arm[1], 1.25, catch);
+            arm[3] = lerp(arm[3], 0.48, catch);
+            let shin = self.bodies[11 + 2 * i].pose.p;
+            let behind = (self.bodies[0].pose.p - shin).dot(self.mind.way);
+            let trail = smoothstep(0.1, 0.55, behind) * reaching;
+            let leg = &mut rolling.legs[i];
+            leg[0] = lerp(leg[0], 0.32, trail);
+            leg[3] = lerp(leg[3], 0.42, trail);
+        }
         on_belly.mix(&on_back, back).mix(&rolling, self.mind.tumble)
     }
 
@@ -291,6 +307,27 @@ impl Ragdoll {
                 b.velocity += change.cross(b.pose.p - w.com);
                 b.spin += change;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_roll_opens_the_low_elbow_and_leaves_the_trailing_leg_long() {
+        let mut rag = Ragdoll::from_skier(&trial::cases()[0].start);
+        rag.mind.tumble = 1.;
+        rag.mind.way = DVec3::Z;
+        for (low, side) in [(0, 1.), (1, -1.)] {
+            rag.bodies[2].pose.q = DQuat::from_rotation_z(-side * core::f64::consts::FRAC_PI_2);
+            let hip = rag.bodies[0].pose.p;
+            rag.bodies[11 + 2 * low].pose.p = hip - DVec3::Z * 0.6;
+            rag.bodies[13 - 2 * low].pose.p = hip + DVec3::Z * 0.6;
+            let pose = rag.pose(DVec3::Y, DVec3::X * side, DVec3::Z, 10.);
+            assert!(pose.arms[low][3] < pose.arms[1 - low][3]);
+            assert!(pose.legs[low][3] < pose.legs[1 - low][3]);
         }
     }
 }

@@ -9,7 +9,7 @@ use firn_sim::{
     snow::{Parcel, SURFACE_KINDS, SurfaceDesc, SurfaceKind, Thrown},
     terrain::Terrain,
 };
-use glam::{DVec3, Vec3, Vec4};
+use glam::{DVec3, Vec4};
 use serde::{Deserialize, Serialize};
 
 /// Seeds one drawn frame may add. A tumbling body throws hundreds of parcels a
@@ -455,16 +455,6 @@ pub fn crumbs() -> Vec<Vec<[u8; 4]>> {
         side = half;
     }
     out
-}
-
-/// Wind as the shader wants it: level, and never quite still.
-pub fn breeze(wind: DVec3, least: f32) -> Vec3 {
-    let level = Vec3::new(wind.x as f32, 0., wind.z as f32);
-    if level.length() > 0.05 {
-        level
-    } else {
-        Vec3::X * least
-    }
 }
 
 #[cfg(test)]

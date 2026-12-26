@@ -126,26 +126,26 @@ impl Figure {
         let girth = body.girth();
         let frame = body.frame();
         // Weight goes to the belly first, muscle and bone everywhere.
-        let wide = scale * (1. + 0.17 * girth);
-        let belly = scale * (1. + if girth > 0. { 0.42 } else { 0.2 } * girth);
-        let hips = 1. - 0.1 * frame;
-        let shoulders = 1. + 0.07 * frame;
+        let wide = scale * (1. + 0.14 * girth);
+        let belly = scale * (1. + if girth > 0. { 0.28 } else { 0.18 } * girth);
+        let hips = 1. - 0.09 * frame;
+        let shoulders = 1. + 0.065 * frame;
         let bust = (-frame).max(0.) * 0.016 * scale;
         let up = |y: f32| 0.14 + (y - 0.14) * scale;
         #[rustfmt::skip]
         let rows = [
-            // y      z       side                   front                     back            square
-            (0.925, -0.030, 0.180 * wide * hips,  0.090 * wide,           0.108 * wide,  0.95),
-            (1.010, -0.030, 0.170 * wide * hips,  0.098 * belly,          0.130 * wide,  0.92),
-            (1.090, -0.028, 0.160 * wide * hips,  0.102 * belly,          0.112 * wide,  0.92),
-            (1.190, -0.022, 0.136 * belly,        0.098 * belly,          0.090 * wide,  0.92),
-            (1.290, -0.018, 0.148 * wide,         0.108 * wide,           0.102 * wide,  0.90),
-            (1.385, -0.015, 0.162 * wide * shoulders, 0.121 * wide + bust, 0.110 * wide, 0.88),
-            (1.470, -0.015, 0.170 * wide * shoulders, 0.100 * wide,       0.104 * wide,  0.88),
-            (1.535, -0.015, 0.150 * scale * shoulders, 0.074 * wide,      0.086 * wide,  0.92),
-            (1.570, -0.012, 0.092 * scale,        0.062 * wide,           0.074 * wide,  1.0),
-            (1.600, -0.004, 0.064 * wide,         0.058 * wide,           0.064 * wide,  1.0),
-            (1.660,  0.004, 0.058 * wide,         0.056 * wide,           0.060 * wide,  1.0),
+            // y      z       side                       front                     back           square
+            (0.925, -0.030, 0.178 * wide * hips,       0.092 * wide,            0.110 * wide,  0.94),
+            (1.010, -0.030, 0.170 * wide * hips,       0.098 * belly,           0.128 * wide,  0.92),
+            (1.090, -0.028, 0.158 * wide * hips,       0.102 * belly,           0.112 * wide,  0.92),
+            (1.190, -0.020, 0.138 * belly,             0.098 * belly,           0.092 * wide,  0.92),
+            (1.290, -0.016, 0.148 * wide,              0.108 * wide,            0.104 * wide,  0.90),
+            (1.385, -0.013, 0.160 * wide * shoulders,  0.120 * wide + bust,     0.112 * wide,  0.89),
+            (1.456, -0.013, 0.164 * wide * shoulders,  0.100 * wide,            0.105 * wide,  0.90),
+            (1.535, -0.013, 0.148 * scale * shoulders, 0.075 * wide,            0.088 * wide,  0.93),
+            (1.570, -0.010, 0.092 * scale,             0.064 * wide,            0.075 * wide,  1.0),
+            (1.600, -0.004, 0.066 * wide,              0.060 * wide,            0.066 * wide,  1.0),
+            (1.660,  0.004, 0.060 * wide,              0.058 * wide,            0.062 * wide,  1.0),
         ];
         let trunk = Trunk(
             rows.iter()
@@ -382,68 +382,4 @@ impl Figure {
             b + (c - b) * (t - 1.)
         }
     }
-
-    /// Points on the bare skin, to test clothes.
-    #[cfg(test)]
-    pub fn skin(&self) -> Vec<Bare> {
-        use std::f32::consts::TAU;
-        let mut out = vec![];
-        for i in 0..24 {
-            let y = self.up(mix(0.94, 1.56, i as f32 / 23.));
-            for k in 0..24 {
-                let a = k as f32 / 24. * TAU;
-                let slice = self.trunk.at(y);
-                let p = slice.at(a);
-                out.push(Bare {
-                    p,
-                    out: slice.out(a),
-                    hold: self.trunk_hold(p),
-                    part: Limb::Trunk,
-                });
-            }
-        }
-        for side in 0..2 {
-            for (i, k) in (0..40 * 12).map(|j| (j / 12, j % 12)) {
-                let (s, co) = (k as f32 / 12. * TAU).sin_cos();
-                let t = (i as f32 / 39. * 1.9).max(0.28);
-                let way = Vec3::new(s, 0., co);
-                let p = self.along_leg(side, t) + way * self.leg_girth(t);
-                out.push(Bare {
-                    p,
-                    out: way,
-                    hold: self.leg_hold(p, side),
-                    part: Limb::Leg,
-                });
-                let t = mix(0.15, 1.9, i as f32 / 39.);
-                let c = self.along_arm(side, t);
-                let ahead = (self.along_arm(side, t + 0.05) - c).normalize();
-                let up = ahead.cross(Vec3::Z).normalize();
-                let way = Vec3::Z * s + up * co;
-                out.push(Bare {
-                    p: c + way * self.arm_girth(t),
-                    out: way,
-                    hold: self.arm_hold(t, side),
-                    part: Limb::Arm,
-                });
-            }
-        }
-        out
-    }
-}
-
-/// A point of the skin, the way out of the body there and what moves it.
-#[cfg(test)]
-pub struct Bare {
-    pub p: Vec3,
-    pub out: Vec3,
-    pub hold: Hold,
-    pub part: Limb,
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Limb {
-    Trunk,
-    Leg,
-    Arm,
 }

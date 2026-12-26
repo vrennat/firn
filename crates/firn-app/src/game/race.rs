@@ -174,54 +174,58 @@ mod tests {
         Ride::real_mountain(world, spawn, Setup::default(), skier, snow)
     }
 
-    /// Skis one course to the end and tells whether a new best run was kept.
-    fn race(
-        day: &mut RaceDay,
-        drop: usize,
-        robot: &Racer,
-        counts: bool,
-        bests: &mut Bests,
-    ) -> bool {
-        let mut ride = ride(drop);
+    #[test]
+    fn the_clock_is_of_the_course_you_are_on_and_keeps_the_best_run() {
+        let mut bests = Bests::new();
+        let mut day = RaceDay::default();
+        // Ski once. The clock only needs the feet, mode and time to compare
+        // this run to a faster pass on the same line.
+        let mut ride = ride(1);
         day.place(&ride);
-        let (mut near, mut kept) = (0.0, false);
+        let robot = Racer {
+            lead: 1.,
+            wide: 1.,
+            go: 0.,
+            ..Racer::default()
+        };
+        let place = day.place.clone().unwrap();
         let mut last = ride.snapshot().clone();
+        let mut near = 0.;
+        let mut ticks = Vec::new();
         for _ in 0..60 * 80 {
-            let course = day.on().map_or(drop, |(c, _)| c.plan.drop);
-            assert_eq!(course, drop, "the clock of the other course");
-            let place = day.place.clone().unwrap();
-            let input = robot.input(&place.courses[drop], &last, &mut near);
-            let now = ride.advance_observed(1.0 / 60.0, input, |tick| {
-                kept |= day.look(tick, counts, bests);
+            let input = robot.input(&place.courses[1], &last, &mut near);
+            let now = ride.advance_observed(1. / 60., input, |tick| {
+                ticks.push((tick.time, tick.boots, tick.mode));
+                // A run played back from a file does not count.
+                assert!(!day.look(tick, false, &mut bests));
             });
             day.follow(&last, &now);
             last = now;
             if day.result().is_some() {
                 break;
             }
+            if let Some((course, _)) = day.on() {
+                assert_eq!(course.plan.drop, 1, "the clock of the other course");
+            }
         }
-        kept
-    }
-
-    #[test]
-    fn the_clock_is_of_the_course_you_are_on_and_keeps_the_best_run() {
-        let fast = Racer {
-            lead: 1.0,
-            wide: 1.0,
-            ..Racer::default()
+        let race = |day: &mut RaceDay, scale: f64, bests: &mut Bests| {
+            let mut snap = Snapshot::default();
+            let mut kept = false;
+            for &(time, boots, mode) in &ticks {
+                snap.time = time * scale;
+                snap.boots = boots;
+                snap.mode = mode;
+                kept |= day.look(&snap, true, bests);
+            }
+            kept
         };
-        let tidy = Racer { go: 0.0, ..fast };
-        let mut bests = Bests::new();
-        let mut day = RaceDay::default();
-        // A run played back from a file does not count.
-        assert!(!race(&mut day, 1, &tidy, false, &mut bests));
         assert!(bests.is_empty() && day.result().unwrap().behind.is_none());
         assert!(!day.take_knocks().is_empty());
-        assert!(race(&mut day, 1, &tidy, true, &mut bests));
-        assert!(race(&mut day, 1, &fast, true, &mut bests));
+        assert!(race(&mut day, 1., &mut bests));
+        assert!(race(&mut day, 0.9, &mut bests));
         let best = bests["clatter/long-reach"].clone();
         assert!(day.result().unwrap().behind.unwrap() < -1.0);
-        assert!(!race(&mut day, 1, &tidy, true, &mut bests));
+        assert!(!race(&mut day, 1., &mut bests));
         assert!(day.result().unwrap().behind.unwrap() > 1.0);
         assert_eq!(bests["clatter/long-reach"], best);
         assert_eq!((bests.len(), best.splits.len()), (1, 2));
@@ -233,7 +237,7 @@ mod tests {
         let text = ron::to_string(&settings).unwrap();
         assert_eq!(UserSettings::from_ron_recover(&text).bests, bests);
         settings.bests.get_mut("clatter/long-reach").unwrap().key ^= 1;
-        assert!(race(&mut day, 1, &tidy, true, &mut settings.bests));
+        assert!(race(&mut day, 1., &mut settings.bests));
         assert!(settings.bests["clatter/long-reach"].time > best.time + 1.0);
         // Nothing is counted on other hills.
         day.place(&Ride::new(firn_sim::test_hill::Lane::Groomed));

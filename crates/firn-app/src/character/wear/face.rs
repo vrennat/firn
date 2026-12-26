@@ -47,13 +47,13 @@ fn bare(m: &mut Maker<'_>) {
         Slot::Eye,
         Material::new(
             [
-                [0.62, 0.6, 0.55],
-                [0.13, 0.068, 0.029],
-                [0.009, 0.006, 0.005],
+                [0.52, 0.51, 0.49],
+                [0.12, 0.072, 0.036],
+                [0.010, 0.008, 0.007],
             ],
             Weave::Smooth,
         )
-        .gloss(0.9),
+        .gloss(0.78),
     );
     let eyes = eyewear::shows_eyes(m.choice(Part::Eyewear).style);
     head(m, eyes);
@@ -91,13 +91,15 @@ fn beard(m: &mut Maker<'_>, thick: f32, long: f32) {
             u.abs(),
         );
         let y = mix(-0.054, top, v);
-        let edge = step(0., 0.16, v)
-            .min(step(1., 0.80, v))
-            .min(step(1., 0.93, u.abs()));
-        let mouth = step(0.010, 0.004, (y + 0.006).abs()) * step(0.026, 0.017, (a * 0.09).abs());
+        let edge = step(0., 0.18, v)
+            .min(step(1., 0.78, v))
+            .min(step(1., 0.92, u.abs()));
+        // Moustache overhangs the upper lip; only a subtle lower-lip seam shows.
+        let mouth =
+            0.68 * step(0.007, 0.002, (y + 0.0085).abs()) * step(0.020, 0.011, (a * 0.09).abs());
         let tuft = noise(Vec2::new(a * 16., y * 160.)) - 0.4;
         let full = edge * (1. - mouth);
-        let lift = -0.002 + full * (thick + 0.002) + full * tuft * thick * 0.45;
+        let lift = -0.0015 + full * (thick + 0.0018) + full * tuft * thick * 0.38;
         let mut p = h.face(y, a, lift);
         p.y -= long * step(0.35, 0., v) * a.cos().max(0.) * 0.8;
         p.z -= long * 0.25 * step(0.3, 0., v);
@@ -112,9 +114,13 @@ fn beard(m: &mut Maker<'_>, thick: f32, long: f32) {
 
 /// A tube of cloth from the collar over the nose.
 fn buff(m: &mut Maker<'_>) {
+    let choice = m.choice(Part::Face);
+    let [main, second, _] = choice.dyes.map(|d| d.linear());
     m.paint(
         Slot::Face,
-        Material::of(m.choice(Part::Face), Weave::Knit).folds(0.007),
+        Material::new([main, second, shade(second, 0.8)], Weave::Knit)
+            .pattern(choice.pattern)
+            .folds(0.007),
     );
     let mut s = Surface::default();
     cloth(m, &mut s, |a| {
@@ -142,7 +148,7 @@ fn cloth(m: &Maker<'_>, s: &mut Surface, top: impl Fn(f32) -> f32) {
             .open(mix(0.6, 1., v))
     });
     let last: Vec<_> = grid.row(rows - 1).collect();
-    s.lip(&last, Vec3::NEG_Y, 0.02, 0.003, Slot::Face);
+    s.lip(&last, Vec3::NEG_Y, 0.024, 0.0055, Slot::Face);
 }
 
 /// Cloth over nose, chin and neck: flatter than what is under it.

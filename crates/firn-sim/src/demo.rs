@@ -140,6 +140,7 @@ impl DemoSim {
         if at - crate::math::floor(at) < step {
             let drop = 0.05 * sin(edge);
             self.marks.push(SkiMark {
+                weather: 0.,
                 position: pose.point(DVec3::new(0.0, 0.0, -0.6)),
                 along: pose.forward(),
                 across: pose.left(),

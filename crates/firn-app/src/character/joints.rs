@@ -55,14 +55,18 @@ impl Spine {
     }
 
     /// On the way from `last`, where it was `dt` ago.
-    pub fn after(self, last: Option<Self>, dt: f64) -> Self {
+    pub fn after(self, last: Option<Self>, dt: f64, skiing: bool) -> Self {
         let Some(last) = last else {
             return self;
         };
+        // The feet can reverse an edge in one frame. Let the shoulders
+        // take a little longer to catch up, even below the speed limit.
+        // The ragdoll already carries its own inertia.
+        let follow = if skiing { 1. - (-dt * 34.).exp() } else { 1. };
         let most = QUICKEST * dt;
         Self {
-            bend: last.bend + (self.bend - last.bend).clamp_length_max(most),
-            twist: last.twist + (self.twist - last.twist).clamp(-most, most),
+            bend: last.bend + ((self.bend - last.bend) * follow).clamp_length_max(most),
+            twist: last.twist + ((self.twist - last.twist) * follow).clamp(-most, most),
         }
     }
 
@@ -105,6 +109,25 @@ pub(super) fn socket(relative: DQuat, leg: bool, limits: JointLimits) -> DQuat {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_shoulders_take_up_a_quick_change_of_edge_over_several_frames() {
+        let at = |yaw| {
+            Spine::new(
+                DQuat::from_rotation_y(yaw),
+                DVec3::ZERO,
+                JointLimits::default(),
+            )
+        };
+        let level = at(0.);
+        let target = at(0.16);
+        let first = target.after(Some(level), 0.016, true);
+        assert!(first.twist > 0. && first.twist < 0.08);
+        let second = target.after(Some(first), 0.016, true);
+        let slower = target.after(Some(level), 0.032, true);
+        assert!((second.twist - slower.twist).abs() < 1e-9);
+        assert_eq!(target.after(Some(level), 0.016, false).twist, target.twist);
+    }
+
     /// Playtest, 2026-12-25: a chest that went over backward past half a turn had the
     /// drawn back jump from bent forward to bent back, and the hands with it by 1.25 m.
     #[test]
@@ -123,7 +146,7 @@ mod tests {
         for k in 0..60 {
             // Right over in half a second, and then held.
             let angle = 1.5 + 0.12 * f64::from(k.min(30));
-            let now = at(angle).after(last, dt);
+            let now = at(angle).after(last, dt, true);
             if let Some(last) = &last {
                 raw = raw.max(turn(&at(angle), &at(angle - 0.12)));
                 drawn = drawn.max(turn(&now, last));

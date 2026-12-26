@@ -23,6 +23,7 @@ impl GameSession {
             UiCommand::NewExpedition => self.new_expedition(),
             UiCommand::ExpeditionChoice(choice) => self.choose_expedition(choice),
             UiCommand::GoPlaces => {
+                self.overview_from_pause = false;
                 self.play_ui(UiSound::Select);
                 let chosen = |p: &Place| p.id == self.settings.place;
                 self.places_focus = places().iter().position(chosen).unwrap_or(0);
@@ -72,9 +73,14 @@ impl GameSession {
             UiCommand::GoOverview => {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();
+                self.overview_from_pause = self.screen == Screen::Pause;
+                if self.overview_from_pause {
+                    self.live_view = self.last_view;
+                }
                 self.play_ui(UiSound::Select);
                 self.enter_place(PostLoadTarget::Overview);
             }
+            #[cfg(not(target_arch = "wasm32"))]
             UiCommand::DropTestHill => {
                 self.settings.choose_place(TEST_HILL);
                 self.settings_dirty = true;
@@ -88,7 +94,11 @@ impl GameSession {
             }
             UiCommand::OpenControls => {
                 self.play_ui(UiSound::Select);
-                let return_to = self.return_to();
+                let (return_to, from_settings) = match self.screen {
+                    Screen::Settings { return_to } => (return_to, true),
+                    _ => (self.return_to(), false),
+                };
+                self.controls_from_settings = from_settings;
                 self.set_screen(Screen::Controls { return_to });
             }
             UiCommand::OpenWardrobe => {
@@ -100,28 +110,49 @@ impl GameSession {
             UiCommand::Ask(confirm) => {
                 self.play_ui(UiSound::Select);
                 self.confirm = Some(confirm);
-                self.confirm_yes = false;
+                self.confirm_choice = confirm.cancel_index();
             }
-            UiCommand::Answer(yes) => {
+            UiCommand::ChooseConfirm(idx) => {
                 if let Some(confirm) = self.confirm.take() {
-                    if yes {
-                        self.apply_command(confirm.command());
-                    } else {
+                    let choices = confirm.choices();
+                    let cmd = choices
+                        .get(idx)
+                        .map_or(UiCommand::None, |(_, _, c)| c.clone());
+                    if cmd == UiCommand::None {
                         self.play_ui(UiSound::Back);
+                    } else {
+                        self.apply_command(cmd);
                     }
                 }
             }
             UiCommand::Back => match self.screen {
                 Screen::Overview => {
-                    self.apply_command(UiCommand::GoPlaces);
+                    if std::mem::take(&mut self.overview_from_pause) {
+                        self.play_ui(UiSound::Back);
+                        self.last_view = self.live_view;
+                        self.set_screen(Screen::Pause);
+                    } else {
+                        self.apply_command(UiCommand::GoPlaces);
+                    }
                 }
                 Screen::Places => {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Title);
                 }
-                Screen::Settings { return_to }
-                | Screen::Controls { return_to }
-                | Screen::Wardrobe { return_to } => {
+                Screen::Controls { return_to } => {
+                    self.play_ui(UiSound::Back);
+                    let target = if std::mem::take(&mut self.controls_from_settings) {
+                        Screen::Settings { return_to }
+                    } else {
+                        match return_to {
+                            ReturnTo::Title => Screen::Title,
+                            ReturnTo::Overview => Screen::Overview,
+                            ReturnTo::Pause => Screen::Pause,
+                        }
+                    };
+                    self.set_screen(target);
+                }
+                Screen::Settings { return_to } | Screen::Wardrobe { return_to } => {
                     self.play_ui(UiSound::Back);
                     let target = match return_to {
                         ReturnTo::Title => Screen::Title,
@@ -134,11 +165,16 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Skiing);
                 }
-                Screen::LookBack | Screen::Replay => {
+                from @ (Screen::LookBack | Screen::Replay) => {
                     self.play_ui(UiSound::Back);
                     self.last_view = self.live_view;
                     self.last_snapshot = self.ride.advance(0.0, InputFrame::default());
-                    self.set_screen(Screen::Skiing);
+                    // Looking back starts from the pause menu, and ends there.
+                    self.set_screen(if from == Screen::LookBack {
+                        Screen::Pause
+                    } else {
+                        Screen::Skiing
+                    });
                 }
                 _ => {}
             },
@@ -166,7 +202,10 @@ impl GameSession {
                 self.title_focus = 0;
                 self.set_screen(Screen::Title);
             }
-            UiCommand::DropIn => self.begin_drop_in(),
+            UiCommand::DropIn => {
+                self.overview_from_pause = false;
+                self.begin_drop_in();
+            }
             UiCommand::ScoutDrop => self.enter_scout_from_overview(),
             UiCommand::SelectDrop(i) => {
                 self.settings.drop_index = i.min(self.drop_infos.len() - 1);
@@ -181,7 +220,7 @@ impl GameSession {
             }
             UiCommand::SelectWeather(i) => {
                 self.custom_focus = 0;
-                self.settings.weather_index = i.min(4);
+                self.settings.weather_index = i.min(self.custom_weather_index());
                 self.settings_dirty = true;
                 self.sync_settings_to_subsystems();
                 self.play_ui(UiSound::Move);

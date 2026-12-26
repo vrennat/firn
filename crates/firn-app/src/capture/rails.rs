@@ -109,11 +109,13 @@ pub(super) fn run(
         let at = rail.nearest(feet, None);
         if at >= stops[next] {
             let part = read_pixels(gpu, texture, extent);
-            let (x, y) = (next as u32 % ACROSS, next as u32 / ACROSS);
-            for (row, line) in part.chunks_exact(size[0] as usize * 4).enumerate() {
-                let start = ((y * size[1] + row as u32) * sheet.width + x * size[0]) as usize * 4;
-                pixels[start..start + line.len()].copy_from_slice(line);
-            }
+            super::skier::place_cell(
+                &mut pixels,
+                ACROSS as usize,
+                size.map(|n| n as usize),
+                next,
+                &part,
+            );
             next += 1;
             if next == STOPS {
                 break;
