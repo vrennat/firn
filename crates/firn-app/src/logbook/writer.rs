@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -195,29 +195,6 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn picture(
-    path: &Path,
-    gpu: &crate::render::Gpu,
-    tex: &wgpu::Texture,
-    closing: &AtomicBool,
-) -> Result<(), String> {
-    let mut rgba =
-        crate::capture::try_read_pixels(gpu, tex, tex.size(), || closing.load(Ordering::Relaxed))?;
-    if tex.format().remove_srgb_suffix() == wgpu::TextureFormat::Bgra8Unorm {
-        for px in rgba.as_chunks_mut::<4>().0 {
-            px.swap(0, 2);
-        }
-    }
-    let temp = path.with_extension("part");
-    let file = File::create_new(&temp).map_err(|e| e.to_string())?;
-    let result = crate::capture::encode_png(file, tex.size(), &rgba, png::Compression::Fast)
-        .and_then(|()| fs::rename(&temp, path).map_err(|e| e.to_string()));
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
-}
-
 fn write_session(
     root: PathBuf,
     unix: u64,
@@ -253,28 +230,12 @@ fn write_session(
     let mut left = 20_000_000usize;
     let mut tracker = Tracker::default();
     let mut run = String::from("none");
-    let (pictures, jobs) =
-        mpsc::sync_channel::<(u64, PathBuf, crate::render::Gpu, wgpu::Texture)>(2);
-    let (failed, failures) = mpsc::channel();
-    let closing = Arc::new(AtomicBool::new(false));
-    let stop = closing.clone();
-    let mut encoder = Some(std::thread::spawn(move || {
-        for (ms, path, gpu, tex) in jobs {
-            if picture(&path, &gpu, &tex, &stop).is_err() {
-                let _ = failed.send(ms);
-            }
-        }
-    }));
-    let mut pictures = Some(pictures);
+    let mut pictures = crate::capture::feedback::Pictures::start();
     for msg in messages {
-        if matches!(msg, Msg::End(_)) {
-            closing.store(true, Ordering::Relaxed);
-            pictures.take();
-            if encoder.take().unwrap().join().is_err() {
-                out.push_str("0 error source=picture_worker\n");
-            }
+        if matches!(msg, Msg::End(_)) && !pictures.finish() {
+            out.push_str("0 error source=picture_worker\n");
         }
-        for ms in failures.try_iter() {
+        for ms in pictures.failures.try_iter() {
             let _ = writeln!(out, "{ms} error source=picture");
         }
         let lost = dropped.swap(0, Ordering::Relaxed);
@@ -317,12 +278,7 @@ fn write_session(
                     }
                     let path = root.join(note.path());
                     if let Some((gpu, tex)) = note.picture
-                        && (!directory(&marks)
-                            || pictures
-                                .as_ref()
-                                .unwrap()
-                                .try_send((note.ms, path, gpu, tex))
-                                .is_err())
+                        && (!directory(&marks) || !pictures.send(note.ms, path, gpu, tex))
                     {
                         let _ = writeln!(out, "{} error source=picture_queue", note.ms);
                     }
@@ -366,7 +322,6 @@ fn write_session(
             break;
         }
     }
-    closing.store(true, Ordering::Relaxed);
 }
 
 #[test]

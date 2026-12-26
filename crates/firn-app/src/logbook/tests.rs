@@ -109,18 +109,10 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     book.input(&mut game, &controls, &mut actions, size);
     let ms = book.note.as_ref().unwrap().ms;
     assert!(game.note_open);
-    draw(
-        &mut book,
-        &mut game,
-        vec![egui::Event::Text("f".into())],
-        Default::default(),
-    );
-    draw(
-        &mut book,
-        &mut game,
-        vec![egui::Event::Text("f".into())],
-        Default::default(),
-    );
+    for _ in 0..2 {
+        let repeat = egui::Event::Text("f".into());
+        draw(&mut book, &mut game, vec![repeat], Default::default());
+    }
     controls.key_event(KeyF, false);
     book.input(&mut game, &controls, &mut actions, size);
     let keys = [KeyS, KeyR, KeyC, KeyD, KeyP, KeyO, Space, Enter];
@@ -225,33 +217,20 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     fs::create_dir(&notes).unwrap();
     next.begin_note(&mut game, size);
     draw(&mut next, &mut game, vec![], Default::default());
-    let save = || {
-        vec![
-            egui::Event::Paste("retry me".into()),
-            press(egui::Key::Enter),
-        ]
-    };
-    draw(&mut next, &mut game, save(), Default::default());
+    let enter = press(egui::Key::Enter);
+    let save = vec![egui::Event::Paste("retry me".into()), enter.clone()];
+    draw(&mut next, &mut game, save, Default::default());
     next.sink.flush();
     next.input(&mut game, &controls, &mut MenuActions::default(), size);
     assert!(game.note_open);
     fs::remove_dir(&notes).unwrap();
     draw(&mut next, &mut game, vec![], Default::default());
-    draw(
-        &mut next,
-        &mut game,
-        vec![press(egui::Key::Enter)],
-        Default::default(),
-    );
+    draw(&mut next, &mut game, vec![enter], Default::default());
     next.begin_note(&mut game, size);
     draw(&mut next, &mut game, vec![], Default::default());
     let draft = "too slow @ the lip 👩‍👩‍👦";
-    draw(
-        &mut next,
-        &mut game,
-        vec![egui::Event::Paste(draft.into())],
-        Default::default(),
-    );
+    let paste = egui::Event::Paste(draft.into());
+    draw(&mut next, &mut game, vec![paste], Default::default());
     next.shutdown();
     next.shutdown();
     let saved = fs::read_to_string(notes).unwrap();
@@ -283,13 +262,9 @@ fn privacy() {
     assert_eq!(game.controller_name(), Some("Controller"));
     book.watch(&game, true);
     book.shutdown();
-    let file = fs::read_dir(root.join("sessions"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let text = fs::read_to_string(file).unwrap();
+    let mut sessions = fs::read_dir(root.join("sessions")).unwrap();
+    let file = sessions.next().unwrap().unwrap();
+    let text = fs::read_to_string(file.path()).unwrap();
     assert!(text.contains("key=controller value=true") && !text.contains("Alice"));
     assert_eq!(
         format::private_text(

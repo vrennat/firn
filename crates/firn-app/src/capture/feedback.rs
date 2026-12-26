@@ -1,11 +1,92 @@
-//! Exercise session logging and a feedback save in the headless shell.
+//! Feedback pictures and the offscreen shell exercise that saves one.
 use crate::{
     controls::{InputDevice, MenuActions},
     game::GameSession,
     logbook::Logbook,
     render::{Gpu, Renderer},
 };
-use std::{path::Path, time::Instant};
+use std::{
+    fs::{self, File},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Instant,
+};
+
+pub struct Pictures {
+    jobs: Option<mpsc::SyncSender<(u64, PathBuf, Gpu, wgpu::Texture)>>,
+    pub failures: mpsc::Receiver<u64>,
+    closing: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Pictures {
+    pub fn start() -> Self {
+        let (jobs, queue) = mpsc::sync_channel::<(u64, PathBuf, Gpu, wgpu::Texture)>(2);
+        let (failed, failures) = mpsc::channel();
+        let closing = Arc::new(AtomicBool::new(false));
+        let stop = closing.clone();
+        let thread = std::thread::spawn(move || {
+            for (ms, path, gpu, tex) in queue {
+                if picture(&path, &gpu, &tex, &stop).is_err() {
+                    let _ = failed.send(ms);
+                }
+            }
+        });
+        Self {
+            jobs: Some(jobs),
+            failures,
+            closing,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn send(&self, ms: u64, path: PathBuf, gpu: Gpu, texture: wgpu::Texture) -> bool {
+        self.jobs
+            .as_ref()
+            .is_some_and(|tx| tx.try_send((ms, path, gpu, texture)).is_ok())
+    }
+
+    pub fn finish(&mut self) -> bool {
+        self.closing.store(true, Ordering::Relaxed);
+        self.jobs.take();
+        self.thread
+            .take()
+            .is_none_or(|worker| worker.join().is_ok())
+    }
+}
+
+impl Drop for Pictures {
+    fn drop(&mut self) {
+        self.closing.store(true, Ordering::Relaxed);
+    }
+}
+
+fn picture(
+    path: &Path,
+    gpu: &Gpu,
+    tex: &wgpu::Texture,
+    closing: &AtomicBool,
+) -> Result<(), String> {
+    let mut rgba =
+        crate::capture::try_read_pixels(gpu, tex, tex.size(), || closing.load(Ordering::Relaxed))?;
+    if tex.format().remove_srgb_suffix() == wgpu::TextureFormat::Bgra8Unorm {
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+    }
+    let temp = path.with_extension("part");
+    let file = File::create_new(&temp).map_err(|e| e.to_string())?;
+    let result = crate::capture::encode_png(file, tex.size(), &rgba, png::Compression::Fast)
+        .and_then(|()| fs::rename(&temp, path).map_err(|e| e.to_string()));
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
 
 pub struct Scenario {
     book: Logbook,
