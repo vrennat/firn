@@ -7,7 +7,7 @@
 use glam::{DQuat, DVec3};
 
 use super::{Grind, Mode, Rail};
-use crate::math::{G, clamp, cos, fabs, fmax, fmin, lerp, look_rotation, sin, smoothstep};
+use crate::math::{G, PI, clamp, cos, fabs, fmax, fmin, lerp, look_rotation, sin, smoothstep};
 use crate::ski::Body;
 use crate::skier::{Drive, Hand, Skier};
 
@@ -45,6 +45,20 @@ fn turn(body: &Body, to: DQuat, spin: DVec3, [firm, damp]: [f64; 2]) -> DVec3 {
     q * (body.inertia * (miss * firm + spin * damp))
 }
 
+/// How far hips and chest stay behind skis that are twisted by `yaw`, rad, and how that
+/// grows with it. They look down the rail up to a quarter turn. In a longer turn they
+/// catch up over the next half and then go round with the skis. Were they to lead them
+/// for a while and wait again in every turn, the shoulders would have to stop and start
+/// harder than a waist can, and end up facing backward.
+fn behind(yaw: f64) -> [f64; 2] {
+    let (far, side) = (fabs(yaw), yaw.signum());
+    if far < 0.5 * PI {
+        return [sin(yaw), cos(yaw)];
+    }
+    let rest = fmin(0.5 * (far - 0.5 * PI), 0.5 * PI);
+    [side * cos(rest) * cos(rest), -0.5 * sin(2.0 * rest)]
+}
+
 impl Grind {
     /// Half the distance the feet should be apart.
     pub(super) fn half_stance(&self, rail: &Rail) -> f64 {
@@ -61,9 +75,8 @@ impl Grind {
     /// Where hips and chest should face, with the forward bend of the trunk.
     fn body_pose(&self, share: f64, bend: f64) -> DQuat {
         let f = &self.frame;
-        // Keep torsion bounded through repeated full turns.
         let yaw = if self.twisting {
-            self.yaw - (1.0 - share) * sin(self.yaw)
+            self.yaw - (1.0 - share) * behind(self.yaw)[0]
         } else {
             self.yaw * share
         };
@@ -170,7 +183,7 @@ impl Grind {
 
         let follow = |share: f64| {
             if self.twisting {
-                spin - f.up * ((1.0 - share) * cos(self.yaw) * self.yaw_rate)
+                spin - f.up * ((1.0 - share) * behind(self.yaw)[1] * self.yaw_rate)
             } else {
                 spin * share
             }
