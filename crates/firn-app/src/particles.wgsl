@@ -421,6 +421,10 @@ fn driftHeight(p: vec2f) -> f32 {
     let far = max(abs(p.x), abs(p.y));
     var l = 0;
     while l < 9 && far > 54. * frame.levels[l].z {l++;}
+    return slopeHeight(p,l);
+}
+
+fn slopeHeight(p: vec2f, l: i32) -> f32 {
     let level = frame.levels[l];
     let texel = (frame.eye.xz + p - .025) / level.z;
     let cell = round(texel);
@@ -510,6 +514,21 @@ fn driftHeight(p: vec2f) -> f32 {
     return vec4f(t.tint.rgb,1.)*min(.68,alpha);
 }
 
+// Clip rings are centred ahead of the eye. A front passing behind it
+// must change rings before any vertex samples the opposite, wrapped edge.
+// Otherwise even an offscreen triangle can throw a long shadow.
+fn slideBed(p: vec2f) -> f32 {
+    let world = frame.eye.xz + p;
+    var l = 0;
+    while l < 9 {
+        let level = frame.levels[l];
+        let local = (world - .025) / level.z - level.xy;
+        if all(abs(local) < vec2f(54.)) {break;}
+        l++;
+    }
+    return slopeHeight(p,l) + dug(world,l);
+}
+
 // A short, broken wave of snow. Use the very same surface in the
 // near shadow map and in the four-sample opaque pass.
 struct Front {
@@ -557,7 +576,7 @@ fn rollHeight(uv:vec2f, phase:f32, t:f32) -> f32 {
         rollHeight(uv+dx.yx,phase,t)-rollHeight(uv-dx.yx,phase,t))*rise/(span*.184);
     let lean = across*slope.x + along*(slope.y+v.y/max(.1,length(v.xz)));
     let normal = normalize(vec3f(-lean.x,1.,-lean.y));
-    let bed = driftHeight(xz) + dug(frame.eye.xz+xz, 0);
+    let bed = slideBed(xz);
     let p = vec3f(xz.x,bed+h-.044,xz.y);
     return Front(onScreen(p),p,uv-vec2f(0.,t*.76)+phase,h,normal);
 }
@@ -594,7 +613,7 @@ fn rollHeight(uv:vec2f, phase:f32, t:f32) -> f32 {
     let xz = head.xz+offset;
     let r = (.22+.29*age+.16*seed.z)*size;
     let h = (.12+.20*sin(3.14*age)+.12*seed.x-.10*age)*size;
-    let p = vec3f(xz.x,driftHeight(xz)+h,xz.y);
+    let p = vec3f(xz.x,slideBed(xz)+h,xz.y);
     let q = QUAD[i];
     let turn = seed.x*6.+age;
     let tangent = vec2f(cos(turn),sin(turn));
