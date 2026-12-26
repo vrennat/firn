@@ -13,6 +13,7 @@ use crate::{
     spray::{self, Burst, FRAME_LIMIT, SIDE, Seed, SprayLooks},
 };
 use firn_sim::{
+    air::Air,
     snapshot::{RagdollBone, SkierMode, Snapshot},
     snow::{FINGERS, Sluff, Spray, Thrown},
     terrain::Terrain,
@@ -144,7 +145,7 @@ impl Particles {
         let square = buffer(d, 12, BufferUsages::INDEX);
         g.queue
             .write_buffer(&square, 0, bytemuck::cast_slice(&[0u16, 1, 2, 2, 1, 3]));
-        let params = buffer(d, 144, BufferUsages::UNIFORM);
+        let params = buffer(d, 13 * size_of::<Vec4>(), BufferUsages::UNIFORM);
         let cells = CELLS.iter().product::<usize>();
         let grid = buffer(d, 32 + 4 * cells, BufferUsages::STORAGE);
         let bins = buffer(d, BINS as usize, BufferUsages::STORAGE);
@@ -466,7 +467,7 @@ impl Particles {
         time: f64,
         sun: Vec3,
         c: &Settings,
-        wind: DVec3,
+        air: Air,
         subject: Subject,
         hill: &dyn Terrain,
         timer: Option<&crate::timing::Timer>,
@@ -476,7 +477,10 @@ impl Particles {
         let weather = WEATHER as f32 * share;
         let flakes = (weather * (c.snowfall + c.storm * 0.72).clamp(0., 1.)) as usize;
         let count = self.count * copies + flakes;
-        let wind = spray::breeze(wind, c.wind);
+        let wind = air.mean.as_vec3();
+        let waves = air
+            .waves(view.eye, time)
+            .map(|wave| Vec4::from_array(wave.map(|v| v as f32)));
         let from_eye = |p: DVec3| (p - view.eye).as_vec3();
         let data = [
             view.eye.as_vec3().extend(time as f32),
@@ -487,12 +491,16 @@ impl Particles {
                 count as f32,
             ),
             Vec4::new(0., 0., c.plume, 0.),
-            Vec4::new(wind.x, wind.z, 0., 0.),
+            Vec4::new(wind.x, wind.z, air.gusts as f32, c.wind),
             from_eye(subject.hip).extend(1.),
             from_eye(subject.head).extend(subject.clear as f32),
             sun.extend(0.),
             view.direction.as_vec3().extend(0.),
             subject.velocity.as_vec3().extend(0.),
+            waves[0],
+            waves[1],
+            waves[2],
+            waves[3],
         ];
         g.queue
             .write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
@@ -778,6 +786,22 @@ mod tests {
         age: f64,
         subject: Subject,
     ) -> Placed {
+        let air = Air {
+            mean: DVec3::X * 2.,
+            ..Air::default()
+        };
+        in_air(g, p, hill, [eye, at], age, subject, air)
+    }
+
+    fn in_air(
+        g: &Gpu,
+        p: &Particles,
+        hill: &TestHill,
+        [eye, at]: [DVec3; 2],
+        age: f64,
+        subject: Subject,
+        air: Air,
+    ) -> Placed {
         let cfg = Settings {
             snowfall: 0.,
             storm: 0.,
@@ -799,7 +823,7 @@ mod tests {
             age,
             sun(),
             &cfg,
-            DVec3::X * 2.,
+            air,
             subject,
             hill,
             None,
@@ -848,6 +872,51 @@ mod tests {
 
     fn sun() -> Vec3 {
         Vec3::new(0.6, 0.6, 0.5).normalize()
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn powder_keeps_the_gust_it_was_thrown_into() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let x = Lane::Powder.centre();
+        let at = DVec3::new(x, hill.height(x, 200.) + 0.2, 200.);
+        throw(&gpu, &mut p, &hill, at, Throw { steps: 1, ..STOP });
+        let age = 0.48;
+        let air = (0..128)
+            .map(|seed| Air {
+                mean: DVec3::X * 15.,
+                gusts: 0.7,
+                seed,
+            })
+            .find(|a| a.at(at, 0.).distance(a.at(at, age)) > 5.)
+            .unwrap();
+        let eye = at + DVec3::new(0., 2., -9.);
+        let hip = at - DVec3::X * 4.;
+        let subject = Subject {
+            hip,
+            head: hip + DVec3::Y,
+            velocity: DVec3::ZERO,
+            clear: 0.16,
+        };
+        let centre = |wind| {
+            let shot = in_air(&gpu, &p, &hill, [eye, at], age, subject, wind);
+            assert!(shot.grains.len() > 10);
+            shot.grains.iter().copied().sum::<Vec3>() / shot.grains.len() as f32
+        };
+        let steady = |mean| Air {
+            mean,
+            ..Air::default()
+        };
+        let launch = centre(steady(air.at(at, 0.)));
+        let later = centre(steady(air.at(at, age)));
+        let actual = centre(air);
+        assert!(launch.distance(later) > 0.1);
+        assert!(
+            actual.distance(launch) < 0.04,
+            "{actual} vs {launch} and {later}"
+        );
     }
 
     /// The player took the old trail for smoke: it hung in the air. Snow goes up

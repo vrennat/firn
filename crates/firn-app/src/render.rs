@@ -877,7 +877,7 @@ impl Renderer {
             s.time,
             sun,
             &self.cfg,
-            wind,
+            air,
             crate::particles::Subject::of(s),
             hill,
             self.timer.as_ref(),
