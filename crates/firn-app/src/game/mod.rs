@@ -356,6 +356,8 @@ pub struct GameSession {
     pub wardrobe: Option<Box<wardrobe::Wardrobe>>,
     /// Smoothed frames per second, measured by the window loop.
     pub fps: f32,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub pacing: Option<crate::pace::Report>,
     /// What to say about the other player. None without `--host` or `--join`.
     pub company: Option<crate::net::Company>,
     // Internals
@@ -461,6 +463,8 @@ impl GameSession {
             stats: RunStats::default(),
             wardrobe: None,
             fps: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            pacing: None,
             company: None,
             custom_focus: 0,
             scroll_to_focus: false,
@@ -653,7 +657,8 @@ impl GameSession {
     pub fn sync_settings_to_subsystems(&mut self) {
         let preset = self.active_weather();
         self.settings.time_of_day.apply(&mut self.render_cfg);
-        self.render_cfg.medium = self.settings.tier.is_medium();
+        self.settings.tier.apply(&mut self.render_cfg);
+        self.settings.resolution.apply(&mut self.render_cfg);
         self.render_cfg.storm = preset.murk as f32;
         self.render_cfg.snowfall = preset.falling_snow as f32;
         let mut air = Air::of(&preset);
@@ -662,7 +667,7 @@ impl GameSession {
         }
         let wind_mag = air.mean.length() as f32;
         self.render_cfg.wind = wind_mag.max(0.8);
-        self.render_cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
+        self.render_cfg.spindrift = 1.;
         self.light_wardrobe();
 
         self.camera.user_fov = Some(f64::from(self.settings.fov));
@@ -687,6 +692,7 @@ impl GameSession {
         }
         if let Some(sim) = self.ride.sim_mut() {
             (sim.setup.wind, sim.setup.gusts) = (air.mean, air.gusts);
+            sim.setup.snowfall = preset.falling_snow;
         }
     }
 

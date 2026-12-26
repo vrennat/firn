@@ -8,8 +8,8 @@ struct Config {
     counts: vec4f,
     wind: vec4f,
     windDir: vec4f,
-    // The skier's hip and head, from the eye. w: 1 if there is a skier to see, and how far around
-    // that line the snow in front of him is thin, m.
+    // The skier's hip and head from the eye. head.w is the radius in
+    // metres around this line where the snow in front thins out.
     hip: vec4f,
     head: vec4f,
     // Unit vectors: to the sun, and the way the camera looks.
@@ -17,6 +17,7 @@ struct Config {
     ahead: vec4f,
     // How fast the skier goes.
     ride: vec4f,
+    waves: array<vec4f, 4>,
 }
 
 // See `Burst::seed`.
@@ -66,7 +67,6 @@ const GRAIN = 0.;
 const PUFF = 1.;
 const CLOD = 2.;
 const DUST = 3.;
-const WIND = 4.;
 const SNOWFALL = 5.;
 const SIDE = vec3i(64, 32, 64);
 // Cells count optical depth for each metre, times this.
@@ -115,8 +115,27 @@ fn noise(p: vec2f) -> f32 {
     return mix(mix(random(at.x), random(at.y), u.x), mix(random(at.z), random(at.w), u.x), u.y);
 }
 
-fn breeze() -> vec3f {
-    return vec3f(cfg.windDir.x, 0., cfg.windDir.y);
+// Air::at at takeoff. The phases are relative to this eye, now. Take
+// the waves back by the age of this piece, even on a seek. The wind
+// at the skier a second later must not drag the whole cloud with it.
+fn atLaunch(root: vec2f, age: f32) -> vec3f {
+    let mean = cfg.windDir.xy;
+    let strength = cfg.windDir.z;
+    if strength == 0. {return vec3f(mean.x, 0., mean.y);}
+    let back = mean * max(1., 2.5 / max(.001, length(mean)));
+    let p = root - cfg.eye.xz + back * age;
+    var sum = 0.;
+    var turn = 0.;
+    for (var i = 0; i < 4; i++) {
+        let w = cfg.waves[i];
+        let phase = dot(w.xy, p) + w.z;
+        sum += w.w * sin(phase);
+        if i == 1 || i == 2 {turn += w.w * cos(phase);}
+    }
+    turn *= .5 * strength;
+    let v = (mean * cos(turn) + vec2f(-mean.y, mean.x) * sin(turn))
+        * (1. + strength * (sum + .5 * sum * sum));
+    return vec3f(v.x, 0., v.y);
 }
 
 // Snow between the camera and the skier is drawn thin, so that the player always
@@ -125,7 +144,7 @@ fn open(p: vec3f) -> f32 {
     let middle = (cfg.hip.xyz + cfg.head.xyz) * .5;
     let reach = length(middle);
     let near = dot(p, middle) / max(reach, .01);
-    if cfg.hip.w < .5 || near <= .05 || near > reach + .1 {
+    if near <= .05 || near > reach + .1 {
         return 1.;
     }
     let q = p * reach / near;
@@ -327,17 +346,18 @@ fn thrown(i: u32, copies: u32) {
     } else if kind == GRAIN {
         tau *= 1.2;
     }
-    var terminal = .25 * breeze() - vec3f(0., 9.81 * tau, 0.);
+    var fall = 9.81 * tau;
     // The finest snow stops first, then hangs for a moment and drifts off.
     let fine = kind == DUST || (kind == GRAIN && r.z > .96 && seed.shares.z > seed.shares.y);
     if fine {
         tau = .16;
         life = seed.sizes.x * (2. + r.z);
-        terminal = .4 * breeze() - vec3f(0., .1 + .15 * r.y, 0.);
+        fall = .1 + .15 * r.y;
     }
     if t >= life {
         return;
     }
+    let terminal = select(.25, .4, fine) * atLaunch(root.xz, t) - vec3f(0., fall, 0.);
     let decay = exp(-t / tau);
     let drag = tau * (1. - decay);
     let age = t / life;
@@ -410,23 +430,15 @@ fn thrown(i: u32, copies: u32) {
     let k = 65536u + i - counts.x * counts.y;
     let r = random3(k);
     let time = cfg.eye.w;
-    let wind = breeze();
-    if i >= counts.x * counts.y + counts.z {
-        // Snow the wind drags along the ground, in ribbons. The vertex shader
-        // puts it on the surface.
-        let speed = 1.5 + 1.1 * r.z;
-        let box = 30.;
-        var p = (fract(r + (wind * speed * time - cfg.eye.xyz) / box) - .5) * box;
-        p.y = r.y * r.y;
-        emit(Flake(vec4f(p, .0028 + .0026 * r.x), vec4f(.8, WIND, r.x, r.z), vec4f(wind * speed, .35)));
-        return;
-    }
+    let wind = select(vec2f(cfg.windDir.w, 0.), cfg.windDir.xy, length(cfg.windDir.xy) > .05);
     // Two depth layers: near sharp flakes (16 m) and mid soft flakes (36 m).
     let swirl = vec2f(cos(time * 0.7 + r.y * 20.), sin(time * 0.6 + r.x * 17.)) * 0.45;
-    let flow = vec3f(wind.x * (.7 + .4 * sin(r.x + 1.)) + swirl.x, -1.65 - r.y * 0.9, wind.z * (.7 + .4 * cos(r.z + 1.)) + swirl.y);
+    // Only a steady speed can multiply elapsed time. Otherwise a small
+    // change of breeze sends flakes across the screen late in a run.
+    let flow = vec3f(wind.x * (.7 + .4 * sin(r.x + 1.)), -1.65 - r.y * 0.9, wind.y * (.7 + .4 * cos(r.z + 1.)));
     let nearLayer = (i & 1u) == 0u;
     let box = select(36., 16., nearLayer);
-    let p = (fract(r + (flow * time - cfg.eye.xyz) / box) - .5) * box;
+    let p = (fract(r + (flow * time + vec3f(swirl.x, 0., swirl.y) - cfg.eye.xyz) / box) - .5) * box;
     let radius = select(.006 + .006 * r.y, .004 + .0045 * r.y, nearLayer);
     emit(Flake(vec4f(p, radius), vec4f(select(.52, .74, nearLayer), SNOWFALL, r.x, 0.), vec4f(flow, 0.)));
 }

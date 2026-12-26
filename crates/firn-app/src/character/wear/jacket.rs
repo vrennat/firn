@@ -873,7 +873,7 @@ fn hood(m: &mut Maker<'_>, cut: &Cut) {
         Node::new(
             p,
             Slot::Jacket,
-            hold.mix(super::cloth::Hold::one(Bone::Hood0), hang),
+            hold.mix(super::cloth::Hold::one(Bone::Hood), hang),
         )
         .cloth(turn * 0.12, a * 0.05)
         .panels((lining - 0.5) * 0.02, 0.2)

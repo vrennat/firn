@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 
 use firn_sim::{
+    air::Air,
     math::Pose,
     ski::SkiPreset,
     skier::{Landed, Trick},
@@ -43,6 +44,8 @@ const KEPT: usize = 40;
 const NEAR: [f64; 2] = [0.8, 2.0];
 /// The same for every bone, with room for what is around it.
 const LIMB: [f64; 2] = [THICK + 0.1, 1.];
+/// Farther off, 3 cm of swinging cloth are hardly a pixel, m.
+const CLOTH: f64 = 40.;
 /// Where a lost ski goes that is so near, m. It cannot fade without its skier.
 const UNDER: f32 = 200.;
 
@@ -105,7 +108,13 @@ impl Default for Partner {
 impl Partner {
     pub fn wear(&mut self, look: Look) {
         self.look = look;
-        self.animator.fit(look.body);
+        self.animator.wear(&look);
+    }
+
+    /// The wind of the run moves their clothes as well, as far as `eye` can see it.
+    pub fn wind(&mut self, air: Air, eye: DVec3) {
+        self.animator.air = air;
+        (self.animator).stay_far(self.shown.com.distance_squared(eye) > CLOTH * CLOTH);
     }
 
     /// Whether the pose goes on from the last one. Others are left out.

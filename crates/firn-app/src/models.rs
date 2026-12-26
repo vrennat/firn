@@ -569,9 +569,10 @@ pub fn edges(model: Model) -> &'static [f32] {
     match model {
         Birch => &[5., 16., 30.],
         Crag | Lava => &[30.],
-        Dwarf => &[45.],
+        Dwarf => &[14., 45.],
         Bush => &[60.],
-        Snag | OldPine => &[14.],
+        Snag => &[14.],
+        OldPine => &[14., 28., 75.],
         _ => &[],
     }
 }
@@ -856,6 +857,21 @@ mod tests {
         for model in models {
             for shape in 0..shapes(model) {
                 assert!(seen.contains(&(model, shape)), "untested {model:?} {shape}");
+            }
+        }
+    }
+
+    /// Places grow thousands of these, and most of them stand hundreds of metres away.
+    /// Old pines with 3304 triangles each once took 45 of 60 ms at the Sawtooth.
+    #[test]
+    fn plants_far_away_cost_little() {
+        use Model::*;
+        for model in [Dwarf, Bush, Snag, OldPine, Birch] {
+            for shape in 0..shapes(model) {
+                let count = |lod| scenery(model, shape, lod).indices.len() / 3;
+                let counts: Vec<_> = (0..=edges(model).len()).map(count).collect();
+                assert!(counts.is_sorted_by(|a, b| a > b), "{model:?} {counts:?}");
+                assert!(*counts.last().unwrap() <= 400, "{model:?} {counts:?}");
             }
         }
     }

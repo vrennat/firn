@@ -73,7 +73,7 @@ pub fn draw_screen(
     }
     company::paint(ctx, theme, session, scale);
     if session.settings.show_fps {
-        paint_fps(ctx, theme, session.fps, scale);
+        paint_fps(ctx, theme, session, scale);
     }
     match session.confirm {
         Some(confirm) => confirm::draw_confirm(ctx, theme, session, confirm, device, scale),
@@ -110,23 +110,55 @@ fn paint_toast(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scal
     painter.galley(rect.center() - galley.size() * 0.5, galley, color);
 }
 
-fn paint_fps(ctx: &egui::Context, theme: &UiTheme, fps: f32, scale: f32) {
+#[cfg(target_arch = "wasm32")]
+fn limits(_: &GameSession) -> Option<String> {
+    None
+}
+/// What is aimed for, the size of the picture, and what is in the way of more.
+#[cfg(not(target_arch = "wasm32"))]
+fn limits(session: &GameSession) -> Option<String> {
+    let p = session.pacing.as_ref()?;
+    let mut text = format!(
+        "of {:.0}  picture {:.0}%",
+        p.goal.period().recip(),
+        p.size * 100.0
+    );
+    if let Some(who) = p.held_by(session.fps) {
+        text += "  limit: ";
+        text += who;
+    }
+    Some(text)
+}
+/// Frames a second and, small, what is aimed for and what is in the way of it.
+fn paint_fps(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale: f32) {
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::unique("fps"),
     ));
-    let galley = painter.layout_no_wrap(
-        format!("{fps:.0} FPS"),
-        FontId::monospace(11.0 * scale),
+    let line = |text: String, size: f32, color| {
+        painter.layout_no_wrap(text, FontId::monospace(size * scale), color)
+    };
+    let mut lines = vec![line(
+        format!("{:.0} FPS", session.fps),
+        11.0,
         theme.text_primary(),
-    );
+    )];
+    lines.extend(limits(session).map(|text| line(text, 8.5, theme.text_muted())));
     let at = ctx.content_rect().min + vec2(6.0, 4.0) * scale;
+    let size = lines.iter().fold(vec2(0.0, 0.0), |all, l| {
+        vec2(all.x.max(l.size().x), all.y + l.size().y)
+    });
     painter.rect_filled(
-        Rect::from_min_size(at, galley.size()).expand(3.0 * scale),
+        Rect::from_min_size(at, size).expand(3.0 * scale),
         2.0 * scale,
         theme.panel_bg(),
     );
-    painter.galley(at, galley, Color32::WHITE);
+    let mut y = at.y;
+    for line in lines {
+        let height = line.size().y;
+        painter.galley(pos2(at.x, y), line, Color32::WHITE);
+        y += height;
+    }
 }
 
 /// Dims the scene and paints the large centred panel shared by Settings and
