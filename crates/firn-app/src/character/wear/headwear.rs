@@ -46,13 +46,13 @@ pub(super) const HOOD: u8 = 5;
 const NONE: u8 = 6;
 
 const HELMET: Dome = Dome {
-    centre: Vec3::new(0., 0.072, -0.004),
-    half: [0.105, 0.146, 0.122, 0.125],
+    centre: Vec3::new(0., 0.070, -0.004),
+    half: [0.100, 0.138, 0.117, 0.121],
 };
-const CUFF: f32 = 0.005;
+const CUFF: f32 = 0.0075;
 const KNIT: Dome = Dome {
-    centre: Vec3::new(0., 0.076, -0.002),
-    half: [0.084, 0.132, 0.104, 0.110],
+    centre: Vec3::new(0., 0.073, -0.002),
+    half: [0.083, 0.121, 0.102, 0.108],
 };
 const CAP_DOME: Dome = Dome {
     centre: Vec3::new(0., 0.078, -0.002),
@@ -89,7 +89,7 @@ fn helmet(m: &mut Maker<'_>, visor: bool) {
     let [_, second, trim] = choice.dyes.map(|d| d.linear());
     m.paint(
         Slot::Head,
-        Material::of(choice, Weave::Smooth).gloss(if visor { 0.30 } else { 0.22 }),
+        Material::of(choice, Weave::Smooth).gloss(if visor { 0.20 } else { 0.16 }),
     );
     m.paint(
         Slot::HeadTrim,
@@ -183,16 +183,17 @@ fn helmet(m: &mut Maker<'_>, visor: bool) {
                 let up = (Vec3::Y - out * out.y).normalize();
                 let turn = Quat::from_mat3(&glam::Mat3::from_cols(up.cross(out), up, out))
                     * Quat::from_rotation_z(lean * sign);
+                // Flush recessed vent grilles instead of raised blisters.
                 s.lump(
-                    h.to(dome.at(lon, lat) + out * if visor { 0.0025 } else { 0.0005 }),
+                    h.to(dome.at(lon, lat) - out * 0.0012),
                     turn,
-                    Vec3::new(half[0], half[1], 0.0035) * h.size,
+                    Vec3::new(half[0] * 0.85, half[1] * 0.9, 0.0018) * h.size,
                     0.75,
                     [6, 10],
                     |_| {
                         Node::new(Vec3::ZERO, Slot::HeadTrim, h.hold())
-                            .open(0.25)
-                            .snow(0.2)
+                            .open(0.18)
+                            .snow(0.15)
                     },
                 );
             }
@@ -314,13 +315,13 @@ fn beanie(m: &mut Maker<'_>, bobble: bool) {
             .snow(0.5 + 0.5 * up)
     });
     let rim: Vec<_> = grid.row(0).collect();
-    s.lip(&rim, Vec3::Y, 0.018 * h.size, 0.010 * h.size, Slot::Head);
+    s.lip(&rim, Vec3::Y, 0.022 * h.size, 0.0125 * h.size, Slot::Head);
     if bobble {
         let n = [m.n(12), m.n(16)];
         s.lump(
-            h.to(Vec3::new(0., 0.236, -0.016)),
+            h.to(Vec3::new(0., 0.214, -0.018)),
             Quat::from_rotation_x(-0.2),
-            Vec3::splat(0.039 * h.size),
+            Vec3::splat(0.031 * h.size),
             1.,
             n,
             |u| {
@@ -433,7 +434,7 @@ fn hood(m: &mut Maker<'_>) {
             .snow(0.3 + 0.7 * step(0., 0.8, co))
     });
     let edge: Vec<_> = grid.row(0).collect();
-    s.lip(&edge, Vec3::NEG_Z, 0.075, 0.010, Slot::Lining);
+    s.lip(&edge, Vec3::NEG_Z, 0.075, 0.0135, Slot::Lining);
     let back: Vec<_> = grid.row(rows - 1).take(cols).collect();
     s.cap(&back, Vec3::NEG_Z, 0.);
     s.smooth(1, |n| if n.slot == Slot::Hood { 0.4 } else { 0. });

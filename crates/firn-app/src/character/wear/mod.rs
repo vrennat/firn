@@ -296,8 +296,8 @@ pub fn build(
     };
     let tone = SKIN_TONES[usize::from(look.skin)];
     let skin = super::look::linear([(tone >> 16) as u8, (tone >> 8) as u8, tone as u8]);
-    // Lips and cold cheeks.
-    let flush = [skin[0] * 0.92, skin[1] * 0.55, skin[2] * 0.52];
+    // Muted lips and cold alpine cheeks.
+    let flush = [skin[0] * 0.85, skin[1] * 0.63, skin[2] * 0.59];
     let hair = look.part(Part::Hair).dyes[0].linear();
     maker.paint(Slot::Skin, Material::new([skin, flush, hair], Weave::Skin));
     for part in Part::ALL {

@@ -817,6 +817,34 @@ fn lodge_strap_sits_outside_the_knit_cuff() {
 }
 
 #[test]
+fn ponytail_hangs_with_weight_during_a_switch_shoulder_check() {
+    let look = lodge();
+    let ski = SkiShape::preset(SkiPreset::AllMountain);
+    let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
+    let mut anim = Animator::new(&CharacterTuning::default());
+    anim.fit(look.body);
+    let mut s = crate::character::pose_tests::on_snow(0.);
+    s.velocity = DVec3::Z * -13.4;
+    let view = AnimView {
+        ground: &|_, _| 0.,
+        dt: 1. / 60.,
+        // Looking back downhill over the shoulder while riding switch.
+        look_ahead: Some(DVec3::new(1.5, 1.4, -12.0)),
+    };
+    let mut pose = anim.update(&s, &view);
+    for i in 1..=60 {
+        s.time = f64::from(i) * view.dt;
+        pose = anim.update(&s, &view);
+    }
+    let hair0 = skeleton.world_bone_position(Bone::Hair0, pose.origin, &pose.bones);
+    let hair2 = skeleton.world_bone_position(Bone::Hair2, pose.origin, &pose.bones);
+    assert!(
+        hair2.y < hair0.y - 0.08 * skeleton.scale,
+        "ponytail stuck out horizontally in switch: hair0={hair0}, hair2={hair2}"
+    );
+}
+
+#[test]
 fn only_the_ski_tops_receive_the_topsheet_graphic() {
     let look = lodge();
     for preset in SkiPreset::ALL {

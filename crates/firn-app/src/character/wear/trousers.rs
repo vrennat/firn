@@ -33,27 +33,27 @@ struct Spot {
 }
 
 const SHELL: Cut = Cut {
-    room: [0.026, 0.030, 0.030, 0.038, 0.050],
-    hem: 0.026,
+    room: [0.028, 0.034, 0.035, 0.042, 0.052],
+    hem: 0.034,
     weave: Weave::Shell,
-    folds: 0.006,
+    folds: 0.007,
     bib: false,
     cargo: false,
-    // Dark lower legs and a vent zip down the outer seam.
+    // Reinforced kick-patch at lower inner/hem legs and a vent zip down the outer seam.
     panels: |s| {
-        let edge = 1.32 + 0.9 * s.front.abs();
+        let edge = 1.54 + 0.45 * s.front.abs();
         (
             (s.t - edge) * 0.45,
-            (0.007 - s.outer.abs())
-                .min((s.t - 0.30) * 0.4)
-                .min((1.22 - s.t) * 0.4),
+            (0.006 - s.outer.abs())
+                .min((s.t - 0.32) * 0.4)
+                .min((1.18 - s.t) * 0.4),
         )
     },
 };
 
 const BAGGY: Cut = Cut {
-    room: [0.038, 0.050, 0.056, 0.066, 0.074],
-    hem: 0.014,
+    room: [0.038, 0.048, 0.054, 0.062, 0.068],
+    hem: 0.024,
     weave: Weave::Shell,
     folds: 0.009,
     bib: false,
@@ -62,31 +62,28 @@ const BAGGY: Cut = Cut {
 };
 
 const SLIM: Cut = Cut {
-    room: [0.014, 0.015, 0.017, 0.026, 0.040],
-    hem: 0.044,
+    room: [0.020, 0.023, 0.025, 0.032, 0.044],
+    hem: 0.048,
     weave: Weave::Shell,
-    folds: 0.004,
+    folds: 0.005,
     bib: false,
     cargo: false,
-    // Wide side panels with piping.
+    // Subtle athletic side panel and thin seam piping.
     panels: |s| {
-        let d = 0.044 + 0.010 * (s.t - 1.) - s.outer.abs();
-        (d, 0.005 - (d + 0.001).abs())
+        let d = 0.036 + 0.008 * (s.t - 1.) - s.outer.abs();
+        (d, 0.003 - (d + 0.001).abs())
     },
 };
 
 const BIB: Cut = Cut {
-    room: [0.034, 0.042, 0.044, 0.052, 0.060],
-    hem: 0.020,
+    room: [0.032, 0.040, 0.042, 0.050, 0.058],
+    hem: 0.028,
     weave: Weave::Shell,
-    folds: 0.007,
+    folds: 0.0075,
     bib: true,
     cargo: false,
-    // Hard-wearing patches over knees and hems.
-    panels: |s| {
-        let knee = 0.075 - (s.front / 0.95).hypot((s.t - 1.04) * 0.30);
-        (knee.max((s.t - 1.66) * 0.45), 0.007 - s.outer.abs())
-    },
+    // Articulated Cordura scuff cuff at the hem (no bullseye circles on the knees).
+    panels: |s| ((s.t - 1.66) * 0.45, 0.005 - s.outer.abs()),
 };
 
 const CUTS: [&Cut; 4] = [&SHELL, &BAGGY, &SLIM, &BIB];
@@ -154,11 +151,11 @@ fn seat(m: &Maker<'_>, cut: &Cut, s: &mut Surface, over: bool) {
     let rows = if over { m.n(18) } else { m.n(8) }.max(4);
     let top = |a: f32| {
         if over {
-            // High in front, low under the arms.
+            // Chest-bib top sits cleanly across the chest and covers the tucked fleece under the arms.
             let front = a.cos();
             mix(
                 1.265,
-                if front > 0. { 1.415 } else { 1.33 },
+                if front > 0. { 1.395 } else { 1.33 },
                 step(0.35, 0.80, front.abs()),
             )
         } else {
@@ -278,12 +275,12 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
         // Always wide enough for the boot, which does not shrink with the
         // skier: its liner ends 0.26 m above the ankle on every leg.
         let over = (2. - t) * (knee.y - ankle.y);
-        let boot = 0.100 * step(0.375, 0.265, over) + 0.010 * step(0.195, 0.085, over);
+        let boot = 0.104 * step(0.385, 0.265, over) + 0.012 * step(0.205, 0.085, over);
         (fig.leg_girth(t) + room(t)).max(boot)
     };
     let centre = |t: f32| {
         let mut c = fig.along_leg(side, t);
-        c.z += (0.012 * step(0.6, 1., t) * step(1.5, 1.05, t) - 0.004 * step(1.4, 1.8, t)) * size;
+        c.z += (0.014 * step(0.55, 1., t) * step(1.5, 1.05, t) - 0.004 * step(1.4, 1.8, t)) * size;
         c
     };
     let across = Vec3::X * sign;
@@ -295,11 +292,19 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
             let t = ts[k];
             let r = round(t);
             let (si, co) = a.sin_cos();
-            // Fuller at knee and heel, and gathered over the boot.
-            let knee = 0.010 * step(0.22, 0., (t - 1.02).abs()) * co.max(0.) * size;
-            let sag = 0.006 * step(1.45, 1.75, t) * (TAU * t * 5.).sin() * cut.room[4] / 0.06;
-            let heel = 0.026 * step(1.55, hem, t) * (0.5 - 0.5 * co) * size;
-            centre(t) + across * si * (r + sag * 0.6) + Vec3::Z * co * (r * 1.06 + knee + sag)
+            // Articulated knee fullness, crease behind the knee, and stacked
+            // horizontal break folds where heavy ski pants rest on the boot cuff.
+            let knee = 0.012 * step(0.24, 0., (t - 1.00).abs()) * co.max(0.) * size;
+            let knee_back =
+                0.0045 * step(0.22, 0., (t - 1.04).abs()) * (-co).max(0.) * (t * 36.).cos() * size;
+            let stack =
+                (0.0075 * step(1.40, 1.72, t) * (TAU * t * 4.2).sin() * (cut.room[4] / 0.055)
+                    + 0.005 * step(1.75, hem, t))
+                    * size;
+            let heel = 0.022 * step(1.55, hem, t) * (0.5 - 0.5 * co) * size;
+            centre(t)
+                + across * si * (r + stack * 0.7)
+                + Vec3::Z * co * (r * 1.06 + knee + knee_back + stack)
                 - Vec3::Y * heel
         },
         |r, a, p| {
@@ -313,8 +318,8 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
             };
             let (second, trim) = (cut.panels)(&spot);
             let bend = step(0.35, 0.05, (t - 1.02).abs());
-            let low = step(1.45, 1.8, t);
-            let seam = spot.outer.abs().min((hem - t).abs() * 0.45 - 0.012);
+            let low = step(1.40, 1.80, t);
+            let seam = spot.outer.abs().min((hem - t).abs() * 0.45 - 0.014);
             let seam = seam.min(if t > 0.8 && t < 1.25 {
                 // Shaped knee: two darts that meet at the outer seam.
                 ((t - 1.02).abs() * 0.45 - 0.055 - spot.front.abs() * 0.15).abs()
@@ -325,12 +330,12 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
                 .cloth(spot.front.abs(), 1. - t * 0.45)
                 .panels(second, trim)
                 .seam(seam)
-                .crease((0.3 + 0.5 * bend + 0.55 * low).min(1.))
-                .snow(0.3 + 0.55 * step(1.3, 1.9, t) + 0.2 * bend)
+                .crease((0.28 + 0.54 * bend + 0.58 * low).min(1.))
+                .snow(0.18 + 0.65 * step(1.38, 1.9, t) + 0.22 * bend)
         },
     );
     let last: Vec<_> = grid.row(grid.rows - 1).collect();
-    s.lip(&last, Vec3::Y, 0.06, 0.004, Slot::Trousers);
+    s.lip(&last, Vec3::Y, 0.06 * size, 0.0085 * size, Slot::Trousers);
 }
 
 /// Braces of a bib, from chest to back.
@@ -339,9 +344,9 @@ fn straps(m: &mut Maker<'_>) {
     for sign in SIDES {
         let path = m.over_shoulder(
             sign * 0.093,
-            [1.39, 1.32],
+            [1.36, 1.31],
             m.n(22).max(7),
-            0.014 * m.fig.scale,
+            0.011 * m.fig.scale,
         );
         let holds: Vec<_> = path.iter().map(|p| m.fig.trunk_hold(p.0)).collect();
         s.strap(

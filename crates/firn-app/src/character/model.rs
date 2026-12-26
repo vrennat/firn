@@ -43,6 +43,12 @@ impl Model {
         }
         let mut standing = sim.snapshot().clone();
         standing.events.clear();
+        // Athletic ski ready-stance: ankles and knees flexed, weight forward
+        // over the balls of the feet rather than bolt-upright.
+        standing.pelvis.p += DVec3::new(0., -0.030, 0.018);
+        standing.pelvis.q = DQuat::from_rotation_x(0.045) * standing.pelvis.q;
+        standing.upper.p += DVec3::new(0., -0.038, 0.052);
+        standing.upper.q = DQuat::from_rotation_x(0.115) * standing.upper.q;
         Self {
             animator: Animator::new(&Default::default()),
             standing,
