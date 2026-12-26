@@ -191,11 +191,11 @@ pub struct Landing {
 impl Landing {
     /// Shapes the ground under every flight that leaves at `angle`. The skier who
     /// glides in is in the air for `air` seconds and lands as softly as from `soft`
-    /// metres onto the flat. It gets firmer up to `late` metres for the one in a tuck.
-    /// Without that a little more speed would carry very far. The ground begins where
-    /// somebody at the share `slow` of the glider's speed comes down, and goes on until
-    /// a while after the last one, who tucks and pops. Nowhere is it steeper than
-    /// `STEEPEST`.
+    /// metres onto the flat. It gets firmer up to `late` metres for the one in a tuck,
+    /// or a fifth faster than the glide, whichever is more. Without that a little more
+    /// speed would carry very far. The ground begins where somebody at the share `slow`
+    /// of the glider's speed comes down, and goes on until a while after the last one,
+    /// who tucks and pops. Nowhere is it steeper than `STEEPEST`.
     pub fn shape(crowd: &Crowd, angle: f64, air: f64, [soft, late]: [f64; 2], slow: f64) -> Self {
         let [speed, fast] = crowd.speeds;
         let sweet = crowd.gliders[0]
@@ -206,7 +206,7 @@ impl Landing {
         // fast the skier who lands there left the lip.
         let slope = |at: [f64; 2], near: f64| {
             let (left, there) = crowd.through(angle, at, near);
-            let over = smoothstep(speed, fmax(fast, speed + 0.5), left);
+            let over = smoothstep(speed, fmax(fast, 1.2 * speed), left);
             let fall = impact(lerp(soft, fmax(late, soft), over));
             let meet = asin(fmin(fall / there.speed(), 0.8));
             (fmax(tan(there.angle() + meet), STEEPEST), left)

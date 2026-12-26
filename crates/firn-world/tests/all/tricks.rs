@@ -71,7 +71,7 @@ fn over_rotating_with_both_bindings_attached_does_not_snap_into_the_fall() {
     // slower, so it takes most of another second tucked to land the double.
     let trick = Stunt {
         until: 2.08,
-        pace: 1.15,
+        pace: 1.25,
         ..stunt(0., -1.)
     };
     let mut last = None;
@@ -106,7 +106,7 @@ fn a_late_grab_cannot_wind_the_shoulders_half_a_turn_past_the_hips() {
     let (track, index) = named("Big air");
     let trick = Stunt {
         until: 2.37,
-        pace: 0.95,
+        pace: 1.05,
         grab: Some((Grab::Safety, 2.37 * 0.9)),
         ..stunt(0., 1.)
     };
@@ -128,6 +128,7 @@ fn a_missed_frontflip_falls_before_the_boot_cuffs_fold_through_both_shins() {
     let (track, index) = named("Extra large table");
     let trick = Stunt {
         until: 0.53,
+        pace: 1.2,
         ..stunt(0., 1.)
     };
     let mut least = 1_f64;

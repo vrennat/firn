@@ -22,7 +22,8 @@ fn restart_goes_back_to_the_part_just_tried() {
             .unwrap();
         let on = track.features().iter().position(|g| g.start > back.z);
         assert!(on.is_some_and(|on| on <= i), "{} to {back:?}", f.name);
-        assert!(f.start - back.z < 130.0, "{} is far back", f.name);
+        let far = f.start - back.z;
+        assert!(far < 130.0, "{} goes {far:.0} m back", f.name);
         assert!((back.speed - track.pace(back.z)).abs() < 1e-9);
     }
     for track in park().tracks() {

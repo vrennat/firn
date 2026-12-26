@@ -18,8 +18,9 @@ on which every flight, short or long, comes down with the same fall height. Jump
 here promise 0.35 to 1 m. Skiers in the game began to fall from about 3 m on.
 
 The usual skier, who glides, lands well past the top of the landing. The ground gets
-firmer from there on, up to 2.4 times the fall height for the one in a tuck. It has to,
-because on ground that stays soft for everyone, a little more speed carries very far.
+firmer from there on, up to 2.4 times the fall height for the one in a tuck, or a fifth
+faster than the glide if that is more. It has to, because on ground that stays soft for
+everyone, a little more speed carries very far.
 It goes on until somebody in a tuck, a little faster still, has come down after a full
 pop. No landing is steeper than 41 degrees.
 

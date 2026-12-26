@@ -31,7 +31,7 @@
                     Slope(16, 46),
                     Jump((name: "Mezzanine drop", lip: 3, air: 1.4, soft: 0.8, width: 5.5)),
                     Slope(15, 52),
-                    Jump((name: "Penthouse step-up", lip: 16, air: 1.1, soft: 0.6, width: 5.5, hollow: 1.5)),
+                    Jump((name: "Penthouse step-up", lip: 16, air: 1.1, soft: 0.65, width: 5.5, hollow: 1.5)),
                     Slope(15, 52),
                     Jump((name: "Roof drop", lip: 2, air: 1.05, soft: 0.5, width: 6)),
                     Slope(11, 44),
