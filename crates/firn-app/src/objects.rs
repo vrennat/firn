@@ -309,10 +309,8 @@ impl Objects {
             let c = p + glam::Vec3::Y * (scale * 0.5);
             let r = scale * if tree { 0.65 } else { 1.15 } + 0.5;
             // Keep obstacles within the far shadow cascade (+/-240 m) even if off-screen.
-            if dist > 245. {
-                if planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {
-                    return;
-                }
+            if dist > 245. && planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {
+                return;
             }
             let near = if tree {
                 let arm = (rider - eye).as_vec3();

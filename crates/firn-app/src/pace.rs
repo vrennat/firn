@@ -1,5 +1,11 @@
-//! Even frames: how long a frame counts for the game, when to draw every
-//! second refresh of the screen, and when to draw a smaller picture.
+//! Even frames: how long a frame counts for the game, how often to draw one, and how
+//! large to draw it.
+//!
+//! The game aims for a new picture at every refresh of the screen. If the graphics chip
+//! cannot do that at full size, [`Budget`] makes the picture smaller, just as far as it
+//! must. Only when the smallest one is still too much, and frames would come now after
+//! one refresh and now after two, does [`Pace`] fall back to an even lower rate, and it
+//! tries the full one again within seconds.
 
 use crate::settings::Settings as RenderSettings;
 
@@ -43,37 +49,86 @@ impl Clock {
     }
 }
 
-/// Draws every refresh of the screen, or every second one when the machine
-/// cannot keep up. A mix of the two is seen as stutter, more than a steady 60.
+/// What the player wants, and the screen it is for.
 #[cfg(any(not(target_arch = "wasm32"), test))]
-pub struct Pace {
-    half: bool,
-    late: f64,
-    calm: f64,
-    /// Seconds of calm asked for before trying every refresh again.
-    patience: f64,
-    due: f64,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Goal {
+    /// Seconds between two refreshes of the screen.
+    pub refresh: f64,
+    /// Whether every picture waits for a refresh.
+    pub sync: bool,
+    pub limit: crate::settings::FrameRate,
 }
 
-/// How much of its time the graphics chip still needs for the smallest picture
-/// that is shown at the full rate.
 #[cfg(any(not(target_arch = "wasm32"), test))]
-const SHRUNK: f64 = 0.75;
-/// The share of late frames, over about a second, that is too much.
+impl Goal {
+    /// Refreshes of the screen for each frame, if the machine keeps up.
+    fn every(self) -> u32 {
+        match self.limit {
+            crate::settings::FrameRate::Sixty => {
+                (1.0 / 60.0 / self.refresh).round().max(1.0) as u32
+            }
+            _ => 1,
+        }
+    }
+
+    /// Seconds from one frame to the next to aim for.
+    pub fn period(self) -> f64 {
+        let sixty = self.limit == crate::settings::FrameRate::Sixty;
+        if sixty && !self.sync {
+            1.0 / 60.0
+        } else {
+            f64::from(self.every()) * self.refresh
+        }
+    }
+}
+
+/// When to start the next frame.
+///
+/// A mix of short and long frames is seen as stutter, more than an even lower rate. In
+/// step with the screen the next lower one is every second refresh, then every third.
+/// Without VSync there is no such step, and frames just come as they are ready.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+pub struct Pace {
+    /// Refreshes for each frame beyond those of the goal.
+    behind: u32,
+    /// Share of late frames over the last second or so.
+    late: f64,
+    /// Seconds since the rate changed last.
+    since: f64,
+    /// Seconds at the lower rate before the higher one is tried again.
+    patience: f64,
+    due: f64,
+    goal: Option<Goal>,
+}
+
+/// The share of late frames that is too much.
 #[cfg(any(not(target_arch = "wasm32"), test))]
 const TOO_MANY: f64 = 0.12;
+/// The picture gets this long to find its size before a rate is given up, s.
 #[cfg(any(not(target_arch = "wasm32"), test))]
-const FIRST_TRY: f64 = 4.0;
+const SETTLE: f64 = 0.7;
+/// Seconds before the higher rate is tried again: at first, and at most.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+const TRY_AGAIN: [f64; 2] = [3.0, 30.0];
+/// The same if by all that is known the machine cannot do it. A try costs a second of
+/// uneven frames.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+const HOPELESS: f64 = 120.0;
+/// A frame that stands for longer than this is too slow to ski by, s.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+const SLOWEST: f64 = 1.0 / 54.0;
 
 #[cfg(any(not(target_arch = "wasm32"), test))]
 impl Default for Pace {
     fn default() -> Self {
         Self {
-            half: false,
+            behind: 0,
             late: 0.0,
-            calm: 0.0,
-            patience: FIRST_TRY,
+            since: 0.0,
+            patience: TRY_AGAIN[0],
             due: 0.0,
+            goal: None,
         }
     }
 }
@@ -81,67 +136,70 @@ impl Default for Pace {
 #[cfg(any(not(target_arch = "wasm32"), test))]
 impl Pace {
     /// Time from one frame to the next, s.
-    pub fn room(&self, refresh: f64) -> f64 {
-        if self.half { 2.0 * refresh } else { refresh }
+    pub fn room(&self, goal: Goal) -> f64 {
+        goal.period() + f64::from(self.behind) * goal.refresh
     }
 
-    pub fn reset(&mut self) {
-        *self = Self::default();
+    /// Whether frames come late now.
+    pub fn is_late(&self) -> bool {
+        self.late > TOO_MANY
     }
 
-    /// Forces half refresh on a high-refresh screen (e.g. 60 Hz on a 120 Hz panel).
-    pub fn force_sixty(&mut self, refresh: f64) {
-        self.half = refresh <= 0.0101;
-        self.late = 0.0;
-        self.calm = 0.0;
-    }
-
-    /// Takes the time since the last frame, what the processor and the graphics
-    /// chip worked on it, and the time between two refreshes.
-    pub fn observe(&mut self, dt: f64, [cpu, gpu]: [f64; 2], refresh: f64) {
-        // Below 100 Hz, half would be too slow to ski by.
-        if refresh > 0.0101 || dt > 0.25 {
-            self.half &= refresh <= 0.0101;
-            return;
-        }
-        let share = (dt / 1.0).min(1.0);
-        if self.half {
-            let room = cpu.max(gpu * SHRUNK) < refresh * 0.88;
-            self.calm = if room { self.calm + dt } else { 0.0 };
-            if self.calm > self.patience {
-                *self = Self {
-                    patience: self.patience,
-                    ..Self::default()
-                };
-            }
-            return;
-        }
-        let late = f64::from(dt > refresh * 1.5);
-        self.late += (late - self.late) * share;
-        self.calm += dt;
-        // Give dynamic resolution ~0.35 s to settle before dropping to half rate.
-        if self.calm > 0.35 && self.late > TOO_MANY {
-            // It did not last: wait longer before the next try, capped at 8 s so
-            // transient background load never pins a 120 Hz run at 60 fps.
-            self.patience = if self.calm < 8.0 {
-                (self.patience * 1.5).min(8.0)
-            } else {
-                FIRST_TRY
+    /// Takes the time since the last frame. `fits` tells whether the machine has a
+    /// chance in the given time, with the picture as small as it may get.
+    pub fn observe(&mut self, dt: f64, goal: Goal, fits: impl Fn(f64) -> bool) {
+        if self.goal != Some(goal) {
+            *self = Self {
+                goal: Some(goal),
+                due: self.due,
+                ..Self::default()
             };
-            self.half = true;
-            self.calm = 0.0;
         }
+        // A pause, a menu or a new place says nothing.
+        if dt >= 0.1 {
+            return;
+        }
+        let room = self.room(goal);
+        let late = f64::from(dt > room + 0.5 * goal.refresh);
+        self.late += (late - self.late) * dt.min(1.0);
+        self.since += dt;
+        if self.behind > 0 {
+            let up = room - goal.refresh;
+            let wait = if fits(up) { self.patience } else { HOPELESS };
+            if self.since > wait {
+                self.step(self.behind - 1);
+            }
+        } else if self.since > 10.0 {
+            self.patience = TRY_AGAIN[0];
+        }
+        if goal.sync && self.since > SETTLE && self.is_late() && room + goal.refresh < SLOWEST {
+            // It did not last: wait longer before the next try.
+            if self.since < 10.0 {
+                self.patience = (self.patience * 2.0).min(TRY_AGAIN[1]);
+            }
+            self.step(self.behind + 1);
+        }
+    }
+
+    fn step(&mut self, behind: u32) {
+        self.behind = behind;
+        self.late = 0.0;
+        self.since = 0.0;
     }
 
     /// How long to wait at `now` before starting the next frame.
-    pub fn wait(&mut self, now: f64, refresh: f64) -> f64 {
-        if !self.half {
+    pub fn wait(&mut self, now: f64, goal: Goal) -> f64 {
+        let free = goal.limit == crate::settings::FrameRate::Unlimited || goal.sync;
+        let room = self.room(goal);
+        if free && room < 1.5 * goal.refresh {
+            // The screen, or nothing, sets the pace.
             self.due = now;
             return 0.0;
         }
-        // Wake a little early. The screen itself does the last bit of waiting.
-        self.due = (self.due + 2.0 * refresh).clamp(now, now + 2.0 * refresh);
-        let wait = (self.due - now - refresh * 0.3).max(0.0);
+        self.due = (self.due + room).clamp(now, now + room);
+        // With VSync wake a little early. The screen does the last bit of waiting.
+        let early = if goal.sync { goal.refresh * 0.3 } else { 0.0 };
+        let wait = (self.due - now - early).max(0.0);
         if wait == 0.0 {
             self.due = now;
         }
@@ -149,88 +207,221 @@ impl Pace {
     }
 }
 
-/// Shrinks the picture when the graphics chip cannot draw it in the time there
-/// is, and makes it full size again when it can. A slow frame for any other
-/// reason leaves it alone: a smaller picture would not make that faster.
-#[derive(Default)]
-pub struct Budget {
-    heavy: f32,
-    light: f32,
-    late: f32,
+/// How the last frames went, for the frame counter and the run log.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Report {
+    pub goal: Goal,
+    /// Time since the frame before, and what the processor and the graphics chip worked
+    /// on a frame, s.
+    pub frame: f64,
+    pub work: [f64; 2],
+    /// Time from one frame to the next that is aimed for now, s.
+    pub room: f64,
+    /// Size of the picture, as a share of the width of the window.
+    pub size: f32,
 }
 
-const SMALLEST: f32 = 0.5625;
-
-/// What the graphics chip may take for a frame, what to aim for (ms), and how
-/// small the picture may get for it.
-fn limits(room: f64) -> (f32, f32, f32) {
-    let ms = room as f32 * 1e3;
-    if room < 0.0101 {
-        // A slightly softer picture is worth 120 frames a second, a soft one
-        // is not. `Pace` goes to an even 60 then.
-        (ms * 0.97, ms * 0.86, 0.8)
-    } else {
-        (ms.min(16.7) * 0.87, ms.min(16.7) * 0.69, SMALLEST)
+#[cfg(any(not(target_arch = "wasm32"), test))]
+impl Report {
+    /// Who keeps the game from more, or a sharper picture, at `fps` frames a second.
+    /// None if there is nothing to complain about.
+    pub fn held_by(&self, fps: f32) -> Option<&'static str> {
+        let served = f64::from(fps) * self.goal.period() > 0.97 && self.size > 0.99;
+        let [cpu, gpu] = self.work;
+        match () {
+            () if served => None,
+            // The screen itself may be slower than it says, as while saving power.
+            () if cpu.max(gpu) < 0.8 * self.goal.period() && self.size > 0.99 => Some("screen"),
+            () if cpu > gpu => Some("processor"),
+            () => Some("graphics chip"),
+        }
     }
 }
 
+/// Sizes of the picture, as a share of the width of the screen. Each has about an eighth
+/// fewer pixels than the one before.
+const SIZES: [f32; 9] = [1.0, 0.935, 0.875, 0.82, 0.765, 0.715, 0.67, 0.615, 0.5625];
+/// The smallest at 100 frames a second and more. A sharper picture is worth nothing if
+/// the rate cannot be held, but a soft one at half the rate is worth less still.
+const SMALLEST_FAST: f32 = 0.67;
+/// Share of the work that does not depend on the size: shadows, triangles, spray.
+const FIXED: f32 = 0.2;
+/// Share of the time from one frame to the next that the chip may work.
+const AIM: f32 = 0.91;
+
+/// Makes the picture as large as the graphics chip can draw in the time there is. A slow
+/// frame for any other reason leaves it alone: a smaller one would not be faster.
+pub struct Budget {
+    /// What the chip needs, evened out, ms. None until it is known for this size.
+    ms: Option<f32>,
+    /// The last one known, and its size.
+    known: Option<(f32, f32)>,
+    /// Seconds for which it was too much, and for which there was room for more.
+    heavy: f32,
+    light: f32,
+    /// Seconds since the size changed.
+    since: f32,
+    /// Seconds of room asked for before the picture grows.
+    patience: f32,
+    /// The last change made it larger.
+    grew: bool,
+}
+
+/// Seconds of room before the picture grows: at first, and at most.
+const GROW: [f32; 2] = [1.5, 24.0];
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            ms: None,
+            known: None,
+            heavy: 0.0,
+            light: 0.0,
+            since: 1.0,
+            patience: GROW[0],
+            grew: false,
+        }
+    }
+}
+
+fn smallest(room: f64) -> f32 {
+    if room < 0.0101 {
+        SMALLEST_FAST
+    } else {
+        SIZES[SIZES.len() - 1]
+    }
+}
+
+/// How much longer or shorter a frame takes at size `to` than at `from`.
+fn cost(from: f32, to: f32) -> f32 {
+    FIXED + (1.0 - FIXED) * (to / from).powi(2)
+}
+
 impl Budget {
-    /// `gpu_ms` is a new measurement, or None where there is no clock. `room`
-    /// is the time from one frame to the next, s.
-    pub fn adapt(&mut self, dt: f64, gpu_ms: Option<f32>, room: f64, c: &mut RenderSettings) {
+    /// `gpu_ms` is a new measurement, or None where there is no clock. `room` is the
+    /// time from one frame to the next, s, and `late` whether frames miss it.
+    pub fn adapt(
+        &mut self,
+        dt: f64,
+        gpu_ms: Option<f32>,
+        room: f64,
+        late: bool,
+        c: &mut RenderSettings,
+    ) {
         if !c.dynamic {
             return;
         }
         let step = (dt as f32).clamp(0.001, 0.1);
+        self.since += step;
         let Some(ms) = gpu_ms else {
             // Browsers do not say what a frame cost. Go by late frames.
-            self.late = if dt > 0.0185 {
-                self.late + step
+            self.heavy = if dt > 0.0185 {
+                self.heavy + step
             } else {
-                (self.late - step).max(0.0)
+                (self.heavy - step).max(0.0)
             };
-            if self.late >= 0.11 {
-                c.scale = (c.scale * 0.9).max(SMALLEST.min(c.scale));
-                c.particles = (c.particles * 0.75).max(0.25);
-                *self = Self::default();
-            } else {
-                self.light = if self.late == 0.0 {
-                    self.light + step
-                } else {
-                    0.0
-                };
-                self.grow(2.35, c);
+            let calm = self.heavy == 0.0;
+            self.light = if calm { self.light + step } else { 0.0 };
+            if self.heavy >= 0.11 {
+                self.shrink(0.8, SIZES[SIZES.len() - 1], c);
+            } else if self.light >= 2.35 {
+                self.grow(c);
             }
             return;
         };
-        let (most, aim, smallest) = limits(room);
+        // Clocks of the size before still arrive for a few frames.
+        if self.since < 0.12 {
+            return;
+        }
+        let ms = self.ms.map_or(ms, |last| last + (ms - last) * 0.4);
+        self.ms = Some(ms);
+        self.known = Some((ms, c.scale));
+        let room_ms = room as f32 * 1e3;
+        // The rest is for what the clock does not see: the interface, and the hand-over
+        // to the screen.
+        let most = room_ms * if late { 0.85 } else { 0.95 };
         self.heavy = if ms > most {
             self.heavy + step
         } else {
             (self.heavy - step).max(0.0)
         };
-        self.light = if ms < aim { self.light + step } else { 0.0 };
-        if self.heavy >= 0.048 {
-            let fit = (aim / ms).sqrt().clamp(0.8, 0.95);
-            c.scale = (c.scale * fit).max(smallest.min(c.scale));
-            c.particles = (c.particles * 0.75).max(0.25);
-            *self = Self::default();
+        let larger = SIZES.iter().rev().find(|&&s| s > c.scale + 0.01);
+        let then = ms * larger.map_or(1.0, |&s| cost(c.scale, s));
+        self.light = if then < room_ms * AIM && !late {
+            self.light + step
+        } else {
+            0.0
+        };
+        if self.heavy >= 0.08 {
+            self.shrink(room_ms * AIM / ms, smallest(room), c);
+        } else if self.light >= self.patience {
+            self.grow(c);
         }
-        self.grow(0.62, c);
+        if self.since > 20.0 {
+            self.patience = GROW[0];
+        }
     }
 
-    fn grow(&mut self, after: f32, c: &mut RenderSettings) {
-        if self.light >= after {
-            c.scale = (c.scale + 0.03125).min(1.0);
-            c.particles = (c.particles + 0.0625).min(1.0);
-            self.light = 0.0;
+    /// Whether the chip has a chance to draw a frame in `room` seconds, going by what
+    /// it needed last. `scale` is the size now. It runs slower while it has little to
+    /// do, so this is on the hopeful side.
+    #[cfg(any(not(target_arch = "wasm32"), test))]
+    pub fn fits(&self, room: f64, scale: f32) -> bool {
+        let to = smallest(room).min(scale);
+        (self.known).is_none_or(|(ms, size)| ms * cost(size, to) * 0.85 < room as f32 * 1e3)
+    }
+
+    /// Goes down to the largest size that takes no more than `share` of the time now.
+    fn shrink(&mut self, share: f32, smallest: f32, c: &mut RenderSettings) {
+        let from = c.scale;
+        let fits = |s: &&f32| **s < from - 0.01 && (cost(from, **s) <= share || **s <= smallest);
+        let to = SIZES
+            .iter()
+            .find(fits)
+            .copied()
+            .unwrap_or(from)
+            .max(smallest.min(from));
+        if to < from {
+            c.scale = to;
+        } else {
+            // Nothing is left but to throw less snow.
+            c.particles = (c.particles * 0.75).max(0.25);
         }
+        // The last step up was one too many. Do not go back and forth.
+        self.patience = if self.grew && self.since < 6.0 {
+            (self.patience * 2.0).min(GROW[1])
+        } else {
+            GROW[0]
+        };
+        self.changed(false);
+    }
+
+    fn grow(&mut self, c: &mut RenderSettings) {
+        if c.particles < 1.0 {
+            c.particles = (c.particles + 0.125).min(1.0);
+            self.light = 0.0;
+        } else if let Some(&s) = SIZES.iter().rev().find(|&&s| s > c.scale + 0.01) {
+            c.scale = s;
+            self.changed(true);
+        }
+    }
+
+    fn changed(&mut self, grew: bool) {
+        *self = Self {
+            known: self.known,
+            patience: self.patience,
+            since: 0.0,
+            grew,
+            ..Self::default()
+        };
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::FrameRate;
 
     /// A repeatable wobble from -1 to 1.
     fn wobble(i: usize) -> f64 {
@@ -268,106 +459,206 @@ mod tests {
         assert!((clock.step(0.0083) - 0.0083).abs() < 1e-4);
     }
 
-    /// Runs the pace against a screen: frames that need `work` seconds show at
-    /// the next refresh. Returns the times between pictures.
-    fn screen(
-        pace: &mut Pace,
-        refresh: f64,
-        frames: usize,
-        work: impl Fn(usize) -> f64,
-    ) -> Vec<f64> {
-        let (mut now, mut shown, mut out) = (0.0, 0.0, Vec::new());
-        for i in 0..frames {
-            now += pace.wait(now, refresh);
-            let done = now + work(i);
-            let next = ((done / refresh).ceil() * refresh).max(shown + refresh);
-            pace.observe(next - shown, [work(i), 0.0], refresh);
-            out.push(next - shown);
-            (now, shown) = (next, next);
-        }
-        out
+    /// A processor, a graphics chip and a screen that work side by side as they do on a
+    /// Mac: three pictures go round, the chip draws one after the other, and its clock
+    /// answers every few frames.
+    struct Machine {
+        goal: Goal,
+        cpu: f64,
+        pace: Pace,
+        budget: Budget,
+        c: RenderSettings,
+        now: f64,
+        /// When the chip was done with the last two frames, and when they were shown.
+        done: [f64; 2],
+        shown: [f64; 2],
+        began: f64,
+        frame: usize,
     }
 
-    fn uneven(times: &[f64]) -> usize {
-        times
-            .windows(2)
-            .filter(|w| (w[0] - w[1]).abs() > 0.003)
-            .count()
+    /// How a stretch of frames went.
+    #[derive(Debug)]
+    struct Went {
+        rate: f64,
+        /// Pictures that stood more than 3 ms longer or shorter than the one before.
+        uneven: usize,
+        sizes: usize,
+        size: f32,
     }
 
-    #[test]
-    fn a_machine_that_misses_every_third_refresh_goes_to_an_even_half() {
-        let refresh = 1.0 / 120.0;
-        let work = |i: usize| if i.is_multiple_of(3) { 0.0095 } else { 0.0075 };
-        let mut pace = Pace::default();
-        let times = screen(&mut pace, refresh, 3000, work);
-        assert!(uneven(&times[..60]) > 10, "the machine is not slow enough");
-        assert!(pace.half);
-        assert!(uneven(&times[300..]) <= 24, "{}", uneven(&times[300..]));
-        // Room again: every refresh, after a while.
-        let times = screen(&mut pace, refresh, 9000, |_| 0.005);
-        assert!(!pace.half);
-        assert_eq!(uneven(&times[8000..]), 0);
-    }
-
-    #[test]
-    fn a_fast_machine_and_a_60_hz_screen_are_left_alone() {
-        for (hz, work) in [(120.0, 0.006), (60.0, 0.012), (60.0, 0.02)] {
-            let mut pace = Pace::default();
-            screen(&mut pace, 1.0 / hz, 1000, |i| work + 0.0004 * wobble(i));
-            assert!(!pace.half, "{hz} Hz with {work} s of work");
-        }
-    }
-
-    #[test]
-    fn only_a_busy_graphics_chip_shrinks_the_picture() {
-        let mut c = RenderSettings::default();
-        let mut budget = Budget::default();
-        for _ in 0..600 {
-            budget.adapt(0.030, Some(8.0), 1.0 / 60.0, &mut c);
-        }
-        assert_eq!(c.scale, 1.0, "the processor was late, not the picture");
-        // A chip that needs 20 ms at full size settles where it needs less
-        // than a frame, and does not swing up and down.
-        let mut scales = Vec::new();
-        for _ in 0..3000 {
-            let ms = 2.0 + 18.0 * c.scale * c.scale;
-            budget.adapt(0.0167, Some(ms), 1.0 / 60.0, &mut c);
-            scales.push(c.scale);
-        }
-        let last = &scales[2000..];
-        let (lo, hi) = last
-            .iter()
-            .fold((1.0_f32, 0.0_f32), |(a, b), &s| (a.min(s), b.max(s)));
-        assert!(2.0 + 18.0 * hi * hi < 16.0, "{lo} to {hi}");
-        assert!(hi - lo < 0.06 && lo > 0.6, "{lo} to {hi}");
-        for _ in 0..4000 {
-            budget.adapt(0.0167, Some(6.0), 1.0 / 60.0, &mut c);
-        }
-        assert_eq!(c.scale, 1.0);
-    }
-
-    /// Both together on a 120 Hz screen: graphics times at full size, ms.
-    #[test]
-    fn a_little_too_much_shrinks_the_picture_and_far_too_much_halves_the_rate() {
-        let refresh = 1.0 / 120.0;
-        for (full, half) in [(7.0, false), (9.5, false), (14.0, true)] {
-            let (mut pace, mut budget) = (Pace::default(), Budget::default());
-            let mut c = RenderSettings::default();
-            let mut late = 0;
-            for i in 0..4000 {
-                let ms = 1.2 + (full - 1.2) * c.scale * c.scale;
-                let room = pace.room(refresh);
-                let dt = (f64::from(ms) * 1e-3 / room).ceil() * room;
-                pace.observe(dt, [0.003, f64::from(ms) * 1e-3], refresh);
-                budget.adapt(dt, Some(ms), pace.room(refresh), &mut c);
-                late += usize::from(i > 200 && dt > room * 1.5);
+    impl Machine {
+        fn new(hz: f64, sync: bool, limit: FrameRate) -> Self {
+            Self {
+                goal: Goal {
+                    refresh: 1.0 / hz,
+                    sync,
+                    limit,
+                },
+                cpu: 0.003,
+                pace: Pace::default(),
+                budget: Budget::default(),
+                c: RenderSettings::default(),
+                now: 0.0,
+                done: [0.0; 2],
+                shown: [0.0; 2],
+                began: 0.0,
+                frame: 0,
             }
-            assert_eq!(pace.half, half, "{full} ms at size {}", c.scale);
-            assert_eq!(late, 0, "{full} ms");
-            let size = if full < 8.0 { 1.0..1.01 } else { 0.8..0.95 };
-            assert!(size.contains(&c.scale), "{full} ms: size {}", c.scale);
         }
+
+        /// Plays for some seconds. `full` is what the chip needs at full size, ms.
+        fn play(&mut self, seconds: f64, full: f64) -> Went {
+            let end = self.now + seconds;
+            let (mut times, mut sizes) = (Vec::new(), 0);
+            while self.now < end {
+                self.frame += 1;
+                self.now += self.pace.wait(self.now, self.goal);
+                // The next picture is free once the one before the last has gone.
+                let free = if self.goal.sync {
+                    self.shown
+                } else {
+                    self.done
+                };
+                self.now = self.now.max(free[0]);
+                let dt = self.now - self.began;
+                self.began = self.now;
+                let share = f64::from(FIXED) * 0.9;
+                let size = f64::from(self.c.scale).powi(2);
+                let ms = full * (share + (1.0 - share) * size) + 0.35 * wobble(self.frame);
+                let room = self.pace.room(self.goal);
+                let before = self.c.scale;
+                let told = self.frame.is_multiple_of(5).then_some(ms as f32);
+                if let Some(ms) = told {
+                    let late = self.pace.is_late();
+                    (self.budget).adapt(5.0 * dt, Some(ms), room, late, &mut self.c);
+                }
+                sizes += usize::from(before != self.c.scale);
+                let (budget, scale, cpu) = (&self.budget, self.c.scale, self.cpu);
+                let fits = |room| cpu < 0.9 * room && budget.fits(room, scale);
+                self.pace.observe(dt, self.goal, fits);
+                self.now += self.cpu;
+                let done = self.now.max(self.done[1]) + ms * 1e-3;
+                self.done = [self.done[1], done];
+                let mut shown = done;
+                if self.goal.sync {
+                    let refresh = self.goal.refresh;
+                    shown = ((done / refresh).ceil() * refresh).max(self.shown[1] + refresh);
+                }
+                times.push(shown - self.shown[1]);
+                self.shown = [self.shown[1], shown];
+            }
+            let uneven = |w: &&[f64]| (w[0] - w[1]).abs() > 0.003;
+            Went {
+                rate: times.len() as f64 / times.iter().sum::<f64>(),
+                uneven: times.windows(2).filter(uneven).count(),
+                sizes,
+                size: self.c.scale,
+            }
+        }
+    }
+
+    /// What the player plays on: 120 refreshes a second and, going by his logs without
+    /// VSync, 12.4 ms for a frame at full size. It used to stand at exactly 60.
+    #[test]
+    fn a_macbook_reaches_120_in_step_with_its_screen() {
+        for limit in [FrameRate::Display, FrameRate::Unlimited] {
+            let mut mac = Machine::new(120.0, true, limit);
+            let first = mac.play(2.0, 12.4);
+            assert!(first.rate > 105.0, "takes too long to get there: {first:?}");
+            let went = mac.play(60.0, 12.4);
+            assert!(went.rate > 119.5 && went.uneven < 8, "{went:?}");
+            assert!(went.size >= 0.67 && went.sizes < 6, "{went:?}");
+        }
+    }
+
+    /// Work of the chip at full size, ms, and where it should end up: frames a second,
+    /// and the range of sizes.
+    #[test]
+    fn every_machine_finds_its_place_and_stays_there() {
+        let table = [
+            (120.0, 5.0, 120.0, 1.0..1.01),
+            (120.0, 7.0, 120.0, 1.0..1.01),
+            (120.0, 9.0, 120.0, 0.85..0.95),
+            (120.0, 12.0, 120.0, 0.66..0.8),
+            (120.0, 14.0, 120.0, 0.66..0.68),
+            (120.0, 20.0, 60.0, 0.75..0.95),
+            (60.0, 7.0, 60.0, 1.0..1.01),
+            (60.0, 12.0, 60.0, 1.0..1.01),
+            (60.0, 20.0, 60.0, 0.75..0.9),
+            (60.0, 34.0, 60.0, 0.56..0.6),
+            (144.0, 20.0, 72.0, 0.7..0.85),
+            (240.0, 10.0, 120.0, 0.8..0.9),
+        ];
+        for (hz, full, rate, size) in table {
+            let mut machine = Machine::new(hz, true, FrameRate::Display);
+            machine.play(12.0, full);
+            let went = machine.play(60.0, full);
+            let case = format!("{full} ms at {hz} Hz: {went:?}");
+            // It may try the higher rate again now and then.
+            assert!((went.rate / rate - 1.0).abs() < 0.03, "{case}");
+            assert!(size.contains(&went.size), "{case}");
+            assert!(went.uneven < 90 && went.sizes < 14, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_busy_moment_does_not_pin_the_lower_rate() {
+        let mut mac = Machine::new(120.0, true, FrameRate::Display);
+        mac.play(10.0, 10.0);
+        let busy = mac.play(20.0, 26.0);
+        assert!(busy.rate < 75.0, "{busy:?}");
+        // Whoever was in the way has gone.
+        mac.play(6.0, 10.0);
+        let after = mac.play(10.0, 10.0);
+        assert!(after.rate > 119.0 && after.size > 0.8, "{after:?}");
+        // The same if the processor was busy, and the picture stays as it is then.
+        mac.cpu = 0.011;
+        let busy = mac.play(10.0, 7.0);
+        assert!(
+            (busy.rate - 60.0).abs() < 6.0 && busy.size > 0.8,
+            "{busy:?}"
+        );
+        mac.cpu = 0.003;
+        mac.play(31.0, 7.0);
+        let after = mac.play(10.0, 7.0);
+        assert!(after.rate > 119.0 && after.size == 1.0, "{after:?}");
+    }
+
+    #[test]
+    fn the_limit_and_vsync_do_what_they_say() {
+        let run = |hz, sync, limit, full| {
+            let mut machine = Machine::new(hz, sync, limit);
+            machine.play(12.0, full);
+            machine.play(20.0, full)
+        };
+        // Sixty is even on a fast screen, with room for the whole picture.
+        for sync in [true, false] {
+            let went = run(120.0, sync, FrameRate::Sixty, 12.4);
+            assert!(
+                (went.rate - 60.0).abs() < 0.5 && went.uneven < 4,
+                "{went:?}"
+            );
+            assert_eq!(went.size, 1.0);
+        }
+        // Without VSync it does not draw more than the screen can show, if so asked...
+        let went = run(120.0, false, FrameRate::Display, 4.0);
+        assert!((went.rate - 120.0).abs() < 1.0, "{went:?}");
+        // ...or as much as it can, at full size once the screen is served...
+        let went = run(120.0, false, FrameRate::Unlimited, 6.0);
+        assert!(went.rate > 150.0 && went.size == 1.0, "{went:?}");
+        // ...and never falls to half the rate.
+        let went = run(120.0, false, FrameRate::Unlimited, 17.0);
+        assert!((90.0..119.0).contains(&went.rate), "{went:?}");
+        let went = run(120.0, false, FrameRate::Unlimited, 12.4);
+        assert!(went.rate > 119.0, "{went:?}");
+    }
+
+    #[test]
+    fn a_size_the_player_chose_stays() {
+        let mut mac = Machine::new(120.0, true, FrameRate::Display);
+        (mac.c.dynamic, mac.c.scale) = (false, 0.85);
+        let went = mac.play(20.0, 20.0);
+        assert!(went.sizes == 0 && went.size == 0.85, "{went:?}");
     }
 
     #[test]
@@ -375,11 +666,11 @@ mod tests {
         let mut c = RenderSettings::default();
         let mut budget = Budget::default();
         for _ in 0..60 {
-            budget.adapt(0.025, None, 1.0 / 60.0, &mut c);
+            budget.adapt(0.025, None, 1.0 / 60.0, false, &mut c);
         }
         assert!(c.scale < 0.7 && c.particles < 0.8);
         for _ in 0..5000 {
-            budget.adapt(0.016, None, 1.0 / 60.0, &mut c);
+            budget.adapt(0.016, None, 1.0 / 60.0, false, &mut c);
         }
         assert_eq!(c.scale, 1.0);
     }

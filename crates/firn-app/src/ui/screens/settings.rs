@@ -52,11 +52,14 @@ pub(super) fn draw_settings(
                     let moved = pointer_moved(ui);
                     for (i, &id) in tab.options().iter().enumerate() {
                         let focused = session.options_focus == i;
+                        let control = id.control(&session.settings);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let control = with_screen(control, id, session);
                         let (row, value) = option_row(
                             ui,
                             theme,
                             id,
-                            id.control(&session.settings),
+                            control,
                             focused,
                             width - 14.0 * scale,
                             scale,
@@ -233,4 +236,17 @@ fn choice(
         x = rect.left() - 4.0 * scale;
     }
     picked
+}
+
+/// Puts the refresh rate of the screen, which only the window knows, into the choices.
+#[cfg(not(target_arch = "wasm32"))]
+fn with_screen(control: Control, id: OptionId, session: &GameSession) -> Control {
+    match (id, control, &session.pacing) {
+        (OptionId::FrameRate, Control::Choice(_, index), Some(pacing)) => {
+            let vsync = session.settings.vsync != Some(false);
+            let hz = pacing.goal.refresh.recip();
+            Control::Choice(crate::options::frame_rates(vsync, Some(hz)), index)
+        }
+        (_, control, _) => control,
+    }
 }

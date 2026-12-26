@@ -3,7 +3,7 @@
 //! pad navigation edits through it, so the two cannot disagree.
 
 use crate::settings::{
-    CameraPreset, FrameRate, GraphicsTier, HudMode, Tracks, UiSize, Units, UserSettings,
+    CameraPreset, FrameRate, GraphicsTier, HudMode, Resolution, Tracks, UiSize, Units, UserSettings,
 };
 use firn_sim::skier::SkierSize;
 
@@ -71,7 +71,9 @@ impl OptionsTab {
             ],
             // The browser owns its window and frame pacing.
             Self::Display if cfg!(target_arch = "wasm32") => &[Graphics, UiSize, ShowFps],
-            Self::Display => &[Fullscreen, FrameRate, Graphics, UiSize, ShowFps],
+            Self::Display => &[
+                Fullscreen, VSync, FrameRate, Resolution, Graphics, UiSize, ShowFps,
+            ],
             Self::Audio => &[
                 MasterVolume,
                 SnowVolume,
@@ -104,7 +106,9 @@ pub enum OptionId {
     LensSnow,
     ReducedMotion,
     Fullscreen,
+    VSync,
     FrameRate,
+    Resolution,
     Graphics,
     UiSize,
     ShowFps,
@@ -182,8 +186,32 @@ fn index_of<T: PartialEq>(all: &[T], value: T) -> usize {
 const UNITS: [Units; 2] = [Units::Metric, Units::Imperial];
 const TRACKS: [Tracks; 2] = [Tracks::Felt, Tracks::Seen];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
-const TIERS: [GraphicsTier; 2] = [GraphicsTier::Medium, GraphicsTier::High];
-const FRAME_RATES: [FrameRate; 3] = [FrameRate::Unlimited, FrameRate::Display, FrameRate::Sixty];
+const TIERS: [GraphicsTier; 3] = [GraphicsTier::Low, GraphicsTier::Medium, GraphicsTier::High];
+/// Unlimited comes last: with VSync there is no such choice.
+const FRAME_RATES: [FrameRate; 3] = [FrameRate::Display, FrameRate::Sixty, FrameRate::Unlimited];
+const RESOLUTIONS: [Resolution; 5] = [
+    Resolution::Automatic,
+    Resolution::Full,
+    Resolution::Percent85,
+    Resolution::Percent75,
+    Resolution::Percent67,
+];
+
+/// The choices of a frame rate, with the number of the screen where it is known. VSync
+/// waits for the screen, so there is nothing beyond it.
+pub fn frame_rates(vsync: bool, screen_hz: Option<f64>) -> &'static [&'static str] {
+    macro_rules! table {
+        ($hz:expr, $($known:literal)*) => {
+            match $hz {
+                $($known => &[concat!("Screen (", $known, ")"), "60", "Unlimited"],)*
+                _ => &["Screen", "60", "Unlimited"],
+            }
+        };
+    }
+    let hz = screen_hz.map_or(0, |hz| hz.round() as u32);
+    let all: &[&str] = table!(hz, 60 72 75 90 100 120 144 165 170 180 200 240 360);
+    &all[..if vsync { 2 } else { 3 }]
+}
 const UI_SIZES: [UiSize; 3] = [UiSize::Small, UiSize::Normal, UiSize::Large];
 
 impl OptionId {
@@ -208,7 +236,9 @@ impl OptionId {
             Self::LensSnow => "Snow on the Lens",
             Self::ReducedMotion => "Reduced Motion",
             Self::Fullscreen => "Fullscreen",
-            Self::FrameRate => "Frame Rate",
+            Self::VSync => "VSync",
+            Self::FrameRate => "Frame Rate Limit",
+            Self::Resolution => "Resolution",
             Self::Graphics => "Graphics Quality",
             Self::UiSize => "Menu & HUD Size",
             Self::ShowFps => "Show Frame Rate",
@@ -244,14 +274,18 @@ impl OptionId {
             Self::LensSnow => "Flakes on the glass after deep snow or a fall. They blow away.",
             Self::ReducedMotion => "Removes camera shake, sway, motion blur and sliding menus.",
             Self::Fullscreen => "Fill the screen. F11 switches at any time.",
-            Self::FrameRate => {
-                "Unlimited draws at full speed. Display syncs to your screen (120 Hz on ProMotion)."
+            Self::VSync => {
+                "Even frames in step with the screen. Off never waits, but frames come unevenly."
+            }
+            Self::FrameRate => "Screen draws one frame per refresh. 60 saves battery and noise.",
+            Self::Resolution => {
+                "Automatic draws as sharp as the frame rate allows. Menus are always sharp."
             }
             Self::Graphics => {
-                "Medium lightens snow, shadows and effects for a steadier frame rate."
+                "Lower ones simplify shadows, effects and snow for a higher rate or resolution."
             }
             Self::UiSize => "Size of text, menus and the HUD.",
-            Self::ShowFps => "Frames per second in the top left corner.",
+            Self::ShowFps => "Frames per second, picture size and what limits them, top left.",
             Self::MasterVolume => "Everything. The - and = keys change this at any time.",
             Self::SnowVolume => "Edges, spray and impacts.",
             Self::WindVolume => "Air rushing past as you speed up.",
@@ -268,6 +302,7 @@ impl OptionId {
             Self::InvertLookX => &mut s.invert_look_x,
             Self::ReducedMotion => &mut s.reduced_motion,
             Self::Fullscreen => &mut s.fullscreen,
+            Self::VSync => s.vsync.get_or_insert(true),
             Self::ShowFps => &mut s.show_fps,
             _ => return None,
         })
@@ -330,10 +365,17 @@ impl OptionId {
                 index_of(&CameraPreset::ALL, s.camera),
             ),
             Self::FrameRate => Control::Choice(
-                &["Unlimited", "Display", "60 Hz"],
-                index_of(&FRAME_RATES, s.frame_rate),
+                frame_rates(s.vsync != Some(false), None),
+                match s.frame_rate {
+                    FrameRate::Unlimited if s.vsync != Some(false) => 0,
+                    rate => index_of(&FRAME_RATES, rate),
+                },
             ),
-            Self::Graphics => Control::Choice(&["Medium", "High"], index_of(&TIERS, s.tier)),
+            Self::Resolution => Control::Choice(
+                &["Auto", "100%", "85%", "75%", "67%"],
+                index_of(&RESOLUTIONS, s.resolution),
+            ),
+            Self::Graphics => Control::Choice(&["Low", "Medium", "High"], index_of(&TIERS, s.tier)),
             Self::UiSize => Control::Choice(
                 &["Small", "Normal", "Large"],
                 index_of(&UI_SIZES, s.ui_size),
@@ -367,6 +409,7 @@ impl OptionId {
                     Self::OthersTracks => pick(&TRACKS, i, &mut s.tracks),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),
                     Self::FrameRate => pick(&FRAME_RATES, i, &mut s.frame_rate),
+                    Self::Resolution => pick(&RESOLUTIONS, i, &mut s.resolution),
                     Self::Graphics => pick(&TIERS, i, &mut s.tier),
                     Self::UiSize => pick(&UI_SIZES, i, &mut s.ui_size),
                     _ => {}
@@ -420,7 +463,7 @@ mod tests {
                 assert_eq!(s, default, "{id:?} did not reset");
             }
         }
-        assert_eq!(seen.len(), 28);
+        assert_eq!(seen.len(), 30);
     }
 
     #[test]
@@ -439,6 +482,25 @@ mod tests {
             OptionId::Camera.adjust(&mut s, 1);
         }
         assert_eq!(s.camera, before);
+    }
+
+    #[test]
+    fn vsync_leaves_no_rate_beyond_the_screen() {
+        let mut s = UserSettings::default();
+        assert_eq!(s.vsync, Some(true));
+        for _ in 0..4 {
+            OptionId::FrameRate.adjust(&mut s, 1);
+            assert_ne!(s.frame_rate, FrameRate::Unlimited);
+        }
+        OptionId::VSync.adjust(&mut s, 1);
+        OptionId::FrameRate.adjust(&mut s, -1);
+        assert_eq!(s.frame_rate, FrameRate::Unlimited);
+        // Back on, it is shown as what it is then.
+        OptionId::VSync.adjust(&mut s, 1);
+        let shown = OptionId::FrameRate.control(&s);
+        assert_eq!(shown, Control::Choice(&["Screen", "60"], 0));
+        assert_eq!(frame_rates(true, Some(119.98)), ["Screen (120)", "60"]);
+        assert_eq!(frame_rates(false, Some(59.0))[0], "Screen");
     }
 
     #[test]

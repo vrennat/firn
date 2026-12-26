@@ -758,7 +758,11 @@ impl Renderer {
         let timer = self.timer.as_ref();
         let [grooves, lines @ ..] = (self.grooves).stamp(g, &mut enc, ahead, marks, bands, timer);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
-        let lights = Light::matrices(sun, view.eye.as_vec3(), near_shadow);
+        let mut lights = Light::matrices(sun, view.eye.as_vec3(), near_shadow);
+        if self.cfg.low {
+            // Beyond the second map only the baked shadows of the mountain are left.
+            lights[2] = Mat4::ZERO;
+        }
         // Never integrate a pause, teleport or skipped stretch of a replay into
         // one shutter. Identity also disables temporal corduroy filtering.
         let previous = self
@@ -882,6 +886,9 @@ impl Renderer {
                 depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
                 ..Default::default()
             });
+            if i == 2 && self.cfg.low {
+                continue;
+            }
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
             self.clip.draw_range(&mut pass, shadow_rings[i]);
@@ -919,6 +926,7 @@ impl Renderer {
             &self.groups[0],
             &self.light,
             self.timer.as_ref(),
+            !self.cfg.low,
         );
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
