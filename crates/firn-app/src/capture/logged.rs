@@ -93,7 +93,7 @@ impl Eye {
     }
 }
 
-fn daylight(renderer: &mut Renderer, name: &str) -> Result<(), String> {
+pub(super) fn daylight(renderer: &mut Renderer, name: &str) -> Result<(), String> {
     let time = TimeOfDay::ALL
         .into_iter()
         .find(|t| t.label().replace(' ', "").eq_ignore_ascii_case(name))
