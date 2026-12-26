@@ -10,6 +10,8 @@
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
 //! | `NOW` | Set: with the gains of this build in place of those of the day |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
+//! | `HZ` | With `TIMES`: frames follow each other as in play, this many a second, in place of waiting for each |
+//! | `SCALE` | Size of the picture before it is enlarged, 0.4 to 1 |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{runlog::Run, settings::TimeOfDay};
 use firn_sim::{
@@ -18,7 +20,11 @@ use firn_sim::{
     snow::CELL,
 };
 use glam::DVec3;
-use std::{fmt::Write, path::Path, time::Instant};
+use std::{
+    fmt::Write,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// Drawn before the picture, s, so that the snow and the powder clouds hold
 /// everything they would in play.
@@ -125,6 +131,12 @@ pub(super) fn run(
         renderer.cfg.storm = murk.parse().map_err(|_| "MURK is a number")?;
         renderer.cfg.snowfall = renderer.cfg.storm;
     }
+    if let Some(scale) = set("SCALE") {
+        renderer.cfg.scale = scale.parse().map_err(|_| "SCALE is a number")?;
+    }
+    let hz = set("HZ").map(|hz| hz.parse::<f64>()).transpose();
+    let hz = hz.map_err(|_| "HZ is a number")?;
+    let ticks = hz.map_or(TICKS, |hz| (1. / hz / TICK).round() as usize);
     let strip = set("STRIP").map_or(Ok(1), |n| n.parse::<usize>());
     let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
     let times = set("TIMES");
@@ -134,7 +146,7 @@ pub(super) fn run(
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let size = [extent.width, extent.height];
-    let last = *moments.last().ok_or("AT is empty")? + strip * TICKS;
+    let last = *moments.last().ok_or("AT is empty")? + strip * ticks;
     let last = last.min(tape.inputs.len());
     let first = moments[0].saturating_sub((LEAD / TICK) as usize);
     if first >= last {
@@ -153,11 +165,17 @@ pub(super) fn run(
         crate::timing::NAMES.join(",")
     );
     let mut tick = first;
-    for n in 0..(last - first).div_ceil(TICKS) {
-        let frame = tick..(tick + TICKS).min(last);
+    let (mut due, mut shown) = (Instant::now(), Instant::now());
+    let mut sent = [None, None];
+    for n in 0..(last - first).div_ceil(ticks) {
+        let frame = tick..(tick + ticks).min(last);
         let timed = times.is_some() && n >= SETTLE;
-        if timed {
+        if timed && (hz.is_none() || renderer.timer.is_none()) {
             renderer.timer = crate::timing::Timer::new(&gpu.device);
+        }
+        if let Some(hz) = hz {
+            due = (due + Duration::from_secs_f64(1. / hz)).max(Instant::now());
+            std::thread::sleep(due - Instant::now());
         }
         let began = Instant::now();
         let ms = || began.elapsed().as_secs_f64() * 1e3;
@@ -173,6 +191,41 @@ pub(super) fn run(
         let view = eye.view(&s, &ride, TICK * frame.len() as f64);
         renderer.draw(gpu, &target, size, &mut ride, &s, view);
         let cpu = ms();
+        let mut row = |ms: [f64; 5], passes: &[f32]| {
+            let all = ms
+                .iter()
+                .copied()
+                .chain(passes.iter().map(|&v| f64::from(v)));
+            let all: String = all.map(|v| format!(",{v:.4}")).collect();
+            _ = writeln!(table, "{:.3},{:.2}{all}", s.time, s.velocity.length());
+        };
+        if hz.is_some() {
+            // Two frames on their way, as with a screen.
+            let [oldest, last] = &mut sent;
+            let before = std::mem::replace(oldest, last.take());
+            *last = Some(gpu.queue.submit([]));
+            if let Some(index) = &before {
+                gpu.device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: Some(index.clone()),
+                        timeout: None,
+                    })
+                    .map_err(|e| e.to_string())?;
+            }
+            let whole = shown.elapsed().as_secs_f64() * 1e3;
+            shown = Instant::now();
+            if let Some(timer) = &renderer.timer
+                && let Some(span) = timer.take_span_ms()
+                && let Some(passes) = timer.sample()
+            {
+                row(
+                    [sim, renderer.fill_ms, cpu, f64::from(span), whole],
+                    &passes,
+                );
+            }
+            tick += frame.len();
+            continue;
+        }
         wait()?;
         let whole = ms();
         if timed {
@@ -183,21 +236,16 @@ pub(super) fn run(
             let (Some(span), Some(passes)) = (timer.span_ms(), timer.sample()) else {
                 continue;
             };
-            writeln!(
-                table,
-                "{:.3},{:.2},{sim:.4},{:.4},{cpu:.4},{span:.4},{whole:.4},{}",
-                s.time,
-                s.velocity.length(),
-                renderer.fill_ms,
-                passes.map(|x| format!("{x:.4}")).join(",")
-            )
-            .map_err(|e| e.to_string())?;
+            row(
+                [sim, renderer.fill_ms, cpu, f64::from(span), whole],
+                &passes,
+            );
         }
         tick += frame.len();
         let Some(&at) = moments.iter().rfind(|&&at| at <= tick) else {
             continue;
         };
-        let k = (tick - at) / TICKS;
+        let k = (tick - at) / ticks;
         if times.is_some() || k >= strip {
             continue;
         }
