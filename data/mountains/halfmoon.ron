@@ -82,16 +82,16 @@
             deck: 6,
             ends: (9, 9),
         ),
-        // Upper-east transfer arena: a big curved hip leading into a 78-degree quarterpipe.
+        // Upper-east transfer arena: a flowing curved hip leading into a 74-degree quarterpipe.
         (
             name: "Canyon Hip",
             at: (340, 86, 1834.43),
             bearing: 180,
             pitch: 17.5,
-            form: Hip(angle: 35, length: 22, nose: 2.2),
-            wall: (height: 4.1, radius: 4.6, steep: 68, ease: 1.1, lip: 0.25),
+            form: Hip(angle: 35, length: 22, nose: 2.4),
+            wall: (height: 3.1, radius: 5.0, steep: 56, ease: 1.4, lip: 0.45),
             deck: 6,
-            ends: (10, 14),
+            ends: (12, 16),
         ),
         (
             name: "Deck Quarter",
@@ -99,7 +99,7 @@
             bearing: 180,
             pitch: 17.5,
             form: Quarter(width: 24, floor: 16),
-            wall: (height: 5.2, radius: 4.8, steep: 78, ease: 1.0, lip: 0.18),
+            wall: (height: 4.8, radius: 5.2, steep: 74, ease: 1.1, lip: 0.22),
             deck: 8,
             ends: (12, 12),
         ),
@@ -111,7 +111,7 @@
     rails: [
         (at: (264, 130), turn: 0, rail: (name: "Deck box", style: Box, width: 0.7, height: 0.35, legs: [(long: 11)])),
         (at: (264, 176), turn: 0, rail: (name: "Arena rainbow", style: Tube, width: 0.14, height: 0.42, legs: [(long: 13, up: 10, to: Some(-11))])),
-        (at: (264, 224), turn: 0, rail: (name: "Plaza wall", style: Wall, width: 0.34, height: 0.58, legs: [(long: 14, up: -2)])),
+        (at: (264, 224), turn: 0, rail: (name: "Plaza wall", style: Wall, width: 0.34, height: 0.62, legs: [(long: 14, up: -0.6)])),
     ],
     drops: [
         (

@@ -93,7 +93,7 @@
     rails: [
         (at: (754, 2650), turn: -4, rail: (name: "Bellwether log", style: Log, width: 0.4, height: 0.36, legs: [(long: 12)])),
         (at: (1704, 2720), turn: 8, rail: (name: "Village wall", style: Wall, width: 0.38, height: 0.48, legs: [(long: 13)])),
-        (at: (1748, 2810), turn: 8, rail: (name: "Apron table", style: Table, width: 0.85, height: 0.54, legs: [(long: 9)])),
+        (at: (1742, 2815), turn: 6, rail: (name: "Apron table", style: Table, width: 0.85, height: 0.44, legs: [(long: 9)])),
         (at: (2342, 2660), turn: 9, rail: (name: "Chalk Flute log", style: Log, width: 0.42, height: 0.38, legs: [(long: 13)])),
     ],
     // Places to leave the ground: metres down the line, metres left (+) or right of
@@ -196,6 +196,8 @@
             // Needle Gate: ski between the two, then past the rest.
             (what:Needle,at:By(1,86,35),size:27),
             (what:Needle,at:By(1,88,-35),size:30),
+            (what:Fin,at:By(1,190,-32),turn:88,size:12),
+            (what:Fin,at:By(1,245,32),turn:78,size:11),
             (what:Needle,at:By(1,330,19.5),size:28),
             (what:Needle,at:By(1,331,-19.5),size:30),
             (what:Needle,at:By(1,300,-34),size:16),
@@ -322,6 +324,8 @@
             (what:Spindrift,at:At(500,236),height:0,size:1.6),
             (what:Spindrift,at:At(1420,300),height:0,size:1.5),
             (what:Spindrift,at:By(2,300,30),height:6),
+            (what:Spindrift,at:By(2,560,-34),height:4,size:1.4),
+            (what:Spindrift,at:By(2,820,34),height:4,size:1.3),
             (what:Spindrift,at:By(1,335,-24),height:6),
             (what:Spindrift,at:By(4,300,-27),height:6),
         ],

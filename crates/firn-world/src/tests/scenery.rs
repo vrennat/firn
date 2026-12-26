@@ -132,6 +132,7 @@ fn skis_clear_obstacles_on_the_way_to_mountain_rails() {
     use crate::rails::trial::{Entry, attempt};
     for (place_id, rail_name) in [
         ("firn", "Bellwether log"),
+        ("firn", "Apron table"),
         ("paperwood", "Birch log"),
     ] {
         let mut w = World::build(mountain(place_id).unwrap()).unwrap();
