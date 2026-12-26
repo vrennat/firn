@@ -91,9 +91,10 @@ pub struct TrickTuning {
     /// Spinning, they begin to tip to the slope of the landing that long before it, s, and
     /// tip at most that fast, rad/s. Coming down backwards they lean uphill that far, rad.
     pub square: [f64; 3],
-    /// Tidying up for the landing over a wall, for a spin and a flip: hardest torque,
-    /// rad/s², and the miss up to which it does so and past which it does nothing, rad.
-    pub tidy: [[f64; 3]; 2],
+    /// Tidying up a flip for the landing on a wall: hardest torque, rad/s², and the miss
+    /// up to which it does so and past which it does nothing, rad. For a spin see
+    /// [`Wall::tidy`].
+    pub wall_flip: [f64; 3],
     /// Opened out, a flip has so much more to turn than the bodies alone say. That slows
     /// it for as long as they stay open, and tucked again they get back what they had.
     pub spread: f64,
@@ -105,8 +106,10 @@ pub struct TrickTuning {
     /// one, and less and less of one that is larger than this. The rest is left over at
     /// the landing, so that it goes a little worse for every little error.
     pub reach: [[f64; 2]; 2],
+    /// The hardest torque of that for a spin and a flip, rad/s².
+    pub reach_hard: [f64; 2],
     /// That long before the snow they begin, s, tucked and opened out.
-    pub before: [f64; 2],
+    pub reach_from: [f64; 2],
     /// The same for keeping a trick from tipping over sideways: 1/s and rad/s.
     pub level: [f64; 2],
     /// How far a whole spin and a whole flip tuck the skier up, 0 to 1, and how
@@ -169,11 +172,12 @@ impl Default for TrickTuning {
             push_off: [0.15, 260.0, 350.0],
             torque: [16.0, 18.0, 10.0, 10.0, 0.04],
             square: [0.7, 3.0, 0.2],
-            tidy: [[9.0, 0.55, 0.7], [8.0, 0.4, 0.55]],
+            wall_flip: [8.0, 0.4, 0.55],
             spread: 1.3,
             check: [5.8, 4.2],
             reach: [[0.3, 0.55], [0.2, 0.6]],
-            before: [0.4, 0.8],
+            reach_hard: [9.0, 8.0],
+            reach_from: [0.4, 0.8],
             level: [4.0, 2.5],
             tuck: [0.35, 0.8, 4.0],
             tucked: [0.58, 1.05, 0.35],
@@ -1076,7 +1080,7 @@ impl Tricks {
                 0.0
             };
             help[i] -= rate.signum() * t.check[i] * against;
-            if left < lerp(t.before[0], t.before[1], open) && air.time > t.before[0] {
+            if left < lerp(t.reach_from[0], t.reach_from[1], open) && air.time > t.reach_from[0] {
                 // On a slope they stand square to it when they are round.
                 let angle = if i == 1 { angle - slope * open } else { angle };
                 let ends = angle + rate * left;
@@ -1092,12 +1096,12 @@ impl Tricks {
                     if !(i == 1 && aim == 0.0) {
                         good = 1.0 - smoothstep(0.8, 1.3, fabs(miss));
                     }
-                    (t.tidy[i][0], alone - most * libm::tanh(miss / most))
+                    (t.reach_hard[i], alone - most * libm::tanh(miss / most))
                 } else {
                     let aim = libm::round(ends / step) * step;
                     let [most, full, none] = match air.wall {
                         Some(wall) if i == 0 => wall.tidy,
-                        _ => t.tidy[i],
+                        _ => t.wall_flip,
                     };
                     good = 1.0 - smoothstep(full, none, fabs(ends - aim));
                     (most, aim)
