@@ -223,14 +223,15 @@ mod tests {
         worst
     }
 
-    /// Skis pressed 3 cm into flat snow that has not given way yet, wherever they
-    /// lie on the grid. The triangles that reach over an edge used to stay up.
+    /// Skis pressed 12 cm into flat snow that has not given way yet. All of it has
+    /// to go down under them, 5 mm below the base, wherever they lie on the grid.
     #[test]
-    fn no_triangle_of_the_snow_reaches_over_an_edge() {
+    fn deep_snow_gives_way_under_the_whole_ski() {
         let mut s = Snapshot::default();
         let anim = Animator::new(&Default::default());
         for ski in &mut s.skis {
             ski.attached = true;
+            ski.sinkage = 0.12;
         }
         for i in 0..40 {
             let turn = Quat::from_rotation_y(i as f32 * 0.37);
@@ -243,7 +244,7 @@ mod tests {
             let middle = f64::from(skis[0][0].y + skis[0][2 + STEPS / 2].y);
             for spacing in [0.05, 0.1] {
                 let shape = SkiShape::preset(anim.skis());
-                let flat = |_, _| middle + 0.03;
+                let flat = |_, _| middle + 0.12;
                 let [all, _] = buried(&skis, &shape, pose.origin, spacing, &flat);
                 assert!(
                     all < 0.,
