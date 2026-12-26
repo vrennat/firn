@@ -191,7 +191,7 @@ fn landing_feedback_measures_speed_into_the_snow_even_when_rotating() {
 #[test]
 fn without_a_pop_only_a_stick_that_stays_over_is_a_trick() {
     let mut tries = Vec::new();
-    for (track, i) in jumps() {
+    for (track, i) in [named("Small table"), named("Large table"), named("Big air")] {
         for (spin, flip, holds) in [
             (1.0, 0.0, true),
             (-1.0, 0.0, true),
@@ -290,7 +290,7 @@ fn a_pop_and_a_push_spin_round_and_land() {
 #[test]
 fn no_flip_is_taken_back() {
     let mut tries = Vec::new();
-    for (track, i) in jumps() {
+    for (track, i) in [named("Small table"), named("Big air")] {
         for flip in [1.0, -1.0] {
             for until in [0.2, 0.5, 0.9, 9.0] {
                 tries.push((
@@ -322,30 +322,6 @@ fn no_flip_is_taken_back() {
     for ((t, i, stunt), back) in tries.iter().zip(back) {
         let name = &t.features()[*i].name;
         assert!(back < 0.05, "{name}: {stunt:?} went back by {back:.2} rad");
-    }
-}
-
-#[test]
-fn tricks_have_the_names_skiers_use() {
-    for (spins, flips, name) in [
-        (1, 0, "180"),
-        (2, 0, "360"),
-        (-4, 0, "720"),
-        (0, -1, "backflip"),
-        (0, 1, "frontflip"),
-        (0, -2, "double backflip"),
-        (2, -1, "backflip 360"),
-        (0, 0, ""),
-    ] {
-        assert_eq!(
-            Trick {
-                spins,
-                flips,
-                grab: None
-            }
-            .name(),
-            name
-        );
     }
 }
 

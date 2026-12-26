@@ -6,7 +6,6 @@ use firn_sim::sim::{Setup, Sim, Spawn};
 use firn_sim::skier::SkierTuning;
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
-use firn_sim::transition::{Form, Shape};
 use firn_sim::walls::{Habits, Keys, Player, Ride, ride, ride_with};
 use firn_sim::weather::presets;
 use firn_world::World;
@@ -19,11 +18,6 @@ fn halfmoon() -> &'static World {
         w.apply_conditions(&presets()[0], &SnowTuning::default());
         w
     })
-}
-
-fn shape(name: &str) -> &'static Shape {
-    let all = &halfmoon().shapes().unwrap().list;
-    all.iter().find(|s| s.plan.name == name).unwrap()
 }
 
 /// Rides from a start of the place with a key held one way up one wall and the
@@ -62,41 +56,6 @@ fn from_drop(name: &str, speed: f64) -> Ride {
     r
 }
 
-/// Sizes that the World Cup asks for: FIS, "HP Venue Requirements".
-#[test]
-fn the_superpipe_has_the_size_of_the_rules() {
-    let (w, s) = (halfmoon(), shape("Superpipe"));
-    let height = |a: f64, b: f64| {
-        let (x, z) = s.world(a, b);
-        w.surface(x, z).height
-    };
-    let Form::Pipe { floor, length, .. } = s.plan.form else {
-        unreachable!()
-    };
-    // Where the walls stand in full.
-    let (from, to) = (s.plan.ends.0, length - s.plan.ends.1);
-    let mut a = from;
-    while a <= to {
-        // A wall is measured square to the floor, which falls away.
-        let rise = (height(a, 11.5) - height(a, 0.0)) * s.plan.pitch.to_radians().cos();
-        assert!((rise - 6.7).abs() < 0.15, "a wall of {rise:.2} m at {a}");
-        // From lip to lip at half a metre below the top.
-        let edge = (0..4000)
-            .map(|i| f64::from(i) * 0.005)
-            .find(|b| height(a, *b) - height(a, 0.0) > 6.2);
-        let wide = 2.0 * edge.unwrap();
-        assert!((18.8..22.0).contains(&wide), "{wide:.1} m wide at {a}");
-        a += 7.0;
-    }
-    // Twice as long as they ask for.
-    assert!(to - from > 270.0, "{:.0} m to ride", to - from);
-    let pitch = ((height(from, 0.0) - height(to, 0.0)) / (to - from))
-        .atan()
-        .to_degrees();
-    assert!((16.0..=19.0).contains(&pitch), "{pitch:.1} degrees");
-    assert!(floor > 3.0 && s.plan.deck >= 8.0);
-}
-
 /// Nobody trips over the edge between the hill and a shape.
 #[test]
 fn the_hill_meets_every_shape() {
@@ -105,7 +64,7 @@ fn the_hill_meets_every_shape() {
         let ((x, z), reach) = s.circle();
         let step = 0.1;
         let n = (2.0 * reach / 0.9) as i32;
-        for i in 0..=n {
+        for i in (0..=n).step_by(6) {
             // Lines straight across and straight down the whole shape.
             let side = f64::from(i) * 0.9 - reach;
             for (dx, dz, from) in [

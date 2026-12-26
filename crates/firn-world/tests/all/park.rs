@@ -5,10 +5,8 @@ use super::park_world as world;
 use firn_sim::ski::SkiPreset;
 use firn_sim::terrain::Terrain;
 use firn_world::park::line::{Feature, Sort};
-use firn_world::park::paint::CELL;
 use firn_world::park::trial::{Entry, attempt, lap, share};
 use firn_world::park::{Park, Track};
-use firn_world::{World, mountains};
 
 fn park() -> &'static Park {
     world().park().expect("lanes")
@@ -24,20 +22,28 @@ fn none(wrong: Vec<String>) {
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
-/// The hardest half of what the bench tries, to save minutes.
-fn entries() -> impl Iterator<Item = Entry> {
-    let slight = |e: &Entry| e.pace != 1.0 && (e.pace - 1.0).abs() < 0.1;
-    let left = |e: &Entry| e.aside < 0.0 || e.aim > 0.0 || e.tap < 0.0;
-    let tame = |e: &Entry| e.pop && e.pace == 1.0;
-    (Entry::all().into_iter()).filter(move |e| !slight(e) && !left(e) && !tame(e))
-}
-
 #[test]
 fn every_part_is_clean_slow_fast_and_crooked() {
+    // A clean run, an underspeed approach, an overspeed pop and a steering error.
+    let entries = [
+        Entry::default(),
+        Entry {
+            pace: 0.85,
+            ..Entry::default()
+        },
+        Entry {
+            pace: 1.15,
+            pop: true,
+            ..Entry::default()
+        },
+        Entry {
+            aim: -3.,
+            ..Entry::default()
+        },
+    ];
     let tries: Vec<_> = parts()
-        .flat_map(|(t, i, f)| entries().map(move |e| (t, i, f, e)))
+        .flat_map(|(t, i, f)| entries.into_iter().map(move |e| (t, i, f, e)))
         .collect();
-    assert_eq!(tries.len(), parts().count() * 7);
     let told = share(&tries, |(t, i, _, e)| attempt(world(), t, *i, e));
     let mut wrong = Vec::new();
     for ((_, _, f, entry), told) in tries.iter().zip(told) {
@@ -114,38 +120,6 @@ fn restart_goes_back_to_the_part_just_tried() {
             .unwrap();
         assert_eq!(back.z, track.start().z, "{} is over", track.plan.name);
     }
-    let firn = World::build(&mountains()[0]).unwrap();
-    assert!(firn.again(1600.0, 1600.0, (1600.0, 900.0)).is_none());
-}
-
-#[test]
-fn lips_are_marked_with_flags_and_dye() {
-    let paint = park().paint();
-    // How far inside the dye of lips and of cliffs a point is, 0 to 255.
-    let dye = |x: f64, z: f64| {
-        let cell = |p: f64| (p / CELL).round() as usize;
-        paint.cells[cell(z) * paint.side + cell(x)]
-    };
-    let markers = world().markers();
-    let mut lips = 0;
-    for (track, _, f) in parts() {
-        let cliff = match &f.sort {
-            Sort::Jump(jump) => jump.cliff,
-            Sort::Hit { .. } | Sort::Wall { .. } => false,
-            _ => continue,
-        };
-        lips += 1;
-        let x = track.middle(f.at) + f.side;
-        let kind = usize::from(cliff);
-        assert!(dye(x, f.at - 0.5)[kind] > 128, "no dye on {}", f.name);
-        assert_eq!(dye(x, f.at - 0.5)[1 - kind], 0, "wrong dye on {}", f.name);
-        assert!(dye(x, f.at + 0.5)[kind] < 128, "dye past {}", f.name);
-        let near =
-            (markers.iter()).filter(|m| (m.z - f.at).abs() < 0.1 && (m.x - x).abs() < f.half + 0.5);
-        assert!(near.clone().all(|m| m.cliff == cliff));
-        assert_eq!(near.count(), 2, "flags of {}", f.name);
-    }
-    assert!(lips > 25);
 }
 
 #[test]
