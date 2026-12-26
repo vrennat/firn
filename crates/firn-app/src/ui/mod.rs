@@ -86,7 +86,11 @@ impl UiOverlay {
         #[cfg(not(target_arch = "wasm32"))]
         match event {
             winit::event::WindowEvent::ModifiersChanged(m) => {
-                self.paste_modifier = m.state().super_key()
+                self.paste_modifier = if cfg!(target_os = "macos") {
+                    m.state().super_key()
+                } else {
+                    m.state().control_key()
+                }
             }
             winit::event::WindowEvent::Focused(false) => self.paste_modifier = false,
             _ => {}

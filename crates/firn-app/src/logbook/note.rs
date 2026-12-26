@@ -298,7 +298,8 @@ impl Scenario {
         renderer: &mut Renderer,
     ) -> Self {
         let root = out.join("logbook");
-        let header = format!("offscreen=true window={w}x{h} refresh_hz=120");
+        let header = super::graphics(&gpu.adapter)
+            + &format!("offscreen=true window={w}x{h} refresh_hz=120");
         renderer.timer = crate::timing::Timer::new(&gpu.device);
         Self {
             book: Logbook::open(root.clone(), game, header),

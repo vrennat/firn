@@ -195,7 +195,8 @@ pub struct Tcp {
 impl Tcp {
     /// Opens `port` for one other player at a time. Whoever comes second waits.
     pub fn host(port: u16) -> Result<(Self, SocketAddr), String> {
-        let own = own_address().ok_or("hosting needs a home network, and this Mac is on none")?;
+        let own =
+            own_address().ok_or("hosting needs a home network, and this computer is on none")?;
         Self::host_at(own, port)
     }
 
@@ -226,7 +227,7 @@ impl Tcp {
             .or_else(|_| address.parse().map(|ip| SocketAddrV4::new(ip, PORT)))
             .map_err(|_| "--join needs the numbers the other game shows, like 192.168.1.20")?;
         if !own().is_some_and(|own| near(own, *at.ip())) {
-            return Err(format!("{at} is not on the home network of this Mac"));
+            return Err(format!("{at} is not on the home network of this computer"));
         }
         if at.port() == 0 {
             return Err(format!("{at} has no port"));
@@ -378,7 +379,7 @@ impl Caller {
     }
 }
 
-const CLOSED: &str = "Nobody can connect to this Mac";
+const CLOSED: &str = "Nobody can connect to this computer";
 
 /// All who call now. It ends even if they never stop.
 fn knocks(
@@ -521,7 +522,7 @@ fn call(own: fn() -> Option<Ipv4Addr>, at: SocketAddrV4, shared: &Shared) {
 
 /// Calls `at` if it is on the home network now. This machine may have moved.
 fn reach(own: fn() -> Option<Ipv4Addr>, at: SocketAddrV4) -> Result<TcpStream, &'static str> {
-    const AWAY: &str = "That address is not on the home network of this Mac";
+    const AWAY: &str = "That address is not on the home network of this computer";
     let own = own().filter(|own| near(*own, *at.ip())).ok_or(AWAY)?;
     // Another network may have a way of its own to that very address.
     if from_here_to(at) != Some(own) {

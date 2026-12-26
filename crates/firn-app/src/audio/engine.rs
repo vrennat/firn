@@ -168,6 +168,9 @@ fn open_output_stream(
         SampleFormat::I16 => {
             build_typed_stream::<i16>(&device, stream_cfg, channels, sample_rate, shared, config)?
         }
+        SampleFormat::I32 => {
+            build_typed_stream::<i32>(&device, stream_cfg, channels, sample_rate, shared, config)?
+        }
         SampleFormat::U16 => {
             build_typed_stream::<u16>(&device, stream_cfg, channels, sample_rate, shared, config)?
         }

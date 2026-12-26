@@ -292,9 +292,15 @@ impl Controls {
     }
 
     /// The controller actually providing input, even if it cannot rumble.
-    #[cfg(target_os = "macos")]
-    pub fn mac_pad_name(&self) -> Option<&str> {
-        self.mac.as_ref()?.name(self.active_pad?)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn pad_name(&self) -> Option<String> {
+        let active = self.active_pad?;
+        #[cfg(target_os = "macos")]
+        return self.mac.as_ref()?.name(active).map(str::to_owned);
+        #[cfg(not(target_os = "macos"))]
+        (self.pad.as_ref()?.gamepads())
+            .find(|(id, _)| usize::from(*id) == active)
+            .map(|(_, pad)| pad.name().to_owned())
     }
 
     pub fn key_event(&mut self, key: KeyCode, down: bool) {
@@ -313,14 +319,13 @@ impl Controls {
         }
     }
 
-    /// Lets go of a Shift key whose release never arrived. macOS can swallow it,
-    /// for example under a system shortcut, and the brake then stayed on.
-    #[cfg(target_os = "macos")]
+    /// Lets go of a Shift key whose release never arrived. The system can swallow it,
+    /// for example under a shortcut of its own, and the brake then stayed on. Call it
+    /// when no Shift key is down.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn release_lost_shift(&mut self) {
-        let lost = |k: &KeyCode| matches!(k, KeyCode::ShiftLeft | KeyCode::ShiftRight);
-        if self.keys.iter().any(lost) && !macos::shift_held() {
-            self.keys.retain(|k| !lost(k));
-        }
+        self.keys
+            .retain(|k| !matches!(k, KeyCode::ShiftLeft | KeyCode::ShiftRight));
     }
 
     fn held_or_tapped(&self, key: KeyCode) -> bool {

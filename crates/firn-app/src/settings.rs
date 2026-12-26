@@ -873,6 +873,7 @@ impl FileStorage {
                 .map(|p| p.join("Firn"))
         } else {
             std::env::var_os("XDG_CONFIG_HOME")
+                .filter(|dir| !dir.is_empty())
                 .map(std::path::PathBuf::from)
                 .map(|p| p.join("firn"))
                 .or_else(|| {

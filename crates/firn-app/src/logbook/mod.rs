@@ -3,6 +3,8 @@ mod format;
 mod hitch;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+use macos::host;
 pub mod note;
 #[cfg(test)]
 mod tests;
@@ -44,8 +46,31 @@ pub fn error(source: &str) {
     writer::event(format!("error source={source}"), false);
 }
 
+/// Which computer this is, as far as the standard library knows.
+#[cfg(not(target_os = "macos"))]
+fn host() -> String {
+    format!(
+        " commit={} os={} arch={} threads={}",
+        option_env!("FIRN_COMMIT").unwrap_or("unbundled"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        std::thread::available_parallelism().map_or(0, usize::from)
+    )
+}
+
+/// The graphics card and its driver. A Mac has the one of its chip, which `host` names.
+fn graphics(adapter: &wgpu::Adapter) -> String {
+    if cfg!(target_os = "macos") {
+        return String::new();
+    }
+    let i = adapter.get_info();
+    let word = |text: String| text.replace(' ', "_");
+    format!("gpu={} driver={} ", word(i.name), word(i.driver_info))
+}
+
 pub fn attach_wgpu(device: &wgpu::Device) {
     device.on_uncaptured_error(Arc::new(|e| {
+        eprintln!("{e}");
         error(match e {
             wgpu::Error::OutOfMemory { .. } => "wgpu_oom",
             wgpu::Error::Validation { .. } => "wgpu_validation",
@@ -68,9 +93,13 @@ pub fn install_panic_hook() {
                 .filter(|f| f.starts_with("firn_"))
                 .take(16)
                 .collect::<Vec<_>>();
-            let at = info
-                .location()
-                .map(|l| format!("{}:{}", l.file().rsplit('/').next().unwrap_or(""), l.line()));
+            let at = info.location().map(|l| {
+                format!(
+                    "{}:{}",
+                    l.file().rsplit(['/', '\\']).next().unwrap_or(""),
+                    l.line()
+                )
+            });
             writer::event(format!("panic at={at:?} stack={frames:?}"), true);
             prev(info);
         }));
@@ -99,6 +128,7 @@ impl Logbook {
     pub fn open_windowed(
         storage: &FileStorage,
         window: &winit::window::Window,
+        adapter: &wgpu::Adapter,
         cfg: &wgpu::SurfaceConfiguration,
         session: &GameSession,
         refresh: f64,
@@ -108,7 +138,8 @@ impl Logbook {
             .map(|m| m.size())
             .unwrap_or_default();
         let header = format!(
-            "screen={}x{} refresh_hz={:.2} window={}x{} scale={} present={:?} latency={}",
+            "{}screen={}x{} refresh_hz={:.2} window={}x{} scale={} present={:?} latency={}",
+            graphics(adapter),
             screen.width,
             screen.height,
             refresh.recip(),
@@ -123,8 +154,7 @@ impl Logbook {
 
     fn open(root: PathBuf, game: &GameSession, header: String) -> Self {
         install_panic_hook();
-        #[cfg(target_os = "macos")]
-        let header = header + &macos::host();
+        let header = header + &host();
         let (sink, writer) = Sink::start(root, header);
         let mut book = Self {
             #[cfg(target_os = "macos")]
