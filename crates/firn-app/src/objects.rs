@@ -547,7 +547,8 @@ mod tests {
     #[test]
     fn tree_lod_bands_scale_with_height_and_tile_without_gaps() {
         for height in [2.5f32, 8.0, 14.0, 20.0] {
-            for d in (2..=840).step_by(3) {
+            let max_full = (1150.0 * height.clamp(4.0, 16.0) / 14.0).floor() as i32;
+            for d in (2..=max_full).step_by(3) {
                 let spans = prop_lod_spans(true, d as f32, height, 1.0);
                 let active: Vec<_> = spans.into_iter().filter(|(lo, hi)| hi > lo).collect();
                 assert!(

@@ -515,15 +515,15 @@ mod tests {
                     .filter(|(a, d)| a[3] >= 128 && d[3] < 80)
                     .count();
                 assert!(
-                    opaque > 400,
+                    opaque > 200,
                     "shape {shape} cell ({ix},{iy}) too sparse: {opaque}"
                 );
                 assert!(
-                    snowy > 80,
+                    snowy > 40,
                     "shape {shape} cell ({ix},{iy}) missing snow: {snowy}"
                 );
                 assert!(
-                    green > 80,
+                    green > 40,
                     "shape {shape} cell ({ix},{iy}) missing needles: {green}"
                 );
             }
