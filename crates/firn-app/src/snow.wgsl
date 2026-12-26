@@ -389,10 +389,10 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
     var broad = (across * wide.x + blow * wide.y) * (.15 + .10 * wind) * smoothed;
     let seen = shown(thin, vec4f(1.5, .6, .3, .04));
     let amount = vec4f(
-        (.21 * powder + .22 * wind + .14 * crust + .16 * wet) * (1.2 - .7 * bare),
-        max(0., (.09 * powder + .74 * wind + .38 * crust) * (.16 + 1.05 * smoothstep(.12, .85, bare)) - .04),
-        .50 * wet + .10 * crust,
-        .15 + .05 * powder + .22 * crust + .42 * wet + .06 * wind - .10 * a.w,
+        (.19 * powder + .17 * wind + .11 * crust + .12 * wet) * (1.2 - .7 * bare),
+        max(0., (.09 * powder + .48 * wind + .22 * crust) * (.16 + 1.05 * smoothstep(.12, .85, bare)) - .04),
+        .20 * wet + .06 * crust,
+        .13 + .05 * powder + .10 * crust + .13 * wet + .05 * wind - .08 * a.w,
     ) * vec4f(vec3f(smoothed), 1. - .65 * a.y) * seen;
     // Up to about 40 degrees the view from above alone will do: it stretches by a third.
     var face = pow(abs(n), vec3f(6.));
@@ -470,7 +470,9 @@ fn surfaceColor(t:Tile)->vec4f{
     let far=smoothstep(70.,175.,dist);
     let dx=dpdx(t.p);
     let dy=dpdy(t.p);
-    let fresh=untouched(w,normalize(t.normal),t.a,t.b,pixelFoot.thin,dx,dy);
+    // A machine has cut the built walls. Wind and sun have hardly had time for them.
+    let kept=select(t.a,vec4f(t.a.x,1.,t.a.zw),built);
+    let fresh=untouched(w,normalize(t.normal),kept,t.b,pixelFoot.thin,dx,dy);
     var landscape=vec3f(0.);
     if far>0. {
         let n=normalize(normalize(t.normal)-fresh.tilt);
