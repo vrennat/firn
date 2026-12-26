@@ -150,14 +150,8 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         let file_storage = crate::settings::FileStorage::platform_default();
         #[cfg(not(target_arch = "wasm32"))]
-        let logbook = crate::logbook::Logbook::open_windowed(
-            &file_storage,
-            &window,
-            &cfg,
-            &gpu,
-            &session,
-            refresh,
-        );
+        let logbook =
+            crate::logbook::Logbook::open_windowed(&file_storage, &window, &cfg, &session, refresh);
         window.request_redraw();
         Ok(Self {
             window,
@@ -294,8 +288,6 @@ impl Game {
 
     fn draw(&mut self, el: &ActiveEventLoop) {
         #[cfg(not(target_arch = "wasm32"))]
-        self.logbook.begin_frame();
-        #[cfg(not(target_arch = "wasm32"))]
         let unlimited = self.unlimited();
         #[cfg(target_arch = "wasm32")]
         let unlimited = false;
@@ -310,9 +302,8 @@ impl Game {
             if wait > 0.0 {
                 std::thread::sleep(std::time::Duration::from_secs_f64(wait));
             }
+            self.logbook.before_drawable(wait.max(0.));
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        self.logbook.before_drawable();
         let surface_tex = self.surface.get_current_texture();
         #[cfg(not(target_arch = "wasm32"))]
         self.logbook.note_surface(&surface_tex);
@@ -340,7 +331,8 @@ impl Game {
                 self.refresh = 1e3 / f64::from(hz);
             }
         }
-        let dt = (time - self.previous).clamp(0.0, 0.1);
+        let interval = time - self.previous;
+        let dt = interval.clamp(0.0, 0.1);
         self.previous = time;
         #[cfg(not(target_arch = "wasm32"))]
         let goal = self.goal();
@@ -377,7 +369,7 @@ impl Game {
             self.pace.observe(time, dt, goal, fits);
             self.session.pacing = Some(crate::pace::Report {
                 goal,
-                frame: dt,
+                frame: interval,
                 work: self.work,
                 room,
                 size: scale,
@@ -424,25 +416,20 @@ impl Game {
             actions = MenuActions::default();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let note_pad_actions = crate::logbook::handle_note_input(
-            &mut self.logbook,
+        let note_pad_actions = self.logbook.input(
             &mut self.session,
-            &mut self.input,
+            &self.input,
             &mut actions,
             [self.cfg.width, self.cfg.height],
-            self.refresh,
         );
-        #[cfg(not(target_arch = "wasm32"))]
-        let note_frozen = self.logbook.note.is_open();
-        #[cfg(target_arch = "wasm32")]
-        let note_frozen = false;
-
+        let note_frozen = self.session.note_open;
         #[cfg(not(target_arch = "wasm32"))]
         if !note_frozen && actions.tuning_toggle {
             self.toggle_panel();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if !note_frozen && actions.ab_swap && !matches!(self.session.screen, Screen::Loading { .. }) {
+        if !note_frozen && actions.ab_swap && !matches!(self.session.screen, Screen::Loading { .. })
+        {
             self.perform_ab_swap();
         }
 
@@ -451,8 +438,6 @@ impl Game {
             self.session.step_frame(dt, sim_input, look, actions);
         }
         let sim_ms = (now() - sim_t0) * 1000.0;
-        #[cfg(not(target_arch = "wasm32"))]
-        self.logbook.note_sim_ms(sim_ms as f32);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(net) = &mut self.net {
             self.session.company = Some(net.frame(&self.session, time));
@@ -526,15 +511,9 @@ impl Game {
 
         let surface_target = frame.texture.create_view(&Default::default());
         #[cfg(not(target_arch = "wasm32"))]
-        let capturing_moment = self.logbook.note.needs_capture();
+        let capture = self.logbook.target(&self.gpu, &self.cfg);
         #[cfg(not(target_arch = "wasm32"))]
-        let target = if capturing_moment {
-            self.logbook
-                .note.prepare_capture_target(&self.gpu, [self.cfg.width, self.cfg.height], self.cfg.format)
-                .clone()
-        } else {
-            surface_target.clone()
-        };
+        let target = capture.clone().unwrap_or_else(|| surface_target.clone());
         #[cfg(target_arch = "wasm32")]
         let target = surface_target;
         #[cfg(target_arch = "wasm32")]
@@ -634,7 +613,10 @@ impl Game {
                 note_frozen,
                 |ctx, session| {
                     #[cfg(not(target_arch = "wasm32"))]
-                    if tuning_open && !note_frozen && !matches!(session.screen, Screen::Loading { .. }) {
+                    if tuning_open
+                        && !note_frozen
+                        && !matches!(session.screen, Screen::Loading { .. })
+                    {
                         let snap = session.last_snapshot.clone();
                         let view = session.last_view;
                         panel_actions = tuning.show(
@@ -650,9 +632,8 @@ impl Game {
                         );
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    if !capturing_moment && logbook.note.is_open() {
-                        note_closed =
-                            logbook.show_note_overlay(ctx, &ui_theme, Some(&self.gpu), session, note_pad_actions, None);
+                    if capture.is_none() && note_frozen {
+                        note_closed = logbook.show(ctx, &ui_theme, session, note_pad_actions, None);
                     }
                     #[cfg(target_arch = "wasm32")]
                     let _ = (ctx, session);
@@ -660,36 +641,24 @@ impl Game {
             )
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if capturing_moment {
-            // Copy clean game+HUD picture (without the box) offscreen, then present it + box onto the surface.
-            self.logbook.note.schedule_async_readback(&self.gpu);
-            if let Some(cap_view) = self.logbook.note.capture_view().cloned() {
-                let tex_id = self.ui.register_texture(&self.gpu, &cap_view);
-                let ui_theme = self.ui.theme;
-                let logbook = &mut self.logbook;
-                let _ = self.ui.draw_windowed(
-                    &self.gpu,
-                    &self.window,
-                    &surface_target,
-                    &mut self.session,
-                    device,
-                    true,
-                    |ctx, session| {
-                        note_closed = logbook.show_note_overlay(
-                            ctx,
-                            &ui_theme,
-                            Some(&self.gpu),
-                            session,
-                            note_pad_actions,
-                            Some(tex_id),
-                        );
-                    },
-                );
-                self.ui.free_texture(tex_id);
-            }
+        if let Some(view) = capture {
+            let id = self.ui.register_texture(&self.gpu, &view);
+            let theme = self.ui.theme;
+            self.ui.draw_windowed(
+                &self.gpu,
+                &self.window,
+                &surface_target,
+                &mut self.session,
+                device,
+                true,
+                |ctx, game| {
+                    note_closed = self
+                        .logbook
+                        .show(ctx, &theme, game, note_pad_actions, Some(id))
+                },
+            );
+            self.ui.free_texture(id);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        self.logbook.note.poll_readback(&self.gpu);
         #[cfg(not(target_arch = "wasm32"))]
         if note_closed {
             self.input.disarm_after_modal();
@@ -757,11 +726,10 @@ impl Game {
         {
             self.work[0] = now() - time;
             self.logbook.after_frame(
-                [self.cfg.width, self.cfg.height],
-                self.cfg.present_mode,
                 &self.session,
-                &self.input,
+                self.input.gamepad_connected(),
                 &self.renderer,
+                sim_ms as f32,
             );
         }
 
@@ -968,12 +936,12 @@ impl ApplicationHandler for App {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        let modal_open = g.logbook.note.is_open();
+        let modal_open = g.session.note_open;
         #[cfg(target_arch = "wasm32")]
         let modal_open = false;
         let consumed = g.ui.on_window_event(&g.window, &event, modal_open);
         #[cfg(not(target_arch = "wasm32"))]
-        g.logbook.window_event(&g.window, &event, g.fullscreen);
+        g.logbook.window_event(&event);
 
         match event {
             WindowEvent::RedrawRequested => {
@@ -1025,7 +993,7 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     #[cfg(not(target_arch = "wasm32"))]
-                    let block_keys = g.logbook.note.is_open() || g.ui.wants_keyboard_input();
+                    let block_keys = g.session.note_open || g.ui.wants_keyboard_input();
                     #[cfg(target_arch = "wasm32")]
                     let block_keys = false;
                     if event.state.is_pressed() {
@@ -1045,7 +1013,11 @@ impl ApplicationHandler for App {
                         g.session.nudge_master_volume(delta);
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    if event.state.is_pressed() && !event.repeat && key == KeyCode::F11 && !block_keys {
+                    if event.state.is_pressed()
+                        && !event.repeat
+                        && key == KeyCode::F11
+                        && !block_keys
+                    {
                         g.session.settings.fullscreen ^= true;
                         g.session.settings_dirty = true;
                     }
@@ -1248,16 +1220,9 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         }
         ui.draw_headless(&gpu, &target, size, pixels_per_point, session, device);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();
-        let pixels = read_pixels(&gpu, &texture, extent);
+        let pixels = crate::capture::read_pixels(&gpu, &texture, extent);
         let path = out.join(format!("{name}.png"));
-        let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-        enc.set_color(png::ColorType::Rgba);
-        let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-        writer
-            .write_image_data(&pixels)
-            .map_err(|e| e.to_string())?;
-        writer.finish().map_err(|e| e.to_string())?;
+        crate::capture::save(&path, extent, &pixels)?;
         println!("captured {}", path.display());
         Ok(())
     };
@@ -1488,13 +1453,16 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     )?;
 
     // 5. Ski: link smooth carving turns downhill on real Sim so tracks, spray and trail build up.
+    let mut log = crate::logbook::note::Scenario::new(&out, &session, size, &gpu, &mut renderer);
     for f in 0..95 {
+        let start = std::time::Instant::now();
         let phase = f as f64 / 35.0;
         let steer = (phase * 1.15).sin() * 0.28;
         let inp = InputFrame::from_axes(steer, 0.05, 0.2, 0.0, Buttons::default());
         session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
         renderer.animate(&session.last_snapshot, &*session.ride.hill);
         emit(&mut renderer, &mut session);
+        log.frame(start, &gpu, &target, size, &mut session, &mut renderer);
         if session.last_snapshot.mode == SkierMode::Crashed {
             // Keep 05-ski showing clean upright skiing if the steep roll catches an edge.
             session.apply_command(UiCommand::RestartRun);
@@ -1510,7 +1478,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     if feedback_large {
         session.settings.ui_size = crate::settings::UiSize::Large;
     }
-    crate::logbook::note::verify_note_in_scenario(
+    log.feedback(
         &out,
         &gpu,
         &target,
@@ -2025,43 +1993,6 @@ fn verify_mountain_recording(session: &mut GameSession) -> Result<(), String> {
         ticks.len()
     );
     Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn read_pixels(gpu: &Gpu, texture: &wgpu::Texture, extent: wgpu::Extent3d) -> Vec<u8> {
-    use wgpu::*;
-    let Extent3d { width, height, .. } = extent;
-    let stride = (width * 4).next_multiple_of(256);
-    let buffer = gpu.device.create_buffer(&BufferDescriptor {
-        label: None,
-        size: u64::from(stride) * u64::from(height),
-        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    enc.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: None,
-            },
-        },
-        extent,
-    );
-    gpu.queue.submit([enc.finish()]);
-    buffer.map_async(MapMode::Read, .., |r| r.unwrap());
-    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
-    let data = buffer.get_mapped_range(..).unwrap();
-    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-    for row in data.chunks_exact(stride as usize) {
-        pixels.extend_from_slice(&row[..width as usize * 4]);
-    }
-    drop(data);
-    buffer.unmap();
-    pixels
 }
 
 #[cfg(test)]

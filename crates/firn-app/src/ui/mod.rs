@@ -23,6 +23,8 @@ pub struct UiOverlay {
     last_command: UiCommand,
     #[cfg(not(target_arch = "wasm32"))]
     headless_time: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    paste_modifier: bool,
 }
 
 fn captures_keyboard(ctx: &egui::Context) -> bool {
@@ -50,6 +52,8 @@ impl UiOverlay {
             last_command: UiCommand::None,
             #[cfg(not(target_arch = "wasm32"))]
             headless_time: 1.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            paste_modifier: false,
         }
     }
 
@@ -65,6 +69,8 @@ impl UiOverlay {
             winit_state: None,
             last_command: UiCommand::None,
             headless_time: 1.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            paste_modifier: false,
         }
     }
 
@@ -78,7 +84,16 @@ impl UiOverlay {
         #[cfg(target_arch = "wasm32")]
         let _ = modal_text_open;
         #[cfg(not(target_arch = "wasm32"))]
-        if (modal_text_open || self.wants_keyboard_input())
+        match event {
+            winit::event::WindowEvent::ModifiersChanged(m) => {
+                self.paste_modifier = m.state().super_key()
+            }
+            winit::event::WindowEvent::Focused(false) => self.paste_modifier = false,
+            _ => {}
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.paste_modifier
+            && (modal_text_open || self.wants_keyboard_input())
             && let winit::event::WindowEvent::KeyboardInput { event: kev, .. } = event
             && kev.state.is_pressed()
             && matches!(

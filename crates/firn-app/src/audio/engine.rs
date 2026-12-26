@@ -136,7 +136,7 @@ impl AudioEngine {
             }
             Err(reason) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                crate::logbook::error("audio_open", &reason);
+                crate::logbook::error("audio_open");
                 log::warn!("audio output unavailable ({reason}); running silent engine");
                 self.stream = None;
             }
@@ -203,7 +203,7 @@ where
 
     let err_fn = |err: cpal::Error| {
         #[cfg(not(target_arch = "wasm32"))]
-        crate::logbook::error("audio_stream", &err.to_string());
+        crate::logbook::error("audio_stream");
         log::warn!("audio stream error: {err}");
     };
 

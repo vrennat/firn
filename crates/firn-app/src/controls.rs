@@ -341,9 +341,9 @@ impl Controls {
 
     /// Swallows any keys or gamepad buttons still held when a modal box closes so
     /// typed letters, Enter, Space, or Esc cannot leak into the resumed game.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn disarm_after_modal(&mut self) {
         self.swallowed.extend(self.keys.drain());
-        self.swallowed.extend([Enter, Escape, Space, KeyF]);
         self.pressed.clear();
         self.prev_keys.clear();
         self.air_keys.clear();

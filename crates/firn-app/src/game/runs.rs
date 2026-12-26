@@ -388,7 +388,7 @@ impl GameSession {
                 }
                 Err(err) => {
                     #[cfg(not(target_arch = "wasm32"))]
-                    crate::logbook::error("loader", &err);
+                    crate::logbook::error("loader");
                     log::error!("world load error: {err}");
                     self.expedition = None;
                     self.load_error = Some(err);

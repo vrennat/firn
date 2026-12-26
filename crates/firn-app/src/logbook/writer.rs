@@ -1,328 +1,217 @@
-//! Background writer thread, bounded event queue, PNG encoder for note pictures,
-//! and storage pruner (`Firn/sessions/`, `Firn/marks/`, `Firn/notes.log`).
-
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Write as _};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
-use std::time::Instant;
-
-use super::format::{
-    KEEP_MARKS, KEEP_SESSIONS, MAX_SESSION_BYTES, files_to_prune, protected_by_notes, push_kv,
-    scrub_privacy,
+//! Only the writer touches the files. Never wait for disk on a skiing frame.
+use super::{
+    hitch::{Frame, Tracker},
+    note::Note,
 };
-use super::note::{CapturedMoment, CapturedPicture};
-
-pub const QUEUE_CAPACITY: usize = 1024;
+use std::fmt::Write as _;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub enum Msg {
-    Line {
-        ms: u64,
-        text: String,
-        force: bool,
-    },
-    RunStarted {
-        ms: u64,
-        again: bool,
-        tail: String,
-    },
-    SaveNote {
-        moment: Box<CapturedMoment>,
-        picture: Option<CapturedPicture>,
-        text: String,
-    },
-    Flush {
-        ack: SyncSender<()>,
-    },
-    Shutdown {
-        ms: u64,
-        omitted_hitches: u64,
-        ack: SyncSender<()>,
-    },
+    Line(String),
+    Run(u64, String),
+    Frame(Frame),
+    Mark(u64),
+    Save(Box<Note>),
+    Flush(mpsc::SyncSender<()>),
+    End(u64),
 }
 
-pub struct SinkHandle {
-    pub start: Instant,
-    pub unix_start_ms: u64,
-    pub session_path: PathBuf,
-    pub home: Option<String>,
-    pub tx: SyncSender<Msg>,
-    pub dropped: Arc<AtomicU64>,
-    pub last_audio_err_ms: AtomicU64,
+pub struct Sink {
+    pub tx: mpsc::SyncSender<Msg>,
+    dropped: Arc<AtomicU64>,
+    start: Instant,
+    pub unix: u64,
 }
 
-impl SinkHandle {
-    pub fn elapsed_ms(&self) -> u64 {
+static CURRENT: Mutex<Weak<Sink>> = Mutex::new(Weak::new());
+
+impl Sink {
+    pub fn start(root: PathBuf, header: String) -> (Arc<Self>, std::thread::JoinHandle<()>) {
+        let (tx, rx) = mpsc::sync_channel(1024);
+        let unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let dropped = Arc::new(AtomicU64::new(0));
+        let sink = Arc::new(Self {
+            tx,
+            dropped: dropped.clone(),
+            start: Instant::now(),
+            unix,
+        });
+        *CURRENT.lock().unwrap() = Arc::downgrade(&sink);
+        let worker = std::thread::spawn(move || write_session(root, unix, header, rx, dropped));
+        (sink, worker)
+    }
+    pub fn ms(&self) -> u64 {
         self.start.elapsed().as_millis() as u64
     }
-
-    pub fn now_unix_ms(&self) -> u64 {
-        self.unix_start_ms.saturating_add(self.elapsed_ms())
-    }
-
-    pub fn send_normal(&self, ms: u64, text: String) {
-        if let Err(TrySendError::Full(_)) = self.tx.try_send(Msg::Line {
-            ms,
-            text,
-            force: false,
-        }) {
+    pub fn send(&self, msg: Msg) {
+        if self.tx.try_send(msg).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
-
-    pub fn send_critical(&self, ms: u64, text: String) {
-        match self.tx.try_send(Msg::Line {
-            ms,
-            text,
-            force: true,
-        }) {
-            Ok(()) => {}
-            Err(TrySendError::Full(Msg::Line { text, .. }))
-            | Err(TrySendError::Disconnected(Msg::Line { text, .. })) => {
-                self.append_direct(&text);
-            }
-            Err(_) => {}
-        }
-    }
-
-    fn append_direct(&self, line: &str) {
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.session_path)
-        {
-            let _ = f.write_all(line.as_bytes());
-            let _ = f.flush();
-            let _ = f.sync_data();
-        }
-    }
-
-    pub fn record_panic(&self, location: Option<(&str, u32, u32)>, payload: &str, backtrace: &str) {
-        let ms = self.elapsed_ms();
-        let home = self.home.as_deref();
-        let mut line = format!("{ms} panic");
-        if let Some((file, row, col)) = location {
-            push_kv(
-                &mut line,
-                "at",
-                &format!("{}:{row}:{col}", scrub_privacy(file, home)),
-            );
-        }
-        let thread = std::thread::current()
-            .name()
-            .unwrap_or("unnamed")
-            .to_owned();
-        push_kv(&mut line, "thread", &scrub_privacy(&thread, home));
-        push_kv(&mut line, "message", &scrub_privacy(payload, home));
-        let bt: Vec<String> = backtrace
-            .lines()
-            .map(str::trim)
-            .filter(|t| {
-                !t.is_empty() && *t != "disabled backtrace" && !t.starts_with("stack backtrace:")
-            })
-            .take(28)
-            .map(|t| scrub_privacy(t, home))
-            .collect();
-        if !bt.is_empty() {
-            push_kv(&mut line, "backtrace", &bt.join(" | "));
-        }
-        line.push('\n');
-        self.append_direct(&line);
-    }
-}
-
-pub fn writer_loop(
-    rx: Receiver<Msg>,
-    root: PathBuf,
-    running_path: PathBuf,
-    mut file: Option<BufWriter<File>>,
-    mut bytes: usize,
-    dropped: Arc<AtomicU64>,
-    home: Option<String>,
-) {
-    let mut capped = false;
-    let mut current_run: Option<String> = None;
-
-    let mut write_line = |file: &mut Option<BufWriter<File>>, ms: u64, line: &str, force: bool| {
-        let Some(out) = file.as_mut() else { return };
-        if capped && !force {
-            return;
-        }
-        if !capped && bytes + line.len() > MAX_SESSION_BYTES && !force {
-            capped = true;
-            let cap_line = format!("{ms} limit max_mb=20\n");
-            let _ = out.write_all(cap_line.as_bytes());
-            bytes += cap_line.len();
-            return;
-        }
-        if out.write_all(line.as_bytes()).is_ok() {
-            bytes += line.len();
-        }
-    };
-
-    while let Ok(first) = rx.recv() {
-        let mut batch = Some(first);
-        let mut should_exit = false;
-        while let Some(msg) = batch.take().or_else(|| rx.try_recv().ok()) {
-            let n_dropped = dropped.swap(0, Ordering::Relaxed);
-            if n_dropped > 0 {
-                write_line(&mut file, 0, &format!("0 dropped count={n_dropped}\n"), false);
-            }
-            match msg {
-                Msg::Line { ms, text, force } => write_line(&mut file, ms, &text, force),
-                Msg::RunStarted { ms, again, tail } => {
-                    if !again || current_run.is_none() {
-                        current_run = newest_run_file(&root.join("runs"));
-                    }
-                    let mut line = format!("{ms} run");
-                    push_kv(&mut line, "file", current_run.as_deref().unwrap_or("none"));
-                    line.push(' ');
-                    line.push_str(&tail);
-                    line.push('\n');
-                    write_line(&mut file, ms, &line, false);
-                }
-                Msg::SaveNote {
-                    mut moment,
-                    picture,
-                    text,
-                } => {
-                    if current_run.is_none() {
-                        current_run = newest_run_file(&root.join("runs"));
-                    }
-                    if !picture.is_some_and(|pic| {
-                        write_png(&root.join("marks").join(&moment.picture_name), &pic)
-                    }) {
-                        moment.picture_name = String::from("none");
-                    }
-                    if moment.active_run_tick.is_some()
-                        && let Some(run_name) = current_run.as_deref()
-                    {
-                        let src = root.join("runs").join(run_name);
-                        let backup = root.join("marks").join("runs");
-                        if src.exists() && fs::create_dir_all(&backup).is_ok() {
-                            let dst = backup.join(run_name);
-                            if !dst.exists() && fs::hard_link(&src, &dst).is_err() {
-                                let _ = fs::copy(&src, &dst);
-                            }
-                        }
-                    }
-                    let clean_text = scrub_privacy(&text, home.as_deref());
-                    let notes_line =
-                        moment.format_log_line(current_run.as_deref(), &clean_text, true);
-                    let session_line =
-                        moment.format_log_line(current_run.as_deref(), &clean_text, false);
-                    if let Ok(mut f) = OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(root.join("notes.log"))
-                    {
-                        let _ = f.write_all(notes_line.as_bytes());
-                        let _ = f.flush();
-                        let _ = f.sync_data();
-                    }
-                    write_line(&mut file, moment.session_ms, &session_line, true);
-                    prune_storage(&root, false);
-                }
-                Msg::Flush { ack } => {
-                    if let Some(out) = file.as_mut() {
-                        let _ = out.flush();
-                    }
-                    let _ = ack.send(());
-                }
-                Msg::Shutdown {
-                    ms,
-                    omitted_hitches,
-                    ack,
-                } => {
-                    write_line(
-                        &mut file,
-                        ms,
-                        &format!("{ms} end reason=clean hitches_omitted={omitted_hitches}\n"),
-                        true,
-                    );
-                    if let Some(out) = file.as_mut() {
-                        let _ = out.flush();
-                    }
-                    let _ = fs::remove_file(&running_path);
-                    let _ = ack.send(());
-                    should_exit = true;
-                    break;
-                }
-            }
-        }
-        if let Some(out) = file.as_mut() {
-            let _ = out.flush();
-        }
-        if should_exit {
-            break;
+    pub fn flush(&self) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        if self.tx.try_send(Msg::Flush(tx)).is_ok() {
+            let _ = rx.recv_timeout(Duration::from_secs(2));
         }
     }
 }
 
-pub(super) fn write_png(path: &Path, pic: &CapturedPicture) -> bool {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+pub fn event(message: String, panic: bool) {
+    if let Some(s) = CURRENT.lock().ok().and_then(|g| g.upgrade()) {
+        s.send(Msg::Line(format!("{} {message}\n", s.ms())));
+        if panic {
+            s.flush();
+        }
     }
-    let Ok(file) = File::create(path) else {
-        return false;
-    };
-    let mut enc = png::Encoder::new(
-        BufWriter::with_capacity(64 * 1024, file),
-        pic.width,
-        pic.height,
-    );
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.set_compression(png::Compression::Fast);
-    enc.write_header()
-        .ok()
-        .is_some_and(|mut w| w.write_image_data(&pic.rgba).is_ok() && w.finish().is_ok())
 }
 
-fn newest_run_file(runs_dir: &Path) -> Option<String> {
-    fs::read_dir(runs_dir)
-        .ok()?
+fn names(dir: &Path, prefix: &str, suffix: &str) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with("run-") && n.ends_with(".csv"))
-        .max()
-}
-
-pub fn prune_storage(root: &Path, include_sessions: bool) {
-    let notes_text = fs::read_to_string(root.join("notes.log")).unwrap_or_default();
-    let (prot_sessions, prot_pics, prot_runs) = protected_by_notes(&notes_text, KEEP_MARKS);
-    if include_sessions {
-        prune_dir(
-            &root.join("sessions"),
-            KEEP_SESSIONS.saturating_sub(1),
-            &prot_sessions,
-            |n| n.starts_with("session-") && n.ends_with(".log"),
-        );
-    }
-    prune_dir(&root.join("marks"), KEEP_MARKS, &prot_pics, |n| {
-        n.starts_with("mark-") && n.ends_with(".png")
-    });
-    prune_dir(&root.join("marks").join("runs"), KEEP_MARKS, &prot_runs, |n| {
-        n.starts_with("run-") && n.ends_with(".csv")
-    });
-}
-
-fn prune_dir(
-    dir: &Path,
-    keep: usize,
-    protected: &std::collections::BTreeSet<String>,
-    accept: impl Fn(&str) -> bool,
-) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut names: Vec<String> = entries
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| accept(n))
+        .filter(|n| {
+            n.strip_prefix(prefix)
+                .and_then(|n| n.strip_suffix(suffix))
+                .is_some_and(|id| id.chars().all(|c| c.is_ascii_digit() || c == '-'))
+        })
         .collect();
     names.sort();
-    for old in files_to_prune(&names, keep, protected) {
-        let _ = fs::remove_file(dir.join(old));
+    names
+}
+
+fn prune(root: &Path) {
+    let notes = fs::read_to_string(root.join("notes.log")).unwrap_or_default();
+    let protected: std::collections::HashSet<_> = notes
+        .lines()
+        .rev()
+        .take(200)
+        .flat_map(|l| l.split(" text=").next().unwrap().split_whitespace())
+        .filter_map(|w| w.split_once('=')?.1.rsplit('/').next())
+        .collect();
+    for (dir, prefix, suffix, keep) in [
+        ("sessions", "session-", ".log", 40),
+        ("marks", "mark-", ".png", 200),
+        ("marks/runs", "run-", ".csv", 0),
+    ] {
+        let dir = root.join(dir);
+        for old in names(&dir, prefix, suffix).into_iter().rev().skip(keep) {
+            if !protected.contains(old.as_str()) {
+                let _ = fs::remove_file(dir.join(old));
+            }
+        }
+    }
+}
+
+fn write_session(
+    root: PathBuf,
+    unix: u64,
+    header: String,
+    rx: mpsc::Receiver<Msg>,
+    dropped: Arc<AtomicU64>,
+) {
+    let dir = root.join("sessions");
+    let _ = fs::create_dir_all(&dir);
+    let _ = fs::create_dir_all(root.join("marks/runs"));
+    let running = dir.join("running");
+    let session = format!("session-{unix}-{}.log", std::process::id());
+    let mut file = File::create(dir.join(&session)).ok();
+    let mut out = format!(
+        "0 session unix_ms={unix} version={} {header}\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    if running.exists() {
+        out.push_str("0 prev_session status=unclean\n");
+    }
+    let _ = fs::write(&running, &session);
+    prune(&root);
+    let mut left = 20_000_000usize;
+    let mut tracker = Tracker::default();
+    let mut run = String::from("none");
+    let mut before = String::new();
+    while let Ok(msg) = rx.recv() {
+        let lost = dropped.swap(0, Ordering::Relaxed);
+        if lost > 0 {
+            let _ = writeln!(out, "0 dropped count={lost}");
+        }
+        let mut clean = false;
+        match msg {
+            Msg::Line(s) => out.push_str(&s),
+            Msg::Run(ms, tail) => {
+                tracker.close(&run, &mut out);
+                run = names(&root.join("runs"), "run-", ".csv")
+                    .pop()
+                    .unwrap_or_else(|| "none".into());
+                let _ = writeln!(out, "{ms} run file={run} {tail}");
+            }
+            Msg::Frame(f) => tracker.record(f, &run, &mut out),
+            Msg::Mark(ms) => before = tracker.before(ms),
+            Msg::Save(note) => {
+                let line = note.line(&session, &run, &before);
+                if let Ok(mut f) = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(root.join("notes.log"))
+                {
+                    let _ = f.write_all(line.as_bytes()).and_then(|_| f.sync_data());
+                }
+                out.push_str(&line);
+                if note.tick.is_some() && run != "none" {
+                    let _ = fs::hard_link(
+                        root.join("runs").join(&run),
+                        root.join("marks/runs").join(&run),
+                    );
+                }
+                if let Some((gpu, tex)) = &note.picture {
+                    let mut rgba = crate::capture::read_pixels(gpu, tex, tex.size());
+                    if tex.format().remove_srgb_suffix() == wgpu::TextureFormat::Bgra8Unorm {
+                        for px in rgba.chunks_exact_mut(4) {
+                            px.swap(0, 2);
+                        }
+                    }
+                    if crate::capture::save(&root.join(note.path()), tex.size(), &rgba).is_err() {
+                        let _ = writeln!(out, "{} error source=picture", note.ms);
+                    }
+                }
+                prune(&root);
+            }
+            Msg::Flush(ack) => {
+                let _ = ack.send(());
+            }
+            Msg::End(ms) => {
+                tracker.close(&run, &mut out);
+                tracker.flush(&mut out);
+                let _ = writeln!(
+                    out,
+                    "{ms} end reason=clean hitches_omitted={}",
+                    tracker.omitted
+                );
+                clean = true;
+            }
+        }
+        if let Some(f) = file.as_mut()
+            && !out.is_empty()
+        {
+            if out.len() + 64 > left && !clean {
+                let _ = writeln!(f, "0 limit max_mb=20");
+                file = None;
+            } else {
+                let _ = f.write_all(out.as_bytes());
+                left = left.saturating_sub(out.len());
+            }
+        }
+        out.clear();
+        if clean {
+            let _ = fs::remove_file(running);
+            break;
+        }
     }
 }

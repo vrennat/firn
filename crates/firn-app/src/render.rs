@@ -4,6 +4,7 @@ use crate::{camera::View, character::Bone, ride::Ride};
 use firn_sim::{air::WAVES, snapshot::Snapshot};
 use wgpu::*;
 
+#[derive(Clone)]
 pub struct Gpu {
     pub adapter: Adapter,
     pub device: Device,
