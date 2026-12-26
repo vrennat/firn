@@ -94,7 +94,7 @@ blocks of ice where the sea broke.
 | Fair Weather | The easy way: summit dome, cairns, wide snowfields, forest |
 | Falling Glass | Over the lip and down the headwall into the bowl |
 | Cold Front | A long natural gully beside the bowl, then its own trail |
-| High Pressure | The ridge between the ravines, with both in view |
+| High Pressure | The ridge between the ravines, in three broad shelves. Fly off each edge onto the bench below, or roll over it on the left |
 | Splinter | A narrow gully into the second ravine, the steepest start |
 
 Worth finding: the curtains of ice beside the headwall, the refuge in the hidden bowl,
