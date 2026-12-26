@@ -847,9 +847,9 @@ impl Renderer {
             lines,
             baked: self.light.place,
             effects: Vec4::new(
-                self.cfg.ao,
-                self.cfg.contact,
-                if night { 0. } else { self.cfg.shafts },
+                self.cfg.ao * self.cfg.effects,
+                self.cfg.contact * self.cfg.effects,
+                self.cfg.shafts * self.cfg.effects * f32::from(!night),
                 f32::from(self.cfg.medium),
             ),
             direct: direct.extend(if night { 0. } else { self.cfg.sparkle * sunny }),
@@ -947,7 +947,7 @@ impl Renderer {
             &self.groups[0],
             &self.light,
             self.timer.as_ref(),
-            !self.cfg.low,
+            !self.cfg.low && self.cfg.effects > 0.,
         );
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {

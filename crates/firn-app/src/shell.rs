@@ -75,9 +75,6 @@ struct Game {
     /// Seconds between two refreshes of the screen.
     #[cfg(not(target_arch = "wasm32"))]
     refresh: f64,
-    /// Accumulated real seconds since the last GPU timestamp span arrived.
-    #[cfg(not(target_arch = "wasm32"))]
-    gpu_span_dt: f64,
     /// Best low-latency non-vsync present mode supported by this surface.
     #[cfg(not(target_arch = "wasm32"))]
     no_vsync_mode: wgpu::PresentMode,
@@ -190,8 +187,6 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             refresh,
             #[cfg(not(target_arch = "wasm32"))]
-            gpu_span_dt: 0.0,
-            #[cfg(not(target_arch = "wasm32"))]
             no_vsync_mode,
             #[cfg(not(target_arch = "wasm32"))]
             work: [0.0; 2],
@@ -295,15 +290,20 @@ impl Game {
             self.window.request_redraw();
         }
         #[cfg(not(target_arch = "wasm32"))]
+        let asked = now();
+        #[cfg(not(target_arch = "wasm32"))]
         {
             self.sync_window();
             // Before reading the controls, so that waiting adds no delay.
-            let wait = self.pace.wait(now(), self.goal());
+            let work = self.work.iter().sum();
+            let wait = self.pace.wait(asked, self.goal(), work);
             if wait > 0.0 {
                 std::thread::sleep(std::time::Duration::from_secs_f64(wait));
             }
             self.logbook.before_drawable(wait.max(0.));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let slept = now();
         let surface_tex = self.surface.get_current_texture();
         #[cfg(not(target_arch = "wasm32"))]
         self.logbook.note_surface(&surface_tex);
@@ -311,6 +311,12 @@ impl Game {
             Frame::Success(f) | Frame::Suboptimal(f) => f,
             Frame::Lost | Frame::Outdated => {
                 self.resize();
+                return;
+            }
+            // Out of sight nothing waits for the screen: do not run in circles.
+            #[cfg(not(target_arch = "wasm32"))]
+            Frame::Occluded => {
+                std::thread::sleep(std::time::Duration::from_millis(16));
                 return;
             }
             _ => return,
@@ -331,48 +337,40 @@ impl Game {
                 self.refresh = 1e3 / f64::from(hz);
             }
         }
-        let interval = time - self.previous;
-        let dt = interval.clamp(0.0, 0.1);
+        let real = time - self.previous;
+        let dt = real.clamp(0.0, 0.1);
         self.previous = time;
-        #[cfg(not(target_arch = "wasm32"))]
-        let goal = self.goal();
-        #[cfg(not(target_arch = "wasm32"))]
-        let (room, late) = (self.pace.room(goal), self.pace.is_late());
         #[cfg(target_arch = "wasm32")]
-        let (room, late) = (1.0 / 60.0, false);
-        let cfg = &mut self.session.render_cfg;
+        (self.budget).adapt_blind(dt, &mut self.session.render_cfg);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.gpu_span_dt = (self.gpu_span_dt + dt).min(0.25);
-        }
-        match &self.renderer.timer {
-            // The clock answers every few frames.
-            Some(timer) => {
-                if let Some(ms) = timer.take_span_ms() {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let span_dt = std::mem::replace(&mut self.gpu_span_dt, 0.0).max(dt);
-                    #[cfg(target_arch = "wasm32")]
-                    let span_dt = dt;
-                    self.budget.adapt(span_dt, Some(ms), room, late, cfg);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        self.work[1] = f64::from(ms) * 1e-3;
-                    }
+            let goal = self.goal();
+            let room = self.pace.room(goal);
+            let waited = time - slept;
+            let frame = crate::pace::Frame {
+                dt: real,
+                work: real - waited - (slept - asked),
+                waited,
+            };
+            let cfg = &mut self.session.render_cfg;
+            if let Some(timer) = &self.renderer.timer {
+                // The clock answers every few frames.
+                let ms = timer.take_span_ms();
+                self.budget.adapt(frame, ms, goal, room, cfg);
+                if let Some(ms) = ms {
+                    self.work[1] = f64::from(ms) * 1e-3;
                 }
+            } else {
+                self.budget.adapt_blind(dt, cfg);
             }
-            None => self.budget.adapt(dt, None, room, late, cfg),
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (budget, scale, [cpu, _]) = (&self.budget, cfg.scale, self.work);
-            let fits = |room| cpu < 0.9 * room && budget.fits(room, scale);
-            self.pace.observe(time, dt, goal, fits);
+            self.pace.observe(time, frame, goal, &self.budget);
             self.session.pacing = Some(crate::pace::Report {
                 goal,
-                frame: interval,
+                frame: real,
                 work: self.work,
+                waited,
                 room,
-                size: scale,
+                size: cfg.scale,
             });
         }
         if dt > 0.0 {
@@ -1504,6 +1502,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         },
         frame: 1.0 / 120.0,
         work: [0.004, 0.0075],
+        waited: 0.001,
         room: 1.0 / 120.0,
         size: 0.82,
     });
