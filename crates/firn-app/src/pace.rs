@@ -293,7 +293,7 @@ const FIXED: f32 = 0.55;
 const AIM: f32 = 0.91;
 /// Seconds for which the clocks still answer for the size before.
 const STALE: f32 = 0.12;
-/// Seconds of room before the picture grows by one size: at first, and at most.
+/// Seconds of room before the picture grows by the last size: at first, and at most.
 const GROW: [f32; 2] = [1.5, 24.0];
 /// The same before it goes back at once to the size it had before something came up.
 const GO_BACK: f32 = 0.35;
@@ -335,7 +335,7 @@ pub struct Budget {
     /// late, and how many there are.
     late: u32,
     seen: u32,
-    /// Seconds without a late frame, and how many it takes to believe that others are gone.
+    /// Seconds without late frames, and how many it takes to believe that others are gone.
     quiet: f32,
     trust: f32,
     /// Seconds for which it was too much, and for which there was room for more.
@@ -396,7 +396,7 @@ fn middle<const N: usize>(mut of: [f32; N]) -> f32 {
     of[N / 2]
 }
 
-fn larger(than: f32) -> Option<f32> {
+fn next(than: f32) -> Option<f32> {
     SIZES.into_iter().rev().find(|s| *s > than + 0.01)
 }
 
@@ -457,7 +457,16 @@ impl Budget {
                 (SIZES.into_iter().filter(|s| *s < size + 0.01)).find(fits),
                 GO_BACK,
             ),
-            None => (larger(c.scale).filter(fits), self.patience),
+            None => {
+                // The nearer to the right size, the longer to think about the next step,
+                // unless even the full one leaves much room and others take none.
+                let easy = self.load < 0.8 * most_for_more && self.trust <= TRUST[0];
+                let patience = if easy { GROW[0] } else { self.patience };
+                let larger = SIZES.iter().filter(|s| **s > c.scale + 0.01 && fits(s));
+                let steps = larger.count() as f32 + (1.0 - c.particles) * 8.0;
+                let wait = patience / (steps - 2.0).max(1.0);
+                (next(c.scale).filter(fits), wait.max(GO_BACK))
+            }
         };
         let to = to.filter(|s| *s > c.scale + 0.01);
         let room_for_snow = c.scale > 0.99 && c.particles < 1.0 && ms < most;
@@ -509,7 +518,9 @@ impl Budget {
         self.times.rotate_left(1);
         self.times[4] = step * 1e3;
         let all = middle(self.times);
-        self.quiet = if late { 0.0 } else { self.quiet + step };
+        // One late frame among many is a hitch.
+        let often = late && self.late != 0;
+        self.quiet = if often { 0.0 } else { self.quiet + step };
         // Frames of the size or rate before tell nothing.
         self.old = self.old.saturating_sub(1);
         let new = self.old == 0;
@@ -521,7 +532,9 @@ impl Budget {
         let late = self.late.count_ones();
         let again = self.grew && self.since < 1.0;
         let known = again || self.taken > 0.0;
-        if late >= if known { 2 } else { 3 } && self.seen - late >= 2 {
+        // One hitch of the chip can hold up two frames in a row.
+        let twice = (self.late & !(self.late << 1)).count_ones() >= 2;
+        if (late >= 3 || known && twice) && self.seen - late >= 2 {
             // In step with the screen a frame takes one refresh or two, and macOS can make
             // it wait for one even without VSync. So this tells that something was
             // missing, but not how much. If no frame at all comes in time, the screen is
@@ -577,7 +590,7 @@ impl Budget {
         if self.heavy >= 0.11 {
             self.shrink(0.8, c);
         } else if self.light >= 2.35 {
-            self.grow(larger(c.scale), c);
+            self.grow(next(c.scale), c);
         }
     }
 
@@ -897,6 +910,21 @@ mod tests {
             assert!(after.rate > 119.0, "{part}: {after:?}");
             let after = mac.play(20.0, 10.0);
             assert!(after.rate > 119.0 && after.size > 0.65, "{after:?}");
+        }
+    }
+
+    /// Something on every machine takes long now and then.
+    #[test]
+    fn a_hitch_now_and_then_does_not_keep_the_picture_small() {
+        for (sync, limit) in [(true, FrameRate::Display), (false, FrameRate::Unlimited)] {
+            let mut mac = Machine::new(120.0, sync, limit);
+            let heavy = mac.play(20.0, 20.0);
+            assert!(heavy.size < 1.0, "{heavy:?}");
+            for _ in 0..25 {
+                mac.play(0.6, 5.0);
+                mac.play(0.001, 28.0);
+            }
+            assert_eq!((mac.c.scale, mac.c.particles), (1.0, 1.0), "sync {sync}");
         }
     }
 
