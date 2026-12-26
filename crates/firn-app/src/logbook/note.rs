@@ -267,7 +267,7 @@ impl Logbook {
                     .max_height(max_edit)
                     .show(ui, |ui| ui.add(edit));
                 // Fit a paste on this pass. The next pass centres the larger card.
-                card.max.y = card.top() + height(response.inner_rect.height());
+                card.max.y = card.top() + height(response.inner.rect.height().min(max_edit));
             });
         });
         let scrim = ctx.layer_painter(egui::LayerId::new(
