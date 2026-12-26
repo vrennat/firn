@@ -14,6 +14,7 @@ pub mod ik;
 mod joints;
 pub mod look;
 pub mod model;
+pub mod people;
 mod plant;
 pub mod skeleton;
 mod slide;

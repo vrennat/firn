@@ -6,6 +6,7 @@ mod logged;
 mod models;
 mod park;
 mod partner;
+mod people;
 mod rails;
 mod robot;
 mod skier;
@@ -130,6 +131,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "trick" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return tricks::run(out, &gpu, &texture, renderer);
+    }
+    if name == "people" {
+        return people::run(out, &gpu, renderer);
     }
     if name == "skier" {
         return skier::run(out, &gpu, &texture, renderer);

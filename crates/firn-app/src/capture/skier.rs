@@ -41,8 +41,9 @@ impl Scene {
             "glide" | "air" | "flight" | "reach" => (Plan::Glide, 1.6, 9.),
             "turn" => (Plan::Hold(0.55), 2.6, 12.),
             "tuck" => (Plan::Schuss, 2., 13.),
+            "carve" => (Plan::Hold(0.85), 3.0, 17.),
             "stop" => (Plan::Stop, 2.3, 10.),
-            "crash" => (Plan::Random, 12., 17.),
+            "crash" | "rise" => (Plan::Random, 30., 17.),
             _ => {
                 return Err(format!(
                     "unknown pose {pose}, expected one of {POSES:?} or {JUMP:?}"
@@ -50,7 +51,8 @@ impl Scene {
             }
         };
         let mut tune = SkierTuning::default();
-        if pose == "crash" {
+        let falls = matches!(pose, "crash" | "rise");
+        if falls {
             tune.balance = [0.; 2];
             tune.steady.side[1] = 0.;
             tune.steady.fore[1] = 0.;
@@ -62,7 +64,7 @@ impl Scene {
         let mut ride = Ride::real_test_hill(Lane::Groomed, setup()?, tune, Default::default());
         ride.restart(Some(Spawn {
             x: Lane::Groomed.centre(),
-            z: if pose == "crash" { 194. } else { 45. },
+            z: if falls { 194. } else { 45. },
             speed,
             heading: DVec3::Z,
         }));
@@ -88,7 +90,11 @@ impl Scene {
                 Default::default(),
                 Default::default(),
             );
-            if snapshot.mode == SkierMode::Crashed {
+            if pose == "rise" {
+                if snapshot.rise > 0.45 {
+                    break;
+                }
+            } else if snapshot.mode == SkierMode::Crashed {
                 let since = *fell.get_or_insert(frame);
                 if frame - since > 34 {
                     break;
@@ -141,7 +147,14 @@ impl Scene {
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {
-        let s = &self.snapshot;
+        if name == "chase" {
+            return Ok(self.chase);
+        }
+        Self::looking(&self.snapshot, &*self.ride.hill, name)
+    }
+
+    /// The skier of a snapshot from one of the fixed sides.
+    pub fn looking(s: &Snapshot, hill: &dyn Terrain, name: &str) -> Result<View, String> {
         let fallen = s.mode == SkierMode::Crashed;
         let front = if fallen {
             s.velocity
@@ -159,7 +172,7 @@ impl Scene {
         let from = |along: f64, side: f64, up: f64, fov: f64, at: DVec3| {
             let offset = front * along + left * side + DVec3::Y * up;
             let mut eye = at + offset;
-            eye.y = eye.y.max(self.ride.hill.height(eye.x, eye.z) + 0.25);
+            eye.y = eye.y.max(hill.height(eye.x, eye.z) + 0.25);
             View {
                 eye,
                 direction: (at - eye).normalize(),
@@ -179,7 +192,11 @@ impl Scene {
             "calves" => from(-1.8, -0.7, 0.35, 24., feet + DVec3::Y * 0.2),
             "hands" => from(1.6, 1.6, 0.5, 20., middle + front * 0.42 + left * 0.33),
             "far" => from(-11., 5., 3., 28., middle),
-            "chase" => self.chase,
+            "behind" => from(-4., 0.35, 1.05, 40., middle + DVec3::Y * 0.15),
+            "head" => from(1.35, -0.75, 0.10, 24., s.upper.p + DVec3::Y * 0.24),
+            "tail" => from(-1.15, -0.75, 0.30, 26., s.upper.p + DVec3::Y * 0.24),
+            "grip" => from(1.25, 0.95, 0.25, 20., middle + front * 0.42 + left * 0.30),
+            "cuffs" => from(1.45, -1.15, 0.45, 22., feet + DVec3::Y * 0.16 + front * 0.06),
             _ => {
                 return Err(format!(
                     "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands or far"
