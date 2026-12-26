@@ -24,6 +24,8 @@ pub struct Finger {
     pub position: DVec3,
     pub velocity: DVec3,
     pub mass: f64,
+    // How deep a skin the cut broke free, from a light turn to a hard impact.
+    strength: f64,
     since_cut: f64,
     age: f64,
     spilled: u8,
@@ -39,23 +41,34 @@ fn loose(s: SurfaceDesc) -> bool {
     s.weight(SurfaceKind::Powder) > 0.62 && s.density < 190. && s.depth > 0.06 && s.wetness < 0.02
 }
 
-fn trigger(s: &Snapshot) -> Option<DVec3> {
+fn trigger(s: &Snapshot) -> Option<(DVec3, f64)> {
     for event in &s.events {
         match *event {
-            SimEvent::Landing { speed } if speed > 1.6 => return Some(s.skis[0].pose.p),
-            SimEvent::BodyImpact { position, speed } if speed > 1.8 => return Some(position),
-            SimEvent::Crash { .. } => return Some(s.com),
+            SimEvent::Landing { speed } if speed > 1.6 => {
+                return Some((s.skis[0].pose.p, clamp(speed / 3., 0., 1.)));
+            }
+            SimEvent::BodyImpact { position, speed } if speed > 1.8 => {
+                return Some((position, clamp(speed / 4., 0., 1.)));
+            }
+            SimEvent::Crash { .. } => return Some((s.com, 1.)),
             _ => {}
         }
     }
     if s.tick.is_multiple_of(32) && s.mode == SkierMode::Skiing && s.velocity.length_squared() > 9.
     {
+        // On a straight pop the feet can slide apart without sweeping
+        // across the face. The landing can still set the snow going.
+        if fabs(s.control.stick) < 0.1 && s.skis[0].slip_speed * s.skis[1].slip_speed < -0.7 {
+            return None;
+        }
         for ski in &s.skis {
             if ski.load > 300.
                 && (fabs(ski.slip_speed) > 1.7
                     || (fabs(ski.edge_angle) > 0.49 && fabs(ski.side_force) > 220.))
             {
-                return Some(ski.pose.p);
+                let shear = fmax(fabs(ski.slip_speed) / 5., fabs(ski.side_force) / 800.);
+                let bite = shear * fmin(ski.load / 550., 1.) + 0.4 * fabs(s.control.stick);
+                return Some((ski.pose.p, clamp(bite, 0.15, 1.)));
             }
         }
     }
@@ -109,11 +122,13 @@ impl Sluff {
             for f in &self.fingers {
                 let d2 = f.position.distance_squared(foot.pose.p);
                 if f.mass > 0. && d2 < 1.44 {
-                    let share = fmin(1., f.mass / 3.) * (1. - d2 / 1.44);
+                    let share = fmin(1., f.mass / 8.) * (1. - d2 / 1.44);
                     change += (f.velocity - foot.velocity) * share;
                 }
             }
-            foot.velocity += change.clamp_length_max(5.) * (1.35 * TICK);
+            // Limit acceleration even when two heavy noses meet under
+            // one boot. At both feet together this is at most 72.5 N.
+            foot.velocity += change.clamp_length_max(2.5) * TICK;
         }
     }
 }
@@ -124,10 +139,12 @@ impl SnowTiles {
             if s.events.is_empty() && !s.tick.is_multiple_of(32) {
                 return;
             }
-            let Some(at) = trigger(s) else { return };
+            let Some((at, strength)) = trigger(s) else {
+                return;
+            };
             let n = hill.surface(at.x, at.z).normal();
-            // 34–51 degrees. Steeper ground rarely holds a continuous layer.
-            if !(0.63..=0.83).contains(&n.y) || !loose(hill.appearance(at.x, at.z)) {
+            // 35–51 degrees. Steeper ground rarely holds a continuous layer.
+            if !(0.63..=0.8192).contains(&n.y) || !loose(hill.appearance(at.x, at.z)) {
                 return;
             }
             let along = (-DVec3::Y).reject_from(n).normalize();
@@ -139,18 +156,29 @@ impl SnowTiles {
                 if !loose(snow) {
                     continue;
                 }
+                // A slash pushes the loose skin out from its downhill
+                // edge. After that gravity and the ground steer the head.
+                let kick = 1.8 + 1.5 * strength + clamp(s.velocity.dot(along) * 0.46, 0., 3.9);
                 let mut f = Finger {
+                    strength,
                     position: p.with_y(hill.height(p.x, p.z)),
-                    velocity: along * (1.6 + 0.46 * spread + fmin(2., s.velocity.length() * 0.18))
+                    velocity: along * (kick + 0.55 * spread)
                         + side
                             * ((match i {
                                 0 => -1.05,
                                 1 => 0.38,
                                 _ => 0.14,
-                            }) + clamp(s.velocity.dot(side) * 0.15, -1., 1.)),
+                            }) + clamp(s.velocity.dot(side) * 0.25, -2., 2.)),
                     ..Default::default()
                 };
-                f.cut(self, marks, i, snow, 0.39, 0.042);
+                f.cut(
+                    self,
+                    marks,
+                    i,
+                    snow,
+                    0.39 + 0.18 * strength,
+                    0.034 + 0.04 * strength,
+                );
                 self.sluff.fingers[i] = f;
             }
         } else {
@@ -274,6 +302,7 @@ impl Finger {
         radius: f64,
         depth: f64,
     ) {
+        let depth = fmin(depth, 0.65 * f64::from(snow.depth));
         let mut mark = self.footprint(i, radius, depth, snow.density.into());
         let picked = tiles.scour(&mark);
         self.mass += picked;
@@ -307,7 +336,7 @@ impl Finger {
                 + roll * 1.85
                 + sin(self.age * 1.95 + p.z * 0.34 + i as f64) * 1.16)
             * DT;
-        let friction = G * (0.49 + 0.045 * roll) * n.y + 0.077 * speed * speed;
+        let friction = G * (0.49 + 0.045 * roll) * n.y + 0.052 * speed * speed;
         v *= fmax(0., 1. - DT * friction / fmax(0.01, v.length()));
         hill.obstacles(p.x, p.z, 1.1, &mut |o| {
             let away = (p - o.position).with_y(0.);
@@ -334,10 +363,10 @@ impl Finger {
             // Leave a widening fan as the head slows. Split the load so
             // even the last few kilos don't become a single hard bump.
             self.velocity *= 0.95;
-            if self.since_cut >= 0.16 || speed < 0.75 || self.spilled == 0 {
+            if self.since_cut >= 0.31 || speed < 0.75 || self.spilled == 0 {
                 self.since_cut = 0.;
                 let mass = self.mass / f64::from(6 - self.spilled);
-                let radius = 0.29 + f64::from(self.spilled) * 0.042;
+                let radius = 0.60 + f64::from(self.spilled) * 0.085;
                 self.mass -= mass;
                 self.spilled += 1;
                 if self.mass <= 0. {
@@ -350,8 +379,9 @@ impl Finger {
             }
         } else if self.since_cut >= 0.12 {
             self.since_cut = 0.;
-            let radius = 0.385 + 0.095 * sin(self.age * 5. + i as f64) + 0.076 * roll;
-            let depth = (0.012 + 0.004 * roll) / (1. + self.mass * 0.15);
+            let radius =
+                0.36 + 0.22 * self.strength + 0.09 * sin(self.age * 5. + i as f64) + 0.075 * roll;
+            let depth = (0.009 + 0.046 * self.strength + 0.006 * roll) / (1. + self.mass * 0.042);
             self.cut(tiles, marks, i, snow, radius, depth);
         }
     }
@@ -404,6 +434,24 @@ mod tests {
     }
 
     #[test]
+    fn a_slash_sweeps_up_more_than_a_light_turn() {
+        let hill = Plane::preset(40., ColdPowder);
+        let mass = |load, slip, stick| {
+            let mut tiles = SnowTiles::default();
+            let mut s = landing();
+            s.events.clear();
+            s.skis[0].load = load;
+            s.skis[0].slip_speed = slip;
+            s.control.stick = stick;
+            tiles.advance_sluff(&hill, &s, &mut Marks::default());
+            tiles.sluff.mass()
+        };
+        let light = mass(320., 1.8, 0.1);
+        assert!(light > 0.);
+        assert!(mass(770., 5., 1.) > light * 2.);
+    }
+
+    #[test]
     fn a_fan_returns_what_the_fingers_gather_and_replays() {
         let hill = Plane::preset(41., ColdPowder);
         let mut tiles = SnowTiles::default();
@@ -425,7 +473,7 @@ mod tests {
             }
             assert!(fabs(tiles.sluff.mass() - replay.sluff.mass()) < 1e-4);
         }
-        assert!(peak > 5.);
+        assert!((20.0..100.0).contains(&peak));
         assert!(tiles.height_change(0., 0.) < -0.03);
         assert_eq!(tiles.sluff.mass(), 0.);
         let mut fan = 0.;
@@ -505,7 +553,7 @@ mod tests {
                 assert_eq!(pull, DVec3::ZERO);
             } else {
                 assert!(pull.z < 0.);
-                assert!(pull.length() < 0.25 * skier.mass() * G);
+                assert!(pull.length() < 0.10 * skier.mass() * G);
             }
         }
     }
