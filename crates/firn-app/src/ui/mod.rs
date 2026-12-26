@@ -110,6 +110,20 @@ impl UiOverlay {
             .is_some_and(|s| s.on_window_event(window, event).consumed)
     }
 
+    // Quit can arrive between a keystroke and the next redraw. Let the
+    // existing editor consume its last events without touching the surface.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn finish_feedback(&mut self, book: &mut crate::logbook::Logbook, game: &mut GameSession) {
+        if game.note_open
+            && let Some(state) = &mut self.winit_state
+        {
+            let raw = state.egui_input_mut().take();
+            let _ = self.ctx.run_pass(raw, |ctx| {
+                book.show(ctx, &self.theme, game, Default::default(), None);
+            });
+        }
+    }
+
     pub fn wants_keyboard_input(&self) -> bool {
         captures_keyboard(&self.ctx)
     }

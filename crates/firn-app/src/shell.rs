@@ -221,9 +221,12 @@ impl Game {
         self.haptics.sink_mut().stop();
         self.session.flush_settings(&*self.storage);
         #[cfg(not(target_arch = "wasm32"))]
-        self.runs.flush();
-        #[cfg(not(target_arch = "wasm32"))]
-        self.logbook.shutdown();
+        {
+            self.runs.flush();
+            self.ui
+                .finish_feedback(&mut self.logbook, &mut self.session);
+            self.logbook.shutdown();
+        }
     }
 
     fn resize(&mut self) {
