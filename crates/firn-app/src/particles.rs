@@ -64,6 +64,7 @@ pub struct Particles {
     drift: RenderPipeline,
     sources: Buffer,
     streams: u32,
+    rocks: Vec<(DVec3, f64)>,
     pub looks: SprayLooks,
     seeds: Buffer,
     indirect: Buffer,
@@ -193,7 +194,7 @@ impl Particles {
         };
         let sources = buffer(
             d,
-            (1 + 2 * SOURCES + FINGERS * 2) * size_of::<Vec4>(),
+            (1 + 3 * SOURCES + FINGERS * 2) * size_of::<Vec4>(),
             BufferUsages::STORAGE,
         );
         let resources = layout(
@@ -277,6 +278,7 @@ impl Particles {
             looks: Default::default(),
             sources,
             streams: 0,
+            rocks: Vec::new(),
             sliding: false,
             tumble: make("tumble", "tumble_paint", &soft_lit, soft.clone(), None, 1),
             drift: make("drift", "drift_paint", &soft_lit, soft.clone(), None, 1),
@@ -383,11 +385,18 @@ impl Particles {
         cfg: &Settings,
     ) {
         self.streams = 0;
-        if wind.length_squared() < 1. || cfg.spindrift <= 0. {
+        if wind.length_squared() < 2.6 * 2.6 || cfg.spindrift <= 0. {
             return;
         }
         let bearing = ((-wind.x).atan2(wind.z) / std::f64::consts::FRAC_PI_4).round() as i32 & 7;
-        let mut data = [Vec4::ZERO; 1 + SOURCES * 2];
+        let mut data = [Vec4::ZERO; 1 + SOURCES * 3];
+        let along = wind.normalize();
+        self.rocks.clear();
+        hill.obstacles(eye.x, eye.z, 40., &mut |o| {
+            if o.kind == firn_sim::terrain::ObstacleKind::Rock && o.radius > 0.38 {
+                self.rocks.push(((o.position - eye).with_y(0.), o.radius));
+            }
+        });
         data[0] = (hip - eye).as_vec3().extend(cfg.spindrift);
         let radius = if cfg.medium { 7 } else { 11 };
         for j in -radius..=radius {
@@ -414,7 +423,7 @@ impl Particles {
                 if supply <= 0. {
                     continue;
                 }
-                let at = 1 + self.streams as usize * 2;
+                let at = 1 + self.streams as usize * 3;
                 data[at] = Vec4::new(
                     (x - eye.x) as f32,
                     (z - eye.z) as f32,
@@ -427,13 +436,25 @@ impl Particles {
                     (hill.height(x, z) - eye.y) as f32,
                     canopy,
                 );
+                // Closest boulder along this stream. Centre and radius
+                // stay fixed in the world as the camera moves past.
+                let start = DVec3::new(x - eye.x, 0., z - eye.z);
+                let mut closest = 1.5;
+                for &(rock, radius) in &self.rocks {
+                    let to = rock - start;
+                    let off = (to - along * to.dot(along).clamp(0., 15.)).length() - radius;
+                    if off < closest {
+                        closest = off;
+                        data[at + 2] = Vec4::new(rock.x as f32, rock.z as f32, radius as f32, 0.);
+                    }
+                }
                 self.streams += 1;
             }
         }
         q.write_buffer(
             &self.sources,
             0,
-            bytemuck::cast_slice(&data[..1 + self.streams as usize * 2]),
+            bytemuck::cast_slice(&data[..1 + self.streams as usize * 3]),
         );
     }
 
@@ -452,7 +473,7 @@ impl Particles {
         });
         q.write_buffer(
             &self.sources,
-            ((1 + 2 * SOURCES) * size_of::<Vec4>()) as u64,
+            ((1 + 3 * SOURCES) * size_of::<Vec4>()) as u64,
             bytemuck::cast_slice(&data),
         );
     }
@@ -589,7 +610,7 @@ impl Particles {
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
         if self.streams > 0 {
             pass.set_pipeline(&self.drift);
-            pass.draw_indexed(0..6, 0, 0..self.streams * 4);
+            pass.draw_indexed(0..6, 0, 0..self.streams * 12);
         }
         if self.sliding {
             pass.set_pipeline(&self.tumble);
@@ -655,6 +676,27 @@ mod tests {
         }
         cold.wetness = 0.25;
         assert_eq!(loose(cold, 1.).1, 0.);
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn calm_blue_skies_clear_the_previous_streams() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut particles = Renderer::new(&g, TextureFormat::Rgba8UnormSrgb).particles;
+        let hill = crate::ride::Hill::Fixture(TestHill::default());
+        let p = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        let presets = firn_sim::weather::presets();
+        for (preset, expected) in [(2, true), (0, false)] {
+            particles.drift(
+                &g.queue,
+                &hill,
+                p,
+                Air::of(&presets[preset]).mean,
+                p,
+                &Settings::default(),
+            );
+            assert_eq!(particles.streams > 0, expected);
+        }
     }
 
     /// What the graphics card made of a throw at `at`, seen from `eye`.

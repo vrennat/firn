@@ -272,7 +272,7 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
             renderer.cfg.storm = preset.murk as f32;
             renderer.cfg.snowfall = preset.falling_snow as f32;
             renderer.cfg.wind = wind.max(0.8);
-            renderer.cfg.spindrift = 1.;
+            renderer.cfg.spindrift = super::trails::env("DRIFT", 1.) as f32;
             Ok(Ride::real_mountain(world, spawn, setup, tune, snow))
         }
         Place::Hill(lane, z) => {
@@ -447,7 +447,15 @@ pub(super) fn run(
     if wanted == "ridge" {
         let scene = scene(
             "ridge",
-            Place::Mountain(STORM, 2100., 648.),
+            Place::Mountain(
+                if std::env::var("CLEAR").is_ok() {
+                    BLUEBIRD
+                } else {
+                    STORM
+                },
+                2100.,
+                648.,
+            ),
             0.,
             Plan::Glide,
             Moment::Start,
@@ -496,6 +504,9 @@ pub(super) fn run(
         }
         found = true;
         for side in [false, true] {
+            if side && std::env::var("CHASE").is_ok() {
+                continue;
+            }
             let eye = if side { "side" } else { "chase" };
             let dark = if shade { "-shade" } else { "" };
             let label = format!("{}-{eye}{dark}", scene.name);
@@ -536,6 +547,7 @@ fn strip(
     let mut origin = (scene.from == Moment::Start).then_some(0.);
     let mut front = DVec3::Z;
     let (mut flew, mut shot) = (0, 0);
+    let interval = super::trails::env("INTERVAL", scene.step);
     for frame in 1..1200 {
         let t = f64::from(frame) * DT;
         let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
@@ -579,7 +591,7 @@ fn strip(
                 (crate::shell::now() - start) * 1e3
             );
         }
-        if t + 1e-9 < origin + scene.at + scene.step * shot as f64 {
+        if t + 1e-9 < origin + scene.at + interval * shot as f64 {
             continue;
         }
         let k = &s.skis;

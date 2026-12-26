@@ -409,7 +409,7 @@ struct Drift {
     @builtin(position) pos: vec4f,
     @location(0) uv: vec2f,
     @location(1) tile: vec2f,
-    @location(2) @interpolate(flat) tint: vec4f,
+    @location(2) tint: vec4f,
 }
 
 // The nearest sample alone steps up and down as the snow moves. Continue
@@ -425,57 +425,77 @@ fn driftHeight(p: vec2f) -> f32 {
     return base.x + level.w + dot(base.yz, (texel-cell)*level.z);
 }
 
+// Three broken ribbons start at different times. Each has four links so
+// its ends can follow the bed and the middle can arc around a boulder.
 @vertex fn drift(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
-    let empty = Drift(hidden(), vec2f(0.), vec2f(0.), vec4f(0.));
-    let source = sources[1u + 2u*(id/4u)];
-    let site = sources[2u + 2u*(id/4u)];
+    let slot = 1u + 3u*(id/12u);
+    let source = sources[slot];
+    let site = sources[slot+1u];
+    let rock = sources[slot+2u];
     let hip = sources[0];
     let mean = frame.look.yz;
     let speed = length(mean);
     let along = mean / max(.01, speed);
     let across = vec2f(-along.y,along.x);
-    let seed = site.y;
+    let strand = f32((id/4u)%3u);
+    let seed = fract(site.y + strand*.38197);
     let crest = max(0.,site.x);
-    let life = 1.24 + .78*seed;
-    let age = fract(frame.eye.w/life + seed*17. - .087*f32(id%4u));
-    let distance = age*life*min(14.,speed*(.58+.34*seed));
-    let curl = sin(distance*.72 + seed*43. + frame.eye.w*1.4);
-    var xz = source.xy + along*distance + across*(curl*.24 + age*.45*sin(seed*31.));
+    let life = 1.35 + .6*site.y;
+    let age = fract(frame.eye.w/life + site.y*17. - .33*strand);
+    let reach = life*min(10.,speed*(.58+.27*seed));
+    // Reject a whole strand at once. Clipping individual corners can
+    // stretch a triangle from a hidden corner across the screen.
+    let middle = source.xy + along*age*reach;
+    let clip = straight(vec3f(middle.x,site.z,middle.y));
+    if site.w >= .75 || clip.w < -10. || length(middle) > 41. {
+        return Drift(hidden(), vec2f(0.), vec2f(0.), vec4f(0.));
+    }
+    let q = QUAD[i];
+    let u = (f32(id%4u)+.5+.5*q.x)*.25;
+    let span = min(reach*.66, 1.9+seed*4.8);
+    let distance = age*reach+(u-.5)*span;
+    let wave = seed*53. + distance*.83 + frame.eye.w*1.3;
+    let curl = sin(wave);
+    var xz = source.xy + along*distance + across*(curl*.28 + .5*sin(seed*31.));
     let local = gust(xz);
-    let pull = speed * local * (1.+.35*site.x) * (1.-.72*site.w);
-    let teased = .18 * smoothstep(.35,.88,crest) * smoothstep(1.,1.14,local) * smoothstep(1.4,2.4,pull);
-    let lift = max(teased,smoothstep(source.z-.5,source.z+5.,pull));
-    let front = smoothstep(.72,1.4,local);
-    var density = source.w*lift*(.14+.86*front)*hip.w;
-    density *= smoothstep(0.,.14,age)*(1.-smoothstep(.58,1.,age));
-    density *= smoothstep(1.8,5.,length(xz));
-    if density < .012 {return empty;}
+    let pull = speed*local*(1.+.3*site.x);
+    let scoured = smoothstep(7.,12.,speed);
+    let lift = smoothstep(source.z-2.4,source.z+2.5,pull);
+    let cover = (1.-smoothstep(.05,.75,site.w)) * (.33+.67*smoothstep(-1.,-.15,site.x));
+    let front = smoothstep(.62,1.42,local);
+    // A hard wind crust has little to give at any one spot, but
+    // collects streamers from across the whole exposed fetch.
+    let hard = smoothstep(8.,13.,source.z);
+    let fetch = hard * smoothstep(5.,10.,speed) * smoothstep(-.24,.12,site.x);
+    let supply = min(1.,source.w*(1.05+.65*crest+10.*hard)+.88*scoured*smoothstep(.07,.18,source.w));
+    var density = supply*cover*max((.9+.22*fetch)*scoured,lift)*(.5+.64*front+.39*crest)*hip.w;
+    density *= smoothstep(0.,.17,age)*(1.-smoothstep(.64,1.,age));
+    density *= smoothstep(2.,5.,length(xz))*(1.-smoothstep(22.,35.,length(xz)));
+    // Part on the upwind shoulder and join again in the wake.
+    if rock.z > 0. {
+        let side = dot(source.xy-rock.xy,across)+.5*sin(seed*31.);
+        let width = rock.z+.32;
+        let turn = 1.-smoothstep(0.,width*2.4,abs(dot(xz-rock.xy,along)));
+        xz += across*turn*sign(side)*max(0.,width-abs(side));
+    }
     let off = xz-hip.xz;
     let part = dot(off,across);
-    let behindSkier = dot(off,along);
-    let gap = (1.-smoothstep(.12,1.,abs(part)))*(1.-smoothstep(.2,2.6,abs(behindSkier-.36)));
+    let gap = (1.-smoothstep(.16,1.15,abs(part)))*(1.-smoothstep(.1,2.4,abs(dot(off,along)-.36)));
     xz += across*gap*clamp(part*6.,-1.,1.)*.78;
-    density *= 1.-.78*gap;
+    density *= 1.-.84*gap;
     let y = driftHeight(xz);
-    // Carry some height off a lip. Fines settle slowly through the sheltered air.
-    let fall = max(0.,site.z-y-.24*distance);
-    let lee = min(2.3,fall)*(.35+.62*crest)*(1.-smoothstep(.45,1.,age));
-    let radius = .11+.16*seed + .105*lift + .34*lee;
-    let p = vec3f(xz.x,y+.06+radius*(.25+.17*curl)+lee,xz.y);
-    if straight(p).w < .5 {return empty;}
-    let right = normalize(frame.inverse[0].xyz);
-    let up = normalize(frame.inverse[1].xyz);
-    let slope = (driftHeight(xz+along*.65)-driftHeight(xz-along*.65))/1.3;
-    let v = vec3f(along.x,slope/(1.+lee),along.y);
-    let flow = vec2f(dot(v,right),dot(v,up));
-    let axis = normalize(flow+vec2f(.0001,0.));
-    let q = QUAD[i];
-    let lengthwise = radius + (1.1+.68*seed)*min(1.,length(flow));
-    let corner = p+(axis.x*right+axis.y*up)*lengthwise*q.x + (axis.x*up-axis.y*right)*radius*q.y;
-    let lit = openSun(p);
-    let color = snowLight(vec3f(0.,1.,0.),lit,0.,1.,.8)+through(p,lit);
-    let tile = vec2f(q.x*.64 + seed*37.,q.y*.7+seed*19.+curl*.09);
-    return Drift(onScreen(corner), q, tile, vec4f(air(p,color*1.29),density*.74));
+    // Hold a little height over a convex break in the slope.
+    let fall = max(0.,site.z-y-.35*max(0.,distance));
+    let lee = min(1.45,fall)*(.16+.73*crest)*(1.-smoothstep(.45,1.,age));
+    let radius = .21+.26*seed+.12*front+.32*lee+.13*hard;
+    let p = vec3f(xz.x,y+.16+radius*(.24+.18*curl)+lee,xz.y);
+    let view = normalize(-p);
+    let normal = normalize(cross(vec3f(along.x,0.,along.y),view) + vec3f(0.,.001,0.));
+    let corner = p + normal*radius*q.y;
+    let lit = terrainLight(p);
+    let color = snowLight(vec3f(0.,1.,0.),lit,0.,1.,.86) + through(p,lit);
+    let tile = vec2f(u*1.1+seed*37.,q.y*.30+seed*19.+curl*.065);
+    return Drift(onScreen(corner),vec2f(2.*u-1.,q.y),tile,vec4f(air(p,color*1.37),density));
 }
 
 @fragment fn drift_paint(t: Drift) -> @location(0) vec4f {
@@ -483,8 +503,8 @@ fn driftHeight(p: vec2f) -> f32 {
     let inside = saturate(1.-dot(t.uv,t.uv));
     let depthHere = .06/max(t.pos.z,.00001);
     let groundDepth = .06/max(textureLoad(zbuf,vec2i(t.pos.xy),0),.00001);
-    let alpha = t.tint.a * inside * inside * (.14+1.45*tex.x+.38*tex.y) * smoothstep(0.,.18,groundDepth-depthHere);
-    return vec4f(t.tint.rgb,1.)*min(.8,alpha);
+    let alpha = t.tint.a * inside * inside * (.08+1.07*tex.x+.24*tex.y) * smoothstep(0.,.26,groundDepth-depthHere);
+    return vec4f(t.tint.rgb,1.)*min(.68,alpha);
 }
 
 // Three fingers, each with a rolling nose, a tail of fines and skipping
