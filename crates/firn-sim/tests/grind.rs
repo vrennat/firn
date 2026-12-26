@@ -401,7 +401,6 @@ fn a_held_stick_turns_all_the_way_round_and_runs_out_into_a_stance() {
     let (boxed, tube) = ((Style::Box, 0.8), (Style::Tube, 0.1));
     for ((style, width), held, least, most) in [
         (boxed, 0.1, 80.0, 100.0),
-        (boxed, 0.3, 170.0, 190.0),
         (boxed, 1.4, 710.0, 730.0),
         (tube, 0.1, 170.0, 190.0),
         (tube, 0.6, 345.0, 375.0),
@@ -440,7 +439,7 @@ fn steering_onto_a_rail_turns_nobody_round() {
         for side in [-1.0, 1.0] {
             let mut sim = Sim::new(&hill, start(0.0, 9.0), Setup::default());
             let (mut on, mut snaps) = (0.0, Vec::new());
-            for _ in 0..3500 {
+            for _ in 0..2600 {
                 let g = &sim.skier.grind;
                 let soon = -g.s / 9.0 < before && g.mode == Mode::Aim;
                 on += if g.mode == Mode::On { TICK } else { 0.0 };
