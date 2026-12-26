@@ -587,15 +587,11 @@ fn losing_focus_or_the_pad_pauses_only_a_live_run() {
     assert_eq!(game.screen, Screen::Title);
 
     game.apply_command(UiCommand::DropTestHill);
-    game.settings.pause_on_focus_loss = false;
-    game.focus_lost();
-    assert_eq!(game.screen, Screen::Skiing);
     game.controller_lost();
     assert_eq!(game.screen, Screen::Pause);
     assert!(game.status_banner.is_some());
 
     game.apply_command(UiCommand::Resume);
-    game.settings.pause_on_focus_loss = true;
     game.focus_lost();
     assert_eq!(game.screen, Screen::Pause);
 }

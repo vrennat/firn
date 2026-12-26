@@ -669,7 +669,11 @@ impl GameSession {
         self.camera.reduced_motion = self.settings.reduced_motion;
         self.camera.shake = f64::from(self.settings.camera_shake);
         self.camera.curve = f64::from(self.settings.lens_curve);
-        self.render_cfg.glass = self.settings.lens_snow;
+        self.render_cfg.glass = if self.settings.reduced_motion {
+            0.0
+        } else {
+            1.0
+        };
         if let Some(player) = &mut self.replay_player {
             player.set_reduced_motion(self.settings.reduced_motion);
         }
@@ -738,9 +742,7 @@ impl GameSession {
 
     /// The window lost focus.
     pub fn focus_lost(&mut self) {
-        if self.settings.pause_on_focus_loss {
-            self.pause();
-        }
+        self.pause();
     }
 
     /// The controller being used to ski disappeared.

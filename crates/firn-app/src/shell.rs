@@ -404,8 +404,7 @@ impl Game {
         if let Some(net) = &mut self.net {
             self.session.company = Some(net.frame(&self.session, time));
             self.renderer.others = net.shown(&self.session);
-            let felt = self.session.settings.tracks == crate::settings::Tracks::Felt;
-            net.follow(&mut self.session.ride, felt);
+            net.follow(&mut self.session.ride, true);
         }
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {

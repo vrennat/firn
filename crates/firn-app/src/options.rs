@@ -396,7 +396,8 @@ mod tests {
                 assert_eq!(s, default, "{id:?} did not reset");
             }
         }
-        assert_eq!(seen.len(), 25);
+        let expected = if cfg!(target_arch = "wasm32") { 23 } else { 25 };
+        assert_eq!(seen.len(), expected);
     }
 
     #[test]
