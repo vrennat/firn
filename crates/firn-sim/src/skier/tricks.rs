@@ -550,6 +550,11 @@ impl Tricks {
         }
     }
 
+    /// Only turns about the long axis, with the hands free and the stick for it let go.
+    pub(crate) fn runs_out(&self) -> bool {
+        self.on && !self.asked[1] && self.hands.now.is_none() && self.mute[0] == 0.0
+    }
+
     /// Up for the balance of the body while a trick goes on.
     pub(super) fn up(&self) -> Option<DVec3> {
         self.on.then_some(self.up)

@@ -366,7 +366,12 @@ impl Skier {
         // Turning in the air. The parts together get no push from it.
         let middle = (self.com(), self.velocity());
         let given = hand.upper + hand.pelvis + hand.skis;
-        let mut turn = self.tricks.turns(self, given);
+        let mut turn = if grind.lines_up() {
+            // A turn off a rail that runs out into line. The stance for the rail does that.
+            [(DVec3::ZERO, DVec3::ZERO); 4]
+        } else {
+            self.tricks.turns(self, given)
+        };
         for (turn, body) in turn.iter_mut().zip(self.bodies()) {
             let ride = self.ride.turns(&self.tune.ride, body, middle);
             *turn = (turn.0 + ride.0, turn.1 + ride.1);

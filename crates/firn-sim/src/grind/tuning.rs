@@ -90,17 +90,18 @@ pub struct GrindTuning {
     /// Longest tap of the left stick, s. One that is over since before the rail has to
     /// be so far over on it, and for so long, s, to turn the skis on.
     pub hold: [f64; 3],
-    /// Right stick that counts as over to a side: at least so far, and this much of
-    /// what it is up or down. Seconds of it to step off, and after the start of a pop
-    /// when that picks its side.
-    pub aside: [f64; 2],
-    pub leave: f64,
-    pub pick: f64,
-    /// Upward speed of the body at the end of a pop, m/s, how long the push
-    /// may last, s, and the speed it gives to the side, m/s.
-    pub pop: [f64; 3],
-    /// The same for stepping off the side.
-    pub step_off: [f64; 2],
+    /// Upward speed of the body at the end of a pop, m/s, how long the push may last, s,
+    /// the least speed it gives to the side, m/s, the least upward one for each metre it
+    /// has to go there and 0.3 m more, 1/s, and the most to the side, m/s.
+    pub pop: [f64; 5],
+    /// The left stick picks the side of a pop if it is over for so long after the flick,
+    /// s, and comes over at the latest so long after it.
+    pub pick: [f64; 2],
+    /// Rail that is left, over the way a pop goes: up to the first it goes straight on,
+    /// from the second on all the way to the side.
+    pub short: [f64; 2],
+    /// Upward and sideways speed for getting down from a rail after a stop on it, m/s.
+    pub stopped: [f64; 2],
     /// Upward speed for swinging past straight on a narrow rail, m/s.
     pub skip: f64,
     /// Longest push of the legs for that, s.
@@ -167,11 +168,10 @@ impl Default for GrindTuning {
             hand: [260.0, 600.0],
             press: [0.35, 0.2],
             hold: [0.2, 0.6, 0.3],
-            aside: [0.5, 0.75],
-            leave: 0.22,
-            pick: 0.05,
-            pop: [3.0, 0.25, 1.5],
-            step_off: [1.6, 1.3],
+            pop: [3.0, 0.25, 1.5, 3.5, 3.2],
+            pick: [0.05, 0.12],
+            short: [0.6, 1.0],
+            stopped: [1.6, 1.3],
             skip: 1.6,
             tucks: 0.09,
             settle: 0.05,

@@ -24,13 +24,16 @@ pub(super) struct Turning {
     push: f64,
     far: f64,
     held: f64,
-    /// It was over before the skis touched the rail, and may only have steered.
+    /// It was over before the skis touched the rail, and may only have steered. It is not
+    /// even far over now.
     pub early: bool,
+    vague: bool,
     /// The stick has been held and turns the skis, and what it did still goes on.
     running: bool,
     spun: bool,
-    /// A turn went on over the end into the air.
+    /// A turn went on over the end into the air, and was let go there.
     pub carries: bool,
+    pub caught: bool,
     /// How far the body stays behind the skis to look along the rail, as a share of
     /// all it can, and how that changes, 1/s.
     pub lag: [f64; 2],
@@ -69,12 +72,14 @@ impl Turning {
     pub fn ready(&mut self) {
         self.goal = self.straight(self.goal);
         self.from = self.goal;
-        (self.push, self.running, self.spun, self.carries) = (0.0, false, false, false);
+        (self.push, self.running, self.spun) = (0.0, false, false);
+        (self.carries, self.caught) = (false, false);
     }
 
     /// A stick held on the way to a rail lays the skis across it, and that is all.
     pub fn approach(&mut self, t: &GrindTuning, stick: f64) {
         let [press, release] = t.press;
+        self.vague = fabs(stick) < t.hold[1];
         if fabs(stick) < release || stick * self.push < 0.0 {
             self.push = 0.0;
         }
@@ -116,7 +121,8 @@ impl Turning {
         if self.push != 0.0 {
             let [tap, clear, meant] = t.hold;
             self.far = clamp((far - press) / (0.95 - press), 0.0, 1.0);
-            self.held = if self.early && far < clear {
+            self.vague = far < clear;
+            self.held = if self.early && self.vague {
                 0.0
             } else {
                 self.held + dt
@@ -128,6 +134,16 @@ impl Turning {
             if fabs(sin(self.goal)) < 0.5 {
                 self.from = self.goal;
             }
+        }
+    }
+
+    /// The side the stick is over to, + left, 0 for none. One that is over since before
+    /// the rail, and not far, may only have steered.
+    pub fn side(&self) -> f64 {
+        if self.early && self.vague {
+            0.0
+        } else {
+            self.push
         }
     }
 
@@ -149,17 +165,18 @@ impl Turning {
         }
     }
 
-    /// The end is near, or a step to the side: straight, unless the stick still turns
+    /// The end is near, or a pop to the side: straight, unless the stick still turns
     /// them. A turn that runs out does so onward. A stick that came over just now may
     /// already steer for the snow behind the rail.
-    pub fn unwind(&mut self) {
+    pub fn unwind(&mut self, t: &GrindTuning) {
         if self.running {
             return;
         }
         self.held = 0.0;
         self.goal = if self.spun && fabs(self.rate) > 2.0 {
             let side = self.rate.signum();
-            side * PI * libm::ceil(self.goal * side / PI - 0.05)
+            let stop = 0.5 * self.rate * self.rate / t.swing[1];
+            side * PI * libm::ceil((self.yaw * side + stop) / PI - 0.05)
         } else {
             // A tap that came too late has a goal far from where the skis can stop.
             self.straight(self.yaw + 0.05 * self.rate)
@@ -175,6 +192,19 @@ impl Turning {
         self.goal = self.straight(self.goal);
         // A turn in the air counts from the way they last stood.
         cos(if self.carries { self.from } else { self.goal }) < 0.0
+    }
+
+    /// The stick is let go in the air with `time` seconds left to the snow. As on the rail
+    /// the turn runs out, but into line: onward, or the nearer way if that takes too long.
+    pub fn line_up(&mut self, t: &GrindTuning, time: f64) {
+        let side = if self.rate < 0.0 { -1.0 } else { 1.0 };
+        let on = side * PI * libm::ceil(self.yaw * side / PI - 0.05);
+        self.goal = if fabs(on - self.yaw) < t.swing[2] * time {
+            on
+        } else {
+            PI * libm::round(self.yaw / PI)
+        };
+        self.caught = true;
     }
 
     /// Moves the skis on, `straight` as long as the tails are over the lip.

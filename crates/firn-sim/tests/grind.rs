@@ -263,7 +263,7 @@ fn high(hill: &Garden, ride: &Ride) -> f64 {
 }
 
 #[test]
-fn a_pop_leaves_upward_and_the_right_stick_steps_off_its_side() {
+fn a_pop_leaves_upward_and_to_the_side_of_the_left_stick() {
     let hill = one(plan(Style::Box, 0.6, 14.0));
     let glide = ride(&hill, start(0.0, 9.0), |_, _| keys(0.0, 0.0));
     let pop = ride(&hill, start(0.0, 9.0), |s, _| keys(0.0, flick(s > 11.5)));
@@ -284,15 +284,32 @@ fn a_pop_leaves_upward_and_the_right_stick_steps_off_its_side() {
         assert!(a < b + 0.1, "{before}: {a} m/s with a pop, {b} without");
     }
 
-    for side in [-1.0, 1.0] {
-        let step = ride(&hill, start(0.0, 7.0), |_, _| {
-            keys(0.0, 0.0).with_body(0.0, side)
-        });
-        assert_eq!(step.exit, Some(Exit::Side), "{side}");
-        // Left is +x here, and the stick is negative to the left.
-        let x = step.snaps.last().unwrap().com.x;
-        assert!(step.stood() && -side * x > 0.5, "{side}: {x}");
+    // The stick is over from so long after the flick until so long after it, s. Two thumbs
+    // are never at once. Who pops in the last metre comes down past the end anyway.
+    for (at, from, to, exit, aside) in [
+        (0.6, -0.4, -0.06, Exit::End, false),
+        (0.6, -0.4, 0.3, Exit::Pop, true),
+        (0.6, -0.08, 0.1, Exit::Pop, true),
+        (0.6, 0.08, 0.2, Exit::Pop, true),
+        (1.4, -0.4, 0.3, Exit::Pop, false),
+    ] {
+        for side in [-1.0, 1.0] {
+            let run = ride(&hill, start(0.0, 9.0), |_, t| {
+                let over = (at + from..at + to).contains(&t);
+                keys(if over { side } else { 0.0 }, flick(t > at))
+            });
+            // Left is +x here, and the stick is negative to the left.
+            let x = -side * run.snaps.last().unwrap().com.x;
+            let right = run.exit == Some(exit) && (x > 0.6) == aside && x > -0.3;
+            let case = format!("{side} from {from} to {to} s at {at} s");
+            assert!(run.stood() && right, "{case}: {:?}, {x:.2} m", run.exit);
+        }
     }
+    // The right stick alone leaves no rail.
+    let held = ride(&hill, start(0.0, 9.0), |_, _| {
+        keys(0.0, 0.0).with_body(0.0, 1.0)
+    });
+    assert_eq!(held.exit, Some(Exit::End));
 }
 
 #[test]

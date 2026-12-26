@@ -106,7 +106,12 @@ impl Grind {
         let soon = self.turn.dot(f.left) * self.speed * self.speed;
         let inward = fmax(h, 0.5) * soon / gn;
         let to = self.slot + inward;
-        let side = path.dot(f.left) + t.side[0] * (to - aside) - t.side[1] * body_v.dot(f.left);
+        let side = if self.hop.is_some_and(|h| h.side != 0.0) {
+            // Off to the side the body goes along with the feet.
+            -t.side[0] * d.dot(f.left) - t.side[1] * dv.dot(f.left)
+        } else {
+            path.dot(f.left) + t.side[0] * (to - aside) - t.side[1] * body_v.dot(f.left)
+        };
 
         // Along: over the middle of both feet.
         let fore = t.fore[0] * (t.lead * fabs(sin(self.turning.yaw)) - d.dot(f.along))
