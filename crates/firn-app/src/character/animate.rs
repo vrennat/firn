@@ -935,9 +935,14 @@ impl Animator {
         }
         let turn_back = self.shoulder * smoothstep(0.18, 0.9, -path.z);
         self.shoulder_turn += (turn_back - self.shoulder_turn) * (1. - (-dt * 9.).exp());
+        // Load both poles with the chest, then open as the gloves
+        // pass the hips. The shoulders lead the wrists into the push.
+        let stroke = snapshot.control.stroke;
+        let press = smoothstep(0., 0.48, stroke) * (1. - smoothstep(0.55, 1.18, stroke));
         let posture = DVec3::new(
             ready
                 + rise * 0.35
+                + press * 0.21
                 + tuck * (0.42 - 0.65 * chest_pitch)
                 + self.torso_pitch_lag.pos
                 + folded.x
@@ -1114,7 +1119,6 @@ impl Animator {
 
         // --- 4. ARMS IK & POLES ---
         let carve_depth = smoothstep(0., 0.55, turn.abs()) * (1. - tuck);
-        let stroke = snapshot.control.stroke;
         let arm_bump_lag_y = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.85).clamp(-0.08, 0.08);
 
         // The grip and the shaft need different allowances. The skier
@@ -1190,7 +1194,7 @@ impl Animator {
             let reach = (-sign * balance).max(0.);
             let mut local_target = DVec3::new(
                 sign * (0.39 + 0.12 * reach),
-                -0.289 + 0.11 * sign * balance,
+                -0.289 + 0.075 * sign * balance,
                 0.374 + lead,
             );
             // At rest, bring the hands back over the pole tips and soften
@@ -1210,13 +1214,19 @@ impl Animator {
             local_target += DVec3::new(sign * 0.092, 0.055, -0.024) * powder_factor;
 
             if sign * turn < 0. {
-                local_target += DVec3::new(sign * 0.105, 0.08, -0.025) * carve_depth;
+                local_target += DVec3::new(sign * 0.095, 0.045, 0.015) * carve_depth;
             } else {
-                local_target += DVec3::new(sign * 0.055, 0.155, 0.04) * carve_depth;
+                local_target += DVec3::new(sign * 0.055, 0.085, 0.055) * carve_depth;
             }
 
             // Subtle next-turn hand prep matching the head glance.
             local_target.z += (self.glance_yaw.pos * sign * 0.12).clamp(-0.04, 0.05);
+
+            // In switch let the leading glove follow the look over
+            // the shoulder while the other one stays out for balance.
+            let look = self.shoulder_turn * sign;
+            local_target.z -= 0.085 * look;
+            local_target.x += sign * 0.065 * look.max(0.);
 
             // Fighting for balance on the snow.
             let flail = smoothstep(0.35, 1., effort) * balance.abs() * (1. - flight.aloft);
@@ -1224,11 +1234,14 @@ impl Animator {
                 let phase = t * 5.2 + if side_idx == 0 { 0.0 } else { 1.8 };
                 local_target += DVec3::new(
                     sign * (0.14 * flail + 0.05 * flail * phase.sin()),
-                    0.16 * flail + 0.07 * flail * (phase * 1.15).cos(),
-                    -0.06 * flail + 0.05 * flail * phase.cos(),
+                    0.075 * flail + 0.04 * flail * (phase * 1.15).cos(),
+                    0.03 * flail * phase.cos(),
                 );
             }
 
+            // Edge, counterbalance and recovery all ask for a raised
+            // glove. Spend one shared shoulder reach on those requests.
+            local_target.y = local_target.y.min(-0.10);
             local_target = flight.hand(&self.tuning.flight, side_idx, local_target, tip, t);
             local_target = slide::hand(&snapshot.grind, &self.tuning, sign, local_target, t);
 
@@ -1374,6 +1387,9 @@ impl Animator {
                 -0.62,
                 -0.74,
             )
+            // On approach drop the elbow under the glove so the wrist
+            // can come forward without folding across the jacket.
+            .lerp(DVec3::new(sign * 0.26, -1., -0.28), flight.approach())
             // In a tuck chest-forward points toward the snow. Keep elbows
             // outside the ribs as the hands come together under the chin.
             .lerp(DVec3::new(sign * 0.35, -0.80, 0.38), tuck);
