@@ -169,7 +169,7 @@ impl Scenario {
             egui::Event::Text("f".into()),
             egui::Event::Text("Snow lip felt catchy — élan".into()),
             egui::Event::Key {
-                key: Key::Enter,
+                key: egui::Key::Enter,
                 physical_key: None,
                 pressed: true,
                 repeat: false,
