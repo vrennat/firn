@@ -10,7 +10,7 @@ use crate::{
     wisps::Wisps,
 };
 use firn_sim::{air::Air, math::Pcg32, terrain::Terrain};
-use firn_world::scenery::{Model, Rope, Thing};
+use firn_world::scenery::{Haze, Model, Plume, Rope, Spot, Thing};
 use glam::{DVec2, DVec3, Vec3, Vec4};
 use std::{f64::consts::TAU, ops::Range};
 use wgpu::*;
@@ -197,8 +197,9 @@ impl Scenery {
             ground: None,
         }
     }
-    /// Takes over what stands on another hill, or on new snow.
-    pub fn place(&mut self, d: &Device, ride: &Ride) {
+    /// Takes over what stands on another hill, or on new snow. In a gale snow flies off the
+    /// `summits` around it.
+    pub fn place(&mut self, d: &Device, ride: &Ride, summits: &[DVec3]) {
         if self.ground.replace(ride.ground()) == Some(ride.ground()) {
             return;
         }
@@ -208,10 +209,21 @@ impl Scenery {
         self.flock.clear();
         self.lamps.clear();
         let Some(world) = ride.hill.world() else {
-            self.wisps.place(d, &[]);
+            self.wisps.place(d, vec![]);
             return;
         };
-        self.wisps.place(d, world.plumes());
+        let banner = |&top: &DVec3| {
+            let plume = Plume {
+                what: Haze::Spindrift,
+                at: Spot::At(top.x, top.z),
+                height: 0.,
+                size: 75.,
+            };
+            (plume, top)
+        };
+        let plumes = world.plumes().iter().cloned();
+        let plumes: Vec<_> = plumes.chain(summits.iter().map(banner)).collect();
+        self.wisps.place(d, plumes);
         let mut all = vec![];
         world.things(0., 0., 1e4, &mut |t| all.push(*t));
         self.show(&all);

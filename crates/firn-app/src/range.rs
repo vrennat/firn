@@ -7,7 +7,7 @@ use crate::{
     ride::{Hill, Ride},
 };
 use firn_sim::terrain::{SurfacePoint, Terrain};
-use glam::{Vec2, Vec3};
+use glam::{DVec3, Vec2, Vec3, Vec3Swizzles};
 use wgpu::{util::DeviceExt, *};
 
 fn ease(x: f32) -> f32 {
@@ -314,6 +314,29 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
     (vertices, indices)
 }
 
+/// The highest summits around, well apart, on a square grid of `vertices`.
+fn summits(vertices: &[[f32; 7]]) -> Vec<DVec3> {
+    let n = vertices.len().isqrt();
+    let middle = Vec3::from_slice(&vertices[n * n / 2]);
+    let mut tops: Vec<Vec3> = (n + 1..n * (n - 1) - 1)
+        .filter(|i| {
+            [1, n - 1, n, n + 1].iter().all(|d| {
+                vertices[i - d][1] < vertices[*i][1] && vertices[i + d][1] <= vertices[*i][1]
+            })
+        })
+        .map(|i| Vec3::from_slice(&vertices[i]))
+        .filter(|p| (3000. ..13000.).contains(&p.xz().distance(middle.xz())))
+        .collect();
+    tops.sort_by(|a, b| b.y.total_cmp(&a.y));
+    let mut chosen: Vec<Vec3> = vec![];
+    for top in tops {
+        if chosen.len() < 12 && chosen.iter().all(|c| c.xz().distance(top.xz()) > 1800.) {
+            chosen.push(top);
+        }
+    }
+    chosen.iter().map(|p| p.as_dvec3()).collect()
+}
+
 /// Where trees stop on a mountain, in steps of 10 m from 500 m below the tree
 /// line of the first one, for the forest painted on far ground.
 fn tree_line(mountain: &firn_world::Mountain) -> u8 {
@@ -326,6 +349,8 @@ pub struct Range {
     pipe: RenderPipeline,
     depth: RenderPipeline,
     pub mesh: Option<(Buffer, Buffer, u32)>,
+    /// Where a strong wind blows snow off, see `Scenery::place`.
+    pub summits: Vec<DVec3>,
     /// The ground and the sun the mesh was made for.
     made_for: (u64, Vec3),
 }
@@ -366,6 +391,7 @@ impl Range {
             pipe,
             depth,
             mesh: None,
+            summits: vec![],
             made_for: (0, Vec3::ZERO),
         }
     }
@@ -377,6 +403,7 @@ impl Range {
         self.made_for = made_for;
         let hill = &ride.hill;
         let (v, i) = grid(hill, sun);
+        self.summits = summits(&v);
         let upload = |contents, usage| {
             g.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some("high country"),
@@ -568,6 +595,25 @@ mod tests {
         assert!(field[n + 5] < 95.);
         assert!(field[n + 4] > 70.);
         assert!(field.iter().all(|v| (69.99..=120.01).contains(v)));
+    }
+    #[test]
+    fn summits_are_the_highest_and_well_apart() {
+        let n = 41;
+        let vertices: Vec<_> = (0..n * n)
+            .map(|i| {
+                let [x, z] = [i % n, i / n].map(|v| v as f32 * 600. - 12000.);
+                let peak = |px: f32, pz: f32, y: f32| y - 3. * Vec2::new(x - px, z - pz).length();
+                // One on the slope we ski, two too close together, and one alone.
+                let y = (peak(600., 0., 9000.).max(peak(6000., 0., 5000.)))
+                    .max(peak(6000., 1200., 4900.))
+                    .max(peak(-6000., 3000., 4000.));
+                [x, y, z, 0., 1., 0., 0.]
+            })
+            .collect();
+        let tops = summits(&vertices);
+        assert_eq!(tops[0], DVec3::new(6000., 5000., 0.));
+        assert_eq!(tops[1], DVec3::new(-6000., 4000., 3000.));
+        assert_eq!(tops.len(), 2);
     }
     #[test]
     fn drainage_cuts_channels_without_raising_outlet_or_editing_play_area() {

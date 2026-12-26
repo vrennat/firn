@@ -67,9 +67,9 @@ impl Wisps {
             count: 0,
         }
     }
-    pub fn place(&mut self, d: &Device, plumes: &[(Plume, DVec3)]) {
-        self.plumes = plumes.to_vec();
+    pub fn place(&mut self, d: &Device, plumes: Vec<(Plume, DVec3)>) {
         self.instances = buffer(d, 64 * plumes.len().max(1), BufferUsages::VERTEX);
+        self.plumes = plumes;
     }
     pub fn update(&mut self, q: &Queue, eye: DVec3, air: &Air, time: f64) {
         let mut list: Vec<(f32, [Vec4; 4])> = vec![];
@@ -82,6 +82,8 @@ impl Wisps {
                 // Each leans over as a gust gets to it. A light air even on a still day.
                 let wind = air.at(*foot, time);
                 if plume.what == Haze::Spindrift {
+                    // The wind is as fast on a summit, which is that much larger.
+                    path[2] *= (size / 3.).max(1.);
                     // It takes a wind to lift snow off a crest.
                     path[3] *= smoothstep(3., 9., wind.length()) as f32;
                     if path[3] == 0. {

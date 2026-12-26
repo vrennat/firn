@@ -717,7 +717,7 @@ impl Renderer {
         self.objects.place_flags(ride);
         self.objects.rails.place(&g.device, ride);
         self.objects.gates.place(&g.device, ride);
-        self.objects.scenery.place(&g.device, ride);
+        (self.objects.scenery).place(&g.device, ride, &self.ranges.summits);
         self.dye.place(g, ride);
         let aspect = w as f32 / h as f32;
         let vp = view.matrix(aspect);
