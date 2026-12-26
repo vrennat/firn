@@ -74,6 +74,42 @@ pub struct Header {
     /// Whether a fallen skier got up without a press. They did in older logs.
     #[serde(default = "by_themselves")]
     pub gets_up: bool,
+    /// Not in older logs.
+    #[serde(default)]
+    pub picture: Option<Picture>,
+}
+
+/// How the run was drawn when it began, to tell why frames were slow.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    /// Refreshes of the screen a second.
+    pub screen_hz: f64,
+    pub vsync: bool,
+    pub limit: crate::settings::FrameRate,
+    pub resolution: crate::settings::Resolution,
+    pub graphics: crate::settings::GraphicsTier,
+    pub fullscreen: bool,
+    /// Whether the Mac saves power, if it says.
+    pub low_power: Option<bool>,
+}
+
+impl Picture {
+    fn of(game: &GameSession) -> Option<Self> {
+        let goal = game.pacing?.goal;
+        let s = &game.settings;
+        Some(Self {
+            screen_hz: goal.refresh.recip(),
+            vsync: goal.sync,
+            limit: goal.limit,
+            resolution: s.resolution,
+            graphics: s.tier,
+            fullscreen: s.fullscreen,
+            #[cfg(target_os = "macos")]
+            low_power: Some(objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()),
+            #[cfg(not(target_os = "macos"))]
+            low_power: None,
+        })
+    }
 }
 
 fn by_themselves() -> bool {
@@ -206,6 +242,7 @@ impl RunLog {
             skier: sim.skier.tune.clone(),
             snow: sim.snow.clone(),
             gets_up: sim.falls.get_up,
+            picture: Picture::of(game),
         };
         let made = std::fs::create_dir_all(&self.dir).and_then(|()| {
             prune(&self.dir)?;
@@ -270,8 +307,14 @@ fn columns(out: &mut String) {
     for (name, _) in PARTS {
         let _ = write!(out, ",{name}_x,{name}_y,{name}_z");
     }
+    out.push_str(FRAMES);
     out.push('\n');
 }
+
+/// The last columns say how the picture before this one came about: the real time it
+/// stood, which `time` evens out, the work of the processor and the graphics chip, the
+/// time there was, all in ms, and its size as a share of the width of the window.
+const FRAMES: &str = ",frame_ms,cpu_ms,gpu_ms,room_ms,size";
 
 fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
     let s = &game.last_snapshot;
@@ -368,6 +411,12 @@ fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
         let p = at(bone) - s.com;
         let _ = write!(out, ",{:.3},{:.3},{:.3}", p.x, p.y, p.z);
     }
+    let p = game.pacing.as_ref();
+    let [frame, cpu, gpu, room] = p.map_or([0.0; 4], |p| {
+        [p.frame, p.work[0], p.work[1], p.room].map(|t| t * 1e3)
+    });
+    let size = p.map_or(1.0, |p| p.size);
+    let _ = write!(out, ",{frame:.2},{cpu:.2},{gpu:.2},{room:.2},{size:.3}");
     out.push('\n');
 }
 
@@ -797,6 +846,7 @@ mod tests {
                 skier,
                 snow: SnowTuning::default(),
                 gets_up: true,
+                picture: None,
             };
             let mut start = Start {
                 spawn: crate::net::tests::start(8.0),
@@ -1078,6 +1128,7 @@ mod tests {
                 skier: SkierTuning::default(),
                 snow: SnowTuning::default(),
                 gets_up: true,
+                picture: None,
             };
 
             damage(&mut header.snow);
