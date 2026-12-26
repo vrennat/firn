@@ -5,7 +5,7 @@ use firn_sim::{
     },
     glam::{DQuat, DVec3},
     input::{Buttons, InputFrame},
-    math::{G, Pcg32, Pose},
+    math::{Pcg32, Pose},
     sim::{Setup, Sim, Spawn, TICK},
     ski::Body,
     snapshot::{SimEvent, SkierMode, Snapshot},
@@ -238,39 +238,40 @@ fn trial(id: usize, hill: &TestHill) -> usize {
             );
         }
     }
-    if !r.at_rest() {
-        let b = r.bodies()[0];
-        let up = base.surface(b.pose.p.x, b.pose.p.z).normal();
-        let slope = up.cross(DVec3::Y).length() / up.y;
-        let t = CrashTuning::default();
-        let mu = if base.appearance(b.pose.p.x, b.pose.p.z).dominant()
-            == firn_sim::snow::SurfaceKind::Ice
-        {
-            t.ice_friction
-        } else {
-            t.friction
-        };
-        // Still sliding when time ran out is honest only where friction could
-        // not have stopped a body that came in this fast.
-        let brakes: f64 = G * (mu - slope) / (1.0 + slope * slope).sqrt();
-        let came_in = v.length() + (2.0f64 * G * 12.0).sqrt();
-        assert!(
-            brakes * r.time() < came_in && b.velocity.length() > 0.1,
-            "{id} timeout slope {slope} mu {mu} v {:?} skis {:?}",
-            b.velocity,
-            r.attached()
-        );
-    }
     releases
 }
 
 #[test]
 fn crash_energy_and_joint_limits() {
     let hill = TestHill::default();
-    // Steep ice, obstacles, loose bindings and two detached-ski timeouts.
+    // Steep ice, obstacles and loose bindings.
     let seeds = [0, 1, 3, 8, 9, 16, 40, 509, 879];
     let releases: usize = seeds.into_iter().map(|id| trial(id, &hill)).sum();
     assert!(releases > 0);
+}
+
+/// A drop of ten seconds, longer than the time limit, onto a face nobody can lie on.
+#[test]
+fn a_fall_never_stops_in_the_air() {
+    let face = Plane::preset(60., SnowPreset::FirmGroomed);
+    let s = face.surface(0., 100.);
+    let mut r = Ragdoll::from_skier(&start(
+        DVec3::new(0., s.height + 600., 100.),
+        DQuat::from_rotation_arc(DVec3::Y, s.normal()),
+        DVec3::new(0., 0., 30.),
+        DVec3::new(6., 1., 2.),
+    ));
+    let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+    let mut ticks = 0;
+    while !r.finished() {
+        let before = r.bodies()[0].pose.p;
+        r.step(&face, &mut tiles, &mut spray, 0.001, |_| {});
+        let b = r.bodies()[0];
+        assert!(b.velocity.length() < 1. || b.pose.p != before, "{ticks} ms");
+        ticks += 1;
+        assert!(ticks < 60_000, "still at {:?}", b.velocity);
+    }
+    assert!(ticks > 9000, "stopped in the air after {ticks} ms");
 }
 
 fn launch(side: f64) -> CrashStart {

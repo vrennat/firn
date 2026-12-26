@@ -171,13 +171,12 @@ impl Ragdoll {
             return Some(speed * t.keep);
         }
         let calm = speed < if self.asked { 2.5 } else { 0.8 };
-        let late = self.elapsed > self.tune.timeout;
-        (calm && self.rested > if self.asked { 0. } else { 0.25 } || late).then_some(0.)
+        (calm && self.rested > if self.asked { 0. } else { 0.25 } || self.late(2.5)).then_some(0.)
     }
 
     /// On the snow without rolling, and not flying.
     fn grown_calm(&self) -> bool {
-        self.elapsed > self.tune.timeout
+        self.late(2.5)
             || (self.grip > 0.5 && self.whole().spin.length() < if self.asked { 5. } else { 2.5 })
     }
 
