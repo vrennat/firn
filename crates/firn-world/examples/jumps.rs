@@ -1,111 +1,180 @@
-//! Skis straight at every jump with hands off and tells how it went:
-//! `cargo run --release --example jumps`. `PLACE` picks a mountain or park by the
-//! name of its file, `WEATHER` a preset and `PACE=12,18` sets the speeds 25 m
-//! above the lip, m/s.
-
-mod place;
-
-use std::sync::atomic::{AtomicUsize, Ordering};
+//! Skis every jump of every place four ways, gliding and in a tuck, without and with a
+//! pop, and tells how hard it came down: `cargo run --release -p firn-world --example jumps`.
+//! `PLACE=skyline,park` picks places by the names of their files, `WEATHER` a preset,
+//! `SKI=carver` other skis and `BAD=1` prints only the jumps that somebody does not stand.
+//!
+//! Each way shows the speed at the lip, m/s, the time in the air, s, how far that carries,
+//! m, the speed straight into the snow, m/s, and its share of what a skier stands, in
+//! percent. `FELL` is a crash.
+//!
+//! `LOG=file` skis flights of a real player over the biggest jump again: for each one line
+//! with a name, metres left of the lip and before it, speed, m/s, how far to the left they
+//! point, time in the air, and how it ended, and one line with the input of every tick from
+//! there on. Then twice more: letting go of the keys that turn them half a second before
+//! they would be down, and without those keys. `EARLY` is that half second.
 
 use firn_sim::input::InputFrame;
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
+use firn_sim::ski::SkiPreset;
 use firn_sim::skier::SkierTuning;
 use firn_sim::snow::SnowTuning;
-use firn_sim::terrain::Terrain;
 use firn_sim::weather::presets;
-use firn_world::{Jump, World};
+use firn_world::leaps::{Leap, Told, WAYS, leap, leaps, ride};
+use firn_world::park::trial::share;
+use firn_world::{World, mountains};
 use glam::DVec3;
 
 fn main() {
-    let list = |name: &str, all: &str| -> Vec<f64> {
-        let text = std::env::var(name).unwrap_or_else(|_| all.into());
-        text.split(',').filter_map(|v| v.parse().ok()).collect()
+    let set = |name: &str| std::env::var(name).ok();
+    let only = set("PLACE");
+    let places: Vec<_> = (mountains().iter())
+        .filter(|m| (only.as_ref()).is_none_or(|o| o.split(',').any(|id| id == m.id)))
+        .collect();
+    let weather: usize = set("WEATHER").and_then(|w| w.parse().ok()).unwrap_or(1);
+    let ski = match set("SKI").as_deref() {
+        Some("carver") => SkiPreset::Carver,
+        Some("powder") => SkiPreset::Powder,
+        _ => SkiPreset::AllMountain,
     };
-    let mountain = place::place();
-    let mut world = World::build(mountain).expect("mountain");
-    let preset = &presets()[list("WEATHER", "2")[0] as usize];
-    world.apply_conditions(preset, &SnowTuning::default());
-    let paces = list("PACE", "12,18");
-    println!("{}", preset.name);
-    let next = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let mut told: Vec<(usize, String, usize)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut mine = vec![];
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(jump) = mountain.jumps().get(i) else {
-                            return mine;
-                        };
-                        let (text, landed) = tell(&world, jump, mountain.lip(jump), &paces);
-                        mine.push((i, text, landed));
-                    }
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|w| w.join().expect("jump"))
-            .collect()
+    let bad = set("BAD").is_some();
+    let worlds = share(&places, |place| {
+        let mut world = World::build(place).expect("a world");
+        world.apply_conditions(&presets()[weather], &SnowTuning::default());
+        let jumps = leaps(&world);
+        (world, jumps)
     });
-    told.sort();
-    for (_, text, _) in &told {
-        println!("{text}");
+    if let Some(file) = set("LOG") {
+        return again(&file, &worlds);
     }
-    let landed: usize = told.iter().map(|t| t.2).sum();
-    println!("landed {landed} of {}", told.len() * paces.len());
+    let mut jobs: Vec<(usize, &Leap)> = Vec::new();
+    for (i, (_, jumps)) in worlds.iter().enumerate() {
+        jobs.extend(jumps.iter().map(|jump| (i, jump)));
+    }
+    let told: Vec<[Told; 4]> = share(&jobs, |(i, jump)| {
+        WAYS.map(|way| leap(&worlds[*i].0, jump, jump.from, way, ski))
+    });
+    println!(
+        "{:37} {}",
+        presets()[weather].name,
+        ["glide", "tuck", "glide and pop", "tuck and pop"]
+            .map(|w| format!("| {w:33}"))
+            .concat()
+    );
+    let mut fell = [0; 4];
+    let mut tight = [0; 4];
+    let mut last = usize::MAX;
+    for ((i, jump), told) in jobs.iter().zip(&told) {
+        if *i != last {
+            println!("{}", places[*i].name);
+            last = *i;
+        }
+        for (k, t) in told.iter().enumerate() {
+            fell[k] += usize::from(t.fell);
+            tight[k] += usize::from(!t.fell && t.share > 0.85);
+        }
+        if !bad || told.iter().any(|t| t.fell || t.share > 0.85) {
+            println!(
+                "  {:2} {:32} {}",
+                jump.line + 1,
+                jump.name,
+                told.map(|t| format!("| {}", one(&t))).concat()
+            );
+        }
+    }
+    println!(
+        "{} jumps. Fell {fell:?}, stood with less than 15 % to spare {tight:?}",
+        jobs.len()
+    );
 }
 
-/// One line on a jump, and how many of the tries stayed up.
-fn tell(
-    world: &World,
-    jump: &Jump,
-    ((x, z), (dx, dz)): ((f64, f64), (f64, f64)),
-    paces: &[f64],
-) -> (String, usize) {
-    let pitch = |a: f64, b: f64| {
-        let y = |d: f64| world.height(x + dx * d, z + dz * d);
-        ((y(a) - y(b)) / (b - a)).atan().to_degrees()
-    };
-    let mut text = format!(
-        "{} at {:4} {:6} {:.1} m  approach {:3.0}  lip {:3.0}  face {:3.0}  landing {:3.0}",
-        jump.line + 1,
-        jump.at,
-        format!("{:?}", jump.lip),
-        jump.height,
-        pitch(-45.0, -30.0),
-        pitch(-4.0, 0.0),
-        pitch(0.0, 4.0),
-        pitch(10.0, 40.0),
-    );
-    let mut landed = 0;
-    for speed in paces {
-        let spawn = Spawn {
-            x: x - dx * 25.0,
-            z: z - dz * 25.0,
-            heading: DVec3::new(dx, 0.0, dz),
-            speed: *speed,
-        };
-        let mut sim = Sim::with_tuning(world, spawn, Setup::default(), SkierTuning::default());
-        let (mut air, mut longest, mut high) = (0.0, 0.0_f64, 0.0_f64);
-        let mut fell = false;
-        for _ in 0..(6.0 / TICK) as usize {
-            sim.step(world, &InputFrame::default());
-            let light = sim.skier.skis.iter().all(|s| s.report.load <= 0.0);
-            air = if light { air + TICK } else { 0.0 };
-            longest = longest.max(air);
-            let p = sim.snapshot().com;
-            high = high.max(p.y - world.height(p.x, p.z) - 1.0);
-            if sim.fall().is_some() {
-                fell = true;
-                break;
-            }
+fn one(t: &Told) -> String {
+    format!(
+        "{:4.1} {:4.2} s {:3.0} m {:4.1} {:3.0} % {}",
+        t.speed,
+        t.air,
+        t.far,
+        t.into,
+        100.0 * t.share,
+        if t.fell { "FELL " } else { "     " }
+    )
+}
+
+/// Skis the flights of a log again over the jump called `JUMP`, or the Cannonball.
+/// `PACE` scales the speed, for a run-in that is faster than the one of the log.
+fn again(file: &str, worlds: &[(World, Vec<Leap>)]) {
+    let set = |name: &str| std::env::var(name).ok();
+    let name = set("JUMP").unwrap_or("Cannonball".into());
+    let pace = set("PACE").and_then(|p| p.parse().ok()).unwrap_or(1.0);
+    let mut all = worlds
+        .iter()
+        .flat_map(|(w, l)| l.iter().map(move |l| (w, l)));
+    let (world, jump) = all.find(|(_, l)| l.name.contains(&name)).expect("the jump");
+    let text = std::fs::read_to_string(file).expect("the flights");
+    let lines: Vec<&str> = text.lines().collect();
+    let early = set("EARLY").and_then(|p| p.parse().ok()).unwrap_or(0.5);
+    let pairs: Vec<&[&str]> = lines.chunks(2).collect();
+    let told = share(&pairs, |pair| {
+        let words: Vec<&str> = pair[0].split(' ').collect();
+        let n = |i: usize| words[i].parse::<f64>().expect("a number");
+        let mut inputs = Vec::new();
+        for part in pair[1].split(' ') {
+            let (many, rest) = part.split_once('*').expect("input");
+            let v: Vec<i64> = rest.split('/').map(|v| v.parse().unwrap()).collect();
+            let frame = InputFrame::from_log(&v).expect("input");
+            inputs.extend(std::iter::repeat_n(frame, many.parse().unwrap()));
         }
-        landed += usize::from(!fell);
-        let end = if fell { "FELL" } else { "ok" };
-        text += &format!("  | {speed:2.0} m/s: air {longest:3.1} s, {high:3.1} m, {end:4}");
+        let from = Spawn {
+            x: jump.lip.x + n(1),
+            z: jump.lip.z - n(2),
+            heading: DVec3::new(n(4), 0.0, (1.0 - n(4) * n(4)).sqrt()),
+            speed: pace * n(3),
+        };
+        let setup = Setup {
+            ski: SkiPreset::Carver,
+            wind: DVec3::new(2.05, 0.0, -2.55),
+            seed: 2002,
+            ..Setup::default()
+        };
+        let tune = SkierTuning {
+            size: 102.0.into(),
+            ..SkierTuning::default()
+        };
+        // Turns until so long after the lip, s.
+        let fly = |until: f64| {
+            let mut sim = Sim::with_tuning(world, from, setup, tune.clone());
+            let (mut inputs, mut since) = (inputs.iter(), 0.0);
+            ride(world, jump, &mut sim, |_, past| {
+                let mut input = inputs.next().copied().unwrap_or_default();
+                since += if past > 0.0 { TICK } else { 0.0 };
+                if since > until {
+                    (input.steer, input.stance) = (0, 0);
+                }
+                // A flip may begin before the lip, but not without the keys for it.
+                if until == 0.0 {
+                    input.stance = 0;
+                }
+                input
+            })
+        };
+        let plain = fly(0.0);
+        [fly(f64::INFINITY), fly(plain.air - early), plain]
+    });
+    let mut stood = [0; 3];
+    println!(
+        "{:51}| {:33}  turned   | {:33}  turned   | without turning",
+        "flight    then: lip  air  end", "now with the same keys", "and letting go in time"
+    );
+    for (pair, tries) in pairs.iter().zip(&told) {
+        let w: Vec<&str> = pair[0].split(' ').collect();
+        let mut row = format!(
+            "{:>7} s {:>9} {:>4} {:5} {:18}",
+            w[0], w[8], w[5], w[6], w[7]
+        );
+        for (n, t) in stood.iter_mut().zip(tries) {
+            *n += usize::from(!t.fell);
+            row += &format!("| {} {:5.0} {:5.0} ", one(t), t.turned[0], t.turned[1]);
+        }
+        println!("{row}");
     }
-    (text, landed)
+    println!("{} flights, stood {stood:?}", told.len());
 }

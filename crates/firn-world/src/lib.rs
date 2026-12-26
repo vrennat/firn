@@ -5,6 +5,7 @@ pub use firn_sim;
 pub mod course;
 mod generate;
 mod laps;
+pub mod leaps;
 mod markers;
 mod miniature;
 mod mountain;
