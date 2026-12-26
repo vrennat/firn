@@ -17,7 +17,7 @@ const ACROSS: u32 = 4;
 const STOPS: usize = 12;
 
 /// `rail-3` rides the fourth rail, `rail-3-1` with the second trick of the test
-/// bench. `ASIDE` and `AIM` are its errors, as there. `EYE=20,2` looks from 20
+/// bench. `ASIDE`, `AIM`, `SIDE`, `SWITCH` and `HOLD` are as there. `EYE=20,2` looks from 20
 /// degrees around the skier and 2 m farther up in place of the player's camera.
 /// `SPAN=-1,4` spreads the pictures evenly from 1 m before the rail to 4 m along
 /// it.
@@ -43,7 +43,10 @@ pub(super) fn run(
         pace: env("PACE").unwrap_or(1.),
         switch: env("SWITCH").is_some(),
         side: env("SIDE").unwrap_or(1.),
-        trick: *Trick::ALL.get(trick).ok_or("no such trick")?,
+        trick: match env("HOLD") {
+            Some(long) => Trick::Hold(long),
+            None => *Trick::ALL.get(trick).ok_or("no such trick")?,
+        },
         ..Entry::default()
     };
     let snow = Default::default();

@@ -21,6 +21,17 @@ pub fn gaze(grind: &GrindSnap, ahead: DVec3, head: DVec3) -> DVec3 {
     ahead.lerp(end - head, share(grind) * (1.0 - near))
 }
 
+/// Which shoulder to look back over, +1 for the left one. `way` is where the skier
+/// goes, seen from the hips. Turning on a rail they pass it from one to the other as
+/// soon as the end is clearly on that side.
+pub fn over(grind: &GrindSnap, shoulder: f64, way: DVec3) -> f64 {
+    if grind.stance > 0.5 && shoulder * way.x < -0.25 {
+        -shoulder
+    } else {
+        shoulder
+    }
+}
+
 /// Where a hand goes, seen from the chest. `sign` is +1 for the left one, `t` the
 /// time.
 pub fn hand(grind: &GrindSnap, tune: &CharacterTuning, sign: f64, usual: DVec3, t: f64) -> DVec3 {
@@ -28,7 +39,7 @@ pub fn hand(grind: &GrindSnap, tune: &CharacterTuning, sign: f64, usual: DVec3, 
     let across = smoothstep(0.3, 0.93, fabs(grind.yaw.sin()));
     // The arm on the side the rail runs to points along it, the other one trails
     // a little higher.
-    let leads = sign * grind.yaw < 0.0;
+    let leads = sign * grind.yaw.sin() < 0.0;
     let turned = if leads {
         DVec3::new(0.02, -0.05, 0.10)
     } else {

@@ -31,7 +31,7 @@ pub struct InputOptions {
     /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
     /// right stick. The same keys held since the snow go on as they were.
     pub aloft: bool,
-    /// Horizontal arrows can twist the skis through rail contact.
+    /// Horizontal arrows step off a rail instead of turning the camera.
     pub rail: bool,
 }
 
@@ -864,7 +864,7 @@ mod tests {
     }
 
     #[test]
-    fn rail_twist_does_not_turn_the_camera_or_start_a_flip() {
+    fn stepping_off_a_rail_does_not_turn_the_camera_or_start_a_flip() {
         let mut controls = test_controls(HashSet::from([ArrowRight, KeyW]));
         controls.note_air_keys(false, true);
         let (frame, look) = controls.axes_from(

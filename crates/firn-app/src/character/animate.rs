@@ -897,6 +897,7 @@ impl Animator {
             let looking = (self.head_local_q * DVec3::Z).x;
             self.shoulder = if looking.abs() > 0.2 { looking } else { path.x }.signum();
         }
+        self.shoulder = slide::over(&snapshot.grind, self.shoulder, path);
         let turn_back = self.shoulder * smoothstep(0.18, 0.9, -path.z);
         self.shoulder_turn += (turn_back - self.shoulder_turn) * (1. - (-dt * 9.).exp());
         let posture = DVec3::new(
@@ -1049,7 +1050,8 @@ impl Animator {
                 .dot(clamped_head_local)
                 .clamp(0., 1.)
                 .acos();
-        let head_alpha = head_alpha.min(6.0 * dt / arc.max(1e-6));
+        let quick = 6.0 + 6.0 * slide::share(&snapshot.grind);
+        let head_alpha = head_alpha.min(quick * dt / arc.max(1e-6));
         self.head_local_q = self
             .head_local_q
             .slerp(clamped_head_local, head_alpha)
