@@ -1,0 +1,289 @@
+id	title	group	snapshot	first	last	frames	source_hz	view	camera	ski	look	scenario	focus	notes
+cTruck	Truck Driver · late release	Updated captures	C	165	231	67	60	Inspection	feet,3,1.14,1.43	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,99	207	The knees trade sides for nine frames. At 207 knee spacing is −43.3 cm along the hip line while ankle spacing stays +24.7 cm. Compare the earlier release at this exact frame.
+cEarly	Truck Driver · early release	Updated captures	C	165	231	67	60	Inspection	feet,3,1.14,1.43	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,1.75	207	Identical approach and camera. The grab ends nine frames earlier. Both knees stay on their own sides and the landing scores Clean.
+cRear	Truck Driver · rear	Updated captures	C	180	229	50	60	Inspection	feet,-167,0.84,1.41	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,99	207	The jacket partially hides the reversal. Follow the blue and orange paths in the diagram to track the knees from behind.
+cTruckRide	Truck Driver · action camera	Updated captures	C	72	245	174	60	Action	action	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,99	207	The legs briefly disappear into each other under the jacket. Compare the front view and the early release with the same frame selected.
+cTruckGrab	Truck Driver · both boots	Updated captures	C	88	206	119	60	Inspection	feet,-82,1.0,1.54	All-mountain	Alpine Blaze	air,7,3,0,0,0,4,1.35	122	Both feet drift from the bindings during the hold. The larger offset reaches 18.6 cm.
+cXL	Late Truck Driver · XL table	Updated captures	C	182	250	69	60	Inspection	feet,0,0.86,1.75	All-mountain	Alpine Blaze	air,7,3,0,0,0,4,99	225	The XL table produces an even wider knee reversal, 48.2 cm along the hip line. Both boots also intersect from frames 221 to 228.
+cSafety	Late Safety · XL table	Updated captures	C	184	250	67	60	Inspection	feet,2,0.8,1.55	All-mountain	Alpine Blaze	air,7,3,0,0,0,1,99	224	Holding Safety until touchdown reverses the knees too. The peak here is 20.7 cm.
+cMute	Mute 360 · sleeve and boot	Updated captures	C	94	185	92	60	Inspection	pair,37,0.7,1.4,16,23	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,2,1.20	124	Follow the raised left ski through the right sleeve and trouser leg. The left ankle is 34.1 cm from its expected position on the attached binding at frame 128. The game awards Clean.
+cOther	Mute 360 · opposite angle	Updated captures	C	94	185	92	60	Inspection	pair,-127,0.47,1.72,16,23	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,2,1.20	128	Track the reaching glove separately from the forearm. The glove is near the ski, but the sleeve and boot pass through it.
+cMuteRide	Mute 360 · action camera	Updated captures	C	70	247	178	60	Action	action	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,2,1.20	214	
+cStraight	Straight Mute · boot	Updated captures	C	87	198	112	60	Inspection	pair,-93,0.5,1.45,23,16	All-mountain	Alpine Blaze	air,7,3,0,0,0,2,1.35	129	Removing the spin still leaves a 29.9 cm ankle offset. The ski intersects the right sleeve for 59 frames, just under a second.
+cRock	Rock impact and moving recovery	Updated captures	C	61	221	161	60	Inspection	fixed,84,0.9,3.55	All-mountain	Alpine Blaze	rock	85	The boulder swallows the hips and thighs. Torso and boots protrude from opposite faces. The overlap is visible from the Action camera too.
+cRockRide	Rock impact · action camera	Updated captures	C	58	243	186	60	Action	action	All-mountain	Alpine Blaze	rock	85	The same collision in gameplay view. Continue to 186 for the separate ski snap as the skier gets up.
+cRise	Recovery · skis and bindings	Updated captures	C	172	216	45	60	Inspection	feet,62,1.8,1.58	All-mountain	Alpine Blaze	rock	194	Step once from 186 to 187. The attached left ski turns 151° as the skier gets up. Seven frames later both ankles are 44.6 cm from their attached positions.
+cRiseFront	Recovery · front	Updated captures	C	165	225	61	60	Inspection	fixed,12,1.3,2.54	All-mountain	Alpine Blaze	rock	187	The skis reset in a single frame while the body is still finishing the rise. Neither binding releases.
+cCork	Recovery · off-axis backflip	Updated captures	C	292	362	71	60	Inspection	feet,-88,1.54,1.57	All-mountain	Alpine Blaze	air,7,3,1,-1,0.95	332	A moving recovery after an off-axis backflip leaves the right ankle almost 49 cm from its expected position on the ski.
+cRail	Rainbow rail · fall and rest	Updated captures	C	64	277	214	60	Inspection	fixed,-75,1.0,3.22	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	232	A failed entry folds the skier over the rainbow rail. The helmet and left boot remain intersecting the rail after the body comes to rest. No recovery input was given in this test.
+cRailHead	Rainbow rail · helmet	Updated captures	C	127	247	121	60	Inspection	joint,97,2.7,1.74,5	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	226	The helmet meets the rail again as the skier slides to a stop. The contact persists to the last sampled pose, frame 606.
+cRailRest	Rainbow rail · top view	Updated captures	C	139	271	133	60	Inspection	fixed,116,4.5,3.1	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	222	The last pose has the left leg, boot and helmet intersecting the rail geometry. The animation settles in that position.
+cRailRide	Rainbow rail · action camera	Updated captures	C	78	265	188	60	Action	action	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	97	
+cRailStop	Rainbow rail · six seconds later	Updated captures	C	575	606	32	60	Inspection	joint,-28,3.7,1.6,5	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	606	Six seconds after settling, the helmet and boot still intersect the rail. This idle crash pose was recorded without an attempt to stand.
+cDrop	Steep drop · boots	Updated captures	C	115	168	54	60	Inspection	feet,-4,3.5,1.52	All-mountain	Alpine Blaze	drop	146	The skis overlap shortly after touchdown. The boots merge for ten frames and the ankle centers come within 5.5 cm.
+cMog	Moguls · merged boots	Updated captures	C	161	239	79	60	Inspection	feet,3,3.2,1.46	All-mountain	Alpine Blaze	moguls,12,42,-0.65	208	On this bump, the boots intersect for 13 frames and the ankle centers close to 4.9 cm. Each foot follows its own ski. The skis themselves are passing through one another.
+cMogRide	Moguls · action camera	Updated captures	C	115	259	145	60	Action	action	All-mountain	Alpine Blaze	moguls,12,42,-0.65	238	
+cMogClear	Moguls · opposite start offset	Updated captures	C	161	239	79	60	Inspection	feet,3,3.2,1.46	All-mountain	Alpine Blaze	moguls,12,42,0.65	208	The start moves from −65 cm to +65 cm relative to the lane center, with the same speed and downhill position. This line avoids the overlap.
+cPlow	Wedge · ski tips	Updated captures	C	110	245	136	60	Inspection	joint,170,19.5,0.88,26	All-mountain	Alpine Blaze	brake	219	The tips pass through one another on groomed snow. The crossing is clearest just after releasing the brake. The ankles stay separated.
+cPlowWide	Wedge · rear	Updated captures	C	60	252	193	60	Inspection	fixed,165,8.4,2.85	All-mountain	Alpine Blaze	brake	60	
+cReverse	Wedge · reverse tails	Updated captures	C	110	163	54	60	Inspection	joint,-7,16,0.98,20	All-mountain	Alpine Blaze	reverse,14,44,0,-1	143	Braking in switch brings the tails through each other. The overlap lasts ten frames.
+cSpin	720 · collapse on touchdown	Updated captures	C	246	292	47	60	Inspection	feet,-53,3.25,1.76	All-mountain	Alpine Blaze	air,9,1,1,0,3.2,0,0,1,0.05,1.15	274	The skier sits across the skis during the collapse of a 720. The left foot is 57 cm out of registration at 274, five frames before crash mode.
+cCrush	Frontflip bail · lost foot contact	Updated captures	C	249	311	63	60	Inspection	feet,-76,2.48,1.95	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.15,0,6	273	During a failed frontflip, the legs cut through the slope. Both bindings are still attached when the left and right ankle offsets reach 74 and 68 cm. The first release comes 13 frames later.
+cCrush2	Frontflip bail · other side	Updated captures	C	235	312	78	60	Inspection	fixed,52,2.12,2.71	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.15,0,6	273	Look along the ski tops as the shins and boots drop out of sight. Switch angles to follow the binding positions.
+cDouble	Clean double backflip	Updated captures	C	72	315	244	60	Inspection	fixed,-105,0.81,2.96	All-mountain	Alpine Blaze	air,9,1,0,-1,2.4,0,0,1,0.05,1.15	270	The left knee goes from 10.6° to 69.1° of bend in one frame and its center moves 26.9 cm relative to the pelvis. This landing scores Clean.
+cFold	Frontflip · knees and helmet	Updated captures	C	104	182	79	60	Inspection	pair,70,0.42,1.36,5,15	All-mountain	Alpine Blaze	air,7,2,0,1,1.20	143	At full tuck the knees disappear into the helmet. The left leg intersects the head or helmet mesh for 45 frames during this clean frontflip.
+cFlip	Frontflip · touchdown	Updated captures	C	174	235	62	60	Inspection	feet,4,0.97,1.6	All-mountain	Alpine Blaze	air,7,2,0,1,1.20	205	The landing adds 58° of knee bend in one frame. The trousers merge and the knee centers close to 3.1 cm at frame 205.
+cBack	Backflip · touchdown	Updated captures	C	172	228	57	60	Inspection	fixed,81,0.91,2.75	All-mountain	Alpine Blaze	air,7,2,0,-1,0.80	198	The left knee bends from 10.5° to 60° in one frame. Compare the straight jump and the double rotation.
+cBail	Backflip bail · pole	Updated captures	C	163	238	76	60	Inspection	fixed,-178,1.45,3.42	All-mountain	Alpine Blaze	air,7,2,0,-1,1.38	200	The left pole tip moves 1.13 m relative to the pelvis in one frame. The grip moves 11 cm. This is immediately before crash mode begins.
+cStop	Hard stop · pole and boot	Updated captures	C	32	99	68	60	Inspection	fixed,37,1.92,2.32	All-mountain	Alpine Blaze	hardstop	63	The left shaft slices through the trouser leg and boot in a hard stop. The boot intersection lasts 14 frames.
+cSwitch	Switch · pole sweep	Updated captures	C	32	87	56	60	Inspection	fixed,48,2.3,2.36	All-mountain	Alpine Blaze	switch	52	The left shaft hits one leg and then sweeps through the other in the pivot to switch.
+cTail	Tail · reach and pole	Updated captures	C	92	188	97	60	Inspection	fixed,-108,1.05,2.85	All-mountain	Alpine Blaze	air,7,3,0,0,0,3,1.35	139	The right hand moves 26.6 cm relative to the pelvis from 104 to 105. The right pole then cuts through the ski at 110–118 and 123–170.
+cHalf	Halfmoon · boots	Updated captures	C	450	530	81	60	Inspection	legs,-12,3.4,1.35	Powder	Alpine Blaze	Halfmoon	485	The two boots and skis briefly read as one. The replay has 2.5 cm between ankle centers. The original log has 1.94 cm at 8.103 seconds. Watch their lateral order as the skis separate.
+cTop	Halfmoon · ski crossing	Updated captures	C	450	530	81	60	Inspection	legs,20,11,2.45	Powder	Alpine Blaze	Halfmoon	485	Watch the two sets of bindings converge and cross as the skier exits the curved wall.
+cView	Halfmoon · action camera	Updated captures	C	426	562	137	60	Action	action	Powder	Alpine Blaze	Halfmoon	426	
+cPow	Mountain run · boots in powder	Updated captures	C	551	619	69	60	Inspection	legs,12,2.9,1.7	Powder	Alpine Blaze	Run C	590	Powder hides much of this second case. The recorded ankle centers were 4.41 cm apart at 9.848 seconds. The overlap comes before the fall.
+cPole	Mountain run · helmet and shaft	Updated captures	C	5085	5210	126	60	Inspection	joint,74,3.45,1.33,5	Powder	Alpine Blaze	Run A	5150	The right pole runs through the helmet for 1.35 seconds as the skier lies in the snow. Follow the shaft from the glove to the pole tip.
+cCamera	Helmet view · inversion	Updated captures	C	77	226	150	60	Helmet	helmet	All-mountain	Alpine Blaze	air,7,2,0,-1,0.80	127	The skis sweep across the Helmet camera with translucent pieces of equipment. Some fading and a stabilized horizon are intentional. The distracting fragments are view-specific.
+cChest	Chest view · folded legs	Updated captures	C	77	219	143	60	Chest	chest	All-mountain	Alpine Blaze	air,7,3,0,0,0,4,1.35	146	Near the Chest camera the sleeves fade with hard boundaries and the folded legs have open-looking edges. Compare the external view of the grab.
+cTuck	Tuck · pole clearance	Updated captures	C	34	188	155	60	Inspection	joint,-159,3.65,1.68,2	All-mountain	Alpine Blaze	tuck,18	96	Both pole shafts pass through the jacket in the tuck. The left one stays inside it for more than a second.
+cPush	Push · pole plant	Updated captures	C	15	184	170	60	Inspection	fixed,100,0.78,2.69	All-mountain	Alpine Blaze	push	52	The pole tips slide along the snow. During the first push the left tip moves 69 cm backwards as the pelvis moves 50 cm forwards. A regular edge plant looks steadier.
+cPipe	Halfpipe · pole through legs	Updated captures	C	497	630	134	60	Inspection	fixed,28,2.2,2.55	All-mountain	Alpine Blaze	pipe,1	567	The right shaft travels through the folded legs as the skier turns back into the halfpipe.
+cTurn	Linked turns · pole plant	Updated captures	C	19	246	228	60	Inspection	path,-18,0.91,2.75	All-mountain	Alpine Blaze	turn	80	Compare this short, planted edge change with the longer slide during a double push.
+cAir	Straight jump · medium gap	Updated captures	C	68	228	161	60	Inspection	fixed,-47,0.88,2.74	All-mountain	Alpine Blaze	air,6,1,0,0	179	The same knee change appears on the straight medium jump, with a smaller step from 13.6° to 51.7° of bend.
+cCross	Four grabs · transitions	Updated captures	C	68	324	257	60	Inspection	fixed,-68,1.12,2.68	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.3,0,1	198	Four grabs in one jump. Watch the raised ski and the hand changing targets. The last change sends the ski into the jacket. The landing later scores Clean.
+cHeld191	Truck Driver · held through 191	Timing and close-ups	C	184	219	36	60	Inspection	feet,3,1.14,1.43	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,1.783333	205	The last held frame is 191. The knees stay about 27 cm apart or wider along the hip line in the first 20 landing frames. Compare a one-frame delay.
+cHeld192	Truck Driver · held through 192	Timing and close-ups	C	184	219	36	60	Inspection	feet,3,1.14,1.43	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,1.800000	205	Delaying the release by one frame changes this landing to Sketchy. The lower legs overlap and the knees reverse for two frames, reaching −1.9 cm.
+cHeld194	Truck Driver · held through 194	Timing and close-ups	C	184	219	36	60	Inspection	feet,3,1.14,1.43	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,1.833333	206	Two more frames of holding the grab bring the knee reversal to 23.0 cm. The boots intersect on 205 and 206.
+cBailSide	Backflip bail · both poles	Timing and close-ups	C	186	213	28	60	Inspection	fixed,86,1.4,3.58	All-mountain	Alpine Blaze	air,7,2,0,-1,1.38	199	The right tip jumps 1.06 m in one frame and the left tip jumps 1.13 m in the next. The grips move only 4.8 and 11.4 cm respectively. All four distances are relative to the pelvis.
+cRisePole	Recovery · pole tip	Timing and close-ups	C	184	212	29	60	Inspection	fixed,-94,1.1,3.04	All-mountain	Alpine Blaze	rock	196	The right pole tip moves 82 cm relative to the pelvis in one frame. Its grip moves less than half a centimetre.
+cRailLine	Rainbow rail · at rest	Timing and close-ups	C	182	249	68	60	Inspection	pair,150,2.8,2.14,5,16	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	232	Look across the rail at the left boot and helmet. They intersect the rail even at rest. Switch to the later clip to see the same pose six seconds on.
+cRailShoe	Rainbow rail · boot at rest	Timing and close-ups	C	175	242	68	60	Inspection	joint,22,4.2,1.13,16	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	232	The left trouser leg and boot intersect the rail as the skier comes to rest. The first contact of this sustained boot overlap is frame 197.
+cMGrab	Mute 360 · forearm	Timing and close-ups	C	104	173	70	60	Inspection	pair,-105,1.5,1.05,16,23	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,2,1.20	120	The left ski cuts through the right sleeve, then the two boots merge. The sleeve intersection continues after the grab input ends.
+cDeep	Double backflip bail · side	Timing and close-ups	C	254	299	46	60	Inspection	fixed,-101,0.88,3.2	All-mountain	Alpine Blaze	air,9,1,0,-1,3.2,0,0,1,0.05,1.15	280	The legs drop below the surface as the skis ride up against the jacket. Step from 282 to 283 to see the legs snap back toward the skis.
+cDeepBoot	Double backflip bail · missing boots	Timing and close-ups	C	264	297	34	60	Inspection	feet,49,2.75,2.16	All-mountain	Alpine Blaze	air,9,1,0,-1,3.2,0,0,1,0.05,1.15	280	Both boots disappear under the snow while the skis remain visible. The right ankle is 78.2 cm from its attached position at 280. The crash starts at 283 and the first binding releases at 335.
+cSlip	Halfpipe 540 · crossed skis	Timing and close-ups	C	636	719	84	60	Inspection	legs,-1,3,1.54	All-mountain	Alpine Blaze	pipe,1,2,1,0,0.77	671	After the wall 540, both skis and both boots intersect at 667–676 and again at 708. The ankle centers come within 2.5 cm even as each foot tracks its own ski.
+cSlipRide	Halfpipe 540 · action camera	Timing and close-ups	C	622	719	98	60	Action	action	All-mountain	Alpine Blaze	pipe,1,2,1,0,0.77	671	The jacket, view angle and snow make the crossed skis much harder to see during play. Compare the close-up at 671.
+cFlail	Rainbow rail · crash transition	Timing and close-ups	C	90	144	55	60	Inspection	fixed,134,2.21,3.4	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	116	The left hand jumps 70 cm relative to the pelvis on 111. As crash mode starts at 116 the head turns 104° in world space and the right hand moves 1.21 m relative to the pelvis. The whole body is rotating.
+cAxis	Off-axis 540 · crash transition	Timing and close-ups	C	261	301	41	60	Inspection	fixed,70,1.35,3.2	All-mountain	Alpine Blaze	air,9,1,-1,1,1.58,0,0,1,0.05,1.15	282	The chest pitches back and the body turns white with snow at the start of the crash. The head turns 82° in one frame. The right hand moves 88 cm relative to the pelvis.
+cTwist	Double backflip 180 · head and knees	Timing and close-ups	C	108	250	143	60	Inspection	pair,-32,1.21,1.87,5,18	All-mountain	Alpine Blaze	air,9,1,1,-1,3.2,0,0,1,0.05,1.15	151	The right leg intersects the head or helmet for 109 consecutive frames during this twisting double backflip. From 143 to 215 both legs intersect it.
+cRelay	Tail to Truck Driver · binding	Timing and close-ups	C	172	232	61	60	Inspection	pair,85,0.7,1.99,2,30	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.3,0,1	204	During the transfer, the right ski goes through the jacket for ten frames. The right ankle is 27.4 cm from its target at 204.
+dShort	Carver · gaps in both skis	Ski contact on groomed snow	D	33	93	61	60	Inspection	feet,-108,9,2.20	Carver	Alpine Blaze	Carver:glide	60	Groomed snow cuts across both skis near their tips and tails throughout the glide. The top surfaces dip below the slope at all four ends. Compare the same approach on All-mountain and Powder skis.
+dMid	All-mountain · same glide	Ski contact on groomed snow	D	33	93	61	60	Inspection	feet,-108,9,2.20	All-mountain	Alpine Blaze	glide	60	Same groomed lane, start and input. The All-mountain skis stay visibly continuous in this glide.
+dLong	Powder · same glide	Ski contact on groomed snow	D	33	93	61	60	Inspection	feet,-108,9,2.20	Powder	Alpine Blaze	Powder:glide	60	These Powder skis stay visibly continuous on the same groomed glide.
+dCarveRide	Carver glide · action camera	Ski contact on groomed snow	D	28	144	117	60	Action	action	Carver	Alpine Blaze	Carver:glide	60	The ends of the Carvers look like two small detached pieces behind the skier. Compare the overhead angle and the low ski camera.
+dCarveSki	Carver glide · ski height	Ski contact on groomed snow	D	39	131	93	60	Ski height	ski	Carver	Alpine Blaze	Carver:glide	60	At ski height the bands of exposed snow are easiest to see immediately in front of the upturned tails.
+dCarveUp	Carver · after braking	Ski contact on groomed snow	D	195	261	67	60	Inspection	feet,-112,8,2.16	Carver	Alpine Blaze	Carver:brake	239	When the skis flatten, the tips pull apart but the snow cuts across both skis. The same gaps appear without braking.
+dTips	Carver tips · braking	Carver checks	D	177	243	67	60	Inspection	joint,170,19.5,0.88,26	Carver	Alpine Blaze	Carver:brake	219	The Carver tips intersect at 212–228. Watch them separate, then look for the white bands of groomed snow across both shovels.
+dTails	Carver tails · switch braking	Carver checks	D	106	166	61	60	Inspection	joint,-7,16,0.98,20	Carver	Alpine Blaze	Carver:reverse,14,44,0,-1	156	The tails stay separate in this switch brake. The groomed surface hides strips of both skis as they flatten.
+dSpin	Carver pivot · enter switch	Carver checks	D	23	95	73	60	Inspection	fixed,-40,1.8,2.82	Carver	Alpine Blaze	Carver:switch	88	The left pole sweeps through both legs during the pivot. At 88, snow separates both ends of each ski from the middle.
+dBump	Carver boots · bumps	Carver checks	D	171	251	81	60	Inspection	feet,3,3.2,1.56	Carver	Alpine Blaze	Carver:moguls,12,42,0.65	208	The boots remain separate here. This is the positive 65 cm offset line through the bumps. Compare the same line on All-mountain skis and the offset to the other side.
+dLook0	Alpine Blaze · turns	Outfits in motion	D	39	128	90	60	Inspection	joint,-140,1.34,1.41,2	All-mountain	Alpine Blaze	turn	83	
+dLook1	Glacier Surge · frontflip	Outfits in motion	D	104	185	82	60	Inspection	pair,115,1,1.87,5,1	All-mountain	Glacier Surge	air,7,2,0,1,1.20	144	The left leg intersects the head or helmet from 124 through 166. The right leg joins it at 128.
+dLook2	Crimson Summit · rise	Outfits in motion	D	136	225	90	60	Inspection	joint,-111,1.5,1.86,2	All-mountain	Crimson Summit	rock	187	The left ski turns 151° in one frame at 187. The larger ankle offset reaches 43.7 cm at 194.
+dLook3	Afterglow · late hold	Outfits in motion	D	163	231	69	60	Inspection	feet,6,1.26,1.73	All-mountain	Afterglow	air,7,2,0,0,0,4,99	207	The knees reverse at 202–211 and peak at −44.4 cm. The boots overlap for eight frames.
+dLook4	Larch · Mute	Outfits in motion	D	98	196	99	60	Inspection	fixed,-52,1.1,2.64	All-mountain	Larch	air,7,3,0,0,0,2,1.35	129	The ski passes through the right sleeve during the straight Mute. The larger ankle offset reaches 29.0 cm.
+dLook5	Whiteout · frontflip	Outfits in motion	D	104	185	82	60	Inspection	pair,-129,1.3,1.93,5,1	All-mountain	Whiteout	air,7,2,0,1,1.20	145	The knees cut into the head or helmet near the middle of the rotation.
+dLook6	Speedline · pivot	Outfits in motion	D	26	109	84	60	Inspection	joint,75,1.2,1.62,2	All-mountain	Speedline	switch	54	The left pole contacts the left leg at 51–54 and the right leg at 57–61.
+dLook7	Tidewater · late hold	Outfits in motion	D	163	231	69	60	Inspection	feet,6,1.26,1.73	All-mountain	Tidewater	air,7,2,0,0,0,4,99	207	The light trousers make the two legs merging easy to see. Lateral knee spacing reaches −44.8 cm.
+dLook8	Lodge Classic · tuck	Outfits in motion	D	48	165	118	60	Inspection	joint,-113,1.6,1.47,2	All-mountain	Lodge Classic	tuck,18	105	Both shafts intersect the back of the coat from 67 to the last sampled frame. Watch the near shaft disappear into the fabric.
+dLook9	Arcade · rise	Outfits in motion	D	138	218	81	60	Inspection	fixed,48,1.3,2.68	All-mountain	Arcade	rock	187	Step once from 186. The attached ski changes direction in a single frame. The larger ankle offset reaches 45.1 cm.
+rock	Rock impact and recovery	Crashes and recovery	A	53	282	230	60	Inspection	fixed,-73,1.65,2.98	All-mountain	Alpine Blaze	rock	80	
+rockfront	Rock recovery from the front	Crashes and recovery	A	174	220	47	60	Inspection	fixed,12,1.3,2.25	All-mountain	Alpine Blaze	rock	188	The ski changes direction in one frame. The legs continue to rise over the next several frames. Both bindings stay attached.
+rockboots	Attached skis on recovery	Crashes and recovery	A	182	213	32	60	Inspection	feet,62,1.8,1.58	All-mountain	Alpine Blaze	rock	195	Step once from 187 to 188. The attached left ski turns 151° as the skier gets up. Seven frames later both ankles are about 45 cm from their expected positions on the bindings.
+push	Three pole pushes	Turns and stance	A	14	197	184	60	Inspection	side,-65,0.52,2.44	All-mountain	Alpine Blaze	push	33	
+turn	Linked turns and edge plants	Turns and stance	A	15	254	240	60	Inspection	path,-18,0.91,2.75	All-mountain	Alpine Blaze	turn	83	
+edges	Hard changes of edge	Turns and stance	A	5	237	233	60	Inspection	fixed,161,1.51,2.97	All-mountain	Alpine Blaze	edges	103	
+tuck	Enter and release a tuck	Turns and stance	A	10	219	210	60	Inspection	side,-62,0.65,2.37	All-mountain	Alpine Blaze	tuck,18	10	
+stance	Flexion, extension and lean	Turns and stance	A	10	326	317	60	Inspection	side	All-mountain	Alpine Blaze	stance	10	
+balance	Fore–aft balance	Turns and stance	A	15	213	199	60	Inspection	path,158,1.8,2.82	All-mountain	Alpine Blaze	balance	116	
+hop	Small hop	Turns and stance	A	12	167	156	60	Inspection	side,-63,0.6,2.58	All-mountain	Alpine Blaze	hop	103	
+brake	Wedge to a stop	Braking and switch	A	10	258	249	60	Inspection	front,-11,0.65,2.75	All-mountain	Alpine Blaze	brake	10	
+stop	Hard stop	Braking and switch	A	17	208	192	60	Inspection	fixed,-52,1.1,2.85	All-mountain	Alpine Blaze	hardstop	17	
+switch	First pass · pivot	Braking and switch	A	8	231	224	60	Inspection	fixed,-135,1.4,2.85	All-mountain	Alpine Blaze	switch	8	
+reverse	First pass · reverse braking	Braking and switch	A	9	234	226	60	Inspection	fixed,25,0.9,2.9	All-mountain	Alpine Blaze	reverse,14,44,0,-1	9	
+idle	Idle on level snow	Turns and stance	A	2	197	196	60	Inspection	fixed,-18,0.5,2.3	All-mountain	Alpine Blaze	idle	2	
+model	Wardrobe turntable	Turns and stance	A	5	235	231	60	Wardrobe	fixed,0,1,2.6	All-mountain	Alpine Blaze	model	5	
+glide	Neutral glide	Turns and stance	A	5	144	140	60	Inspection	back	All-mountain	Alpine Blaze	glide	5	
+powder	Linked turns in powder	Terrain	A	6	220	215	60	Inspection	path,-146,1.55,2.7	All-mountain	Alpine Blaze	powder	84	
+ice	Linked turns on ice	Terrain	A	8	200	193	60	Inspection	path,-23,0.62,2.7	All-mountain	Alpine Blaze	ice	85	
+seams	Surface changes	Terrain	A	13	341	329	60	Inspection	path,131,1.2,2.55	All-mountain	Alpine Blaze	seams	94	
+crust	Linked turns on crust	Terrain	A	11	170	160	60	Inspection	path,23,0.92,2.7	All-mountain	Alpine Blaze	crust	83	
+moguls	Mogul field	Terrain	A	8	320	313	60	Inspection	fixed,-63,0.87,2.65	All-mountain	Alpine Blaze	moguls,12,42,0.65	61	
+gully	Gully	Terrain	A	6	296	291	60	Inspection	path,145,1.56,2.96	All-mountain	Alpine Blaze	gully	6	
+drop	Steep drop	Terrain	A	15	277	263	60	Inspection	side,-65,1.6,2.9	All-mountain	Alpine Blaze	drop	128	
+mute	Straight Mute	Grabs	A	64	265	202	60	Inspection	fixed,47,1.25,2.65	All-mountain	Alpine Blaze	air,7,3,0,0,0,2,1.35	215	
+grabspin	Mute with a left 360	Grabs	A	65	263	199	60	Inspection	fixed,146,0.87,2.75	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,2,1.20	214	
+truck	Truck Driver	Grabs	A	64	264	201	60	Inspection	fixed,-39,1.45,2.78	All-mountain	Alpine Blaze	air,7,3,0,0,0,4,1.35	215	
+safety	Safety	Grabs	A	65	263	199	60	Inspection	fixed,-59,1.03,2.64	All-mountain	Alpine Blaze	air,7,3,0,0,0,1,1.35	215	
+tail	Tail	Grabs	A	65	269	205	60	Inspection	fixed,-100,0.98,2.78	All-mountain	Alpine Blaze	air,7,3,0,0,0,3,1.35	215	
+late	Holding Truck Driver to touchdown	Grabs	A	65	259	195	60	Inspection	fixed,30,1.2,2.58	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,99	199	
+frontflip	Frontflip	Jumps and rotations	A	63	261	199	60	Inspection	fixed,-81,0.73,2.9	All-mountain	Alpine Blaze	air,7,2,0,1,1.20	195	
+backflip	Backflip	Jumps and rotations	A	61	264	204	60	Inspection	fixed,-68,0.98,2.9	All-mountain	Alpine Blaze	air,7,2,0,-1,0.80	199	
+spin	Right 360	Jumps and rotations	A	62	254	193	60	Inspection	fixed,-54,1.4,2.96	All-mountain	Alpine Blaze	air,6,1,1,0,0.80	178	
+leftspin	Left 360	Jumps and rotations	A	62	254	193	60	Inspection	fixed,126,1.57,2.94	All-mountain	Alpine Blaze	air,6,1,-1,0,0.80	178	
+halfspin	First pass · 180 to switch	Jumps and rotations	A	62	247	186	60	Inspection	fixed,39,0.84,2.75	All-mountain	Alpine Blaze	air,6,1,1,0,0.35	179	
+multispin	540	Jumps and rotations	A	67	309	243	60	Inspection	fixed,-115,1.68,2.94	All-mountain	Alpine Blaze	air,9,1,1,0,1.87	229	
+shifty	Short steer off the lip	Jumps and rotations	A	59	247	189	60	Inspection	fixed,-23,1.24,2.8	All-mountain	Alpine Blaze	air,7,3,1,0,0.18,0,0,0,-0.1	192	
+medium	Medium gap	Jumps and rotations	A	59	229	171	60	Inspection	fixed,-35,0.99,2.78	All-mountain	Alpine Blaze	air,6,1,0,0	179	
+bigair	Big air	Jumps and rotations	A	64	289	226	60	Inspection	side,-112,0.65,2.7	All-mountain	Alpine Blaze	air,9,1,0,0	230	
+bail	Under-rotated backflip	Crashes and recovery	A	68	386	319	60	Inspection	fixed,-84,1.29,3.52	All-mountain	Alpine Blaze	air,7,2,0,-1,1.38	198	
+grabflip	Safety backflip bail	Crashes and recovery	A	67	328	262	60	Inspection	fixed,-87,1.11,3.64	All-mountain	Alpine Blaze	air,7,3,0,-1,0.77,1,1.25	217	
+cork	Off-axis backflip crash	Crashes and recovery	A	60	384	325	60	Inspection	fixed,68,1.75,3.4	All-mountain	Alpine Blaze	air,7,3,1,-1,0.95	215	
+double	Big-air backflip bail	Crashes and recovery	A	70	403	334	60	Inspection	fixed,-108,1.7,3.4	All-mountain	Alpine Blaze	air,9,1,0,-1,1.67	96	
+restart	Restart during a crash	Crashes and recovery	A	184	275	92	60	Inspection	fixed,20,1.6,3	All-mountain	Alpine Blaze	air,7,2,0,-1,1.38,0,0,1,0.05,1,1	198	
+treeback	Tree collision	Crashes and recovery	A	43	235	193	60	Inspection	fixed,-150,1.2,3.1	All-mountain	Alpine Blaze	tree	69	
+mute-act	Action · Mute	Gameplay cameras	A	82	196	115	60	Action	action	All-mountain	Alpine Blaze	air,7,3,0,0,0,2,1.35	94	
+spin-act	Action · Mute 360	Gameplay cameras	A	82	232	151	60	Action	action	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,2,1.20	214	
+rock-act	Action · rock impact	Gameplay cameras	A	59	249	191	60	Action	action	All-mountain	Alpine Blaze	rock	85	The same obstruction in the regular Action camera. Continue to 187 for the separate ski snap during recovery.
+mogul-act	Action · moguls	Gameplay cameras	A	152	254	103	60	Action	action	All-mountain	Alpine Blaze	moguls,12,42,0.65	152	
+stop-act	Action · hard stop	Gameplay cameras	A	17	147	131	60	Action	action	All-mountain	Alpine Blaze	hardstop	17	
+plow-act	Action · wedge	Gameplay cameras	A	80	252	173	60	Action	action	All-mountain	Alpine Blaze	brake	80	
+tuck-act	Action · tuck	Gameplay cameras	A	36	200	165	60	Action	action	All-mountain	Alpine Blaze	tuck,18	36	
+front-act	Action · frontflip	Gameplay cameras	A	84	239	156	60	Action	action	All-mountain	Alpine Blaze	air,7,2,0,1,1.20	195	
+pipe-act	Action · wall air	Gameplay cameras	A	452	693	242	60	Action	action	All-mountain	Alpine Blaze	pipe,1	637	
+rl-act	Action · curved rail	Gameplay cameras	A	58	193	136	60	Action	action	All-mountain	Alpine Blaze	rail,7,2	175	
+grab-chase	Chase · Mute	Gameplay cameras	A	90	192	103	60	Chase	chase	All-mountain	Alpine Blaze	air,7,3,0,0,0,2,1.35	94	
+drop-close	Close · steep drop	Gameplay cameras	A	68	193	126	60	Close	close	All-mountain	Alpine Blaze	drop	128	
+turn-head	Helmet · turns	Gameplay cameras	A	20	159	140	60	Helmet	helmet	All-mountain	Alpine Blaze	turn	83	
+flip-head	Helmet · backflip	Gameplay cameras	A	78	225	148	60	Helmet	helmet	All-mountain	Alpine Blaze	air,7,2,0,-1,0.80	127	As the skis cross the helmet view, faded hands and boot shapes linger over the snow. The camera deliberately avoids full inversion. This is a view-specific distraction.
+tuck-chest	Chest · tuck	Gameplay cameras	A	12	194	183	60	Chest	chest	All-mountain	Alpine Blaze	tuck,18	12	
+grab-chest	Chest · Truck Driver	Gameplay cameras	A	65	230	166	60	Chest	chest	All-mountain	Alpine Blaze	air,7,3,0,0,0,4,1.35	146	Near the lens the sleeves fade with hard boundaries and the trousers look hollow. Compare the side view of the same grab.
+grab-ski	Ski height · Mute	Gameplay cameras	A	78	210	133	60	Ski height	ski	All-mountain	Alpine Blaze	air,7,3,0,0,0,2,1.35	94	
+rail-ski	Ski height · rail	Gameplay cameras	A	60	171	112	60	Ski height	ski	All-mountain	Alpine Blaze	rail,1,0	165	
+turn-drone	Drone · turns	Gameplay cameras	A	19	150	132	60	Drone	drone	All-mountain	Alpine Blaze	turn	83	
+plowTop	Wedge tips from above	Braking and switch	A	116	239	124	60	Inspection	joint,170,19.5,0.82,26	All-mountain	Alpine Blaze	brake	219	Even on groomed snow the tips pass through one another. The crossing is easiest to see just after the brake is released.
+plowEnd	Wedge release from behind	Braking and switch	A	188	243	56	60	Inspection	fixed,172,9.5,2.68	All-mountain	Alpine Blaze	brake	188	
+plowBack	First pass · reverse tails	Braking and switch	A	95	173	79	60	Inspection	joint,-7,16,0.98,20	All-mountain	Alpine Blaze	reverse,14,44,0,-1	95	
+mogulToes	Boots on a bump	Terrain	A	166	244	79	60	Inspection	feet,4,3.2,1.46	All-mountain	Alpine Blaze	moguls,12,42,0.65	209	A single bump brings both ankle centers within 4 cm. Each foot still follows its own ski. Here both skis and boots pass through their counterparts together.
+dropToes	Boots after the drop	Terrain	A	113	171	59	60	Inspection	feet,-2,4.3,1.4	All-mountain	Alpine Blaze	drop	146	The two skis overlap first. Both boots then merge for nine frames as the skier compresses on the steep section.
+muteBoot	Mute boot close-up	Grabs	A	96	199	104	60	Inspection	pair,-93,0.5,1.39,23,16	All-mountain	Alpine Blaze	air,7,3,0,0,0,2,1.35	131	The same collision happens without a spin. The ski intersects the sleeve for 58 frames, with 26 cm of ankle registration error at the peak.
+muteProfile	Mute from the side	Grabs	A	95	198	104	60	Inspection	fixed,-94,0.84,2.31	All-mountain	Alpine Blaze	air,7,3,0,0,0,2,1.35	134	Check the boot against the binding as the legs fold up. The raised ski also cuts through the opposite trouser leg.
+mute360	Mute sleeve and binding	Grabs	A	94	185	92	60	Inspection	pair,37,0.7,1.4,16,23	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,2,1.20	124	Follow the raised left ski where it enters the right forearm and shin. The left ankle is 34 cm from its expected position on the attached binding at frame 126. The game awards Clean.
+muteLand	Landing the Mute 360	Grabs	A	199	244	46	60	Inspection	feet,-10,0.74,1.5	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,2,1.20	214	
+truckBoot	Truck Driver boot close-up	Grabs	A	96	197	102	60	Inspection	feet,-92,0.85,1.42	All-mountain	Alpine Blaze	air,7,3,0,0,0,4,1.35	122	Both boots move away from their bindings by about 17 cm. The discrepancy is easiest to see when the hands reach in.
+truckLand	Truck Driver knees at touchdown	Grabs	A	182	233	52	60	Inspection	feet,3,1.14,1.43	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,99	207	Track each knee from its hip. The ankles stay apart while the knees trade sides for nine frames. At 207 the left knee has moved 43 cm past the right along the hip line. Compare the earlier release at the same frame.
+tailHand	Tail reach	Grabs	A	95	201	107	60	Inspection	pair,-44,0.65,1.5,13,30	All-mountain	Alpine Blaze	air,7,3,0,0,0,3,1.35	105	The right hand covers nearly 30 cm relative to the pelvis from 104 to 105. The hold settles much better than the reach.
+safetySide	Safety hand and ski	Grabs	A	91	201	111	60	Inspection	pair,-101,-0.85,1.22,13,30	All-mountain	Alpine Blaze	air,7,3,0,0,0,1,1.35	94	
+flipKnees	Frontflip landing from the front	Jumps and rotations	A	179	237	59	60	Inspection	feet,4,0.97,1.6	All-mountain	Alpine Blaze	air,7,2,0,1,1.20	205	The landing bends the left knee by 58° in one frame. The trousers then merge. Knee centers are just 3.6 cm apart at 205.
+flipFold	Frontflip at full tuck	Jumps and rotations	A	110	182	73	60	Inspection	pair,2,0.46,1.7,5,15	All-mountain	Alpine Blaze	air,7,2,0,1,1.20	170	
+flipPop	Backflip touchdown	Jumps and rotations	A	184	225	42	60	Inspection	fixed,81,0.91,2.66	All-mountain	Alpine Blaze	air,7,2,0,-1,0.80	199	The left knee snaps from 10.5° to 66.6° of flexion in a single frame. The skier is awarded a clean backflip.
+spinBoot	360 touchdown	Jumps and rotations	A	166	225	60	60	Inspection	feet,112,2.1,1.48	All-mountain	Alpine Blaze	air,6,1,1,0,0.80	178	
+scarf	Scarf against the helmet	Clothing and proportions	A	125	204	80	60	Inspection	joint,-35,0.25,1.2,4	All-mountain	Alpine Blaze	air,6,1,1,0,0.35	160	The end of the scarf catches the helmet silhouette during the 180. This is a brief secondary-motion issue on the scarf-equipped look.
+tuckPoles	Pole shafts behind the tuck	Turns and stance	A	34	186	153	60	Inspection	joint,-159,3.65,1.68,2	All-mountain	Alpine Blaze	tuck,18	96	Both shafts intersect the jacket in the tuck. The left one stays inside for more than a second.
+stopPole	Pole through the boot	Braking and switch	A	32	103	72	60	Inspection	fixed,37,1.92,2.32	All-mountain	Alpine Blaze	hardstop	63	The left shaft crosses the trouser leg and clips the boot during the hard stop. Watch the white shaft on the dark boot cuff.
+switchPole	First pass · pivot pole	Braking and switch	A	37	89	53	60	Inspection	fixed,48,2.3,2.36	All-mountain	Alpine Blaze	switch	37	
+polePush	Pole pushes from the side	Turns and stance	A	23	175	153	60	Inspection	fixed,100,0.78,2.67	All-mountain	Alpine Blaze	push	52	The pole tips slide along the snow. On the first push the left tip travels about 69 cm backwards while the hips move 50 cm forwards. A regular edge plant looks steadier.
+railPole	Pole through the slide	Rails and halfpipe	A	79	155	77	60	Inspection	fixed,155,1.73,2.5	All-mountain	Alpine Blaze	rail,7,2	148	
+pipePole	Pole through the legs in flight	Rails and halfpipe	A	492	636	145	60	Inspection	fixed,28,2.2,2.55	All-mountain	Alpine Blaze	pipe,1	567	The pole travels from one leg to the other during the wall air. The close-up separates the shaft from the moving background.
+rockPole	Pole sweep on recovery	Crashes and recovery	A	174	227	54	60	Inspection	fixed,138,1.39,2.7	All-mountain	Alpine Blaze	rock	197	The right pole tip moves 81 cm relative to the pelvis in one frame during the same recovery.
+corkToes	Moving recovery after a spin	Crashes and recovery	A	293	370	78	60	Inspection	feet,-88,1.54,1.54	All-mountain	Alpine Blaze	air,7,3,1,-1,0.95	333	A moving recovery after a failed off-axis backflip leaves one ankle about 49 cm from its expected place on the ski.
+bailPole	Pole flick before impact	Crashes and recovery	A	179	235	57	60	Inspection	fixed,-175,1.15,3.4	All-mountain	Alpine Blaze	air,7,2,0,-1,1.38	199	The right pole tip moves about a metre in one frame just before the crash. The hand moves about 4 cm.
+rockImpact	Rock impact from behind	Crashes and recovery	A	62	132	71	60	Inspection	fixed,-155,1.15,3.1	All-mountain	Alpine Blaze	rock	85	Rear angle on the impact. The visible boulder extends above the sphere used for contact on this hill.
+pipeEnd	Halfpipe tumble and recovery	Rails and halfpipe	A	690	901	212	60	Inspection	fixed,-112,1.45,3.2	All-mountain	Alpine Blaze	pipe,1,2,1,0,0.6	690	
+small	Small table	Jumps and rotations	A	60	174	115	60	Inspection	fixed,-27,1.4,2.86	All-mountain	Alpine Blaze	air,1,1,0,0,0,0,0,0	129	
+box	Plastic box	Rails and halfpipe	A	43	199	157	60	Inspection	fixed,-52,1.1,2.75	All-mountain	Alpine Blaze	rail,0,0	149	
+rail	Straight steel rail	Rails and halfpipe	A	51	216	166	60	Inspection	fixed,35,1.95,2.85	All-mountain	Alpine Blaze	rail,1,0	165	
+railturn	Turns on the rail	Rails and halfpipe	A	40	247	208	60	Inspection	fixed,135,1.2,2.85	All-mountain	Alpine Blaze	rail,16,1	131	
+railpop	Pop and rejoin a curved rail	Rails and halfpipe	A	49	209	161	60	Inspection	fixed,-53,1.42,2.85	All-mountain	Alpine Blaze	rail,7,2	175	
+railside	Pop off to the left	Rails and halfpipe	A	48	207	160	60	Inspection	fixed,-135,1.7,3	All-mountain	Alpine Blaze	rail,13,3	98	
+stepoff	Slide off the side	Rails and halfpipe	A	44	211	168	60	Inspection	fixed,61,1.22,2.78	All-mountain	Alpine Blaze	rail,8,4	92	
+miss	Off-centre rail entry	Rails and halfpipe	A	41	218	178	60	Inspection	fixed,-17,0.76,2.65	All-mountain	Alpine Blaze	rail,1,0,0.4,10	165	
+pipeflip	Wall backflip into a bail	Rails and halfpipe	A	452	760	309	60	Inspection	fixed,126,0.9,3.21	All-mountain	Alpine Blaze	pipe,1,2,0,-1,0.6	645	
+pipe180	Clean wall 180	Rails and halfpipe	A	480	700	221	60	Inspection	fixed,156,1.4,3.28	All-mountain	Alpine Blaze	pipe,1,2,-1,0,0.47	651	
+pipeBack	Clean wall backflip	Rails and halfpipe	A	480	692	213	60	Inspection	fixed,138,1.2,3.23	All-mountain	Alpine Blaze	pipe,1,2,0,-1,0.27	644	
+railFail	Lose the rail	Rails and halfpipe	A	54	216	163	60	Inspection	fixed,121,1.66,3.4	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	98	
+replayHalf	Halfmoon · close pass	Local run replays	A	440	546	107	60	Inspection	feet,167,4.2,1.6	Powder	Alpine Blaze	Halfmoon	443	
+replayAir	Halfmoon · wall exit	Local run replays	A	518	725	208	60	Action	action	Powder	Alpine Blaze	Halfmoon	673	
+replaySki	Run C · ankles under spray	Local run replays	A	812	916	105	60	Inspection	legs,15,1.85,1.47	Powder	Alpine Blaze	Run C	912	
+replaySpin	Run C · turn into a fall	Local run replays	A	488	714	227	60	Action	action	Powder	Alpine Blaze	Run C	562	
+replayRise	Run C · rise in powder	Local run replays	A	565	767	203	60	Inspection	fixed,122,2.3,3.28	Powder	Alpine Blaze	Run C	602	
+replaySit	Run B · low turn	Local run replays	A	680	747	68	60	Inspection	fixed,-99,1.5,2.95	Powder	Alpine Blaze	Run B	680	
+replayKnees	Run B · legs close up	Local run replays	A	1099	1180	82	60	Inspection	path,22,1.4,2.85	Powder	Alpine Blaze	Run B	1152	
+replayCrash	Run B · rock impact	Local run replays	A	1473	1653	181	60	Inspection	fixed,90,1.43,3.45	Powder	Alpine Blaze	Run B	1504	
+replayHigh	Run B · one ski releases	Local run replays	A	2710	2859	150	60	Inspection	fixed,-36,1.9,3.8	Powder	Alpine Blaze	Run B	2750	
+replayTrick	Run C · clean 360	Local run replays	A	1885	2170	286	60	Action	action	Powder	Alpine Blaze	Run C	2063	
+replayBoth	Run A · both skis release	Local run replays	A	1048	1182	135	60	Inspection	fixed,123,1.42,3.46	Powder	Alpine Blaze	Run A	1080	
+replayHelmet	Run A · sustained helmet contact	Local run replays	A	5007	5269	263	60	Inspection	fixed,-64,1.66,3.38	Powder	Alpine Blaze	Run A	5010	
+replayTip	Run A · skis return	Local run replays	A	1354	1452	99	60	Inspection	fixed,-87,1.4,3.23	Powder	Alpine Blaze	Run A	1395	
+replayLeg	Run A · powder turn	Local run replays	A	2163	2242	80	60	Inspection	body,-50,2.21,2.52	Powder	Alpine Blaze	Run A	2163	
+halfAction	Halfmoon · action view	Local run replays	A	434	531	98	60	Action	action	Powder	Alpine Blaze	Halfmoon	443	
+skiAction	Run C · action view in powder	Local run replays	A	820	927	108	60	Action	action	Powder	Alpine Blaze	Run C	912	
+kneesAction	Run B · legs from the action camera	Local run replays	A	1104	1186	83	60	Action	action	Powder	Alpine Blaze	Run B	1152	
+legToes	Run A · legs in powder	Local run replays	A	2166	2226	61	60	Inspection	legs,8,1.72,1.57	Powder	Alpine Blaze	Run A	2166	
+replaySwap	Run C · ankles change sides	Local run replays	A	2219	2288	70	60	Inspection	legs,7,3.05,1.67	Powder	Alpine Blaze	Run C	2269	
+doubleClean	Clean double backflip	Jumps and rotations	A	58	321	264	60	Inspection	fixed,-105,0.81,2.89	All-mountain	Alpine Blaze	air,9,1,0,-1,2.4,0,0,1,0.05,1.15	269	The left knee goes from 10.5° to 72.7° of flexion in one frame. Its center moves 29 cm relative to the pelvis. Compare the two frames at the instant the skis touch down.
+doubleBail	Short double backflip	Jumps and rotations	A	60	359	300	60	Inspection	fixed,79,1.08,3.15	All-mountain	Alpine Blaze	air,9,1,0,-1,1.14,0,0,1,0.05,1.15	84	
+fullCork	Frontflip with a 360	Jumps and rotations	A	60	348	289	60	Inspection	fixed,-52,0.95,3.08	All-mountain	Alpine Blaze	air,9,1,-1,1,2.4,0,0,1,0.05,1.15	267	
+bigSpin	Failed 720	Jumps and rotations	A	58	353	296	60	Inspection	fixed,142,1.37,3.16	All-mountain	Alpine Blaze	air,9,1,1,0,3.2,0,0,1,0.05,1.15	267	
+bigHang	Long straight flight	Jumps and rotations	A	42	358	317	60	Inspection	fixed,-64,0.8,2.59	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.3	313	
+safetyLeft	Safety in a left spin	Grabs	A	83	236	154	60	Inspection	fixed,43,1.08,2.66	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,1,1.20	214	
+safetyRight	Safety in a right spin	Grabs	A	84	240	157	60	Inspection	fixed,-43,1.08,2.66	All-mountain	Alpine Blaze	air,7,3,1,0,0.75,1,1.20	214	
+tailSpin	Tail with a 360	Grabs	A	80	287	208	60	Inspection	fixed,0,1.2,2.7	All-mountain	Alpine Blaze	air,7,3,1,0,0.75,3,1.20	215	
+truckSpin	Truck Driver with a 360	Grabs	A	81	250	170	60	Inspection	fixed,80,1.47,2.8	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,4,1.20	214	
+shake	Crimson Summit · snow clearing	Clothing and proportions	A	180	340	161	60	Inspection	fixed,-108,0.9,2.49	All-mountain	Crimson Summit	rock	188	
+braids	Glacier Surge · frontflip	Clothing and proportions	A	78	229	152	60	Inspection	pair,83,2,2.12,2,5	All-mountain	Glacier Surge	air,7,2,0,1,1.20	195	
+longHair	Afterglow · hood and long hair	Clothing and proportions	A	30	154	125	60	Inspection	neck,-142,0.34,1.18	All-mountain	Afterglow	turn	83	
+curls	Larch · rock impact	Clothing and proportions	A	79	212	134	60	Inspection	fixed,159,1.65,2.82	All-mountain	Larch	rock	80	
+airbag	Whiteout · pack in a frontflip	Clothing and proportions	A	78	239	162	60	Inspection	fixed,-117,0.79,2.8	All-mountain	Whiteout	air,7,2,0,1,1.20	195	
+locs	Speedline · hair and scarf	Clothing and proportions	A	66	193	128	60	Inspection	joint,-117,0.8,1.7,4	All-mountain	Speedline	air,7,3,0,0,0,2,1.35	94	
+bob	Tidewater · hood and backpack	Clothing and proportions	A	24	172	149	60	Inspection	neck,149,1.64,1.15	All-mountain	Tidewater	turn	83	
+ponytail	Lodge Classic · frontflip	Clothing and proportions	A	69	230	162	60	Inspection	pair,122,0.9,2.15,2,5	All-mountain	Lodge Classic	air,7,2,0,1,1.20	195	
+shaved	Arcade · visible skis on recovery	Clothing and proportions	A	74	208	135	60	Inspection	fixed,97,1.4,2.4	All-mountain	Arcade	rock	80	
+short	Short, light build · Mute	Clothing and proportions	A	87	208	122	60	Inspection	fixed,76,1.17,2.3	All-mountain	Body corner 0	air,7,3,0,0,0,2,1.35	94	
+tall	Tall, heavy build · Mute	Clothing and proportions	A	87	208	122	60	Inspection	fixed,76,1.17,2.65	All-mountain	Body corner 7	air,7,3,0,0,0,2,1.35	94	
+pipe	First wall air	Rails and halfpipe	A	503	631	129	60	Inspection	fixed,46,1.1,3.2	All-mountain	Alpine Blaze	pipe,1	506	
+pipeFirst	Halfmoon approach	Rails and halfpipe	A	412	456	45	60	Inspection	fixed,-59,1.37,3.25	All-mountain	Alpine Blaze	pipe,1	412	
+pipeNext	Next wall air	Rails and halfpipe	A	750	866	117	60	Inspection	fixed,-88,1.65,3.16	All-mountain	Alpine Blaze	pipe,1	771	
+pipespin	Wall spin into a bail	Rails and halfpipe	A	447	765	319	60	Inspection	fixed,125,1.6,3.4	All-mountain	Alpine Blaze	pipe,1,2,1,0,0.6	651	
+pipe540	Clean wall 540	Rails and halfpipe	A	466	698	233	60	Inspection	fixed,138,1.75,3.46	All-mountain	Alpine Blaze	pipe,1,2,1,0,1.42	651	
+pipeClose	Pole and helmet during the fall	Rails and halfpipe	A	775	890	116	60	Inspection	joint,79,2.23,1.56,5	All-mountain	Alpine Blaze	pipe,1,2,1,0,0.6	849	As the skier lies against the pipe wall the left pole cuts through the helmet. The snow coating mutes the outline.
+railClip	Hit the rail on the way down	Rails and halfpipe	A	94	155	62	60	Inspection	fixed,-75,0.4,2.55	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	130	The boot separates from the ski before impact. The rail then cuts into the jacket and intersects the helmet for seven frames as the skier tumbles over it.
+railClip2	Action · lost rail	Gameplay cameras	A	91	168	78	60	Action	action	All-mountain	Alpine Blaze	rail,13,0,0.8,-25	130	Look down the line of the rail through the upper body as the skier rolls over it.
+railTips	Curved rail close-up	Rails and halfpipe	A	87	145	59	60	Inspection	feet,-37,0.6,1.4	All-mountain	Alpine Blaze	rail,7,2	112	The right shaft passes through the legs and boots, then intersects the rail. The ski bases touching the deck are expected.
+boxToes	Skis on the box	Rails and halfpipe	A	77	160	84	60	Inspection	feet,81,0.52,1.6	All-mountain	Alpine Blaze	rail,0,0	149	
+rockSide	Body through the rock	Crashes and recovery	A	63	114	52	60	Inspection	fixed,84,0.8,3.7	All-mountain	Alpine Blaze	rock	85	The hips and both thighs disappear inside the boulder. The torso and boots protrude from opposite faces. The action camera and the triangle test confirm the overlap.
+corkSwing	Pole flick in the tumble	Crashes and recovery	A	241	270	30	60	Inspection	joint,-94,2.34,2.91,1	All-mountain	Alpine Blaze	air,7,3,1,-1,0.95	255	The pole tip appears to the left of the shoulder for one frame. Relative to the pelvis, it moves 1.08 m out and 1.01 m back while the grip moves about 1.4 cm each step.
+tailPole	Tail pole and ski	Grabs	A	94	189	96	60	Inspection	fixed,-114,0.83,2.77	All-mountain	Alpine Blaze	air,7,3,0,0,0,3,1.35	136	The right pole shaft runs through the ski during the hold. The glove itself follows the tail closely.
+muteLeft	Mute from the opposite angle	Grabs	A	97	186	90	60	Inspection	pair,-127,0.47,1.7,16,23	All-mountain	Alpine Blaze	air,7,3,-1,0,0.75,2,1.20	126	From this side the boot, the ski through the sleeve and the reaching glove can be seen separately.
+truckEarly	Releasing Truck Driver earlier	Grabs	A	161	236	76	60	Inspection	feet,3,1.14,1.43	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,1.75	207	Same large table, camera and approach. The last held frame is 189 instead of 198. The legs stay in order and the game awards Clean.
+truckAction	Action · late Truck Driver	Gameplay cameras	A	129	241	113	60	Action	action	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,99	199	
+truckRear	Truck Driver knees from behind	Grabs	A	177	231	55	60	Inspection	feet,-166,0.62,1.49	All-mountain	Alpine Blaze	air,7,2,0,0,0,4,99	207	The jacket hides part of the reversal. Watch the knees disappear behind it and reappear as the skier straightens.
+truckXL	Late Truck Driver on the XL table	Grabs	A	180	250	71	60	Inspection	fixed,3,0.58,2.3	All-mountain	Alpine Blaze	air,7,3,0,0,0,4,99	226	Holding Truck Driver on the extra-large table also reverses the knees. The lateral reversal peaks at 49 cm.
+safetyXL	Late Safety on the XL table	Grabs	A	184	252	69	60	Inspection	feet,2,0.8,1.55	All-mountain	Alpine Blaze	air,7,3,0,0,0,1,99	224	As the hand comes off the ski the knees fold across each other, reaching 21 cm of reversed lateral order.
+flipSide	Frontflip tuck from the side	Jumps and rotations	A	104	180	77	60	Inspection	pair,70,0.42,1.31,5,15	All-mountain	Alpine Blaze	air,7,2,0,1,1.20	143	At full tuck the knees disappear into the lower helmet. The leg and head meshes intersect for 46 frames during this clean frontflip.
+shakeOff	Jacket during straight flight	Clothing and proportions	A	219	348	130	60	Inspection	joint,7,0.27,1.6,2	All-mountain	Alpine Blaze	air,9,1,0,0	230	
+helmetNear	Run A · helmet close-up	Local run replays	A	5083	5210	128	60	Inspection	joint,74,3.45,1.24,5	Powder	Alpine Blaze	Run A	5150	The right pole runs through the helmet for about 1.35 seconds while the skier lies in the snow. Follow the shaft from the glove to the pole tip.
+helmetTop	Run A · helmet from above	Local run replays	A	5092	5210	119	60	Inspection	joint,10,14,1.4,5	Powder	Alpine Blaze	Run A	5092	
+replayCrash2	Run B · opposite side of impact	Local run replays	A	1480	1570	91	60	Inspection	fixed,-100,1.8,2.9	Powder	Alpine Blaze	Run B	1504	
+halfFeet	Halfmoon · ankles	Local run replays	A	458	525	68	60	Inspection	legs,-12,3.4,1.35	Powder	Alpine Blaze	Halfmoon	485	The two boots and skis briefly read as one. Ankle centers are 2.5 cm apart in this replay. The original log records 1.94 cm at 8.103 seconds. Watch the ankle order change as they separate.
+halfAngle	Halfmoon · skis from above	Local run replays	A	451	520	70	60	Inspection	legs,20,11,2.45	Powder	Alpine Blaze	Halfmoon	485	Follow both sets of bindings through the halfpipe transition. The left and right ankles reverse order even though the hips remain separated.
+spinImpact	Feet on a failed 720	Jumps and rotations	A	245	304	60	60	Inspection	feet,-53,3.25,1.74	All-mountain	Alpine Blaze	air,9,1,1,0,3.2,0,0,1,0.05,1.15	274	On a failed 720 the skier sits down across a ski. The left binding is still attached when ankle registration error peaks at 57 cm, five frames before crash mode.
+spinSide	Failed 720 landing from the side	Jumps and rotations	A	249	312	64	60	Inspection	fixed,-99,2.1,2.95	All-mountain	Alpine Blaze	air,9,1,1,0,3.2,0,0,1,0.05,1.15	267	
+switchNow	Pivot to switch and back	Braking and switch	B	8	231	224	60	Inspection	fixed,-135,1.4,2.85	All-mountain	Alpine Blaze	switch	8	
+switchPoleNow	Pole path through the pivot	Braking and switch	B	37	89	53	60	Inspection	fixed,48,2.3,2.36	All-mountain	Alpine Blaze	switch	52	The left shaft sweeps through one leg and then through the other as the skier pivots into switch.
+reverseNow	Brake in switch	Braking and switch	B	9	234	226	60	Inspection	fixed,25,0.9,2.9	All-mountain	Alpine Blaze	reverse,14,44,0,-1	9	
+plowBackNow	Ski tails in reverse	Braking and switch	B	95	173	79	60	Inspection	joint,-7,16,0.98,20	All-mountain	Alpine Blaze	reverse,14,44,0,-1	143	The same wedge shape brings the tails through each other in reverse. The later pivot code still shows contact for ten frames.
+reverseHand	Low hand in reverse	Braking and switch	B	84	160	77	60	Inspection	legs,37,1.55,1.68	All-mountain	Alpine Blaze	reverse,14,44,0,-1	84	
+halfNow	180 to switch	Jumps and rotations	B	62	247	186	60	Inspection	fixed,39,0.84,2.75	All-mountain	Alpine Blaze	air,6,1,1,0,0.35	179	
+relay	Four grabs in one flight	Grabs	B	67	338	272	60	Inspection	fixed,-76,0.89,2.69	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.3,0,1	313	
+swapGrab	Alternating Mute and Tail	Grabs	B	74	214	141	60	Inspection	fixed,54,1.15,2.59	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.3,0,4	75	
+relayBack	Four grabs in reverse order	Grabs	B	68	329	262	60	Inspection	fixed,44,1.3,2.79	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.3,0,3	313	
+shift	Midair steer and countersteer	Jumps and rotations	B	61	301	241	60	Inspection	fixed,-22,1.23,2.69	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.15,0,2	267	
+offAxis	Late frontflip into a bail	Jumps and rotations	B	77	312	236	60	Inspection	fixed,-57,1.67,3.09	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.15,0,6	266	
+crush	Compression before the bail	Jumps and rotations	B	241	293	53	60	Inspection	feet,86,2.57,1.83	All-mountain	Alpine Blaze	air,9,1,0,0,0,0,0,1,0.05,1.15,0,6	266	
+build	Push, accelerate, tuck and brake	Turns and stance	B	8	433	426	60	Inspection	fixed,-88,0.46,2.68	All-mountain	Alpine Blaze	build,0,22	15	
+alt	Alternating edges, tuck and brake	Turns and stance	B	8	343	336	60	Inspection	fixed,24,0.99,2.79	All-mountain	Alpine Blaze	alternating,16,68	80	
+scoot	Three consecutive hops	Turns and stance	B	12	229	218	60	Inspection	fixed,-73,0.75,2.73	All-mountain	Alpine Blaze	scoot,12,70	80	
+wide	Wedge tips on Powder skis	Braking and switch	B	82	249	168	60	Inspection	joint,-171,16,1.3,26	Powder	Alpine Blaze	Powder:brake	82	
+carve	Wedge tips on Carvers	Braking and switch	B	159	248	90	60	Inspection	joint,-171,16,1.3,26	Carver	Alpine Blaze	Carver:brake	159	
+carveSwitch	Pivot on Carvers	Braking and switch	B	10	230	221	60	Inspection	fixed,-40,1.8,2.82	Carver	Alpine Blaze	Carver:switch	10	
+powSwitch	Pivot on Powder skis	Braking and switch	B	10	230	221	60	Inspection	fixed,-40,1.8,2.82	Powder	Alpine Blaze	Powder:switch	10	
+rideSwitch	Switch turns and tuck	Braking and switch	B	13	352	340	60	Inspection	fixed,36,1.0,2.87	All-mountain	Alpine Blaze	rideSwitch,14,60	182	
+rideSwitch2	Mirrored switch turns	Braking and switch	B	13	352	340	60	Inspection	path,164,1.5,2.88	All-mountain	Alpine Blaze	rideSwitch,14,60,0,-1	182	
+leftstop	Hard stop on the other side	Braking and switch	B	22	186	165	60	Inspection	fixed,-37,1.92,2.32	All-mountain	Alpine Blaze	hardstop,12,478,0,-1	22	
+powderBoot	Run C · boots before the fall	Local run replays	B	552	629	78	60	Inspection	legs,12,2.9,1.7	Powder	Alpine Blaze	Run C	590	The feet come together before the crash. The original recording has 4.41 cm between ankle centers at 9.848 seconds. Powder covers much of the overlap.
+powderTop	Run C · skis from above	Local run replays	B	555	627	73	60	Inspection	legs,165,9.1,1.81	Powder	Alpine Blaze	Run C	562	
+powderView	Run C · spin in action view	Local run replays	B	510	662	153	60	Action	action	Powder	Alpine Blaze	Run C	562	
+pipeAcross	First air from across the pipe	Rails and halfpipe	B	506	621	116	60	Inspection	fixed,133,2.1,3.18	All-mountain	Alpine Blaze	pipe,1	506	
+pipeReturn	Return air from across the pipe	Rails and halfpipe	B	744	868	125	60	Inspection	fixed,-134,1.96,3.17	All-mountain	Alpine Blaze	pipe,1	744	
+pipePlay	Action · return wall	Gameplay cameras	B	691	921	231	60	Action	action	All-mountain	Alpine Blaze	pipe,1	879	

@@ -81,7 +81,7 @@ impl Default for FlightTuning {
             style: [0.06, 0.22],
             swing: [6.0, 1.4],
             soft: 5.5,
-            spare: [0.0, 5.0],
+            spare: [0.0, 4.0],
             steep: [0.1, 0.4],
             worst: [8.0, 9.5],
             legs: 1.5,

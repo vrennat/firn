@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::skeleton::{Bone, RigidTransform, Skeleton};
 use super::springs::DampedSpring1;
-use crate::fall::touchdown;
+use crate::fall::{normal, touchdown};
 
 /// How the body is held at one point of a flight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -281,8 +281,9 @@ pub struct Flight {
     pub fight: f64,
     /// Left of a landing that was only just held, 1 to 0.
     wobble: f64,
-    /// Low before a lip, and still low after a landing.
+    /// Low before a lip, and still low after a landing: how low that asks for, and is.
     load: f64,
+    sunk: f64,
     low: f64,
     /// Where the skis will meet the snow, and how much the eyes are on it.
     landing: Option<DVec3>,
@@ -379,7 +380,8 @@ impl Flight {
         dt: f64,
     ) {
         let skis = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
-        let gap = skis.y - ground(skis.x, skis.z);
+        // Straight down from a ski on a steep wall it is far to the snow.
+        let gap = (skis.y - ground(skis.x, skis.z)) * normal(ground, skis).y;
         let load = s.skis[0].load + s.skis[1].load;
         // The simulation calls it a flight only after a while. On a hop that is
         // half of it.
@@ -395,9 +397,11 @@ impl Flight {
             self.whole = 0.;
         }
         if !off && self.time > 0. && s.mode == SkierMode::Skiing {
-            self.low = self.low.max(self.size);
+            self.sunk = self.sunk.max(self.size);
         }
-        self.low *= (-dt / c.settle.secs).exp();
+        self.sunk *= (-dt / c.settle.secs).exp();
+        // The hips take a moment to get there, however sudden the snow was.
+        ease(&mut self.low, self.sunk, 0.05);
         self.time = if off { self.time + dt } else { 0. };
 
         let end = if off {
@@ -525,7 +529,8 @@ impl Flight {
         let own = own * (1. - self.stick.pos.abs()).max(0.);
         let turn = (-stick * lerp(0.35, 1., size) + own) * (1. - hold);
         let grip = self.side * hold;
-        // Everything is back in its place before the skis touch.
+        // Everything is back in its place before the skis touch, or within a tenth of a
+        // second when they touch too soon.
         let hang = up * (1. - self.near);
         let leg_rate = c.quick[0] * if off { 1. + self.reach } else { 3. };
         self.free.step(hang, leg_rate, 1., dt);
@@ -542,7 +547,7 @@ impl Flight {
         follow(
             &mut self.lay,
             [dive * hang, bank * hang],
-            leg_rate * 0.6,
+            leg_rate * if off { 0.6 } else { 1. },
             dt,
         );
         for (i, sign) in [(0, 1.), (1, -1.)] {
@@ -687,11 +692,9 @@ impl Flight {
     }
 
     /// The snapshot with boots and skis where this flight has them, or None when
-    /// they are where the simulation has them.
+    /// they are where the simulation has them. Snow that comes sooner than foreseen
+    /// finds them still on their way back, and they go the rest of it then.
     pub fn carry(&self, c: &FlightTuning, skel: &Skeleton, s: &Snapshot) -> Option<Snapshot> {
-        if self.time == 0. {
-            return None;
-        }
         let legs = self.legs.each_ref().map(now);
         let lay = now(&self.lay);
         let meets = self.meets.iter().flat_map(|m| m.as_ref());
@@ -766,13 +769,9 @@ impl Flight {
         Some(own)
     }
 
-    /// How much the boots can move away from the simulation before landing.
+    /// How much the boots can be away from the simulation.
     pub fn hanging(&self) -> f64 {
-        if self.time > 0. {
-            self.free.pos.clamp(0., 1.)
-        } else {
-            0.
-        }
+        self.free.pos.clamp(0., 1.)
     }
 
     /// How much of the tall stance of an easy run is left, 0 to 1.

@@ -6,7 +6,7 @@ use crate::{
 };
 use firn_sim::{
     math::{TAU, atan2, cos, sin},
-    snow::{ContactProfile, SnowColumn, SnowTuning, SurfaceKind},
+    snow::{ContactProfile, SnowColumn, SnowPreset, SnowTuning, SurfaceKind},
     terrain::SiteParams,
     weather::{self, WeatherPreset},
 };
@@ -27,6 +27,7 @@ impl Node {
 }
 #[derive(PartialEq)]
 pub(crate) struct Snow {
+    pub(super) deck: ContactProfile,
     /// Nodes along each side, 4 m apart.
     side: usize,
     nodes: Vec<Node>,
@@ -35,9 +36,10 @@ pub(crate) struct Snow {
     archetypes: usize,
 }
 impl Snow {
-    pub fn bare(side: usize) -> Self {
+    pub fn bare(side: usize, tuning: &SnowTuning) -> Self {
         Self {
             side,
+            deck: ContactProfile::from_column(&SnowPreset::FirmGroomed.column(0.14), tuning),
             nodes: vec![Node::default(); side * side],
             profiles: vec![ContactProfile::from_column(
                 &SnowColumn::default(),
@@ -174,7 +176,7 @@ impl World {
         workers: usize,
     ) {
         self.groom_lanes(tuning);
-        let mut found = self.find_sites(preset);
+        let mut found = self.find_sites(preset, tuning);
         schedule(&mut found.jobs, &self.local(preset), tuning, workers);
         self.lay(found);
     }
@@ -197,11 +199,11 @@ impl World {
     }
 
     /// Sorts the ground into kinds of site that get the same snow.
-    fn find_sites(&self, preset: &WeatherPreset) -> Sites {
+    fn find_sites(&self, preset: &WeatherPreset, tuning: &SnowTuning) -> Sites {
         let (n, m) = (self.side.n(), self.side.m());
         let sun = self.mountain().sun.to_radians();
         let lift = self.mountain().lift();
-        let mut snow = Snow::bare(m);
+        let mut snow = Snow::bare(m, tuning);
         snow.lookup = vec![0; COUNT * 2 * SCALES];
         let (mut east, mut north) = (0., 0.);
         for h in &preset.hours {
@@ -303,7 +305,7 @@ impl World {
     /// targets such as `wasm32` without freezing the browser tab.
     pub fn begin_conditions(mut self, preset: WeatherPreset, tuning: SnowTuning) -> WeatherBake {
         self.groom_lanes(&tuning);
-        let sites = self.find_sites(&preset);
+        let sites = self.find_sites(&preset, &tuning);
         let occupied = sites.jobs.iter().filter(|j| j.site.is_some()).count();
         WeatherBake {
             preset: self.local(&preset),

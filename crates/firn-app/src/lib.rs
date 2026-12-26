@@ -539,6 +539,7 @@ export function js_now_ms() {
 }
 
 mod bands;
+mod branches;
 mod clip;
 mod clipboard;
 mod cuts;
@@ -547,6 +548,7 @@ mod fall;
 mod grooves;
 mod impostors;
 mod light;
+mod materials;
 mod models;
 #[cfg_attr(
     target_arch = "wasm32",
@@ -562,6 +564,7 @@ mod particles;
 mod pipes;
 mod poles;
 mod post;
+mod progression;
 mod rails;
 mod range;
 #[cfg(not(target_arch = "wasm32"))]

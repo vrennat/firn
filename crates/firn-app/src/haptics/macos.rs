@@ -375,7 +375,7 @@ impl MacOsSink {
     fn poll_now(&mut self) {
         self.last_poll = Some(Instant::now());
         let found = find_active_controller();
-        let new_ptr = found.as_ref().map(|(ctrl, _, _)| Retained::as_ptr(ctrl));
+        let new_ptr = found.as_ref().map(Retained::as_ptr);
 
         if new_ptr == self.controller.as_ref().map(Retained::as_ptr) {
             return;
@@ -387,20 +387,21 @@ impl MacOsSink {
         self.controller = None;
         self.device_name = None;
 
-        let Some((controller, name, haptics)) = found else {
-            return;
-        };
-
-        if let Some(rig) = build_rig(&haptics) {
-            log::info!("macOS CoreHaptics attached to controller '{name}'");
-            self.triggers = Triggers::of(&controller);
-            if self.triggers.is_some() {
-                log::info!("'{name}' has adaptive triggers");
-            }
-            // Keep the address unique across disconnect and reconnect between polls.
+        let Some(controller) = found else { return };
+        // GameController owns the triggers independently of the CoreHaptics
+        // engines. Keep either output working if the other is unavailable.
+        self.triggers = Triggers::of(&controller);
+        self.rig = device_haptics(&controller).and_then(|h| build_rig(&h));
+        if self.is_connected() {
+            let name = crate::controls::macos::vendor_name(&controller)
+                .unwrap_or_else(|| "Game Controller".to_owned());
+            log::info!(
+                "'{name}' rumble {} adaptive triggers {}",
+                self.rig.is_some(),
+                self.triggers.is_some()
+            );
             self.controller = Some(controller);
             self.device_name = Some(name);
-            self.rig = Some(rig);
         }
     }
 }
@@ -483,7 +484,7 @@ impl HapticsSink for MacOsSink {
     }
 
     fn is_connected(&self) -> bool {
-        self.rig.is_some()
+        self.rig.is_some() || self.triggers.is_some()
     }
 
     fn device_name(&self) -> Option<&str> {
@@ -512,8 +513,8 @@ fn side_to_core_haptics(side: SideRumble) -> (f32, f32) {
     (intensity, sharpness)
 }
 
-/// Queries `GCController` for the active controller that exposes `GCDeviceHaptics`.
-fn find_active_controller() -> Option<(Retained<AnyObject>, String, Retained<AnyObject>)> {
+/// Prefer the active controller, even if only its triggers support feedback.
+fn find_active_controller() -> Option<Retained<AnyObject>> {
     let cls = AnyClass::get(c"GCController")?;
 
     // Check `GCController.current` first, then fall back to `GCController.controllers`.
@@ -530,7 +531,7 @@ fn find_active_controller() -> Option<(Retained<AnyObject>, String, Retained<Any
     };
     if let Some(ctrl) = current {
         // If the active pad cannot rumble, don't vibrate another player's pad.
-        return extract_haptics(ctrl);
+        return Some(ctrl);
     }
 
     let list: Retained<NSArray<AnyObject>> = {
@@ -539,24 +540,16 @@ fn find_active_controller() -> Option<(Retained<AnyObject>, String, Retained<Any
     };
     for i in 0..list.count() {
         let ctrl = list.objectAtIndex(i);
-        if let Some(found) = extract_haptics(ctrl) {
-            return Some(found);
+        if device_haptics(&ctrl).is_some() || Triggers::of(&ctrl).is_some() {
+            return Some(ctrl);
         }
     }
     None
 }
 
-fn extract_haptics(
-    ctrl: Retained<AnyObject>,
-) -> Option<(Retained<AnyObject>, String, Retained<AnyObject>)> {
-    let haptics: Option<Retained<AnyObject>> = {
-        // SAFETY: `ctrl` is a `GCController` whose `haptics` property returns nullable `GCDeviceHaptics*`.
-        unsafe { msg_send![&*ctrl, haptics] }
-    };
-    let haptics = haptics?;
-    let name =
-        crate::controls::macos::vendor_name(&ctrl).unwrap_or_else(|| "Game Controller".to_owned());
-    Some((ctrl, name, haptics))
+fn device_haptics(ctrl: &AnyObject) -> Option<Retained<AnyObject>> {
+    // SAFETY: `ctrl` is a GCController with a nullable GCDeviceHaptics property.
+    unsafe { msg_send![ctrl, haptics] }
 }
 
 fn build_rig(device_haptics: &AnyObject) -> Option<EngineRig> {

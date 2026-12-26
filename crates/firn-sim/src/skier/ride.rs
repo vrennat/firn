@@ -122,6 +122,11 @@ pub struct RideTuning {
     /// Tidying a spin up for the landing: hardest torque, rad/s², and the miss up to which it
     /// does so and past which it does nothing, rad.
     pub tidy: [f64; 3],
+    /// A flight that has gone far out over the deck, past everything the wall owns, is
+    /// still that flight, and a trick in it goes on. Runs from before 26 December forgot
+    /// both there, in the middle of the air.
+    #[serde(default)]
+    pub beyond: bool,
     /// After a trick on a wall: how far the skis may be across the path, rad, until the
     /// help with the balance begins to let go, and has done so.
     pub across: [f64; 2],
@@ -144,6 +149,7 @@ impl Default for RideTuning {
             flip: [0.45, 1.085, 2.2, 7.5],
             half: [0.4, 1.2],
             tidy: [9.0, 0.25, 0.4],
+            beyond: true,
             across: [0.5, 0.7],
             holds: [0.88, 0.45, 0.25],
             leave: [72.0, 58.0],
@@ -242,6 +248,9 @@ impl Ride {
         let feet = (s.feet[0].pose.p + s.feet[1].pose.p) * 0.5;
         let spot = terrain.shapes().and_then(|all| all.spot(feet));
         let Some(spot) = spot.filter(|p| p.top > 0.8) else {
+            if self.goes_on(s, terrain, dt) {
+                return;
+            }
             if *self != Self::default() {
                 *self = Self::default();
             }
@@ -287,17 +296,8 @@ impl Ride {
         self.legs = None;
         self.up = None;
         self.tip = DVec3::ZERO;
-        if let Some(f) = &mut self.flight {
-            f.fly(s, terrain, dt);
-            let trick = s.tricks.up();
-            f.trick = trick.is_some();
-            self.up = Some(trick.unwrap_or_else(|| f.up(t, f.phase())));
-            // Folded in the air, and reaching for the snow at the end.
-            let reach = smoothstep(0.32, 0.12, f.left);
-            self.legs = Some([
-                lerp(t.legs[2], lerp(t.legs[2], t.legs[1], 0.75), reach),
-                0.6,
-            ]);
+        if self.flight.is_some() {
+            self.fly(s, terrain, dt);
             return;
         }
         let ankles = s.feet[0].velocity.lerp(s.feet[1].velocity, 0.5);
@@ -315,6 +315,41 @@ impl Ride {
         self.shaken = fmax(fmax(bent, sheer), self.shaken - dt / t.calm);
         self.tip = catch(t, s, &spot, ankles, climb) * (self.shaken * s.tricks.held());
         self.legs = Some(legs(t, &s.tune, &spot, ankles, s.velocity().length()));
+    }
+
+    /// A flight past the end of everything that belongs to a wall goes on until the
+    /// skis are on some snow. False if there is none.
+    fn goes_on(&mut self, s: &Skier, terrain: &dyn Terrain, dt: f64) -> bool {
+        let load = s.skis[0].report.load + s.skis[1].report.load;
+        let Some(f) = self.flight.as_mut().filter(|_| s.tune.ride.beyond) else {
+            return false;
+        };
+        f.since += dt;
+        f.left -= dt;
+        if load > 60.0 || f.left < -0.3 {
+            return false;
+        }
+        self.stick = None;
+        self.fly(s, terrain, dt);
+        true
+    }
+
+    /// How the body is held and turned in the air.
+    fn fly(&mut self, s: &Skier, terrain: &dyn Terrain, dt: f64) {
+        let t = &s.tune.ride;
+        let Some(f) = &mut self.flight else {
+            return;
+        };
+        f.fly(s, terrain, dt);
+        let trick = s.tricks.up();
+        f.trick = trick.is_some();
+        self.up = Some(trick.unwrap_or_else(|| f.up(t, f.phase())));
+        // Folded in the air, and reaching for the snow at the end.
+        let reach = smoothstep(0.32, 0.12, f.left);
+        self.legs = Some([
+            lerp(t.legs[2], lerp(t.legs[2], t.legs[1], 0.75), reach),
+            0.6,
+        ]);
     }
 
     /// Force and torque of the hidden hand on one body in the air. `rest` is the

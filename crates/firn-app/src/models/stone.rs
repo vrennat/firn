@@ -1,5 +1,6 @@
 //! Rock and ice, one metre high.
 use super::kit::*;
+use crate::mesh::PropMat;
 use glam::Mat3;
 
 /// The colours of the mountain's own cliffs, from its dark beds to its warm ones.
@@ -21,7 +22,7 @@ fn lava(grain: f32) -> Colour {
     )
 }
 fn ice(grain: f32) -> Colour {
-    mix([0.035, 0.25, 0.5, 0.05], [0.42, 0.78, 0.95, 0.1], grain)
+    mix([0.14, 0.40, 0.62, 0.08], [0.64, 0.86, 0.96, 0.15], grain)
 }
 
 /// Turned to `yaw`, its beds dipping by `dip` along x and `roll` along z.
@@ -37,23 +38,32 @@ pub fn crag(k: &mut Kit, black: bool, lod: usize) {
     };
     // All its blocks come from one bed and dip the same way.
     let (dip, roll) = (k.range(-0.3, 0.3), k.range(-0.2, 0.2));
-    let cuts = if lod == 0 { 9 } else { 4 };
+    let subdiv: usize = if lod == 0 { 2 } else { 1 };
     let blocks = [
-        (0., 0., 0.56, 0.5, 0.42),
-        (-0.52, 0.06, 0.3, 0.36, 0.3),
-        (0.5, -0.05, 0.36, 0.42, 0.3),
-        (0.18, 0.4, 0.26, 0.2, 0.2),
-        (-0.3, 0.42, 0.18, 0.14, 0.16),
+        (0., 0., 0.58, 0.52, 0.44),
+        (-0.52, 0.06, 0.32, 0.38, 0.32),
+        (0.5, -0.05, 0.38, 0.44, 0.32),
+        (0.18, 0.4, 0.28, 0.22, 0.22),
+        (-0.3, 0.42, 0.20, 0.16, 0.18),
     ];
-    for (x, z, w, h, d) in blocks.into_iter().take(if lod == 0 { 5 } else { 3 }) {
+    for (idx, (x, z, w, h, d)) in blocks
+        .into_iter()
+        .take(if lod == 0 { 5 } else { 3 })
+        .enumerate()
+    {
         let grow = k.range(0.85, 1.12);
         let turn = pose(k.range(-0.5, 0.5), dip, roll);
-        let mid = v(x + k.range(-0.05, 0.05), h * 0.82 * grow, z);
-        k.rooted(mid, v(w, h * grow, d), turn, cuts, 0.16, &paint, snow);
+        let mid = v(x + k.range(-0.05, 0.05), h * 0.78 * grow, z);
+        let s = if idx < 2 {
+            subdiv
+        } else {
+            subdiv.saturating_sub(1).max(1)
+        };
+        k.rooted_rock(mid, v(w, h * grow, d), turn, s, 0.18, &paint, snow, false);
     }
 }
 /// A split fin, with broken shoulders and scree at its foot.
-pub fn fin(k: &mut Kit) {
+pub fn fin(k: &mut Kit, shape: usize) {
     let dip = k.range(0.16, 0.34) * if k.range(0., 1.) < 0.5 { -1. } else { 1. };
     for (x, z, width, height) in [
         (-0.58, 0.03, 0.26, 0.21),
@@ -71,14 +81,20 @@ pub fn fin(k: &mut Kit) {
         );
         let mid = v(x, tall * 0.8, z);
         let split = k.range(0.45, 0.83);
-        k.rooted(mid, half, turn, 10, split, &stone, SNOW);
+        k.rooted_rock(mid, half, turn, 1, split, &stone, SNOW, false);
     }
-    for i in 0..8 {
-        let half = v(k.range(0.12, 0.27), k.range(0.08, 0.22), 0.14);
+    for (at, half) in firn_world::scenery::scree(shape) {
         let turn = pose(k.range(-0.65, 0.65), dip * 0.6, k.range(-0.26, 0.26));
-        let x = k.range(-0.63, 0.6);
-        let z = k.range(0.11, 0.25) * if i % 2 == 0 { 1. } else { -1. };
-        k.rooted(v(x, half.y * 0.72, z), half, turn, 6, 0.28, &stone, SNOW);
+        k.rooted_rock(
+            at.as_vec3(),
+            half.as_vec3(),
+            turn,
+            1,
+            0.28,
+            &stone,
+            SNOW,
+            false,
+        );
     }
 }
 /// A tower that thins to a point.
@@ -91,17 +107,18 @@ pub fn needle(k: &mut Kit, white: bool) {
     for i in 0..count {
         let t = i as f32 / count as f32;
         let h = 0.12 * k.range(0.85, 1.15) * if white { 0.84 } else { 1. };
-        let w = 0.17 * (1. - 0.72 * t);
+        let w = 0.18 * (1. - 0.72 * t);
         let turn = pose(k.range(0., 1.5), dip, k.range(-0.05, 0.05));
         let x = -dip * (y + h) + k.range(-0.012, 0.012);
-        k.rooted(
+        k.rooted_rock(
             v(x, y + h, 0.),
             v(w, h * 1.12, w * 0.9),
             turn,
-            6,
-            0.2,
+            1,
+            0.22,
             &paint,
             SNOW,
+            false,
         );
         y += 2. * h;
     }
@@ -112,14 +129,15 @@ pub fn needle(k: &mut Kit, white: bool) {
     ] {
         let h = h * k.range(0.8, 1.2);
         let turn = pose(k.range(0., 1.5), dip, 0.);
-        k.rooted(
+        k.rooted_rock(
             v(x, h * 0.75, z),
             v(0.09, h, 0.085),
             turn,
-            6,
+            1,
             0.45,
             &paint,
             SNOW,
+            false,
         );
     }
 }
@@ -141,7 +159,7 @@ pub fn icefall(k: &mut Kit) {
     for (x, z, w, h, d) in blocks {
         let half = v(w, h * k.range(0.94, 1.06), d);
         let turn = pose(k.range(-0.25, 0.25), 0.08, k.range(-0.05, 0.05));
-        k.rooted(v(x, h * 0.72, z), half, turn, 7, 0.1, &stone, SNOW);
+        k.rooted_rock(v(x, h * 0.72, z), half, turn, 1, 0.1, &stone, SNOW, false);
     }
     for i in 0..17 {
         let x = -0.66 + 1.32 * (i as f32 + k.range(-0.3, 0.3)) / 16.;
@@ -153,9 +171,27 @@ pub fn icefall(k: &mut Kit) {
         let shade = ice(k.range(0., 1.));
         let mid = (high + low) * 0.5;
         let bulge = v(x + k.range(-0.02, 0.02), mid, front + 0.05);
-        k.bar(v(x, high, front - 0.12), bulge, r * 0.8, r * 1.1, 6, shade);
+        k.smooth_bar(
+            v(x, high, front - 0.12),
+            bulge,
+            r * 0.8,
+            r * 1.1,
+            7,
+            shade,
+            PropMat::Ice,
+            [0.0, 0.0],
+        );
         let foot = if low > 0. { 0.004 } else { r * 1.35 };
-        k.bar(bulge, v(x, low, front + 0.05), r * 1.1, foot, 6, shade);
+        k.smooth_bar(
+            bulge,
+            v(x, low, front + 0.05),
+            r * 1.1,
+            foot,
+            7,
+            shade,
+            PropMat::Ice,
+            [0.0, 0.0],
+        );
     }
     // The frozen apron at its foot and a lip of snow over the edge.
     for i in 0..5 {
@@ -170,36 +206,36 @@ pub fn icefall(k: &mut Kit) {
 pub fn serac(k: &mut Kit) {
     let pale = |g: f32| mix(ice(0.45), [0.75, 0.9, 1., 0.5], g);
     let (dip, roll) = (k.range(-0.22, 0.22), k.range(-0.15, 0.15));
-    k.rooted(
+    k.rooted_rock(
         v(-0.06, 0.4, 0.),
-        v(0.42, 0.55, 0.36),
+        v(0.44, 0.56, 0.38),
         pose(0.2, dip, roll),
-        7,
-        0.1,
+        2,
+        0.12,
         &pale,
         SNOW,
+        true,
     );
     let turn = pose(1., -dip, roll);
-    k.rooted(
+    k.rooted_rock(
         v(0.4, 0.16, 0.12),
-        v(0.25, 0.28, 0.24),
+        v(0.26, 0.29, 0.25),
         turn,
-        7,
-        0.1,
+        1,
+        0.12,
         &pale,
         SNOW,
+        true,
     );
 }
 /// Broken crust: a few slabs and crumbs in a loose row, the tallest 1 high.
-pub fn lumps(k: &mut Kit) {
+pub fn lumps(k: &mut Kit, shape: usize) {
     // Bluer than snow on a roof, as the snow around them is in the shade.
     let shade = |g: f32| mix([0.3, 0.52, 0.8, 0.1], [0.5, 0.72, 0.94, 0.15], g);
     let top = [0.62, 0.82, 1., 0.2];
-    for i in 0..7 {
-        let big = if i < 2 { 1. } else { k.range(0.25, 0.65) };
-        let at = v(k.range(-4.5, 4.5), 0.12 * big, k.range(-1.6, 1.6));
-        let half = v(k.range(0.7, 1.3), 0.5, k.range(0.5, 0.9)) * big;
-        let turn = pose(k.range(-1.5, 1.5), k.range(-0.35, 0.35), k.range(-0.3, 0.3));
+    for (at, half, yaw) in firn_world::scenery::lumps(shape) {
+        let (at, half) = (at.as_vec3(), half.as_vec3());
+        let turn = pose(yaw as f32, k.range(-0.35, 0.35), k.range(-0.3, 0.3));
         k.chunk(at, half, turn, 3, 0.15, &shade, top);
     }
 }

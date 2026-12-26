@@ -27,12 +27,16 @@ Four things decide whether a place earns its spot:
 | 5 | Terrain Park | Park | Lanes of jumps for every level, and a rail garden | Resort slopestyle parks | With `park` and `grinds` |
 | 6 | Halfmoon | Park | A super-pipe, a small pipe, a bowl, a gully, a spine | Super-pipes, skate bowls | With `half-pipe` |
 | + | Clatter Hill | Park | Two race courses against the clock: slalom and giant slalom | World Cup slalom hills | Built |
-| 7 | Switchyard | Park | A race course that splits and joins | Arcade downhill racers, ski cross | Next |
-| 8 | Whalebone | Mountain | A fluted wall of spines above the sea | Coast ranges of south-east Alaska (real ground) | Planned |
+| 7 | Switchyard | Park | A race course that splits and joins | Arcade downhill racers, ski cross | Built |
+| 8 | Whalebone | Mountain | A fluted wall of spines above the sea | Coast ranges of south-east Alaska (real ground) | Built |
 | 9 | Nightjar | Mountain | Lamps, a village and its streets at night | Night skiing, street stages of old snow games | Planned |
-| 10 | Plumb Line | Mountain | Long, straight couloirs between towers | Granite walls of the Alps (real ground) | Planned |
-| 11 | Big Top | Park | Mega ramps with landings as big as hills | Big-air contests, ramp games | Planned |
-| 12 | Slow Thunder | Mountain | One glacier, one descent, twenty minutes | The long glacier runs of the Alps, endless-descent games | Planned |
+| 10 | Plumb Line | Mountain | Long, straight couloirs between towers | Granite walls of the Alps (real ground) | Built |
+| 11 | Big Top | Park | Mega ramps with landings as big as hills | Big-air contests, ramp games | Built |
+| 12 | Slow Thunder | Mountain | One glacier, one descent, twenty minutes | The long glacier runs of the Alps, endless-descent games | Built |
+
+Built besides these twelve: Splitstone (mountain), Cinderbank and Sidetrack (parks), and
+the parks and mountains that came with Switchyard. Sidetrack was called Switchyard while it
+was made; the race course had the name first.
 
 `park`, `grinds` and `half-pipe` own the shape of places 5 and 6. This list only
 counts them and passes on ideas.

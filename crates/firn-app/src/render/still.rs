@@ -48,7 +48,12 @@ impl Renderer {
                 CompareFunction::GreaterEqual,
                 false,
             ),
-            peaks: make("peakFace", "stillPeaks", CompareFunction::Greater, true),
+            peaks: make(
+                "peakFace",
+                "stillPeaks",
+                CompareFunction::GreaterEqual,
+                false,
+            ),
         });
     }
     pub fn thaw(&mut self) {

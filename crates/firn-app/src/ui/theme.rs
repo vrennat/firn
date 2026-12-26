@@ -280,8 +280,8 @@ pub fn pointer_moved(ui: &Ui) -> bool {
     ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
 }
 
-/// Draws a slanted button that also lights up under the pointer. For lists
-/// where `focused` marks the current choice.
+/// Draws a slanted button that highlights subtly under the pointer while keeping
+/// `focused` visually distinct as the current selection.
 pub fn slant_menu_button(
     ui: &mut Ui,
     theme: &UiTheme,
@@ -297,13 +297,14 @@ pub fn slant_menu_button(
         ui.next_widget_position(),
         vec2(width, height),
     ));
-    menu_button(
+    draw_menu_button(
         ui,
         theme,
         vec2(width, height),
         label,
         subtitle,
-        focused || hovered,
+        focused,
+        hovered,
         accent,
         scale,
     )
@@ -320,15 +321,35 @@ pub fn menu_button(
     accent: Color32,
     scale: f32,
 ) -> egui::Response {
+    draw_menu_button(
+        ui, theme, size, label, subtitle, active, false, accent, scale,
+    )
+}
+
+fn draw_menu_button(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    size: egui::Vec2,
+    label: &str,
+    subtitle: Option<&str>,
+    focused: bool,
+    hovered: bool,
+    accent: Color32,
+    scale: f32,
+) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let slant = theme.slant * scale * 0.85;
-    let fill = if active {
+    let fill = if focused {
         theme.panel_hi()
+    } else if hovered {
+        Color32::from_rgba_unmultiplied(16, 33, 64, 224)
     } else {
         theme.panel_bg()
     };
-    let border = if active {
+    let border = if focused {
         Stroke::new(2.0 * scale, accent)
+    } else if hovered {
+        Stroke::new(1.25 * scale, accent.gamma_multiply(0.6))
     } else {
         Stroke::new(1.0, Color32::from_rgba_unmultiplied(110, 160, 220, 85))
     };
@@ -336,19 +357,25 @@ pub fn menu_button(
     paint_slant_rect(ui.painter(), draw_rect, slant, fill, border);
 
     // Thick left focus stripe.
+    let stripe_w = if focused {
+        8.0
+    } else if hovered {
+        5.5
+    } else {
+        4.0
+    };
     let stripe = Rect::from_min_max(
         draw_rect.min,
-        pos2(
-            draw_rect.left() + (if active { 8.0 } else { 4.0 }) * scale,
-            draw_rect.max.y,
-        ),
+        pos2(draw_rect.left() + stripe_w * scale, draw_rect.max.y),
     );
     paint_slant_rect(
         ui.painter(),
         stripe,
         slant,
-        if active {
+        if focused {
             accent
+        } else if hovered {
+            accent.gamma_multiply(0.65)
         } else {
             Color32::from_rgba_unmultiplied(80, 130, 195, 110)
         },
@@ -356,20 +383,29 @@ pub fn menu_button(
     );
 
     let text_x = draw_rect.left() + 20.0 * scale + slant * 0.35;
-    let title_col = if active {
+    let right_pad = if focused { 28.0 } else { 12.0 } * scale;
+    let text_clip = Rect::from_min_max(
+        pos2(text_x, draw_rect.top()),
+        pos2(
+            (draw_rect.right() - right_pad).max(text_x),
+            draw_rect.bottom(),
+        ),
+    );
+    let text_painter = ui.painter().with_clip_rect(text_clip);
+    let title_col = if focused || hovered {
         theme.text_primary()
     } else {
         Color32::from_rgba_unmultiplied(218, 232, 248, 235)
     };
     if let Some(sub) = subtitle {
-        ui.painter().text(
+        text_painter.text(
             pos2(text_x, draw_rect.top() + draw_rect.height() * 0.33),
             egui::Align2::LEFT_CENTER,
             label,
             FontId::proportional(16.0 * scale),
             title_col,
         );
-        ui.painter().text(
+        text_painter.text(
             pos2(text_x, draw_rect.top() + draw_rect.height() * 0.72),
             egui::Align2::LEFT_CENTER,
             sub,
@@ -377,7 +413,7 @@ pub fn menu_button(
             theme.text_muted(),
         );
     } else {
-        ui.painter().text(
+        text_painter.text(
             pos2(text_x, draw_rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
@@ -386,8 +422,8 @@ pub fn menu_button(
         );
     }
 
-    // Active focus chevron on the right edge.
-    if active {
+    // Active focus chevron on the right edge (only on the selected item).
+    if focused {
         let cx = draw_rect.right() - 16.0 * scale;
         let cy = draw_rect.center().y;
         let r = 5.0 * scale;

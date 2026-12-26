@@ -338,6 +338,23 @@ impl Bank {
                 };
                 (kind, gain * strength(speed, c.impact_speed), pan)
             }
+            SoundEvent::BranchBrush { intensity, pan } => {
+                let level = clamp_finite(intensity, 0.05, 1.0);
+                // Crisp twig snap + soft snow-shed puff from the brushed pine bough.
+                self.play(
+                    Kind::Tree,
+                    c.tree * 0.42 * level,
+                    pan,
+                    Some(2200. + 2400. * level),
+                );
+                self.echo(
+                    Kind::Deep,
+                    c.landing * 0.28 * level,
+                    pan,
+                    Some(900. + 700. * level),
+                );
+                return;
+            }
             SoundEvent::CrustBreak { .. } | SoundEvent::Rail { .. } | SoundEvent::Ui(_) => return,
         };
         self.play(kind, level, pan, None);

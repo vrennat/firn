@@ -1,5 +1,7 @@
 //! The whole simulation behind one small interface: input in, snapshot out.
 
+mod contact;
+
 use alloc::vec::Vec;
 
 use glam::DVec3;
@@ -168,6 +170,8 @@ pub struct Sim {
     turning_right: Option<bool>,
     /// Time left before another fracture starts a new crack on each ski.
     cracking: [f64; 2],
+    /// Cooldown between contact sounds and haptic pulses, s.
+    contact_cd: f64,
     trail: [MarkState; 2],
 }
 
@@ -209,6 +213,7 @@ impl Sim {
             last_buttons: Buttons::default(),
             turning_right: None,
             cracking: [0.0; 2],
+            contact_cd: 0.0,
             trail: [MarkState::default(); 2],
         };
         sim.stand(terrain, spawn);
@@ -394,6 +399,7 @@ impl Sim {
         self.push_again = false;
         self.turning_right = None;
         self.cracking = [0.0; 2];
+        self.contact_cd = 0.0;
         self.trail = [MarkState::default(); 2];
     }
 
@@ -444,9 +450,16 @@ impl Sim {
                 fall.ask();
             }
             let events = &mut self.snapshot.events;
-            fall.step(terrain, &mut self.tiles, &mut self.spray, TICK, |e| {
-                events.push(e);
-            });
+            fall.step_at(
+                terrain,
+                &mut self.tiles,
+                &mut self.spray,
+                TICK,
+                self.snapshot.time,
+                |e| {
+                    events.push(e);
+                },
+            );
             for mark in fall.marks() {
                 self.marks.push(mark);
             }
@@ -475,7 +488,7 @@ impl Sim {
             self.stand(terrain, spawn);
             self.snapshot.events.push(SimEvent::BackUp);
         } else if let Some(speed) = fall.ready(self.falls.get_up)
-            && let Some(spawn) = fall.place(terrain, speed)
+            && let Some(spawn) = fall.place_at(terrain, speed, self.snapshot.time)
         {
             let mut s = self.skier.clone();
             s.place(terrain, spawn.x, spawn.z, spawn.heading, spawn.speed);
@@ -667,31 +680,8 @@ impl Sim {
             || above(head) + 0.5 * sunk < self.falls.head_height
             || s.control.sense.lean.abs() > 1.35
             || s.grind.blow > s.grind.tune.trip;
-        let parts = [
-            s.pelvis.pose.p,
-            s.upper.pose.p,
-            head,
-            s.feet[0].pose.p,
-            s.feet[1].pose.p,
-        ];
-        let girth = self.falls.girth;
-        let fast = v.length() > self.falls.bump;
-        if fast {
-            let at = s.pelvis.pose.p;
-            terrain.obstacles(at.x, at.z, 3.0, &mut |o| {
-                let hit = parts.iter().any(|p| match o.kind {
-                    crate::terrain::ObstacleKind::Tree => {
-                        let d = DVec3::new(p.x - o.position.x, 0.0, p.z - o.position.z);
-                        d.length() < o.radius + girth && p.y < o.position.y + o.height
-                    }
-                    crate::terrain::ObstacleKind::Rock => {
-                        let [a, b] = o.axis();
-                        p.distance(a.with_y(p.y.clamp(a.y, b.y))) < o.radius + girth * 0.5
-                    }
-                }) || s.catches_ski(o, self.falls.bump);
-                fell |= hit;
-            });
-        }
+        let contact = contact::collide(terrain, s, &self.falls, self.snapshot.time);
+        fell |= contact.fall;
         if fell {
             if let Some(trick) = s.tricks.cut(&s.tune.tricks) {
                 let landed = Landed::Bail;
@@ -700,10 +690,11 @@ impl Sim {
             self.fall = Some(self.tumble(attached));
             return;
         }
+        contact.apply(&mut self.skier, &mut self.contact_cd, events);
         if self.snapshot.tick.is_multiple_of(700)
             && touching
-            && s.control.sense.lean.abs() < 0.6
-            && s.control.effort < 0.95
+            && self.skier.control.sense.lean.abs() < 0.6
+            && self.skier.control.effort < 0.95
         {
             let here = self.here();
             self.stable.rotate_left(1);

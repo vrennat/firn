@@ -25,7 +25,7 @@ pub fn gaze(grind: &GrindSnap, ahead: DVec3, head: DVec3) -> DVec3 {
 /// time.
 pub fn hand(grind: &GrindSnap, tune: &CharacterTuning, sign: f64, usual: DVec3, t: f64) -> DVec3 {
     let [out, up, fore] = tune.slide_hand;
-    let across = smoothstep(0.3, 1.2, fabs(grind.yaw));
+    let across = smoothstep(0.3, 0.93, fabs(grind.yaw.sin()));
     // The arm on the side the rail runs to points along it, the other one trails
     // a little higher.
     let leads = sign * grind.yaw < 0.0;
@@ -86,7 +86,7 @@ mod tests {
                 .position(|r| r.plan.name == name)
                 .unwrap();
             let mut anim = Animator::new(&CharacterTuning::default());
-            let (mut tick, mut seen) = (0, 0);
+            let (mut tick, mut seen, mut on) = (0, 0, 0);
             attempt(&world, index, &Entry::default(), |sim, _| {
                 tick += 1;
                 if tick % 16 != 0 {
@@ -100,10 +100,12 @@ mod tests {
                 };
                 let pose = anim.update(snap, &view);
                 let grind = &snap.grind;
-                // Settled on it, with the end still some way off.
+                // Settled on it, with the end still some way off. The first touch can
+                // bounce, with the legs still long.
+                on = if grind.on { on + 1 } else { 0 };
                 let left = (grind.end - snap.com).length();
                 let yaw = fabs(grind.yaw).to_degrees();
-                if !grind.on || grind.stance < 1.0 || left < 2.5 || across != (yaw > 80.0) {
+                if on < 7 || grind.stance < 1.0 || left < 2.5 || across != (yaw > 80.0) {
                     return;
                 }
                 seen += 1;

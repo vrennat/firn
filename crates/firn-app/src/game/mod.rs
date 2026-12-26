@@ -3,6 +3,7 @@
 
 mod commands;
 mod company;
+pub mod expedition;
 pub mod loader;
 mod menus;
 pub(crate) use menus::weather_sliders;
@@ -76,6 +77,7 @@ pub enum Screen {
     Title,
     /// Where to ski: every mountain and park.
     Places,
+    Expedition,
     Overview,
     Skiing,
     LookBack,
@@ -92,6 +94,51 @@ pub enum Screen {
     Wardrobe {
         return_to: ReturnTo,
     },
+}
+
+/// Active category filter inside the Mountains / Places screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlacesTab {
+    #[default]
+    All,
+    Mountains,
+    Parks,
+}
+
+impl PlacesTab {
+    pub const ALL: [Self; 3] = [Self::All, Self::Mountains, Self::Parks];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "ALL",
+            Self::Mountains => "MOUNTAINS",
+            Self::Parks => "PARKS",
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::All => Self::Parks,
+            Self::Mountains => Self::All,
+            Self::Parks => Self::Mountains,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Mountains,
+            Self::Mountains => Self::Parks,
+            Self::Parks => Self::All,
+        }
+    }
+
+    pub fn matches(self, place: &places::Place) -> bool {
+        match self {
+            Self::All => true,
+            Self::Mountains => place.kind == "MOUNTAIN",
+            Self::Parks => place.kind == "PARK",
+        }
+    }
 }
 
 /// Active tab inside the Mountain Overview screen.
@@ -191,10 +238,15 @@ impl AttractPilot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
     None,
+    NewExpedition,
+    ExpeditionChoice(expedition::Choice),
     GoPlaces,
+    SelectPlacesTab(PlacesTab),
     SelectPlace(usize),
     /// Goes to the place in focus.
     ChoosePlace,
+    /// Goes to the place in focus and picks a specific drop on it.
+    ChoosePlaceDrop(usize),
     GoOverview,
     DropTestHill,
     OpenSettings,
@@ -242,6 +294,7 @@ pub enum UiCommand {
 /// trail, settings, and UI navigation state.
 pub struct GameSession {
     pub screen: Screen,
+    pub expedition: Option<expedition::Expedition>,
     pub ride: Ride,
     pub camera: Camera,
     pub settings: UserSettings,
@@ -276,6 +329,7 @@ pub struct GameSession {
     pub title_focus: usize,
     /// Counts in `places()`.
     pub places_focus: usize,
+    pub places_tab: PlacesTab,
     pub overview_tab: OverviewTab,
     /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
     pub(crate) custom_focus: usize,
@@ -339,7 +393,10 @@ impl GameSession {
     fn with_test_hill(settings: UserSettings) -> Self {
         let weather_presets = weather_presets();
         let snow_tune = SnowTuning::default();
-        let skier_tune = SkierTuning::default();
+        let skier_tune = SkierTuning {
+            size: settings.skier_size,
+            ..Default::default()
+        };
         let replay_cfg =
             ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON).unwrap_or_default();
 
@@ -353,6 +410,7 @@ impl GameSession {
         let drop_infos = fallback_drop_infos(settings.mountain());
         let mut session = Self {
             screen: Screen::Title,
+            expedition: None,
             ride,
             camera: Camera::default(),
             settings,
@@ -383,6 +441,7 @@ impl GameSession {
             scout_from_overview: false,
             title_focus: 0,
             places_focus: 0,
+            places_tab: PlacesTab::All,
             overview_tab: OverviewTab::DropPoint,
             pause_focus: 0,
             options_tab: OptionsTab::default(),
@@ -562,6 +621,7 @@ impl GameSession {
             || matches!(
                 self.screen,
                 Screen::Pause
+                    | Screen::Expedition
                     | Screen::Places
                     | Screen::LookBack
                     | Screen::Loading { .. }
@@ -600,7 +660,11 @@ impl GameSession {
         self.render_cfg.medium = self.settings.tier.is_medium();
         self.render_cfg.storm = preset.murk as f32;
         self.render_cfg.snowfall = preset.falling_snow as f32;
-        let wind = wind_here(&self.settings, &preset);
+        let wind = if self.expedition.is_some() {
+            wind_from_preset(&preset)
+        } else {
+            wind_here(&self.settings, &preset)
+        };
         let wind_mag = wind.length() as f32;
         self.render_cfg.wind = wind_mag.max(0.8);
         self.render_cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
@@ -749,6 +813,7 @@ impl GameSession {
 
         match self.screen {
             Screen::Loading { next } => self.step_loading(next),
+            Screen::Expedition => self.step_expedition(actions),
             Screen::Title => self.step_title(dt_clamped, actions),
             Screen::Places => self.step_places(actions),
             Screen::Overview => self.step_overview(dt_clamped, look, actions),

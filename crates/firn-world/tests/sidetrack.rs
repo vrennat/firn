@@ -11,7 +11,7 @@ use firn_world::{World, mountain};
 use std::sync::LazyLock;
 
 static YARD: LazyLock<World> = LazyLock::new(|| {
-    let mut world = World::build(mountain("switchyard").unwrap()).unwrap();
+    let mut world = World::build(mountain("sidetrack").unwrap()).unwrap();
     world.apply_conditions(&presets()[0], &Default::default());
     world
 });

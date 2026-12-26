@@ -74,9 +74,9 @@ impl Default for EdgeBiteConfig {
             side_force_threshold_n: 85.0,
             side_force_full_n: 900.0,
             load_reference_n: 900.0,
-            low_gain: 0.34,
+            low_gain: 0.42,
             high_gain: 0.20,
-            exponent: 1.35,
+            exponent: 1.10,
         }
     }
 }

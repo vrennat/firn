@@ -497,6 +497,14 @@ impl GameSession {
             } else {
                 (now + by).rem_euclid(last)
             };
+            if let (Row::Style, Tab::Part(part)) = (row, tab) {
+                for step in 0..last {
+                    let i = (to + step * by.signum()).rem_euclid(last);
+                    if self.settings.progress.style(part, i as u8) {
+                        return Dress::Set(row, i as usize);
+                    }
+                }
+            }
             Dress::Set(row, to as usize)
         };
         let command = if actions.back {
@@ -592,7 +600,8 @@ impl GameSession {
                 // Not the skier who is there already.
                 room.seed = room.seed.wrapping_mul(0x5851_f42d_4c95_7f2d) | 1;
                 room.seed = room.seed.rotate_left(17);
-                let look = Look::random(room.seed);
+                // What is locked stays as it was, in the history as well.
+                let look = self.settings.progress.fit(Look::random(room.seed), before);
                 self.settings.outfits.keep(before);
                 self.settings.outfits.keep(look);
                 self.change_look(look, None);
@@ -644,6 +653,7 @@ impl GameSession {
 
     fn change_look(&mut self, look: Look, row: Option<Row>) {
         let before = self.settings.look;
+        let look = self.settings.progress.fit(look, before);
         if look == before {
             return;
         }

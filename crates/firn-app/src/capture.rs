@@ -1,5 +1,6 @@
 mod course;
 mod falls;
+mod jolts;
 mod lines;
 mod logged;
 mod models;
@@ -115,6 +116,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "fall" {
         return falls::run(out, &gpu, &texture, renderer);
     }
+    if name == "jolts" {
+        return jolts::run(out);
+    }
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return logged::run(out, &gpu, &texture, renderer);
@@ -188,7 +192,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     } {
         s = ride.advance(1. / 60., Default::default());
         renderer.animate(&s, &*ride.hill);
-        let (hill, _, spray, _) = ride.snow();
+        let (hill, _, spray) = ride.snow();
         renderer.particles.emit(&gpu.queue, hill, spray, s.time);
         view = camera.update(
             &s,
@@ -387,6 +391,19 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// The gains a logged run is skied with again: its own, or with `NOW` set those of this
+/// build for the same skier.
+fn gains(run: &crate::runlog::Run) -> firn_sim::skier::SkierTuning {
+    let then = &run.header.skier;
+    if std::env::var_os("NOW").is_none() {
+        return then.clone();
+    }
+    firn_sim::skier::SkierTuning {
+        size: then.size,
+        ..Default::default()
+    }
 }
 
 /// Lights the scene for `TIME=Dawn` (what the player plays in, and the default) or

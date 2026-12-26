@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{FlightTuning, PopTuning, RideTuning, SteadyTuning, TrickTuning};
+use crate::math::fabs;
 
 // Version 1 runs predate the third value in both the course and brake
 // settings. Keep their recorded gains and fill in only the missing limit.
@@ -27,10 +28,10 @@ pub struct ShiftTuning {
 impl Default for ShiftTuning {
     fn default() -> Self {
         Self {
-            time: 0.12,
-            turn: 0.4,
+            time: 0.08,
+            turn: 0.53,
             deeper: [0.25, 0.4, 0.2],
-            tip: [0.12, 0.34],
+            tip: [0.17, 0.45],
         }
     }
 }
@@ -59,9 +60,56 @@ pub(super) fn brake<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 3], 
     Ok(Gains::deserialize(d)?.with_limit(SteadyTuning::default().brake[2]))
 }
 
+/// Total equipped mass. The legs and equipment keep their 29 kg.
+///
+/// Written as kilograms: the live tuning panel keeps its files as plain values, and
+/// those have no room for the name of a choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "f64", from = "f64")]
+pub enum SkierSize {
+    Light,
+    #[default]
+    Standard,
+    Heavy,
+}
+
+impl SkierSize {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Standard, Self::Heavy];
+
+    pub fn kg(self) -> f64 {
+        match self {
+            Self::Light => 72.,
+            Self::Standard => 87.,
+            Self::Heavy => 102.,
+        }
+    }
+
+    pub(super) fn torso_scale(self) -> f64 {
+        (self.kg() - 29.) / 58.
+    }
+}
+
+impl From<SkierSize> for f64 {
+    fn from(size: SkierSize) -> Self {
+        size.kg()
+    }
+}
+
+/// The nearest there is.
+impl From<f64> for SkierSize {
+    fn from(kg: f64) -> Self {
+        let off = |size: &Self| fabs(size.kg() - kg);
+        let near = Self::ALL
+            .into_iter()
+            .min_by(|a, b| off(a).total_cmp(&off(b)));
+        near.unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SkierTuning {
+    pub size: SkierSize,
     /// Edge angle at full stick, rad.
     pub most_edge: f64,
     /// Edge angles at which moving the load fore and aft starts to steer, and
@@ -366,6 +414,7 @@ pub struct SkierTuning {
 impl Default for SkierTuning {
     fn default() -> Self {
         Self {
+            size: SkierSize::Standard,
             most_edge: 1.20,
             press_edge: [0.02, 0.1],
             glide_edge: [0.1, 0.15],

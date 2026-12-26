@@ -44,6 +44,7 @@ impl Ragdoll {
         old: &[Body; N],
         event: &mut impl FnMut(SimEvent),
         h: f64,
+        time: f64,
     ) -> [DVec3; 2] {
         let mut torque = [DVec3::ZERO; 2];
         let mut hardest: f64 = 0.;
@@ -85,6 +86,15 @@ impl Ragdoll {
                         rock: o.kind == ObstacleKind::Rock,
                     }
                 });
+            });
+            terrain.contacts(prev.p.x, prev.p.z, reach, time, &mut |c| {
+                if c.kind == crate::terrain::ContactKind::Barrier {
+                    meet(c.axis, c.radius, &|position, speed| SimEvent::ObstacleHit {
+                        position,
+                        speed,
+                        rock: false,
+                    });
+                }
             });
             for rail in terrain.rails() {
                 let (middle, far) = rail.ball();

@@ -2,7 +2,7 @@
 
 ## First run
 
-Choose **Switchyard**, then **Sidecar**. Under **Ski & Light**, pick
+Choose **Sidetrack**, then **Sidecar**. Under **Ski & Light**, pick
 **All-mountain** and **Night**. Drop in and let the skier run straight.
 The five boxes are in line. Change to **Third Rail** to try the same
 approach on narrow steel. Use **Rewind** for the three wide takeoffs.
@@ -47,7 +47,7 @@ approach on narrow steel. Use **Rewind** for the three wide takeoffs.
 | Cinderbank · Flywheel | Line up with the three hits 16 m to skier's left of centre. Try an early grab, then release before landing |
 | Splitstone · Split Rail | Scout the fork. Ride the bank, then take the bypass and rejoin |
 | Splitstone · The Vice | Check the steep fall line, cliff texture and speed cues in Helmet and Chest |
-| Switchyard · Freight | Try a transfer and a late exit under lamps, then repeat by day |
+| Sidetrack · Freight | Try a transfer and a late exit under lamps, then repeat by day |
 | Mount Firn · Kestrel Comb | Compare the overview with the actual ridge. Cycle through all six times and check the line profile |
 
 Repeat a pole push on the Test Hill at low speed. Switch between Helmet,
@@ -95,8 +95,8 @@ may differ if the source survey changes.
 Edit the matching `.ron` in [data/mountains](../data/mountains) to adjust
 the lines or features independently of the `.heights` file. Then run
 `cargo xtask world splitstone` or `cargo xtask world cinderbank` to rebuild
-the overview. Switchyard uses authored park lanes and a rising runout.
-Rebuild its overview with `cargo xtask world switchyard`.
+the overview. Sidetrack uses authored park lanes and a rising runout.
+Rebuild its overview with `cargo xtask world sidetrack`.
 
 ## Local verification
 
@@ -116,7 +116,7 @@ To check the bundle with an empty profile, run
 ```sh
 app="$PWD/dist/Freestyle/Firn Freestyle.app/Contents/MacOS/Firn"
 qa=$(mktemp -d)
-HOME="$qa" "$app" --mountain switchyard --drop 2 --smoke 8
+HOME="$qa" "$app" --mountain sidetrack --drop 2 --smoke 8
 HOME="$qa" "$app" --scenario shell --out "$qa/shell" --size 1280x720
 HOME="$qa" "$app" --scenario shell --overview --out "$qa/menu" --size 1066x884
 ```

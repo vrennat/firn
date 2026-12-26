@@ -1,0 +1,3 @@
+dShort Carver:glide 33 93 1 feet,-108,9,2.20 0 60
+dMid glide 33 93 1 feet,-108,9,2.20 0 60
+dLong Powder:glide 33 93 1 feet,-108,9,2.20 0 60

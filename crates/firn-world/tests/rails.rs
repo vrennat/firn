@@ -183,7 +183,7 @@ fn a_falling_leg_cannot_pass_through_the_support_below_the_tube() {
 #[test]
 fn rails_stand_clear_of_the_snow_and_of_each_other() {
     let rails = PARK.rails();
-    assert_eq!(rails.len(), 18);
+    assert!(rails.len() >= 18, "only {} rails", rails.len());
     for rail in rails {
         let name = &rail.plan.name;
         let mut s = 0.0;

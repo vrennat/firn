@@ -418,21 +418,38 @@ impl ContactProfile {
         let depth = column.depth();
         let mut layers: Vec<Layer> = column.layers.iter().rev().copied().collect();
 
-        // A crust on something soft can break. One on something hard cannot.
+        // A crust on something soft can break — either exposed at the surface or
+        // buried beneath a shallow dusting (< 12 cm) of soft powder.
         let mut crust_break = 0.0;
-        if let Some(top) = layers.first().copied()
+        let crust_idx = if let Some(top) = layers.first().copied()
             && matches!(top.grain, Grain::Crust | Grain::Ice)
             && layers
                 .get(1)
                 .is_some_and(|below| mech(below, t).k < 0.02 * t.crust_k)
             && top.thickness() < 0.12
         {
-            let h = top.thickness() / 0.02;
-            crust_break = t.crust_break * h * h * fmax(top.bond, 0.1);
+            Some(0usize)
+        } else if let (Some(top), Some(buried)) = (layers.first().copied(), layers.get(1).copied())
+            && top.thickness() < 0.12
+            && top.density < 180.0
+            && matches!(buried.grain, Grain::Crust | Grain::Ice)
+            && layers
+                .get(2)
+                .is_some_and(|below| mech(below, t).k < 0.02 * t.crust_k)
+            && buried.thickness() < 0.12
+        {
+            Some(1usize)
+        } else {
+            None
+        };
+        if let Some(ci) = crust_idx {
+            let slab = layers[ci];
+            let h = slab.thickness() / 0.02;
+            crust_break = t.crust_break * h * h * fmax(slab.bond, 0.1);
             // Once broken it is loose blocks.
-            layers[0].grain = Grain::Rounded;
-            layers[0].density = 250.0;
-            layers[0].mass = top.thickness() * 250.0;
+            layers[ci].grain = Grain::Rounded;
+            layers[ci].density = 250.0;
+            layers[ci].mass = slab.thickness() * 250.0;
         }
 
         // Share of the pressure bulb in each slab. Slabs are thin because snow

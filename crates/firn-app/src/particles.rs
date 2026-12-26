@@ -55,6 +55,9 @@ pub struct Particles {
     puff: RenderPipeline,
     shadow: RenderPipeline,
     grain: RenderPipeline,
+    z_layout: BindGroupLayout,
+    cached_z_id: u64,
+    cached_z: Option<BindGroup>,
     cursor: usize,
     count: usize,
     /// Time of the last landing drawn, so a paused frame does not repeat it.
@@ -197,11 +200,20 @@ impl Particles {
             d,
             concat!(include_str!("light.wgsl"), include_str!("particles.wgsl")),
         );
+        let z_layout = layout(
+            d,
+            &[BindingType::Texture {
+                sample_type: TextureSampleType::Depth,
+                view_dimension: TextureViewDimension::D2,
+                multisampled: true,
+            }],
+        );
         let lit = stages(d, &[scene, &light.layout, &resources]);
+        let soft_lit = stages(d, &[scene, &light.layout, &resources, &z_layout]);
         // The shadow map cannot be read while it is drawn.
         let dummy = layout(d, &[]);
         let unlit = stages(d, &[scene, &dummy, &resources]);
-        let make = |vs, fs, layout, state: ColorTargetState, solid, samples| {
+        let make = |vs, fs, layout, state: ColorTargetState, depth, samples| {
             pipeline(
                 d,
                 &module,
@@ -209,7 +221,7 @@ impl Particles {
                 vs,
                 Some((fs, state)),
                 &[],
-                Some((CompareFunction::GreaterEqual, solid)),
+                depth,
                 samples,
             )
         };
@@ -229,9 +241,26 @@ impl Particles {
         };
         Self {
             looks: Default::default(),
-            puff: make("puff", "puff_paint", &lit, soft, false, 4),
-            shadow: make("puff_shadow", "mask", &unlit, HDR.into(), true, 1),
-            grain: make("grain", "grain_paint", &lit, HDR.into(), true, 4),
+            puff: make("puff", "puff_paint", &soft_lit, soft, None, 1),
+            shadow: make(
+                "puff_shadow",
+                "mask",
+                &unlit,
+                HDR.into(),
+                Some((CompareFunction::GreaterEqual, true)),
+                1,
+            ),
+            grain: make(
+                "grain",
+                "grain_paint",
+                &lit,
+                HDR.into(),
+                Some((CompareFunction::GreaterEqual, true)),
+                4,
+            ),
+            z_layout,
+            cached_z_id: 0,
+            cached_z: None,
             drawn,
             #[cfg(test)]
             pieces: [puffs, grains, order],
@@ -392,19 +421,44 @@ impl Particles {
         pass.draw_indexed_indirect(&self.indirect, 0);
     }
 
-    pub fn draw(&self, pass: &mut RenderPass, scene: &BindGroup, light: &Light) {
+    /// Solid grains and clods in the 4× MSAA forward pass.
+    pub fn draw_grains(&self, pass: &mut RenderPass, scene: &BindGroup, light: &Light) {
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, &light.group, &[]);
         pass.set_bind_group(2, &self.drawn, &[]);
+        pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
+        pass.set_pipeline(&self.grain);
+        pass.draw_indexed_indirect(&self.indirect, 20);
+    }
+
+    /// Soft spray puffs in a 1× post-resolve pass with 4-sample MSAA soft-particle depth fading.
+    pub fn draw_puffs(
+        &mut self,
+        d: &Device,
+        pass: &mut RenderPass,
+        t: &crate::post::Targets,
+        scene: &BindGroup,
+        light: &Light,
+    ) {
+        if self.cached_z_id != t.id {
+            self.cached_z = Some(bind(
+                d,
+                &self.z_layout,
+                &[BindingResource::TextureView(&t.depth)],
+            ));
+            self.cached_z_id = t.id;
+        }
+        pass.set_bind_group(0, scene, &[]);
+        pass.set_bind_group(1, &light.group, &[]);
+        pass.set_bind_group(2, &self.drawn, &[]);
+        pass.set_bind_group(3, self.cached_z.as_ref().unwrap(), &[]);
         pass.set_blend_constant(Color {
             a: -VEIL,
             ..Color::TRANSPARENT
         });
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
-        for (pipe, at) in [(&self.grain, 20), (&self.puff, 0)] {
-            pass.set_pipeline(pipe);
-            pass.draw_indexed_indirect(&self.indirect, at);
-        }
+        pass.set_pipeline(&self.puff);
+        pass.draw_indexed_indirect(&self.indirect, 0);
     }
 }
 

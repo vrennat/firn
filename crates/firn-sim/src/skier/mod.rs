@@ -28,7 +28,7 @@ pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
 pub use tricks::{Air, Landed, Trick, TrickSnap, TrickTuning, Tricks, Wall};
-pub use tuning::SkierTuning;
+pub use tuning::{SkierSize, SkierTuning};
 
 use crate::grind::Grind;
 use crate::input::InputFrame;
@@ -109,6 +109,7 @@ pub struct Skier {
 
 impl Skier {
     pub fn new(shape: &SkiShape, tune: SkierTuning, solver: &SolverTuning) -> Self {
+        let scale = tune.size.torso_scale();
         let body = |mass, inertia, centre| Body {
             pose: Pose::IDENTITY,
             velocity: DVec3::ZERO,
@@ -129,11 +130,15 @@ impl Skier {
             // About the spine: trunk and head 0.4, and 4 kg an arm held out with
             // the poles, 0.4 m away.
             upper: body(
-                40.0,
-                DVec3::new(2.3, tricks::CHEST, 2.2),
+                40.0 * scale,
+                DVec3::new(2.3, tricks::CHEST, 2.2) * scale,
                 DVec3::new(0.0, 0.03, 0.03),
             ),
-            pelvis: body(18.0, DVec3::new(0.24, 0.22, 0.24), DVec3::ZERO),
+            pelvis: body(
+                18.0 * scale,
+                DVec3::new(0.24, 0.22, 0.24) * scale,
+                DVec3::ZERO,
+            ),
             feet: [foot; 2],
             skis: [ski(), ski()],
             tune,
@@ -182,31 +187,6 @@ impl Skier {
     pub fn velocity(&self) -> DVec3 {
         let sum: DVec3 = self.bodies().iter().map(|b| b.velocity * b.mass).sum();
         sum / self.mass()
-    }
-
-    /// A leading shovel (tail in switch) can catch before the boot does.
-    /// Only the speed into the surface matters when brushing past it.
-    pub(crate) fn catches_ski(&self, obstacle: &crate::terrain::Obstacle, bump: f64) -> bool {
-        let [low, high] = obstacle.axis();
-        self.feet.iter().zip(&self.skis).any(|(foot, ski)| {
-            let along = foot.velocity.dot(foot.pose.forward());
-            if along.abs() < bump {
-                return false;
-            }
-            let shape = &ski.shape;
-            let ends = if along > 0.0 {
-                [shape.wide_tip, shape.tip()]
-            } else {
-                [-shape.wide_tail, shape.tail()]
-            };
-            ends.into_iter().any(|z| {
-                let p = foot.pose.point(DVec3::new(0., shape.base(z), z));
-                let d = p - low.with_y(p.y.clamp(low.y, high.y));
-                let radius = obstacle.radius + shape.half_width(z);
-                d.length_squared() < radius * radius
-                    && -foot.velocity_at(p).dot(d) > bump * d.length()
-            })
-        })
     }
 
     pub fn ankle(&self, i: usize) -> DVec3 {
@@ -265,7 +245,7 @@ impl Skier {
         self.grind.reset();
         self.ride = Ride::default();
         self.tricks = Tricks::default();
-        self.upper.inertia.y = tricks::CHEST;
+        self.upper.inertia.y = tricks::CHEST * self.tune.size.torso_scale();
         self.drive = Drive::default();
         self.tuck = 0.0;
         self.legs = [Leg::default(); 2];
@@ -283,6 +263,7 @@ impl Skier {
         self.tricks = tricks;
         let input = &tricks.quiet(input);
         if let Some(arms) = tricks.arms() {
+            let arms = arms * self.tune.size.torso_scale();
             // Arms go in and out without a push from outside.
             let chest = &mut self.upper;
             let long = chest.pose.up();

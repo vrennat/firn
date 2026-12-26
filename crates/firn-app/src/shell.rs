@@ -368,6 +368,7 @@ impl Game {
                 deadzone: f64::from(self.session.settings.stick_deadzone),
                 riding: self.session.wants_active_haptics(),
                 aloft: self.session.aloft(),
+                rail: self.session.last_snapshot.grind.stance > 0.,
             },
         );
         if had_pad && !self.input.gamepad_connected() {
@@ -592,6 +593,7 @@ impl Game {
             let screen_name = match self.session.screen {
                 Screen::Loading { .. } => "Loading",
                 Screen::Title => "Title",
+                Screen::Expedition => "Expedition",
                 Screen::Places => "Places",
                 Screen::Overview => "Overview",
                 Screen::Skiing => "Skiing",
@@ -1118,7 +1120,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         if clear_spray || !spray.is_empty() {
             renderer.emit_spray(&gpu, &*session.ride.hill, clear_spray, &spray);
         }
-        let (hill, _, spray, _) = session.ride.snow();
+        let (hill, _, spray) = session.ride.snow();
         renderer
             .particles
             .emit(&gpu.queue, hill, spray, session.last_snapshot.time);

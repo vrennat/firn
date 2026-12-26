@@ -116,20 +116,63 @@ impl Displacement {
                     tiles.deposit(berm.x, berm.z, mass, 0.08, 200.);
                     continue;
                 }
-                let position = surface(centre, tiles);
-                let velocity = launch(forward, side, normal, along, slip, bank, density);
-                spray.throw(Thrown {
-                    parcel: Parcel {
-                        position,
-                        velocity,
-                        mass,
-                        density,
-                        age: 0.,
-                    },
-                    edge,
-                    previous_edge: strip(previous[j]),
-                    span,
-                });
+                // Split displaced mass between pushed lateral snow berm along the outside edge
+                // and airborne spray rooster tail (conserving total mass exactly).
+                let soft = 1.0 - smoothstep(100.0, 380.0, density);
+                let air_share = clamp(
+                    smoothstep(2.0, 14.0, speed) * (0.46 + 0.30 * soft)
+                        + 0.14 * clamp(slip.abs() / 6.0, 0.0, 1.0),
+                    0.25,
+                    0.82,
+                );
+                let mut berm_mass = mass * (1.0 - air_share);
+                let spray_mass = mass - berm_mass;
+                // On steep faces (>32 deg) in soft snow, part of the cut berm sluffs downhill.
+                if normal.y < 0.848 && density < 250.0 && berm_mass > 1e-4 {
+                    let steep = smoothstep(0.848, 0.65, normal.y);
+                    let sluff_mass = berm_mass * (0.42 * steep);
+                    berm_mass -= sluff_mass;
+                    let downhill = (-DVec3::Y).reject_from(normal).normalize_or(forward);
+                    let sluff_pos = surface(centre + side * 0.09, tiles);
+                    spray.throw(Thrown {
+                        parcel: Parcel {
+                            position: sluff_pos,
+                            velocity: downhill * (2.4 + 2.2 * steep) + side * 0.45 + normal * 0.18,
+                            mass: sluff_mass,
+                            density,
+                            age: 0.0,
+                        },
+                        edge,
+                        previous_edge: strip(previous[j]),
+                        span,
+                    });
+                }
+                if berm_mass > 0.0 {
+                    let berm = centre + side * 0.075;
+                    tiles.deposit(
+                        berm.x,
+                        berm.z,
+                        berm_mass,
+                        0.085,
+                        fmax(density * 1.12, 190.0),
+                    );
+                }
+                if spray_mass > 1e-6 {
+                    let position = surface(centre, tiles);
+                    let velocity = launch(forward, side, normal, along, slip, bank, density);
+                    spray.throw(Thrown {
+                        parcel: Parcel {
+                            position,
+                            velocity,
+                            mass: spray_mass,
+                            density,
+                            age: 0.,
+                        },
+                        edge,
+                        previous_edge: strip(previous[j]),
+                        span,
+                    });
+                }
             }
         }
     }

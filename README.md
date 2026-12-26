@@ -5,7 +5,7 @@ simulation, with a WebGPU renderer (Metal on macOS, WebGPU in browsers), an
 IK-driven character with a crash ragdoll that braces, tucks and gets up again, weather-built layered snowpacks,
 and a mix of CC0 field recordings and original ski sound effects.
 
-Try **Switchyard → Third Rail → Ski & Light → Night** for a lit run
+Try **Sidetrack → Third Rail → Ski & Light → Night** for a lit run
 through six rails. [Freestyle playtest](docs/freestyle.md) covers controls,
 the two new mountain grids, and a short test route.
 
@@ -16,6 +16,8 @@ describe how to edit or rebuild them. All runs and park layouts are fictional.
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 current status and known faults, [docs/web.md](docs/web.md) for the browser build,
 [docs/multiplayer.md](docs/multiplayer.md) for skiing together,
+[docs/audits/skier-motion](docs/audits/skier-motion/README.md) for faults in how the
+skier moves,
 [docs/mountains.md](docs/mountains.md) and [docs/scenery.md](docs/scenery.md) for making
 and dressing a mountain,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
@@ -152,8 +154,8 @@ Robots also race the clock on both courses of Clatter Hill, see
 cargo run --release -p firn-world --example course
 ```
 
-The game has four mountains, two parks and a race hill, and room for more:
-[docs/places.md](docs/places.md) lists them and plans twelve, [docs/mountains.md](docs/mountains.md) explains their files.
+The game has 28 places, 12 mountains and 16 parks, and room for more:
+[docs/places.md](docs/places.md) describes the first of them, [docs/mountains.md](docs/mountains.md) explains their files.
 To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
 start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
 
@@ -173,6 +175,7 @@ to the device last used. There is one control setup:
 | Backflip or frontflip, in the air after a pop | Hold Left Stick Down/Up, let go to open up and land | The same | Hold `S` / `W`, pressed in the air, let go to land |
 | Grab a ski, in the air. Back to the middle once after a pop, and let go before the snow. Down: safety, left: mute, right: tail, up: truck driver | Hold Right Stick | Hold Right Stick | Hold an arrow key |
 | Stand tall | Right Stick Up | Right Stick Up | `E` |
+| Turn the skis around, to ski backwards or forwards again | D-pad Down | D-pad Down | `V` |
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
 | Look around | Hold `LB` + Right Stick | Hold `L1` + Right Stick | Arrow keys / Right-drag |
@@ -198,12 +201,58 @@ On rails, ski up to one and the skier gets on by themselves; tap to the side to 
 the skis, hold to step off, crouch and flick up to pop off. In a pipe, steer left up one
 wall and right up the next.
 
+## Expedition
+
+Choose **Expedition** from the solo title screen. Pick one of two lines before
+each of the first five descents. Each choice sets the next starting point and
+influences the next fork. Ski south until the distance counter reaches zero
+and land on your skis. The finish spans the mountain. The sixth descent is a
+single 820 m run through the trees.
+
+Start with your selected skier, skis and weather. After descents two and four,
+keep your skis or take another unlocked pair at the hut. A crash or a manual
+**Retry Line** from pause costs one of three recoveries to try the same line
+again. A crash with none left ends the trip. Pins and free restarts stay in
+Free Ride.
+
+Choose **New Expedition** on the results screen for a new seed. Native builds
+regenerate terrain on Mount Firn’s ridge layout. The browser varies the route
+and hut offers on its prebuilt mountain. The trip and borrowed skis last only
+for this session. Your usual mountain, skis and pins stay available in **Drop In**.
+
 ## Your skier
 
 **SKIER** in the title and pause menus opens the wardrobe. `Q` / `E` or the
 bumpers change the part, the arrows choose, and `X` and `Y` are random and undo.
+`[` / `]` or the triggers go through the outfits you had before.
 Drag to turn the skier; the wheel moves closer. `C` copies your look as a short
 text code and `V` puts on the one you have copied.
+
+In **SKI & LIGHT**, **Night** is by the moon and your headlamp. The Terrain Park,
+Halfmoon and Sidetrack have floodlights.
+
+In the same tab, try the 165 cm Compact and the 195 cm Float on the same
+line. Under **Settings → Gameplay → Skier Weight**, pick 72, 87 or 102 kg
+including equipment. The change takes effect on the next drop. The default
+is still 87 kg on the 180 cm All-mountain. Height and build in the wardrobe
+only change appearance.
+
+For a repeatable comparison, run `cargo run --release -p firn-sim --example sizes`.
+The CSV gives mean depth under the boots over the last half second of a
+straight glide and heading after a second at full stick.
+
+### Testing progression
+
+New and existing players start with **AllAccess**. This opens everything
+without advancing the reward track. To try the prototype, close the game
+and set `mode` to `Earn` inside `progress` in the user settings below. For
+a file without that field, add `progress: (mode: Earn),` inside the outer
+parentheses. Switching back to `AllAccess` keeps earned progress.
+
+The first three clean trick landings unlock the Puffer jacket, Float skis
+and Halfmoon, in that order. Other items stay available. Recorded playback
+doesn't earn rewards. Entering Earn with a locked selection changes it
+to an available one.
 
 ## Settings and run logs
 

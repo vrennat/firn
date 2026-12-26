@@ -30,6 +30,7 @@ use firn_sim::snapshot::{
 use firn_sim::snow::SurfaceKind;
 use glam::{DQuat, DVec3, Mat4};
 
+use crate::fall::normal;
 use crate::mesh::SkinPose;
 
 use super::CharacterTuning;
@@ -80,6 +81,12 @@ pub struct Animator {
     prev_vel: DVec3,
     filtered_accel: DVec3,
     prev_edge_target: f64,
+    /// Edge angle of each ski, as fast as a knee follows it, rad.
+    edges: [f64; 2],
+    /// How the back was bent in the last frame.
+    spine: Option<Spine>,
+    /// The skis as bent as they are drawn.
+    bends: [[SkiNode; SKI_NODES]; 2],
     edge_rate: f64,
     plant_cooldown: f64,
 
@@ -93,6 +100,8 @@ pub struct Animator {
 
     // Overdamped single-follow-through landing absorber (zero bounce/oscillation).
     landing_comp: DampedSpring1,
+    /// The hips on their way down to it: nobody drops at once.
+    landing_dip: DampedSpring1,
     landing_torso_follow: DampedSpring1,
 
     // Personality: turn-anticipation glance and post-big-landing shake-off.
@@ -158,6 +167,10 @@ impl Animator {
             torso_pitch_lag: DampedSpring1::new(0.0),
             head_y_lag: DampedSpring1::new(0.0),
             landing_comp: DampedSpring1::new(0.0),
+            landing_dip: DampedSpring1::new(0.0),
+            edges: [0.0; 2],
+            spine: None,
+            bends: Default::default(),
             landing_torso_follow: DampedSpring1::new(0.0),
             glance_yaw: DampedSpring1::new(0.0),
             shakeoff_delay: 0.0,
@@ -282,6 +295,9 @@ impl Animator {
             self.initialized = true;
             self.prev_vel = snapshot.velocity;
             self.prev_edge_target = snapshot.control.edge_target;
+            self.edges = snapshot.skis.each_ref().map(|ski| ski.edge_angle);
+            self.bends = snapshot.skis.each_ref().map(|ski| ski.nodes);
+            self.spine = None;
             self.prev_tick = snapshot.tick;
             self.prev_mode = snapshot.mode;
             self.last_ragdoll = snapshot.ragdoll;
@@ -301,6 +317,10 @@ impl Animator {
             self.cruise_base_leg_d = raw_boot_d;
             self.prev_boot_mean_y = raw_boot_y;
             self.landing_comp = DampedSpring1::new(0.0);
+            self.landing_dip = DampedSpring1::new(0.0);
+            self.edges = snapshot.skis.each_ref().map(|ski| ski.edge_angle);
+            self.bends = snapshot.skis.each_ref().map(|ski| ski.nodes);
+            self.spine = None;
             self.landing_torso_follow = DampedSpring1::new(0.0);
             self.shakeoff_active = false;
             self.shakeoff_delay = 0.0;
@@ -324,9 +344,13 @@ impl Animator {
         let edge_alpha = 1.0 - (-dt / 0.05).exp();
         self.edge_rate += (raw_edge_rate - self.edge_rate) * edge_alpha;
         self.prev_edge_target = snapshot.control.edge_target;
+        // Over a lip a ski is on its other edge from one tick to the next. Knees are not.
+        for (edge, ski) in self.edges.iter_mut().zip(&snapshot.skis) {
+            *edge += (ski.edge_angle - *edge) * edge_alpha;
+        }
 
         // Detect landings (explicit SimEvent::Landing or Airborne -> Skiing transition).
-        self.update_landing_and_shakeoff(snapshot, dt);
+        self.update_landing_and_shakeoff(snapshot, view.ground, dt);
 
         self.prev_vel = snapshot.velocity;
         self.prev_mode = snapshot.mode;
@@ -363,7 +387,7 @@ impl Animator {
         self.solve_skiing_pose(snapshot, view, dt, raw_boot_d, raw_boot_y, &mut world);
 
         // 3. Always drive skis from snapshot.skis (supports flexing & detached skis).
-        self.solve_skis(snapshot, &mut world);
+        self.solve_skis(snapshot, &mut world, dt);
 
         // 4. Emit SkinPose relative to origin (f64 origin keeps f32 matrices jitter-free).
         let origin = if snapshot.pelvis.p.is_finite() {
@@ -437,22 +461,30 @@ impl Animator {
 
     /// Triggers overdamped single-follow-through landing compression (zero bounce)
     /// and schedules a subtle head+hands shake-off after big landings.
-    fn update_landing_and_shakeoff(&mut self, snapshot: &Snapshot, dt: f64) {
-        let mut impact_speed = 0.0f64;
-        for ev in &snapshot.events {
-            if let SimEvent::Landing { speed } = ev {
-                impact_speed = impact_speed.max(*speed);
+    fn update_landing_and_shakeoff(
+        &mut self,
+        snapshot: &Snapshot,
+        ground: &dyn Fn(f64, f64) -> f64,
+        dt: f64,
+    ) {
+        let landed = (snapshot.events.iter())
+            .filter_map(|e| match e {
+                SimEvent::Landing { speed } => Some(*speed),
+                _ => None,
+            })
+            .reduce(f64::max);
+        let impact_speed = landed.unwrap_or_else(|| {
+            if self.prev_mode == SkierMode::Airborne && snapshot.mode == SkierMode::Skiing {
+                // Only what goes into the snow. Down along a steep wall is no impact.
+                -self.prev_vel.dot(normal(ground, snapshot.com))
+            } else {
+                0.0
             }
-        }
-        if impact_speed <= 0.0
-            && self.prev_mode == SkierMode::Airborne
-            && snapshot.mode == SkierMode::Skiing
-        {
-            impact_speed = (-self.prev_vel.y).max(3.2);
-        }
+        });
 
         if impact_speed > 0.4 && snapshot.mode != SkierMode::Crashed {
-            let severity = ((impact_speed - 0.8) / 6.5).clamp(0.32, 1.0);
+            let least = 0.32 * smoothstep(0.4, 1.5, impact_speed);
+            let severity = ((impact_speed - 0.8) / 6.5).clamp(least, 1.0);
             let target_peak = self.tuning.landing_compress_depth * severity;
             // Exact initial velocity for overdamped/critically damped impulse response
             // reaching `target_peak` once and recovering strictly monotonically with zero bounce.
@@ -484,6 +516,8 @@ impl Animator {
         let z = self.tuning.landing_zeta.max(1.02);
         self.landing_comp.step(0.0, w, z, dt);
         self.landing_comp.pos = self.landing_comp.pos.max(0.0);
+        self.landing_dip
+            .step(self.landing_comp.pos, LANDING_DIP, 1.0, dt);
 
         // Torso/arms follow-through lags slightly behind pelvis compression, also overdamped.
         self.landing_torso_follow
@@ -579,7 +613,7 @@ impl Animator {
         let total_load = (snapshot.skis[0].load + snapshot.skis[1].load).max(0.0);
         let avg_hardness = 0.5 * (snapshot.skis[0].hardness + snapshot.skis[1].hardness);
         let avg_sink = 0.5 * (snapshot.skis[0].sinkage + snapshot.skis[1].sinkage);
-        let avg_edge = 0.5 * (snapshot.skis[0].edge_angle + snapshot.skis[1].edge_angle);
+        let avg_edge = 0.5 * (self.edges[0] + self.edges[1]);
         // Undo ski roll to measure inclination relative to the slope, even
         // when traversing. The render contract only publishes wanted edge,
         // so reserve the last part of that angle for knee angulation.
@@ -668,7 +702,7 @@ impl Animator {
         // Pelvis absorbs landing compression monotonically (single follow-through, zero bounce)
         // plus subtle upward bump lift when both boots rise over a bump.
         let bump_pelvis_follow = ((raw_boot_d - self.cruise_base_leg_d) * -0.18).clamp(-0.04, 0.04);
-        let pelvis_y_offset = cruise_lift + bump_pelvis_follow - self.landing_comp.pos + shake_y
+        let pelvis_y_offset = cruise_lift + bump_pelvis_follow - self.landing_dip.pos + shake_y
             - 0.045 * tuck
             - 0.055 * carve_crouch * (1. - tuck)
             - hips_down;
@@ -775,7 +809,7 @@ impl Animator {
             // Knees track cleanly over boots and drive into the turn (+edge = right = -X).
             let boot_fwd = boot_tf.q * DVec3::Z;
             let boot_left = boot_tf.q * DVec3::X;
-            let edge = snapshot.skis[side_idx].edge_angle;
+            let edge = self.edges[side_idx];
             let turn_drive = (-edge * self.tuning.knee_turn_drive).clamp(-0.38, 0.38);
             let turn_drive = turn_drive * (1. - flight.aloft);
             let natural_out = sign * 0.05;
@@ -875,7 +909,8 @@ impl Animator {
         );
         let delta = (skiing.q.conjugate() * snapshot.upper.q)
             .slerp(relative(RagdollBone::Pelvis, RagdollBone::Chest), fall);
-        let spine = Spine::new(delta, posture * (1. - fall), lim);
+        let spine = Spine::new(delta, posture * (1. - fall), lim).after(self.spine, dt);
+        self.spine = Some(spine);
         let spine_lag_dy = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.35).clamp(-0.022, 0.022);
         let mut parent = Bone::Pelvis;
         for (i, child) in [Bone::Spine1, Bone::Spine2, Bone::Spine3]
@@ -1673,8 +1708,25 @@ impl Animator {
         }
     }
 
-    fn solve_skis(&self, snapshot: &Snapshot, world: &mut [RigidTransform; BONE_COUNT]) {
+    fn solve_skis(
+        &mut self,
+        snapshot: &Snapshot,
+        world: &mut [RigidTransform; BONE_COUNT],
+        dt: f64,
+    ) {
         let shape = SkiShape::preset(self.skis);
+        // After a hard landing the tips beat faster than frames can show, and flicker.
+        let share = 1.0 - (-dt / SKI_BEND_SECS).exp();
+        for (drawn, ski) in self.bends.iter_mut().zip(&snapshot.skis) {
+            let same = drawn[SKI_NODES - 1].s == ski.nodes[SKI_NODES - 1].s;
+            if !same || !ski.attached {
+                *drawn = ski.nodes;
+            }
+            for (drawn, node) in drawn.iter_mut().zip(&ski.nodes) {
+                drawn.height += (node.height - drawn.height) * share;
+                drawn.twist += (node.twist - drawn.twist) * share;
+            }
+        }
         for side_idx in 0..2 {
             let ski = &snapshot.skis[side_idx];
             let mut ski_tf = RigidTransform::new(ski.pose.p, ski.pose.q);
@@ -1686,7 +1738,7 @@ impl Animator {
             }
             // Only the residual bend needs interpolating. The unloaded
             // profile is already in the mesh. Crash skis are rigid.
-            let mut bend = ski.nodes;
+            let mut bend = self.bends[side_idx];
             for node in &mut bend {
                 if snapshot.mode == SkierMode::Crashed {
                     node.height = 0.;
@@ -1707,6 +1759,10 @@ impl Animator {
     }
 }
 
+/// How fast the hips follow into the crouch of a landing, 1/s.
+const LANDING_DIP: f64 = 40.0;
+/// How fast a drawn ski follows the bend of the simulated one, s.
+const SKI_BEND_SECS: f64 = 0.03;
 /// See [`Animator::parts`], m.
 pub const THICK: f64 = 0.35;
 /// How hair hangs from an upright head: down and a little back.

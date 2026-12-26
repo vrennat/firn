@@ -420,6 +420,27 @@ fn weight_thrown_to_a_side_bends_the_path() {
     }
 }
 
+#[test]
+fn half_a_stick_tips_the_chest_before_the_turn_builds() {
+    let hill = Plane::preset(15., SnowPreset::FirmGroomed);
+    for side in [-1., 1.] {
+        let mut sim = glide(&hill, SkiPreset::AllMountain);
+        let input = InputFrame::default().with_body(0., side * 0.5);
+        let start = sim.skier.upper.pose.up();
+        for tick in 1..=900 {
+            sim.step(&hill, &input);
+            if tick == 200 {
+                let tilt = -side * (sim.skier.upper.pose.up() - start).x;
+                assert!(tilt > 0.065, "chest at 200 ms {tilt}");
+            }
+        }
+        let v = sim.skier.velocity();
+        let heading = (-side * v.x).atan2(v.z).to_degrees();
+        assert!(heading > 10., "heading at 900 ms {heading}");
+        assert!(sim.fall().is_none());
+    }
+}
+
 /// Measure the change of path, not how quickly a control target changes.
 /// Both runs start on exactly the same loaded edges.
 #[test]

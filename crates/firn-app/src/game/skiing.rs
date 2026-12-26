@@ -102,7 +102,7 @@ impl GameSession {
         }
 
         let in_scout = self.camera.mode == CamMode::Scout;
-        let sim_input = if in_scout {
+        let mut sim_input = if in_scout {
             InputFrame::default()
         } else {
             InputFrame {
@@ -112,6 +112,9 @@ impl GameSession {
             }
         };
 
+        if self.expedition.is_some() {
+            sim_input.buttons.0 &= !(Buttons::RESTART.0 | Buttons::SET_PIN.0);
+        }
         let old_pin = self.ride.pin();
         let playback = self.ride.is_playing_back();
         self.race.place(&self.ride);
@@ -121,6 +124,9 @@ impl GameSession {
             }
             Slide::tick(&mut self.slide, tick);
             self.replay_buffer.record(tick, &[], &[]);
+            if !playback && let Some(e) = &mut self.expedition {
+                e.observe(tick);
+            }
             let bests = &mut self.settings.bests;
             self.settings_dirty |= self.race.look(tick, !playback, bests);
         });
@@ -182,6 +188,10 @@ impl GameSession {
                     self.settings_dirty = true;
                 }
                 if landed == Landed::Clean {
+                    if !playback && let Some(item) = self.settings.progress.clean_landing() {
+                        self.settings_dirty = true;
+                        self.show_banner(format!("Unlocked {item}"), 2.6);
+                    }
                     self.play_ui(UiSound::Drop);
                 }
             }
@@ -193,6 +203,7 @@ impl GameSession {
         self.trail.record(&snap);
         self.stats.record(&snap);
         self.last_snapshot = snap;
+        self.check_expedition();
 
         self.last_view = self.camera.update(
             &self.last_snapshot,

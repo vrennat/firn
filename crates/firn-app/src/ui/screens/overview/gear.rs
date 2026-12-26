@@ -204,7 +204,7 @@ pub(super) fn draw(
     let (bounds, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
     let p = ui.painter();
-    let scale = scale.min(bounds.width() / 317.).min(height / 304.);
+    let scale = scale.min(bounds.width() / 317.).min(height / 345.);
     let width = bounds.width();
     let gap = 8. * scale;
     let title = 24. * scale;
@@ -220,13 +220,20 @@ pub(super) fn draw(
         scale,
     );
     let mut cmd = UiCommand::None;
-    let tile_h = use_height * 0.227;
+    // Three to a row. With the reward track on, what is locked is not here.
+    let mut skis = SkiPreset::ALL.to_vec();
+    skis.retain(|&s| session.settings.progress.ski(s));
+    let tile_h = use_height * 0.156;
     let tile_w = (width - 2. * gap) / 3.;
     let skis_top = top + title + gap * 0.5;
-    for (i, preset) in SkiPreset::ALL.into_iter().enumerate() {
+    let rows = skis.len().div_ceil(3) as f32;
+    for (i, preset) in skis.into_iter().enumerate() {
         let active = session.settings.ski == preset;
         let shape = SkiShape::preset(preset);
-        let at = pos2(bounds.left() + i as f32 * (tile_w + gap), skis_top);
+        let at = pos2(
+            bounds.left() + (i % 3) as f32 * (tile_w + gap),
+            skis_top + (i / 3) as f32 * (tile_h + gap),
+        );
         let rect = Rect::from_min_size(at, vec2(tile_w, tile_h));
         if tile(ui, rect, ("ski", i), active, theme.accent(), scale) {
             cmd = UiCommand::SelectSki(preset);
@@ -261,7 +268,7 @@ pub(super) fn draw(
     let shape = SkiShape::preset(session.settings.ski);
     let profile = match session.settings.ski {
         SkiPreset::Carver => "Twin tip • Camber",
-        SkiPreset::AllMountain => "Tip rocker",
+        SkiPreset::AllMountain | SkiPreset::Compact | SkiPreset::Float => "Tip rocker",
         SkiPreset::Powder => "Dual rocker",
     };
     let specs = format!(
@@ -269,8 +276,8 @@ pub(super) fn draw(
         shape.length * 100.,
         shape.radius
     );
-    let base = skis_top + tile_h;
-    let h = use_height * 0.094;
+    let base = skis_top + rows * (tile_h + gap) - gap;
+    let h = use_height * 0.075;
     p.text(
         row(base, h).center(),
         Align2::CENTER_CENTER,

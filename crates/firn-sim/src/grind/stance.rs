@@ -51,13 +51,23 @@ impl Grind {
         let [wide, narrow, across] = self.tune.stance;
         let straight = if rail.narrow() { narrow } else { wide };
         let side = fabs(sin(self.yaw));
+        if self.twisting && rail.narrow() {
+            // Keep the boots close as the bases pivot through parallel.
+            return lerp(narrow, wide, side * side);
+        }
         lerp(straight, across, side)
     }
 
     /// Where hips and chest should face, with the forward bend of the trunk.
     fn body_pose(&self, share: f64, bend: f64) -> DQuat {
         let f = &self.frame;
-        let (c, d) = (cos(self.yaw * share), sin(self.yaw * share));
+        // Keep torsion bounded through repeated full turns.
+        let yaw = if self.twisting {
+            self.yaw - (1.0 - share) * sin(self.yaw)
+        } else {
+            self.yaw * share
+        };
+        let (c, d) = (cos(yaw), sin(yaw));
         look_rotation(self.orient(f.along * c + f.left * d), f.up) * DQuat::from_rotation_x(bend)
     }
 
@@ -158,13 +168,20 @@ impl Grind {
         let spin = f.along.cross(f.bend) * self.speed + f.up * self.yaw_rate;
         let torque = [0, 1].map(|i| turn(&s.feet[i], ski, spin, t.ski));
 
+        let follow = |share: f64| {
+            if self.twisting {
+                spin - f.up * ((1.0 - share) * cos(self.yaw) * self.yaw_rate)
+            } else {
+                spin * share
+            }
+        };
         let mut out = Drive {
             force: [force * shares[0] + spread, force * shares[1] - spread],
             torque,
             pelvis: turn(
                 &s.pelvis,
                 self.body_pose(t.follow[0], bend[0]),
-                spin * t.follow[0],
+                follow(t.follow[0]),
                 t.body,
             ),
             grounded: if popping.is_some() { 1.0 } else { held },
@@ -174,7 +191,7 @@ impl Grind {
         out.plan.upper = turn(
             &s.upper,
             self.body_pose(t.follow[1], bend[1]),
-            spin * t.follow[1],
+            follow(t.follow[1]),
             t.body,
         );
         out

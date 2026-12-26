@@ -404,3 +404,132 @@ fn the_edge_of_the_map_throws_the_skier_back_over_it() {
     assert_eq!(s.mode, SkierMode::Skiing);
     assert!((s.com - down).with_y(0.0).length() < 10.0);
 }
+
+#[test]
+fn brushing_tree_branches_emits_brush_event_without_crashing() {
+    struct OneTree(Plane);
+    impl Terrain for OneTree {
+        fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+            self.0.surface(x, z)
+        }
+        fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+            self.0.profile(x, z, out);
+        }
+        fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+            self.0.appearance(x, z)
+        }
+        fn bounds(&self) -> Bounds {
+            self.0.bounds()
+        }
+        fn obstacles(&self, _: f64, _: f64, _: f64, visit: &mut dyn FnMut(&Obstacle)) {
+            let y = self.0.height(1.15, 6.0);
+            visit(&Obstacle {
+                kind: ObstacleKind::Tree,
+                position: DVec3::new(1.15, y, 6.0),
+                radius: 0.22,
+                height: 12.0,
+                variant: 1, // wide spruce crown (~2.1 m branch radius at torso height)
+            });
+        }
+    }
+    let hill = OneTree(hill());
+    let mut sim = Sim::new(&hill, start(), Setup::default());
+    let mut brushes = 0;
+    for _ in 0..1200 {
+        sim.step(&hill, &hold(Buttons::default()));
+        for e in &sim.snapshot().events {
+            if let SimEvent::BranchBrush { intensity, .. } = *e {
+                assert!(intensity > 0.05 && intensity <= 1.0);
+                brushes += 1;
+            }
+        }
+        assert_ne!(
+            sim.snapshot().mode,
+            SkierMode::Crashed,
+            "should brush boughs without crashing"
+        );
+    }
+    assert!(
+        brushes >= 1,
+        "expected at least one BranchBrush event, got {brushes}"
+    );
+}
+
+#[test]
+fn buried_crust_breaks_under_shallow_powder() {
+    let mut col = SnowPreset::Crust.column(0.8);
+    // Add 6 cm of light cold powder on top of the surface crust.
+    let dusting = SnowPreset::ColdPowder.column(0.06);
+    col.layers.extend(dusting.layers);
+    let profile = ContactProfile::from_column(&col, &firn_sim::snow::SnowTuning::default());
+    assert!(
+        profile.crust_break > 0.0,
+        "buried crust under 6 cm powder should still break"
+    );
+}
+
+#[test]
+fn a_low_rock_catches_the_ski_before_the_boot() {
+    let slope = hill();
+    let mut sim = Sim::new(&slope, start(), Setup::default());
+    for _ in 0..300 {
+        sim.step(&slope, &InputFrame::default());
+    }
+    let ski = &sim.skier.skis[0];
+    let s = ski.shape.rise_from_tip;
+    let at = sim.skier.feet[0]
+        .pose
+        .point(DVec3::new(0., ski.deflection(s).0, s));
+    let rock = Obstacle {
+        kind: ObstacleKind::Rock,
+        position: at,
+        radius: 0.12,
+        height: 0.,
+        variant: 0,
+    };
+    let wood = Wood {
+        slope,
+        trees: vec![rock],
+    };
+    sim.step(&wood, &InputFrame::default());
+    assert!(
+        sim.fall().is_some(),
+        "the front of the ski passed through the rock"
+    );
+}
+
+#[test]
+fn a_slow_rock_contact_pushes_back_without_a_fall() {
+    let slope = Plane::preset(0., SnowPreset::FirmGroomed);
+    let spawn = Spawn {
+        speed: 1.,
+        ..start()
+    };
+    let mut sim = Sim::new(&slope, spawn, Setup::default());
+    let tip = sim.skier.skis[0].shape.tip();
+    let foot = sim.skier.feet[0].pose;
+    let rock = Obstacle {
+        kind: ObstacleKind::Rock,
+        position: foot.point(DVec3::new(0., 0.1, tip + 0.18)),
+        radius: 0.2,
+        height: 0.,
+        variant: 0,
+    };
+    let wood = Wood {
+        slope,
+        trees: vec![rock],
+    };
+    sim.step(&wood, &InputFrame::default());
+    assert!(sim.fall().is_none());
+    assert!(
+        sim.snapshot().velocity.z < 0.,
+        "{:?}",
+        sim.snapshot().velocity
+    );
+    assert!(
+        sim.snapshot()
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::ObstacleHit { rock: true, .. }))
+    );
+}

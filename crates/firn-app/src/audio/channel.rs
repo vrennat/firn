@@ -256,6 +256,7 @@ fn pack_event(ev: SoundEvent) -> [u32; 4] {
         SoundEvent::Rail { matter, speed, off } => {
             [11, speed.to_bits(), matter_to_u32(matter), u32::from(off)]
         }
+        SoundEvent::BranchBrush { intensity, pan } => [12, intensity.to_bits(), pan.to_bits(), 0],
     }
 }
 
@@ -296,6 +297,10 @@ fn unpack_event(w: [u32; 4]) -> Option<SoundEvent> {
             matter: u32_to_matter(w[2]),
             speed: f32::from_bits(w[1]),
             off: w[3] != 0,
+        }),
+        12 => Some(SoundEvent::BranchBrush {
+            intensity: f32::from_bits(w[1]),
+            pan: f32::from_bits(w[2]),
         }),
         _ => None,
     }

@@ -1,3 +1,4 @@
+use crate::branches::Branches;
 use crate::{light::*, mesh::*, models, post::HDR, render::*};
 use firn_sim::terrain::{ObstacleKind, Terrain};
 use firn_world::Marker;
@@ -31,7 +32,7 @@ impl Mesh {
         p.draw_indexed(0..self.count, 0, range);
     }
 }
-/// One of the pair that marks a lip. Nothing for a skier to hit.
+/// One of the flexible markers at the edge of a lip.
 #[derive(Clone, Copy, Debug)]
 struct Flag {
     foot: DVec3,
@@ -53,6 +54,14 @@ fn flag(m: &Marker) -> Flag {
     }
 }
 
+/// The first of the last four numbers of an instance picks a picture of a tree, or
+/// below zero a mesh. Below -1 the mesh gives way to a skier although it does not sway
+/// in the wind, or is `tall` units of its own high in place of about one. The shader
+/// bends each unit by the rest, so that the top of all of them goes over as far.
+pub(crate) fn springy(tall: f32) -> f32 {
+    -1. - 1. / tall
+}
+
 pub struct Objects {
     fringe: Vec<firn_sim::terrain::Obstacle>,
     fringe_cell: Option<glam::IVec2>,
@@ -62,6 +71,8 @@ pub struct Objects {
     pub gates: crate::gates::Gates,
     pub scenery: crate::scenery::Scenery,
     trees: BindGroup,
+    brush_buf: Buffer,
+    branches: Branches,
     empty: BindGroup,
     props: Vec<Mesh>,
     instances: Buffer,
@@ -73,7 +84,8 @@ pub struct Objects {
 impl Objects {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
         let d = &g.device;
-        let atlas = crate::impostors::atlas(g);
+        let mats = crate::materials::Materials::new(g);
+        let atlas = crate::impostors::atlas(g, &mats.foliage_cpu);
         let tree_sampler = d.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::ClampToEdge,
             address_mode_v: AddressMode::ClampToEdge,
@@ -81,15 +93,29 @@ impl Objects {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
+        let brush_buf = buffer(
+            d,
+            size_of::<crate::branches::Uniform>(),
+            BufferUsages::UNIFORM,
+        );
+        let tex_arr = BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2Array,
+            multisampled: false,
+        };
+        let filt_samp = BindingType::Sampler(SamplerBindingType::Filtering);
         let crowns = layout(
             d,
             &[
-                BindingType::Texture {
-                    sample_type: TextureSampleType::Float { filterable: true },
-                    view_dimension: TextureViewDimension::D2Array,
-                    multisampled: false,
-                },
-                BindingType::Sampler(SamplerBindingType::Filtering),
+                tex_arr,
+                filt_samp,
+                tex_arr,
+                tex_arr,
+                tex_arr,
+                tex_arr,
+                filt_samp,
+                filt_samp,
+                uniform(),
             ],
         );
         let trees = bind(
@@ -98,6 +124,13 @@ impl Objects {
             &[
                 BindingResource::TextureView(&atlas),
                 BindingResource::Sampler(&tree_sampler),
+                BindingResource::TextureView(&mats.pbr_albedo),
+                BindingResource::TextureView(&mats.pbr_detail),
+                BindingResource::TextureView(&mats.foliage_albedo),
+                BindingResource::TextureView(&mats.foliage_detail),
+                BindingResource::Sampler(&mats.repeat),
+                BindingResource::Sampler(&mats.clamp),
+                brush_buf.as_entire_binding(),
             ],
         );
         let dummy = layout(d, &[]);
@@ -105,7 +138,13 @@ impl Objects {
         let prop = VertexBufferLayout {
             array_stride: size_of::<PropVertex>() as u64,
             step_mode: VertexStepMode::Vertex,
-            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4],
+            attributes: &vertex_attr_array![
+                0 => Float32x3,
+                1 => Float32x3,
+                2 => Float32x4,
+                6 => Float32x2,
+                7 => Float32x4
+            ],
         };
         let inst = VertexBufferLayout {
             array_stride: 48,
@@ -149,6 +188,8 @@ impl Objects {
             gates: Default::default(),
             scenery: crate::scenery::Scenery::new(d, scene, light),
             trees,
+            brush_buf,
+            branches: Branches::default(),
             empty,
             props,
             instances: buffer(d, 48, BufferUsages::VERTEX),
@@ -167,6 +208,7 @@ impl Objects {
             return;
         }
         self.fringe_cell = None;
+        self.branches.clear();
         let world = ride.hill.world();
         self.flags = (
             ride.ground(),
@@ -176,6 +218,7 @@ impl Objects {
             flag.foot.y = ride.hill.height(flag.foot.x, flag.foot.z);
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         g: &Gpu,
@@ -183,11 +226,16 @@ impl Objects {
         direction: DVec3,
         vp: Mat4,
         hill: &dyn Terrain,
-        extras: &[firn_sim::terrain::Obstacle],
         rider: DVec3,
+        skier_hip: DVec3,
+        skier_vel: DVec3,
+        branch_hits: &[(DVec3, f32)],
         wind: DVec3,
         time: f64,
     ) {
+        for &(foot, intensity) in branch_hits {
+            self.branches.brush(foot, f64::from(intensity), time);
+        }
         // Extract 5 valid planes (L, R, B, T, near) from the reverse-Z infinite perspective VP.
         let r0 = vp.row(0);
         let r1 = vp.row(1);
@@ -215,8 +263,8 @@ impl Objects {
             if dist > 210. && p.dot(direction.as_vec3()) < -scale {
                 return;
             }
-            // Keep obstacles within the far shadow cascade (+/-88 m) even if off-screen.
-            if dist > 95. {
+            // Keep obstacles within the far shadow cascade (+/-240 m) even if off-screen.
+            if dist > 245. {
                 let c = p + glam::Vec3::Y * (scale * 0.5);
                 let r = scale * if tree { 0.65 } else { 1.15 } + 0.5;
                 if planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {
@@ -242,11 +290,18 @@ impl Objects {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
                 if high > low {
                     let yaw = (o.variant % 8192) as f32 * 2.4;
-                    let a = if k == 3 && tree { -p.x.atan2(p.z) } else { yaw };
-                    let layer = if k == 3 && tree {
-                        crate::impostors::layer(shape, yaw - a)
+                    let (a, layer) = if k == 3 && tree {
+                        let to_cam = (-p).normalize_or(glam::Vec3::Y);
+                        let (sy, cy) = yaw.sin_cos();
+                        // Rotate camera direction into tree-local frame by -yaw (transpose of rot) for 8x8 octahedral lookup.
+                        let local_dir = glam::Vec3::new(
+                            cy * to_cam.x + sy * to_cam.z,
+                            to_cam.y.max(0.0),
+                            -sy * to_cam.x + cy * to_cam.z,
+                        );
+                        (yaw, crate::impostors::oct_layer(shape, local_dir))
                     } else {
-                        -1.
+                        (yaw, -1.)
                     };
                     batches[shape * 4 + k].push([
                         p.extend(scale),
@@ -270,7 +325,6 @@ impl Objects {
             crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
         }
         self.fringe.iter().for_each(|o| add(o, 1.));
-        extras.iter().for_each(|o| add(o, 1.));
         self.scenery.saplings(eye, &mut |t, seen| {
             let sapling = firn_sim::terrain::Obstacle {
                 kind: ObstacleKind::Tree,
@@ -281,16 +335,20 @@ impl Objects {
             };
             add(&sapling, seen);
         });
+        self.branches.step(skier_hip, skier_vel, time);
+        let bent = self.branches.uniform(eye);
+        g.queue
+            .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));
         self.scenery.update(g, eye, &planes, rider, wind, time);
         for flag in &self.flags.1 {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
                 let phase = (flag.foot.x * 0.73 + flag.foot.z * 1.19) as f32;
-                batches[PROPS + usize::from(flag.cliff)].push([
+                self.batches_scratch[PROPS + usize::from(flag.cliff)].push([
                     p.extend(1.),
                     Vec4::new(flag.out.x, flag.out.y, 0., fade),
-                    Vec4::new(-1., 0.35, -0.35, phase),
+                    Vec4::new(springy(2.3), 0.35, -0.35, phase),
                 ]);
             }
         }

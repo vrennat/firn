@@ -5,12 +5,11 @@
 use firn_sim::demo::DemoSim;
 use firn_sim::{
     input::InputFrame,
-    math::Pcg32,
     sim::{Recording, Setup, Sim, Spawn, TICK},
     skier::SkierTuning,
     snapshot::Snapshot,
     snow::{SkiMark, SnowTiles, SnowTuning, Spray},
-    terrain::{Obstacle, ObstacleKind, Terrain},
+    terrain::Terrain,
     test_hill::{Lane, TestHill},
     weather::WeatherPreset,
 };
@@ -107,32 +106,6 @@ pub fn wind_from_preset(preset: &WeatherPreset) -> DVec3 {
     DVec3::new(-from.sin() * speed, 0.0, from.cos() * speed)
 }
 
-/// Decorative treeline placed outside the Test Hill fixture lanes.
-fn test_hill_backdrop(hill: &TestHill) -> Vec<Obstacle> {
-    let mut rng = Pcg32::new(397, 73);
-    let mut backdrop = vec![];
-    for _ in 0..1840 {
-        let z = rng.range(0., 560.);
-        let x = rng.range(-158., -21.) + 7. * (z * 0.11).sin();
-        if (x * 0.06).cos() + (z * 0.12).sin() < -0.47 {
-            continue;
-        }
-        let rock = rng.unit() < 0.09;
-        backdrop.push(Obstacle {
-            kind: if rock {
-                ObstacleKind::Rock
-            } else {
-                ObstacleKind::Tree
-            },
-            position: DVec3::new(x, hill.height(x, z), z),
-            height: rng.range(4., 16.),
-            variant: rng.next_u32(),
-            radius: rng.range(0.9, 2.5),
-        });
-    }
-    backdrop
-}
-
 /// Builds a [`Spawn`] at one of the mountain's drop points, facing down the
 /// fall line with a small initial push so the skier starts rolling cleanly.
 /// A race course starts in its own gate.
@@ -194,7 +167,6 @@ struct PlaybackState {
 
 pub struct Ride {
     pub hill: Hill,
-    pub backdrop: Vec<Obstacle>,
     sim: Driver,
     previous: Snapshot,
     remainder: f64,
@@ -257,7 +229,6 @@ impl Ride {
             14.,
         );
         sim.step(&hill);
-        let backdrop = test_hill_backdrop(&hill);
         let spawn = Spawn {
             x: lane.centre(),
             z: 40.,
@@ -265,7 +236,6 @@ impl Ride {
             speed: 2.5,
         };
         Self {
-            backdrop,
             hill: Hill::Fixture(hill),
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
@@ -316,7 +286,6 @@ impl Ride {
         };
         Ok(Self {
             hill: Hill::Mountain(Box::new(world)),
-            backdrop: vec![],
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
@@ -354,7 +323,6 @@ impl Ride {
         let previous = sim.snapshot().clone();
         Self {
             hill: Hill::Mountain(Box::new(world)),
-            backdrop: vec![],
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
@@ -397,10 +365,8 @@ impl Ride {
         let mut sim = Sim::with_tuning(&hill, spawn, setup, skier_tune);
         sim.snow = snow_tune;
         let previous = sim.snapshot().clone();
-        let backdrop = test_hill_backdrop(&hill);
         Self {
             hill: Hill::Fixture(hill),
-            backdrop,
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
@@ -604,11 +570,11 @@ impl Ride {
         std::mem::take(&mut self.replay_marks)
     }
 
-    pub fn snow(&mut self) -> (&dyn Terrain, &mut SnowTiles, &mut Spray, &[Obstacle]) {
+    pub fn snow(&mut self) -> (&dyn Terrain, &mut SnowTiles, &mut Spray) {
         match &mut self.sim {
-            Driver::Sim(s) => (&*self.hill, &mut s.tiles, &mut s.spray, &self.backdrop),
+            Driver::Sim(s) => (&*self.hill, &mut s.tiles, &mut s.spray),
             #[cfg(not(target_arch = "wasm32"))]
-            Driver::Demo(d) => (&*self.hill, &mut d.tiles, &mut d.spray, &self.backdrop),
+            Driver::Demo(d) => (&*self.hill, &mut d.tiles, &mut d.spray),
         }
     }
 

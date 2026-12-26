@@ -37,7 +37,7 @@ pub struct MenuItem {
 }
 
 impl MenuItem {
-    fn new(label: &'static str, command: UiCommand, tone: Tone) -> Self {
+    pub(super) fn new(label: &'static str, command: UiCommand, tone: Tone) -> Self {
         Self {
             label,
             detail: String::new(),
@@ -46,7 +46,7 @@ impl MenuItem {
         }
     }
 
-    fn detail(mut self, detail: impl Into<String>) -> Self {
+    pub(super) fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = detail.into();
         self
     }
@@ -139,6 +139,13 @@ impl GameSession {
             MenuItem::new("SETTINGS", UiCommand::OpenSettings, Tone::Normal)
                 .detail("Camera, controls, display and audio"),
         ];
+        if self.company.is_none() {
+            items.insert(
+                2,
+                MenuItem::new("EXPEDITION", UiCommand::NewExpedition, Tone::Warm)
+                    .detail("Six descents, two huts, three recoveries"),
+            );
+        }
         if CAN_QUIT {
             items.push(
                 MenuItem::new("QUIT", UiCommand::Ask(Confirm::Quit), Tone::Danger)
@@ -150,6 +157,30 @@ impl GameSession {
 
     pub fn pause_items(&self) -> Vec<MenuItem> {
         use Tone::*;
+        if let Some(e) = &self.expedition {
+            let mut items = vec![
+                MenuItem::new("RESUME", UiCommand::Resume, Normal),
+                MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal),
+                MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
+                MenuItem::new(
+                    "END EXPEDITION",
+                    UiCommand::Ask(Confirm::QuitToTitle),
+                    Danger,
+                ),
+            ];
+            if e.recoveries > 0 {
+                items.insert(
+                    1,
+                    MenuItem::new(
+                        "RETRY LINE",
+                        UiCommand::ExpeditionChoice(expedition::Choice::Retry),
+                        Warm,
+                    )
+                    .detail(format!("Spend one recovery   /   {} left", e.recoveries)),
+                );
+            }
+            return items;
+        }
         let pinned = self.ride.pin().is_some();
         let restart = if pinned {
             "RESTART FROM PIN"
@@ -262,11 +293,45 @@ impl GameSession {
     /// The skier behind the list stands still. He is hardly visible there, and a
     /// browser needs the time for the model.
     pub(super) fn step_places(&mut self, actions: MenuActions) {
-        let count = places::places().len();
+        if actions.tab_prev {
+            self.apply_command(UiCommand::SelectPlacesTab(self.places_tab.prev()));
+            return;
+        }
+        if actions.tab_next {
+            self.apply_command(UiCommand::SelectPlacesTab(self.places_tab.next()));
+            return;
+        }
+        let visible: Vec<usize> = places::places()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| self.places_tab.matches(p).then_some(i))
+            .collect();
+        let count = visible.len();
+        if count == 0 {
+            if actions.back {
+                self.apply_command(UiCommand::Back);
+            }
+            return;
+        }
+        let pos = visible
+            .iter()
+            .position(|&i| i == self.places_focus)
+            .unwrap_or(0);
         if actions.up || actions.down {
             let step = if actions.down { 1 } else { count - 1 };
             self.scroll_to_focus = true;
-            self.apply_command(UiCommand::SelectPlace((self.places_focus + step) % count));
+            self.apply_command(UiCommand::SelectPlace(visible[(pos + step) % count]));
+        } else if actions.left || actions.right {
+            let jump = 5usize.min(count.saturating_sub(1));
+            let next = if actions.right {
+                (pos + jump).min(count - 1)
+            } else {
+                pos.saturating_sub(jump)
+            };
+            if next != pos {
+                self.scroll_to_focus = true;
+                self.apply_command(UiCommand::SelectPlace(visible[next]));
+            }
         } else if actions.confirm {
             self.apply_command(UiCommand::ChoosePlace);
         } else if actions.back {
@@ -325,14 +390,15 @@ impl GameSession {
                             .iter()
                             .position(|&s| s == self.settings.ski)
                             .unwrap_or(1);
-                        let next = if actions.right {
-                            (idx + 1) % SkiPreset::ALL.len()
-                        } else {
-                            (idx + SkiPreset::ALL.len() - 1) % SkiPreset::ALL.len()
-                        };
-                        self.settings.ski = SkiPreset::ALL[next];
-                        self.settings_dirty = true;
-                        self.play_ui(UiSound::Move);
+                        let n = SkiPreset::ALL.len();
+                        let step = if actions.right { 1 } else { n - 1 };
+                        for offset in 1..=n {
+                            let ski = SkiPreset::ALL[(idx + offset * step) % n];
+                            if self.settings.progress.ski(ski) {
+                                self.apply_command(UiCommand::SelectSki(ski));
+                                break;
+                            }
+                        }
                     }
                     if actions.up || actions.down {
                         let idx = TimeOfDay::ALL
@@ -368,7 +434,7 @@ impl GameSession {
     }
 
     /// Moves the focus through a vertical menu and returns the confirmed command.
-    fn step_list(
+    pub(super) fn step_list(
         &mut self,
         items: &[MenuItem],
         focus: &mut usize,

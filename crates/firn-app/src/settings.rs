@@ -471,6 +471,8 @@ pub struct UserSettings {
     /// Those chosen last in the other places.
     pub drops: BTreeMap<String, usize>,
     pub ski: SkiPreset,
+    pub progress: crate::progression::Progress,
+    pub skier_size: firn_sim::skier::SkierSize,
     /// `0..4` for weather presets, `4` for Custom.
     pub weather_index: usize,
     pub custom_weather: CustomWeather,
@@ -529,6 +531,8 @@ impl Default for UserSettings {
             drop_index: 3,
             drops: BTreeMap::new(),
             ski: SkiPreset::AllMountain,
+            progress: Default::default(),
+            skier_size: Default::default(),
             weather_index: 0,
             custom_weather: CustomWeather::default(),
             time_of_day: TimeOfDay::LowSun,
@@ -587,6 +591,10 @@ impl UserSettings {
         if let Some(pin) = self.test_hill_pin.take() {
             self.pins.entry(TEST_HILL.into()).or_insert(pin);
         }
+        if !self.progress.place(&self.place) {
+            self.place.clone_from(first);
+            self.drop_index = 0;
+        }
         if self.place != TEST_HILL && self.mountain().is_none() {
             log::warn!("there is no place {:?}", self.place);
             self.place.clone_from(first);
@@ -642,7 +650,10 @@ impl UserSettings {
         w.days_since_storm = range(w.days_since_storm, d.days_since_storm, 0.0, 7.0);
         w.sun = range(w.sun, d.sun, 0.0, 1.0);
         w.rain_mm = range(w.rain_mm, d.rain_mm, 0.0, 40.0);
-        self.look = self.look.sanitized();
+        if !self.progress.ski(self.ski) {
+            self.ski = SkiPreset::default();
+        }
+        self.look = self.progress.fit(self.look.sanitized(), Default::default());
         self
     }
 

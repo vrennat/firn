@@ -60,14 +60,33 @@ impl Plan {
         {
             return Err("a park needs lanes from west to east, 4 m or more apart".into());
         }
-        for part in self.lanes.iter().flat_map(|l| &l.parts) {
-            if let Part::Garden(g) = part
-                && let Some(spot) = g.rails.iter().find(|r| !r.fits(g.length))
-            {
-                return Err(format!(
-                    "rail \"{}\" does not fit its garden",
-                    spot.rail.name
-                ));
+        for lane in &self.lanes {
+            for part in &lane.parts {
+                match part {
+                    Part::Garden(g) => {
+                        if let Some(spot) = g.rails.iter().find(|r| !r.fits(g.length)) {
+                            return Err(format!(
+                                "rail \"{}\" does not fit its garden",
+                                spot.rail.name
+                            ));
+                        }
+                    }
+                    Part::Rollers(r) if !(0.0..=1.2).contains(&r.build) => {
+                        return Err(format!("rollers \"{}\" build must be in 0..=1.2", r.name));
+                    }
+                    Part::Turns(t) if t.wide.is_some_and(|w| !(4.0..=lane.half).contains(&w)) => {
+                        return Err(format!("turns \"{}\" trough does not fit lane", t.name));
+                    }
+                    Part::Sweep(s)
+                        if s.length <= 10.0
+                            || !(5.0..=65.0).contains(&s.bank)
+                            || s.to.abs() > lane.half - 4.0
+                            || s.wide.is_some_and(|w| !(4.0..=lane.half).contains(&w)) =>
+                    {
+                        return Err(format!("sweep \"{}\" does not fit lane", s.name));
+                    }
+                    _ => {}
+                }
             }
         }
         Ok(())

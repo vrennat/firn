@@ -137,6 +137,13 @@ pub enum SimEvent {
         speed: f64,
         rock: bool,
     },
+    /// Skier brushed through tree branches without hitting the solid trunk.
+    /// `intensity` is 0..1; `side` is -1 (left) to +1 (right).
+    BranchBrush {
+        position: DVec3,
+        intensity: f64,
+        side: f64,
+    },
     /// Start of a contiguous series of crust fractures under one ski.
     CrustBreak {
         ski: usize,

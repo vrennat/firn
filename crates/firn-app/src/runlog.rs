@@ -80,14 +80,24 @@ fn by_themselves() -> bool {
     true
 }
 
+pub(crate) fn recorded_place(place: &str) -> Option<Arc<Mountain>> {
+    if let Some(seed) = place
+        .strip_prefix("expedition-")
+        .and_then(|s| s.parse().ok())
+    {
+        return Some(crate::game::expedition::mountain(seed));
+    }
+    firn_world::mountain(place).cloned()
+}
+
 impl Header {
     /// The mountain and weather to ski it on again, or none for the Test Hill.
-    pub fn mountain(&self) -> Result<Option<(&'static Arc<Mountain>, &WeatherKey)>, String> {
+    pub fn mountain(&self) -> Result<Option<(Arc<Mountain>, &WeatherKey)>, String> {
         let Some((_, weather)) = &self.mountain else {
             return Ok(None);
         };
         let place = place_of(&self.place, true);
-        match firn_world::mountain(place) {
+        match recorded_place(place) {
             Some(mountain) => Ok(Some((mountain, weather))),
             None => Err(format!(
                 "this run was on {place}, which is not in this game"
@@ -374,6 +384,7 @@ fn events(out: &mut String, s: &Snapshot) {
             SimEvent::BindingRelease { ski } => write!(out, "release:{ski}"),
             SimEvent::Crash { .. } => write!(out, "crash"),
             SimEvent::ObstacleHit { speed, .. } => write!(out, "hit:{speed:.1}"),
+            SimEvent::BranchBrush { intensity, .. } => write!(out, "brush:{intensity:.2}"),
             SimEvent::CrustBreak { .. } => write!(out, "crust"),
             SimEvent::BodyImpact { speed, .. } => write!(out, "body:{speed:.1}"),
             SimEvent::RailOn { speed, .. } => write!(out, "rail:{speed:.1}"),
@@ -509,7 +520,7 @@ impl Run {
         let (setup, skier, snow) = (h.setup, skier.clone(), h.snow.clone());
         let mut ride = match h.mountain()? {
             Some((place, key)) => {
-                let world = crate::game::loader::load_or_build(place, &key.preset(), &h.snow)?;
+                let world = crate::game::loader::load_or_build(&place, &key.preset(), &h.snow)?;
                 Ride::real_mountain(world, first, setup, skier.clone(), snow.clone())
             }
             None => {
@@ -674,7 +685,10 @@ pub fn review(path: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let run = Run::parse(&text)?;
     let h = &run.header;
-    let now = SkierTuning::default();
+    let now = SkierTuning {
+        size: h.skier.size,
+        ..Default::default()
+    };
     for (name, skier) in [("then", &h.skier), ("now", &now)] {
         let mut ride = run.ride(skier)?;
         let mut seen = vec![Seen::default(); run.legs.len()];
@@ -740,6 +754,17 @@ mod tests {
         assert_eq!(new.course, [0.9, 0.5, 1.0]);
         assert_eq!(new.steady.brake, [0.6, 0.7, 0.3]);
         assert!(ron::from_str::<SkierTuning>("(course:(0.5,))").is_err());
+    }
+
+    #[test]
+    fn old_runs_keep_immediate_airborne_spins_and_recorded_landing_help() {
+        let old: SkierTuning =
+            ron::from_str("(tricks:(stays:0.17),flight:(spare:(0.0,5.0)))").unwrap();
+        assert_eq!(old.tricks.steer_grace, 0.0);
+        assert_eq!(old.flight.spare[1], 5.0);
+        let now = SkierTuning::default();
+        assert_eq!(now.tricks.steer_grace, 0.1);
+        assert_eq!(now.flight.spare[1], 4.0);
     }
 
     /// A pop on a wall with the stick over was only that before there were tricks.

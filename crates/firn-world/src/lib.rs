@@ -52,7 +52,7 @@ use firn_sim::{
     grind::Rail,
     sim::Spawn,
     snow::{ContactProfile, SurfaceDesc},
-    terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain},
+    terrain::{Bounds, Contact, Obstacle, ObstacleKind, SurfacePoint, Terrain},
     transition::Shapes,
 };
 use glam::DVec3;
@@ -141,10 +141,12 @@ impl World {
         self.placement = maps::Placement::build(self);
         self.update_drops();
     }
-    /// Lifts the scenery and the drop points onto new snow.
+    /// Lifts the rails, scenery and the drop points onto new snow.
     fn settle(&mut self) {
+        self.rails = rails::Rails::default();
+        self.rails = rails::Rails::build(self);
         let mut props = std::mem::take(&mut self.props);
-        props.settle(&|x, z| self.height(x, z));
+        props.settle(self);
         self.props = props;
         self.update_drops()
     }
@@ -242,6 +244,19 @@ impl World {
     pub fn things(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&scenery::Thing)) {
         self.props.things(x, z, r, visit)
     }
+    /// Where the thing stands that a skier touched at `p`, the middle of one of its
+    /// contacts. None for what is no scenery, such as a tree.
+    pub fn foot(&self, p: DVec3) -> Option<DVec3> {
+        let mut foot = None;
+        self.things(p.x, p.z, 6., &mut |t| {
+            t.contacts(|c| {
+                if c.axis[0].midpoint(c.axis[1]).distance_squared(p) < 1e-6 {
+                    foot = Some(t.position);
+                }
+            });
+        });
+        foot
+    }
     pub fn ropes(&self) -> &[scenery::Rope] {
         &self.props.ropes
     }
@@ -263,6 +278,15 @@ impl Terrain for World {
         };
         let mut point = self.side.mountain.curved.over(hill, x, z);
         self.rails.heap(x, z, &mut point);
+        if let Some(height) = self.props.deck(x, z)
+            && height > point.height
+        {
+            point = SurfacePoint {
+                height,
+                dhdx: 0.,
+                dhdz: 0.,
+            };
+        }
         point
     }
     fn rails(&self) -> &[Rail] {
@@ -273,6 +297,10 @@ impl Terrain for World {
         (!shapes.list.is_empty()).then_some(shapes)
     }
     fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        if self.props.deck(x, z).is_some() {
+            out.clone_from(&self.snow.deck);
+            return;
+        }
         let p = self.snow.parts(x, z);
         if let Some(park) = &self.side.park {
             let (lanes, open) = park.snow(x, z);
@@ -288,6 +316,9 @@ impl Terrain for World {
         }
     }
     fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        if self.props.deck(x, z).is_some() {
+            return self.snow.deck.surface;
+        }
         let parts = self.snow.parts(x, z);
         if let Some(park) = &self.side.park {
             let (lanes, open) = park.snow(x, z);
@@ -323,6 +354,9 @@ impl Terrain for World {
     fn obstacles(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
         self.placement.visit(x, z, r, visit);
         self.props.solids(x, z, r, visit)
+    }
+    fn contacts(&self, x: f64, z: f64, r: f64, time: f64, visit: &mut dyn FnMut(Contact)) {
+        self.props.contacts(x, z, r, time, visit)
     }
     fn forest(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
         self.placement.visit(x, z, r, visit);

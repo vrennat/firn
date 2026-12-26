@@ -20,19 +20,52 @@ impl GameSession {
         }
         match cmd {
             UiCommand::None => {}
+            UiCommand::NewExpedition => self.new_expedition(),
+            UiCommand::ExpeditionChoice(choice) => self.choose_expedition(choice),
             UiCommand::GoPlaces => {
                 self.play_ui(UiSound::Select);
                 let chosen = |p: &Place| p.id == self.settings.place;
                 self.places_focus = places().iter().position(chosen).unwrap_or(0);
+                if !self.places_tab.matches(&places()[self.places_focus]) {
+                    self.places_tab = PlacesTab::All;
+                }
                 self.scroll_to_focus = true;
                 self.set_screen(Screen::Places);
+            }
+            UiCommand::SelectPlacesTab(tab) => {
+                if self.places_tab != tab {
+                    self.places_tab = tab;
+                    let all = places();
+                    if !tab.matches(&all[self.places_focus])
+                        && let Some(first) = all.iter().position(|p| tab.matches(p))
+                    {
+                        self.places_focus = first;
+                    }
+                    self.scroll_to_focus = true;
+                    self.play_ui(UiSound::Move);
+                }
             }
             UiCommand::SelectPlace(i) => {
                 self.places_focus = i.min(places().len() - 1);
                 self.play_ui(UiSound::Move);
             }
             UiCommand::ChoosePlace => {
+                let id = &places()[self.places_focus].id;
+                if !self.settings.progress.place(id) {
+                    self.show_banner("Locked • Land three clean tricks", 2.);
+                    return;
+                }
+                self.settings.choose_place(id);
+                self.settings_dirty = true;
+                self.apply_command(UiCommand::GoOverview);
+            }
+            UiCommand::ChoosePlaceDrop(drop_index) => {
                 self.settings.choose_place(&places()[self.places_focus].id);
+                if let Some(m) = self.settings.mountain()
+                    && !m.drops.is_empty()
+                {
+                    self.settings.drop_index = drop_index.min(m.drops.len() - 1);
+                }
                 self.settings_dirty = true;
                 self.apply_command(UiCommand::GoOverview);
             }
@@ -116,6 +149,10 @@ impl GameSession {
                 self.play_ui(UiSound::Back);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();
+                if self.expedition.take().is_some() {
+                    self.reload_title_world();
+                    return;
+                }
                 self.restore_world_if_needed();
                 // The attract run starts fresh, not mid-crash or off at the pin.
                 self.ride.restart(Some(self.ride.spawn()));
@@ -150,6 +187,9 @@ impl GameSession {
                 self.play_ui(UiSound::Move);
             }
             UiCommand::SelectSki(ski) => {
+                if !self.settings.progress.ski(ski) {
+                    return;
+                }
                 self.settings.ski = ski;
                 self.settings_dirty = true;
                 self.play_ui(UiSound::Move);
@@ -165,6 +205,9 @@ impl GameSession {
                 self.set_screen(Screen::Skiing);
             }
             UiCommand::RestartRun => {
+                if self.expedition.is_some() {
+                    return;
+                }
                 self.play_ui(UiSound::Drop);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();

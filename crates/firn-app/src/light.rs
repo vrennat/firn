@@ -49,10 +49,30 @@ pub fn stages(d: &Device, groups: &[&BindGroupLayout]) -> PipelineLayout {
 }
 /// The Test Hill: far below any mountain, and no map.
 const OPEN: Vec4 = Vec4::new(-1870., 3200., 0., 0.);
+const ENV_SIZE: u32 = 64;
+const ENV_MIPS: u32 = 5; // 64, 32, 16, 8, 4
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct EnvParams {
+    sun: Vec4,
+    direct: Vec4,
+    ambient: Vec4,
+    mood: Vec4,
+    sky: [Vec4; 32],
+}
+
 pub struct Light {
-    pub views: [TextureView; 2],
+    pub views: [TextureView; 3],
     atlas: TextureView,
     clear: TextureView,
+    env_cube: TextureView,
+    env_sampler: Sampler,
+    env_bake: ComputePipeline,
+    env_prefilter: ComputePipeline,
+    env_bufs: [Buffer; ENV_MIPS as usize],
+    env_groups: [BindGroup; ENV_MIPS as usize],
+    env_key: Option<(bool, [i32; 4], [i32; 3], [i32; 3])>,
     pub layout: BindGroupLayout,
     pub group: BindGroup,
     pub place: Vec4,
@@ -65,7 +85,7 @@ impl Light {
             "sun",
             1536,
             1536,
-            2,
+            3,
             TextureFormat::Depth32Float,
             1,
             TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
@@ -79,12 +99,160 @@ impl Light {
                 ..Default::default()
             })
         });
+        let env_tex = d.create_texture(&TextureDescriptor {
+            label: Some("alpine env"),
+            size: Extent3d {
+                width: ENV_SIZE,
+                height: ENV_SIZE,
+                depth_or_array_layers: 6,
+            },
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            mip_level_count: ENV_MIPS,
+            sample_count: 1,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        let env_cube = env_tex.create_view(&TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        let env_mip0 = env_tex.create_view(&TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::Cube),
+            base_mip_level: 0,
+            mip_level_count: Some(1),
+            ..Default::default()
+        });
+        let env_sampler = d.create_sampler(&SamplerDescriptor {
+            label: Some("env sampler"),
+            min_filter: FilterMode::Linear,
+            mag_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let env_module = d.create_shader_module(ShaderModuleDescriptor {
+            label: Some("env.wgsl"),
+            source: ShaderSource::Wgsl(include_str!("env.wgsl").into()),
+        });
+        let bake_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("env bake"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: uniform(),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::StorageTexture {
+                        access: StorageTextureAccess::WriteOnly,
+                        format: TextureFormat::Rgba16Float,
+                        view_dimension: TextureViewDimension::D2Array,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let prefilter_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("env prefilter"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: uniform(),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::StorageTexture {
+                        access: StorageTextureAccess::WriteOnly,
+                        format: TextureFormat::Rgba16Float,
+                        view_dimension: TextureViewDimension::D2Array,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::Cube,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let env_bake = d.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("bake_env"),
+            layout: Some(&stages(d, &[&bake_layout])),
+            module: &env_module,
+            entry_point: Some("bake_env"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let env_prefilter = d.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("prefilter_env"),
+            layout: Some(&stages(d, &[&prefilter_layout])),
+            module: &env_module,
+            entry_point: Some("prefilter_env"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let env_bufs: [Buffer; ENV_MIPS as usize] =
+            std::array::from_fn(|_| buffer(d, size_of::<EnvParams>(), BufferUsages::UNIFORM));
+        let env_groups = std::array::from_fn(|mip| {
+            let out_view = env_tex.create_view(&TextureViewDescriptor {
+                dimension: Some(TextureViewDimension::D2Array),
+                base_mip_level: mip as u32,
+                mip_level_count: Some(1),
+                base_array_layer: 0,
+                array_layer_count: Some(6),
+                ..Default::default()
+            });
+            if mip == 0 {
+                bind(
+                    d,
+                    &bake_layout,
+                    &[
+                        env_bufs[mip].as_entire_binding(),
+                        BindingResource::TextureView(&out_view),
+                    ],
+                )
+            } else {
+                bind(
+                    d,
+                    &prefilter_layout,
+                    &[
+                        env_bufs[mip].as_entire_binding(),
+                        BindingResource::TextureView(&out_view),
+                        BindingResource::TextureView(&env_mip0),
+                        BindingResource::Sampler(&env_sampler),
+                    ],
+                )
+            }
+        });
         let layout = layout(
             d,
             &[
                 tex(true, true),
                 BindingType::Sampler(SamplerBindingType::Comparison),
                 tex(false, false),
+                BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::Cube,
+                    multisampled: false,
+                },
+                BindingType::Sampler(SamplerBindingType::Filtering),
             ],
         );
         let clear = texture(
@@ -98,20 +266,104 @@ impl Light {
             TextureUsages::TEXTURE_BINDING,
         );
         let clear = clear.create_view(&Default::default());
-        let group = Self::bind_map(d, &layout, &atlas, &clear);
+        let group = Self::bind_map(d, &layout, &atlas, &clear, &env_cube, &env_sampler);
         Self {
             clear,
             views,
             atlas,
+            env_cube,
+            env_sampler,
+            env_bake,
+            env_prefilter,
+            env_bufs,
+            env_groups,
+            env_key: None,
             layout,
             group,
             place: OPEN,
             trees: -1.,
         }
     }
+    /// Re-bakes and GGX-prefilters the alpine environment cubemap when sky lighting changes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_env(
+        &mut self,
+        q: &Queue,
+        enc: &mut CommandEncoder,
+        sun: Vec3,
+        storm: f32,
+        night: bool,
+        direct: Vec3,
+        ambient: Vec3,
+        sky: &[Vec4; 32],
+    ) {
+        let qv = |v: Vec3| {
+            [
+                (v.x * 200.).round() as i32,
+                (v.y * 200.).round() as i32,
+                (v.z * 200.).round() as i32,
+            ]
+        };
+        let key = (
+            night,
+            [
+                (sun.x * 200.).round() as i32,
+                (sun.y * 200.).round() as i32,
+                (sun.z * 200.).round() as i32,
+                (storm * 200.).round() as i32,
+            ],
+            qv(direct),
+            qv(ambient),
+        );
+        if self.env_key == Some(key) {
+            return;
+        }
+        self.env_key = Some(key);
+        for mip in 0..ENV_MIPS as usize {
+            let size = (ENV_SIZE >> mip).max(1);
+            let rough = mip as f32 / (ENV_MIPS - 1) as f32;
+            let params = EnvParams {
+                sun: sun.extend(storm),
+                direct: direct.extend(rough),
+                ambient: ambient.extend(size as f32),
+                // As `daylight` in light.wgsl.
+                mood: Vec4::X * if night { 0.105 } else { 1. },
+                sky: *sky,
+            };
+            q.write_buffer(&self.env_bufs[mip], 0, bytemuck::bytes_of(&params));
+        }
+        {
+            let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("bake env"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.env_bake);
+            pass.set_bind_group(0, &self.env_groups[0], &[]);
+            pass.dispatch_workgroups(ENV_SIZE.div_ceil(8), ENV_SIZE.div_ceil(8), 6);
+        }
+        {
+            let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("prefilter env"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.env_prefilter);
+            for mip in 1..ENV_MIPS as usize {
+                let size = (ENV_SIZE >> mip).max(1);
+                pass.set_bind_group(0, &self.env_groups[mip], &[]);
+                pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), 6);
+            }
+        }
+    }
     /// No distant shadows: for a hill without a baked map.
     pub fn open_sky(&mut self, d: &Device) {
-        self.group = Self::bind_map(d, &self.layout, &self.atlas, &self.clear);
+        self.group = Self::bind_map(
+            d,
+            &self.layout,
+            &self.atlas,
+            &self.clear,
+            &self.env_cube,
+            &self.env_sampler,
+        );
         self.place = OPEN;
         self.trees = -1.;
     }
@@ -119,7 +371,14 @@ impl Light {
     /// over a square of `size` metres that lies `lift` metres higher than the
     /// first mountain.
     pub fn baked(&mut self, d: &Device, map: &TextureView, lift: f32, size: f32, trees: u8) {
-        self.group = Self::bind_map(d, &self.layout, &self.atlas, map);
+        self.group = Self::bind_map(
+            d,
+            &self.layout,
+            &self.atlas,
+            map,
+            &self.env_cube,
+            &self.env_sampler,
+        );
         self.place = Vec4::new(lift, size, 1. / size, 1. / size);
         self.trees = f32::from(trees) / 255.;
     }
@@ -128,6 +387,8 @@ impl Light {
         l: &BindGroupLayout,
         atlas: &TextureView,
         map: &TextureView,
+        env_cube: &TextureView,
+        env_sampler: &Sampler,
     ) -> BindGroup {
         let cmp = d.create_sampler(&SamplerDescriptor {
             compare: Some(CompareFunction::GreaterEqual),
@@ -142,18 +403,26 @@ impl Light {
                 BindingResource::TextureView(atlas),
                 BindingResource::Sampler(&cmp),
                 BindingResource::TextureView(map),
+                BindingResource::TextureView(env_cube),
+                BindingResource::Sampler(env_sampler),
             ],
         )
     }
-    pub fn matrices(sun: Vec3, eye: Vec3, near_radius: f32) -> [Mat4; 2] {
+    pub fn matrices(sun: Vec3, eye: Vec3, near_radius: f32) -> [Mat4; 3] {
         let x = sun.cross(Vec3::Y).normalize();
         let y = x.cross(sun);
-        [near_radius, 88.].map(|radius| {
+        let elev = sun.y.max(0.18);
+        let specs = [
+            (near_radius, (420. / elev).min(1400.)),
+            (64., (520. / elev).min(1600.)),
+            (240., (900. / elev).min(2200.)),
+        ];
+        specs.map(|(radius, depth_span)| {
             let row = |axis: Vec3| {
                 let u = axis.dot(eye) / radius;
                 (axis / radius).extend(u - (u * 768.).round() / 768.)
             };
-            Mat4::from_rows(row(x), row(y), (sun / 420.).extend(0.5), Vec4::W)
+            Mat4::from_rows(row(x), row(y), (sun / depth_span).extend(0.5), Vec4::W)
         })
     }
 }

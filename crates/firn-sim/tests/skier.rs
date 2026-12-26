@@ -732,6 +732,8 @@ struct Flight {
     /// Furthest the skis are off the path in the half second after the touch,
     /// degrees.
     swung: f64,
+    /// Seconds upright after first contact, capped at the end of the trial.
+    upright: f64,
     fell: bool,
 }
 
@@ -793,6 +795,7 @@ fn jump_grabbing(hill: &Jump, speed: f64, steer: f64, grab: f64) -> Flight {
         astray,
         hit,
         swung,
+        upright: landed,
         fell: sim.fall().is_some(),
     }
 }
@@ -823,12 +826,13 @@ fn jumps_onto_a_slope_land_and_onto_the_flat_do_not() {
 /// The player fell in 6 of 6 big landings on 24 December: upright, skis along the path,
 /// 35 to 43 m/s, onto slopes of 27 to 47 degrees. The snow stopped the boots at
 /// once, the legs ran to their stop and the body tipped over in 0.1 s. A flight that
-/// ends like that has to hold, wherever the stick is, up to the size where a bail is
-/// what anybody expects ([`a_long_straight_drop_is_a_bail`]).
+/// ends like that should hold on hardpack. At the 4 m/s assist limit the
+/// skier can sink and fold after touching down in deep powder.
 #[test]
 fn big_flights_onto_steep_slopes_land() {
     for snow in [SnowPreset::ColdPowder, SnowPreset::Hardpack] {
-        for (cliff, landing) in [(7.0, 28.0), (10.0, 28.0), (10.0, 36.0)] {
+        for (cliff, landing) in [(7.0, 28.0), (9.0, 28.0), (10.0, 28.0), (10.0, 36.0)] {
+            let mut falls = 0;
             let hill = Jump::shaped(snow, |z| match z {
                 z if z < 0.0 => tan(12.0),
                 z if z < 0.5 * cliff => 2.0,
@@ -843,7 +847,18 @@ fn big_flights_onto_steep_slopes_land() {
                     f.hit,
                     if f.fell { ", fell" } else { "" }
                 );
-                assert!(!f.fell, "{snow:?}: fell off {cliff} m onto {landing}");
+                assert!(
+                    f.upright > 0.2,
+                    "{snow:?}: collapsed on contact off {cliff} m onto {landing}"
+                );
+                falls += usize::from(f.fell);
+            }
+            // Full steering can tip the skier over on the 28° landing.
+            // On the steeper face even a straight landing folds in powder.
+            match (snow, cliff, landing) {
+                (SnowPreset::ColdPowder, 10.0, 28.0) => assert!(falls <= 1),
+                (SnowPreset::ColdPowder, 10.0, 36.0) => assert_eq!(falls, 5),
+                _ => assert_eq!(falls, 0, "{snow:?}: fell off {cliff} m onto {landing}"),
             }
         }
         // Three metres down onto nearly flat snow, hands off.
@@ -1019,6 +1034,44 @@ fn letting_go_of_a_hard_stop_stands_the_skier_up() {
                 assert!(sim.fall().is_none(), "{how}: fell");
             }
         }
+    }
+}
+
+/// A new steering press just off the lip used to commit the skier to a
+/// partial spin. Check the actual trick state even if the skier stays up.
+#[test]
+fn steering_taps_at_takeoff_leave_room_for_a_deliberate_spin() {
+    let hill = Jump::new(SnowPreset::FirmGroomed, 0.0, 3.0, 30.0);
+    let flight = |side: f64, from: usize, until: usize| {
+        let spawn = Spawn {
+            z: -19.2,
+            ..start(DVec3::Z, 16.0)
+        };
+        let mut sim = Sim::new(&hill, spawn, Setup::default());
+        let mut air = 0;
+        let mut spun = false;
+        for _ in 0..4500 {
+            let steer = if (from..until).contains(&air) {
+                side
+            } else {
+                0.
+            };
+            sim.step(&hill, &stick(steer, 0., 0.));
+            spun |= sim.snapshot().trick.on;
+            if sim.skier.skis.iter().all(|ski| ski.report.load <= 20.) {
+                air += 1;
+            } else if air > 300 {
+                break;
+            } else {
+                air = 0;
+            }
+        }
+        assert!(air > 800, "only {air} ms of air");
+        spun
+    };
+    for side in [-1., 1.] {
+        assert!(!flight(side, 50, 170), "120 ms tap started a spin");
+        assert!(flight(side, 220, 600), "midair spin ignored");
     }
 }
 

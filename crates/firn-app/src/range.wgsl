@@ -1,11 +1,14 @@
 struct Summit {
- @builtin(position) pos:vec4f,
+ @invariant @builtin(position) pos:vec4f,
  @location(0) p:vec3f,
  @location(1) n:vec3f,
  @location(2) horizon:f32,
 }
 
 @vertex fn massif(@location(0) world:vec3f,@location(1) n:vec3f,@location(2) slope:f32)->Summit{return rangeVertex(world,n,slope);}
+@vertex fn massif_depth(@location(0) world:vec3f,@location(1) n:vec3f,@location(2) slope:f32)->@invariant @builtin(position) vec4f{
+    return rangeVertex(world,n,slope).pos;
+}
 fn rangeVertex(world:vec3f,n:vec3f,slope:f32)->Summit{
     var p=world-frame.eye.xyz;
     // Overlapping skirts enclose the valley even when the clipmap scrolls.

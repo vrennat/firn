@@ -5,6 +5,7 @@ mod fall;
 mod flight;
 pub mod lens;
 mod mount;
+mod response;
 pub mod rig;
 
 use crate::game::trail::Trail;
@@ -245,14 +246,13 @@ pub struct Camera {
     /// The way the last picture looked.
     way: DVec3,
     trauma: f64,
-    landing: f64,
+    impact_age: f64,
+    response: response::Response,
     ready: bool,
     height: f64,
     boom: f64,
     side: f64,
     lead: f64,
-    bank: f64,
-    lens_speed: f64,
     mount: mount::Mount,
     /// Steepness of the slope ahead, smoothed, radians.
     steep: f64,
@@ -288,14 +288,13 @@ impl Default for Camera {
             free: DVec3::ZERO,
             way: DVec3::Z,
             trauma: 0.0,
-            landing: 0.0,
+            impact_age: 0.0,
+            response: Default::default(),
             ready: false,
             height: 0.0,
             boom: 1.0,
             side: 0.0,
             lead: 0.0,
-            bank: 0.0,
-            lens_speed: 0.0,
             mount: mount::Mount::default(),
             steep: 0.0,
             drag: DVec3::ZERO,
@@ -333,7 +332,7 @@ impl Camera {
     pub fn reset_cut(&mut self) {
         self.ready = false;
         self.trauma = 0.0;
-        self.landing = 0.0;
+        self.impact_age = 0.0;
         self.glass = 0.0;
         self.witness = Default::default();
         self.flight = Default::default();
@@ -478,6 +477,7 @@ impl Camera {
         look: DVec2,
     ) -> View {
         let dt = dt.min(0.05);
+        self.response.update(s, dt, !self.ready);
         self.feel(s, dt);
         if self.mode != Mode::Scout && self.ready {
             let (c, last) = (self.cfg.fall, [self.free, self.way]);
@@ -486,7 +486,6 @@ impl Camera {
         self.flight.step(&self.cfg.air, s, terrain, dt);
         let rig = self.rig();
         let share = self.witness.weight();
-        let speed = s.velocity.length();
         let calm = if self.reduced_motion { 0.0 } else { 1.0 };
         let mut eye;
         let mut direction;
@@ -503,10 +502,12 @@ impl Camera {
                 if !self.ready {
                     self.mount = mount::Mount::default();
                 }
-                tilt = self
-                    .mount
-                    .step(s, dt, self.landing, self.mode == Mode::Chest)
-                    * self.shake
+                tilt = self.mount.step(
+                    s,
+                    dt,
+                    self.response.compression.max(0.),
+                    self.mode == Mode::Chest,
+                ) * self.shake
                     * calm;
                 let (mut place, aim) = self.ride_along(s, dt, slope, &rig);
                 place.y += rig.press * tilt.x;
@@ -520,10 +521,22 @@ impl Camera {
             (eye, direction) = self.witness.mix(s.com, [eye, direction]);
         }
         self.ready = true;
-        let jolt = rig.shake * self.trauma.powi(2) * self.shake * calm;
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + rig.floor);
         (self.free, self.way) = (eye, direction);
-        eye += jolt * DVec3::new((113. * s.time).sin(), (87. * s.time).sin(), 0.);
+        // The mount flexes along the camera axes. Start a knock at its
+        // contact time so the first kick never depends on the replay clock.
+        let movement = rig.shake * self.shake * calm * (1. - share);
+        let jolt = movement * self.trauma.powi(2);
+        let age = self.impact_age;
+        if self.mode != Mode::Scout && movement > 0. {
+            let right = direction.cross(DVec3::Y).normalize_or_zero();
+            let up = right.cross(direction);
+            let bounce = self.response.vibration(s.time) * movement;
+            eye += right * (jolt * 0.42 * (29. * age).sin())
+                + up * (bounce - jolt * 0.65 * (43. * age).sin());
+            eye.y = eye.y.max(terrain.height(eye.x, eye.z) + rig.floor);
+            direction = Self::raise(direction, -0.24 * jolt * (32. * age).sin());
+        }
         let worn = f64::from(rig.worn) * smoothstep(0.38, 0.10, share);
         let shot = Shot {
             worn,
@@ -543,19 +556,15 @@ impl Camera {
             };
         }
         let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
-        // Speed at the lens follows the run, filtering impacts and the
-        // short impulses from unweighting the skis.
-        self.lens_speed += (speed - self.lens_speed) * (1. - (-dt * 9.).exp());
-        let widen = rig.lens.widen * calm * (self.lens_speed / 29.).min(1.)
+        let widen = rig.lens.widen * calm * self.response.wide
             + self.cfg.air.wide * calm * self.flight.share(rig.aloft);
         let widen = widen * (1. - share);
         let fov = rig.lens.fov + (self.cfg.fall.fov - rig.lens.fov) * share;
         View {
             eye,
             direction,
-            roll: (rig.roll * self.bank + tilt.y + jolt * (69. * s.time).sin())
-                * calm
-                * (1. - share),
+            roll: (rig.roll * self.response.lean * calm + tilt.y) * (1. - share)
+                + 0.22 * jolt * (24. * age).cos(),
             fov: (fov + wider + widen).clamp(25., 115.),
             shot,
         }
@@ -564,38 +573,43 @@ impl Camera {
     /// Landings, knocks and snow in the face since the last frame.
     fn feel(&mut self, s: &Snapshot, dt: f64) {
         self.trauma = (self.trauma - dt * 1.6).max(0.);
-        self.landing *= (-7. * dt).exp();
+        self.impact_age += dt;
+        let mut hit = 0_f64;
         for e in &s.events {
-            match *e {
+            let impulse = match *e {
                 SimEvent::Landing { speed } => {
-                    self.landing = (speed / 7.).min(1.);
-                    self.trauma = self.landing;
+                    let weight = (speed / 7.).clamp(0., 1.);
+                    self.response.land(weight);
+                    weight
                 }
                 SimEvent::BodyImpact { speed, .. } | SimEvent::ObstacleHit { speed, .. } => {
-                    self.trauma = (speed / 9.).min(1.)
+                    (speed / 9.).clamp(0., 1.)
                 }
                 SimEvent::Trick {
                     landed: Landed::Sketchy,
                     ..
-                } => self.trauma = self.trauma.max(0.75),
-                // A slip is no bang.
-                SimEvent::Crash { .. } => {
-                    self.trauma = smoothstep(2., 16., s.velocity.length());
-                }
-                _ => {}
-            }
+                } => 0.48,
+                SimEvent::Crash { .. } => smoothstep(2., 16., s.velocity.length()),
+                _ => 0.,
+            };
+            hit = hit.max(impulse);
+        }
+        if hit > self.trauma {
+            self.impact_age = 0.;
+            self.trauma = hit;
         }
         // Deep snow at speed flies into the lens. The wind clears it again.
         let deep = s.skis.iter().map(|k| k.sinkage).fold(0., f64::max);
         let speed = s.velocity.length();
-        let hit = firn_sim::math::smoothstep(0.16, 0.45, deep) * (speed / 18.).min(1.);
+        let plume = smoothstep(3., 24., s.skis[0].spray_rate + s.skis[1].spray_rate);
+        let hit = smoothstep(0.11, 0.36, deep) * smoothstep(4., 17., speed) * plume;
         // In a fall it steps back out of the snow, and has to show the skier.
         let (hit, dry) = if s.mode == SkierMode::Crashed {
             (0., 3.5)
         } else {
-            (hit * 0.5, 0.16 + 0.02 * speed)
+            (hit * 0.72, 0.42 + 0.036 * speed)
         };
-        self.glass += (hit - self.glass).max(0.) * (1. - (-1.6 * dt).exp());
+        self.glass += (hit - self.glass).max(0.) * (1. - (-5. * dt).exp());
         self.glass *= (-dry * dt).exp();
     }
 
@@ -634,8 +648,6 @@ impl Camera {
             self.height = p.y;
             self.boom = 1.;
             self.side = 0.;
-            self.bank = s.control.edge_target;
-            self.lens_speed = speed;
             self.drag = DVec3::ZERO;
             self.drift = DVec3::ZERO;
             self.last_velocity = s.velocity;
@@ -648,9 +660,8 @@ impl Camera {
         self.height = self.height.clamp(p.y - slack, p.y + slack);
         // Off the snow the slope below says nothing about the way.
         let pitch = self.flight.pitch(pitch, rig.aloft);
-        let inside = -rig.inside * s.control.edge_target;
+        let inside = -rig.inside * self.response.lean;
         self.side += (inside - self.side) * (1. - (-dt * 7.).exp());
-        self.bank += (s.control.edge_target - self.bank) * (1. - (-dt * 14.).exp());
         let target = DVec2::new(yaw - look.x * 1.65, pitch + look.y * 0.68);
         if !self.ready {
             self.angles = target;
@@ -708,7 +719,9 @@ impl Camera {
         let sway =
             rig.sway * self.shake * calm * (0.35 + 0.65 * (s.velocity.length() / 25.).min(1.));
         let wave = |a: f64, b: f64| (a * s.time).sin() * 0.6 + (b * s.time + 1.3).sin() * 0.4;
-        let arm = up * (rig.up - rig.press * self.landing * calm + sway * wave(2.9, 5.3))
+        let arm = up
+            * (rig.up - rig.press * self.response.compression * self.shake * calm
+                + sway * wave(2.9, 5.3))
             - f * rig.back
             + q * DVec3::X * (self.side * calm - rig.side + sway * wave(2.1, 3.7))
             + self.drag;

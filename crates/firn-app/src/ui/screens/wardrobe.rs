@@ -118,6 +118,7 @@ pub(super) fn draw_wardrobe(
                     ui.spacing_mut().item_spacing = (vec2(6.0, 6.0) * scale).round_ui();
                     let page = Page {
                         theme,
+                        progress: session.settings.progress,
                         look: &look,
                         room: &room,
                         units,
@@ -365,6 +366,7 @@ fn draw_tabs(
 
 /// The rows of the open tab.
 struct Page<'a> {
+    progress: crate::progression::Progress,
     theme: &'a UiTheme,
     look: &'a Look,
     room: &'a Wardrobe,
@@ -500,6 +502,9 @@ impl Page<'_> {
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(line_w);
             for (i, name) in names.into_iter().enumerate() {
+                if row == Row::Style && !self.progress.style(part, i as u8) {
+                    continue;
+                }
                 let on = i == chosen;
                 let color = if on {
                     theme.text_dark()

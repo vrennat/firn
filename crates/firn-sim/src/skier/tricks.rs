@@ -49,6 +49,10 @@ pub struct TrickTuning {
     /// In a flight this long, s, a stick that was back already starts a backflip as
     /// well, without a pop.
     pub big: f64,
+    /// A sideways press this soon after takeoff counts as steering over
+    /// the lip, s. Older run logs treated every airborne press as fresh.
+    #[serde(default)]
+    pub steer_grace: f64,
     /// A stick that stays over to one side for so long after the lip means a spin, s.
     /// Who only steers lets it back.
     pub stays: f64,
@@ -134,6 +138,7 @@ impl Default for TrickTuning {
             popped: 0.35,
             wound: 0.7,
             big: 1.0,
+            steer_grace: 0.1,
             stays: 0.17,
             late: [22.0, 9.5, 0.06],
             ahead: 0.25,
@@ -383,7 +388,7 @@ pub struct Tricks {
     arms: Option<f64>,
     /// How badly out of balance they landed, 0 to 1.
     lost: f64,
-    /// How much the skis stand across the path after a trick over a wall, 0 to 1.
+    /// How much landing assistance is lost to skis across the path, 0 to 1.
     across: f64,
     /// The way they fly.
     way: DVec3,
@@ -674,13 +679,24 @@ impl Tricks {
                 self.mute[i] = 0.0;
             } else if over[i] && self.ready[i] {
                 self.ready[i] = false;
-                self.fresh[i] = air.is_some();
+                // Decide at the press. A short correction must not become a
+                // spin just because the grace period ends before release.
+                // Pops and held steering can still start a trick below.
+                self.fresh[i] = air.is_some_and(|a| i != 0 || a.time > t.steer_grace);
             }
             self.fresh[i] &= air.is_some();
             self.mute[i] = fmax(self.mute[i] - dt, 0.0);
         }
+        // The same thumb steers the skis on a rail. Do not reinterpret
+        // a held twist as a grab when the bases leave it.
+        let sticks = if s.grind.mode != Mode::Free
+            && (s.grind.twisting || fabs(input.side()) > s.grind.tune.press[1])
+        {
+            [0.; 2]
+        } else {
+            [input.side(), input.body()]
+        };
         // Over a curved wall there are grabs as well.
-        let sticks = [input.side(), input.body()];
         let lip = &s.tune.ride;
         let flight = s.ride.flight();
         let ride = flight.map(|[_, left]| left);
@@ -714,7 +730,8 @@ impl Tricks {
             [0.0; 2]
         };
         // By a rail the stick says what to do there.
-        let free = s.grind.mode == Mode::Free;
+        let exiting = s.grind.mode == Mode::Away && s.grind.twisting;
+        let free = matches!(s.grind.mode, Mode::Free | Mode::Away);
         let Some(air) = air else {
             self.meant = false;
             if s.grind.touching() {
@@ -728,6 +745,14 @@ impl Tricks {
             self.settle(s, dt);
             return;
         };
+        // Keep the actual angular momentum at release. The normal flight
+        // controller now handles tuck, opening up and catching the landing.
+        if exiting && !self.on {
+            self.begin(s, &air);
+            let whole = Whole::of(s);
+            self.asked[0] = true;
+            self.kept[0] = -whole.spin.dot(air.up) * air.up.dot(whole.inertia * air.up);
+        }
         self.throw = [0.0; 2];
         if !free {
             self.mute = [0.0; 2];
@@ -1088,9 +1113,19 @@ impl Tricks {
         if !self.switch && down.time < 0.05 && PI - fabs(skew) < t.slide[3] {
             down.back = true;
         }
-        if down.wall && !down.back {
+        if !down.back && !s.grind.touching() {
             let [from, to] = s.tune.ride.across;
-            self.across = smoothstep(from, to, fmin(fabs(skew), PI - fabs(skew)));
+            let cross = fmin(fabs(skew), PI - fabs(skew));
+            self.across = if down.wall {
+                smoothstep(from, to, cross)
+            } else {
+                // A sideways touchdown with speed across the edges is harder
+                // to catch. Leave a slow skid and a straight switch landing alone.
+                let slip = fabs(whole.velocity.dot(n.cross(skis).normalize_or_zero()));
+                0.5 * smoothstep(0.85, 1.45, cross)
+                    * smoothstep(3., 10., slip)
+                    * (1.0 - smoothstep(0.05, t.settled[0], down.time))
+            };
         }
         let left = 1.0 - smoothstep(0.6 * t.caught[0], t.caught[0], down.time);
         let tipping = whole.spin - n * round;

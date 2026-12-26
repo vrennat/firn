@@ -35,6 +35,7 @@ const TILE = .62;
 @group(2) @binding(3) var<storage, read> grid: Grid;
 @group(2) @binding(4) var crumbs: texture_2d<f32>;
 @group(2) @binding(5) var wrap: sampler;
+@group(3) @binding(0) var zbuf: texture_depth_multisampled_2d;
 
 const QUAD = array<vec2f, 4>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, 1));
 
@@ -75,22 +76,26 @@ fn clearOfSlope(p: vec3f) -> f32 {
     return light;
 }
 
-// Sun past trees, rocks, slopes and clouds. Only the wide shadow map knows them
-// and not the spray, which has its own way to shade itself.
+// Sun past trees, rocks, slopes and clouds. Uses mid (64 m) and far (240 m) cascades
+// so spray plumes stay shadowed cleanly without self-shadowing in cascade 0.
 fn openSun(p: vec3f) -> f32 {
-    let q = frame.lights[1] * vec4f(p, 1.);
     let open = clearOfSlope(p) * terrainLight(p);
-    if max(abs(q.x), abs(q.y)) > .98 || q.z <= 0. || q.z >= 1. {
-        return open;
-    }
-    let uv = q.xy * vec2f(.5, -.5) + .5;
     let step = 1.2 / vec2f(textureDimensions(shadows));
-    var light = 0.;
-    for (var k = 0; k < 4; k++) {
-        let at = uv + step * vec2f(f32(k & 1) - .5, f32(k>>1) - .5) * 1.6;
-        light += .25 * textureSampleCompareLevel(shadows, comparison, at, 1, q.z + .0009);
+    for (var c = 1; c < 3; c++) {
+        let q = frame.lights[c] * vec4f(p, 1.);
+        if max(abs(q.x), abs(q.y)) > .98 || q.z <= 0. || q.z >= 1. {
+            continue;
+        }
+        let uv = q.xy * vec2f(.5, -.5) + .5;
+        let bias = select(.0009, .0014, c == 2);
+        var light = 0.;
+        for (var k = 0; k < 4; k++) {
+            let at = uv + step * vec2f(f32(k & 1) - .5, f32(k>>1) - .5) * 1.6;
+            light += .25 * textureSampleCompareLevel(shadows, comparison, at, c, q.z + bias);
+        }
+        return open * light;
     }
-    return open * light;
+    return open;
 }
 
 fn hidden() -> vec4f {
@@ -124,6 +129,8 @@ struct Soft {
     @location(8) @interpolate(flat) sky: f32,
     // Place in the texture for the finest grain, which nothing stretches.
     @location(9) grain: vec2f,
+    // Puff world radius for soft-particle intersection fading.
+    @location(10) @interpolate(flat) radius: f32,
 }
 
 fn body(i: u32, f: Puff, right: vec3f, up: vec3f) -> Soft {
@@ -162,6 +169,7 @@ fn body(i: u32, f: Puff, right: vec3f, up: vec3f) -> Soft {
     out.up = side;
     out.light = f.light;
     out.sky = f.v.w;
+    out.radius = r;
     return out;
 }
 
@@ -202,7 +210,7 @@ fn nothing() -> Soft {
 fn depth(t: Soft, thread: f32) -> f32 {
     let inside = max(0., 1. - dot(t.uv, t.uv));
     let touch = smoothstep(-.03, .09, t.over);
-    return t.how.x * 3.3 * inside * inside * mix(1., .15 + 2.2 * thread * thread, .6 + .3 * t.how.y) * touch;
+    return t.how.x * 3.3 * inside * inside * mix(1., .42 + 1.35 * thread, .45 + .22 * t.how.y) * touch;
 }
 
 @fragment fn mask(t: Soft) {
@@ -238,7 +246,7 @@ fn snowLight(n: vec3f, lit: f32, wet: f32, thin: f32, least: f32) -> vec3f {
     // In the shade the snow already gets the blue light of the sky. Only
     // brighten sunlit grains and the translucent edges of a plume.
     let sky = frame.ambient.rgb * skyOn(m) * (1. + .13 * lit + .25 * thin)
-        + vec3f(.082, .080, .070) * (1. - lit) * (.58 + .42 * m.y) * daylight();
+        + vec3f(.072, .071, .063) * (1. - lit) * (.58 + .42 * m.y) * daylight();
     // On its way through, warm light turns white.
     let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .45);
     let key = white * lit * mix(least, 1., smoothstep(-.4, .8, dot(n, frame.sun.xyz)));
@@ -258,9 +266,25 @@ fn through(p: vec3f, lit: f32) -> vec3f {
 
 @fragment fn puff_paint(t: Soft) -> @location(0) vec4f {
     let tex = textureSample(crumbs, wrap, t.tile);
-    // Where it is thin it is grains with air between, not haze.
-    let fine = textureSample(crumbs, wrap, t.grain).y;
-    let share = 1. - exp(-depth(t, tex.x) * (.45 + 1.1 * fine));
+    // Keep soft cohesive snow texture even in thin veils without harsh static speckling.
+    let fine = smoothstep(.15, .85, textureSample(crumbs, wrap, t.grain).y);
+    var share = 1. - exp(-depth(t, tex.x) * (.72 + .45 * fine));
+    if share < .004 {
+        discard;
+    }
+    // Soft-particle depth fade across all 4 MSAA depth samples: crisp edges
+    // around poles/skis and smooth blending into rocks, trees, rails and pipe walls.
+    let hi = vec2i(textureDimensions(zbuf)) - 1;
+    let tc = clamp(vec2i(t.pos.xy), vec2i(0), hi);
+    let fragD = .06 / max(t.pos.z, 1e-5);
+    let fadeRange = max(.09, t.radius * .45);
+    var vis = 0.;
+    for (var s = 0; s < 4; s++) {
+        let sz = textureLoad(zbuf, tc, s);
+        let sceneD = .06 / max(sz, 1e-5);
+        vis += smoothstep(0., fadeRange, sceneD - fragD) * .25;
+    }
+    share *= vis;
     if share < .004 {
         discard;
     }
@@ -329,11 +353,11 @@ struct Speck {
             let rest = floorY + max(.004, .4 * r);
             let under = rest - p.y;
             if under > 0. {
-                // Down on the snow: it stops, and is soon part of it.
+                // Down on the snow: it stops, and quickly merges into it.
                 p.y = rest;
                 v = vec3f(0.);
-                cover *= 1. - smoothstep(.05, .9, under);
-                r *= 1. - select(0., smoothstep(.1, .9, under), clod);
+                cover *= 1. - smoothstep(.02, .30, under);
+                r *= 1. - select(0., smoothstep(.05, .45, under), clod);
             }
         }
     }
@@ -379,15 +403,15 @@ struct Speck {
 }
 
 @fragment fn grain_paint(t: Speck) -> Paint {
-    var inside = step(dot(t.uv, t.uv), 1.1);
+    var inside = 1. - smoothstep(.55, 1.05, dot(t.uv, t.uv));
     var color = t.color;
     if t.how.z > .5 {
         let cut = chip(t.uv, t.how.y);
         inside = saturate(cut.x / max(fwidth(cut.x), .02) + .5);
         color *= .86 + .18 * dot(cut.yz, vec2f(.4, .9)) * step(cut.x, .5);
     }
-    // Uneven thresholds keep faint grains from all vanishing at once.
-    let share = t.how.x + (hash(floor(t.pos.xy) + t.how.y * 311.) - .5) * .25;
+    // Gentle dither keeps faint grains smooth without noisy stipple halos.
+    let share = t.how.x + (hash(floor(t.pos.xy) + t.how.y * 311.) - .5) * .10;
     let samples = covered(share * inside, t.how.y);
     if samples == 0u {
         discard;

@@ -32,6 +32,10 @@ use crate::math::{
 use crate::snow::ContactProfile;
 use crate::terrain::Terrain;
 
+/// Air that counts as a whole flight, and the time on the snow until nothing of it is
+/// left in the legs, s. A bump is much shorter than the first.
+const TAKE_OFF: f64 = 0.4;
+const FOOTING: f64 = 0.6;
 /// Small positive acceleration for the balance calculation only. The legs
 /// can be completely unweighted where a wall rolls over into the deck.
 const MIN_SUPPORT: f64 = 0.02 * G;
@@ -182,6 +186,10 @@ pub struct Controller {
     /// The same as a smooth share, 0 to 1.
     #[serde(default)]
     aside: f64,
+    /// How much of a flight is still in the legs: 1 in the air, 0 once they have
+    /// stood on the snow for a while.
+    #[serde(default)]
+    aloft: f64,
     /// Push of the snow on the dragged pole, N. Positive on the right hand's.
     pub pole: f64,
     last_feet: DVec3,
@@ -545,6 +553,13 @@ impl Controller {
         // Keep the run-in and the bottom of a pipe on the same response
         // as its walls. Changing on contact moves the next takeoff. Ease
         // into that response locally so a pipe doesn't slow a whole resort.
+        // After a flight the quick response comes back with the footing. All of it at
+        // the first touch tips over a skier who still sinks in.
+        self.aloft = if ground < 0.5 {
+            fmin(self.aloft + dt / TAKE_OFF, 1.0)
+        } else {
+            fmax(self.aloft - dt / FOOTING, 0.0)
+        };
         let carving = if ground < 0.5
             || trick.is_some()
             || s.tricks.settling()
@@ -562,7 +577,7 @@ impl Controller {
             smoothstep(40., 80., room)
         } else {
             1.
-        };
+        } * (1.0 - self.aloft);
         let [turn, edge] = t.measured_rates;
         let turn_rate = lerp(turn, t.turn_rate, carving);
         let cross_edge = lerp(edge, t.cross_edge, carving);

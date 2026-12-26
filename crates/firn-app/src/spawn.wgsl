@@ -340,9 +340,21 @@ fn thrown(i: u32, copies: u32) {
     }
     let decay = exp(-t / tau);
     let drag = tau * (1. - decay);
-    let p = root - cfg.eye.xyz + v * drag + terminal * (t - drag);
-    let velocity = mix(terminal, v, decay);
     let age = t / life;
+    var p = root - cfg.eye.xyz + v * drag + terminal * (t - drag);
+    // Analytic curl-wake turbulence: powder plumes billow and swirl into eddies
+    // behind the moving skier instead of expanding on sterile parabolas.
+    if puffy {
+        let rideSpeed = length(cfg.ride.xyz);
+        let wake = smoothstep(.04, .45, t) * (1. - .35 * smoothstep(.5, 1., age));
+        let wp = root.xz * .75 + vec2f(t * 1.4, -t * 1.1) + one.xy * 6.;
+        let n1 = noise(wp) - .5;
+        let n2 = noise(wp * 1.9 + 13.7) - .5;
+        let n3 = noise(wp.yx * 1.4 + 29.3) - .5;
+        let swirl = (.14 + .018 * min(rideSpeed, 25.)) * wake * (t + .25 * t * t);
+        p += vec3f(n1 * 1.2 + n3 * .5, abs(n2) * .65 - .12 * n3, n3 * 1.2 - n1 * .5) * swirl;
+    }
+    let velocity = mix(terminal, v, decay);
     let wet = min(seed.more.x, .98);
     if kind == DUST {
         let radius = seed.shares.w * (1.1 + 3.2 * sqrt(age)) * (.7 + .6 * r.y);

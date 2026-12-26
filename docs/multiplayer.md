@@ -121,7 +121,7 @@ lines). Without those flags no port opens and nothing about the network runs.
   No name.
 - **Tracks.** Each game cuts the track of its own skis out of their poses and sends
   the pieces in numbered messages. The other side says up to which number it has
-  everything. A live packet can repeat up to two unconfirmed cuts where
+  everything. A live packet can repeat up to three unconfirmed cuts where
   there is space. A stalled count after 250 ms restarts sending from the
   first missing cut. A silent peer gets a retry after 500 ms. The last ten
   seconds are kept for that. What somebody skied before the two met is not sent, because

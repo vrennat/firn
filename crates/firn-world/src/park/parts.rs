@@ -41,6 +41,7 @@ pub enum Part {
     Jump(Jump),
     Rollers(Rollers),
     Turns(Turns),
+    Sweep(Sweep),
     Hits(Hits),
     Garden(Garden),
     Pipe(Pipe),
@@ -93,6 +94,10 @@ pub struct Rollers {
     pub beat: f64,
     /// Share of the weight a crest takes off the skis. From 1 on they leave it.
     pub lift: f64,
+    /// Progressive amplitude ramp across the waves: 0 is even, > 0 builds from
+    /// mellow opening crests to bigger closing crests.
+    #[serde(default)]
+    pub build: f64,
 }
 
 /// A snaking trough with banked walls. Every speed finds its own height.
@@ -106,6 +111,32 @@ pub struct Turns {
     /// points off the fall line, degrees.
     pub bank: f64,
     pub sweep: f64,
+    /// Half width of the banked trough, m. Defaults to 7 m.
+    #[serde(default)]
+    pub wide: Option<f64>,
+    /// Start turning to the right instead of the left.
+    #[serde(default)]
+    pub mirror: bool,
+}
+
+/// A sweeping banked corner that shifts the lane's line laterally to `to`
+/// metres left (+) or right (-) of its axis, letting lanes weave between
+/// offset features.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sweep {
+    pub name: String,
+    /// Degrees down of the slope it lies on.
+    pub pitch: f64,
+    /// Target lateral shift from the lane's axis, + left, m.
+    pub to: f64,
+    /// Distance down the hill over which the line curves to `to`, m.
+    pub length: f64,
+    /// Steepness of the banked wall at the apex, degrees.
+    pub bank: f64,
+    /// Half width of the banked trough, m. Defaults to 8 m.
+    #[serde(default)]
+    pub wide: Option<f64>,
 }
 
 /// Small kickers on the banks of a shallow gully, left and right in turn. A

@@ -392,6 +392,11 @@ pub enum SoundEvent {
         rock: bool,
         pan: f32,
     },
+    /// Soft rustle & snow shed from brushing tree boughs.
+    BranchBrush {
+        intensity: f32,
+        pan: f32,
+    },
     CrustBreak {
         ski: u8,
         load: f32,
@@ -466,6 +471,17 @@ impl SoundEvent {
                 rock,
                 pan: pan_for(position),
             }),
+            SimEvent::BranchBrush {
+                position,
+                intensity,
+                side,
+            } => {
+                let pan = clamp_finite(0.5 * pan_for(position) + 0.5 * (side as f32), -0.9, 0.9);
+                Some(Self::BranchBrush {
+                    intensity: clamp_finite(intensity as f32, 0.05, 1.0),
+                    pan,
+                })
+            }
             SimEvent::CrustBreak { ski } => {
                 let idx = ski.min(1);
                 let load = clamp_finite(snap.skis[idx].load as f32, 0.0, 4000.0);

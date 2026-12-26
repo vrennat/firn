@@ -1,0 +1,1204 @@
+diff --git a/crates/firn-app/src/capture.rs b/crates/firn-app/src/capture.rs
+--- a/crates/firn-app/src/capture.rs
++++ b/crates/firn-app/src/capture.rs
+@@ -1,3 +1,4 @@
++mod motion;
+ mod course;
+ mod falls;
+ mod lines;
+@@ -50,6 +51,7 @@
+         return Err("invalid size".into());
+     }
+     let [width, height] = size;
++    if name == "probe" {return motion::run(out,None)}
+     let gpu = Gpu::new(&Instance::default(), None).await;
+     let format = TextureFormat::Rgba8UnormSrgb;
+     let mut renderer = Renderer::new(&gpu, format);
+@@ -71,6 +73,7 @@
+         sample_count: 1,
+         view_formats: &[],
+     });
++    if name == "motion" {return motion::run(out,Some((&gpu,&texture,renderer)))}
+     if name == "models" {
+         return models::run(out, &gpu, &texture, renderer);
+     }
+diff --git a/crates/firn-app/src/lib.rs b/crates/firn-app/src/lib.rs
+--- a/crates/firn-app/src/lib.rs
++++ b/crates/firn-app/src/lib.rs
+@@ -2,9 +2,9 @@
+ //! See `SPEC.md` sections 10 to 14.
+ 
+ pub mod audio;
+-mod character;
++pub mod character;
+ mod haptics;
+-mod mesh;
++pub mod mesh;
+ mod replay;
+ 
+ pub use firn_sim;
+@@ -547,7 +547,7 @@
+ mod grooves;
+ mod impostors;
+ mod light;
+-mod models;
++pub mod models;
+ #[cfg_attr(
+     target_arch = "wasm32",
+     expect(dead_code, reason = "no link for browsers yet")
+@@ -562,7 +562,7 @@
+ mod pipes;
+ mod poles;
+ mod post;
+-mod rails;
++pub mod rails;
+ mod range;
+ #[cfg(not(target_arch = "wasm32"))]
+ mod runlog;
+diff --git a/crates/firn-app/src/rails.rs b/crates/firn-app/src/rails.rs
+--- a/crates/firn-app/src/rails.rs
++++ b/crates/firn-app/src/rails.rs
+@@ -267,7 +267,7 @@
+ }
+ 
+ /// Everything of one rail around its start.
+-fn build(rail: &Rail) -> (DVec3, PropMesh) {
++pub fn build(rail: &Rail) -> (DVec3, PropMesh) {
+     let home = rail.at(0.).p;
+     let mut kit = Kit::new(home);
+     let seed = (rail.plan.name.bytes()).fold(7u64, |h, b| h.wrapping_mul(31) + u64::from(b));
+diff --git a/crates/firn-app/src/capture/motion.rs b/crates/firn-app/src/capture/motion.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/firn-app/src/capture/motion.rs
+@@ -0,0 +1,591 @@
++// Transient review harness, attached only to the scratch copy of capture.rs.
++use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
++use crate::{
++    camera::{Mode, View},
++    character::{AnimView, Animator, Bone, Look, look::presets as outfits, model::Model},
++    game::loader::load_or_build,
++    runlog::{Run, Tape},
++};
++use firn_sim::{
++    input::{Buttons as B, InputFrame as I},
++    sim::{Setup, Spawn, TICK},
++    ski::SkiPreset,
++    skier::{Grab, SkierTuning},
++    snapshot::{SimEvent, SkierMode, Snapshot},
++    terrain::Terrain,
++    test_hill::Lane,
++    walls::{
++        Habits, Keys, Rider,
++        stunt::{Stunt as Pipe, Stunter},
++    },
++    weather::presets,
++};
++use firn_world::{
++    park::stunt::{Robot, Stunt},
++    rails::trial::{Entry, Trick, approach, keys},
++};
++use glam::{DQuat as Q, DVec3 as V};
++use std::{
++    fs,
++    io::{BufWriter, Write},
++    path::Path,
++};
++type Control = Box<dyn FnMut(&Ride) -> I>;
++struct Scene {
++    ride: Ride,
++    input: Control,
++    tape: Option<Tape>,
++}
++impl Scene {
++    fn controlled(ride: Ride, input: impl FnMut(&Ride) -> I + 'static) -> Self {
++        Self {
++            ride,
++            input: Box::new(input),
++            tape: None,
++        }
++    }
++    fn new(name: &str) -> Result<Self, String> {
++        let (skiword, name) = name.split_once(':').unwrap_or(("", name));
++        let fields = name.split(',').collect::<Vec<_>>();
++        let what = fields[0].to_owned();
++        let num = |i: usize, d: f64| {
++            fields
++                .get(i)
++                .and_then(|v| v.parse::<f64>().ok())
++                .unwrap_or(d)
++        };
++        let n = |i: usize, d: usize| num(i, d as f64) as usize;
++        let ski = match skiword {
++            "Carver" => SkiPreset::Carver,
++            "Powder" => SkiPreset::Powder,
++            _ => SkiPreset::AllMountain,
++        };
++        let setup = Setup {
++            ski,
++            ..Default::default()
++        };
++        let tune = SkierTuning::default();
++        let snow = Default::default();
++        let preset = &presets()[0];
++        if what == "run" {
++            let path = std::env::var("HOME").unwrap()
++                + "/Library/Application Support/Firn/runs/run-"
++                + fields[1]
++                + ".csv";
++            let run = Run::parse(&fs::read_to_string(&path).map_err(|e| e.to_string())?)?;
++            let ride = run.ride(&run.header.skier)?;
++            return Ok(Self {
++                ride,
++                input: Box::new(|_| I::default()),
++                tape: Some(run.tape()),
++            });
++        }
++        if what == "pipe" {
++            let world = load_or_build(crate::find_mountain("halfmoon")?, preset, &snow)?;
++            let spawn = crate::ride::drop_spawn(&world, n(1, 1) - 1)?;
++            let setup = Setup {
++                wind: crate::ride::wind_from_preset(preset),
++                seed: preset.seed,
++                ..setup
++            };
++            let ride = Ride::real_mountain(world, spawn, setup, tune, snow);
++            if fields.len() > 2 {
++                let stunt = Pipe {
++                    wall: n(2, 2),
++                    spin: num(3, 1.),
++                    flip: num(4, 0.),
++                    until: num(5, 0.8),
++                    ..Default::default()
++                };
++                let mut bot = Stunter::new(
++                    stunt,
++                    Habits {
++                        seed: n(6, 1) as u64,
++                        ..Default::default()
++                    },
++                );
++                return Ok(Self::controlled(ride, move |r| {
++                    bot.press(r.snapshot(), &*r.hill)
++                }));
++            }
++            let mut bot = Rider::new(Keys {
++                first: 1.,
++                turn: 1.,
++                ..Keys::default()
++            });
++            return Ok(Self::controlled(ride, move |r| {
++                bot.press(r.snapshot(), &*r.hill)
++            }));
++        }
++        if what == "air" || what == "rail" {
++            let world = load_or_build(crate::find_mountain("park")?, preset, &snow)?;
++            if what == "rail" {
++                let index = n(1, 1);
++                let entry = Entry {
++                    ski,
++                    trick: Trick::ALL[n(2, 0)],
++                    aside: num(3, 0.),
++                    aim: num(4, 0.),
++                    pace: num(5, 1.),
++                };
++                let long = world.rails()[index].length();
++                let spawn = approach(&world, index, &entry);
++                let ride = Ride::real_mountain(world, spawn, setup, tune, snow);
++                let mut on = 0.;
++                return Ok(Self::controlled(ride, move |r| {
++                    let g = &r.sim().unwrap().skier.grind;
++                    if g.mode != firn_sim::grind::Mode::On {
++                        return I::default();
++                    }
++                    on += TICK;
++                    keys(entry.trick, g.s, long, on)
++                }));
++            }
++            let grab = match n(6, 0) {
++                1 => Some(Grab::Safety),
++                2 => Some(Grab::Mute),
++                3 => Some(Grab::Tail),
++                4 => Some(Grab::TruckDriver),
++                _ => None,
++            };
++            let stunt = Stunt {
++                spin: num(3, 0.),
++                flip: num(4, 0.),
++                until: num(5, 0.8),
++                holds: false,
++                push: num(9, 0.05),
++                pop: n(8, 1) > 0,
++                pace: num(10, 1.),
++                grab: grab.map(|g| (g, num(7, 1.2))),
++                told: None,
++            };
++            let track = &world.park().unwrap().tracks()[n(1, 7) - 1];
++            let part = n(2, 2) - 1;
++            eprintln!("  {} / {}", fields[1], track.features()[part].name);
++            let mut robot = Robot::new(track, part, stunt);
++            let spawn = robot.spawn(track, part);
++            let ride = Ride::real_mountain(world, spawn, setup, tune, snow);
++            let mut since = None;
++            let restart = n(11, 0);
++            let pattern = n(12, 0);
++            let mut airstart = None;
++            return Ok(Self::controlled(ride, move |r| {
++                let s = r.snapshot();
++                if s.mode == SkierMode::Crashed {
++                    let passed = s.time - *since.get_or_insert(s.time);
++                    return I {
++                        buttons: if (0.65..0.75).contains(&passed) {
++                            if restart > 0 {
++                                B::RESTART
++                            } else {
++                                B::POLE_PUSH
++                            }
++                        } else {
++                            B::default()
++                        },
++                        ..I::default()
++                    };
++                }
++                let i = robot.drive(s);
++                if pattern != 0 && s.mode == SkierMode::Airborne {
++                    let t = s.time - *airstart.get_or_insert(s.time);
++                    let e = |lo, hi| f64::from((lo..hi).contains(&t));
++                    let base = I::default();
++                    return match pattern {
++                        1 => base.with_body(
++                            -e(0.15, 0.81) + e(2.04, 2.76),
++                            -e(0.84, 1.44) + e(1.47, 2.01),
++                        ),
++                        2 => I::from_axes(
++                            0.54 * (e(0.18, 0.74) - e(0.74, 1.44) + e(1.44, 1.85)),
++                            0.,
++                            0.,
++                            0.,
++                            B::default(),
++                        ),
++                        3 => base.with_body(
++                            e(0.12, 0.67) - e(1.95, 2.67),
++                            -e(0.70, 1.24) + e(1.27, 1.92),
++                        ),
++                        4 => base.with_body(
++                            0.,
++                            e(0.43, 1.07) - e(0.10, 0.40) + e(1.43, 1.87) - e(1.10, 1.37),
++                        ),
++                        5 => base.with_body(e(0.13, 0.71) - e(0.77, 1.48), 0.),
++                        6 => I::from_axes(
++                            0.,
++                            0.96 * (e(0.18, 0.83) - e(0.83, 1.53)),
++                            0.,
++                            0.,
++                            B::default(),
++                        ),
++                        _ => i,
++                    };
++                }
++                i
++            }));
++        }
++        let (lane, vs, z0) = match what.as_str() {
++            "idle" | "model" => (Lane::Groomed, 0., 592.),
++            "push" => (Lane::Groomed, 0., 3.),
++            "moguls" => (Lane::Moguls, 10., 40.),
++            "powder" => (Lane::Powder, 15., 135.),
++            "ice" => (Lane::Ice, 15., 76.),
++            "crust" => (Lane::Crust, 12., 68.),
++            "seams" => (Lane::Seams, 13., 46.),
++            "gully" => (Lane::Gully, 15., 60.),
++            "drop" => (Lane::Drop, 16., 199.),
++            "tree" => (Lane::Groomed, 15., 12.),
++            "rock" => (Lane::Groomed, 12., 72.),
++            "brake" | "hardstop" => (Lane::Groomed, 12., 478.),
++            _ => (Lane::Groomed, 12., 52.),
++        };
++        let mut ride = Ride::real_test_hill(lane, setup, tune, snow);
++        let x = match what.as_str() {
++            "tree" => -8.,
++            "rock" => -8. + 5. * (4. * 2.4_f64).sin(),
++            _ => lane.centre() + num(3, 0.),
++        };
++        ride.restart(Some(Spawn {
++            x,
++            z: num(2, z0),
++            speed: num(1, vs),
++            heading: V::Z,
++        }));
++        let sign = num(4, 1.);
++        let mut since = None;
++        Ok(Self::controlled(ride, move |r| {
++            let s = r.snapshot();
++            let t = s.time;
++            if s.mode == SkierMode::Crashed {
++                let since = t - *since.get_or_insert(t);
++                return I {
++                    buttons: if (0.6..0.75).contains(&since) {
++                        B::POLE_PUSH
++                    } else {
++                        B::default()
++                    },
++                    ..I::default()
++                };
++            }
++            let e = |lo, hi| f64::from((lo..hi).contains(&t));
++            let a =
++                |turn, stance, go, slow| I::from_axes(turn * sign, stance, go, slow, B::default());
++            match what.as_str() {
++                "build" => a(0., 0., e(0.25, 5.6), e(5.7, 6.9)),
++                "alternating" => a(
++                    0.86 * (t * 3.1).sin(),
++                    e(0.7, 1.45) - e(1.8, 2.35),
++                    e(2.2, 3.8),
++                    e(0.45, 1.25) + e(4.5, 5.45),
++                ),
++                "scoot" => a(0., 0., 0., 0.).with_body(
++                    -e(0.2, 0.59) + e(0.6, 0.83) - e(1.24, 1.68) + e(1.69, 1.9) - e(2.38, 2.78)
++                        + e(2.79, 3.15),
++                    0.,
++                ),
++                "rideSwitch" => {
++                    let mut i = a(
++                        e(0.5, 0.6) + 0.47 * (2.3 * t).sin() * e(1.5, 4.1) - e(4.5, 4.6),
++                        0.,
++                        e(2.55, 3.8),
++                        0.,
++                    );
++                    if e(0.5, 0.6) + e(4.5, 4.6) > 0. {
++                        i.buttons = B::SWITCH;
++                    }
++                    i
++                }
++                "tuck" | "push" => a(0., 0., e(0.55, 2.75), 0.),
++                "turn" | "powder" | "ice" | "crust" => a(0.7 * (t * 3.0).sin(), 0., 0., 0.),
++                "edges" => a(e(0.4, 1.1) - e(1.1, 2.4) + e(2.4, 3.4), 0., 0., 0.),
++                "balance" => a(0.45 * (t * 2.8).sin(), e(0.3, 0.9) - e(2., 2.6), 0., 0.)
++                    .with_body(0., sign * (e(0.6, 1.7) - e(1.7, 2.9))),
++                "stance" => a(0., e(0.4, 1.35) - e(1.6, 2.6), 0., 0.)
++                    .with_body(e(2.9, 3.6) - e(4., 4.6), 0.),
++                "hop" => I::default().with_body(-e(0.45, 0.95) + e(0.98, 1.12), 0.),
++                "brake" => a(0., 0., 0., e(0.5, 3.5)),
++                "hardstop" => a(e(0.55, 2.3), 0., 0., e(0.45, 2.3)),
++                "switch" | "reverse" => {
++                    let mut i = a(
++                        e(0.5, 0.6) - e(2.65, 2.75),
++                        0.,
++                        0.,
++                        if what == "reverse" { e(1.35, 2.15) } else { 0. },
++                    );
++                    if i.steer != 0 {
++                        i.buttons = B::SWITCH;
++                    }
++                    i
++                }
++                _ => I::default(),
++            }
++        }))
++    }
++}
++fn camera(s: &Snapshot, ride: &Ride, eye: &str, p: &[V], dir: V, game: View, model: bool) -> View {
++    let cols = eye.split(',').collect::<Vec<_>>();
++    let num = |i: usize, d: f64| cols.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
++    let way = s.velocity.with_y(0.).normalize_or(dir);
++    let front = if model {
++        V::Z
++    } else {
++        match cols[0] {
++            "body" | "neck" | "hands" | "legs" => s.pelvis.forward().with_y(0.).normalize_or(dir),
++            "path" => way,
++            _ => dir,
++        }
++    };
++    let left = V::Y.cross(front);
++    let feet = (p[16] + p[19]) * 0.5;
++    let middle = if model {
++        feet + V::Y * 0.70
++    } else if s.mode == SkierMode::Crashed {
++        s.pelvis.p.lerp(s.com, 0.5)
++    } else {
++        s.com - V::Y * 0.04
++    };
++    let (at, angle, high, span) = match cols[0] {
++        "front" => (middle, num(1, 4.), num(2, 0.35), num(3, 2.36)),
++        "side" => (middle, num(1, -83.), num(2, 0.40), num(3, 2.42)),
++        "back" => (middle, num(1, 173.), num(2, 0.85), num(3, 2.44)),
++        "top" => (middle, num(1, 175.), num(2, 20.), num(3, 2.70)),
++        "body" | "path" | "fixed" => (middle, num(1, -40.), num(2, 0.65), num(3, 2.42)),
++        "feet" | "legs" => (
++            feet.lerp(p[0], 0.18),
++            num(1, -44.),
++            num(2, 0.95),
++            num(3, 1.30),
++        ),
++        "joint" => (
++            p[num(4, 0.) as usize],
++            num(1, -70.),
++            num(2, 0.65),
++            num(3, 1.12),
++        ),
++        "pair" => (
++            p[num(4, 0.) as usize].lerp(p[num(5, 0.) as usize], 0.5),
++            num(1, -70.),
++            num(2, 0.65),
++            num(3, 1.22),
++        ),
++        "neck" => (p[4], num(1, -166.), num(2, 0.65), num(3, 0.98)),
++        "hands" => (
++            (p[9] + p[13]) * 0.5,
++            num(1, -55.),
++            num(2, 0.65),
++            num(3, 1.70),
++        ),
++        _ => return game,
++    };
++    let r = angle.to_radians();
++    let mut eye = at + (front * r.cos() + left * r.sin() + V::Y * (high / 4.8)).normalize() * 4.8;
++    let floor = ride.hill.height(eye.x, eye.z) + 0.23;
++    eye.y = eye.y.max(floor);
++    View {
++        eye,
++        direction: (at - eye).normalize(),
++        fov: 2. * (span / (2. * eye.distance(at))).atan().to_degrees(),
++        ..Default::default()
++    }
++}
++
++pub(super) fn run(
++    out: &Path,
++    mut graphics: Option<(&Gpu, &wgpu::Texture, Renderer)>,
++) -> Result<(), String> {
++    fs::create_dir_all(out).map_err(|e| e.to_string())?;
++    let list = fs::read_to_string(out.join("plan.txt")).map_err(|e| e.to_string())?;
++    let want_diag = graphics.is_none();
++    let target = graphics
++        .as_ref()
++        .map(|(_, tex, _)| tex.create_view(&Default::default()));
++    for line in list
++        .lines()
++        .filter(|l| !l.is_empty() && !l.starts_with('#'))
++    {
++        let spec = line.split_whitespace().collect::<Vec<_>>();
++        let [id, name, first, last, step, eye, clothes] = spec[..7] else {
++            return Err(line.to_string());
++        };
++        let (first, last, step): (usize, usize, usize) = (
++            first.parse().unwrap(),
++            last.parse().unwrap(),
++            step.parse().unwrap(),
++        );
++        let fps = spec
++            .get(7)
++            .and_then(|n| n.parse::<f64>().ok())
++            .unwrap_or(60.);
++        let dt = 1. / fps;
++        let model = name.starts_with("model");
++        let mut look = outfits()[clothes.parse::<usize>().unwrap_or(0)].look;
++        if let Some(s) = clothes.strip_prefix('b') {
++            let b = s.parse::<u8>().unwrap();
++            look.body = crate::character::look::Body {
++                height: (b & 1) * 15,
++                build: ((b >> 1) & 1) * 15,
++                shape: (b >> 2) * 15,
++            };
++        }
++        let dir = out.join(id);
++        fs::create_dir_all(&dir).unwrap();
++        let mut events = BufWriter::new(fs::File::create(dir.join("events.txt")).unwrap());
++        let mut poses = BufWriter::new(fs::File::create(dir.join("pose.tsv")).unwrap());
++        let mut stats = BufWriter::new(fs::File::create(dir.join("state.tsv")).unwrap());
++        eprintln!("[{}] {line}", if want_diag { "scan" } else { "film" });
++        let Scene {
++            mut ride,
++            mut input,
++            tape,
++        } = match Scene::new(name) {
++            Ok(v) => v,
++            Err(e) => {
++                eprintln!("Skipping {line} - {e}");
++                continue;
++            }
++        };
++        let forward = ride
++            .snapshot()
++            .pelvis
++            .forward()
++            .with_y(0.)
++            .normalize_or(V::Z);
++        let mut camera_main = Camera::default();
++        crate::settings::Reload::default().update("camera.ron", &mut camera_main.cfg);
++        if let Some(m) = Mode::named(eye) {
++            camera_main.set_mode(m);
++        }
++        if let Some((_, _, r)) = &mut graphics {
++            r.wear(&look);
++            r.new_skier();
++            r.camera_cut();
++        }
++        let mut wardrobe = model.then(|| Model::new(SkiPreset::AllMountain));
++        let mut animator = Animator::new(&Default::default());
++        animator.fit(look.body);
++        let mut prior = None;
++        let mut lasttime = None;
++        let mut framecount = 0;
++        writeln!(stats,"f\ttime\tmode\tspeed\ttuck\tstroke\tedge\teffort\tdraw\tspin\tflip\tgrab\trail\tyaw\trise\tcling\tattachedL\tattachedR\tsinkL\tsinkR\tskiL\tskiR\tface\tpole\tcamx\tcamy\tcamz\ttrend\ttravel\ttick").unwrap();
++        for f in 0..=last {
++            let s = if let Some(tape) = &tape {
++                let (lo, hi) = (
++                    (f as f64 * dt / TICK).round() as usize,
++                    ((f + 1) as f64 * dt / TICK).round() as usize,
++                );
++                if hi > tape.inputs.len() {
++                    break;
++                }
++                let mut ev = vec![];
++                for tick in lo..hi {
++                    tape.step(&mut ride, tick);
++                    ev.extend_from_slice(&ride.snapshot().events);
++                }
++                let mut s = ride.snapshot().clone();
++                s.events = ev;
++                s
++            } else {
++                ride.advance_driven(dt, &mut input, |_| {})
++            };
++            let delta = lasttime
++                .replace(s.time)
++                .map_or(1. / 60., |last: f64| (s.time - last).clamp(0., 0.05));
++            let pose = animator.update(
++                &s,
++                &AnimView {
++                    look_ahead: None,
++                    ground: &|x, z| ride.hill.height(x, z),
++                    dt: delta,
++                },
++            );
++            let shown = wardrobe.as_mut().map(|m| {
++                m.show(
++                    &look,
++                    dt,
++                    V::new(20., ride.hill.height(20., 592.) + 0.4, 592.),
++                    (f as f64) * dt * 1.65,
++                )
++            });
++            let body = shown.as_ref().map_or(&pose, |o| &o.pose);
++            let sk = animator.skeleton();
++            let pos = Bone::ALL.map(|b| sk.world_bone_position(b, body.origin, &body.bones));
++            let rot = Bone::ALL.map(|b| sk.world_bone_rotation(b, &body.bones));
++            let tips = [34, 35].map(|i| pos[i] - rot[i] * V::Y * sk.pole_len);
++            let u = s.velocity.normalize_or(V::Z);
++            let ski_gap = |i: usize| {
++                (pos[16 + 3 * i] - pos[23 + 7 * i] - rot[23 + 7 * i] * firn_sim::skier::ANKLE)
++                    .length()
++            };
++            let game =
++                camera_main.update(&s, &*ride.hill, dt, Default::default(), Default::default());
++            let view = camera(&s, &ride, eye, &pos, forward, game, model);
++            if prior != Some(s.mode) {
++                writeln!(
++                    events,
++                    "{f} {:.4} {:?} at {:.2} m/s",
++                    s.time,
++                    s.mode,
++                    s.velocity.length()
++                )
++                .unwrap();
++                prior = Some(s.mode);
++            }
++            for e in &s.events {
++                if !matches!(e, SimEvent::BodyImpact { .. } | SimEvent::CrustBreak { .. }) {
++                    writeln!(events, "{f} {:.4} {e:?}", s.time).unwrap();
++                }
++            }
++            let c = &s.control;
++            writeln!(stats,"{f}\t{:.6}\t{:?}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:?}\t{:.4}\t{:.3}\t{:.4}\t{:.4}\t{}\t{}\t{:.4}\t{:.4}\t{:.5}\t{:.5}\t{:.4}\t{:.3}\t{:.5}\t{:.5}\t{:.5}\t{:.5}\t{:.5}\t{}",
++                s.time,s.mode,s.velocity.length(),c.tuck,c.stroke,c.edge_target,c.effort,c.draw,s.trick.turned[0],s.trick.turned[1],s.trick.grab,s.grind.stance,s.grind.yaw,s.rise,body.snow_cling,s.skis[0].attached,s.skis[1].attached,s.skis[0].sinkage,s.skis[1].sinkage,ski_gap(0),ski_gap(1),(rot[5]*V::Z).dot(u),c.pole,view.direction.x,view.direction.y,view.direction.z,(rot[0]*V::Z).dot(u),(rot[16]*V::Z).dot(u),s.tick).unwrap();
++            if want_diag {
++                write!(poses, "{}", f).unwrap();
++                for (i, p) in pos.iter().chain(tips.iter()).enumerate() {
++                    let q = rot[i.min(49)];
++                    let d = p.y - ride.hill.height(p.x, p.z);
++                    write!(
++                        poses,
++                        "\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}",
++                        p.x, p.y, p.z, q.x, q.y, q.z, q.w, d
++                    )
++                    .unwrap();
++                }
++                writeln!(poses).unwrap();
++            }
++            if let Some((g, tex, r)) = &mut graphics {
++                r.animate(&s, &*ride.hill);
++                if !model && f % 5 == 0 {
++                    assert!(r.part(Bone::HandL).distance(pos[9]) < 1e-5);
++                }
++                if f + 8 < first {
++                    continue;
++                }
++                let ex = tex.size();
++                if let Some(shown) = shown {
++                    r.model = Some(shown)
++                }
++                r.draw(
++                    g,
++                    target.as_ref().unwrap(),
++                    [ex.width, ex.height],
++                    &mut ride,
++                    &s,
++                    view,
++                );
++                if f >= first && (f - first) % step == 0 {
++                    save(
++                        &dir.join(format!("{f:05}.png")),
++                        ex,
++                        &read_pixels(g, tex, ex),
++                    )?;
++                    framecount += 1;
++                } else {
++                    let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
++                }
++            }
++        }
++        eprintln!("{id} finished ({framecount} images)");
++    }
++    Ok(())
++}
+diff --git a/crates/firn-app/src/bin/contacts.rs b/crates/firn-app/src/bin/contacts.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/firn-app/src/bin/contacts.rs
+@@ -0,0 +1,534 @@
++use firn_app::{
++    character::{
++        Bone, Skeleton,
++        look::{Body, presets},
++        skeleton::RigidTransform,
++        wear::{self, Detail},
++    },
++    mesh::{SkinMesh, SkinPose},
++};
++use firn_sim::ski::{SkiPreset, SkiShape};
++use glam::{DQuat, DVec3, Quat, Vec3, Vec4};
++use std::{
++    fs::File,
++    io::{BufRead, BufReader, BufWriter, Write},
++    path::Path,
++};
++/// A pose as the graphics card gets it.
++struct Rig(Vec<(Quat, Quat)>);
++
++impl Rig {
++    fn new(pose: &SkinPose) -> Self {
++        let dual = |m: &glam::Mat4| {
++            let q = Quat::from_mat4(m).normalize();
++            let t = m.w_axis.truncate();
++            (q, Quat::from_xyzw(t.x, t.y, t.z, 0.) * q * 0.5)
++        };
++        Self(pose.bones.iter().map(dual).collect())
++    }
++
++    /// The same blend of dual quaternions as in `skier.wgsl`.
++    fn moved(&self, joints: [u8; 4], weights: [u8; 4], p: Vec3, n: Vec3) -> (Vec3, Vec3) {
++        let first = self.0[usize::from(joints[0])].0;
++        let (mut real, mut dual) = (Vec4::ZERO, Vec4::ZERO);
++        for (j, w) in joints.into_iter().zip(weights) {
++            if w == 0 {
++                continue;
++            }
++            let (q, d) = self.0[usize::from(j)];
++            let w = f32::from(w) / 255. * if q.dot(first) < 0. { -1. } else { 1. };
++            real += Vec4::from(q) * w;
++            dual += Vec4::from(d) * w;
++        }
++        let size = real.length();
++        let (real, dual) = (real / size, dual / size);
++        let dual = dual - real * real.dot(dual);
++        let q = Quat::from_vec4(real);
++        let shift = (Quat::from_vec4(dual) * q.conjugate()).xyz() * 2.;
++        (q * p + shift, q * n)
++    }
++}
++#[derive(Copy, Clone)]
++struct Aabb(Vec3, Vec3);
++impl Aabb {
++    fn empty() -> Self {
++        Self(Vec3::splat(f32::MAX), Vec3::splat(f32::MIN))
++    }
++    fn add(&mut self, p: Vec3) {
++        self.0 = self.0.min(p);
++        self.1 = self.1.max(p);
++    }
++    fn union(&self, b: Self) -> Self {
++        Self(self.0.min(b.0), self.1.max(b.1))
++    }
++    fn crosses(&self, b: Self) -> bool {
++        self.0.cmple(b.1).all() && b.0.cmple(self.1).all()
++    }
++    fn gap2(&self, b: Self) -> f32 {
++        (self.0 - b.1)
++            .max(b.0 - self.1)
++            .max(Vec3::ZERO)
++            .length_squared()
++    }
++}
++#[derive(Copy, Clone)]
++struct Node {
++    area: Aabb,
++    lo: usize,
++    hi: usize,
++    a: usize,
++    b: usize,
++}
++type Face = [usize; 3];
++type Tri = [Vec3; 3];
++fn tree(ix: &mut [Face], lo: usize, v: &[Vec3], ns: &mut Vec<Node>) -> usize {
++    let mut a = 0;
++    let mut b = 0;
++    if ix.len() > 5 {
++        let mid = |f: &Face| v[f[0]] + v[f[1]] + v[f[2]];
++        let mut vol = Aabb::empty();
++        for f in ix.iter() {
++            vol.add(mid(f));
++        }
++        let axis = (vol.1 - vol.0).max_position();
++        let cut = ix.len() / 2;
++        ix.select_nth_unstable_by(cut, |x, y| mid(x)[axis].total_cmp(&mid(y)[axis]));
++        a = tree(&mut ix[..cut], lo, v, ns);
++        b = tree(&mut ix[cut..], lo + cut, v, ns);
++    }
++    let id = ns.len();
++    ns.push(Node {
++        area: Aabb::empty(),
++        lo,
++        hi: lo + ix.len(),
++        a,
++        b,
++    });
++    id
++}
++fn ray(r: Vec3, s: Vec3, [a, b, c]: Tri) -> bool {
++    let d = s - r;
++    let p = d.cross(c - a);
++    let det = (b - a).dot(p);
++    if det.abs() < 1e-12 {
++        return false;
++    }
++    let q = r - a;
++    let u = q.dot(p) / det;
++    if u < 0. || u > 1. {
++        return false;
++    }
++    let h = q.cross(b - a);
++    let v = d.dot(h) / det;
++    if v < 0. || u + v > 1. {
++        return false;
++    }
++    let t = (c - a).dot(h) / det;
++    t > 0.00001 && t < 0.99999
++}
++fn crossing(x: Tri, y: Tri) -> bool {
++    let w = |[a, b, c]: Tri, t: Tri| ray(a, b, t) || ray(b, c, t) || ray(c, a, t);
++    w(x, y) || w(y, x)
++}
++fn edge_gap(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> f32 {
++    let (u, v, w) = (b - a, d - c, a - c);
++    let (aa, ab, ac, bb, bc) = (u.dot(u), u.dot(v), u.dot(w), v.dot(v), v.dot(w));
++    let disc = aa * bb - ab * ab;
++    let mut s = if disc < 1e-16 {
++        0.
++    } else {
++        ((ab * bc - bb * ac) / disc).clamp(0., 1.)
++    };
++    let t = ((ab * s + bc) / bb.max(1e-16)).clamp(0., 1.);
++    s = ((ab * t - ac) / aa.max(1e-16)).clamp(0., 1.);
++    (w + u * s - v * t).length_squared()
++}
++fn face_gap(p: Vec3, [a, b, c]: Tri) -> f32 {
++    let v = b - a;
++    let w = c - a;
++    let d = p - a;
++    let n = v.cross(w);
++    let n2 = n.length_squared();
++    if n2 < 1e-16 {
++        return f32::MAX;
++    }
++    let s = d.cross(w).dot(n);
++    let t = v.cross(d).dot(n);
++    if s < 0. || t < 0. || s + t > n2 {
++        f32::MAX
++    } else {
++        let e = d.dot(n);
++        e * e / n2
++    }
++}
++fn distance(a: Tri, b: Tri) -> f32 {
++    let mut g = f32::MAX;
++    for i in 0..3 {
++        g = g.min(face_gap(a[i], b)).min(face_gap(b[i], a));
++        for j in 0..3 {
++            g = g.min(edge_gap(a[i], a[(i + 1) % 3], b[j], b[(j + 1) % 3]));
++        }
++    }
++    g
++}
++const N: usize = 22;
++const GROUPS: [&str; N] = [
++    "skiL", "skiR", "bootL", "bootR", "legL", "legR", "gloveL", "gloveR", "armL", "armR", "poleL",
++    "poleR", "pack", "coat", "hood", "helmet", "scarf", "hair", "bindL", "bindR", "trim", "prop",
++];
++fn group(mesh: &SkinMesh, f: Face, scale: f32) -> Option<usize> {
++    let a = mesh.vertices[f[0]];
++    let joint = a.joints[(0..4).max_by_key(|&i| a.weights[i]).unwrap()];
++    let side = usize::from(a.position[0] < 0.);
++    let g = match a.slot[0] {
++        0 | 1 | 3..=8 => 15,
++        2 => 17,
++        9 | 11 | 12 => match joint {
++            7..=9 => 8,
++            11..=13 => 9,
++            _ => 13,
++        },
++        10 => 14,
++        13 => {
++            if a.position[1] > 0.785 * scale {
++                return None;
++            }
++            4 + side
++        }
++        14 | 15 => 6 + side,
++        16..=18 => 2 + side,
++        19 | 20 => 12,
++        21 => {
++            if (38..=40).contains(&joint) {
++                16
++            } else {
++                20
++            }
++        }
++        22..=25 => usize::from(joint >= 27),
++        26 => 18 + usize::from(joint >= 27),
++        27 | 29 => 10 + side,
++        28 => return None,
++        _ => return None,
++    };
++    Some(g)
++}
++struct Model {
++    prop: Vec<DVec3>,
++    mesh: SkinMesh,
++    sk: Skeleton,
++    verts: Vec<Vec3>,
++    nodes: Vec<Node>,
++    faces: Vec<Face>,
++    boxes: Vec<Aabb>,
++    roots: [usize; N],
++}
++impl Model {
++    fn new(look: &str, detail: Detail) -> Self {
++        let mut l = presets()[look.parse::<usize>().unwrap_or(0)].look;
++        if let Some(s) = look.strip_prefix('b') {
++            let b = s.parse::<u8>().unwrap();
++            l.body = Body {
++                height: (b & 1) * 15,
++                build: ((b >> 1) & 1) * 15,
++                shape: (b >> 2) * 15,
++            };
++        }
++        let ski = SkiShape::preset(match std::env::var("SKI").unwrap_or_default().as_str() {
++            "Carver" => SkiPreset::Carver,
++            "Powder" => SkiPreset::Powder,
++            _ => SkiPreset::AllMountain,
++        });
++        let sk = Skeleton::fitted([ski.tail(), ski.tip()], l.body);
++        let mesh = wear::build(&l, &sk, &ski, detail, false).0;
++        let mut nodes = vec![];
++        let mut roots = [usize::MAX; N];
++        let mut faces = vec![];
++        let verts = mesh
++            .vertices
++            .iter()
++            .map(|a| Vec3::from_array(a.position))
++            .collect::<Vec<_>>();
++        let mut groups: Vec<Vec<Face>> = vec![vec![]; N];
++        for ix in mesh.indices.chunks_exact(3) {
++            let f = [ix[0] as usize, ix[1] as usize, ix[2] as usize];
++            if let Some(j) = group(&mesh, f, sk.scale as f32) {
++                groups[j].push(f)
++            }
++        }
++        for (i, ix) in groups.iter_mut().enumerate() {
++            if !ix.is_empty() {
++                roots[i] = tree(ix, faces.len(), &verts, &mut nodes);
++                faces.extend(ix.iter().copied());
++            }
++        }
++        let boxes = vec![Aabb::empty(); faces.len()];
++        Self {
++            prop: vec![],
++            mesh,
++            sk,
++            verts,
++            nodes,
++            faces,
++            boxes,
++            roots,
++        }
++    }
++    fn set_prop(&mut self, home: DVec3, mesh: firn_app::mesh::PropMesh, scale: f32, yaw: f32) {
++        let b = self.verts.len();
++        let (sn, cs) = yaw.sin_cos();
++        for v in mesh.vertices {
++            let [x, y, z] = v.position;
++            let p = Vec3::new(x * cs - z * sn, y, x * sn + z * cs) * scale;
++            self.verts.push(p);
++            self.prop.push(home + p.as_dvec3());
++        }
++        let mut ix = mesh
++            .indices
++            .chunks_exact(3)
++            .map(|f| [b + f[0] as usize, b + f[1] as usize, b + f[2] as usize])
++            .collect::<Vec<_>>();
++        self.roots[21] = tree(&mut ix, self.faces.len(), &self.verts, &mut self.nodes);
++        self.faces.extend(ix);
++        self.boxes.resize(self.faces.len(), Aabb::empty());
++    }
++    fn pose(&mut self, w: &[RigidTransform]) {
++        let origin = w[0].p;
++        let bones = Bone::ALL
++            .iter()
++            .map(|&b| self.sk.skin_matrix(b, w[b.idx()], origin))
++            .collect();
++        let rig = Rig::new(&SkinPose {
++            bones,
++            origin,
++            snow_cling: 0.,
++        });
++        for (v, a) in self.verts.iter_mut().zip(&self.mesh.vertices) {
++            *v = rig
++                .moved(a.joints, a.weights, Vec3::from_array(a.position), Vec3::Y)
++                .0;
++        }
++        for (i, p) in self.prop.iter().enumerate() {
++            self.verts[self.mesh.vertices.len() + i] = (*p - origin).as_vec3()
++        }
++        for (vol, ix) in self.boxes.iter_mut().zip(self.faces.iter()) {
++            let [a, b, c] = ix.map(|i| self.verts[i]);
++            *vol = Aabb(a.min(b).min(c), a.max(b).max(c));
++        }
++        for i in 0..self.nodes.len() {
++            let n = self.nodes[i];
++            self.nodes[i].area = if n.b != 0 {
++                self.nodes[n.a].area.union(self.nodes[n.b].area)
++            } else {
++                self.boxes[n.lo..n.hi]
++                    .iter()
++                    .fold(Aabb::empty(), |acc, &x| acc.union(x))
++            };
++        }
++    }
++    fn hit(&self, ix: usize, iy: usize, n: &mut usize, gap: &mut f32, near: bool) {
++        let a = self.nodes[ix];
++        let b = self.nodes[iy];
++        if *n >= 64 {
++            return;
++        }
++        if near && *n == 0 {
++            if a.area.gap2(b.area) > *gap {
++                return;
++            }
++        } else if !a.area.crosses(b.area) {
++            return;
++        }
++        if (a.hi - a.lo >= b.hi - b.lo || b.b == 0) && a.b != 0 {
++            self.hit(a.a, iy, n, gap, near);
++            self.hit(a.b, iy, n, gap, near);
++        } else if b.b != 0 {
++            self.hit(ix, b.a, n, gap, near);
++            self.hit(ix, b.b, n, gap, near);
++        } else {
++            for i in a.lo..a.hi {
++                for j in b.lo..b.hi {
++                    let c = self.boxes[i].crosses(self.boxes[j]);
++                    let test = near && *n == 0 && self.boxes[i].gap2(self.boxes[j]) <= *gap;
++                    if !c && !test {
++                        continue;
++                    }
++                    let x = self.faces[i].map(|k| self.verts[k]);
++                    let y = self.faces[j].map(|k| self.verts[k]);
++                    if c && crossing(x, y) {
++                        *n += 1;
++                        *gap = 0.;
++                    } else if test {
++                        *gap = gap.min(distance(x, y));
++                    }
++                }
++            }
++        }
++    }
++    fn calc(&self, f: usize, out: &mut BufWriter<File>, grab: bool) {
++        write!(out, "{f}").unwrap();
++        for i in 0..N {
++            if self.roots[i] == usize::MAX {
++                continue;
++            }
++            for j in i + 1..N {
++                if self.roots[j] == usize::MAX {
++                    continue;
++                }
++                if !self.prop.is_empty() && j != 21 {
++                    continue;
++                }
++                if !matches!((i,j),(_,21)|(0..=1,1..=17)|(2..=3,3..=17)|(4..=5,5..=12|15..=19)|(6..=7,7..=19)|(8..=9,9..=12|15..=19)|(10..=11,11..=20)|(12,15..=17)|(13..=15,16..=17)|(16,17..=19)|(18,19))
++                {
++                    continue;
++                }
++                if matches!(
++                    (i, j),
++                    (2, 4) | (3, 5) | (6, 8 | 10) | (7, 9 | 11) | (15, 17)
++                ) {
++                    continue;
++                }
++                let near = grab && matches!((i, j), (0..=1, 6..=7) | (6..=7, 18..=19));
++                let mut n = 0;
++                let mut g = f32::MAX;
++                self.hit(self.roots[i], self.roots[j], &mut n, &mut g, near);
++                if n > 0 || near {
++                    write!(
++                        out,
++                        " {}-{}={:.2}",
++                        GROUPS[i],
++                        GROUPS[j],
++                        if n == 0 { g.sqrt() * 100. } else { -(n as f32) }
++                    )
++                    .unwrap();
++                }
++            }
++        }
++        writeln!(out).unwrap();
++    }
++}
++fn main() {
++    let x = [Vec3::ZERO, Vec3::X, Vec3::Y];
++    let y = [
++        Vec3::new(0.2, 0.2, 0.5),
++        Vec3::new(0.2, 0.2, -0.5),
++        Vec3::new(0.3, 0.3, -0.5),
++    ];
++    assert!(crossing(x, y) && crossing(y, x));
++    let offset = x.map(|p| p + Vec3::Z * 0.13);
++    assert!(!crossing(x, offset) && (distance(x, offset).sqrt() - 0.13).abs() < 0.00001);
++    let detail = if std::env::var("CLOSE").is_ok() {
++        Detail::Close
++    } else {
++        Detail::Near
++    };
++    let step = std::env::var("STEP")
++        .ok()
++        .and_then(|s| s.parse::<usize>().ok())
++        .unwrap_or(1);
++    let look = std::env::var("LOOK").unwrap_or("0".to_string());
++    let mut model = Model::new(&look, detail);
++    use firn_sim::terrain::Terrain;
++    if let Ok(o) = std::env::var("PROP") {
++        if o == "rock" || o == "tree" {
++            let hill = firn_sim::test_hill::TestHill::default();
++            let id = if o == "rock" { 4 } else { 0 };
++            let mut found = false;
++            hill.obstacles(-8., 65., 120., &mut |obs| {
++                if obs.variant == id {
++                    let scale = if id == 4 { obs.radius } else { obs.height };
++                    let which = if id == 4 { 4 } else { 0 };
++                    eprintln!("Prop {id} at {:?} scale {}", obs.position, scale);
++                    model.set_prop(
++                        obs.position,
++                        firn_app::models::prop(which, 0),
++                        scale as f32,
++                        id as f32 * 2.4,
++                    );
++                    found = true;
++                }
++            });
++            assert!(found);
++        } else {
++            let index: usize = o.parse().unwrap();
++            let w = firn_world::World::build(firn_world::mountain("park").unwrap()).unwrap();
++            let rail = &w.rails()[index];
++            eprintln!("Rail {index}: {} {:?}", rail.plan.name, rail.plan.style);
++            let (home, m) = firn_app::rails::build(rail);
++            model.set_prop(home, m, 1., 0.);
++        }
++    }
++    eprintln!(
++        "{detail:?} {} faces. Crossings are negative pair counts, separations in cm.",
++        model.faces.len()
++    );
++    for arg in std::env::args().skip(1) {
++        let path = Path::new(&arg);
++        let file = File::open(path.join("pose.tsv")).unwrap();
++        let mut out = std::env::var("TEST_HILL").is_err().then(|| {
++            BufWriter::new(
++                File::create(path.join(format!(
++                    "{}{detail:?}.txt",
++                    if model.prop.is_empty() {
++                        "hits"
++                    } else {
++                        "prop"
++                    }
++                )))
++                .unwrap(),
++            )
++        });
++        let content = std::fs::read_to_string(path.join("state.tsv")).unwrap();
++        let grab = content
++            .lines()
++            .skip(1)
++            .map(|line| line.contains("Some("))
++            .collect::<Vec<bool>>();
++        let hill = firn_sim::test_hill::TestHill::default();
++        let mut snow = std::env::var("TEST_HILL").ok().map(|_| {
++            BufWriter::new(File::create(path.join(format!("snow{detail:?}.tsv"))).unwrap())
++        });
++        for line in BufReader::new(file).lines().step_by(step) {
++            let line = line.unwrap();
++            let mut w = line.split_whitespace();
++            let f = w.next().unwrap().parse::<usize>().unwrap();
++            let mut val = || w.next().unwrap().parse::<f64>().unwrap();
++            let mut world = [RigidTransform::IDENTITY; 50];
++            for t in &mut world {
++                *t = RigidTransform::new(
++                    DVec3::new(val(), val(), val()),
++                    DQuat::from_xyzw(val(), val(), val(), val()),
++                );
++                val();
++            }
++            model.pose(&world);
++            if let Some(t) = &mut snow {
++                // Lateral extrema by station for each top sheet. Coordinates relative to the undeformed test hill, not the tracks.
++                let mut rows = std::collections::BTreeMap::new();
++                for (a, p) in model.mesh.vertices.iter().zip(model.verts.iter()) {
++                    if a.slot[0] != 22 {
++                        continue;
++                    }
++                    let z = (a.position[2] * 10000.).round() as i32;
++                    let side = if a.joints[0] < 27 { 'L' } else { 'R' };
++                    let v = p.as_dvec3() + world[0].p;
++                    let d = (v.y - hill.height(v.x, v.z)) * 1000.;
++                    let val = rows.entry((side, z)).or_insert((d, d));
++                    val.0 = val.0.min(d);
++                    val.1 = val.1.max(d);
++                }
++                for ((side, z), (lo, hi)) in rows {
++                    writeln!(
++                        t,
++                        "{f}\t{side}\t{:.1}\t{lo:.3}\t{hi:.3}",
++                        f64::from(z) / 10.
++                    )
++                    .unwrap();
++                }
++            } else {
++                model.calc(f, out.as_mut().unwrap(), grab[f]);
++            }
++        }
++        eprintln!("finished {arg}");
++    }
++}

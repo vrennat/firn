@@ -11,9 +11,9 @@ HapticsConfig(
         side_force_threshold_n: 85.0,
         side_force_full_n: 900.0,
         load_reference_n: 900.0,
-        low_gain: 0.34,
+        low_gain: 0.42,
         high_gain: 0.20,
-        exponent: 1.35,
+        exponent: 1.10,
     ),
     ice_chatter: IceChatterConfig(
         hardness_threshold: 0.72,
@@ -80,5 +80,7 @@ HapticsConfig(
         shake_hz: (18.0, 1.5),
         go: (0.05, 0.15),
         push: (0.45, 0.75),
+        edge: (0.08, 0.26),
+        response: 0.055,
     ),
 )

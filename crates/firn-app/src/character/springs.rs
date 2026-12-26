@@ -7,7 +7,7 @@ use glam::DVec3;
 ///
 /// Unconditionally stable and frame-rate independent for any `dt > 0`.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct DampedSpring1 {
+pub(crate) struct DampedSpring1 {
     pub pos: f64,
     pub vel: f64,
 }

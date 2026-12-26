@@ -275,7 +275,7 @@ fn winter() -> WeatherPreset {
 fn scheduling_preserves_snow() {
     let mut w = World::from_bytes(world().mountain(), &world().to_bytes()).unwrap();
     w.apply_with_workers(&winter(), &SnowTuning::default(), 1);
-    let serial = std::mem::replace(&mut w.snow, snow::Snow::bare(1));
+    let serial = std::mem::replace(&mut w.snow, snow::Snow::bare(1, &SnowTuning::default()));
     let grid = std::mem::take(&mut w.grid);
     w.grid.resize(grid.len(), Sample::default());
     w.apply_with_workers(&winter(), &SnowTuning::default(), 4);
@@ -662,6 +662,7 @@ fn every_place_is_sound() {
     for m in mountains() {
         let mut w = World::build(m).unwrap();
         w.apply_conditions(&winter(), &SnowTuning::default());
+        scenery::check_contacts(&w);
         let (low, high) = range(&w);
         let (from, to) = m.heights;
         assert!(
@@ -698,6 +699,66 @@ fn every_place_file_is_in_the_game() {
         let path = file.unwrap().path();
         let id = path.file_stem().unwrap().to_str().unwrap();
         assert!(mountain(id).is_some(), "{id} is missing in mountain.rs");
+    }
+}
+
+#[test]
+fn dynamic_park_and_mountain_features() {
+    // Boot and Hip lips break cleanly over the slope and keep their edges under snow.
+    let text = PARK.replace(
+        "jumps: [(line: 0, at: 200, side: 0, width: 6, height: 2, ramp: 15, lip: Kicker)],",
+        "jumps: [\
+            (line: 0, at: 180, side: 10, width: 6, height: 2.0, ramp: 16, lip: Boot),\
+            (line: 0, at: 280, side: -10, width: 6, height: 1.8, ramp: 16, lip: Hip),\
+        ],",
+    );
+    let m = Arc::new(Mountain::parse("dyn", &text, &slope(81)).unwrap());
+    let mut w = World::build(&m).unwrap();
+    w.apply_conditions(&winter(), &SnowTuning::default());
+    for jump in m.jumps() {
+        let ((x, z), (dx, dz)) = m.lip(jump);
+        let pitch = |a: f64, b: f64| {
+            let y = |d: f64| w.height(x + dx * d, z + dz * d);
+            ((y(a) - y(b)) / (b - a)).atan().to_degrees()
+        };
+        let edge = pitch(0., 4.) - pitch(-4., 0.);
+        assert!(edge > 10., "{jump:?} breaks over by only {edge} degrees");
+    }
+
+    // Sweeping corners shift the lane's centerline smoothly and carry into the next feature.
+    let park = World::build(mountain("park").unwrap()).unwrap();
+    let slope_style = park
+        .park()
+        .unwrap()
+        .tracks()
+        .iter()
+        .find(|t| t.plan.name == "Slopestyle")
+        .expect("Slopestyle lane");
+    let hip = slope_style
+        .features()
+        .iter()
+        .find(|f| f.name == "Slopestyle hip")
+        .unwrap();
+    let gap = slope_style
+        .features()
+        .iter()
+        .find(|f| f.name == "Slopestyle gap")
+        .unwrap();
+    assert!(slope_style.middle(hip.at) < slope_style.plan.x - 3.0);
+    assert!(slope_style.middle(gap.at) > slope_style.plan.x + 3.0);
+
+    // Standalone rails stay above the settled snow surface after applying weather.
+    let mut hm = World::build(mountain("halfmoon").unwrap()).unwrap();
+    hm.apply_conditions(&winter(), &SnowTuning::default());
+    assert!(!hm.rails().is_empty());
+    for rail in hm.rails() {
+        let p = rail.at(rail.length() * 0.5).p;
+        let high = p.y - hm.surface(p.x, p.z).height;
+        assert!(
+            (0.1..2.0).contains(&high),
+            "rail {} buried or floating ({high:.2} m) after apply_conditions",
+            rail.plan.name
+        );
     }
 }
 
