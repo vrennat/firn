@@ -2,7 +2,7 @@
 //! `cargo run --release -p firn-world --example tricks` prints a table for all jumps.
 
 use super::park_world as world;
-use firn_sim::skier::{Grab, Landed, Trick};
+use firn_sim::skier::{Grab, Landed, Trick, TrickTuning};
 use firn_sim::snapshot::SimEvent;
 use firn_sim::terrain::Terrain;
 use firn_world::park::Track;
@@ -48,27 +48,60 @@ fn over_min_chest_dot(name: &str, stunt: &Stunt) -> (Told, f64) {
     (told, least)
 }
 
+/// A flip carries the axis they tip over sideways about along with it. Whoever spins
+/// meanwhile used to tip over by that alone, and fell here whenever they let go.
+#[test]
+fn a_spin_in_a_flip_does_not_tip_itself_over() {
+    let told = share(&[1.4, 1.6, 1.8, 2.0], |&until| {
+        let trick = Stunt {
+            until,
+            pace: 1.15,
+            ..stunt(-1., 1.)
+        };
+        (until, over("Big air", &trick))
+    });
+    for (until, told) in told {
+        assert!(!told.fell, "let go at {until} s: {told:?}");
+        let (trick, _) = told.over.expect("a trick");
+        assert_eq!((trick.spins, trick.flips), (-3, 1), "let go at {until} s");
+    }
+}
+
 #[test]
 fn a_caught_landing_falls_before_the_chest_folds_back_through_the_hips() {
-    let trick = Stunt {
-        until: 1.58,
-        pace: 1.15,
-        ..stunt(-1., 1.)
-    };
-    let (told, least) = over_min_chest_dot("Big air", &trick);
-    assert!(told.fell && told.air > 2.);
-    assert!(
-        least > 0.55,
-        "chest folded {:.0} degrees",
-        least.acos().to_degrees()
-    );
+    let (track, index) = named("Big air");
+    let tries = [2.2, 2.35, 2.5, 2.65, 2.8, 2.95, 3.1];
+    let told = share(&tries, |&until| {
+        let trick = Stunt {
+            until,
+            pace: 1.15,
+            ..stunt(-1., 1.)
+        };
+        let mut least = 1.0_f64;
+        let told = attempt(world(), track, index, &trick, |s| {
+            least = least.min(s.pelvis.up().dot(s.upper.up()));
+        });
+        (told, least)
+    });
+    let mut fell = 0;
+    for (until, (told, least)) in tries.iter().zip(told) {
+        let folded = least.acos().to_degrees();
+        println!("until {until}: chest folded {folded:.0} degrees, {told:?}");
+        assert!(told.air > 2., "until {until}: {told:?}");
+        assert!(
+            least > 0.55,
+            "until {until}: chest folded {folded:.0} degrees"
+        );
+        fell += usize::from(told.fell);
+    }
+    assert!(fell >= 2, "only {fell} were caught");
 }
 
 #[test]
 fn over_rotating_with_both_bindings_attached_does_not_snap_into_the_fall() {
     let (track, index) = named("Big air");
-    // Opening at 2.08 s leaves the skier between rotations. Another
-    // third of a second tucked now gives time to land the double.
+    // Opening at 2.08 s leaves the skier between rotations. Opened out they turn
+    // slower, so it takes most of another second tucked to land the double.
     let trick = Stunt {
         until: 2.08,
         pace: 1.15,
@@ -91,7 +124,7 @@ fn over_rotating_with_both_bindings_attached_does_not_snap_into_the_fall() {
     let double = over(
         "Big air",
         &Stunt {
-            until: 2.4,
+            until: 2.8,
             ..trick
         },
     );
@@ -370,4 +403,23 @@ fn land_a_half_turn_and_ski_both_ways_in_switch() {
         }
         assert!(-side * s.velocity.x > 2.);
     }
+}
+
+/// A run log begins with the gains it was skied with. One from 26 December has to open
+/// still, so a field that changes its shape needs a new name.
+#[test]
+fn the_gains_of_an_older_run_log_still_read() {
+    let then = "(push:(0.6,0.35),both:0.8,popped:0.35,wound:0.7,big:1.0,steer_grace:0.1,\
+        stays:0.17,late:(22.0,9.5,0.06),ahead:0.25,hop:0.5,throw:0.35,\
+        plan:((0.2,1.0,4.8),(0.64,0.85,3.4),(0.2,1.17,3.7)),fastest:(7.0,7.5),\
+        tight:(4.2,20.0),due:(0.2,0.9,6.3),from:0.2,push_off:(0.15,260.0,350.0),\
+        torque:(16.0,18.0,10.0,10.0,0.04),tidy:((9.0,0.55,0.7),(8.0,0.4,0.55)),before:0.4,\
+        level:(4.0,2.5),tuck:(0.35,0.8,4.0),tucked:(0.58,1.05,0.35),lead:0.45,\
+        together:(12.0,90.0),arms:(0.9,3.2),caught:(0.5,60.0,10.0,30.0),saved:(0.4,0.6,0.9),\
+        slide:(6.0,6.0,40.0,0.7),switch:true,sketchy:(0.45,0.45,2.5),settled:(0.2,1.0),\
+        mute:0.35,nothing:2.1,grab:(stick:(0.6,0.35),room:0.4,least:0.2,quick:5.0,\
+        shape:((0.62,0.7,0.3),(0.56,0.7,0.35),(0.6,0.45,0.05),(0.62,0.8,0.45)),arms:1.0,\
+        caught:0.5,legs:0.5,opens:2.0))";
+    let read = ron::from_str::<TrickTuning>(then).expect("the gains of a run log");
+    assert_eq!(read.due, [0.2, 0.9, 6.3]);
 }

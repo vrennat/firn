@@ -685,7 +685,9 @@ impl Sim {
                     // Above 27 m/s the same runout gives less time to turn
                     // the velocity into the slope. A tangential touchdown
                     // still costs nothing, even after a long descent.
-                    fmax(predicted, speed) * fmax(1., incoming.length() / 27.)
+                    let flight = &s.control.flight;
+                    let felt = flight.through(&s.tune.flight, speed);
+                    fmax(predicted, felt) * fmax(1., incoming.length() / 27.)
                 };
                 slammed |= load > self.falls.landing;
                 events.push(SimEvent::Landing { speed });
