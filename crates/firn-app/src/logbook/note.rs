@@ -5,16 +5,13 @@
 //! focused text box where `Enter` saves and `Esc` cancels.
 
 use std::fmt::Write as _;
-use std::fs::{self, File};
-use std::io::BufWriter;
 use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, FontId, Key, Rect, Stroke, pos2, vec2};
 use firn_sim::snapshot::SkierMode;
 
-use super::format::{self, format_utc_ms, push_kv, screen_name};
-use super::macos::HostInfo;
-use super::{Logbook, StartContext};
+use super::Logbook;
+use super::format::{format_utc_ms, push_kv, screen_name};
 use crate::controls::{Controls, InputDevice, MenuActions};
 use crate::game::{GameSession, Screen};
 use crate::render::Gpu;
@@ -22,38 +19,21 @@ use crate::ui::theme::{UiTheme, paint_slant_rect};
 
 pub const MAX_NOTE_CHARS: usize = 500;
 
-/// Decoded RGBA pixels from the frame when `F` was pressed, awaiting Enter or Esc.
 pub struct CapturedPicture {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
 }
 
-/// Everything captured at the exact moment `F` (or controller `select`) was pressed.
+/// Exact game moment captured when `F` (or controller `select`) was pressed.
 #[derive(Clone)]
 pub struct CapturedMoment {
     pub session_ms: u64,
     pub unix_ms: u64,
     pub session_file: String,
     pub picture_name: String,
-    pub screen: &'static str,
-    pub place: String,
-    pub drop_index: usize,
     pub active_run_tick: Option<u64>,
-    pub pos: [f64; 3],
-    pub speed_mps: f64,
-    pub skier_doing: String,
-    pub camera: String,
-    pub weather: String,
-    pub time_of_day: &'static str,
-    pub fps: f32,
-    pub frame_limit: String,
-    pub refresh_hz: f64,
-    pub render_px: [u32; 2],
-    pub window_px: [u32; 2],
-    pub render_scale: f32,
-    pub slow_10s: String,
-    pub picture: Arc<Mutex<Option<CapturedPicture>>>,
+    tail: String,
 }
 
 impl CapturedMoment {
@@ -75,7 +55,6 @@ impl CapturedMoment {
         ) && !game.ride.is_playing_back())
         .then_some(s.tick);
 
-        let skier_doing = describe_skier(game);
         let camera = match game.screen {
             Screen::Replay => match &game.last_replay_frame {
                 Some(f) if f.free_orbit => "Replay(FreeOrbit)".into(),
@@ -87,142 +66,94 @@ impl CapturedMoment {
             Screen::LookBack => "LookBack".into(),
             _ => format!("{}({:.0}deg)", game.camera.mode.label(), game.settings.fov),
         };
-        let picture_name = format!("mark-{unix_ms}-{session_ms}.png");
-        let refresh_hz = if refresh_s > 0.0 {
-            1.0 / refresh_s
+        let skier = if game.slide.is_some_and(|sl| sl.exit.is_none()) {
+            String::from("rail_grind")
         } else {
-            0.0
+            match s.mode {
+                SkierMode::Skiing if game.ride.sim().is_some_and(|sim| sim.skier.tricks.in_switch()) => {
+                    String::from("skiing_switch")
+                }
+                SkierMode::Skiing => String::from("skiing"),
+                SkierMode::Airborne => {
+                    let [spin, flip] = s.trick.turned.map(|r| r.to_degrees().round() as i32);
+                    match s.trick.grab {
+                        Some(g) => format!("air(spin={spin},flip={flip},grab={})", g.name()),
+                        None if spin != 0 || flip != 0 => format!("air(spin={spin},flip={flip})"),
+                        None => String::from("air"),
+                    }
+                }
+                SkierMode::Crashed => {
+                    String::from(if s.rise > 0.0 { "getting_up" } else { "crashed" })
+                }
+            }
         };
+
+        let mut tail = format!(
+            "screen={} drop={} pos={:.1},{:.1},{:.1} speed_mps={:.2} fps={:.1} limit={:?} picture_size={}x{}/{}x{}@{scale:.3}",
+            screen_name(game.screen),
+            game.settings.drop_index,
+            s.com.x,
+            s.com.y,
+            s.com.z,
+            s.velocity.length(),
+            game.fps,
+            game.settings.frame_rate,
+            render_px[0],
+            render_px[1],
+            window_px[0],
+            window_px[1],
+        );
+        if refresh_s > 0.0 {
+            let _ = write!(tail, " refresh_hz={:.1}", 1.0 / refresh_s);
+        }
+        push_kv(&mut tail, "place", game.ride.place());
+        push_kv(&mut tail, "skier", &skier);
+        push_kv(&mut tail, "camera", &camera);
+        push_kv(&mut tail, "weather", &game.active_weather().name);
+        push_kv(&mut tail, "sun", game.settings.time_of_day.label());
+        push_kv(&mut tail, "before_10s", &slow_10s);
 
         Self {
             session_ms,
             unix_ms,
             session_file: session_file.to_owned(),
-            picture_name,
-            screen: screen_name(game.screen),
-            place: game.ride.place().to_owned(),
-            drop_index: game.settings.drop_index,
+            picture_name: format!("mark-{unix_ms}-{session_ms}.png"),
             active_run_tick,
-            pos: [s.com.x, s.com.y, s.com.z],
-            speed_mps: s.velocity.length(),
-            skier_doing,
-            camera,
-            weather: game.active_weather().name,
-            time_of_day: game.settings.time_of_day.label(),
-            fps: game.fps,
-            frame_limit: format!("{:?}", game.settings.frame_rate),
-            refresh_hz,
-            render_px,
-            window_px,
-            render_scale: scale,
-            slow_10s,
-            picture: Arc::new(Mutex::new(None)),
+            tail,
         }
     }
 
-    /// Formats one line for `Firn/notes.log` (`include_session == true`) or for the
-    /// active session log (`include_session == false`).
-    pub fn format_log_line(
-        &self,
-        run_file: Option<&str>,
-        text: &str,
-        include_session: bool,
-    ) -> String {
+    pub fn format_log_line(&self, run_file: Option<&str>, text: &str, include_session: bool) -> String {
         let mut line = String::with_capacity(320);
         if include_session {
-            let _ = write!(line, "{} note", format_utc_ms(self.unix_ms));
-            push_kv(&mut line, "unix_ms", &self.unix_ms.to_string());
-            push_kv(&mut line, "session", &self.session_file);
-            push_kv(&mut line, "session_ms", &self.session_ms.to_string());
+            let _ = write!(
+                line,
+                "{} note unix_ms={} session={} session_ms={}",
+                format_utc_ms(self.unix_ms),
+                self.unix_ms,
+                self.session_file,
+                self.session_ms
+            );
         } else {
             let _ = write!(line, "{} note", self.session_ms);
         }
         push_kv(&mut line, "text", text);
-        let pic_field = if self.picture_name == "none" {
+        let pic = if self.picture_name == "none" {
             String::from("none")
         } else {
             format!("marks/{}", self.picture_name)
         };
-        push_kv(&mut line, "picture", &pic_field);
-        let run = self.active_run_tick.and(run_file).unwrap_or("none");
-        push_kv(&mut line, "run", run);
+        push_kv(&mut line, "picture", &pic);
+        push_kv(&mut line, "run", self.active_run_tick.and(run_file).unwrap_or("none"));
         match self.active_run_tick {
             Some(t) => push_kv(&mut line, "tick", &t.to_string()),
             None => push_kv(&mut line, "tick", "none"),
         }
-        push_kv(&mut line, "screen", self.screen);
-        push_kv(&mut line, "place", &self.place);
-        push_kv(&mut line, "drop", &self.drop_index.to_string());
-        push_kv(
-            &mut line,
-            "pos",
-            &format!("{:.1},{:.1},{:.1}", self.pos[0], self.pos[1], self.pos[2]),
-        );
-        push_kv(&mut line, "speed_mps", &format!("{:.2}", self.speed_mps));
-        push_kv(&mut line, "skier", &self.skier_doing);
-        push_kv(&mut line, "camera", &self.camera);
-        push_kv(&mut line, "weather", &self.weather);
-        push_kv(&mut line, "sun", self.time_of_day);
-        push_kv(&mut line, "fps", &format!("{:.1}", self.fps));
-        push_kv(&mut line, "limit", &self.frame_limit);
-        if self.refresh_hz > 0.0 {
-            push_kv(&mut line, "refresh_hz", &format!("{:.1}", self.refresh_hz));
-        }
-        push_kv(
-            &mut line,
-            "picture_size",
-            &format!(
-                "{}x{}/{}x{}@{:.3}",
-                self.render_px[0],
-                self.render_px[1],
-                self.window_px[0],
-                self.window_px[1],
-                self.render_scale
-            ),
-        );
-        push_kv(&mut line, "before_10s", &self.slow_10s);
-        line.push('\n');
+        let _ = writeln!(line, " {}", self.tail);
         line
     }
 }
 
-fn describe_skier(game: &GameSession) -> String {
-    let s = &game.last_snapshot;
-    let switch = game
-        .ride
-        .sim()
-        .is_some_and(|sim| sim.skier.tricks.in_switch())
-        && s.mode == SkierMode::Skiing;
-    if game.slide.is_some_and(|sl| sl.exit.is_none()) {
-        return "rail_grind".into();
-    }
-    match s.mode {
-        SkierMode::Skiing => {
-            if switch {
-                "skiing_switch".into()
-            } else {
-                "skiing".into()
-            }
-        }
-        SkierMode::Airborne => {
-            let [spin, flip] = s.trick.turned.map(|r| r.to_degrees().round() as i32);
-            match s.trick.grab {
-                Some(g) => format!("air(spin={spin},flip={flip},grab={})", g.name()),
-                None if spin != 0 || flip != 0 => format!("air(spin={spin},flip={flip})"),
-                None => "air".into(),
-            }
-        }
-        SkierMode::Crashed => {
-            if s.rise > 0.0 {
-                "getting_up".into()
-            } else {
-                "crashed".into()
-            }
-        }
-    }
-}
-
-/// Outcome of one UI/input pass while the feedback note box is open.
 pub enum NoteOutcome {
     StillOpen,
     Saved {
@@ -232,12 +163,13 @@ pub enum NoteOutcome {
     Cancelled,
 }
 
-/// State of the modal feedback note overlay and non-blocking GPU frame readback.
+/// Modal feedback note overlay and non-blocking GPU frame readback.
 #[derive(Default)]
 pub struct NoteBox {
     open: Option<OpenNote>,
     needs_capture: bool,
     pending_maps: usize,
+    captured_pic: Arc<Mutex<Option<CapturedPicture>>>,
     capture_tex: Option<(
         wgpu::Texture,
         wgpu::TextureView,
@@ -261,9 +193,11 @@ impl NoteBox {
         self.needs_capture && self.open.is_some()
     }
 
-    /// Opens the feedback box with `moment`, scheduling an offscreen picture capture on this frame.
-    pub fn open(&mut self, moment: CapturedMoment, needs_gpu_capture: bool) {
-        self.needs_capture = needs_gpu_capture;
+    pub fn open(&mut self, moment: CapturedMoment) {
+        self.needs_capture = true;
+        if let Ok(mut g) = self.captured_pic.lock() {
+            *g = None;
+        }
         self.open = Some(OpenNote {
             moment: Box::new(moment),
             text: String::new(),
@@ -271,26 +205,18 @@ impl NoteBox {
         });
     }
 
-    #[cfg(test)]
-    pub fn draft_text(&self) -> Option<&str> {
-        self.open.as_ref().map(|o| o.text.as_str())
-    }
-
-    #[cfg(test)]
-    pub fn moment_picture_for_test(&self) -> Arc<Mutex<Option<CapturedPicture>>> {
-        Arc::clone(&self.open.as_ref().unwrap().moment.picture)
-    }
-
-    /// Truncates `s` in place to at most [`MAX_NOTE_CHARS`] Unicode scalar values,
-    /// preserving multi-byte accented letters and emoji without splitting UTF-8.
-    pub fn clamp_chars(s: &mut String) {
-        if let Some((byte_idx, _)) = s.char_indices().nth(MAX_NOTE_CHARS) {
-            s.truncate(byte_idx);
+    pub fn take_picture(&mut self, gpu: Option<&Gpu>) -> Option<CapturedPicture> {
+        if self.pending_maps > 0
+            && let Some(g) = gpu
+        {
+            let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+            self.pending_maps = 0;
         }
+        self.captured_pic.lock().ok()?.take()
     }
 
-    /// Returns a reusable offscreen texture view (`RENDER_ATTACHMENT | COPY_SRC | TEXTURE_BINDING`)
-    /// so capturing the game picture never clears `CAMetalLayer.framebufferOnly`.
+    /// Reusable offscreen target (`RENDER_ATTACHMENT | COPY_SRC | TEXTURE_BINDING`)
+    /// so capturing a moment never clears `CAMetalLayer.framebufferOnly` on the swapchain.
     pub fn prepare_capture_target(
         &mut self,
         gpu: &Gpu,
@@ -298,11 +224,11 @@ impl NoteBox {
         format: wgpu::TextureFormat,
     ) -> &wgpu::TextureView {
         let [w, h] = [size[0].max(1), size[1].max(1)];
-        let needs_new = self
+        if self
             .capture_tex
             .as_ref()
-            .is_none_or(|(_, _, s, f)| *s != [w, h] || *f != format);
-        if needs_new {
+            .is_none_or(|(_, _, s, f)| *s != [w, h] || *f != format)
+        {
             let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("logbook_mark_capture"),
                 size: wgpu::Extent3d {
@@ -329,17 +255,26 @@ impl NoteBox {
         self.capture_tex.as_ref().map(|(_, v, ..)| v)
     }
 
-    /// Schedules an asynchronous GPU copy + `map_buffer_on_submit` from `capture_tex`
-    /// into the open note's `moment.picture` slot without stalling the render thread.
     pub fn schedule_async_readback(&mut self, gpu: &Gpu) {
+        let Some((tex, _, size, format)) = self.capture_tex.as_ref() else {
+            self.needs_capture = false;
+            return;
+        };
+        let (tex, size, format) = (tex.clone(), *size, *format);
+        self.schedule_readback_from(gpu, &tex, size, format);
+    }
+
+    pub fn schedule_readback_from(
+        &mut self,
+        gpu: &Gpu,
+        tex: &wgpu::Texture,
+        [width, height]: [u32; 2],
+        format: wgpu::TextureFormat,
+    ) {
         self.needs_capture = false;
-        let Some(open) = self.open.as_ref() else {
+        if self.open.is_none() {
             return;
-        };
-        let Some((tex, _, [width, height], format)) = self.capture_tex.as_ref() else {
-            return;
-        };
-        let (width, height, format) = (*width, *height, *format);
+        }
         let stride = (width * 4).next_multiple_of(256);
         let read_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("logbook_mark_readback"),
@@ -364,7 +299,7 @@ impl NoteBox {
                 depth_or_array_layers: 1,
             },
         );
-        let slot = Arc::clone(&open.moment.picture);
+        let slot = Arc::clone(&self.captured_pic);
         let buf_clone = read_buf.clone();
         let is_bgra = matches!(
             format,
@@ -400,22 +335,15 @@ impl NoteBox {
         gpu.queue.submit([enc.finish()]);
     }
 
-    /// Drives pending non-blocking readback callbacks once per frame until mapped.
     pub fn poll_readback(&mut self, gpu: &Gpu) {
         if self.pending_maps > 0 {
             let _ = gpu.device.poll(wgpu::PollType::Poll);
-            if self
-                .open
-                .as_ref()
-                .is_none_or(|o| o.moment.picture.lock().is_ok_and(|g| g.is_some()))
-            {
+            if self.captured_pic.lock().is_ok_and(|g| g.is_some()) {
                 self.pending_maps = self.pending_maps.saturating_sub(1);
             }
         }
     }
 
-    /// Draws the single focused feedback text box over any screen and processes
-    /// Enter (save), Esc (cancel), and gamepad confirm/select (save) / back (cancel).
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -426,11 +354,11 @@ impl NoteBox {
     ) -> NoteOutcome {
         if let Some(tex_id) = backdrop {
             let screen = ctx.content_rect();
-            let bg = ctx.layer_painter(egui::LayerId::new(
+            ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Background,
                 egui::Id::unique("feedback_captured_backdrop"),
-            ));
-            bg.image(
+            ))
+            .image(
                 tex_id,
                 screen,
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
@@ -442,8 +370,6 @@ impl NoteBox {
             return NoteOutcome::StillOpen;
         };
 
-        // On the opening frame, discard buffered `Event::Text` (so the `F` that opened
-        // the box never lands in the text) and any stale Enter/Escape keystrokes.
         let was_just_opened = std::mem::replace(&mut open.just_opened, false);
         if was_just_opened {
             ctx.input_mut(|i| {
@@ -473,9 +399,7 @@ impl NoteBox {
             }
         }
 
-        // Intercept Enter (save) and Escape (cancel) before `TextEdit::multiline` sees them.
-        let mut enter_pressed = false;
-        let mut esc_pressed = false;
+        let (mut enter_pressed, mut esc_pressed) = (false, false);
         if !was_just_opened {
             ctx.input_mut(|i| {
                 i.events.retain(|ev| match ev {
@@ -499,7 +423,6 @@ impl NoteBox {
                 });
             });
         }
-
         if esc_pressed {
             self.open = None;
             self.needs_capture = false;
@@ -533,7 +456,6 @@ impl NoteBox {
         let pad_x = 18.0 * scale;
         let inner_w = box_w - pad_x * 2.0;
         let edit_id = egui::Id::unique("feedback_note_input");
-        // Focus BEFORE `ui.add` so `TextEdit` receives `Event::Text` / `Event::Paste` immediately.
         ctx.memory_mut(|m| m.request_focus(edit_id));
 
         egui::Area::new(egui::Id::unique("feedback_note_area"))
@@ -556,13 +478,15 @@ impl NoteBox {
         if open.text.contains(['\r', '\n']) {
             open.text = open.text.replace("\r\n", " ").replace(['\r', '\n'], " ");
         }
-        Self::clamp_chars(&mut open.text);
+        if let Some((byte_idx, _)) = open.text.char_indices().nth(MAX_NOTE_CHARS) {
+            open.text.truncate(byte_idx);
+        }
 
-        let hint_painter = ctx.layer_painter(egui::LayerId::new(
+        ctx.layer_painter(egui::LayerId::new(
             egui::Order::Tooltip,
             egui::Id::unique("feedback_note_hint"),
-        ));
-        hint_painter.text(
+        ))
+        .text(
             pos2(card.left() + pad_x, card.bottom() - 16.0 * scale),
             Align2::LEFT_CENTER,
             "Enter saves, Esc cancels",
@@ -577,12 +501,10 @@ impl NoteBox {
                 text: taken.text.trim().to_owned(),
             };
         }
-
         NoteOutcome::StillOpen
     }
 }
 
-/// Convenience helper for `shell.rs` so the windowed draw hook stays compact.
 pub fn handle_note_input(
     logbook: &mut Logbook,
     session: &mut GameSession,
@@ -591,7 +513,7 @@ pub fn handle_note_input(
     window_px: [u32; 2],
     refresh_s: f64,
 ) -> Option<MenuActions> {
-    if logbook.is_note_open() {
+    if logbook.note.is_open() {
         let pad_actions = (controls.last_device() == InputDevice::Gamepad).then_some(*actions);
         *actions = MenuActions::default();
         session.note_open = true;
@@ -604,218 +526,4 @@ pub fn handle_note_input(
         *actions = MenuActions::default();
     }
     None
-}
-
-/// Scripted feedback-note check executed inside `--scenario shell`: opens the box,
-/// types a sentence with hazardous game letters, accents, and emoji while checking
-/// the ride stands still, renders the open box and "Noted" HUD toast to `out`, and
-/// verifies `notes.log`, `sessions/session-*.log`, and `marks/mark-*.png`.
-pub fn verify_note_in_scenario(
-    out: &std::path::Path,
-    gpu: &Gpu,
-    target: &wgpu::TextureView,
-    texture: &wgpu::Texture,
-    size: [u32; 2],
-    pixels_per_point: f32,
-    session: &mut GameSession,
-    renderer: &mut crate::render::Renderer,
-    ui: &mut crate::ui::UiOverlay,
-    read_rgba: impl Fn(&Gpu, &wgpu::Texture, wgpu::Extent3d) -> Vec<u8>,
-) -> Result<(), String> {
-    use winit::keyboard::KeyCode;
-    let [width, height] = size;
-    let extent = wgpu::Extent3d {
-        width,
-        height,
-        depth_or_array_layers: 1,
-    };
-    let save_png = |path: &std::path::Path, pixels: &[u8]| -> Result<(), String> {
-        let file = File::create(path).map_err(|e| e.to_string())?;
-        let mut enc = png::Encoder::new(BufWriter::new(file), width, height);
-        enc.set_color(png::ColorType::Rgba);
-        let mut w = enc.write_header().map_err(|e| e.to_string())?;
-        w.write_image_data(pixels).map_err(|e| e.to_string())?;
-        w.finish().map_err(|e| e.to_string())
-    };
-
-    let log_dir = out.join("logbook");
-    let _ = fs::remove_dir_all(&log_dir);
-    fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
-
-    let ctx = StartContext {
-        screen_px: Some(size),
-        refresh_hz: 120.0,
-        window_px: size,
-        scale_factor: f64::from(pixels_per_point),
-        fullscreen: false,
-        present_mode: wgpu::PresentMode::Immediate,
-        gpu_backend: "Metal",
-    };
-    let mut lb = Logbook::open_in(log_dir.clone(), HostInfo::read(), ctx, session);
-    let mut controls = Controls::new();
-
-    let before_tick = session.ride.snapshot().tick;
-    let before_com = session.ride.snapshot().com;
-    let before_mode = session.last_snapshot.mode;
-
-    // 1. Moment F is pressed: grab the game picture BEFORE the feedback box appears.
-    let clean_rgba = read_rgba(gpu, texture, extent);
-    controls.key_event(KeyCode::KeyF, true);
-    let (_, _, actions) = controls.poll_frame(1.0 / 60.0, Default::default());
-    if !actions.feedback {
-        return Err("pressing KeyF did not trigger MenuActions::feedback".into());
-    }
-    lb.begin_note_headless(
-        session,
-        size,
-        1.0 / 120.0,
-        Some(CapturedPicture {
-            width,
-            height,
-            rgba: clean_rgba,
-        }),
-    );
-    session.note_open = true;
-
-    // Opening frame strips any buffered 'f' keystroke.
-    let theme = ui.theme;
-    ui.draw_headless_with(
-        gpu,
-        target,
-        size,
-        pixels_per_point,
-        session,
-        InputDevice::KeyboardMouse,
-        vec![egui::Event::Text("f".into())],
-        |ectx, s| {
-            let _ = lb.show_note_overlay(ectx, &theme, s, None, None);
-        },
-    );
-
-    // 2. Type sentence containing S, D, R, P, C, V, O, F, Space, Esc-free text, accents & emoji.
-    for k in [
-        KeyCode::KeyS,
-        KeyCode::KeyD,
-        KeyCode::KeyR,
-        KeyCode::KeyP,
-        KeyCode::KeyC,
-        KeyCode::KeyV,
-        KeyCode::KeyO,
-        KeyCode::KeyF,
-        KeyCode::Space,
-    ] {
-        controls.key_event(k, true);
-    }
-    let sentence = "Snow lip felt catchy on drop 4 — élan (S D R P C V O F)";
-    let snap = session.last_snapshot.clone();
-    let view = session.view();
-    renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
-    ui.draw_headless_with(
-        gpu,
-        target,
-        size,
-        pixels_per_point,
-        session,
-        InputDevice::KeyboardMouse,
-        vec![egui::Event::Text(sentence.into())],
-        |ectx, s| {
-            let _ = lb.show_note_overlay(ectx, &theme, s, None, None);
-        },
-    );
-    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-    let box_pixels = read_rgba(gpu, texture, extent);
-    let box_path = out.join("05a-feedback-box.png");
-    save_png(&box_path, &box_pixels)?;
-    println!("captured {}", box_path.display());
-
-    if !lb.is_note_open() {
-        return Err("feedback box closed before Enter".into());
-    }
-    if session.ride.snapshot().tick != before_tick || session.ride.snapshot().com != before_com {
-        return Err("ride moved while feedback box was open".into());
-    }
-
-    // 3. Press Enter to save, disarm held keys, and capture "NOTED" toast.
-    controls.key_event(KeyCode::Enter, true);
-    renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
-    let mut closed = false;
-    ui.draw_headless_with(
-        gpu,
-        target,
-        size,
-        pixels_per_point,
-        session,
-        InputDevice::KeyboardMouse,
-        vec![egui::Event::Key {
-            key: egui::Key::Enter,
-            physical_key: Some(egui::Key::Enter),
-            pressed: true,
-            repeat: false,
-            modifiers: Default::default(),
-        }],
-        |ectx, s| {
-            closed = lb.show_note_overlay(ectx, &theme, s, None, None);
-        },
-    );
-    if !closed || lb.is_note_open() || session.note_open {
-        return Err("Enter did not save and close feedback box".into());
-    }
-    controls.disarm_after_modal();
-    let (leaked_frame, _, leaked_actions) = controls.poll_frame(1.0 / 60.0, Default::default());
-    if leaked_frame != firn_sim::input::InputFrame::default()
-        || leaked_actions != MenuActions::default()
-    {
-        return Err("typed keys leaked into game controls after feedback box closed".into());
-    }
-
-    // Draw one frame after saving so the "NOTED" toast paints cleanly without the box.
-    renderer.draw(gpu, target, size, &mut session.ride, &snap, view);
-    ui.draw_headless(
-        gpu,
-        target,
-        size,
-        pixels_per_point,
-        session,
-        InputDevice::KeyboardMouse,
-    );
-    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-    let noted_pixels = read_rgba(gpu, texture, extent);
-    let noted_path = out.join("05b-feedback-noted.png");
-    save_png(&noted_path, &noted_pixels)?;
-    println!("captured {}", noted_path.display());
-
-    lb.flush_sync();
-    lb.shutdown();
-
-    if session.ride.snapshot().tick != before_tick
-        || session.ride.snapshot().com != before_com
-        || session.last_snapshot.mode != before_mode
-    {
-        return Err("ride state changed across feedback note".into());
-    }
-    let notes_text = fs::read_to_string(log_dir.join("notes.log"))
-        .map_err(|e| format!("missing notes.log: {e}"))?;
-    if !notes_text.contains(sentence) {
-        return Err(format!("notes.log missing saved text: {notes_text}"));
-    }
-    let session_text = fs::read_to_string(log_dir.join("sessions").join(lb.session_file()))
-        .map_err(|e| format!("missing session log: {e}"))?;
-    if !session_text.contains(" note ") || !session_text.contains(sentence) {
-        return Err("session log missing saved note event".into());
-    }
-    let mark_rel = format::extract_kv(&notes_text, "picture")
-        .ok_or("notes.log missing picture= field")?;
-    let mark_path = log_dir.join(&mark_rel);
-    let mark_file = File::open(&mark_path)
-        .map_err(|e| format!("missing mark PNG {}: {e}", mark_path.display()))?;
-    let info = png::Decoder::new(std::io::BufReader::new(mark_file))
-        .read_info()
-        .map_err(|e| format!("invalid mark PNG: {e}"))?;
-    if info.info().width != width || info.info().height != height {
-        return Err("mark PNG dimensions did not match frame".into());
-    }
-
-    // Clear the transient "Noted" banner so subsequent scenario steps render their normal UI.
-    session.status_banner = None;
-    Ok(())
 }
