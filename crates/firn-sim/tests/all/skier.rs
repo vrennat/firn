@@ -1481,6 +1481,40 @@ fn a_slow_side_stop_keeps_the_skis_together() {
     }
 }
 
+/// "inside ski is lifting a lot on turns" (Playtest, 2026-12-26). It lay on the snow, but
+/// in hard turns on wide skis it pointed up to 13 degrees across the outer one.
+#[test]
+fn skis_stay_parallel_in_fast_turns() {
+    let hill = Swells(Plane::preset(28.0, SnowPreset::Crust));
+    let slope = 28.0f64.to_radians();
+    let up = DVec3::new(0.0, slope.cos(), slope.sin());
+    let mut most = 0.0f64;
+    for seed in 0..4 {
+        let setup = Setup {
+            ski: SkiPreset::Float,
+            ..Setup::default()
+        };
+        let mut sim = Sim::new(&hill, start(DVec3::Z, 28.0), setup);
+        let links = Plan::Links {
+            stick: 1.0,
+            across: 0.8,
+        };
+        let mut pilot = Pilot::new(links, seed);
+        for _ in 0..seconds(8.0) {
+            let input = pilot.drive(&sim, &hill);
+            sim.step(&hill, &input);
+            assert!(sim.fall().is_none(), "run {seed} fell");
+            if sim.skier.skis.iter().all(|ski| ski.report.contact) {
+                let [a, b] = (sim.skier.feet.each_ref())
+                    .map(|f| f.pose.forward().reject_from_normalized(up));
+                most = most.max(a.angle_between(b).to_degrees());
+            }
+        }
+    }
+    println!("skis at most {most:.1} degrees apart");
+    assert!(most < 5.0, "skis {most:.1} degrees apart");
+}
+
 /// A thumb resting on the stick must not trade the wedge for a side stop.
 #[test]
 fn an_unsteady_thumb_keeps_the_wedge() {
