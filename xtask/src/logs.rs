@@ -222,7 +222,7 @@ fn volume(out: &mut String, e: Event, events: &[Event]) {
     // The poll can arrive just after the first late frame.
     let stretch = events.iter().find(|s| {
         s.kind == "slow_stretch"
-            && s.start() <= e.ms.saturating_add(500)
+            && s.start().abs_diff(e.ms) <= 500
             && s.ms >= e.ms.saturating_sub(200)
     });
     let (start, end) = stretch.map_or((e.ms.saturating_sub(200), e.ms.saturating_add(200)), |s| {
@@ -420,72 +420,5 @@ fn report(root: &Path) -> std::io::Result<String> {
 #[path = "../../crates/firn-app/src/logbook/hitch.rs"]
 mod hitch;
 
-#[test]
-fn volume_change_and_two_seconds_at_16_7_ms() {
-    use hitch::{Frame, Tracker};
-    let mut tracker = Tracker::default();
-    let mut log = String::from("0 session refresh_hz=120 commit=test\n");
-    let mut csv = String::from("# (picture:Some((screen_hz:120.0)))\ntick,frame_ms\n");
-    let run = "run-1.csv";
-    for i in 1..=1080 {
-        let (ms, real, wait) = match i {
-            1..=480 => (i * 1000 / 120, 8.33, 0.2),
-            481..=600 => (4000 + (i - 480) * 1000 / 60, 16.7, 9.4),
-            _ => (6000 + (i - 600) * 1000 / 120, 8.33, 0.2),
-        };
-        if i == 481 {
-            log.push_str("4000 volume key=level value=0.56 prev=0.50\n");
-        }
-        tracker.record(
-            Frame {
-                ms,
-                real,
-                wait,
-                refresh: 8.333,
-                work: [2.4, 6.9],
-                ..Default::default()
-            },
-            run,
-            &mut log,
-        );
-        writeln!(csv, "{ms},{real}").unwrap();
-    }
-    assert!(tracker.before(10000).contains("slow:120/1080"));
-    tracker.flush(&mut log);
-    // Discontinuous input must not turn an isolated upload into a 1.5 s stretch.
-    let mut gap = String::new();
-    for (ms, real) in [(10025, 24.5), (11542, 16.7)] {
-        tracker.record(
-            Frame {
-                ms,
-                real,
-                work: [19.2, 0.],
-                ..Default::default()
-            },
-            run,
-            &mut gap,
-        );
-    }
-    assert!(
-        gap.contains("hitch") && !gap.contains("slow_stretch"),
-        "{gap}"
-    );
-    let dir = std::env::temp_dir().join(format!("firn-volume-{}", std::process::id()));
-    fs::create_dir_all(dir.join("sessions")).unwrap();
-    fs::create_dir_all(dir.join("runs")).unwrap();
-    fs::write(dir.join("sessions/session-1.log"), log).unwrap();
-    fs::write(dir.join("runs").join(run), csv).unwrap();
-    let out = report(&dir).unwrap();
-    fs::remove_dir_all(dir).unwrap();
-    for expected in [
-        "slow stretch 2.00 s at 16.70 ms",
-        "drawable wait 9.40 ms",
-        "system volume level 0.50 -> 0.56",
-        "3s before 8.33 ms",
-        "during (2.00s) 16.70 ms",
-        "3s after  8.33 ms",
-        "run-1.csv 108.0 fps",
-    ] {
-        assert!(out.contains(expected), "{out}");
-    }
-}
+#[cfg(test)]
+mod tests;

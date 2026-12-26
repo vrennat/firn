@@ -146,7 +146,7 @@ fn write_session(
         match msg {
             Msg::Line(s) => out.push_str(&s),
             Msg::Run(ms, tail) => {
-                tracker.close(&run, &mut out);
+                tracker.start_run(&run, &mut out);
                 run = names(&root.join("runs"), "run-", ".csv")
                     .pop()
                     .unwrap_or_else(|| "none".into());

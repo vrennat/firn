@@ -50,7 +50,7 @@ struct Burst {
 
 #[derive(Default)]
 pub struct Tracker {
-    ring: VecDeque<Frame>,
+    learned: usize,
     recent: VecDeque<(u64, f32, bool)>,
     usual: f32,
     burst: Burst,
@@ -94,13 +94,21 @@ impl Tracker {
         }
     }
 
+    pub fn start_run(&mut self, run: &str, out: &mut String) {
+        self.close(run, out);
+        self.flush(out);
+        self.learned = 0;
+        self.usual = 0.;
+        self.last = None;
+    }
+
     pub fn record(&mut self, f: Frame, run: &str, out: &mut String) {
         let gap = f.ms.saturating_sub(self.end) > f.real.ceil() as u64 + 100;
         if gap {
             self.close(run, out);
         }
         let previous = self.end;
-        let slow = self.ring.len() >= 8 && f.real >= 1.25 * self.usual;
+        let slow = self.learned >= 8 && f.real >= 1.25 * self.usual;
         if f.ms.saturating_sub(1) / 200 != previous.saturating_sub(1) / 200
             || slow != (self.burst.count > 0 && self.burst.calm == 0)
         {
@@ -112,7 +120,8 @@ impl Tracker {
         self.sum += f.real;
         self.max = self.max.max(f.real);
         if !slow && self.burst.count == 0 {
-            let weight = 1. / (self.ring.len() + 1).min(64) as f32;
+            self.learned = (self.learned + 1).min(64);
+            let weight = 1. / self.learned as f32;
             self.usual += (f.real.clamp(1., 100.) - self.usual) * weight;
         }
         while self
@@ -122,7 +131,6 @@ impl Tracker {
         {
             self.recent.pop_front();
         }
-        self.recent.push_back((f.ms, f.real, slow));
         let b = &mut self.burst;
         if slow {
             if b.count == 0 {
@@ -138,7 +146,7 @@ impl Tracker {
             b.sum += f.real;
             if f.real > b.peak.real {
                 b.peak = f;
-                b.before = [2, 1].map(|i| self.ring[self.ring.len() - i].real);
+                b.before = [2, 1].map(|i| self.recent.iter().rev().nth(i - 1).map_or(0., |x| x.1));
             }
             for (sum, part) in b.totals.iter_mut().zip(f.parts()) {
                 *sum += part;
@@ -149,10 +157,14 @@ impl Tracker {
                 self.close(run, out);
             }
         }
-        if self.ring.len() == 240 {
-            self.ring.pop_front();
+        self.recent.push_back((f.ms, f.real, slow));
+        // A change of pace can last for the rest of the run. Give a transient
+        // slowdown (including the volume overlay) time to end before relearning.
+        if self.burst.count > 1 && self.burst.end.saturating_sub(self.burst.start) >= 3000 {
+            let level = self.burst.sum / self.burst.count as f32;
+            self.close(run, out);
+            self.usual = level;
         }
-        self.ring.push_back(f);
     }
 
     pub fn close(&mut self, run: &str, out: &mut String) {
