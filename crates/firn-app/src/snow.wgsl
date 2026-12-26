@@ -394,8 +394,9 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
         .50 * wet + .10 * crust,
         .15 + .05 * powder + .22 * crust + .42 * wet + .06 * wind - .10 * a.w,
     ) * vec4f(vec3f(smoothed), 1. - .65 * a.y) * seen;
+    // Up to about 40 degrees the view from above alone will do: it stretches by a third.
     var face = pow(abs(n), vec3f(6.));
-    face = max(face / (face.x + face.y + face.z) - .06, vec3f(0.));
+    face = max(face / (face.x + face.y + face.z) - .28, vec3f(0.));
     face /= face.x + face.y + face.z;
     var rise = vec3f(0.);
     for (var i = 0; i < 3; i++) {

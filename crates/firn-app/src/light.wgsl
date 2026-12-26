@@ -311,7 +311,7 @@ fn crag(w: vec3f, n: vec3f, dx: vec3f, dy: vec3f) -> Crag {
     let uy = dot(dy, dip);
     let thin = min(length(dx), length(dy));
     // Which way each plane faces keeps the scale in metres round a couloir.
-    let k = smoothstep(.33, .67, n.z * n.z / max(n.x * n.x + n.z * n.z, .0001));
+    let k = smoothstep(.42, .58, n.z * n.z / max(n.x * n.x + n.z * n.z, .0001));
     let seen = shown(thin, vec4f(90., 16., 2.6, .4));
     var bold = 1.;
     var rise = vec3f(0.);
