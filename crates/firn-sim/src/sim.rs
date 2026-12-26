@@ -170,8 +170,8 @@ pub fn touch_load(s: &Skier, incoming: DVec3, speed: f64) -> f64 {
     let flight = &s.control.flight;
     let felt = flight.through(&s.tune.flight, speed);
     // Above 27 m/s the same runout gives less time to turn the velocity into the
-    // slope. A tangential touchdown still costs nothing, even after a long descent.
-    fmax(flight.hit(), felt) * fmax(1., incoming.length() / 27.)
+    // slope. From 31 m/s on that does not grow any more: a long steep landing holds.
+    fmax(flight.hit(), felt) * clamp(incoming.length() / 27., 1., 1.15)
 }
 
 /// What one ski has reported to the renderer so far.
