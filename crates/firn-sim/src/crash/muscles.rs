@@ -158,12 +158,53 @@ impl Ragdoll {
         let (up, face) = (self.trunk_up(), self.bodies[2].pose.forward());
         let brace = 1. - smoothstep(t.brace[0], t.brace[1], self.elapsed);
         let slide = (1. - self.mind.tumble) * (1. - brace);
-        let mut joints = self.pose(n, up, face, speed).joints();
+        let mut joints = self.reflex(n, up, face, along, w.spin, brace);
+        self.clear_targets(&mut joints);
+        self.pull(&joints, h);
+        if down {
+            self.turn(&w, n, up, face, slide * smoothstep(0., 2., speed), h);
+        }
+    }
+
+    /// Joint targets before clearing the space between limbs.
+    fn reflex(
+        &self,
+        n: DVec3,
+        up: DVec3,
+        face: DVec3,
+        along: DVec3,
+        spin: DVec3,
+        brace: f64,
+    ) -> [DQuat; N] {
+        let speed = along.length();
+        // Fold at the waist on impact, then open again as the skier
+        // recovers. The first blow may have come from a tree in midair.
+        let mut target = self.pose(n, up, face, speed);
+        let rolling = smoothstep(3., 6., spin.length()) * smoothstep(6., 14., speed);
+        let guard = rolling * brace.max(1. - self.mind.tone);
+        target.spine[0] = lerp(target.spine[0], 0.86, guard);
+        target.neck[0] = lerp(target.neck[0], 0.58, guard);
+        let mut joints = target.joints();
         // At first the legs hold on to the turn they were in, while the arms
         // already go out to meet the snow.
         for (i, q) in joints.iter_mut().enumerate().skip(1) {
-            let hold = if (4..10).contains(&i) { 0. } else { brace };
+            let hold = match i {
+                1..=3 => brace * (1. - rolling),
+                4..=9 => 0.,
+                _ => brace,
+            };
             *q = q.slerp(self.mind.first[i], hold);
+        }
+        // A ski trailing in the snow pulls the leg long. It can still
+        // fold under a load from the front, or once the binding opens.
+        for (i, linked) in self.attached.into_iter().enumerate() {
+            if linked && rolling > 0. {
+                let back = (self.bodies[0].pose.p - self.boot(i).p).dot(self.mind.way);
+                let drag = smoothstep(0.08, 0.5, back) * rolling;
+                let thigh = 10 + i * 2;
+                joints[thigh] = joints[thigh].slerp(DQuat::from_rotation_x(-0.12), drag);
+                joints[thigh + 1] = joints[thigh + 1].slerp(DQuat::from_rotation_x(0.30), drag);
+            }
         }
         let lean = up - n * up.dot(n) + along * 0.02;
         for (arm, side) in [(4, 1.), (7, -1.)] {
@@ -173,16 +214,20 @@ impl Ragdoll {
             let out = chest.left() * (side * 0.8);
             let reach = (lean.normalize_or(n) - n * 0.6 + out * 0.5 + chest.forward() * 0.3) * near
                 + (out + n * 0.7 + chest.forward() * 0.2) * (1. - near);
-            let aim = chest.q.conjugate() * reach.normalize_or(-chest.up());
+            // Aim ahead of the falling shoulder, including its velocity
+            // about the hips. Translation alone misses a sideways roll.
+            let ahead = lean + spin.cross(up) * 0.12;
+            let low = smoothstep(-0.25, 0.35, side * chest.left().dot(ahead - n));
+            let catch = (ahead.normalize_or(n) * 0.5 - n * 1.15 + out * 0.65) * low
+                + (out * 0.45 + n * 0.25 + chest.forward() * 0.85) * (1. - low);
+            let aim = chest.q.conjugate() * reach.lerp(catch, rolling).normalize_or(-chest.up());
             let q = DQuat::from_rotation_arc(-DVec3::Y, aim);
-            joints[arm] = joints[arm].slerp(q, brace);
-            joints[arm + 1] = joints[arm + 1].slerp(DQuat::from_rotation_x(-0.45), brace);
+            let weight = brace.max(rolling * low);
+            joints[arm] = joints[arm].slerp(q, weight);
+            let elbow = DQuat::from_rotation_x(lerp(-0.45, lerp(-1.55, -0.28, low), rolling));
+            joints[arm + 1] = joints[arm + 1].slerp(elbow, weight);
         }
-        self.clear_targets(&mut joints);
-        self.pull(&joints, h);
-        if down {
-            self.turn(&w, n, up, face, slide * smoothstep(0., 2., speed), h);
-        }
+        joints
     }
 
     pub(super) fn trunk_up(&self) -> DVec3 {
@@ -249,8 +294,11 @@ impl Ragdoll {
     /// Pulls every joint toward its place, as far as the strength goes.
     fn pull(&mut self, joints: &[DQuat; N], h: f64) {
         let t = &self.tune;
-        let tone = self.mind.tone;
+        // Keep enough flexion to protect the head during a roll,
+        // even before deliberate control has recovered.
+        let tone = self.mind.tone.max(0.35 * self.mind.tumble);
         let mut budget = t.motor_power * h;
+        let (pairs, count) = self.touching();
         for &i in &self.order[1..] {
             if !self.linked(i) {
                 continue;
@@ -262,7 +310,7 @@ impl Ragdoll {
             }
             // Boots are stiff whatever the skier does.
             let tone = if i >= SKI { 1. } else { tone };
-            let [a, b] = self.bodies.get_disjoint_mut([j.parent, i]).unwrap();
+            let (a, b) = (&self.bodies[j.parent], &self.bodies[i]);
             let target = joints[i];
             let off = a.pose.q * target * b.pose.q.conjugate();
             let off = if off.w < 0. { -off } else { off };
@@ -270,7 +318,9 @@ impl Ragdoll {
             let inv = a.inertia.x.recip() + b.inertia.x.recip();
             let (k, d) = (k * tone, d * (0.35 + 0.65 * tone));
             // Implicit, so that it settles instead of ringing.
-            let torque = (off.xyz() * (2. * k) - w * (d + k * h)) / (1. + inv * h * (d + k * h));
+            // Keep viscous braking even when a contact blocks the drive.
+            let drive = self.free_torque(i, off.xyz() * (2. * k), &pairs[..count]);
+            let torque = (drive - w * (d + k * h)) / (1. + inv * h * (d + k * h));
             let mut impulse = torque.clamp_length_max(most * fmax(tone, 0.25)) * h;
             let cost = impulse.dot(w + impulse * (0.5 * inv));
             if cost > budget {
@@ -279,6 +329,7 @@ impl Ragdoll {
             let positive = impulse.dot(w + impulse * (0.5 * inv)).max(0.);
             budget = (budget - positive).max(0.);
             self.work += positive;
+            let [a, b] = self.bodies.get_disjoint_mut([j.parent, i]).unwrap();
             a.spin -= impulse / a.inertia.x;
             b.spin += impulse / b.inertia.x;
         }
@@ -315,6 +366,26 @@ impl Ragdoll {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_upper_arm_guards_the_head_while_the_other_reaches_for_snow() {
+        let mut rag = Ragdoll::from_skier(&trial::cases()[0].start);
+        for (low, side) in [(0, 1.), (1, -1.)] {
+            rag.bodies[2].pose.q = DQuat::from_rotation_z(-side * core::f64::consts::FRAC_PI_2);
+            let goal = rag.reflex(
+                DVec3::Y,
+                DVec3::X * side,
+                DVec3::Z,
+                DVec3::Z * 20.,
+                DVec3::Y * (side * 7.),
+                1.,
+            );
+            let bend = |i: usize| goal[i].angle_between(DQuat::IDENTITY);
+            assert!(bend(5 + 3 * low) < 0.5);
+            assert!(bend(8 - 3 * low) > 1.3);
+            assert!(bend(1) + bend(2) > 0.8);
+        }
+    }
 
     #[test]
     fn a_roll_opens_the_low_elbow_and_leaves_the_trailing_leg_long() {

@@ -99,11 +99,16 @@ pub(super) struct Near {
     b: usize,
     room: f64,
     way: DVec3,
+    point: DVec3,
 }
 
 impl Ragdoll {
     /// Finds the pairs that could touch during the next step.
     pub(super) fn near(&self, h: f64) -> ([Near; PAIRS.len()], usize) {
+        self.pairs(h, 0.06)
+    }
+
+    fn pairs(&self, h: f64, margin: f64) -> ([Near; PAIRS.len()], usize) {
         let mut list = [Near::default(); PAIRS.len()];
         let mut count = 0;
         let mirrored = self.order[4] != 4;
@@ -124,7 +129,12 @@ impl Ragdoll {
             let [p, q] = nearest(x, y);
             let d = q - p;
             let gap = d.length();
-            if gap > r + 0.06 {
+            if gap > r + margin {
+                continue;
+            }
+            // A brush on the way out needs no reaction. Blocking
+            // the drive there can hold the other ski against the leg.
+            if margin == 0. && d.dot(two.velocity_at(q) - one.velocity_at(p)) > 0. {
                 continue;
             }
             list[count] = Near {
@@ -132,10 +142,44 @@ impl Ragdoll {
                 b,
                 room: fmin(r, gap + EASE * h),
                 way: d,
+                point: p,
             };
             count += 1;
         }
         (list, count)
+    }
+
+    pub(super) fn touching(&self) -> ([Near; PAIRS.len()], usize) {
+        self.pairs(0., 0.)
+    }
+
+    /// At contact only the component pointing into the other part
+    /// must go. The point's velocity along the normal for a joint
+    /// rotation w is w dot (arm cross normal).
+    pub(super) fn free_torque(&self, i: usize, mut torque: DVec3, touching: &[Near]) -> DVec3 {
+        let joint = self.joints[i - 1];
+        let parent = self.bodies[joint.parent].pose;
+        let pivot = parent.point(joint.a);
+        for pair in touching {
+            let on_a = self.linked(pair.a) && limb(pair.a).contains(&i);
+            let on_b = self.linked(pair.b) && limb(pair.b).contains(&i);
+            if on_a == on_b {
+                continue;
+            }
+            let away = if on_a { -pair.way } else { pair.way };
+            // Both closest points lie on the same normal, so either
+            // gives the same moment arm.
+            let mut axis = (pair.point - pivot).cross(away);
+            if matches!(joint.limit, rig::Limit::Hinge(_)) {
+                let hinge = parent.left();
+                axis = hinge * axis.dot(hinge);
+            }
+            let into = torque.dot(axis);
+            if into < 0. {
+                torque -= axis * (into / axis.length_squared().max(1e-16));
+            }
+        }
+        torque
     }
 
     /// Pushes a pair apart that has come too close, position by position.
@@ -268,6 +312,22 @@ impl Ragdoll {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contact_only_removes_the_closing_part_of_a_shoulder_torque() {
+        let rag = Ragdoll::from_skier(&trial::cases()[0].start);
+        let pivot = rag.bodies[2].pose.point(rag.joints[3].a);
+        let pair = Near {
+            a: 5,
+            b: 2,
+            point: pivot - DVec3::Y * 0.3,
+            way: -DVec3::X * 0.1,
+            room: 0.1,
+        };
+        let pull = |v| rag.free_torque(4, v, &[pair]);
+        assert!(pull(DVec3::X - DVec3::Z).distance(DVec3::X) < 1e-9);
+        assert_eq!(pull(DVec3::Z), DVec3::Z);
+    }
 
     #[test]
     fn the_motor_clears_a_forearm_aimed_at_the_waist() {

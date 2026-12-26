@@ -38,6 +38,11 @@ pub(super) struct Contacts {
     // Strongest loaded contact under the trunk or a thigh. A hand,
     // pole or trailing ski on its own cannot lift the entire skier.
     support: Option<(f64, usize)>,
+    // Normal impulse during a strike, and first moment of the drag
+    // carried by attached skis. Neither includes loose equipment.
+    strike: f64,
+    drag: f64,
+    moment: DVec3,
     pub peak: f64,
     pub point: DVec3,
     pub torque: [DVec3; 2],
@@ -213,6 +218,14 @@ impl Contacts {
                 * speed;
             reaction -= dir * impulse(b, arm, -dir, speed, mu * j + plough * h);
         }
+        if !free {
+            self.strike += j * smoothstep(0.6, 3.5, closing);
+            if ski {
+                let drag = (reaction - n * j).length();
+                self.drag += drag;
+                self.moment += from * drag;
+            }
+        }
         if free {
             // A pair of brake arms resists rolling about the ski axis too.
             let spin = b.spin.length();
@@ -309,11 +322,19 @@ impl Contacts {
             let high = (w.com.y - terrain.height(w.com.x, w.com.z)) * p.n.y;
             let trip = -p.n * (high.clamp(0., 1.) * t.trip);
             let caught = slide - w.velocity;
+            // Apply the existing slide brake where the rails are
+            // dragging. One trailing ski can swing the hips around.
+            let arm = (self.moment - w.com * self.drag) / (self.drag + w.mass * crate::math::G * h);
+            let rolling = smoothstep(3., 6., w.spin.length());
+            let trip = trip + arm.reject_from(p.n).clamp_length_max(0.55) * rolling;
             let turn = trip.cross((caught - p.n * caught.dot(p.n)) * w.mass);
             // Its own weight keeps a body that lies flat from rolling.
             let weight = w.mass * crate::math::G * p.n.y * t.lying * h;
             let left = (turn.length() - weight).max(0.);
             spin += w.inertia.inverse() * (turn.normalize_or_zero() * left);
+            // Absorb angular speed in proportion to the impulse of
+            // each impact. A skip in the air costs no contact energy.
+            spin /= 1. + self.strike * rolling * (0.12 + 0.10 * p.powder) / w.mass;
             // Damp the last of the sinking motion once the body is down.
             if p.body < SKI && slide.length_squared() < 1. {
                 slide /= 1. + 80. * h;
@@ -607,4 +628,36 @@ impl Print {
         }
         moved
     }
+}
+
+#[test]
+fn a_strike_takes_more_spin_than_the_same_time_skimming_the_snow() {
+    let case = &trial::cases()[0];
+    let hill = case.ground();
+    let roll = |strike: f64| {
+        let mut rag = Ragdoll::from_skier(&case.start);
+        let centre = rag.whole().com;
+        for b in &mut rag.bodies {
+            b.spin = DVec3::X * 6.;
+            b.velocity = DVec3::Z * 10. + b.spin.cross(b.pose.p - centre);
+        }
+        // Set the input to six rad/s as measured by the linked
+        // body's inertia tensor, not an individual limb's spin.
+        let scale = 6. / rag.whole().spin.length();
+        for b in &mut rag.bodies {
+            b.spin *= scale;
+            b.velocity = DVec3::Z * 10. + b.spin.cross(b.pose.p - centre);
+        }
+        let old = rag.bodies;
+        let mut contacts = Contacts {
+            strike,
+            counts: [1, 0],
+            ..Default::default()
+        };
+        contacts.prints[0].n = DVec3::Y;
+        contacts.damp(&mut rag, &hill, &old, 0.001);
+        rag.whole().spin.length()
+    };
+    let (skim, struck) = (roll(0.), roll(180.));
+    assert!(skim > 5.9 && struck < 5., "{skim} {struck}");
 }
