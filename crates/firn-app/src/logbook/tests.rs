@@ -33,6 +33,7 @@ fn cost(book: &mut Logbook, game: &mut GameSession) {
         },
         frame: 1. / 120.,
         work: [0.002, 0.007],
+        waited: 0.,
         room: 1. / 120.,
         size: 0.85,
     });

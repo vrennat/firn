@@ -335,6 +335,7 @@ impl Scenario {
             },
             frame,
             work: [cpu, f64::from(gpu_ms) * 1e-3],
+            waited: 0.,
             room: 1. / 120.,
             size: renderer.cfg.scale,
         });
