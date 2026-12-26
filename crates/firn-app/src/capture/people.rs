@@ -385,7 +385,8 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
             let mut view = view;
             view.eye += view.direction.with_y(0.) * -2.2 + DVec3::Y * 0.45;
             view.fov = if count == 12 { 27. } else { 20. };
-            view.direction = (view.direction - DVec3::Y * 0.06).normalize();
+            let tilt = if count == 12 { 0.002 } else { -0.022 };
+            view.direction = (view.direction + DVec3::Y * tilt).normalize();
             let extent = studio.texture.size();
             let target = studio.texture.create_view(&Default::default());
             for _ in 0..3 + count {

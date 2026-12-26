@@ -87,7 +87,7 @@ impl Coat {
         let mut d = self.trunk.away(p);
         if p.y > 1.30 {
             let [neck, joint] = self.yoke[side];
-            d = blend(d, limb(p, neck, joint, 0.066, 0.061), 0.08);
+            d = blend(d, limb(p, neck, joint, 0.066, 0.060), 0.08);
         }
         if p.x.abs() > 0.09 {
             d = blend(d, self.sleeve[side].away(p), 0.045);

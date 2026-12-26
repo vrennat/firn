@@ -258,7 +258,7 @@ impl Face {
         let line = q.y - mouth(q.x);
         let part = step(0.0265, 0.0200, q.x) * step(0.074, 0.082, q.z);
         d += 0.0026 * part * bump(line / 0.0022);
-        d += 0.0016 * bump((q.x - 0.0275) / 0.0050) * bump(line / 0.0050) * step(0.06, 0.07, q.z);
+        d += 0.0007 * bump((q.x - 0.0265) / 0.0060) * bump(line / 0.0060) * step(0.06, 0.07, q.z);
         d += 0.0016 * bump(q.x / 0.016) * bump((q.y - 1.6475) / 0.0055) * step(0.07, 0.08, q.z);
         // Fold from the nose to the corner of the mouth.
         let fold = q.x - curve(&[(1.660, 0.0320), (1.676, 0.0260), (1.692, 0.0175)], q.y);
@@ -563,12 +563,15 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
     let near = matches!(detail, Detail::Close | Detail::Near);
     if near {
         let count = match (detail, tied) {
-            (Detail::Close, false) => 88,
+            (Detail::Close, false) => 84,
             (_, false) => 50,
             (Detail::Close, true) => 37,
             _ => 40,
         };
-        for k in 0..count as u32 {
+        // Short hair ends in a loose fringe.
+        let fringe = if tied { 0 } else { 12 };
+        for k in 0..count as u32 + fringe {
+            let over = k >= count as u32;
             // Roots spread evenly over the skull.
             let t = (k as f32 + 0.5) / count as f32;
             let high = if tied {
@@ -580,15 +583,24 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
             let flat = (1. - high * high).max(0.).sqrt();
             let guess = Vec3::new(0., 1.757, -0.010)
                 + Vec3::new(a.sin() * flat, high, a.cos() * flat) * 0.09;
+            let guess = if over {
+                let a = mix(-0.95, 0.95, (k - count as u32) as f32 / (fringe - 1) as f32);
+                let a = a + 0.10 * (hash(k + 7) - 0.5);
+                Vec3::new(0.078 * a.sin(), 1.805 + 0.005 * hash(k), 0.080 * a.cos())
+            } else {
+                guess
+            };
             let (root, n) = settle(&field, guess, 0.05);
             let inside = hairline(root);
             // The quiff of short hair is one swept mass.
-            let quiff = !tied && root.z > 0.030 && root.y > 1.785;
-            if inside < 0.0015 || quiff || tied && root.z > 0.03 && inside < 0.008 {
+            let front = !tied && root.z > 0.030 && root.y > 1.785;
+            if inside < 0.0015 || front && !over || tied && root.z > 0.03 && inside < 0.008 {
                 continue;
             }
             let long = if tied {
                 0.062
+            } else if over {
+                0.026
             } else {
                 mix(0.020, 0.066, step(0., 0.060, inside))
             } * (0.75 + 0.5 * hash(k + 50));
@@ -600,6 +612,11 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
             let way = comb(root)
                 + (Vec3::new(hash(k + 90), hash(k + 170), hash(k + 260)) - 0.5)
                     * if tied { 0.10 } else { 0.13 };
+            let way = if over {
+                Vec3::new(0.62, -0.75, 0.) + (way - comb(root)) * 2.5
+            } else {
+                way
+            };
             let way = (way - n * way.dot(n)).normalize_or(Vec3::NEG_Y);
             let rise = 0.0004;
             let line: Vec<(Vec3, Vec3, f32)> = (0..5)

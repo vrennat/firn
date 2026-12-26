@@ -114,7 +114,7 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
             &away,
             &line,
             |t| 0.0215 + 0.0065 * bump((t - 0.55) / 0.5),
-            0.0105,
+            if near { 0.0105 } else { 0.020 },
             false,
             |p, n, at| {
                 let mut c = lying(p, n, Slot::Pack);
