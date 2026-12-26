@@ -193,14 +193,17 @@ fn nothing() -> Soft {
 
 // The same puffs seen from the sun.
 @vertex fn puff_shadow(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Soft {
-    // Half of them, each twice as thick, make the same shadow.
+    // Sample half the puffs. Doubling the optical depth made even the
+    // last thin wisps leave scattered, fully opaque shadow texels.
     var f = puffs[instance];
     if fract(f.info.y * 37.3) < .5 {
         return nothing();
     }
     // Not cut off where the near map ends.
     let q = frame.lights[0] * vec4f(f.p.xyz, 1.);
-    f.info.x *= 2. * smoothstep(.97, .7, max(abs(q.x), abs(q.y)));
+    // The ski trail already shades the snow that has settled onto it.
+    let loft = smoothstep(0., .5, f.p.y - ground(f.p.xz));
+    f.info.x *= (1. - smoothstep(.7, .97, max(abs(q.x), abs(q.y)))) * loft;
     let x = normalize(cross(frame.sun.xyz, vec3f(0., 1., 0.)));
     return body(i, f, x, cross(x, frame.sun.xyz));
 }
@@ -216,7 +219,7 @@ fn depth(t: Soft, thread: f32) -> f32 {
 @fragment fn mask(t: Soft) {
     let thread = textureSample(crumbs, wrap, t.tile).x;
     // Snow in the air lets part of the light through, a thin veil nearly all.
-    if smoothstep(.1, .9, 1. - exp(-.9 * depth(t, thread))) < .02 + .98 * hash(floor(t.pos.xy) + t.how.y * 97.) {
+    if smoothstep(.28, .9, 1. - exp(-.9 * depth(t, thread))) < .02 + .98 * hash(floor(t.pos.xy) + t.how.y * 97.) {
         discard;
     }
 }
