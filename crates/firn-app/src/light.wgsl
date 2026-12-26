@@ -187,6 +187,13 @@ const BRIM = 8.;
 fn seaTo(above: f32) -> f32 {
     return min(above, 0.) + BRIM * (1. - exp(-max(above, 0.) / BRIM));
 }
+// How high it stands at a place `off` m away, about 0 to 1.4. Small billows end before
+// they would shimmer.
+fn seaWave(w: vec2f, off: f32) -> f32 {
+    let swell = field(w * .0019 - cloudDrift() * .0005);
+    let roll = field(w * .0076 + swell.yz * .7 - cloudDrift() * .0021).x;
+    return swell.x + .4 * mix(roll, .5, smoothstep(2500., 9000., off));
+}
 // The cloud that fills the valley, between the eye and `p`: `c` as it is seen through it.
 fn overSea(p: vec3f, c: vec3f) -> vec3f {
     let lowest = min(frame.eye.y, frame.eye.y + p.y);
@@ -194,17 +201,17 @@ fn overSea(p: vec3f, c: vec3f) -> vec3f {
     // Its waves are where one looks into it, or they would lie on the land below.
     let down = saturate((frame.eye.y - frame.sea.x) / max(-p.y, 1.));
     let w = p.xz * select(1., down, down > 0.) + frame.eye.xz;
-    let swell = field(w * .0019 - cloudDrift() * .0005);
-    let roll = field(w * .0076 + swell.yz * .7 - cloudDrift() * .0021);
+    let off = length(w - frame.eye.xz);
+    let wave = seaWave(w, off);
     // Far off it is level, as a real one is at the foot of the mountains around it.
-    let near = 1. - .85 * smoothstep(500., 2200., length(w - frame.eye.xz));
-    let top = frame.sea.x + near * (105. * (swell.x - .5) + 42. * (roll.x - .5));
+    let top = frame.sea.x + (1. - .85 * smoothstep(500., 2200., off)) * (wave - .7) * 105.;
     // The share of the way that goes through it.
     let rise = max(abs(p.y), 1.);
     let share = (seaTo(lowest + rise - top) - seaTo(lowest - top)) / rise;
     let above = smoothstep(-30., 60., frame.eye.y - frame.sea.x);
-    // The sun reaches the crests, and what comes back out of the cloud is white.
-    let lit = .50 + near * (.34 * smoothstep(.2, .8, swell.x) + .26 * roll.x - .30);
+    // The sun reaches the crests and the side toward it, and what comes back out of the
+    // cloud is white.
+    let lit = saturate(.55 + .18 * (wave - .7) + .36 * (wave - seaWave(w + frame.sun.xz * 110., off)));
     let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .6);
     let sunny = frame.ambient.rgb + white * lit;
     let grey = select(overcastDeck(normalize(p)), vec3f(.011, .019, .036), frame.head.w > 0.);
