@@ -3,11 +3,12 @@
 ## Original ski foley
 
 OpenAI Sound generated a 23.5 s effects take on 2026-12-25. The three
-plant cuts start at 0.66, 3.63 and 5.17 s, the shell fabric at 6.32,
+plant cuts start at 0.665, 2.090 and 5.146 s, the shell fabric at 6.32,
 8.01 and 9.65 s, and the loose snow landing at 11.73, 13.92 and
 15.69 s. The powder spray bed runs from 17.95 to 23.20 s. All are
-downmixed to 48 kHz mono PCM, filtered and faded. The nine short cuts
-are peak normalised. The spray uses local RMS levelling. These files
+downmixed to 48 kHz mono PCM, filtered and faded. The baskets layer quieter snow from 13.839, 15.658 and 11.680 s
+respectively. Their RMS is matched before soft limiting. The six
+shell and landing clips are peak normalised. The spray uses local RMS levelling. These files
 are separate from the CC0 recordings below.
 
 ## Field recordings
@@ -62,7 +63,7 @@ Trees. Cut from 7 s and band-limited to 175 Hz–8.5 kHz.
 
 ## [Footsteps_Mountain_Boots_Snow_Walk_Mono.wav](https://freesound.org/people/Nox_Sound/sounds/613849/) by Nox_Sound
 
-Boot compression. Slowed and darkened for deep, body, fall, tree and drop. Shorter cuts for pole, edge, rut and back.
+Boot compression. Slowed and darkened for deep, body, fall, tree and drop. Shorter cuts for edge, rut and back.
 
 [Preview](https://cdn.freesound.org/previews/613/613849_9250976-hq.mp3) · CC0 · SHA-256 `bc81fc1271c972273cac52292c62554f3612772031a74afb9c55994bd5f24d68`
 
@@ -86,7 +87,7 @@ Dry snaps, slowed for tree and trimmed to the initial crack for crust.
 
 ## [Foley_Rocks_Stones_Impacts_Mono.wav](https://freesound.org/people/Nox_Sound/sounds/567701/) by Nox_Sound
 
-Lowered stone clatter for rock and isolated high contact for pole.
+Lowered stone clatter for rock.
 
 [Preview](https://cdn.freesound.org/previews/567/567701_9250976-hq.mp3) · CC0 · SHA-256 `d37658c0812b6b9713c2e92fb634b6df8c1990ba1180b3a7157024b2cf8b3733`
 

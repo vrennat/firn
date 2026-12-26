@@ -10,7 +10,6 @@ use firn_sim::grind::Matter;
 pub(super) enum Kind {
     Firm,
     Deep,
-    Pole,
     Plant,
     Shell,
     Scatter,
@@ -45,7 +44,6 @@ impl Kind {
         match self {
             Self::Firm => takes!("firm"),
             Self::Deep => takes!("deep"),
-            Self::Pole => takes!("pole"),
             Self::Plant => takes!("plant"),
             Self::Shell => takes!("shell"),
             Self::Scatter => takes!("scatter"),
@@ -152,10 +150,9 @@ impl Bank {
         };
         let (l, r) = pan_gains(clamp_finite(pan, -1., 1.));
         // The close recordings contain boot and mic thumps. Keep the weight
-        // of the torso, let a pole sound like a point, and leave UI takes dry.
+        // of the torso, leave a little body in the baskets and keep UI takes dry.
         let (cut, ms, rate) = match kind {
-            Kind::Pole => (640., 5., 1.07),
-            Kind::Plant => (0., 3., 0.98),
+            Kind::Plant => (100., 12., 0.96),
             Kind::Shell => (0., 8., 0.96),
             Kind::Scatter => (0., 5., 0.91),
             Kind::Edge => (410., 35., 0.86),
@@ -258,28 +255,18 @@ impl Bank {
                 return;
             }
             SoundEvent::PolePush => {
-                // Two hands, slightly out of sync. The point clicks on
-                // hardpack. In powder we hear snow give under the basket.
+                // Both baskets bear down together. The second one trails by
+                // a few milliseconds. A crust lets more of the grains through.
                 let side = if self.rng.unit() < 0.5 {
                     c.side_pan
                 } else {
                     -c.side_pan
                 };
-                let force = c.pole * (0.77 + 0.42 * self.rng.unit());
-                let basket = force * (1.28 - 0.97 * hardness);
-                let sweep = (state.speed / 8.).min(1.);
-                if self.play(Kind::Plant, basket, side, Some(2900. + 3300. * sweep)) {
-                    let lag = 0.019 + self.rng.unit() * 0.032;
-                    self.after(
-                        lag,
-                        Kind::Plant,
-                        basket * 0.61,
-                        -side,
-                        Some(1800. + 1950. * sweep),
-                    );
-                    let tip = force * hardness * 0.78;
-                    self.after(0., Kind::Pole, tip, side, Some(8200.));
-                    self.after(lag, Kind::Pole, tip * 0.68, -side, Some(5200.));
+                let force = c.pole * (0.85 + 0.25 * self.rng.unit());
+                let bite = 1360. + 2170. * hardness + 450. * (state.speed / 8.).min(1.);
+                if self.play(Kind::Plant, force, side, Some(bite)) {
+                    let lag = 0.010 + self.rng.unit() * 0.018;
+                    self.after(lag, Kind::Plant, force * 0.56, -side, Some(bite * 0.74));
                 }
                 return;
             }
@@ -392,8 +379,8 @@ fn consecutive_contacts_use_different_recordings() {
     use Kind::*;
     let mut bank = Bank::new(48000.);
     for kind in [
-        Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
-        Drop, Plant, Shell, Scatter, Clank, Clack,
+        Firm, Deep, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back, Drop,
+        Plant, Shell, Scatter, Clank, Clack,
     ] {
         let mut last = bank.choose(kind);
         for _ in 0..100 {
@@ -408,8 +395,8 @@ fn consecutive_contacts_use_different_recordings() {
 fn no_knock_repeats_fast_enough_to_become_a_tone() {
     use Kind::*;
     for kind in [
-        Firm, Deep, Pole, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
-        Drop, Plant, Shell, Scatter, Clank, Clack,
+        Firm, Deep, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back, Drop,
+        Plant, Shell, Scatter, Clank, Clack,
     ] {
         let mut bank = Bank::new(48000.);
         let mut played = 0;
