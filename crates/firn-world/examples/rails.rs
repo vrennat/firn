@@ -1,7 +1,9 @@
 //! Robots go for every rail of the garden. Prints how it went.
 //!
 //! `cargo run --release -p firn-world --example rails` for the table,
-//! `TRACE=3 AIM=5 ASIDE=0.2 PACE=1 TRICK=1` for one try, tick by tick.
+//! `TURNS=1` for a line on every way to turn on every rail, forward and in switch, to
+//! both sides, `TRACE=3 AIM=5 ASIDE=0.2 PACE=1 TRICK=1 SIDE=-1 SWITCH=1` for one try,
+//! tick by tick. `PLACE=sidetrack` picks another place than the park.
 use firn_sim::ski::SkiPreset;
 use firn_sim::terrain::Terrain;
 use firn_world::World;
@@ -18,7 +20,12 @@ fn trace(garden: &World, index: usize) {
         pace: number("PACE", 1.0),
         aside: number("ASIDE", 0.0),
         aim: number("AIM", 0.0),
-        trick: Trick::ALL[number("TRICK", 0.0) as usize],
+        switch: number("SWITCH", 0.0) > 0.0,
+        trick: match number("HOLD", 0.0) {
+            0.0 => Trick::ALL[number("TRICK", 0.0) as usize],
+            long => Trick::Hold(long),
+        },
+        side: number("SIDE", 1.0),
         ski: SkiPreset::ALL[number("SKI", 1.0) as usize],
     };
     let every = number("EVERY", 25.0) as u64;
@@ -63,6 +70,69 @@ fn trace(garden: &World, index: usize) {
         );
     });
     println!("{told:?}");
+}
+
+/// One line for each try: place, rail, narrow, length, m/s, entry, trick, side, whether it
+/// got on, share of the rail it reached, degrees turned, degrees off straight at the end,
+/// exit, whether it fell, how it rode away, twist of the waist and hardest push.
+fn turns(garden: &World, place: &str) {
+    use firn_world::rails::trial::EVER;
+    let holds = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, EVER];
+    let tricks: Vec<_> = [Trick::Glide, Trick::Pop, Trick::PopAside, Trick::StepOff]
+        .into_iter()
+        .chain([1, 2, 4].map(Trick::Taps))
+        .chain([Trick::There])
+        .chain(holds.map(Trick::Hold))
+        .chain([0.0, 0.2, 0.4, EVER].map(Trick::PopIn))
+        .collect();
+    let (tricks, rails) = (&tricks, garden.rails());
+    let go = move |k: usize| {
+        let mut lines = Vec::new();
+        for (i, rail) in rails.iter().enumerate().skip(k).step_by(6) {
+            for (n, &trick) in tricks.iter().enumerate() {
+                for (switch, side) in [(false, -1.0), (false, 1.0), (true, -1.0), (true, 1.0)] {
+                    let entry = Entry {
+                        switch,
+                        trick,
+                        side,
+                        ..Entry::default()
+                    };
+                    let t = attempt(garden, i, &entry, |_, _| ());
+                    let reached = t.on.map_or(0.0, |on| (on + t.slid) / rail.length());
+                    let exit = t.exit.map_or("-".into(), |e| format!("{e:?}"));
+                    let line = format!(
+                        "{place},{},{},{:.1},{:.1},{},{trick:?},{side},{},{reached:.2},{:.0},{:.0},{exit},{},{},{:.0},{:.1}",
+                        rail.plan.name,
+                        u8::from(rail.narrow()),
+                        rail.length(),
+                        t.speed[0],
+                        if switch { "switch" } else { "regular" },
+                        u8::from(t.on.is_some()),
+                        t.turned,
+                        t.skew,
+                        u8::from(t.fell.is_some()),
+                        match (t.away, t.backward) {
+                            (false, _) => "-",
+                            (_, true) => "switch",
+                            _ => "forward",
+                        },
+                        t.wrung,
+                        t.load,
+                    );
+                    lines.push((i, n, line));
+                }
+            }
+        }
+        lines
+    };
+    let mut lines: Vec<_> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..6).map(|k| scope.spawn(move || go(k))).collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    });
+    lines.sort_by_key(|(i, n, _)| (*i, *n));
+    for (.., line) in lines {
+        println!("{line}");
+    }
 }
 
 /// What a millisecond of skiing costs: on open snow in the lane next to the
@@ -127,6 +197,9 @@ fn main() {
     let mountain = firn_world::mountain(&place).expect("a place from data/mountains");
     let mut garden = World::build(mountain).unwrap();
     garden.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+    if std::env::var("TURNS").is_ok() {
+        return turns(&garden, &place);
+    }
     if std::env::var("TIME").is_ok() {
         return time(&garden);
     }
@@ -146,7 +219,7 @@ fn main() {
             .collect()
     };
     println!(
-        "{:18} {:>5} | normal: on  reach  end fell | rough: on  reach  end fell | wild: on  reach  end fell | tricks: turns pop side hold",
+        "{:18} {:>5} | normal: on  reach  end fell | rough: on  reach  end fell | wild: on  reach  end fell | tricks: tap pop side hold",
         "rail", "m/s"
     );
     let count = garden.rails().len();
@@ -167,7 +240,8 @@ fn main() {
                                 run(i, &e)
                             };
                             let tricks =
-                                [Trick::Turns, Trick::Pop, Trick::PopLeft, Trick::Hold].map(trick);
+                                [Trick::Taps(1), Trick::Pop, Trick::PopAside, Trick::StepOff]
+                                    .map(trick);
                             {
                                 let runs = [Entry::normal(), Entry::rough(), Entry::wild()];
                                 (i, runs.map(|e| run(i, &e)), tricks)

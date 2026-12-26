@@ -3,7 +3,7 @@
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::game::loader::load_or_build;
 use firn_sim::{
-    grind::Mode, input::InputFrame, math::TAU, sim::Setup, skier::SkierTuning, snapshot::SkierMode,
+    grind::Mode, math::TAU, sim::Setup, sim::TICK, skier::SkierTuning, snapshot::SkierMode,
     terrain::Terrain, weather::presets,
 };
 use firn_world::{
@@ -41,6 +41,8 @@ pub(super) fn run(
         aside: env("ASIDE").unwrap_or(0.),
         aim: env("AIM").unwrap_or(0.),
         pace: env("PACE").unwrap_or(1.),
+        switch: env("SWITCH").is_some(),
+        side: env("SIDE").unwrap_or(1.),
         trick: *Trick::ALL.get(trick).ok_or("no such trick")?,
         ..Entry::default()
     };
@@ -82,15 +84,15 @@ pub(super) fn run(
     });
     let mut camera = Camera::default();
     crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
-    let (mut next, mut on) = (0, 0.);
+    let (mut next, mut on, mut time) = (0, 0., 0.);
     for _ in 0..60 * 12 {
         let drive = |r: &Ride| {
             let g = &r.sim().unwrap().skier.grind;
-            if g.mode != Mode::On {
-                return InputFrame::default();
+            time += TICK;
+            if g.mode == Mode::On {
+                on += TICK;
             }
-            on += firn_sim::sim::TICK;
-            keys(entry.trick, g.s, long, on)
+            keys(&entry, g, long, on, time)
         };
         let s = ride.advance_driven(DT, drive, |_| {});
         let mut view = camera.update(&s, &*ride.hill, DT, Default::default(), Default::default());

@@ -81,7 +81,7 @@ fn far_off_means_past_it() {
 #[test]
 fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
     let mut fell = Vec::new();
-    for trick in [Trick::Turns, Trick::Pop, Trick::PopLeft, Trick::Hold] {
+    for trick in [Trick::There, Trick::Pop, Trick::PopAside, Trick::StepOff] {
         let tries = [Entry {
             trick,
             ..Entry::default()
@@ -94,12 +94,12 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
                 match trick {
                     // A shorter one is over before the skis are round. On a wide one
                     // they go across and back, on a thin one from side to side.
-                    Trick::Turns if t.slid > 9.0 => {
+                    Trick::There if t.slid > 9.0 => {
                         let thin = rail.narrow();
                         let round = if thin { left - right } else { left.max(-right) };
                         assert!(round > 75.0, "{name}: {right} {left}");
                     }
-                    Trick::PopLeft => assert_eq!(t.exit, Some(Exit::Pop), "{name}"),
+                    Trick::PopAside => assert_eq!(t.exit, Some(Exit::Pop), "{name}"),
                     _ => {}
                 }
             }

@@ -3,7 +3,7 @@
 //! left. Used by `examples/rails.rs` and the tests.
 
 use crate::World;
-use firn_sim::grind::{Exit, Mode};
+use firn_sim::grind::{Exit, Grind, Mode};
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
 use firn_sim::ski::SkiPreset;
@@ -12,29 +12,42 @@ use firn_sim::snapshot::{SimEvent, SkierMode};
 use firn_sim::terrain::Terrain;
 use glam::{DQuat, DVec3};
 
-/// What the robot does with the keys on the rail.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What the robot does with the keys. All but [`Trick::PopIn`] wait for the rail.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Trick {
     /// Hands off.
     #[default]
     Glide,
-    /// Taps left, then right twice: across, back, and across the other way.
-    Turns,
+    /// Taps to its side so many times.
+    Taps(u8),
+    /// Two taps to its side and two back.
+    There,
+    /// Holds the stick to its side for so many seconds.
+    Hold(f64),
+    /// Pops off the lip with the stick held, until so long after the skis are down.
+    PopIn(f64),
     /// Pops off half way along.
     Pop,
-    /// Pops off to the left half way along.
-    PopLeft,
-    /// Holds right until off the side.
-    Hold,
+    /// Pops off to its side half way along.
+    PopAside,
+    /// Steps off to its side.
+    StepOff,
 }
 
+/// Longer than any rail.
+pub const EVER: f64 = 99.0;
+
 impl Trick {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::Glide,
-        Self::Turns,
+        Self::Taps(1),
         Self::Pop,
-        Self::PopLeft,
-        Self::Hold,
+        Self::PopAside,
+        Self::Hold(EVER),
+        Self::StepOff,
+        Self::Taps(2),
+        Self::PopIn(0.1),
+        Self::Hold(0.6),
     ];
 }
 
@@ -48,7 +61,11 @@ pub struct Entry {
     /// helped, and degrees left of its direction.
     pub aside: f64,
     pub aim: f64,
+    /// Comes in tails first.
+    pub switch: bool,
     pub trick: Trick,
+    /// Side of the trick as on the stick, -1 left and 1 right.
+    pub side: f64,
 }
 
 impl Default for Entry {
@@ -58,7 +75,9 @@ impl Default for Entry {
             pace: 1.0,
             aside: 0.0,
             aim: 0.0,
+            switch: false,
             trick: Trick::Glide,
+            side: 1.0,
         }
     }
 }
@@ -150,6 +169,14 @@ pub struct Told {
     pub fell: Option<f64>,
     /// Most the skis lay across the rail, degrees, + to the left.
     pub across: [f64; 2],
+    /// How far they turned on it, degrees, + to the left, and how far they were from
+    /// straight along it when they left it.
+    pub turned: f64,
+    pub skew: f64,
+    /// Most the shoulders were turned against the hips, degrees.
+    pub wrung: f64,
+    /// Rides away tails first.
+    pub backward: bool,
     /// Farthest the body leaned off the rail, 0 to 1, and hardest push of the
     /// rail on both skis, over body weight and evened out over 20 ms.
     pub sway: f64,
@@ -158,8 +185,10 @@ pub struct Told {
     pub away: bool,
 }
 
-/// Metres from the spawn to the start of the rail.
+/// Metres from the spawn to the start of the rail, and more of it for those who first
+/// have to turn round.
 pub const RUN_IN: f64 = 14.0;
+const TURN_IN: f64 = 14.0;
 
 /// Speed of a skier who glides to here from the top of a lane, m/s.
 pub fn pace(world: &World, x: f64, z: f64) -> f64 {
@@ -169,22 +198,38 @@ pub fn pace(world: &World, x: f64, z: f64) -> f64 {
     track.map_or(10.0, |t| t.pace(z))
 }
 
-/// The keys of a robot at a rail, `along` metres and `on` seconds on it.
-pub fn keys(trick: Trick, along: f64, length: f64, on: f64) -> InputFrame {
+/// The keys of a robot `t` seconds after the start, `on` seconds on a rail of this
+/// `length`.
+pub fn keys(entry: &Entry, grind: &Grind, length: f64, on: f64, t: f64) -> InputFrame {
     let half = 0.45 * length;
-    let tap = |at: f64| (at..at + 0.12).contains(&on);
+    let along = grind.s;
+    let there = grind.mode == Mode::On;
+    let mut buttons = Buttons::default();
+    if entry.switch && t < 0.1 {
+        buttons = Buttons::SWITCH;
+    }
+    let tap = |k: u8| (0..k).any(|k| (0.05..0.15).contains(&(on - 0.32 * f64::from(k))));
     // Down for the way before it, or a moment for those who come down past it, and up.
     let flick = if along > half && on > 0.1 { 1.0 } else { -1.0 };
-    let (steer, extend) = match trick {
-        Trick::Glide => (0.0, 0.0),
-        Trick::Turns if tap(0.05) => (-1.0, 0.0),
-        Trick::Turns if tap(0.55) || tap(0.75) => (1.0, 0.0),
-        Trick::Turns => (0.0, 0.0),
+    let side = entry.side;
+    let (steer, extend) = match entry.trick {
+        Trick::PopIn(_) if grind.mode == Mode::Aim && along > -7.0 => {
+            let up = along > -2.0;
+            (if up { side } else { 0.0 }, if up { 1.0 } else { -1.0 })
+        }
+        Trick::PopIn(long) if there && on < long => (side, 0.0),
+        _ if !there => (0.0, 0.0),
+        Trick::Glide | Trick::PopIn(_) => (0.0, 0.0),
+        Trick::Taps(k) if tap(k) => (side, 0.0),
+        Trick::There if tap(2) => (side, 0.0),
+        Trick::There if tap(4) => (-side, 0.0),
+        Trick::Taps(_) | Trick::There => (0.0, 0.0),
+        Trick::Hold(long) => (if on < long { side } else { 0.0 }, 0.0),
         Trick::Pop => (0.0, flick),
-        Trick::PopLeft => (if along > half - 0.4 { -1.0 } else { 0.0 }, flick),
-        Trick::Hold => (1.0, 0.0),
+        Trick::PopAside => (if along > half - 0.4 { side } else { 0.0 }, flick),
+        Trick::StepOff => (side, 0.0),
     };
-    InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default()).with_body(extend, 0.0)
+    InputFrame::from_axes(steer, 0.0, 0.0, 0.0, buttons).with_body(extend, 0.0)
 }
 
 /// Where a robot starts.
@@ -192,7 +237,8 @@ pub fn approach(world: &World, index: usize, entry: &Entry) -> Spawn {
     let start = world.rails()[index].at(0.0);
     let along = DVec3::new(start.along.x, 0.0, start.along.z).normalize();
     let way = DQuat::from_rotation_y(entry.aim.to_radians()) * along;
-    let at = start.p + DVec3::Y.cross(along) * entry.aside - way * RUN_IN;
+    let at = start.p + DVec3::Y.cross(along) * entry.aside
+        - way * (RUN_IN + if entry.switch { TURN_IN } else { 0.0 });
     Spawn {
         x: at.x,
         z: at.z,
@@ -220,15 +266,13 @@ pub fn attempt(
     let weight = sim.skier.mass() * firn_sim::math::G;
     let mut told = Told::default();
     let (mut load, mut on, mut down, mut last) = (0.0, 0.0, 0.0, 0.0);
-    for _ in 0..(14.0 / TICK) as usize {
+    let mut way = None;
+    for i in 0..(16.0 / TICK) as usize {
         let g = &sim.skier.grind;
-        let (s, here) = (g.s, g.rail == index && g.mode == Mode::On);
-        let input = if here {
+        if g.rail == index && g.mode == Mode::On {
             on += TICK;
-            keys(entry.trick, s, rail.length(), on)
-        } else {
-            InputFrame::default()
-        };
+        }
+        let input = keys(entry, g, rail.length(), on, i as f64 * TICK);
         sim.step(world, &input);
         look(&sim, input);
         let snap = sim.snapshot();
@@ -261,7 +305,16 @@ pub fn attempt(
                 told.slid = last - first;
                 told.speed[1] = snap.grind.speed;
                 told.sway = told.sway.max(snap.grind.sway.abs());
-                let yaw = snap.grind.yaw.to_degrees();
+                // Where the skis really are, whatever the rail believes.
+                let f = rail.at(last);
+                let ski = snap.skis[0].pose.forward() + snap.skis[1].pose.forward();
+                let yaw = ski.dot(f.left).atan2(ski.dot(f.along)).to_degrees();
+                let from = way.replace(yaw).unwrap_or(yaw);
+                told.turned += (yaw - from + 540.0).rem_euclid(360.0) - 180.0;
+                told.skew = yaw.abs().min(180.0 - yaw.abs());
+                let waist = snap.pelvis.q.conjugate() * snap.upper.q;
+                let wrung = 2.0 * waist.y.abs().atan2(waist.w.abs()).to_degrees();
+                told.wrung = told.wrung.max(wrung);
                 told.across = [told.across[0].min(yaw), told.across[1].max(yaw)];
             } else if snap.grind.stance > 0.0 && !snow && told.exit.is_some() {
                 told.air += TICK;
@@ -274,6 +327,8 @@ pub fn attempt(
         }
         if down > 0.7 {
             told.away = true;
+            let ski = snap.skis[0].pose.forward() + snap.skis[1].pose.forward();
+            told.backward = ski.dot(snap.velocity) < 0.0;
             break;
         }
     }
