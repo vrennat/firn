@@ -1,0 +1,215 @@
+//! Trees and small plants that a skier brushes past. A branch keeps its length: it
+//! turns about the trunk, out of the way and back, and only the branches where the
+//! skier is do. A sapling or a bush bends over from the root as a whole. The shader
+//! (`objects.wgsl`) does the bending. Here is how far, for each of them.
+
+use glam::{DVec2, DVec3, Vec3Swizzles, Vec4};
+
+use crate::character::springs::DampedSpring1;
+
+/// So many move at once, or are bare of snow for a while.
+const MOST: usize = 32;
+/// Two reports from closer together than this are about the same plant, m.
+const SAME: f64 = 0.75;
+/// The simulation reports a brush every 0.085 s. Without news for this long it is over, s.
+const HOLD: f64 = 0.12;
+/// Room that a passing body needs beside its middle, m, and the farthest a branch turns
+/// for it, rad.
+const ROOM: f64 = 0.5;
+const TURN: f64 = 0.65;
+/// How far the top of a small plant goes over, rad.
+const LEAN: f64 = 1.1;
+/// How fast a branch is out of the way, 1/s, and how it swings back: 1/s and damping.
+const PUSHED: f64 = 28.;
+const SWINGS: [f64; 2] = [11.5, 0.28];
+/// Snow falls off within the first, s, and is back between the other two.
+const BARE: [f64; 3] = [0.16, 8., 14.];
+/// The middle of a skier is below the hips by this, m.
+const MIDDLE: f64 = 0.1;
+
+/// One plant, relative to the eye, as the shader wants it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Bent {
+    /// The foot, but at the height of the skier. 1 in use, 0 the end of the list.
+    at: Vec4,
+    /// Direction from the trunk to the skier, angle of the branches there about the
+    /// trunk, rad, and the way round that the skier goes: 1 or -1.
+    turn: Vec4,
+    /// Direction in which a small plant bends, and how far, rad. How bare it is.
+    lean: Vec4,
+}
+
+pub type Uniform = [Bent; MOST];
+
+#[derive(Clone, Copy, Debug)]
+struct Brushed {
+    foot: DVec3,
+    amp: f64,
+    /// First and last report, s.
+    since: f64,
+    last: f64,
+    toward: DVec2,
+    way: DVec2,
+    round: f64,
+    /// Angle about the trunk and angle over, rad.
+    turn: DampedSpring1,
+    lean: DampedSpring1,
+}
+
+#[derive(Default)]
+pub struct Branches {
+    list: Vec<Brushed>,
+    time: f64,
+}
+
+impl Branches {
+    pub fn clear(&mut self) {
+        self.list.clear();
+    }
+
+    /// The skier touches the plant that stands at `foot`, a little (0) or in full (1).
+    pub fn brush(&mut self, foot: DVec3, amp: f64, time: f64) {
+        let amp = amp.clamp(0.2, 1.);
+        let near = |b: &&mut Brushed| (b.foot - foot).xz().length() < SAME;
+        if let Some(b) = self.list.iter_mut().find(near) {
+            b.amp = if time - b.last < HOLD {
+                b.amp.max(amp)
+            } else {
+                amp
+            };
+            b.last = time;
+            return;
+        }
+        if self.list.len() >= MOST {
+            self.list.remove(0);
+        }
+        self.list.push(Brushed {
+            foot,
+            amp,
+            since: time,
+            last: time,
+            toward: DVec2::X,
+            way: DVec2::X,
+            round: 1.,
+            turn: DampedSpring1::new(0.),
+            lean: DampedSpring1::new(0.),
+        });
+    }
+
+    /// Moves them all on to `time`, for a skier with the hips at `hip`.
+    pub fn step(&mut self, hip: DVec3, velocity: DVec3, time: f64) {
+        // Back to the start, or to an earlier moment of a replay.
+        self.list
+            .retain(|b| time >= b.last && time - b.last < BARE[2]);
+        let dt = (time - self.time).clamp(0., 0.1);
+        self.time = time;
+        for b in &mut self.list {
+            if time - b.last >= HOLD {
+                b.turn.step(0., SWINGS[0], SWINGS[1], dt);
+                b.lean.step(0., SWINGS[0], SWINGS[1], dt);
+                continue;
+            }
+            let from = (hip - b.foot).xz();
+            let far = from.length();
+            b.toward = from.normalize_or(b.toward);
+            b.way = velocity.xz().normalize_or(b.way);
+            b.foot.y = hip.y - MIDDLE;
+            // Straight at the trunk no side is the right one.
+            let across = (b.toward.perp_dot(b.way) / 0.35).clamp(-1., 1.);
+            b.round = if across < 0. { -1. } else { 1. };
+            let much = 0.6 + 0.4 * b.amp;
+            let turn = (ROOM / far.max(0.5)).min(TURN) * much * across;
+            b.turn.step(turn, PUSHED, 1., dt);
+            b.lean.step(LEAN * much, PUSHED, 1., dt);
+        }
+    }
+
+    pub fn uniform(&self, eye: DVec3) -> Uniform {
+        let mut all = Uniform::default();
+        for (to, b) in all.iter_mut().zip(&self.list) {
+            let [soon, from, until] = BARE;
+            let gone = ((self.time - b.since) / soon).clamp(0., 1.);
+            let back = ((self.time - b.last - from) / (until - from)).clamp(0., 1.);
+            let [toward, way] = [b.toward, b.way].map(|v| v.as_vec2());
+            *to = Bent {
+                at: (b.foot - eye).as_vec3().extend(1.),
+                turn: Vec4::new(toward.x, toward.y, b.turn.pos as f32, b.round as f32),
+                lean: Vec4::new(
+                    way.x,
+                    way.y,
+                    b.lean.pos as f32,
+                    (gone * (1. - back) * b.amp) as f32,
+                ),
+            };
+        }
+        all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f64 = 1. / 60.;
+
+    /// Past a tree at the origin, 1.2 m beside it, with the reports of the simulation.
+    fn pass(speed: f64) -> Vec<Bent> {
+        let mut all = Branches::default();
+        let mut told = -1.;
+        (0..240)
+            .map(|k| {
+                let time = f64::from(k) * DT;
+                let hip = DVec3::new(1.2, 1., -4. + speed * time);
+                if hip.z.abs() < 1.8 && time - told > 0.085 {
+                    all.brush(DVec3::ZERO, 0.8, time);
+                    told = time;
+                }
+                all.step(hip, DVec3::Z * speed, time);
+                all.uniform(DVec3::ZERO)[0]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn branches_go_with_the_skier_without_a_jump_and_come_to_rest() {
+        for speed in [4., 12., 25.] {
+            let all = pass(speed);
+            let turn: Vec<f32> = all.iter().map(|b| b.turn.z).collect();
+            let most = turn.iter().fold(0_f32, |a, v| a.max(v.abs()));
+            assert!(most > 0.12 && most < TURN as f32, "{speed} m/s: {most}");
+            // From +X to +Z is the way round that the skier goes.
+            assert!(turn.contains(&most), "{speed} m/s");
+            for pair in turn.windows(2) {
+                let step = (pair[1] - pair[0]).abs();
+                assert!(step < 0.16, "{speed} m/s: {step} rad in a frame");
+            }
+            assert!(turn[239].abs() < 0.01, "{speed} m/s: {}", turn[239]);
+        }
+    }
+
+    #[test]
+    fn a_long_brush_pushes_once() {
+        // Twenty reports in a row hold the branch. They do not shake it.
+        let mut all = Branches::default();
+        let mut turn = Vec::new();
+        for k in 0..100 {
+            let time = f64::from(k) * DT;
+            if k % 5 == 0 {
+                all.brush(DVec3::ZERO, 0.8, time);
+            }
+            all.step(DVec3::X, DVec3::Z, time);
+            turn.push(all.list[0].turn.pos);
+        }
+        assert!(turn.windows(2).all(|w| w[1] >= w[0] - 1e-9), "{turn:?}");
+    }
+
+    #[test]
+    fn a_restart_leaves_nothing_bent() {
+        let mut all = Branches::default();
+        all.brush(DVec3::ZERO, 1., 50.);
+        all.step(DVec3::X, DVec3::Z, 50.);
+        all.step(DVec3::X, DVec3::Z, 0.);
+        assert_eq!(all.uniform(DVec3::ZERO)[0].at.w, 0.);
+    }
+}

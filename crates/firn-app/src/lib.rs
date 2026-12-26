@@ -539,6 +539,7 @@ export function js_now_ms() {
 }
 
 mod bands;
+mod branches;
 mod clip;
 mod clipboard;
 mod cuts;

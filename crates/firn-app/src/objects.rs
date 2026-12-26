@@ -1,3 +1,4 @@
+use crate::branches::Branches;
 use crate::{light::*, mesh::*, models, post::HDR, render::*};
 use firn_sim::terrain::{ObstacleKind, Terrain};
 use firn_world::Marker;
@@ -53,31 +54,6 @@ fn flag(m: &Marker) -> Flag {
     }
 }
 
-/// Up to 32 recently brushed trees/bushes that spring back and shed snow.
-const MAX_BRUSHED: usize = 32;
-
-#[derive(Clone, Copy, Debug)]
-struct BrushedTree {
-    world: DVec3,
-    push_xz: glam::Vec2,
-    hit_time: f64,
-    amp: f32,
-    radius: f32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct BrushUniform {
-    /// Skier hip in eye-relative coords + push capsule radius.
-    hip: Vec4,
-    /// Skier head in eye-relative coords + skier speed.
-    head: Vec4,
-    /// Skier velocity in world coords + current time.
-    vel: Vec4,
-    /// Pairs `[ (rel_x, rel_y, rel_z, radius), (push_x, push_z, osc_disp, snow_shed) ]`.
-    slots: [Vec4; MAX_BRUSHED * 2],
-}
-
 pub struct Objects {
     fringe: Vec<firn_sim::terrain::Obstacle>,
     fringe_cell: Option<glam::IVec2>,
@@ -88,7 +64,7 @@ pub struct Objects {
     pub scenery: crate::scenery::Scenery,
     trees: BindGroup,
     brush_buf: Buffer,
-    brushed: Vec<BrushedTree>,
+    branches: Branches,
     empty: BindGroup,
     props: Vec<Mesh>,
     instances: Buffer,
@@ -109,7 +85,11 @@ impl Objects {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
-        let brush_buf = buffer(d, size_of::<BrushUniform>(), BufferUsages::UNIFORM);
+        let brush_buf = buffer(
+            d,
+            size_of::<crate::branches::Uniform>(),
+            BufferUsages::UNIFORM,
+        );
         let tex_arr = BindingType::Texture {
             sample_type: TextureSampleType::Float { filterable: true },
             view_dimension: TextureViewDimension::D2Array,
@@ -201,7 +181,7 @@ impl Objects {
             scenery: crate::scenery::Scenery::new(d, scene, light),
             trees,
             brush_buf,
-            brushed: Vec::with_capacity(MAX_BRUSHED),
+            branches: Branches::default(),
             empty,
             props,
             instances: buffer(d, 48, BufferUsages::VERTEX),
@@ -220,6 +200,7 @@ impl Objects {
             return;
         }
         self.fringe_cell = None;
+        self.branches.clear();
         let world = ride.hill.world();
         self.flags = (
             ride.ground(),
@@ -229,38 +210,6 @@ impl Objects {
             flag.foot.y = ride.hill.height(flag.foot.x, flag.foot.z);
         }
     }
-    /// Records a brushed tree or sapling so its branches spring back and shed snow.
-    fn record_brush(
-        &mut self,
-        world: DVec3,
-        push_xz: glam::Vec2,
-        amp: f32,
-        radius: f32,
-        time: f64,
-    ) {
-        let push_xz = push_xz.normalize_or(glam::Vec2::X);
-        if let Some(slot) = self
-            .brushed
-            .iter_mut()
-            .find(|b| (b.world.x - world.x).hypot(b.world.z - world.z) < 0.75)
-        {
-            slot.push_xz = (slot.push_xz * 0.4 + push_xz * 0.6).normalize_or(push_xz);
-            slot.hit_time = time;
-            slot.amp = slot.amp.max(amp);
-            return;
-        }
-        if self.brushed.len() >= MAX_BRUSHED {
-            self.brushed.remove(0);
-        }
-        self.brushed.push(BrushedTree {
-            world,
-            push_xz,
-            hit_time: time,
-            amp,
-            radius,
-        });
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -272,23 +221,13 @@ impl Objects {
         extras: &[firn_sim::terrain::Obstacle],
         rider: DVec3,
         skier_hip: DVec3,
-        skier_head: DVec3,
         skier_vel: DVec3,
         branch_hits: &[(DVec3, f32)],
         wind: DVec3,
         time: f64,
     ) {
-        // Expire old brushed trees after 14 s (or if time jumped backwards on replay/restart).
-        self.brushed
-            .retain(|b| time >= b.hit_time && time - b.hit_time < 14.0);
-        let vel_xz = glam::Vec2::new(skier_vel.x as f32, skier_vel.z as f32);
-        let skier_speed = skier_vel.length() as f32;
-        for &(pos, intensity) in branch_hits {
-            let away = glam::Vec2::new((pos.x - skier_hip.x) as f32, (pos.z - skier_hip.z) as f32);
-            let push = (away.normalize_or(glam::Vec2::X) * 0.65
-                + vel_xz.normalize_or(glam::Vec2::ZERO) * 0.35)
-                .normalize_or(glam::Vec2::X);
-            self.record_brush(pos, push, intensity.clamp(0.2, 1.0), 4.0, time);
+        for &(foot, intensity) in branch_hits {
+            self.branches.brush(foot, f64::from(intensity), time);
         }
         // Extract 5 valid planes (L, R, B, T, near) from the reverse-Z infinite perspective VP.
         let r0 = vp.row(0);
@@ -380,7 +319,8 @@ impl Objects {
         }
         self.fringe.iter().for_each(|o| add(o, 1.));
         extras.iter().for_each(|o| add(o, 1.));
-        let mut sapling_hits: Vec<(DVec3, glam::Vec2, f32)> = Vec::new();
+        let mut sapling_hits: Vec<(DVec3, f64)> = Vec::new();
+        let skier_speed = skier_vel.length();
         self.scenery.saplings(eye, &mut |t, seen| {
             let sapling = firn_sim::terrain::Obstacle {
                 kind: ObstacleKind::Tree,
@@ -390,39 +330,20 @@ impl Objects {
                 variant: t.variant,
             };
             if skier_speed > 0.8 {
-                let dx = (t.position.x - skier_hip.x) as f32;
-                let dz = (t.position.z - skier_hip.z) as f32;
-                let reach = (t.size as f32 * 0.35 + 0.65).clamp(0.7, 2.5);
-                if dx * dx + dz * dz < reach * reach {
-                    sapling_hits.push((
-                        t.position,
-                        glam::Vec2::new(dx, dz).normalize_or(glam::Vec2::X),
-                        (skier_speed / 12.0).clamp(0.25, 1.0),
-                    ));
+                let far = (t.position - skier_hip).with_y(0.).length();
+                if far < (t.size * 0.35 + 0.65).clamp(0.7, 2.5) {
+                    sapling_hits.push((t.position, skier_speed / 12.));
                 }
             }
             add(&sapling, seen);
         });
-        for (pos, push, amp) in sapling_hits {
-            self.record_brush(pos, push, amp, 2.5, time);
+        for (foot, amp) in sapling_hits {
+            self.branches.brush(foot, amp, time);
         }
-        // Pack skier capsule and spring-damped brushed trees into GPU uniform.
-        let mut brush_u = BrushUniform {
-            hip: (skier_hip - eye).as_vec3().extend(0.78),
-            head: (skier_head - eye).as_vec3().extend(skier_speed),
-            vel: skier_vel.as_vec3().extend(time as f32),
-            slots: [Vec4::ZERO; MAX_BRUSHED * 2],
-        };
-        for (i, b) in self.brushed.iter().take(MAX_BRUSHED).enumerate() {
-            let dt = (time - b.hit_time).max(0.0) as f32;
-            let osc = b.amp * (-3.2 * dt).exp() * (11.5 * dt).cos();
-            let shed =
-                ((dt / 0.16).clamp(0.0, 1.0) * (1.0 - ((dt - 8.0) / 6.0).clamp(0.0, 1.0))) * b.amp;
-            brush_u.slots[i * 2] = (b.world - eye).as_vec3().extend(b.radius);
-            brush_u.slots[i * 2 + 1] = Vec4::new(b.push_xz.x, b.push_xz.y, osc, shed);
-        }
+        self.branches.step(skier_hip, skier_vel, time);
+        let bent = self.branches.uniform(eye);
         g.queue
-            .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&brush_u));
+            .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));
         self.scenery.update(g, eye, &planes, rider, wind, time);
         for flag in &self.flags.1 {
             let p = (flag.foot - eye).as_vec3();

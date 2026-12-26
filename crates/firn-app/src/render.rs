@@ -704,7 +704,6 @@ impl Renderer {
         }
         self.particles.land(&g.queue, hill, s);
         let skier_hip = s.pelvis.p;
-        let skier_head = s.upper.p + glam::DVec3::Y * 0.42;
         self.objects.update(
             g,
             view.eye,
@@ -714,7 +713,6 @@ impl Renderer {
             extras,
             self.pose.origin,
             skier_hip,
-            skier_head,
             s.velocity,
             &branch_hits,
             wind,
