@@ -76,13 +76,12 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     let ctx = egui::Context::default();
     let theme = UiTheme::default();
     let clicks = std::cell::Cell::new(0);
+    let hint = std::cell::Cell::new(0.);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 720.));
     let draw = |book: &mut Logbook, game: &mut GameSession, events, pad| {
         let mut output = ctx.run_pass(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1280., 720.),
-                )),
+                screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
@@ -90,10 +89,7 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
                 egui::Area::new(egui::Id::unique("behind"))
                     .fixed_pos(egui::Pos2::ZERO)
                     .show(ctx, |ui| {
-                        if ui
-                            .allocate_rect(ctx.content_rect(), egui::Sense::click())
-                            .clicked()
-                        {
+                        if ui.allocate_rect(screen, egui::Sense::click()).clicked() {
                             clicks.set(clicks.get() + 1);
                         }
                     });
@@ -101,6 +97,14 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
             },
         );
         output.textures_delta.clear();
+        hint.set(0.);
+        for shape in output.shapes {
+            if let egui::Shape::Text(t) = shape.shape
+                && t.galley.text() == "Enter saves, Esc cancels"
+            {
+                hint.set(t.pos.y);
+            }
+        }
     };
     controls.key_event(KeyF, true);
     let (_, _, mut actions) = controls.poll_frame(0.016, Default::default());
@@ -113,6 +117,7 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
         let repeat = egui::Event::Text("f".into());
         draw(&mut book, &mut game, vec![repeat], Default::default());
     }
+    assert!((350.0..420.0).contains(&hint.get()));
     controls.key_event(KeyF, false);
     book.input(&mut game, &controls, &mut actions, size);
     let keys = [KeyS, KeyR, KeyC, KeyD, KeyP, KeyO, Space, Enter];
@@ -179,11 +184,7 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
             let edit = ctx
                 .read_response(egui::Id::unique("feedback_note_input"))
                 .unwrap();
-            assert!(
-                edit.rect.top() < 240. && edit.rect.bottom() < 660.,
-                "{:?}",
-                edit.rect
-            );
+            assert!(edit.rect.bottom() < hint.get() && hint.get() < 700.);
         }
         let pad = MenuActions {
             confirm: !cancel,
