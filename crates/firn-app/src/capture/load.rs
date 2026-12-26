@@ -2,9 +2,9 @@
 //! as in play and without a window:
 //! `LOAD=halfmoon,stormglass firn --capture load --size 3024x1964 --out dir`.
 //!
-//! Tells every frame that kept the game for longer than two refreshes at 120 Hz, and
-//! writes all of them to `load.csv`.
-use super::{Gpu, Renderer};
+//! Tells every frame that kept the game for longer than two refreshes at 120 Hz, writes
+//! all of them to `load.csv`, and saves the first and the last picture of every screen.
+use super::{Gpu, Renderer, read_pixels, save};
 use crate::{
     controls::{InputDevice, MenuActions},
     game::{GameSession, Screen, UiCommand, places::places},
@@ -25,6 +25,8 @@ const LONG: f64 = 16.;
 
 struct Play<'a> {
     gpu: &'a Gpu,
+    out: &'a Path,
+    texture: &'a wgpu::Texture,
     target: wgpu::TextureView,
     size: [u32; 2],
     renderer: Renderer,
@@ -109,15 +111,27 @@ impl Play<'_> {
     /// Goes on until the game shows `screen`, and then for some more frames.
     fn until(&mut self, screen: Screen, frames: usize) -> Result<(), String> {
         let start = Instant::now();
+        self.frame();
         while self.game.screen != screen {
             self.frame();
             if start.elapsed() > Duration::from_secs(120) {
                 return Err(format!("{screen:?} never came"));
             }
         }
+        self.picture("first")?;
         for _ in 0..frames {
             self.frame();
         }
+        self.picture("last")
+    }
+
+    fn picture(&mut self, which: &str) -> Result<(), String> {
+        let name = format!("{} {:?} {which}.png", self.place, self.game.screen);
+        let extent = self.texture.size();
+        let pixels = read_pixels(self.gpu, self.texture, extent);
+        save(&self.out.join(name.replace(' ', "-")), extent, &pixels)?;
+        // The game does not wait for this.
+        self.last = Instant::now();
         Ok(())
     }
 }
@@ -136,6 +150,8 @@ pub(super) fn run(
     let columns = "place,screen,all,step,draw,skier,upload,clip,encode,submit,ui";
     let mut play = Play {
         gpu,
+        out,
+        texture,
         target: texture.create_view(&Default::default()),
         size: [extent.width, extent.height],
         renderer,
@@ -165,6 +181,7 @@ pub(super) fn run(
         play.until(Screen::Skiing, 60)?;
         play.game.apply_command(UiCommand::GoOverview);
         play.until(Screen::Overview, 60)?;
+        play.place = format!("{id} other drop");
         play.game.apply_command(UiCommand::SelectDrop(1));
         play.until(Screen::Overview, 120)?;
         play.game.apply_command(UiCommand::QuitToTitle);
