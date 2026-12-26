@@ -100,6 +100,21 @@ blocks of ice where the sea broke.
 Worth finding: the curtains of ice beside the headwall, the refuge in the hidden bowl,
 the bell on the summit.
 
+### Timberyard
+
+- **Ground.** Made up: an even logging hill above a mill yard, with four lines side by
+  side.
+- **Why it is different.** Everything on it is timber: trunks to slide, tables, barns
+  and woodpile hips. Along one side a log flume winds down the hill. Its walls carry
+  whoever leans into them, and whoever does not slides back to the middle.
+
+| Drop | What it is |
+| --- | --- |
+| Log Flume | One narrow tube, bend after bend, then out into the yard. Halfway the walls sink away: straight on for the second tube, or out to Sawmill |
+| Sawmill | Groomed. The mill yard, one log, table and stone wall after another |
+| Bridge Run | A fast forest track past barns and footbridges |
+| Timber Jam | Pillows and woodpiles through the densest timber |
+
 ### Paperwood
 
 - **Ground.** Made up. Streams were drawn first, then water was let run over the

@@ -2,7 +2,7 @@
 // lumber tables, footbridges, barns, creek flumes and woodpile kickers.
 (
     name: "Timberyard",
-    about: "Goofy downhill lumberjack chaos: giant log flumes, timber tables, barns, bridges and woodpile hips",
+    about: "An old logging hill: a winding log flume to race down, timber tables, barns, bridges and woodpile hips",
     kind: Park,
     size: 1152,
     heights: (1650, 1935),
@@ -20,10 +20,18 @@
     drops: [
         (
             name: "Log Flume",
-            note: "Carve a banked creek chute lined with giant fallen logs and timber kickers",
-            at: (260, 80),
-            line: [(260, 320), (290, 600), (255, 840), (290, 960)],
-            run: Some((width: 24, bank: 4.5, even: 28, clear: Some(34), mouth: Some((36, 6, 180)), pitch: Some((8, 22)))),
+            note: "One narrow winter flume, swept from bend to bend. Let the walls carry you",
+            at: (245, 84), facing: Some(162),
+            // Down the middle of both tubes, then out into the mill yard.
+            line: [
+                (266, 150), (270.2, 164.8), (272, 179.5), (270.2, 194.2), (266, 209), (261.8, 223.8), (260, 238.5),
+                (261.8, 253.2), (266, 268), (270.2, 282.8), (272, 297.5), (270.2, 312.2), (266, 327), (261.8, 341.8),
+                (260, 356.5), (261.8, 371.2), (266, 386), (270.3, 399.3), (275.8, 419.4), (276, 438.6), (268.7, 456.3),
+                (256.1, 472.9), (243.5, 489.6), (236.3, 507.3), (236.5, 526.4), (241.9, 546.6), (247.4, 566.7), (247.6, 585.9),
+                (240.3, 603.6), (227.8, 620.2), (215.2, 636.9), (207.9, 654.6), (208.1, 673.7), (213.6, 693.9), (233, 745),
+                (257, 800), (281, 865), (290, 960),
+            ],
+            run: Some((width: 13, bank: 0, even: 14, clear: Some(23), mouth: Some((36, 3, 90)))),
         ),
         (
             name: "Sawmill",
@@ -48,8 +56,8 @@
         ),
     ],
     ways: [
-        // Mill yard cut from Log Flume into Sawmill.
-        (path: [(320, 440), (420, 520), (505, 585)], run: (width: 15, bank: 2.0, even: 24, clear: Some(22), groomed: true, pitch: Some((8, 22)))),
+        // Out of the flume where its walls are low, over to Sawmill.
+        (path: [(281, 404), (330, 446), (420, 520), (505, 585)], run: (width: 15, bank: 2.0, even: 24, clear: Some(22), groomed: true, pitch: Some((8, 22)))),
         // Cut from Bridge Run across to Sawmill's lower tables.
         (path: [(745, 650), (650, 740), (575, 810)], run: (width: 15, bank: 2.0, even: 24, clear: Some(22), groomed: true, pitch: Some((8, 22)))),
     ],
@@ -64,21 +72,44 @@
         (at: (532, 530), turn: 0, rail: (name: "Curved cedar", style: Log, width: 0.42, height: 0.48, legs: [(long: 6), (long: 11, turn: 14)])),
         (at: (548, 660), turn: 0, rail: (name: "Banquet table", style: Table, width: 0.9, height: 0.62, legs: [(long: 10)])),
         (at: (532, 780), turn: 0, rail: (name: "Giant timber", style: Log, width: 0.48, height: 0.56, legs: [(long: 22)])),
-        (at: (286, 460), turn: 6, rail: (name: "Flume trunk", style: Log, width: 0.44, height: 0.46, legs: [(long: 14)])),
-        (at: (278, 750), turn: -8, rail: (name: "Flume bridge", style: Table, width: 0.85, height: 0.54, legs: [(long: 9)])),
+        (at: (252, 806), turn: 21, rail: (name: "Flume trunk", style: Log, width: 0.44, height: 0.46, legs: [(long: 14)])),
+        (at: (289, 882), turn: 6, rail: (name: "Flume bridge", style: Table, width: 0.85, height: 0.54, legs: [(long: 9)])),
     ],
     jumps: [
-        (line: 0, at: 200, side: 12, width: 6, height: 1.8, ramp: 16, lip: Hip),
-        (line: 0, at: 580, side: -12, width: 6, height: 2.0, ramp: 17, lip: Boot),
+        (line: 0, at: 719, side: 13, width: 6, height: 2.0, ramp: 17, lip: Boot),
+        (line: 0, at: 850, side: -13, width: 6, height: 1.8, ramp: 16, lip: Hip),
         (line: 2, at: 260, side: 12, width: 6, height: 1.9, ramp: 16, lip: Boot),
         (line: 2, at: 640, side: -12, width: 6, height: 1.8, ramp: 16, lip: Hip),
         (line: 3, at: 280, side: -12, width: 6, height: 2.1, ramp: 17, lip: Boot),
         (line: 3, at: 620, side: 12, width: 6, height: 3.4, ramp: 24, lip: Drop),
     ],
+    // The flume: two winding tubes, one after the other. They lie in the hill at the
+    // top and on it at the bottom. Between them the walls sink away: the way out.
+    shapes: [
+        (
+            name: "Upper flume",
+            at: (266, 150, 1886.7),
+            bearing: 180,
+            pitch: 14.35,
+            form: Pipe(floor: 3.6, length: 236, wander: Some((6, 118))),
+            wall: (height: 5.2, radius: 5.4, steep: 72, ease: 1.3, lip: 0.6),
+            deck: 9,
+            ends: (18, 22),
+        ),
+        (
+            name: "Lower flume",
+            at: (270.3, 399.3, 1822.91),
+            bearing: 190.9,
+            pitch: 13.9,
+            form: Pipe(floor: 3.8, length: 300, wander: Some((13, 150))),
+            wall: (height: 5.4, radius: 5.6, steep: 72, ease: 1.3, lip: 0.6),
+            deck: 9,
+            ends: (22, 34),
+        ),
+    ],
     stamps: [
         Pillows(1000, 480, 120, 240, 3.2),
         Pillows(180, 560, 90, 220, 2.8),
-        Gully(270, 560, 36, 360, 7),
         Roller(680, 440, 140, 46, 2.6),
         WindLip(860, 620, 110, 26, 2.8),
     ],
@@ -98,6 +129,13 @@
             (what: Hut, at: By(0, 32, -62), turn: 110),
             (what: Barn, at: By(0, 54, 64), turn: -80),
             (what: Sign, at: By(0, 22, 60), turn: 195),
+            // A loggers' camp where the walls are low.
+            (what: Hut, at: By(0, 338, -30), turn: -70),
+            (what: Sign, at: By(0, 322, 19), turn: 180),
+            // The yard below the flume.
+            (what: Barn, at: By(0, 727, 31), turn: 80),
+            (what: Hut, at: By(0, 806, 33), turn: 95),
+            (what: Barn, at: By(0, 832, -31), turn: -85, size: 1.1),
             // Sawmill camp shacks, barns and bridges lining the tracks!
             (what: Barn, at: At(410, 180), turn: 85),
             (what: Barn, at: At(665, 220), turn: -85),
@@ -117,14 +155,24 @@
         rows: [
             (what: SlatFence, line: 1, from: 106, to: 820, every: 46, sides: [32, -32], turn: 90),
             (what: Lantern, line: 1, from: 80, to: 820, every: 68, sides: [34, -34]),
-            (what: PaperLantern, line: 0, from: 144, to: 800, every: 64, sides: [30, -30]),
+            // Timber cribs hold the outside of each bend.
+            (what: SnowBridge, line: 0, from: 149, to: 178, every: 7, sides: [-21], turn: 90, size: 1.7),
+            (what: SnowBridge, line: 0, from: 211, to: 240, every: 7, sides: [21], turn: -90, size: 1.7),
+            (what: SnowBridge, line: 0, from: 273, to: 302, every: 7, sides: [-21], turn: 90, size: 1.7),
+            (what: SnowBridge, line: 0, from: 359, to: 388, every: 7, sides: [21], turn: -90, size: 1.7),
+            (what: SnowBridge, line: 0, from: 441, to: 470, every: 7, sides: [-21], turn: 90, size: 1.7),
+            (what: SnowBridge, line: 0, from: 523, to: 552, every: 7, sides: [21], turn: -90, size: 1.7),
+            (what: SnowBridge, line: 0, from: 605, to: 634, every: 7, sides: [-21], turn: 90, size: 1.7),
+            // Trunks wait beside the way out through the yard.
+            (what: Log, line: 0, from: 672, to: 886, every: 6, sides: [20, -20], turn: 90, size: 1.2),
+            (what: Lantern, line: 0, from: 680, to: 906, every: 24, sides: [18, -18]),
+            (what: PaperLantern, line: 0, from: 128, to: 643, every: 22, sides: [19, -19]),
             (what: SnowBridge, line: 2, from: 380, to: 384, every: 1, sides: [32, 36.5, 41, 45.5]),
         ],
         shapes: [
-            Creek(0, 220, 760, -30, 6, 2.8),
             Creek(2, 240, 740, 32, 6, 2.5),
-            Rib(By(0, 360, 30), 85, 8, 3.2, 8),
-            Rib(By(0, 680, -30), 90, 9, 3.4, -10),
+            Rib(By(0, 790, 34), 85, 8, 3.2, 8),
+            Rib(By(0, 850, -34), 90, 9, 3.4, -10),
             Rib(By(1, 420, -34), 95, 9, 3.0, 6),
             Rib(By(2, 520, -30), 95, 9, 3.2, -8),
             Rib(By(3, 360, 30), 85, 9, 3.4, 10),
