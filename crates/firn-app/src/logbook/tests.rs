@@ -36,6 +36,7 @@ fn cost(book: &mut Logbook, game: &mut GameSession) {
         waited: 0.,
         room: 1. / 120.,
         size: 0.85,
+        held_by: None,
     });
     let mut samples = [0.; 5];
     for sample in &mut samples {

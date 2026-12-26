@@ -72,6 +72,8 @@ struct Game {
     clock: Clock,
     #[cfg(not(target_arch = "wasm32"))]
     pace: crate::pace::Pace,
+    #[cfg(not(target_arch = "wasm32"))]
+    blame: crate::pace::Blame,
     /// Seconds between two refreshes of the screen.
     #[cfg(not(target_arch = "wasm32"))]
     refresh: f64,
@@ -186,6 +188,8 @@ impl Game {
             clock: Clock::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pace: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            blame: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             refresh,
             #[cfg(not(target_arch = "wasm32"))]
@@ -346,7 +350,7 @@ impl Game {
         let dt = real.clamp(0.0, 0.1);
         self.previous = time;
         #[cfg(target_arch = "wasm32")]
-        (self.budget).adapt_blind(dt, &mut self.session.render_cfg);
+        (self.budget).adapt_blind(dt, 0.0185, &mut self.session.render_cfg);
         #[cfg(not(target_arch = "wasm32"))]
         {
             let goal = self.goal();
@@ -358,7 +362,8 @@ impl Game {
                 waited,
             };
             let cfg = &mut self.session.render_cfg;
-            if let Some(timer) = &self.renderer.timer {
+            let clock = self.renderer.timer.as_ref().filter(|t| !t.silent());
+            if let Some(timer) = clock {
                 // The clock answers every few frames.
                 let ms = timer.take_span_ms();
                 self.budget.adapt(frame, ms, goal, room, cfg);
@@ -366,16 +371,18 @@ impl Game {
                     self.work[1] = f64::from(ms) * 1e-3;
                 }
             } else {
-                self.budget.adapt_blind(dt, cfg);
+                self.budget.adapt_silent(frame, goal, room, cfg);
             }
+            let gpu = clock.map(|_| self.work[1]);
             self.pace.observe(time, frame, goal, &self.budget);
             self.session.pacing = Some(crate::pace::Report {
                 goal,
                 frame: real,
-                work: self.work,
+                work: [self.work[0], gpu.unwrap_or(0.0)],
                 waited,
                 room,
                 size: cfg.scale,
+                held_by: self.blame.see(frame, gpu, goal, cfg.scale),
             });
         }
         if dt > 0.0 {
@@ -1516,6 +1523,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         waited: 0.001,
         room: 1.0 / 120.0,
         size: 0.82,
+        held_by: Some("graphics chip"),
     });
     capture(
         "05a-frame-rate",

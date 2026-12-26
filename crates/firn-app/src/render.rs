@@ -330,6 +330,8 @@ pub struct Renderer {
     pub stage_ms: [f32; 4],
     sky_lut: (f32, [Vec4; 32]),
     dof: [f32; 2],
+    /// Nothing casts a shadow in the far map, and it was wiped.
+    far_blank: bool,
 }
 /// Plants and poles that the skier touched since the last frame: where each stands, and
 /// how hard. Leaning ones are touched far from their foot.
@@ -475,6 +477,7 @@ impl Renderer {
             stage_ms: [0.; 4],
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
             dof: [0., 0.],
+            far_blank: false,
         }
     }
     /// Forgets the last skier, so that the next starts with cloth at rest.
@@ -903,12 +906,21 @@ impl Renderer {
         let shadow_slots = [0u32, 1, 18];
         let shadow_rings = [3usize, 5, 6];
         for i in (0..3).filter(|_| storm < SHADOWLESS) {
+            // The far map stays blank on Low. Wiping it once is enough, and has no clock.
+            let blank = i == 2 && self.cfg.low;
+            if blank && self.far_blank {
+                continue;
+            }
+            let timer = self.timer.as_ref().filter(|_| !blank);
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(shadow_slots[i])),
+                timestamp_writes: timer.and_then(|t| t.writes(shadow_slots[i])),
                 depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
                 ..Default::default()
             });
-            if i == 2 && self.cfg.low {
+            if i == 2 {
+                self.far_blank = blank;
+            }
+            if blank {
                 continue;
             }
             pass.set_pipeline(&self.caster);
