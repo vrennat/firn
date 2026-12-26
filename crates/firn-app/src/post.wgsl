@@ -308,10 +308,10 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
             c = acc / wsum;
         }
     } else if center.a > .99 && span > .75 && reproject.w > 0. {
-        // One look for every other pixel of the way, or fewer of a long one. Each pixel
+        // Two looks for every five pixels of the way, or fewer of a long one. Each pixel
         // starts a little further along than the next, or a long way would show as a
         // row of copies.
-        let looks = ceil(clamp(span * .5, 4., 10.));
+        let looks = ceil(clamp(span * .4, 4., 8.));
         let first = fract(52.98292 * fract(dot(q.p.xy + 5.588 * floor(cfg.more.x * 480. % 64.), vec2f(.06711056, .00583715))));
         var sum = vec3f(0.);
         for (var k = 0.; k < looks; k += 1.) {
