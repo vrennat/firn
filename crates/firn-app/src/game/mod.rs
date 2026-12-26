@@ -347,6 +347,8 @@ pub struct GameSession {
     pub confirm_choice: usize,
     /// True when `Screen::Controls` was opened from `Screen::Settings`.
     pub(crate) controls_from_settings: bool,
+    /// True when `Screen::Overview` was opened via Pause's `CHANGE DROP`.
+    pub(crate) overview_from_pause: bool,
     pub stats: RunStats,
     /// Clock and poles of the race courses here, if there are any.
     pub race: race::RaceDay,
@@ -454,6 +456,7 @@ impl GameSession {
             confirm: None,
             confirm_choice: 0,
             controls_from_settings: false,
+            overview_from_pause: false,
             race: race::RaceDay::default(),
             stats: RunStats::default(),
             wardrobe: None,

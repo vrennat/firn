@@ -23,6 +23,7 @@ impl GameSession {
             UiCommand::NewExpedition => self.new_expedition(),
             UiCommand::ExpeditionChoice(choice) => self.choose_expedition(choice),
             UiCommand::GoPlaces => {
+                self.overview_from_pause = false;
                 self.play_ui(UiSound::Select);
                 let chosen = |p: &Place| p.id == self.settings.place;
                 self.places_focus = places().iter().position(chosen).unwrap_or(0);
@@ -72,6 +73,10 @@ impl GameSession {
             UiCommand::GoOverview => {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();
+                self.overview_from_pause = self.screen == Screen::Pause;
+                if self.overview_from_pause {
+                    self.live_view = self.last_view;
+                }
                 self.play_ui(UiSound::Select);
                 self.enter_place(PostLoadTarget::Overview);
             }
@@ -132,7 +137,13 @@ impl GameSession {
             }
             UiCommand::Back => match self.screen {
                 Screen::Overview => {
-                    self.apply_command(UiCommand::GoPlaces);
+                    if std::mem::take(&mut self.overview_from_pause) {
+                        self.play_ui(UiSound::Back);
+                        self.last_view = self.live_view;
+                        self.set_screen(Screen::Pause);
+                    } else {
+                        self.apply_command(UiCommand::GoPlaces);
+                    }
                 }
                 Screen::Places => {
                     self.play_ui(UiSound::Back);
@@ -196,7 +207,10 @@ impl GameSession {
                 self.title_focus = 0;
                 self.set_screen(Screen::Title);
             }
-            UiCommand::DropIn => self.begin_drop_in(),
+            UiCommand::DropIn => {
+                self.overview_from_pause = false;
+                self.begin_drop_in();
+            }
             UiCommand::ScoutDrop => self.enter_scout_from_overview(),
             UiCommand::SelectDrop(i) => {
                 self.settings.drop_index = i.min(self.drop_infos.len() - 1);

@@ -512,7 +512,14 @@ pub(super) fn draw_overview(
             (PromptGlyph::Confirm, "Drop In"),
             (PromptGlyph::ActionY, "Scout Drop"),
             (PromptGlyph::ActionX, "Settings"),
-            (PromptGlyph::Back, "Mountains"),
+            (
+                PromptGlyph::Back,
+                if session.overview_from_pause {
+                    "Pause"
+                } else {
+                    "Mountains"
+                },
+            ),
         ],
         scale,
     );

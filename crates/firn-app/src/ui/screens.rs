@@ -1295,3 +1295,31 @@ fn conditions_screen_works_for_any_number_of_weather_presets() {
         assert!(texts.iter().any(|(t, _)| t == "CUSTOM"));
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn overview_opened_from_pause_returns_to_pause_on_back() {
+    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    session.apply_command(UiCommand::DropTestHill);
+    let live_eye = session.last_view.eye;
+    session.screen = Screen::Pause;
+    session.apply_command(UiCommand::GoOverview);
+    assert_eq!(session.screen, Screen::Overview);
+    assert!(session.overview_from_pause);
+
+    // Visiting Settings and coming back keeps the Pause return target.
+    session.apply_command(UiCommand::OpenSettings);
+    session.apply_command(UiCommand::Back);
+    assert_eq!(session.screen, Screen::Overview);
+    session.apply_command(UiCommand::Back);
+    assert_eq!(session.screen, Screen::Pause);
+    assert!(!session.overview_from_pause);
+    assert_eq!(session.last_view.eye, live_eye);
+
+    // Opened from Places, Back still returns to Places.
+    session.apply_command(UiCommand::GoPlaces);
+    session.apply_command(UiCommand::GoOverview);
+    assert!(!session.overview_from_pause);
+    session.apply_command(UiCommand::Back);
+    assert_eq!(session.screen, Screen::Places);
+}
