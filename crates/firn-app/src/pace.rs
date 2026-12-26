@@ -182,7 +182,10 @@ impl Pace {
         let room = self.room(goal);
         let late = f64::from(dt > room + 0.5 * goal.refresh);
         self.since += dt;
-        if self.since > SETTLE {
+        if budget.since < 0.2 || budget.fading {
+            // The picture just got lighter. How late it was before says nothing now.
+            self.late = 0.0;
+        } else if self.since > SETTLE {
             self.late += (late - self.late) * dt;
         }
         if self.behind > 0 {
@@ -200,8 +203,7 @@ impl Pace {
             self.patience = TRY_AGAIN[0];
         }
         let slower = room + goal.refresh < SLOWEST;
-        // As long as the picture still looks for its size, late frames may end by that.
-        if goal.sync && slower && budget.since > 0.2 && self.late > TOO_MANY {
+        if goal.sync && slower && self.late > TOO_MANY {
             // It did not last: wait longer before the next try.
             if self.since < 6.0 {
                 self.patience = (self.patience * 2.0).min(TRY_AGAIN[1]);
@@ -293,9 +295,9 @@ const FIXED: f32 = 0.55;
 const AIM: f32 = 0.91;
 /// Share of the work at the smallest size that shade and light shafts take: 0.25 to
 /// 0.44 ms of 5 to 9 on an M4 Pro. They fade over [`FADE`] seconds, so that nobody sees
-/// them go.
+/// them go: the haze against the sun is up to 27 levels of 255.
 const EFFECTS: f32 = 0.05;
-const FADE: f32 = 0.5;
+const FADE: f32 = 1.5;
 /// Seconds for which the clocks still answer for the size before.
 const STALE: f32 = 0.12;
 /// Seconds of room before the picture grows by the last size: at first, and at most.
@@ -360,8 +362,10 @@ pub struct Budget {
     same_rate: f32,
     /// The size before a higher rate was tried.
     tried: Option<f32>,
-    /// Whether there is time for shade and light shafts.
+    /// Whether there is time for shade and light shafts, and whether they are still on
+    /// their way out.
     effects: bool,
+    fading: bool,
 }
 
 impl Default for Budget {
@@ -388,6 +392,7 @@ impl Default for Budget {
             same_rate: 0.0,
             tried: None,
             effects: true,
+            fading: false,
         }
     }
 }
@@ -660,6 +665,7 @@ impl Budget {
         } else {
             (now - step).max(0.0)
         };
+        self.fading = !self.effects && c.effects > 0.0;
         if now > 0.0 && c.effects == 0.0 {
             self.expect(1.0 - EFFECTS);
         } else if now == 0.0 && c.effects > 0.0 {
@@ -984,7 +990,9 @@ mod tests {
             last = mac.c.effects;
             assert!(mac.now < 100.0, "never grows again");
         }
-        assert!(last > 0.5, "{last}");
+        assert!(last > 0.0, "{last}");
+        mac.play(20.0, 5.0);
+        assert_eq!((mac.c.effects, mac.c.scale), (1.0, 1.0));
     }
 
     /// A clock can be far off once, and the first frames of a place take long.
