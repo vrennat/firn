@@ -32,7 +32,9 @@ pub use tuning::{SkierSize, SkierTuning};
 
 use crate::grind::Grind;
 use crate::input::InputFrame;
-use crate::math::{Pose, clamp, exp, fmax, fmin, look_rotation, smoothstep};
+use crate::math::{
+    Pose, atan2, clamp, exp, fabs, fmax, fmin, look_rotation, smoothstep, wrap_angle,
+};
 use crate::ski::{Body, ExternalLoad, Ski, SkiShape, SolverTuning, free_flight, step_body};
 use crate::snow::{Marks, SnowTiles, SnowTuning, Spray};
 use crate::terrain::Terrain;
@@ -307,14 +309,27 @@ impl Skier {
         // At touchdown the hips can slow much faster than the shoulders.
         // Brace against further folding from 20 to 52 degrees. This internal
         // damper takes energy out of the bend without righting the skier or
-        // resisting a twist, a whole-body flip or opening back up.
+        // resisting a whole-body flip or opening back up.
         let bend = if self.tricks.landing() {
             let hip = self.pelvis.pose.up();
             let chest = self.upper.pose.up();
             let axis = hip.cross(chest);
             let closing = (self.upper.spin - self.pelvis.spin).dot(axis);
             let brace = smoothstep(0.94, 0.61, hip.dot(chest));
+            // The edges stop a spin long before the shoulders have. The same muscles
+            // keep those from winding up past the hips, and drag the skis round instead,
+            // unless they came down folded up.
+            let ahead = self.pelvis.pose.q.conjugate() * self.upper.pose.q;
+            let ahead = 2.0 * atan2(ahead.y, ahead.w);
+            let ahead = wrap_angle(ahead);
+            let winding = (self.upper.spin - self.pelvis.spin).dot(chest) * ahead.signum();
+            let held = if self.tricks.hangs_on() {
+                0.0
+            } else {
+                smoothstep(0.3, 0.9, fabs(ahead)) * fmax(winding, 0.0) * ahead.signum()
+            };
             bend - axis * (2.0 * self.tune.waist_servo[1] * brace * fmax(0.0, closing))
+                - chest * (2.0 * self.tune.waist_twist[1] * held)
         } else {
             bend
         };
