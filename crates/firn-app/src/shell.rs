@@ -369,6 +369,7 @@ impl Game {
                 deadzone: f64::from(self.session.settings.stick_deadzone),
                 riding: self.session.wants_active_haptics(),
                 aloft: self.session.aloft(),
+                soaring: self.session.soaring(),
                 rail: self.session.last_snapshot.grind.stance > 0.,
             },
         );

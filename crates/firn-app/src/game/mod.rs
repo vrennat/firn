@@ -614,6 +614,16 @@ impl GameSession {
             && (s.mode == SkierMode::Airborne || s.mode == SkierMode::Skiing && light)
     }
 
+    /// Off the snow for long enough to throw a trick, and not only over a roll.
+    pub fn soaring(&self) -> bool {
+        const LONG: f64 = 0.7;
+        self.aloft()
+            && self.ride.sim().is_some_and(|sim| {
+                let left = sim.skier.control.flight.left;
+                sim.skier.ride.flight().map_or(left, |[_, left]| left) > LONG
+            })
+    }
+
     /// Only a running simulation or playing replay supplies fresh world audio.
     pub fn wants_paused_audio(&self) -> bool {
         if self.screen == Screen::Replay {
