@@ -575,6 +575,11 @@ impl Ride {
         }
     }
 
+    /// The wind close to the ground at a place and time.
+    pub fn wind(&self, at: DVec3, time: f64) -> DVec3 {
+        self.air().over(&*self.hill, at, time)
+    }
+
     /// The weather of this run at a time, which in a replay is that of the replay.
     pub fn weather(&self, time: f64) -> Now {
         match &self.sim {

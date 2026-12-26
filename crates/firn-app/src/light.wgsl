@@ -27,7 +27,9 @@ struct Frame {
     shot: vec4f, // x: how much of the wearer the lens hides
     // Travelling gusts: along x and z (rad/m from the eye), phase, share. See `air.rs`.
     gusts: array<vec4f, 4>,
-    air: vec4f, // x: how hard it gusts, 0 to 1
+    // x: how hard it gusts, 0 to 1. y: the mean wind of the whole run (m/s), for what is
+    // multiplied by the time. `look.yz` rises and falls with the squalls.
+    air: vec4f,
     // x: share of the sky behind broken cloud, y: light lost to snow and cloud in the
     // air (1/m), zw: how far the clouds have sailed (m). See `Outlook` in firn-sim.
     weather: vec4f,

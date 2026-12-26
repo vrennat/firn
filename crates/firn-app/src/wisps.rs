@@ -4,6 +4,7 @@ use crate::{
     post::HDR,
     render::*,
 };
+use firn_sim::air::Air;
 use firn_world::scenery::{Haze, Plume};
 use glam::{DVec3, Vec2, Vec4};
 use wgpu::*;
@@ -70,10 +71,7 @@ impl Wisps {
         self.plumes = plumes.to_vec();
         self.instances = buffer(d, 64 * plumes.len().max(1), BufferUsages::VERTEX);
     }
-    /// `wind` is east and south, m/s.
-    pub fn update(&mut self, q: &Queue, eye: DVec3, wind: Vec2) {
-        // A light air even on a still day.
-        let wind = (wind * 0.12 + Vec2::new(0.35, 0.12)).clamp_length_max(1.6);
+    pub fn update(&mut self, q: &Queue, eye: DVec3, air: &Air, time: f64) {
         let mut list: Vec<(f32, [Vec4; 4])> = vec![];
         for (k, (plume, foot)) in self.plumes.iter().enumerate() {
             let p = (foot + DVec3::Y * plume.height - eye).as_vec3();
@@ -81,8 +79,12 @@ impl Wisps {
             if p.length() < FAR * size {
                 let [path, mut body] = course(plume.what);
                 body[3] = k as f32 * 0.37 + 0.11;
-                let air = Vec4::new(wind.x, wind.y, PUFFS as f32, 0.);
-                list.push((p.length(), [p.extend(size), path.into(), body.into(), air]));
+                // Each leans over as a gust gets to it. A light air even on a still day.
+                let wind = air.at(*foot, time).as_vec3() * 0.12;
+                let wind =
+                    (Vec2::new(wind.x, wind.z) + Vec2::new(0.35, 0.12)).clamp_length_max(1.6);
+                let wind = Vec4::new(wind.x, wind.y, PUFFS as f32, 0.);
+                list.push((p.length(), [p.extend(size), path.into(), body.into(), wind]));
             }
         }
         // Far ones first, so that near ones cover them.

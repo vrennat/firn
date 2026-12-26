@@ -1,7 +1,14 @@
 mod contact;
 
 use crate::{camera::View, character::Bone, ride::Ride};
-use firn_sim::{air::WAVES, snapshot::Snapshot, weather::Now};
+use firn_sim::{
+    air::WAVES,
+    math::Pcg32,
+    snapshot::Snapshot,
+    snow::{Parcel, Thrown},
+    terrain::ObstacleKind,
+    weather::Now,
+};
 use wgpu::*;
 
 pub struct Gpu {
@@ -344,6 +351,54 @@ fn brushed(s: &Snapshot, world: Option<&firn_world::World>) -> Vec<(glam::DVec3,
     hits.map(|(p, amp)| (foot(p), amp)).collect()
 }
 
+/// Snow that comes off a branch: `mass` kg at a place, on its way with `velocity`.
+fn shed(time: f64, at: DVec3, velocity: DVec3, mass: f64, wide: f64) -> (f64, Thrown) {
+    let edge = [at - DVec3::X * wide, at + DVec3::X * wide];
+    let parcel = Parcel {
+        position: at,
+        velocity,
+        mass,
+        density: 110.,
+        age: 0.,
+    };
+    let thrown = Thrown {
+        parcel,
+        edge,
+        previous_edge: edge,
+        span: 0.04,
+    };
+    (time, thrown)
+}
+
+/// The front of a gust shakes powder out of the trees it goes through. Asked of each
+/// tree four times a second, whatever the frame rate.
+fn shaken(ride: &Ride, s: &Snapshot, since: f64, out: &mut Vec<(f64, Thrown)>) {
+    const OFTEN: f64 = 0.25;
+    let step = (s.time / OFTEN).floor();
+    if step == (since / OFTEN).floor() || ride.air().steady(s.time).length() < 4. {
+        return;
+    }
+    let air = ride.air();
+    let mut left = 10;
+    ride.hill.forest(s.com.x, s.com.z, 55., &mut |o| {
+        if o.kind != ObstacleKind::Tree || left == 0 {
+            return;
+        }
+        let wind = air.at(o.position, s.time);
+        let rising = wind.length() - air.at(o.position, s.time - OFTEN).length();
+        let chance = 0.10 * (wind.length() - 8.) * rising.max(0.);
+        let mut rng = Pcg32::new(o.position.x.to_bits() ^ step.to_bits(), 0x5348);
+        if rng.unit() < chance {
+            left -= 1;
+            let up = DVec3::Y * o.height * rng.range(0.35, 0.8);
+            let out_there = wind.normalize_or_zero() * 0.12 * o.height;
+            let velocity = wind * 0.55 - DVec3::Y * 0.6;
+            let at = o.position + up + out_there;
+            out.push(shed(s.time, at, velocity, 0.9, 0.1 * o.height));
+        }
+    });
+}
+
 impl Renderer {
     pub fn new(g: &Gpu, format: TextureFormat) -> Self {
         let d = &g.device;
@@ -661,16 +716,19 @@ impl Renderer {
         // The bent picture shows more than the straight one it is made from.
         let wide = crate::camera::lens::cover(lens).recip();
         let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
-        let wind = air.at(s.com, s.time);
+        let wind = ride.wind(s.com, s.time);
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
         let branch_hits = brushed(s, ride.hill.world());
+        let mut branch_shed: Vec<(f64, Thrown)> = Vec::new();
+        if let Some((_, _, last)) = self.history {
+            shaken(ride, s, last, &mut branch_shed);
+        }
         let (hill, live_tiles, spray) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
         // Interactive tree branch powder dump, snow deposit, and lens snow flakes.
-        let mut branch_shed: Vec<(f64, firn_sim::snow::Thrown)> = Vec::new();
         for ev in &s.events {
             if let firn_sim::snapshot::SimEvent::BranchBrush {
                 position,
@@ -701,22 +759,7 @@ impl Renderer {
                             -0.4 + (c % 2) as f64 * 0.6,
                             a.sin() * 1.4,
                         );
-                    let edge = [pos - glam::DVec3::X * 0.22, pos + glam::DVec3::X * 0.22];
-                    branch_shed.push((
-                        s.time,
-                        firn_sim::snow::Thrown {
-                            parcel: firn_sim::snow::Parcel {
-                                position: pos,
-                                velocity: vel,
-                                mass: 0.45 * intensity,
-                                density: 110.0,
-                                age: 0.0,
-                            },
-                            edge,
-                            previous_edge: edge,
-                            span: 0.04,
-                        },
-                    ));
+                    branch_shed.push(shed(s.time, pos, vel, 0.45 * intensity, 0.22));
                 }
                 if high && !replaying {
                     tiles.deposit(position.x, position.z, 0.8 * intensity, 0.35, 160.0);
@@ -742,7 +785,7 @@ impl Renderer {
             skier_hip,
             s.velocity,
             &branch_hits,
-            wind,
+            &air,
             s.time,
         );
         let own = self.model.take().unwrap_or_else(|| self.own());
@@ -827,7 +870,7 @@ impl Renderer {
             beam,
             shot: Vec4::ZERO,
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
-            air: Vec4::new(air.gusts as f32, 0., 0., 0.),
+            air: Vec4::new(air.gusts as f32, air.mean.length() as f32, 0., 0.),
             weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,

@@ -8,7 +8,8 @@
 
 use glam::DVec3;
 
-use crate::math::{Pcg32, TAU, atan2, clamp, cos, floor, fmax, sin};
+use crate::math::{Pcg32, TAU, atan2, clamp, cos, floor, fmax, lerp, sin, smoothstep};
+use crate::terrain::Terrain;
 use crate::weather::{WeatherPreset, outlook::swell};
 
 /// Waves in the gusts.
@@ -93,6 +94,17 @@ impl Air {
         let (s, c) = (sin(turn), cos(turn));
         let v = steady * strength(self.gusts, waves.iter().map(|w| w[3] * sin(w[2])).sum());
         DVec3::new(c * v.x - s * v.z, v.y, s * v.x + c * v.z)
+    }
+
+    /// The wind on a skier at a place and time, m/s: what the land leaves of it.
+    pub fn over(&self, terrain: &dyn Terrain, p: DVec3, time: f64) -> DVec3 {
+        if self.mean == DVec3::ZERO {
+            return DVec3::ZERO;
+        }
+        let near = terrain.openness(p.x, p.z, atan2(-self.mean.x, self.mean.z));
+        // High above the snow nothing is in the way.
+        let height = p.y - terrain.height(p.x, p.z);
+        self.at(p, time) * lerp(near, 1.0, smoothstep(4.0, 20.0, height))
     }
 }
 

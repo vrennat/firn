@@ -506,7 +506,7 @@ impl Sim {
             self.push_off(input, pressed(Buttons::POLE_PUSH, old));
             self.ski(terrain, input);
         }
-        let wind = self.wind();
+        let wind = self.wind(terrain);
         self.spray.step(terrain, &mut self.tiles, wind, TICK);
         self.publish(terrain);
     }
@@ -594,12 +594,12 @@ impl Sim {
     }
 
     /// The wind on the skier now.
-    fn wind(&self) -> DVec3 {
-        self.setup.air().at(self.snapshot.com, self.snapshot.time)
+    fn wind(&self, terrain: &dyn Terrain) -> DVec3 {
+        (self.setup.air()).over(terrain, self.snapshot.com, self.snapshot.time)
     }
 
     fn ski(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
-        let wind = self.wind();
+        let wind = self.wind(terrain);
         let mut scene = Scene {
             terrain,
             tiles: &mut self.tiles,
