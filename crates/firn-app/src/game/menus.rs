@@ -162,10 +162,10 @@ impl GameSession {
 
     pub fn title_items(&self) -> Vec<MenuItem> {
         let drop = &self.drop_infos[self.settings.drop_index.min(self.drop_infos.len() - 1)];
-        let place = self
-            .settings
-            .mountain()
-            .map_or_else(|| drop.name.clone(), |m| format!("{} • {}", m.name, drop.name));
+        let place = self.settings.mountain().map_or_else(
+            || drop.name.clone(),
+            |m| format!("{} • {}", m.name, drop.name),
+        );
         let mut items = vec![
             MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm).detail(place),
             MenuItem::new("MOUNTAINS", UiCommand::GoPlaces, Tone::Normal)

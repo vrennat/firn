@@ -671,7 +671,16 @@ fn draw_pause(
         .show(ctx, |ui| {
             let size = vec2(card_w, room);
             let side = pinned.then_some((UiCommand::RestartRun, "CLEAR", UiCommand::ClearPin));
-            cmd = menu_list_with_side(ui, theme, &items, &mut focus, size, 48.0 * scale, side, scale);
+            cmd = menu_list_with_side(
+                ui,
+                theme,
+                &items,
+                &mut focus,
+                size,
+                48.0 * scale,
+                side,
+                scale,
+            );
         });
     session.pause_focus = focus;
 
@@ -1292,7 +1301,11 @@ fn conditions_screen_works_for_any_number_of_weather_presets() {
         session.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
         assert_eq!(session.settings.weather_index, 0);
 
-        for size in [vec2(1066.0, 884.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
+        for size in [
+            vec2(1066.0, 884.0),
+            vec2(1280.0, 720.0),
+            vec2(1512.0, 945.0),
+        ] {
             for ui_size in [UiSize::Normal, UiSize::Large] {
                 session.settings.ui_size = ui_size;
                 let ctx = egui::Context::default();

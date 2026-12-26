@@ -397,9 +397,11 @@ fn draw_menu_button(
     };
     if let Some(sub) = subtitle {
         let title_size = (15.5 * scale).min(draw_rect.height() * 0.36);
-        let title_galley = ui
-            .painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(title_size), title_col);
+        let title_galley = ui.painter().layout_no_wrap(
+            label.to_owned(),
+            FontId::proportional(title_size),
+            title_col,
+        );
         // Wrap long subtitles to two lines instead of truncating with an ellipsis.
         let mut sub_size = 11.2 * scale;
         let mut sub_galley = ui.painter().layout(
@@ -409,7 +411,8 @@ fn draw_menu_button(
             avail_w,
         );
         let pad_y = 4.0 * scale;
-        let max_sub_h = (draw_rect.height() - title_galley.size().y - pad_y * 2.5).max(10.0 * scale);
+        let max_sub_h =
+            (draw_rect.height() - title_galley.size().y - pad_y * 2.5).max(10.0 * scale);
         while sub_galley.size().y > max_sub_h && sub_size > 8.2 * scale {
             sub_size = (sub_size - 0.6 * scale).max(8.2 * scale);
             sub_galley = ui.painter().layout(

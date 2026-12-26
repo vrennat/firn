@@ -760,7 +760,11 @@ impl Camera {
             });
             peek_target = best_dir * (1.15 * urgency).clamp(0.0, 1.15);
         }
-        let peek_rate = if peek_target.abs() > self.peek.abs() { 4.2 } else { 2.0 };
+        let peek_rate = if peek_target.abs() > self.peek.abs() {
+            4.2
+        } else {
+            2.0
+        };
         let peek_step = ((peek_target - self.peek) * (1.0 - (-dt * peek_rate).exp()))
             .clamp(-2.8 * dt, 2.8 * dt);
         self.peek += peek_step;
@@ -1270,14 +1274,19 @@ mod tests {
         let dt = 1. / 60.;
         let ticks = (dt / TICK).round() as usize;
         for name in ["run-53dac.csv", "run-96ebc.csv"] {
-            let run_path = format!("{home}/firn-test-data/runs/{name}");
+            let run_path =
+                format!("{home}/firn-test-data/runs/{name}");
             if !Path::new(&run_path).exists() {
                 continue;
             }
-            let run = crate::runlog::Run::parse(&std::fs::read_to_string(&run_path).unwrap()).unwrap();
+            let run =
+                crate::runlog::Run::parse(&std::fs::read_to_string(&run_path).unwrap()).unwrap();
             let tape = run.tape();
             let max_ticks = tape.inputs.len().min(45_000);
-            let gains = firn_sim::skier::SkierTuning { size: run.header.skier.size, ..Default::default() };
+            let gains = firn_sim::skier::SkierTuning {
+                size: run.header.skier.size,
+                ..Default::default()
+            };
             let mut ride = run.ride(&gains).unwrap();
             let mut snaps = Vec::with_capacity(max_ticks / ticks);
             for t in (0..max_ticks).step_by(ticks) {
@@ -1290,21 +1299,43 @@ mod tests {
                 s.events = events;
                 snaps.push(s);
             }
-            eprintln!("=== CAMERA METRICS on {name} (n={} frames) ===", snaps.len());
+            eprintln!(
+                "=== CAMERA METRICS on {name} (n={} frames) ===",
+                snaps.len()
+            );
             for preset in CameraPreset::ALL {
                 let mode = Mode::from_preset(preset);
-                let (mut cam, mut cam_rm) = (Camera { mode, ..Default::default() }, Camera { mode, reduced_motion: true, ..Default::default() });
-                let (mut prev_d, mut prev_v, mut prev_a) = (None::<DVec3>, None::<f64>, None::<f64>);
-                let (mut jerks, mut ski_f, mut occ, mut hor, mut min_c, mut rm_roll) = (Vec::new(), 0usize, 0usize, 0usize, f64::INFINITY, 0.0_f64);
+                let (mut cam, mut cam_rm) = (
+                    Camera {
+                        mode,
+                        ..Default::default()
+                    },
+                    Camera {
+                        mode,
+                        reduced_motion: true,
+                        ..Default::default()
+                    },
+                );
+                let (mut prev_d, mut prev_v, mut prev_a) =
+                    (None::<DVec3>, None::<f64>, None::<f64>);
+                let (mut jerks, mut ski_f, mut occ, mut hor, mut min_c, mut rm_roll) =
+                    (Vec::new(), 0usize, 0usize, 0usize, f64::INFINITY, 0.0_f64);
                 for s in &snaps {
                     let v = cam.update(s, &*ride.hill, dt, InputFrame::default(), DVec2::ZERO);
-                    rm_roll = rm_roll.max(cam_rm.update(s, &*ride.hill, dt, InputFrame::default(), DVec2::ZERO).roll.abs());
+                    rm_roll = rm_roll.max(
+                        cam_rm
+                            .update(s, &*ride.hill, dt, InputFrame::default(), DVec2::ZERO)
+                            .roll
+                            .abs(),
+                    );
                     min_c = min_c.min(v.eye.y - ride.hill.height(v.eye.x, v.eye.z));
                     if let Some(pd) = prev_d {
                         let av = pd.angle_between(v.direction) / dt;
                         if let Some(pv) = prev_v {
                             let aa = (av - pv) / dt;
-                            if let Some(pa) = prev_a { jerks.push((aa - pa).abs()); }
+                            if let Some(pa) = prev_a {
+                                jerks.push((aa - pa).abs());
+                            }
                             prev_a = Some(aa);
                         }
                         prev_v = Some(av);
@@ -1313,7 +1344,10 @@ mod tests {
                     if s.mode == SkierMode::Skiing && s.velocity.length() > 4.0 {
                         ski_f += 1;
                         let level = v.direction.with_y(0.).normalize_or(DVec3::Z);
-                        hor += usize::from(on_picture(&v, v.eye + level * 9e4).is_some_and(|y| (0.5..1.0).contains(&y)));
+                        hor += usize::from(
+                            on_picture(&v, v.eye + level * 9e4)
+                                .is_some_and(|y| (0.5..1.0).contains(&y)),
+                        );
                         let axz = s.com + s.velocity.with_y(0.) * 2.0;
                         let ahead = DVec3::new(axz.x, ride.hill.height(axz.x, axz.z) + 0.8, axz.z);
                         if !cam.rig().worn
@@ -1323,16 +1357,28 @@ mod tests {
                                 v.project_uv(s.upper.p + DVec3::Y * 0.45, 16. / 9.),
                             )
                         {
-                            let hw = (0.42 / ((s.com - v.eye).length().max(0.5) * (v.fov.to_radians() * 0.5).tan() * (16. / 9.))) as f32;
-                            occ += usize::from((ax - sx).abs() < hw && ay >= hy.min(sy) - 0.02 && ay <= sy + 0.08);
+                            let hw = (0.42
+                                / ((s.com - v.eye).length().max(0.5)
+                                    * (v.fov.to_radians() * 0.5).tan()
+                                    * (16. / 9.))) as f32;
+                            occ += usize::from(
+                                (ax - sx).abs() < hw && ay >= hy.min(sy) - 0.02 && ay <= sy + 0.08,
+                            );
                         }
                     }
                 }
                 jerks.sort_by(f64::total_cmp);
                 let p95 = jerks.get(jerks.len() * 95 / 100).copied().unwrap_or(0.);
                 let max = jerks.last().copied().unwrap_or(0.);
-                eprintln!("  {mode:7?}: jerk_p95={p95:6.1} max={max:7.1} rad/s3 | 2s_occ={:5.1}% ({occ}/{ski_f}) | hor={:5.1}% | min_clr={min_c:4.2}m | rm_roll={rm_roll:.4}", 100. * occ as f64 / ski_f.max(1) as f64, 100. * hor as f64 / ski_f.max(1) as f64);
-                assert_eq!(rm_roll, 0.0, "{mode:?} had non-zero roll under Reduced Motion");
+                eprintln!(
+                    "  {mode:7?}: jerk_p95={p95:6.1} max={max:7.1} rad/s3 | 2s_occ={:5.1}% ({occ}/{ski_f}) | hor={:5.1}% | min_clr={min_c:4.2}m | rm_roll={rm_roll:.4}",
+                    100. * occ as f64 / ski_f.max(1) as f64,
+                    100. * hor as f64 / ski_f.max(1) as f64
+                );
+                assert_eq!(
+                    rm_roll, 0.0,
+                    "{mode:?} had non-zero roll under Reduced Motion"
+                );
             }
         }
     }
@@ -1346,10 +1392,16 @@ mod tests {
         struct BoulderAhead;
         impl Terrain for BoulderAhead {
             fn surface(&self, _: f64, z: f64) -> SurfacePoint {
-                SurfacePoint { height: -0.25 * z, dhdx: 0.0, dhdz: -0.25 }
+                SurfacePoint {
+                    height: -0.25 * z,
+                    dhdx: 0.0,
+                    dhdz: -0.25,
+                }
             }
             fn profile(&self, _: f64, _: f64, _: &mut ContactProfile) {}
-            fn appearance(&self, _: f64, _: f64) -> SurfaceDesc { Default::default() }
+            fn appearance(&self, _: f64, _: f64) -> SurfaceDesc {
+                Default::default()
+            }
             fn obstacles(&self, _: f64, _: f64, _: f64, f: &mut dyn FnMut(&Obstacle)) {
                 f(&Obstacle {
                     kind: ObstacleKind::Rock,
@@ -1360,10 +1412,18 @@ mod tests {
                 });
             }
             fn bounds(&self) -> Bounds {
-                Bounds { min_x: -500., min_z: -500., max_x: 500., max_z: 500. }
+                Bounds {
+                    min_x: -500.,
+                    min_z: -500.,
+                    max_x: 500.,
+                    max_z: 500.,
+                }
             }
         }
-        let mut cam = Camera { mode: Mode::Chase, ..Default::default() };
+        let mut cam = Camera {
+            mode: Mode::Chase,
+            ..Default::default()
+        };
         let mut s = Snapshot {
             mode: SkierMode::Skiing,
             com: DVec3::new(0.0, 1.0, 0.0),
@@ -1372,9 +1432,19 @@ mod tests {
         };
         for i in 0..45 {
             s.time = i as f64 / 60.0;
-            cam.update(&s, &BoulderAhead, 1. / 60., InputFrame::default(), DVec2::ZERO);
+            cam.update(
+                &s,
+                &BoulderAhead,
+                1. / 60.,
+                InputFrame::default(),
+                DVec2::ZERO,
+            );
         }
         // Boulder is slightly to +X (skier left), so Chase peeks toward -X (right) to look round.
-        assert!(cam.peek < -0.4, "expected Chase to peek around boulder, got peek={}", cam.peek);
+        assert!(
+            cam.peek < -0.4,
+            "expected Chase to peek around boulder, got peek={}",
+            cam.peek
+        );
     }
 }

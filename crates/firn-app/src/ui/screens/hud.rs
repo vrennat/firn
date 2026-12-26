@@ -107,9 +107,17 @@ pub(super) fn draw_skiing(
                     theme.text_primary(),
                 );
                 let tw = g.size().x;
-                fg.galley(pos2(text_x - tw, cy - g.size().y * 0.5), g, theme.text_primary());
+                fg.galley(
+                    pos2(text_x - tw, cy - g.size().y * 0.5),
+                    g,
+                    theme.text_primary(),
+                );
                 // Wind arrow relative to camera view heading (up = tailwind, down = headwind).
-                let fwd = session.last_view.direction.with_y(0.0).normalize_or(DVec3::Z);
+                let fwd = session
+                    .last_view
+                    .direction
+                    .with_y(0.0)
+                    .normalize_or(DVec3::Z);
                 let right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
                 let wx = (wind.dot(right) / wind_speed) as f32;
                 let wy = -(wind.dot(fwd) / wind_speed) as f32;
@@ -122,8 +130,14 @@ pub(super) fn draw_skiing(
                 let head = center + dir * (r * 0.15);
                 let col = theme.accent();
                 fg.line_segment([tail, tip], Stroke::new(1.5 * scale, col));
-                fg.line_segment([tip, head + perp * (r * 0.55)], Stroke::new(1.5 * scale, col));
-                fg.line_segment([tip, head - perp * (r * 0.55)], Stroke::new(1.5 * scale, col));
+                fg.line_segment(
+                    [tip, head + perp * (r * 0.55)],
+                    Stroke::new(1.5 * scale, col),
+                );
+                fg.line_segment(
+                    [tip, head - perp * (r * 0.55)],
+                    Stroke::new(1.5 * scale, col),
+                );
             }
             fg.line_segment(
                 [
