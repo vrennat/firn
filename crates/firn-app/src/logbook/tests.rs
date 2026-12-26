@@ -75,7 +75,7 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     let ctx = egui::Context::default();
     let theme = UiTheme::default();
     let draw = |book: &mut Logbook, game: &mut GameSession, events, pad| {
-        let _ = ctx.run_pass(
+        let mut output = ctx.run_pass(
             egui::RawInput {
                 events,
                 ..Default::default()
@@ -84,6 +84,7 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
                 book.show(ctx, &theme, game, pad, None);
             },
         );
+        output.textures_delta.clear();
     };
     controls.key_event(KeyF, true);
     let (_, _, mut actions) = controls.poll_frame(0.016, Default::default());

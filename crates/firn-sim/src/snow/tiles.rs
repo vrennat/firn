@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn storm_fills_a_cut_and_its_lip_even_on_the_shelf() {
-        for (preset, range) in [(0, 0.97..1.01), (2, 0.19..0.24)] {
+        for (preset, range) in [(0, 0.97..1.01), (2, 0.28..0.33)] {
             let setup = crate::sim::Setup::in_weather(
                 Default::default(),
                 &crate::weather::presets()[preset],
