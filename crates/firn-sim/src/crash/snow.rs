@@ -87,7 +87,11 @@ pub(super) fn pads(
         } else {
             let s = (k / 2) as f64 * 0.44 - 0.88;
             DVec3::new(
-                if (k + i) % 2 == 0 { 0.05 } else { -0.05 },
+                if (k + i).is_multiple_of(2) {
+                    0.05
+                } else {
+                    -0.05
+                },
                 r + rocker(s),
                 s,
             )
