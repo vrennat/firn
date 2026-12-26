@@ -11,6 +11,9 @@ struct Cloth {
     // Of jacket and trousers: depth of the ripples, m, how close they are, rad/m,
     // where they have got to, rad, and how far the cloth fills with air, m.
     ripple: array<vec4f, 2>,
+    // And how many ripples have passed since the start, up to the 1024 after which
+    // the noise repeats.
+    passed: vec4f,
     // Top and lower edge of the skirt, size of the body, pack on the jacket.
     span: vec4f
 }
@@ -25,7 +28,7 @@ struct Moved {
 // A ripple in cloth: broad hollows with sharper ridges between them. It rises to 1
 // and sinks to -.2, as there is a body under it.
 fn flap(t: f32) -> f32 {
-    return .4 + .43 * sin(t + .55 * sin(t + .9)) + .17 * sin(1.7 * t + 2.1);
+    return .4 + .43 * sin(t + .55 * sin(t + .9)) + .17 * sin(1.75 * t + 2.1);
 }
 
 // How much higher the ripple is a step `d` on from phase and depth `w`, m.
@@ -116,18 +119,21 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: 
     }
     let kind = skier.cloth.ripple[u32(legs)];
     let way = wind * inverseSqrt(speed);
-    let strength = speed / (speed + 210.) * free;
+    let strength = speed / (speed + 120.) * free;
     // Straight away from the limb, so that a pocket goes with the cloth under it.
     let away = turned(real, normalize(off + vec3f(0., 0., 1e-4)));
     // Held against the body where it faces the wind, loose at the sides and behind.
     let lee = smoothstep(.65, -.25, -dot(away, way));
     // From the edge that meets the wind to the other, and down along the limb.
     let back = turned(vec4f(-real.xyz, real.w), way);
-    let place = vec2f(bind.x + bind.z, bind.y);
-    let along = dot(off, back) - .6 * bind.y + .05 * noise(place * vec2f(6., 5.) + 7.);
-    let patchy = .55 + .9 * noise(place * vec2f(9., 6.) + 3.);
+    let along = (dot(off, back) - .6 * bind.y) * kind.y;
+    // The air comes in eddies: ripples run in trains, deep ones and shallow ones,
+    // now closer and now wider, and each arm and leg has its own.
+    let limb = f32(legs || arm) * sign(bind.x);
+    let eddy = field(vec2f(along / 12.566371 - skier.cloth.passed[u32(legs)] * .5, 5. * (bind.x + bind.z) + 9.3 * limb));
     // The phase is right where nothing moves as well: a triangle at the edge mixes both.
-    out.wave = vec2f(along * kind.y - kind.z, kind.x * strength * patchy * (.12 + .88 * lee));
-    out.by += away * (out.wave.y * flap(out.wave.x) + kind.w * strength * (lee - .22));
+    let phase = along - kind.z + 1.2 * limb + 3. * eddy.y;
+    out.wave = vec2f(phase, kind.x * strength * (.25 + 1.5 * eddy.x) * (.12 + .88 * lee));
+    out.by += away * (out.wave.y * flap(out.wave.x) + kind.w * strength * (lee - .22) * (.7 + .6 * eddy.z));
     return out;
 }
