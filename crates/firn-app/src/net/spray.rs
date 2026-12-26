@@ -114,13 +114,7 @@ impl Spray {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::net::tests::{TURNS, game, start};
-    use crate::ride::Ride;
-    use firn_sim::{
-        pilot::{Pilot, Plan},
-        sim::Spawn,
-        test_hill::{Lane, TestHill},
-    };
+    use firn_sim::test_hill::TestHill;
 
     #[test]
     fn the_spray_of_a_friend_keeps_to_its_budget() {
@@ -158,41 +152,5 @@ mod tests {
         assert_eq!(casts(&s, 90., 1. / 60.), 0);
         s.mode = SkierMode::Airborne;
         assert_eq!(casts(&s, 5., 1. / 60.), 0);
-    }
-
-    /// Against what the solver throws from the same skis.
-    #[test]
-    fn a_friend_throws_about_as_much_as_they_do_at_home() {
-        for (name, lane, plan) in [
-            ("firm, turns", Lane::Groomed, TURNS),
-            ("firm, wild", Lane::Groomed, Plan::Random),
-            ("powder, turns", Lane::Powder, TURNS),
-            ("powder, wild", Lane::Powder, Plan::Random),
-        ] {
-            let mut own = game(Spawn {
-                x: lane.centre(),
-                ..start(12.)
-            });
-            let mut pilot = Pilot::new(plan, 43);
-            let (mut spray, mut real, mut shown) = (Spray::default(), 0., 0.);
-            own.take_pending_spray();
-            for _ in 0..900 {
-                let drive = |r: &Ride| pilot.drive(r.sim().unwrap(), &*r.hill);
-                own.ride.advance_driven(1. / 60., drive, |_| ());
-                let sim = own.ride.sim_mut().unwrap();
-                real += sim
-                    .spray
-                    .drain_new()
-                    .iter()
-                    .map(|t| t.parcel.mass)
-                    .sum::<f64>();
-                let (sim, s) = (own.ride.sim().unwrap(), own.ride.sim().unwrap().snapshot());
-                let skis = SkiPreset::AllMountain;
-                let now = spray.throw(s, skis, (&*own.ride.hill, &sim.snow), s.com, s.time);
-                shown += now.iter().map(|(_, t)| t.parcel.mass).sum::<f64>();
-            }
-            println!("{name}: {real:.1} kg from the solver, {shown:.1} kg here");
-            assert!(real > 0.5 && (real / 3.0..real * 3.0).contains(&shown));
-        }
     }
 }

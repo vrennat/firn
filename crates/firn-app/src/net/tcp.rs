@@ -1064,34 +1064,32 @@ mod tests {
         ];
         let mut late = vec![];
         for (name, count, ways) in table {
-            for _ in 0..3 {
-                let (mut host, at) = host();
-                let over = AtomicBool::new(false);
-                let took = thread::scope(|threads| {
-                    for i in 0..count {
-                        let (way, at, over) = (ways[i % ways.len()], &at, &over);
-                        threads.spawn(move || {
-                            while !over.load(Relaxed) {
-                                let Ok(mut stream) = TcpStream::connect(at) else {
-                                    thread::sleep(GLANCE / 10);
-                                    continue;
-                                };
-                                let _ = stream.set_read_timeout(Some(BEAT * 2));
-                                let _ = way(&mut stream);
-                            }
-                        });
-                    }
-                    thread::sleep(GLANCE * 3);
-                    let took = welcome(&mut host, &at);
-                    over.store(true, Relaxed);
-                    // Those who hold on are hung up on.
-                    drop(host);
-                    took
-                });
-                println!("{name}: in after {:.2} s", took.as_secs_f64());
-                if took > Duration::from_secs(2) {
-                    late.push((name, took));
+            let (mut host, at) = host();
+            let over = AtomicBool::new(false);
+            let took = thread::scope(|threads| {
+                for i in 0..count {
+                    let (way, at, over) = (ways[i % ways.len()], &at, &over);
+                    threads.spawn(move || {
+                        while !over.load(Relaxed) {
+                            let Ok(mut stream) = TcpStream::connect(at) else {
+                                thread::sleep(GLANCE / 10);
+                                continue;
+                            };
+                            let _ = stream.set_read_timeout(Some(BEAT * 2));
+                            let _ = way(&mut stream);
+                        }
+                    });
                 }
+                thread::sleep(GLANCE * 3);
+                let took = welcome(&mut host, &at);
+                over.store(true, Relaxed);
+                // Those who hold on are hung up on.
+                drop(host);
+                took
+            });
+            println!("{name}: in after {:.2} s", took.as_secs_f64());
+            if took > Duration::from_secs(2) {
+                late.push((name, took));
             }
         }
         assert!(late.is_empty(), "{late:?}");

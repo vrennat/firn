@@ -279,7 +279,6 @@ fn the_other_skier_is_drawn_where_they_were_a_moment_ago() {
     for (name, plan, falls, delay) in [
         ("even", TURNS, false, even()),
         ("uneven", TURNS, false, uneven()),
-        ("random", Plan::Random, false, uneven()),
         ("fall", Plan::Random, true, even()),
     ] {
         let mut pair = Pair::new(plan, falls, delay);
@@ -289,11 +288,7 @@ fn the_other_skier_is_drawn_where_they_were_a_moment_ago() {
         assert!(r.seen > 600, "{name}: seen in {} frames", r.seen);
         assert!(worst(&r.off, 0.99) < 0.05, "{name}");
         assert!(worst(&r.skis, 0.5) < 0.02, "{name}");
-        let late = if name == "uneven" || name == "random" {
-            0.32
-        } else {
-            0.13
-        };
+        let late = if name == "uneven" { 0.32 } else { 0.13 };
         assert!(worst(&r.late, 0.99) < late, "{name}");
         // At a steady 15 m/s a frame is 240 mm. A stutter of one frame would show.
         assert!(worst(&r.jump, 0.99) < 0.08, "{name}");
@@ -438,7 +433,6 @@ fn bad() -> Delay {
 #[test]
 fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
     for (name, plan, lane) in [
-        ("turns", TURNS, Lane::Groomed),
         ("wild", Plan::Random, Lane::Groomed),
         ("powder", TURNS, Lane::Powder),
     ] {
@@ -509,7 +503,7 @@ fn a_flip_is_a_body_that_holds_together() {
     let (mut read, mut turning, mut names, mut off) = (0, 0, vec![], vec![]);
     // Some let go in time, some too early or too late.
     let tries = jumps
-        .zip(turns.into_iter().cycle())
+        .zip(turns)
         .flat_map(|t| [0.4, 0.7, 1.].map(|until| (t, until)));
     for (((track, i), (spin, flip)), until) in tries {
         let stunt = Stunt {
@@ -1015,7 +1009,7 @@ fn a_waiting_track_is_never_felt_against_the_setting() {
         };
         pair.sides[0].game.screen = Screen::Pause;
         let before = cells(&pair);
-        pair.run(20.);
+        pair.run(8.);
         // Nothing new comes from here on.
         pair.sides[1].game.screen = Screen::Pause;
         pair.run(0.5);

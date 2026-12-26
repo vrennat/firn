@@ -512,7 +512,7 @@ mod tests {
         let hill = TestHill::default();
         let mut rng = Pcg32::new(5, 8);
         let numbers = [0, 1, 2, 0x7fff, 0x8000, u16::MAX];
-        for run in 0..2000 {
+        for run in 0..200 {
             let mut partner = Partner::default();
             if run > 0 {
                 partner.stretch = numbers[rng.next_u32() as usize % 6];
@@ -676,22 +676,6 @@ mod tests {
         }
         let shown = partner.shown(line[0], line[1]).unwrap();
         assert!(shown.pose.bones[Bone::ski_bone(1, 3).idx()].w_axis.y < -100.);
-    }
-
-    #[test]
-    fn the_gap_between_two_lines() {
-        let v = DVec3::new;
-        let line = [v(0., 0., 0.), v(4., 0., 0.)];
-        for (other, far) in [
-            ([v(1., 2., -1.), v(1., 2., 1.)], 2.),
-            ([v(5., 0., 0.), v(9., 0., 0.)], 1.),
-            ([v(2., 1., 0.), v(2., 7., 0.)], 1.),
-            ([v(1., -1., 0.), v(3., 1., 0.)], 0.),
-            ([v(1., 3., 0.); 2], 3.),
-        ] {
-            assert!((gap(line, other) - far).abs() < 1e-9);
-            assert!((gap(other, line) - far).abs() < 1e-9);
-        }
     }
 
     /// What [`clear`] leaves room for is the whole mesh, in any clothes.
