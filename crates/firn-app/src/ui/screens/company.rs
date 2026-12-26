@@ -29,7 +29,7 @@ pub(super) fn paint(ctx: &egui::Context, theme: &UiTheme, session: &GameSession,
         let galley = painter.layout_no_wrap(text, font, theme.text_primary());
         let rect = align.anchor_size(at, galley.size());
         let plate = rect.expand2(vec2(5.0, 2.5) * scale);
-        painter.rect_filled(plate, 3.0 * scale, Color32::from_black_alpha(110));
+        painter.rect_filled(plate, 3.0 * scale, theme.panel_bg());
         painter.galley(rect.min, galley, Color32::WHITE);
         rect
     };

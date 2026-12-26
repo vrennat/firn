@@ -95,8 +95,8 @@ pub(super) fn draw_skiing(
                 pos2(rect.left() + 22.0 * scale, cy),
                 Align2::LEFT_CENTER,
                 weather,
-                FontId::proportional(9.8 * scale),
-                theme.text_muted(),
+                FontId::proportional(10.2 * scale),
+                Color32::from_rgb(204, 226, 248),
             );
             if wind_speed >= 0.5 {
                 let speed_txt = session.settings.units.speed_text(wind_speed);
@@ -350,11 +350,26 @@ pub(super) fn draw_skiing(
     // About 90 m on the mountain, and 10 m on the narrow test hill.
     let near = 0.028 * (map.max_x - map.min_x);
     if room < near && session.last_snapshot.mode != SkierMode::Crashed {
-        fg.text(
+        let msg = "EDGE OF THE MAP  -  TURN BACK";
+        let galley = fg.layout_no_wrap(
+            msg.to_owned(),
+            FontId::proportional(18.0 * scale),
+            theme.accent_warm(),
+        );
+        let box_rect = Rect::from_center_size(
             pos2(screen.center().x, screen.top() + 84.0 * scale),
-            Align2::CENTER_CENTER,
-            "EDGE OF THE MAP  -  TURN BACK",
-            FontId::proportional(20.0 * scale),
+            vec2(galley.size().x + 44.0 * scale, 36.0 * scale),
+        );
+        paint_slant_rect(
+            &fg,
+            box_rect,
+            theme.slant * 0.6 * scale,
+            theme.panel_bg(),
+            Stroke::new(1.8 * scale, theme.accent_warm()),
+        );
+        fg.galley(
+            box_rect.center() - galley.size() * 0.5,
+            galley,
             theme.accent_warm(),
         );
     }

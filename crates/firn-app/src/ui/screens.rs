@@ -124,7 +124,7 @@ fn paint_fps(ctx: &egui::Context, theme: &UiTheme, fps: f32, scale: f32) {
     painter.rect_filled(
         Rect::from_min_size(at, galley.size()).expand(3.0 * scale),
         2.0 * scale,
-        Color32::from_black_alpha(150),
+        theme.panel_bg(),
     );
     painter.galley(at, galley, Color32::WHITE);
 }
