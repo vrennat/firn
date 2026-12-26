@@ -32,7 +32,8 @@ objcopy --add-gnu-debuglink="dist/$name.debug" "$binary"
 if ldd "$binary" | grep "not found"; then
     exit 1
 fi
-glibc=$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+# Functions marked `w` are used only where they are there.
+glibc=$(objdump -T "$binary" | grep -v ' w  ' | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
 
 cat > "$bundle/README" <<END
 Firn $version ($(date +%Y.%m.%d), $FIRN_COMMIT)
