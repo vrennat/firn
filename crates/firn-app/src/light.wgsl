@@ -41,6 +41,20 @@ fn field(p: vec2f) -> vec4f {
     return textureSampleLevel(grains, bilinear, (floor(p) + .5 + f * f * (3. - 2. * f)) / 512., 0, 0.);
 }
 
+// Follows the long thin ground under a pixel, for the sheets of relief.rs.
+@group(0) @binding(10) var along: sampler;
+const DRIFT=1;
+const CARVED=2;
+const HOLLOW=3;
+const GRAIN=4;
+const CRAG=5;
+// Rise per metre across and along, height and patches of one sheet, `side` m wide.
+// Read a little softer than the pixels are, or the finest lines crawl at speed.
+fn sheet(layer: i32, side: f32, at: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+    let k = 1.4 / side;
+    return 2. * (textureSampleGrad(grains, along, at / side, layer, dx * k, dy * k) - 128. / 255.);
+}
+
 // How many times the mean wind `frame.look.yz` blows at a point, from the camera in
 // world axes. The same gusts push the skier: see `Air::at` in firn-sim. Multiply
 // distances and forces by it, never a rate that is multiplied by the time.
@@ -268,71 +282,76 @@ fn cloudShade(p:vec3f)->f32{
     return 1.-.44*(1.-frame.sun.w)*smoothstep(.92,1.28,f);
 }
 
-// Blend the two vertical projections of a cliff. Choosing the plane by its
-// facing rather than a fixed compass bearing keeps the scale in metres on
-// both sides of a couloir. Blend the samples so the strata stay put.
-fn cliffBlend(n:vec3f)->f32{
-    let xy=n.z*n.z;
-    return smoothstep(.04,.96,xy/max(xy+n.x*n.x,.0001));
-}
-fn cliffField(w:vec3f,xy:f32)->vec4f{
-    let a=field(w.zy+vec2f(17.8,51.6));
-    let b=field(w.xy);
-    return mix(a,b,xy);
+// A face of rock as its beds, joints and gullies shape it.
+struct Crag {
+    n: vec3f,
+    // How far it sticks out, and the colour of the bed, about 0.
+    high: f32,
+    tone: f32,
 }
 
-// At landscape scale, slope controls where snow can settle. Dipping
-// strata form ledges across the face. Sparse joints interrupt the bands
-// without using the close-up grain map or sampling individual rocks.
-fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f)->vec3f{
-    if n.y>.92 {return snow;}
-    let q=vec2f(.92*w.x+.39*w.z,w.y+.13*w.x-.07*w.z);
-    let dist=length(w-frame.eye.xyz);
-    let close=1.-smoothstep(410.,1420.,dist);
-    let resolved=1.-smoothstep(3800.,9500.,dist);
-    // The same bands that read as ledges up close turn to stripes and
-    // crawl over a peak kilometres away. Leave only the broad spurs there.
-    let wall=field(w.xz*.0048 + .0007*w.y);
-    let fold=mix(wall.z,field(w.xz*.013).x,resolved);
-    let plane=cliffBlend(n);
-    let tilted=vec3f(w.x,q.y,w.z);
-    let seam=mix(wall.w,cliffField(tilted*vec3f(.038,.057,.038)+fold,plane).y,close);
-    let tilt=q.y+8.*fold+3.*seam;
-    let crossBed=vec3f(w.x+.25*w.y,tilt,w.z-.23*w.y);
-    let jointPlane=vec3f(w.x-.19*w.y,w.y,w.z+.21*w.y);
-    var chip=0.;
-    var cleft=0.;
-    if close>0. {
-        let fissure=cliffField(jointPlane*vec3f(.56,.22,.56),plane).z;
-        let strata=cliffField(crossBed*vec3f(.52,.84,.52)+fissure*.42,plane).w;
-        chip=close*(.57*strata+.43*fissure-.5);
-        cleft=close*(1.-smoothstep(.016,.13,abs(fissure-.51)))*smoothstep(.27,.66,strata);
+// The same sheet at four sizes, from whole walls to what a hand can hold. Beds dip
+// and fold as they do in the ground, the same way on every side of a mountain. The
+// sheet hangs on the two upright planes, so nothing runs down the face in streaks.
+fn crag(w: vec3f, n: vec3f, dx: vec3f, dy: vec3f) -> Crag {
+    const SIDES = array<f32, 4>(1510., 263., 43., 6.7);
+    const STEEP = array<f32, 4>(1.7, 1.9, 1.4, 1.2);
+    const TONES = array<f32, 4>(.55, .75, .55, .35);
+    let dip = vec3f(.13, 1., -.09);
+    let fold = 34. * sin(w.x * .0031 + 1.4 * sin(w.z * .0017)) + 21. * sin(w.z * .0043 + w.x * .0011);
+    let up = dot(w, dip) + fold;
+    let ux = dot(dx, dip);
+    let uy = dot(dy, dip);
+    let thin = min(length(dx), length(dy));
+    // Which way each plane faces keeps the scale in metres round a couloir.
+    let k = smoothstep(.33, .67, n.z * n.z / max(n.x * n.x + n.z * n.z, .0001));
+    var rise = vec3f(0.);
+    var out = Crag(n, 0., 0.);
+    for (var i = 0; i < 4; i++) {
+        if thin > SIDES[i] * .06 {continue;}
+        var s = vec4f(0.);
+        if k > 0. {
+            let c = sheet(CRAG, SIDES[i], vec2f(w.x, up), vec2f(dx.x, ux), vec2f(dy.x, uy));
+            rise += k * STEEP[i] * vec3f(c.x, c.y, 0.);
+            s += k * c;
+        }
+        if k < 1. {
+            let c = sheet(CRAG, SIDES[i], vec2f(w.z + 311., up), vec2f(dx.z, ux), vec2f(dy.z, uy));
+            rise += (1. - k) * STEEP[i] * vec3f(0., c.y, c.x);
+            s += (1. - k) * c;
+        }
+        out.high += .6 * s.z;
+        out.tone += TONES[i] * s.w;
     }
-    let bed=mix(wall.y,cliffField(crossBed*vec3f(.124,.19,.124)+.30*chip,plane).z,close);
-    let joint=mix(wall.x,cliffField(jointPlane*vec3f(.21,.061,.21)+.40*seam,plane).w,close);
-    let shelf=smoothstep(.48,.69,bed)*smoothstep(.31,.73,seam);
-    // At a distance snow collects in long gullies between exposed ribs.
-    // Use a separate scale from the fine bedding on the playable slopes.
-    // Tilted beds cut across vertical fractures. Keep a broad octave
-    // behind the tree line and retire small cracks on the outer range.
-    let strike=vec2f(.78*w.x-.63*w.z,w.y-.19*w.x+.06*w.z);
-    let gully=field(strike*vec2f(.0075,.0021) + wall.xz*.84);
-    let spur=field(vec2f(q.x-.22*w.y,strike.y)*vec2f(.016,.004)+.93*gully.yz);
-    let flakes=field(vec2f(strike.x*.018,q.y*.029) + spur.zy*.58);
-    let flute=1.-smoothstep(.014,.26,abs(spur.x-.5));
-    let teeth=mix(.5,flakes.z,1.-smoothstep(5600.,17500.,dist));
-    let pitch=(1.-close)*smoothstep(.075,.31,1.-n.y);
-    let rib=pitch*(.25*(gully.x-.5)+.28*(spur.y-.52)+.24*(teeth-.53)+.086*(flute-.51));
-    let settle=n.y+.19*(fold-.5)+.12*(seam-.5)+.096*shelf+.146*(joint-.5)+.14*chip;
-    let cover=smoothstep(.595,.721,settle-.047*close+rib-.086*(1.-close));
-    let grain=.34*seam+.33*bed+.33*joint+.23*chip+.34*pitch*(teeth-.5);
-    let stone=mix(vec3f(.034,.049,.068),vec3f(.285,.213,.159),grain);
-    let bevel=(.49+.42*smoothstep(.27,.66,bed)+.33*joint+.62*chip)*(1.-.34*cleft);
-    let bounce=frame.ambient.rgb*(.94+.65*n.y);
-    let key=frame.direct.rgb*lit*(.21+.96*saturate(dot(n,frame.sun.xyz)));
-    let facets=pitch*(.49*(gully.z-.5)+.34*(spur.w-.5)+.28*(teeth-.5)-.24*flute);
-    let face=mix(stone*bevel*(bounce+key)*(1.+facets),snow*(1.+.19*chip+.52*facets),cover);
-    return mix(face,snow,smoothstep(.81,.92,n.y));
+    out.n = normalize(n - rise + n * dot(n, rise));
+    return out;
+}
+
+// What the sun and the sky leave of the colour of the rock.
+fn stone(c: Crag) -> vec3f {
+    let warm = saturate(.42 + .62 * c.tone + .16 * c.high);
+    return mix(vec3f(.040, .052, .070), vec3f(.265, .212, .170), warm) * clamp(.86 + .55 * c.high, .30, 1.35);
+}
+
+// How much snow holds on a face, 0 to 1: all of it where it is flat enough, and
+// further up only on the ledges and in the gullies. `n` is the face without its rock,
+// and `blown` how much less stays where the wind has a whole range to itself.
+fn held(c: Crag, n: vec3f, blown: f32) -> f32 {
+    let lies = .58 * n.y + .42 * c.n.y - .10 * c.high - blown;
+    return smoothstep(.575, .665, lies);
+}
+
+// The land beyond the reach of the snow under foot.
+fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f,blown:f32,dx:vec3f,dy:vec3f)->vec3f{
+    if n.y>.93 {return snow;}
+    let c=crag(w,n,dx,dy);
+    let facing=saturate(dot(c.n,frame.sun.xyz));
+    let bounce=frame.ambient.rgb*(.94+.65*c.n.y);
+    let key=frame.direct.rgb*lit*(.10+1.02*facing);
+    // Snow on a rough face takes the light of the rock below it.
+    let soft=1.+.55*lit*(facing-saturate(dot(n,frame.sun.xyz)))+.10*c.high;
+    let face=mix(stone(c)*(bounce+key),snow*soft,held(c,n,blown));
+    return mix(face,snow,smoothstep(.86,.93,n.y));
 }
 
 fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
@@ -433,6 +452,8 @@ fn sunlight(p: vec3f, n: vec3f) -> f32 {return softSunlight(p,n,0.);}
 // about the 5 cm the walls themselves are good for.
 fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {
     let baked=terrainLight(p);
+    // In the shade of the mountain no nearer shadow can show.
+    if baked<=0. {return 0.;}
     let ndl=saturate(dot(n,frame.sun.xyz));
     let slopeScale=.45+.85*(1.-ndl*ndl);
     var illumination=0.;

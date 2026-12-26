@@ -1,4 +1,4 @@
-//! The small shapes of untouched snow, worked out once at the start as four
+//! The small shapes of untouched snow and of rock, worked out once at the start as
 //! sheets that repeat without a seam. Each holds its rise per metre across and
 //! along the wind, its height, and which of its patches stand out. Averages of
 //! averages and a sampler that follows the long thin ground under a pixel keep
@@ -8,9 +8,9 @@ use crate::render::Gpu;
 use wgpu::*;
 
 const N: usize = 512;
-/// Drifts, wind carving, hollows and grains, as `DRIFT` to `GRAIN` in snow.wgsl.
+/// Drifts, wind carving, hollows, grains and rock, as `DRIFT` to `CRAG` in light.wgsl.
 /// They lie behind the layer of random numbers that `field` in light.wgsl reads.
-const SHEETS: [fn(f32, f32) -> [f32; 2]; 4] = [drift, carved, hollow, grain];
+const SHEETS: [fn(f32, f32) -> [f32; 2]; 5] = [drift, carved, hollow, grain, crag];
 
 /// Random bits for a corner of a lattice.
 fn bits(x: i32, y: i32, seed: i32) -> u32 {
@@ -107,6 +107,31 @@ fn grain(u: f32, v: f32) -> [f32; 2] {
     let h = rough(u, v, [11, 11], 5, 0.62, 131);
     let lumps = rough(u, v, [23, 23], 2, 0.5, 151);
     [h + 0.5 * smooth(0.15, 0.55, lumps), lumps]
+}
+
+/// A face of rock, across and up: beds that stick out by different amounts and so
+/// leave ledges, broken by joints that do not line up, and cut by gullies.
+fn crag(u: f32, v: f32) -> [f32; 2] {
+    const BEDS: i32 = 13;
+    let wander = rough(u, v, [3, 3], 3, 0.5, 171);
+    let b = (v + 0.030 * wander) * BEDS as f32;
+    let (bed, f) = (b.floor() as i32, b - b.floor());
+    // How far a bed sticks out here, block by block.
+    let out = |bed: i32| {
+        let i = bed.rem_euclid(BEDS);
+        let blocks = 5 + (bits(i, 7, 181) % 6) as i32;
+        let x = (u + 0.02 * wander) * blocks as f32 + corner(i, 3, 182);
+        let (j, g) = (x.floor() as i32, x - x.floor());
+        let block = |j: i32| corner(j.rem_euclid(blocks), i, 183);
+        let face = block(j) + (block(j + 1) - block(j)) * smooth(0.86, 1., g);
+        [0.55 * corner(i, 11, 184) + 0.45 * face, corner(i, 5, 185)]
+    };
+    let (this, next) = (out(bed), out(bed + 1));
+    let t = smooth(0.74, 1., f);
+    let gully = waves(u + 0.03 * wander, v, 7, 3, 191).abs().min(0.4);
+    let h =
+        this[0] + (next[0] - this[0]) * t + 0.5 * gully + 0.42 * rough(u, v, [9, 11], 5, 0.55, 195);
+    [h, this[1] + (next[1] - this[1]) * t + 0.35 * wander]
 }
 
 /// Heights of a sheet to rises per side, height and patches. Rises have a mean

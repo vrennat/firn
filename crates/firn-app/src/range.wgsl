@@ -36,6 +36,6 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
     let diffuse=saturate(dot(n,key)*1.13);
     let bounce=select(vec3f(.104,.226,.448),frame.ambient.rgb,frame.head.w>0.)*(.70+.49*n.y);
     let snow=bounce+vec3f(1.03,1.,.97)*sun*(.09+.91*diffuse)*frame.direct.rgb;
-    let c=alpineFace(w,n,sun,snow);
+    let c=alpineFace(w,n,sun,snow,.045,dpdx(s.p),dpdy(s.p));
     return vec4f(rangeAir(s.p,c,n),1.);
 }
