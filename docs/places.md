@@ -32,8 +32,9 @@ Four things decide whether a place earns its spot:
 | 9 | Plumb Line | Mountain | Long, straight couloirs between towers | Granite walls of the Alps (real ground) | Built |
 
 Built besides these: Splitstone, Sawtooth (mountains), Cinderbank, Supernova,
-Timberyard and Sidetrack (parks) — 15 places in total. Earlier duplicate and
-experimental places (including Switchyard, Big Top and Slow Thunder) were retired.
+Skyline, Rollercoaster, Timberyard and Sidetrack (parks), 17 places in total. Earlier
+duplicate and experimental places (including Switchyard, Big Top and Slow Thunder)
+were retired.
 
 `park`, `grinds` and `half-pipe` own the shape of places 5 and 6. This list only
 counts them and passes on ideas.
