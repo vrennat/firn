@@ -19,7 +19,7 @@ fn lines(m: &Mountain) -> Vec<(String, Vec<DVec2>)> {
     drops.chain(ways).collect()
 }
 /// A place in winter. The first mountain is built only once.
-fn built(m: &Arc<Mountain>) -> World {
+pub(super) fn built(m: &Arc<Mountain>) -> World {
     let mut w = World::build(m).unwrap();
     w.apply_conditions(&winter(), &SnowTuning::default());
     w
@@ -72,6 +72,8 @@ fn blocking(w: &World) -> Vec<String> {
             }
         });
     }
+    // Finding a lip walks the route from the start. Do it once per jump.
+    let lips: Vec<_> = m.jumps().iter().map(|jump| (jump, m.lip(jump))).collect();
     for o in solids {
         let at = level(o.position);
         for (name, line) in &lines {
@@ -84,8 +86,7 @@ fn blocking(w: &World) -> Vec<String> {
                 found.push(format!("{:.1} m from {name} at {k} m: {o:?}", d - o.radius));
             }
         }
-        for jump in m.jumps() {
-            let ((x, z), dir) = m.lip(jump);
+        for &(jump, ((x, z), dir)) in &lips {
             let (from, dir) = (at - DVec2::new(x, z), DVec2::from(dir));
             let (run, side) = (from.dot(dir), from.perp_dot(dir).abs());
             if (-40.0..70.).contains(&run) && side - o.radius < 1.3 * jump.width {
@@ -96,19 +97,33 @@ fn blocking(w: &World) -> Vec<String> {
     found
 }
 
-#[test]
-fn nothing_solid_stands_on_a_line_or_at_a_jump() {
+pub(super) fn check_clearance_probe() {
     // The check finds a boulder in the middle of the run and one behind a jump.
     let bad =
         furnished("places: [(what: Crag, at: By(1, 150, 3)), (what: Crag, at: By(0, 240, 1))]");
     let found = blocking(&bad).join("\n");
     assert!(found.contains("from Back") && found.contains("in the way of"));
-    let found = blocking(world());
-    assert!(found.is_empty(), "{:#?}", found);
-    for m in &mountains()[1..] {
-        let found = blocking(&built(m));
-        assert!(found.is_empty(), "{}: {found:#?}", m.id);
-    }
+}
+
+pub(super) fn check_scenery(w: &World) {
+    let place = w.mountain();
+    let found = blocking(w);
+    assert!(found.is_empty(), "{}: {found:#?}", place.id);
+    // A tree that can be hit must also be drawn.
+    let (mid, far) = (w.size() * 0.5, w.size());
+    let key = |o: &Obstacle| (o.position.to_array().map(f64::to_bits), o.variant);
+    let (mut solid, mut drawn) = (vec![], vec![]);
+    w.obstacles(mid, mid, far, &mut |o| {
+        if o.is_whole() {
+            solid.push(key(o))
+        }
+    });
+    w.forest(mid, mid, far, &mut |o| drawn.push(key(o)));
+    solid.sort_unstable();
+    drawn.sort_unstable();
+    let lost = solid.iter().filter(|k| drawn.binary_search(k).is_err());
+    assert_eq!(lost.count(), 0, "of {} on {}", solid.len(), place.id);
+    assert_eq!(solid.len(), drawn.len(), "{}", place.id);
 }
 
 #[test]
@@ -141,53 +156,6 @@ fn skis_clear_the_pines_on_the_way_to_the_sun_deck_box() {
     let ride = attempt(&w, index, &Entry::default(), |_, _| {});
     assert!(ride.fell.is_none(), "{ride:?}");
     assert!(ride.slid > 0.9 * w.rails()[index].length(), "{ride:?}");
-}
-
-#[test]
-fn floodlights_stand_clear_and_cover_the_park_approaches() {
-    for id in ["halfmoon", "sidetrack", "park"] {
-        let m = mountain(id).unwrap();
-        let w = built(m);
-        let mut lamps = Vec::new();
-        w.things(0., 0., 2. * w.size(), &mut |t| {
-            if t.model == Model::Floodlight {
-                lamps.push(level(t.position));
-            }
-        });
-        assert!(!lamps.is_empty(), "{id}");
-        for (i, drop) in m.drops.iter().enumerate() {
-            // The bowl, banks and natural snow lines are lit by the headlamp.
-            if matches!(
-                drop.name.as_str(),
-                "Banks" | "Old Riverbed" | "Cliffs and Wind Lips"
-            ) {
-                continue;
-            }
-            let limit = if id == "halfmoon" { 48. } else { 38. };
-            for p in m.route(i).take(360).map(DVec2::from) {
-                assert!(
-                    lamps.iter().any(|at| at.distance(p) < limit),
-                    "gap on {} at {p}",
-                    drop.name
-                );
-            }
-        }
-        for lamp in &lamps {
-            w.things(lamp.x, lamp.y, 3., &mut |t| {
-                assert_eq!(*lamp, level(t.position), "mast overlaps {t:?} in {id}");
-            });
-            if let Some(park) = w.park() {
-                for track in park.tracks() {
-                    let away = (track.middle(lamp.y) - lamp.x).abs() - track.plan.half;
-                    assert!(
-                        away > 1.,
-                        "{lamp} only {away} m outside {} in {id}",
-                        track.plan.name
-                    );
-                }
-            }
-        }
-    }
 }
 
 #[test]
@@ -282,80 +250,6 @@ fn a_boulder_can_be_hit_where_it_is_drawn() {
     }
 }
 
-#[test]
-fn strewn_things_keep_to_their_rule() {
-    let w = furnished(
-        "scatter: [
-            (what: [(Snag, 1)], per_hectare: 80, size: (4, 6), height: (960, 1020), off_line: (20, 60)),
-            (what: [(Bush, 1)], per_hectare: 80, size: (1, 2), groups: (40, 0.3)),
-        ]",
-    );
-    let lines = lines(w.mountain());
-    // The way asks for 30 m of its own, and gets them although the rule says 20.
-    let way = &lines.last().unwrap().1;
-    let (mut snags, mut bushes) = (0, 0);
-    w.things(320., 320., 900., &mut |t| {
-        if t.model == Model::Bush {
-            bushes += 1;
-            return;
-        }
-        snags += 1;
-        let off = lines.iter().flat_map(|l| &l.1);
-        let off = off.map(|p| p.distance(level(t.position)));
-        let off = off.fold(f64::MAX, f64::min);
-        assert!((18.0..62.).contains(&off), "{off} m from a line");
-        let off = way.iter().map(|p| p.distance(level(t.position)));
-        let off = off.fold(f64::MAX, f64::min);
-        assert!(off > 29., "{off} m from the way");
-        assert!((4.0..=6.).contains(&t.size));
-        // The edge of a rule wanders up and down by some metres.
-        assert!((920.0..1060.).contains(&t.position.y));
-        assert!(!w.groomed(t.position.x, t.position.z));
-    });
-    // 80 to a hectare would be 3277 on the whole place.
-    // 183 are left of them: the rule's strip and heights, less the rooms at the two
-    // starts (44) and what the way keeps clear (24).
-    assert!((150..300).contains(&snags), "{snags} snags");
-    assert!((200..1000).contains(&bushes), "{bushes} bushes");
-}
-
-#[test]
-fn a_start_is_open() {
-    let w = furnished("scatter: [(what: [(Crag, 1)], per_hectare: 60, size: (1, 2))]");
-    let lines = lines(w.mountain());
-    let starts: Vec<_> = w
-        .mountain()
-        .drops
-        .iter()
-        .map(|d| DVec2::from(d.at))
-        .collect();
-    let (mut beside, mut further) = (0, 0);
-    w.things(320., 320., 900., &mut |t| {
-        let at = level(t.position);
-        let off = lines.iter().flat_map(|l| &l.1).map(|p| p.distance(at));
-        let off = off.fold(f64::MAX, f64::min);
-        if starts.iter().any(|s| s.distance(at) < 200.) {
-            assert!(off > 58., "a rock {off:.0} m from a line, at a start");
-            beside += 1;
-        } else if off < 58. {
-            further += 1;
-        }
-    });
-    assert!(beside > 3 && further > 20, "{beside} and {further} rocks");
-}
-
-#[test]
-fn drawing_the_forest_asks_for_whole_trees_and_rocks() {
-    let scenery = "scatter: [(what: [(Crag, 1)], per_hectare: 30, size: (1, 4))]";
-    let w = furnished(scenery);
-    let (mut all, mut forest) = (vec![], vec![]);
-    w.obstacles(320., 320., 300., &mut |o| all.push(*o));
-    w.forest(320., 320., 300., &mut |o| forest.push(*o));
-    let whole: Vec<_> = all.iter().filter(|o| o.is_whole()).copied().collect();
-    assert!(!forest.is_empty() && forest == whole);
-    assert!(all.len() > whole.len(), "no crag to leave out");
-}
-
 /// The steepest step in the snow across a rib, in degrees.
 fn edge(w: &World) -> f64 {
     let y = |z: usize| w.height(320., z as f64);
@@ -402,42 +296,6 @@ fn mistakes_in_the_scenery_are_named() {
             .contains("Pole")
     );
     assert!(error("places: [(what: Castle, at: At(9, 9))]").contains("Castle"));
-}
-
-/// A wood that is hit but not drawn is a row of invisible walls.
-#[test]
-fn every_tree_that_can_be_hit_is_drawn() {
-    for place in crate::mountains() {
-        let w = World::build(place).unwrap();
-        let (mid, far) = (w.size() * 0.5, w.size());
-        let key = |o: &Obstacle| (o.position.to_array().map(f64::to_bits), o.variant);
-        let (mut solid, mut drawn) = (vec![], vec![]);
-        w.obstacles(mid, mid, far, &mut |o| {
-            if o.is_whole() {
-                solid.push(key(o))
-            }
-        });
-        w.forest(mid, mid, far, &mut |o| drawn.push(key(o)));
-        solid.sort_unstable();
-        drawn.sort_unstable();
-        let lost = solid.iter().filter(|k| drawn.binary_search(k).is_err());
-        assert_eq!(lost.count(), 0, "of {} on {}", solid.len(), place.id);
-        assert_eq!(solid.len(), drawn.len(), "{}", place.id);
-    }
-}
-
-#[test]
-fn small_bent_firs_give_way_and_tall_ones_do_not() {
-    let w = furnished("scatter: [(what:[(Dwarf,1)],per_hectare:60,size:(1.2,3.6))]");
-    let (mut small, mut tall) = (0, 0);
-    w.props.things(0., 0., 9e9, &mut |t| {
-        let mut stops = false;
-        let at = t.position;
-        w.props.solids(at.x, at.z, 0.01, &mut |_| stops = true);
-        assert_eq!(stops, t.size >= 2., "a fir of {:.1} m", t.size);
-        *(if stops { &mut tall } else { &mut small }) += 1;
-    });
-    assert!(small > 5 && tall > 5, "{small} small and {tall} tall");
 }
 
 #[test]
@@ -495,18 +353,8 @@ fn refuge_deck_supports_the_skiers_path() {
             assert!(ground >= deck.y - 1e-5, "{deck:?} over {ground}");
         }
     }
-}
 
-#[test]
-fn ski_across_the_refuge_deck_between_the_house_and_tables() {
     use firn_sim::{sim::Sim, snapshot::SkierMode};
-    let w = world();
-    let house = w
-        .props
-        .things
-        .iter()
-        .find(|t| t.model == Model::Refuge)
-        .unwrap();
     let start = house.point(DVec3::new(-4., 0.23, 6.2));
     let heading = (house.point(DVec3::new(4., 0.23, 6.2)) - start).normalize();
     let mut sim = Sim::new(

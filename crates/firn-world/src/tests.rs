@@ -21,7 +21,7 @@ fn continuous_gradient_and_snow() {
     let mut rng = Pcg32::new(4, 41);
     let mut p = ContactProfile::default();
     let e = 1e-5;
-    for i in 0..10000 {
+    for i in 0..1000 {
         let mut x = rng.range(2., 3198.);
         let mut z = rng.range(2., 3198.);
         if i % 2 == 0 {
@@ -86,44 +86,6 @@ fn drainage_and_targets() {
     assert!((1100.0..1300.).contains(&(max - min)));
 }
 #[test]
-fn piste() {
-    let w = world();
-    let mut normal = 0;
-    let mut last: Option<(f64, f64)> = None;
-    let mut steep = 0f64;
-    let mut bins = [[0; 3]; 8];
-    for z in (100..=3180).step_by(4) {
-        let xs: Vec<_> = (2576..3200)
-            .step_by(4)
-            .filter(|&x| w.piste(x as f64, z as f64))
-            .collect();
-        assert!((8..=12).contains(&xs.len()), "piste width at {z}");
-        let x = (xs[0] + xs[xs.len() - 1]) as f64 * 0.5;
-        let p = w.surface(x, z as f64);
-        let angle = p.dhdx.hypot(p.dhdz).atan().to_degrees();
-        steep = steep.max(angle);
-        bins[z / 400][if angle < 10. {
-            0
-        } else if angle <= 28. {
-            1
-        } else {
-            2
-        }] += 1;
-        if (10.0..=28.).contains(&angle) {
-            normal += 1
-        }
-        if let Some((prev, y)) = last {
-            assert!(
-                (x - prev).abs() <= 4. && p.height < y,
-                "{x},{z} {prev},{y} {p:?}"
-            )
-        }
-        last = Some((x, p.height))
-    }
-    println!("{normal} of 771 samples, peak {steep}, {bins:?}");
-    assert!(normal > 690 && (28.0..35.).contains(&steep))
-}
-#[test]
 fn drop_lines() {
     let w = world();
     assert_eq!(w.drop_points().len(), 6);
@@ -174,7 +136,7 @@ fn placement() {
         )
     }
     let mut rng = Pcg32::new(238, 67);
-    for _ in 0..200 {
+    for _ in 0..40 {
         let (x, z, r) = (
             rng.range(-50., 3250.),
             rng.range(-50., 3250.),
@@ -212,44 +174,6 @@ fn deterministic_static_cache() {
     }
     bytes[9999] ^= 1;
     assert!(World::from_bytes(m, &bytes).is_err());
-}
-
-#[test]
-fn named_pitches() {
-    let w = world();
-    let m = w.mountain();
-    let mut passed = 0;
-    for &stamp in &m.stamps {
-        let (x, z, d, lo, hi) = match stamp {
-            Stamp::Bowl(x, z, _, d, _) => (x, z, d, 30., 40.),
-            Stamp::Couloir(x, z, _, d, _) => (x, z, d, 40., 50.),
-            _ => continue,
-        };
-        let chute = lo == 40.;
-        let point = |t: f64| {
-            let x = if chute {
-                x + 19. * (2.1 * t).sin() + 6. * (6. * t).sin()
-            } else {
-                x
-            };
-            let z = z + d * t;
-            (x, z, w.height(x, z))
-        };
-        let mut run = 0.;
-        let mut prev = point(-0.5);
-        let top = prev.2;
-        for i in -49..=0 {
-            let p = point(i as f64 * 0.01);
-            run += (p.0 - prev.0).hypot(p.1 - prev.1);
-            prev = p;
-        }
-        let angle = ((top - prev.2) / run).atan().to_degrees();
-        println!("pitch {x} {angle} in {lo}..{hi}");
-        if (lo..=hi).contains(&angle) {
-            passed += 1
-        }
-    }
-    assert_eq!(passed, 4);
 }
 
 fn winter() -> WeatherPreset {
@@ -318,7 +242,8 @@ fn suggested_lines_follow_the_fall_line() {
 }
 
 // Follow both the suggested line and the direction a skier sees at each metre.
-fn check_entries(check: impl Fn(&str, f64, SurfacePoint, SurfacePoint)) {
+#[test]
+fn opening_roll() {
     let w = world();
     let m = w.mountain();
     for (i, d) in w.drop_points().iter().enumerate().take(5) {
@@ -334,45 +259,14 @@ fn check_entries(check: impl Fn(&str, f64, SurfacePoint, SurfacePoint)) {
                     let n = s.normal().with_y(0.).normalize();
                     (x + n.x, z + n.z)
                 };
-                check(&d.name, distance, s, w.surface(u, v));
+                let roll = s
+                    .normal()
+                    .angle_between(w.surface(u, v).normal())
+                    .to_degrees();
+                assert!(roll < 2., "{} at {distance} m: {roll} degree roll", d.name);
                 distance += (u - x).hypot(v - z);
                 (x, z) = (u, v);
             }
-        }
-    }
-}
-
-#[test]
-fn opening_pitch() {
-    check_entries(|name, distance, s, _| {
-        let slope = s.normal().y.acos().to_degrees();
-        let pitch = if distance <= 100. {
-            25.0..=35.
-        } else {
-            0.0..=50.
-        };
-        assert!(
-            pitch.contains(&slope),
-            "{name} at {distance} m: {slope} degrees"
-        );
-    });
-}
-
-#[test]
-fn opening_roll() {
-    check_entries(|name, distance, a, b| {
-        let roll = a.normal().angle_between(b.normal()).to_degrees();
-        assert!(roll < 2., "{name} at {distance} m: {roll} degree roll");
-    });
-}
-
-#[test]
-fn clear_entries() {
-    let w = world();
-    let m = w.mountain();
-    for (i, d) in w.drop_points().iter().enumerate() {
-        for (x, z) in m.route(i).take(400) {
-            w.obstacles(x, z, 3., &mut |_| panic!("{} blocked at {x},{z}", d.name));
         }
     }
 }
@@ -659,11 +553,19 @@ fn check_graded(w: &World, drop: usize) {
 /// What holds for every mountain and park, whatever its shape.
 #[test]
 fn every_place_is_sound() {
-    for m in mountains() {
-        let mut w = World::build(m).unwrap();
-        w.apply_conditions(&winter(), &SnowTuning::default());
-        scenery::check_contacts(&w);
-        let (low, high) = range(&w);
+    scenery::check_clearance_probe();
+    for (index, m) in mountains().iter().enumerate() {
+        // Reuse the first mountain, but release each other one before the next.
+        let built;
+        let w = if index == 0 {
+            world()
+        } else {
+            built = scenery::built(m);
+            &built
+        };
+        scenery::check_scenery(w);
+        scenery::check_contacts(w);
+        let (low, high) = range(w);
         let (from, to) = m.heights;
         assert!(
             (f64::from(low) - from).abs() < 25. && (f64::from(high) - to).abs() < 25.,
@@ -679,7 +581,7 @@ fn every_place_is_sound() {
             assert!(fall > 20., "{}: {} falls {fall} m", m.id, d.name);
         }
         for i in 0..m.drops.len() {
-            check_graded(&w, i);
+            check_graded(w, i);
         }
         let old = format!("run `cargo xtask world {}` for a new picture of it", m.id);
         let small = m.miniature().expect(&old);

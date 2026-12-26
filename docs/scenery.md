@@ -89,7 +89,7 @@ little below 0: only what is below 0 is drawn down to lower snow.
 - Drifts and ribs keep their edges under new snow. They fade out on pistes and in
   the opening of a drop, and leave a quarter of their height in the middle of a run.
 
-What you place by hand is up to you. `cargo test --release -p firn-world scenery`
+What you place by hand is up to you. `cargo test --locked -p firn-world --lib`
 names whatever is solid within 12 m of a line or in the way of a jump, and every
 place where a lift hangs low.
 
@@ -116,7 +116,7 @@ and both skis from tip to tail.
 stones, clumps of snow and branches against the shapes on the mountain.
 `hit_spans_and_spires_but_leave_space_above_and_below` skis into exposed parts
 and through the gaps around them.
-`every_tree_that_can_be_hit_is_drawn` checks that the forest draws its solids.
+`every_place_is_sound` checks that the forest draws its solids.
 
 ## Looking at it
 
