@@ -12,8 +12,8 @@ use crate::character::skeleton::Bone;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::PI;
 
-/// Bigger than life, to read from afar.
-const SIZE: f32 = 1.06;
+/// Adult head scale (~7.5 heads tall on the 1.80 m skier).
+const SIZE: f32 = 1.005;
 
 pub(super) struct Head {
     pub origin: Vec3,
@@ -26,16 +26,16 @@ impl Head {
         #[rustfmt::skip]
         let rows = [
             // y       z       side   front  back   square
-            (-0.053, 0.013, 0.026, 0.056, 0.050, 1.0),
-            (-0.044, 0.006, 0.040, 0.074, 0.058, 0.96),
-            (-0.024, 0.000, 0.055, 0.084, 0.070, 0.94),
-            (-0.006, 0.000, 0.062, 0.088, 0.079, 0.94),
-            ( 0.015, 0.000, 0.065, 0.087, 0.084, 0.98),
-            ( 0.050, 0.000, 0.072, 0.086, 0.094, 0.92),
-            ( 0.085, 0.000, 0.076, 0.091, 0.100, 0.94),
-            ( 0.120, 0.000, 0.076, 0.089, 0.100, 0.97),
-            ( 0.148, 0.000, 0.067, 0.076, 0.089, 1.0),
-            ( 0.170, 0.000, 0.048, 0.053, 0.065, 1.0),
+            (-0.053, 0.012, 0.025, 0.055, 0.051, 1.0),
+            (-0.044, 0.005, 0.039, 0.073, 0.059, 0.94),
+            (-0.024, 0.000, 0.053, 0.083, 0.071, 0.92),
+            (-0.006, 0.000, 0.059, 0.087, 0.080, 0.92),
+            ( 0.015, 0.000, 0.063, 0.086, 0.085, 0.95),
+            ( 0.050, 0.000, 0.070, 0.085, 0.094, 0.90),
+            ( 0.085, 0.000, 0.074, 0.090, 0.100, 0.93),
+            ( 0.120, 0.000, 0.074, 0.088, 0.100, 0.96),
+            ( 0.148, 0.000, 0.066, 0.075, 0.089, 1.0),
+            ( 0.170, 0.000, 0.047, 0.052, 0.065, 1.0),
             ( 0.183, 0.000, 0.022, 0.025, 0.030, 1.0),
         ];
         // Vary the cheeks and lower jaw with the chosen build. Leave
@@ -108,21 +108,20 @@ impl Head {
             p.z += 0.008 * band(0.024, 0.011) * pair(0.013, 0.006);
             p.z -= 0.0018 * band(0.018, 0.012) * pair(0.020, 0.005);
             p.z += 0.0017 * band(0.010, 0.013) * pair(0.005, 0.003);
-            // Cheekbones support the lower lid. Round the lid back into
-            // the socket so there is no gap at the corner in profile.
-            p.z += 0.007 * band(0.041, 0.034) * pair(0.043, 0.023);
-            p.z -= 0.009 * band(0.066, 0.023) * pair(0.031, 0.022);
-            p.z += 0.006 * band(0.064, 0.014) * pair(0.031, 0.015);
-            p.z += 0.005 * band(0.084, 0.016) * pair(0.026, 0.024);
-            // Resting lips and chin. Keep the corners in register with
-            // complexion() in skier.wgsl, which works in millimetres.
-            let u = (x / 0.025).clamp(-1., 1.);
-            let mouth = -0.007 + 0.0012 * u * u + 0.0007 * u;
-            p.z += 0.003 * band(mouth, 0.019) * bump(0., 0.025);
-            p.z += 0.004 * band(mouth + 0.003, 0.007) * pair(0.007, 0.010);
-            p.z += 0.004 * band(mouth - 0.004, 0.007) * bump(0., 0.016);
-            p.z -= 0.002 * band(mouth, 0.009) * pair(0.025, 0.006);
-            p.z += 0.006 * band(-0.035, 0.016) * bump(0., 0.023);
+            // Cheekbones support the lower lid; deeper sockets set the eyes back
+            // under a defined brow ridge.
+            p.z += 0.0075 * band(0.042, 0.032) * pair(0.042, 0.022);
+            p.z -= 0.0125 * band(0.066, 0.022) * pair(0.030, 0.020);
+            p.z += 0.0040 * band(0.064, 0.011) * pair(0.030, 0.013);
+            p.z += 0.0085 * band(0.082, 0.016) * pair(0.027, 0.024);
+            // Calm, muted resting lips and structured chin.
+            let u = (x / 0.023).clamp(-1., 1.);
+            let mouth = -0.007 + 0.0010 * u * u + 0.0004 * u;
+            p.z += 0.0020 * band(mouth, 0.016) * bump(0., 0.023);
+            p.z += 0.0024 * band(mouth + 0.0025, 0.0055) * pair(0.006, 0.009);
+            p.z += 0.0022 * band(mouth - 0.0035, 0.0055) * bump(0., 0.015);
+            p.z -= 0.0022 * band(mouth, 0.008) * pair(0.023, 0.006);
+            p.z += 0.0065 * band(-0.035, 0.016) * bump(0., 0.022);
         }
         p
     }
@@ -147,25 +146,33 @@ pub(super) fn head(m: &mut Maker<'_>, eyes: bool) {
         let p = h.face(y, a, 0.);
         // The first channel masks the front of the skull. The second
         // tells the shader when the lids are visible past the eyewear.
+        let socket_shade = if a.cos() > 0.2 {
+            0.24 * step(0.022, 0., (y - 0.068).abs()) * step(0.026, 0.006, (p.x.abs() - 0.030).abs())
+        } else {
+            0.
+        };
         Node::new(h.to(p), Slot::Skin, h.hold())
             .cloth(p.x, y)
             .panels(a.cos() * 0.20 - 0.075, if eyes { 0.1 } else { -0.1 })
             .snow(0.1)
-            .open(1. - 0.3 * step(-0.02, -0.05, y))
+            .open(1. - 0.3 * step(-0.02, -0.05, y) - socket_shade)
     });
     let top: Vec<_> = grid.row(rows - 1).take(cols).collect();
     s.cap(&top, Vec3::Y, 0.004);
     let low: Vec<_> = grid.row(0).take(cols).collect();
     s.cap(&low, Vec3::NEG_Y, 0.004);
-    // Neck, from under the chin into the collar.
+    // Neck, flaring into the trapezius inside the collar.
     let (rows, cols) = (4, m.n(16));
     s.tube(rows, cols, |r, a| {
-        let y = 0.03 - 0.17 * r as f32 / (rows - 1) as f32;
+        let t = r as f32 / (rows - 1) as f32;
+        let y = 0.03 - 0.175 * t;
         let (si, co) = a.sin_cos();
-        let p = Vec3::new(si * 0.052, y, -0.014 + co * 0.054 + 0.10 * y);
+        let rx = 0.055 + 0.013 * t * t;
+        let rz = 0.056 + 0.011 * t * t;
+        let p = Vec3::new(si * rx, y, -0.014 + co * rz + 0.09 * y);
         Node::new(h.to(p), Slot::Skin, h.neck_hold(y))
             .snow(0.)
-            .open(0.6)
+            .open(0.55)
     });
     if m.detail == Detail::Far {
         m.add(&s);

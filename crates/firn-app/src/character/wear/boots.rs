@@ -90,28 +90,30 @@ fn make(m: &mut Maker<'_>, cut: &Cut) {
             .metal(0.6),
     );
     let mut s = Surface::default();
+    // Rigid molded alpine boot chassis with prominent ISO sole flange, toe/heel
+    // binding welts, squared toe box, and solid heel counter.
     #[rustfmt::skip]
     let shell = trunk([
         // y      z      side   front  back   square
-        (0.040, 0.000, 0.0430, 0.196, 0.110, 0.55),
-        (0.052, 0.000, 0.0460, 0.200, 0.114, 0.55),
-        (0.056, 0.000, 0.0450, 0.190, 0.106, 0.58),
-        (0.080, 0.000, 0.0500, 0.187, 0.103, 0.62),
-        (0.100, 0.000, 0.0500, 0.168, 0.098, 0.70),
-        (0.122, 0.000, 0.0480, 0.128, 0.090, 0.80),
-        (0.145, 0.000, 0.0470, 0.096, 0.082, 0.86),
-        (0.175, 0.000, 0.0470, 0.080, 0.076, 0.90),
-        (0.215, 0.000, 0.0470, 0.070, 0.070, 0.92),
+        (0.040, 0.000, 0.0510, 0.210, 0.120, 0.38),
+        (0.055, 0.000, 0.0535, 0.213, 0.123, 0.40),
+        (0.060, 0.000, 0.0500, 0.200, 0.112, 0.48),
+        (0.086, 0.000, 0.0555, 0.197, 0.111, 0.56),
+        (0.108, 0.000, 0.0550, 0.176, 0.106, 0.66),
+        (0.130, 0.000, 0.0525, 0.136, 0.096, 0.76),
+        (0.152, 0.000, 0.0505, 0.102, 0.088, 0.84),
+        (0.180, 0.000, 0.0490, 0.083, 0.080, 0.88),
+        (0.215, 0.000, 0.0480, 0.072, 0.072, 0.90),
     ]);
     let top = cut.top;
     #[rustfmt::skip]
     let cuff = trunk([
-        (0.118, -0.004, 0.0535, 0.078, 0.089, 0.86),
-        (0.150, -0.004, 0.0560, 0.092, 0.088, 0.86),
-        (0.200, -0.002, 0.0565, 0.084, 0.083, 0.88),
-        (0.270,  0.000, 0.0590, 0.079, 0.080, 0.90),
-        (top - 0.012, 0.002, 0.0640, 0.080, 0.083, 0.92),
-        (top,  0.002, 0.0645, 0.081, 0.085, 0.92),
+        (0.118, -0.004, 0.0575, 0.084, 0.095, 0.82),
+        (0.150, -0.004, 0.0605, 0.098, 0.094, 0.84),
+        (0.200, -0.002, 0.0600, 0.088, 0.088, 0.86),
+        (0.270,  0.000, 0.0615, 0.082, 0.083, 0.88),
+        (top - 0.012, 0.002, 0.0645, 0.081, 0.084, 0.90),
+        (top,  0.002, 0.0650, 0.082, 0.086, 0.90),
     ]);
 
     for (side, out) in SIDES.into_iter().enumerate() {
@@ -128,14 +130,15 @@ fn make(m: &mut Maker<'_>, cut: &Cut) {
             let v = r as f32 / (rows - 1) as f32;
             let y = mix(SOLE, 0.215, v.powf(1.25));
             let mut p = shell.at(y).at(a);
-            // The toes are narrower than the ball of the foot, the arch than both.
-            p.x *= 1. - 0.24 * step(0.12, 0.20, p.z) - 0.16 * step(0.02, -0.08, p.z);
-            // One half of the shell laps over the other down the front.
+            // Squared alpine toe-box and distinct sole welt step, not a pointy dress shoe.
+            p.x *= 1. - 0.14 * step(0.14, 0.21, p.z) - 0.10 * step(0.01, -0.09, p.z);
+            // Molded shell overlap dam down the instep and rigid heel spur behind.
             let seam = p.x * out + 0.30 * (p.z - 0.02);
-            let front = p.z >= 0. && y >= 0.09;
-            let lap = step(-0.004, 0.004, seam) * step(0.085, 0.105, y) * step(0., 0.03, p.z);
-            p += Vec3::new(a.sin(), 0., a.cos()) * 0.0035 * lap;
-            let sole = 0.0545 + if cut.tread { 0.008 } else { 0. };
+            let front = p.z >= 0. && y >= 0.085;
+            let lap = step(-0.004, 0.004, seam) * step(0.082, 0.102, y) * step(0., 0.03, p.z);
+            let heel_spur = step(0.024, 0.010, p.x.abs()) * step(-0.07, -0.10, p.z) * step(0.06, 0.09, y) * step(0.15, 0.12, y);
+            p += Vec3::new(a.sin(), 0., a.cos()) * (0.005 * lap + 0.0045 * heel_spur);
+            let sole = 0.058 + if cut.tread { 0.009 } else { 0. };
             Node::new(place(p), Slot::BootShell, on)
                 .cloth(a * 0.08, y)
                 .panels(sole - y, 0.0025 - (y - 0.066).abs())

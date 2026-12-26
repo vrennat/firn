@@ -350,6 +350,9 @@ pub(super) fn run(
     mut renderer: Renderer,
 ) -> Result<(), String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    if std::env::var_os("SHADE").is_some() || std::env::var_os("TIME").is_some() {
+        super::daylight(&mut renderer);
+    }
     let views = list("VIEWS", &VIEWS);
     let target = texture.create_view(&Default::default());
     let extent = texture.size();

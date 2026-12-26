@@ -23,22 +23,22 @@ struct Cut {
 }
 
 const GAUNTLET: Cut = Cut {
-    cuff: 0.115,
-    room: 0.042,
+    cuff: 0.125,
+    room: 0.048,
     mitten: false,
     guard: false,
     weave: Weave::Shell,
 };
 const SHORT: Cut = Cut {
-    cuff: 0.035,
-    room: 0.010,
+    cuff: 0.046,
+    room: 0.018,
     mitten: false,
     guard: true,
     weave: Weave::Leather,
 };
 const MITTEN: Cut = Cut {
-    cuff: 0.095,
-    room: 0.040,
+    cuff: 0.105,
+    room: 0.046,
     mitten: true,
     guard: false,
     weave: Weave::Leather,
@@ -91,18 +91,18 @@ fn glove(m: &Maker<'_>, cut: &Cut, s: &mut Surface, side: usize) {
     let node = |slot: Slot| Node::new(Vec3::ZERO, slot, hold).snow(0.75).crease(0.15);
     let near = m.small();
 
-    // Palm and back of the hand: a box that narrows to the wrist.
+    // Insulated winter glove body: thick padded back-of-hand and sturdy palm.
     let rows = m.n(9);
     let cols = m.n(16);
     let grid = s.tube(rows, cols, |r, a| {
         let t = r as f32 / (rows - 1) as f32;
-        let y = mix(0.018, -0.082, t);
-        let wide = mix(0.034, 0.047, step(0.0, 0.55, t)) - 0.007 * step(0.8, 1., t);
-        let thick = mix(0.029, 0.021, step(0., 0.7, t)) - 0.006 * step(0.85, 1., t);
+        let y = mix(0.020, -0.085, t);
+        let wide = mix(0.040, 0.054, step(0.0, 0.55, t)) - 0.007 * step(0.8, 1., t);
+        let thick = mix(0.035, 0.027, step(0., 0.7, t)) - 0.006 * step(0.85, 1., t);
         let (si, co) = a.sin_cos();
-        let square = |v: f32| v.signum() * v.abs().powf(0.75);
-        let x = 0.021 * step(0., 0.8, t) + square(si) * thick;
-        let z = 0.012 * step(0., 0.7, t) + square(co) * wide;
+        let square = |v: f32| v.signum() * v.abs().powf(0.70);
+        let x = 0.023 * step(0., 0.8, t) + square(si) * thick;
+        let z = 0.013 * step(0., 0.7, t) + square(co) * wide;
         let outside = si;
         let mut n = node(if outside < -0.35 {
             Slot::Palm
@@ -132,10 +132,10 @@ fn glove(m: &Maker<'_>, cut: &Cut, s: &mut Surface, side: usize) {
     if cut.mitten || !near {
         let grid = s.tube(steps, m.n(12), |i, a| {
             let (si, co) = a.sin_cos();
-            let square = |v: f32| v.signum() * v.abs().powf(0.65);
-            let end = 1. - 0.35 * step(0.75, 1., i as f32 / (steps - 1) as f32);
-            let r = 0.032 + square(co) * 0.0155 * end;
-            let z = 0.013 + square(si) * 0.047 * end;
+            let square = |v: f32| v.signum() * v.abs().powf(0.62);
+            let end = 1. - 0.30 * step(0.75, 1., i as f32 / (steps - 1) as f32);
+            let r = 0.034 + square(co) * 0.0185 * end;
+            let z = 0.014 + square(si) * 0.052 * end;
             let mut n = node(Slot::Gloves).cloth(z, bent(i) * 0.03).crease(0.5);
             n.p = to(around(bent(i), z, r));
             n
@@ -144,17 +144,17 @@ fn glove(m: &Maker<'_>, cut: &Cut, s: &mut Surface, side: usize) {
             let ring: Vec<_> = grid.row(row).take(grid.cols - 1).collect();
             let a = bent(row);
             let ahead = turn * Vec3::new(a.sin() * out, a.cos(), 0.) * back;
-            s.cap(&ring, ahead, 0.006);
+            s.cap(&ring, ahead, 0.007);
         }
     } else {
-        for (i, z) in [0.0485, 0.0245, 0.0005, -0.0225].into_iter().enumerate() {
-            let r = [0.0130, 0.0136, 0.0132, 0.0118][i];
+        for (i, z) in [0.051, 0.0255, 0.000, -0.024].into_iter().enumerate() {
+            let r = [0.0156, 0.0164, 0.0158, 0.0142][i];
             let path: Vec<_> = (0..steps)
                 .map(|k| {
-                    let tip = 1. - 0.18 * step(0.7, 1., k as f32 / (steps - 1) as f32);
+                    let tip = 1. - 0.16 * step(0.7, 1., k as f32 / (steps - 1) as f32);
                     // Knuckles stand out a little.
                     let joint = 1. + 0.10 * (bent(k) * 2. + 0.4).cos();
-                    (to(around(bent(k), z, 0.0315)), r * tip * joint * size)
+                    (to(around(bent(k), z, 0.0335)), r * tip * joint * size)
                 })
                 .collect();
             s.cord(&path, turn * Vec3::Z, 1., 9, |k, a| {
@@ -165,13 +165,13 @@ fn glove(m: &Maker<'_>, cut: &Cut, s: &mut Surface, side: usize) {
             });
         }
     }
-    // The thumb lies across the fingers.
+    // Thick insulated thumb wrapped across the grip.
     let path = [
-        (Vec3::new(0.004, -0.012, 0.040), 0.0155),
-        (Vec3::new(-0.014, -0.036, 0.052), 0.0155),
-        (Vec3::new(-0.032, -0.060, 0.050), 0.0145),
-        (Vec3::new(-0.045, -0.084, 0.040), 0.0135),
-        (Vec3::new(-0.044, -0.101, 0.030), 0.0105),
+        (Vec3::new(0.005, -0.012, 0.044), 0.0185),
+        (Vec3::new(-0.014, -0.036, 0.056), 0.0185),
+        (Vec3::new(-0.033, -0.060, 0.054), 0.0175),
+        (Vec3::new(-0.046, -0.084, 0.043), 0.0160),
+        (Vec3::new(-0.045, -0.102, 0.032), 0.0128),
     ];
     let path = path.map(|(p, r)| (to(p), r * size));
     s.cord(&path, turn * Vec3::Z, 1.05, m.n(9), |_, _| {
@@ -228,7 +228,7 @@ fn glove(m: &Maker<'_>, cut: &Cut, s: &mut Surface, side: usize) {
             .snow(0.9)
     });
     let last: Vec<_> = grid.row(rows - 1).collect();
-    s.lip(&last, turn * Vec3::NEG_Y, 0.03, 0.003, Slot::Palm);
+    s.lip(&last, turn * Vec3::NEG_Y, 0.035, 0.0065, Slot::Palm);
     if near && cut.cuff > 0.05 {
         // A strap that closes the wrist.
         let n = 15;
