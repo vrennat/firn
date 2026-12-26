@@ -86,8 +86,34 @@ impl Part {
 
     pub fn patterns(self) -> &'static [Pattern] {
         match self {
-            Self::Hair | Self::Eyewear | Self::Boots | Self::Poles => &[Pattern::Plain],
-            _ => &Pattern::ALL,
+            Self::Hair
+            | Self::Eyewear
+            | Self::Face
+            | Self::Gloves
+            | Self::Boots
+            | Self::Pack
+            | Self::Poles => &[Pattern::Plain],
+            Self::Headwear => &[Pattern::Plain, Pattern::Blocks, Pattern::Stripes],
+            Self::Trousers => &[Pattern::Plain, Pattern::Blocks],
+            Self::Jacket => &[
+                Pattern::Plain,
+                Pattern::Blocks,
+                Pattern::Fade,
+                Pattern::Plaid,
+            ],
+            Self::Scarf => &[
+                Pattern::Plain,
+                Pattern::Stripes,
+                Pattern::Plaid,
+                Pattern::Flakes,
+            ],
+            Self::Skis => &[
+                Pattern::Plain,
+                Pattern::Blocks,
+                Pattern::Stripes,
+                Pattern::Fade,
+                Pattern::Peaks,
+            ],
         }
     }
 
