@@ -621,7 +621,7 @@ fn surfaceColor(t:Tile)->vec4f{
     shade *= cordShadow;
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
     let lit = softSunlight(t.p, n, deep) * shade;
-    let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .30, deep) * cavity);
+    let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .16, deep) * cavity);
     let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*daylight();
     let light = frame.direct.rgb * glow;
     // Scraping soft snow exposes cooler, higher-gloss firm/icy subsurface base inside heavily carved lanes.
@@ -648,7 +648,8 @@ fn surfaceColor(t:Tile)->vec4f{
     // Contrast at the scale of a turn survives even in open shade.
     let grooming = cord*(.035*sin(6.2831853*lanePhase) - .095*joinLine);
     let toned = 1. + .035 * ribs + intact * (grooming + .10 * fresh.high + .06 * fresh.fine);
-    var color = tint * (sky + light) * toned * (1. - cavity * mix(vec3f(.34), absorb, deep));
+    // Light that comes down through a wall turns blue. A floor the sun reaches is white.
+    var color = tint * (sky + light) * toned * (1. - cavity * mix(vec3f(.34), absorb * (1. - .75 * glow), deep));
     let facing = dot(hill.xz, sun.xz);
     color *= 1. + (1.-rock)*lit*clamp(.24*facing,-.12,.10);
     // Cool skylight scattered back from the walls of a powder trench.
