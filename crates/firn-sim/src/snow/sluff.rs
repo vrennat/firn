@@ -479,6 +479,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_full_slide_only_tugs_loaded_feet() {
+        let hill = Plane::preset(41., ColdPowder);
+        let mut sim = Sim::new(&hill, Spawn::default(), Setup::default());
+        sim.tiles.advance_sluff(&hill, &landing(), &mut sim.marks);
+        for f in &mut sim.tiles.sluff.fingers {
+            f.mass = 15.;
+        }
+        let skier = &mut sim.skier;
+        let velocity = DVec3::Z * 18.;
+        for load in [0., 400.] {
+            for (foot, ski) in skier.feet.iter_mut().zip(&mut skier.skis) {
+                foot.pose.p = DVec3::ZERO;
+                foot.velocity = velocity;
+                ski.report.load = load;
+            }
+            sim.tiles.sluff.drag(skier);
+            let pull = skier
+                .feet
+                .iter()
+                .map(|foot| (foot.velocity - velocity) * foot.mass / TICK)
+                .sum::<DVec3>();
+            if load == 0. {
+                assert_eq!(pull, DVec3::ZERO);
+            } else {
+                assert!(pull.z < 0.);
+                assert!(pull.length() < 0.25 * skier.mass() * G);
+            }
+        }
+    }
+
     struct Runout(Plane);
     impl Terrain for Runout {
         fn surface(&self, x: f64, z: f64) -> SurfacePoint {
