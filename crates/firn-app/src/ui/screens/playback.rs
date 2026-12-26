@@ -90,7 +90,7 @@ pub(super) fn draw_look_back(
     }
 
     // 2. Top-left header + overlay legend card.
-    let card_w = 310.0 * scale;
+    let card_w = 340.0 * scale;
     let card_h = 152.0 * scale;
     let card = Rect::from_min_size(
         pos2(screen.left() + 24.0 * scale, screen.top() + 20.0 * scale),
@@ -177,7 +177,10 @@ pub(super) fn draw_look_back(
                 if slant_tab(ui, theme, "REPLAY", false, scale).clicked() {
                     cmd = UiCommand::EnterReplay;
                 }
-                if slant_tab(ui, theme, "SKI", false, scale).clicked() {
+                if slant_tab(ui, theme, "CLEAR", false, scale).clicked() {
+                    cmd = UiCommand::Ask(Confirm::ClearTracks);
+                }
+                if slant_tab(ui, theme, "BACK", false, scale).clicked() {
                     cmd = UiCommand::Back;
                 }
             });

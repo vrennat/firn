@@ -313,17 +313,33 @@ pub(super) fn draw_overview(
                             }
                         }
                         OverviewTab::Conditions => {
-                            let btn_h = if session.settings.weather_index == 4 {
-                                40.0 * scale
-                            } else {
-                                48.0 * scale
+                            let custom_idx = session.custom_weather_index();
+                            let custom_selected = session.settings.weather_index == custom_idx;
+                            let btn_w = inner_w - 14.0 * scale;
+                            let sub_avail = (btn_w - 60.0 * scale).max(80.0 * scale);
+                            let tight = custom_selected || session.weather_presets.len() > 5;
+                            let row_height = |ui: &Ui, summary: &str| {
+                                let g = ui.painter().layout(
+                                    summary.to_owned(),
+                                    FontId::proportional(11.2 * scale),
+                                    theme.text_muted(),
+                                    sub_avail,
+                                );
+                                let two_lines = g.rows.len() > 1;
+                                match (two_lines, tight) {
+                                    (true, false) => 56.0 * scale,
+                                    (true, true) => 50.0 * scale,
+                                    (false, false) => 46.0 * scale,
+                                    (false, true) => 40.0 * scale,
+                                }
                             };
                             for (i, preset) in session.weather_presets.iter().enumerate() {
+                                let h = row_height(ui, &preset.summary);
                                 let response = slant_menu_button(
                                     ui,
                                     theme,
-                                    inner_w - 14.0 * scale,
-                                    btn_h,
+                                    btn_w,
+                                    h,
                                     &preset.name.to_uppercase(),
                                     Some(&preset.summary),
                                     session.settings.weather_index == i,
@@ -338,14 +354,14 @@ pub(super) fn draw_overview(
                                 }
                                 ui.add_space(4.0 * scale);
                             }
-                            let custom_selected = session.settings.weather_index == 4;
+                            let custom_sub = "Seeded storm history with live sliders";
                             let custom = slant_menu_button(
                                 ui,
                                 theme,
-                                inner_w - 14.0 * scale,
-                                btn_h,
+                                btn_w,
+                                row_height(ui, custom_sub),
                                 "CUSTOM",
-                                Some("Seeded storm history with live sliders"),
+                                Some(custom_sub),
                                 custom_selected,
                                 theme.accent_warm(),
                                 scale,
@@ -354,7 +370,7 @@ pub(super) fn draw_overview(
                                 custom.scroll_to_me(None);
                             }
                             if custom.clicked() {
-                                cmd = UiCommand::SelectWeather(4);
+                                cmd = UiCommand::SelectWeather(custom_idx);
                             }
 
                             if custom_selected {
@@ -511,7 +527,14 @@ pub(super) fn draw_overview(
             (PromptGlyph::Confirm, "Drop In"),
             (PromptGlyph::ActionY, "Scout Drop"),
             (PromptGlyph::ActionX, "Settings"),
-            (PromptGlyph::Back, "Mountains"),
+            (
+                PromptGlyph::Back,
+                if session.overview_from_pause {
+                    "Pause"
+                } else {
+                    "Mountains"
+                },
+            ),
         ],
         scale,
     );

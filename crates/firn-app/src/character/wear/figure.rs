@@ -126,26 +126,26 @@ impl Figure {
         let girth = body.girth();
         let frame = body.frame();
         // Weight goes to the belly first, muscle and bone everywhere.
-        let wide = scale * (1. + 0.17 * girth);
-        let belly = scale * (1. + if girth > 0. { 0.42 } else { 0.2 } * girth);
-        let hips = 1. - 0.1 * frame;
-        let shoulders = 1. + 0.07 * frame;
+        let wide = scale * (1. + 0.14 * girth);
+        let belly = scale * (1. + if girth > 0. { 0.28 } else { 0.18 } * girth);
+        let hips = 1. - 0.09 * frame;
+        let shoulders = 1. + 0.065 * frame;
         let bust = (-frame).max(0.) * 0.016 * scale;
         let up = |y: f32| 0.14 + (y - 0.14) * scale;
         #[rustfmt::skip]
         let rows = [
-            // y      z       side                   front                     back            square
-            (0.925, -0.030, 0.180 * wide * hips,  0.090 * wide,           0.108 * wide,  0.95),
-            (1.010, -0.030, 0.170 * wide * hips,  0.098 * belly,          0.130 * wide,  0.92),
-            (1.090, -0.028, 0.160 * wide * hips,  0.102 * belly,          0.112 * wide,  0.92),
-            (1.190, -0.022, 0.136 * belly,        0.098 * belly,          0.090 * wide,  0.92),
-            (1.290, -0.018, 0.148 * wide,         0.108 * wide,           0.102 * wide,  0.90),
-            (1.385, -0.015, 0.162 * wide * shoulders, 0.121 * wide + bust, 0.110 * wide, 0.88),
-            (1.470, -0.015, 0.170 * wide * shoulders, 0.100 * wide,       0.104 * wide,  0.88),
-            (1.535, -0.015, 0.150 * scale * shoulders, 0.074 * wide,      0.086 * wide,  0.92),
-            (1.570, -0.012, 0.092 * scale,        0.062 * wide,           0.074 * wide,  1.0),
-            (1.600, -0.004, 0.064 * wide,         0.058 * wide,           0.064 * wide,  1.0),
-            (1.660,  0.004, 0.058 * wide,         0.056 * wide,           0.060 * wide,  1.0),
+            // y      z       side                       front                     back           square
+            (0.925, -0.030, 0.178 * wide * hips,       0.092 * wide,            0.110 * wide,  0.94),
+            (1.010, -0.030, 0.170 * wide * hips,       0.098 * belly,           0.128 * wide,  0.92),
+            (1.090, -0.028, 0.158 * wide * hips,       0.102 * belly,           0.112 * wide,  0.92),
+            (1.190, -0.020, 0.138 * belly,             0.098 * belly,           0.092 * wide,  0.92),
+            (1.290, -0.016, 0.148 * wide,              0.108 * wide,            0.104 * wide,  0.90),
+            (1.385, -0.013, 0.160 * wide * shoulders,  0.120 * wide + bust,     0.112 * wide,  0.89),
+            (1.456, -0.013, 0.164 * wide * shoulders,  0.100 * wide,            0.105 * wide,  0.90),
+            (1.535, -0.013, 0.148 * scale * shoulders, 0.075 * wide,            0.088 * wide,  0.93),
+            (1.570, -0.010, 0.092 * scale,             0.064 * wide,            0.075 * wide,  1.0),
+            (1.600, -0.004, 0.066 * wide,              0.060 * wide,            0.066 * wide,  1.0),
+            (1.660,  0.004, 0.060 * wide,              0.058 * wide,            0.062 * wide,  1.0),
         ];
         let trunk = Trunk(
             rows.iter()

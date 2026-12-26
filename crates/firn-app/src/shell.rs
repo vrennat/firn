@@ -422,8 +422,7 @@ impl Game {
         if let Some(net) = &mut self.net {
             self.session.company = Some(net.frame(&self.session, time));
             self.renderer.others = net.shown(&self.session);
-            let felt = self.session.settings.tracks == crate::settings::Tracks::Felt;
-            net.follow(&mut self.session.ride, felt);
+            net.follow(&mut self.session.ride, true);
         }
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {
@@ -736,9 +735,7 @@ impl Game {
             self.tuning.save_recording_to_file(&rec);
         }
         if actions.load_and_play
-            && let Some(rec) = self
-                .tuning
-                .load_recording_from_file(&self.session.ride, self.session.recorded_mountain())
+            && let Some(rec) = self.tuning.load_recording_from_file()
             && let Err(err) = self.session.start_playback(rec)
         {
             self.tuning.status = err.into();
@@ -1643,7 +1640,14 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     session.apply_command(UiCommand::ExitReplay);
     assert_eq!(session.screen, Screen::Skiing);
 
-    // 11. Look Back: turn round, frame the face and draw our speed-colored line on it.
+    // 11. Look Back, from the pause menu: turn round, frame the face and draw our
+    // speed-colored line on it.
+    let pause = MenuActions {
+        pause: true,
+        ..Default::default()
+    };
+    session.step_frame(dt, InputFrame::default(), DVec2::ZERO, pause);
+    assert_eq!(session.screen, Screen::Pause);
     session.apply_command(UiCommand::EnterLookBack);
     assert_eq!(session.screen, Screen::LookBack);
     for _ in 0..10 {
@@ -1665,6 +1669,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     // 12. Pause & Settings + Quit (show disconnected "No controller" status on Pause).
     session.set_controller(None, PadStyle::Xbox);
     session.apply_command(UiCommand::Back);
+    assert_eq!(session.screen, Screen::Pause);
+    session.apply_command(UiCommand::Resume);
     for _ in 0..4 {
         session.step_frame(
             dt,

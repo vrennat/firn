@@ -116,7 +116,12 @@ impl Plant {
                 let shift = delta.length() - length;
                 // Let the 15 cm handle slide a few cm inside the glove.
                 // At speed the skier can outrun a plant well before timeout.
-                if time + dt < tuning.pole_plant_hold_secs && (-0.05..=0.035).contains(&shift) {
+                if time + dt < tuning.pole_plant_hold_secs
+                    && (-0.05..=0.035).contains(&shift)
+                    // A transverse pass can outrun the wrist without
+                    // leaving the handle. Let go of the print then too.
+                    && dir.angle_between(delta) <= 14. * dt
+                {
                     let axis = delta.normalize();
                     *self = Self::Contact {
                         time: time + dt,
@@ -282,4 +287,32 @@ fn braced_pole_sweeps_the_slope_when_the_grip_reverses() {
         assert!(dir.x < -0.9);
         dir = touch(grip, up, DVec3::X, length, &ground);
     }
+}
+
+#[test]
+fn a_transverse_pass_can_outrun_a_plant_without_stretching_the_arm() {
+    let old = -DVec3::Y;
+    let mut plant = Plant::Contact {
+        time: 0.,
+        tip: DVec3::ZERO,
+        dir: old,
+        slide: 0.,
+    };
+    let grip = DQuat::from_rotation_x(0.4) * DVec3::Y;
+    let (_, axis) = plant.swing(
+        grip,
+        Hold {
+            previous: Some(old),
+            trail: old,
+            ..Default::default()
+        },
+        DVec3::Y,
+        DVec3::X,
+        1.,
+        &|_, _| 0.,
+        &CharacterTuning::default(),
+        1. / 60.,
+    );
+    assert!(plant.tip().is_none());
+    assert!(axis.angle_between(old) <= 14. / 60. + 1e-6);
 }

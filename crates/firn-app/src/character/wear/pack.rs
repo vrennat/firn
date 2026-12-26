@@ -217,7 +217,7 @@ fn straps(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
         0.
     };
     let padded = |x, n, extra: f32| {
-        let mut path = m.over_shoulder(x, [1.315, 1.455], n, (0.011 + extra) * size);
+        let mut path = m.over_shoulder(x, [1.315, 1.455], n, (0.0115 + extra) * size);
         for (point, out) in &mut path {
             *point += *out * (bib * step(1.49, 1.415, m.fig.down(point.y)));
         }
@@ -225,12 +225,12 @@ fn straps(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
     };
     let strap = |p: Vec3| Node::new(Vec3::ZERO, Slot::PackTrim, m.fig.trunk_hold(p)).snow(0.65);
     for sign in SIDES {
-        // Padded, from the top of the pack over the shoulder to the chest.
+        // Padded, from the top of the pack over the shoulder into the pressed channel.
         let path = padded(sign * APART, m.n(28).max(10), 0.);
         s.strap(
             &path,
-            |t| mix(0.052, 0.058, t) * size,
-            0.011,
+            |t| mix(0.053, 0.058, t) * size,
+            0.010,
             |r| {
                 let t = r as f32 / (path.len() - 1) as f32;
                 strap(path[r].0).panels(-0.2, 0.012 - (t - 0.36).abs() * 0.4)
@@ -245,7 +245,7 @@ fn straps(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
                 let y = m.fig.up(mix(1.330, cut.low + 0.075, t));
                 let a = sign * mix(from, 2.45, t.powf(1.15));
                 (
-                    m.outer.point(y, a, 0.012 * size + bib),
+                    m.outer.point(y, a, 0.0105 * size + bib),
                     m.outer.at(y).out(a),
                 )
             })
@@ -256,12 +256,12 @@ fn straps(m: &Maker<'_>, cut: &Cut, s: &mut Surface) {
     let mut belts = vec![(
         1.375,
         m.outer.angle(m.fig.up(1.375), APART * size, true),
-        0.014,
-        0.013 * size + bib,
+        0.016,
+        0.0115 * size + bib,
     )];
     if cut.kind != Kind::Freeride {
-        // Over the flaps of the pockets.
-        belts.push((cut.low + 0.03, 2.3, 0.030, 0.023 * size + bib));
+        // Cinched across the waist over the pocket flaps.
+        belts.push((cut.low + 0.03, 2.3, 0.032, 0.020 * size + bib));
     }
     for (y, end, wide, lift) in belts {
         let y = m.fig.up(y);

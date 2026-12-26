@@ -82,9 +82,13 @@ impl Camera {
         self.drag += (arm - self.drag) * (1. - (-dt * rig.carry).exp());
         let eye = s.com + self.drag + s.upper.up() * (rig.press * tilt.x);
         let forward = q * DVec3::Z;
-        let up = q * DVec3::Y;
-        let right = forward.cross(DVec3::Y).normalize_or(DVec3::X);
-        let roll = up.dot(right).atan2(up.dot(right.cross(forward)));
+        let roll = if self.reduced_motion {
+            0.0
+        } else {
+            let up = q * DVec3::Y;
+            let right = forward.cross(DVec3::Y).normalize_or(DVec3::X);
+            up.dot(right).atan2(up.dot(right.cross(forward)))
+        };
         (eye, forward, roll)
     }
 }
