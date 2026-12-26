@@ -340,6 +340,18 @@ fn wallShade(p: vec2f, height: f32) -> f32 {
     return 1. - smoothstep(.0, .06, over);
 }
 
+// Height above the mean and its two derivatives per cell. Take all
+// four corners together so a crest and its sunward face stay aligned.
+fn frostRelief(q: vec2f) -> vec3f {
+    let corners = textureGather(0, grains, bilinear, (floor(q) + 1.) / 512.);
+    let f = fract(q);
+    let blend = f*f*(3.-2.*f);
+    let slope = 6.*f*(1.-f);
+    let rows = mix(corners.wx, corners.zy, blend.x);
+    let dx = mix(corners.z-corners.w, corners.y-corners.x, blend.y);
+    return vec3f(mix(rows.x, rows.y, blend.y)-.5, slope*vec2f(dx, rows.y-rows.x));
+}
+
 @fragment fn snow(t: Tile) -> @location(0) vec4f {return surfaceColor(t);}
 fn surfaceColor(t:Tile)->vec4f{
     let w = t.p + frame.eye.xyz;
@@ -535,9 +547,21 @@ fn surfaceColor(t:Tile)->vec4f{
     let stripes = (brush.x-.5)*(1.-smoothstep(.05,.23,footprint));
     let bank = field(fetch*vec2f(.16,.49)+big.gb*.21);
     let plates = smoothstep(.38,.62,small.z+.28*(big.g-.5))-.5;
-    let shape = (bank.xy-.5)*powder*.13 + wDir*(bank.z-.5)*wind*.23
+    // Decimetre wind pillows break into centimetre crust. Filter
+    // each scale independently as the pixel covers more of the slope.
+    let fresh = intact * (1.-wet) * saturate(powder+wind+.72*crust+.13*cord);
+    let mid = 1.-smoothstep(.047, .19, footprint);
+    let near = 1.-smoothstep(.013, .052, footprint);
+    let rim = frostRelief(fetch*vec2f(2.3,4.8)+small.gb*.96+bank.xy*.6);
+    let speck = frostRelief(p*vec2f(17.1,21.8)+scour.xy+small.zw*.87);
+    let gust = (.52+.96*small.w) * mid;
+    let scatter = (.75+.52*scour.w+.3*rim.x)*near;
+    let ridgeSlope = wPerp*(rim.y*.052) + wDir*(rim.z*(.085+.046*wind));
+    let driftSlope = -(ridgeSlope*gust+speck.yz*(.086*scatter))*fresh;
+    let snowTone = (rim.x*.135*gust + speck.x*.186*scatter + grain.x*.225*fine)*fresh;
+    let shape = (bank.xy-.5)*powder*.081 + wDir*(bank.z-.5)*wind*.23
         + frame.groom.xy*cord*stripes*.075 + (small.xy-.5)*crust*.14;
-    let bump = shape*intact + dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
+    let bump = driftSlope + shape*intact + dune+(grain * (.051+.024*powder+.094*crust+.12*rock) + frame.groom.xy * (.093 * ribs)) * fine
     + (small.zw-.5) * (.038 + .024 * powder + .072 * ice) * (1.-smoothstep(6.,36.,dist));
     let crumble = smoothstep(.001,.01,cut.z)*(grain*.19+vec2f(drift-.68)*.13);
     let n = normalize(ground + crumb*.30 - vec3f(slope.x+crumble.x, 0., slope.y+crumble.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8));
@@ -579,9 +603,9 @@ fn surfaceColor(t:Tile)->vec4f{
     let absorb = vec3f(.31, .21, .125);
     // Contrast at the scale of a turn survives even in open shade.
     let grooming = cord*(.145*stripes - .095*joinLine + .035*sin(6.2831853*lanePhase));
-    let reliefTone = (bank.y-.5)*(.13*powder+.21*wind) + .18*crust*plates;
+    let reliefTone = (bank.y-.5)*(.071*powder+.14*wind) + .18*crust*plates;
     let toned = (1. + .105 * (drift - .7) + .038 * grain.x * fine + .035 * ribs + relief*flute*(.13*wind+.067*powder))
-        * (1. + intact*(grooming + reliefTone));
+        * (1. + intact*(grooming + reliefTone) + snowTone);
     var color = tint * (sky + light) * toned * (1. - cavity * mix(vec3f(.34), absorb, deep));
     let facing = dot(hill.xz, sun.xz);
     color *= 1. + (1.-rock)*lit*clamp(.24*facing,-.12,.10);
