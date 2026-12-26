@@ -91,7 +91,7 @@ impl Game {
         let instance = wgpu::Instance::default();
         let surface = instance
             .create_surface(window.clone())
-            .map_err(|e| format!("failed to create WebGPU surface: {e}"))?;
+            .map_err(|e| crate::render::no_card(format!("failed to create WebGPU surface: {e}")))?;
         let gpu = Gpu::try_new(&instance, Some(&surface)).await?;
         let max_dim = gpu.device.limits().max_texture_dimension_2d.max(1);
         let size = window.inner_size();
@@ -917,7 +917,18 @@ impl ApplicationHandler for App {
                 .with_canvas(canvas)
                 .with_prevent_default(false)
         };
-        let window = Arc::new(el.create_window(attrs).unwrap());
+        #[cfg(target_arch = "wasm32")]
+        let window = el.create_window(attrs).unwrap();
+        #[cfg(not(target_arch = "wasm32"))]
+        let window = match el.create_window(attrs) {
+            Ok(window) => window,
+            Err(why) => {
+                self.trouble = Some(format!("It could not open a window.\n\n{why}"));
+                el.exit();
+                return;
+            }
+        };
+        let window = Arc::new(window);
         let slot = self.game.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let smoke = self.smoke.is_some();
@@ -963,6 +974,11 @@ impl ApplicationHandler for App {
                 g.shutdown();
             }
             el.exit();
+            return;
+        }
+        // On Linux a key that is down when the window gets the focus comes as pressed anew.
+        if matches!(&event, WindowEvent::KeyboardInput { event, is_synthetic: true, .. } if event.state.is_pressed())
+        {
             return;
         }
         let mut guard = self.game.borrow_mut();
@@ -1118,12 +1134,16 @@ fn report(frames: &[f64]) {
 }
 
 pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::logbook::install_panic_hook();
     // Before there is a window, so that what goes wrong can be read.
     #[cfg(not(target_arch = "wasm32"))]
     let net = choice.way.as_ref().map(crate::net::Net::open).transpose()?;
-    let el = EventLoop::new().map_err(|e| e.to_string())?;
+    let el = EventLoop::new().map_err(|e| {
+        if cfg!(target_os = "linux") {
+            format!("It found no desktop. It needs X11, or Wayland with XWayland.\n\n{e}")
+        } else {
+            e.to_string()
+        }
+    })?;
     let app = App {
         #[cfg(not(target_arch = "wasm32"))]
         net,

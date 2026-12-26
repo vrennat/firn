@@ -43,12 +43,12 @@ pub fn note_texture_resized() {
 
 // Vendor error strings can include device names, paths and peers. Log only our category.
 pub fn error(source: &str) {
-    writer::event(format!("error source={source}"), false);
+    writer::event(&format!("error source={source}"), false);
 }
 
 /// Which computer this is, as far as the standard library knows.
 #[cfg(not(target_os = "macos"))]
-fn host() -> String {
+pub fn host() -> String {
     format!(
         " commit={} os={} arch={} threads={}",
         option_env!("FIRN_COMMIT").unwrap_or("unbundled"),
@@ -85,14 +85,7 @@ pub fn install_panic_hook() {
     ONCE.call_once(|| {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let trace = std::backtrace::Backtrace::force_capture().to_string();
-            let frames = trace
-                .lines()
-                .map(str::trim)
-                .filter_map(|l| l.split_once(": ").map(|(_, f)| f))
-                .filter(|f| f.starts_with("firn_"))
-                .take(16)
-                .collect::<Vec<_>>();
+            let frames = stack(&std::backtrace::Backtrace::force_capture());
             let at = info.location().map(|l| {
                 format!(
                     "{}:{}",
@@ -100,10 +93,45 @@ pub fn install_panic_hook() {
                     l.line()
                 )
             });
-            writer::event(format!("panic at={at:?} stack={frames:?}"), true);
+            let line = format!("panic at={at:?} stack={frames:?}");
+            if !writer::event(&line, true) {
+                #[cfg(not(target_os = "macos"))]
+                crate::trouble::keep(&line);
+            }
             prev(info);
         }));
     });
+}
+
+/// The functions of the game that were at work, the last one first. A game packed for
+/// Windows does not know their names. There it is how far each is from `firn_app::run`,
+/// and `packaging/windows/names.ps1` finds the names.
+fn stack(trace: &std::backtrace::Backtrace) -> Vec<String> {
+    let short = trace.to_string();
+    let names = (short.lines())
+        .filter_map(|l| Some(l.trim().split_once(": ")?.1))
+        .filter(|name| name.starts_with("firn_"));
+    let names: Vec<_> = names.take(16).map(str::to_owned).collect();
+    if !cfg!(windows) || !names.is_empty() {
+        return names;
+    }
+    let run = crate::run as fn() -> Result<(), String> as usize;
+    let long = format!("{trace:#}");
+    (long.lines())
+        .filter_map(|l| l.trim().split_once(": ")?.1.trim().strip_prefix("0x"))
+        .filter_map(|l| usize::from_str_radix(l.split(' ').next()?, 16).ok())
+        .map(|at| at.wrapping_sub(run) as isize)
+        // Libraries of the system are much further away.
+        .filter(|far| far.unsigned_abs() < 1 << 28)
+        .map(|far| {
+            format!(
+                "{}{:#x}",
+                if far < 0 { '-' } else { '+' },
+                far.unsigned_abs()
+            )
+        })
+        .take(48)
+        .collect()
 }
 
 pub struct Logbook {

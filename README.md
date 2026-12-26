@@ -298,6 +298,12 @@ per-tick inputs), keeping the 40 newest `run-<timestamp>.csv` files in:
 - **Linux:** `$XDG_CONFIG_HOME/firn/runs/` (or `~/.config/firn/runs/`)
 - **Windows:** `%APPDATA%\Firn\runs\`
 
+What the game itself went through, such as slow frames, errors and crashes, is in the folder
+`sessions` beside `runs`, one log for each start. On Windows and Linux a start that came to nothing
+is in `sessions/failed-start.log`. `Firn.exe` does not know the names of its functions, so its log
+of a crash has numbers. `packaging\windows\names.ps1` finds the names with the `.pdb` that
+was kept from the same build.
+
 Re-ski any saved log with:
 
 ```bash

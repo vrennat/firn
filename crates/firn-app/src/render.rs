@@ -32,7 +32,7 @@ impl Gpu {
                 ..Default::default()
             })
             .await
-            .map_err(|e| format!("WebGPU adapter unavailable: {e}"))?;
+            .map_err(|e| no_card(format!("WebGPU adapter unavailable: {e}")))?;
         let (device, queue) = adapter
             .request_device(&DeviceDescriptor {
                 required_features: if cfg!(target_arch = "wasm32") {
@@ -43,7 +43,7 @@ impl Gpu {
                 ..Default::default()
             })
             .await
-            .map_err(|e| format!("WebGPU device request failed: {e}"))?;
+            .map_err(|e| no_card(format!("WebGPU device request failed: {e}")))?;
         #[cfg(not(target_arch = "wasm32"))]
         crate::logbook::attach_wgpu(&device);
         Ok(Self {
@@ -55,10 +55,18 @@ impl Gpu {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn new(instance: &Instance, surface: Option<&Surface<'_>>) -> Self {
-        Self::try_new(instance, surface)
-            .await
-            .expect("WebGPU adapter")
+        (Self::try_new(instance, surface).await).unwrap_or_else(|why| panic!("{why}"))
     }
+}
+/// Says first what a player can do about it, and after an empty line what the library says.
+pub fn no_card(why: String) -> String {
+    if cfg!(any(target_os = "macos", target_arch = "wasm32")) {
+        return why;
+    }
+    format!(
+        "It needs a graphics card with a driver for Vulkan. \
+        Install the newest driver for your card, then start Firn again.\n\n{why}"
+    )
 }
 use crate::clip::Clip;
 use glam::{DVec3, Mat4, Vec3Swizzles, Vec4};

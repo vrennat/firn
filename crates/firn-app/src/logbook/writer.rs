@@ -64,13 +64,16 @@ impl Sink {
     }
 }
 
-pub fn event(message: String, panic: bool) {
-    if let Some(s) = CURRENT.lock().ok().and_then(|g| g.upgrade()) {
-        s.send(Msg::Line(format!("{} {message}\n", s.ms())));
-        if panic {
-            s.flush();
-        }
+/// Whether there is a log to write it in.
+pub fn event(message: &str, panic: bool) -> bool {
+    let Some(s) = CURRENT.lock().ok().and_then(|g| g.upgrade()) else {
+        return false;
+    };
+    s.send(Msg::Line(format!("{} {message}\n", s.ms())));
+    if panic {
+        s.flush();
     }
+    true
 }
 
 fn names(dir: &Path, prefix: &str, suffix: &str) -> Vec<String> {
