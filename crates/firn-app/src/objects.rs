@@ -88,11 +88,48 @@ pub struct Objects {
     empty: BindGroup,
     props: Vec<Mesh>,
     instances: Buffer,
-    batches: Vec<Range<u32>>,
-    batches_scratch: [Vec<[Vec4; 3]>; PROPS + CLOTH.len()],
-    data_scratch: Vec<[Vec4; 3]>,
+    batches: Vec<Batch>,
+    batches_scratch: [Copies; PROPS + CLOTH.len()],
+    data_scratch: Vec<Instance>,
     pipes: [RenderPipeline; 3],
 }
+pub type Instance = [Vec4; 3];
+
+/// Copies of one mesh, by the first shadow map that they fall into. The last ones fall
+/// into none.
+pub type Copies = [Vec<Instance>; MAPS.len() + 1];
+
+/// Where the [`Copies`] of a mesh are in the buffer.
+pub struct Batch {
+    start: u32,
+    ends: [u32; MAPS.len() + 1],
+}
+impl Batch {
+    pub fn new(copies: &Copies, data: &mut Vec<Instance>) -> Self {
+        Self {
+            start: data.len() as u32,
+            ends: copies.each_ref().map(|part| {
+                data.extend_from_slice(part);
+                data.len() as u32
+            }),
+        }
+    }
+    /// What a pass draws of it: all, or for shadow map `map` what can fall into that.
+    pub fn part(&self, map: Option<usize>) -> Range<u32> {
+        self.start..self.ends[map.unwrap_or(MAPS.len())]
+    }
+}
+
+/// The sides of a view, with what is seen on their positive side. A projection to
+/// infinity with near at 1 has no far one.
+pub fn planes(vp: Mat4) -> [Vec4; 5] {
+    let [r0, r1, r2, r3] = [0, 1, 2, 3].map(|i| vp.row(i));
+    [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 - r2].map(|plane| {
+        let n = plane.truncate().length().max(1e-6);
+        plane / n
+    })
+}
+
 impl Objects {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
         let d = &g.device;
@@ -237,6 +274,7 @@ impl Objects {
         g: &Gpu,
         eye: DVec3,
         direction: DVec3,
+        sun: glam::Vec3,
         vp: Mat4,
         hill: &dyn Terrain,
         rider: DVec3,
@@ -249,19 +287,11 @@ impl Objects {
         for &(foot, intensity) in branch_hits {
             self.branches.brush(foot, f64::from(intensity), time);
         }
-        // Extract 5 valid planes (L, R, B, T, near) from the reverse-Z infinite perspective VP.
-        let r0 = vp.row(0);
-        let r1 = vp.row(1);
-        let r2 = vp.row(2);
-        let r3 = vp.row(3);
-        let planes = [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 - r2].map(|pl| {
-            let n = pl.truncate().length().max(1e-6);
-            pl / n
-        });
+        let planes = planes(vp);
         self.rails.update(&g.queue, eye, &planes);
         self.gates.update(&g.queue, eye);
-        for b in &mut self.batches_scratch {
-            b.clear();
+        for part in self.batches_scratch.iter_mut().flatten() {
+            part.clear();
         }
         let batches = &mut self.batches_scratch;
         let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
@@ -276,10 +306,10 @@ impl Objects {
             if dist > 210. && p.dot(direction.as_vec3()) < -scale {
                 return;
             }
+            let c = p + glam::Vec3::Y * (scale * 0.5);
+            let r = scale * if tree { 0.65 } else { 1.15 } + 0.5;
             // Keep obstacles within the far shadow cascade (+/-240 m) even if off-screen.
             if dist > 245. {
-                let c = p + glam::Vec3::Y * (scale * 0.5);
-                let r = scale * if tree { 0.65 } else { 1.15 } + 0.5;
                 if planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {
                     return;
                 }
@@ -298,6 +328,7 @@ impl Objects {
             } else {
                 ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
             } * seen;
+            let map = first_map(sun, c, r);
             let mut low = 0.;
             for (k, edge) in [22., 49., 95., 1200.].into_iter().enumerate() {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
@@ -316,7 +347,7 @@ impl Objects {
                     } else {
                         (yaw, -1.)
                     };
-                    batches[shape * 4 + k].push([
+                    batches[shape * 4 + k][map].push([
                         p.extend(scale),
                         Vec4::new(a.cos(), a.sin(), low, high),
                         Vec4::new(
@@ -352,7 +383,7 @@ impl Objects {
         let bent = self.branches.uniform(eye);
         g.queue
             .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));
-        self.scenery.update(g, eye, &planes, rider, wind, time);
+        self.scenery.update(g, eye, &planes, sun, rider, wind, time);
         let route = self.route.iter().flat_map(|&[a, b]| {
             [(a, glam::Vec2::X), (b, glam::Vec2::NEG_X)].map(|(foot, out)| Flag {
                 foot,
@@ -370,7 +401,7 @@ impl Objects {
                 } else {
                     1.
                 };
-                self.batches_scratch[PROPS + flag.kind as usize].push([
+                self.batches_scratch[PROPS + flag.kind as usize][0].push([
                     p.extend(scale),
                     Vec4::new(flag.out.x, flag.out.y, 0., fade),
                     Vec4::new(springy(2.3), 0.35, -0.35, phase),
@@ -379,10 +410,9 @@ impl Objects {
         }
         self.data_scratch.clear();
         self.batches.clear();
-        for b in &self.batches_scratch {
-            let start = self.data_scratch.len() as u32;
-            self.data_scratch.extend_from_slice(b);
-            self.batches.push(start..self.data_scratch.len() as u32);
+        for copies in &self.batches_scratch {
+            self.batches
+                .push(Batch::new(copies, &mut self.data_scratch));
         }
         let bytes = bytemuck::cast_slice(&self.data_scratch);
         if bytes.len() as u64 > self.instances.size() {
@@ -396,7 +426,15 @@ impl Objects {
             g.queue.write_buffer(&self.instances, 0, bytes);
         }
     }
-    pub fn draw(&self, p: &mut RenderPass, stage: usize, frame: &BindGroup, light: &Light) {
+    /// `map` is the shadow map that is drawn in stage 0.
+    pub fn draw(
+        &self,
+        p: &mut RenderPass,
+        stage: usize,
+        map: Option<usize>,
+        frame: &BindGroup,
+        light: &Light,
+    ) {
         p.set_pipeline(&self.pipes[stage]);
         p.set_bind_group(0, frame, &[]);
         p.set_bind_group(
@@ -410,14 +448,15 @@ impl Objects {
         );
         p.set_bind_group(2, &self.trees, &[]);
         p.set_vertex_buffer(1, self.instances.slice(..));
-        for (mesh, r) in self.props.iter().zip(&self.batches) {
-            if !r.is_empty() {
-                mesh.draw(p, r.clone());
+        for (mesh, batch) in self.props.iter().zip(&self.batches) {
+            let part = batch.part(map);
+            if !part.is_empty() {
+                mesh.draw(p, part);
             }
         }
         self.rails.draw(p);
         self.gates.draw(p);
-        self.scenery.draw(p, stage);
+        self.scenery.draw(p, stage, map);
     }
 }
 

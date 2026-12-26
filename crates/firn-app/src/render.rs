@@ -723,6 +723,7 @@ impl Renderer {
             g,
             view.eye,
             view.direction,
+            sun,
             seen,
             hill,
             self.pose.origin,
@@ -732,6 +733,7 @@ impl Renderer {
             wind,
             s.time,
         );
+        self.ranges.look(view.eye, seen);
         let own = self.model.take().unwrap_or_else(|| self.own());
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
@@ -890,7 +892,7 @@ impl Renderer {
             self.skiers
                 .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
             self.objects
-                .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
+                .draw(&mut pass, 0, Some(i), &self.groups[i + 1], &self.light);
             if i == 0 {
                 self.particles.cast(&mut pass, &self.groups[1]);
             }
@@ -908,7 +910,7 @@ impl Renderer {
             self.ranges.draw_depth(&mut pass);
             self.skiers.draw(&mut pass, 1, &self.groups[0], &self.light);
             self.objects
-                .draw(&mut pass, 1, &self.groups[0], &self.light);
+                .draw(&mut pass, 1, None, &self.groups[0], &self.light);
         }
         self.effects.run(
             &g.device,
@@ -957,7 +959,7 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             self.skiers.draw(&mut pass, 2, &self.groups[0], &self.light);
             self.objects
-                .draw(&mut pass, 2, &self.groups[0], &self.light);
+                .draw(&mut pass, 2, None, &self.groups[0], &self.light);
             self.particles
                 .draw_grains(&mut pass, &self.groups[0], &self.light);
         }
