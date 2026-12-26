@@ -75,13 +75,28 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     let mut controls = Controls::new();
     let ctx = egui::Context::default();
     let theme = UiTheme::default();
+    let clicks = std::cell::Cell::new(0);
     let draw = |book: &mut Logbook, game: &mut GameSession, events, pad| {
         let mut output = ctx.run_pass(
             egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280., 720.),
+                )),
                 events,
                 ..Default::default()
             },
             |ctx| {
+                egui::Area::new(egui::Id::unique("behind"))
+                    .fixed_pos(egui::Pos2::ZERO)
+                    .show(ctx, |ui| {
+                        if ui
+                            .allocate_rect(ctx.content_rect(), egui::Sense::click())
+                            .clicked()
+                        {
+                            clicks.set(clicks.get() + 1);
+                        }
+                    });
                 book.show(ctx, &theme, game, pad, None);
             },
         );
@@ -100,7 +115,14 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
         vec![egui::Event::Text("f".into())],
         Default::default(),
     );
+    draw(
+        &mut book,
+        &mut game,
+        vec![egui::Event::Text("f".into())],
+        Default::default(),
+    );
     controls.key_event(KeyF, false);
+    book.input(&mut game, &controls, &mut actions, size);
     let keys = [KeyS, KeyR, KeyC, KeyD, KeyP, KeyO, Space, Enter];
     for key in keys {
         controls.key_event(key, true);
@@ -137,6 +159,40 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     for cancel in [true, false] {
         book.begin_note(&mut game, size);
         draw(&mut book, &mut game, vec![], Default::default());
+        if cancel {
+            draw(
+                &mut book,
+                &mut game,
+                vec![egui::Event::Paste("W".repeat(500))],
+                Default::default(),
+            );
+            let pos = egui::pos2(100., 100.);
+            for pressed in [true, false, true, false] {
+                draw(
+                    &mut book,
+                    &mut game,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                    Default::default(),
+                );
+            }
+            assert_eq!(clicks.get(), 0);
+            let edit = ctx
+                .read_response(egui::Id::unique("feedback_note_input"))
+                .unwrap();
+            assert!(
+                edit.rect.top() < 240. && edit.rect.bottom() < 660.,
+                "{:?}",
+                edit.rect
+            );
+        }
         let pad = MenuActions {
             confirm: !cancel,
             ..Default::default()

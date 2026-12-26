@@ -21,6 +21,7 @@ pub struct Note {
     facts: String,
     text: String,
     first: bool,
+    opening_f: bool,
     pub picture: Option<(Gpu, wgpu::Texture)>,
 }
 
@@ -100,6 +101,7 @@ impl Logbook {
             facts,
             text: String::new(),
             first: true,
+            opening_f: false,
             picture: None,
         }));
         game.note_open = true;
@@ -131,13 +133,15 @@ impl Logbook {
                 game.status_banner = Some((text.into(), 1.2));
             }
         }
-        if self.note.is_some() {
+        if let Some(note) = &mut self.note {
+            note.opening_f &= controls.feedback_held();
             let keys = std::mem::take(actions);
             if controls.last_device() == InputDevice::Gamepad {
                 return keys;
             }
         } else if actions.feedback {
             self.begin_note(game, size);
+            self.note.as_mut().unwrap().opening_f = controls.feedback_held();
             *actions = MenuActions::default();
         }
         MenuActions::default()
@@ -192,7 +196,11 @@ impl Logbook {
         let mut cancel = pad.back;
         ctx.input_mut(|i| {
             i.events.retain(|ev| match ev {
-                egui::Event::Text(_) if first => false,
+                egui::Event::Text(text)
+                    if first || (note.opening_f && text.eq_ignore_ascii_case("f")) =>
+                {
+                    false
+                }
                 egui::Event::Key {
                     key: Key::Enter,
                     pressed: true,
@@ -217,15 +225,48 @@ impl Logbook {
         let box_w = (500.0 * scale)
             .min(screen.width() - 48.0 * scale)
             .max(260.0);
-        let box_h = 116.0 * scale;
-        let card = Rect::from_center_size(
-            pos2(
-                screen.center().x,
-                (screen.center().y - 24.0 * scale).max(box_h * 0.6),
-            ),
-            vec2(box_w, box_h),
+        let pad_x = 18.0 * scale;
+        let inner_w = box_w - pad_x * 2.0;
+        let edit_id = egui::Id::unique("feedback_note_input");
+        let height = |h: f32| (h + 50.0 * scale).max(116.0 * scale);
+        let previous = ctx
+            .read_response(edit_id)
+            .filter(|_| !first)
+            .map_or(0., |r| r.rect.height());
+        let max_edit = (screen.height() - 120. * scale).max(66. * scale);
+        let mut card = Rect::from_center_size(
+            screen.center() - vec2(0., 24. * scale),
+            vec2(box_w, height(previous.min(max_edit))),
         );
-
+        let area = egui::Area::new(egui::Id::unique("feedback_note_area"))
+            .order(egui::Order::Tooltip)
+            .fade_in(false)
+            .fixed_pos(screen.min);
+        ctx.memory_mut(|m| {
+            m.set_modal_layer(area.layer());
+            m.request_focus(edit_id);
+        });
+        area.show(ctx, |ui| {
+            ui.allocate_rect(screen, egui::Sense::click_and_drag());
+            let inner =
+                Rect::from_min_size(card.min + vec2(pad_x, 14. * scale), vec2(inner_w, max_edit));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                ui.set_width(inner_w);
+                let edit = egui::TextEdit::multiline(&mut note.text)
+                    .id(edit_id)
+                    .desired_width(inner_w)
+                    .char_limit(500)
+                    .desired_rows(3)
+                    .font(FontId::proportional(15.0 * scale))
+                    .text_color(theme.text_primary())
+                    .background_color(Color32::from_rgba_unmultiplied(6, 12, 26, 248));
+                let response = egui::ScrollArea::vertical()
+                    .max_height(max_edit)
+                    .show(ui, |ui| ui.add(edit));
+                // Fit a paste on this pass. The next pass centres the larger card.
+                card.max.y = card.top() + height(response.inner_rect.height());
+            });
+        });
         let scrim = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
             egui::Id::unique("feedback_note_bg"),
@@ -238,29 +279,6 @@ impl Logbook {
             theme.panel_solid(),
             Stroke::new(1.8 * scale, theme.accent()),
         );
-
-        let pad_x = 18.0 * scale;
-        let inner_w = box_w - pad_x * 2.0;
-        let edit_id = egui::Id::unique("feedback_note_input");
-        ctx.memory_mut(|m| m.request_focus(edit_id));
-
-        egui::Area::new(egui::Id::unique("feedback_note_area"))
-            .order(egui::Order::Tooltip)
-            .fade_in(false)
-            .fixed_pos(pos2(card.left() + pad_x, card.top() + 14.0 * scale))
-            .show(ctx, |ui| {
-                ui.set_min_width(inner_w);
-                ui.set_max_width(inner_w);
-                let edit = egui::TextEdit::multiline(&mut note.text)
-                    .id(edit_id)
-                    .desired_width(inner_w)
-                    .char_limit(500)
-                    .desired_rows(3)
-                    .font(FontId::proportional(15.0 * scale))
-                    .text_color(theme.text_primary())
-                    .background_color(Color32::from_rgba_unmultiplied(6, 12, 26, 248));
-                ui.add(edit);
-            });
 
         if note.text.contains(['\r', '\n']) {
             note.text = note.text.replace("\r\n", " ").replace(['\r', '\n'], " ");

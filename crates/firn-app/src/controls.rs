@@ -287,6 +287,11 @@ impl Controls {
         self.last_device = InputDevice::KeyboardMouse;
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn feedback_held(&self) -> bool {
+        self.keys.contains(&KeyCode::KeyF)
+    }
+
     pub fn gamepad_connected(&self) -> bool {
         self.active_pad.is_some()
     }
