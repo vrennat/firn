@@ -31,8 +31,6 @@ pub struct InputOptions {
     /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
     /// right stick. The same keys held since the snow go on as they were.
     pub aloft: bool,
-    /// Horizontal arrows step off a rail instead of turning the camera.
-    pub rail: bool,
 }
 
 impl Default for InputOptions {
@@ -44,7 +42,6 @@ impl Default for InputOptions {
             deadzone: 0.1,
             riding: false,
             aloft: false,
-            rail: false,
         }
     }
 }
@@ -513,11 +510,10 @@ impl Controls {
         pad
     }
 
-    fn note_air_keys(&mut self, aloft: bool, rail: bool) {
+    fn note_air_keys(&mut self, aloft: bool) {
         const KEYS: [KeyCode; 6] = [KeyW, KeyS, ArrowUp, ArrowDown, ArrowLeft, ArrowRight];
         for key in KEYS {
-            let held = (aloft || rail && matches!(key, ArrowLeft | ArrowRight))
-                && self.held_or_tapped(key);
+            let held = aloft && self.held_or_tapped(key);
             let new = held && !self.prev_keys.contains(&key);
             if new || held && self.air_keys.contains(&key) {
                 self.air_keys.insert(key);
@@ -628,10 +624,7 @@ impl Controls {
     ) -> (InputFrame, DVec2, MenuActions) {
         let pad = self.poll_pad();
         let pad = self.centred(pad, dt, options.riding);
-        self.note_air_keys(
-            options.riding && options.aloft,
-            options.riding && options.rail,
-        );
+        self.note_air_keys(options.riding && options.aloft);
         self.note_crouch(options, dt);
         let (frame, look) = self.axes_from(pad, options);
 
@@ -842,7 +835,7 @@ mod tests {
         let mut frame = |keys: &[KeyCode], aloft| {
             controls.prev_keys = std::mem::take(&mut controls.keys);
             controls.keys = keys.iter().copied().collect();
-            controls.note_air_keys(aloft, false);
+            controls.note_air_keys(aloft);
             let riding = InputOptions {
                 riding: true,
                 aloft,
@@ -861,21 +854,6 @@ mod tests {
         // Down again it is the brake.
         assert_eq!(sticks(frame(&[KeyS], false)), (0., 1., 0.));
         assert_eq!(frame(&[ArrowDown, ArrowRight], true).body(), -1.);
-    }
-
-    #[test]
-    fn stepping_off_a_rail_does_not_turn_the_camera_or_start_a_flip() {
-        let mut controls = test_controls(HashSet::from([ArrowRight, KeyW]));
-        controls.note_air_keys(false, true);
-        let (frame, look) = controls.axes_from(
-            PadSnapshot::default(),
-            InputOptions {
-                riding: true,
-                rail: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!((frame.side(), frame.stance(), look.x), (1., 0., 0.));
     }
 
     #[test]

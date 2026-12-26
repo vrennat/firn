@@ -36,8 +36,10 @@ pub(super) fn draw_controls(
         ),
         (PromptGlyph::Grab, "Grab in the air. Release before landing"),
         (PromptGlyph::Stand, "Stand tall"),
-        (PromptGlyph::Turn, "On a rail, tap to turn or hold to spin"),
-        (PromptGlyph::StepOff, "On a rail, hold to step off"),
+        (
+            PromptGlyph::Turn,
+            "On a rail, tap to turn, hold to spin and pop to that side",
+        ),
         (PromptGlyph::HoldRestart, restart),
         (PromptGlyph::SetPin, "Drop a pin to restart from"),
         (PromptGlyph::Look, "Look around"),

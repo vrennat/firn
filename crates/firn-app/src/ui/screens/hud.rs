@@ -501,8 +501,7 @@ pub(super) fn draw_skiing(
         let mut items = if rail {
             vec![
                 (PromptGlyph::Turn, "Tap to turn, hold to spin"),
-                (PromptGlyph::Pop, "Pop out"),
-                (PromptGlyph::StepOff, "Step off"),
+                (PromptGlyph::Pop, "Pop off"),
                 (PromptGlyph::Slow, "Slow"),
             ]
         } else if snap.trick.on
