@@ -612,13 +612,6 @@ impl Controls {
         )
     }
 
-    /// Samples skiing controls (`InputFrame`) and look vector with default inversion.
-    #[cfg(test)]
-    pub fn sample(&mut self) -> (InputFrame, DVec2) {
-        let pad = self.poll_pad();
-        self.axes_from(pad, InputOptions::default())
-    }
-
     /// Polls both live skiing controls and edge-triggered UI/menu actions once per frame.
     pub fn poll_frame(
         &mut self,
