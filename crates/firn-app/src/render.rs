@@ -844,6 +844,10 @@ impl Renderer {
         let storm = self.cfg.storm.clamp(0., 1.);
         // Thin cloud lets the sun through pale. Behind thick cloud nothing has a shadow.
         let sunny = (1. - storm).powf(2.4);
+        // A low sun is orange only while nothing hangs in front of it.
+        let bright = glam::Vec3::from(self.cfg.direct);
+        let pale = glam::Vec3::splat(bright.dot(glam::Vec3::new(0.3, 0.5, 0.2)));
+        let direct = bright.lerp(pale, (1.4 * storm).min(0.85)) * sunny;
         let night = self.cfg.night;
         let mut ambient = glam::Vec3::from(self.cfg.ambient);
         let (head, beam, cloud) = if night {
@@ -898,11 +902,7 @@ impl Renderer {
                 if night { 0. } else { self.cfg.shafts },
                 f32::from(self.cfg.medium),
             ),
-            direct: (glam::Vec3::from(self.cfg.direct) * sunny).extend(if night {
-                0.
-            } else {
-                self.cfg.sparkle * sunny
-            }),
+            direct: direct.extend(if night { 0. } else { self.cfg.sparkle * sunny }),
             ambient: ambient.lerp(cloud, storm).extend(self.cfg.fog),
         };
         self.light.update_env(

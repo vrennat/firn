@@ -154,24 +154,33 @@ fn overcastSky(v: vec3f, mu: f32) -> vec3f {
 
 // Snow falls in curtains, thickest where a gust is. How much light it takes, 1/m.
 fn curtain(p: vec3f) -> f32 {
-    if frame.weather.y == 0. {return 0.;}
+    if frame.weather.y < 2e-5 {return 0.;}
     return frame.weather.y * (.45 + .55 * min(gust(p.xz), 1.7));
+}
+// How much of the cloud in the valley lies between its top and a height above that, in m
+// of full cloud. It thins out over the last `BRIM` m, so that it laps at a slope.
+const BRIM = 8.;
+fn seaTo(above: f32) -> f32 {
+    return min(above, 0.) + BRIM * (1. - exp(-max(above, 0.) / BRIM));
 }
 // The cloud that fills the valley, between the eye and `p`: `c` as it is seen through it.
 fn overSea(p: vec3f, c: vec3f) -> vec3f {
-    if frame.sea.y == 0. {return c;}
+    let lowest = min(frame.eye.y, frame.eye.y + p.y);
+    if frame.sea.y == 0. || lowest > frame.sea.x + 250. {return c;}
     // Its waves are where one looks into it, or they would lie on the land below.
     let down = saturate((frame.eye.y - frame.sea.x) / max(-p.y, 1.));
     let w = p.xz * select(1., down, down > 0.) + frame.eye.xz;
     let swell = field(w * .0019 - cloudDrift() * .0005);
     let roll = field(w * .0076 + swell.yz * .7 - cloudDrift() * .0021);
-    let top = frame.sea.x + 105. * (swell.x - .5) + 42. * (roll.x - .5);
-    // The share of the way that lies below its top.
-    let share = saturate((top - min(frame.eye.y, frame.eye.y + p.y)) / max(abs(p.y), 1.));
-    if share == 0. {return c;}
+    // Far off it is level, as a real one is at the foot of the mountains around it.
+    let near = 1. - .85 * smoothstep(500., 2200., length(w - frame.eye.xz));
+    let top = frame.sea.x + near * (105. * (swell.x - .5) + 42. * (roll.x - .5));
+    // The share of the way that goes through it.
+    let rise = max(abs(p.y), 1.);
+    let share = (seaTo(lowest + rise - top) - seaTo(lowest - top)) / rise;
     let above = smoothstep(-30., 60., frame.eye.y - frame.sea.x);
     // The sun reaches the crests, and what comes back out of the cloud is white.
-    let lit = .20 + .34 * smoothstep(.2, .8, swell.x) + .26 * roll.x;
+    let lit = .50 + near * (.34 * smoothstep(.2, .8, swell.x) + .26 * roll.x - .30);
     let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .6);
     let sunny = frame.ambient.rgb + white * lit;
     let grey = select(overcastDeck(normalize(p)), vec3f(.011, .019, .036), frame.head.w > 0.);
@@ -182,7 +191,7 @@ fn murkDir(mist: vec3f, dir: vec3f) -> vec3f {
     if frame.head.w > 0. {
         return mix(mist * vec3f(.042,.06,.088), vec3f(.011,.019,.036), frame.sun.w);
     }
-    return mix(mist, overcastDeck(dir), frame.sun.w);
+    return mix(mist, overcastDeck(dir), smoothstep(0., .7, frame.sun.w));
 }
 
 // A wide neutral spill and a longer central throw. Match the light to the

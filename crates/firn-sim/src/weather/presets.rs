@@ -570,7 +570,7 @@ fn valley_cloud() -> WeatherPreset {
     normalize_precip(&mut hours[..storm], 22.0);
     WeatherPreset {
         name: String::from("Valley cloud"),
-        summary: String::from("Sun and settled snow up high, and a sea of cloud to ski down into"),
+        summary: String::from("Sun up high, and a sea of cloud to ski down into"),
         seed,
         base: winter_base_packs(false),
         hours,
