@@ -569,13 +569,13 @@ option only for now". Scheme B was built and removed.
 
 | Input | What it does |
 | --- | --- |
-| Stick left-right | Turn commitment: edge angle, lean and steering. Held at a pop or pushed in the air: a spin (8.5) |
+| Stick left-right | Turn commitment: edge angle, lean and steering. Held at a pop or pushed in the air: a spin (8.5). On a rail: a tap turns the skis to the next stance, held it spins them |
 | Stick up-down | Fore-aft stance. Held at a pop or pushed in the air: a frontflip or a backflip |
 | Right trigger | Go. Push with both poles to 8.5 m/s and again below 7 m/s when facing forward. Tuck from 8.5 m/s, fully at 11. A clean turn can retain 30% of the tuck at full steering. Slip, compression or loss of contact opens the stance. Braking takes priority |
 | D-pad down | Slide around to switch or back to forward. The left stick picks the direction of the pivot |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it. In the air: a safety grab (8.5) |
-| Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down, on rails or on curved walls. In the air: a mute or a tail grab |
+| Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down or on curved walls. On a rail: held, a step off to that side. In the air: a mute or a tail grab |
 | Right stick up | Stand tall. In the air: a truck driver grab |
 | A (cross on a DualSense) | Go, as with the whole right trigger. After a fall: get up |
 | X (hold) | Restart at pin. A tap is enough after a fall |
@@ -611,12 +611,16 @@ recovery keep control until they finish.
 
 **On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
 "jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments
-the skier is eased sideways over it, and balance takes care of itself. A tap to a
-side lays the skis across or back, a held stick steps off, a crouch flicked up pops
-off, the left trigger slows. Thin rails turn the skis across by themselves. Help acts
-only across the way ahead, so a rail never adds speed. Legs that touch the side of a
-rail are pushed off; only a hard hit (6 m/s) is a fall. Nothing is scored.
-`docs/rails.md` has the numbers.
+the skier is eased sideways over it, and balance takes care of itself. The left stick
+turns the skis as in the air (Playtest, 2026-12-26: "you should be able to rotate fully
+during a grind"): a tap goes one stance on, a held stick turns on at an even rate
+without an end stop, and let go it runs out into the next stance. A turn that is
+running goes on over the end. The right stick held to a side steps off, a crouch
+flicked up pops off, the left trigger slows. A stick held since before the rail lays
+the skis across and turns them on only after 0.3 s. Thin rails turn the skis across by
+themselves. Help acts only across the way ahead, so a rail never adds speed. Legs that
+touch the side of a rail are pushed off; only a hard hit (6 m/s) is a fall. Nothing is
+scored. `docs/rails.md` has the numbers.
 
 ### 8.4 Balance controller and steadying hand
 

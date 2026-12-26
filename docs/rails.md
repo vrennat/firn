@@ -12,17 +12,24 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Do this | What happens |
 | --- | --- |
 | Ski up the heap toward the rail | In the last moments the skier is eased sideways over it. Up to about 40 cm or 10° off is made up for |
-| Right stick sideways or ← / → during the approach in the air or on the rail | Twist continuously. Release to coast, push back to check the turn. Braking increases resistance. Carry the rotation off the end into the landing |
 | Nothing | On a box the skis stay straight. On thin rails they go across by themselves, and straight again before the end |
-| Tap left stick or A / D | On a box: skis across to that side, tap back to straighten. On a thin rail: a small jump that swaps sides |
-| Hold left stick or A / D | Step off after 55% of the estimated slide time, clamped to 0.19–0.42 s |
-| Release Space or flick the right stick from down to up | Pop off. Load longer for a higher pop. Steer to pick a side. The window runs from contact to 0.08 s after the end |
+| Tap left stick or A / D | One stance on to that side: a quarter turn on a wide top, half a turn on a thin one. Every further tap adds one, a tap the other way takes one back |
+| Hold left stick or A / D | The skis keep turning at an even rate, all the way round and on. Let go, and they run out into the next stance. Push the other way to brake and turn back |
+| Hold it from the lip, with a pop | The spin starts in the air and goes on on the rail |
+| Hold it from the lip, without one | That may only have been steering. The skis go across, and turn on once the stick has been over past 60% for 0.3 s on the rail |
+| Hold right stick sideways or ← / → for 0.22 s | Step off to that side |
+| Release Space or flick the right stick from down to up | Pop off. Load longer for a higher pop. Right stick or arrow clearly to a side as well: off to that side. The window runs from contact to 0.08 s after the end |
 | Slow down (S, Shift, left trigger) | Slow down |
+
+A turn that still goes on at the end of the rail goes on in the air and counts there as
+a spin. In a finished stance the skis line up before the end with the nearer of forward
+and backward, and from straight across with the way they last stood. After a 180 or a
+540 the skier rides away in switch.
 
 Help only ever acts across the way the skier goes, so a rail never adds speed:
 `a_rail_never_pushes_along`. Skis against the side of a rail are stopped or pushed
 off. Only a hit faster than 6 m/s (`trip`) is a fall. All numbers are in
-`grind/tuning.rs` except the upper hold time in `skier/tuning.rs`.
+`grind/tuning.rs`, what the left stick means is in `grind/turning.rs`.
 
 Start on Sidecar in Switchyard for five boxes in a row. Third Rail links
 six narrow rails, ending on the 29 m Marathon. For a transfer, try Freight.
@@ -59,10 +66,14 @@ to land on.
 
 ```bash
 cargo run --release -p firn-world --example rails
+TURNS=1 cargo run --release -p firn-world --example rails
 cargo test --release -p firn-world --test rails
 cargo run --release -p firn-app -- --capture rail-7-3 --mountain park --out DIR
 ```
 
 The first sends 51 robots at every rail with different speeds, offsets, angles and
-keys. The second is a third of them as a test. The picture shows one try from the
-player's camera: rail 7, trick 3 (0 nothing, 1 turns, 2 pop, 3 pop left, 4 hold).
+keys. The second tries every way to turn on every rail, forward and in switch and to
+both sides, one line each. The third is a third of the first as a test. The picture
+shows one try from the player's camera: rail 7, trick 3 (0 nothing, 1 tap, 2 pop, 3 pop
+to the side, 4 hold, 5 step off, 6 two taps, 7 spin in, 8 hold for 0.6 s). `SIDE=-1` is
+the same to the left, `SWITCH=1` comes in backward and `HOLD=0.4` holds that long.

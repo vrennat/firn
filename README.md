@@ -196,9 +196,9 @@ slow down. `RT` / `W` goes faster. `LT` / `S` on its own sets the skis in a wedg
 To stop quickly, hold it together with a turn. Before a lip pull the right stick down, and
 flick it up on top of it to jump. On the keyboard hold `Space` and let go.
 
-On rails, ski up to one and the skier gets on by themselves; tap to the side to turn
-the skis, hold to step off, crouch and flick up to pop off. In a pipe, steer left up one
-wall and right up the next.
+On rails, ski up to one and the skier gets on by themselves; tap to the side to turn the
+skis, hold to spin, push the right stick to a side to step off, crouch and flick up to pop
+off. In a pipe, steer left up one wall and right up the next.
 
 ## Expedition
 
