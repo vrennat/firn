@@ -440,6 +440,9 @@ fn daylight(renderer: &mut Renderer) {
     }
 }
 
+/// The approach to the second gate of a leg as one sees it in play, steered by a robot, at
+/// 100, 60 and 25 m or `AWAY=80,40`. `SEED=` picks another trip, and `WEATHER="Storm day"`
+/// another weather than that of the leg.
 fn capture_expedition(
     leg: usize,
     out: &std::path::Path,
@@ -448,72 +451,70 @@ fn capture_expedition(
     mut renderer: Renderer,
 ) -> Result<(), String> {
     use crate::game::expedition::{Expedition, leg_weather, mountain};
-    use firn_sim::{air::Air, sim::Setup, ski::SkiPreset};
-    let seed: u32 = std::env::var("SEED")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(3_723_703_601);
-    let m = mountain(seed);
-    let preset = leg_weather(leg);
+    use firn_sim::pilot::{Pilot, Plan};
+    use firn_sim::{air::Air, sim::Setup, ski::SkiPreset, weather::presets};
+    let var = |name| std::env::var(name).ok();
+    let seed = var("SEED").and_then(|s| s.parse().ok());
+    let seed = seed.unwrap_or(3_723_703_601);
+    let away = var("AWAY").unwrap_or("100,60,25".into());
+    let away: Vec<f64> = away.split(',').filter_map(|m| m.parse().ok()).collect();
+    let weather = match var("WEATHER") {
+        Some(name) => {
+            let found = presets().into_iter().find(|p| p.name == name);
+            found.ok_or("no such weather")?
+        }
+        None => leg_weather(leg),
+    };
+    let mut world = firn_world::World::build(&mountain(seed))?;
     let snow = Default::default();
-    let mut world = firn_world::World::build(&m)?;
-    world.apply_conditions(&preset, &snow);
-    let (flags, spawn, gate) = Expedition::preview_leg(seed, leg, &world);
-    crate::settings::TimeOfDay::Dawn.apply(&mut renderer.cfg);
-    renderer.cfg.storm = preset.murk as f32;
-    renderer.cfg.snowfall = preset.falling_snow as f32;
-    let wind_mag = Air::of(&preset).mean.length() as f32;
-    renderer.cfg.wind = wind_mag.max(0.8);
-    renderer.cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
-    renderer.route_flags(&flags);
-    let setup = Setup::in_weather(SkiPreset::AllMountain, &preset);
+    world.apply_conditions(&weather, &snow);
+    let (trip, spawn) = Expedition::preview(seed, leg, &world);
+    let gate = trip.next_gate().unwrap();
+    daylight(&mut renderer);
+    let cfg = &mut renderer.cfg;
+    cfg.storm = weather.murk as f32;
+    cfg.snowfall = weather.falling_snow as f32;
+    cfg.wind = (Air::of(&weather).mean.length() as f32).max(0.8);
+    renderer.route_flags(&trip.flags, trip.next);
+    let setup = Setup::in_weather(SkiPreset::AllMountain, &weather);
     let mut ride = Ride::real_mountain(world, spawn, setup, Default::default(), snow);
     let mut camera = Camera::default();
     crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
-    camera.set_mode(crate::camera::Mode::Chase);
     renderer.camera_cut();
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
-    let size = [extent.width, extent.height];
-    let mut s = ride.advance(0., Default::default());
-    let _ = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
-    // Draw through the approach so GPU snowfall and spindrift fill the air while the
-    // skier reaches ~100 m above the upcoming gate.
-    for _ in 0..120 {
-        s = ride.advance(1. / 60., Default::default());
+    let mut pilot = Pilot::new(Plan::Glide, 2);
+    let mut left = away.into_iter().peekable();
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    // Every frame is drawn, so that the snow in the air is there.
+    for _ in 0..60 * 40 {
+        pilot.plan = Plan::Reach {
+            x: gate.x,
+            z: gate.z + 5.,
+            speed: 13.5,
+        };
+        let input = pilot.drive(ride.sim().unwrap(), &*ride.hill);
+        let s = ride.advance(1. / 60., input);
         renderer.animate(&s, &*ride.hill);
         let (hill, _, spray) = ride.snow();
         renderer.particles.emit(&gpu.queue, hill, spray, s.time);
-        let mut view = camera.update(
-            &s,
-            &*ride.hill,
-            1. / 60.,
-            Default::default(),
-            Default::default(),
-        );
-        let to_gate = (gate + glam::DVec3::Y * 2.4 - view.eye).normalize();
-        view.direction = to_gate;
-        view.roll = 0.;
+        let still = Default::default();
+        let view = camera.update(&s, &*ride.hill, 1. / 60., still, Default::default());
+        let size = [extent.width, extent.height];
         renderer.draw(gpu, &target, size, &mut ride, &s, view);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();
-        if s.com.distance(gate) <= 101.0 {
-            break;
+        let Some(&next) = left.peek() else {
+            return Ok(());
+        };
+        if gate.z - s.com.z <= next {
+            left.next();
+            let pixels = read_pixels(gpu, texture, extent);
+            let path = out.join(format!("expedition-{}-{next}m.png", leg + 1));
+            save(&path, extent, &pixels)?;
+            eprintln!("{} in {}", path.display(), weather.name);
         }
     }
-    let pixels = read_pixels(gpu, texture, extent);
-    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let path = out.join(format!("expedition-leg-{}.png", leg + 1));
-    save(&path, extent, &pixels)?;
-    eprintln!(
-        "expedition leg {} ({}, murk {:.2}, snow {:.2}, dist {:.1} m) -> {}",
-        leg + 1,
-        preset.name,
-        preset.murk,
-        preset.falling_snow,
-        s.com.distance(gate),
-        path.display()
-    );
-    Ok(())
+    Err("the robot never got there".into())
 }
 
 fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {

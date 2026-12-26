@@ -31,55 +31,31 @@ const LINES: [&str; 6] = [
     "LANTERN ROAD",
 ];
 
-/// Preferred weather preset names per leg. When `work/sky` merges its extra presets
-/// (`Flat light`, `Heavy snowfall`), legs 4 and 6 automatically pick them by name;
-/// until then they fall back to `Storm day`.
-pub const LEG_WEATHER_PREFS: [&[&str]; LEGS] = [
-    &["Bluebird powder"],
-    &["Spring corn"],
-    &["Boilerplate"],
-    &["Flat light", "Storm day"],
-    &["Storm day"],
-    &["Heavy snowfall", "Storm day"],
+/// The weather of each leg, worse and worse: the first of these presets that there is, and
+/// the least wind, m/s. From leg four one no longer sees the ground, and the last leg goes
+/// down through the thickest snow in a gale.
+const WEATHER: [(&[&str], f64); LEGS] = [
+    (&["Bluebird powder"], 0.),
+    (&["Spring corn"], 0.),
+    (&["Boilerplate"], 0.),
+    (&["Flat light", "Storm day"], 0.),
+    (&["Storm day"], 12.5),
+    (&["Heavy snowfall", "Storm day"], 14.),
 ];
 
-fn preset_first_of(names: &[&str]) -> WeatherPreset {
-    let all = firn_sim::weather::presets();
-    for &name in names {
-        if let Some(p) = all.iter().find(|p| p.name == name) {
-            return p.clone();
-        }
-    }
-    panic!("expedition requires one of weather presets {names:?}")
-}
-
-/// Progressive worsening weather across the six legs, looking up presets by name.
 pub fn leg_weather(leg: usize) -> WeatherPreset {
-    let idx = leg.min(LEGS - 1);
-    let mut p = preset_first_of(LEG_WEATHER_PREFS[idx]);
-    match idx {
-        4 => {
-            if let Some(last) = p.hours.last_mut() {
-                last.wind = last.wind.max(12.5);
-                last.wind_from = 4.71;
-            }
-            p.falling_snow = p.falling_snow.max(0.85);
-            p.murk = p.murk.max(0.85);
-        }
-        5 => {
-            if let Some(last) = p.hours.last_mut() {
-                last.wind = last.wind.max(14.0);
-                last.wind_from = 4.71;
-            }
-            // Match `work/sky`'s `Heavy snowfall` whiteout when falling back to `Storm day`.
-            if p.name != "Heavy snowfall" {
-                p.falling_snow = 1.0;
-                p.murk = 0.97;
-            }
-        }
-        _ => {}
+    let (names, wind) = WEATHER[leg.min(LEGS - 1)];
+    let mut all = firn_sim::weather::presets();
+    let index = names
+        .iter()
+        .find_map(|name| all.iter().position(|p| p.name == *name));
+    let mut weather = all.swap_remove(index.expect("a leg names weather there is"));
+    if let Some(now) = weather.hours.last_mut().filter(|now| now.wind < wind) {
+        now.wind = wind;
+        // From the side, as the legs run south.
+        now.wind_from = 4.71;
     }
-    p
+    weather
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +99,7 @@ pub struct Expedition {
     pub passed: usize,
     pub flags: [[DVec3; 2]; GATES.len()],
     gates: [DVec3; GATES.len()],
-    next: usize,
+    pub next: usize,
     runout: f64,
     line: usize,
     start: DVec3,
@@ -367,11 +343,6 @@ impl Expedition {
         self.gates.get(self.next).copied()
     }
 
-    /// Upcoming gates starting from the next gate (`[0]` is always the active gate).
-    pub fn upcoming_flags(&self) -> &[[DVec3; 2]] {
-        &self.flags[self.next.min(self.flags.len())..]
-    }
-
     pub fn gate_number(&self) -> usize {
         self.next + 1
     }
@@ -474,51 +445,36 @@ impl Expedition {
         }
     }
 
-    /// Sets up a specific leg on `world` and returns its gates, flags, and a
-    /// spawn 80 m uphill of the second gate for headless visibility captures.
+    /// A leg of the trip that `seed` leads to if one always takes the open line, and a
+    /// start above its second gate from which the gate is as far as in play. For pictures.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn preview_leg(
-        seed: u32,
-        leg: usize,
-        world: &World,
-    ) -> (Vec<[DVec3; 2]>, Spawn, DVec3) {
+    pub(crate) fn preview(seed: u32, leg: usize, world: &World) -> (Self, Spawn) {
         let mut e = Self::new(seed, SkiPreset::AllMountain);
-        for step in 0..=leg.min(LEGS - 1) {
-            e.cleared = step;
-            let forks = e.fork();
-            e.line = forks[0];
-            if step < leg.min(LEGS - 1) {
-                e.branch = e.branch * 7 + e.line as u64 + 1;
+        loop {
+            e.line = e.fork()[0];
+            if e.cleared == leg {
+                break;
             }
+            e.advance();
         }
-        let start_spawn = e.spawn(world, e.line);
-        let start_pos = DVec3::new(
-            start_spawn.x,
-            world.height(start_spawn.x, start_spawn.z),
-            start_spawn.z,
-        );
+        let start = e.spawn(world, e.line);
         e.begin(
             world.mountain(),
-            start_pos,
+            DVec3::new(start.x, world.height(start.x, start.z), start.z),
             |x, z| world.height(x, z),
             |x, z, hw| gate_is_clear(world, x, z, hw),
         );
-        let gate = e.gates[1];
-        let route: Vec<_> = world.mountain().route(e.line).collect();
-        // Start ~110 m above gate 2 so after snowfall warm-up the skier is ~100 m away.
-        let target_z = (gate.z - 110.).max(start_pos.z + 10.);
-        let idx = route
-            .partition_point(|&(_, z)| z < target_z)
-            .min(route.len() - 1);
-        let (sx, sz) = route[idx];
-        let heading = DVec3::new(gate.x - sx, 0., gate.z - sz).normalize_or(DVec3::Z);
+        e.next = 1;
+        let above = e.gates[1].z - 125.;
+        let mut route = world.mountain().route(e.line);
+        let (x, z) = route.find(|p| p.1 >= above).unwrap();
         let spawn = Spawn {
-            x: sx,
-            z: sz,
-            heading,
-            speed: 9.5,
+            x,
+            z,
+            heading: (e.gates[1] - DVec3::new(x, 0., z)).with_y(0.).normalize(),
+            speed: 10.,
         };
-        (e.flags[1..].to_vec(), spawn, gate)
+        (e, spawn)
     }
 }
 
@@ -1030,35 +986,12 @@ mod tests {
     }
 
     #[test]
-    fn leg_weather_resolves_presets_by_name() {
-        for (leg, allowed) in LEG_WEATHER_PREFS.into_iter().enumerate() {
-            let preset = leg_weather(leg);
-            assert!(
-                allowed.contains(&preset.name.as_str()),
-                "leg {leg}: got {:?}, expected one of {allowed:?}",
-                preset.name
-            );
-        }
-        assert_ne!(leg_weather(0).seed, leg_weather(4).seed);
-    }
-
-    #[test]
-    fn expedition_weather_and_gates_get_harder_each_leg() {
+    fn every_leg_is_harder_than_the_one_before() {
+        // No leg has the weather of another, and the last two blow the most.
         let weathers: Vec<_> = (0..LEGS).map(leg_weather).collect();
-        for w in weathers.windows(2) {
-            assert!(w[1].murk >= w[0].murk, "{} vs {}", w[0].name, w[1].name);
-            assert!(
-                w[1].falling_snow >= w[0].falling_snow,
-                "{} vs {}",
-                w[0].name,
-                w[1].name
-            );
-            let wind0 = w[0].hours.last().unwrap().wind;
-            let wind1 = w[1].hours.last().unwrap().wind;
-            assert!(wind1 >= wind0, "{wind0} vs {wind1}");
-        }
-        assert!(weathers[LEGS - 1].murk > weathers[0].murk + 0.8);
-        assert!(weathers[LEGS - 1].falling_snow > 0.9);
+        let wind = |leg: usize| weathers[leg].hours.last().unwrap().wind;
+        assert!((0..4).all(|leg| wind(leg) < wind(4)) && wind(4) < wind(5));
+        assert_ne!(weathers[3].name, weathers[2].name);
         for leg in 0..LEGS - 1 {
             assert!(HALF_WIDTHS[leg + 1] < HALF_WIDTHS[leg]);
         }

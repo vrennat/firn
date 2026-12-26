@@ -692,159 +692,41 @@ pub fn flag(cloth: [f32; 3]) -> PropMesh {
     m
 }
 
-/// Twin-pole alpine expedition gate post extending inward along `+X`.
-///
-/// Both sides share dark obsidian frames and deep signal-crimson panels so they read
-/// together against snow, storm fog, sky, and pines from 100 m away. Without colour
-/// vision, the skier's left side (`!right_side`) is a single solid block with a flat
-/// top crown, while the skier's right side (`right_side`) is a split twin-bar banner
-/// with a wide daylight gap and pointed finial. Later gates (`!next`) are smaller and
-/// muted so the next gate always commands the line.
-pub fn expedition_gate(next: bool, right_side: bool) -> PropMesh {
+/// One side of an Expedition gate, 2.2 units high: a dark pole in a heap of snow with
+/// a broad pennant in the red, white and red that trails are painted in in the Alps. It
+/// ends in a point towards +X, where the way through is, so that one sees which side to
+/// keep to without telling colours apart. Gates after the next one have a small, faded one.
+pub fn gate(next: bool) -> PropMesh {
+    const COLUMNS: usize = 6;
     let mut m = PropMesh::default();
-    let s = if next { 1.0_f32 } else { 0.56_f32 };
-    let width = 3.1 * s;
-    let top = 5.6 * s;
-    let pole_r = if next { 0.13 } else { 0.07 };
-    let (frame, panel, accent) = if next {
-        (
-            [0.008, 0.009, 0.014, 0.0],
-            [0.92, 0.035, 0.010, 0.0],
-            [0.96, 0.78, 0.16, 0.0],
-        )
+    ring(
+        &mut m,
+        5,
+        7,
+        [0.045, -0.4],
+        [0.032, 2.2],
+        [0.045, 0.022, 0.014, 0.],
+    );
+    ring(&mut m, 6, 9, [0.4, -0.3], [0., 0.13], [0.87, 0.95, 1., 1.]);
+    let (size, red, white) = if next {
+        (1., [0.92, 0.03, 0.01, 0.], [0.84, 0.86, 0.88, 0.])
     } else {
-        (
-            [0.20, 0.22, 0.25, 0.0],
-            [0.36, 0.16, 0.14, 0.0],
-            [0.48, 0.42, 0.34, 0.0],
-        )
+        (0.5, [0.42, 0.16, 0.13, 0.], [0.6, 0.62, 0.65, 0.])
     };
-    let post = |m: &mut PropMesh, cx: f32, y0: f32, y1: f32, r: f32, color: [f32; 4]| {
-        let sides = 6;
-        let pt = |i: usize, y: f32| {
-            let a = i as f32 * std::f32::consts::TAU / sides as f32;
-            Vec3::new(cx + r * a.cos(), y, r * a.sin())
-        };
-        for i in 0..sides {
-            let (a, b) = (pt(i, y0), pt(i, y1));
-            let (c, d) = (pt(i + 1, y0), pt(i + 1, y1));
-            tri(m, a, b, c, color);
-            tri(m, b, d, c, color);
-            tri(m, Vec3::new(cx, y1, 0.), d, b, color);
-        }
+    // Upper and lower edge. The last columns run together, and folds catch the light.
+    let edge = |i: usize| {
+        let half = 0.5 * size * ((COLUMNS - i) as f32 / 2.4).min(1.);
+        let (x, z) = (0.23 * size * i as f32, 0.05 * (i as f32 * 2.1).sin());
+        [half, -half].map(|y| Vec3::new(x, 2.16 - 0.5 * size + y, z))
     };
-    let quad = |m: &mut PropMesh, x0: f32, x1: f32, y0: f32, y1: f32, z_off: f32, color| {
-        for sign in [-1.0_f32, 1.0] {
-            let z = sign * z_off;
-            let a = Vec3::new(x0, y0, z);
-            let b = Vec3::new(x1, y0, z);
-            let c = Vec3::new(x0, y1, z);
-            let d = Vec3::new(x1, y1, z);
-            if sign < 0. {
-                tri(m, a, c, b, color);
-                tri(m, c, d, b, color);
-            } else {
-                tri(m, a, b, c, color);
-                tri(m, c, b, d, color);
-            }
+    for i in 0..COLUMNS {
+        let color = if i == 2 { white } else { red };
+        let ([a, b], [c, d]) = (edge(i), edge(i + 1));
+        for (lift, [a, b, c, d]) in [(-0.004, [a, b, c, d]), (0.004, [b, a, d, c])] {
+            let [a, b, c, d] = [a, b, c, d].map(|p| p + Vec3::Z * lift);
+            tri(&mut m, a, c, b, color);
+            tri(&mut m, b, c, d, color);
         }
-    };
-    let tri2 =
-        |m: &mut PropMesh, p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), z_off: f32, color| {
-            for sign in [-1.0_f32, 1.0] {
-                let z = sign * z_off;
-                let a = Vec3::new(p0.0, p0.1, z);
-                let b = Vec3::new(p1.0, p1.1, z);
-                let c = Vec3::new(p2.0, p2.1, z);
-                if sign < 0. {
-                    tri(m, a, c, b, color);
-                } else {
-                    tri(m, a, b, c, color);
-                }
-            }
-        };
-
-    // Twin vertical poles anchor the wide gate panel and bury 0.6 m into the slope.
-    post(&mut m, 0.0, -0.6, top, pole_r, frame);
-    post(&mut m, width, -0.6, top * 0.98, pole_r * 0.92, frame);
-
-    if !right_side {
-        // Skier's left post: one solid dark-framed crimson block + flat square crown + inward chevron.
-        let (y0, y1) = (2.00 * s, 5.45 * s);
-        let pad = 0.44 * s;
-        quad(&mut m, 0.0, width, y1 - pad, y1, 0.025, frame);
-        quad(&mut m, 0.0, width, y0, y0 + pad, 0.025, frame);
-        quad(&mut m, 0.0, pad, y0 + pad, y1 - pad, 0.025, frame);
-        quad(
-            &mut m,
-            width - pad * 0.85,
-            width,
-            y0 + pad,
-            y1 - pad,
-            0.025,
-            frame,
-        );
-        quad(
-            &mut m,
-            pad,
-            width - pad * 0.85,
-            y0 + pad,
-            y1 - pad,
-            0.022,
-            panel,
-        );
-        // Large bright gold inward-pointing chevron (reads cleanly against dark pines too).
-        let ym = 0.5 * (y0 + y1);
-        tri2(
-            &mut m,
-            (pad + 0.14 * s, ym - 0.82 * s),
-            (width - pad - 0.10 * s, ym),
-            (pad + 0.14 * s, ym + 0.82 * s),
-            0.032,
-            accent,
-        );
-        // Raised flat-top square crown above the outer pole (distinct greyscale silhouette).
-        quad(&mut m, -0.28 * s, 1.24 * s, y1, y1 + 0.86 * s, 0.030, frame);
-    } else {
-        // Skier's right post: split twin horizontal bars with a wide open snow gap between them,
-        // dark borders + crimson core + bright gold inner band (pops over both snow and pines),
-        // and a pointed triangle finial above the outer pole.
-        let bars = [(1.90 * s, 3.25 * s), (4.15 * s, 5.50 * s)];
-        for (by0, by1) in bars {
-            let rim = 0.30 * s;
-            let stripe = 0.24 * s;
-            let ym = 0.5 * (by0 + by1);
-            quad(&mut m, 0.0, width, by1 - rim, by1, 0.025, frame);
-            quad(&mut m, 0.0, width, by0, by0 + rim, 0.025, frame);
-            quad(&mut m, 0.0, width, by0 + rim, by1 - rim, 0.022, panel);
-            quad(
-                &mut m,
-                0.22 * s,
-                width - 0.10 * s,
-                ym - 0.5 * stripe,
-                ym + 0.5 * stripe,
-                0.030,
-                accent,
-            );
-            // Inward-pointing gold pennant tip extending past the inner pole.
-            tri2(
-                &mut m,
-                (width, by0 + rim * 0.5),
-                (width + 0.72 * s, ym),
-                (width, by1 - rim * 0.5),
-                0.028,
-                accent,
-            );
-        }
-        // Pointed triangle finial above the outer pole (distinct from left's flat square crown).
-        tri2(
-            &mut m,
-            (-0.42 * s, 5.50 * s),
-            (0.84 * s, 5.50 * s),
-            (0.21 * s, 6.60 * s),
-            0.030,
-            frame,
-        );
     }
     m
 }
@@ -1031,26 +913,5 @@ mod tests {
                 assert!(*counts.last().unwrap() <= 400, "{model:?} {counts:?}");
             }
         }
-    }
-
-    #[test]
-    fn expedition_gate_sides_and_next_differ() {
-        let next_left = expedition_gate(true, false);
-        let next_right = expedition_gate(true, true);
-        let later_left = expedition_gate(false, false);
-        let later_right = expedition_gate(false, true);
-        for m in [&next_left, &next_right, &later_left, &later_right] {
-            assert!(!m.vertices.is_empty() && !m.indices.is_empty());
-        }
-        // Left (solid block) and right (split twin-bar) have distinct geometry without colour vision.
-        assert_ne!(next_left.vertices.len(), next_right.vertices.len());
-        let max_y = |m: &PropMesh| {
-            m.vertices
-                .iter()
-                .map(|v| v.position[1])
-                .fold(f32::NEG_INFINITY, f32::max)
-        };
-        assert!(max_y(&next_left) > max_y(&later_left) + 1.5);
-        assert!(max_y(&next_right) > max_y(&later_right) + 1.5);
     }
 }

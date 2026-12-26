@@ -480,9 +480,12 @@ impl Renderer {
         }
     }
 
-    pub fn route_flags(&mut self, flags: &[[glam::DVec3; 2]]) {
-        self.objects.route.clear();
-        self.objects.route.extend_from_slice(flags);
+    /// The gates of an Expedition leg, of which the first `passed` are behind the skier.
+    pub fn route_flags(&mut self, flags: &[[glam::DVec3; 2]], passed: usize) {
+        let route = &mut self.objects.route;
+        route.0.clear();
+        route.0.extend_from_slice(flags);
+        route.1 = passed;
     }
 
     /// Dresses the player's skier.

@@ -102,8 +102,8 @@ pub(super) fn draw(
     let units = session.settings.units;
     let done = matches!(e.phase, Phase::Won | Phase::Lost);
     let gate_line = format!(
-        "Pass 3 of 4 offset blue gates ({:.0} m wide). Finish on your skis.",
-        e.gate_half_width() * 2.
+        "Pass 3 of 4 red gates, {} wide. Finish on your skis.",
+        units.height_text(e.gate_half_width() * 2.)
     );
     let description = match e.phase {
         Phase::Hut => "Take one pair for the next descents, or keep your skis.",

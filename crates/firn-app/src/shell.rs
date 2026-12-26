@@ -529,13 +529,10 @@ impl Game {
             self.renderer.wear(&self.session.settings.look);
             self.renderer.model = self.session.model();
             self.renderer.stand(&self.session.race.poles.all);
-            self.renderer.route_flags(
-                self.session
-                    .expedition
-                    .as_ref()
-                    .filter(|e| e.phase == crate::game::expedition::Phase::Riding)
-                    .map_or(&[], |e| e.upcoming_flags()),
-            );
+            let leg = self.session.expedition.as_ref();
+            let leg = leg.filter(|e| e.phase == crate::game::expedition::Phase::Riding);
+            let (flags, passed) = leg.map_or((&[][..], 0), |e| (&e.flags[..], e.next));
+            self.renderer.route_flags(flags, passed);
             let replay_tiles = self.session.replay_tiles.as_mut();
             self.renderer.draw_with_snow(
                 &self.gpu,
