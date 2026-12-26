@@ -40,7 +40,7 @@
             // The shelves are those of the ridge: one cut into the slope above the headwall,
             // one at the foot of that and a long one that ends at the edge of the creek's terrace.
             line: [(1538,1250),(1552,1350),(1535,1470),(1520,1552),(1462,1700),(1500,1880),(1612,2020),(1600,2200),(1628,2310),(1640,2385),(1668,2560),(1720,2720),(1680,2840)],
-            run: Some((width:26,bank:1.6,mouth:Some((44,6,300)),even:14,clear:Some(36),pitch:Some((5,39)))),
+            run: Some((width:26,bank:1.6,mouth:Some((44,6,300)),even:14,clear:Some(36),pitch:Some((8,38)))),
         ),
         (
             name: "Splinter",
@@ -84,9 +84,9 @@
         (line:3,at:140,side:-17,width:6,height:3.5,ramp:24,lip:Drop),
         // The edges of the three shelves are wide, and lower on the left.
         (line:3,at:362,side:-5,width:17,height:4.2,ramp:30,lip:Drop),
-        (line:3,at:903,side:-4,width:18,height:4.6,ramp:34,lip:Drop),
+        (line:3,at:903,side:-4,width:18,height:3.2,ramp:34,lip:Drop),
         (line:3,at:1110,side:17,width:6,height:1.7,ramp:16,lip:Hip),
-        (line:3,at:1283,side:-5,width:19,height:5.0,ramp:38,lip:Drop),
+        (line:3,at:1283,side:-5,width:19,height:4.0,ramp:38,lip:Drop),
         (line:4,at:330,side:15,width:6,height:3.5,ramp:24,lip:Drop),
         (line:4,at:760,side:-15,width:6,height:1.8,ramp:16,lip:Hip),
         (line:4,at:1190,side:-15,width:6,height:1.8,ramp:16,lip:Boot),
@@ -97,8 +97,7 @@
     stamps: [
         Flatten(1537,1452,115,62,0.75),
         Raise(1536,1482,100,34,3),
-        Raise(1588,1980,95,48,4),
-        Lower(1614,2045,95,50,9),
+        Lower(1614,2045,95,50,7),
         Raise(1622,2325,95,60,4),
     ],
     // What stands on it: ice on the headwalls, a hut under rime, bent little trees.
