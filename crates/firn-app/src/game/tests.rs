@@ -569,6 +569,24 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
 }
 
 #[test]
+fn every_drop_has_its_own_squalls_and_keeps_them() {
+    let presets = firn_sim::weather::presets();
+    let storm = presets.iter().find(|p| p.name == "Storm day").unwrap();
+    let snow = |place: &str, drop| {
+        let mut settings = UserSettings::default();
+        settings.choose_place(place);
+        settings.drop_index = drop;
+        let setup = build_setup(&settings, storm);
+        [0.0, 20.0, 40.0].map(|t| setup.weather(t).snow)
+    };
+    let one = snow("firn", 0);
+    assert_eq!(one, snow("firn", 0));
+    for other in [snow("firn", 1), snow("cinderbank", 0), snow("park", 0)] {
+        let off = one.iter().zip(other).map(|(a, b)| (a - b).abs());
+        assert!(off.fold(0.0, f64::max) > 0.05, "{one:?} {other:?}");
+    }
+}
+#[test]
 fn gear_access_and_size_follow_the_next_drop() {
     use crate::progression::Mode;
     use firn_sim::skier::SkierSize;

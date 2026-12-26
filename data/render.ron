@@ -1,11 +1,11 @@
 (
  sun: (-0.88, 0.22, 0.32),
  direct: (1.09, 0.93, 0.67),
- ambient: (0.079, 0.173, 0.42),
+ ambient: (0.115, 0.172, 0.30),
  sparkle: 12.0, fog: 0.00043,
  threshold: 1.38, bloom: 0.115, streak: 0.07, radius: 1.05,
  exposure: 1.29, saturation: 1.04, contrast: 1.05, vignette: 0.23,
- storm: 0.0, snowfall: 0.0, spindrift: 1.0, wind: 1.2, plume: 1.0, medium: false, particles: 1.0,
+ spindrift: 1.0, plume: 1.0, medium: false, particles: 1.0,
  dynamic: true, scale: 1.0, ao: 0.3, contact: 0.4, shafts: 0.11, flare: 0.08, motion_blur: 1.0,
  clarity: 0.78, sharpen: 0.23, grain: 0.0, glass: 1.0, shade: 0.3, white: 0.82,
  meter: 0.85, grey: -0.08, meter_range: 1.0, meter_speed: 2.1,

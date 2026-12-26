@@ -12,6 +12,7 @@ use firn_sim::{
     snow::{SkiMark, SnowTiles, SnowTuning, Spray},
     terrain::Terrain,
     test_hill::{Lane, TestHill},
+    weather::Now,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use firn_world::Mountain;
@@ -162,6 +163,7 @@ pub struct Ride {
     /// Marks tapped when drained for the renderer, so the replay buffer receives
     /// them without starving the groove stamp pass.
     replay_marks: Vec<SkiMark>,
+    pub(crate) canopy: crate::branches::Canopy,
     recording: Option<RecordedRun>,
     #[cfg(not(target_arch = "wasm32"))]
     last_recording: Option<RecordedRun>,
@@ -230,6 +232,7 @@ impl Ride {
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
+            canopy: Default::default(),
             recording: None,
             last_recording: None,
             playback: None,
@@ -279,6 +282,7 @@ impl Ride {
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
+            canopy: Default::default(),
             recording: None,
             last_recording: None,
             playback: None,
@@ -316,6 +320,7 @@ impl Ride {
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
+            canopy: crate::branches::Canopy::new(setup, 0),
             recording: None,
             #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
@@ -360,6 +365,7 @@ impl Ride {
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
+            canopy: crate::branches::Canopy::new(setup, 0),
             recording: None,
             #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
@@ -478,6 +484,7 @@ impl Ride {
         self.start = next_start();
         self.again = false;
         self.snow_age = next_start();
+        self.canopy = crate::branches::Canopy::new(setup, 0);
         self.guest.clear();
         self.guest.begin_frame();
         (self.cleared, self.clean, self.stepped) = (false, false, false);
@@ -495,6 +502,10 @@ impl Ride {
         self.end_input_session();
         self.replay_marks.clear();
         self.snow_age = next_start();
+        self.canopy = self
+            .sim()
+            .map(|sim| crate::branches::Canopy::new(sim.setup, sim.snapshot().tick))
+            .unwrap_or_default();
         self.guest.clear();
         self.cleared = true;
         if let Some(sim) = self.sim_mut() {
@@ -577,6 +588,20 @@ impl Ride {
             Driver::Sim(s) => s.setup.air(),
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(_) => Air::default(),
+        }
+    }
+
+    /// The wind close to the ground at a place and time.
+    pub fn wind(&self, at: DVec3, time: f64) -> DVec3 {
+        self.air().over(&*self.hill, at, time)
+    }
+
+    /// The weather of this run at a time, which in a replay is that of the replay.
+    pub fn weather(&self, time: f64) -> Now {
+        match &self.sim {
+            Driver::Sim(s) => s.setup.weather(time),
+            #[cfg(not(target_arch = "wasm32"))]
+            Driver::Demo(_) => Now::default(),
         }
     }
 
@@ -718,6 +743,9 @@ impl Ride {
         }
         self.previous.clone_from(self.sim.snapshot());
         self.sim.step(&*self.hill, tick_input);
+        if let Some(sim) = self.sim.real() {
+            self.canopy.tick(&*self.hill, sim);
+        }
         if self
             .sim
             .snapshot()

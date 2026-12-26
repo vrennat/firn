@@ -88,7 +88,6 @@
             (what:Crag,at:By(3,686,45),size:18),
         ],
         shapes: [Rib(By(0,386,-55),85,13,4,22),Rib(By(2,720,43),110,14,5,8)],
-        plumes: [(what:Spindrift,at:By(0,67,-49),size:1.7),(what:Spindrift,at:By(3,248,40),size:1.1)],
         flocks: [(at:By(0,1220,110),height:55,radius:45,birds:8)],
     ),
 )

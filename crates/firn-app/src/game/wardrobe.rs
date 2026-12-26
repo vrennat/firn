@@ -465,9 +465,6 @@ impl GameSession {
             to.direct = room.cfg.direct;
             to.ambient = room.cfg.ambient;
             to.exposure = room.cfg.exposure;
-            to.storm = 0.;
-            to.snowfall = 0.;
-            to.spindrift = 0.;
         }
     }
 

@@ -290,6 +290,7 @@ pub struct Trails {
     waiting: Vec<IVec2>,
     waited: f32,
     pub step_frames: f32,
+    under: Underfoot,
     live: Session,
     replay: Session,
     replaying: bool,
@@ -320,10 +321,34 @@ impl Trails {
             waiting: Vec::new(),
             waited: 0.0,
             step_frames: 1.0,
+            under: Underfoot::default(),
             live: Session::default(),
             replay: Session::default(),
             replaying: false,
         }
+    }
+
+    /// Walk the releases still aloft, not the whole run. A seek can
+    /// cross an arbitrary number of landings in either direction.
+    pub fn fallen(&mut self, events: &[crate::branches::Release], time: f64, moved: bool) {
+        let layer = &mut self.under;
+        if moved || time < layer.time || events.len() < layer.count {
+            layer
+                .dirty
+                .extend(layer.heaps.drain().map(|(key, _)| (key, ALL)));
+            layer.time = 0.;
+        }
+        for e in events.iter().rev() {
+            if e.time < layer.time - 4. {
+                break;
+            }
+            let t = e.time + e.flight;
+            if layer.time < t && t <= time {
+                layer.land(e);
+            }
+        }
+        layer.time = time;
+        layer.count = events.len();
     }
 
     pub fn views(&self) -> [TextureView; 3] {
@@ -457,6 +482,13 @@ impl Trails {
         } else {
             &self.live
         };
+        for (key, area) in self.under.dirty.drain(..) {
+            if self.near.has(key) {
+                near.entry(key)
+                    .and_modify(|a| *a = both(*a, area))
+                    .or_insert(area);
+            }
+        }
         // Wipe what the map held of other ground at once. The tracks there come
         // in from the near side, a few in each frame.
         let jumped = new.len() * 4 > self.near.full.len();
@@ -468,7 +500,7 @@ impl Trails {
                 let near = session.averages.get(&(key - side));
                 near.is_some_and(|a| reached(a.extent, *side).is_some())
             });
-            if tracked {
+            if tracked || self.under.heaps.contains_key(&key) {
                 self.coming.push(key);
             }
         }
@@ -477,7 +509,10 @@ impl Trails {
         (self.coming).sort_by(|a, b| off(b).total_cmp(&off(a)));
         let rest = self.coming.len().saturating_sub(budget);
         near.extend(self.coming.drain(rest..).map(|key| (key, ALL)));
-        let mut open = Open::default();
+        let mut open = Open {
+            under: Some(&self.under),
+            ..Default::default()
+        };
         for (key, area) in near {
             let data = open.read(tiles, key, area);
             self.near.patch(q, key, area, &data);
@@ -551,13 +586,83 @@ fn quarter(memory: &[u8], at: usize, wide: usize) -> u8 {
 /// Cells around a tile that its smoothed copy depends on.
 const REACH: usize = 8;
 
+/// An impact on the 5 cm snow tiles. Keep the relief apart from ski
+/// support: even a large dump must not steer the skier on a return visit.
+#[derive(Clone, Copy)]
+struct Heap {
+    center: glam::Vec2,
+    radius: f32,
+    depth: f32,
+    side: glam::Vec2,
+}
+
+impl Heap {
+    fn print(self, [first, last]: Area, cells: &mut [[f32; 2]]) {
+        let r = self.radius;
+        let lo = (self.center - 1.6 * r).floor().as_ivec2().max(first);
+        let hi = (self.center + 1.6 * r).ceil().as_ivec2().min(last);
+        let w = last.x - first.x + 1;
+        for z in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let cell = &mut cells[((z - first.y) * w + x - first.x) as usize];
+                let p = (IVec2::new(x, z).as_vec2() - self.center) / r;
+                let bump = |v: glam::Vec2| (1. - v.length_squared()).max(0.).powi(2);
+                // Broken core, a smaller pile beside it and the two
+                // hollows punched by the outer lumps.
+                let b = bump(p) + 0.47 * bump((p - self.side * 0.69) * 1.52);
+                let holes =
+                    bump((p + self.side * 0.94) * 2.52) + bump((p - self.side.perp()) * 2.86);
+                cell[0] += self.depth * 0.45 * holes;
+                cell[1] += self.depth * b;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Underfoot {
+    heaps: HashMap<IVec2, Vec<Heap>>,
+    dirty: Vec<(IVec2, Area)>,
+    time: f64,
+    count: usize,
+}
+
+impl Underfoot {
+    fn land(&mut self, r: &crate::branches::Release) {
+        let center = DVec2::new(r.landing.x, r.landing.z) / CELL - 0.5;
+        let radius = 0.215 * (r.mass as f32).cbrt();
+        let depth = (r.mass as f32 * 0.88 / 160.) / (1.26 * radius * radius);
+        let radius = radius / CELL as f32;
+        let angle = (r.place.x * 17. + r.place.z * 31.) as f32;
+        let side = glam::Vec2::from_angle(angle);
+        let n = TILE_CELLS as i32;
+        let bound = |sign: f64| (center + sign * 1.6 * f64::from(radius)).floor().as_ivec2();
+        let (a, b) = (bound(-1.), bound(1.) + 1);
+        for z in a.y.div_euclid(n)..=b.y.div_euclid(n) {
+            for x in a.x.div_euclid(n)..=b.x.div_euclid(n) {
+                let key = IVec2::new(x, z);
+                let origin = key * n;
+                self.heaps.entry(key).or_default().push(Heap {
+                    center: (center - origin.as_dvec2()).as_vec2(),
+                    radius,
+                    depth,
+                    side,
+                });
+                self.dirty
+                    .push((key, [(a - origin).max(ALL[0]), (b - origin).min(ALL[1])]));
+            }
+        }
+    }
+}
+
 /// Shelved tiles unpacked so far, so that neighbours do not unpack them again.
 #[derive(Default)]
-struct Open {
+struct Open<'a> {
+    under: Option<&'a Underfoot>,
     tiles: HashMap<IVec2, Option<Vec<Cell>>>,
 }
 
-impl Open {
+impl Open<'_> {
     /// Some cells of a tile, height change and loose snow, as snow that soft
     /// lies. See [`soften`].
     fn read(&mut self, tiles: &SnowTiles, key: IVec2, [first, last]: Area) -> Vec<Texel> {
@@ -602,6 +707,11 @@ impl Open {
         let mut shape = soften(&raw, wide);
         if let Some(depths) = slide {
             slump(depths, wide, &mut shape);
+        }
+        if let Some(heaps) = self.under.and_then(|u| u.heaps.get(&key)) {
+            for heap in heaps {
+                heap.print([first, last], &mut shape);
+            }
         }
         shape.into_iter().map(texel).collect()
     }

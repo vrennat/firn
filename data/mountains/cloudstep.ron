@@ -101,9 +101,5 @@
             (at: By(1, 740, 0), height: 55, radius: 50, birds: 8),
             (at: By(0, 1100, 30), height: 48, radius: 44, birds: 6),
         ],
-        plumes: [
-            (what: Spindrift, at: By(0, 22, 52), size: 1.7),
-            (what: Spindrift, at: By(2, 22, -52), size: 1.7),
-        ],
     ),
 )

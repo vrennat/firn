@@ -807,6 +807,7 @@ mod tests {
         doll.air = Air {
             mean: DVec3::new(9., 0., -9.),
             gusts: 0.6,
+            change: 0.,
             seed: 3,
         };
         let first = doll.run(1., 1. / 60.);

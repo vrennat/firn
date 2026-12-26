@@ -6,7 +6,9 @@
 struct Config {
     eye: vec4f,
     counts: vec4f,
+    // Flake scale, gust strength, spray persistence and squall strength.
     wind: vec4f,
+    // Mean wind and integrated flake displacement (east, south).
     windDir: vec4f,
     // The skier's hip and head from the eye. head.w is the radius in
     // metres around this line where the snow in front thins out.
@@ -120,8 +122,8 @@ fn noise(p: vec2f) -> f32 {
 // at the skier a second later must not drag the whole cloud with it.
 fn atLaunch(root: vec2f, age: f32) -> vec3f {
     let mean = cfg.windDir.xy;
-    let strength = cfg.windDir.z;
-    if strength == 0. {return vec3f(mean.x, 0., mean.y);}
+    let strength = cfg.wind.y;
+    if strength == 0. {return vec3f(mean.x, 0., mean.y) * cfg.wind.w;}
     let back = mean * max(1., 2.5 / max(.001, length(mean)));
     let p = root - cfg.eye.xz + back * age;
     var sum = 0.;
@@ -135,7 +137,7 @@ fn atLaunch(root: vec2f, age: f32) -> vec3f {
     turn *= .5 * strength;
     let v = (mean * cos(turn) + vec2f(-mean.y, mean.x) * sin(turn))
         * (1. + strength * (sum + .5 * sum * sum));
-    return vec3f(v.x, 0., v.y);
+    return vec3f(v.x, 0., v.y) * cfg.wind.w;
 }
 
 // Snow between the camera and the skier is drawn thin, so that the player always
@@ -430,17 +432,21 @@ fn thrown(i: u32, copies: u32) {
     let k = 65536u + i - counts.x * counts.y;
     let r = random3(k);
     let time = cfg.eye.w;
-    let wind = select(vec2f(cfg.windDir.w, 0.), cfg.windDir.xy, length(cfg.windDir.xy) > .05);
-    // Two depth layers: near sharp flakes (16 m) and mid soft flakes (36 m).
-    let swirl = vec2f(cos(time * 0.7 + r.y * 20.), sin(time * 0.6 + r.x * 17.)) * 0.45;
-    // Only a steady speed can multiply elapsed time. Otherwise a small
-    // change of breeze sends flakes across the screen late in a run.
-    let flow = vec3f(wind.x * (.7 + .4 * sin(r.x + 1.)), -1.65 - r.y * 0.9, wind.y * (.7 + .4 * cos(r.z + 1.)));
+    let wind = cfg.windDir.xy;
+    // Two depth layers: near sharp flakes (12 m) and mid soft flakes (30 m).
+    let swirl = vec2f(cos(time * 0.7 + r.y * 20.), sin(time * 0.6 + r.x * 17.)) * 0.65;
+    let share = vec2f(.7 + .4 * sin(r.x + 1.), .7 + .4 * cos(r.z + 1.));
+    // Large ones sink slowly.
+    let fall = (-1.65 - r.y * 0.9) * (1.3 - .3 * cfg.wind.x);
+    // How far it came, not how fast it goes times the time: every gust would move
+    // all of the snow by the whole run.
+    let gone = vec3f(cfg.windDir.zw * share + swirl, fall * time).xzy;
+    let flow = vec3f(wind.x * share.x, fall, wind.y * share.y) - cfg.ride.xyz;
     let nearLayer = (i & 1u) == 0u;
-    let box = select(36., 16., nearLayer);
-    let p = (fract(r + (flow * time + vec3f(swirl.x, 0., swirl.y) - cfg.eye.xyz) / box) - .5) * box;
-    let radius = select(.006 + .006 * r.y, .004 + .0045 * r.y, nearLayer);
-    emit(Flake(vec4f(p, radius), vec4f(select(.52, .74, nearLayer), SNOWFALL, r.x, 0.), vec4f(flow, 0.)));
+    let box = select(30., 12., nearLayer);
+    let p = (fract(r + (gone - cfg.eye.xyz) / box) - .5) * box;
+    let radius = select(.010 + .010 * r.y, .005 + .006 * r.y, nearLayer) * cfg.wind.x;
+    emit(Flake(vec4f(p, radius), vec4f(select(.66, .86, nearLayer), SNOWFALL, r.x, 0.), vec4f(flow, 0.)));
 }
 
 // The puffs are drawn far to near. Thin slices of the depth, thinner near the

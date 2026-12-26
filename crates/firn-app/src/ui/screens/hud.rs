@@ -59,7 +59,7 @@ pub(super) fn draw_skiing(
         let slope_deg = surf.dhdx.hypot(surf.dhdz).atan().to_degrees().round() as i32;
         let wind = session.ride.air().at(snap.com, snap.time);
         let wind_speed = wind.x.hypot(wind.z);
-        let show_wind = wind_speed >= 0.5 || session.active_weather().falling_snow > 0.05;
+        let show_wind = wind_speed >= 0.5 || session.ride.weather(snap.time).snow > 0.05;
 
         let hud_w = 216.0 * scale;
         let top_h = if show_wind { 22.0 * scale } else { 0.0 };

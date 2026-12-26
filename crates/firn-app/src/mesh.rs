@@ -117,7 +117,7 @@ pub struct PropVertex {
     pub color: [f32; 4],
     /// Authored UVs (0,0 falls back to seamless world triplanar projection for solid PBR mats).
     pub uv: [f32; 2],
-    /// `[ao (0..1), flex_weight (0..1), mat_id (PropMat as f32), extra (roughness or foliage layer)]`.
+    /// `[ao (0..1), flex weight (0..1) or packed bough hinge, mat_id (PropMat as f32), extra (roughness or foliage layer)]`.
     pub meta: [f32; 4],
 }
 

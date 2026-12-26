@@ -1414,7 +1414,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             ..Default::default()
         },
     );
-    session.apply_command(UiCommand::SelectWeather(4));
+    session.apply_command(UiCommand::SelectWeather(firn_sim::weather::PRESETS));
     for _ in 0..12 {
         session.step_frame(
             dt,

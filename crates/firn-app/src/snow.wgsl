@@ -623,7 +623,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
     let lit = softSunlight(t.p, n, deep) * shade;
     let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .16, deep) * cavity);
-    let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*daylight();
+    let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
     let light = frame.direct.rgb * glow;
     // Scraping soft snow exposes cooler, higher-gloss firm/icy subsurface base inside heavily carved lanes.
     let scrapedSub = smoothstep(.018, .085, packed) * (1. - smoothstep(.005, .026, dug.loose)) * (1. - rock) * (1. - blur);
@@ -663,7 +663,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
         * pow(saturate(dot(v, -sun)), 2.5)
         * ((.055 + .14 * powder) * lit + .22 * crest * (1. - blur) * (.22 + .78 * lit) * smoothstep(-.38, .35, dot(n, sun)));
-    color += sss * (1. - rock)*daylight();
+    color += sss * (1. - rock)*sunshine();
     color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit)*daylight();
     let localLight = warmLamps(t.p, n, gloss);
     color += tint * localLight * toned * (1.-.34*cavity);
