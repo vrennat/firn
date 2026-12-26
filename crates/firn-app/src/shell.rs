@@ -853,6 +853,14 @@ impl App {
 }
 
 impl ApplicationHandler for App {
+    // macOS Quit can end the loop without sending CloseRequested.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(game) = self.game.borrow_mut().as_mut() {
+            game.shutdown();
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.started {
             return;
