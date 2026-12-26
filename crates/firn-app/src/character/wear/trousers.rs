@@ -295,12 +295,16 @@ fn leg(m: &Maker<'_>, cut: &Cut, s: &mut Surface, ring: &[usize], side: usize, s
             // Articulated knee fullness, crease behind the knee, and stacked
             // horizontal break folds where heavy ski pants rest on the boot cuff.
             let knee = 0.012 * step(0.24, 0., (t - 1.00).abs()) * co.max(0.) * size;
-            let knee_back = 0.0045 * step(0.22, 0., (t - 1.04).abs()) * (-co).max(0.) * (t * 36.).cos() * size;
-            let stack = (0.0075 * step(1.40, 1.72, t) * (TAU * t * 4.2).sin() * (cut.room[4] / 0.055)
-                + 0.005 * step(1.75, hem, t))
-                * size;
+            let knee_back =
+                0.0045 * step(0.22, 0., (t - 1.04).abs()) * (-co).max(0.) * (t * 36.).cos() * size;
+            let stack =
+                (0.0075 * step(1.40, 1.72, t) * (TAU * t * 4.2).sin() * (cut.room[4] / 0.055)
+                    + 0.005 * step(1.75, hem, t))
+                    * size;
             let heel = 0.022 * step(1.55, hem, t) * (0.5 - 0.5 * co) * size;
-            centre(t) + across * si * (r + stack * 0.7) + Vec3::Z * co * (r * 1.06 + knee + knee_back + stack)
+            centre(t)
+                + across * si * (r + stack * 0.7)
+                + Vec3::Z * co * (r * 1.06 + knee + knee_back + stack)
                 - Vec3::Y * heel
         },
         |r, a, p| {

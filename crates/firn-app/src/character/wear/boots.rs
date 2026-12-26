@@ -136,7 +136,10 @@ fn make(m: &mut Maker<'_>, cut: &Cut) {
             let seam = p.x * out + 0.30 * (p.z - 0.02);
             let front = p.z >= 0. && y >= 0.085;
             let lap = step(-0.004, 0.004, seam) * step(0.082, 0.102, y) * step(0., 0.03, p.z);
-            let heel_spur = step(0.024, 0.010, p.x.abs()) * step(-0.07, -0.10, p.z) * step(0.06, 0.09, y) * step(0.15, 0.12, y);
+            let heel_spur = step(0.024, 0.010, p.x.abs())
+                * step(-0.07, -0.10, p.z)
+                * step(0.06, 0.09, y)
+                * step(0.15, 0.12, y);
             p += Vec3::new(a.sin(), 0., a.cos()) * (0.005 * lap + 0.0045 * heel_spur);
             let sole = 0.058 + if cut.tread { 0.009 } else { 0. };
             Node::new(place(p), Slot::BootShell, on)

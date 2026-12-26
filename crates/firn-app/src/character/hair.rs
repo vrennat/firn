@@ -42,7 +42,8 @@ impl Hair {
         let forward = world[Bone::Pelvis.idx()].q * DVec3::Z;
         let reverse = (wind.dot(forward) / speed.max(1.)).clamp(0., 1.);
         let chest_right = chest.q * DVec3::X;
-        let side_flow = chest_right * (anchor - chest.p).dot(chest_right).signum()
+        let side_flow = chest_right
+            * (anchor - chest.p).dot(chest_right).signum()
             * (0.14 * speed).min(1.6)
             * reverse;
         let drag = wind * ((0.048 * speed).min(1.05) * (1. - 0.84 * reverse)) + side_flow;

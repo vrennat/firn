@@ -95,7 +95,8 @@ fn beard(m: &mut Maker<'_>, thick: f32, long: f32) {
             .min(step(1., 0.78, v))
             .min(step(1., 0.92, u.abs()));
         // Moustache overhangs the upper lip; only a subtle lower-lip seam shows.
-        let mouth = 0.68 * step(0.007, 0.002, (y + 0.0085).abs()) * step(0.020, 0.011, (a * 0.09).abs());
+        let mouth =
+            0.68 * step(0.007, 0.002, (y + 0.0085).abs()) * step(0.020, 0.011, (a * 0.09).abs());
         let tuft = noise(Vec2::new(a * 16., y * 160.)) - 0.4;
         let full = edge * (1. - mouth);
         let lift = -0.0015 + full * (thick + 0.0018) + full * tuft * thick * 0.38;

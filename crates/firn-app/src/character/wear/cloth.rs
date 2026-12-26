@@ -817,7 +817,8 @@ pub fn noise(p: Vec2) -> f32 {
 /// compression pleats that wrap smoothly around `at.x` and stack along `at.y`,
 /// avoiding high-frequency triangle faceting on coarse meshes.
 pub fn gather(at: Vec2) -> f32 {
-    let phase = at.y * 26. + 2.2 * (at.x * 4.5).sin() + 1.6 * noise(Vec2::new(at.x * 2.2, at.y * 5.5));
+    let phase =
+        at.y * 26. + 2.2 * (at.x * 4.5).sin() + 1.6 * noise(Vec2::new(at.x * 2.2, at.y * 5.5));
     let pleat = phase.sin();
     let second = (phase * 1.85 + 1.1).sin();
     let mod_env = 0.55 + 0.45 * noise(Vec2::new(at.x * 2.8 + 4., at.y * 6.2 + 2.));

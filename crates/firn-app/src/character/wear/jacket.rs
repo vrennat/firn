@@ -394,10 +394,12 @@ fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) -> Grid {
             let (puff, tube) = quilt(y);
             // Tucked under bibs, the fleece lies flat on `m.coat` without outer bell/blouse.
             let drape = if cut.quilt.is_none() && !super::trousers::bib_over(m) {
-                let wave = (noise(Vec2::new(a * 2.0 + 7., y * 4.5)) - 0.30).max(-0.10 * step(1.12, 1.24, y));
+                let wave = (noise(Vec2::new(a * 2.0 + 7., y * 4.5)) - 0.30)
+                    .max(-0.10 * step(1.12, 1.24, y));
                 let bell = 0.008 * step(1.26, low + 0.03, y) * (0.6 + 0.4 * (-front).max(0.));
                 let blouse = if cut.band > 0. {
-                    0.007 * step(low + cut.band + 0.10, low + cut.band + 0.01, y)
+                    0.007
+                        * step(low + cut.band + 0.10, low + cut.band + 0.01, y)
                         * step(low, low + cut.band, y)
                 } else {
                     0.
@@ -445,7 +447,10 @@ fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) -> Grid {
                 } else {
                     (y - low - 0.022).abs()
                 }))
-                .crease((0.35 + 0.42 * waist + 0.5 * pits + strap_crease - 0.55 * collar).clamp(0.1, 1.))
+                .crease(
+                    (0.35 + 0.42 * waist + 0.5 * pits + strap_crease - 0.55 * collar)
+                        .clamp(0.1, 1.),
+                )
                 .snow(0.18 + 0.55 * step(1.42, 1.53, y) + 0.25 * step(1.00, 0.91, y))
                 .open(1. - 0.35 * collar * step(-0.2, 0.7, front) - 0.18 * (press / 0.012).min(1.))
         },
@@ -461,7 +466,13 @@ fn trunk(m: &Maker<'_>, cut: &Cut, s: &mut Surface) -> Grid {
     s.lip(&ring, Vec3::Y, 0.09 * size, hem_thick, Slot::Lining);
     let ring: Vec<_> = grid.row(rows - 1).collect();
     // The layer under the jacket closes the gap snugly around the neck.
-    let lining = s.lip(&ring, Vec3::NEG_Y, 0.045 * size, 0.0085 * size, Slot::Lining);
+    let lining = s.lip(
+        &ring,
+        Vec3::NEG_Y,
+        0.045 * size,
+        0.0085 * size,
+        Slot::Lining,
+    );
     s.cap(&lining[..cols], Vec3::Y, -0.006 * size);
     let rings = [0, 1].map(|side| {
         let middle = if side == 0 { quarter } else { 3 * quarter };
@@ -599,7 +610,8 @@ fn sleeve(
             0.
         };
         let deep = 1.06;
-        centre + up * angle.cos() * (r + elbow_pleat * 0.4)
+        centre
+            + up * angle.cos() * (r + elbow_pleat * 0.4)
             + Vec3::Z * angle.sin() * (r * deep + elbow_pleat)
             - up * sag * step(0.1, -1., angle.cos())
     };

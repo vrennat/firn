@@ -147,7 +147,8 @@ pub(super) fn head(m: &mut Maker<'_>, eyes: bool) {
         // The first channel masks the front of the skull. The second
         // tells the shader when the lids are visible past the eyewear.
         let socket_shade = if a.cos() > 0.2 {
-            0.24 * step(0.022, 0., (y - 0.068).abs()) * step(0.026, 0.006, (p.x.abs() - 0.030).abs())
+            0.24 * step(0.022, 0., (y - 0.068).abs())
+                * step(0.026, 0.006, (p.x.abs() - 0.030).abs())
         } else {
             0.
         };

@@ -493,42 +493,40 @@ struct Shade {
         dye *= .76 + .46 * mix(.5, strand, saturate(1.5 - w * 500.));
     }
 
-    // Snow settles physically on upward-facing ledges (shoulders, hood, tops of
-    // horizontal cloth folds and baffles), inside seam/crease traps, and around
-    // sprayed lower trouser hems — never as random blotches on vertical panels.
-    let lowHem = smoothstep(.46, .14, t.bind.y);
+    // Snow settles softly on true upward ledges (shoulders, hood, hat crown),
+    // gathers inside actual cloth fold hollows and seams, and dusts lower hems,
+    // staying thin and translucent at the rim and sparse on vertical cloth.
+    let lowHem = smoothstep(.30, .10, t.bind.y);
     let cloth = weave == SHELL || weave == NYLON || weave == KNIT || weave == FLEECE;
-    let affinity = mix(t.state.y, sqrt(t.state.y), select(.0, .65, cloth));
-    let load = max(t.state.y * skier.origin.w * (.22 + .95 * lowHem), affinity * skier.state.z);
+    let affinity = mix(t.state.y, sqrt(t.state.y), select(.0, .48, cloth));
+    let load = max(t.state.y * skier.origin.w * (.16 + .88 * lowHem), affinity * skier.state.z);
     var snow = 0.;
     var thick = 0.;
     var snowBlend = 0.;
     var gran = vec3f(0.);
     if load > .004 {
         let s = t.bind;
-        let medC = grain(s * 34. + vec3f(2.1, .0, 5.3));
-        let fineC = grain(s * 96. + vec3f(medC * 1.2, 3.7, 1.9));
-        let crystal = .56 * medC + .44 * fineC;
-        let seamTrap = select(0., exp(-seam * 135.) * .52, m.seam > 0.);
-        let foldTrap = saturate((1. - open) * 1.15 + t.state.z * .65) * .38;
-        let shelfY = mix(t.ledge, n.y, .58);
-        let upShelf = smoothstep(.10, .72, shelfY) * .78;
-        let lie = upShelf + lowHem * .62 + seamTrap + foldTrap + .05 * skier.state.z;
-        let want = saturate(load * lie * 1.28);
-        let thresh = .68 - .56 * want;
-        let patchMask = smoothstep(thresh, thresh + .22, crystal) * smoothstep(.08, .28, want);
-        let frost = .42 * smoothstep(.04, .42, want) * smoothstep(.44, .82, crystal)
-            * saturate(upShelf * 1.1 + seamTrap * 1.2 + foldTrap + lowHem * .8);
-        snow = saturate(max(patchMask, frost));
-        thick = smoothstep(thresh, thresh + .36, crystal) * patchMask;
-        snowBlend = saturate(patchMask * .82 + frost * .35);
-        let dampRim = smoothstep(.02, .18, patchMask) * (1. - smoothstep(.28, .65, patchMask))
-            * select(0., 1., cloth);
-        dye *= 1. - .16 * dampRim;
-        gloss = max(gloss, .28 * dampRim);
-        gran = (vec3f(grain(s * 135.), grain(s * 135. + 11.), grain(s * 135. + 23.)) - .5) * .26;
+        let softC = grain(s * 16. + vec3f(1.3, .7, 4.1));
+        let medC = grain(s * 38. + vec3f(softC * 1.4, .0, 5.3));
+        let fineC = grain(s * 105. + vec3f(medC * 1.1, 3.7, 1.9));
+        let crystal = .42 * softC + .36 * medC + .22 * fineC;
+        let seamTrap = select(0., exp(-seam * 145.) * .42, m.seam > 0.);
+        let foldHollow = saturate((1. - hollow) * 3.2 + t.state.z * .75) * .56;
+        let upShelf = smoothstep(.42, .88, t.ledge) * .64;
+        let vertShed = mix(.26, 1., smoothstep(.18, .68, max(t.ledge, lowHem)));
+        let lie = (upShelf + lowHem * .66 + seamTrap + foldHollow) * mix(vertShed, 1., saturate(foldHollow + seamTrap));
+        let want = saturate(load * lie * 1.25);
+        let thresh = .74 - .54 * want;
+        let raw = smoothstep(thresh, thresh + .46, crystal) * smoothstep(.04, .32, want);
+        let rimSoft = pow(raw, 1.45) * mix(.44, .82, raw);
+        let frost = .30 * smoothstep(.03, .38, want) * smoothstep(.46, .88, .55 * medC + .45 * fineC)
+            * saturate(upShelf + seamTrap * 1.3 + foldHollow * 1.2 + lowHem * .75);
+        snow = saturate(max(rimSoft, frost));
+        thick = smoothstep(thresh + .10, thresh + .46, crystal) * rimSoft;
+        snowBlend = saturate(rimSoft * .55 + frost * .25);
+        gran = (vec3f(grain(s * 140.), grain(s * 140. + 11.), grain(s * 140. + 23.)) - .5) * .20;
     }
-    // Screen-space 3D bevel normal for caked snow patches (derivatives in uniform control flow).
+    // Soft powder surface grain without a hard paint-lip bevel.
     let tx = dpdx(thick);
     let ty = dpdy(thick);
     var snowN = n;
@@ -537,8 +535,8 @@ struct Shade {
         let r2 = cross(flat_n, dx);
         let det = dot(dx, r1);
         let snowSlope = (r1 * tx + r2 * ty) * sign(det) / max(abs(det), 1e-12);
-        let clampedSlope = snowSlope * min(1., 1.8 / max(length(snowSlope), 1e-4)) * .018;
-        snowN = normalize(mix(n, normalize(flat_n - clampedSlope + gran * (.35 + .65 * thick)), snowBlend));
+        let clampedSlope = snowSlope * min(1., 1.4 / max(length(snowSlope), 1e-4)) * .0035;
+        snowN = normalize(mix(n, normalize(flat_n - clampedSlope + gran * (.30 + .55 * thick)), snowBlend));
     }
     // Only fresh snow is as white as that: white plastic keeps its shape.
     let bright = max(dye.x, max(dye.y, dye.z));
