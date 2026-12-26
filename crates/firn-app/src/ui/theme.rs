@@ -384,12 +384,10 @@ fn draw_menu_button(
 
     let text_x = draw_rect.left() + 20.0 * scale + slant * 0.35;
     let right_pad = if focused { 28.0 } else { 12.0 } * scale;
+    let avail_w = (draw_rect.right() - right_pad - text_x).max(24.0);
     let text_clip = Rect::from_min_max(
         pos2(text_x, draw_rect.top()),
-        pos2(
-            (draw_rect.right() - right_pad).max(text_x),
-            draw_rect.bottom(),
-        ),
+        pos2(text_x + avail_w, draw_rect.bottom()),
     );
     let text_painter = ui.painter().with_clip_rect(text_clip);
     let title_col = if focused || hovered {
@@ -398,26 +396,48 @@ fn draw_menu_button(
         Color32::from_rgba_unmultiplied(218, 232, 248, 235)
     };
     if let Some(sub) = subtitle {
-        text_painter.text(
-            pos2(text_x, draw_rect.top() + draw_rect.height() * 0.33),
-            egui::Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(16.0 * scale),
+        let title_size = (15.5 * scale).min(draw_rect.height() * 0.36);
+        let title_galley = ui.painter().layout_no_wrap(
+            label.to_owned(),
+            FontId::proportional(title_size),
             title_col,
         );
-        text_painter.text(
-            pos2(text_x, draw_rect.top() + draw_rect.height() * 0.72),
-            egui::Align2::LEFT_CENTER,
-            sub,
-            FontId::proportional(11.5 * scale),
+        // Wrap long subtitles to two lines instead of truncating with an ellipsis.
+        let mut sub_size = 11.2 * scale;
+        let mut sub_galley = ui.painter().layout(
+            sub.to_owned(),
+            FontId::proportional(sub_size),
+            theme.text_muted(),
+            avail_w,
+        );
+        let pad_y = 4.0 * scale;
+        let max_sub_h =
+            (draw_rect.height() - title_galley.size().y - pad_y * 2.5).max(10.0 * scale);
+        while sub_galley.size().y > max_sub_h && sub_size > 8.2 * scale {
+            sub_size = (sub_size - 0.6 * scale).max(8.2 * scale);
+            sub_galley = ui.painter().layout(
+                sub.to_owned(),
+                FontId::proportional(sub_size),
+                theme.text_muted(),
+                avail_w,
+            );
+        }
+        let gap = 2.0 * scale;
+        let total_h = title_galley.size().y + gap + sub_galley.size().y;
+        let top = draw_rect.center().y - total_h * 0.5;
+        text_painter.galley(pos2(text_x, top), title_galley, title_col);
+        text_painter.galley(
+            pos2(text_x, top + (total_h - sub_galley.size().y)),
+            sub_galley,
             theme.text_muted(),
         );
     } else {
+        let title_size = (16.5 * scale).min(draw_rect.height() * 0.50);
         text_painter.text(
             pos2(text_x, draw_rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            FontId::proportional(17.0 * scale),
+            FontId::proportional(title_size),
             title_col,
         );
     }

@@ -56,6 +56,7 @@ impl MenuItem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Quit,
+    Leave,
     QuitToTitle,
     ClearTracks,
     ResetOptions(OptionsTab),
@@ -65,6 +66,7 @@ impl Confirm {
     pub fn title(self) -> &'static str {
         match self {
             Self::Quit => "QUIT FIRN",
+            Self::Leave => "LEAVE RUN",
             Self::QuitToTitle => "END RUN",
             Self::ClearTracks => "CLEAR TRACKS",
             Self::ResetOptions(_) => "RESET",
@@ -74,6 +76,7 @@ impl Confirm {
     pub fn body(self) -> String {
         match self {
             Self::Quit => "Settings and pins are saved. The current run is not.".into(),
+            Self::Leave => "This run and its replay will not be saved.".into(),
             Self::QuitToTitle => "This run and its replay will be gone.".into(),
             Self::ClearTracks => {
                 "Smooths every track on the mountain. This cannot be undone.".into()
@@ -85,22 +88,40 @@ impl Confirm {
         }
     }
 
-    /// Label of the button that goes ahead.
-    pub fn yes(self) -> &'static str {
+    /// Buttons shown in the dialog: `(label, tone, command)`.
+    pub fn choices(self) -> Vec<(&'static str, Tone, UiCommand)> {
+        use Tone::*;
         match self {
-            Self::Quit => "QUIT",
-            Self::QuitToTitle => "END RUN",
-            Self::ClearTracks => "CLEAR",
-            Self::ResetOptions(_) => "RESET",
+            Self::Quit => vec![
+                ("CANCEL", Normal, UiCommand::None),
+                ("QUIT", Danger, UiCommand::Quit),
+            ],
+            Self::Leave if CAN_QUIT => vec![
+                ("TO TITLE", Warm, UiCommand::QuitToTitle),
+                ("CANCEL", Normal, UiCommand::None),
+                ("QUIT", Danger, UiCommand::Quit),
+            ],
+            Self::Leave | Self::QuitToTitle => vec![
+                ("CANCEL", Normal, UiCommand::None),
+                ("END RUN", Danger, UiCommand::QuitToTitle),
+            ],
+            Self::ClearTracks => vec![
+                ("CANCEL", Normal, UiCommand::None),
+                ("CLEAR", Danger, UiCommand::ClearTracks),
+            ],
+            Self::ResetOptions(tab) => vec![
+                ("CANCEL", Normal, UiCommand::None),
+                ("RESET", Danger, UiCommand::ResetOptions(tab)),
+            ],
         }
     }
 
-    pub(super) fn command(self) -> UiCommand {
-        match self {
-            Self::Quit => UiCommand::Quit,
-            Self::QuitToTitle => UiCommand::QuitToTitle,
-            Self::ClearTracks => UiCommand::ClearTracks,
-            Self::ResetOptions(tab) => UiCommand::ResetOptions(tab),
+    /// Index of the safe default (`CANCEL`) button when the dialog opens.
+    pub fn cancel_index(self) -> usize {
+        if matches!(self, Self::Leave) && CAN_QUIT {
+            1
+        } else {
+            0
         }
     }
 }
@@ -120,22 +141,39 @@ pub(super) fn leaving(hill: &dyn Terrain, s: &Snapshot) -> bool {
 }
 
 impl GameSession {
+    /// Index of the Custom weather entry, directly after `weather::presets()`.
+    pub fn custom_weather_index(&self) -> usize {
+        self.weather_presets.len()
+    }
+
+    /// Short active setup string shared across menus and cards.
+    pub fn setup_summary(&self) -> String {
+        let ski = self
+            .expedition
+            .as_ref()
+            .map_or(self.settings.ski, |e| e.ski);
+        format!(
+            "{}  •  {}  •  {}",
+            self.active_weather().name,
+            self.settings.time_of_day.label(),
+            ski.name(),
+        )
+    }
+
     pub fn title_items(&self) -> Vec<MenuItem> {
         let drop = &self.drop_infos[self.settings.drop_index.min(self.drop_infos.len() - 1)];
-        let mut start = drop.name.clone();
-        if let Some(mountain) = self.settings.mountain() {
-            start = format!("{}  •  {start}", mountain.name);
-        }
+        let place = self.settings.mountain().map_or_else(
+            || drop.name.clone(),
+            |m| format!("{} • {}", m.name, drop.name),
+        );
         let mut items = vec![
-            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm).detail(start),
+            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm).detail(place),
             MenuItem::new("MOUNTAINS", UiCommand::GoPlaces, Tone::Normal)
-                .detail("Choose where to ski, your drop, snow and skis"),
-            MenuItem::new("TEST HILL", UiCommand::DropTestHill, Tone::Normal)
-                .detail("Groomed, powder, ice, crust and mogul lanes"),
+                .detail("Places, drops, snow, skis and Test Hill"),
             MenuItem::new("SKIER", UiCommand::OpenWardrobe, Tone::Normal)
                 .detail("Your body, clothes, gear and colours"),
             MenuItem::new("CONTROLS", UiCommand::OpenControls, Tone::Normal)
-                .detail("How to ski, on keyboard or controller"),
+                .detail("Keyboard and controller reference"),
             MenuItem::new("SETTINGS", UiCommand::OpenSettings, Tone::Normal)
                 .detail("Camera, controls, display and audio"),
         ];
@@ -160,7 +198,6 @@ impl GameSession {
         if let Some(e) = &self.expedition {
             let mut items = vec![
                 MenuItem::new("RESUME", UiCommand::Resume, Normal),
-                MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal),
                 MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
                 MenuItem::new(
                     "END EXPEDITION",
@@ -181,55 +218,38 @@ impl GameSession {
             }
             return items;
         }
-        let pinned = self.ride.pin().is_some();
-        let restart = if pinned {
+        let restart = if self.ride.pin().is_some() {
             "RESTART FROM PIN"
         } else {
             "RESTART RUN"
         };
-        let mut items = vec![
+        vec![
             MenuItem::new("RESUME", UiCommand::Resume, Normal),
             MenuItem::new(restart, UiCommand::RestartRun, Warm),
-        ];
-        if pinned {
-            items.push(MenuItem::new("REMOVE PIN", UiCommand::ClearPin, Normal));
-        }
-        items.extend([
+            MenuItem::new("CHANGE DROP", UiCommand::GoOverview, Normal),
             MenuItem::new("WATCH REPLAY", UiCommand::EnterReplay, Normal),
             MenuItem::new("LOOK BACK", UiCommand::EnterLookBack, Normal),
-            MenuItem::new("CHANGE DROP", UiCommand::GoOverview, Normal),
-            MenuItem::new("CLEAR TRACKS", UiCommand::Ask(Confirm::ClearTracks), Normal),
             MenuItem::new("SKIER", UiCommand::OpenWardrobe, Normal),
-            MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal),
             MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
-            MenuItem::new(
-                "QUIT TO TITLE",
-                UiCommand::Ask(Confirm::QuitToTitle),
-                Danger,
-            ),
-        ]);
-        if CAN_QUIT {
-            items.push(MenuItem::new(
-                "QUIT GAME",
-                UiCommand::Ask(Confirm::Quit),
-                Danger,
-            ));
-        }
-        items
+            MenuItem::new("QUIT", UiCommand::Ask(Confirm::Leave), Danger),
+        ]
     }
 
     fn step_conditions(&mut self, actions: MenuActions) {
+        let custom = self.custom_weather_index();
+        // Preset rows (0..custom) + Custom button + seed + 6 sliders.
+        let rows = custom + 8;
         if actions.up || actions.down {
             let current = self.settings.weather_index + self.custom_focus;
             let row = if actions.down {
-                (current + 1) % 12
+                (current + 1) % rows
             } else if current == 0 {
-                4
+                custom
             } else {
                 current - 1
             };
-            self.settings.weather_index = row.min(4);
-            self.custom_focus = row.saturating_sub(4);
+            self.settings.weather_index = row.min(custom);
+            self.custom_focus = row.saturating_sub(custom);
         } else if self.custom_focus > 0 && (actions.left || actions.right) {
             let weather = &mut self.settings.custom_weather;
             if self.custom_focus == 1 {
@@ -426,6 +446,10 @@ impl GameSession {
             self.apply_command(UiCommand::Resume);
             return;
         }
+        if actions.action_y && self.ride.pin().is_some() && self.expedition.is_none() {
+            self.apply_command(UiCommand::ClearPin);
+            return;
+        }
         let items = self.pause_items();
         let mut focus = self.pause_focus;
         let command = self.step_list(&items, &mut focus, actions);
@@ -455,12 +479,19 @@ impl GameSession {
     }
 
     pub(super) fn step_confirm(&mut self, actions: MenuActions) {
+        let Some(confirm) = self.confirm else {
+            return;
+        };
+        let count = confirm.choices().len();
         if actions.back {
-            self.apply_command(UiCommand::Answer(false));
+            self.apply_command(UiCommand::ChooseConfirm(confirm.cancel_index()));
         } else if actions.confirm {
-            self.apply_command(UiCommand::Answer(self.confirm_yes));
-        } else if actions.left || actions.right || actions.up || actions.down {
-            self.confirm_yes = !self.confirm_yes;
+            self.apply_command(UiCommand::ChooseConfirm(self.confirm_choice));
+        } else if actions.left || actions.up {
+            self.confirm_choice = (self.confirm_choice + count - 1) % count;
+            self.play_ui(UiSound::Move);
+        } else if actions.right || actions.down {
+            self.confirm_choice = (self.confirm_choice + 1) % count;
             self.play_ui(UiSound::Move);
         }
     }
@@ -480,6 +511,10 @@ impl GameSession {
         }
         if actions.action_x {
             self.apply_command(UiCommand::Ask(Confirm::ResetOptions(self.options_tab)));
+            return;
+        }
+        if actions.action_y && self.options_tab == OptionsTab::Controls {
+            self.apply_command(UiCommand::OpenControls);
             return;
         }
         if actions.tab_prev || actions.tab_next {

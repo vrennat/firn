@@ -473,9 +473,9 @@ fn settings_edit_by_pad_and_apply_a_picked_camera() {
 
     // An unrelated option keeps the camera chosen while skiing.
     game.camera
-        .set_mode(CamMode::from_preset(CameraPreset::Close));
+        .set_mode(CamMode::from_preset(CameraPreset::Ski));
     press(&mut game, |a| a.right = true);
-    assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::Close));
+    assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::Ski));
     game.settings.camera = CameraPreset::First;
     game.apply_command(UiCommand::OptionChanged(OptionId::Camera));
     assert_eq!(game.camera.mode, CamMode::from_preset(CameraPreset::First));
@@ -526,7 +526,7 @@ fn dialog_defaults_to_cancel_and_takes_all_input() {
     press(&mut game, |a| a.up = true);
     assert_eq!(game.pause_focus, last);
     press(&mut game, |a| a.confirm = true);
-    assert_eq!(game.confirm, Some(Confirm::Quit));
+    assert_eq!(game.confirm, Some(Confirm::Leave));
 
     // Confirming straight away is a safe no, and the menu behind stays put.
     press(&mut game, |a| a.confirm = true);
@@ -551,7 +551,8 @@ fn dialog_defaults_to_cancel_and_takes_all_input() {
 fn quitting_to_title_starts_a_fresh_attract_run() {
     let mut game = paused_run();
     game.apply_command(UiCommand::Ask(Confirm::QuitToTitle));
-    game.apply_command(UiCommand::Answer(true));
+    let yes = Confirm::QuitToTitle.choices().len() - 1;
+    game.apply_command(UiCommand::ChooseConfirm(yes));
     assert_eq!((game.screen, game.confirm), (Screen::Title, None));
     let spawn = game.ride.spawn();
     let start = game.last_snapshot.com;
@@ -564,20 +565,19 @@ fn quitting_to_title_starts_a_fresh_attract_run() {
 }
 
 #[test]
-fn removing_the_pin_forgets_it_and_shrinks_the_menu_safely() {
+fn removing_the_pin_forgets_it_without_growing_the_pause_menu() {
     let mut game = paused_run();
     let plain = game.pause_items().len();
+    assert!(plain <= 8);
     game.apply_command(UiCommand::Resume);
     let pin = InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::SET_PIN);
     game.step_frame(0.02, pin, DVec2::ZERO, MenuActions::default());
     press(&mut game, |a| a.pause = true);
-    assert_eq!(game.pause_items().len(), plain + 1);
-    game.pause_focus = plain;
-    game.apply_command(UiCommand::ClearPin);
+    assert_eq!(game.pause_items().len(), plain);
+    assert_eq!(game.pause_items()[1].label, "RESTART FROM PIN");
+    press(&mut game, |a| a.action_y = true);
     assert!(game.ride.pin().is_none() && game.settings.pins.is_empty());
-    // The focused entry no longer exists.
-    press(&mut game, |a| a.up = true);
-    assert_eq!(game.pause_focus, plain - 2);
+    assert_eq!(game.pause_items()[1].label, "RESTART RUN");
 }
 
 #[test]
@@ -588,15 +588,11 @@ fn losing_focus_or_the_pad_pauses_only_a_live_run() {
     assert_eq!(game.screen, Screen::Title);
 
     game.apply_command(UiCommand::DropTestHill);
-    game.settings.pause_on_focus_loss = false;
-    game.focus_lost();
-    assert_eq!(game.screen, Screen::Skiing);
     game.controller_lost();
     assert_eq!(game.screen, Screen::Pause);
     assert!(game.status_banner.is_some());
 
     game.apply_command(UiCommand::Resume);
-    game.settings.pause_on_focus_loss = true;
     game.focus_lost();
     assert_eq!(game.screen, Screen::Pause);
 }

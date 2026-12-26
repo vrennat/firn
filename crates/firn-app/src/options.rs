@@ -3,7 +3,7 @@
 //! pad navigation edits through it, so the two cannot disagree.
 
 use crate::settings::{
-    CameraPreset, FrameRate, GraphicsTier, HudMode, Tracks, UiSize, Units, UserSettings,
+    CameraPreset, FrameRate, GraphicsTier, HudMode, UiSize, Units, UserSettings,
 };
 use firn_sim::skier::SkierSize;
 
@@ -45,14 +45,7 @@ impl OptionsTab {
     pub fn options(self) -> &'static [OptionId] {
         use OptionId::*;
         match self {
-            Self::Gameplay => &[
-                Units,
-                Hud,
-                ButtonHints,
-                PauseOnFocusLoss,
-                OthersTracks,
-                EquippedWeight,
-            ],
+            Self::Gameplay => &[Units, Hud, ButtonHints, EquippedWeight],
             Self::Controls => &[
                 LookSensitivity,
                 InvertLookY,
@@ -66,7 +59,6 @@ impl OptionsTab {
                 CameraShake,
                 MotionBlur,
                 LensCurve,
-                LensSnow,
                 ReducedMotion,
             ],
             // The browser owns its window and frame pacing.
@@ -87,10 +79,8 @@ impl OptionsTab {
 pub enum OptionId {
     Units,
     Hud,
-    OthersTracks,
     EquippedWeight,
     ButtonHints,
-    PauseOnFocusLoss,
     LookSensitivity,
     InvertLookY,
     InvertLookX,
@@ -101,7 +91,6 @@ pub enum OptionId {
     CameraShake,
     MotionBlur,
     LensCurve,
-    LensSnow,
     ReducedMotion,
     Fullscreen,
     FrameRate,
@@ -180,7 +169,6 @@ fn index_of<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 const UNITS: [Units; 2] = [Units::Metric, Units::Imperial];
-const TRACKS: [Tracks; 2] = [Tracks::Felt, Tracks::Seen];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
 const TIERS: [GraphicsTier; 2] = [GraphicsTier::Medium, GraphicsTier::High];
 const FRAME_RATES: [FrameRate; 3] = [FrameRate::Unlimited, FrameRate::Display, FrameRate::Sixty];
@@ -190,11 +178,9 @@ impl OptionId {
     pub fn label(self) -> &'static str {
         match self {
             Self::Units => "Units",
-            Self::Hud => "Speed & Slope HUD",
+            Self::Hud => "In-Run HUD",
             Self::EquippedWeight => "Skier Weight",
-            Self::OthersTracks => "Friends' Tracks",
             Self::ButtonHints => "Button Hints",
-            Self::PauseOnFocusLoss => "Pause in Background",
             Self::LookSensitivity => "Look Sensitivity",
             Self::InvertLookY => "Invert Look Y",
             Self::InvertLookX => "Invert Look X",
@@ -205,7 +191,6 @@ impl OptionId {
             Self::CameraShake => "Camera Shake",
             Self::MotionBlur => "Motion Blur",
             Self::LensCurve => "Wide Lens Curve",
-            Self::LensSnow => "Snow on the Lens",
             Self::ReducedMotion => "Reduced Motion",
             Self::Fullscreen => "Fullscreen",
             Self::FrameRate => "Frame Rate",
@@ -224,25 +209,22 @@ impl OptionId {
     pub fn help(self) -> &'static str {
         match self {
             Self::Units => "Used for speed, height and distance everywhere in the game.",
-            Self::Hud => "Speed and slope angle in the corner while you ski.",
+            Self::Hud => "Speed, slope and live wind in the corner while you ski.",
             Self::EquippedWeight => {
                 "Includes gear. Affects turns and depth in powder on your next drop."
             }
-            Self::OthersTracks => "Whether your skis feel the tracks of others. New tracks only.",
             Self::ButtonHints => "The strip of button prompts along the bottom while you ski.",
-            Self::PauseOnFocusLoss => "Pause the run when you switch to another window.",
             Self::LookSensitivity => "How far the camera swings for the same stick or mouse move.",
             Self::InvertLookY => "Push up to look down.",
             Self::InvertLookX => "Push right to look left.",
             Self::StickDeadzone => "Raise this if the skier drifts with the stick at rest.",
             Self::Rumble => "Controller vibration from snow, chatter and landings.",
             Self::Camera => "The view each run starts in. You can still switch while skiing.",
-            Self::FieldOfView => "Added to every view. Wider feels faster and shows more.",
+            Self::FieldOfView => "Base field of view applied across views. Wider feels faster.",
             Self::CameraShake => "Knocks from landings and the sway of the camera's arm.",
             Self::MotionBlur => "Blur from fast movement. Reduced Motion turns this off too.",
             Self::LensCurve => "How much a wide lens bends the edges. 0% keeps lines straight.",
-            Self::LensSnow => "Flakes on the glass after deep snow or a fall. They blow away.",
-            Self::ReducedMotion => "Removes camera shake, sway, motion blur and sliding menus.",
+            Self::ReducedMotion => "Removes camera shake, sway, roll, blur, lens snow and slides.",
             Self::Fullscreen => "Fill the screen. F11 switches at any time.",
             Self::FrameRate => {
                 "Unlimited draws at full speed. Display syncs to your screen (120 Hz on ProMotion)."
@@ -263,7 +245,6 @@ impl OptionId {
     fn toggle(self, s: &mut UserSettings) -> Option<&mut bool> {
         Some(match self {
             Self::ButtonHints => &mut s.button_hints,
-            Self::PauseOnFocusLoss => &mut s.pause_on_focus_loss,
             Self::InvertLookY => &mut s.invert_look_y,
             Self::InvertLookX => &mut s.invert_look_x,
             Self::ReducedMotion => &mut s.reduced_motion,
@@ -282,7 +263,6 @@ impl OptionId {
             Self::CameraShake => &mut s.camera_shake,
             Self::MotionBlur => &mut s.motion_blur,
             Self::LensCurve => &mut s.lens_curve,
-            Self::LensSnow => &mut s.lens_snow,
             Self::MasterVolume => &mut s.volumes.master,
             Self::SnowVolume => &mut s.volumes.snow,
             Self::WindVolume => &mut s.volumes.wind,
@@ -322,9 +302,6 @@ impl OptionId {
                 },
                 index_of(&SkierSize::ALL, s.skier_size),
             ),
-            Self::OthersTracks => {
-                Control::Choice(&["Felt", "Only Seen"], index_of(&TRACKS, s.tracks))
-            }
             Self::Camera => Control::Choice(
                 const { &CameraPreset::LABELS },
                 index_of(&CameraPreset::ALL, s.camera),
@@ -364,7 +341,6 @@ impl OptionId {
                     Self::Units => pick(&UNITS, i, &mut s.units),
                     Self::Hud => pick(&HUDS, i, &mut s.hud),
                     Self::EquippedWeight => pick(&SkierSize::ALL, i, &mut s.skier_size),
-                    Self::OthersTracks => pick(&TRACKS, i, &mut s.tracks),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),
                     Self::FrameRate => pick(&FRAME_RATES, i, &mut s.frame_rate),
                     Self::Graphics => pick(&TIERS, i, &mut s.tier),
@@ -420,7 +396,8 @@ mod tests {
                 assert_eq!(s, default, "{id:?} did not reset");
             }
         }
-        assert_eq!(seen.len(), 28);
+        let expected = if cfg!(target_arch = "wasm32") { 23 } else { 25 };
+        assert_eq!(seen.len(), expected);
     }
 
     #[test]

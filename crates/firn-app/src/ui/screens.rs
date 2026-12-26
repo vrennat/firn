@@ -124,7 +124,7 @@ fn paint_fps(ctx: &egui::Context, theme: &UiTheme, fps: f32, scale: f32) {
     painter.rect_filled(
         Rect::from_min_size(at, galley.size()).expand(3.0 * scale),
         2.0 * scale,
-        Color32::from_black_alpha(150),
+        theme.panel_bg(),
     );
     painter.galley(at, galley, Color32::WHITE);
 }
@@ -224,7 +224,7 @@ fn slant_slider(
 }
 
 /// Draws a vertical menu. The pointer moves the same focus as the keyboard and
-/// pad, so only one entry is ever lit. Rows shrink to fit `height`.
+/// pad, so only one entry is ever lit. Rows shrink to fit `size.y`.
 fn menu_list(
     ui: &mut Ui,
     theme: &UiTheme,
@@ -234,9 +234,22 @@ fn menu_list(
     row_h: f32,
     scale: f32,
 ) -> UiCommand {
+    menu_list_with_side(ui, theme, items, focus, size, row_h, None, scale)
+}
+
+fn menu_list_with_side(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    items: &[MenuItem],
+    focus: &mut usize,
+    size: egui::Vec2,
+    row_h: f32,
+    side: Option<(UiCommand, &'static str, UiCommand)>,
+    scale: f32,
+) -> UiCommand {
     let mut cmd = UiCommand::None;
     let gap = (row_h * 0.17).round_ui();
-    let row_h = row_h.min(size.y / items.len() as f32 - gap).max(20.0);
+    let row_h = row_h.min(size.y / items.len() as f32 - gap).max(22.0);
     ui.spacing_mut().item_spacing.y = gap;
     let moved = pointer_moved(ui);
     for (i, item) in items.iter().enumerate() {
@@ -245,12 +258,54 @@ fn menu_list(
             Tone::Warm => theme.accent_warm(),
             Tone::Danger => theme.accent_alert(),
         };
+        let sub = (!item.detail.is_empty()).then_some(item.detail.as_str());
+        if let Some((ref target, side_label, ref side_cmd)) = side
+            && item.command == *target
+        {
+            let side_w = 108.0 * scale;
+            let main_w = (size.x - side_w - 6.0 * scale).max(120.0 * scale);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
+                let resp = menu_button(
+                    ui,
+                    theme,
+                    vec2(main_w, row_h),
+                    item.label,
+                    sub,
+                    *focus == i,
+                    accent,
+                    scale,
+                );
+                if moved && resp.hovered() {
+                    *focus = i;
+                }
+                if resp.clicked() {
+                    *focus = i;
+                    cmd = item.command.clone();
+                }
+                if menu_button(
+                    ui,
+                    theme,
+                    vec2(side_w, row_h),
+                    side_label,
+                    None,
+                    false,
+                    theme.accent_alert(),
+                    scale,
+                )
+                .clicked()
+                {
+                    cmd = side_cmd.clone();
+                }
+            });
+            continue;
+        }
         let resp = menu_button(
             ui,
             theme,
             vec2(size.x, row_h),
             item.label,
-            (!item.detail.is_empty()).then_some(item.detail.as_str()),
+            sub,
             *focus == i,
             accent,
             scale,
@@ -378,6 +433,34 @@ fn draw_loading(
     UiCommand::None
 }
 
+/// Dark slanted left panel shared by Title and Pause so menus always read cleanly
+/// over bright snow. Returns the panel rectangle.
+fn paint_left_scrim(ctx: &egui::Context, id: &'static str, scale: f32) -> (Rect, egui::Painter) {
+    let screen = ctx.content_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Background,
+        egui::Id::unique(id),
+    ));
+    let scrim = Rect::from_min_max(
+        screen.min,
+        pos2(
+            screen.left() + (430.0 * scale).min(screen.width() * 0.48),
+            screen.bottom(),
+        ),
+    );
+    paint_slant_rect(
+        &painter,
+        scrim,
+        46.0 * scale,
+        Color32::from_rgba_unmultiplied(7, 16, 38, 218),
+        Stroke::new(
+            2.0 * scale,
+            Color32::from_rgba_unmultiplied(38, 218, 255, 130),
+        ),
+    );
+    (scrim, painter)
+}
+
 fn draw_title(
     ctx: &egui::Context,
     theme: &UiTheme,
@@ -389,28 +472,7 @@ fn draw_title(
     let slide = theme.slide_offset(session.transition_t, scale);
     let mut cmd = UiCommand::None;
 
-    // Subtle left gradient vignette so the white wordmark pops against bright snow.
-    let bg_painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::unique("title_scrim"),
-    ));
-    let scrim = Rect::from_min_max(
-        screen.min,
-        pos2(
-            screen.left() + (430.0 * scale).min(screen.width() * 0.48),
-            screen.bottom(),
-        ),
-    );
-    paint_slant_rect(
-        &bg_painter,
-        scrim,
-        46.0 * scale,
-        Color32::from_rgba_unmultiplied(7, 16, 38, 214),
-        Stroke::new(
-            2.0 * scale,
-            Color32::from_rgba_unmultiplied(38, 218, 255, 130),
-        ),
-    );
+    let (_, bg_painter) = paint_left_scrim(ctx, "title_scrim", scale);
 
     // Top-right active conditions badge.
     let weather = session.active_weather();
@@ -573,15 +635,11 @@ fn draw_pause(
     let slide = theme.slide_offset(session.transition_t, scale);
     let mut cmd = UiCommand::None;
 
-    let bg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::unique("pause_scrim"),
-    ));
-    bg.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(6, 14, 30, 145));
+    let (panel, bg) = paint_left_scrim(ctx, "pause_scrim", scale);
 
-    let card_w = 340.0 * scale;
-    let left_x = screen.left() + 56.0 * scale - slide;
-    let top_y = screen.top() + 58.0 * scale;
+    let card_w = (340.0 * scale).min(panel.width() - 72.0 * scale);
+    let left_x = screen.left() + 44.0 * scale - slide;
+    let top_y = screen.top() + 52.0 * scale;
 
     paint_italic_wordmark(
         &bg,
@@ -603,33 +661,41 @@ fn draw_pause(
     );
 
     let items = session.pause_items();
+    let pinned = session.ride.pin().is_some() && session.expedition.is_none();
     let mut focus = session.pause_focus;
-    let menu_top = top_y + 72.0 * scale;
+    let menu_top = top_y + 74.0 * scale;
     let room = screen.bottom() - 48.0 * scale - menu_top;
     egui::Area::new(egui::Id::unique("pause_menu"))
         .fade_in(false)
         .fixed_pos(pos2(left_x, menu_top))
         .show(ctx, |ui| {
             let size = vec2(card_w, room);
-            cmd = menu_list(ui, theme, &items, &mut focus, size, 42.0 * scale, scale);
+            let side = pinned.then_some((UiCommand::RestartRun, "CLEAR", UiCommand::ClearPin));
+            cmd = menu_list_with_side(
+                ui,
+                theme,
+                &items,
+                &mut focus,
+                size,
+                48.0 * scale,
+                side,
+                scale,
+            );
         });
     session.pause_focus = focus;
 
     paint_run_card(&bg, theme, session, screen, scale);
     paint_controller_status(ctx, theme, session, screen.top() + 22.0 * scale, scale);
 
-    paint_prompt_bar(
-        ctx,
-        theme,
-        device,
-        session.pad_style(),
-        &[
-            (PromptGlyph::Navigate, "Choose"),
-            (PromptGlyph::Confirm, "Select"),
-            (PromptGlyph::Back, "Resume"),
-        ],
-        scale,
-    );
+    let mut prompts = vec![
+        (PromptGlyph::Navigate, "Choose"),
+        (PromptGlyph::Confirm, "Select"),
+    ];
+    if pinned {
+        prompts.push((PromptGlyph::ActionY, "Clear Pin"));
+    }
+    prompts.push((PromptGlyph::Back, "Resume"));
+    paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
 
     cmd
 }
@@ -677,16 +743,7 @@ fn paint_run_card(
     painter.text(
         pos2(left, card.top() + 42.0 * scale),
         Align2::LEFT_CENTER,
-        format!(
-            "{}  •  {}  •  {}",
-            session.active_weather().name,
-            session.settings.time_of_day.label(),
-            session
-                .expedition
-                .as_ref()
-                .map_or(session.settings.ski, |e| e.ski)
-                .name()
-        ),
+        session.setup_summary(),
         FontId::proportional(11.5 * scale),
         theme.accent(),
     );
@@ -943,7 +1000,7 @@ fn every_menu_fits_the_window_at_every_size() {
                 }
                 if screen == Screen::Pause && confirm.is_none() {
                     let bar = size.y - 36.0;
-                    let quit = texts.iter().find(|(t, _)| t == "QUIT GAME").unwrap();
+                    let quit = texts.iter().find(|(t, _)| t == "QUIT").unwrap();
                     assert!(quit.1.bottom() < bar, "menu runs under the prompt bar");
                 }
             }
@@ -1199,4 +1256,96 @@ fn title_and_pause_show_controller_status() {
             .iter()
             .any(|t| t == "No controller")
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn conditions_screen_works_for_any_number_of_weather_presets() {
+    use crate::{controls::MenuActions, settings::UiSize};
+    use firn_sim::input::InputFrame;
+    use glam::DVec2;
+
+    for count in [2usize, 4, 8] {
+        let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+        session.settings.choose_place(crate::settings::TEST_HILL);
+        let base = session.weather_presets[0].clone();
+        if count != 4 {
+            session.weather_presets = (0..count)
+                .map(|i| {
+                    let mut p = base.clone();
+                    p.name = format!("Weather {i}");
+                    p.summary =
+                        "Three cold storm days, a clear calm night and a sunny morning".into();
+                    p
+                })
+                .collect();
+        }
+        session.apply_command(UiCommand::GoOverview);
+        session.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
+        session.transition_t = 1.0;
+
+        // Selecting an index past the presets lands cleanly on Custom.
+        session.apply_command(UiCommand::SelectWeather(count + 5));
+        assert_eq!(session.settings.weather_index, count);
+        assert_eq!(session.active_weather().name, "Custom");
+
+        // Stepping down visits every custom field (seed + 6 sliders) then wraps to 0.
+        let down = MenuActions {
+            down: true,
+            ..Default::default()
+        };
+        for _ in 0..7 {
+            session.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
+            assert_eq!(session.settings.weather_index, count);
+        }
+        session.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
+        assert_eq!(session.settings.weather_index, 0);
+
+        for size in [
+            vec2(1066.0, 884.0),
+            vec2(1280.0, 720.0),
+            vec2(1512.0, 945.0),
+        ] {
+            for ui_size in [UiSize::Normal, UiSize::Large] {
+                session.settings.ui_size = ui_size;
+                let ctx = egui::Context::default();
+                painted(&ctx, &mut session, size, vec![]);
+                let (texts, _) = painted(&ctx, &mut session, size, vec![]);
+                for (text, _) in &texts {
+                    assert!(
+                        !text.ends_with('…') && !text.ends_with("..."),
+                        "ellipsis in Conditions text {text:?} (count={count}, {size:?}, {ui_size:?})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn overview_opened_from_pause_returns_to_pause_on_back() {
+    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    session.apply_command(UiCommand::DropTestHill);
+    let live_eye = session.last_view.eye;
+    session.screen = Screen::Pause;
+    session.apply_command(UiCommand::GoOverview);
+    assert_eq!(session.screen, Screen::Overview);
+    assert!(session.overview_from_pause);
+
+    // Visiting Settings and coming back keeps the Pause return target.
+    session.apply_command(UiCommand::OpenSettings);
+    session.apply_command(UiCommand::Back);
+    assert_eq!(session.screen, Screen::Overview);
+    session.apply_command(UiCommand::Back);
+    assert_eq!(session.screen, Screen::Pause);
+    assert!(!session.overview_from_pause);
+    assert_eq!(session.last_view.eye, live_eye);
+
+    // Opened from Places, Back still returns to Places.
+    session.apply_command(UiCommand::GoPlaces);
+    session.apply_command(UiCommand::GoOverview);
+    assert!(!session.overview_from_pause);
+    session.apply_command(UiCommand::Back);
+    assert_eq!(session.screen, Screen::Places);
 }

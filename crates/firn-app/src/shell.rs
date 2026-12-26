@@ -404,8 +404,7 @@ impl Game {
         if let Some(net) = &mut self.net {
             self.session.company = Some(net.frame(&self.session, time));
             self.renderer.others = net.shown(&self.session);
-            let felt = self.session.settings.tracks == crate::settings::Tracks::Felt;
-            net.follow(&mut self.session.ride, felt);
+            net.follow(&mut self.session.ride, true);
         }
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {
@@ -709,9 +708,7 @@ impl Game {
             self.tuning.save_recording_to_file(&rec);
         }
         if actions.load_and_play
-            && let Some(rec) = self
-                .tuning
-                .load_recording_from_file(&self.session.ride, self.session.recorded_mountain())
+            && let Some(rec) = self.tuning.load_recording_from_file()
             && let Err(err) = self.session.start_playback(rec)
         {
             self.tuning.status = err.into();

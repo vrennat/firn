@@ -92,6 +92,24 @@ pub enum PromptGlyph {
 impl PromptGlyph {
     fn badge(self, device: InputDevice, style: PadStyle) -> Badge {
         const NEUTRAL: Color32 = Color32::from_rgb(164, 196, 230);
+        if device == InputDevice::Gamepad
+            && let Some(shared) = match self {
+                Self::Navigate => Some("D-PAD"),
+                Self::ReplayView => Some("D-PAD UP"),
+                Self::Orbit => Some("RS"),
+                Self::Scrub => Some("LS"),
+                Self::Switch => Some("D-PAD DOWN"),
+                Self::Turn | Self::Spin => Some("LS LEFT / RIGHT"),
+                Self::Flip => Some("LS DOWN / UP"),
+                Self::Grab => Some("RS ANY WAY"),
+                Self::Pop => Some("RS DOWN, UP"),
+                Self::Shift => Some("RS LEFT / RIGHT"),
+                Self::Stand => Some("RS UP"),
+                _ => None,
+            }
+        {
+            return Badge::Pill(shared, NEUTRAL);
+        }
         match (device, style) {
             (InputDevice::Gamepad, PadStyle::Xbox) => match self {
                 Self::Confirm => Badge::RoundLetter("A", Color32::from_rgb(56, 214, 142)),
@@ -104,23 +122,13 @@ impl PromptGlyph {
                 }
                 Self::Pause => Badge::Pill("START", NEUTRAL),
                 Self::Tabs => Badge::Pill("LB / RB", NEUTRAL),
-                Self::Navigate => Badge::Pill("D-PAD", NEUTRAL),
                 Self::Camera => Badge::Pill("RB", NEUTRAL),
-                Self::ReplayView => Badge::Pill("D-PAD UP", NEUTRAL),
                 Self::LookBack => Badge::Pill("VIEW", NEUTRAL),
-                Self::Orbit => Badge::Pill("RS", NEUTRAL),
                 Self::Zoom => Badge::Pill("LT / RT", NEUTRAL),
-                Self::Scrub => Badge::Pill("LS", NEUTRAL),
                 Self::Go => Badge::Pill("RT", NEUTRAL),
                 Self::Slow => Badge::Pill("LT", NEUTRAL),
-                Self::Switch => Badge::Pill("D-PAD DOWN", NEUTRAL),
-                Self::Turn | Self::Spin => Badge::Pill("LS LEFT / RIGHT", NEUTRAL),
-                Self::Flip => Badge::Pill("LS DOWN / UP", NEUTRAL),
-                Self::Grab => Badge::Pill("RS ANY WAY", NEUTRAL),
-                Self::Pop => Badge::Pill("RS DOWN, UP", NEUTRAL),
-                Self::Shift => Badge::Pill("RS LEFT / RIGHT", NEUTRAL),
-                Self::Stand => Badge::Pill("RS UP", NEUTRAL),
                 Self::Look => Badge::Pill("LB + RS", NEUTRAL),
+                _ => unreachable!(),
             },
             (InputDevice::Gamepad, PadStyle::PlayStation) => match self {
                 Self::Confirm => Badge::PlayStationFace(
@@ -143,23 +151,13 @@ impl PromptGlyph {
                 ),
                 Self::Pause => Badge::Pill("OPTIONS", NEUTRAL),
                 Self::Tabs => Badge::Pill("L1 / R1", NEUTRAL),
-                Self::Navigate => Badge::Pill("D-PAD", NEUTRAL),
                 Self::Camera => Badge::Pill("R1", NEUTRAL),
-                Self::ReplayView => Badge::Pill("D-PAD UP", NEUTRAL),
                 Self::LookBack => Badge::Pill("CREATE", NEUTRAL),
-                Self::Orbit => Badge::Pill("RS", NEUTRAL),
                 Self::Zoom => Badge::Pill("L2 / R2", NEUTRAL),
-                Self::Scrub => Badge::Pill("LS", NEUTRAL),
                 Self::Go => Badge::Pill("R2", NEUTRAL),
                 Self::Slow => Badge::Pill("L2", NEUTRAL),
-                Self::Switch => Badge::Pill("D-PAD DOWN", NEUTRAL),
-                Self::Turn | Self::Spin => Badge::Pill("LS LEFT / RIGHT", NEUTRAL),
-                Self::Flip => Badge::Pill("LS DOWN / UP", NEUTRAL),
-                Self::Grab => Badge::Pill("RS ANY WAY", NEUTRAL),
-                Self::Pop => Badge::Pill("RS DOWN, UP", NEUTRAL),
-                Self::Shift => Badge::Pill("RS LEFT / RIGHT", NEUTRAL),
-                Self::Stand => Badge::Pill("RS UP", NEUTRAL),
                 Self::Look => Badge::Pill("L1 + RS", NEUTRAL),
+                _ => unreachable!(),
             },
             (InputDevice::KeyboardMouse, _) => match self {
                 Self::Confirm => Badge::Pill("ENTER", Color32::from_rgb(56, 214, 142)),

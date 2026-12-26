@@ -15,7 +15,7 @@ use crate::{
     controls::MenuActions,
     cuts::tests::unlike,
     ride::Ride,
-    settings::{TEST_HILL, Tracks, UserSettings},
+    settings::{TEST_HILL, UserSettings},
 };
 use firn_sim::{
     input::InputFrame,
@@ -68,6 +68,7 @@ struct Side {
     net: Net,
     robot: Robot,
     hung_up: Rc<Cell<u32>>,
+    felt: bool,
 }
 
 /// `[a, b]`, and every tick of what `b` really did, by stretch.
@@ -96,6 +97,7 @@ impl Pair {
             game,
             net: Net::new(Box::new(link), "alone".into()),
             robot,
+            felt: true,
         };
         let mut beside = start(8.);
         beside.x += 3.;
@@ -147,8 +149,7 @@ impl Pair {
         self.clock.set(self.clock.get() + dt);
         for side in &mut self.sides {
             side.game.company = Some(side.net.frame(&side.game, self.clock.get()));
-            let felt = side.game.settings.tracks == Tracks::Felt;
-            side.net.follow(&mut side.game.ride, felt);
+            side.net.follow(&mut side.game.ride, side.felt);
         }
         let voice = &self.sides[1].net.voice;
         let new = self.truth.len() - FRAME;
@@ -593,14 +594,14 @@ fn a_trick_is_told_to_the_other_side() {
 /// The player's run must not know about any of this.
 #[test]
 fn a_run_is_the_same_bit_for_bit_with_and_without_company() {
-    let run = |company: bool, tracks: Tracks, plan: Plan, ahead: f64| {
+    let run = |company: bool, felt: bool, plan: Plan, ahead: f64| {
         // Right on top of each other, one falling all the time.
         let mut pair = Pair::new(plan, true, uneven());
         let mut spawn = start(8.);
         spawn.z += ahead;
         pair.sides[0].robot = Robot::new(TURNS, 5);
         pair.sides[1].game.ride.restart(Some(spawn));
-        pair.sides[0].game.settings.tracks = tracks;
+        pair.sides[0].felt = felt;
         let (mut out, mut met) = (vec![], 0);
         for i in 0..900 {
             if company {
@@ -620,10 +621,10 @@ fn a_run_is_the_same_bit_for_bit_with_and_without_company() {
         }
         (out, met)
     };
-    let (alone, none) = run(false, Tracks::Seen, Plan::Random, 0.);
-    let (with, met) = run(true, Tracks::Seen, Plan::Random, 0.);
+    let (alone, none) = run(false, false, Plan::Random, 0.);
+    let (with, met) = run(true, false, Plan::Random, 0.);
     // Right behind them there are tracks to ski into, if they are felt.
-    let felt = run(true, Tracks::Felt, Plan::Glide, 12.).0;
+    let felt = run(true, true, Plan::Glide, 12.).0;
     assert!(alone.iter().zip(&felt).any(|(a, b)| a.0 != b.0));
     assert!(none == 0 && met > 700, "met in {met} frames");
     for (i, (a, b)) in alone.iter().zip(&with).enumerate() {
@@ -1002,8 +1003,7 @@ fn going_away_and_back_at_once_needs_a_new_pose() {
 #[test]
 fn a_waiting_track_is_never_felt_against_the_setting() {
     let set = |pair: &mut Pair, felt| {
-        let tracks = if felt { Tracks::Felt } else { Tracks::Seen };
-        pair.sides[0].game.settings.tracks = tracks;
+        pair.sides[0].felt = felt;
     };
     for (then, now) in [(true, true), (false, true), (true, false)] {
         let mut pair = Pair::new(TURNS, false, even());
