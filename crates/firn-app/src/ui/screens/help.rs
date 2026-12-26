@@ -41,7 +41,6 @@ pub(super) fn draw_controls(
         (PromptGlyph::SetPin, "Drop a pin to restart from"),
         (PromptGlyph::Look, "Look around"),
         (PromptGlyph::Camera, "Change camera"),
-        (PromptGlyph::LookBack, "Look back at your line"),
         (PromptGlyph::Pause, "Pause"),
         (PromptGlyph::Navigate, "Move through menus"),
     ];

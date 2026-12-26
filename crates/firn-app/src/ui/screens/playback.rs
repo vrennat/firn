@@ -180,7 +180,7 @@ pub(super) fn draw_look_back(
                 if slant_tab(ui, theme, "CLEAR", false, scale).clicked() {
                     cmd = UiCommand::Ask(Confirm::ClearTracks);
                 }
-                if slant_tab(ui, theme, "SKI", false, scale).clicked() {
+                if slant_tab(ui, theme, "BACK", false, scale).clicked() {
                     cmd = UiCommand::Back;
                 }
             });

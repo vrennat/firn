@@ -418,7 +418,7 @@ fn draw_loading(
         "Right stick down before a lip, flick it up on top. The longer, the higher.",
         "Lean on the outside ski on firm snow. Spread your weight in powder.",
         "Shaded slopes stay cold. After a storm, look there for the best powder.",
-        "Look back after a run to see your line coloured by speed, load or slip.",
+        "Pause and look back to see your line coloured by speed, load or slip.",
         "Scout a drop first: fly down the face before you commit to it.",
     ];
     let tip = ctx.input(|i| i.time / 6.0) as usize % TIPS.len();
