@@ -127,8 +127,14 @@ impl Grind {
         } else {
             ready - self.lift
         };
-        // They keep the lean for a bend, or it is gone when the skis touch again.
-        let to = f.up * reach + f.left * inward - d;
+        // Skis that are light for a moment come only partly to where the lean for the bend
+        // wants them.
+        let beside = if self.mode == Mode::On && !self.flies() {
+            lerp(inward, d.dot(f.left), t.keeps)
+        } else {
+            0.0
+        };
+        let to = f.up * reach + f.left * beside - d;
         let hung = (f.up * (t.reaching[0] * to.dot(f.up) - t.reaching[1] * rising)
             + f.left * (t.side[0] * to.dot(f.left) - t.side[1] * dv.dot(f.left))
             + f.along * (t.fore[0] * to.dot(f.along) - t.fore[1] * dv.dot(f.along)))
@@ -150,7 +156,9 @@ impl Grind {
         }
         let shares = [share, 1.0 - share];
         let heels = fmax(-soon / gn * f.left.dot(ahead), 0.0);
-        let bend = t.bend.map(|b| b * fmax(1.0 - t.erect * heels, 0.0));
+        // A quick spin flings a bent chest out and down, so the skier stands up for it.
+        let spins = t.rises * smoothstep(2.0, 6.0, fabs(self.turning.rate));
+        let bend = (t.bend).map(|b| b * fmax(1.0 - t.erect * heels, 0.0) * (1.0 - spins));
 
         // The feet keep their distance and stay level with each other.
         let apart = ankle[0] - ankle[1] - ski_left * (2.0 * half);
@@ -191,19 +199,15 @@ impl Grind {
     pub(super) fn steady(&self, s: &Skier, drive: &Drive, given: [DVec3; 2], skiing: Hand) -> Hand {
         let t = &self.tune;
         let w = self.weight;
-        let [skis, upright, round] = t.hand;
+        let [skis, body] = t.hand;
         let up = self.frame.up;
         // Twisting both skis at once is more than legs can do on their own.
         let wish = self.ski_twist(s);
-        // Legs that start a turn push hips and chest the other way, about as hard as the
-        // waist can take. The shoulders still go round with the skis.
-        let help = |wish: DVec3| {
-            let about = wish.dot(up);
-            up * clamp(about, -round, round) + (wish - up * about).clamp_length_max(upright)
-        };
+        // Legs that start a turn push hips and chest the other way, and a hard touch folds
+        // the chest over the waist. The shoulders still go round with the skis.
         let mine = Hand {
-            pelvis: help(drive.pelvis - given[0]),
-            upper: help(drive.plan.upper - given[1]),
+            pelvis: (drive.pelvis - given[0]).clamp_length_max(body),
+            upper: (drive.plan.upper - given[1]).clamp_length_max(body),
             skis: up * clamp(wish, -skis, skis),
             ..Hand::default()
         };

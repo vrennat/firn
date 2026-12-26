@@ -559,6 +559,11 @@ impl Grind {
         }
     }
 
+    /// In the air by a pop or a step, and not only light on the skis.
+    fn flies(&self) -> bool {
+        self.exit == Exit::Pop || self.hop.is_some_and(|h| !h.swap)
+    }
+
     /// A pop, a step off to a side, or a small hop that takes the skis past straight.
     fn jump(&mut self, input: &InputFrame, rail: &Rail, dt: f64) {
         let t = self.tune;
@@ -664,7 +669,7 @@ impl Grind {
             // Hold a small bounce over the rail. A light ski that turns also has to come
             // along where the rail bends, while a pop flies straight on.
             let aside = s.velocity().dot(seen.frame.left);
-            let bend = if self.hop.is_some_and(|h| !h.swap) {
+            let bend = if self.flies() {
                 0.0
             } else {
                 seen.frame.bend.dot(seen.frame.left) * self.speed * self.speed

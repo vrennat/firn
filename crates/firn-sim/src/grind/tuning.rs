@@ -59,6 +59,12 @@ pub struct GrindTuning {
     /// Share of that bend given up per rad of leaning back over the heels, where
     /// a bent body would leave the legs no length.
     pub erect: f64,
+    /// Share of it given up in a quick spin.
+    pub rises: f64,
+    /// Share of the distance from body to skis that is kept while the skis are light. The
+    /// rest goes to the lean for the bend. All of it lets a small lean grow from turn to
+    /// turn until the skier tips over, none of it takes the skis off a bent rail.
+    pub keeps: f64,
     /// Height of the body's centre over the ankles: on a rail, ready to land,
     /// and at most, m.
     pub height: [f64; 3],
@@ -76,9 +82,8 @@ pub struct GrindTuning {
     /// Turning skis, hips and chest to where they belong: 1/s², 1/s.
     pub ski: [f64; 2],
     pub body: [f64; 2],
-    /// Most torque the hidden hand adds to the skis, to hips and chest to keep them
-    /// upright, and to turn those with the skis, N·m.
-    pub hand: [f64; 3],
+    /// Most torque the hidden hand adds to the skis, and to hips and chest, N·m.
+    pub hand: [f64; 2],
 
     /// Stick that counts as pressed, and as let go.
     pub press: [f64; 2],
@@ -148,6 +153,8 @@ impl Default for GrindTuning {
             opens: 9.0,
             bend: [0.35, 0.75],
             erect: 1.7,
+            rises: 0.6,
+            keeps: 0.5,
             height: [0.86, 0.98, 1.10],
             swing: [14.0, 90.0, 8.0],
             gentle: 0.5,
@@ -157,7 +164,7 @@ impl Default for GrindTuning {
             most_up: 3.6,
             ski: [620.0, 48.0],
             body: [190.0, 26.0],
-            hand: [260.0, 300.0, 600.0],
+            hand: [260.0, 600.0],
             press: [0.35, 0.2],
             hold: [0.2, 0.6, 0.3],
             aside: [0.5, 0.75],

@@ -67,7 +67,7 @@ impl Turning {
 
     /// Stands straight for a new rail.
     pub fn ready(&mut self) {
-        self.goal = self.straight();
+        self.goal = self.straight(self.goal);
         self.from = self.goal;
         (self.push, self.running, self.spun, self.carries) = (0.0, false, false, false);
     }
@@ -138,38 +138,41 @@ impl Turning {
         self.goal = stance(narrow, least, side);
     }
 
-    /// Straight along the rail, the nearer way round. From across that is the way they
-    /// last stood.
-    fn straight(&self) -> f64 {
-        let near = PI * libm::round(self.goal / PI);
-        if fabs(self.goal - near) < 0.5 * QUARTER {
+    /// Straight along the rail for skis that lie at `yaw`, the nearer way round. From
+    /// across that is the way they last stood.
+    fn straight(&self, yaw: f64) -> f64 {
+        let near = PI * libm::round(yaw / PI);
+        if fabs(yaw - near) < 0.5 * QUARTER {
             near
         } else {
-            self.from + TAU * libm::round((self.goal - self.from) / TAU)
+            self.from + TAU * libm::round((yaw - self.from) / TAU)
         }
     }
 
     /// The end is near, or a step to the side: straight, unless the stick still turns
-    /// them. A turn that runs out does so onward.
+    /// them. A turn that runs out does so onward. A stick that came over just now may
+    /// already steer for the snow behind the rail.
     pub fn unwind(&mut self) {
-        if self.push != 0.0 {
+        if self.running {
             return;
         }
+        self.held = 0.0;
         self.goal = if self.spun && fabs(self.rate) > 2.0 {
             let side = self.rate.signum();
             side * PI * libm::ceil(self.goal * side / PI - 0.05)
         } else {
-            self.straight()
+            // A tap that came too late has a goal far from where the skis can stop.
+            self.straight(self.yaw + 0.05 * self.rate)
         };
     }
 
     /// Off the rail. `whole` is a skier who still stands. Tells whether they face
     /// backward from here.
     pub fn leave(&mut self, whole: bool) -> bool {
-        let turns = self.push != 0.0 || self.spun && fabs(self.goal - self.yaw) > 0.2;
-        self.carries = whole && turns && fabs(self.rate) > 1.0;
+        // Without the stick a turn still runs out into line on the way down.
+        self.carries = whole && self.running && fabs(self.rate) > 1.0;
         (self.push, self.running) = (0.0, false);
-        self.goal = self.straight();
+        self.goal = self.straight(self.goal);
         // A turn in the air counts from the way they last stood.
         cos(if self.carries { self.from } else { self.goal }) < 0.0
     }
@@ -178,7 +181,11 @@ impl Turning {
     pub fn step(&mut self, t: &GrindTuning, straight: bool, dt: f64) {
         if !self.carries {
             let [close, hard, most] = t.swing;
-            let to = if straight { self.straight() } else { self.goal };
+            let to = if straight {
+                self.straight(self.goal)
+            } else {
+                self.goal
+            };
             let go = to - self.yaw;
             let want = if self.running {
                 self.push * most * lerp(t.gentle, 1.0, self.far)
