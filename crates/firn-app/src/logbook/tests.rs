@@ -1,0 +1,198 @@
+use super::*;
+use crate::{
+    controls::{Controls, MenuActions},
+    game::UiCommand,
+    pace::{Goal, Report},
+    settings::{FrameRate, UserSettings},
+    ui::theme::UiTheme,
+};
+use firn_sim::input::InputFrame;
+use std::fs;
+use winit::keyboard::KeyCode::*;
+
+fn trial(name: &str) -> (PathBuf, GameSession, Logbook) {
+    let root = std::env::temp_dir().join(format!(
+        "firn-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let book = Logbook::open(root.clone(), &game, String::new());
+    (root, game, book)
+}
+
+fn cost(book: &mut Logbook, game: &mut GameSession) {
+    game.pacing = Some(Report {
+        goal: Goal {
+            refresh: 1. / 120.,
+            sync: true,
+            limit: FrameRate::Display,
+        },
+        frame: 1. / 120.,
+        work: [0.002, 0.007],
+        room: 1. / 120.,
+        size: 0.85,
+    });
+    let mut samples = [0.; 5];
+    for sample in &mut samples {
+        let start = Instant::now();
+        for _ in 0..20000 {
+            book.before_drawable(0.);
+            book.wait = book.clock.elapsed().as_secs_f32() * 1e3;
+            book.acquired = Some(book.sink.ms());
+            book.before_present();
+            let frame = Frame {
+                present: book.clock.elapsed().as_secs_f32() * 1e3,
+                sim: 0.8,
+                stages: [0.3; 4],
+                ..Default::default()
+            };
+            book.record(std::hint::black_box(game), false, frame);
+        }
+        *sample = start.elapsed().as_secs_f64() * 1000. / 20000.;
+        book.sink.flush();
+    }
+    println!("main thread ms/frame (5 x 20000): {samples:?}");
+    assert!(samples.iter().sum::<f64>() / 5. < 0.05);
+}
+
+#[test]
+fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
+    let (root, mut game, mut book) = trial("note");
+    cost(&mut book, &mut game);
+    game.apply_command(UiCommand::DropTestHill);
+    game.step_frame(
+        0.02,
+        InputFrame::default(),
+        Default::default(),
+        MenuActions::default(),
+    );
+    let frozen = game.ride.snapshot().clone();
+    let mut controls = Controls::new();
+    let ctx = egui::Context::default();
+    let theme = UiTheme::default();
+    let draw = |book: &mut Logbook, game: &mut GameSession, events, pad| {
+        let _ = ctx.run_pass(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                book.show(ctx, &theme, game, pad, None);
+            },
+        );
+    };
+    controls.key_event(KeyF, true);
+    let (_, _, mut actions) = controls.poll_frame(0.016, Default::default());
+    assert!(actions.feedback);
+    let size = [1280, 720];
+    book.input(&mut game, &controls, &mut actions, size);
+    let ms = book.note.as_ref().unwrap().ms;
+    assert!(game.note_open);
+    draw(
+        &mut book,
+        &mut game,
+        vec![egui::Event::Text("f".into())],
+        Default::default(),
+    );
+    controls.key_event(KeyF, false);
+    let keys = [KeyS, KeyR, KeyC, KeyD, KeyP, KeyO, Space, Enter];
+    for key in keys {
+        controls.key_event(key, true);
+    }
+    let press = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    let words = "srdpcof — élan 🎿";
+    draw(
+        &mut book,
+        &mut game,
+        vec![egui::Event::Paste(words.into()), press(egui::Key::Enter)],
+        Default::default(),
+    );
+    assert!(!game.note_open);
+    controls.disarm_after_modal();
+    for key in keys {
+        controls.key_event(key, true);
+    }
+    let (frame, _, actions) = controls.poll_frame(0.016, Default::default());
+    assert_eq!(frame, InputFrame::default());
+    assert_eq!(actions, MenuActions::default());
+    assert_eq!(game.ride.snapshot().tick, frozen.tick);
+    assert_eq!(game.ride.snapshot().com, frozen.com);
+    for key in keys {
+        controls.key_event(key, false);
+    }
+    controls.key_event(KeyF, true);
+    assert!(controls.poll_frame(0.016, Default::default()).2.feedback);
+    for cancel in [true, false] {
+        book.begin_note(&mut game, size);
+        draw(&mut book, &mut game, vec![], Default::default());
+        let pad = MenuActions {
+            confirm: !cancel,
+            ..Default::default()
+        };
+        let events = if cancel {
+            vec![press(egui::Key::Escape)]
+        } else {
+            vec![]
+        };
+        draw(&mut book, &mut game, events, pad);
+        assert!(!game.note_open);
+    }
+    book.sink.flush();
+    book.input(&mut game, &controls, &mut MenuActions::default(), size);
+    assert_eq!(game.status_banner.as_ref().unwrap().0, "Noted");
+    drop(book);
+    let text = fs::read_to_string(root.join("notes.log")).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert!(
+        text.contains(&format!("text={words:?}"))
+            && text.contains(&format!("tick={}", frozen.tick))
+            && text.starts_with(&format!("{ms} note ")),
+        "{text}"
+    );
+    assert!(root.join("sessions/running").exists());
+    let mut next = Logbook::open(root.clone(), &game, String::new());
+    next.shutdown();
+    assert!(!root.join("sessions/running").exists());
+    assert!(fs::read_dir(root.join("sessions")).unwrap().any(|f| {
+        fs::read_to_string(f.unwrap().path())
+            .unwrap()
+            .contains("prev_session status=unclean")
+    }));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn privacy() {
+    let (root, mut game, mut book) = trial("privacy");
+    game.set_controller(
+        Some("Alice’s Pad"),
+        crate::ui::prompts::PadStyle::PlayStation,
+    );
+    book.watch(&game, true);
+    book.shutdown();
+    let file = fs::read_dir(root.join("sessions"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let text = fs::read_to_string(file).unwrap();
+    assert!(text.contains("key=controller value=true") && !text.contains("Alice"));
+    assert_eq!(
+        format::private_text(
+            "/Users/alice/w /home/bob/x 192.0.2.1:9 [::1]:55 ski.local 0xabc abc@test.dev\n"
+        ),
+        "~/w ~/x [private] [private] [private] [private] [private] "
+    );
+    fs::remove_dir_all(root).unwrap();
+}

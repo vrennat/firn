@@ -356,6 +356,8 @@ pub struct GameSession {
     pub wardrobe: Option<Box<wardrobe::Wardrobe>>,
     /// Smoothed frames per second, measured by the window loop.
     pub fps: f32,
+    /// True while the native feedback note box is open (freezes gameplay & network pose sending like Pause).
+    pub note_open: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub pacing: Option<crate::pace::Report>,
     /// What to say about the other player. None without `--host` or `--join`.
@@ -463,6 +465,7 @@ impl GameSession {
             stats: RunStats::default(),
             wardrobe: None,
             fps: 0.0,
+            note_open: false,
             #[cfg(not(target_arch = "wasm32"))]
             pacing: None,
             company: None,

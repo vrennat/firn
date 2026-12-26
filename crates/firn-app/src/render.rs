@@ -4,6 +4,7 @@ use crate::{camera::View, character::Bone, ride::Ride};
 use firn_sim::{air::WAVES, snapshot::Snapshot};
 use wgpu::*;
 
+#[derive(Clone)]
 pub struct Gpu {
     pub adapter: Adapter,
     pub device: Device,
@@ -32,6 +33,8 @@ impl Gpu {
             })
             .await
             .map_err(|e| format!("WebGPU device request failed: {e}"))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::logbook::attach_wgpu(&device);
         Ok(Self {
             adapter,
             device,
@@ -101,6 +104,8 @@ fn whole(source: &str) -> String {
     [include_str!("lens.wgsl"), source].concat()
 }
 pub fn shader(d: &Device, source: &str) -> ShaderModule {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::logbook::note_shader_made();
     d.create_shader_module(ShaderModuleDescriptor {
         label: None,
         source: ShaderSource::Wgsl(whole(source).into()),
@@ -316,6 +321,8 @@ pub struct Renderer {
     prepass: RenderPipeline,
     targets: Option<Targets>,
     pub fill_ms: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub stage_ms: [f32; 4],
     sky_lut: (f32, [Vec4; 32]),
     dof: [f32; 2],
     /// Decaying snow-on-lens boost from brushing snow-laden pine boughs at speed.
@@ -458,6 +465,8 @@ impl Renderer {
             prepass,
             targets: None,
             fill_ms: 0.,
+            #[cfg(not(target_arch = "wasm32"))]
+            stage_ms: [0.; 4],
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
             dof: [0., 0.],
             branch_glass: 0.,
@@ -603,6 +612,8 @@ impl Renderer {
         override_marks: Option<Vec<firn_sim::snow::SkiMark>>,
         override_tiles: Option<&mut firn_sim::snow::SnowTiles>,
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let stage_t0 = std::time::Instant::now();
         let scale = self.cfg.scale.clamp(0.4, 1.);
         let full = size;
         let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
@@ -631,6 +642,8 @@ impl Renderer {
             ride.keep_marks(&dragged);
             marks.extend(dragged);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let stage_t1 = std::time::Instant::now();
         let shutter = (self.cfg.motion_blur * view.shot.shutter as f32).clamp(0., 0.5);
         let tangent = ride.hill.grain(s.com.x, s.com.z);
         // Pivot the groomer's stripes about the local piste centre. Using
@@ -882,9 +895,13 @@ impl Renderer {
             g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
         }
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::logbook::note_texture_resized();
             self.targets = Some(Targets::new(&g.device, size));
         }
         let t = self.targets.as_ref().unwrap();
+        #[cfg(not(target_arch = "wasm32"))]
+        let stage_t2 = std::time::Instant::now();
 
         self.particles.place(
             g,
@@ -1030,9 +1047,22 @@ impl Renderer {
             },
             self.timer.as_ref(),
         );
-        g.queue.submit([enc.finish()]);
+        let cmd = enc.finish();
+        #[cfg(not(target_arch = "wasm32"))]
+        let stage_t3 = std::time::Instant::now();
+        g.queue.submit([cmd]);
         if let Some(t) = &mut self.timer {
             t.finish(g);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f32() * 1e3;
+            self.stage_ms = [
+                ms(stage_t0, stage_t1),
+                ms(stage_t1, stage_t2),
+                ms(stage_t2, stage_t3),
+                ms(stage_t3, std::time::Instant::now()),
+            ];
         }
     }
 }

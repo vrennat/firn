@@ -73,6 +73,7 @@ pub struct MenuActions {
     pub paste: bool,
     pub slow_mo: bool,
     pub free_orbit: bool,
+    pub feedback: bool,
     pub tuning_toggle: bool,
     pub ab_swap: bool,
 }
@@ -212,6 +213,8 @@ pub struct Controls {
     keys: HashSet<KeyCode>,
     pressed: HashSet<KeyCode>,
     prev_keys: HashSet<KeyCode>,
+    /// Keys held while a modal text box closed; ignored until released.
+    swallowed: HashSet<KeyCode>,
     prev_pad: PadSnapshot,
     trigger_held: [bool; 2],
     nav: NavRepeat,
@@ -253,6 +256,7 @@ impl Controls {
             keys: HashSet::new(),
             prev_keys: HashSet::new(),
             pressed: HashSet::new(),
+            swallowed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             trigger_held: [false; 2],
             nav: NavRepeat::default(),
@@ -295,11 +299,15 @@ impl Controls {
 
     pub fn key_event(&mut self, key: KeyCode, down: bool) {
         if down {
+            if self.swallowed.contains(&key) {
+                return;
+            }
             if self.keys.insert(key) {
                 self.note_keyboard_or_mouse();
                 self.pressed.insert(key);
             }
         } else {
+            self.swallowed.remove(&key);
             self.keys.remove(&key);
             self.prev_keys.remove(&key);
         }
@@ -329,12 +337,31 @@ impl Controls {
     /// Clears held keyboard state on window focus loss so no keys stick.
     pub fn clear_on_focus_loss(&mut self) {
         self.wait_for_release = true;
+        self.swallowed.clear();
         self.keys.clear();
         self.pressed.clear();
+        self.air_keys.clear();
+        self.crouched = false;
+        self.flick = 0.0;
         self.prev_pad = PadSnapshot::default();
         self.prev_keys.clear();
         self.mouse_look = DVec2::ZERO;
         self.nav = NavRepeat::default();
+    }
+
+    /// Swallows any keys or gamepad buttons still held when a modal box closes so
+    /// typed letters, Enter, Space, or Esc cannot leak into the resumed game.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn disarm_after_modal(&mut self) {
+        self.swallowed.extend(self.keys.drain());
+        self.pressed.clear();
+        self.prev_keys.clear();
+        self.air_keys.clear();
+        self.crouched = false;
+        self.flick = 0.0;
+        self.mouse_look = DVec2::ZERO;
+        self.nav = NavRepeat::default();
+        self.wait_for_release = true;
     }
 
     // Select from complete snapshots on both platforms. A hot-plug, a
@@ -680,7 +707,8 @@ impl Controls {
             copy: key_edge(KeyC),
             paste: key_edge(KeyV),
             slow_mo: key_edge(KeyT) || pad_edge(pad.west, self.prev_pad.west),
-            free_orbit: key_edge(KeyF) || pad_edge(pad.north, self.prev_pad.north),
+            free_orbit: key_edge(KeyO) || pad_edge(pad.north, self.prev_pad.north),
+            feedback: key_edge(KeyF) || pad_edge(pad.select, self.prev_pad.select),
             tuning_toggle: key_edge(F1),
             ab_swap: key_edge(F2),
         };
@@ -713,6 +741,7 @@ mod tests {
             keys,
             prev_keys: HashSet::new(),
             pressed: HashSet::new(),
+            swallowed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             trigger_held: [false; 2],
             nav: NavRepeat::default(),

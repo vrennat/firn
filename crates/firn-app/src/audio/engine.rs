@@ -135,6 +135,8 @@ impl AudioEngine {
                 self.stream = Some(stream);
             }
             Err(reason) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::logbook::error("audio_open");
                 log::warn!("audio output unavailable ({reason}); running silent engine");
                 self.stream = None;
             }
@@ -200,6 +202,8 @@ where
     let mut scratch = [0.0f32; CALLBACK_CHUNK_FRAMES * 2];
 
     let err_fn = |err: cpal::Error| {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::logbook::error("audio_stream");
         log::warn!("audio stream error: {err}");
     };
 

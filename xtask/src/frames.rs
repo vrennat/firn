@@ -7,7 +7,7 @@ const COLUMNS: [&str; 6] = ["tick", "frame_ms", "cpu_ms", "gpu_ms", "room_ms", "
 /// Numbers of one frame. Logs from before 2026-12-26 only have the first.
 type Row = [Option<f64>; COLUMNS.len()];
 
-fn rows(text: &str) -> Vec<Row> {
+pub(super) fn rows(text: &str) -> Vec<Row> {
     let mut at = [None; COLUMNS.len()];
     let mut rows = Vec::new();
     for line in text.lines().filter(|l| !l.starts_with(['#', '+'])) {
@@ -23,7 +23,7 @@ fn rows(text: &str) -> Vec<Row> {
 
 /// How long each picture stood, ms: as measured, or in older logs by the clock of the
 /// skier, which is evened out a little.
-fn times(rows: &[Row]) -> Vec<f64> {
+pub(super) fn times(rows: &[Row]) -> Vec<f64> {
     let real = |r: &Row| r[1].filter(|ms| *ms > 0.0);
     let ticks = |w: &[Row]| Some(w[1][0]? - w[0][0]?).filter(|ms| *ms > 0.0);
     let times: Vec<f64> = if rows.iter().any(|r| real(r).is_some()) {

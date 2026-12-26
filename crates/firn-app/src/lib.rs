@@ -549,6 +549,8 @@ mod fall;
 mod grooves;
 mod impostors;
 mod light;
+#[cfg(not(target_arch = "wasm32"))]
+mod logbook;
 mod materials;
 mod models;
 #[cfg_attr(

@@ -726,6 +726,8 @@ fn draw_pause(
     if pinned {
         prompts.push((PromptGlyph::ActionY, "Clear Pin"));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    prompts.push((PromptGlyph::Feedback, "Feedback"));
     prompts.push((PromptGlyph::Back, "Resume"));
     paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
 

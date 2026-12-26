@@ -4,6 +4,7 @@ mod bench;
 mod capture;
 mod ci;
 mod frames;
+mod logs;
 mod scenario;
 mod scenarios;
 mod terrain_fit;
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
         Some("frames") => frames::run(rest),
         Some("bench") => bench::run(rest),
         Some("capture") => capture::run(rest),
+        Some("logs") => logs::run(rest),
         Some("scenario") => scenario::run(rest),
         Some("scenarios") => scenarios::run(rest),
         Some("serve") => web::serve(rest),
@@ -41,7 +43,7 @@ fn main() -> ExitCode {
         Some("web") => web::run(rest),
         Some("world") => world::run(rest),
         _ => Err(
-            "commands: ci, bench, capture, frames, scenario, scenarios, serve, terrain-fit, web, world"
+            "commands: ci, bench, capture, frames, logs, scenario, scenarios, serve, terrain-fit, web, world"
                 .into(),
         ),
     };

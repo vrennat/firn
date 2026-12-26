@@ -237,18 +237,19 @@ impl Net {
         self.tracks.look(&game.ride, jumped);
         self.listen(game, now);
         self.speak(game, now);
-        let live = game.screen == Screen::Skiing && !game.scout_from_overview;
-        let still = matches!(
-            game.screen,
-            Screen::Pause
-                | Screen::LookBack
-                | Screen::Settings {
-                    return_to: ReturnTo::Pause
-                }
-                | Screen::Controls {
-                    return_to: ReturnTo::Pause
-                }
-        );
+        let live = game.screen == Screen::Skiing && !game.scout_from_overview && !game.note_open;
+        let still = game.note_open
+            || matches!(
+                game.screen,
+                Screen::Pause
+                    | Screen::LookBack
+                    | Screen::Settings {
+                        return_to: ReturnTo::Pause
+                    }
+                    | Screen::Controls {
+                        return_to: ReturnTo::Pause
+                    }
+            );
         self.seen = live || still;
         if self.seen {
             self.partner.wind(game.ride.air(), game.last_view.eye);
@@ -433,7 +434,7 @@ impl Net {
             self.link.send(message.bytes());
             self.greeted = Some((now, greeting));
         }
-        if game.screen == Screen::Skiing && !game.scout_from_overview {
+        if game.screen == Screen::Skiing && !game.scout_from_overview && !game.note_open {
             // Without the same ground under them a pose means nothing.
             if !self.same_world() {
                 self.voice.on = false;

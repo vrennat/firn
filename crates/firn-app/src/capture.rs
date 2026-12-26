@@ -431,7 +431,7 @@ fn daylight(renderer: &mut Renderer) {
     }
 }
 
-fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {
+pub(crate) fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut png = png::Encoder::new(std::io::BufWriter::new(file), extent.width, extent.height);
     png.set_color(png::ColorType::Rgba);

@@ -50,6 +50,8 @@ struct Game {
     #[cfg(not(target_arch = "wasm32"))]
     runs: crate::runlog::RunLog,
     #[cfg(not(target_arch = "wasm32"))]
+    logbook: crate::logbook::Logbook,
+    #[cfg(not(target_arch = "wasm32"))]
     net: Option<crate::net::Net>,
     audio: Option<AudioEngine>,
     haptics: HapticsController<crate::haptics::PlatformSink>,
@@ -145,6 +147,11 @@ impl Game {
             .and_then(|m| m.refresh_rate_millihertz())
             .filter(|hz| *hz > 0)
             .map_or(1.0 / 120.0, |hz| 1e3 / f64::from(hz));
+        #[cfg(not(target_arch = "wasm32"))]
+        let file_storage = crate::settings::FileStorage::platform_default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let logbook =
+            crate::logbook::Logbook::open_windowed(&file_storage, &window, &cfg, &session, refresh);
         window.request_redraw();
         Ok(Self {
             window,
@@ -156,9 +163,9 @@ impl Game {
             session,
             storage,
             #[cfg(not(target_arch = "wasm32"))]
-            runs: crate::runlog::RunLog::new(
-                crate::settings::FileStorage::platform_default().runs(),
-            ),
+            runs: crate::runlog::RunLog::new(file_storage.runs()),
+            #[cfg(not(target_arch = "wasm32"))]
+            logbook,
             #[cfg(not(target_arch = "wasm32"))]
             net: None,
             audio: None,
@@ -218,6 +225,8 @@ impl Game {
         self.session.flush_settings(&*self.storage);
         #[cfg(not(target_arch = "wasm32"))]
         self.runs.flush();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.shutdown();
     }
 
     fn resize(&mut self) {
@@ -293,8 +302,12 @@ impl Game {
             if wait > 0.0 {
                 std::thread::sleep(std::time::Duration::from_secs_f64(wait));
             }
+            self.logbook.before_drawable(wait.max(0.));
         }
-        let frame = match self.surface.get_current_texture() {
+        let surface_tex = self.surface.get_current_texture();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.note_surface(&surface_tex);
+        let frame = match surface_tex {
             Frame::Success(f) | Frame::Suboptimal(f) => f,
             Frame::Lost | Frame::Outdated => {
                 self.resize();
@@ -318,7 +331,8 @@ impl Game {
                 self.refresh = 1e3 / f64::from(hz);
             }
         }
-        let dt = (time - self.previous).clamp(0.0, 0.1);
+        let interval = time - self.previous;
+        let dt = interval.clamp(0.0, 0.1);
         self.previous = time;
         #[cfg(not(target_arch = "wasm32"))]
         let goal = self.goal();
@@ -355,7 +369,7 @@ impl Game {
             self.pace.observe(time, dt, goal, fits);
             self.session.pacing = Some(crate::pace::Report {
                 goal,
-                frame: dt,
+                frame: interval,
                 work: self.work,
                 room,
                 size: scale,
@@ -398,25 +412,33 @@ impl Game {
         }
 
         // Prevent held keys from driving the sim when an egui text field has keyboard focus.
-        if !self.focused || self.ui.wants_keyboard_input() {
+        if !self.focused || (self.ui.wants_keyboard_input() && !self.session.note_open) {
             look = DVec2::ZERO;
             sim_input = InputFrame::default();
             actions = MenuActions::default();
         }
-
         #[cfg(not(target_arch = "wasm32"))]
-        if actions.tuning_toggle {
+        let note_pad_actions = self.logbook.input(
+            &mut self.session,
+            &self.input,
+            &mut actions,
+            [self.cfg.width, self.cfg.height],
+        );
+        let note_frozen = self.session.note_open;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !note_frozen && actions.tuning_toggle {
             self.toggle_panel();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if actions.ab_swap && !matches!(self.session.screen, Screen::Loading { .. }) {
+        if !note_frozen && actions.ab_swap && !matches!(self.session.screen, Screen::Loading { .. })
+        {
             self.perform_ab_swap();
         }
 
-        #[cfg(target_arch = "wasm32")]
         let sim_t0 = now();
-        self.session.step_frame(dt, sim_input, look, actions);
-        #[cfg(target_arch = "wasm32")]
+        if !note_frozen {
+            self.session.step_frame(dt, sim_input, look, actions);
+        }
         let sim_ms = (now() - sim_t0) * 1000.0;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(net) = &mut self.net {
@@ -430,7 +452,7 @@ impl Game {
         }
 
         // Sync haptics: strictly silent outside active skiing or when unfocused.
-        let haptics_active = self.focused && self.session.wants_active_haptics();
+        let haptics_active = self.focused && !note_frozen && self.session.wants_active_haptics();
         #[cfg(target_arch = "wasm32")]
         self.haptics.sink_mut().select(self.input.web_pad.as_ref());
         self.haptics.set_strength(self.session.settings.rumble);
@@ -467,7 +489,7 @@ impl Game {
         // Sync audio: volumes, pause state, UI cues, and live skiing ambience.
         let ui_sounds = self.session.drain_ui_sounds();
         let knocks = self.session.race.take_knocks();
-        let audio_paused = !self.focused || self.session.wants_paused_audio();
+        let audio_paused = !self.focused || note_frozen || self.session.wants_paused_audio();
         if let Some(engine) = &mut self.audio {
             engine.set_volumes(self.session.settings.volumes.to_mix(audio_paused));
             for snd in ui_sounds {
@@ -489,7 +511,13 @@ impl Game {
             }
         }
 
-        let target = frame.texture.create_view(&Default::default());
+        let surface_target = frame.texture.create_view(&Default::default());
+        #[cfg(not(target_arch = "wasm32"))]
+        let capture = self.logbook.target(&self.gpu, &self.cfg);
+        #[cfg(not(target_arch = "wasm32"))]
+        let target = capture.clone().unwrap_or_else(|| surface_target.clone());
+        #[cfg(target_arch = "wasm32")]
+        let target = surface_target;
         #[cfg(target_arch = "wasm32")]
         let draw_t0 = now();
         if matches!(self.session.screen, Screen::Loading { .. } | Screen::Places) {
@@ -563,6 +591,8 @@ impl Game {
         // Draw console UI + optional native tuning panel in one unified egui pass.
         #[cfg(not(target_arch = "wasm32"))]
         let mut panel_actions = crate::panel::PanelActions::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut note_closed = false;
         let device = self.input.last_device();
         let ui_cmd = {
             #[cfg(not(target_arch = "wasm32"))]
@@ -571,16 +601,24 @@ impl Game {
             let tuning = &mut self.tuning;
             #[cfg(not(target_arch = "wasm32"))]
             let renderer = &mut self.renderer;
+            #[cfg(not(target_arch = "wasm32"))]
+            let logbook = &mut self.logbook;
             let session = &mut self.session;
+            #[cfg(not(target_arch = "wasm32"))]
+            let ui_theme = self.ui.theme;
             self.ui.draw_windowed(
                 &self.gpu,
                 &self.window,
                 &target,
                 session,
                 device,
+                note_frozen,
                 |ctx, session| {
                     #[cfg(not(target_arch = "wasm32"))]
-                    if tuning_open && !matches!(session.screen, Screen::Loading { .. }) {
+                    if tuning_open
+                        && !note_frozen
+                        && !matches!(session.screen, Screen::Loading { .. })
+                    {
                         let snap = session.last_snapshot.clone();
                         let view = session.last_view;
                         panel_actions = tuning.show(
@@ -595,13 +633,43 @@ impl Game {
                             view,
                         );
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if capture.is_none() && note_frozen {
+                        note_closed = logbook.show(ctx, &ui_theme, session, note_pad_actions, None);
+                    }
                     #[cfg(target_arch = "wasm32")]
                     let _ = (ctx, session);
                 },
             )
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(view) = capture {
+            let id = self.ui.register_texture(&self.gpu, &view);
+            let theme = self.ui.theme;
+            self.ui.draw_windowed(
+                &self.gpu,
+                &self.window,
+                &surface_target,
+                &mut self.session,
+                device,
+                true,
+                |ctx, game| {
+                    note_closed = self
+                        .logbook
+                        .show(ctx, &theme, game, note_pad_actions, Some(id))
+                },
+            );
+            self.ui.free_texture(id);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if note_closed {
+            self.input.disarm_after_modal();
+            self.session.ride.clear_pending_buttons();
+        }
         self.session.render_cfg = self.renderer.cfg;
-        self.session.apply_command(ui_cmd);
+        if !note_frozen {
+            self.session.apply_command(ui_cmd);
+        }
         // Pointer actions arrive after the frame's audio and haptic update.
         // Silence the device here even if loading delays the next redraw.
         if haptics_active && !self.session.wants_active_haptics() {
@@ -652,11 +720,19 @@ impl Game {
                 audio_active,
             );
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.logbook.before_present();
         self.window.pre_present_notify();
         self.gpu.queue.present(frame);
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.work[0] = now() - time;
+            self.logbook.after_frame(
+                &self.session,
+                self.input.gamepad_connected(),
+                &self.renderer,
+                sim_ms as f32,
+            );
         }
 
         if self.session.quit_requested {
@@ -861,7 +937,13 @@ impl ApplicationHandler for App {
             g.input.note_keyboard_or_mouse();
         }
 
-        let consumed = g.ui.on_window_event(&g.window, &event);
+        #[cfg(not(target_arch = "wasm32"))]
+        let modal_open = g.session.note_open;
+        #[cfg(target_arch = "wasm32")]
+        let modal_open = false;
+        let consumed = g.ui.on_window_event(&g.window, &event, modal_open);
+        #[cfg(not(target_arch = "wasm32"))]
+        g.logbook.window_event(&event);
 
         match event {
             WindowEvent::RedrawRequested => {
@@ -913,18 +995,17 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     #[cfg(not(target_arch = "wasm32"))]
-                    let block_keys = g.tuning_open && g.ui.wants_keyboard_input();
+                    let block_keys = g.session.note_open || g.ui.wants_keyboard_input();
                     #[cfg(target_arch = "wasm32")]
                     let block_keys = false;
                     if event.state.is_pressed() {
-                        if g.focused && !event.repeat && (!consumed || !g.ui.wants_keyboard_input())
-                        {
+                        if g.focused && !event.repeat && !block_keys && !consumed {
                             g.input.key_event(key, true);
                         }
                     } else {
                         g.input.key_event(key, false);
                     }
-                    // Audio volume quick keys work globally.
+                    // Audio volume quick keys work globally except inside text inputs.
                     if event.state.is_pressed()
                         && !event.repeat
                         && matches!(key, KeyCode::Minus | KeyCode::Equal)
@@ -934,7 +1015,11 @@ impl ApplicationHandler for App {
                         g.session.nudge_master_volume(delta);
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    if event.state.is_pressed() && !event.repeat && key == KeyCode::F11 {
+                    if event.state.is_pressed()
+                        && !event.repeat
+                        && key == KeyCode::F11
+                        && !block_keys
+                    {
                         g.session.settings.fullscreen ^= true;
                         g.session.settings_dirty = true;
                     }
@@ -986,6 +1071,8 @@ fn report(frames: &[f64]) {
 }
 
 pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::logbook::install_panic_hook();
     // Before there is a window, so that what goes wrong can be read.
     #[cfg(not(target_arch = "wasm32"))]
     let net = choice.way.as_ref().map(crate::net::Net::open).transpose()?;
@@ -1029,6 +1116,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
 
     let mut out = std::path::PathBuf::from("evidence/11");
     let mut overview_only = false;
+    let mut feedback_large = false;
     let mut size = [1280u32, 720u32];
     let mut pixels_per_point = 1.0f32;
     let mut i = 0;
@@ -1036,6 +1124,10 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--overview" => {
                 overview_only = true;
+                i += 1;
+            }
+            "--feedback-large" => {
+                feedback_large = true;
                 i += 1;
             }
             "--out" if i + 1 < args.len() => {
@@ -1130,16 +1222,9 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         }
         ui.draw_headless(&gpu, &target, size, pixels_per_point, session, device);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();
-        let pixels = read_pixels(&gpu, &texture, extent);
+        let pixels = crate::capture::read_pixels(&gpu, &texture, extent);
         let path = out.join(format!("{name}.png"));
-        let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-        enc.set_color(png::ColorType::Rgba);
-        let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-        writer
-            .write_image_data(&pixels)
-            .map_err(|e| e.to_string())?;
-        writer.finish().map_err(|e| e.to_string())?;
+        crate::capture::save(&path, extent, &pixels)?;
         println!("captured {}", path.display());
         Ok(())
     };
@@ -1370,13 +1455,15 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     )?;
 
     // 5. Ski: link smooth carving turns downhill on real Sim so tracks, spray and trail build up.
+    let mut log = crate::logbook::note::Scenario::new(&out, &session, size, &gpu, &mut renderer);
     for f in 0..95 {
+        let start = std::time::Instant::now();
         let phase = f as f64 / 35.0;
         let steer = (phase * 1.15).sin() * 0.28;
         let inp = InputFrame::from_axes(steer, 0.05, 0.2, 0.0, Buttons::default());
         session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
-        renderer.animate(&session.last_snapshot, &*session.ride.hill);
         emit(&mut renderer, &mut session);
+        log.frame(start, &gpu, &target, size, &mut session, &mut renderer);
         if session.last_snapshot.mode == SkierMode::Crashed {
             // Keep 05-ski showing clean upright skiing if the steep roll catches an edge.
             session.apply_command(UiCommand::RestartRun);
@@ -1389,6 +1476,23 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         &mut ui,
         InputDevice::Gamepad,
     )?;
+    if feedback_large {
+        session.settings.ui_size = crate::settings::UiSize::Large;
+    }
+    log.feedback(
+        &out,
+        &gpu,
+        &target,
+        &texture,
+        size,
+        pixels_per_point,
+        &mut session,
+        &mut renderer,
+        &mut ui,
+    )?;
+    if feedback_large {
+        return Ok(());
+    }
     // The frame counter as on a MacBook that has to shrink the picture.
     session.settings.show_fps = true;
     session.fps = 118.0;
@@ -1890,43 +1994,6 @@ fn verify_mountain_recording(session: &mut GameSession) -> Result<(), String> {
         ticks.len()
     );
     Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn read_pixels(gpu: &Gpu, texture: &wgpu::Texture, extent: wgpu::Extent3d) -> Vec<u8> {
-    use wgpu::*;
-    let Extent3d { width, height, .. } = extent;
-    let stride = (width * 4).next_multiple_of(256);
-    let buffer = gpu.device.create_buffer(&BufferDescriptor {
-        label: None,
-        size: u64::from(stride) * u64::from(height),
-        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    enc.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: None,
-            },
-        },
-        extent,
-    );
-    gpu.queue.submit([enc.finish()]);
-    buffer.map_async(MapMode::Read, .., |r| r.unwrap());
-    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
-    let data = buffer.get_mapped_range(..).unwrap();
-    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-    for row in data.chunks_exact(stride as usize) {
-        pixels.extend_from_slice(&row[..width as usize * 4]);
-    }
-    drop(data);
-    buffer.unmap();
-    pixels
 }
 
 #[cfg(test)]
