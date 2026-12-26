@@ -521,6 +521,9 @@ impl GameSession {
     }
 
     pub fn active_weather(&self) -> WeatherPreset {
+        if let Some(e) = &self.expedition {
+            return e.weather();
+        }
         active_weather_preset(&self.weather_presets, &self.settings)
     }
 
