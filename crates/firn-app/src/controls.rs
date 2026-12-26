@@ -31,8 +31,8 @@ pub struct InputOptions {
     /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
     /// right stick. The same keys held since the snow go on as they were.
     pub aloft: bool,
-    /// In a flight with time for a trick. W and S pressed just before it were meant for
-    /// it as well.
+    /// In a flight with time for a flip. W and S pressed just before it were meant for
+    /// that as well.
     pub soaring: bool,
     /// Horizontal arrows can twist the skis through rail contact.
     pub rail: bool,

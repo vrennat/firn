@@ -614,9 +614,10 @@ impl GameSession {
             && (s.mode == SkierMode::Airborne || s.mode == SkierMode::Skiing && light)
     }
 
-    /// Off the snow for long enough to throw a trick, and not only over a roll.
+    /// Off the snow for long enough to come round in a flip. Over a roll a brake stays a
+    /// brake.
     pub fn soaring(&self) -> bool {
-        const LONG: f64 = 0.7;
+        const LONG: f64 = 1.1;
         self.aloft()
             && self.ride.sim().is_some_and(|sim| {
                 let left = sim.skier.control.flight.left;
