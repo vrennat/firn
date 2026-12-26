@@ -86,10 +86,6 @@ impl GameSession {
             .expedition
             .as_ref()
             .is_some_and(|e| e.outcome.is_some());
-        if actions.look_back && !ending {
-            self.enter_look_back();
-            return;
-        }
         if actions.camera_cycle {
             self.camera.cycle_ski_mode();
             self.play_ui(UiSound::Move);
@@ -249,7 +245,7 @@ impl GameSession {
         actions: MenuActions,
         camera_confirm: bool,
     ) {
-        if actions.back || actions.look_back {
+        if actions.back {
             self.apply_command(UiCommand::Back);
             return;
         }

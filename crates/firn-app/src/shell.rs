@@ -1609,7 +1609,14 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     session.apply_command(UiCommand::ExitReplay);
     assert_eq!(session.screen, Screen::Skiing);
 
-    // 11. Look Back: turn round, frame the face and draw our speed-colored line on it.
+    // 11. Look Back, from the pause menu: turn round, frame the face and draw our
+    // speed-colored line on it.
+    let pause = MenuActions {
+        pause: true,
+        ..Default::default()
+    };
+    session.step_frame(dt, InputFrame::default(), DVec2::ZERO, pause);
+    assert_eq!(session.screen, Screen::Pause);
     session.apply_command(UiCommand::EnterLookBack);
     assert_eq!(session.screen, Screen::LookBack);
     for _ in 0..10 {
@@ -1631,6 +1638,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     // 12. Pause & Settings + Quit (show disconnected "No controller" status on Pause).
     session.set_controller(None, PadStyle::Xbox);
     session.apply_command(UiCommand::Back);
+    assert_eq!(session.screen, Screen::Pause);
+    session.apply_command(UiCommand::Resume);
     for _ in 0..4 {
         session.step_frame(
             dt,

@@ -443,9 +443,6 @@ pub(super) fn draw_skiing(
                     if slant_tab(ui, theme, "WATCH REPLAY", false, scale).clicked() {
                         cmd = UiCommand::EnterReplay;
                     }
-                    if slant_tab(ui, theme, "LOOK BACK", false, scale).clicked() {
-                        cmd = UiCommand::EnterLookBack;
-                    }
                 });
             });
     }
@@ -475,7 +472,6 @@ pub(super) fn draw_skiing(
                 (PromptGlyph::Confirm, "Get Up"),
                 (PromptGlyph::TapRestart, "Restart Now"),
                 (PromptGlyph::ActionY, "Watch Replay"),
-                (PromptGlyph::LookBack, "Look Back"),
                 (PromptGlyph::Pause, "Pause"),
             ],
             scale,
@@ -489,7 +485,6 @@ pub(super) fn draw_skiing(
             session.pad_style(),
             &[
                 (PromptGlyph::HoldRestart, "Again from the Top"),
-                (PromptGlyph::LookBack, "Look Back"),
                 (PromptGlyph::Pause, "Pause"),
             ],
             scale,

@@ -70,7 +70,6 @@ pub enum PromptGlyph {
     Navigate,
     Camera,
     ReplayView,
-    LookBack,
     Orbit,
     Zoom,
     Scrub,
@@ -123,7 +122,6 @@ impl PromptGlyph {
                 Self::Pause => Badge::Pill("START", NEUTRAL),
                 Self::Tabs => Badge::Pill("LB / RB", NEUTRAL),
                 Self::Camera => Badge::Pill("RB", NEUTRAL),
-                Self::LookBack => Badge::Pill("VIEW", NEUTRAL),
                 Self::Zoom => Badge::Pill("LT / RT", NEUTRAL),
                 Self::Go => Badge::Pill("RT", NEUTRAL),
                 Self::Slow => Badge::Pill("LT", NEUTRAL),
@@ -152,7 +150,6 @@ impl PromptGlyph {
                 Self::Pause => Badge::Pill("OPTIONS", NEUTRAL),
                 Self::Tabs => Badge::Pill("L1 / R1", NEUTRAL),
                 Self::Camera => Badge::Pill("R1", NEUTRAL),
-                Self::LookBack => Badge::Pill("CREATE", NEUTRAL),
                 Self::Zoom => Badge::Pill("L2 / R2", NEUTRAL),
                 Self::Go => Badge::Pill("R2", NEUTRAL),
                 Self::Slow => Badge::Pill("L2", NEUTRAL),
@@ -170,7 +167,6 @@ impl PromptGlyph {
                 Self::Tabs => Badge::Pill("Q / E", NEUTRAL),
                 Self::Navigate => Badge::Pill("ARROWS", NEUTRAL),
                 Self::Camera | Self::ReplayView => Badge::Pill("C", NEUTRAL),
-                Self::LookBack => Badge::Pill("L", NEUTRAL),
                 Self::Orbit => Badge::Pill("WASD / ARROWS", NEUTRAL),
                 Self::Zoom => Badge::Pill("SPACE / SHIFT", NEUTRAL),
                 Self::Scrub => Badge::Pill("LEFT / RIGHT", NEUTRAL),
@@ -460,7 +456,6 @@ mod tests {
                         (PromptGlyph::ActionY, "Pin"),
                         (PromptGlyph::Tabs, "Tabs"),
                         (PromptGlyph::Zoom, "Zoom"),
-                        (PromptGlyph::LookBack, "Look Back"),
                         (PromptGlyph::Pause, "Pause"),
                     ],
                     1.0,
@@ -481,7 +476,7 @@ mod tests {
                 "PlayStation prompt bar must not paint Xbox label '{forbidden}': {texts:?}"
             );
         }
-        for required in ["L1 / R1", "L2 / R2", "CREATE", "OPTIONS", "PLAYSTATION"] {
+        for required in ["L1 / R1", "L2 / R2", "OPTIONS", "PLAYSTATION"] {
             assert!(
                 texts.iter().any(|t| t == required),
                 "PlayStation prompt bar missing '{required}': {texts:?}"

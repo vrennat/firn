@@ -165,11 +165,16 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Skiing);
                 }
-                Screen::LookBack | Screen::Replay => {
+                from @ (Screen::LookBack | Screen::Replay) => {
                     self.play_ui(UiSound::Back);
                     self.last_view = self.live_view;
                     self.last_snapshot = self.ride.advance(0.0, InputFrame::default());
-                    self.set_screen(Screen::Skiing);
+                    // Looking back starts from the pause menu, and ends there.
+                    self.set_screen(if from == Screen::LookBack {
+                        Screen::Pause
+                    } else {
+                        Screen::Skiing
+                    });
                 }
                 _ => {}
             },
