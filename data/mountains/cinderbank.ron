@@ -90,9 +90,12 @@
             (what:Fin,at:By(0,173,-62),size:13),
             (what:Lava,at:By(0,410,38),size:11),
             (what:Lava,at:By(0,484,-41),size:9),
-            // Upper-bowl volcanic outcrop landmark opposite Flashover's drop.
-            (what:Lava,at:By(0,572,-28),turn:45,size:12),
-            (what:Fin,at:By(0,592,-36),turn:78,size:15),
+            // A half-buried flow in the upper bowl, across from where Flashover drops in.
+            (what:Lava,at:By(0,572,-34),turn:45,size:9,sink:2.4),
+            (what:Fin,at:By(0,592,-41),turn:78,size:12,sink:3),
+            (what:Lava,at:By(0,557,-37),turn:150,size:4,sink:1),
+            (what:Lava,at:By(0,584,-28),turn:230,size:2.6,sink:0.7),
+            (what:Lava,at:By(0,606,-32),turn:310,size:3.2,sink:0.8),
             (what:Fin,at:By(0,820,44),size:12,turn:25),
             (what:Lava,at:By(0,1180,-42),size:10),
             (what:RimeHut,at:By(1,32,-58),turn:102),
@@ -122,6 +125,7 @@
         shapes: [
             Rib(By(0,320,-34),95,9,3.6,10),
             Rib(By(0,568,-24),85,8,3.4,10),
+            Knoll(By(0,574,-38),17,2.4),
             Rib(By(0,760,34),110,10,3.8,-8),
             Rib(By(0,1140,-34),100,9,3.4,12),
             Rib(By(0,1460,34),95,9,3.4,-10),

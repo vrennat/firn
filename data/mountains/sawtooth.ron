@@ -106,8 +106,8 @@
             (what: Needle, at: By(0, 155, 76), size: 24),
             (what: Fin, at: By(0, 220, -72), turn: 96, size: 15),
             // Mid-slope jagged spire landmark across from North Fang's natural booter.
-            (what: Needle, at: By(0, 1412, -26), size: 20),
-            (what: Fin, at: By(0, 1432, -34), turn: 84, size: 16),
+            (what: Needle, at: By(0, 1412, -27), size: 19, sink: 2.5),
+            (what: Fin, at: By(0, 1432, -34), turn: 84, size: 14, sink: 2.5),
             (what: RimeHut, at: By(2, 36, 52), turn: 95),
             (what: Needle, at: By(1, 200, 45), size: 28),
             (what: Needle, at: By(1, 210, -45), size: 30),

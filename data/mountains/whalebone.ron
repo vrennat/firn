@@ -104,10 +104,6 @@
             (what: Icefall, at: By(0, 170, -56), turn: -86, size: 15),
             (what: Icefall, at: By(1, 180, 52), turn: 90, size: 16),
             (what: Icefall, at: By(1, 220, -54), turn: -90, size: 18),
-            // Mid-Baleen glacier serac portal and blue icefall wall.
-            (what: Serac, at: By(1, 625, -28), turn: 20, size: 8.5),
-            (what: Icefall, at: By(1, 655, 34), turn: 85, size: 16),
-            (what: Serac, at: By(1, 675, -30), turn: 140, size: 7.5),
             (what: Needle, at: By(3, 140, -48), size: 22),
             (what: Needle, at: By(3, 165, 48), size: 20),
             (what: Refuge, at: At(1500, 2720), turn: 180),
