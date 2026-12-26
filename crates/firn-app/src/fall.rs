@@ -16,6 +16,12 @@ const STRIDE: f64 = 0.3;
 /// Closer to the ground than this is down, m.
 const NEAR: f64 = 0.03;
 
+/// Upright on the ground at `p`.
+pub fn normal(ground: &dyn Fn(f64, f64) -> f64, p: DVec3) -> DVec3 {
+    let rise = |x: f64, z: f64| ground(p.x - x, p.z - z) - ground(p.x + x, p.z + z);
+    DVec3::new(rise(0.2, 0.), 0.4, rise(0., 0.2)).normalize()
+}
+
 /// The end of a flight from `p` with velocity `v`, pulled along by `pull`,
 /// m/s². None when it lasts longer than `most` seconds.
 pub fn touchdown(
@@ -30,8 +36,10 @@ pub fn touchdown(
         let q = at(t);
         q.y - ground(q.x, q.z)
     };
+    // Beside a steep wall the snow is near, and still far below.
+    let down = |t: f64, gap: f64| gap < NEAR || gap < 1. && gap * normal(ground, at(t)).y < NEAR;
     let (mut t, mut gap) = (0., clear(0.));
-    while gap > NEAR {
+    while !down(t, gap) {
         if t >= most {
             return None;
         }
@@ -70,6 +78,17 @@ mod tests {
         assert!((end.secs - exact).abs() < 0.01, "{} {exact}", end.secs);
         assert_eq!(touchdown(DVec3::ZERO, v, G, &ground, 1.), None);
         assert_eq!(touchdown(v * 0., v, G, &|_, _| 0., 1.).unwrap().secs, 0.);
+    }
+
+    #[test]
+    fn a_skier_who_slides_down_a_wall_is_down() {
+        // 80 degrees steep, and the skis 1 cm off it.
+        let steep = 80_f64.to_radians();
+        let ground = |x: f64, _: f64| x * steep.tan();
+        let off = DVec3::new(0., 0.01 / steep.cos(), 0.);
+        let along = DVec3::new(-steep.cos(), -steep.sin(), 0.) * 8.;
+        assert_eq!(touchdown(off, along, G, &ground, 3.).unwrap().secs, 0.);
+        assert!((normal(&ground, off).y - steep.cos()).abs() < 1e-9);
     }
 
     #[test]
