@@ -17,6 +17,7 @@ use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
     ride::Ride,
+    settings::GraphicsTier,
 };
 use firn_sim::test_hill::Lane;
 use wgpu::*;
@@ -32,8 +33,13 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             [flag, n] if flag == "--frames" => {
                 frames = n.parse().map_err(|_| "expected frame count")?
             }
-            [flag, value] if flag == "--tier" && matches!(value.as_str(), "high" | "medium") => {
-                tier = Some(value == "medium")
+            [flag, value] if flag == "--tier" => {
+                tier = Some(match value.as_str() {
+                    "high" => GraphicsTier::High,
+                    "medium" => GraphicsTier::Medium,
+                    "low" => GraphicsTier::Low,
+                    _ => return Err("expected high, medium or low".into()),
+                })
             }
             [flag, id] if flag == "--mountain" => place = crate::find_mountain(id)?,
             [flag, n] if flag == "--drop" => drop_scene = format!("drop-{n}"),
@@ -56,7 +62,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut renderer = Renderer::new(&gpu, format);
     crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
     crate::settings::Reload::default().update("spray.ron", &mut renderer.particles.looks);
-    renderer.cfg.medium = tier.unwrap_or(renderer.cfg.medium);
+    if let Some(tier) = tier {
+        tier.apply(&mut renderer.cfg);
+    }
     let extent = Extent3d {
         width,
         height,

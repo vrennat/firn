@@ -733,6 +733,7 @@ impl Renderer {
             g,
             view.eye,
             view.direction,
+            sun,
             seen,
             hill,
             self.pose.origin,
@@ -742,6 +743,7 @@ impl Renderer {
             wind,
             s.time,
         );
+        self.ranges.look(view.eye, seen);
         let own = self.model.take().unwrap_or_else(|| self.own());
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
@@ -767,7 +769,11 @@ impl Renderer {
         let timer = self.timer.as_ref();
         let [grooves, lines @ ..] = (self.grooves).stamp(g, &mut enc, ahead, marks, bands, timer);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
-        let lights = Light::matrices(sun, view.eye.as_vec3(), near_shadow);
+        let mut lights = Light::matrices(sun, view.eye.as_vec3(), near_shadow);
+        if self.cfg.low {
+            // Beyond the second map only the baked shadows of the mountain are left.
+            lights[2] = Mat4::ZERO;
+        }
         // Never integrate a pause, teleport or skipped stretch of a replay into
         // one shutter. Identity also disables temporal corduroy filtering.
         let previous = self
@@ -891,6 +897,9 @@ impl Renderer {
                 depth_stencil_attachment: depth_view(&self.light.views[i], LoadOp::Clear(0.)),
                 ..Default::default()
             });
+            if i == 2 && self.cfg.low {
+                continue;
+            }
             pass.set_pipeline(&self.caster);
             pass.set_bind_group(0, &self.groups[i + 1], &[]);
             self.clip.draw_range(&mut pass, shadow_rings[i]);
@@ -901,7 +910,7 @@ impl Renderer {
             self.skiers
                 .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
             self.objects
-                .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
+                .draw(&mut pass, 0, Some(i), &self.groups[i + 1], &self.light);
             if i == 0 {
                 self.particles.cast(&mut pass, &self.groups[1]);
             }
@@ -919,7 +928,7 @@ impl Renderer {
             self.ranges.draw_depth(&mut pass);
             self.skiers.draw(&mut pass, 1, &self.groups[0], &self.light);
             self.objects
-                .draw(&mut pass, 1, &self.groups[0], &self.light);
+                .draw(&mut pass, 1, None, &self.groups[0], &self.light);
         }
         self.effects.run(
             &g.device,
@@ -928,6 +937,7 @@ impl Renderer {
             &self.groups[0],
             &self.light,
             self.timer.as_ref(),
+            !self.cfg.low,
         );
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -968,7 +978,7 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             self.skiers.draw(&mut pass, 2, &self.groups[0], &self.light);
             self.objects
-                .draw(&mut pass, 2, &self.groups[0], &self.light);
+                .draw(&mut pass, 2, None, &self.groups[0], &self.light);
             self.particles
                 .draw_grains(&mut pass, &self.groups[0], &self.light);
         }

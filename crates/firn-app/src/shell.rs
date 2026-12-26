@@ -1,7 +1,5 @@
 //! Windowed application loop and headless scripted scenario runner.
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::settings::FrameRate;
 use crate::{
     audio::{AudioConfig, AudioEngine, SoundState},
     controls::{Controls, InputDevice, InputOptions, MenuActions},
@@ -12,6 +10,8 @@ use crate::{
     settings::{Reload, Storage, UserSettings, default_storage},
     ui::{UiOverlay, prompts::PadStyle},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{pace::Goal, settings::FrameRate};
 use firn_sim::input::InputFrame;
 use glam::DVec2;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -118,7 +118,7 @@ impl Game {
         let mut user_settings = UserSettings::load(&*storage);
         choice.apply(&mut user_settings);
         #[cfg(not(target_arch = "wasm32"))]
-        if user_settings.frame_rate == FrameRate::Unlimited {
+        if user_settings.vsync == Some(false) {
             cfg.present_mode = no_vsync_mode;
         }
         surface.configure(&gpu.device, &cfg);
@@ -237,16 +237,33 @@ impl Game {
             self.window
                 .set_fullscreen(wanted.then_some(winit::window::Fullscreen::Borderless(None)));
         }
-        let unlimited = self.focused && self.session.settings.frame_rate == FrameRate::Unlimited;
-        let mode = if unlimited {
-            self.no_vsync_mode
-        } else {
+        let mode = if self.goal().sync {
             wgpu::PresentMode::AutoVsync
+        } else {
+            self.no_vsync_mode
         };
         if self.cfg.present_mode != mode {
             self.cfg.present_mode = mode;
             self.surface.configure(&self.gpu.device, &self.cfg);
         }
+    }
+
+    /// What the player asked for. In the background the screen sets the pace.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn goal(&self) -> Goal {
+        let s = &self.session.settings;
+        Goal {
+            refresh: self.refresh,
+            sync: !self.focused || s.vsync != Some(false),
+            limit: s.frame_rate,
+        }
+    }
+
+    /// Whether frames follow each other without waiting for the screen or a clock.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn unlimited(&self) -> bool {
+        let goal = self.goal();
+        !goal.sync && goal.limit == FrameRate::Unlimited
     }
 
     /// Follows a change made with the system's own window controls.
@@ -262,7 +279,7 @@ impl Game {
 
     fn draw(&mut self, el: &ActiveEventLoop) {
         #[cfg(not(target_arch = "wasm32"))]
-        let unlimited = self.focused && self.session.settings.frame_rate == FrameRate::Unlimited;
+        let unlimited = self.unlimited();
         #[cfg(target_arch = "wasm32")]
         let unlimited = false;
         if !unlimited {
@@ -271,18 +288,10 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.sync_window();
-            match self.session.settings.frame_rate {
-                FrameRate::Unlimited => self.pace.reset(),
-                FrameRate::Sixty => {
-                    self.pace.force_sixty(self.refresh);
-                    let wait = self.pace.wait(now(), self.refresh);
-                    std::thread::sleep(std::time::Duration::from_secs_f64(wait));
-                }
-                FrameRate::Display => {
-                    // Before reading the controls, so that waiting adds no delay.
-                    let wait = self.pace.wait(now(), self.refresh);
-                    std::thread::sleep(std::time::Duration::from_secs_f64(wait));
-                }
+            // Before reading the controls, so that waiting adds no delay.
+            let wait = self.pace.wait(now(), self.goal());
+            if wait > 0.0 {
+                std::thread::sleep(std::time::Duration::from_secs_f64(wait));
             }
         }
         let frame = match self.surface.get_current_texture() {
@@ -312,13 +321,11 @@ impl Game {
         let dt = (time - self.previous).clamp(0.0, 0.1);
         self.previous = time;
         #[cfg(not(target_arch = "wasm32"))]
-        let room = match self.session.settings.frame_rate {
-            // In Unlimited mode keep full resolution unless frames dip below 60 fps.
-            FrameRate::Unlimited | FrameRate::Sixty => 1.0 / 60.0,
-            FrameRate::Display => self.pace.room(self.refresh),
-        };
+        let goal = self.goal();
+        #[cfg(not(target_arch = "wasm32"))]
+        let (room, late) = (self.pace.room(goal), self.pace.is_late());
         #[cfg(target_arch = "wasm32")]
-        let room = 1.0 / 60.0;
+        let (room, late) = (1.0 / 60.0, false);
         let cfg = &mut self.session.render_cfg;
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -332,18 +339,27 @@ impl Game {
                     let span_dt = std::mem::replace(&mut self.gpu_span_dt, 0.0).max(dt);
                     #[cfg(target_arch = "wasm32")]
                     let span_dt = dt;
-                    self.budget.adapt(span_dt, Some(ms), room, cfg);
+                    self.budget.adapt(span_dt, Some(ms), room, late, cfg);
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         self.work[1] = f64::from(ms) * 1e-3;
                     }
                 }
             }
-            None => self.budget.adapt(dt, None, room, cfg),
+            None => self.budget.adapt(dt, None, room, late, cfg),
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.session.settings.frame_rate == FrameRate::Display {
-            self.pace.observe(dt, self.work, self.refresh);
+        {
+            let (budget, scale, [cpu, _]) = (&self.budget, cfg.scale, self.work);
+            let fits = |room| cpu < 0.9 * room && budget.fits(room, scale);
+            self.pace.observe(time, dt, goal, fits);
+            self.session.pacing = Some(crate::pace::Report {
+                goal,
+                frame: dt,
+                work: self.work,
+                room,
+                size: scale,
+            });
         }
         if dt > 0.0 {
             let fps = &mut self.session.fps;
@@ -929,11 +945,8 @@ impl ApplicationHandler for App {
     #[cfg(not(target_arch = "wasm32"))]
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         use winit::event_loop::ControlFlow;
-        let unlimited = self.game.borrow().as_ref().is_some_and(|g| {
-            g.focused
-                && g.session.settings.frame_rate == FrameRate::Unlimited
-                && !g.session.quit_requested
-        });
+        let unlimited = (self.game.borrow().as_ref())
+            .is_some_and(|g| g.unlimited() && !g.session.quit_requested);
         if unlimited {
             el.set_control_flow(ControlFlow::Poll);
             self.draw_and_check_smoke(el);
@@ -1374,6 +1387,28 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         &mut ui,
         InputDevice::Gamepad,
     )?;
+    // The frame counter as on a MacBook that has to shrink the picture.
+    session.settings.show_fps = true;
+    session.fps = 118.0;
+    session.pacing = Some(crate::pace::Report {
+        goal: Goal {
+            refresh: 1.0 / 120.0,
+            sync: true,
+            limit: FrameRate::Display,
+        },
+        frame: 1.0 / 120.0,
+        work: [0.004, 0.0075],
+        room: 1.0 / 120.0,
+        size: 0.82,
+    });
+    capture(
+        "05a-frame-rate",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+    session.settings.show_fps = false;
 
     // 6. Crash: take the skier's balance and steadying hand away and pull hard on the stick.
     if let Some(sim) = session.ride.sim_mut() {
