@@ -1,7 +1,7 @@
 # Firn
 
 Firn is a freeride skiing game in Rust built around a 1,000 Hz snow and flexing-ski
-simulation, with a WebGPU renderer (Metal on macOS, WebGPU in browsers), an
+simulation, with a WebGPU renderer (Metal on macOS, Vulkan on Windows and Linux, WebGPU in browsers), an
 IK-driven character with a crash ragdoll that braces, tucks and gets up again, weather-built layered snowpacks,
 and a mix of CC0 field recordings and original ski sound effects.
 
@@ -31,7 +31,32 @@ Applications. Its version shows the day and the commit it was built from.
 Requires the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml)
 (`1.100.1`, with `rustfmt`, `clippy`, and the `wasm32-unknown-unknown` target).
 
-### Native (macOS)
+### Windows and Linux
+
+Each package is built on its own system, with one command, and lands in `dist` with a checksum:
+
+- **Windows 10 or 11:** `powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1`
+  makes a ZIP with nothing but `Firn.exe`. It needs the Visual Studio Build Tools with the
+  Windows SDK. Nobody has signed the program, so Windows asks before the first start: *More
+  info*, then *Run anyway*.
+- **Linux:** `bash packaging/linux/build.sh` makes a tar.gz. Unpack it and start `firn/bin/firn`, or
+  follow the `README` in it to put Firn into the menu of the desktop. Building needs the
+  development files of ALSA and udev (`libasound2-dev libudev-dev pkg-config` on Ubuntu). The
+  program runs on systems with the same glibc as the one it was built on, or a later one.
+
+Both need a graphics card with a driver for Vulkan. Debug symbols stay beside the package.
+The simulation gives the same numbers to the last bit on macOS, Windows and Linux.
+
+`Firn.exe` opens no terminal, and so it writes nothing to one either. To see what `--host` and the
+like say, pass it on: `.\Firn.exe --host --drop 6 | Out-Host`.
+
+What has been checked there: the pictures, the tests and the simulation. What has not, because
+nobody has sat in front of it yet: the window and fullscreen, sound, controllers and rumble,
+copying and pasting, and playing together between two systems.
+
+### Native
+
+This works the same on all three systems.
 
 ```bash
 cargo run --release -p firn-app
@@ -49,30 +74,30 @@ Useful flags:
   (`RUN`, `AT`, `EYE`, `SUN`, `MURK`, `STRIP`, `TIMES`) are explained in
   `crates/firn-app/src/capture/logged.rs`
 
-### Two Macs, one mountain
+### Two computers, one mountain
 
-Both Macs need the same version of the game and the same network at home. On the
+Both need the same version of the game and the same network at home. On the
 first:
 
 ```bash
 cargo run --release -p firn-app -- --host --mountain firn --drop 6
 ```
 
-It prints the line for the second Mac, with the first one's address in it:
+It prints what the second one needs, with the first one's address in it:
 
 ```bash
 cargo run --release -p firn-app -- --join 192.168.1.20 --mountain firn --drop 6
 ```
 
-If macOS asks whether the game may use the local network or accept connections, say
+If the system asks whether the game may use the local network or accept connections, say
 yes. The corner of the picture shows whether you are together, and an arrow points
 to the other skier when they are out of sight. Each of you skis, restarts and sets
 pins alone. Your friend's tracks are cut into your snow and you feel them; Gameplay,
 "Friends' Tracks" changes that to only seeing them. You only meet on the same mountain in the same weather. If one of you
 leaves, the other skis on, and joining again works at any time.
 
-The game talks to the other Mac directly, without a server, and tries to stay on the
-network your Mac uses for everything else, if that is a home network. It cannot be sure
+The game talks to the other computer directly, without a server, and tries to stay on the
+network yours uses for everything else, if that is a home network. It cannot be sure
 of that. Turn VPNs off first: one that all traffic goes through, or one with the same
 private addresses as your home, can look like it, and then the game would use it, or at
 least knock there once. There is no password: anyone on your network can take the place
