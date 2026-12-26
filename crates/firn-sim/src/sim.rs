@@ -589,8 +589,7 @@ impl Sim {
         }
         let n = s.control.sense.normal;
         let v = s.velocity();
-        let slammed = touching && self.air > 0.12 && s.control.flight.hit() > self.falls.landing;
-        let slammed = slammed || s.ride.missed > self.falls.beside;
+        let mut slammed = s.ride.missed > self.falls.beside;
         if let Some((trick, landed)) = s.tricks.over {
             events.push(SimEvent::Trick { trick, landed });
         }
@@ -602,9 +601,22 @@ impl Sim {
                     let i = usize::from(s.skis[1].report.load > s.skis[0].report.load);
                     terrain.touch(s.feet[i].pose.p).1
                 });
-                events.push(SimEvent::Landing {
-                    speed: fmax(-self.snapshot.velocity.dot(normal), 0.0),
-                });
+                let incoming = self.snapshot.velocity;
+                let speed = fmax(-incoming.dot(normal), 0.0);
+                let predicted = s.control.flight.hit();
+                // A rail or a pipe wall has its own catch and miss rules.
+                // On open snow check both the broad landing the legs braced
+                // for and the actual face the loaded ski has just struck.
+                let load = if s.grind.touching() || s.ride.on() {
+                    predicted
+                } else {
+                    // Above 27 m/s the same runout gives less time to turn
+                    // the velocity into the slope. A tangential touchdown
+                    // still costs nothing, even after a long descent.
+                    fmax(predicted, speed) * fmax(1., incoming.length() / 27.)
+                };
+                slammed |= load > self.falls.landing;
+                events.push(SimEvent::Landing { speed });
             }
             self.air = 0.0;
         } else {

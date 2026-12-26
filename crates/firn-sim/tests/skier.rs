@@ -1594,3 +1594,25 @@ fn a_bump_cannot_drive_one_boot_through_the_other() {
         );
     }
 }
+
+/// Same approach and cliff. A clean match with the runout still goes,
+/// but after four seconds falling it takes too much force to turn the
+/// skier onto even the steeper landing.
+#[test]
+fn a_long_fast_drop_can_overload_the_legs_on_a_steep_landing() {
+    for landing in [36., 50.] {
+        let hill = Jump::shaped(SnowPreset::Hardpack, |z| match z {
+            z if z < 0. => tan(24.),
+            z if z < 3.5 => 2.,
+            _ => tan(landing),
+        });
+        let f = jump_at(&hill, 33., 0.);
+        assert_eq!(
+            f.fell,
+            landing == 50.,
+            "{landing} degrees, {} s, {} m/s into snow",
+            f.air,
+            f.hit
+        );
+    }
+}
