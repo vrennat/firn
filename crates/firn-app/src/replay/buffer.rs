@@ -28,25 +28,48 @@ pub struct SnapshotSlot {
 }
 
 impl SnapshotSlot {
-    /// Overwrites all fields in place without touching `self.snapshot.events` capacity.
+    /// Overwrites everything but the events, which keep their capacity.
     #[inline]
     fn write_from(&mut self, record_time: f64, segment_id: u32, src: &Snapshot) {
         self.record_time = record_time;
         self.segment_id = segment_id;
-        let dst = &mut self.snapshot;
-        dst.tick = src.tick;
-        dst.time = src.time;
-        dst.mode = src.mode;
-        dst.pelvis = src.pelvis;
-        dst.upper = src.upper;
-        dst.boots = src.boots;
-        dst.skis = src.skis;
-        dst.ragdoll = src.ragdoll;
-        dst.rise = src.rise;
-        dst.com = src.com;
-        dst.velocity = src.velocity;
-        dst.control = src.control;
-        dst.events.clear();
+        // By name and without `..`, so that a new field cannot be forgotten here.
+        let &Snapshot {
+            tick,
+            time,
+            mode,
+            pelvis,
+            upper,
+            boots,
+            skis,
+            ragdoll,
+            com,
+            velocity,
+            control,
+            grind,
+            trick,
+            rise,
+            events: _,
+        } = src;
+        let mut events = std::mem::take(&mut self.snapshot.events);
+        events.clear();
+        self.snapshot = Snapshot {
+            tick,
+            time,
+            mode,
+            pelvis,
+            upper,
+            boots,
+            skis,
+            ragdoll,
+            com,
+            velocity,
+            control,
+            grind,
+            trick,
+            rise,
+            events,
+        };
     }
 }
 

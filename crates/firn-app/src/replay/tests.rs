@@ -1,5 +1,7 @@
 use firn_sim::demo::DemoSim;
+use firn_sim::grind::GrindSnap;
 use firn_sim::math::Pose;
+use firn_sim::skier::{Grab, TrickSnap};
 use firn_sim::snapshot::{RAGDOLL_BODIES, SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::{ContactProfile, SurfaceDesc};
 use firn_sim::terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain};
@@ -77,6 +79,41 @@ fn buffer_respects_hard_memory_cap_and_rolling_window() {
     assert!((t1 - t0) >= 19.5, "window too short: {}", t1 - t0);
     assert!(def_buf.spray_count() > 0);
     assert!(def_buf.mark_count() > 0);
+}
+
+#[test]
+fn a_replay_keeps_the_slide_and_the_grab() {
+    let mut buf = ReplayBuffer::new(&ReplayConfig {
+        sample_hz: 60,
+        ..ReplayConfig::default()
+    });
+    let mut last = Snapshot::default();
+    for i in 0..60 {
+        last = Snapshot {
+            tick: i + 1,
+            time: i as f64 / 60.0,
+            mode: SkierMode::Skiing,
+            grind: GrindSnap {
+                on: true,
+                stance: 1.0,
+                yaw: 0.7,
+                ..GrindSnap::default()
+            },
+            trick: TrickSnap {
+                on: true,
+                grab: Some(Grab::Mute),
+                ..TrickSnap::default()
+            },
+            ..Snapshot::default()
+        };
+        buf.record(&last, &[], &[]);
+    }
+    let clip = buf.freeze_through(&last);
+    let (from, to) = (clip.start_time(), clip.end_time());
+    for at in [from, 0.5 * (from + to), 0.5 * (from + to) + 0.004, to] {
+        let got = clip.sample_snapshot(at).unwrap().snapshot;
+        assert_eq!((got.grind, got.trick), (last.grind, last.trick), "at {at}");
+    }
 }
 
 #[test]
