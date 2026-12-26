@@ -91,14 +91,14 @@ pub const DYES: [(&str, u32); 64] = [
     ("Neon", 0xf23d8f),
     ("Rose", 0xf08db4),
     ("Plum", 0x7c2255),
-    ("Raven", 0x15120f),
-    ("Espresso", 0x2f1e15),
-    ("Walnut", 0x55361f),
-    ("Chestnut", 0x7d4524),
-    ("Copper", 0xb5602c),
-    ("Honey", 0xc08c4a),
-    ("Straw", 0xe0c284),
-    ("Ash", 0x8f8a84),
+    ("Raven", 0x171514),
+    ("Espresso", 0x2c211b),
+    ("Walnut", 0x4b382a),
+    ("Chestnut", 0x664632),
+    ("Copper", 0x875438),
+    ("Honey", 0x9b7e58),
+    ("Straw", 0xbda988),
+    ("Ash", 0x87837d),
 ];
 
 /// sRGB, light to dark.

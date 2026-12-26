@@ -490,7 +490,10 @@ struct Shade {
     }
     if weave == HAIR {
         let strand = noise(vec2f(t.cloth.x * 900., t.cloth.y * 26.));
-        dye *= .72 + .56 * mix(.5, strand, saturate(1.5 - w * 500.));
+        let root_dark = mix(.66, 1., smoothstep(0., .14, t.cloth.y));
+        let luma = dot(dye, vec3f(.299, .587, .114));
+        dye = mix(vec3f(luma), dye, .76) * root_dark;
+        dye *= .76 + .46 * mix(.5, strand, saturate(1.5 - w * 500.));
     }
 
     // Snow settles physically on upward-facing ledges (shoulders, hood, tops of
@@ -607,11 +610,11 @@ struct Shade {
         spark = mix(spark, brushed, metal);
     }
     if weave == HAIR {
-        // Hair shines in a band across the strands.
+        // Muted natural keratin highlight band across strands without saturating yellow.
         let along = normalize(cross(cross(vec3f(0., 1., 0.), n) + vec3f(1e-3), n));
         let s = sqrt(max(0., 1. - pow(dot(along, half), 2.)));
-        spark = (.55 * pow(s, 36.) + .25 * pow(s, 9.)) * saturate(ndl + .3) * lit * m.gloss * 2.;
-        c += frame.direct.rgb * spark * mix(vec3f(.5), dye * 3., .5);
+        spark = (.34 * pow(s, 32.) + .16 * pow(s, 8.)) * saturate(ndl + .25) * lit * m.gloss * 1.3;
+        c += frame.direct.rgb * spark * mix(vec3f(.32), dye * 1.15, .40);
     } else {
         c += min(frame.direct.rgb * fresnel * spark, vec3f(6.));
         let smooth_ = smoothstep(.24, .78, gloss);
