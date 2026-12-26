@@ -21,7 +21,7 @@ const SECTIONS: [(f64, f64); LEGS] = [
 const GATES: [f64; 4] = [0.20, 0.45, 0.72, 0.90];
 pub const REQUIRED: usize = 3;
 /// Gate half-width tightens leg by leg from open summit bowls to the valley gale.
-const HALF_WIDTHS: [f64; LEGS] = [12.5, 11.5, 10.6, 9.8, 9.2, 8.6];
+const HALF_WIDTHS: [f64; LEGS] = [11.5, 10.8, 10.2, 9.6, 9.0, 8.5];
 const LINES: [&str; 6] = [
     "BELLWETHER",
     "NEEDLE GATE",
@@ -31,32 +31,38 @@ const LINES: [&str; 6] = [
     "LANTERN ROAD",
 ];
 
-/// Progressive worsening weather across the six legs, built from the existing presets.
+fn preset_by_name(name: &str) -> WeatherPreset {
+    firn_sim::weather::presets()
+        .into_iter()
+        .find(|p| p.name == name)
+        .unwrap_or_else(|| panic!("expedition requires weather preset {name:?}"))
+}
+
+/// Progressive worsening weather across the six legs, looking up existing presets by name.
 pub fn leg_weather(leg: usize) -> WeatherPreset {
-    let list = firn_sim::weather::presets();
     match leg.min(LEGS - 1) {
-        0 => list[0].clone(), // Bluebird powder
-        1 => list[1].clone(), // Spring corn
-        2 => list[3].clone(), // Boilerplate
-        3 => list[2].clone(), // Storm day
+        0 => preset_by_name("Bluebird powder"),
+        1 => preset_by_name("Spring corn"),
+        2 => preset_by_name("Boilerplate"),
+        3 => preset_by_name("Storm day"),
         4 => {
-            let mut p = list[2].clone();
+            let mut p = preset_by_name("Storm day");
             p.name = String::from("Heavy storm");
             p.summary = String::from("Driving snow, flat light and strong cross-slope gusts");
-            p.falling_snow = 0.94;
-            p.murk = 0.89;
+            p.falling_snow = 0.92;
+            p.murk = 0.85;
             if let Some(last) = p.hours.last_mut() {
                 last.wind = 12.5;
-                last.wind_from = 4.71; // W crosswind: pushes sideways without stopping valley coast
+                last.wind_from = 4.71;
             }
             p
         }
         _ => {
-            let mut p = list[2].clone();
+            let mut p = preset_by_name("Storm day");
             p.name = String::from("Valley gale");
             p.summary = String::from("Whiteout squalls and fierce cross-slope gusts");
             p.falling_snow = 1.0;
-            p.murk = 0.95;
+            p.murk = 0.88;
             if let Some(last) = p.hours.last_mut() {
                 last.wind = 14.0;
                 last.wind_from = 4.71;
@@ -129,31 +135,39 @@ pub fn mountain(seed: u32) -> Arc<Mountain> {
     let mut extra = Vec::new();
     for line in 0..m.drops.len() {
         let route: Vec<_> = m.route(line).collect();
-        let mut at = 260 + (rng.next_u32() as usize % 120);
-        while at + 140 < route.len() {
-            let (x, z) = route[at];
-            let jitter_x = rng.range(-5.0, 5.0);
-            let width = rng.range(24.0, 34.0);
-            let length = rng.range(20.0, 28.0);
-            let height = rng.range(1.1, 1.6);
-            if rng.next_u32() & 1 == 0 {
-                extra.push(firn_world::Stamp::Roller(
-                    x + jitter_x,
-                    z,
-                    width,
-                    length,
-                    height,
-                ));
-            } else {
-                extra.push(firn_world::Stamp::WindLip(
-                    x + jitter_x,
-                    z,
-                    width,
-                    length,
-                    height * 0.9,
-                ));
+        let jump_ats: Vec<usize> = m
+            .jumps()
+            .iter()
+            .filter(|j| j.line == line)
+            .map(|j| j.at)
+            .collect();
+        let mut at = 280 + (rng.next_u32() as usize % 120);
+        while at + 160 < route.len() {
+            if jump_ats.iter().all(|&ja| at.abs_diff(ja) > 65) {
+                let (x, z) = route[at];
+                let jitter_x = rng.range(-4.0, 4.0);
+                let width = rng.range(26.0, 34.0);
+                let length = rng.range(26.0, 34.0);
+                let height = rng.range(0.75, 1.15);
+                if rng.next_u32() & 1 == 0 {
+                    extra.push(firn_world::Stamp::Roller(
+                        x + jitter_x,
+                        z,
+                        width,
+                        length,
+                        height,
+                    ));
+                } else {
+                    extra.push(firn_world::Stamp::WindLip(
+                        x + jitter_x,
+                        z,
+                        width,
+                        length,
+                        height * 0.85,
+                    ));
+                }
             }
-            at += 310 + (rng.next_u32() as usize % 130);
+            at += 360 + (rng.next_u32() as usize % 130);
         }
     }
     m.stamps.extend(extra);
@@ -283,8 +297,13 @@ impl Expedition {
         let mut rng = Pcg32::new(self.seed.into(), self.branch ^ 0x4741_5445);
         let first_side = if rng.next_u32() & 1 == 0 { 1. } else { -1. };
         // Gates sit off the centre line on alternating sides so a straight tuck
-        // misses them, while staying on clear, visible snow with room to turn.
-        let base_offset = 14.5 + 0.9 * (self.cleared as f64);
+        // misses them, while staying inside the skiable corridor on clean snow.
+        let line_cap = match self.line {
+            0 | 3 => 15.5,
+            2 => 14.0,
+            _ => 13.0,
+        };
+        let base_offset = (12.8 + 0.65 * (self.cleared as f64)).min(line_cap);
         let jump_zs: Vec<f64> = mountain
             .jumps()
             .iter()
@@ -438,6 +457,52 @@ impl Expedition {
             Phase::Lost => "EXPEDITION OVER",
             Phase::Riding => "EXPEDITION",
         }
+    }
+
+    /// Sets up a specific leg on `world` and returns its gates, flags, and a
+    /// spawn 80 m uphill of the second gate for headless visibility captures.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn preview_leg(
+        seed: u32,
+        leg: usize,
+        world: &World,
+    ) -> (Vec<[DVec3; 2]>, Spawn, DVec3) {
+        let mut e = Self::new(seed, SkiPreset::AllMountain);
+        for step in 0..=leg.min(LEGS - 1) {
+            e.cleared = step;
+            let forks = e.fork();
+            e.line = forks[0];
+            if step < leg.min(LEGS - 1) {
+                e.branch = e.branch * 7 + e.line as u64 + 1;
+            }
+        }
+        let start_spawn = e.spawn(world, e.line);
+        let start_pos = DVec3::new(
+            start_spawn.x,
+            world.height(start_spawn.x, start_spawn.z),
+            start_spawn.z,
+        );
+        e.begin(
+            world.mountain(),
+            start_pos,
+            |x, z| world.height(x, z),
+            |x, z, hw| gate_is_clear(world, x, z, hw),
+        );
+        let gate = e.gates[1];
+        let route: Vec<_> = world.mountain().route(e.line).collect();
+        let target_z = (gate.z - 80.).max(start_pos.z + 10.);
+        let idx = route
+            .partition_point(|&(_, z)| z < target_z)
+            .min(route.len() - 1);
+        let (sx, sz) = route[idx];
+        let heading = DVec3::new(gate.x - sx, 0., gate.z - sz).normalize_or(DVec3::Z);
+        let spawn = Spawn {
+            x: sx,
+            z: sz,
+            heading,
+            speed: 10.0,
+        };
+        (e.flags.to_vec(), spawn, gate)
     }
 }
 
@@ -638,16 +703,17 @@ impl GameSession {
     }
 }
 
-/// Keeps offset gates out of trees, rocks, steep cliffs and blind roll-overs.
+/// Keeps offset gates out of trees, rocks, steep cliffs, side banks and blind roll-overs.
 fn gate_is_clear(world: &World, x: f64, z: f64, hw: f64) -> bool {
     let slope_deg = |px: f64, pz: f64| {
         let s = world.surface(px, pz);
         s.dhdx.hypot(s.dhdz).atan().to_degrees()
     };
-    let here = slope_deg(x, z);
+    let s = world.surface(x, z);
+    let here = s.dhdx.hypot(s.dhdz).atan().to_degrees();
     let uphill = slope_deg(x, (z - 22.).max(4.));
-    // Avoid cliffs and blind convex drop-offs right above a gate.
-    if here > 36. || uphill > 36. || here - uphill > 16. {
+    // Avoid cliffs, steep cross-slope banks, and blind convex drop-offs above a gate.
+    if here > 33. || uphill > 33. || here - uphill > 14. || s.dhdx.abs() > 0.42 {
         return false;
     }
     let mut blocked = false;
@@ -923,7 +989,7 @@ mod tests {
     ];
 
     fn aim_for_gate(path: &[(f64, f64)], pos: DVec3, next_gate: Option<DVec3>) -> (f64, f64) {
-        let look_z = pos.z + 34.;
+        let look_z = pos.z + 32.;
         let idx = path
             .partition_point(|&(_, z)| z < look_z)
             .min(path.len() - 1);
@@ -932,18 +998,35 @@ mod tests {
             return (rx, rz);
         };
         let ahead = gate.z - pos.z;
-        if ahead <= 48. {
-            (gate.x, gate.z)
-        } else if ahead <= 130. {
+        if ahead <= 16. {
+            (gate.x, gate.z.max(pos.z + 18.))
+        } else if ahead <= 135. {
             let g_idx = path
                 .partition_point(|&(_, z)| z < gate.z)
                 .min(path.len() - 1);
             let gate_offset = gate.x - path[g_idx].0;
-            let blend = ((130. - ahead) / 82.).clamp(0., 1.);
-            (rx + gate_offset * blend, rz)
+            let t = ((135. - ahead) / 119.).clamp(0., 1.);
+            let smooth = t * t * (3. - 2. * t);
+            (rx + gate_offset * smooth, rz.min(gate.z))
         } else {
             (rx, rz)
         }
+    }
+
+    #[test]
+    fn leg_weather_resolves_presets_by_name() {
+        let expected = [
+            "Bluebird powder",
+            "Spring corn",
+            "Boilerplate",
+            "Storm day",
+            "Heavy storm",
+            "Valley gale",
+        ];
+        for (leg, name) in expected.into_iter().enumerate() {
+            assert_eq!(leg_weather(leg).name, name, "leg {leg}");
+        }
+        assert_ne!(leg_weather(0).seed, leg_weather(3).seed);
     }
 
     #[test]
@@ -1027,12 +1110,13 @@ mod tests {
                         let (tx, tz) = aim_for_gate(&path, pos, e.next_gate());
                         let s = world.surface(pos.x, pos.z);
                         let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees();
-                        let speed = if pitch > 28. {
-                            11.5
-                        } else if pitch > 22. {
-                            13.0
+                        let calm = if e.cleared >= 2 { 1.0 } else { 0.0 };
+                        let speed = if pitch > 25. {
+                            10.5 - calm * 0.5
+                        } else if pitch > 18. {
+                            12.2 - calm * 0.6
                         } else {
-                            15.0
+                            14.2 - calm * 0.5
                         };
                         pilot.plan = Plan::Reach {
                             x: tx,

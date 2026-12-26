@@ -50,8 +50,8 @@ enum FlagKind {
 
 /// Shapes and detail levels of trees and rocks. The flags come after them.
 const PROPS: usize = 24;
-/// Linear RGB in FlagKind order.
-const CLOTH: [[f32; 3]; 3] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24], [0.005, 0.34, 1.]];
+/// Linear RGB in FlagKind order. Gate blue is brighter so it cuts through storm murk.
+const CLOTH: [[f32; 3]; 3] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24], [0.01, 0.55, 1.]];
 
 fn flag(m: &Marker) -> Flag {
     Flag {
@@ -366,7 +366,7 @@ impl Objects {
             if fade > 0. {
                 let phase = (flag.foot.x * 0.73 + flag.foot.z * 1.19) as f32;
                 let scale = if matches!(flag.kind, FlagKind::Gate) {
-                    1.8
+                    2.4
                 } else {
                     1.
                 };
