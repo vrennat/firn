@@ -31,45 +31,55 @@ const LINES: [&str; 6] = [
     "LANTERN ROAD",
 ];
 
-fn preset_by_name(name: &str) -> WeatherPreset {
-    firn_sim::weather::presets()
-        .into_iter()
-        .find(|p| p.name == name)
-        .unwrap_or_else(|| panic!("expedition requires weather preset {name:?}"))
-}
+/// Preferred weather preset names per leg. When `work/sky` merges its extra presets
+/// (`Flat light`, `Heavy snowfall`), legs 4 and 6 automatically pick them by name;
+/// until then they fall back to `Storm day`.
+pub const LEG_WEATHER_PREFS: [&[&str]; LEGS] = [
+    &["Bluebird powder"],
+    &["Spring corn"],
+    &["Boilerplate"],
+    &["Flat light", "Storm day"],
+    &["Storm day"],
+    &["Heavy snowfall", "Storm day"],
+];
 
-/// Progressive worsening weather across the six legs, looking up existing presets by name.
-pub fn leg_weather(leg: usize) -> WeatherPreset {
-    match leg.min(LEGS - 1) {
-        0 => preset_by_name("Bluebird powder"),
-        1 => preset_by_name("Spring corn"),
-        2 => preset_by_name("Boilerplate"),
-        3 => preset_by_name("Storm day"),
-        4 => {
-            let mut p = preset_by_name("Storm day");
-            p.name = String::from("Heavy storm");
-            p.summary = String::from("Driving snow, flat light and strong cross-slope gusts");
-            p.falling_snow = 0.92;
-            p.murk = 0.85;
-            if let Some(last) = p.hours.last_mut() {
-                last.wind = 12.5;
-                last.wind_from = 4.71;
-            }
-            p
-        }
-        _ => {
-            let mut p = preset_by_name("Storm day");
-            p.name = String::from("Valley gale");
-            p.summary = String::from("Whiteout squalls and fierce cross-slope gusts");
-            p.falling_snow = 1.0;
-            p.murk = 0.88;
-            if let Some(last) = p.hours.last_mut() {
-                last.wind = 14.0;
-                last.wind_from = 4.71;
-            }
-            p
+fn preset_first_of(names: &[&str]) -> WeatherPreset {
+    let all = firn_sim::weather::presets();
+    for &name in names {
+        if let Some(p) = all.iter().find(|p| p.name == name) {
+            return p.clone();
         }
     }
+    panic!("expedition requires one of weather presets {names:?}")
+}
+
+/// Progressive worsening weather across the six legs, looking up presets by name.
+pub fn leg_weather(leg: usize) -> WeatherPreset {
+    let idx = leg.min(LEGS - 1);
+    let mut p = preset_first_of(LEG_WEATHER_PREFS[idx]);
+    match idx {
+        4 => {
+            if let Some(last) = p.hours.last_mut() {
+                last.wind = last.wind.max(12.5);
+                last.wind_from = 4.71;
+            }
+            p.falling_snow = p.falling_snow.max(0.85);
+            p.murk = p.murk.max(0.85);
+        }
+        5 => {
+            if let Some(last) = p.hours.last_mut() {
+                last.wind = last.wind.max(14.0);
+                last.wind_from = 4.71;
+            }
+            // Match `work/sky`'s `Heavy snowfall` whiteout when falling back to `Storm day`.
+            if p.name != "Heavy snowfall" {
+                p.falling_snow = 1.0;
+                p.murk = 0.97;
+            }
+        }
+        _ => {}
+    }
+    p
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -357,6 +367,11 @@ impl Expedition {
         self.gates.get(self.next).copied()
     }
 
+    /// Upcoming gates starting from the next gate (`[0]` is always the active gate).
+    pub fn upcoming_flags(&self) -> &[[DVec3; 2]] {
+        &self.flags[self.next.min(self.flags.len())..]
+    }
+
     pub fn gate_number(&self) -> usize {
         self.next + 1
     }
@@ -490,7 +505,8 @@ impl Expedition {
         );
         let gate = e.gates[1];
         let route: Vec<_> = world.mountain().route(e.line).collect();
-        let target_z = (gate.z - 80.).max(start_pos.z + 10.);
+        // Start ~110 m above gate 2 so after snowfall warm-up the skier is ~100 m away.
+        let target_z = (gate.z - 110.).max(start_pos.z + 10.);
         let idx = route
             .partition_point(|&(_, z)| z < target_z)
             .min(route.len() - 1);
@@ -500,9 +516,9 @@ impl Expedition {
             x: sx,
             z: sz,
             heading,
-            speed: 10.0,
+            speed: 9.5,
         };
-        (e.flags.to_vec(), spawn, gate)
+        (e.flags[1..].to_vec(), spawn, gate)
     }
 }
 
@@ -1015,18 +1031,15 @@ mod tests {
 
     #[test]
     fn leg_weather_resolves_presets_by_name() {
-        let expected = [
-            "Bluebird powder",
-            "Spring corn",
-            "Boilerplate",
-            "Storm day",
-            "Heavy storm",
-            "Valley gale",
-        ];
-        for (leg, name) in expected.into_iter().enumerate() {
-            assert_eq!(leg_weather(leg).name, name, "leg {leg}");
+        for (leg, allowed) in LEG_WEATHER_PREFS.into_iter().enumerate() {
+            let preset = leg_weather(leg);
+            assert!(
+                allowed.contains(&preset.name.as_str()),
+                "leg {leg}: got {:?}, expected one of {allowed:?}",
+                preset.name
+            );
         }
-        assert_ne!(leg_weather(0).seed, leg_weather(3).seed);
+        assert_ne!(leg_weather(0).seed, leg_weather(4).seed);
     }
 
     #[test]
@@ -1061,7 +1074,10 @@ mod tests {
                 .partition_point(|&(_, z)| z < gate.z)
                 .min(route.len() - 1);
             let off = gate.x - route[idx].0;
-            assert!(off.abs() > e.gate_half_width(), "gate too close to center: {off}");
+            assert!(
+                off.abs() > e.gate_half_width(),
+                "gate too close to center: {off}"
+            );
             sides.push(off.signum());
         }
         // Alternating left/right forces turns instead of one straight line.
@@ -1204,18 +1220,9 @@ mod tests {
                                 e.line = forks[0];
                                 e.branch = e.branch * 7 + e.line as u64 + 1;
                             }
-                            let st = rows
-                                .iter()
-                                .filter(|r| r.2 == Some(Outcome::Clear))
-                                .count();
-                            let sg = rows
-                                .iter()
-                                .filter(|r| r.3 == Some(Outcome::Clear))
-                                .count();
-                            let ss = rows
-                                .iter()
-                                .filter(|r| r.4 == Some(Outcome::Clear))
-                                .count();
+                            let st = rows.iter().filter(|r| r.2 == Some(Outcome::Clear)).count();
+                            let sg = rows.iter().filter(|r| r.3 == Some(Outcome::Clear)).count();
+                            let ss = rows.iter().filter(|r| r.4 == Some(Outcome::Clear)).count();
                             eprintln!(
                                 "seed {seed:10}: tuck {st:2}/{}  glide {sg:2}/{}  steer {ss:2}/{}",
                                 rows.len(),

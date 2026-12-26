@@ -447,7 +447,7 @@ fn capture_expedition(
     let mut world = firn_world::World::build(&m)?;
     world.apply_conditions(&preset, &snow);
     let (flags, spawn, gate) = Expedition::preview_leg(seed, leg, &world);
-    crate::settings::TimeOfDay::LowSun.apply(&mut renderer.cfg);
+    crate::settings::TimeOfDay::Dawn.apply(&mut renderer.cfg);
     renderer.cfg.storm = preset.murk as f32;
     renderer.cfg.snowfall = preset.falling_snow as f32;
     let wind_mag = Air::of(&preset).mean.length() as f32;
@@ -464,27 +464,30 @@ fn capture_expedition(
     let extent = texture.size();
     let size = [extent.width, extent.height];
     let mut s = ride.advance(0., Default::default());
-    let mut view = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
-    // Step briefly so snowfall particles and skis settle while staying ~80 m above the gate.
-    for _ in 0..24 {
+    let _ = camera.update(&s, &*ride.hill, 0., Default::default(), Default::default());
+    // Draw through the approach so GPU snowfall and spindrift fill the air while the
+    // skier reaches ~100 m above the upcoming gate.
+    for _ in 0..120 {
         s = ride.advance(1. / 60., Default::default());
         renderer.animate(&s, &*ride.hill);
         let (hill, _, spray) = ride.snow();
         renderer.particles.emit(&gpu.queue, hill, spray, s.time);
-        view = camera.update(
+        let mut view = camera.update(
             &s,
             &*ride.hill,
             1. / 60.,
             Default::default(),
             Default::default(),
         );
+        let to_gate = (gate + glam::DVec3::Y * 2.4 - view.eye).normalize();
+        view.direction = to_gate;
+        view.roll = 0.;
+        renderer.draw(gpu, &target, size, &mut ride, &s, view);
+        gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+        if s.com.distance(gate) <= 101.0 {
+            break;
+        }
     }
-    // Aim chase camera directly past the skier toward the upcoming gate 80 m ahead.
-    let to_gate = (gate + glam::DVec3::Y * 2.2 - view.eye).normalize();
-    view.direction = to_gate;
-    view.roll = 0.;
-    renderer.draw(gpu, &target, size, &mut ride, &s, view);
-    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
     let pixels = read_pixels(gpu, texture, extent);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let path = out.join(format!("expedition-leg-{}.png", leg + 1));

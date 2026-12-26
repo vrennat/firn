@@ -519,7 +519,7 @@ impl Game {
                     .expedition
                     .as_ref()
                     .filter(|e| e.phase == crate::game::expedition::Phase::Riding)
-                    .map_or(&[], |e| &e.flags[..]),
+                    .map_or(&[], |e| e.upcoming_flags()),
             );
             let replay_tiles = self.session.replay_tiles.as_mut();
             self.renderer.draw_with_snow(

@@ -45,13 +45,17 @@ struct Flag {
 enum FlagKind {
     Kicker,
     Cliff,
-    Gate,
+    GateNextLeft,
+    GateNextRight,
+    GateLaterLeft,
+    GateLaterRight,
 }
 
-/// Shapes and detail levels of trees and rocks. The flags come after them.
+/// Shapes and detail levels of trees and rocks. The flags and route gates come after them.
 const PROPS: usize = 24;
-/// Linear RGB in FlagKind order. Gate blue is brighter so it cuts through storm murk.
-const CLOTH: [[f32; 3]; 3] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24], [0.01, 0.55, 1.]];
+const FLAGS: usize = 6;
+/// Linear RGB for jump lip and cliff bamboo flags (`FlagKind::Kicker`, `FlagKind::Cliff`).
+const CLOTH: [[f32; 3]; 2] = [[1., 0.13, 0.005], [0.8, 0.005, 0.24]];
 
 fn flag(m: &Marker) -> Flag {
     Flag {
@@ -89,7 +93,7 @@ pub struct Objects {
     props: Vec<Mesh>,
     instances: Buffer,
     batches: Vec<Range<u32>>,
-    batches_scratch: [Vec<[Vec4; 3]>; PROPS + CLOTH.len()],
+    batches_scratch: [Vec<[Vec4; 3]>; PROPS + FLAGS],
     data_scratch: Vec<[Vec4; 3]>,
     pipes: [RenderPipeline; 3],
 }
@@ -185,12 +189,19 @@ impl Objects {
                 None,
             )
         });
+        let gate_meshes = [
+            models::expedition_gate(true, false),
+            models::expedition_gate(true, true),
+            models::expedition_gate(false, false),
+            models::expedition_gate(false, true),
+        ];
         let props = (0..PROPS)
             .map(|i| {
                 let mesh = models::prop(i / 4, i % 4);
                 Self::upload_prop(d, &mesh)
             })
             .chain(CLOTH.map(|cloth| Self::upload_prop(d, &models::flag(cloth))))
+            .chain(gate_meshes.iter().map(|mesh| Self::upload_prop(d, mesh)))
             .collect();
         Self {
             fringe: Vec::new(),
@@ -353,27 +364,41 @@ impl Objects {
         g.queue
             .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));
         self.scenery.update(g, eye, &planes, rider, wind, time);
-        let route = self.route.iter().flat_map(|&[a, b]| {
-            [(a, glam::Vec2::X), (b, glam::Vec2::NEG_X)].map(|(foot, out)| Flag {
-                foot,
-                out,
-                kind: FlagKind::Gate,
-            })
+        let route = self.route.iter().enumerate().flat_map(|(idx, &[a, b])| {
+            // `a` is gate.x - hw (skier's right facing +Z, pointing +X inward);
+            // `b` is gate.x + hw (skier's left facing +Z, pointing -X inward).
+            let (right_kind, left_kind) = if idx == 0 {
+                (FlagKind::GateNextRight, FlagKind::GateNextLeft)
+            } else {
+                (FlagKind::GateLaterRight, FlagKind::GateLaterLeft)
+            };
+            [
+                Flag {
+                    foot: a,
+                    out: glam::Vec2::X,
+                    kind: right_kind,
+                },
+                Flag {
+                    foot: b,
+                    out: glam::Vec2::NEG_X,
+                    kind: left_kind,
+                },
+            ]
         });
         for flag in self.flags.1.iter().copied().chain(route) {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
                 let phase = (flag.foot.x * 0.73 + flag.foot.z * 1.19) as f32;
-                let scale = if matches!(flag.kind, FlagKind::Gate) {
-                    2.4
-                } else {
-                    1.
+                let (tall, sway, sink) = match flag.kind {
+                    FlagKind::Kicker | FlagKind::Cliff => (2.3, 0.35, -0.35),
+                    FlagKind::GateNextLeft | FlagKind::GateNextRight => (5.8, 0.62, -0.50),
+                    FlagKind::GateLaterLeft | FlagKind::GateLaterRight => (3.3, 0.62, -0.40),
                 };
                 self.batches_scratch[PROPS + flag.kind as usize].push([
-                    p.extend(scale),
+                    p.extend(1.0),
                     Vec4::new(flag.out.x, flag.out.y, 0., fade),
-                    Vec4::new(springy(2.3), 0.35, -0.35, phase),
+                    Vec4::new(springy(tall), sway, sink, phase),
                 ]);
             }
         }

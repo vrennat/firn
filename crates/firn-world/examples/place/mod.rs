@@ -2,6 +2,7 @@
 use firn_world::{Mountain, mountain, mountains};
 use std::sync::Arc;
 
+#[allow(dead_code)]
 pub fn place() -> &'static Arc<Mountain> {
     match std::env::var("PLACE") {
         Ok(id) => mountain(&id).unwrap_or_else(|| panic!("no place called {id}")),
