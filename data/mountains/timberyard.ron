@@ -159,14 +159,15 @@
             (what: SnowBridge, line: 0, from: 149, to: 178, every: 7, sides: [-21], turn: 90, size: 1.7),
             (what: SnowBridge, line: 0, from: 211, to: 240, every: 7, sides: [21], turn: -90, size: 1.7),
             (what: SnowBridge, line: 0, from: 273, to: 302, every: 7, sides: [-21], turn: 90, size: 1.7),
-            (what: SnowBridge, line: 0, from: 359, to: 388, every: 7, sides: [21], turn: -90, size: 1.7),
             (what: SnowBridge, line: 0, from: 441, to: 470, every: 7, sides: [-21], turn: 90, size: 1.7),
             (what: SnowBridge, line: 0, from: 523, to: 552, every: 7, sides: [21], turn: -90, size: 1.7),
             (what: SnowBridge, line: 0, from: 605, to: 634, every: 7, sides: [-21], turn: 90, size: 1.7),
             // Trunks wait beside the way out through the yard.
             (what: Log, line: 0, from: 672, to: 886, every: 6, sides: [20, -20], turn: 90, size: 1.2),
             (what: Lantern, line: 0, from: 680, to: 906, every: 24, sides: [18, -18]),
-            (what: PaperLantern, line: 0, from: 128, to: 643, every: 22, sides: [19, -19]),
+            (what: PaperLantern, line: 0, from: 128, to: 320, every: 22, sides: [19, -19]),
+            (what: PaperLantern, line: 0, from: 334, to: 643, every: 44, sides: [-19]),
+            (what: PaperLantern, line: 0, from: 410, to: 643, every: 44, sides: [19]),
             (what: SnowBridge, line: 2, from: 380, to: 384, every: 1, sides: [32, 36.5, 41, 45.5]),
         ],
         shapes: [
