@@ -1,7 +1,7 @@
 //! Walks a skier down a lane and shapes the ground under them as they go, so
 //! that every part is built for the speed they really arrive at.
 
-use super::flight::{Flying, Glider, Landing, STEP, impact};
+use super::flight::{Crowd, Flying, Glider, Landing, STEP, impact};
 use super::parts::{Garden, Hits, Jump, Lane, Part, Pipe, Rollers, Spot, Sweep, Turns};
 use crate::rails::Placed;
 use firn_sim::math::{
@@ -21,11 +21,11 @@ pub struct Build {
     /// Most the ground presses back in a bend on the way to a lip, and anywhere
     /// else, in g on top of standing.
     pub press: [f64; 2],
-    /// Slowest and fastest skiers a landing is soft for, as shares of the speed
-    /// of one who just glides, and the fastest who still comes down on it.
-    pub range: [f64; 3],
-    /// The last of them lands as hard as from this many times the height that
-    /// the rest do.
+    /// Slowest skier a landing is made for, as a share of the speed of one who
+    /// just glides. The fastest tucks and pops.
+    pub slow: f64,
+    /// Whoever tucks lands as hard as from this many times the height that one
+    /// who glides does.
     pub late: f64,
     /// Straight run to the lip: seconds, and at least this many metres.
     pub steady: [f64; 2],
@@ -201,15 +201,21 @@ pub struct Line {
     /// middle the way down goes there, m.
     pub speeds: Vec<f64>,
     pub ways: Vec<f64>,
+    /// Speed of one in a tuck, see [`Walk::fast`].
+    pub fasts: Vec<f64>,
     pub(crate) rails: Vec<Placed>,
 }
 
 /// The skier on the way down, and the lane so far.
 pub(super) struct Walk<'a> {
     pub build: &'a Build,
-    pub glider: Glider,
+    /// One who only glides, and one in a tuck.
+    pub gliders: [Glider; 2],
     pub lane: &'a Lane,
     pub speed: f64,
+    /// Of the one who tucks from the start or from the last landing on, or from the
+    /// end of any part that has to be steered through.
+    pub fast: f64,
     /// Radians above level.
     pub angle: f64,
     /// Current lateral shift of the line from the lane's axis, + left, m.
@@ -224,9 +230,10 @@ impl Line {
         let friction = build.friction[usize::from(lane.natural)];
         let mut walk = Walk {
             build,
-            glider: Glider::skier(friction, height),
+            gliders: [false, true].map(|tuck| Glider::skier(friction, height, tuck)),
             lane,
             speed: build.push,
+            fast: build.push,
             angle: -2.0_f64.to_radians(),
             shift: 0.0,
             line: Self::default(),
@@ -247,6 +254,9 @@ impl Line {
                 Part::Garden(garden) => walk.garden(garden),
                 Part::Pipe(pipe) => walk.pipe(pipe),
                 Part::Wall(wall) => walk.wall(wall),
+            }
+            if !matches!(part, Part::Slope(..) | Part::Jump(_)) {
+                walk.fast = walk.speed;
             }
         }
         walk.finish(length);
@@ -289,6 +299,7 @@ impl Walk<'_> {
             shift: self.shift,
         });
         self.line.speeds.push(self.speed);
+        self.line.fasts.push(self.fast);
         self.line.ways.push(0.0);
     }
     /// One step on, ending at the given angle.
@@ -305,7 +316,9 @@ impl Walk<'_> {
         let press = (sqrt(1.0 + side * side) - 1.0) * G / square;
         let bend = (angle - self.angle) / run + press;
         let along = asin(sin(angle) / sqrt(1.0 + off * off));
-        self.speed = self.glider.glide(self.speed, along, bend, run);
+        let [glide, tuck] = self.gliders;
+        self.speed = glide.glide(self.speed, along, bend, run);
+        self.fast = tuck.glide(self.fast, along, bend, run);
         self.angle = angle;
         let height = self.height() + STEP * tan(angle);
         self.push(height);
@@ -346,14 +359,12 @@ impl Walk<'_> {
         let [time, least] = self.build.steady;
         self.straight(fmax(time * self.speed, least));
         let (lip, top, speed) = (self.line.sections.len() - 1, self.height(), self.speed);
-        let landing = Landing::shape(
-            &self.glider,
-            speed,
-            angle,
-            jump.air,
-            [jump.soft, self.build.late * jump.soft],
-            self.build.range,
-        );
+        let crowd = Crowd {
+            gliders: self.gliders,
+            speeds: [speed, self.fast],
+        };
+        let soft = [jump.soft, self.build.late * jump.soft];
+        let landing = Landing::shape(&crowd, angle, jump.air, soft, self.build.slow);
         // From the lip to the first landing.
         let knuckle = landing.from as f64 * STEP;
         let step = fmin_step(self.build.step, jump.cliff);
@@ -443,14 +454,19 @@ impl Walk<'_> {
         let mut angle = grade(&self.line.sections, touch);
         // The part of the speed into the snow is lost.
         let mut speed = sweet.speed() * cos(angle - sweet.angle());
+        let mut fast = speed;
+        let [glide, tuck] = self.gliders;
         for i in touch..end {
             let next = grade(&self.line.sections, i);
             let run = STEP / cos(next);
-            speed = self.glider.glide(speed, next, (next - angle) / run, run);
+            let bend = (next - angle) / run;
+            speed = glide.glide(speed, next, bend, run);
+            fast = tuck.glide(fast, next, bend, run);
             angle = next;
             self.line.speeds[i + 1] = speed;
+            self.line.fasts[i + 1] = fast;
         }
-        self.speed = speed;
+        (self.speed, self.fast) = (speed, fast);
         self.angle = angle;
     }
 
@@ -742,6 +758,7 @@ impl Walk<'_> {
         }
         self.line.sections.truncate((length / STEP) as usize + 1);
         self.line.speeds.truncate(self.line.sections.len());
+        self.line.fasts.truncate(self.line.sections.len());
         self.line.ways.truncate(self.line.sections.len());
         if from_shift != 0.0 {
             let tail = self.line.sections.len().saturating_sub(first);

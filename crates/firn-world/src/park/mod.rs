@@ -117,6 +117,12 @@ impl Track {
         let (i, t) = self.line.along(z);
         lerp(self.line.speeds[i], self.line.speeds[i + 1], t)
     }
+    /// Speed of one who has been in a tuck since the start, the last landing or the
+    /// last part that had to be steered through, m/s.
+    pub fn fast(&self, z: f64) -> f64 {
+        let (i, t) = self.line.along(z);
+        lerp(self.line.fasts[i], self.line.fasts[i + 1], t)
+    }
     /// Middle of the ground at `z`, which snakes through banked turns.
     pub fn middle(&self, z: f64) -> f64 {
         let (i, t) = self.line.along(z);

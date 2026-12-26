@@ -49,6 +49,8 @@ pub struct Leap {
     pub lip: DVec3,
     pub ahead: DVec3,
     pub from: Spawn,
+    /// Just before the takeoff, for one who has glided there and one who has tucked.
+    pub near: [Spawn; 2],
     /// How a park built it.
     pub plan: Option<Planned>,
 }
@@ -88,17 +90,24 @@ pub fn leaps(world: &World) -> Vec<Leap> {
                     _ => last.end,
                 },
             };
+            let spawn = |z: f64, speed: f64| Spawn {
+                x: track.middle(z),
+                z,
+                heading: DVec3::Z,
+                speed,
+            };
+            let near = |fast: f64| fmax(f.at - 0.8 * fast, from);
+            let [glide, tuck] = [f.speed, track.fast(f.at)].map(near);
             all.push(Leap {
                 name: f.name.clone(),
                 line,
                 lip: DVec3::new(track.middle(f.at), 0.0, f.at),
                 ahead: DVec3::Z,
-                from: Spawn {
-                    x: track.middle(from),
-                    z: from,
-                    heading: DVec3::Z,
-                    speed: track.pace(from),
-                },
+                from: spawn(from, track.pace(from)),
+                near: [
+                    spawn(glide, track.pace(glide)),
+                    spawn(tuck, track.fast(tuck)),
+                ],
                 plan: Some(*plan),
             });
         }
@@ -117,6 +126,7 @@ pub fn leaps(world: &World) -> Vec<Leap> {
             lip: DVec3::new(x, 0.0, z),
             ahead: DVec3::new(dx, 0.0, dz),
             from,
+            near: [from; 2],
             plan: None,
         });
     }
@@ -146,7 +156,7 @@ pub fn leap(world: &World, leap: &Leap, from: Spawn, way: Way, ski: SkiPreset) -
         let body = match -past / fmax(speed, 1.0) {
             _ if !way.pop => 0.0,
             0.08..0.5 => -1.0,
-            -0.06..0.05 => 1.0,
+            -0.06..0.08 => 1.0,
             _ => 0.0,
         };
         InputFrame::from_axes(steer, 0.0, go, 0.0, Buttons::default()).with_body(body, 0.0)
@@ -203,7 +213,7 @@ pub fn ride(
             }
         }
         // Some lips only throw a skier further down, when the hill drops away.
-        if down > 1.2 && (past > 60.0 || told.air > 0.4) {
+        if down > 0.6 && (past > 60.0 || told.air > 0.4) {
             break;
         }
     }

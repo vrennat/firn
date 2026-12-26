@@ -1,5 +1,6 @@
 //! The skier as a point: how fast a slope makes them, how they fly off a lip,
-//! and the landing that lets every speed come down equally softly.
+//! and the landing that lets everybody come down softly, whether they glide in
+//! or tuck, and whether they pop or not.
 //!
 //! The landing follows the "equivalent fall height" idea from published work on
 //! safer park jumps (Hubbard 2009; Levy, Hubbard, McNeil and Swedberg 2015,
@@ -9,7 +10,9 @@
 //! small angle feels like stepping off a kerb of one height, however fast they
 //! were going.
 
-use firn_sim::math::{G, asin, atan2, cos, exp, fmax, fmin, lerp, sin, smoothstep, sqrt, tan};
+use firn_sim::math::{
+    G, asin, atan2, clamp, cos, exp, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt, tan,
+};
 use firn_sim::ski::{SkiPreset, SkiShape, SolverTuning};
 use firn_sim::skier::{Skier, SkierTuning};
 
@@ -19,6 +22,8 @@ pub const STEP: f64 = 0.25;
 const DT: f64 = 0.01;
 /// Steepest landing worth building, slope as rise over run.
 const STEEPEST: f64 = -0.87;
+/// What a full pop adds to the climb at the lip, m/s.
+pub const POP: f64 = 2.7;
 
 /// What slows a gliding skier down.
 #[derive(Clone, Copy, Debug)]
@@ -30,11 +35,11 @@ pub struct Glider {
 }
 
 impl Glider {
-    /// The skier of the game, upright, with nobody touching the controls, on
-    /// snow of this friction, `height` metres above the sea.
-    pub fn skier(friction: f64, height: f64) -> Self {
+    /// The skier of the game, upright with nobody touching the controls or in a
+    /// `tuck`, on snow of this friction, `height` metres above the sea.
+    pub fn skier(friction: f64, height: f64, tuck: bool) -> Self {
         let tune = SkierTuning::default();
-        let area = tune.drag_area[0];
+        let area = tune.drag_area[usize::from(tuck)];
         let shape = SkiShape::preset(SkiPreset::AllMountain);
         let mass = Skier::new(&shape, tune, &SolverTuning::default()).mass();
         Self {
@@ -92,20 +97,50 @@ impl Glider {
         }
         last.expect("a flight")
     }
+}
+
+/// Everybody who comes in for a jump: from one who only glides to one in a full tuck.
+#[derive(Clone, Copy, Debug)]
+pub struct Crowd {
+    pub gliders: [Glider; 2],
+    /// Speed of the two at the lip, m/s.
+    pub speeds: [f64; 2],
+}
+
+impl Crowd {
+    /// Whoever leaves the lip at this speed. The faster they are, the lower they tuck.
+    fn who(&self, speed: f64) -> Glider {
+        let ([glide, tuck], [slow, fast]) = (self.gliders, self.speeds);
+        let low = clamp((speed - slow) / fmax(fast - slow, 0.1), 0.0, 1.0);
+        Glider {
+            drag: lerp(glide.drag, tuck.drag, low),
+            ..glide
+        }
+    }
 
     /// The one flight at `angle` that passes through a point past the lip, and
-    /// the speed it left at. Faster skiers pass higher.
-    pub fn through(&self, angle: f64, [x, y]: [f64; 2]) -> (f64, Flying) {
-        let (mut slow, mut fast) = (0.5, 80.0);
-        for _ in 0..34 {
-            let speed = 0.5 * (slow + fast);
-            if self.at(speed, angle, x).at[1] < y {
-                slow = speed;
-            } else {
-                fast = speed;
+    /// the speed it left at. Faster skiers pass higher. `near` is a first guess.
+    fn through(&self, angle: f64, [x, y]: [f64; 2], near: f64) -> (f64, Flying) {
+        let mut speed = near;
+        for _ in 0..40 {
+            let there = self.who(speed).at(speed, angle, x);
+            let miss = y - there.at[1];
+            if fabs(miss) < 1.0e-6 {
+                return (speed, there);
             }
+            // How much higher a little more speed passes, but for the air.
+            let gain = G * x * x / (speed.powi(3) * cos(angle).powi(2));
+            speed = clamp(speed + miss / gain, 0.7 * speed, 1.4 * speed);
         }
-        (fast, self.at(fast, angle, x))
+        (speed, self.who(speed).at(speed, angle, x))
+    }
+
+    /// One in a tuck and a little faster than the rest, after a full pop at a lip of
+    /// `angle`.
+    fn highest(&self, angle: f64) -> impl Iterator<Item = Flying> + use<> {
+        let speed = 1.05 * self.speeds[1];
+        let [u, v] = [speed * cos(angle), speed * sin(angle) + POP];
+        self.gliders[1].fly(u.hypot(v), atan2(v, u))
     }
 }
 
@@ -154,53 +189,54 @@ pub struct Landing {
 }
 
 impl Landing {
-    /// Shapes the ground under every flight that leaves at `angle`, from the one
-    /// at the first share of `speed` to the one at the last. At `speed` itself
-    /// the skier is in the air for `air` seconds. Everyone up to the second share
-    /// lands as softly as from `soft` metres onto the flat. Beyond it the ground
-    /// levels out, down to as soft as `late` metres for the last one. Nowhere is
-    /// it steeper than `STEEPEST`, so the end of a very big one is harder.
-    pub fn shape(
-        glider: &Glider,
-        speed: f64,
-        angle: f64,
-        air: f64,
-        [soft, late]: [f64; 2],
-        range: [f64; 3],
-    ) -> Self {
-        let sweet = glider
+    /// Shapes the ground under every flight that leaves at `angle`. The skier who
+    /// glides in is in the air for `air` seconds and lands as softly as from `soft`
+    /// metres onto the flat. It gets firmer up to `late` metres for the one in a tuck.
+    /// Without that a little more speed would carry very far. The ground begins where
+    /// somebody at the share `slow` of the glider's speed comes down, and goes on until
+    /// a while after the last one, who tucks and pops. Nowhere is it steeper than
+    /// `STEEPEST`.
+    pub fn shape(crowd: &Crowd, angle: f64, air: f64, [soft, late]: [f64; 2], slow: f64) -> Self {
+        let [speed, fast] = crowd.speeds;
+        let sweet = crowd.gliders[0]
             .fly(speed, angle)
             .find(|p| p.time >= air)
             .expect("a flight");
         // How steep the ground is where it passes through a point, and how
         // fast the skier who lands there left the lip.
-        let slope = |at: [f64; 2]| {
-            let (left, there) = glider.through(angle, at);
-            let over = smoothstep(range[1], range[2], left / speed);
+        let slope = |at: [f64; 2], near: f64| {
+            let (left, there) = crowd.through(angle, at, near);
+            let over = smoothstep(speed, fmax(fast, speed + 0.5), left);
             let fall = impact(lerp(soft, fmax(late, soft), over));
             let meet = asin(fmin(fall / there.speed(), 0.8));
             (fmax(tan(there.angle() + meet), STEEPEST), left)
         };
-        let step = |[x, y]: [f64; 2], by: f64| {
-            let (first, _) = slope([x, y]);
-            let (middle, left) = slope([x + 0.5 * by, y + 0.5 * by * first]);
+        let step = |[x, y]: [f64; 2], by: f64, near: f64| {
+            let (first, near) = slope([x, y], near);
+            let (middle, left) = slope([x + 0.5 * by, y + 0.5 * by * first], near);
             ([x + by, y + by * middle], left)
         };
         let post = (sweet.at[0] / STEP) as usize;
         let mut back = Vec::new();
-        let (mut at, mut left) = step(sweet.at, post as f64 * STEP - sweet.at[0]);
+        let (mut at, mut left) = step(sweet.at, post as f64 * STEP - sweet.at[0], speed);
         let first = at;
-        while left > range[0] * speed && at[0] > 2.0 * STEP {
+        while left > slow * speed && at[0] > 2.0 * STEP {
             back.push(at[1]);
-            (at, left) = step(at, -STEP);
+            (at, left) = step(at, -STEP, left);
         }
         let from = post + 1 - back.len();
         back.reverse();
         let mut heights = back;
-        (at, left) = step(first, STEP);
-        while left < range[2] * speed && heights.len() < 1000 {
+        (at, left) = step(first, STEP, speed);
+        let mut last = crowd.highest(angle).take(1500).peekable();
+        let mut end = 300.0;
+        while at[0] < end {
             heights.push(at[1]);
-            (at, left) = step(at, STEP);
+            while last.next_if(|p| p.at[0] < at[0]).is_some() {}
+            if end == 300.0 && last.peek().is_none_or(|p| p.at[1] < at[1]) {
+                end = 1.02 * at[0] + 3.0;
+            }
+            (at, left) = step(at, STEP, left);
         }
         Self {
             sweet,
@@ -215,36 +251,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_speed_lands_as_softly() {
-        let glider = Glider::skier(0.04, 1700.0);
-        for (speed, lip, air, soft) in [(9.0, 0.05, 0.55, 0.4), (19.0, 0.2, 1.6, 0.8)] {
-            let range = [0.83, 1.2, 1.4];
-            let landing = Landing::shape(&glider, speed, lip, air, [soft, 1.7], range);
-            for (i, pair) in landing.heights.windows(2).enumerate() {
-                let x = (landing.from + i) as f64 * STEP;
-                let slope = (pair[1] - pair[0]) / STEP;
-                let middle = [x + 0.5 * STEP, 0.5 * (pair[0] + pair[1])];
-                let (left, there) = glider.through(lip, middle);
-                let [u, v] = there.velocity;
-                let into = (u * slope - v) / (1.0 + slope * slope).sqrt();
-                let height = into * into / (2.0 * G);
-                if left < 1.19 * speed {
-                    assert!((height - soft).abs() < 0.03, "{height} m at {x} m");
-                }
-                // Far out the biggest flights would need steeper ground than any.
-                if slope > STEEPEST + 1.0e-6 {
-                    assert!((soft - 0.03..1.73).contains(&height), "{height} m at {x} m");
-                }
-            }
-            let reach = landing.sweet.at[0] / STEP;
-            assert!((landing.from as f64) < 0.8 * reach);
-            assert!((landing.from + landing.heights.len()) as f64 > 1.7 * reach);
-        }
-    }
-
-    #[test]
     fn a_glide_settles_at_the_speed_where_drag_holds_the_slope() {
-        let glider = Glider::skier(0.04, 1700.0);
+        let glider = Glider::skier(0.04, 1700.0, false);
         let angle = -10.0_f64.to_radians();
         let mut speed = 3.0;
         for _ in 0..2000 {

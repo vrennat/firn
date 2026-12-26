@@ -5,9 +5,10 @@ other fields of the file are those of any place, see [mountains.md](mountains.md
 
 Lanes run side by side straight down the hill, from a flat shelf at the top (north)
 to one bank at the bottom. Each lane is a list of parts, top to bottom. Nobody
-writes down the shape of a jump: the builder lets a skier glide down the lane with
-hands off, notes how fast they arrive, and shapes the lip and the landing for
-that speed. So a steeper slope at the top changes every jump below it.
+writes down the shape of a jump: the builder lets two skiers down the lane, one who
+glides with hands off and one in a tuck. It notes how fast they arrive, shapes the lip
+for the first and the landing for both. So a steeper slope at the top changes every
+jump below it.
 
 ## Why the landings are soft
 
@@ -16,16 +17,18 @@ a fall height: "as if stepping down this far onto the flat". A landing is a curv
 on which every flight, short or long, comes down with the same fall height. Jumps
 here promise 0.35 to 1 m. Skiers in the game began to fall from about 3 m on.
 
-The usual skier lands well past the top of the landing. From 20 % slower to 5 %
-faster is just as soft. Faster than that the ground levels out little by little: it
-gets firmer, up to 2.3 times the fall height at 35 % too fast. It has to, because on
-ground that stays soft for everyone, a little more speed carries very far. No landing
-is steeper than 41 degrees, so the end of the biggest ones is harder than that.
+The usual skier, who glides, lands well past the top of the landing. The ground gets
+firmer from there on, up to 2.4 times the fall height for the one in a tuck. It has to,
+because on ground that stays soft for everyone, a little more speed carries very far.
+It goes on until somebody in a tuck, a little faster still, has come down after a full
+pop. No landing is steeper than 41 degrees.
 
-Who tucks all the way down the step line or the table line gets to the last jump half
-as fast again as it is made for, flies past the landing and falls. A full tuck off
-the big air is the limit: it holds, but lands like a fall of 3.3 m. Everywhere else a
-full tuck lands clean.
+A tuck is faster than a glide by a tenth on the small jumps and by a third on the big
+ones, and flies up to twice as long. That is what limits the size of a jump: with too
+much `air` or too low a `soft` the landing for the tuck gets so long and steep that it
+no longer holds. Then the bench below tells of a fall. Less `air`, more `soft` or a
+slower way in put it right. The biggest jumps promise about 0.6 m, so that a clean spin or
+flip out of a tuck holds too: the game softens a landing only for who is done turning.
 
 ## Try it
 
@@ -33,6 +36,7 @@ full tuck lands clean.
 cargo run --release -p firn-world --example park            # skis every part 13 ways, about a minute
 PLAN=1 cargo run --release -p firn-world --example park     # only sizes and speeds
 LANE=2 ALL=1 cargo run --release -p firn-world --example park
+PLACE=park,skyline cargo run --release -p firn-world --example jumps # every jump four ways
 PARK=my.ron cargo run --release -p firn-world --example park # a file, without building again
 cargo run --release -p firn-app -- --capture park-2 --mountain park --out DIR
 ```
@@ -42,8 +46,8 @@ distance, the fall height and the load of the landing, how far that is from the
 best place to land, and falls. `SKI=powder` or `SKI=carver` changes the skis,
 `WEATHER=0` to `3` the weather. The capture takes three pictures of every part from
 the skier's camera: 35 m before it, at the lip and at the landing.
-`crates/firn-world/tests/all/park.rs` checks one unassisted lap of the first
-lane and the restart points. Use the park example to tune the other approaches.
+The jumps example comes in the way players do: gliding or in a tuck, with and without a
+pop. `crates/firn-world/tests/all/jumps.rs` holds every jump of every place to that.
 
 ## `build`
 
@@ -55,8 +59,8 @@ Numbers for the whole park.
 | `push` | Speed at the start, m/s |
 | `friction` | Of groomed snow and of the snow on natural lanes, for the glide |
 | `press` | Most the snow presses back, in g on top of standing: on the way up to a lip, and in other bends |
-| `range` | Slowest and fastest skier a landing is soft for, and the fastest who still lands on it, over the usual speed |
-| `late` | How many times harder the last of them lands |
+| `slow` | Slowest skier a landing is made for, over the speed of the one who glides |
+| `late` | How many times harder the one in a tuck lands |
 | `steady` | Straight run to a lip: seconds, and at least this many metres |
 | `step` | Drop just behind a lip, m |
 | `shoulder` | How gently the sides of a takeoff fall away, m per m of height |
@@ -87,8 +91,8 @@ A `Jump` has a `name` and:
 | Field | Meaning |
 | --- | --- |
 | `lip` | Direction the lip throws, degrees above level |
-| `air` | Seconds in the air for the usual skier. This sets the size |
-| `soft` | Fall height of the landing, m |
+| `air` | Seconds in the air for the one who glides. This sets the size |
+| `soft` | Fall height of their landing, m |
 | `width` | Half the width of the lip, m |
 | `hollow` | How far the ground between lip and landing sinks, m. 0 is a table, more is a gap |
 | `hip` | Landing that falls to one side, degrees: + to the skier's left |

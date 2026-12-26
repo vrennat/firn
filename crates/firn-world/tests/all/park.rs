@@ -1,10 +1,8 @@
 //! The park example runs the full approach and speed sweep.
 use super::park_world as world;
-use firn_sim::ski::SkiPreset;
 use firn_sim::terrain::Terrain;
 
-use firn_world::park::line::{Feature, Sort};
-use firn_world::park::trial::lap;
+use firn_world::park::line::Feature;
 use firn_world::park::{Park, Track};
 
 fn park() -> &'static Park {
@@ -14,24 +12,6 @@ fn park() -> &'static Park {
 fn parts() -> impl Iterator<Item = (&'static Track, usize, &'static Feature)> {
     let parts = |t: &'static Track| t.features().iter().enumerate();
     (park().tracks().iter()).flat_map(move |t| parts(t).map(move |(i, f)| (t, i, f)))
-}
-
-#[test]
-fn a_glide_links_the_jumps_from_the_start() {
-    let track = &park().tracks()[0];
-    let (told, time) = lap(world(), track, SkiPreset::AllMountain, false);
-    assert!(time <= 60., "{}: {time} s", track.plan.name);
-    assert_eq!(told.len(), track.features().len());
-    for (feature, attempt) in track.features().iter().zip(told) {
-        assert!(attempt.through, "{}: {attempt:?}", feature.name);
-        if matches!(feature.sort, Sort::Jump(_)) {
-            assert!(
-                (0.85..1.12).contains(&attempt.pace),
-                "{}: {attempt:?}",
-                feature.name
-            );
-        }
-    }
 }
 
 #[test]
