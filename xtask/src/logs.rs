@@ -109,7 +109,7 @@ fn samples(events: &[Event], from: u64, to: u64) -> Stats {
     s
 }
 
-fn cause(line: &str) -> String {
+fn cause(line: &str, offscreen: bool) -> String {
     let ms = |k| number(line, k);
     let usual = ms("usual_ms");
     let (key, label) = [
@@ -117,7 +117,14 @@ fn cause(line: &str) -> String {
         ("present_ms", "present"),
         ("cpu_ms", "CPU"),
         ("gpu_ms", "GPU"),
-        ("event_ms", "event loop"),
+        (
+            "event_ms",
+            if offscreen {
+                "offscreen sync / other"
+            } else {
+                "outside measured work"
+            },
+        ),
         ("sleep_ms", "pacing"),
     ]
     .into_iter()
@@ -158,7 +165,7 @@ fn cause(line: &str) -> String {
     )
 }
 
-fn detail(out: &mut String, e: Event, events: &[Event]) {
+fn detail(out: &mut String, e: Event, events: &[Event], offscreen: bool) {
     let start = e.start();
     let what = if e.kind == "slow_stretch" {
         format!(
@@ -173,9 +180,9 @@ fn detail(out: &mut String, e: Event, events: &[Event]) {
         out,
         "  {:.3}s {what}, likely {}",
         start as f64 / 1000.,
-        cause(e.line)
+        cause(e.line, offscreen)
     );
-    for key in ["run", "tick", "events", "passes", "prev_ms"] {
+    for key in ["run", "tick", "events", "prev_ms"] {
         let v = field(e.line, key);
         if !matches!(v, "" | "none" | "tiles:0,shader:false,resize:false") {
             let _ = write!(out, " {key}={v}");
@@ -285,7 +292,7 @@ fn report(root: &Path) -> std::io::Result<String> {
         let ms = number(line, "session_ms") as u64;
         let _ = writeln!(
             notes,
-            "  {} +{ms}ms {text}\n    picture={} run={} tick={} {} {} {}\n    preceding 10s {}",
+            "  {} +{ms}ms {text}\n    picture={} run={} tick={} place={} skier={} camera={}\n    preceding 10s {}",
             v("session"),
             v("picture"),
             v("run"),
@@ -311,10 +318,27 @@ fn report(root: &Path) -> std::io::Result<String> {
         let mut events: Vec<_> = text.lines().filter_map(Event::parse).collect();
         events.sort_by_key(|e| e.ms);
         let header = text.lines().next().unwrap_or("");
+        let mut body = String::new();
+        let offscreen = field(header, "offscreen") == "true";
+        let info = if offscreen {
+            "offscreen benchmark, "
+        } else {
+            ""
+        };
         let stats = samples(&events, 0, u64::MAX);
+        if let Some(level) = events
+            .iter()
+            .find(|e| e.kind == "initial" && field(e.line, "key") == "level")
+            && field(level.line, "value") == "unknown"
+        {
+            let output = events
+                .iter()
+                .find(|e| field(e.line, "key") == "audio_out")
+                .map_or("unknown", |e| field(e.line, "value"));
+            let _ = writeln!(body, "  System volume unavailable on {output} output");
+        }
         let mut slow = 0;
         let mut end = "no clean end".to_owned();
-        let mut body = String::new();
         for &e in &events {
             match e.kind {
                 "hitch" | "slow_stretch" => {
@@ -324,7 +348,7 @@ fn report(root: &Path) -> std::io::Result<String> {
                             .entry(field(e.line, "run").to_owned())
                             .or_insert(0) += 1;
                     }
-                    detail(&mut body, e, &events);
+                    detail(&mut body, e, &events, offscreen);
                 }
                 "note" => note(e.line, &events),
                 "volume" => volume(&mut body, e, &events),
@@ -343,7 +367,7 @@ fn report(root: &Path) -> std::io::Result<String> {
         }
         let _ = writeln!(
             summary,
-            "  {name} {} {}, {slow} slow stretches, {end}",
+            "  {name} {} {info}{}, slow stretches {slow}, {end}",
             field(header, "commit"),
             stats.summary(number(header, "refresh_hz"))
         );
@@ -368,13 +392,24 @@ fn report(root: &Path) -> std::io::Result<String> {
             .and_then(|(_, s)| s.split([',', ')']).next()?.parse::<f64>().ok())
             .unwrap_or(0.);
         let mut stats = Stats::default();
-        for ms in frames::times(&rows) {
+        // Retain long real intervals. Only legacy tick deltas need the pause filter.
+        let measured: Vec<_> = rows
+            .iter()
+            .filter_map(|r| r[1])
+            .filter(|t| *t > 0.)
+            .collect();
+        let times = if measured.is_empty() {
+            frames::times(&rows)
+        } else {
+            measured
+        };
+        for ms in times {
             stats.add(1, usize::from(ms <= 1000. / hz + 0.005), ms, ms);
         }
         let slow = stretches.get(name.as_str()).copied().unwrap_or(0);
         let _ = writeln!(
             summary,
-            "  {name} {}, {slow} logged slow stretches",
+            "  {name} {}, logged slow stretches {slow}",
             stats.summary(hz)
         );
     }

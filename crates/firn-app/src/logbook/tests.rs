@@ -42,6 +42,7 @@ fn cost(book: &mut Logbook, game: &mut GameSession) {
         for _ in 0..20000 {
             book.before_drawable(0.);
             book.wait = book.clock.elapsed().as_secs_f32() * 1e3;
+            book.acquired = Some(book.sink.ms());
             book.before_present();
             let frame = Frame {
                 present: book.clock.elapsed().as_secs_f32() * 1e3,
@@ -147,6 +148,8 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
         assert!(!game.note_open);
     }
     book.sink.flush();
+    book.input(&mut game, &controls, &mut MenuActions::default(), size);
+    assert_eq!(game.status_banner.as_ref().unwrap().0, "Noted");
     drop(book);
     let text = fs::read_to_string(root.join("notes.log")).unwrap();
     assert_eq!(text.lines().count(), 2);

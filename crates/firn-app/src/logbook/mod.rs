@@ -83,11 +83,13 @@ pub struct Logbook {
     #[cfg(target_os = "macos")]
     poll: Option<macos::Poll>,
     pub note: Option<Box<note::Note>>,
+    saved: Option<std::sync::mpsc::Receiver<bool>>,
     changes: Changes,
     start: u64,
     ground: u64,
     loading: Option<u64>,
     previous: Frame,
+    acquired: Option<u64>,
     clock: Instant,
     sleep: f32,
     wait: f32,
@@ -130,11 +132,13 @@ impl Logbook {
             sink,
             writer: Some(writer),
             note: None,
+            saved: None,
             changes: Changes::default(),
             start: 0,
             ground: 0,
             loading: None,
             previous: Frame::default(),
+            acquired: None,
             clock: Instant::now(),
             wait: 0.,
             sleep: 0.,
@@ -234,6 +238,7 @@ impl Logbook {
     pub fn note_surface(&mut self, res: &wgpu::CurrentSurfaceTexture) {
         use wgpu::CurrentSurfaceTexture::*;
         self.wait = self.clock.elapsed().as_secs_f32() * 1e3;
+        self.acquired = Some(self.sink.ms());
         error(match res {
             Success(_) | Occluded => return,
             Suboptimal(_) => "surface_suboptimal",
@@ -274,7 +279,8 @@ impl Logbook {
 
     // Report spans the previous CPU frame and this acquisition. Keep their clocks aligned.
     fn record(&mut self, game: &GameSession, pad: bool, mut next: Frame) {
-        let ms = self.sink.ms();
+        let acquired = self.acquired.take();
+        let ms = acquired.unwrap_or_else(|| self.sink.ms());
         next.tick = game.last_snapshot.tick;
         next.ticks = next.tick.saturating_sub(self.previous.tick);
         next.tiles = TILES.swap(0, Relaxed);
@@ -291,7 +297,11 @@ impl Logbook {
                 wait: self.wait,
                 sleep: self.sleep,
                 work: p.work.map(|v| (v * 1e3) as f32),
-                ..self.previous
+                ..if acquired.is_some() {
+                    self.previous
+                } else {
+                    next
+                }
             };
             self.sink.send(Msg::Frame(f));
         }

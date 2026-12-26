@@ -68,6 +68,7 @@ impl Logbook {
             Screen::LookBack => "LookBack",
             _ => game.camera.mode.label(),
         };
+        let camera = camera.replace(' ', "_");
         let [spin, flip] = s.trick.turned.map(|r| r.to_degrees().round() as i32);
         let facts = format!(
             "screen={} place={} drop={} pos={:.1},{:.1},{:.1} speed_mps={:.2} skier={:?} spin={spin} flip={flip} grab={:?} camera={camera} weather={:?} sun={:?} fps={:.1} picture_size={}x{}",
@@ -106,6 +107,19 @@ impl Logbook {
         actions: &mut MenuActions,
         size: [u32; 2],
     ) -> MenuActions {
+        // Only acknowledge notes that have reached notes.log, even if a picture takes longer.
+        if let Some(rx) = &self.saved {
+            use std::sync::mpsc::TryRecvError;
+            let status = match rx.try_recv() {
+                Ok(true) => Some("Noted"),
+                Ok(false) | Err(TryRecvError::Disconnected) => Some("Note unavailable"),
+                Err(TryRecvError::Empty) => None,
+            };
+            if let Some(text) = status {
+                game.status_banner = Some((text.into(), 1.2));
+                self.saved = None;
+            }
+        }
         if self.note.is_some() {
             let keys = std::mem::take(actions);
             if controls.last_device() == InputDevice::Gamepad {
@@ -259,12 +273,9 @@ impl Logbook {
         game.note_open = false;
         let note = self.note.take().unwrap();
         if !cancel {
-            let status = if self.sink.tx.send(Msg::Save(note)).is_ok() {
-                "Noted"
-            } else {
-                "Note unavailable"
-            };
-            game.status_banner = Some((status.into(), 1.2));
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            self.saved = Some(rx);
+            self.sink.send(Msg::Save(note, tx));
         }
         true
     }
@@ -329,10 +340,20 @@ impl Scenario {
         });
         game.fps = frame.recip() as f32;
         self.runs.frame(game, |bone| renderer.part(bone));
-        self.book.previous.tick = game.last_snapshot.tick;
-        self.book.previous.stages = renderer.stage_ms;
-        self.book.previous.sim = sim;
-        self.book.record(game, false, Default::default());
+        self.book.record(
+            game,
+            false,
+            super::Frame {
+                sim,
+                stages: renderer.stage_ms,
+                passes: renderer
+                    .timer
+                    .as_ref()
+                    .and_then(|t| t.sample())
+                    .map(|p| (crate::timing::NAMES.as_slice(), p)),
+                ..Default::default()
+            },
+        );
     }
     pub fn feedback(
         mut self,

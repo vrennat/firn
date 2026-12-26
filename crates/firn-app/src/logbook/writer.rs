@@ -16,7 +16,7 @@ pub enum Msg {
     Run(u64, String),
     Frame(Frame),
     Mark(u64),
-    Save(Box<Note>),
+    Save(Box<Note>, mpsc::SyncSender<bool>),
     Flush(mpsc::SyncSender<()>),
     End(u64),
 }
@@ -153,16 +153,21 @@ fn write_session(
                 let _ = writeln!(out, "{ms} run file={run} {tail}");
             }
             Msg::Frame(f) => tracker.record(f, &run, &mut out),
-            Msg::Mark(ms) => before = tracker.before(ms),
-            Msg::Save(note) => {
+            Msg::Mark(ms) => {
+                tracker.flush(&mut out);
+                before = tracker.before(ms);
+            }
+            Msg::Save(note, ack) => {
                 let line = note.line(&session, &run, &before);
-                if let Ok(mut f) = OpenOptions::new()
+                let saved = OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(root.join("notes.log"))
-                {
-                    let _ = f.write_all(line.as_bytes()).and_then(|_| f.sync_data());
-                }
+                    .and_then(|mut f| {
+                        f.write_all(line.as_bytes())?;
+                        f.sync_data()
+                    });
+                let _ = ack.send(saved.is_ok());
                 out.push_str(&line);
                 if note.tick.is_some() && run != "none" {
                     let _ = fs::hard_link(
@@ -173,7 +178,7 @@ fn write_session(
                 if let Some((gpu, tex)) = &note.picture {
                     let mut rgba = crate::capture::read_pixels(gpu, tex, tex.size());
                     if tex.format().remove_srgb_suffix() == wgpu::TextureFormat::Bgra8Unorm {
-                        for px in rgba.chunks_exact_mut(4) {
+                        for px in rgba.as_chunks_mut::<4>().0 {
                             px.swap(0, 2);
                         }
                     }

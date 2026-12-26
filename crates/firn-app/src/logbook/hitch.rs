@@ -21,6 +21,21 @@ pub struct Frame {
     pub resized: bool,
 }
 
+impl Frame {
+    fn parts(self) -> [f32; 6] {
+        let [cpu, gpu] = self.work;
+        let event = (self.real - cpu - self.wait - self.sleep).max(0.);
+        [
+            (cpu - self.present).max(0.),
+            gpu,
+            self.wait,
+            self.present,
+            event,
+            self.sleep,
+        ]
+    }
+}
+
 #[derive(Default)]
 struct Burst {
     start: u64,
@@ -125,17 +140,7 @@ impl Tracker {
                 b.peak = f;
                 b.before = [2, 1].map(|i| self.ring[self.ring.len() - i].real);
             }
-            let [cpu, gpu] = f.work;
-            let event = (f.real - cpu - f.wait - f.sleep).max(0.);
-            let parts = [
-                (cpu - f.present).max(0.),
-                gpu,
-                f.wait,
-                f.present,
-                event,
-                f.sleep,
-            ];
-            for (sum, part) in b.totals.iter_mut().zip(parts) {
+            for (sum, part) in b.totals.iter_mut().zip(f.parts()) {
                 *sum += part;
             }
         } else if b.count > 0 {
@@ -165,20 +170,25 @@ impl Tracker {
         self.reports += 1;
         self.last = Some(self.end);
         let kind = if stretch { "slow_stretch" } else { "hitch" };
+        let (at, start, parts) = if stretch {
+            (b.end, b.start, b.totals.map(|v| v / b.count as f32))
+        } else {
+            (p.ms, p.ms.saturating_sub(p.real.round() as u64), p.parts())
+        };
         let _ = write!(
             out,
             "{} {kind} start_ms={} duration_ms={duration} frames={} mean_ms={:.2} usual_ms={:.2}",
-            b.end,
-            b.start,
+            at,
+            start,
             b.count,
             b.sum / b.count as f32,
             self.usual
         );
         for (key, sum) in ["cpu", "gpu", "wait", "present", "event", "sleep"]
             .into_iter()
-            .zip(b.totals)
+            .zip(parts)
         {
-            let _ = write!(out, " {key}_ms={:.2}", sum / b.count as f32);
+            let _ = write!(out, " {key}_ms={:.2}", sum);
         }
         let [a, c] = b.before;
         let [skier, upload, encode, submit] = p.stages;

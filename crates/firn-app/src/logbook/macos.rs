@@ -53,17 +53,24 @@ use objc2_core_audio::*;
 use objc2_core_foundation::{CFRetained, CFString, CFType};
 use objc2_foundation::{NSBundle, NSProcessInfo, NSProcessInfoThermalState, NSString};
 
-// SAFETY: Public C symbols in Apple's `IOKit.framework`, `CoreGraphics.framework`, and
-// Darwin `libSystem` (`mach/mach_traps.h`, `mach/mach_init.h`, `mach/mach_port.h`).
+// SAFETY: IOKit power source calls use CoreFoundation objects.
 #[link(name = "IOKit", kind = "framework")]
-#[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn IOPSCopyPowerSourcesInfo() -> *const CFType;
     fn IOPSGetProvidingPowerSourceType(blob: *const CFType) -> *const CFString;
+}
+
+// SAFETY: Public CoreGraphics display-mode functions with opaque mode references.
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
     fn CGMainDisplayID() -> u32;
     fn CGDisplayCopyDisplayMode(display: u32) -> *mut c_void;
     fn CGDisplayModeGetRefreshRate(mode: *mut c_void) -> f64;
     fn CGDisplayModeRelease(mode: *mut c_void);
+}
+
+// SAFETY: Darwin task and host port declarations from mach_init and mach_port.
+unsafe extern "C" {
     static mach_task_self_: libc::mach_port_t;
     fn mach_host_self() -> libc::mach_port_t;
     fn mach_port_deallocate(

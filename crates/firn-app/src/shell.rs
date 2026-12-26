@@ -1460,7 +1460,6 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let steer = (phase * 1.15).sin() * 0.28;
         let inp = InputFrame::from_axes(steer, 0.05, 0.2, 0.0, Buttons::default());
         session.step_frame(dt, inp, DVec2::ZERO, MenuActions::default());
-        renderer.animate(&session.last_snapshot, &*session.ride.hill);
         emit(&mut renderer, &mut session);
         log.frame(start, &gpu, &target, size, &mut session, &mut renderer);
         if session.last_snapshot.mode == SkierMode::Crashed {
