@@ -33,7 +33,7 @@ fn glide(hill: &Plane, ski: SkiPreset) -> Sim {
 fn the_shovels_cannot_pass_through_each_other_on_compression() {
     let hill = TestHill::default();
     for ski in SkiPreset::ALL {
-        let mut sim = Sim::new(
+        let mut sim = Sim::with_tuning(
             &hill,
             Spawn {
                 x: Lane::Drop.centre(),
@@ -45,6 +45,7 @@ fn the_shovels_cannot_pass_through_each_other_on_compression() {
                 ski,
                 ..Setup::default()
             },
+            crate::splaying(),
         );
         let mut least = f64::INFINITY;
         let mut flew = false;

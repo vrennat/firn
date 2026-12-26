@@ -1607,13 +1607,14 @@ fn a_bump_cannot_drive_one_boot_through_the_other() {
             speed,
             heading: DVec3::Z,
         };
-        let mut sim = Sim::new(
+        let mut sim = Sim::with_tuning(
             &hill,
             spawn,
             Setup {
                 ski,
                 ..Default::default()
             },
+            crate::splaying(),
         );
         let mut nearest = f64::MAX;
         for _ in 0..5000 {
