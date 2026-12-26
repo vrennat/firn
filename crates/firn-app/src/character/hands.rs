@@ -817,7 +817,7 @@ impl Hands<'_> {
         let n = if self.detail == Detail::Close { 3 } else { 1 };
         let path = smooth(path.map(|p| (p, 0.)), n);
         // Fewer places follow the hand less closely.
-        let spare = [0.0022, 0.0010][usize::from(self.detail == Detail::Close)];
+        let spare = [0.0018, 0.0004][usize::from(self.detail == Detail::Close)];
         let mut net = Net {
             spots: vec![],
             cols: 4,
@@ -843,7 +843,7 @@ impl Hands<'_> {
                 let mut on = from;
                 for _ in 0..4 {
                     // Over the wrist there is the cuff.
-                    let gap = spare + 0.0027 * step(-0.004, 0.003, on.y);
+                    let gap = spare + 0.0022 * step(-0.004, 0.003, on.y);
                     on -= hand.slope(on, 0.0040) * (hand.at(on) - gap);
                 }
                 let q = from.lerp(on, lies) + out * high;
