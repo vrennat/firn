@@ -979,3 +979,57 @@ fn the_marks_of_a_fall_dig_the_same_trough_again() {
     assert!(found * 10 > dug * 8, "{found} of {dug}");
     assert!(extra * 20 < dug, "{extra} beside {dug}");
 }
+
+/// The body is kinematic once the hand plants. It can still compact the snow,
+/// but neither a lifted glove nor a ski being fetched should gouge a trench.
+#[test]
+fn getting_up_loads_the_snow_under_the_hands_and_then_the_skis() {
+    for snow in [SnowPreset::ColdPowder, SnowPreset::FirmGroomed] {
+        let hill = Plane::preset(12., snow);
+        let mut start = tipped(&hill, 11., DVec3::Z);
+        start.attached = [false; 2];
+        let mut sim = Sim::new(&hill, Spawn::default(), Setup::default());
+        sim.falls.get_up = true;
+        sim.topple(&start);
+        let mut hand = false;
+        let mut underfoot = [0_f32; 2];
+        let mut deepest = 0_f32;
+        let mut before = None;
+        let mut replay = SnowTiles::default();
+        for _ in 0..6000 {
+            sim.step(&hill, &InputFrame::default());
+            let marks = sim.marks.drain();
+            let Some(rag) = sim.fall() else { break };
+            if rag.rising() == 0. {
+                continue;
+            }
+            let old = before.get_or_insert_with(|| sim.tiles.clone());
+            for mark in marks {
+                let part = usize::from(mark.ski - BODY);
+                let p = mark.position;
+                assert!(mark.length < 0.45 && mark.depth[0] > 0. && mark.depth[0] <= 0.12);
+                assert!(rag.bodies()[part].pose.p.distance(p) < 1.15);
+                if part >= 15 {
+                    assert!(rag.attached()[part - 15], "printed a returning ski");
+                    underfoot[part - 15] = underfoot[part - 15].max(mark.depth[0]);
+                }
+                hand |= matches!(part, 6 | 9);
+                press(&mut replay, &mark);
+                let packed = sim.tiles.cell(p.x, p.z).packed;
+                deepest = deepest.max(packed - old.cell(p.x, p.z).packed);
+                assert!(packed >= replay.cell(p.x, p.z).packed);
+                if snow == SnowPreset::FirmGroomed {
+                    assert!(mark.depth[0] <= 0.0031, "hard snow: {mark:?}");
+                }
+            }
+        }
+        assert!(before.is_some() && sim.fall().is_none());
+        assert!(deepest > 0., "the rise left no new prints on {snow:?}");
+        if snow == SnowPreset::ColdPowder {
+            assert!(
+                hand && deepest > 0.04 && underfoot.iter().all(|&d| d > 0.03),
+                "brace {hand}, deepest {deepest}, skis {underfoot:?}"
+            );
+        }
+    }
+}

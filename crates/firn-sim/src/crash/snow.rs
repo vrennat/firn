@@ -62,6 +62,37 @@ pub(super) fn segment(i: usize) -> (DVec3, DVec3) {
     }
 }
 
+/// The same rounded ends and base edges carry the skier during a fall and a rise.
+pub(super) fn pads(
+    i: usize,
+    tune: &CrashTuning,
+    mirror: bool,
+) -> impl Iterator<Item = (usize, DVec3, f64)> {
+    let (a, z) = segment(i);
+    let (r, count) = if i < SKI {
+        (tune.radii[i], if a == z { 1 } else { 2 })
+    } else {
+        (0.01, 10)
+    };
+    (0..count).map(move |k| {
+        let local = if i < SKI {
+            if (k == 0) ^ (a.x != 0. && mirror) {
+                a
+            } else {
+                z
+            }
+        } else {
+            let s = (k / 2) as f64 * 0.44 - 0.88;
+            DVec3::new(
+                if (k + i) % 2 == 0 { 0.05 } else { -0.05 },
+                r + rocker(s),
+                s,
+            )
+        };
+        (k, local, r)
+    })
+}
+
 impl Ragdoll {
     pub(super) fn contacts(
         &mut self,
@@ -73,27 +104,7 @@ impl Ragdoll {
         for i in self.order {
             let free = !self.linked(i);
             let b = &mut self.bodies[i];
-            let (a, z) = segment(i);
-            let (r, count) = if i < SKI {
-                (self.tune.radii[i], if a == z { 1 } else { 2 })
-            } else {
-                (0.01, 10)
-            };
-            for k in 0..count {
-                let local = if i < SKI {
-                    if (k == 0) ^ (a.x != 0. && self.order[4] != 4) {
-                        a
-                    } else {
-                        z
-                    }
-                } else {
-                    let s = (k / 2) as f64 * 0.44 - 0.88;
-                    DVec3::new(
-                        if (k + i) % 2 == 0 { 0.05 } else { -0.05 },
-                        r + rocker(s),
-                        s,
-                    )
-                };
+            for (k, local, r) in pads(i, &self.tune, self.order[4] != 4) {
                 c.sample(
                     terrain,
                     tiles,
@@ -392,7 +403,9 @@ impl Contacts {
             if d > 0. {
                 let part = (print.body, print.point, &rag.bodies[print.body]);
                 let speed = print.slip.length();
-                (rag.trace).touch(terrain, part, end, d, print.radius, speed);
+                if let Some(mark) = rag.trace.touch(terrain, part, end, d, print.radius, speed) {
+                    rag.trace.marks.push(mark);
+                }
                 rag.displaced += print.mark(
                     end,
                     d,

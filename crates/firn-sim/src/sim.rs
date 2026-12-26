@@ -482,10 +482,17 @@ impl Sim {
             return;
         };
         if let Some(spawn) = fall.up() {
+            let sink = fall.settling();
             if self.thrown {
                 self.stable = [spawn; 4];
             }
             self.stand(terrain, spawn);
+            // The stance has already compressed the snow during the rise.
+            self.skier.pelvis.pose.p.y -= sink;
+            self.skier.upper.pose.p.y -= sink;
+            for foot in &mut self.skier.feet {
+                foot.pose.p.y -= sink;
+            }
             self.snapshot.events.push(SimEvent::BackUp);
         } else if let Some(speed) = fall.ready(self.falls.get_up)
             && let Some(spawn) = fall.place_at(terrain, speed, self.snapshot.time)

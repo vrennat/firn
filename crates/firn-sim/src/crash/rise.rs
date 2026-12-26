@@ -63,6 +63,10 @@ pub(super) struct Rise {
     way: DVec3,
     speed: [f64; 2],
     support: f64,
+    /// Body weight distributed over a pair of ski bases, Pa on level snow.
+    pressure: f64,
+    /// Vertical settling under load. Carry this through the handoff to skiing.
+    sink: f64,
     time: f64,
     done: f64,
     /// How far under the untouched snow the body lay, m.
@@ -116,6 +120,10 @@ impl Ragdoll {
     pub fn up(&self) -> Option<Spawn> {
         let r = self.rise.as_ref()?;
         (r.done >= r.time).then_some(r.spawn)
+    }
+
+    pub(crate) fn settling(&self) -> f64 {
+        self.rise.as_ref().map_or(0., |r| r.sink)
     }
 
     /// The player wants to get up. A press that came with the fall does not count.
@@ -330,6 +338,7 @@ impl Ragdoll {
         for i in 0..2 {
             goal[SKI + i] = to.feet[i].pose;
         }
+        self.trace.end_slide();
         self.rise = Some(Rise {
             from,
             to: goal,
@@ -339,6 +348,8 @@ impl Ragdoll {
             way: glide.normalize_or(spawn.heading),
             speed: [speed, spawn.speed],
             support: 0.,
+            pressure: w.mass * G / (2. * 1.7 * 0.095),
+            sink: 0.,
             time,
             done: 0.,
             deep,
@@ -565,9 +576,25 @@ impl Ragdoll {
         let spare = fmax(gap - 0.012, 0.) * ease(0., 0.30) + fmin(gap + deep * n.y + 0.01, 0.);
         r.support += h * clamp((spare - r.support) / 0.047, -1.45, 1.40);
         let correction = r.support * (1. - ease(0.56, 0.82));
+        // As the knees come under the skier, transfer the weight onto two
+        // bases. Stop short of full static sink so the first live ski step
+        // can finish loading the edges. The skier may cross a snow boundary.
+        if part > 0.5 {
+            terrain.profile(r.end.x, r.end.z, &mut self.profile);
+            let depth = if self.profile.crust_break > 0. {
+                0.
+            } else {
+                self.profile.depth_at(r.pressure * n.y).min(0.09)
+            };
+            let target = ease(0.5, 0.86) * depth / n.y.max(0.7);
+            r.sink += clamp(target - r.sink, -h, h);
+        }
         for (i, b) in self.bodies.iter_mut().enumerate() {
             if i < SKI || !r.lost[i - SKI] {
                 b.pose.p -= n * correction;
+            }
+            if i < SKI || !r.lost[i - SKI] || part >= Self::SKI_RETURN[1] {
+                b.pose.p.y -= r.sink;
             }
         }
     }

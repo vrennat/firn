@@ -1,6 +1,6 @@
 //! What a fall leaves on the snow, for drawing and for replays: every limb, the
-//! head, the backpack and both skis, where they really touched. Nothing here
-//! acts on the fall or on the snow it falls on.
+//! head, the backpack and both skis, where they really touched. During the
+//! rise these same marks compact the snow under the moving body.
 use super::*;
 use crate::math::{ceil, fabs, smoothstep, sqrt};
 use crate::snow::{BODY, CELL, Marks, SkiMark, SnowTiles};
@@ -48,6 +48,11 @@ impl Default for Trace {
 }
 
 impl Trace {
+    /// Don't carry the last impact depth into a new glove or boot print.
+    pub fn end_slide(&mut self) {
+        self.touches.fill(Touch::default());
+    }
+
     /// Before the contacts of a step are gone through.
     pub fn lift(&mut self, h: f64) {
         for t in &mut self.touches {
@@ -68,7 +73,7 @@ impl Trace {
         depth: f64,
         radius: f64,
         speed: f64,
-    ) {
+    ) -> Option<SkiMark> {
         let ski = part.checked_sub(SKI);
         let t = &mut self.touches[ski.map_or(2 * part, |side| 2 * SKI + side * POINTS) + k];
         t.clear = 0.;
@@ -77,7 +82,7 @@ impl Trace {
         let way = (at - from).with_y(0.);
         let far = way.length() >= STEP.max(speed * PACE);
         if t.at.is_some() && !far && t.depth < t.told + DEEPER {
-            return;
+            return None;
         }
         let depth = t.depth;
         *t = Touch {
@@ -95,7 +100,7 @@ impl Trace {
             let up = (radius - depth - GIVE).max(0.);
             sqrt(radius * radius - up * up)
         };
-        self.marks.push(SkiMark {
+        Some(SkiMark {
             position: ((at + from) * 0.5).with_y(ground.height - depth),
             along,
             across,
@@ -106,7 +111,80 @@ impl Trace {
             pressure: 0.,
             hardness: terrain.appearance(at.x, at.z).hardness,
             ski: BODY + part as u8,
-        });
+        })
+    }
+}
+
+impl Ragdoll {
+    /// The pose drives this part of the fall. Compress at the actual supports
+    /// without applying impact impulses or throwing powder on every step.
+    pub(super) fn press_rise(&mut self, terrain: &dyn Terrain, tiles: &mut SnowTiles, h: f64) {
+        self.trace.lift(h);
+        if (self.elapsed / PACE) as u64 == ((self.elapsed - h) / PACE) as u64 && self.up().is_none()
+        {
+            return;
+        }
+        for i in self.order {
+            // A released ski skips back to the boot during the rise.
+            if !self.linked(i) {
+                continue;
+            }
+            let b = &self.bodies[i];
+            for (k, local, radius) in super::snow::pads(i, &self.tune, self.order[4] != 4) {
+                let mut centre = b.pose.point(local);
+                if k == 0
+                    && let Some(side) = SHANK.iter().position(|&s| s == i)
+                    && !self.attached[side]
+                {
+                    centre = self.boot(side).point(DVec3::Y * radius - ANKLE);
+                }
+                let surface = terrain.surface(centre.x, centre.z);
+                let n = surface.normal();
+                let depth = (surface.height - centre.y) * n.y + radius;
+                if depth <= 0. {
+                    continue;
+                }
+                // Press the centre of each half of a loaded base. The two
+                // traces then meet instead of leaving a ridge down the ski.
+                let mut at = centre - n * radius;
+                if i >= SKI {
+                    at -= b.pose.left() * (0.5 * local.x);
+                }
+                terrain.profile(at.x, at.z, &mut self.profile);
+                let firm = self.profile.loading(0.).slope > self.tune.firm_stiffness
+                    || self.profile.crust_break > 0.;
+                let limit = if firm {
+                    self.tune.firm_sink
+                } else {
+                    self.tune.soft_sink.min(0.12)
+                };
+                let v = b.velocity_at(at);
+                let speed = (v - n * v.dot(n)).length();
+                if let Some(mut mark) =
+                    self.trace
+                        .touch(terrain, (i, k, b), at, depth.min(limit), radius, speed)
+                {
+                    if i >= SKI {
+                        // A planted ski supports along its base, even with no
+                        // travel. The turned-up ends have a much shorter patch.
+                        let axis = b.pose.forward().with_y(0.);
+                        mark.along = axis.normalize_or(DVec3::Z);
+                        mark.across = DVec3::Y.cross(mark.along);
+                        let patch = if local.z.abs() < 0.68 {
+                            2. * APART
+                        } else {
+                            0.12
+                        };
+                        let tilt = b.pose.forward().dot(n).abs();
+                        let contact = (2. * depth + 0.01) / tilt.max(0.001);
+                        mark.length = (axis.length() * patch.min(contact)) as f32;
+                        mark.half_width = EDGE as f32;
+                    }
+                    press(tiles, &mark);
+                    self.trace.marks.push(mark);
+                }
+            }
+        }
     }
 }
 
@@ -121,8 +199,7 @@ pub(super) fn reach(radius: f64) -> i32 {
     }
 }
 
-/// Makes the dent of a mark that a body left in other snow than it fell on, as
-/// a replay has it.
+/// Pack a mark in a replay or under the weight of a skier getting up.
 pub fn press(tiles: &mut SnowTiles, mark: &SkiMark) {
     let part = usize::from(mark.ski.saturating_sub(BODY));
     let wide = (CrashTuning::default().radii.get(part)).map_or(0, |radius| reach(*radius));
