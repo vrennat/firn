@@ -27,16 +27,13 @@ Four things decide whether a place earns its spot:
 | 5 | Terrain Park | Park | Lanes of jumps for every level, and a rail garden | Resort slopestyle parks | With `park` and `grinds` |
 | 6 | Halfmoon | Park | A super-pipe, a small pipe, a bowl, a gully, a spine | Super-pipes, skate bowls | With `half-pipe` |
 | + | Clatter Hill | Park | Two race courses against the clock: slalom and giant slalom | World Cup slalom hills | Built |
-| 7 | Switchyard | Park | A race course that splits and joins | Arcade downhill racers, ski cross | Built |
-| 8 | Whalebone | Mountain | A fluted wall of spines above the sea | Coast ranges of south-east Alaska (real ground) | Built |
-| 9 | Nightjar | Mountain | Lamps, a village and its streets at night | Night skiing, street stages of old snow games | Planned |
-| 10 | Plumb Line | Mountain | Long, straight couloirs between towers | Granite walls of the Alps (real ground) | Built |
-| 11 | Big Top | Park | Mega ramps with landings as big as hills | Big-air contests, ramp games | Built |
-| 12 | Slow Thunder | Mountain | One glacier, one descent, twenty minutes | The long glacier runs of the Alps, endless-descent games | Built |
+| 7 | Whalebone | Mountain | A fluted wall of spines above the sea | Coast ranges of south-east Alaska (real ground) | Built |
+| 8 | Nightjar | Mountain | Lamps, a village and its streets at night | Night skiing, street stages of old snow games | Planned |
+| 9 | Plumb Line | Mountain | Long, straight couloirs between towers | Granite walls of the Alps (real ground) | Built |
 
-Built besides these twelve: Splitstone (mountain), Cinderbank and Sidetrack (parks), and
-the parks and mountains that came with Switchyard. Sidetrack was called Switchyard while it
-was made; the race course had the name first.
+Built besides these: Splitstone, Sawtooth (mountains), Cinderbank, Supernova,
+Timberyard and Sidetrack (parks) — 15 places in total. Earlier duplicate and
+experimental places (including Switchyard, Big Top and Slow Thunder) were retired.
 
 `park`, `grinds` and `half-pipe` own the shape of places 5 and 6. This list only
 counts them and passes on ideas.
@@ -52,12 +49,9 @@ How they differ, side by side:
 | Terrain Park | Side-by-side lanes | 210 m | 7 to 12° between jumps | Groomed | A strip | Clear day | One feature after another |
 | Halfmoon | Pipes and bowls | Small | 17.5° floor, upright walls | Firm | Few | Clear day | Rhythm: wall to wall |
 | Clatter Hill | Two pistes side by side | 105 and 121 m | 7 to 11.5° | Firm groomed in any weather | Between and beside the pistes | From the side, so that gates shine | 50 s, one more run |
-| Switchyard | Walled lanes, bridges | 450 m | 12 to 22° | Groomed | Lining the lanes | Clear morning | Flat out, 90 s |
 | Whalebone | Ribs and flutes | 1,100 m | 40 to 48°, long flat run-out | Sticky, deep, sheds as you ski | None | Sun from the side, sea glare | One committed minute |
 | Nightjar | Rounded hill, streets | 600 m | 10 to 20° | Firm groomed | Gardens and avenues | Night, lamps, aurora | Cruising, tricks on walls |
 | Plumb Line | Slots between towers | 1,400 m | 42 to 45°, straight | Cold chalk | None | Deep shade, a strip of sun | Held breath, 2 min |
-| Big Top | In-runs and landings | 300 m | 30 to 38° landings | Groomed | None | Floodlit night | One jump, 10 s of flight |
-| Slow Thunder | Winding glacier to a town | 2,600 m | 8 to 25° | Changes on the way down | Last quarter | Day turns to evening | Twenty minutes, no stops |
 
 ## Built
 
@@ -152,16 +146,7 @@ Ideas from this list for their owners, to take or leave:
 The order puts what needs only ground and lines first, and what needs new light,
 buildings or bigger maps later.
 
-### 7. Switchyard (park)
-
-Three lanes that fork, cross on bridges and join five times between start gate and
-finish. The inside of a fork is shorter and harder: a gap to clear, a tight bank, a
-low tunnel. Banked turns let you stay in a tuck. Learns from arcade downhill racing
-and from ski cross. *Drops:* Express (fewest turns, two gaps), Local (all banks,
-no gaps), Freight (the wide outside, highest speed), Sidings (every shortcut in one
-line). *Needs:* ways that belong to no drop, gates, a clock.
-
-### 8. Whalebone (mountain)
+### 7. Whalebone (mountain)
 
 Snow ribs as high as houses run straight down a wall to a frozen fjord. You ski the
 crest of one, drop to the flute beside it when it gets thin and climb the next with
@@ -171,7 +156,7 @@ them. *Drops:* Jawbone (the longest rib), Baleen (many thin flutes), Ambergris (
 one wide ramp, easiest), Harpoon (straight to the ice). *Needs:* snow that slides
 off with the skier, at least for show.
 
-### 9. Nightjar (mountain)
+### 8. Nightjar (mountain)
 
 A round hill above a small town after dark. Lamps mark the groomed runs, windows
 light the lanes, and the last kilometre goes through the streets: stairs, a covered
@@ -180,29 +165,13 @@ boulevard), Rooftops (from roof to roof), Back Alley (narrow, with stairs, handr
 and banks), Quiet Fields (unlit, by the light of the sky). *Needs:* night light,
 buildings that collide, the rails of `grinds`.
 
-### 10. Plumb Line (mountain)
+### 9. Plumb Line (mountain)
 
 Four slots split a granite wall from the crest to the glacier: 1,000 m long, 8 to
 20 m wide, straight as a string. *Ground:* swissALTI3D of swisstopo (open data,
 credit "© swisstopo"). *Drops:* Plumb Line (the straight one), Dogleg (a bend that
 hides the exit), Hourglass (wide, narrow, wide), Side Door (a ramp around the
 towers, easiest). *Needs:* rock walls that look like granite (`scenery`).
-
-### 11. Big Top (park)
-
-Four jumps, each the size of a hill, under floodlights. The in-run, the lip and a
-landing 120 m long that is as steep as the flight. *Drops:* Trapeze (10 s from gate
-to landing), Cannonball (the biggest), Tightrope (three jumps in a row), Matinee (a
-small one to learn on). *Needs:* the jump shapes of `park`, a skier who lands from
-25 m/s.
-
-### 12. Slow Thunder (mountain)
-
-One glacier from an ice cap to a town: snow bridges, an icefall with a way through,
-old forest, meadows, streets. The light goes from noon to evening on the way.
-*Drops:* Source (from the ice cap, the whole way), Icefall (the middle, broken and
-blue), Old Ice (the side glacier), Last Bus (the lower half in the evening).
-*Needs:* a map of 6.4 km or two joined, light that changes during a run.
 
 ## Where the real ground comes from
 

@@ -32,7 +32,7 @@
             note: "Ride the winding razor spine crest, then drop onto the lower glacier apron",
             at: (1060, 250),
             line: [(1095, 520), (1145, 860), (1110, 1240), (1070, 1660), (1120, 2120), (1175, 2560)],
-            run: Some((width: 24, bank: 2.2, even: 28, clear: Some(34), mouth: Some((44, 6, 360)), pitch: Some((6, 40)))),
+            run: Some((width: 24, bank: 2.2, even: 28, clear: Some(34), mouth: Some((28, 6, 320)), pitch: Some((6, 40)))),
         ),
         (
             name: "Baleen",
@@ -91,17 +91,17 @@
         scatter: [
             (what: [(Serac, 3), (Icefall, 1)], per_hectare: 14, size: (1.2, 4.8), height: (1600, 1760), slope: (0, 28), groups: (65, 0.4), off_line: (16, 600)),
             (what: [(Fin, 2), (Crag, 3)], per_hectare: 14, size: (2.2, 8.5), height: (1780, 2760), slope: (14, 60), groups: (70, 0.44), off_line: (16, 300)),
-            (what: [(Crag, 2), (Serac, 1)], per_hectare: 22, size: (0.7, 2.2), height: (1620, 2760), slope: (0, 46), groups: (34, 0.36), off_line: (14, 140)),
+            (what: [(Crag, 2), (Serac, 2)], per_hectare: 36, size: (0.8, 2.6), height: (1620, 2760), slope: (0, 48), groups: (30, 0.42), off_line: (13, 130)),
             (what: [(Dwarf, 1)], per_hectare: 40, size: (0.9, 2.4), height: (1620, 1860), slope: (0, 38), groups: (28, 0.42), off_line: (14, 150)),
-            (what: [(Lumps, 1)], per_hectare: 210, size: (0.12, 0.34), height: (1618, 2760), slope: (0, 46), groups: (18, 0.36), off_line: (2.5, 44)),
+            (what: [(Lumps, 1)], per_hectare: 240, size: (0.14, 0.38), height: (1618, 2760), slope: (0, 46), groups: (16, 0.42), off_line: (2.5, 40)),
         ],
         places: [
             // Framing spires and ice walls visible right from Jawbone's summit drop.
             (what: RimeHut, at: By(0, 36, 48), turn: 90),
             (what: Mast, at: By(0, 56, 54)),
-            (what: Fin, at: By(0, 130, -76), turn: 82, size: 16),
-            (what: Needle, at: By(0, 175, 76), size: 20),
-            (what: Icefall, at: By(0, 240, -76), turn: -86, size: 15),
+            (what: Fin, at: By(0, 82, -52), turn: 82, size: 16),
+            (what: Needle, at: By(0, 115, 54), size: 22),
+            (what: Icefall, at: By(0, 170, -56), turn: -86, size: 15),
             (what: Icefall, at: By(1, 180, 52), turn: 90, size: 16),
             (what: Icefall, at: By(1, 220, -54), turn: -90, size: 18),
             (what: Needle, at: By(3, 140, -48), size: 22),
@@ -133,7 +133,7 @@
         ],
         plumes: [
             (what: Spindrift, at: By(0, 30, -48), size: 1.8),
-            (what: Spindrift, at: By(0, 175, 76), size: 1.6),
+            (what: Spindrift, at: By(0, 115, 54), size: 1.6),
             (what: Spindrift, at: By(1, 35, 50), size: 1.9),
             (what: Spindrift, at: By(2, 30, -52), size: 1.6),
             (what: Spindrift, at: By(3, 25, -44), size: 1.7),

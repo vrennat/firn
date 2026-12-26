@@ -116,7 +116,7 @@
             (what: Hut, at: At(1915, 3040), turn: 170),
         ],
         rows: [
-            (what: Pole, line: 3, from: 60, to: 2450, every: 55, sides: [32, -32]),
+            (what: Pole, line: 3, from: 60, to: 2450, every: 48, sides: [26, -26]),
         ],
         flocks: [
             (at: By(0, 840, 0), height: 64, radius: 42, birds: 8),
