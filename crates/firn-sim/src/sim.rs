@@ -576,8 +576,14 @@ impl Sim {
         }
         if touching {
             if self.air > 0.12 {
+                // In flight the controller's up vector follows the rotation.
+                // Measure the impact into the rail or snow under the loaded ski.
+                let normal = s.grind.contact_normal().unwrap_or_else(|| {
+                    let i = usize::from(s.skis[1].report.load > s.skis[0].report.load);
+                    terrain.touch(s.feet[i].pose.p).1
+                });
                 events.push(SimEvent::Landing {
-                    speed: fmax(-self.snapshot.velocity.dot(n), 0.0),
+                    speed: fmax(-self.snapshot.velocity.dot(normal), 0.0),
                 });
             }
             self.air = 0.0;
@@ -652,8 +658,10 @@ impl Sim {
             (s.pelvis.pose.p - (a + b) * 0.5).dot(n) < 0.35 * reach
                 && (a - b).reject_from(n).length() > 1.30 * reach
         };
+        let folded = (s.grind.lost() || s.tricks.landing()) && folded_landing(s, n);
         let mut fell = slammed
             || split
+            || folded
             || attached != [true; 2]
             || above(s.pelvis.pose.p) + sunk < self.falls.hip_height
             || above(head) + 0.5 * sunk < self.falls.head_height
@@ -677,9 +685,10 @@ impl Sim {
                         d.length() < o.radius + girth && p.y < o.position.y + o.height
                     }
                     crate::terrain::ObstacleKind::Rock => {
-                        p.distance(o.position) < o.radius + girth * 0.5
+                        let [a, b] = o.axis();
+                        p.distance(a.with_y(p.y.clamp(a.y, b.y))) < o.radius + girth * 0.5
                     }
-                });
+                }) || s.catches_ski(o, self.falls.bump);
                 fell |= hit;
             });
         }
@@ -835,6 +844,40 @@ impl Sim {
         out.grind = s.grind.snap(terrain);
         out.trick = s.tricks.snap();
     }
+}
+
+/// Is the stance past the point where the legs can absorb the landing?
+/// Check the relative pose so a whole-body spin or flip never trips it.
+fn folded_landing(s: &Skier, n: DVec3) -> bool {
+    let hip = s.pelvis.pose.up();
+    let chest = s.upper.pose.up();
+    let rate = (s.upper.spin - s.pelvis.spin).dot(hip.cross(chest));
+    let alignment = hip.dot(chest);
+    // A 50° bend can be saved while the chest stays up and the bend
+    // slows. Past 70° the stance servo cannot plausibly save it.
+    if alignment < 0.34 || alignment < 0.65 && (s.grind.lost() || chest.dot(n) < 0.0 || rate > 7.0)
+    {
+        return true;
+    }
+    // Twist about the spine can leave both up vectors parallel even
+    // as the shoulders turn backwards. tan(70°/2) is about 0.70.
+    let relative = s.pelvis.pose.q.conjugate() * s.upper.pose.q;
+    if fabs(relative.y) > 0.70 * fabs(relative.w) {
+        return true;
+    }
+    // One leg can catch a deep crouch. Lose both if the boots fold
+    // back against the shins, or the hips pitch 30° past the toes
+    // with the chest almost parallel to the skis.
+    (0..2).all(|i| {
+        let leg = s.hip(i) - s.ankle(i);
+        let shoe = s.feet[i].pose;
+        let up = shoe.up();
+        let length = leg.length();
+        let support = leg.dot(up);
+        support < 0.30 * length
+            || hip.dot(up) < 0.72 && support < 0.74 * length
+            || alignment < 0.70 && chest.dot(up) < 0.42 && leg.dot(shoe.forward()) > 0.5 * length
+    })
 }
 
 /// One slice of the ski base against the undisturbed surface.

@@ -1,34 +1,33 @@
-//! Continuous collision of a swept capsule with a sphere or a vertical trunk.
+//! Continuous collision of a moving limb or ski with rocks, trees and rails.
 use super::*;
-use crate::grind::Matter;
-use crate::terrain::{Obstacle, ObstacleKind, Terrain};
+use crate::math::closest;
+use crate::terrain::{ObstacleKind, Terrain};
 
-fn sweep(start: [DVec3; 2], end: [DVec3; 2], r: f64, o: &Obstacle) -> Option<(f64, DVec3)> {
-    let tree = o.kind == ObstacleKind::Tree;
-    let radius = r + o.radius;
+/// Where along the limb it struck, the point on the obstacle axis and
+/// the normal at first contact. A sphere has a zero-length axis.
+fn sweep(
+    start: [DVec3; 2],
+    end: [DVec3; 2],
+    axis: [DVec3; 2],
+    radius: f64,
+) -> Option<(f64, DVec3, DVec3)> {
     let delta = [end[0] - start[0], end[1] - start[1]];
     let bound = delta[0].length().max(delta[1].length());
     let mut t = 0.;
     // Distance to a moving segment cannot shrink faster than the faster
     // endpoint. Advance by that lower bound on time to contact.
     for _ in 0..16 {
-        let a = start[0] + delta[0] * t - o.position;
-        let b = start[1] + delta[1] * t - o.position;
-        let metric = |mut v: DVec3| {
-            if tree {
-                v.y = 0.;
-            }
-            v
-        };
-        let d = metric(b - a);
-        let u = (-metric(a).dot(d) / d.length_squared().max(1e-16)).clamp(0., 1.);
-        let mut closest = a.lerp(b, u);
-        if tree {
-            closest.y -= closest.y.clamp(0., o.height);
-        }
-        let gap = closest.length() - radius;
+        let a = start[0] + delta[0] * t;
+        let b = start[1] + delta[1] * t;
+        let (u, v) = closest([a, b], axis);
+        let centre = axis[0].lerp(axis[1], v);
+        let d = a.lerp(b, u) - centre;
+        let gap = d.length() - radius;
         if gap < 1e-6 {
-            return Some((u, closest.normalize_or((-delta[0]).normalize_or(DVec3::X))));
+            let n = d
+                .try_normalize()
+                .unwrap_or_else(|| (-delta[0].lerp(delta[1], u)).normalize_or(DVec3::X));
+            return Some((u, centre, n));
         }
         if gap > bound * (1. - t) {
             break;
@@ -55,53 +54,57 @@ impl Ragdoll {
             let b = &mut self.bodies[i];
             let start = [prev.point(a), prev.point(z)];
             let reach = r + a.length().max(z.length()) + (b.pose.p - prev.p).length();
-            let mut meet = |o: &Obstacle, metal: Option<Matter>| {
-                let end = [b.pose.point(a), b.pose.point(z)];
-                let Some((u, n)) = sweep(start, end, r, o) else {
-                    return;
+            let mut meet =
+                |axis: [DVec3; 2], radius: f64, impact: &dyn Fn(DVec3, f64) -> SimEvent| {
+                    let end = [b.pose.point(a), b.pose.point(z)];
+                    let Some((u, centre, n)) = sweep(start, end, axis, r + radius) else {
+                        return;
+                    };
+                    let point = end[0].lerp(end[1], u) - n * r;
+                    let arm = point - b.pose.p;
+                    let speed = -b.velocity_at(point).dot(n);
+                    let j = snow::impulse(b, arm, n, speed, f64::INFINITY);
+                    if i >= SKI {
+                        torque[i - SKI] += (arm - b.pose.q * ANKLE).cross(n * j) / h;
+                    }
+                    b.pose.p += n * (radius - (point - centre).dot(n)).max(0.);
+                    if speed > self.tune.impact_speed {
+                        if self.blows[1].new_blow(speed) {
+                            event(impact(point, speed));
+                        }
+                        if i < SKI && speed > self.tune.limp_speed {
+                            hardest = hardest.max(speed);
+                        }
+                    }
                 };
-                let point = end[0].lerp(end[1], u) - n * r;
-                let arm = point - b.pose.p;
-                let speed = -b.velocity_at(point).dot(n);
-                let j = snow::impulse(b, arm, n, speed, f64::INFINITY);
-                if i >= SKI {
-                    torque[i - SKI] += (arm - b.pose.q * ANKLE).cross(n * j) / h;
-                }
-                let rock = o.kind == ObstacleKind::Rock;
-                let mut centre = o.position;
-                if !rock {
-                    centre.y += (point.y - centre.y).clamp(0., o.height);
-                }
-                b.pose.p += n * (o.radius - (point - centre).dot(n)).max(0.);
-                if speed > self.tune.impact_speed {
-                    if self.blows[1].new_blow(speed) {
-                        event(match metal {
-                            Some(matter) => SimEvent::RailOn { matter, speed },
-                            None => SimEvent::ObstacleHit {
-                                position: point,
-                                speed,
-                                rock,
-                            },
-                        });
+            terrain.obstacles(prev.p.x, prev.p.z, reach, &mut |o| {
+                meet(o.axis(), o.radius, &|position, speed| {
+                    SimEvent::ObstacleHit {
+                        position,
+                        speed,
+                        rock: o.kind == ObstacleKind::Rock,
                     }
-                    if i < SKI && speed > self.tune.limp_speed {
-                        hardest = hardest.max(speed);
-                    }
-                }
-            };
-            terrain.obstacles(prev.p.x, prev.p.z, reach, &mut |o| meet(o, None));
+                });
+            });
             for rail in terrain.rails() {
                 let (middle, far) = rail.ball();
-                if prev.p.distance(middle) < far + reach {
-                    let (position, radius) = rail.near(prev.point((a + z) * 0.5));
-                    let ball = Obstacle {
-                        kind: ObstacleKind::Rock,
-                        position,
-                        radius,
-                        height: 0.,
-                        variant: 0,
-                    };
-                    meet(&ball, Some(rail.matter()));
+                if prev.p.distance_squared(middle) > (far + reach) * (far + reach) {
+                    continue;
+                }
+                let metal = |_, speed| SimEvent::RailOn {
+                    matter: rail.matter(),
+                    speed,
+                };
+                if !rail.has_beam() {
+                    let (p, radius) = rail.near(prev.point((a + z) * 0.5));
+                    meet([p; 2], radius, &metal);
+                }
+                for &(axis, radius) in &rail.bars {
+                    let [a, b] = axis;
+                    let near = prev.p.clamp(a.min(b), a.max(b));
+                    if near.distance_squared(prev.p) <= (reach + radius) * (reach + radius) {
+                        meet(axis, radius, &metal);
+                    }
                 }
             }
         }

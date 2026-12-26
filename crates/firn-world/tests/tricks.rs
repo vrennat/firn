@@ -2,7 +2,9 @@
 //! `cargo run --release -p firn-world --example tricks` prints a table for all jumps.
 
 use firn_sim::skier::{Grab, Landed, Trick};
+use firn_sim::snapshot::SimEvent;
 use firn_sim::snow::SnowTuning;
+use firn_sim::terrain::Terrain;
 use firn_sim::weather::presets;
 use firn_world::park::Track;
 use firn_world::park::line::Sort;
@@ -47,6 +49,138 @@ fn stunt(spin: f64, flip: f64) -> Stunt {
 fn over(name: &str, stunt: &Stunt) -> Told {
     let (track, i) = named(name);
     attempt(world(), track, i, stunt, |_| {})
+}
+
+#[test]
+fn a_caught_landing_falls_before_the_chest_folds_back_through_the_hips() {
+    let (track, index) = named("Big air");
+    let trick = Stunt {
+        until: 1.58,
+        pace: 1.15,
+        ..stunt(-1., 1.)
+    };
+    let mut least = 1.0_f64;
+    let told = attempt(world(), track, index, &trick, |s| {
+        least = least.min(s.pelvis.up().dot(s.upper.up()));
+    });
+    assert!(told.fell && told.air > 2.);
+    assert!(
+        least > 0.55,
+        "chest folded {:.0} degrees",
+        least.acos().to_degrees()
+    );
+}
+
+#[test]
+fn over_rotating_with_both_bindings_attached_does_not_snap_into_the_fall() {
+    let (track, index) = named("Big air");
+    let trick = Stunt {
+        until: 2.4,
+        pace: 1.15,
+        ..stunt(0., -1.)
+    };
+    let mut last = None;
+    let mut jump = 0_f64;
+    let told = attempt(world(), track, index, &trick, |s| {
+        let now = [s.pelvis.q, s.upper.q, s.skis[0].pose.q, s.skis[1].pose.q];
+        if let Some(before) = last {
+            for (a, b) in now.into_iter().zip(before) {
+                jump = jump.max(a.angle_between(b));
+            }
+        }
+        last = Some(now);
+    });
+    assert!(told.fell && told.air > 3., "{told:?}");
+    assert!(jump < 0.30, "rotated {:.1}° in one tick", jump.to_degrees());
+}
+
+#[test]
+fn a_late_grab_cannot_wind_the_shoulders_half_a_turn_past_the_hips() {
+    let (track, index) = named("Big air");
+    let trick = Stunt {
+        until: 2.37,
+        pace: 0.95,
+        grab: Some((Grab::Safety, 2.37 * 0.9)),
+        ..stunt(0., 1.)
+    };
+    let mut twist = 0_f64;
+    let told = attempt(world(), track, index, &trick, |s| {
+        let q = s.pelvis.q.conjugate() * s.upper.q;
+        twist = twist.max(2. * q.y.abs().atan2(q.w.abs()));
+    });
+    assert!(told.fell && told.air > 2., "{told:?}");
+    assert!(
+        twist.to_degrees() < 75.,
+        "twisted {:.1}°",
+        twist.to_degrees()
+    );
+}
+
+#[test]
+fn a_missed_frontflip_falls_before_the_boot_cuffs_fold_through_both_shins() {
+    let (track, index) = named("Extra large table");
+    let trick = Stunt {
+        until: 0.53,
+        ..stunt(0., 1.)
+    };
+    let mut least = 1_f64;
+    let told = attempt(world(), track, index, &trick, |s| {
+        let support = [0, 1].map(|i| {
+            let leg = s.pelvis.point(firn_sim::skier::HIP[i]) - s.boots[i].p;
+            leg.normalize().dot(s.boots[i].up())
+        });
+        least = least.min(support[0].max(support[1]));
+    });
+    assert!(told.fell && told.air > 2., "{told:?}");
+    assert!(
+        least > 0.4,
+        "both legs past {:.1}°",
+        least.acos().to_degrees()
+    );
+}
+
+#[test]
+fn landing_a_backflip_absorbs_the_impact_without_folding_in_half() {
+    let (track, index) = named("Big wind lip");
+    let trick = Stunt {
+        told: Some(0.2),
+        ..stunt(0., -1.)
+    };
+    let mut least = 1.0_f64;
+    let told = attempt(world(), track, index, &trick, |s| {
+        least = least.min(s.pelvis.up().dot(s.upper.up()));
+    });
+    assert!(!told.fell && told.over.is_some(), "{told:?}");
+    assert!(
+        least > 0.34,
+        "chest folded {:.0} degrees",
+        least.acos().to_degrees()
+    );
+}
+
+#[test]
+fn landing_feedback_measures_speed_into_the_snow_even_when_rotating() {
+    let (track, index) = named("Big air");
+    let trick = Stunt {
+        until: 1.58,
+        pace: 1.15,
+        ..stunt(-1., 1.)
+    };
+    let mut landed = false;
+    attempt(world(), track, index, &trick, |s| {
+        for event in &s.events {
+            if let SimEvent::Landing { speed } = *event {
+                let at = s.boots[0].p.lerp(s.boots[1].p, 0.5);
+                let into = -s.velocity.dot(world().touch(at).1);
+                assert!(
+                    into > 4. && (speed - into).abs() < 0.5,
+                    "reported {speed} m/s for {into} m/s"
+                );
+                landed = true;
+            }
+        }
+    });
+    assert!(landed);
 }
 
 /// Players hold the stick over most of the time, and into turns over every little roll.

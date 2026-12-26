@@ -148,7 +148,7 @@ impl Kit {
             bend: DVec3::ZERO,
         };
         let path = [frame(a), frame(b)];
-        let box_ = around(wide, deep, 0.);
+        let box_ = around(wide, deep, -0.5 * deep);
         self.walls(&path, &box_, |_| color);
         self.cap(&path[0], &box_, true, color);
         self.cap(&path[1], &box_, false, color);
@@ -172,63 +172,6 @@ fn frames(rail: &Rail, from: f64, to: f64) -> Vec<Frame> {
     (0..=n)
         .map(|i| rail.at(from + (to - from) * i as f64 / n as f64))
         .collect()
-}
-
-/// The end of a bar, bent down into the snow.
-fn hook(end: &Frame, forward: f64, radius: f64, deep: f64) -> Vec<Frame> {
-    let ahead = end.along * forward;
-    let turned = |a: f64| {
-        let up = end.up * a.cos() + ahead * a.sin();
-        let along = ahead * a.cos() - end.up * a.sin();
-        (up, along)
-    };
-    let mut path: Vec<_> = (0..=6)
-        .map(|i| {
-            let (up, along) = turned(f64::from(i) * std::f64::consts::FRAC_PI_2 / 6.);
-            Frame {
-                p: end.p - end.up * radius + up * radius,
-                along,
-                up,
-                left: end.left * forward,
-                bend: DVec3::ZERO,
-            }
-        })
-        .collect();
-    let last = path[6];
-    path.push(Frame {
-        p: last.p + last.along * deep,
-        ..last
-    });
-    path
-}
-
-/// Legs with a plate in the snow and a stay on each side.
-fn posts(kit: &mut Kit, rail: &Rail, top: f64, wide: f64, paint: Colour) {
-    for (s, foot) in &rail.posts {
-        let f = rail.at(*s);
-        let head = f.p - f.up * top;
-        let tall = head.y - foot.y;
-        if tall < 0.03 {
-            continue;
-        }
-        let sides: &[f64] = if wide > 0.2 { &[-0.5, 0.5] } else { &[0.] };
-        for side in sides {
-            let head = head + f.left * (side * wide * 0.8);
-            kit.bar(
-                head,
-                DVec3::new(head.x, foot.y - 0.5, head.z),
-                0.055,
-                0.055,
-                paint,
-            );
-        }
-        if wide <= 0.2 && tall > 0.22 {
-            for out in [-1., 1.] {
-                let low = *foot + f.left * (out * (0.16 + 0.42 * tall)) - DVec3::Y * 0.12;
-                kit.bar(head - DVec3::Y * 0.3 * tall, low, 0.035, 0.035, paint);
-            }
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -279,12 +222,13 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
     let ends = [path[0], path[path.len() - 1]];
     match rail.plan.style {
         Style::Tube | Style::Square => {
-            let hooks = [
-                hook(&ends[0], -1., 0.28, 1.6),
-                hook(&ends[1], 1., 0.28, 1.6),
-            ];
+            let hooks = rail.hooks();
             // Worn to bare steel where skis go, with paint at both ends.
-            for (part, crown) in [(&path, STEEL), (&hooks[0], paint), (&hooks[1], paint)] {
+            for (part, crown) in [
+                (path.as_slice(), STEEL),
+                (&hooks[0][..], paint),
+                (&hooks[1][..], paint),
+            ] {
                 if rail.plan.style == Style::Tube {
                     kit.round(
                         part,
@@ -319,13 +263,6 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
                     kit.walls(&part, &collar, |_| shade(paint, 0.8));
                 }
             }
-            posts(
-                &mut kit,
-                rail,
-                f64::from(width) * 0.6,
-                0.1,
-                shade(paint, 0.55),
-            );
         }
         Style::Box => {
             let x = width * 0.5;
@@ -376,7 +313,6 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
             for (i, f) in ends.iter().enumerate() {
                 kit.cap(f, &around(width - 0.02, deep, 0.002), i == 0, DARK);
             }
-            posts(&mut kit, rail, 0.12, f64::from(width), FOOT);
         }
         Style::Log => {
             let r = width * 0.5;
@@ -402,15 +338,6 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
                     kit.cap(&face, &ring, i == 0, shade(PALE, tone));
                 }
             }
-            // It lies in two forked trunks.
-            for (s, foot) in [rail.posts[0], rail.posts[rail.posts.len() - 1]] {
-                let f = rail.at(s);
-                for out in [-1., 1.] {
-                    let high = f.p + f.left * (out * f64::from(r) * 1.25) - f.up * 0.12;
-                    let low = foot - f.left * (out * 0.22) - DVec3::Y * 0.5;
-                    kit.bar(low, high, 0.10, 0.10, BARK);
-                }
-            }
         }
         Style::Table => {
             let boards = 5;
@@ -424,7 +351,7 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
                 kit.cap(&ends[1], &board, false, shade(PALE, tone));
             }
             // Benches with snow on them, on the same trestles.
-            let sit = 0.34 * rail.plan.height as f32 / 0.72;
+            let sit = rail.seat_height() as f32;
             let away = width * 0.5 + 0.30;
             for out in [-1., 1.] {
                 let mut seat = PLANK;
@@ -433,21 +360,6 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
                 kit.walls(&path, &board, |_| seat);
                 kit.cap(&ends[0], &board, true, PALE);
                 kit.cap(&ends[1], &board, false, PALE);
-            }
-            for (s, foot) in &rail.posts {
-                let f = rail.at(*s);
-                let beam = |a: f32, b: f32| f.p + f.left * f64::from(a) + f.up * f64::from(b);
-                kit.bar(
-                    beam(-away, -sit - 0.09),
-                    beam(away, -sit - 0.09),
-                    0.09,
-                    0.05,
-                    PLANK,
-                );
-                for out in [-1., 1.] {
-                    let low = *foot + f.left * f64::from(out * away * 0.8) - DVec3::Y * 0.4;
-                    kit.bar(low, beam(out * width * 0.25, -0.05), 0.09, 0.05, PLANK);
-                }
             }
         }
         Style::Wall => {
@@ -498,6 +410,13 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
             kit.walls(&path, &core, |_| shade(STONE, 0.35));
         }
     }
+    let base = match rail.plan.style {
+        Style::Tube | Style::Square => shade(paint, 0.55),
+        Style::Log => BARK,
+        Style::Table => PLANK,
+        Style::Box | Style::Wall => FOOT,
+    };
+    rail.supports(|a, b, w, d| kit.bar(a, b, w as f32, d as f32, base));
     (home, kit.mesh)
 }
 

@@ -310,6 +310,8 @@ pub struct Flight {
     kind: Option<Grab>,
     held: f64,
     side: f64,
+    /// Extension of the free leg while the right arm reaches across for a Mute.
+    extension: DampedSpring1,
     /// The legs bring a ski the rest of the way to the hand, seen from the hips, m.
     meets: [DVec3; 2],
     /// Hands and poles as wanted now, for the left and the right.
@@ -456,6 +458,12 @@ impl Flight {
         self.held += if holds { dt } else { 0. };
         self.grab.step(f64::from(holds), c.grabs.quick, 1., dt);
         let hold = self.grab.pos.clamp(0., 1.);
+        // Make room while letting go of the previous grab. Keep that
+        // space on the way out until the glove is past the knee again.
+        let cross = grab == Some(Grab::Mute) && (self.kind == grab || hold < 0.85)
+            || self.kind == Some(Grab::Mute) && hold > 0.25;
+        self.extension
+            .step(f64::from(cross), 1.25 * c.grabs.quick, 1., dt);
         let [from, full] = c.grabs.tweak;
         let tweak = smoothstep(from, full, self.held);
         let mut held = self.kind.map_or(Held::default(), |g| {
@@ -712,9 +720,15 @@ impl Flight {
         for (i, sign) in [(0, 1.), (1, -1.)] {
             let [out, up, ahead, turn, tips] = legs[i];
             let boot = RigidTransform::new(s.boots[i].p, s.boots[i].q);
+            // The right ski levels out as the other comes up to the hand.
+            let extend = if i == 1 {
+                self.extension.pos * self.hanging()
+            } else {
+                0.
+            };
             let q = DQuat::from_axis_angle(hips * DVec3::Y, turn)
                 * boot.q
-                * DQuat::from_rotation_x(-tips);
+                * DQuat::from_rotation_x(0.68 * extend - tips);
             let meets = self.meets[i] * self.hanging();
             let p = boot.p + hips * (DVec3::new(sign * out, up, ahead) * skel.scale + meets);
             let [down, back, _] = self.hips();
@@ -723,6 +737,16 @@ impl Flight {
                 + hips
                     * (skel.local_offset(Bone::Pelvis, thigh)
                         - DVec3::new(0., down, back) * skel.scale);
+            // Draw a tucked boot back and down. Leave a leg that's already
+            // clear alone. Distances are from the hip, scaled to the rider.
+            let p = if extend > 0. {
+                let local = hips.conjugate() * (p - hip);
+                let down = (local.y + 0.59 * skel.scale).max(0.);
+                let back = (local.z - 0.15 * skel.scale).max(0.);
+                p - hips * DVec3::new(0., down, back) * extend
+            } else {
+                p
+            };
             let over = (lean(skel, hip, p, q) - c.ankle[0]).max(0.) * self.free.pos;
             let swing = DQuat::from_axis_angle(q * DVec3::X, -over * (1. - c.ankle[1]));
             let to = RigidTransform::new(
@@ -805,26 +829,18 @@ impl Flight {
         Some((firm, own > 0., DVec3::new(own * out, up, ahead)))
     }
 
-    /// The hand of `side` is `short` of where it should hold a ski, m. The legs make up
-    /// for it, whatever the build of the skier and the bend of the body.
-    pub fn reaches(&mut self, c: &FlightTuning, side: usize, short: Option<DVec3>, dt: f64) {
-        let sign = [1., -1.][side];
-        let left = self
-            .holds(c, sign)
-            .is_none_or(|(_, left, _)| left == (side == 0));
-        let leg = if left { side } else { 1 - side };
-        if let Some(short) = short {
-            let to = self.meets[leg] - short * (8. * dt).min(1.);
-            // An ankle gives little to the side.
-            self.meets[leg] = to.with_x(to.x.clamp(-0.08, 0.08)).clamp_length_max(0.22);
-        } else if !(0..2).any(|i| self.held_leg(c, i) == Some(leg)) {
-            self.meets[leg] *= (-10. * dt).exp();
+    /// Each leg makes up the distance the hand came up short, in metres.
+    /// Update both legs once, even when one hand switches to the opposite ski.
+    pub fn reaches(&mut self, shortfall: [Option<DVec3>; 2], dt: f64) {
+        for (offset, short) in self.meets.iter_mut().zip(shortfall) {
+            if let Some(short) = short {
+                let to = *offset - short * (8. * dt).min(1.);
+                // An ankle gives little to the side.
+                *offset = to.with_x(to.x.clamp(-0.08, 0.08)).clamp_length_max(0.22);
+            } else {
+                *offset *= (-10. * dt).exp();
+            }
         }
-    }
-
-    fn held_leg(&self, c: &FlightTuning, side: usize) -> Option<usize> {
-        let (firm, left, _) = self.holds(c, [1., -1.][side])?;
-        (firm > 0.).then_some(usize::from(!left))
     }
 
     /// Way of the poles from the hands, seen from the hips.

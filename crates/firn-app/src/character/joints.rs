@@ -56,18 +56,27 @@ impl Spine {
     }
 }
 
+const HIP_CENTRE: f64 = -0.87;
+const HIP_TWIST: f64 = 0.96;
+const HIP_ROLL: f64 = 0.95;
+
+pub(super) fn hip_allows(relative: DQuat, limits: JointLimits) -> bool {
+    let (swing, twist) = swing_twist(DQuat::from_rotation_x(-HIP_CENTRE) * relative);
+    twist.abs() <= HIP_TWIST && swing.z.abs() <= HIP_ROLL && swing.length() <= limits.hip_cone
+}
+
 /// Centre the socket's cone forward to allow much more flexion than
 /// extension. Axial rotation is relative to the transported hinge plane.
 pub(super) fn socket(relative: DQuat, leg: bool, limits: JointLimits) -> DQuat {
     let (centre, cone, axial) = if leg {
-        (-0.87, limits.hip_cone, 0.96)
+        (HIP_CENTRE, limits.hip_cone, HIP_TWIST)
     } else {
         (-0.85, limits.shoulder_cone, 1.65)
     };
     let neutral = DQuat::from_rotation_x(centre);
     let (mut swing, twist) = swing_twist(neutral.conjugate() * relative);
     if leg {
-        swing.z = swing.z.clamp(-0.95, 0.95);
+        swing.z = swing.z.clamp(-HIP_ROLL, HIP_ROLL);
     }
     neutral
         * DQuat::from_scaled_axis(swing.clamp_length_max(cone))

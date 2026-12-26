@@ -14,7 +14,7 @@ pub const TAU: f64 = core::f64::consts::TAU;
 pub const G: f64 = 9.81;
 
 /// How far along each of two segments they come closest.
-pub(crate) fn closest(a: [DVec3; 2], b: [DVec3; 2]) -> (f64, f64) {
+pub fn closest(a: [DVec3; 2], b: [DVec3; 2]) -> (f64, f64) {
     let (d, e, r) = (a[1] - a[0], b[1] - b[0], a[0] - b[0]);
     let (dd, ee, de) = (
         fmax(d.length_squared(), 1e-9),

@@ -21,7 +21,7 @@ pub struct SkinVertex {
     /// Signed distance into the second colour, into the trim, and from the
     /// nearest seam, in [`EDGE_RANGE`]; then how much the cloth creases, 0 to 1.
     pub edge: [i16; 4],
-    /// Material, snow adhesion (0 to 255), hidden under a worn lens, spare.
+    /// Material, snow adhesion (0 to 255), hidden under a worn lens, ski (1 or 2).
     pub slot: [u8; 4],
     pub joints: [u8; 4],
     /// Sums to 255.
@@ -42,8 +42,12 @@ pub struct SkinMesh {
 pub struct SkinPose {
     pub origin: glam::DVec3,
     pub bones: Vec<glam::Mat4>,
+    /// Fade only released equipment during retrieval, 0 when fully visible.
+    pub retrieving: [f32; 2],
     /// Snow stuck to clothing, 0 to 1.
     pub snow_cling: f32,
+    /// How much of it reached the whole body in a fall, also 0 to 1.
+    pub packed_snow: f32,
 }
 
 /// Vertex of trees, rocks and other rigid props.

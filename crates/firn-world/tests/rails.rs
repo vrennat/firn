@@ -109,6 +109,77 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
     assert!(fell < 0.05, "{fell}");
 }
 
+fn rainbow() -> usize {
+    PARK.rails()
+        .iter()
+        .position(|r| r.plan.name == "Rainbow rail")
+        .unwrap()
+}
+
+#[test]
+fn losing_the_rainbow_rail_does_not_wind_the_skier_up() {
+    let entry = Entry {
+        // Catch just the far end of the ski, then slip off the tube.
+        aside: 0.77,
+        aim: -25.,
+        ..Entry::default()
+    };
+    let mut fold = 1.0_f64;
+    let mut spin = 0.0_f64;
+    let result = attempt(&PARK, rainbow(), &entry, |sim, _| {
+        let s = &sim.skier;
+        fold = fold.min(s.pelvis.pose.up().dot(s.upper.pose.up()));
+        spin = spin.max(s.upper.spin.length());
+    });
+    assert_eq!(result.exit, Some(Exit::Lost));
+    assert!(result.fell.is_some());
+    assert!(
+        fold > 0.4 && spin < 25.,
+        "fold cosine {fold}, spin {spin} rad/s"
+    );
+}
+
+#[test]
+fn a_falling_leg_cannot_pass_through_the_support_below_the_tube() {
+    use firn_sim::crash::CrashStart;
+    use firn_sim::sim::{Setup, Sim, Spawn};
+    use firn_sim::snapshot::RagdollBone;
+    use glam::DVec3;
+
+    let rail = &PARK.rails()[rainbow()];
+    let (along, foot) = rail.posts[3];
+    let top = rail.at(along);
+    let spawn = Spawn {
+        x: foot.x - 0.66,
+        z: foot.z - 0.12,
+        heading: top.left,
+        speed: 8.,
+    };
+    let mut sim = Sim::new(&*PARK, spawn, Setup::default());
+    let s = &sim.skier;
+    sim.topple(&CrashStart {
+        upper: s.upper,
+        pelvis: s.pelvis,
+        feet: s.feet,
+        attached: [false; 2],
+        seed: 1,
+    });
+    let mut closest = f64::INFINITY;
+    for _ in 0..150 {
+        sim.step(&*PARK, &Default::default());
+        for bone in [RagdollBone::ThighR, RagdollBone::ShankR] {
+            let p = sim.snapshot().ragdoll[bone as usize].p;
+            if (foot.y..top.p.y).contains(&p.y) {
+                closest = closest.min((p - top.p).reject_from(DVec3::Y).length());
+            }
+        }
+    }
+    assert!(
+        (0.105..0.4).contains(&closest),
+        "leg centre {closest} m from post"
+    );
+}
+
 #[test]
 fn rails_stand_clear_of_the_snow_and_of_each_other() {
     let rails = PARK.rails();

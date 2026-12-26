@@ -6,7 +6,7 @@
 
 use glam::{DQuat, DVec3};
 
-use super::{Exit, Grind, Mode, Rail};
+use super::{Grind, Mode, Rail};
 use crate::math::{G, clamp, cos, fabs, fmax, fmin, lerp, look_rotation, sin, smoothstep};
 use crate::ski::Body;
 use crate::skier::{Drive, Hand, Skier};
@@ -195,11 +195,7 @@ impl Grind {
             ..Hand::default()
         };
         // A skier who has lost it is on their own.
-        let mine = if self.mode == Mode::Away && self.exit == Exit::Lost {
-            Hand::default()
-        } else {
-            mine
-        };
+        let mine = if self.lost() { Hand::default() } else { mine };
         let v = |a: DVec3, b: DVec3| a.lerp(b, w);
         Hand {
             push: skiing.push * (1.0 - w),

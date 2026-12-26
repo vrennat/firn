@@ -862,6 +862,30 @@ fn getting_up_ends_in_the_open_and_pushes_nobody() {
 }
 
 #[test]
+fn getting_up_clears_the_shoulder_of_an_exposed_rock() {
+    let plane = Plane::preset(0., SnowPreset::FirmGroomed);
+    let p = DVec3::new(0., plane.height(0., 20.), 20.);
+    let rag = Ragdoll::from_skier(&start(p, DQuat::IDENTITY, DVec3::ZERO, DVec3::ZERO));
+    // The bottom barely touches the snow. Its full width is at hip height.
+    let rock = Obstacle {
+        kind: ObstacleKind::Rock,
+        position: p + DVec3::new(0.76, 0.8, 0.45),
+        radius: 0.8,
+        height: 0.,
+        variant: 1,
+    };
+    let hill = Field {
+        base: &plane,
+        objects: vec![rock],
+    };
+    let up = rag.place(&hill, 0.).unwrap();
+    let offset = rock.position.with_y(0.) - DVec3::new(up.x, 0., up.z);
+    let along = offset.dot(up.heading).clamp(0., 4.);
+    let clearance = (offset - up.heading * along).length() - rock.radius;
+    assert!(clearance > 0.3, "only {clearance:.2} m to the rock");
+}
+
+#[test]
 fn a_tap_on_restart_does_not_wait_for_the_fall() {
     let case = &cases()[12];
     let ground = case.ground();

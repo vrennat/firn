@@ -31,6 +31,8 @@ struct Skier {
     origin: Vec4,
     /// Opacity, airspeed, snow from a fall, wearer of the camera.
     state: Vec4,
+    /// Visibility of the body and of the two skis during retrieval.
+    visibility: Vec4,
     /// Unit dual quaternions `[real, dual]` for each bone (`x, y, z, w`).
     bones: [[Vec4; 2]; MAX_BONES],
     table: Table,
@@ -101,9 +103,8 @@ struct Place {
     /// In the camera's view, and near enough for a shadow on the snow.
     seen: bool,
     casts: bool,
-    last_motion: Option<(DVec3, f64, f32)>,
+    last_motion: Option<(DVec3, f64)>,
     airspeed: f32,
-    crash_cake: f32,
 }
 
 pub struct Skiers {
@@ -217,35 +218,28 @@ impl Skiers {
             let cling = skier.pose.snow_cling;
             if skier.on_plinth {
                 place.airspeed = wind.length() as f32;
-                place.crash_cake = 0.;
-            } else if let Some((prev_p, prev_t, prev_cling)) = place.last_motion {
+            } else if let Some((prev_p, prev_t)) = place.last_motion {
                 let dt = time - prev_t;
                 if (1e-4..0.25).contains(&dt) {
                     let vel = (skier.pose.origin - prev_p) / dt - wind;
                     let raw = vel.length().min(60.) as f32;
                     place.airspeed += (raw - place.airspeed) * (1. - (-dt as f32 * 10.).exp());
                 }
-                let head_up = skier
-                    .pose
-                    .bones
-                    .get(super::Bone::Head.idx())
-                    .map_or(1.0, |m| m.y_axis.y);
-                if cling - prev_cling > 0.08 || (head_up < 0.42 && cling > prev_cling + 0.003) {
-                    place.crash_cake = 1.0;
-                } else if cling < 0.015 {
-                    place.crash_cake = 0.0;
-                }
             } else {
                 place.airspeed = wind.length() as f32;
             }
-            place.last_motion = Some((skier.pose.origin, time, cling));
+            place.last_motion = Some((skier.pose.origin, time));
 
             let mut data = Skier {
                 origin: at.extend(cling),
+                visibility: {
+                    let [l, r] = skier.pose.retrieving;
+                    Vec4::new(1., 1. - l, 1. - r, 1.)
+                },
                 state: Vec4::new(
                     skier.fade.min(1.),
                     place.airspeed,
-                    place.crash_cake,
+                    skier.pose.packed_snow,
                     f32::from(index == 0 && !skier.on_plinth),
                 ),
                 bones: [[Vec4::W, Vec4::ZERO]; MAX_BONES],
@@ -300,7 +294,6 @@ impl Place {
             casts: false,
             last_motion: None,
             airspeed: 0.,
-            crash_cake: 0.,
         }
     }
 

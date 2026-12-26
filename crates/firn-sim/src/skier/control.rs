@@ -668,13 +668,32 @@ impl Controller {
         // wedge. Across the hill it still lets them slip.
         let level = sqrt(h.y * h.y + right.y * right.y);
         let downhill = smoothstep(0.45, 0.8, (0.05 - h.y * direction) / fmax(level, 0.05));
-        let straight = (1.0 - self.aside) * (1.0 - smoothstep(0.3, 0.6, fabs(f.skid)));
+        // At walking pace the ankles can move sideways faster than the
+        // skier travels. Keep a committed wedge through that brief skid.
+        // Turning across the hill or asking for a side stop still releases it.
+        let keep =
+            smoothstep(0.2, 0.6, self.wedge) * (1.0 - smoothstep(0.8, 1.8, f.travel.length()));
+        let slip = smoothstep(0.3, 0.6, fabs(f.skid));
+        let straight = (1.0 - self.aside) * (1.0 - slip * (1.0 - keep));
         let to = flex * downhill * straight * ground;
         self.wedge += (to - self.wedge) * ease(dt, 0.12);
         let wedge = self.wedge;
-        let [turned_in, rolled_in] = t.wedge_soft.map(|share| lerp(1.0, share, f.soft) * wedge);
+        let [turned_in, roll] = t.wedge_soft.map(|share| lerp(1.0, share, f.soft));
+        let rolled_in = roll * wedge;
         // In switch the heels close instead. Keep the inside edges loaded.
-        let toes_in = t.wedge[0] * turned_in * direction;
+        let full_angle = t.wedge[0] * turned_in * direction;
+        // Use the width of the leading end, including in switch.
+        let shape = &s.skis[0].shape;
+        let shovel = 0.5 * shape.length + direction * shape.setback;
+        let wide = if direction > 0. {
+            shape.wide_tip
+        } else {
+            -shape.wide_tail
+        };
+        let room = t.wedge[2].max(2. * shape.half_width(wide) + shape.thickness(wide));
+        // Wide tips need a shallower angle for the same leg span.
+        let span = 2. * shovel * sin(fabs(full_angle)) + t.wedge[2];
+        let toes_in = direction * asin(((span - room) / (2. * shovel)).clamp(0., 1.)) * wedge;
         // Stay low across the slope. Standing all the way up on skidding
         // edges leaves no travel to take up bumps under the outside boot.
         let bracing =
@@ -1491,10 +1510,12 @@ impl Controller {
         let gap_rate = s.feet[0].velocity_at(s.ankle(0)) - s.feet[1].velocity_at(s.ankle(1));
         let [ks, cs] = t.stance_servo;
         let width = lerp(t.stance_width[0], t.stance_width[1], deep);
-        // The feet go out as the tips come in, so that the tips never cross.
-        let shape = &s.skis[0].shape;
-        let shovel = 0.5 * shape.length + direction * shape.setback;
-        let width = lerp(width, 2.0 * shovel * sin(fabs(toes_in)) + t.wedge[2], wedge);
+        // Interpolate the full stance once. Scaling the angle too
+        // draws the heels together before the skis have straightened.
+        // The feet can slide together faster than a loaded edge releases.
+        // Let the boots lead on entry and the tips lead on release.
+        let spread = wedge * (1. + 0.25 * (1. - wedge));
+        let width = lerp(width, span, spread);
         let apart = ks * (width - gap.dot(left)) - cs * (gap_rate.dot(left));
         // The inside ski leads a little.
         let lead = ks * (-0.12 * sin(lean) - gap.dot(h))

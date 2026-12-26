@@ -47,6 +47,7 @@ impl Strap {
             return way;
         }
         for _ in 0..steps as usize {
+            let before = (self.tip - self.hand).normalize_or(DVec3::NEG_Y);
             self.hand += pull * h;
             self.velocity.y -= 9.81 * h;
             self.velocity += (pull - self.velocity) * (AIR * h).min(1.);
@@ -70,6 +71,10 @@ impl Strap {
                 let line = (tip - self.hand).normalize_or(DVec3::NEG_Y);
                 tip = self.hand + line * length;
             }
+            // A trapped grip can sit inside the chest proxy. Repeated
+            // corrections near that pivot must not launch the basket.
+            let way = (tip - self.hand).normalize_or(before);
+            tip = self.hand + super::plant::sweep(before, way, 15. * h) * length;
             self.velocity = ((tip - old) / h).clamp_length_max(60.);
             self.tip = tip;
         }

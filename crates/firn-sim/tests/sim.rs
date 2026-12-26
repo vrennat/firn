@@ -173,6 +173,51 @@ impl Terrain for Wood {
     }
 }
 
+#[test]
+fn a_head_on_rock_hit_catches_the_leading_end_before_the_boot() {
+    use firn_sim::test_hill::TestHill;
+    let hill = TestHill::default();
+    let mut stone = None;
+    hill.obstacles(-8., 90., 4., &mut |o| {
+        if o.kind == ObstacleKind::Rock {
+            stone = Some(*o);
+        }
+    });
+    let rock = stone.unwrap();
+    for switch in [false, true] {
+        for offset in [0.0, 1.75, -1.75] {
+            let spawn = Spawn {
+                x: rock.position.x + offset,
+                speed: 12.,
+                z: rock.position.z - 18.,
+                ..start()
+            };
+            let mut sim = Sim::new(&hill, spawn, Setup::default());
+            for tick in 0..2000 {
+                let input = if switch && (250..440).contains(&tick) {
+                    hold(Buttons::SWITCH)
+                } else {
+                    InputFrame::default()
+                };
+                sim.step(&hill, &input);
+                if sim.toppled().is_some() {
+                    break;
+                }
+            }
+            if offset == 0.0 {
+                let hit = sim.toppled().expect("skied through a rock");
+                let ski = &hit.feet[0];
+                assert_eq!(ski.pose.forward().z < 0.0, switch);
+                let space = rock.position.z - ski.pose.p.z - rock.radius;
+                assert!((0.40..1.).contains(&space), "boot clearance {space} m");
+            } else {
+                assert!(sim.toppled().is_none(), "offset {offset}, switch {switch}");
+                assert!(sim.skier.pelvis.pose.p.z > rock.position.z + 2.);
+            }
+        }
+    }
+}
+
 /// Square put another tester back 3 m above the tree that had just stopped them,
 /// facing it (run-02ef2 at 293.4 s).
 #[test]

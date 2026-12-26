@@ -150,6 +150,7 @@ pub struct Rail {
     along: Vec<DVec3>,
     /// Feet of its supports on the snow, and how far along each stands.
     pub posts: Vec<(f64, DVec3)>,
+    pub(crate) bars: Vec<([DVec3; 2], f64)>,
     lip: Lip,
     middle: DVec3,
     reach: f64,
@@ -322,7 +323,8 @@ impl Rail {
             kick: tan((plan.lip.kick + fmax(plan.legs[0].up, 0.0)).to_radians()),
             half: plan.lip.half,
         };
-        Self {
+        let mut rail = Self {
+            bars: Vec::new(),
             plan: plan.clone(),
             points,
             along: ways,
@@ -330,7 +332,13 @@ impl Rail {
             lip,
             middle,
             reach,
+        };
+        rail.bars = rail.structure();
+        for &([a, b], radius) in &rail.bars {
+            let far = a.distance(middle).max(b.distance(middle));
+            rail.reach = rail.reach.max(far + radius);
         }
+        rail
     }
 
     pub fn length(&self) -> f64 {

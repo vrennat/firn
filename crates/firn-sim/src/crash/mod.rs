@@ -349,11 +349,7 @@ impl Ragdoll {
 
     pub fn boot(&self, side: usize) -> Pose {
         let shank = self.bodies[SHANK[side]].pose;
-        let q = if self.attached[side] {
-            self.bodies[SKI + side].pose.q
-        } else {
-            shank.q
-        };
+        let q = self.boot_rotation(side);
         Pose::new(shank.point(-DVec3::Y * 0.215), q)
     }
 

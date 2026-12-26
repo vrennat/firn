@@ -65,9 +65,9 @@ pub struct CharacterTuning {
     /// how much it shakes, and how much farther it may open, rad.
     pub hem_wind: [f64; 3],
     pub ragdoll_blend_secs: f64,
-    /// The same after getting up, and how long the skier brushes snow off then.
+    /// Seconds to blend from the last pose on the way up into live steering.
     pub rise_blend_secs: f64,
-    pub brush_secs: f64,
+    /// Time to lose a full coating at cruising speed on firm snow.
     pub snow_cling_fade_secs: f64,
     pub micro_shake_scale: f64,
     pub breathing_hz: f64,

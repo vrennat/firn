@@ -146,10 +146,18 @@ impl Plant {
             }
         };
         let lift = hold.lift * (1. - hold.drag) * (1. - self.flick());
-        let dir = hold.previous.map_or(dir, |old| sweep(old, dir, dt));
+        let dir = hold.previous.map_or(dir, |old| sweep(old, dir, SWING * dt));
         let dir = clear_snow(grip, dir, normal, length + slide, &|x, z| {
             ground(x, z) + lift
         });
+        // When the skier lands upside down the ski normal can turn
+        // through half a circle. Let a spike dip into the snow until
+        // the wrist catches up rather than throwing it over the head.
+        let dir = if matches!(self, Self::Contact { .. }) {
+            dir
+        } else {
+            hold.previous.map_or(dir, |old| sweep(old, dir, 14. * dt))
+        };
         (grip + dir * slide, dir)
     }
 }
@@ -159,13 +167,38 @@ impl Plant {
 /// have all had their say. A fixed tip and the snow still take precedence.
 const SWING: f64 = 9.0;
 
-fn sweep(old: DVec3, target: DVec3, dt: f64) -> DVec3 {
+/// During a get-up a low hand can sweep the shaft through almost half a
+/// turn. Turn the basket around the hand on the snow. A three-dimensional
+/// blend between opposite grips can instead lift it right over the head.
+pub(super) fn brace(
+    grip: DVec3,
+    last: DVec3,
+    away: DVec3,
+    length: f64,
+    ground: &dyn Fn(f64, f64) -> f64,
+    rise: f64,
+    dt: f64,
+) -> DVec3 {
+    // A ski can still be inverted or detached. Read the slope under the glove.
+    let h = |x, z| ground(grip.x + x, grip.z + z);
+    let up = DVec3::new(h(-0.13, 0.) - h(0.13, 0.), 0.26, h(0., -0.13) - h(0., 0.13)).normalize();
+    let tangent = |v: DVec3| v.reject_from(up);
+    let from = tangent(last).normalize_or(up.any_orthonormal_vector());
+    let to = tangent(away).normalize_or(from);
+    let yaw = up.dot(from.cross(to)).atan2(from.dot(to));
+    let rate = 2.5 + 4.5 * smoothstep(0.22, 0.74, rise);
+    let along = DQuat::from_axis_angle(up, yaw.clamp(-rate * dt, rate * dt)) * from;
+    let pole = touch(grip, up, along, length, ground);
+    sweep(last, pole, 12. * dt)
+}
+
+pub(super) fn sweep(old: DVec3, target: DVec3, angle: f64) -> DVec3 {
     let turn = old.angle_between(target);
-    if turn <= SWING * dt {
+    if turn <= angle {
         return target;
     }
     let arc = DQuat::from_rotation_arc(old, target);
-    DQuat::IDENTITY.slerp(arc, SWING * dt / turn) * old
+    DQuat::IDENTITY.slerp(arc, angle / turn) * old
 }
 
 /// Swings a rigid pole up from straight down toward `out` until its tip is on
@@ -191,7 +224,7 @@ fn touch(
     high
 }
 
-fn clear_snow(
+pub(super) fn clear_snow(
     grip: DVec3,
     dir: DVec3,
     normal: DVec3,
@@ -227,4 +260,26 @@ fn clear_snow(
         }
     }
     high
+}
+
+#[test]
+fn braced_pole_sweeps_the_slope_when_the_grip_reverses() {
+    let up = DVec3::new(0., 1., 0.5).normalize();
+    let ground = |_: f64, z: f64| -0.5 * z;
+    let grip = up * 0.37;
+    let length = 1.23;
+    let mut dir = touch(grip, up, DVec3::X, length, &ground);
+    for hz in [30., 60., 120.] {
+        let dt = 1. / hz;
+        for frame in 0..hz as usize {
+            let rise = frame as f64 * dt;
+            let new = brace(grip, dir, -DVec3::X, length, &ground, rise, dt);
+            let tip = grip + length * new;
+            assert!((tip.y - ground(tip.x, tip.z)).abs() < 0.001);
+            assert!(dir.angle_between(new) <= 12. * dt + 1e-6);
+            dir = new;
+        }
+        assert!(dir.x < -0.9);
+        dir = touch(grip, up, DVec3::X, length, &ground);
+    }
 }

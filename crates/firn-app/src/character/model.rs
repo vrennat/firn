@@ -74,6 +74,7 @@ impl Model {
         let block = (at - pose.origin).as_vec3();
         pose.bones.push(Mat4::from_translation(block) * spin);
         pose.snow_cling = 0.;
+        pose.packed_snow = 0.;
         Shown {
             pose,
             look: *look,

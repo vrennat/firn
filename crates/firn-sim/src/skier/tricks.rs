@@ -139,7 +139,9 @@ impl Default for TrickTuning {
             ahead: 0.25,
             hop: 0.5,
             throw: 0.35,
-            plan: [[0.2, 1.0, 4.8], [0.45, 1.0, 3.6], [0.2, 1.17, 3.7]],
+            // Leave room to open up on long backflips. Shorter jumps
+            // still need a quick throw to get the skis back underneath.
+            plan: [[0.2, 1.0, 4.8], [0.64, 0.85, 3.4], [0.2, 1.17, 3.7]],
             fastest: [7.0, 7.5],
             tight: [4.2, 20.0],
             due: [0.2, 0.9, 6.3],
@@ -566,6 +568,10 @@ impl Tricks {
     /// Riding tails first, after the skis have come round.
     pub fn in_switch(&self) -> bool {
         self.switch && !self.on && self.pivot.is_none()
+    }
+
+    pub(crate) fn landing(&self) -> bool {
+        self.down.is_some()
     }
 
     /// The sign from the skier's right to the right of the path.

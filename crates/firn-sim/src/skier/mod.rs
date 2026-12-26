@@ -184,6 +184,31 @@ impl Skier {
         sum / self.mass()
     }
 
+    /// A leading shovel (tail in switch) can catch before the boot does.
+    /// Only the speed into the surface matters when brushing past it.
+    pub(crate) fn catches_ski(&self, obstacle: &crate::terrain::Obstacle, bump: f64) -> bool {
+        let [low, high] = obstacle.axis();
+        self.feet.iter().zip(&self.skis).any(|(foot, ski)| {
+            let along = foot.velocity.dot(foot.pose.forward());
+            if along.abs() < bump {
+                return false;
+            }
+            let shape = &ski.shape;
+            let ends = if along > 0.0 {
+                [shape.wide_tip, shape.tip()]
+            } else {
+                [-shape.wide_tail, shape.tail()]
+            };
+            ends.into_iter().any(|z| {
+                let p = foot.pose.point(DVec3::new(0., shape.base(z), z));
+                let d = p - low.with_y(p.y.clamp(low.y, high.y));
+                let radius = obstacle.radius + shape.half_width(z);
+                d.length_squared() < radius * radius
+                    && -foot.velocity_at(p).dot(d) > bump * d.length()
+            })
+        })
+    }
+
     pub fn ankle(&self, i: usize) -> DVec3 {
         self.feet[i].pose.point(ANKLE)
     }
@@ -298,6 +323,20 @@ impl Skier {
         // pelvis up with the heavy upper body.
         let given = on_pelvis.1 - (at - self.pelvis.com()).cross(pull);
         let bend = given * drive.grounded - drive.pelvis;
+        // At touchdown the hips can slow much faster than the shoulders.
+        // Brace against further folding from 20 to 52 degrees. This internal
+        // damper takes energy out of the bend without righting the skier or
+        // resisting a twist, a whole-body flip or opening back up.
+        let bend = if self.tricks.landing() {
+            let hip = self.pelvis.pose.up();
+            let chest = self.upper.pose.up();
+            let axis = hip.cross(chest);
+            let closing = (self.upper.spin - self.pelvis.spin).dot(axis);
+            let brace = smoothstep(0.94, 0.61, hip.dot(chest));
+            bend - axis * (2.0 * self.tune.waist_servo[1] * brace * fmax(0.0, closing))
+        } else {
+            bend
+        };
         let bend = bend.clamp_length_max(self.tune.waist_torque);
         let on_upper = (pull, bend + (at - self.upper.com()).cross(pull));
         on_pelvis.0 -= pull;
@@ -380,6 +419,7 @@ impl Skier {
         }
         self.grind = grind;
         boots::contact(&mut self.feet, dt);
+        boots::edges(&mut self.feet, &self.skis, dt);
         let (tip, pull) = drive.pole;
         self.poles += pull;
         let twist = (tip - self.upper.com()).cross(pull);

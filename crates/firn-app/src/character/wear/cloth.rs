@@ -717,7 +717,13 @@ impl Surface {
                     node.slot as u8,
                     (node.snow.clamp(0., 1.) * 255.) as u8,
                     u8::from(under_lens),
-                    0,
+                    if (Bone::SkiL0 as u8..=Bone::SkiL6 as u8).contains(&joints[0]) {
+                        1
+                    } else if (Bone::SkiR0 as u8..=Bone::SkiR6 as u8).contains(&joints[0]) {
+                        2
+                    } else {
+                        0
+                    },
                 ],
                 joints,
                 weights,

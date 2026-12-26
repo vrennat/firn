@@ -34,7 +34,7 @@ pub enum ObstacleKind {
     Rock,
 }
 
-/// Something solid. Trees are vertical cylinders, rocks are spheres.
+/// Something solid. Trunks and boulders have a vertical axis.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Obstacle {
     pub kind: ObstacleKind,
@@ -56,6 +56,17 @@ impl Obstacle {
     /// Whether it is a whole tree or rock, to be drawn where it stands.
     pub fn is_whole(&self) -> bool {
         self.variant != Self::PART
+    }
+
+    /// Centre line of the rounded volume. The tall boulder has a snow cap
+    /// 1.35 radii above its centre. Scenery built of spheres keeps each one.
+    pub(crate) fn axis(&self) -> [DVec3; 2] {
+        let rise = match self.kind {
+            ObstacleKind::Tree => self.height,
+            ObstacleKind::Rock if self.is_whole() && self.variant % 3 == 1 => 0.35 * self.radius,
+            ObstacleKind::Rock => 0.,
+        };
+        [self.position, self.position + DVec3::Y * rise]
     }
 }
 

@@ -4,7 +4,7 @@ use crate::ride::Ride;
 use firn_sim::{
     crash::trial::between,
     input::{Buttons, InputFrame},
-    sim::Spawn,
+    sim::{Sim, Spawn},
     skier::{ANKLE, Grab},
     snapshot::{SimEvent, SkierMode},
     terrain::Terrain,
@@ -12,16 +12,37 @@ use firn_sim::{
 };
 use firn_world::{
     World,
-    park::stunt::{Stunt, attempt},
+    park::{
+        Track,
+        stunt::{Robot, Stunt, attempt},
+    },
 };
 use glam::DVec3;
+use std::sync::LazyLock;
 
 const DT: f64 = 1. / 60.;
 
-#[test]
-fn held_grabs_keep_knees_in_order_and_bindings_closed_through_touchdown() {
+static PARK: LazyLock<World> = LazyLock::new(|| {
     let mut park = World::build(firn_world::mountain("park").unwrap()).unwrap();
     park.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+    park
+});
+
+fn jump(name: &str) -> (&'static Track, usize) {
+    PARK.park()
+        .unwrap()
+        .tracks()
+        .iter()
+        .find_map(|track| {
+            let i = track.features().iter().position(|f| f.name == name)?;
+            Some((track, i))
+        })
+        .unwrap_or_else(|| panic!("missing jump {name}"))
+}
+
+#[test]
+fn held_grabs_keep_knees_in_order_and_bindings_closed_through_touchdown() {
+    let park = &*PARK;
     let view = AnimView {
         dt: DT,
         look_ahead: None,
@@ -32,16 +53,7 @@ fn held_grabs_keep_knees_in_order_and_bindings_closed_through_touchdown() {
         ("Extra large table", Grab::TruckDriver, 1.35, 0.),
         ("Extra large table", Grab::Mute, 1.20, -1.),
     ] {
-        let (track, index) = park
-            .park()
-            .unwrap()
-            .tracks()
-            .iter()
-            .find_map(|track| {
-                let i = track.features().iter().position(|f| f.name == feature)?;
-                Some((track, i))
-            })
-            .unwrap();
+        let (track, index) = jump(feature);
         let trick = Stunt {
             pop: true,
             pace: 1.,
@@ -55,7 +67,7 @@ fn held_grabs_keep_knees_in_order_and_bindings_closed_through_touchdown() {
         let mut frames = 0;
         let mut held = 0;
         let mut landed = 0;
-        let told = attempt(&park, track, index, &trick, |s| {
+        let told = attempt(park, track, index, &trick, |s| {
             if s.time < frames as f64 * DT {
                 return;
             }
@@ -107,7 +119,202 @@ fn held_grabs_keep_knees_in_order_and_bindings_closed_through_touchdown() {
 }
 
 #[test]
+fn switching_from_safety_to_mute_releases_the_first_boot() {
+    let park = &*PARK;
+    let view = AnimView {
+        dt: DT,
+        look_ahead: None,
+        ground: &|x, z| park.height(x, z),
+    };
+    let trick = Stunt {
+        pop: true,
+        pace: 1.3,
+        push: 0.05,
+        ..Default::default()
+    };
+    let (track, index) = jump("Big air");
+    let mut robot = Robot::new(track, index, trick);
+    let mut sim = Sim::new(park, robot.spawn(track, index), Default::default());
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut takeoff = None;
+    let (mut safety, mut mute) = (0, 0);
+    for frame in 1..200 {
+        while sim.snapshot().time < frame as f64 * DT {
+            let s = sim.snapshot();
+            let mut input = robot.drive(s);
+            if s.mode == SkierMode::Airborne {
+                let t = s.time - *takeoff.get_or_insert(s.time);
+                let stick = |lo, hi| -f64::from((lo..hi).contains(&t));
+                input = InputFrame::default().with_body(stick(0.15, 0.81), stick(0.84, 1.44));
+            }
+            sim.step(park, &input);
+        }
+        let s = sim.snapshot();
+        let pose = anim.update(s, &view);
+        safety += usize::from(s.trick.grab == Some(Grab::Safety));
+        if s.trick.grab != Some(Grab::Mute) {
+            continue;
+        }
+        mute += 1;
+        if mute > 24 {
+            let skel = anim.skeleton();
+            let p = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+            let up = skel.world_bone_rotation(Bone::Pelvis, &pose.bones) * DVec3::Y;
+            let lift = (p(Bone::BootL) - p(Bone::BootR)).dot(up);
+            let gap = p(Bone::HandR).distance(p(Bone::BootR));
+            assert!(
+                lift > 0.06 && gap > 0.23,
+                "frame {frame}, lift {lift}, gap {gap}"
+            );
+        }
+    }
+    assert!(safety > 24 && mute > 30, "{safety} safety, {mute} mute");
+}
+
+#[test]
+fn knees_do_not_cross_as_a_failed_backflip_goes_into_a_fall() {
+    let park = &*PARK;
+    let view = AnimView {
+        dt: DT,
+        look_ahead: None,
+        ground: &|x, z| park.height(x, z),
+    };
+    let trick = Stunt {
+        pop: true,
+        pace: 1.,
+        push: 0.05,
+        until: 1.38,
+        flip: -1.,
+        ..Default::default()
+    };
+    let (track, index) = jump("Large table");
+    let mut robot = Robot::new(track, index, trick);
+    let mut sim = Sim::new(park, robot.spawn(track, index), Default::default());
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut down = 0;
+    for frame in 1..240 {
+        while sim.snapshot().time < frame as f64 * DT {
+            let input = robot.drive(sim.snapshot());
+            sim.step(park, &input);
+        }
+        let s = sim.snapshot();
+        let pose = anim.update(s, &view);
+        let skel = anim.skeleton();
+        let p = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+        let left = skel.world_bone_rotation(Bone::Pelvis, &pose.bones) * DVec3::X;
+        let gap = (p(Bone::ShankL) - p(Bone::ShankR)).dot(left);
+        assert!(gap > 0.12, "knees {gap} m apart on frame {frame}");
+        down += usize::from(s.mode == SkierMode::Crashed);
+    }
+    assert!(down > 20, "did not fall");
+}
+
+#[test]
+fn the_helmet_clears_both_knees_in_a_front_flip() {
+    let park = &*PARK;
+    let view = AnimView {
+        dt: DT,
+        look_ahead: None,
+        ground: &|x, z| park.height(x, z),
+    };
+    let trick = Stunt {
+        pop: true,
+        pace: 1.,
+        push: 0.05,
+        until: 1.2,
+        flip: 1.,
+        ..Default::default()
+    };
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let (mut frames, mut inverted) = (0, 0);
+    let (track, index) = jump("Large table");
+    attempt(park, track, index, &trick, |s| {
+        if s.time < frames as f64 * DT {
+            return;
+        }
+        frames += 1;
+        let pose = anim.update(s, &view);
+        if s.mode != SkierMode::Airborne {
+            return;
+        }
+        let skel = anim.skeleton();
+        let p = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+        let q = skel.world_bone_rotation(Bone::Head, &pose.bones);
+        let head = p(Bone::Head) + q * DVec3::new(0., 0.092, 0.023);
+        inverted += usize::from(s.pelvis.up().y < 0.);
+        for knee in [Bone::ShankL, Bone::ShankR] {
+            let gap = p(knee).distance(head);
+            assert!(gap > 0.22, "helmet to knee {gap} m at frame {frames}");
+        }
+    });
+    assert!(inverted > 10);
+}
+
+#[test]
+fn dragging_a_pole_in_a_hard_stop_keeps_the_shaft_outside_the_shin() {
+    for (sign, pole, knee, boot) in [
+        (1., Bone::PoleL, Bone::ShankL, Bone::BootL),
+        (-1., Bone::PoleR, Bone::ShankR, Bone::BootR),
+    ] {
+        let mut ride = Ride::real_test_hill(
+            Lane::Groomed,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        ride.restart(Some(Spawn {
+            x: Lane::Groomed.centre(),
+            z: 478.,
+            speed: 12.,
+            heading: DVec3::Z,
+        }));
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut dragging = 0;
+        for frame in 0..160 {
+            let s = ride.advance_driven(
+                DT,
+                |r| {
+                    let t = r.snapshot().time;
+                    let brake = f64::from((0.45..2.3).contains(&t));
+                    let steer = sign * f64::from((0.55..2.3).contains(&t));
+                    InputFrame::from_axes(steer, 0., 0., brake, Buttons::default())
+                },
+                |_| {},
+            );
+            let pose = anim.update(
+                &s,
+                &AnimView {
+                    dt: DT,
+                    look_ahead: None,
+                    ground: &|x, z| ride.hill.height(x, z),
+                },
+            );
+            assert_ne!(s.mode, SkierMode::Crashed);
+            dragging += usize::from(-s.control.pole * sign > 0.5);
+            let skel = anim.skeleton();
+            let p = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+            let q = skel.world_bone_rotation(pole, &pose.bones);
+            let tip = p(pole) - q * DVec3::Y * skel.pole_len;
+            let gap = between([p(pole), tip], [p(knee), p(boot)]);
+            assert!(gap > 0.105, "{pole:?} shaft {gap} m from shin at {frame}");
+        }
+        assert!(dragging > 10, "{pole:?} dragged for {dragging} frames");
+    }
+}
+
+#[test]
 fn getting_up_while_sliding_keeps_the_skis_with_the_feet() {
+    check_get_up(1.23, true);
+}
+
+#[test]
+fn getting_up_after_both_bindings_release_is_continuous() {
+    check_get_up(0., false);
+}
+
+/// The centre hit ejects both skis. A glancing hit leaves us sliding
+/// across the piste on attached skis when we start getting back up.
+fn check_get_up(offset: f64, sliding: bool) {
     let mut ride = Ride::real_test_hill(
         Lane::Groomed,
         Default::default(),
@@ -115,7 +322,7 @@ fn getting_up_while_sliding_keeps_the_skis_with_the_feet() {
         Default::default(),
     );
     ride.restart(Some(Spawn {
-        x: -8. + 5. * (4. * 2.4_f64).sin(),
+        x: -8. + 5. * (4. * 2.4_f64).sin() + offset,
         z: 72.,
         speed: 12.,
         heading: DVec3::Z,
@@ -123,8 +330,11 @@ fn getting_up_while_sliding_keeps_the_skis_with_the_feet() {
     let mut anim = Animator::new(&CharacterTuning::default());
     let mut hit = None;
     let mut last: Option<[glam::DQuat; 2]> = None;
+    let mut last_poles: Option<[DVec3; 2]> = None;
     let mut back = None;
-    for frame in 0..265 {
+    let mut released = [false; 2];
+    let mut fetching = 0;
+    for frame in 0..320 {
         let s = ride.advance_driven(
             DT,
             |r| {
@@ -149,10 +359,40 @@ fn getting_up_while_sliding_keeps_the_skis_with_the_feet() {
         );
         let skel = anim.skeleton();
         let skis = [Bone::SkiL3, Bone::SkiR3].map(|b| skel.world_bone_rotation(b, &pose.bones));
+        let poles = [Bone::PoleL, Bone::PoleR]
+            .map(|b| skel.world_bone_rotation(b, &pose.bones) * DVec3::NEG_Y);
+        if s.mode == SkierMode::Crashed {
+            for (off, ski) in released.iter_mut().zip(&s.skis) {
+                *off |= !ski.attached;
+            }
+        }
+        for (i, ski) in s.skis.iter().enumerate() {
+            if ski.attached || s.rise == 0. {
+                assert_eq!(pose.retrieving[i], 0.);
+            } else if (0.22..0.48).contains(&s.rise) {
+                assert_eq!(pose.retrieving[i], 1., "visible retrieval at {frame}");
+                fetching += 1;
+            }
+        }
         if s.events.contains(&SimEvent::BackUp) {
-            assert!(s.velocity.length() > 1.);
+            assert_eq!(released, [!sliding; 2]);
+            assert_eq!(fetching > 0, !sliding);
+            assert_eq!(s.velocity.length() > 1., sliding);
             back = Some(frame);
         }
+        if (s.rise > 0. || back.is_some())
+            && let Some(old) = last_poles
+        {
+            for (i, way) in poles.iter().enumerate() {
+                let turn = way.angle_between(old[i]);
+                assert!(
+                    turn < DT * 15.1,
+                    "pole {i} jumped {:.1} degrees on frame {frame}",
+                    turn.to_degrees()
+                );
+            }
+        }
+        last_poles = Some(poles);
         if (s.rise > 0. || back.is_some())
             && let Some(previous) = last
         {
@@ -171,7 +411,7 @@ fn getting_up_while_sliding_keeps_the_skis_with_the_feet() {
             }
         }
         last = Some(skis);
-        if back.is_some_and(|f| frame - f > 20) {
+        if back.is_some_and(|f| frame - f > 30) {
             return;
         }
     }

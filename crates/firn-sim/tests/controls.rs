@@ -30,6 +30,87 @@ fn glide(hill: &Plane, ski: SkiPreset) -> Sim {
 }
 
 #[test]
+fn the_shovels_cannot_pass_through_each_other_on_compression() {
+    let hill = TestHill::default();
+    for ski in SkiPreset::ALL {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                x: Lane::Drop.centre(),
+                z: 199.,
+                heading: DVec3::Z,
+                speed: 16.,
+            },
+            Setup {
+                ski,
+                ..Setup::default()
+            },
+        );
+        let mut least = f64::INFINITY;
+        let mut flew = false;
+        for _ in 0..3000 {
+            sim.step(&hill, &InputFrame::default());
+            flew |= sim.snapshot().mode == SkierMode::Airborne;
+            let [a, b] = [0, 1].map(|i| {
+                let board = &sim.skier.skis[i];
+                let z = board.shape.wide_tip;
+                let x = [-1., 1.][i] * board.shape.half_width(z);
+                sim.skier.feet[i]
+                    .pose
+                    .point(DVec3::new(x, board.deflection(z).0, z))
+            });
+            least = least.min(a.x - b.x);
+        }
+        assert!(flew && sim.snapshot().mode == SkierMode::Skiing);
+        assert!((0.0..0.05).contains(&least), "{ski:?} gap {least} m");
+    }
+}
+
+#[test]
+fn the_shovels_stay_apart_as_a_wedge_opens_and_closes() {
+    let hill = TestHill::default();
+    for ski in SkiPreset::ALL {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                x: Lane::Groomed.centre(),
+                z: 478.,
+                heading: DVec3::Z,
+                speed: 12.,
+            },
+            Setup {
+                ski,
+                ..Default::default()
+            },
+        );
+        let mut closest = [f64::INFINITY; 2];
+        for frame in 0..4200 {
+            let braking = (500..3500).contains(&frame);
+            let input = InputFrame::from_axes(0., 0., 0., f64::from(braking), Buttons::default());
+            sim.step(&hill, &input);
+            let s = &sim.skier;
+            let shape = &s.skis[0].shape;
+            // Inside edges on the curved end, in the plane across the run.
+            for back in [0.01, 0.04, 0.08, 0.13] {
+                let z = shape.tip() - back;
+                let [a, b] = [0, 1].map(|i| {
+                    let x = if i == 0 { -1. } else { 1. } * shape.half_width(z);
+                    s.feet[i].pose.point(DVec3::new(x, shape.base(z), z))
+                });
+                let gap = &mut closest[usize::from(frame >= 3500)];
+                *gap = gap.min(a.x - b.x);
+            }
+        }
+        assert!(sim.fall().is_none());
+        eprintln!("{ski:?} inside edge gaps during braking and release {closest:?}");
+        assert!(
+            closest.into_iter().all(|d| d > 0. && d < 0.15),
+            "{ski:?} {closest:?}"
+        );
+    }
+}
+
+#[test]
 fn triggers_change_pressure_then_hold_a_different_height() {
     let hill = Plane::preset(15., SnowPreset::FirmGroomed);
     // The left trigger comes on over 0.3 s, so that a tap does not throw the skis.

@@ -30,7 +30,6 @@
     hem_wind: (0.016, 1.6, 0.16),
     ragdoll_blend_secs: 0.15,
     rise_blend_secs: 0.4,
-    brush_secs: 1.6,
     snow_cling_fade_secs: 20.0,
     micro_shake_scale: 0.0035,
     breathing_hz: 0.34,
@@ -72,20 +71,24 @@
             hands: (0.27, -0.10, 0.30), poles: (0.22, 0.45, 0.85),
         ),
         flip: (
-            boots: (-0.02, 0.36, -0.02), tips: 0.06, hips: (0.07, 0.03), fold: 0.95,
-            hands: (0.27, -0.33, 0.34), poles: (0.24, 0.40, 0.88),
+            // Keep the knees up but leave room for the helmet and goggles
+            // as the skier looks for the landing.
+            boots: (-0.02, 0.32, -0.04), tips: 0.06, hips: (0.07, 0.03), fold: 0.53,
+            hands: (0.44, -0.32, 0.34), poles: (0.39, 0.40, 0.88),
         ),
         turning: (full: (5.0, 4.5), wind: 0.45, lead: 0.22, eyes: (0.95, 1.9), wobble: 0.9),
         grabs: (
+            // Grab the outside edge behind the heel. Bring the knee up with
+            // room below the helmet and swing the shaft past the cuff.
             safety: (
-                hold: (0.1, -0.06, -0.05),
+                hold: (0.088, -0.115, -0.386),
                 first: (
-                    stance: (boots: (-0.022, 0.318, -0.076), tips: 0.188, hips: (0.106, 0.015), fold: 1.027, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
-                    turn: 0.066, cross: 0.011, lift: 0.063, twist: 0.245, lean: 0.288,
+                    stance: (boots: (0.01, 0.265, 0.016), tips: -0.40, hips: (0.106, 0.015), fold: 0.73, hands: (0.3, -0.25, 0.4), poles: (0.96, 0.23, 0.05)),
+                    turn: 0.103, cross: 0.0, lift: 0.112, twist: 0.17, lean: 0.322,
                 ),
                 full: (
-                    stance: (boots: (-0.010, 0.380, -0.023), tips: 0.235, hips: (0.078, -0.012), fold: 0.910, hands: (0.3, -0.25, 0.4), poles: (0.25, 0.45, 0.8)),
-                    turn: -0.178, cross: -0.025, lift: 0.064, twist: 0.081, lean: 0.396,
+                    stance: (boots: (0.01, 0.315, 0.057), tips: -0.40, hips: (0.078, -0.012), fold: 0.67, hands: (0.3, -0.25, 0.4), poles: (0.96, 0.23, 0.05)),
+                    turn: -0.079, cross: -0.025, lift: 0.124, twist: 0.076, lean: 0.365,
                 ),
             ),
             mute: (

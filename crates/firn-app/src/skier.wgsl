@@ -23,6 +23,7 @@ struct Skier {
     origin: vec4f,
     // Opacity, airspeed, snow from a fall, wearer of the camera.
     state: vec4f,
+    visibility: vec4f,
     bones: array<array<vec4f, 2>, 96>,
     table: array<Material, 31>
 }
@@ -49,7 +50,9 @@ struct Body {
     @location(4) @interpolate(perspective, centroid) edge: vec4f,
     // Light from around, readiness for snow, squeeze at a joint, under lens.
     @location(5) @interpolate(perspective, centroid) state: vec4f,
-    @location(6) @interpolate(flat) slot: u32
+    @location(6) @interpolate(flat) slot: u32,
+    @location(7) @interpolate(perspective, centroid) ledge: f32,
+    @location(8) @interpolate(flat) visible: f32
 }
 
 fn turned(q: vec4f, v: vec3f) -> vec3f {
@@ -75,13 +78,13 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
     return Body(onScreen(p), p, turned(real, n.xyz), pos, cloth, edge * vec4f(.25, .25, .25, 1.),
-        vec4f(n.w, f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x);
+        vec4f(n.w, f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w]);
 }
 
 // Fades by leaving out samples, so that nothing has to be sorted.
 fn veil(t: Body) -> u32 {
     let at = t.pos;
-    var solid = skier.state.x;
+    var solid = skier.state.x * t.visible;
     let worn = frame.look.x * skier.state.w;
     if worn > 0. {
         let visible = (1. - smoothstep(.1, .65, t.state.w)) * smoothstep(.13, .25, length(t.p));
@@ -463,23 +466,57 @@ struct Shade {
         dye *= .72 + .56 * mix(.5, strand, saturate(1.5 - w * 500.));
     }
 
-    // Snow lies where it can: powder spray cakes boots and shins most and the
-    // upper body half as much, a tumble all of it. Boots stand at a height of 0.
-    let sprayBias = mix(1.1 - .6 * smoothstep(.3, 1.15, t.bind.y), 1., skier.state.z);
-    let load = skier.origin.w * t.state.y * sprayBias;
+    // Powder spray recoats the cuffs even after the packed snow on the
+    // shoulders wears off. A fall can reach the whole body.
+    let cuff = 1.15 - .76 * smoothstep(.22, 1.05, t.bind.y);
+    // Sliding presses snow into the weave even on vertical cloth. Leave
+    // hard shells, lenses and bare skin at their own retention.
+    let cloth = weave == SHELL || weave == NYLON || weave == KNIT || weave == FLEECE;
+    let pressed = mix(t.state.y, sqrt(t.state.y), select(.0, .86, cloth));
+    let load = max(t.state.y * skier.origin.w * cuff, pressed * skier.state.z);
     var snow = 0.;
-    var lump = 1.;
+    var thick = 0.;
+    var snowBlend = 0.;
+    var gran = vec3f(0.);
     if load > .004 {
         let s = t.bind;
-        let clump = .55 * grain(s * 46.) + .29 * grain(s * 105. + 7.) + .16 * grain(s * 240.);
-        let lie = .50 + .52 * n.y + .18 * (1. - hollow) + .12 * (1. - open);
+        let macroC = grain(s * 9.5 + vec3f(2.1, .0, 5.3));
+        let medC = grain(s * 24. + vec3f(macroC * 1.5, macroC * 1.1, 7.2));
+        let fineC = grain(s * 78. + vec3f(medC * 1.3, 3.7, macroC));
+        let clump = .43 * macroC + .34 * medC + .23 * fineC;
+        let seamTrap = select(0., exp(-seam * 160.) * .34, m.seam > 0.);
+        // Keep the mask in the garment's rest pose. A sleeve keeps the same
+        // patch when the elbow straightens or turns over in a fall.
+        let foldTrap = (1. - open) * .24;
+        let upLedge = smoothstep(-.18, .75, t.ledge) * .46;
+        let lie = .31 + upLedge + foldTrap + seamTrap + .18 * skier.state.z;
         let want = saturate(load * lie * 1.35);
-        let deep = smoothstep(.70 - .62 * want, .82 - .62 * want, clump) * smoothstep(.02, .22, want);
-        let dust = .30 * smoothstep(.0, .6, want) * smoothstep(.42, .78, grain(s * 330.));
-        snow = saturate(max(deep, dust));
-        // Thin at its rim, high in its middle.
-        lump = smoothstep(.70 - .62 * want, 1.05 - .62 * want, clump);
-        n = normalize(mix(n, flat_n + (vec3f(grain(s * 70.), grain(s * 70. + 9.), grain(s * 70. + 21.)) - .5) * .9, deep * .8));
+        // Thick organic snow patches + delicate frosty powder dusting in seams/cuffs.
+        let thresh = .73 - .61 * want;
+        let patchMask = smoothstep(thresh, thresh + .14, clump) * smoothstep(.03, .20, want);
+        let frost = .36 * smoothstep(.02, .45, want) * smoothstep(.48, .84, medC * .6 + fineC * .4)
+            * (.45 + .55 * saturate(upLedge + seamTrap + foldTrap));
+        snow = saturate(max(patchMask, frost));
+        thick = smoothstep(thresh, thresh + .34, clump) * patchMask;
+        snowBlend = saturate(patchMask * .85 + frost * .35);
+        // Subtle damp darkened shell border right around thick snow clumps on woven cloth.
+        let dampRim = smoothstep(.01, .16, patchMask) * (1. - smoothstep(.25, .62, patchMask))
+            * select(0., 1., weave == SHELL || weave == NYLON || weave == KNIT || weave == FLEECE);
+        dye *= 1. - .24 * dampRim;
+        gloss = max(gloss, .34 * dampRim);
+        gran = (vec3f(grain(s * 120.), grain(s * 120. + 11.), grain(s * 120. + 23.)) - .5) * .32;
+    }
+    // Screen-space 3D bevel normal for caked snow patches (derivatives in uniform control flow).
+    let tx = dpdx(thick);
+    let ty = dpdy(thick);
+    var snowN = n;
+    if snowBlend > .001 {
+        let r1 = cross(dy, flat_n);
+        let r2 = cross(flat_n, dx);
+        let det = dot(dx, r1);
+        let snowSlope = (r1 * tx + r2 * ty) * sign(det) / max(abs(det), 1e-12);
+        let clampedSlope = snowSlope * min(1., 1.8 / max(length(snowSlope), 1e-4)) * .018;
+        snowN = normalize(mix(n, normalize(flat_n - clampedSlope + gran * (.35 + .65 * thick)), snowBlend));
     }
     // Only fresh snow is as white as that: white plastic keeps its shape.
     let bright = max(dye.x, max(dye.y, dye.z));
@@ -511,7 +548,7 @@ struct Shade {
         let glare = pow(saturate(dot(r, sun)), 900.) * 14. + pow(saturate(dot(r, sun)), 60.) * .55;
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;
-        c = mix(c, clinging(n, lit, open * svf, lump) + vec3f(.86, .92, .98) * lampLight * .6, snow);
+        c = mix(c, clinging(snowN, lit, open * svf, thick) + vec3f(.86, .92, .98) * lampLight * .6, snow);
         return Shade(vec4f(air(t.p, c), 0.), veil(t));
     }
 
@@ -547,6 +584,6 @@ struct Shade {
     // Light caught in the pile of cloth at a slant.
     let fuzz = m.sheen * pow(1. - ndv, 3.);
     c += mix(dye, vec3f(.6, .75, 1.), .45) * fuzz * (fill + .35 * frame.direct.rgb * lit * saturate(ndl + .5) + .3 * lampLight);
-    c = mix(c, clinging(n, lit, open * svf, lump) + vec3f(.86, .92, .98) * lampLight * .6, snow);
+    c = mix(c, clinging(snowN, lit, open * svf, thick) + vec3f(.86, .92, .98) * lampLight * .6, snow);
     return Shade(vec4f(air(t.p, c), 0.), veil(t));
 }

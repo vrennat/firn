@@ -415,6 +415,50 @@ fn ragdoll_blends_smoothly_and_detached_ski_moves_independently() {
 }
 
 #[test]
+fn getting_up_keeps_packed_snow_through_the_first_turns() {
+    for fps in [30, 60, 120] {
+        let dt = 1. / f64::from(fps);
+        let view = AnimView {
+            look_ahead: None,
+            ground: &|_, _| 0.,
+            dt,
+        };
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut s = Snapshot {
+            mode: SkierMode::Crashed,
+            velocity: DVec3::Z * 12.,
+            ..Snapshot::default()
+        };
+        s.events.push(SimEvent::Crash { energy: 12000. });
+        for frame in 0..(5 * fps) {
+            s.tick += 1;
+            s.time += dt;
+            if frame == 2 * fps {
+                s.events.push(SimEvent::BackUp);
+                s.mode = SkierMode::Skiing;
+            }
+            s.rise = if (fps..2 * fps).contains(&frame) {
+                f64::from(frame - fps) * dt
+            } else {
+                0.
+            };
+            let cling = anim.update(&s, &view).snow_cling;
+            s.events.clear();
+            if frame == fps {
+                assert!(cling > 0.95);
+            } else if frame == 4 * fps {
+                assert!(
+                    (0.72..0.96).contains(&cling),
+                    "{fps} fps, two seconds up: {cling}"
+                );
+            }
+        }
+        s.events.push(SimEvent::Restart);
+        assert_eq!(anim.update(&s, &view).snow_cling, 0.);
+    }
+}
+
+#[test]
 fn snow_cling_rises_on_crash_and_powder_then_fades_over_20s() {
     let tuning = CharacterTuning::default();
     let mut anim = Animator::new(&tuning);
@@ -479,6 +523,7 @@ fn snow_cling_rises_on_crash_and_powder_then_fades_over_20s() {
     );
 
     // 3. Firm skiing fades snow cling back to ~0 over ~20 seconds.
+    snap.velocity = DVec3::Z * 18.;
     snap.mode = SkierMode::Skiing;
     for s in &mut snap.skis {
         s.surface = SurfaceKind::Groomed;

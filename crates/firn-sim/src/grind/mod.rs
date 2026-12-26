@@ -12,6 +12,7 @@
 mod contact;
 mod rail;
 mod stance;
+mod structure;
 mod tuning;
 
 use glam::DVec3;
@@ -213,6 +214,14 @@ impl Grind {
         self.load[0] + self.load[1] > 20.0
     }
 
+    pub(crate) fn contact_normal(&self) -> Option<DVec3> {
+        self.touching().then_some(self.frame.up)
+    }
+
+    pub(crate) fn lost(&self) -> bool {
+        self.mode == Mode::Away && self.exit == Exit::Lost
+    }
+
     /// Looks where the rails are and reads the stick. Returns the controls to
     /// ski with, which steer a little toward a rail ahead.
     pub(crate) fn prepare(
@@ -271,6 +280,8 @@ impl Grind {
             Mode::Aim if self.due < 0.7 => 1.0,
             _ => 0.0,
         };
+        // Neither leg can brace on the rail after losing it.
+        let wanted = if self.lost() { 0.0 } else { wanted };
         if self.weight == 0.0 && wanted > 0.0 {
             // Take the skis over as they are.
             self.switch = s.tricks.in_switch();
